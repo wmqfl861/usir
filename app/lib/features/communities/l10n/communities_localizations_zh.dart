@@ -474,6 +474,25 @@ class CommunitiesLocalizationsZh extends CommunitiesLocalizations {
       '建立这个社群的服务账号不该有自己的设备，现在却多了一台：可能有人用它登录了，也可能是服务器编出来的。App 不给它密钥，加密的消息它读不到。';
 
   @override
+  String get communitiesClosing => '社群正在关闭';
+
+  @override
+  String communitiesClosingBanner(String time) {
+    return '服务器的运营者正在关闭这个社群，$time 解散，在那之前可能撤销';
+  }
+
+  @override
+  String communitiesClosingText(String time) {
+    return '服务器的运营者正在关闭它，$time 解散，在那之前可能撤销。';
+  }
+
+  @override
+  String get communitiesClosingInside => '现在谁也不能发言和改设置，以前的内容还能看。';
+
+  @override
+  String get communitiesClosingOutside => '现在不能加入，也不能申请。';
+
+  @override
   String get communitiesServerDownText => '别的服务器上的成员之间还能聊天。加入、邀请和改设置，要等它恢复。';
 
   @override
@@ -508,6 +527,9 @@ class CommunitiesLocalizationsZh extends CommunitiesLocalizations {
 
   @override
   String get communitiesOwnerStays => '群主不能退出，要先把社群转让给别人，或者解散它。';
+
+  @override
+  String get communitiesOwnerStaysClosing => '群主不能退出，不过现在就可以解散它。';
 
   @override
   String get communitiesNoChannels => '频道还没有准备好';
@@ -670,6 +692,9 @@ class CommunitiesLocalizationsZh extends CommunitiesLocalizations {
 
   @override
   String get communitiesFilesMutedAll => '已经全员禁言，只有群主和管理员可以上传';
+
+  @override
+  String get communitiesFilesClosing => '社群正在关闭，不能再上传群文件';
 
   @override
   String communitiesFilesMuted(String time) {

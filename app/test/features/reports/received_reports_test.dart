@@ -349,6 +349,23 @@ void main() {
     }
   });
 
+  testWidgets('stay while the community is being closed', (tester) async {
+    final now = _admin();
+    final id = now.received(target: _about(uploaded));
+    now.communities.inside.close(dissolvesAtMs: dissolution);
+    await pumpPage(tester, now.core, _list);
+    await tapOn(tester, key('report.$id'));
+    await tapOn(tester, key('report.file'));
+    expect(find.byType(ReportedFilePage), findsOneWidget);
+    expect(key('admin.closing'), findsNothing);
+    await goBack(tester);
+    await tapOn(tester, _mark);
+    expect(now.done(id), isTrue);
+
+    await pumpPage(tester, now.core, _page('gone'));
+    expect(find.byType(ReportGone), findsOneWidget);
+  });
+
   testWidgets('says when a report is no longer there', (tester) async {
     await pumpPage(tester, _admin().core, _page('gone'));
     expect(find.byType(ReportGone), findsOneWidget);

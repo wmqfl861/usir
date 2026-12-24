@@ -797,13 +797,12 @@ class ConversationLocalizationsEn extends ConversationLocalizations {
       'Everyone is muted except the owner and the admins';
 
   @override
-  String conversationMuted(String time) {
-    return 'You are muted until $time';
-  }
+  String get conversationCommunityClosing =>
+      'This community is being closed. Nobody can write in it any more.';
 
   @override
-  String conversationCommunityClosing(String time) {
-    return 'This community is being closed and will be dissolved at $time. Nobody can write in it any more.';
+  String conversationMuted(String time) {
+    return 'You are muted until $time';
   }
 
   @override

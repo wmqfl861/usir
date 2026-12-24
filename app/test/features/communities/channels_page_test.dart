@@ -103,6 +103,19 @@ void main() {
     );
   }
 
+  /// The operator of its server closes [community] for [dissolvesAtMs], or
+  /// takes that back. Nobody can write in its channels meanwhile.
+  void close(MockCommunity community, {required int? dissolvesAtMs}) {
+    community.close(dissolvesAtMs: dissolvesAtMs);
+    for (final conversation in community.channels.values) {
+      conversation.current = dissolvesAtMs == null
+          ? talk.unread(0)
+          : talk.closed(
+              NoSendReason.communityClosing(dissolvesAtMs: dissolvesAtMs),
+            );
+    }
+  }
+
   /// Finds the message of the channel [channel].
   Finder messageIn(String channel) => find.text('在 $channel 里');
 
@@ -127,6 +140,19 @@ void main() {
     'channels_waiting_news',
     DemoCommunity.reading,
     channel: 'announcements',
+  );
+
+  pageGolden(
+    'channels_closing',
+    core: () {
+      final core = demoCore();
+      close(
+        core.communitiesApi.community(DemoCommunity.hiking.id)!,
+        dissolvesAtMs: dissolution,
+      );
+      return core;
+    },
+    page: () => CommunityPage(communityId: DemoCommunity.hiking.id),
   );
 
   pageGolden(
@@ -411,6 +437,45 @@ void main() {
     // The members go on talking to each other.
     expect(messageIn('general'), findsOneWidget);
     expect(find.byType(TextField), findsOneWidget);
+  });
+
+  testWidgets('says in every channel that the community is being closed', (
+    tester,
+  ) async {
+    final now = communities(role: CommunityRole.admin);
+    await pumpPage(tester, signedIn(now), page);
+    expect(key('channels.closing'), findsNothing);
+    expect(find.byType(TextField), findsOneWidget);
+
+    close(now.inside, dissolvesAtMs: dissolution);
+    await settle(tester);
+    for (final channel in ['general', 'trips', 'announcements', 'files']) {
+      await tapOn(tester, key('channel.$channel'));
+      await settle(tester);
+      expect(
+        find.descendant(
+          of: key('channels.closing'),
+          matching: find.text('服务器的运营者正在关闭这个社群，2026年7月8日 14:30 解散，在那之前可能撤销'),
+        ),
+        findsOneWidget,
+      );
+      // What was written before is there, and nobody adds to it.
+      expect(messageIn(channel), findsOneWidget);
+      expect(find.byType(TextField), findsNothing);
+      expect(
+        find.text(channel == 'files' ? '社群正在关闭，不能再上传群文件' : '社群正在关闭，不能再发言'),
+        findsOneWidget,
+      );
+    }
+
+    // The operator takes it back.
+    close(now.inside, dissolvesAtMs: null);
+    await settle(tester);
+    expect(key('channels.closing'), findsNothing);
+    for (final channel in ['announcements', 'general']) {
+      await tapOn(tester, key('channel.$channel'));
+      expect(find.byType(TextField), findsOneWidget);
+    }
   });
 
   testWidgets('has a field for announcements only for those who may', (

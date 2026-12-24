@@ -30,6 +30,7 @@ class SentReportsPage extends StatelessWidget {
       return AdminPage.custom(
         community: community,
         title: texts.reportsMine,
+        whileClosing: true,
         body: SentReportsValue(
           communityId: communityId,
           builder: (context, reports) => reports.isEmpty

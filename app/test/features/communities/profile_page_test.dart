@@ -14,6 +14,7 @@ import 'package:usir_app/features/communities/community_page.dart';
 import 'package:usir_app/features/communities/members_page.dart';
 import 'package:usir_app/features/communities/nickname_page.dart';
 import 'package:usir_app/features/communities/outside_page.dart';
+import 'package:usir_app/features/communities/own_picture_page.dart';
 import 'package:usir_app/features/communities/profile_page.dart';
 import 'package:usir_app/features/reports/sent_reports_page.dart';
 
@@ -38,6 +39,19 @@ void main() {
     core: demoCore,
     page: () => CommunityProfilePage(communityId: DemoCommunity.games.id),
     size: const Size(360, 1300),
+  );
+
+  pageGolden(
+    'profile_closing',
+    core: () {
+      final core = demoCore();
+      core.communitiesApi
+          .community(DemoCommunity.hiking.id)!
+          .close(dissolvesAtMs: dissolution);
+      return core;
+    },
+    page: () => CommunityProfilePage(communityId: DemoCommunity.hiking.id),
+    size: const Size(360, 1180),
   );
 
   testWidgets('leads to the members and to the nickname', (tester) async {
@@ -109,6 +123,77 @@ void main() {
       page,
     );
     await tester.scrollUntilVisible(find.textContaining('群主不能退出'), 100);
+    expect(key('profile.leave'), findsNothing);
+  });
+
+  testWidgets('says that the community is being closed, and leaves little', (
+    tester,
+  ) async {
+    // The whole page at once.
+    tester.view
+      ..devicePixelRatio = 1
+      ..physicalSize = const Size(400, 1600);
+    addTearDown(tester.view.reset);
+    final communities = TestCommunities(
+      views: [communityIn(const CommunityState.member())],
+    );
+    await pumpPage(tester, signedIn(communities), page);
+    expect(key('profile.closing'), findsNothing);
+    expect(key('profile.code'), findsOneWidget);
+
+    communities.inside.close(dissolvesAtMs: dissolution);
+    await settle(tester);
+    expect(
+      find.descendant(
+        of: key('profile.closing'),
+        matching: find.text(
+          '服务器的运营者正在关闭它，2026年7月8日 14:30 解散，在那之前可能撤销。\n'
+          '现在谁也不能发言和改设置，以前的内容还能看。',
+        ),
+      ),
+      findsOneWidget,
+    );
+    // Nobody gets in with the link.
+    expect(key('profile.code'), findsNothing);
+    await tapOn(tester, key('community.nickname'));
+    expect(find.byType(NicknamePage), findsNothing);
+    await tapOn(tester, key('community.picture'));
+    expect(find.byType(OwnPicturePage), findsNothing);
+    // What concerns nobody else, or helps, is still there.
+    await tapOn(tester, key('profile.mute'));
+    expect(communities.inside.current.mute!.muted, isTrue);
+    await tapOn(tester, key('profile.reports'));
+    expect(find.byType(SentReportsPage), findsOneWidget);
+    expect(key('admin.closing'), findsNothing);
+    await goBack(tester);
+
+    communities.inside.close(dissolvesAtMs: null);
+    await settle(tester);
+    expect(key('profile.closing'), findsNothing);
+    expect(key('profile.code'), findsOneWidget);
+    await tapOn(tester, key('community.nickname'));
+    expect(find.byType(NicknamePage), findsOneWidget);
+    await goBack(tester);
+
+    communities.inside.close(dissolvesAtMs: dissolution);
+    await settle(tester);
+    await tapOn(tester, key('profile.leave'));
+    await tapOn(tester, agree);
+    expect(communities.state, isA<CommunityState_Left>());
+  });
+
+  testWidgets('leaves the owner of a closing community one way out', (
+    tester,
+  ) async {
+    final communities = TestCommunities(
+      views: [
+        communityIn(const CommunityState.member(), role: CommunityRole.owner),
+      ],
+    );
+    communities.inside.close(dissolvesAtMs: dissolution);
+    await pumpPage(tester, signedIn(communities), page);
+    await tester.scrollUntilVisible(find.textContaining('群主不能退出'), 100);
+    expect(find.text('群主不能退出，不过现在就可以解散它。'), findsOneWidget);
     expect(key('profile.leave'), findsNothing);
   });
 

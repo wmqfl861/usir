@@ -90,6 +90,12 @@ void main() {
       preview: previewOf(joinMode: JoinMode.open, members: 5000),
     ),
   );
+  picture(
+    'preview_closing',
+    of: () => TestCommunities(
+      preview: previewOf(question: question, dissolvesAtMs: dissolution),
+    ),
+  );
   // As every new account comes here.
   picture(
     'preview_nameless',
@@ -233,6 +239,76 @@ void main() {
     expect(communities.previewsAsked, 2);
     expect(find.text(question), findsOneWidget);
     expect(find.text('申请加入'), findsOneWidget);
+  });
+
+  testWidgets('lets nobody in while the community is being closed', (
+    tester,
+  ) async {
+    for (final mode in JoinMode.values) {
+      await pumpPage(
+        tester,
+        signedIn(
+          TestCommunities(
+            preview: previewOf(
+              joinMode: mode,
+              members: 5000,
+              question: question,
+              dissolvesAtMs: dissolution,
+            ),
+          ),
+          ownName: null,
+        ),
+        page,
+      );
+      // What it is like is there as ever.
+      expect(find.text('周末爬山'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: key('preview.closing'),
+          matching: find.text(
+            '服务器的运营者正在关闭它，2026年7月8日 14:30 解散，在那之前可能撤销。\n'
+            '现在不能加入，也不能申请。',
+          ),
+        ),
+        findsOneWidget,
+      );
+      expect(find.byType(TextField), findsNothing);
+      expect(key('nameless'), findsNothing);
+      for (final part in ['enter', 'full', 'inviteOnly', 'ownCode', 'answer']) {
+        expect(key('preview.$part'), findsNothing, reason: part);
+      }
+    }
+  });
+
+  testWidgets('says so when the community is closed meanwhile', (tester) async {
+    for (final mode in [JoinMode.open, JoinMode.approval]) {
+      final communities = TestCommunities(preview: previewOf(joinMode: mode));
+      await pumpPage(tester, signedIn(communities), page);
+      communities.previews[hiking] = previewOf(
+        joinMode: mode,
+        dissolvesAtMs: dissolution,
+      );
+      await tapOn(tester, key('preview.enter'));
+      expect(communities.state, isNull);
+      expect(communities.previewsAsked, 2);
+      expect(key('preview.closing'), findsOneWidget);
+      expect(key('preview.enter'), findsNothing);
+    }
+  });
+
+  testWidgets('leads those who were invited before to their invitation', (
+    tester,
+  ) async {
+    final communities = TestCommunities(
+      views: [communityIn(const CommunityState.invited())],
+      preview: previewOf(dissolvesAtMs: dissolution),
+    );
+    await pumpPage(tester, signedIn(communities), page);
+    expect(key('preview.closing'), findsNothing);
+    await tapOn(tester, key('preview.open'));
+    await tapOn(tester, key('outside.accept'));
+    expect(communities.state, isA<CommunityState_Member>());
+    expect(key('channels.closing'), findsOneWidget);
   });
 
   testWidgets('tries again where that can help', (tester) async {
