@@ -26,7 +26,9 @@
 // that sent the files, to its reports, to the community and its owner, and with the
 // browser's back button to the same report; no ID gets into the address or the browser's
 // history. The resolved report is found again by the number
-// that its reporter was given. A domain made up for this run is blocked and
+// that its reporter was given. The owner then reports the community for harm to minors: the
+// first page counts such reports by themselves, and leads to them alone. A domain made up
+// for this run is blocked and
 // unblocked, and a space made up for it blocked ahead of time and unblocked, so no real
 // server is affected. The community is listed before it is closed: the page shows that the
 // directory took it, and no longer shows it once the directory knows that it is closed. The
@@ -315,18 +317,17 @@ const withdrawn = await postDeclared(
   async (uri) => ({ ...image, file: await uploadEncrypted(forgetful, PNG, uri) }),
 );
 events.push(withdrawn.event_id);
-const receipt = need(
-  "report",
-  await call("POST", "/_usir/client/v1/reports", {
-    body: {
-      v: 1,
-      target: { kind: "community", community: { server_name: "hs1.usir.test", space_id: space } },
-      reason: "harassment",
-      evidence: [{ type: "room", room_id: channel, event_ids: events }],
-    },
+const target = {
+  kind: "community",
+  community: { server_name: "hs1.usir.test", space_id: space },
+};
+const reportFor = (reason, evidence) =>
+  call("POST", "/_usir/client/v1/reports", {
+    body: { v: 1, target, reason, evidence },
     token: owner.token,
-  }),
-);
+  });
+const cited = [{ type: "room", room_id: channel, event_ids: events }];
+const receipt = need("report", await reportFor("harassment", cited));
 const wasServed = await download(owner, withdrawn.uri);
 need(
   "delete a message",
@@ -637,6 +638,19 @@ try {
     "it is found by the number that its reporter was given, also once it is resolved",
     byNumber.length === 1 &&
       says.every((text) => byNumber[0].includes(text)) &&
+      (await quiet(page)),
+  );
+
+  // -- a report about harm to minors, which the operator is to look at first ------------
+  need("report", await reportFor("minors"));
+  await open(page, "概况");
+  const counted = page.locator('main li[data-count="reports_minors"]');
+  await lead(counted.getByRole("link", { name: "去看", exact: true }), "举报");
+  const first = await page.locator("main ul.entries article.entry h3").allInnerTexts();
+  check(
+    "reports about harm to minors have a count of their own, which leads to them alone",
+    (await page.locator("main ul.entries article.entry", { hasText: space }).count()) === 1 &&
+      first.every((title) => title === "举报社群 · 伤害未成年人") &&
       (await quiet(page)),
   );
 

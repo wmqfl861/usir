@@ -24,6 +24,7 @@ const MIGRATIONS: &[(i32, &str)] = &[
     (2, include_str!("../migrations/0002_reports.sql")),
     (3, include_str!("../migrations/0003_admin.sql")),
     (4, include_str!("../migrations/0004_limits.sql")),
+    (5, include_str!("../migrations/0005_reasons.sql")),
 ];
 
 /// Advisory lock key that serialises migrations between processes.
@@ -687,20 +688,24 @@ impl Store {
         })
     }
 
-    /// The queue, newest first, optionally in one state: up to `limit` reports, and no
-    /// more than fit into `max_bytes`, but at least one. Also whether there are more.
+    /// The queue, newest first, optionally in one state or for one reason: up to `limit`
+    /// reports, and no more than fit into `max_bytes`, but at least one. Also whether there
+    /// are more.
     pub async fn list_reports(
         &self,
         state: Option<&str>,
+        reason: Option<&str>,
         limit: i64,
         max_bytes: i64,
         offset: i64,
     ) -> Result<(Vec<ReportRow>, bool), sqlx::Error> {
         let sizes = sqlx::query(
             "SELECT id, report_bytes FROM reports WHERE ($1::text IS NULL OR state = $1) \
-             ORDER BY received_ts DESC, id LIMIT $2 OFFSET $3",
+                 AND ($2::text IS NULL OR reason = $2) \
+             ORDER BY received_ts DESC, id LIMIT $3 OFFSET $4",
         )
         .bind(state)
+        .bind(reason)
         .bind(limit.saturating_add(1))
         .bind(offset)
         .fetch_all(&self.pool)
@@ -726,15 +731,17 @@ impl Store {
         Ok((rows?, ids.len() < sizes.len()))
     }
 
-    /// How much waits for an operator: the entries in review, and the open reports.
-    pub async fn waiting(&self) -> Result<(Waiting, Waiting), sqlx::Error> {
+    /// How much waits for an operator.
+    pub async fn waiting(&self) -> Result<Queues, sqlx::Error> {
         let row = sqlx::query(
             "SELECT review.count AS review, review.newest AS review_ts, \
-                    reports.count AS reports, reports.newest AS reports_ts \
+                    reports.count AS reports, reports.newest AS reports_ts, minors, minors_ts \
              FROM (SELECT count(*), max(status_ts) AS newest FROM entries \
                    WHERE status = 'review') AS review, \
-                  (SELECT count(*), max(received_ts) AS newest FROM reports \
-                   WHERE state = 'open') AS reports",
+                  (SELECT count(*), max(received_ts) AS newest, \
+                          count(*) FILTER (WHERE reason = 'minors') AS minors, \
+                          max(received_ts) FILTER (WHERE reason = 'minors') AS minors_ts \
+                   FROM reports WHERE state = 'open') AS reports",
         )
         .fetch_one(&self.pool)
         .await?;
@@ -744,7 +751,11 @@ impl Store {
                 newest_ts: row.try_get(newest)?,
             })
         };
-        Ok((of("review", "review_ts")?, of("reports", "reports_ts")?))
+        Ok(Queues {
+            review: of("review", "review_ts")?,
+            reports: of("reports", "reports_ts")?,
+            reports_minors: of("minors", "minors_ts")?,
+        })
     }
 
     /// One report of the queue.
@@ -1266,6 +1277,17 @@ pub struct Waiting {
     pub count: i64,
     /// None when there is nothing.
     pub newest_ts: Option<i64>,
+}
+
+/// What waits for an operator.
+#[derive(Debug, Clone, Copy)]
+pub struct Queues {
+    /// The entries in review.
+    pub review: Waiting,
+    /// The open reports.
+    pub reports: Waiting,
+    /// Those of them about harm to minors, which an operator looks at first.
+    pub reports_minors: Waiting,
 }
 
 /// A report in the queue.

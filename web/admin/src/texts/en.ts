@@ -658,8 +658,10 @@ export const OVERVIEW_TEXT = {
   intro:
     "What waits on this server now, and how registering is set. Each number is that of the first page of a list; “or more” means that there are more pages.",
   reports: "Open reports",
+  minors: "Reports about harm to minors: look at these first",
   directoryReview: "Communities waiting for the directory's review",
   directoryReports: "Open reports in the directory",
+  directoryMinors: "Reports in the directory about harm to minors: look at these first",
   suspended: "Suspended accounts",
   blockedServers: "Blocked servers",
   blockedCommunities: "Blocked communities",
@@ -851,6 +853,7 @@ export const COMMON_TEXT = {
   all: "All",
   showAll: "Show all",
   state: "State",
+  reason: "Reason",
   open: "Open",
   resolved: "Resolved",
   noteLabel:

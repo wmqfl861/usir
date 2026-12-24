@@ -3,7 +3,8 @@
 // directory where this backend manages it (communities to review, open reports); what the
 // server blocks, which listed communities the directory has not got, which communities are
 // being closed, what will soon be kept for less time, how registering is set, who is logged
-// in to this backend, and its version.
+// in to this backend, and its version. Reports about harm to minors come first: where some
+// are open, they have a line of their own, which leads to them alone.
 // The counts of this server are those of each list's first page; each links to its page. A
 // list that cannot be read says so and leaves the others.
 
@@ -17,6 +18,7 @@ import type { DirectoryApi, DirectoryWaiting } from "./directory.ts";
 import type { ClosingCommunity, Listed } from "./governance.ts";
 import { Logins } from "./logins.tsx";
 import type { Go } from "./places.ts";
+import type { ReportReason } from "./reports.ts";
 import { hrefOf, type PagePath } from "./routes.ts";
 import { type OpenSessions, SESSIONS_PATH } from "./session.ts";
 import {
@@ -46,24 +48,47 @@ export interface OverviewPageProps {
   onNavigate: Go;
 }
 
-interface Count {
-  name: string;
-  label: string;
-  path: string;
-  page: PagePath;
-  /** Only shown once the answer has it: a server without a directory lists nothing. */
-  needs?: "directory";
+interface FirstPage {
+  items: unknown[];
+  next_cursor?: string;
+  directory?: string;
 }
 
-const COUNTS: readonly Count[] = [
+/** A line about what ``T`` counts. */
+interface Line<T> {
+  name: string;
+  label: string;
+  page: PagePath;
+  /** Of the page, only what was reported for this. */
+  about?: ReportReason;
+  /** Without it the line is always there, with it once the answer says so. */
+  when?: (answer: T) => boolean;
+}
+
+const MINORS = "minors";
+
+const REPORTS: readonly (Line<FirstPage> & { path: string })[] = [
   { name: "reports", label: O.reports, path: "/reports?state=open", page: "reports" },
+  {
+    name: "reports_minors",
+    label: O.minors,
+    path: `/reports?state=open&reason=${MINORS}`,
+    page: "reports",
+    about: MINORS,
+    when: ({ items }) => items.length > 0,
+  },
+];
+
+const COUNTS: readonly (Line<FirstPage> & { path: string })[] = [
+  ...REPORTS,
   { name: "accounts", label: O.suspended, path: "/accounts?state=suspended", page: "accounts" },
   {
     name: "unlisted",
     label: O.unlisted,
     path: "/listed_communities?problems=true",
     page: "communities",
-    needs: "directory",
+    // A server without a directory lists nothing.
+    when: (listed) => listed.directory !== undefined,
   },
   { name: "servers", label: O.blockedServers, path: "/blocked_servers", page: "servers" },
   {
@@ -75,7 +100,9 @@ const COUNTS: readonly Count[] = [
 ];
 
 /** The directory's, after this server's own reports: it counts them itself. */
-const DIRECTORY_COUNTS = [
+const DIRECTORY_COUNTS: readonly (Line<DirectoryWaiting> & {
+  queue: Exclude<keyof DirectoryWaiting, "v">;
+})[] = [
   {
     name: "directory_review",
     label: O.directoryReview,
@@ -88,16 +115,15 @@ const DIRECTORY_COUNTS = [
     queue: "reports",
     page: "directory/reports",
   },
-] as const;
-
-interface FirstPage {
-  items: unknown[];
-  next_cursor?: string;
-  directory?: string;
-}
-
-const shown = ({ needs }: Count, read: Read<FirstPage>): boolean =>
-  needs === undefined || (read !== null && ("failed" in read || read.value[needs] !== undefined));
+  {
+    name: "directory_reports_minors",
+    label: O.directoryMinors,
+    queue: "reports_minors",
+    page: "directory/reports",
+    about: MINORS,
+    when: (waiting) => waiting.reports_minors.count > 0,
+  },
+];
 
 export function OverviewPage({
   api,
@@ -167,12 +193,16 @@ export function OverviewPage({
     [directory, hasDirectory, round],
   );
 
-  const go = (page: PagePath, label: string) => (
+  const go = (page: PagePath, label: string, about?: ReportReason) => (
     <a
       href={hrefOf(page)}
       onClick={(event) => {
         event.preventDefault();
-        onNavigate(page);
+        if (about === undefined) {
+          onNavigate(page);
+        } else {
+          onNavigate(page, about);
+        }
       }}
     >
       {label}
@@ -180,35 +210,40 @@ export function OverviewPage({
   );
 
   const line = <T,>(
-    { name, label, page }: { name: string; label: string; page: PagePath },
+    { name, label, page, about, when }: Line<T>,
     read: Read<T>,
     count: (value: T) => string,
-  ) => (
-    <li key={name} data-count={name}>
-      <span>{label}</span>
-      <strong>
-        {read === null ? C.loading : "failed" in read ? O.unavailable : count(read.value)}
-      </strong>
-      {go(page, O.open)}
-    </li>
+  ) => {
+    // One that cannot be read says so all the same.
+    if (when !== undefined && (read === null || ("value" in read && !when(read.value)))) {
+      return null;
+    }
+    return (
+      <li key={name} data-count={name}>
+        <span>{label}</span>
+        <strong>
+          {read === null ? C.loading : "failed" in read ? O.unavailable : count(read.value)}
+        </strong>
+        {go(page, O.open, about)}
+      </li>
+    );
+  };
+  const own = COUNTS.map((entry, at) =>
+    line(entry, counts[at] ?? null, (first) =>
+      O.count(first.items.length, first.next_cursor !== undefined),
+    ),
   );
-  const own = COUNTS.map((entry, at) => {
-    const read = counts[at] ?? null;
-    return !shown(entry, read)
-      ? null
-      : line(entry, read, (first) => O.count(first.items.length, first.next_cursor !== undefined));
-  });
 
   return (
     <>
       <p class="hint">{O.intro}</p>
       <ul class="counts">
-        {own.slice(0, 1)}
+        {own.slice(0, REPORTS.length)}
         {hasDirectory === true &&
           DIRECTORY_COUNTS.map((entry) =>
             line(entry, waiting, (now) => O.count(now[entry.queue].count, false)),
           )}
-        {own.slice(1)}
+        {own.slice(REPORTS.length)}
       </ul>
       <ClosingNotice read={closing} open={go("communities", CLOSING_TEXT.open)} />
       {config !== null && "value" in config && (

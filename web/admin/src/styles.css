@@ -348,6 +348,11 @@ nav section h2 {
   border-radius: 6px;
 }
 
+/* A longer label leaves no single character on a line of its own. */
+.counts span {
+  text-wrap: balance;
+}
+
 .counts strong {
   font-size: 1.5rem;
 }
