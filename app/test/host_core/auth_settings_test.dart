@@ -133,10 +133,16 @@ void main() {
         _fails(ErrorKind.invalidInput, 'USIR_LOGIN_ADDRESS_INVALID'),
       );
     }
-    await expectLater(
-      auth.logInWithCode(code: '000000'),
-      _fails(ErrorKind.invalidInput, 'USIR_CLIENT_INVALID_INPUT'),
-    );
+    for (final call in <Future<Object?> Function()>[
+      () => auth.logInWithCode(code: '000000'),
+      () => auth.logInWithService(idToken: 'a.b.c'),
+      auth.logInWithService,
+    ]) {
+      await expectLater(
+        call(),
+        _fails(ErrorKind.invalidInput, 'USIR_CLIENT_INVALID_INPUT'),
+      );
+    }
   });
 
   test('a server that nobody finds is no server', () async {
@@ -148,6 +154,8 @@ void main() {
         server: _nobody,
         to: const CodeAddress.email(address: 'me@example.org'),
       ),
+      () =>
+          auth.startServiceLogin(server: _nobody, service: LoginService.google),
     ]) {
       await expectLater(
         call().timeout(_wait),
@@ -215,13 +223,9 @@ void main() {
   });
 
   test('the other functions fail as the caller can catch', () async {
-    final auth = core.auth();
     final settings = core.settings();
     for (final call in <Future<Object?> Function()>[
       () => core.picture(uri: 'mxc://$_server/a', size: 64),
-      () =>
-          auth.startServiceLogin(server: _server, service: LoginService.google),
-      () => auth.logInWithService(idToken: 'token'),
       () async => settings.setAvatar(path: 'x'),
       settings.storageUse,
       () => settings.clearFiles(

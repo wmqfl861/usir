@@ -351,6 +351,11 @@ impl Account {
         self.inner.secrets.clone()
     }
 
+    /// Where random numbers come from.
+    pub(crate) fn rng(&self) -> &dyn Rng {
+        &*self.inner.rng
+    }
+
     /// Follows the account: the state now, and every later one.
     pub fn states(&self) -> watch::Receiver<State> {
         self.inner.state.subscribe()
@@ -527,14 +532,26 @@ impl Account {
         });
     }
 
-    /// The server said, when the user showed that they are `identity`, that
-    /// their account was deleted (`M_USER_DEACTIVATED`). It can only be read
-    /// from now on. Nothing happens unless the account here logs in that way.
-    pub async fn deleted_at_server(&self, identity: &LoginIdentity) -> Result<()> {
-        if self.login_identity().await?.as_ref() != Some(identity) {
-            return Ok(());
+    /// The server said that the account `user_id` was deleted
+    /// (`M_USER_DEACTIVATED`). When that is the one here, it can only be read
+    /// from now on.
+    pub async fn deleted_at_server(&self, user_id: &UserId) -> Result<()> {
+        let inner = Arc::clone(&self.inner);
+        self.run(inner.account_is_deleted(user_id.clone())).await?
+    }
+
+    /// The account here, when `identity` says that it is this one. An
+    /// account at Google or Apple without an address could be another one of
+    /// the same person's.
+    pub(crate) async fn known_as(&self, identity: &LoginIdentity) -> Result<Option<UserId>> {
+        let says_whose = !matches!(
+            identity,
+            LoginIdentity::Google { email: None } | LoginIdentity::Apple { email: None } | LoginIdentity::Key
+        );
+        if !says_whose || self.login_identity().await?.as_ref() != Some(identity) {
+            return Ok(None);
         }
-        self.run(Arc::clone(&self.inner).account_is_deleted()).await?
+        Ok(self.state().account.map(|known| known.user_id))
     }
 
     /// Runs `change` to its end, also when nobody waits for it any more: one

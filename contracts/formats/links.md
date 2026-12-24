@@ -121,7 +121,7 @@ usir://m#<版本>/<账号 ID>/<设备 ID>/<公钥>/<一次性密钥>/<地址>
 https://<官网域名>/oidc
 ```
 
-授权请求让登录服务把结果放在井号后面：Google 用 `response_type=id_token` 和 `scope=openid email`，Apple 用 `response_type=code id_token` 和 `response_mode=fragment`、不带 `scope`。Google 的文档要求 `scope` 以 `openid` 开头，再带 `profile` 和 `email` 中的至少一个（[Google 的 OpenID Connect 说明](https://developers.google.com/identity/openid-connect/openid-connect)里的认证参数表）；这里只带 `email`，不要姓名和头像，系统登录组件给的身份令牌本来也带邮箱。Apple 带了 `scope` 就只能用 `form_post` 把结果发给回调地址，静态页面收不到，所以不带，不要姓名和邮箱。`nonce` 按 [oidc-nonce.md](oidc-nonce.md) 计算。`state` 是 App 为这一次登录生成的 32 字节安全随机数，写成不带填充的 base64url，只用一次。
+授权请求让登录服务把结果放在井号后面：Google 用 `response_type=id_token` 和 `scope=openid email`，Apple 用 `response_type=code id_token` 和 `response_mode=fragment`、不带 `scope`。Google 的文档要求 `scope` 以 `openid` 开头，再带 `profile` 和 `email` 中的至少一个（[Google 的 OpenID Connect 说明](https://developers.google.com/identity/openid-connect/openid-connect)里的认证参数表）；这里只带 `email`，不要姓名和头像，系统登录组件给的身份令牌本来也带邮箱。Apple 带了 `scope` 就只能用 `form_post` 把结果发给回调地址，静态页面收不到，所以不带，不要姓名和邮箱。`client_id` 取 [`constants.yaml`](../constants.yaml) 的 `google_web_client_id` 和 `apple_services_id`，登录哪台服务器都一样，所以每台服务器都要收发给这两个编号的令牌。Google 另带 `prompt=select_account`：浏览器里只登录着一个账号，或者以前来过，也先让用户选是哪一个。`nonce` 按 [oidc-nonce.md](oidc-nonce.md) 计算。`state` 是 App 为这一次登录生成的 32 字节安全随机数，写成不带填充的 base64url，只用一次。
 
 ### 回调怎么回到 App
 
@@ -158,6 +158,8 @@ App 也可以把回调地址登记成自己的链接，这时系统直接把 `ht
 ### App 怎么处理
 
 App 只在有一次登录正在进行、`state` 和它相同、入口是点开的链接时才处理：`id_token` 交给 C3 的 `POST /_usir/client/v1/auth/oidc/google` 或 `/apple`，`error` 按取消或失败提示。没有对应的登录时什么也不做；`state` 不同的回调直接忽略，正在进行的登录照常等待，否则任何网页都能把登录打断。
+
+一次登录只认第一个带 `id_token` 的回调，之后再来的都忽略，带 `error` 的也一样：用户在 App 里看着账号点了同意，就不能再被换成另一个。先来的是 `error` 时，这次登录还在等，用户可以回到同一个页面再登录。
 
 `state` 挡什么、不挡什么：
 

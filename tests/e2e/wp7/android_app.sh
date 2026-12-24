@@ -7,9 +7,9 @@
 #   tests/e2e/wp7/android_app.sh <device> <log file>
 #
 # Runs app/integration_test/server_test.dart through tools/ci/device-test.sh:
-# signs up on hs1 of the development environment with an email address and
-# with a key identity, and goes through the three tabs. Meanwhile the
-# emulator finds hs1.usir.test on this machine and trusts its certificate.
+# signs up on hs1 of the development environment with an email address, a key
+# identity and a Google account, and goes through the three tabs. Meanwhile
+# the emulator finds hs1.usir.test on this machine and trusts its certificate.
 #
 # Needs the environment (tools/dev/env.sh up), Flutter, openssl and an
 # emulator whose system image allows `adb root` (google_apis, not
@@ -29,8 +29,8 @@ root="$(cd "$(dirname "$0")/../../.." && pwd)"
 
 name=hs1.usir.test
 # The ports there that lead to one of this machine: the ingress proxy of hs1 at
-# the port that the app asks, and the inbox.
-ports=(443:8443 8025:8025)
+# the port that the app asks, the inbox, and the stand-in for Google.
+ports=(443:8443 8025:8025 8090:8090)
 
 cleanup() {
   for port in "${ports[@]}"; do

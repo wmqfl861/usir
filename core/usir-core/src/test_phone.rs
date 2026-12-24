@@ -10,10 +10,10 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use futures::future::join;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use tokio::sync::Notify;
+use usir_security::links::{Link, OidcCallback, Site};
 use usir_security::seed::IdentitySeed;
 use usir_security::{account_id, b64, stored_key};
 use usir_testkit::clock::ManualClock;
@@ -24,7 +24,7 @@ use usir_types::archive::Mutation;
 use usir_types::crypto::ReauthCredential;
 use usir_types::identity::IdentityPublicKey;
 use usir_types::matrix::{Device, Devices};
-use usir_types::server_api::{CodeAddress, FoundServer, LoginMethod, LoginResult, ServerAddress};
+use usir_types::server_api::{CodeAddress, FoundServer, LoginMethod, LoginResult, LoginService, ServerAddress};
 use usir_types::{
     Archive, Clock, DeviceId, ErrorKind, Result, SecretAccess, SecretBytes, SecretStore, ServerApi, Servers, UserId,
     UsirError,
@@ -32,7 +32,7 @@ use usir_types::{
 
 use crate::SystemClock;
 use crate::account::{Account, Login, LoginIdentity, Parts, Phase, Reason};
-use crate::login::Logins;
+use crate::login::{Logins, ServicePrompt};
 use crate::reauth::Reauth;
 
 pub(crate) const NAME: &str = "fake.usir.test";
@@ -377,6 +377,39 @@ pub(crate) async fn keys_phone(world: &World) -> (Phone, Account, Logins) {
     (phone, account, logins)
 }
 
+/// A phone that Alice is logged in on with her Google account.
+pub(crate) async fn googles_phone(world: &World) -> (Phone, Account, Logins) {
+    let phone = Phone::new(world);
+    let account = phone.open().await;
+    let logins = phone.logins(&account);
+    let prompt = logins.start_service_login(NAME, LoginService::Google).await.unwrap();
+    let token = world.server.sign_in(LoginService::Google, ALICE, &prompt.nonce);
+    logins.log_in_with_service(Some(&token), None).await.unwrap();
+    (phone, account, logins)
+}
+
+/// What the app asks the page of a login service for as `name`.
+pub(crate) fn asked(prompt: &ServicePrompt, name: &str) -> String {
+    let page = reqwest::Url::parse(&prompt.url).unwrap();
+    let mut asked = page.query_pairs();
+    asked.find(|(asked, _)| asked == name).unwrap().1.into_owned()
+}
+
+/// The link with which that page sends the user back, with `answer` in it.
+pub(crate) fn link_back(prompt: &ServicePrompt, answer: &str) -> OidcCallback {
+    let (back, state) = (asked(prompt, "redirect_uri"), asked(prompt, "state"));
+    match Site::OFFICIAL.parse(&format!("{back}#state={state}&{answer}")) {
+        Ok(Link::OidcCallback(callback)) => callback,
+        other => panic!("{other:?}"),
+    }
+}
+
+/// `person` logs in at `service` on that page.
+pub(crate) fn sign_in(world: &World, prompt: &ServicePrompt, service: LoginService, person: &str) -> OidcCallback {
+    let token = world.server.sign_in(service, person, &asked(prompt, "nonce"));
+    link_back(prompt, &format!("id_token={token}"))
+}
+
 /// Has a code sent to Alice for `reauth`, one minute after the last one, and
 /// reads it.
 pub(crate) async fn code_for(world: &World, reauth: &Reauth) -> String {
@@ -411,14 +444,15 @@ pub(crate) fn no_credential() -> ReauthCredential {
 pub(crate) async fn delete_unheard<T>(world: &World, answered: u32, deletion: impl Future<Output = Result<T>>) {
     let clock = &world.clock;
     world.server.lose_answer_after(answered);
-    let (failed, ()) = join(deletion, async {
-        for wait in [1, 2, 4].map(Duration::from_secs) {
-            eventually(|| clock.next_deadline() == Some(clock.now().saturating_add(wait))).await;
-            world.server.set_reachable(false);
-            clock.advance_to_next();
-        }
-    })
-    .await;
+    let mut deletion = pin!(deletion);
+    let asks_again = || clock.next_deadline() == Some(clock.now().saturating_add(Duration::from_secs(1)));
+    tokio::select! {
+        biased;
+        _ = &mut deletion => panic!("it does not ask again"),
+        () = eventually(asks_again) => {}
+    }
+    world.server.set_reachable(false);
+    let failed = in_time(world, deletion).await;
     assert_eq!(failed.err().unwrap().kind, ErrorKind::Network);
     world.server.set_reachable(true);
 }
