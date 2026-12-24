@@ -528,7 +528,9 @@ async fn a_channel_stays_to_be_read() {
         (&state.no_send, counts) == (&Some(NoSendReason::NotInChannel), (0, 0))
     };
     state.shows(is_out).await;
-    let left = pane.shows("$1", |view| view.actions == [MessageAction::Forward]).await;
+    // The operators still take a report of what somebody else wrote.
+    let of_others = [MessageAction::Forward, MessageAction::Report];
+    let left = pane.shows("$1", |view| view.actions == of_others).await;
     assert_eq!(left.sender, shown.sender);
     let own = pane.shows("own-2", |_| true).await;
     assert_eq!(own.actions, [MessageAction::Forward]);

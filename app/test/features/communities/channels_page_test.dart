@@ -19,6 +19,7 @@ import 'package:usir_app/features/communities/community_page.dart';
 import 'package:usir_app/features/communities/member_page.dart';
 import 'package:usir_app/features/communities/outside_page.dart';
 import 'package:usir_app/features/communities/profile_page.dart';
+import 'package:usir_app/features/reports/operator_report_page.dart';
 import 'package:usir_app/features/reports/report_page.dart';
 
 import '../conversation/conversations.dart' as talk;
@@ -531,6 +532,28 @@ void main() {
       ),
     );
     expect(find.text('在 general 里'), findsOneWidget);
+  });
+
+  testWidgets('leads to the operators from what is left of a community', (
+    tester,
+  ) async {
+    final now = communities();
+    now.inside.out(const CommunityState.removed(byOperator: false));
+    await pumpPage(tester, signedIn(now), page);
+    await tapOn(tester, key('outside.kept'));
+    await tester.longPress(talk.bubble('general-1'));
+    await settle(tester);
+    await tapOn(tester, find.byIcon(Icons.flag_outlined));
+    final report = tester.widget<OperatorReportPage>(
+      find.byType(OperatorReportPage),
+    );
+    expect(
+      report.subject.target(messages: report.messages),
+      const OperatorReportTarget.community(
+        communityId: hiking,
+        messages: [ChannelMessage(channel: 'general', messageId: 'general-1')],
+      ),
+    );
   });
 
   testWidgets('says why a channel does not open, and tries again', (

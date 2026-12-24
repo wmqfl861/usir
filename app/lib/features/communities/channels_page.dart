@@ -334,12 +334,11 @@ class _Channel extends StatelessWidget {
           : null,
       offersEveryone: channel.kind == ChannelKind.announcement,
       onForward: forwardMessage,
-      onReport: (context, message) => openPage<void>(
+      onReport: (context, message) => reportMessage(
         context,
-        ReportPage(
-          community: community,
-          subject: ReportedMessage(channel: channel, message: message),
-        ),
+        community: community,
+        channel: channel,
+        message: message,
       ),
       // A phone that was in the channel before still has its messages.
       empty: wait == null

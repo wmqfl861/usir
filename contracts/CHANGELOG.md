@@ -175,6 +175,7 @@
 
 | 日期 | 约定 | 改动 | 使用方 | PR |
 | --- | --- | --- | --- | --- |
+| 2026-12-24 | C1 `MessageAction::Report` | `core/usir-ffi/src/api/conversation.rs`，签名不变：离开社群以后（退出、被移出、被拉黑或者社群解散），留在手机上的频道消息，别人发的也给 `Report`，原来不给。App 这时把它交给运营者（`ReportsApi::submit`），还在社群里时照旧交给群主和管理员（`Community::report`） | WP8 | #1124 |
 | 2026-12-24 | C1 `MessageWindow::place`、`WindowPlace`、`WindowStart::FirstUnread` | `core/usir-ffi/src/api/conversation.rs`，签名和字段的名字不变，意思宽了：没读过的从哪里开始，原来总是一条消息，现在也可以是一个缺口（`TimelineItem::Gap`），因为第一条没读过的可能还没有取来；取来以后换成其中最早的一条，所以 `items` 每次有改动，App 都要再问一次 `place()`（原来写的是不会变）。原因：一次同步只带来最近的几条，照手机上有的第一条来画，“以下是新消息”就落在漏掉的那些下面。Mock 照着改了 | 只有会话页用 | #1106 |
 | 2026-12-24 | C4 `org.usir.mentions`（新） | `contracts/events/community/field.org.usir.mentions.schema.json`，频道里文字消息的附加字段：正文的哪几个字是在 @ 谁（UTF-16 的位置，账号或者全体，最多 100 处），App 照着标出来，并按对方现在的名字显示。提醒谁还是只看标准的 `m.mentions`：发的一方只写 `m.mentions` 里有的人，读的一方不认 `m.mentions` 没有提到的、位置对不上的，正文照样显示 | WP3（频道的消息原样存进存档，发出时由会话层写好交过去）、WP6 | #958 |
 | 2026-12-24 | C2 `Archive` | `core/usir-types/src/archive.rs`：多一种记录 `conversation` 的 `draft/<会话>`（`draft_record`），是还没有发出的草稿，不进备份；`Mutation::DeleteConversation` 把这个会话的草稿一起删掉，内存版、SQLCipher 版和共用的检查都改了 | WP3、WP5 | #958 |

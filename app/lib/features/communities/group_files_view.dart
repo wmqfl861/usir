@@ -326,15 +326,11 @@ class _GroupFilesState extends State<_GroupFiles>
       case FileCommand.person:
         if (file.sender case final sender?) _openPerson(sender);
       case FileCommand.report:
-        await openPage<void>(
+        await reportMessage(
           context,
-          ReportPage(
-            community: _community,
-            subject: ReportedMessage(
-              channel: widget.view.channel,
-              message: file,
-            ),
-          ),
+          community: _community,
+          channel: widget.view.channel,
+          message: file,
         );
       case FileCommand.delete:
         await _delete(file);

@@ -347,7 +347,6 @@ impl Messages {
     /// Looks what the user may do now.
     fn look(&self) {
         let community = self.community();
-        let actions = community.as_ref().map(|view| &view.actions[..]).unwrap_or_default();
         let no_send = self.no_send(community.as_ref());
         let may = May {
             send: no_send.is_none(),
@@ -356,10 +355,19 @@ impl Messages {
                 Some(NoSendReason::CommunityClosing { .. }) => !community.as_ref().is_some_and(is_muted),
                 Some(_) => false,
             },
-            report: actions.contains(&Action::Report),
+            report: community.as_ref().is_some_and(|view| self.may_report_in(view)),
             delete: community.as_ref().is_some_and(manages),
         };
         *lock(&self.may) = may;
+    }
+
+    /// Whether somebody hears of what the user reports in `community`: its
+    /// owner and admins, and the operators once the user is out of it.
+    fn may_report_in(&self, community: &CommunityView) -> bool {
+        match community.state {
+            CommunityState::Member => community.actions.contains(&Action::Report),
+            _ => matches!(*self.known, Known::AtWork { .. }),
+        }
     }
 
     fn may(&self) -> May {
