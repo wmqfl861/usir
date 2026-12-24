@@ -1002,6 +1002,68 @@ mod tests {
         }
     }
 
+    /// The phone knows such a chat from the server alone.
+    #[test]
+    fn a_backup_says_how_far_a_chat_came_that_this_phone_only_found() {
+        use ChatState::{Active, Declined, Incoming, PeerLeft, Requested};
+        let at = Timestamp::from_millis;
+        for here in [Requested, Active, PeerLeft] {
+            for there in [Requested, Incoming, Active, Declined, PeerLeft] {
+                for has_record in [true, false] {
+                    let mut backup = chat(there, registered("key", 2, false), 2);
+                    backup.requested.insert(DeviceKey::new("device"));
+                    (backup.never_server, backup.hide_ip) = (Some(false), Some(true));
+                    let registration = has_record.then(|| registered("key", 1, false));
+                    let (room, peer) = (backup.room_id.clone(), backup.peer.clone());
+                    let mut ours = Chat::found(room, peer, here, registration, at(3), policy(3));
+                    assert_eq!(ours.waits_for_record(), !has_record);
+                    ours.take_in(backup.clone());
+                    assert_eq!((ours.state, &ours.request), (there, &backup.request));
+                    assert_eq!(ours.requested, backup.requested);
+                    assert_eq!((ours.never_server, ours.hide_ip), (Some(false), Some(true)));
+                    assert_eq!(ours.last_activity, at(3));
+                    // The record is there because the user accepted.
+                    assert_eq!(ours.accepted, there == Incoming && has_record, "{here:?} {there:?}");
+                    assert!(!ours.is_found);
+                    // A second time it is a chat like any other.
+                    let known = ours.clone();
+                    ours.take_in(chat(Requested, registered("key", 1, false), 1));
+                    assert_eq!(ours.state, known.state);
+                    assert_eq!(ours.request, known.request);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn where_a_chat_stands_that_is_on_the_server() {
+        use Membership::{Ban, Invite, Join, Leave};
+        let stands = |memberships: &[Membership], own| {
+            let members = memberships.iter().enumerate().map(|(number, membership)| Member {
+                user_id: UserId::new(format!("@peer{number}:hs1.usir.test")),
+                membership: *membership,
+                display_name: None,
+            });
+            state_by(members.collect::<Vec<_>>().iter(), own)
+        };
+        for (memberships, own, expected) in [
+            (&[Join][..], true, ChatState::Active),
+            (&[Join], false, ChatState::Active),
+            (&[Invite], true, ChatState::Requested),
+            // Who started the chat has left it, and only the server can have
+            // it invited.
+            (&[Invite], false, ChatState::PeerLeft),
+            (&[Leave], true, ChatState::PeerLeft),
+            (&[Ban], false, ChatState::PeerLeft),
+            (&[], false, ChatState::PeerLeft),
+            // Nobody knows yet which of them the peer is.
+            (&[Leave, Invite], true, ChatState::Requested),
+            (&[Invite, Join], true, ChatState::Active),
+        ] {
+            assert_eq!(stands(memberships, own), expected, "{memberships:?} {own}");
+        }
+    }
+
     #[test]
     fn a_chat_goes_by_the_latest_settings_that_either_side_told() {
         let at = |state| chat(state, registered("key", 1, false), 1);

@@ -101,6 +101,13 @@
             "membership"
           ]
         },
+        "identity_confirmed": {
+          "description": "true when the user verified the counterpart in person or confirmed this very identity when asked; null when the user only started or accepted the DM. A backup merges registrations by it (backup.md). Written always, and both values are four bytes long: the server sees the length of the ciphertext and does not learn whom the user confirmed. Absent in records of earlier versions, which counts as null.",
+          "enum": [
+            true,
+            null
+          ]
+        },
         "updated_ts": {
           "$ref": "../defs.schema.json#/$defs/ts_ms"
         }

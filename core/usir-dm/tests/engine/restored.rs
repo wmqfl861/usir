@@ -1,0 +1,1172 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! A new phone that has only what the server has. Who the peer of a chat is
+//! says the record that the phone before it sealed there. Where that is gone,
+//! or is not what this account wrote for this room, nothing goes to anybody
+//! before the user says who it is.
+
+use std::collections::BTreeSet;
+use std::sync::Arc;
+use std::time::Duration;
+
+use serde_json::{Value, json};
+use usir_dm::codes;
+use usir_dm::delivery::MSG;
+use usir_dm::engine::{ChatAlert, ChatState, Progress, Registered, WaitsFor};
+use usir_dm::events::{PEER_RECORD, PEER_RECORD_CTX, REQUEST, chat_room};
+use usir_types::archive::{ArchiveRow, ImportSource};
+use usir_types::identity::IdentityProvider;
+use usir_types::matrix::{KeyRule, MatrixGateway};
+use usir_types::{ConversationId, CryptoGateway, ErrorKind, UserId, UsirError};
+
+use crate::network::{Call, Fault};
+use crate::peers::{key_phone, rotate};
+use crate::trust::message;
+use crate::world::{Phone, World, note_of, room_of, said, start, start_with, talking, written};
+
+const SECOND: Duration = Duration::from_secs(1);
+const MINUTE: Duration = Duration::from_secs(60);
+const DAY: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// The user of `old` logs in on a new phone, which has the record key of the
+/// account but no backup, and syncs.
+fn restored(world: &mut World, old: Phone, others: &[&Phone]) -> Phone {
+    let new = world.blank_phone(old, others);
+    world.sync(&new);
+    new
+}
+
+/// What a dishonest server gives for the peer record of a chat.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Harm {
+    /// Nothing.
+    Deleted,
+    /// The record with another character in it.
+    Changed,
+    /// The one of another chat of this account.
+    Moved,
+    /// The one that the peer's account has for the same room.
+    OfThePeer,
+}
+
+impl Harm {
+    const ALL: [Self; 4] = [Self::Deleted, Self::Changed, Self::Moved, Self::OfThePeer];
+
+    /// The server of `phone` does that to the record of `chat`. `another` is
+    /// a chat of the same phone, and `peer` the phone of the peer.
+    fn harm(self, world: &mut World, phone: &Phone, chat: &ConversationId, another: &ConversationId, peer: &Phone) {
+        let record = match self {
+            Self::Deleted => None,
+            Self::Changed => {
+                let mut record = world.server_record(phone, chat).unwrap();
+                let sealed = record["ciphertext"].as_str().unwrap();
+                let first = if sealed.starts_with('A') { "B" } else { "A" };
+                record["ciphertext"] = format!("{first}{}", &sealed[1..]).into();
+                Some(record)
+            }
+            Self::Moved => world.server_record(phone, another),
+            Self::OfThePeer => world.server_record(peer, chat),
+        };
+        put_record(world, &phone.user, chat, record);
+    }
+}
+
+fn put_record(world: &World, user: &UserId, chat: &ConversationId, record: Option<Value>) {
+    let room = room_of(chat);
+    world
+        .server
+        .set_room_account_data(user, &room, PEER_RECORD, record)
+        .unwrap();
+}
+
+/// Seals `record` as the phone does it for the room of `chat`.
+fn seal(world: &mut World, phone: &Phone, chat: &ConversationId, record: Value) -> Value {
+    let (identity, room) = (phone.identity.clone(), room_of(chat));
+    world.call(async move { identity.seal(PEER_RECORD_CTX, &room, &record).await.unwrap() })
+}
+
+fn alerts(phone: &Phone, chat: &ConversationId) -> Vec<ChatAlert> {
+    phone.view(chat).expect("the chat").alerts
+}
+
+/// Nothing left the phone for the chat since the last time, and nobody gets a
+/// room key.
+#[track_caller]
+fn assert_silent(phone: &Phone, chat: &ConversationId) {
+    let room = room_of(chat);
+    let is_there = |(_, content): &(String, Value)| content["room_id"] == room.as_str();
+    let told: Vec<_> = phone.network.take_to_devices().into_iter().filter(is_there).collect();
+    assert_eq!(told, []);
+    let posts = phone.network.take_posts().into_iter();
+    assert_eq!(posts.filter(|(posted, _)| *posted == room).collect::<Vec<_>>(), []);
+    assert_eq!(phone.client().key_rule(&room), None);
+}
+
+#[test]
+fn chats_go_on_by_their_records() {
+    // Either of the two can be the one that asked.
+    for has_asked in [true, false] {
+        let mut world = World::new();
+        let (alice, bob) = (world.phone("alice"), world.phone("bob"));
+        let chat = match has_asked {
+            true => world.chat(&alice, &bob),
+            false => world.chat(&bob, &alice),
+        };
+        let registered = world.registered(&alice, &chat);
+        let record = world.server_record(&alice, &chat);
+        let alice = restored(&mut world, alice, &[&bob]);
+        let view = alice.view(&chat).unwrap();
+        assert_eq!(view.peer.as_ref(), Some(&bob.user));
+        assert_eq!((view.state, view.alerts), (ChatState::Active, Vec::new()));
+        assert_eq!(world.registered(&alice, &chat), registered);
+
+        world.send(&alice, &chat, "I have a new phone").unwrap();
+        world.sync(&bob);
+        world.send(&bob, &chat, "So I see").unwrap();
+        world.pass(MINUTE);
+        world.sync_all(&[&alice, &bob]);
+        let talk = said(&[("alice", "I have a new phone"), ("bob", "So I see")]);
+        for phone in [&alice, &bob] {
+            assert_eq!(world.messages(phone, &chat), talk);
+            assert_eq!(world.progress(phone, &chat), []);
+        }
+        assert_eq!(world.server_record(&alice, &chat), record, "there was nothing to write");
+    }
+}
+
+#[test]
+fn every_chat_comes_back_as_far_as_it_came() {
+    let mut world = World::new();
+    let alice = world.phone("alice");
+    let names = ["bob", "carol", "dave", "erin", "frank"];
+    let others = names.map(|name| world.phone(name));
+    let [bob, carol, dave, erin, frank] = &others;
+    // Bob has not answered yet, Carol declined, and Dave left. Erin deleted
+    // the chat that Alice asked for, and Frank waits for an answer of hers.
+    let asked = world.request(&alice, bob);
+    let declined = world.request(&alice, carol);
+    world.decline(carol, &declined).unwrap();
+    let left = world.chat(dave, &alice);
+    world.delete(dave, &left).unwrap();
+    let over = world.chat(&alice, erin);
+    world.delete(erin, &over).unwrap();
+    let waits = world.start(frank, start_with(&alice.user, "It is Frank")).unwrap();
+    world.sync_all(&[bob, carol, dave, erin, frank, &alice]);
+
+    let alice = restored(&mut world, alice, &others.each_ref());
+    let expected = [
+        (&asked, ChatState::Requested),
+        (&declined, ChatState::PeerLeft),
+        (&left, ChatState::PeerLeft),
+        (&over, ChatState::PeerLeft),
+    ];
+    for (chat, state) in expected {
+        assert_eq!(alice.state(chat), Some(state), "{chat}");
+        assert_eq!(alerts(&alice, chat), [], "{chat}");
+        assert_eq!(world.messages(&alice, chat), []);
+    }
+    // What Frank asked goes to the new phone as well.
+    world.sync_all(&[frank, &alice]);
+    assert_eq!(alice.state(&waits), Some(ChatState::Incoming));
+    assert_eq!(note_of(&alice.view(&waits).unwrap()), Some("It is Frank"));
+    assert_eq!(alice.chats().len(), 5);
+
+    // Bob can still accept.
+    world.accept(bob, &asked).unwrap();
+    world.sync(&alice);
+    assert_eq!(alice.state(&asked), Some(ChatState::Active));
+    world.send(&alice, &asked, "There you are").unwrap();
+    world.sync(bob);
+    assert_eq!(world.messages(bob, &asked), said(&[("alice", "There you are")]));
+}
+
+#[test]
+fn an_identity_that_the_record_does_not_name_gets_nothing() {
+    for has_asked in [true, false] {
+        let mut world = World::new();
+        let (alice, bob) = (world.phone("alice"), world.phone("bob"));
+        let chat = match has_asked {
+            true => world.chat(&alice, &bob),
+            false => world.chat(&bob, &alice),
+        };
+        let genuine = world.master_key(&bob.user);
+        let impostor = Arc::new(world.server.replace_identity(&bob.user).unwrap());
+        let alice = restored(&mut world, alice, &[]);
+        assert_eq!(alerts(&alice, &chat), [ChatAlert::IdentityChanged]);
+        world.send(&alice, &chat, "Are you there?").unwrap();
+        world.write(&impostor, &chat, &alice.user, MSG, message("I am Bob", 1));
+        world.sync(&alice);
+        world.pass(DAY);
+        world.sync(&alice);
+        assert_eq!(alice.network.take_posts(), []);
+        assert_eq!(alice.network.take_to_devices(), []);
+        assert_eq!(world.progress(&alice, &chat), [Progress::Waits(WaitsFor::PeerIdentity)]);
+        assert_eq!(world.messages(&alice, &chat), said(&[("alice", "Are you there?")]));
+        let rule = KeyRule::Direct {
+            peer: bob.user.clone(),
+            master_key: genuine.clone(),
+        };
+        assert_eq!(alice.client().key_rule(&room_of(&chat)), Some(rule));
+        assert_eq!(world.registered(&alice, &chat), Some(genuine));
+    }
+}
+
+#[test]
+fn without_its_record_a_chat_does_nothing_before_the_user_confirmed_the_peer() {
+    for (harm, has_asked) in Harm::ALL.into_iter().flat_map(|harm| [(harm, true), (harm, false)]) {
+        let mut world = World::new();
+        let (alice, bob, carol) = (world.phone("alice"), world.phone("bob"), world.phone("carol"));
+        let chat = match has_asked {
+            true => world.chat(&alice, &bob),
+            false => world.chat(&bob, &alice),
+        };
+        let another = world.chat(&alice, &carol);
+        world.set_never_server(&bob, &chat, Some(false)).unwrap();
+        harm.harm(&mut world, &alice, &chat, &another, &bob);
+        let harmed = world.server_record(&alice, &chat);
+
+        let alice = restored(&mut world, alice, &[&bob, &carol]);
+        assert_eq!(alerts(&alice, &another), [], "the record of that one is fine");
+        let view = alice.view(&chat).unwrap();
+        assert_eq!(view.peer.as_ref(), Some(&bob.user), "{harm:?}");
+        assert_eq!(view.alerts, [ChatAlert::PeerUnconfirmed], "{harm:?}");
+        assert_eq!(view.state, ChatState::Active);
+        world.send(&alice, &chat, "Are you there?").unwrap();
+        world.sync(&bob);
+        world.send(&bob, &chat, "Where have you been?").unwrap();
+        world.sync(&alice);
+        world.pass(DAY);
+        world.sync(&alice);
+        assert_silent(&alice, &chat);
+        assert_eq!(world.progress(&alice, &chat), [Progress::Waits(WaitsFor::PeerIdentity)]);
+        assert_eq!(world.messages(&alice, &chat), said(&[("alice", "Are you there?")]));
+        assert_eq!(world.messages(&bob, &chat), said(&[("bob", "Where have you been?")]));
+        assert_eq!(world.server_record(&alice, &chat), harmed);
+        assert_eq!(world.registered(&alice, &chat), None);
+
+        world.confirm(&alice, &bob.user);
+        world.pass(MINUTE);
+        world.sync_all(&[&bob, &alice]);
+        world.pass(MINUTE);
+        world.sync_all(&[&bob, &alice]);
+        assert_eq!(alerts(&alice, &chat), []);
+        for phone in [&alice, &bob] {
+            let mut talk = world.messages(phone, &chat);
+            talk.sort();
+            let both = [("alice", "Are you there?"), ("bob", "Where have you been?")];
+            assert_eq!(talk, said(&both), "{harm:?}");
+            assert_eq!(world.progress(phone, &chat), []);
+        }
+        let genuine = world.master_key(&bob.user);
+        assert_eq!(world.registered(&alice, &chat), Some(genuine.clone()));
+        let record = world.peer_record(&alice, &chat).unwrap();
+        assert_eq!(record["peer_master_key"], written(&genuine));
+        assert_eq!(record["source"], "confirmed");
+    }
+}
+
+/// The server learns nothing but that a phone of this account reads what
+/// belongs to the account, and asks for the peer once.
+#[test]
+fn a_chat_without_its_record_asks_the_server_for_nothing_else() {
+    let (mut world, alice, bob, chat) = talking();
+    world.send(&bob, &chat, "Hello").unwrap();
+    put_record(&world, &alice.user, &chat, None);
+    let mut alice = restored(&mut world, alice, &[&bob]);
+    let mut calls = alice.network.take_calls();
+    calls.sort();
+    let expected = [Call::CheckContact, Call::CompleteMembers, Call::ReadRecord];
+    assert_eq!(calls, expected);
+    world.send(&bob, &chat, "Are you there?").unwrap();
+    world.sync(&alice);
+    let _open = world.show(&alice, &chat);
+    world.mark_read(&alice, &chat).unwrap();
+    world.pass(MINUTE);
+    assert_eq!(alice.network.take_calls(), []);
+    // The record may be there again.
+    world.restart(&mut alice);
+    world.pass(MINUTE);
+    assert_eq!(alice.network.take_calls(), [Call::ReadRecord]);
+    assert_silent(&alice, &chat);
+}
+
+#[test]
+fn every_new_phone_asks_until_the_user_confirmed_the_peer() {
+    for harm in Harm::ALL {
+        let (mut world, alice, bob, chat) = talking();
+        let carol = world.phone("carol");
+        let another = world.chat(&alice, &carol);
+        harm.harm(&mut world, &alice, &chat, &another, &bob);
+        let mut alice = restored(&mut world, alice, &[]);
+        assert_eq!(alerts(&alice, &chat), [ChatAlert::PeerUnconfirmed]);
+        world.restart(&mut alice);
+        assert_eq!(alerts(&alice, &chat), [ChatAlert::PeerUnconfirmed]);
+
+        let mut alice = restored(&mut world, alice, &[]);
+        assert_eq!(alerts(&alice, &chat), [ChatAlert::PeerUnconfirmed], "{harm:?}");
+        world.pass(DAY);
+        world.restart(&mut alice);
+        assert_eq!(alerts(&alice, &chat), [ChatAlert::PeerUnconfirmed]);
+        world.confirm(&alice, &bob.user);
+        assert_eq!(alerts(&alice, &chat), []);
+
+        let alice = restored(&mut world, alice, &[]);
+        assert_eq!(alerts(&alice, &chat), [], "{harm:?}");
+        assert_eq!(world.registered(&alice, &chat), Some(world.master_key(&bob.user)));
+    }
+}
+
+/// The operator of a server adds an account to the room of `chat`, which
+/// calls itself like Bob.
+fn add_mallory(world: &mut World, chat: &ConversationId) -> UserId {
+    let user = world.device("mallory").session().unwrap().user_id;
+    world.server.set_global_name(&user, Some("Bob")).unwrap();
+    world.server.force_join(&room_of(chat), &user).unwrap();
+    user
+}
+
+fn others(phone: &Phone, chat: &ConversationId) -> BTreeSet<UserId> {
+    let others = phone.view(chat).expect("the chat").others;
+    others.into_iter().map(|other| other.user_id).collect()
+}
+
+#[test]
+fn with_several_others_in_a_room_of_this_account_the_user_says_who_the_peer_is() {
+    let (mut world, alice, bob, chat) = talking();
+    let mallory = add_mallory(&mut world, &chat);
+    let carol = world.phone("carol");
+    put_record(&world, &alice.user, &chat, None);
+    let mut alice = restored(&mut world, alice, &[&bob]);
+    let both = BTreeSet::from([bob.user.clone(), mallory.clone()]);
+    alice.network.take_calls();
+    for _ in 0..2 {
+        let view = alice.view(&chat).unwrap();
+        assert_eq!((view.peer, view.state), (None, ChatState::Active));
+        assert_eq!(view.alerts, [ChatAlert::PeerChoiceNeeded]);
+        assert_eq!(others(&alice, &chat), both);
+        world.send(&alice, &chat, "Are you there?").unwrap();
+        world.sync(&bob);
+        world.send(&bob, &chat, "Where have you been?").unwrap();
+        world.sync(&alice);
+        world.pass(DAY);
+        assert_silent(&alice, &chat);
+        assert!(!alice.network.take_calls().contains(&Call::CheckContact));
+        for progress in world.progress(&alice, &chat) {
+            assert_eq!(progress, Progress::Waits(WaitsFor::PeerIdentity));
+        }
+        world.restart(&mut alice);
+    }
+
+    // Nobody but one of the two.
+    for user in [&alice.user, &carol.user] {
+        let error = world.choose(&alice, &chat, user).unwrap_err();
+        assert_eq!(error.kind, ErrorKind::NotFound);
+    }
+    assert_eq!(alerts(&alice, &chat), [ChatAlert::PeerChoiceNeeded]);
+    world.choose(&alice, &chat, &bob.user).unwrap();
+    let view = alice.view(&chat).unwrap();
+    assert_eq!(view.peer.as_ref(), Some(&bob.user));
+    assert_eq!(view.alerts, [ChatAlert::ExtraAccount]);
+    assert_eq!(others(&alice, &chat), BTreeSet::from([mallory]));
+    let error = world.choose(&alice, &chat, &bob.user).unwrap_err();
+    assert_eq!(error.code, codes::WRONG_STATE);
+    let registered = world.master_key(&bob.user);
+    let rule = KeyRule::Direct {
+        peer: bob.user.clone(),
+        master_key: registered.clone(),
+    };
+    assert_eq!(alice.client().key_rule(&room_of(&chat)), Some(rule));
+    world.pass(MINUTE);
+    world.sync_all(&[&bob, &alice]);
+    world.pass(MINUTE);
+    world.sync_all(&[&bob, &alice]);
+    for phone in [&alice, &bob] {
+        assert_eq!(world.messages(phone, &chat).len(), 4);
+        assert_eq!(world.progress(phone, &chat), []);
+    }
+
+    // The next phone knows it.
+    let alice = restored(&mut world, alice, &[&bob]);
+    assert_eq!(alerts(&alice, &chat), [ChatAlert::ExtraAccount]);
+    assert_eq!(world.registered(&alice, &chat), Some(registered));
+}
+
+#[test]
+fn in_a_room_of_another_account_only_that_one_can_be_the_peer() {
+    for has_left in [false, true] {
+        let mut world = World::new();
+        let (alice, bob) = (world.phone("alice"), world.phone("bob"));
+        let chat = world.chat(&bob, &alice);
+        let mallory = add_mallory(&mut world, &chat);
+        put_record(&world, &alice.user, &chat, None);
+        if has_left {
+            world.delete(&bob, &chat).unwrap();
+        }
+        let alice = restored(&mut world, alice, &[&bob]);
+        let view = alice.view(&chat).unwrap();
+        assert_eq!(view.peer.as_ref(), Some(&bob.user));
+        assert_eq!(view.alerts, [ChatAlert::ExtraAccount, ChatAlert::PeerUnconfirmed]);
+        let state = if has_left {
+            ChatState::PeerLeft
+        } else {
+            ChatState::Active
+        };
+        assert_eq!(view.state, state);
+        for user in [&bob.user, &mallory] {
+            let error = world.choose(&alice, &chat, user).unwrap_err();
+            assert_eq!(error.code, codes::WRONG_STATE);
+        }
+        // The page on which the user confirms him looks him up.
+        world.check_elsewhere(&alice, &bob.user);
+        world.confirm(&alice, &bob.user);
+        assert_eq!(alerts(&alice, &chat), [ChatAlert::ExtraAccount]);
+        assert_eq!(world.registered(&alice, &chat), Some(world.master_key(&bob.user)));
+    }
+}
+
+#[test]
+fn the_peer_that_the_user_chooses_may_have_left_and_must_have_an_identity() {
+    let (mut world, alice, bob, chat) = talking();
+    let mallory = add_mallory(&mut world, &chat);
+    let server = world.server.clone();
+    let nobody = world.call(async move { server.logged_in_client("nobody").await });
+    let nobody = nobody.session().unwrap().user_id;
+    world.server.force_join(&room_of(&chat), &nobody).unwrap();
+    world.delete(&bob, &chat).unwrap();
+    put_record(&world, &alice.user, &chat, None);
+    let alice = restored(&mut world, alice, &[]);
+    let all = BTreeSet::from([bob.user.clone(), mallory.clone(), nobody.clone()]);
+    assert_eq!(others(&alice, &chat), all);
+    let error = world.choose(&alice, &chat, &nobody).unwrap_err();
+    assert_eq!(error.code, codes::PEER_UNAVAILABLE);
+    let refused = Fault::Refused(UsirError::network("no way there"));
+    alice.network.fault(Call::CheckContact, refused.clone());
+    let error = world.choose(&alice, &chat, &bob.user).unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Network);
+    alice.network.clear_faults();
+    assert_eq!(alerts(&alice, &chat), [ChatAlert::PeerChoiceNeeded]);
+
+    world.choose(&alice, &chat, &bob.user).unwrap();
+    let view = alice.view(&chat).unwrap();
+    assert_eq!((view.peer.as_ref(), view.state), (Some(&bob.user), ChatState::PeerLeft));
+    assert_eq!(view.alerts, [ChatAlert::ExtraAccount]);
+    assert_eq!(others(&alice, &chat), BTreeSet::from([mallory, nobody]));
+}
+
+#[test]
+fn chats_show_once_the_record_key_is_there() {
+    let mut world = World::new();
+    let (alice, bob, carol) = (world.phone("alice"), world.phone("bob"), world.phone("carol"));
+    let chats = [(world.chat(&alice, &bob), &bob), (world.chat(&carol, &alice), &carol)];
+    let mut alice = world.locked_phone(alice, &[&bob, &carol]);
+    world.sync(&alice);
+    for _ in 0..2 {
+        assert_eq!(alice.chats(), []);
+        assert_eq!(world.kept(&alice, "found/").len(), 2);
+        for (_, peer) in &chats {
+            // Nobody can say yet which identity the user knows.
+            assert_eq!(world.goes_by(&alice, &peer.user), Registered::Lost);
+            let error = world.start(&alice, start(&peer.user)).unwrap_err();
+            assert_eq!(error.code, codes::IDENTITY_UNCONFIRMED);
+        }
+        world.pass(DAY);
+        world.restart(&mut alice);
+    }
+    world.give_record_key(&alice);
+    for (chat, peer) in &chats {
+        assert_eq!(alerts(&alice, chat), []);
+        assert_eq!(world.registered(&alice, chat), Some(world.master_key(&peer.user)));
+        assert_eq!(world.start(&alice, start(&peer.user)).as_ref(), Ok(chat));
+    }
+    assert_eq!(world.kept(&alice, "found/"), Vec::<String>::new());
+}
+
+/// The record that opens says whom the phone before went by. What no phone of
+/// this account can have confirmed counts as little as no record.
+#[test]
+fn a_record_that_cannot_be_right_does_not_count() {
+    let changes: [(&str, fn(&mut Value, &str)); 4] = [
+        ("somebody who did not start the chat", |record, mallory| {
+            record["peer"] = mallory.into();
+        }),
+        ("the user", |record, _| record["peer"] = "@alice:hs1.usir.test".into()),
+        ("nobody confirmed it", |record, _| {
+            record["source"] = "membership".into()
+        }),
+        ("no key", |record, _| record["peer_master_key"] = "key".into()),
+    ];
+    for (what, change) in changes {
+        let mut world = World::new();
+        let (alice, bob) = (world.phone("alice"), world.phone("bob"));
+        let chat = world.chat(&bob, &alice);
+        let mallory = add_mallory(&mut world, &chat);
+        let mut record = world.peer_record(&alice, &chat).unwrap();
+        change(&mut record, mallory.as_str());
+        let sealed = seal(&mut world, &alice, &chat, record);
+        put_record(&world, &alice.user, &chat, Some(sealed));
+        let alice = restored(&mut world, alice, &[&bob]);
+        assert_eq!(alice.view(&chat).unwrap().peer.as_ref(), Some(&bob.user), "{what}");
+        let expected = [ChatAlert::ExtraAccount, ChatAlert::PeerUnconfirmed];
+        assert_eq!(alerts(&alice, &chat), expected, "{what}");
+        world.confirm(&alice, &bob.user);
+        let record = world.peer_record(&alice, &chat).unwrap();
+        assert_eq!(record["peer"], bob.user.as_str(), "{what}");
+        assert_eq!(record["source"], "confirmed", "{what}");
+    }
+}
+
+#[test]
+fn what_a_newer_app_wrote_stays() {
+    for in_the_record in [true, false] {
+        let (mut world, alice, bob, chat) = talking();
+        let newer = if in_the_record {
+            let mut record = world.peer_record(&alice, &chat).unwrap();
+            record["v"] = 2.into();
+            seal(&mut world, &alice, &chat, record)
+        } else {
+            let mut sealed = world.server_record(&alice, &chat).unwrap();
+            sealed["v"] = 2.into();
+            sealed["format"] = "usir-sealed-v2".into();
+            sealed
+        };
+        put_record(&world, &alice.user, &chat, Some(newer.clone()));
+        let alice = restored(&mut world, alice, &[&bob]);
+        assert_eq!(alerts(&alice, &chat), [ChatAlert::PeerUnconfirmed]);
+        world.confirm(&alice, &bob.user);
+        world.pass(DAY);
+        assert_eq!(alerts(&alice, &chat), []);
+        assert_eq!(world.server_record(&alice, &chat), Some(newer));
+
+        // So the next phone asks as well.
+        let alice = restored(&mut world, alice, &[&bob]);
+        assert_eq!(alerts(&alice, &chat), [ChatAlert::PeerUnconfirmed]);
+    }
+}
+
+#[test]
+fn after_a_reset_of_the_encryption_the_user_confirms_every_peer() {
+    let mut world = World::new();
+    let (alice, bob, carol) = (world.phone("alice"), world.phone("bob"), world.phone("carol"));
+    let chats = [(world.chat(&alice, &bob), &bob), (world.chat(&carol, &alice), &carol)];
+    let before = chats.each_ref().map(|(chat, _)| world.server_record(&alice, chat));
+    // The user has nothing any more that opens the secret storage.
+    let mut alice = world.locked_phone(alice, &[]);
+    world.sync(&alice);
+    assert_eq!(alice.chats(), []);
+    world.start_over(&alice);
+    for (chat, peer) in &chats {
+        assert_eq!(alerts(&alice, chat), [ChatAlert::PeerUnconfirmed]);
+        assert_eq!(alice.view(chat).unwrap().peer.as_ref(), Some(&peer.user));
+    }
+    world.pass(DAY);
+    world.restart(&mut alice);
+    let now = chats.each_ref().map(|(chat, _)| world.server_record(&alice, chat));
+    assert_eq!(now, before, "there is nothing to write yet");
+    for (chat, peer) in &chats {
+        world.confirm(&alice, &peer.user);
+        assert_eq!(alerts(&alice, chat), []);
+        let record = world.peer_record(&alice, chat).unwrap();
+        assert_eq!(record["peer_master_key"], written(&world.master_key(&peer.user)));
+    }
+    let alice = restored(&mut world, alice, &[]);
+    for (chat, _) in &chats {
+        assert_eq!(alerts(&alice, chat), []);
+    }
+}
+
+/// Without a record key there are no records.
+#[test]
+fn a_chat_from_before_the_first_record_key_gets_its_record_once_the_peer_is_confirmed() {
+    let mut world = World::new();
+    let alice = world.device("alice");
+    let alice = world.phone_without_record_key(alice);
+    let bob = world.phone("bob");
+    let chat = world.chat(&alice, &bob);
+    assert_eq!(world.server_record(&alice, &chat), None);
+    let alice = world.locked_phone(alice, &[&bob]);
+    world.sync(&alice);
+    assert_eq!(alice.chats(), [], "there may be a record");
+    world.set_up_record_key(&alice);
+    assert_eq!(alerts(&alice, &chat), [ChatAlert::PeerUnconfirmed]);
+    assert_eq!(world.server_record(&alice, &chat), None);
+    world.confirm(&alice, &bob.user);
+    let record = world.peer_record(&alice, &chat).unwrap();
+    assert_eq!(record["peer_master_key"], written(&world.master_key(&bob.user)));
+}
+
+/// The account has nowhere to keep a record key, so nobody has to wait for
+/// one.
+#[test]
+fn without_recovery_the_chats_show_at_once_and_get_their_records_later() {
+    let mut world = World::new();
+    let bob = world.phone("bob");
+    let server = world.server.clone();
+    let first = world.call(async move {
+        let first = server.logged_in_client("alice").await;
+        first.bootstrap_cross_signing().await.unwrap();
+        Arc::new(first)
+    });
+    let alice = world.phone_without_record_key(first);
+    let chat = world.chat(&alice, &bob);
+    world.log_out(&alice.client());
+    let server = world.server.clone();
+    let new = world.call(async move { Arc::new(server.logged_in_client("alice").await) });
+    world.reset_identity(&new);
+    let alice = world.phone_without_record_key(new);
+    world.sync(&alice);
+    assert_eq!(alerts(&alice, &chat), [ChatAlert::PeerUnconfirmed]);
+    world.confirm(&alice, &bob.user);
+    world.pass(DAY);
+    assert_eq!(alerts(&alice, &chat), []);
+    assert_eq!(world.server_record(&alice, &chat), None);
+    world.start_over(&alice);
+    let record = world.peer_record(&alice, &chat).unwrap();
+    assert_eq!(record["peer_master_key"], written(&world.master_key(&bob.user)));
+}
+
+#[test]
+fn what_a_sync_brought_counts_also_when_the_phone_could_not_keep_it() {
+    let (mut world, alice, bob, chat) = talking();
+    let mut alice = world.blank_phone(alice, &[&bob]);
+    alice.disk.set_full(true);
+    world.sync(&alice);
+    assert_eq!(alice.chats(), []);
+    world.restart(&mut alice);
+    assert_eq!(alice.chats(), []);
+    alice.disk.set_full(false);
+    world.restart(&mut alice);
+    world.sync(&alice);
+    assert_eq!(alerts(&alice, &chat), []);
+    assert_eq!(world.registered(&alice, &chat), Some(world.master_key(&bob.user)));
+}
+
+/// The server alone says that this account joined.
+#[test]
+fn a_phone_in_use_takes_in_no_room_without_a_record() {
+    let (mut world, mut alice, bob, chat) = talking();
+    let mallory = world.device("mallory");
+    let room = world.invite(&mallory, &alice.user);
+    world.server.force_join(&room, &alice.user).unwrap();
+    let another = ConversationId::new(format!("dm/{room}"));
+    // Neither what is no record nor the one of another chat makes it one.
+    for record in [Some(json!({ "v": 1 })), world.server_record(&alice, &chat), None] {
+        put_record(&world, &alice.user, &another, record);
+        world.sync(&alice);
+        world.restart(&mut alice);
+        world.pass(DAY);
+        assert_eq!(alice.view(&another), None);
+        assert_eq!(world.kept(&alice, "found/"), Vec::<String>::new());
+    }
+    assert_eq!(alice.chats().len(), 1);
+    world.send(&bob, &chat, "Hello").unwrap();
+    world.sync(&alice);
+    assert_eq!(world.messages(&alice, &chat), said(&[("bob", "Hello")]));
+}
+
+/// The user goes on with the old phone until the move is over.
+#[test]
+fn a_chat_that_the_old_phone_took_in_during_the_move_comes_with_its_record() {
+    let mut world = World::new();
+    let (alice, bob, carol) = (world.phone("alice"), world.phone("bob"), world.phone("carol"));
+    let new = world.second_device(&alice.client());
+    let new = world.phone_on(new);
+    world.sync(&new);
+    let chats = [(world.chat(&alice, &bob), &bob), (world.chat(&carol, &alice), &carol)];
+    world.sync(&new);
+    for (chat, peer) in &chats {
+        let view = new.view(chat).unwrap();
+        assert_eq!((view.peer.as_ref(), view.state), (Some(&peer.user), ChatState::Active));
+        assert_eq!(view.alerts, []);
+        assert_eq!(world.registered(&new, chat), Some(world.master_key(&peer.user)));
+    }
+}
+
+/// This phone knows neither the note of the request nor the community that
+/// it named.
+#[test]
+fn a_request_of_the_phone_before_does_not_go_again() {
+    let mut world = World::new();
+    let (alice, bob) = (world.phone("alice"), world.phone("bob"));
+    let chat = world.start(&alice, start_with(&bob.user, "It is Alice")).unwrap();
+    world.sync(&bob);
+    let mut alice = restored(&mut world, alice, &[&bob]);
+    assert_eq!(alice.state(&chat), Some(ChatState::Requested));
+    alice.network.take_to_devices();
+    for _ in 0..3 {
+        world.sync_all(&[&bob, &alice]);
+        world.pass(DAY);
+        world.restart(&mut alice);
+        let requests = alice.network.take_to_devices().into_iter();
+        assert_eq!(requests.filter(|(kind, _)| kind == REQUEST).count(), 0);
+    }
+    assert_eq!(note_of(&bob.view(&chat).unwrap()), Some("It is Alice"));
+    world.accept(&bob, &chat).unwrap();
+    world.sync(&alice);
+    assert_eq!(alice.state(&chat), Some(ChatState::Active));
+}
+
+/// A room of another kind that has the marker of a direct chat, and one that
+/// the server shows with another creator than its ID proves.
+#[test]
+fn what_only_looks_like_a_chat_stays_out() {
+    let mut world = World::new();
+    let (alice, bob) = (world.phone("alice"), world.phone("bob"));
+    let mallory = world.device("mallory");
+    for (field, content) in [("type", json!("m.space")), ("org.usir.origin", json!({}))] {
+        let mut room = chat_room(&alice.user);
+        room.creation_content.insert(field.to_owned(), content);
+        let mallory = mallory.clone();
+        let room = world.call(async move { mallory.create_room(room).await.unwrap() });
+        world.server.force_join(&room, &alice.user).unwrap();
+    }
+    let made_up = world.invite(&mallory, &alice.user);
+    world.server.force_join(&made_up, &alice.user).unwrap();
+    world
+        .server
+        .show_creation(&made_up, &bob.user, json!({ "room_version": "12" }))
+        .unwrap();
+    let mut alice = restored(&mut world, alice, &[]);
+    for _ in 0..2 {
+        assert_eq!(alice.chats(), []);
+        assert_eq!(world.kept(&alice, "found/"), Vec::<String>::new());
+        world.restart(&mut alice);
+    }
+}
+
+#[test]
+fn a_deleted_chat_leaves_the_question_who_the_peer_is() {
+    let (mut world, alice, bob, chat) = talking();
+    put_record(&world, &alice.user, &chat, None);
+    let mut alice = restored(&mut world, alice, &[&bob]);
+    world.delete(&alice, &chat).unwrap();
+    assert_eq!(alice.chats(), []);
+    for _ in 0..2 {
+        assert_eq!(world.goes_by(&alice, &bob.user), Registered::Lost);
+        let error = world.start(&alice, start(&bob.user)).unwrap_err();
+        assert_eq!(error.code, codes::IDENTITY_UNCONFIRMED);
+        world.restart(&mut alice);
+    }
+    world.confirm(&alice, &bob.user);
+    let new = world.start(&alice, start(&bob.user)).unwrap();
+    assert_ne!(new, chat);
+    assert_eq!(alerts(&alice, &new), []);
+}
+
+#[test]
+fn a_request_of_a_peer_that_nobody_confirmed_waits_for_that_too() {
+    let (mut world, alice, bob, chat) = talking();
+    put_record(&world, &alice.user, &chat, None);
+    let alice = restored(&mut world, alice, &[&bob]);
+    // Bob has deleted the chat, and asks for a new one.
+    world.delete(&bob, &chat).unwrap();
+    let asked = world.request(&bob, &alice);
+    assert_eq!(alice.state(&chat), Some(ChatState::PeerLeft));
+    let error = world.accept(&alice, &asked).unwrap_err();
+    assert_eq!(error.code, codes::IDENTITY_UNCONFIRMED);
+    world.confirm(&alice, &bob.user);
+    world.accept(&alice, &asked).unwrap();
+    for chat in [&chat, &asked] {
+        assert_eq!(alerts(&alice, chat), []);
+    }
+}
+
+/// Another chat knows the identity of the account, and not that this is the
+/// account that the user had this chat with.
+#[test]
+fn a_chat_without_its_record_asks_although_another_one_knows_the_account() {
+    for swapped in [false, true] {
+        let (mut world, alice, bob, known) = talking();
+        world.delete(&bob, &known).unwrap();
+        world.sync(&alice);
+        let lost = world.chat(&bob, &alice);
+        let genuine = world.master_key(&bob.user);
+        put_record(&world, &alice.user, &lost, None);
+        if swapped {
+            world.server.replace_identity(&bob.user).unwrap();
+        }
+        let alice = restored(&mut world, alice, &[]);
+        assert_eq!(alice.state(&known), Some(ChatState::PeerLeft));
+        assert_eq!(alice.state(&lost), Some(ChatState::Active));
+        assert_eq!(world.registered(&alice, &known), Some(genuine));
+        let expected = if swapped {
+            vec![ChatAlert::IdentityChanged]
+        } else {
+            vec![]
+        };
+        assert_eq!(alerts(&alice, &known), expected);
+        assert_eq!(alerts(&alice, &lost), [ChatAlert::PeerUnconfirmed]);
+        assert_eq!(world.goes_by(&alice, &bob.user), Registered::Lost);
+
+        world.confirm(&alice, &bob.user);
+        let shown = world.master_key(&bob.user);
+        assert_eq!(world.goes_by(&alice, &bob.user), Registered::Key(shown.clone()));
+        for chat in [&known, &lost] {
+            assert_eq!(alerts(&alice, chat), []);
+            assert_eq!(world.registered(&alice, chat), Some(shown.clone()));
+            let record = world.peer_record(&alice, chat).unwrap();
+            assert_eq!(record["peer_master_key"], written(&shown));
+        }
+    }
+}
+
+/// The provider says it once, when nobody may be listening.
+#[test]
+fn records_follow_a_record_key_that_changed_while_the_app_was_closed() {
+    let mut world = World::new();
+    let (mut alice, bob, carol) = (world.phone("alice"), world.phone("bob"), world.phone("carol"));
+    let chats = [(world.chat(&alice, &bob), &bob), (world.chat(&carol, &alice), &carol)];
+    let before = chats
+        .each_ref()
+        .map(|(chat, _)| world.server_record(&alice, chat).unwrap());
+    world.close(&mut alice);
+    world.start_over(&alice);
+    world.pass(DAY);
+    world.open(&mut alice);
+    let after = chats
+        .each_ref()
+        .map(|(chat, _)| world.server_record(&alice, chat).unwrap());
+    for (before, after) in before.iter().zip(&after) {
+        assert_ne!(before["kid"], after["kid"]);
+    }
+    for (chat, peer) in &chats {
+        let record = world.peer_record(&alice, chat).unwrap();
+        assert_eq!(record["peer_master_key"], written(&world.master_key(&peer.user)));
+    }
+    // Once is enough.
+    world.pass(DAY);
+    alice.network.take_calls();
+    world.restart(&mut alice);
+    assert!(!alice.network.take_calls().contains(&Call::WriteRecord));
+}
+
+/// The server shows records that another key sealed, or a newer app.
+#[test]
+fn a_phone_in_use_leaves_a_record_that_it_cannot_open() {
+    for is_newer in [true, false] {
+        let (mut world, alice, bob, chat) = talking();
+        let there = if is_newer {
+            let mut sealed = world.server_record(&alice, &chat).unwrap();
+            sealed["v"] = 2.into();
+            sealed
+        } else {
+            // One of an earlier key of the account, as far as anyone can say.
+            world.server_record(&bob, &chat).unwrap()
+        };
+        put_record(&world, &alice.user, &chat, Some(there.clone()));
+        world.reset_identity(&bob.client());
+        world.sync(&alice);
+        world.pass(DAY);
+        assert_eq!(alerts(&alice, &chat), [ChatAlert::IdentityChanged]);
+        world.confirm(&alice, &bob.user);
+        world.pass(DAY);
+        assert_eq!(world.registered(&alice, &chat), Some(world.master_key(&bob.user)));
+        assert_eq!(world.server_record(&alice, &chat), Some(there));
+    }
+}
+
+#[test]
+fn both_can_have_new_phones_at_once() {
+    let (mut world, alice, bob, chat) = talking();
+    let alice = world.blank_phone(alice, &[]);
+    let bob = world.blank_phone(bob, &[&alice]);
+    world.sync_all(&[&alice, &bob]);
+    world.send(&alice, &chat, "Hello").unwrap();
+    world.sync(&bob);
+    world.send(&bob, &chat, "Hello Alice").unwrap();
+    world.pass(MINUTE);
+    world.sync_all(&[&alice, &bob]);
+    for phone in [&alice, &bob] {
+        assert_eq!(alerts(phone, &chat), []);
+        assert_eq!(world.progress(phone, &chat), []);
+        let talk = said(&[("alice", "Hello"), ("bob", "Hello Alice")]);
+        assert_eq!(world.messages(phone, &chat), talk);
+    }
+}
+
+/// The server does not know them, so the user sets them again.
+#[test]
+fn the_delivery_settings_start_over_and_the_peer_hears_of_it() {
+    let (mut world, alice, bob, chat) = talking();
+    world.set_never_server(&alice, &chat, Some(true)).unwrap();
+    world.sync(&bob);
+    let peers = |phone: &Phone| phone.view(&chat).unwrap().settings.peer_never_server;
+    assert_eq!(peers(&bob), Some(true));
+    world.pass(SECOND);
+    let alice = restored(&mut world, alice, &[&bob]);
+    assert_eq!(alice.view(&chat).unwrap().settings.never_server, None);
+    world.sync(&bob);
+    assert_eq!(peers(&bob), Some(false));
+    // The peer's own ones come again as soon as it hears of the new phone.
+    world.set_never_server(&bob, &chat, Some(true)).unwrap();
+    world.sync(&alice);
+    assert_eq!(peers(&alice), Some(true));
+}
+
+/// Another device of the account leaves a chat while this phone waits for
+/// the record key.
+#[test]
+fn a_chat_that_is_left_before_the_record_key_comes_does_not_show() {
+    for closed in [false, true] {
+        let (mut world, alice, bob, chat) = talking();
+        let mut alice = world.locked_phone(alice, &[&bob]);
+        world.sync(&alice);
+        let (client, room) = (alice.client(), room_of(&chat));
+        world.call(async move { client.leave(&room).await.unwrap() });
+        world.sync(&alice);
+        if closed {
+            world.close(&mut alice);
+        }
+        world.give_record_key(&alice);
+        if closed {
+            world.open(&mut alice);
+        }
+        assert_eq!(alice.chats(), []);
+        assert_eq!(world.kept(&alice, "found/"), Vec::<String>::new());
+        // Nothing keeps the two from starting anew.
+        let new = world.start(&alice, start(&bob.user)).unwrap();
+        world.sync(&bob);
+        assert_eq!(bob.state(&new), Some(ChatState::Incoming));
+    }
+}
+
+/// The user does not wait for the first sync.
+#[test]
+fn a_chat_that_starts_during_the_first_sync_is_no_found_one() {
+    let mut world = World::new();
+    let (alice, bob) = (world.phone("alice"), world.phone("bob"));
+    let alice = world.blank_phone(alice, &[]);
+    let answer = alice.network.hold_answer(Call::CreateRoom);
+    let starting = alice.starting(start_with(&bob.user, "Hello"));
+    let starting = world.begin(starting);
+    world.sync(&alice);
+    world.pass(MINUTE);
+    assert_eq!(alice.chats(), []);
+    answer.open();
+    world.run();
+    let chat = starting.answer().unwrap().unwrap();
+    world.pass(MINUTE);
+    let view = alice.view(&chat).unwrap();
+    assert_eq!((view.state, view.alerts), (ChatState::Requested, vec![]));
+    assert_eq!(world.found(&alice), BTreeSet::new());
+    assert_eq!(world.kept(&alice, "found/"), Vec::<String>::new());
+    world.sync(&bob);
+    assert_eq!(note_of(&bob.view(&chat).unwrap()), Some("Hello"));
+}
+
+// --- With a backup after all ----------------------------------------------
+
+/// The user confirmed another identity of Bob after the backup was written,
+/// and the record says so.
+#[test]
+fn an_old_backup_learns_from_the_record_what_the_user_confirmed_since() {
+    for syncs_first in [false, true] {
+        let (mut world, alice, bob, chat) = talking();
+        let rows = world.backup(&alice);
+        world.pass(DAY);
+        world.reset_identity(&bob.client());
+        world.sync(&alice);
+        world.check_peer(&alice, &chat).unwrap();
+        world.confirm(&alice, &bob.user);
+        let confirmed = world.master_key(&bob.user);
+        let mut alice = world.blank_phone(alice, &[&bob]);
+        if syncs_first {
+            world.sync(&alice);
+        }
+        world.import(&mut alice, &rows, ImportSource::File);
+        world.sync(&alice);
+        assert_eq!(alerts(&alice, &chat), []);
+        assert_eq!(world.registered(&alice, &chat), Some(confirmed));
+    }
+}
+
+/// The server shows an earlier record than the last one.
+#[test]
+fn a_record_from_before_the_backup_gives_way_to_it() {
+    for syncs_first in [false, true] {
+        let (mut world, alice, bob, chat) = talking();
+        let earlier = world.server_record(&alice, &chat);
+        world.pass(DAY);
+        world.reset_identity(&bob.client());
+        world.sync(&alice);
+        world.check_peer(&alice, &chat).unwrap();
+        world.confirm(&alice, &bob.user);
+        let confirmed = world.master_key(&bob.user);
+        let rows = world.backup(&alice);
+        put_record(&world, &alice.user, &chat, earlier);
+        let mut alice = world.blank_phone(alice, &[&bob]);
+        if syncs_first {
+            world.sync(&alice);
+            assert_eq!(alerts(&alice, &chat), [ChatAlert::IdentityChanged]);
+        }
+        world.import(&mut alice, &rows, ImportSource::File);
+        world.sync(&alice);
+        assert_eq!(alerts(&alice, &chat), []);
+        assert_eq!(world.registered(&alice, &chat), Some(confirmed.clone()));
+        let record = world.peer_record(&alice, &chat).unwrap();
+        assert_eq!(record["peer_master_key"], written(&confirmed));
+    }
+}
+
+/// The backup says who the peer is where the record does not.
+#[test]
+fn a_backup_answers_who_the_peer_is() {
+    for has_mallory in [false, true] {
+        let (mut world, alice, bob, chat) = talking();
+        let rows = world.backup(&alice);
+        let mallory = has_mallory.then(|| add_mallory(&mut world, &chat));
+        put_record(&world, &alice.user, &chat, None);
+        let mut alice = restored(&mut world, alice, &[&bob]);
+        let asks = if has_mallory {
+            ChatAlert::PeerChoiceNeeded
+        } else {
+            ChatAlert::PeerUnconfirmed
+        };
+        assert_eq!(alerts(&alice, &chat), [asks]);
+        world.import(&mut alice, &rows, ImportSource::File);
+        let view = alice.view(&chat).unwrap();
+        assert_eq!(view.peer.as_ref(), Some(&bob.user));
+        let extra = if has_mallory {
+            vec![ChatAlert::ExtraAccount]
+        } else {
+            vec![]
+        };
+        assert_eq!(view.alerts, extra);
+        assert_eq!(others(&alice, &chat), mallory.into_iter().collect());
+        let record = world.peer_record(&alice, &chat).unwrap();
+        assert_eq!(record["peer_master_key"], written(&world.master_key(&bob.user)));
+        world.send(&alice, &chat, "Here I am").unwrap();
+        world.sync(&bob);
+        assert_eq!(world.messages(&bob, &chat), said(&[("alice", "Here I am")]));
+    }
+}
+
+/// Bob's phone could not check the old phone any more, so he has not seen the
+/// request yet.
+#[test]
+fn a_request_is_whole_again_once_the_backup_is_there() {
+    let mut world = World::new();
+    let (alice, bob) = (world.phone("alice"), world.phone("bob"));
+    let chat = world.start(&alice, start_with(&bob.user, "It is Alice")).unwrap();
+    let rows = world.backup(&alice);
+    let mut alice = restored(&mut world, alice, &[]);
+    world.sync_all(&[&bob, &alice]);
+    assert_eq!(bob.state(&chat), None);
+    assert_eq!(alice.state(&chat), Some(ChatState::Requested));
+    assert_eq!(note_of(&alice.view(&chat).unwrap()), None);
+
+    world.import(&mut alice, &rows, ImportSource::File);
+    assert_eq!(note_of(&alice.view(&chat).unwrap()), Some("It is Alice"));
+    world.sync(&bob);
+    assert_eq!(bob.state(&chat), Some(ChatState::Incoming));
+    assert_eq!(note_of(&bob.view(&chat).unwrap()), Some("It is Alice"));
+    world.accept(&bob, &chat).unwrap();
+    world.sync(&alice);
+    assert_eq!(world.messages(&alice, &chat), said(&[("alice", "It is Alice")]));
+}
+
+/// What the server cannot know: how the user wants the messages of a chat to
+/// go, and what was in it.
+#[test]
+fn what_the_user_set_and_wrote_comes_back_with_the_backup() {
+    let (mut world, alice, bob, chat) = talking();
+    world.send(&alice, &chat, "Hello").unwrap();
+    world.sync(&bob);
+    world.set_never_server(&alice, &chat, Some(true)).unwrap();
+    world.set_hide_ip(&alice, &chat, Some(true)).unwrap();
+    let settings = alice.view(&chat).unwrap().settings;
+    let rows = world.backup(&alice);
+    world.pass(SECOND);
+    let mut alice = restored(&mut world, alice, &[&bob]);
+    assert_eq!(world.messages(&alice, &chat), []);
+    world.import(&mut alice, &rows, ImportSource::File);
+    let now = alice.view(&chat).unwrap().settings;
+    assert_eq!(
+        (now.never_server, now.hide_ip),
+        (settings.never_server, settings.hide_ip)
+    );
+    assert_eq!(world.messages(&alice, &chat), said(&[("alice", "Hello")]));
+    world.sync(&bob);
+    assert_eq!(bob.view(&chat).unwrap().settings.peer_never_server, Some(true));
+}
+
+/// All that a backup from before the account replaced its key says of a chat
+/// is that there was one, and what was in it.
+#[test]
+fn a_chat_in_a_backup_of_an_earlier_key_goes_on_by_its_record() {
+    for has_record in [true, false] {
+        let (mut world, alice, bob, chat) = talking();
+        world.send(&bob, &chat, "Hello").unwrap();
+        world.sync(&alice);
+        let mut rows = world.backup(&alice);
+        rows.retain(|row| matches!(row, ArchiveRow::Conversation(_) | ArchiveRow::Message(_)));
+        for row in &mut rows {
+            match row {
+                ArchiveRow::Conversation(chat) => chat.data = json!({}),
+                ArchiveRow::Message(message) => assert!(message.mark_from_old_backup()),
+                _ => unreachable!(),
+            }
+        }
+        if !has_record {
+            put_record(&world, &alice.user, &chat, None);
+        }
+        let mut alice = world.blank_phone(alice, &[&bob]);
+        world.import(&mut alice, &rows, ImportSource::File);
+        assert_eq!(alice.chats(), []);
+        world.sync(&alice);
+        let asks = if has_record {
+            vec![]
+        } else {
+            vec![ChatAlert::PeerUnconfirmed]
+        };
+        assert_eq!(alerts(&alice, &chat), asks);
+        let old = said(&[("bob", "Hello")]);
+        assert_eq!(
+            world.messages(&alice, &chat),
+            old,
+            "nobody vouches for it, and it is there"
+        );
+    }
+}
+
+// --- Key identities --------------------------------------------------------
+
+/// The server shows what the peer declared before it replaced its key, and
+/// the identity it had then. That key may be in other hands.
+#[test]
+fn a_key_identity_has_to_show_the_key_that_the_record_names() {
+    for has_record in [true, false] {
+        let mut world = World::new();
+        let (alice, bob) = (world.phone("alice"), key_phone(&mut world));
+        let chat = world.chat(&alice, &bob);
+        let (declaration, identity) = (world.identities.declaration(&bob.user), world.master_key(&bob.user));
+        world.pass(DAY);
+        rotate(&mut world, &bob);
+        world.check_peer(&alice, &chat).unwrap();
+        world.confirm(&alice, &bob.user);
+        if !has_record {
+            put_record(&world, &alice.user, &chat, None);
+        }
+        let genuine = world.identities.declaration(&bob.user);
+        let confirmed = world.master_key(&bob.user);
+        world.identities.set_declaration(&bob.user, declaration);
+        world.server.show_identity(&bob.user, &identity).unwrap();
+        let alice = restored(&mut world, alice, &[]);
+        let refuses = if has_record {
+            ChatAlert::IdentityRefused
+        } else {
+            ChatAlert::PeerUnconfirmed
+        };
+        assert_eq!(alerts(&alice, &chat), [refuses]);
+
+        world.identities.set_declaration(&bob.user, genuine);
+        world.server.show_identity(&bob.user, &confirmed).unwrap();
+        world.pass(DAY);
+        world.check_peer(&alice, &chat).unwrap();
+        let fine = if has_record {
+            vec![]
+        } else {
+            vec![ChatAlert::PeerUnconfirmed]
+        };
+        assert_eq!(alerts(&alice, &chat), fine);
+    }
+}

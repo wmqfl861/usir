@@ -405,6 +405,101 @@ mod tests {
         }
     }
 
+    /// The first example of the schema before it is sealed is of a peer that
+    /// the user confirmed, and the second one of what no version writes any
+    /// more.
+    #[test]
+    fn a_peer_record_says_whom_the_user_confirmed() {
+        let schema = include_str!("../../../contracts/events/dm/org.usir.dm.peer.schema.json");
+        let schema: Value = serde_json::from_str(schema).unwrap();
+        let examples = schema["x-usir"]["plaintext_examples"].as_array().unwrap();
+        let [confirmed, of_the_members] = &examples[..] else {
+            panic!("other examples: {examples:?}")
+        };
+        let room = RoomId::new(confirmed["room_id"].as_str().unwrap());
+        assert_eq!(PeerRecord::from_value(&room, of_the_members), None);
+        let record = PeerRecord::from_value(&room, confirmed).unwrap();
+        assert_eq!(record.peer().as_str(), confirmed["peer"]);
+        let registration = record.registration();
+        let key = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
+        assert_eq!(registration.master_key, MasterKey::new(key));
+        assert!(!registration.confirmed, "written by a version that did not say");
+        assert_eq!(json!(registration.updated), confirmed["updated_ts"]);
+        let (end, ts) = registration.declared.clone().unwrap();
+        assert_eq!(
+            (json!(end), json!(ts)),
+            (confirmed["chain_end"].clone(), confirmed["declaration_ts"].clone())
+        );
+
+        // What this version writes says it, and is as long either way.
+        let written = |confirmed| {
+            let registration = Registration {
+                confirmed,
+                ..registration.clone()
+            };
+            let record = PeerRecord::new(room.clone(), record.peer().clone(), &registration);
+            let value = record.to_value();
+            assert_eq!(PeerRecord::from_value(&room, &value), Some(record.clone()));
+            assert_eq!(record.registration(), registration);
+            value
+        };
+        let (asked, unasked) = (written(true), written(false));
+        assert_eq!(asked["identity_confirmed"], true);
+        assert_eq!(asked.to_string().len(), unasked.to_string().len());
+        let mut expected = confirmed.clone();
+        expected["identity_confirmed"] = Value::Null;
+        assert_eq!(unasked, expected);
+    }
+
+    #[test]
+    fn a_peer_record_that_the_schema_excludes_says_nothing() {
+        let room = RoomId::new("!room:s");
+        let key = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
+        let end = json!({ "length": 1, "key": key });
+        let record = json!({
+            "v": 1,
+            "room_id": room,
+            "peer": "@peer:s",
+            "peer_master_key": key,
+            "source": "confirmed",
+            "updated_ts": 5,
+        });
+        assert!(PeerRecord::from_value(&room, &record).is_some());
+        for (field, value) in [
+            ("v", json!(0)),
+            ("v", json!(2)),
+            ("room_id", json!("!other:s")),
+            ("peer", json!("peer")),
+            ("peer", json!("@:s")),
+            ("peer", json!("@peer:")),
+            ("peer_master_key", json!(key[1..])),
+            ("peer_master_key", json!(key.replace("Hh8", "Hh9"))),
+            ("peer_master_key", json!(key.replace('E', "+"))),
+            ("chain_end", end.clone()),
+            ("declaration_ts", json!(5)),
+            ("source", json!("somebody")),
+            ("updated_ts", json!(-1)),
+            ("updated_ts", json!(MAX_CLOCK + 1)),
+        ] {
+            let mut other = record.clone();
+            other[field] = value.clone();
+            assert_eq!(PeerRecord::from_value(&room, &other), None, "{field}: {value}");
+        }
+        for field in ["v", "room_id", "peer", "peer_master_key", "source", "updated_ts"] {
+            let mut other = record.clone();
+            other.as_object_mut().unwrap().remove(field);
+            assert_eq!(PeerRecord::from_value(&room, &other), None, "{field}");
+        }
+        let mut of_a_key_identity = record.clone();
+        (of_a_key_identity["chain_end"], of_a_key_identity["declaration_ts"]) = (end, json!(5));
+        assert!(PeerRecord::from_value(&room, &of_a_key_identity).is_some());
+
+        assert!(!PeerRecord::is_newer(&record));
+        let mut newer = record;
+        newer["v"] = json!(2);
+        assert!(PeerRecord::is_newer(&newer));
+    }
+
     #[test]
     fn a_server_says_why_it_ended_a_chat() {
         let schema = include_str!("../../../contracts/events/community/field.org.usir.cause.schema.json");

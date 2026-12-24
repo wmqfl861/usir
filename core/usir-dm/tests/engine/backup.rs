@@ -470,8 +470,7 @@ fn the_identity_of_somebody_without_a_chat_comes_with_the_backup() {
         }
         world.delete(&alice, &chat).unwrap();
         world.import(&mut alice, &rows, ImportSource::File);
-        let (engine, user) = (alice.engine(), bob.user.clone());
-        let registered = world.call(async move { engine.registered(user).await.unwrap() });
+        let registered = world.goes_by(&alice, &bob.user);
         assert_eq!(registered == Registered::Key(shown), confirmed);
         // The user is asked before anything goes to him.
         assert_eq!(world.start(&alice, start(&bob.user)).is_ok(), confirmed);

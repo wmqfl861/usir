@@ -425,7 +425,7 @@ fn declare(world: &mut World, phone: &Phone) {
 }
 
 /// The user of `phone` rotates the key, all steps of it.
-fn rotate(world: &mut World, phone: &Phone) {
+pub fn rotate(world: &mut World, phone: &Phone) {
     let identity = phone.identity.clone();
     world.call(async move { identity.rotate_key(MnemonicLanguage::English).await.unwrap() });
     world.reset_identity(&phone.client());
