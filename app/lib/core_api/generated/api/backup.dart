@@ -187,10 +187,7 @@ abstract class BackupFile implements RustOpaqueInterface {
   /// `accept_damaged`.
   ///
   /// When the phone has no space left for the files, the task ends with
-  /// `USIR_ARCHIVE_STORAGE_FULL` (`Conflict`), and leaves some for the app to
-  /// go on with. The messages are there then, as after [`TransferTask::cancel`]:
-  /// the user makes some space and imports the file once more, or leaves it
-  /// at that.
+  /// `USIR_BACKUP_FILES_DO_NOT_FIT`, and leaves some for the app to go on with.
   ///
   /// While the file comes in, everything else of the account rests: nothing
   /// is sent or received, what the app shows stays as it is, and whatever
@@ -582,7 +579,8 @@ sealed class MigrationState with _$MigrationState {
   /// phone, and moving again takes only what is missing.
   const factory MigrationState.failed({
     /// Why; `ErrorKind::Cancelled` when the user stopped it on either
-    /// phone.
+    /// phone. When the new phone has no space for everything, only that
+    /// one says so; for the old one it is interrupted.
     required UsirError error,
   }) = MigrationState_Failed;
 }

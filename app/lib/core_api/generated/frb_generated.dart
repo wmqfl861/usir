@@ -28750,10 +28750,7 @@ class BackupFileImpl extends RustOpaque implements BackupFile {
   /// `accept_damaged`.
   ///
   /// When the phone has no space left for the files, the task ends with
-  /// `USIR_ARCHIVE_STORAGE_FULL` (`Conflict`), and leaves some for the app to
-  /// go on with. The messages are there then, as after [`TransferTask::cancel`]:
-  /// the user makes some space and imports the file once more, or leaves it
-  /// at that.
+  /// `USIR_BACKUP_FILES_DO_NOT_FIT`, and leaves some for the app to go on with.
   ///
   /// While the file comes in, everything else of the account rests: nothing
   /// is sent or received, what the app shows stays as it is, and whatever

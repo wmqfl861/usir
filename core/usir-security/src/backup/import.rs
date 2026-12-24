@@ -19,7 +19,7 @@ use std::sync::Arc;
 
 use serde_json::{Map, Value as Json};
 use usir_types::archive::{
-    Archive, ArchiveRow, ConversationKind, ConversationRecord, ImportSource, MessageRecord, ModuleImport,
+    self, Archive, ArchiveRow, ConversationKind, ConversationRecord, ImportSource, MessageRecord, ModuleImport,
 };
 use usir_types::{ConversationId, ErrorKind, Result, Timestamp, UsirError};
 
@@ -194,10 +194,12 @@ impl Import {
     ///
     /// Fails with `Forbidden` [`NOT_OWN`](codes::NOT_OWN) when the backup turns
     /// out to be of another origin now, and with `Conflict`
-    /// [`STORAGE_FULL`](usir_types::archive::codes::STORAGE_FULL) when the
-    /// phone has no space left for a file: all messages are here then, and the
-    /// next time takes only what is missing. With `accept_damaged` it takes
-    /// what is good of a file that is not whole.
+    /// [`FILES_DO_NOT_FIT`](codes::FILES_DO_NOT_FIT) when the phone has no
+    /// space left for a file: all messages are here then, and the next time
+    /// takes only what is missing. It is
+    /// [`STORAGE_FULL`](archive::codes::STORAGE_FULL) when there is none for
+    /// the messages either. With `accept_damaged` it takes what is good of a
+    /// file that is not whole.
     pub fn into_account(
         reader: BackupReader,
         identity: Arc<DeviceIdentity>,
@@ -295,7 +297,7 @@ impl Import {
         self.write_contacts().await?;
         self.write().await?;
         if let Some(files) = &mut self.files {
-            self.imported.files = files.put().await?;
+            self.imported.files = files.put().await.map_err(at_a_file)?;
         }
         let left_out = self.reader.left_out();
         let mut imported = self.imported;
@@ -336,7 +338,7 @@ impl Import {
                 Ok(Some(Entry::File(file))) => self.file(*file).await?,
                 Ok(Some(Entry::Piece(bytes))) => {
                     if let Some(files) = &mut self.files {
-                        files.piece(&bytes).await?;
+                        files.piece(&bytes).await.map_err(at_a_file)?;
                     }
                 }
                 Err(_) if self.accept_damaged && self.reader.has_begun() => self.stopped = Some(Stopped::Damaged),
@@ -496,7 +498,7 @@ impl Import {
             self.write().await?;
         }
         match &mut self.files {
-            Some(files) => files.begin(file).await?,
+            Some(files) => files.begin(file).await.map_err(at_a_file)?,
             None => self.stopped = Some(Stopped::Enough),
         }
         Ok(())
@@ -512,6 +514,16 @@ impl Import {
         }
         Ok(())
     }
+}
+
+/// What to say of an `error` with one of the files. They come last, so a phone
+/// that has no space for it has everything but files.
+fn at_a_file(error: UsirError) -> UsirError {
+    if error.code != archive::codes::STORAGE_FULL {
+        return error;
+    }
+    let text = "the phone has no space for all files of the backup";
+    UsirError::new(ErrorKind::Conflict, codes::FILES_DO_NOT_FIT, text)
 }
 
 /// Whether the module of the direct chats takes `row` in.

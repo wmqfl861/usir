@@ -61,6 +61,9 @@ pub mod codes {
     pub const NOT_OWN: &str = "USIR_BACKUP_NOT_OWN";
     /// The file holds no key of a key identity (`NotFound`).
     pub const NO_KEY: &str = "USIR_BACKUP_NO_KEY";
+    /// The phone has no space for all pictures, voice messages and files of
+    /// the backup (`Conflict`). Everything else of it is here.
+    pub const FILES_DO_NOT_FIT: &str = "USIR_BACKUP_FILES_DO_NOT_FIT";
     /// The password will not do for a new file (`InvalidInput`).
     pub const PASSWORD_WEAK: &str = "USIR_SECURITY_PASSWORD_WEAK";
 }

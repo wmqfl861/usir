@@ -59,6 +59,12 @@
 //!   again whose it is ([`BackupOrigin::NotChecked`]).
 //! - `USIR_BACKUP_NO_KEY` (`NotFound`): the file holds no key of a key
 //!   identity.
+//! - `USIR_BACKUP_FILES_DO_NOT_FIT` (`Conflict`): this phone has no space for
+//!   all pictures, voice messages and files that come with an import or from
+//!   the old phone. Everything else is here, and some of them. The user makes
+//!   some space and starts once more, which brings only what is missing, or
+//!   leaves it at that. When there is no space for the messages either, it is
+//!   `USIR_ARCHIVE_STORAGE_FULL`.
 //! - `USIR_BACKUP_MIGRATION_OTHER_PHONE` (`Conflict`): the QR code is not
 //!   of the phone that is taking this account over right now. The app shows
 //!   which account and phone it is, and nothing is sent.
@@ -327,10 +333,7 @@ impl BackupFile {
     /// `accept_damaged`.
     ///
     /// When the phone has no space left for the files, the task ends with
-    /// `USIR_ARCHIVE_STORAGE_FULL` (`Conflict`), and leaves some for the app to
-    /// go on with. The messages are there then, as after [`TransferTask::cancel`]:
-    /// the user makes some space and imports the file once more, or leaves it
-    /// at that.
+    /// `USIR_BACKUP_FILES_DO_NOT_FIT`, and leaves some for the app to go on with.
     ///
     /// While the file comes in, everything else of the account rests: nothing
     /// is sent or received, what the app shows stays as it is, and whatever
@@ -574,7 +577,8 @@ pub enum MigrationState {
     /// phone, and moving again takes only what is missing.
     Failed {
         /// Why; `ErrorKind::Cancelled` when the user stopped it on either
-        /// phone.
+        /// phone. When the new phone has no space for everything, only that
+        /// one says so; for the old one it is interrupted.
         error: UsirError,
     },
 }

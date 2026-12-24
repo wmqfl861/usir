@@ -76,6 +76,14 @@ abstract final class MockBackupErrors {
     message: 'the file holds no key identity (mock core)',
   );
 
+  /// The phone has no space for all pictures, voice messages and files of the
+  /// backup, or of the old phone. Everything else is there.
+  static const filesDoNotFit = UsirError(
+    kind: ErrorKind.conflict,
+    code: 'USIR_BACKUP_FILES_DO_NOT_FIT',
+    message: 'the phone has no space for all files (mock core)',
+  );
+
   /// The QR code is not of the phone that is taking this account over.
   static const migrationOtherPhone = UsirError(
     kind: ErrorKind.conflict,

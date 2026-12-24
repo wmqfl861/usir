@@ -7,7 +7,8 @@ use std::collections::{BTreeMap, HashSet};
 
 use usir_testkit::archive::MemoryArchive;
 use usir_types::archive::{
-    ArchiveRow, ConversationKind, Doubt, FileOwner, FileRole, FileWriter, Marks, codes as archive_codes,
+    ArchiveRow, ConversationKind, Doubt, FileOwner, FileRole, FileWriter, ImportSource, Marks, ModuleImport,
+    ModuleImported, codes as archive_codes,
 };
 use usir_types::{ConversationId, EventId, FileId, MessageId};
 
@@ -16,6 +17,7 @@ use super::moving::{
 };
 use super::*;
 use crate::backup::body::{BackupReader, BackupWriter};
+use crate::backup::codes as backup_codes;
 use crate::backup::export::{Export, Exported};
 use crate::backup::files::{FileItem, OwnFiles, PIECE_BYTES, Unproven};
 use crate::backup::import::{Import, Imported};
@@ -355,11 +357,12 @@ fn a_full_storage_ends_an_import_after_the_messages() {
         };
         let new = restored(&setup, &body, 1310).await;
         let archive = harness.archive(&new);
+        let full = |code: &str| (ErrorKind::Conflict, code.to_owned());
         let piece = PIECE_BYTES as u64;
         for (space, files) in [(0, 0), (2 * piece, 0), (2 * piece + 710, 3), (piece + 11, 6)] {
             memory(&archive).set_space(Some(SPARE + space));
             let error = take(&new, &body, Origin::Own).await.unwrap_err();
-            assert_eq!(code(error), (ErrorKind::Conflict, archive_codes::STORAGE_FULL.into()));
+            assert_eq!(code(error), full(backup_codes::FILES_DO_NOT_FIT));
             assert_eq!(messages(&*new.archive).await, messages(&*alice.identity.archive).await);
             let there = contents(&*new.archive).await;
             assert!(there.iter().all(|(which, content)| old[which] == *content));
@@ -369,7 +372,25 @@ fn a_full_storage_ends_an_import_after_the_messages() {
         memory(&archive).set_space(None);
         assert_eq!(take(&new, &body, Origin::Own).await.unwrap(), all);
         assert!(contents(&*new.archive).await == old);
+
+        // It says so when it cannot write down the messages either.
+        let source = ImportSource::File;
+        let (reader, chats) = (BackupReader::from_body(), Arc::new(NoSpace));
+        let mut import = Import::into_account(reader, new.clone(), chats, source, Origin::Own, false);
+        let error = import.push(&body).await.unwrap_err();
+        assert_eq!(code(error), full(archive_codes::STORAGE_FULL));
     });
+}
+
+/// The module of the direct chats on a phone that has no space for anything.
+struct NoSpace;
+
+#[async_trait]
+impl ModuleImport for NoSpace {
+    async fn import(&self, _: Vec<ArchiveRow>, _: ImportSource) -> Result<ModuleImported> {
+        let (kind, code) = (ErrorKind::Conflict, archive_codes::STORAGE_FULL);
+        Err(UsirError::new(kind, code, "the disk is full"))
+    }
 }
 
 /// Whoever had the old key may have made up the files of an old backup. They

@@ -240,9 +240,11 @@ class _BackupFilePageState extends State<BackupFilePage> {
           ErrorNotice(
             error: error,
             // What came over before that stays.
-            text: _import.error?.code == CoreErrorCodes.archiveStorageFull
-                ? texts.backupErrorImportFull
-                : backupErrorText(context, error),
+            text: switch (_import.error?.code) {
+              CoreErrorCodes.archiveStorageFull ||
+              BackupErrorCodes.filesDoNotFit => texts.backupErrorImportFull,
+              _ => backupErrorText(context, error),
+            },
           ),
         Section(
           footer: canImport && !info.keyFile ? texts.backupImportText : null,

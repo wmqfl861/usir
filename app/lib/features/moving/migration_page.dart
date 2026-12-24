@@ -12,6 +12,7 @@ import '../../shell/navigation.dart';
 import '../../shell/phone_settings.dart';
 import '../../shell/system_services.dart';
 import '../../shell/user_action.dart';
+import '../backup/backup_texts.dart';
 import '../backup/l10n/backup_localizations.dart';
 import '../backup/transfer_page.dart';
 import '../common/common.dart';
@@ -349,10 +350,10 @@ class _MigrationPageState extends State<MigrationPage> {
         texts.movingOtherPhone,
         texts.movingOtherPhoneText,
       ),
-      UsirError(code: CoreErrorCodes.archiveStorageFull) when isNewPhone => (
-        texts.movingFull,
-        texts.movingFullText,
-      ),
+      UsirError(code: CoreErrorCodes.archiveStorageFull) ||
+      UsirError(
+        code: BackupErrorCodes.filesDoNotFit,
+      ) when isNewPhone => (texts.movingFull, texts.movingFullText),
       UsirError(kind: ErrorKind.cancelled) => (
         texts.movingStopped,
         _hasMoved ? texts.movingStoppedPart : texts.movingStoppedText,

@@ -10,9 +10,7 @@ use futures::stream::{BoxStream, StreamExt as _};
 use tokio::sync::{Semaphore, watch};
 use usir_testkit::transport::{FakeLocalNetwork, LoopbackLink};
 use usir_types::ConversationId;
-use usir_types::archive::{
-    ArchiveRow, ConversationKind, FileRole, ImportSource, ModuleImport, ModuleImported, codes as archive_codes,
-};
+use usir_types::archive::{ArchiveRow, ConversationKind, FileRole, ImportSource, ModuleImport, ModuleImported};
 use usir_types::transport::{LocalChannel, LocalConnector, LocalInvite, LocalListening, codes as transport_codes};
 use zeroize::Zeroizing;
 
@@ -23,6 +21,7 @@ use super::moving::{
 };
 use super::*;
 use crate::backup::body::{BackupReader, BackupWriter, Entry};
+use crate::backup::codes as backup_codes;
 use crate::backup::files::{FileName, OwnFiles, PIECE_BYTES, Unproven};
 use crate::backup::import::Imported;
 use crate::links::{Link, MigrationCode, Site};
@@ -1502,7 +1501,7 @@ fn what_the_new_phone_has_does_not_come_again() {
         memory(&archive).set_space(Some(SPARE + 2 * PIECE_BYTES as u64 + 710));
         let mut new = nearby.receive();
         let mut old = nearby.send(new.code().await);
-        let is_full = failed(ErrorKind::Conflict, archive_codes::STORAGE_FULL);
+        let is_full = failed(ErrorKind::Conflict, backup_codes::FILES_DO_NOT_FIT);
         assert_eq!((old.end().await, new.end().await), (interrupted(), is_full));
         assert_eq!(nearby.others.told(), ["stop", "go on"]);
         let there = contents(&*nearby.new.archive).await;

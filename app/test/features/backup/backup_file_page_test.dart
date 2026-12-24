@@ -272,11 +272,17 @@ void main() {
         backupOf(account),
       );
       core.backupApi.holdTasks = true;
-      await tapOn(tester, key('backup.import'));
-      core.backupApi.transfers.single.finish(MockErrors.storageFull);
-      await settle(tester);
-      expect(find.textContaining('已经导入的会留着'), findsOneWidget);
-      expect(find.textContaining('什么也没有保存'), findsNothing);
+      // There is none for the messages, and then none for the files.
+      for (final error in [
+        MockErrors.storageFull,
+        MockBackupErrors.filesDoNotFit,
+      ]) {
+        await tapOn(tester, key('backup.import'));
+        core.backupApi.transfers.last.finish(error);
+        await settle(tester);
+        expect(find.textContaining('已经导入的会留着'), findsOneWidget);
+        expect(find.textContaining('什么也没有保存'), findsNothing);
+      }
 
       await tapOn(tester, key('backup.import'));
       core.backupApi.transfers.last.finish();

@@ -309,16 +309,19 @@ void main() {
 
     testWidgets('has no space for everything', (tester) async {
       await open(tester, isNewPhone: true);
-      await then(tester, (migration) => migration.report(_progress(450)));
-      await then(
-        tester,
-        (migration) => migration.finish(error: MockErrors.storageFull),
-      );
-      expect(find.text('这台手机放不下了'), findsOneWidget);
-      expect(find.textContaining('已经过来的会留着'), findsOneWidget);
-      expect(find.textContaining('什么也没有保存'), findsNothing);
-      await tapOn(tester, _again);
-      expect(key('migration.code'), findsOneWidget);
+      // There is none for the messages, and then none for the files.
+      for (final error in [
+        MockErrors.storageFull,
+        MockBackupErrors.filesDoNotFit,
+      ]) {
+        await then(tester, (migration) => migration.report(_progress(450)));
+        await then(tester, (migration) => migration.finish(error: error));
+        expect(find.text('这台手机放不下了'), findsOneWidget);
+        expect(find.textContaining('已经过来的会留着'), findsOneWidget);
+        expect(find.textContaining('什么也没有保存'), findsNothing);
+        await tapOn(tester, _again);
+        expect(key('migration.code'), findsOneWidget);
+      }
     });
 
     testWidgets('can be stopped half way', (tester) async {
