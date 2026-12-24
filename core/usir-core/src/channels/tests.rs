@@ -7,6 +7,7 @@
 mod gaps;
 mod joins;
 mod keys;
+mod sending;
 
 use std::iter;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -21,7 +22,7 @@ use usir_testkit::platform::SeededRng;
 use usir_testkit::server_api::FakeServer;
 use usir_types::archive::{ConversationKind, ConversationRecord, Mutation};
 use usir_types::crypto::MasterKey;
-use usir_types::matrix::{CreateRoom, EventEncryption, KeyRule, RoomEvent, StateEvent, SyncItem};
+use usir_types::matrix::{CreateRoom, EventEncryption, KeyRule, RoomEvent, Session, StateEvent, SyncItem};
 use usir_types::server_api::ServerRetention;
 use usir_types::{CryptoGateway, ServerApi};
 
@@ -38,14 +39,14 @@ fn user(name: &str) -> UserId {
     UserId::new(format!("@{name}:{SERVER}"))
 }
 
-/// Whose messages there are, as the engine of the communities was told, and in
-/// which rooms the server refused something. It says whether the account is
-/// back there.
+/// What the engine of the communities was told: whose messages there are, and
+/// in which rooms the server refused something. `comes_back` is what it does
+/// about that.
 struct Told {
     people: Mutex<Vec<(RoomId, BTreeSet<UserId>)>>,
     refuses: AtomicBool,
     lost: Mutex<Vec<RoomId>>,
-    is_back: Mutex<Result<bool>>,
+    comes_back: Mutex<Box<dyn FnMut() -> Result<bool> + Send>>,
 }
 
 impl Default for Told {
@@ -54,7 +55,7 @@ impl Default for Told {
             people: Mutex::default(),
             refuses: AtomicBool::default(),
             lost: Mutex::default(),
-            is_back: Mutex::new(Ok(false)),
+            comes_back: Mutex::new(Box::new(|| Ok(false))),
         }
     }
 }
@@ -71,7 +72,7 @@ impl People for Told {
 
     async fn come_back(&self, room: &RoomId) -> Result<bool> {
         self.lost.lock().unwrap().push(room.clone());
-        self.is_back.lock().unwrap().clone()
+        (self.comes_back.lock().unwrap())()
     }
 }
 
@@ -79,6 +80,8 @@ impl People for Told {
 struct Community {
     clock: Arc<ManualClock>,
     server: FakeMatrix,
+    /// The same server, as it is over the network.
+    network: FakeServer,
     service: FakeMatrixClient,
     info: ServerInfo,
     space: RoomId,
@@ -97,8 +100,8 @@ impl Community {
     async fn with(encrypted: bool, kind: &str, state: Vec<StateEvent>) -> Self {
         let clock = Arc::new(ManualClock::default());
         let server = FakeMatrix::with_clock(SERVER, clock.clone());
-        let modules = FakeServer::new(&server);
-        let mut info = modules.api(None).server_info().await.unwrap();
+        let network = FakeServer::new(&server);
+        let mut info = network.api(None).server_info().await.unwrap();
         info.retention = ServerRetention {
             community_days_default: Some(KEPT),
             community_days_max: Some(365),
@@ -122,6 +125,7 @@ impl Community {
         Self {
             clock,
             server,
+            network,
             service,
             info,
             space,
@@ -144,9 +148,14 @@ impl Community {
     /// Another phone of `name`, which has not synced yet.
     async fn phone(&self, name: &str) -> Phone {
         let matrix = self.server.logged_in_client(name).await;
-        let device = matrix.session().unwrap().device_id;
-        let archive = Arc::new(MemoryArchive::new());
-        let told = Arc::new(Told::default());
+        self.app(matrix, Arc::default(), Arc::default(), false)
+    }
+
+    /// The app on a phone that is logged in as `matrix` and has `archive`.
+    fn app(&self, matrix: FakeMatrixClient, archive: Arc<MemoryArchive>, told: Arc<Told>, suspended: bool) -> Phone {
+        let Session {
+            user_id: me, device_id, ..
+        } = matrix.session().unwrap();
         let parts = Parts {
             matrix: Arc::new(matrix.clone()),
             archive: archive.clone(),
@@ -154,17 +163,17 @@ impl Community {
             clock: self.clock.clone(),
             rng: Arc::new(SeededRng::new(self.phones.fetch_add(1, Ordering::SeqCst))),
             server: watch::channel(Some(self.info.clone())).1,
-            suspended: false,
+            suspended,
         };
         Phone {
-            me: user(name),
+            me: me.clone(),
             room: self.room.clone(),
             rule: self.rule.clone(),
             clock: self.clock.clone(),
             matrix,
             archive,
             told,
-            channels: Channels::new(parts, user(name), device),
+            channels: Channels::new(parts, me, device_id),
         }
     }
 
@@ -226,6 +235,7 @@ impl Phone {
         if self.matrix.key_rule(&self.room).as_ref() != Some(&self.rule) {
             let _ = self.matrix.set_key_rule(&self.room, self.rule.clone()).await;
         }
+        self.matrix.taken(self.matrix.position()).await.unwrap();
     }
 
     /// Takes in `items` as those of one sync.
@@ -237,6 +247,7 @@ impl Phone {
         if is_first {
             self.channels.has_begun().await.unwrap();
         }
+        self.channels.has_heard();
     }
 
     /// Hears of `events` in the timeline of the channel, with nothing missing
