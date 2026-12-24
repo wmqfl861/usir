@@ -22,6 +22,11 @@ space, hs1 does not build it again, also not when it starts anew, it cannot be g
 or closed again, and erin can be deactivated. hs2 does the same with fred's. That hs1
 deletes the channels ten minutes later, and the space after days, is checked in compressed
 time (tests/e2e/wp2/test_retention.py).
+
+In the end hs1 goes back to a backup. In there it is closing two communities of hana, which
+it gave back since, and their days are over. hs2 knows that of the one that fred is in: it
+goes on. Nobody else knows it of the other one: it is frozen with all its days once more,
+and hs1's operator gives it back again.
 """
 
 import datetime
@@ -33,8 +38,10 @@ from devenv import (
     ADMIN,
     HS1,
     HS2,
+    ROOT,
     Results,
     admin_session,
+    closed_earlier,
     community,
     compose,
     end_appeal_period,
@@ -54,6 +61,10 @@ from devenv import (
     visible,
     wait_healthy,
 )
+
+# Going back to a backup, and what the two servers need to reach each other after that.
+sys.path.insert(0, str(ROOT / "tests" / "e2e" / "wp2"))
+import harness
 
 LISTING = "org.usir.community.listing"
 DAY_MS = 86_400_000
@@ -307,6 +318,62 @@ check(
     st == 200 and res.get("account", {}).get("state") == "deactivated",
     got(st, res),
 )
+
+hana, hana_id = login(HS1, f"hana{tag}")
+shared, shared_general = community(HS1, hana, "恢复检查")
+alone, alone_general = community(HS1, hana, "恢复检查，没有别人")
+for room in (shared, shared_general):
+    st, res = join(HS2, fred, room, "hs1.usir.test")
+    need("have fred join one of hana's communities", st, res)
+for space, general, base, token in (
+    (shared, shared_general, HS2, fred),
+    (alone, alone_general, HS1, hana),
+):
+    st, res = close(HS1, space, note)
+    need("close it", st, res)
+    st, res = writes(base, token, general, 403)
+    need("freeze it", 200 if st == 403 else st, res)
+    closed_earlier("hs1", space, 7 * DAY_MS - 60_000)
+harness.back_up(harness.HS1)
+for space, general, base, token in (
+    (shared, shared_general, HS2, fred),
+    (alone, alone_general, HS1, hana),
+):
+    st, res = reopen(HS1, space)
+    need("give it back", st, res)
+    st, res = writes(base, token, general, 200)
+    need("write in it again", st, res)
+asked_at = time.time_ns() // 1_000_000
+harness.bring_back(harness.HS1)
+again = closing(HS1).get(alone, {})
+left_ms = again.get("dissolves_ts", 0) - asked_at
+check(
+    "hs1 goes back to a backup from before two closings were taken back: their days count anew",
+    0 <= left_ms - 7 * DAY_MS < 300_000,
+    left_ms,
+)
+for _ in range(180):  # the first look is a minute after the start
+    if shared not in (listed := closing(HS1)):
+        break
+    time.sleep(1)
+check("it learns from hs2 that one of them was given back", shared not in listed)
+st, res = writes(HS2, fred, shared_general, 200)
+check("fred can write in that one", st == 200, got(st, res))
+st, res = writes(HS1, hana, shared_general, 200)
+check("and so can hana, who owns it", st == 200, got(st, res))
+st, res = writes(HS1, hana, alone_general, 403)
+seen = membership(HS1, hana, alone, hana_id)
+check("the other one is frozen, and not dissolved", (st, seen) == (403, "join"), (st, seen))
+st, res = preview(HS1, hana, alone, "hs1.usir.test")
+check(
+    "it says when it will be dissolved",
+    st == 200 and res.get("dissolves_ts") == again.get("dissolves_ts"),
+    (got(st, res), res.get("dissolves_ts")),
+)
+st, res = reopen(HS1, alone)
+check("hs1's operator gives it back once more", st == 200, got(st, res))
+st, res = writes(HS1, hana, alone_general, 200)
+check("and hana can write in it", st == 200, got(st, res))
 
 out = logs("hs1", started)
 check(

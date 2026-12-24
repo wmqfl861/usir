@@ -395,6 +395,18 @@ def end_closure(server, space):
     )
 
 
+def closed_earlier(server, space, ms):
+    """As if a community had been closed that much earlier: with all its days, of which so much
+    is over."""
+    psql(
+        f"{server}-db",
+        "synapse",
+        "synapse",
+        "UPDATE usir_governance_closures SET closed_ts = closed_ts - "  # noqa: S608
+        f"{ms}, dissolves_ts = dissolves_ts - {ms} WHERE space_id = '{space}'",
+    )
+
+
 def logs(service, since):
     """The service's log since a time (RFC 3339 or a duration such as 5m)."""
     return compose("logs", "--no-color", "--since", since, service)

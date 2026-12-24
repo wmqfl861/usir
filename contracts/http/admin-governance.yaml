@@ -4,7 +4,7 @@
 openapi: 3.1.0
 info:
   title: U社 admin API - governance
-  version: 0.9.0
+  version: 0.9.1
   license:
     name: AGPL-3.0-only
     identifier: AGPL-3.0-only
@@ -363,6 +363,9 @@ paths:
       description: >
         The next to be dissolved first, 50 to a page. A community leaves the list when it is
         given back, when its time has come, and within a minute after its owner dissolved it.
+        When the server is restored from a backup, the days of those on the list count anew;
+        one that was given back since the backup leaves it as soon as another server in the
+        community has said so.
       parameters:
         - $ref: 'common.yaml#/components/parameters/Cursor'
       responses:

@@ -403,6 +403,7 @@ class Community:
         ctx.hooks.freeze_community.register(OWNER, self.freeze_community)
         ctx.hooks.unfreeze_community.register(OWNER, self.unfreeze_community)
         ctx.hooks.close_community.register(OWNER, self.close_community)
+        ctx.hooks.recover_community.register(OWNER, self.recover_community)
         ctx.rooms.register(OWNER, self.classify)
         ctx.rooms.register(OWNER, self.remote.classify, remote=True)
 
@@ -495,6 +496,12 @@ class Community:
         content = ev.Dissolved(self.ctx.clock_ms()).content()
         await self.rooms.send_state(self.ctx.service.user_id, space_id, ev.DISSOLVED, "", content)
         self.reconciler.schedule(space_id, Scope(settings=True))
+
+    async def recover_community(self, space_id: str) -> None:
+        """WP10 goes by what the space says of the closing: after a restore the others in there
+        are asked first, who know if it was taken back since the backup."""
+        if await self.recovery.before_pass(space_id) is None:
+            raise TimeoutError("the other servers in there are still being asked")
 
     async def of_community(self, room_id: str) -> bool:
         """Whether a room is a space or a channel, of this server or of another one."""
