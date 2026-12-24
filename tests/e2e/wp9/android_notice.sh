@@ -74,8 +74,11 @@ until_true 20 has_no_notice || fail 'the notification is still there'
 echo 'the notification opened the app'
 
 echo "== the app's own connection"
+its_network() { grep -m 1 'Active default network' <<<"$(shell 'dumpsys connectivity')"; }
+has_network() { [[ "$(its_network)" =~ [0-9] ]]; }
 leave
 until_true 20 has_ended || fail 'the app does not end'
+until_true 60 has_network || fail 'the phone has no network'
 shell 'logcat -c' || true
 
 to_homeserver() { curl -sSf --noproxy '*' --max-time 10 "$@"; }
@@ -83,8 +86,12 @@ asked() { to_homeserver "http://127.0.0.1:$port/test/asked"; }
 asks_again() { [ "$(asked)" -gt "$asked" ]; }
 has_told() { [ "$(outcome | grep -cxF "$expected")" -ge "$messages" ]; }
 connection_fails() {
-  cat "$homeserver_log" >&2
-  shell 'logcat -d -v time' | grep -E 'usir|ActivityManager|ForegroundService' | tail -n 60 >&2 || true
+  {
+    cat "$homeserver_log"
+    shell 'logcat -d -v time' | grep -E 'usir|ActivityManager|ForegroundService' | tail -n 60
+    its_network
+    shell "toybox nc -w 5 10.0.2.2 $port </dev/null" && echo 'the phone itself reaches the homeserver'
+  } >&2 || true
   fail "$1"
 }
 
