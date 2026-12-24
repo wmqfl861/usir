@@ -10,6 +10,12 @@ its disk is almost full
 [subject_disk_low]
 its disk is filling up
 
+[subject_sms_failing]
+no codes go out by SMS
+
+[subject_sms_spent]
+the codes by SMS are used up
+
 [subject_certificate_late]
 its certificate has not been renewed
 
@@ -28,6 +34,34 @@ To see what takes up the space, run this on the server:
 sudo du -xh --max-depth=2 /opt/usir | sort -h | tail
 
 The backups are in backups: once they are copied to another machine, you can delete the old ones. The files that users uploaded are in data/synapse, and the messages in data/postgres. If these are what takes up the space, give the server a larger disk; in the web console, you can also lower the storage quotas and shorten how long things are kept.
+
+[sms_failing]
+${server_name} cannot send codes by SMS: since ${sms_since} (UTC), ${sms_tries} in a row have failed. ${sms_why} Nobody can log in or register with a phone number now.
+
+[sms_unreachable]
+The SMS gateway cannot be reached (${detail}).
+
+[sms_refused]
+The SMS gateway did not take them and answered ${detail}.
+
+[sms_failing_help]
+First see whether you have run out of credit with the SMS provider, and then whether the address and the token of the gateway are right. To change them, write the token to a file and run this on the server:
+
+sudo usir-admin upgrade --sms-url <URL> --sms-token-file <file>
+
+Then try to log in with a phone number yourself. Once codes go out again, you hear no more about it.
+
+[sms_spent]
+${server_name} sends at most ${sms_budget} codes a day by SMS, and they are used up. Nobody can log in or register with a phone number until the count starts again at 00:00 (UTC).
+
+[sms_spent_help]
+If you do not usually have so many logins, somebody is probably making your server send SMS, and you pay for each one. Run this, and a phone has to work four times as long for a code, which slows them down:
+
+usir-admin config set auth.pow_difficulty_phone=7
+
+If it really was that many people, allow more a day:
+
+usir-admin config set auth.sms_daily_budget=400
 
 [certificate_late]
 The ingress proxy should have renewed the certificates of these names long ago, and has not. Once a certificate has expired, neither apps nor other servers can connect to its name:

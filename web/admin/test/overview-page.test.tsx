@@ -1,16 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // The first page against a stand-in admin API and directory: the counts of the lists' first
 // pages, the registration settings, the links to the other pages, who is logged in and the
-// end of every login, and what a failure leaves.
+// end of every login, how the codes, the disk, the backups and the certificates are, and what
+// a failure leaves.
 import { render } from "preact";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AdminApi } from "../src/api.ts";
 import type { Tunable } from "../src/config.ts";
 import { DirectoryApi } from "../src/directory.ts";
+import type { ServerCondition } from "../src/governance.ts";
 import { OverviewPage } from "../src/overview-page.tsx";
 import {
   COMMON_TEXT as C,
   CLOSING_TEXT,
+  CODES_TEXT,
   CONDITION_TEXT,
   formatTime,
   LOGINS_TEXT as L,
@@ -538,6 +541,120 @@ describe("the disk, the backups and the certificates", () => {
         `${T.title}${O.unavailable}`,
       ),
     );
+  });
+});
+
+describe("the codes by email and SMS", () => {
+  const T = CODES_TEXT;
+  const day = Date.UTC(2026, 11, 24, 2);
+  const HOUR = 60 * 60 * 1000;
+  const WORKS = {
+    mail: { worked_ts: day, refused: 0 },
+    sms: { worked_ts: day + 1, refused: 0, used_today: 12, daily_budget: 200 },
+  };
+  const failure = (step: string, detail: string, count = 3) => ({
+    failure: { step, detail, since_ts: day - count * HOUR, last_ts: day, count },
+    refused: 0,
+  });
+  const since = (count: number) => T.failure(formatTime(day - count * HOUR), count);
+  const rows = () => [...root.querySelectorAll("section.codes li")].map((li) => li.textContent);
+  const needs = () => [...root.querySelectorAll("[data-need]")];
+
+  async function shown(answer: Omit<ServerCondition, "v">): Promise<void> {
+    const server = new FakeServer();
+    answerAll(server, { email: true });
+    server.answer("GET", CONDITION, 200, { v: 1, ...answer });
+    show(server);
+    await page.shows(O.methodsOn("邮箱"));
+  }
+
+  it("says when each last worked, on a server that watches nothing else", async () => {
+    await shown({ needs: [], ...WORKS });
+    await vi.waitFor(() => expect(rows()).toHaveLength(2));
+    expect(rows()).toEqual([
+      T.mail(T.mailWorks(formatTime(day))),
+      `短信：${T.smsWorks(formatTime(day + 1))} 今天（UTC）已经用掉 12 条，每天最多 200 条。`,
+    ]);
+    expect(needs()).toEqual([]);
+    expect(root.querySelector(".condition")).toBeNull();
+  });
+
+  it("says so before the first one", async () => {
+    await shown({
+      needs: [],
+      mail: { refused: 0 },
+      sms: { refused: 0, used_today: 0, daily_budget: 200 },
+    });
+    await vi.waitFor(() => expect(rows()).toHaveLength(2));
+    expect(rows()).toEqual([T.mail(T.mailUntried), T.sms(`${T.smsUntried} ${T.smsDay(0, 200)}`)]);
+  });
+
+  it("has a line only for what the server sends", async () => {
+    await shown({ needs: [], mail: WORKS.mail });
+    await vi.waitFor(() => expect(rows()).toEqual([T.mail(T.mailWorks(formatTime(day)))]));
+  });
+
+  it("puts first that no email goes out, which no letter can tell", async () => {
+    await shown({ needs: ["mail_failing"], ...WORKS, mail: failure("login", "SMTP 535") });
+    await vi.waitFor(() => expect(needs()).toHaveLength(1));
+    const [need] = needs();
+    expect(root.firstElementChild?.contains(need ?? null)).toBe(true);
+    const how = `${since(3)} ${T.mailSteps.login("SMTP 535")}`;
+    expect(how).toContain("连着 3 次都没有成。 邮件服务器不让这台服务器登录（SMTP 535）");
+    for (const text of [`${T.mailFailing} ${how}`, T.mailFailingWhy, T.mailCommand, T.mailHint]) {
+      expect(need?.textContent).toContain(text);
+    }
+    expect(rows()[0]).toBe(T.mail(how));
+  });
+
+  it("puts first that no code goes out by SMS", async () => {
+    await shown({
+      needs: ["sms_failing"],
+      ...WORKS,
+      sms: { ...WORKS.sms, ...failure("message", "HTTP 402", 7) },
+    });
+    await vi.waitFor(() => expect(needs()).toHaveLength(1));
+    const text = needs()[0]?.textContent;
+    expect(text).toContain(`${T.smsFailing} ${since(7)} 短信网关没有收下，回答的是 HTTP 402。`);
+    expect(text).toContain(T.smsCommand);
+  });
+
+  it("says that the codes by SMS are used up, and what may be the matter", async () => {
+    await shown({
+      needs: ["sms_spent"],
+      ...WORKS,
+      sms: { ...WORKS.sms, used_today: 200 },
+    });
+    await vi.waitFor(() => expect(needs()).toHaveLength(1));
+    expect(needs()[0]?.textContent).toBe(`${T.smsSpent} ${T.smsSpentWhy(200)}${T.smsSpentHow}`);
+    expect(rows()[1]).toContain(T.smsDay(200, 200));
+  });
+
+  it("only mentions further down what may have been an accident", async () => {
+    await shown({
+      needs: [],
+      mail: failure("connect", "TimeoutError", 1),
+      sms: { ...WORKS.sms, refused: 3 },
+    });
+    await vi.waitFor(() => expect(rows()).toHaveLength(2));
+    expect(rows()).toEqual([
+      T.mail(`${formatTime(day - HOUR)} 有一次没有成。 连不上邮件服务器（TimeoutError）。`),
+      T.sms(`${T.smsWorks(formatTime(day + 1))} ${T.refused(3)} ${T.smsDay(12, 200)}`),
+    ]);
+    expect(needs()).toEqual([]);
+  });
+
+  it("says nothing of two wrong addresses, and names a step that it does not know", async () => {
+    await shown({ needs: [], mail: { ...failure("new_step", "SMTP 554", 2), refused: 2 } });
+    await vi.waitFor(() => expect(rows()).toEqual([T.mail(`${since(2)} new_step (SMTP 554)`)]));
+  });
+
+  it("says that none are sent by SMS where the operator has turned them off", async () => {
+    await shown({
+      needs: [],
+      sms: { ...WORKS.sms, used_today: 0, daily_budget: 0 },
+    });
+    await vi.waitFor(() => expect(rows()).toEqual([T.sms(T.smsOff)]));
   });
 });
 

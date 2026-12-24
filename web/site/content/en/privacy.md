@@ -265,6 +265,10 @@ Your phone, and the backup files that you make later, keep the account ID and th
 
 Who had the chat with whom, and from when until when, your server keeps for 90 more days after everybody on it has deleted the chat. Then it deletes all of that, a day later at most. It keeps this to check reports: nobody gets out of being reported by deleting the chat. Requests that were declined or taken back go in the same way. As long as somebody on the server has the chat, or a request has not been answered, all of this stays. When the other person is on another server, that server counts for itself.
 
+### Deleting a community from your phone {#deleted-communities}
+
+Once you are out of a community, open its page and tap “Delete from this phone”. The messages, the members and the reports are then gone from this phone, and are in no backup file that you make later. What the phone keeps for its connection to the server still has the names of the channels, their members and their keys, encrypted and without any message; the same goes for private chats that you deleted. Nothing changes for the other members or on the servers. If you went by another name and picture in that community, your server still has those.
+
 ### Deleting your account {#delete-account}
 
 Choose “Delete account” under “Me” in the app, or use the page [Delete your account](/en/delete-account) on this website. If you own communities, hand them over or dissolve them first. A key identity can only be deleted in the app; the page just says how. Never type your recovery words into any website.

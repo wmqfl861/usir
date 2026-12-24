@@ -569,7 +569,7 @@ export const TUNABLE_LABELS: Readonly<Record<string, string>> = {
   "governance.closure_days":
     "How many days after an operator closes a community it is dissolved. In between nobody can do anything in it, but you can take that back. It is fixed at the time, so a change is only for communities closed later",
   "governance.condition_emails":
-    "When the disk is filling up, no backup was made for days or a certificate was not renewed, send an email to the operator (the address given to the installer as --operator-email), and again every week until it is dealt with",
+    "When the disk is filling up, codes do not go out as text messages, no backup was made for days or a certificate was not renewed, send an email to the operator (the address given to the installer as --operator-email), and again every week until it is dealt with",
   "governance.dm_requests_per_day": "How many private chat requests an account can send in a day",
   "governance.interoperate_with_all_servers":
     "Deal with every Matrix server; when it is off, only with those that run the U社 modules (a matter of compatibility, not a security boundary)",
@@ -753,6 +753,61 @@ export const CONDITION_TEXT = {
   backupCron: "30 3 * * * root /opt/usir/bin/backup --keep 7 >>/var/log/usir-backup.log",
   backupHint:
     "The backups are in /opt/usir/backups on the server itself, so copy them to another machine, too. If you back up in another way, such as with snapshots of your provider, set governance.backup_days to 0 on the “Settings” page to hear no more about backups.",
+} as const;
+
+/**
+ * The codes by email and SMS (condition.tsx). What to do when none go out by SMS is also in the
+ * letter to the operator (condition_email.en.txt). That no email goes out is only here.
+ */
+export const CODES_TEXT = {
+  title: "Codes",
+  hint: "When three in a row do not go out, the top of this page says so. About text messages, the server also writes to the email address given at the installation. It counts from when the server last started.",
+  mail: (how: string) => `Email: ${how}`,
+  sms: (how: string) => `Text messages: ${how}`,
+  mailWorks: (time: string) =>
+    `the server tries once an hour. At ${time} it could connect and sign in to the mail server.`,
+  mailUntried: "not tried since the server started. It tries within the hour.",
+  smsWorks: (time: string) => `the last one went out ${time}.`,
+  smsUntried: "none sent since the server started.",
+  smsDay: (used: number, budget: number) =>
+    `${used} used today (UTC), of at most ${budget} in a day.`,
+  smsOff: "the setting auth.sms_daily_budget is 0, so none are sent.",
+  failure: (since: string, count: number) =>
+    count === 1 ? `one failed ${since}.` : `${count} in a row have failed since ${since}.`,
+  refused: (count: number) =>
+    `The last ${count} recipients were all refused; most often these are mistyped. If others say that they get none either, check how the server is set up to send.`,
+  mailSteps: {
+    connect: (detail: string) => `The mail server cannot be reached (${detail}).`,
+    login: (detail: string) =>
+      `The mail server does not let this server sign in (${detail}). Often the password is wrong or has expired.`,
+    sender: (detail: string) =>
+      `The mail server does not let it send in the name of this sender (${detail}).`,
+    message: (detail: string) => `The mail server did not take the email (${detail}).`,
+  },
+  smsSteps: {
+    connect: (detail: string) => `The SMS gateway cannot be reached (${detail}).`,
+    message: (detail: string) => `The SMS gateway did not take it and answered ${detail}.`,
+  },
+  mailFailing: "No codes go out by email.",
+  mailFailingWhy:
+    "Nobody can sign in or register with an email address now. And if something else needs you, the server cannot write to you about it.",
+  mailRun:
+    "If you used the installer, run the self-check on the server. It tries again at once and says which step fails:",
+  mailCommand: "sudo /opt/usir/bin/selfcheck",
+  mailHint:
+    "If there is a new password, write it to a file and run sudo usir-admin upgrade --smtp-password-file <file>. Then try to sign in with an email address yourself.",
+  smsFailing: "No codes go out as text messages.",
+  smsFailingWhy: "Nobody can sign in or register with a phone number now.",
+  smsRun:
+    "First see whether you have run out of credit with the SMS provider, and then whether the address and the token of the gateway are right. To change them, write the token to a file and run this on the server:",
+  smsCommand: "sudo usir-admin upgrade --sms-url <URL> --sms-token-file <file>",
+  smsHint:
+    "Then try to sign in with a phone number yourself. Once codes go out again, this notice goes away.",
+  smsSpent: "The codes by text message are used up.",
+  smsSpentWhy: (budget: number) =>
+    `At most ${budget} go out in a day. Nobody can sign in or register with a phone number until the count starts again at 0:00 UTC.`,
+  smsSpentHow:
+    "If you do not usually have so many sign-ins, somebody is probably making your server send text messages, and you pay for each one: raise auth.pow_difficulty_phone by 2 on the “Settings” page, and a phone has to work 4 times as long for a code, which slows them down. If it really was that many people, raise auth.sms_daily_budget.",
 } as const;
 
 /** Who is logged in to the backend, and the end of every login (logins.tsx). */
