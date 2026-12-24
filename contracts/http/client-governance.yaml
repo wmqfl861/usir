@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# C3: report and directory endpoints of /_usir/client/v1. Owner: WP10.
+# C3: report and directory endpoints of /_usir/client/v1, and what an account learns
+# about its suspension. Owner: WP10.
 openapi: 3.1.0
 info:
-  title: U社 client API - reports and directory
-  version: 0.7.1
+  title: U社 client API - reports, directory and suspension
+  version: 0.8.1
   license:
     name: AGPL-3.0-only
     identifier: AGPL-3.0-only
@@ -51,6 +52,12 @@ paths:
         request before and after it is declined, on a chat or community the user is no
         longer in, on a chat it warns about because somebody else came in, and on a
         dissolved community while the user still sees it (org.usir.community.dissolved).
+
+        A server deletes a DM as a whole once none of its users has been in it, or invited
+        to it, for 90 days. From then on it takes no report of it: not from one of its
+        users (USIR_GOVERNANCE_TARGET_INVALID), and not from the server of the other
+        account (receiveReport in public-governance.yaml). Whoever is still in the DM can
+        report it to their own server at any time.
 
         The module checks the evidence before it answers. megolm and room evidence must
         come from rooms of the target: the DM's room; the community's space, and the rooms
@@ -243,10 +250,69 @@ paths:
         '403': {$ref: 'common.yaml#/components/responses/Forbidden'}
         '503': {$ref: 'common.yaml#/components/responses/Unavailable'}
       x-usir-errors: [USIR_DIRECTORY_UNAVAILABLE]
+  /_usir/client/v1/account/standing:
+    get:
+      operationId: getAccountStanding
+      summary: Whether the operator has suspended this account, and what they say about it
+      description: >
+        What a suspended account can still do is written at suspendAccount of
+        admin-governance.yaml; everything else is refused with 403 M_USER_SUSPENDED, which
+        says neither why nor until when. This operation does, and a suspended account may
+        ask. The answer never says who reported the account.
+
+        Nothing is pushed: the app asks now and then while it is in contact with the
+        server, and at once when something was refused with M_USER_SUSPENDED. While the
+        account is suspended it says so and sends nothing, not in private chats either:
+        there the messages go from phone to phone, and the server refuses none. A server
+        that does not have this operation answers 404 M_UNRECOGNIZED; the app then knows of
+        no suspension.
+      responses:
+        '200':
+          description: The account's standing.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AccountStanding'}
+        '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
 components:
   securitySchemes:
     matrixAccessToken: {$ref: 'common.yaml#/components/securitySchemes/matrixAccessToken'}
   schemas:
+    AccountStanding:
+      type: object
+      required: [v]
+      properties:
+        v: {$ref: 'common.yaml#/components/schemas/V'}
+        suspension:
+          description: Absent while the account is in good standing.
+          $ref: '#/components/schemas/Suspension'
+    Suspension:
+      type: object
+      required: [since_ts, appeal_until_ts]
+      properties:
+        since_ts:
+          description: When the suspension began.
+          $ref: 'common.yaml#/components/schemas/TsMs'
+        appeal_until_ts:
+          description: >
+            The end of the appeal period: before it the operator cannot deactivate the
+            account, which cannot be undone.
+          $ref: 'common.yaml#/components/schemas/TsMs'
+        reason:
+          description: The rule that the account broke. Absent when the operator named none.
+          $ref: '#/components/schemas/ReportReason'
+        message:
+          description: What the operator wrote to the owner. Absent when they wrote nothing.
+          $ref: '#/components/schemas/SuspensionMessage'
+    SuspensionMessage:
+      type: string
+      description: >
+        Plain text without U+0000, not only white space, line breaks included. The app
+        shows it as the operator's words, apart from its own, and makes no links of it.
+        Lengths count characters (Unicode code points), as everywhere in JSON Schema.
+      minLength: 1
+      maxLength: 1000
+      pattern: '^[^\x00]*$'
+      examples: ['Advertising in three communities on 20 December. Write to ops@example.org to appeal.']
     DirectoryListing:
       type: object
       required: [v, state]
@@ -317,7 +383,8 @@ components:
       description: >
         spam, scam, harassment, hate, violence, sexual, minors (anything sexualising or
         endangering minors), illegal, impersonation, other. New values may be added;
-        servers keep unknown values and show them as other.
+        servers keep unknown values and show them as other, and so does the app where it
+        shows why an account is suspended.
       pattern: '^[a-z][a-z0-9_]{0,31}$'
       examples: [harassment]
     EvidenceSubmission:

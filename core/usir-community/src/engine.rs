@@ -132,9 +132,6 @@
 //!
 //! A member reports another one, or a message, to the owner and admins with
 //! [`Engine::report`], from phone to phone: see [`reports`].
-//!
-//! Still to come: the unread counts of the channels (WP3's channel
-//! conversations).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -505,7 +502,6 @@ const UNKNOWN_CHANNEL: ChannelState = ChannelState {
     membership: None,
     joined_at: None,
     joined_via: JoinedVia::Reconciler,
-    unread: 0,
 };
 
 /// The app joins no channel of a community on its own for a while
@@ -3113,7 +3109,6 @@ impl Engine {
                     membership: Some(Membership::Join),
                     joined_at: Some(now),
                     joined_via: via,
-                    unread: 0,
                 },
             );
             f.show_after_join(room, now);

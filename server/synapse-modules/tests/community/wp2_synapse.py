@@ -162,6 +162,9 @@ def write_config(
         "signing_key_path": str(directory / "signing.key"),
         "log_config": str(directory / "log.config"),
         "report_stats": False,
+        # What Synapse makes up for once in a new database is over at once, instead of within a
+        # minute. A room deleted meanwhile can get in its way.
+        "background_updates": {"sleep_enabled": False},
         "trusted_key_servers": [],
         "suppress_key_server_warning": True,
         "enable_registration": False,

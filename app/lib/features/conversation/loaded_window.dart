@@ -15,7 +15,7 @@ import 'timeline.dart';
 /// core library, kept up to date, which brings more of them before the user
 /// gets to its ends.
 class LoadedWindow extends ChangeNotifier implements ShownMessages {
-  LoadedWindow(this._window) : place = _window.place() {
+  LoadedWindow(this._window) : _place = _window.place() {
     _items = _window.items().listen(_takeItems);
     _edges = _window.edges().listen(_takeEdges);
   }
@@ -36,8 +36,20 @@ class LoadedWindow extends ChangeNotifier implements ShownMessages {
   /// What is on the screen while there are no [rows].
   static const _nothing = SeenItems(first: 0, last: -1, atEnd: true);
 
-  /// Where the user starts to read.
-  final WindowPlace place;
+  /// Where the user starts to read, as the core library calls it.
+  WindowPlace get place => _place;
+  WindowPlace _place;
+
+  /// The [TimelineRow.id] of where the user starts to read; `null` for the
+  /// end.
+  String? get start => _start;
+  String? _start;
+
+  /// Whether messages are on their way that go to [start], or below it.
+  bool get startWaits {
+    final start = _ids.indexOf(_start ?? '');
+    return start >= 0 && _firstWaiting(start, _rows.length) < _rows.length;
+  }
 
   /// The rows for the items, the oldest first. A new list after every
   /// change.
@@ -75,14 +87,16 @@ class LoadedWindow extends ChangeNotifier implements ShownMessages {
     _fetchAhead();
   }
 
-  /// The latest message among [rows] up to the lowest one on the screen.
+  /// The latest message among [rows] that the user has seen: the lowest one
+  /// on the screen, or the last one before others that are on their way to
+  /// the screen. When a message counts as read, everything before it does,
+  /// and nobody has seen those yet.
   MessageView? get lastSeen {
-    final last = _seen?.last;
-    if (last == null) return null;
-    for (var index = last; index >= 0; index--) {
-      if (_rows[index].item case TimelineItem_Message(:final message)) {
-        return message;
-      }
+    final seen = _seen;
+    if (seen == null) return null;
+    final end = _firstWaiting(seen.first, seen.last + 1);
+    for (final row in _rows.sublist(0, end).reversed) {
+      if (row.item case TimelineItem_Message(:final message)) return message;
     }
     return null;
   }
@@ -168,6 +182,7 @@ class LoadedWindow extends ChangeNotifier implements ShownMessages {
     for (final change in batch) {
       applyTimelineChange(_all, change);
     }
+    _place = _window.place();
     _setRows();
     if (!_ready.isCompleted) _ready.complete();
     _fetchAhead();
@@ -186,6 +201,10 @@ class LoadedWindow extends ChangeNotifier implements ShownMessages {
       complete: complete,
       now: clock.now(),
     );
+    // The place can be ahead of the items for a moment.
+    for (final row in _rows) {
+      if (isPlace(row.item, _place.messageId)) _start = row.id;
+    }
     final ids = [for (final row in _rows) row.id];
     if (!listEquals(ids, _ids)) {
       _ids = ids;
@@ -194,6 +213,26 @@ class LoadedWindow extends ChangeNotifier implements ShownMessages {
     }
     notifyListeners();
   }
+
+  /// The first of [rows] from [start] on at which messages are on their way,
+  /// or will be once the user gets near it; [end] when there is none before.
+  int _firstWaiting(int start, int end) {
+    for (var index = start; index < end; index++) {
+      final row = _rows[index];
+      final waits = switch (row.item) {
+        TimelineItem_Gap(:final state) => state is! GapState_Failed,
+        // What is new may begin before the first message that is here.
+        _ => index == 0 && row.beginsNew && _olderComes,
+      };
+      if (waits) return index;
+    }
+    return end;
+  }
+
+  bool get _olderComes => switch (older) {
+    WindowEdge_More() || WindowEdge_Loading() => true,
+    WindowEdge_Failed() || WindowEdge_End() => false,
+  };
 
   @override
   void dispose() {

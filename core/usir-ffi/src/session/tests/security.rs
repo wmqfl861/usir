@@ -3,6 +3,8 @@
 //! How safe the account is and which devices it has, from what the app calls
 //! to what it shows.
 
+use std::pin::pin;
+
 use futures::StreamExt;
 use futures::stream::BoxStream;
 use usir_types::DeviceId;
@@ -125,6 +127,49 @@ async fn the_app_shows_the_link_of_the_account() {
     let api = SecurityApi::new(new.core.clone());
     let refused = api.set_recovery(PASSWORD.to_owned()).await.unwrap_err();
     assert_eq!(refused.code, identity_codes::CROSS_SIGNING_NOT_HELD);
+}
+
+/// Waits until this phone has other keys than those of `before`, and gives
+/// the link of the account that goes with them.
+async fn another_link(phone: &Phone, before: &str) -> String {
+    let links = phone.core.online.security().map(own_link);
+    let links = links.filter_map(async |now| now.link.filter(|link| now.show_qr_code && link != before));
+    pin!(links).next().await.unwrap()
+}
+
+#[tokio::test]
+async fn the_app_starts_over_with_new_keys() {
+    let world = World::new();
+    let phone = world.phone().await;
+    let api = SecurityApi::new(phone.core.clone());
+    let start = async |secret: Option<&str>| api.reset_identity(secret.map(str::to_owned)).await;
+    let refused = async |secret| start(secret).await.err().unwrap().code;
+    assert_eq!(refused(Some(PASSWORD)).await, codes::NO_SESSION);
+    phone.log_in(&world, "alice@mail.test").await;
+    let before = another_link(&phone, "").await;
+    api.set_recovery(PASSWORD.to_owned()).await.unwrap();
+    assert_eq!(refused(None).await, codes::INVALID_INPUT);
+    let weak = refused(Some("123456789012")).await;
+    assert_eq!(weak, usir_security::backup::codes::PASSWORD_WEAK);
+    assert_eq!(refused(Some(PASSWORD)).await, identity_codes::RECOVERY_SECRET_REUSED);
+
+    let reauth = start(Some(&api.generate_recovery_key())).await.unwrap().unwrap();
+    verify(&world, &reauth).await;
+    another_link(&phone, &before).await;
+    let safe = SecurityState {
+        encryption: EncryptionState::Ready,
+        recovery: RecoveryState::Key,
+        ..nobody()
+    };
+    shows(&mut phone.security(), safe).await;
+
+    // The key of a key identity signs, and opens the new keys as well.
+    let phone = world.phone().await;
+    phone.sign_up().await;
+    let before = another_link(&phone, "").await;
+    let api = SecurityApi::new(phone.core.clone());
+    assert!(api.reset_identity(None).await.unwrap().is_none());
+    another_link(&phone, &before).await;
 }
 
 #[tokio::test]

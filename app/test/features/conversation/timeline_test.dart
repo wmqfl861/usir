@@ -167,6 +167,20 @@ void main() {
     expect(rows.singleWhere((row) => row.beginsNew).id, messageRowId('8'));
   });
 
+  test('what is new can begin with a gap', () {
+    final rows = _rows([
+      _message('1', _now),
+      TimelineItem.note(
+        id: 'gone',
+        atMs: _now.millisecondsSinceEpoch,
+        note: const TimelineNote.encrypted(),
+      ),
+      const TimelineItem.gap(id: 'gap', state: GapState.loading()),
+      _message('2', _now),
+    ], firstUnread: 'gap');
+    expect(_each(rows, (row) => row.beginsNew), [false, false, true, false]);
+  });
+
   test('of messages that wait for the same the last one says it', () {
     const offline = SendState.waiting(reason: WaitReason.network);
     const never = SendState.waiting(reason: WaitReason.peerChoice);

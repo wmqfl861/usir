@@ -368,6 +368,12 @@ abstract class RecoveryLocalizations {
   /// In zh, this message translates to:
   /// **'加密密钥可能在别人手里，就换成新的'**
   String get recoveryResetRowText;
+
+  /// Error: the user of a key identity cannot set up encryption anew, because the key was replaced at some time. Replacing it once more brings new encryption keys with it. The button for that is on the same page.
+  ///
+  /// In zh, this message translates to:
+  /// **'这个账号换过密钥，加密不能单独重新设置。再更换一次密钥，加密密钥就跟着换成新的。'**
+  String get recoveryResetReplaced;
 }
 
 class _RecoveryLocalizationsDelegate

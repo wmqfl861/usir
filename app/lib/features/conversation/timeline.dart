@@ -24,8 +24,8 @@ class TimelineRow {
   /// The day that begins with it: a line above it says which.
   final DateTime? day;
 
-  /// Whether it is the first message that the user had not read: a line
-  /// above it says so.
+  /// Whether what the user had not read begins with it: a line above it says
+  /// so. It is a message, or a gap in which there can be some.
   final bool beginsNew;
 
   /// Whether it is the first of the messages that one member sent in a row.
@@ -88,12 +88,20 @@ String timelineItemId(TimelineItem item) => switch (item) {
 /// The [TimelineRow.id] of a message.
 String messageRowId(String messageId) => 'message:$messageId';
 
+/// Whether [item] is what [WindowPlace] calls [id]: a message or a gap, which
+/// never have the same ID.
+bool isPlace(TimelineItem item, String? id) => switch (item) {
+  TimelineItem_Message(:final message) => message.messageId == id,
+  TimelineItem_Gap(id: final gapId) => gapId == id,
+  TimelineItem_Note() => false,
+};
+
 /// How long a member may pause before the next message shows the name again.
 const _sameBreath = Duration(minutes: 5);
 
-/// The rows for [items], the oldest first. [firstUnread] is the first message
-/// that the user had not read when the page opened. [complete] says that the
-/// last item is the latest of the conversation. [now] is what time it is.
+/// The rows for [items], the oldest first. With [firstUnread] begins what the
+/// user had not read when the page opened. [complete] says that the last item
+/// is the latest of the conversation. [now] is what time it is.
 List<TimelineRow> timelineRows(
   List<TimelineItem> items, {
   String? firstUnread,
@@ -114,7 +122,7 @@ List<TimelineRow> timelineRows(
       if (day == null || date.isAfter(day)) newDay = day = date;
     }
     final message = _messageOf(item);
-    final beginsNew = firstUnread != null && message?.messageId == firstUnread;
+    final beginsNew = isPlace(item, firstUnread);
     final before = index == 0 ? null : items[index - 1];
     final after = index + 1 == items.length ? null : items[index + 1];
     rows.add(

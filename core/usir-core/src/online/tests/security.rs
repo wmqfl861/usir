@@ -20,10 +20,10 @@ const DAY: Duration = HOUR.saturating_mul(24);
 const PASSWORD: &str = "correct horse battery";
 
 /// What the app has heard of how safe the account is, all of it.
-struct Heard(Arc<Mutex<Vec<Security>>>);
+pub(super) struct Heard(Arc<Mutex<Vec<Security>>>);
 
 impl Heard {
-    fn by(app: &App) -> Self {
+    pub(super) fn by(app: &App) -> Self {
         let all = Arc::new(Mutex::new(Vec::new()));
         let (heard, mut stream) = (Arc::clone(&all), app.online.security());
         tokio::spawn(async move {
@@ -34,13 +34,13 @@ impl Heard {
         Self(all)
     }
 
-    fn last(&self) -> Security {
+    pub(super) fn last(&self) -> Security {
         self.0.lock().unwrap().last().cloned().unwrap()
     }
 
     /// Waits until the last is `so`.
     #[track_caller]
-    fn is(&self, so: impl Fn(&Security) -> bool) -> impl Future<Output = ()> {
+    pub(super) fn is(&self, so: impl Fn(&Security) -> bool) -> impl Future<Output = ()> {
         eventually(move || self.0.lock().unwrap().last().is_some_and(&so))
     }
 

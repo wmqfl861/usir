@@ -2470,6 +2470,10 @@ impl CryptoGateway for MatrixClient {
         recovery::default_key_id(&self.client).await
     }
 
+    async fn opens_recovery_key(&self, secret: &RecoverySecret) -> Result<bool> {
+        self.recovery()?.opens_a_key(secret).await
+    }
+
     async fn enable_recovery(&self, secret: &RecoverySecret) -> Result<()> {
         self.recovery()?.enable(secret).await
     }

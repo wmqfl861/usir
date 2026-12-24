@@ -44,5 +44,6 @@
   "recoveryResetDoneKeyText": "The 12 words and key files are the same as before and still work.",
   "recoveryResetTell": "Tell the contacts that matter",
   "recoveryResetTellText": "They see that your identity has changed and cannot tell whether it was you or somebody posing as you. Tell them in person, and scan each other’s codes while you are at it.",
-  "recoveryResetRowText": "If somebody else may have the encryption keys"
+  "recoveryResetRowText": "If somebody else may have the encryption keys",
+  "recoveryResetReplaced": "This account has replaced its key before, so encryption cannot be set up anew by itself. Replace the key once more: that brings new encryption keys with it."
 }

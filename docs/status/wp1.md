@@ -156,7 +156,7 @@
     - 它的数据库变更里有没有重建用户目录（报告 14 的发现 1）。
     - `common/room_state.py` 换掉了 Synapse 的两个内部方法，对着 1.167.1 写；`tests/common/test_room_state.py` 逐项对照 Synapse 自己的版本。
     - `community/restricted_joins.py`（WP2）换掉了它在受限的频道里找“谁能邀请”的两个内部方法（`get_user_which_could_invite`、`_should_perform_remote_join`）。改到房间的授权规则或者加入流程的版本要逐行对一遍；`tests/community/test_synapse_community.py` 在真的 Synapse 上加入频道。
-    - `common/deletion.py`（WP2，#542）直接用 Synapse 内部的清除房间，再调用 `handle_potentially_left_users` 作废设备名单，因为清除不会这样做。升级时看清除现在还漏不漏这一步；CI 里没有测试查得到，每晚的 `tests/e2e/wp2/test_retention.py` 查。
+    - `common/deletion.py`（WP2，#542）直接用 Synapse 内部的清除房间，再调用 `handle_potentially_left_users` 作废设备名单，因为清除不会这样做。升级时看清除现在还漏不漏这一步；CI 里没有测试查得到，每晚的 `tests/e2e/wp2/test_retention.py` 查。清除还漏掉表 `current_state_delta_stream`，`tests/retention/test_synapse_left_rooms.py` 在真的 Synapse 上把整个数据库搜一遍。
     - 注销时它做事的先后：先登出设备，再标记停用，最后才调用 `on_user_deactivation_status_changed`（`auth/logouts.py` 靠最后这一步）。每晚的 `login_architecture.py` 查得到。
     - 登录时它在建好设备之后、应答之前调用 `on_user_login`，模块在那里抛出的错误就是给 App 的应答（`auth/service.py`）。`tests/integration/test_synapse.py` 查得到。
     - `common/shared.py` 用它的 `ObservableDeferred`，`common/http.py` 用它读应答的函数，单元测试都真的跑。

@@ -19,6 +19,7 @@
 
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -28,12 +29,18 @@ use usir_types::identity::{
     IdentityVerdict, KeyIdentityCheck, KnownAccounts, MAX_ROTATIONS, MasterKeyBinding, RecordOutcome, RecordedIdentity,
     ScannedIdentity, ShownIdentity, codes,
 };
-use usir_types::{ErrorKind, MasterKey, Result, UserId, UsirError};
+use usir_types::{ErrorKind, MasterKey, Result, Timestamp, UserId, UsirError};
 
+use crate::declaration::DeclarationError;
 use crate::{account_id, b64};
 
 /// The most accounts remembered for one root ID; the oldest goes first.
 const MAX_ACCOUNTS: usize = 8;
+
+/// How long a contact that has another master key now gets to publish a
+/// declaration with it, before the one with the former key is a warning
+/// (`identity.md`, "核对的结论").
+const UPDATE_TIME: Duration = Duration::from_secs(60);
 
 /// What the account ID of `user` says it is (`account-id.md`).
 pub(crate) fn account_kind(user: &UserId) -> AccountKind {
@@ -622,7 +629,7 @@ impl Memory {
             let check = contact.reread(&last.fetched);
             // What else happened since the last check, the next one says.
             if substance(&check) != substance(&before) {
-                events.extend(contact.keep_check(last.fetched.clone(), &check));
+                events.extend(contact.keep_check(last.fetched.clone(), last.updating, &check));
                 memory.last.extend(contact.last.map(|last| (contact.user, last)));
             }
         }
@@ -717,6 +724,13 @@ impl Fetched {
             _ => None,
         }
     }
+
+    /// Whether the declaration names another master key than the account
+    /// uses.
+    fn names_another_key(&self) -> bool {
+        let mismatch = DeclarationError::MasterKeyMismatch.code();
+        matches!(&self.declaration, Declared::Invalid { reason } if reason == mismatch)
+    }
 }
 
 /// The last check of an account.
@@ -725,6 +739,19 @@ pub(crate) struct Checked {
     fetched: Fetched,
     /// What the check said then ([`substance`]), to tell a change.
     said: String,
+    /// While the declaration names another master key than the account uses.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    updating: Option<Updating>,
+}
+
+/// An account whose declaration names another master key than it uses. That of
+/// every contact does so for some seconds, when it makes a new identity.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct Updating {
+    /// When this device first found that.
+    since: Timestamp,
+    /// It still did after [`UPDATE_TIME`].
+    is_overdue: bool,
 }
 
 /// What this device remembers that a check of `user` reads or changes.
@@ -888,17 +915,36 @@ impl Contact {
         self.last.as_ref().map(|last| self.reread(&last.fetched))
     }
 
+    /// Whether the last check still found a declaration with another master
+    /// key than the account uses, although the contact has had the time to
+    /// publish a new one. Until then it may be making a new identity right
+    /// now; from then on that is a warning like any other.
+    pub(crate) fn is_overdue(&self) -> bool {
+        let last = self.last.as_ref();
+        last.and_then(|last| last.updating)
+            .is_some_and(|updating| updating.is_overdue)
+    }
+
     /// Keeps `check` of `fetched` as the last check. `ContactChanged` when
     /// it says something else than the one before.
-    fn keep_check(&mut self, fetched: Fetched, check: &IdentityCheck) -> Option<IdentityEvent> {
+    fn keep_check(
+        &mut self,
+        fetched: Fetched,
+        updating: Option<Updating>,
+        check: &IdentityCheck,
+    ) -> Option<IdentityEvent> {
         let said = substance(check);
         let changed = self.last.as_ref().is_some_and(|last| last.said != said);
-        self.last = Some(Checked { fetched, said });
+        self.last = Some(Checked {
+            fetched,
+            said,
+            updating,
+        });
         changed.then(|| IdentityEvent::ContactChanged(check.clone()))
     }
 
-    /// A new check, from what was just fetched.
-    pub(crate) fn check(&mut self, fetched: Fetched) -> (IdentityCheck, Option<IdentityEvent>) {
+    /// A new check, from what was fetched just `now`.
+    pub(crate) fn check(&mut self, fetched: Fetched, now: Timestamp) -> (IdentityCheck, Option<IdentityEvent>) {
         // A verification in person is of one master key.
         self.in_person
             .take_if(|verified| fetched.master_key.as_ref() != Some(verified));
@@ -907,7 +953,16 @@ impl Contact {
             self.apply(effect);
         }
         let check = self.result(&fetched, declaration);
-        let event = self.keep_check(fetched, &check);
+        let updating = fetched.names_another_key().then(|| {
+            let before = self.last.as_ref().and_then(|last| last.updating);
+            // The clock may have been set back since.
+            let since = before.map_or(now, |updating| updating.since.min(now));
+            Updating {
+                since,
+                is_overdue: since.saturating_add(UPDATE_TIME) <= now,
+            }
+        });
+        let event = self.keep_check(fetched, updating, &check);
         (check, event)
     }
 
@@ -1037,6 +1092,7 @@ impl Contact {
         self.last = Some(Checked {
             fetched,
             said: substance(&check),
+            updating: None,
         });
         let (chain_end, declaration_ts) = declared.unzip();
         let event = IdentityEvent::ContactConfirmed {
@@ -1104,9 +1160,9 @@ impl Contact {
             .unwrap_or(RecordOutcome::Agreed);
         let event = match (&self.last, outcome) {
             (Some(last), RecordOutcome::Replaced) => {
-                let fetched = last.fetched.clone();
+                let (fetched, updating) = (last.fetched.clone(), last.updating);
                 let check = self.reread(&fetched);
-                self.keep_check(fetched, &check)
+                self.keep_check(fetched, updating, &check)
             }
             _ => None,
         };

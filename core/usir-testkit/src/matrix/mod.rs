@@ -2610,6 +2610,11 @@ impl FakeMatrix {
         Ok(())
     }
 
+    /// The name in the global profile of `user` as the server keeps it.
+    pub fn global_name(&self, user: &UserId) -> Option<String> {
+        self.lock().accounts.get(user)?.name.clone()
+    }
+
     /// Global account data `event_type` of `user` as the server keeps it:
     /// secret storage, for one.
     pub fn account_data(&self, user: &UserId, event_type: &str) -> Option<Value> {
@@ -2651,6 +2656,12 @@ impl FakeMatrix {
     /// when there is no such version.
     pub fn key_backup(&self, user: &UserId, version: Option<&str>) -> Option<conformance::KeyBackupVersion> {
         self.lock().key_backup(user, version)
+    }
+
+    /// Test control: whether key backup version `version` of `user` holds a
+    /// room key that opens `event` in `room`.
+    pub fn is_backed_up(&self, user: &UserId, version: &str, room: &RoomId, event: &EventId) -> Result<bool> {
+        self.lock().is_backed_up(user, version, room, event)
     }
 
     /// Test control: key backup version `version` of `user` is deleted, as
@@ -3885,6 +3896,7 @@ impl MatrixGateway for FakeMatrixClient {
 
     async fn profile_field(&self, user: &UserId, field: &str) -> Result<Option<Value>> {
         let server = self.server.lock();
+        server.network.reach()?;
         self.me(&server)?;
         check_profile_key(field)?;
         let account = server.accounts.get(user);
@@ -4078,6 +4090,7 @@ impl CryptoGateway for FakeMatrixClient {
     }
 
     async fn fetch_peer_cross_signing(&self, user: &UserId) -> Result<PeerCrossSigning> {
+        self.server.lock().network.reach()?;
         self.peer_cross_signing(user).await
     }
 
@@ -4105,6 +4118,12 @@ impl CryptoGateway for FakeMatrixClient {
         let server = self.server.lock();
         let (me, _) = self.me(&server)?;
         Ok(server.default_key_id(&me))
+    }
+
+    async fn opens_recovery_key(&self, secret: &RecoverySecret) -> Result<bool> {
+        let server = self.server.lock();
+        let (me, _) = self.me(&server)?;
+        server.opens_recovery_key(&me, secret)
     }
 
     async fn enable_recovery(&self, secret: &RecoverySecret) -> Result<()> {

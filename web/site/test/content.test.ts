@@ -210,6 +210,7 @@ describe("the privacy policy", () => {
     const relay = found(sourceOf("relay"), /^KEEP_DAYS = (\d+)$/m);
     const baseline = read("server/deploy/dev/synapse/baseline.yaml");
     const copies = found(baseline, /^ {2}remote_media_lifetime: (\d+)d$/m);
+    const left = found(sourceOf("retention"), /^LEFT_DAYS = (\d+)$/m);
     expect(found(baseline, /^user_ips_max_age: (\d+)d$/m)).toBe("1");
     const { closure, dissolved } = PERIODS;
     for (const [zh, en] of [
@@ -226,6 +227,8 @@ describe("the privacy policy", () => {
       [`每个账号每天的上限</td><td>${relay} 天`, `limit of each account</td><td>${relay} days`],
       ["最近一次用的时间最多再留一天", "The time of last use for one more day at most"],
       [`${copies} 天没有人打开就删掉`, `when nobody has opened them for ${copies} days`],
+      [`留着这段私聊以后，再留 ${left} 天`, `<td>${left} more days after nobody on that server`],
+      [`都删掉它以后，再留 ${left} 天`, `keeps for ${left} more days after everybody`],
     ] as const) {
       expect(texts[0]).toContain(zh);
       expect(texts[1]).toContain(en);

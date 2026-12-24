@@ -335,6 +335,11 @@ paths:
     note: api/backup.rs 背后，把备份文件和里面的东西换成 C1 的类型
   - pattern: core/usir-ffi/src/backup/
     owner: wp4
+  - pattern: core/usir-ffi/src/contacts.rs
+    owner: wp4
+    note: api/security.rs 里联系人的身份和确认，和 open_link 的当面核对；怎样找到联系人用 WP5 的 chats.rs
+  - pattern: core/usir-ffi/src/contacts/
+    owner: wp4
   - pattern: core/usir-ffi/src/session/tests/chats.rs
     owner: wp5
   - pattern: core/usir-ffi/src/conversation/

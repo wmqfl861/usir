@@ -116,6 +116,58 @@ void main() {
       expect(conversation.current.unread, inInclusiveRange(10, 25));
     });
 
+    testWidgets('begins where new messages are missing, until they are here', (
+      tester,
+    ) async {
+      final all = chatter(80);
+      final answer = Completer<void>();
+      final conversation = _conversation(
+        [
+          ...all.take(30),
+          const TimelineItem.gap(id: 'gap', state: GapState.open()),
+          ...all.skip(76),
+        ],
+        gaps: {'gap': all.sublist(30, 76)},
+        state: unread(4),
+        fetch: () => answer.future,
+      );
+      await pumpPage(tester, conversationPage(conversation, channel: true));
+      final line = tester.getTopLeft(key('timeline.new'));
+      expect(line.dy, lessThan(tester.getTopLeft(bubble('77')).dy));
+      expect(line.dy, greaterThan(tester.getTopLeft(bubble('30')).dy));
+      // The user sees the last ones, and would lose track of the others if
+      // those counted as read.
+      expect(bubble('80').hitTestable(), findsOneWidget);
+      await tester.pump(const Duration(seconds: 1));
+      expect(conversation.current.unread, 4);
+
+      answer.complete();
+      await settle(tester);
+      expect(tester.getTopLeft(key('timeline.new')), line);
+      expect(bubble('31').hitTestable(), findsOneWidget);
+      expect(bubble('77'), findsNothing);
+      expect(conversation.current.unread, inInclusiveRange(38, 48));
+    });
+
+    testWidgets('begins there however many they are', (tester) async {
+      final all = chatter(400);
+      final conversation = _conversation(
+        [
+          ...all.take(30),
+          const TimelineItem.gap(id: 'gap', state: GapState.open()),
+          ...all.skip(380),
+        ],
+        gaps: {'gap': all.sublist(30, 380)},
+        state: unread(20),
+      );
+      await pumpPage(tester, conversationPage(conversation, channel: true));
+      await settle(tester);
+      expect(key('timeline.new').hitTestable(), findsOneWidget);
+      expect(bubble('30').hitTestable(), findsOneWidget);
+      expect(bubble('31').hitTestable(), findsOneWidget);
+      expect(conversation.current.unread, inInclusiveRange(350, 368));
+    });
+
     testWidgets('begins at the end when nothing is new', (tester) async {
       await pumpPage(tester, conversationPage(_conversation(chatter(80))));
 

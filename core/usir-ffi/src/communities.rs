@@ -14,6 +14,7 @@ pub(crate) mod reports;
 mod shown;
 #[cfg(test)]
 mod tests;
+mod unread;
 
 use usir_community::{Change, Update};
 use usir_core::online::InUse;

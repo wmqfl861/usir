@@ -4,19 +4,18 @@
 //!
 //! The view of a community from the community events in its space and the
 //! reconciliation results of the server: communities, channels, members and
-//! roles, unread counts summed over channels, and which actions the current
-//! user may take ([`view`]). Around it, the rules the app follows in
-//! encrypted communities: who invites whom to which channel and in what
-//! order, which invitations the app accepts on its own, and the 24-hour
-//! fallback of chat channels ([`invites`]); waiting out refusals that are
-//! part of normal operation ([`retry`], issue #76) over a batch of joins or
-//! invitations ([`flows`]); and whether a management change took effect
-//! ([`ops`]). [`engine`] puts these together on the Matrix gateway (C2): it
-//! follows the account's communities, joins and applies, accepts the
-//! invitations the rules allow, checks who somebody is before it approves
-//! or invites them with the history of each channel, goes on with the
-//! invitations it started, and keeps the views current. It also carries the
-//! members' reports to the owner and the admins. [`codes`] are the errors
+//! roles, and which actions the current user may take ([`view`]). Around it,
+//! the rules the app follows in encrypted communities: who invites whom to
+//! which channel and in what order, which invitations the app accepts on its
+//! own, and the 24-hour fallback of chat channels ([`invites`]); waiting out
+//! refusals that are part of normal operation ([`retry`], issue #76) over a
+//! batch of joins or invitations ([`flows`]); and whether a management change
+//! took effect ([`ops`]). [`engine`] puts these together on the Matrix
+//! gateway (C2): it follows the account's communities, joins and applies,
+//! accepts the invitations the rules allow, checks who somebody is before it
+//! approves or invites them with the history of each channel, goes on with
+//! the invitations it started, and keeps the views current. It also carries
+//! the members' reports to the owner and the admins. [`codes`] are the errors
 //! that only this crate gives.
 //!
 //! Verification 05 (`docs/verification/05-encrypted-history-sharing.md`)

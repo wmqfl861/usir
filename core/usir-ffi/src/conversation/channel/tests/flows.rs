@@ -9,7 +9,7 @@ use usir_types::MatrixGateway;
 use super::*;
 use crate::api::app::NetworkKind;
 use crate::api::chats::ChatState;
-use crate::api::conversation::{ForwardTarget, WindowEdge, WindowEdges};
+use crate::api::conversation::{ForwardTarget, WindowEdge, WindowEdges, WindowPlace};
 use crate::conversation::{Chat, forward};
 use crate::session::tests::chats::{by_id, request};
 
@@ -153,6 +153,43 @@ async fn what_the_phone_has_missed_comes_when_the_user_wants_to_see_it() {
     let edges = to_him.edges.shows(is_all).await;
     let start = Some(HistoryStart::Beginning);
     assert_eq!(edges.older, WindowEdge::End { start });
+}
+
+/// What is new begins above what is missing, and not at the first message that
+/// a sync has brought.
+#[tokio::test]
+async fn what_is_new_can_begin_with_what_the_phone_has_missed() {
+    let two = Two::meet().await;
+    let nowhere = WindowPlace {
+        message_id: None,
+        first_unread: None,
+    };
+    // Nothing from before he came is new to him.
+    let mut to_him = Pane::of(&two.his, WindowStart::FirstUnread).await;
+    assert_eq!(to_him.window.place(), nowhere);
+    let first = two.alice_writes(numbers(1..=1)).await;
+    to_him.shows(first[0].as_str(), |_| true).await;
+    two.his.mark_read(first[0].to_string()).await.unwrap();
+
+    two.bob.has_network(false).await;
+    let events = two.alice_writes(numbers(2..=30)).await;
+    two.bob.has_network(true).await;
+    to_him.shows(events[28].as_str(), |_| true).await;
+    // One that is open has told where the user was.
+    assert_eq!(to_him.window.place(), nowhere);
+    let mut to_him = Pane::of(&two.his, WindowStart::FirstUnread).await;
+    let items = to_him.items.shows(|_| true).await;
+    let TimelineItem::Gap { id, .. } = &items[1] else {
+        panic!("{items:?}");
+    };
+    let at_the_gap = WindowPlace {
+        message_id: Some(id.clone()),
+        first_unread: Some(id.clone()),
+    };
+    assert_eq!(to_him.window.place(), at_the_gap);
+    to_him.window.fill_gap(id.clone()).await;
+    to_him.items.shows(|items| in_words(items) == numbers(1..=30)).await;
+    assert_eq!(to_him.window.place().first_unread, Some(events[0].to_string()));
 }
 
 /// Whoever goes to a message that another one quotes gets what comes after it

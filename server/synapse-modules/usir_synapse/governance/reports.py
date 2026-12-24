@@ -102,7 +102,7 @@ from usir_synapse.governance.evidence import (
 from usir_synapse.governance.guard import CREATE, MEMBER, localpart_of, server_of
 from usir_synapse.governance.seen import SeenRooms, State
 from usir_synapse.governance.servers import valid_server_name
-from usir_synapse.governance.texts import can_store
+from usir_synapse.governance.texts import REASON_RE, can_store
 
 if TYPE_CHECKING:
     from usir_synapse.common.migrations import DatabaseRunner
@@ -125,7 +125,6 @@ FORGET_BATCH = 200
 REPORT_ID_PREFIX = "r_"
 REPORT_ID_BYTES = 16
 REPORT_ID_RE = re.compile(r"r_[A-Za-z0-9_-]{22}")
-REASON_RE = re.compile(r"[a-z][a-z0-9_]{0,31}")
 COMMENT_MAX = 1000
 #: 20 direct messages of 4000 characters, escaped, and the rest.
 BODY_MAX = 512 * 1024

@@ -12,9 +12,10 @@ however the run ends, dave stays deactivated (that cannot be undone).
 
 carol is suspended and restored; while suspended, Synapse refuses her messages, the
 module refuses her a new community, removing dave from her room and uploading a file, and
-she can still read and redact her own message. Once she owns a community she cannot be
-deactivated. dave is deactivated once the appeal period is over. The operator's note never
-reaches hs1's log.
+she can still read and redact her own message. She can ask since when and until when, and
+reads what the operator wrote to her, but not the operator's note. Once she owns a
+community she cannot be deactivated. dave is deactivated once the appeal period is over.
+Neither the note nor what she is told reaches hs1's log.
 """
 
 import atexit
@@ -59,9 +60,16 @@ def account(user):
     return res.get("account", {}) if st == 200 else {"http": st, "errcode": res.get("errcode")}
 
 
-def suspension(user, note=None):
+def suspension(user, note=None, told=None):
     body = {"v": 1} if note is None else {"v": 1, "note": note}
+    if told is not None:
+        body["told"] = told
     return admin("PUT", f"/accounts/{q(user)}/suspension", body)
+
+
+def standing(token):
+    """What the account's own app learns."""
+    return req(HS1, "GET", "/_usir/client/v1/account/standing", token=token)
 
 
 def restore(user):
@@ -105,6 +113,7 @@ carol_token, carol = login(HS1, f"banc{stamp}")
 dave_token, dave = login(HS1, f"band{stamp}")
 atexit.register(restore, carol)
 note = unique_word()
+told = {"reason": "spam", "message": f"发广告。\n{unique_word()}"}
 
 st, created = req(
     HS1, "POST", "/_matrix/client/v3/createRoom", {"preset": "public_chat"}, carol_token
@@ -123,7 +132,9 @@ check(
 )
 
 # -- suspension ----------------------------------------------------------------------
-st, res = suspension(carol, note)
+st, res = standing(carol_token)
+check("carol's app hears of no suspension", (st, res) == (200, {"v": 1}), got(st, res))
+st, res = suspension(carol, note, told)
 suspended = res.get("account", {})
 check(
     "the operator suspends carol; the appeal period starts",
@@ -162,6 +173,22 @@ check("carol can still read her room", st == 200, got(st, res))
 path = f"/_matrix/client/v3/rooms/{q(room)}/redact/{q(first)}/r{time.time_ns()}"
 st, res = req(HS1, "PUT", path, {}, carol_token)
 check("carol can still redact her own message", st == 200, got(st, res))
+times = {"since_ts": "suspended_ts", "appeal_until_ts": "appeal_until_ts"}
+times = {name: suspended.get(of) for name, of in times.items()}
+st, res = standing(carol_token)
+check(
+    "her app hears since when, until when and what the operator wrote to her, and no note",
+    (st, res) == (200, {"v": 1, "suspension": {**times, **told}}),
+    got(st, res),
+)
+st, res = suspension(carol, note, {"reason": "scam"})
+need("change what carol is told", st, res)
+st, res = standing(carol_token)
+check(
+    "changed, her app hears the new reason alone, and the same times",
+    (st, res) == (200, {"v": 1, "suspension": {**times, "reason": "scam"}}),
+    got(st, res),
+)
 check("carol is on the list of suspended accounts", carol in listed("suspended"))
 st, res = deactivation(carol, carol)
 check(
@@ -180,6 +207,8 @@ check(
 )
 st, res = message(carol_token, room, "after the suspension")
 check("carol can send again", st == 200, got(st, res))
+st, res = standing(carol_token)
+check("and her app hears of no suspension", (st, res) == (200, {"v": 1}), got(st, res))
 st, res = upload(carol_token)
 check("carol can upload again", st == 200, got(st, res))
 st, res = remove(carol_token, room, dave)
@@ -249,8 +278,13 @@ check(
 out = logs("hs1", started)
 check(
     "hs1's log has the actions",
-    f"account.suspend {carol}" in out and f"account.deactivate {dave}" in out,
+    f"account.suspend {carol}" in out
+    and f"account.tell {carol}" in out
+    and f"account.deactivate {dave}" in out,
 )
-check("hs1's log never has the operator's note", note not in out)
+check(
+    "hs1's log has neither the operator's note nor what carol was told",
+    note not in out and told["message"].split("\n")[1] not in out,
+)
 
 sys.exit(results.finish())

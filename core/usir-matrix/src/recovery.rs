@@ -1178,6 +1178,12 @@ impl Recovery<'_> {
         set_default_key(self.client, target.id()).await
     }
 
+    /// Whether `secret` opens one of the account's keys.
+    pub(crate) async fn opens_a_key(&self, secret: &RecoverySecret) -> Result<bool> {
+        let opened = opened_by(self.client, &self.all_keys().await?, secret).await?;
+        Ok(opened.is_some())
+    }
+
     /// Makes the key that `secret` opens the default, or a new one made from
     /// it when it opens none.
     pub(crate) async fn create_default(&self, secret: &RecoverySecret) -> Result<()> {

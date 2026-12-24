@@ -181,6 +181,7 @@ nav section h2 {
 
 .note {
   font-style: italic;
+  white-space: pre-wrap;
 }
 
 /* What is known of an account or a community before the operator decides (subject.tsx). */

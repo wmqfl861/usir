@@ -9,7 +9,7 @@ use std::future::{Future, ready};
 use futures::StreamExt;
 use futures::stream::{BoxStream, pending};
 use usir_types::archive::{Archive, ArchiveChange, MessageRecord, Window};
-use usir_types::{ConversationId, ErrorKind, MessageId, UsirError};
+use usir_types::{ConversationId, ErrorKind, MessageId, Timestamp, UsirError};
 
 use crate::api::conversation::{HistoryStart, TimelineItem};
 
@@ -45,6 +45,18 @@ pub(crate) trait Timeline: Send + Sync {
     /// and no line between messages. It goes by what counts them, which is
     /// what [`Archive::unread`] gives.
     fn is_unread_at_first(&self, record: &MessageRecord) -> bool;
+
+    /// How far the user has read, when messages can be missing after that:
+    /// then what [`Archive::unread`] gives are only some of the unread ones.
+    /// `None` where there are no gaps, and while nobody knows.
+    fn read_up_to(&self) -> impl Future<Output = Result<Option<Timestamp>, UsirError>> + Send {
+        ready(Ok(None))
+    }
+
+    /// Whether it stands for messages that are missing there.
+    fn is_gap(&self, _record: &MessageRecord) -> bool {
+        false
+    }
 
     /// Whether it mentions the user, which none of their own does.
     fn mentions_me(&self, _record: &MessageRecord) -> bool {

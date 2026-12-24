@@ -26,7 +26,9 @@ use usir_core::online::{Communities, Connection, InUse, Kept, Modules, Present, 
 use usir_store::SqlArchive;
 use usir_types::archive::{Archive, ArchiveChange, Doubt, MessageRecord, Window as Part};
 use usir_types::error::codes;
-use usir_types::{Clock, CommunityRef, ConversationId, ErrorKind, EventId, MessageId, RoomId, UserId, UsirError};
+use usir_types::{
+    Clock, CommunityRef, ConversationId, ErrorKind, EventId, MessageId, RoomId, Timestamp, UserId, UsirError,
+};
 
 use super::content::{content, quoted, text_to_send, unvouched};
 use super::mentions::{self, Target};
@@ -345,7 +347,6 @@ impl Messages {
     /// Looks what the user may do now.
     fn look(&self) {
         let community = self.community();
-        let actions = community.as_ref().map(|view| &view.actions[..]).unwrap_or_default();
         let no_send = self.no_send(community.as_ref());
         let may = May {
             send: no_send.is_none(),
@@ -354,10 +355,19 @@ impl Messages {
                 Some(NoSendReason::CommunityClosing { .. }) => !community.as_ref().is_some_and(is_muted),
                 Some(_) => false,
             },
-            report: actions.contains(&Action::Report),
+            report: community.as_ref().is_some_and(|view| self.may_report_in(view)),
             delete: community.as_ref().is_some_and(manages),
         };
         *lock(&self.may) = may;
+    }
+
+    /// Whether somebody hears of what the user reports in `community`: its
+    /// owner and admins, and the operators once the user is out of it.
+    fn may_report_in(&self, community: &CommunityView) -> bool {
+        match community.state {
+            CommunityState::Member => community.actions.contains(&Action::Report),
+            _ => matches!(*self.known, Known::AtWork { .. }),
+        }
     }
 
     fn may(&self) -> May {
@@ -688,7 +698,7 @@ impl Timeline for Messages {
             // This version does not know any of a channel.
             return Ok(None);
         }
-        if record.marks().gap.is_some() {
+        if self.is_gap(record) {
             // One before all messages stands for all that is older, which the
             // app hears of as the edge.
             let (anchor, limit) = (record.id.clone(), 1);
@@ -714,6 +724,14 @@ impl Timeline for Messages {
 
     fn is_unread_at_first(&self, record: &MessageRecord) -> bool {
         channels::counts_as_unread(record, &self.me)
+    }
+
+    async fn read_up_to(&self) -> Result<Option<Timestamp>, UsirError> {
+        channels::read_up_to(&*self.archive, &self.place.room).await
+    }
+
+    fn is_gap(&self, record: &MessageRecord) -> bool {
+        record.marks().gap.is_some()
     }
 
     fn mentions_me(&self, record: &MessageRecord) -> bool {
