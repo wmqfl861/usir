@@ -205,7 +205,10 @@ MembershipLookup = Callable[[str], Awaitable[str | None]]
 @dataclass(frozen=True)
 class Writer:
     user_id: str
-    is_service: bool = False
+    #: The service account, or someone whose event was checked before.
+    is_trusted: bool = False
+    #: Their power was enough when they wrote it, whatever they are now.
+    had_power: bool = False
 
 
 async def check(
@@ -238,17 +241,16 @@ async def check(
         value = parser(content)
     except ev.InvalidContent as e:
         raise Rejection(Reason.INVALID_FORMAT, f"{event_type}: {e}") from None
-    if writer.is_service:
+    if writer.is_trusted:
         return value
     if desired.dissolved is not None:
         raise Rejection(Reason.UNSUPPORTED_CHANGE, "the community is dissolved")
     if event_type in ev.SERVICE_TYPES:
         raise Rejection(Reason.INSUFFICIENT_POWER, f"{event_type} is the service account's")
-    role = desired.role(writer.user_id)
     needed = Role.OWNER if event_type in ev.OWNER_TYPES else Role.ADMIN
-    if role < needed:
+    if desired.role(writer.user_id) < needed and not writer.had_power:
         raise Rejection(Reason.INSUFFICIENT_POWER, f"{event_type} needs {needed.name.lower()}")
-    if desired.is_frozen and event_type != ev.DISSOLVED:
+    if desired.is_frozen and event_type != ev.DISSOLVED and not writer.had_power:
         raise Rejection(Reason.UNSUPPORTED_CHANGE, "the community is frozen")
 
     if event_type == ev.SETTINGS:

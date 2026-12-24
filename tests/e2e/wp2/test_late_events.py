@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """A server that is behind goes on in a community in which much was decided meanwhile.
 
-hs2 is restored from a backup and does not know what happened since. What its users do then
-follows what it knows, and both servers work out the state of the rooms from the two sides.
-What was decided has to stay in effect, on hs2 as well (``usir_synapse.community.merges``;
-verification report 04, finding 21). With one server, and closer:
-tests/community/test_synapse_merges.py."""
+hs2 is restored from a backup, or was down, and does not know what happened since. What its
+users do then follows what it knows, and both servers work out the state of the rooms from the
+two sides. What was decided has to stay in effect, on hs2 as well
+(``usir_synapse.community.merges``; verification report 04, finding 21). With one server, and
+closer: tests/community/test_synapse_merges.py."""
 
 from __future__ import annotations
 
@@ -14,6 +14,7 @@ from collections.abc import Iterable
 from typing import Any
 
 from harness import (
+    CREATE,
     MEMBER,
     MUTE,
     MUTE_ALL,
@@ -25,14 +26,17 @@ from harness import (
     User,
     back_up,
     bring_back,
+    clear_backoff,
+    compose,
     now_ms,
     q,
     wait_for,
+    wait_healthy,
 )
 from test_federation import SETTLE_S, appoint, community, level
 from test_missed_removals import completed
 
-NAME, RETENTION = "m.room.name", "m.room.retention"
+JOIN_RULES, NAME, RETENTION = "m.room.join_rules", "m.room.name", "m.room.retention"
 #: The state of some rooms: by room and key, the event.
 Rooms = dict[str, dict[tuple[str, str], dict[str, Any]]]
 
@@ -62,19 +66,20 @@ def quiet(viewer: User, rooms: Iterable[str]) -> Rooms:
 
 
 def decided(rooms: Rooms, *others: User) -> dict[str, dict[tuple[str, str], Any]]:
-    """The events without those that say who these users are. Of the levels, what they say:
-    where something was put right, they are said once more. So may the status be, by a pass
-    that was under way."""
+    """The events without those that say who these users are. Of the levels and the join rule,
+    what they say: where something was put right, they are said once more, and the service account
+    comes in once more. The status may be said again by a pass that was under way."""
     found: dict[str, dict[tuple[str, str], Any]] = {}
     for room_id, state in events(rooms).items():
         said = {
             key: {**rooms[room_id][key]["content"], f"{NS}.cause": None}
-            for key in ((PL, ""), (STATUS, ""))
+            for key in ((PL, ""), (JOIN_RULES, ""), (STATUS, ""))
             if key in state
         }
         found[room_id] = {**state, **said}
-        for user in others:
-            found[room_id].pop((MEMBER, user.user_id), None)
+        service = rooms[room_id][(CREATE, "")]["sender"]
+        for user_id in (service, *(user.user_id for user in others)):
+            found[room_id].pop((MEMBER, user_id), None)
     return found
 
 
@@ -248,4 +253,45 @@ def test_who_has_no_say_any_more_changes_nothing_while_the_owner_goes_on(
     for room_id in channels.values():
         assert paul.send_text(room_id, "都在")[0] == 200
     after = events(quiet(paul, rooms))
+    wait_for("the same on hs2", lambda: events(everywhere(rita, rooms)) == after, SETTLE_S)
+
+
+def test_a_server_that_was_down_takes_nothing_back(
+    hs1: Homeserver, hs2: Homeserver, stamp: str
+) -> None:
+    """Its user does something before hs1 tries again to send what happened since. That is more
+    than hs2 then asks for."""
+    ann, space_id, channels = community(hs1, stamp)
+    rooms = [space_id, *channels.values()]
+    bob, pest, loud = (hs1.login(f"{name}{stamp}") for name in ("bob", "pest", "loud"))
+    rita = hs2.login(f"rita{stamp}")
+    comes_in(rita, hs1, *rooms)
+    for user in (bob, pest, loud):
+        assert user.join(space_id)[0] == 200
+    completed(hs2, rooms)
+    quiet(ann, rooms)
+    compose("stop", hs2.service)
+    try:
+        appoint(ann, space_id, bob)
+        wait_for("bob's power", lambda: level(ann, space_id, bob.user_id) == 50)
+        acts(bob, space_id, "ban", pest)
+        says(bob, space_id, MUTE, {"v": 1, "until_ts": now_ms() + 3_600_000}, loud.state_key)
+        for number in range(12):
+            assert hs1.login(f"c{number}x{stamp}").join(space_id)[0] == 200
+        appoint(ann, space_id)
+        changes(ann, space_id, join_mode="approval")
+        before = decided(quiet(ann, rooms), rita)
+    finally:
+        compose("start", hs2.service)
+        wait_healthy(hs2)
+
+    assert rita.membership(space_id, pest.user_id) == "join"
+    is_called(rita, "又连上了")
+    clear_backoff(hs2)
+    wait_for("the news on hs1", lambda: names(ann, rooms, rita) == {"又连上了"}, SETTLE_S)
+    now = quiet(ann, rooms)
+    assert decided(now, rita) == before
+    for room_id in channels.values():
+        assert ann.send_text(room_id, "都在")[0] == 200
+    after = events(now)
     wait_for("the same on hs2", lambda: events(everywhere(rita, rooms)) == after, SETTLE_S)

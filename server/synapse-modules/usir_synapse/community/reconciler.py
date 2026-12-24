@@ -52,6 +52,7 @@ from usir_synapse.community import events as ev
 from usir_synapse.community import plan, rules
 from usir_synapse.community.matrix import ActionFailed, Rooms, StateEvent, plain
 from usir_synapse.community.merges import Merges
+from usir_synapse.community.recovery import Recovery
 from usir_synapse.community.remote import server_of
 from usir_synapse.community.rules import Desired, Limits, Rejection, Writer
 from usir_synapse.community.store import (
@@ -205,6 +206,7 @@ class Reconciler:
         on_applicant_removed: Callable[[str, str, StateEvent], Awaitable[None]] | None = None,
         on_members: Callable[[str, Iterable[str]], Awaitable[None]] | None = None,
         joining: Callable[[str, str], int] | None = None,
+        recovery: Recovery | None = None,
         debounce_ms: int = 500,
     ) -> None:
         """``on_members(space_id, user_ids)``: everyone joined to a space, whenever a full
@@ -225,6 +227,7 @@ class Reconciler:
         self._on_members = on_members
         self._joining = joining or (lambda room_id, user_id: 0)
         self._merges = Merges(rooms, service_user_id=service_user_id, clock_ms=clock_ms)
+        self._recovery = recovery
         self.debounce_ms = debounce_ms
         self._communities: dict[str, _Community] = {}
         #: (attempts, not before) of actions that failed, by room and user, and of servers
@@ -325,7 +328,12 @@ class Reconciler:
             state.running = False
         if not state.dirty.empty or (state.arriving and not arrivals):
             self.schedule(space_id, Scope())
-        elif state.retry.empty and not state.arriving:
+        elif (
+            state.retry.empty
+            and not state.arriving
+            # That mark stays until another server has answered.
+            and not (self._recovery is not None and self._recovery.behind(space_id))
+        ):
             await self._store.set_pending(space_id, None)
 
     async def run_full(self, space_id: str, *, arrivals: bool = True) -> None:
@@ -364,6 +372,12 @@ class Reconciler:
         if row is None or row.state == DISSOLVED:
             state.arrivals.clear()
             return
+        since = await self._recovery.before_pass(space_id) if self._recovery else 0
+        if since is None:  # the others are still being asked
+            self._retry(space_id, Scope(everything=True), RETRY_MIN_MS)
+            return
+        #: What is new in the space may be from the time that this server knows nothing of.
+        restored = since > 0 or (self._recovery is not None and self._recovery.behind(space_id))
         servers = {server_of(user) for user in scope.members}
         if scope.everything:
             servers |= await self._rooms.servers_in(space_id)
@@ -378,7 +392,7 @@ class Reconciler:
             return
         if ("m.room.create", "") not in space_state:
             return
-        desired, changed = await self._accept(space_id, row, space_state)
+        desired, changed = await self._accept(space_id, row, space_state, restored=restored)
         if desired is None:
             return
         if desired.dissolved is not None or row.state == DISSOLVING:
@@ -389,10 +403,14 @@ class Reconciler:
             await self._welcome_owner(space_id, desired)
             await self._store.update_space(space_id, now, state=ACTIVE)
         rows = await self._store.channels(space_id)
+        if since > 0:  # own events came back too, and nobody looked at what they changed
+            state.merged |= {room.room_id: since for room in self._listed(rows)}
         await self._put_back_in_channels(space_id, self._listed(rows), state)
         new_rooms: list[plan.ChannelRoom] = []
         if scope.settings or scope.everything or changed or self._needs_rooms(desired, rows):
-            rows, new_rooms = await self._sync_channels(space_id, desired, rows, space_state)
+            rows, new_rooms = await self._sync_channels(
+                space_id, desired, rows, space_state, restored=restored
+            )
             cause = _latest_desired(space_state)
             await self._apply_settings(space_id, desired, rows, space_state, cause)
         listed = self._listed(rows)
@@ -408,6 +426,8 @@ class Reconciler:
                 await self._sync_members(space_id, desired, new_rooms, None, state, partial=True)
         await self._write_status(space_id, desired, listed, space_state, state)
         self._schedule_mute_expiry(space_id, desired, now)
+        if since > 0 and self._recovery is not None:
+            self._recovery.settled(space_id)
 
     async def give_up(self, space_id: str) -> None:
         """Forget a community whose space was never finished: the server stopped, or Synapse
@@ -516,8 +536,19 @@ class Reconciler:
         return desired, left
 
     async def _accept(
-        self, space_id: str, row: SpaceRow, space_state: Mapping[tuple[str, str], StateEvent]
+        self,
+        space_id: str,
+        row: SpaceRow,
+        space_state: Mapping[tuple[str, str], StateEvent],
+        *,
+        restored: bool = False,
     ) -> tuple[Desired | None, bool]:
+        """What is in effect now, and whether that changed.
+
+        ``restored``: this server got the space's history back since a backup, but not what it
+        had accepted meanwhile. Only the last event of each kind is left to look at. What its
+        own users wrote was checked before it became an event. Others had the power for what
+        they wrote, or no server would have taken it, whoever is an admin now."""
         accepted = await self._store.accepted(space_id)
         candidates = [
             event
@@ -528,7 +559,16 @@ class Reconciler:
         rejected = await self._store.rejected_ids(space_id, [e.event_id for e in candidates])
         candidates = [e for e in candidates if e.event_id not in rejected]
         candidates = await self._newer(candidates, accepted)
-        candidates.sort(key=lambda e: (e.depth, e.origin_server_ts, e.event_id))
+        # The rest goes by the settings, which say who the owner is. After a restore only the
+        # last ones are there, and they can be later than what somebody wrote as the owner.
+        candidates.sort(
+            key=lambda e: (
+                restored and e.type != ev.SETTINGS,
+                e.depth,
+                e.origin_server_ts,
+                e.event_id,
+            )
+        )
         desired, left = self._desired_from_rows(row, accepted)
         if desired is None:
             # A space being created: its first settings come from the service account.
@@ -560,7 +600,12 @@ class Reconciler:
                     event.type,
                     event.state_key,
                     plain(event.content),
-                    Writer(event.sender, is_service=event.sender == self.service),
+                    Writer(
+                        event.sender,
+                        is_trusted=event.sender == self.service
+                        or (restored and self._rooms.is_mine(event.sender)),
+                        had_power=restored,
+                    ),
                     server_name=self._rooms.server_name,
                     service_user_id=self.service,
                     limits=limits,
@@ -588,14 +633,21 @@ class Reconciler:
     async def _newer(
         self, candidates: list[StateEvent], accepted: Mapping[tuple[str, str], AcceptedRow]
     ) -> list[StateEvent]:
-        """Without those that were here before what was accepted last. When one of them holds
+        """Without those that are older than what was accepted last. When one of them holds
         again, nobody decided that (``merges``), and it is written over."""
+
+        def is_newer(event: StateEvent, last: StateEvent) -> bool:
+            if event.stored > 0 and last.stored > 0:
+                return event.stored > last.stored
+            # Another server gave one of them with the state of the room: this one was away.
+            return (event.depth, event.stored) > (last.depth, last.stored)
+
         rows = [accepted.get((e.type, e.state_key)) for e in candidates]
         known = await self._rooms.events([row.event_id for row in rows if row is not None])
         return [
             event
             for event, row in zip(candidates, rows, strict=True)
-            if row is None or row.event_id not in known or event.stored > known[row.event_id].stored
+            if row is None or row.event_id not in known or is_newer(event, known[row.event_id])
         ]
 
     async def _show_accepted(
@@ -636,6 +688,8 @@ class Reconciler:
         desired: Desired,
         rows: list[ChannelRow],
         space_state: Mapping[tuple[str, str], StateEvent],
+        *,
+        restored: bool = False,
     ) -> tuple[list[ChannelRow], list[plan.ChannelRoom]]:
         """Create the rooms of listed channels that have none; remove unlisted ones."""
         now = self._clock_ms()
@@ -649,7 +703,14 @@ class Reconciler:
         new_rooms = []
         for spec in desired.channels.channels:
             channel_row = current.get(spec.key)
+            if channel_row is not None and channel_row.room_id is not None:
+                if await self._created_ts(channel_row.room_id) is not None:
+                    continue
+                # Recorded while Synapse created the room, which then failed.
+                await self._store.set_channel_room(channel_row.channel_id, None)
+            room_id = await self._lost_channel(space_id, spec, space_state) if restored else None
             if channel_row is None:
+                created_ts = await self._created_ts(room_id) if room_id is not None else None
                 channel_row = ChannelRow(
                     channel_id=uuid.uuid4().hex,
                     space_id=space_id,
@@ -657,15 +718,11 @@ class Reconciler:
                     kind=spec.kind,
                     room_id=None,
                     created_by=created_by,
-                    created_ts=now,
+                    created_ts=now if created_ts is None else created_ts,
                 )
                 await self._store.add_channel(channel_row)
-            elif channel_row.room_id is not None:
-                if await self._room_exists(channel_row.room_id):
-                    continue
-                # Recorded while Synapse created the room, which then failed.
-                await self._store.set_channel_room(channel_row.channel_id, None)
-            room_id = await self._create_channel(space_id, desired, spec)
+            if room_id is None:
+                room_id = await self._create_channel(space_id, desired, spec)
             await self._store.set_channel_room(channel_row.channel_id, room_id)
             self.channel_spaces[room_id] = space_id
             new_rooms.append(
@@ -682,9 +739,11 @@ class Reconciler:
         await concurrently_execute(end, unlisted, ROOM_CONCURRENCY)
         return await self._store.channels(space_id), new_rooms
 
-    async def _room_exists(self, room_id: str) -> bool:
-        found = await self._rooms.state(room_id, [("m.room.create", "")])
-        return ("m.room.create", "") in found
+    async def _created_ts(self, room_id: str) -> int | None:
+        """When a room was created, None if it does not exist here."""
+        key = ("m.room.create", "")
+        create = (await self._rooms.state(room_id, [key])).get(key)
+        return create.origin_server_ts if create is not None else None
 
     async def _create_channel(self, space_id: str, desired: Desired, spec: ev.ChannelSpec) -> str:
         target = plan.channel_target(
@@ -712,10 +771,30 @@ class Reconciler:
         logger.info("created a channel room of kind %s", spec.kind)
         return room_id
 
+    async def _lost_channel(
+        self,
+        space_id: str,
+        spec: ev.ChannelSpec,
+        space_state: Mapping[tuple[str, str], StateEvent],
+    ) -> str | None:
+        """The room of a channel that this server created since the backup and lost, if it could
+        get it back: the space says which one it is."""
+        status = space_state.get((ev.STATUS, ""))
+        channels = plain(status.content).get("channels") if status is not None else None
+        room_id = channels.get(spec.key) if isinstance(channels, dict) else None
+        if not isinstance(room_id, str) or self._recovery is None:
+            return None
+        if await self._created_ts(room_id) is None:
+            if not await self._recovery.rejoin(space_id, room_id):
+                logger.warning("nobody has a channel any more that was lost; it is created anew")
+                return None
+            logger.info("got a channel back that was lost")
+        return room_id
+
     async def _end_channel(self, space_id: str, row: ChannelRow, cause: str) -> None:
         """From now on nobody can write in this channel, which the space lists no more;
         ``delete_ended`` deletes its room."""
-        if row.room_id is None or not await self._room_exists(row.room_id):
+        if row.room_id is None or await self._created_ts(row.room_id) is None:
             if row.room_id is not None:
                 self.channel_spaces.pop(row.room_id, None)
             await self._store.mark_channel(row.channel_id, deleted_ts=self._clock_ms())
@@ -931,6 +1010,10 @@ class Reconciler:
                     continue
                 space_event = in_space.get(user)
                 channel_event = in_channel.get(user)
+                if self._recovery is not None and self._recovery.unexplained(
+                    space_id, space_event, channel_event
+                ):
+                    continue
                 decision = await decide(user, space_event, channel_event, room)
                 if decision.pending:
                     since = entered[user].origin_server_ts
@@ -1090,6 +1173,8 @@ class Reconciler:
     async def _act(self, space_id: str, action: _Action) -> None:
         """Carry out an action. If that does not work now, look at the user again later."""
         wait_ms = self._wait_ms(action) or await self._try(action)
+        if wait_ms is None and action.op is plan.Op.UNBAN:
+            wait_ms = 0  # whoever is in the space again already is let in after that
         if wait_ms is not None:
             self._retry(space_id, Scope(members={action.user_id}), wait_ms)
 
@@ -1236,7 +1321,7 @@ class Reconciler:
         cause = marker.event_id if marker else ""
 
         async def end(channel: ChannelRow) -> None:
-            if channel.room_id is not None and await self._room_exists(channel.room_id):
+            if channel.room_id is not None and await self._created_ts(channel.room_id) is not None:
                 await self._silence(channel.room_id, cause)
             await self._store.mark_channel(channel.channel_id, removed_ts=now, ended_ts=now)
 
