@@ -15,6 +15,9 @@
 //!   themselves.
 //! - A chat that this phone is leaving does not come back, and an account
 //!   that the user blocked on either phone stays blocked.
+//! - Of a chat that is new to this phone, all that the server has is missing
+//!   ([`super::gaps`]), also what the syncs of this phone brought before the
+//!   backup came.
 //!
 //! The engine is not running meanwhile. Its next start brings together what
 //! came in several parts, and drops what an import that ended early left
@@ -26,6 +29,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use serde_json::json;
 use usir_types::archive::{ArchiveRow, ConversationRecord, ImportSource, ModuleImport, ModuleImported, Mutation};
+use usir_types::matrix::TimelineGap;
 use usir_types::{Archive, Clock, ConversationId, MessageId, Result, Timestamp, UserId};
 
 use super::Block;
@@ -257,24 +261,30 @@ impl Import<'_> {
         if self.at(&leaving).await?.is_some() {
             return Ok(None);
         }
-        let ours = self.archive.conversation(&theirs.id).await?;
         // A backup from before the account replaced its key says nothing
         // about whose a chat is.
         let is_bare = |record: &ConversationRecord| record.data == json!({});
-        let chat = match (
-            ours.as_ref().map(|ours| (Chat::from_record(ours), ours)),
-            Chat::from_record(&theirs),
-        ) {
-            (Some((Some(ours), _)), Some(theirs)) if ours.peer != theirs.peer => return Ok(None),
-            (Some((Some(mut ours), _)), Some(theirs)) => {
+        let ours = self.archive.conversation(&theirs.id).await?;
+        let ours = ours.filter(|ours| !is_bare(ours));
+        let chat = match (ours.map(|ours| Chat::from_record(&ours)), Chat::from_record(&theirs)) {
+            (Some(Some(ours)), Some(theirs)) if ours.peer != theirs.peer => return Ok(None),
+            (Some(Some(mut ours)), Some(theirs)) => {
                 ours.take_in(theirs);
                 Some(ours)
             }
-            (Some((Some(ours), _)), None) if is_bare(&theirs) => Some(ours),
-            (None, Some(theirs)) => Some(theirs),
-            (Some((None, ours)), Some(theirs)) if is_bare(ours) => Some(theirs),
+            (Some(Some(ours)), None) if is_bare(&theirs) => Some(ours),
+            (None, Some(mut theirs)) => {
+                let block = format!("{}{}", Block::PREFIX, theirs.peer);
+                // What the syncs of this phone brought of the room by now, it
+                // passed over, and no other sync brings it again. What a
+                // blocked account wrote is not heard.
+                theirs.gaps = match self.at(&block).await? {
+                    None => vec![TimelineGap::whole_timeline()],
+                    Some(_) => Vec::new(),
+                };
+                Some(theirs)
+            }
             (None, None) if is_bare(&theirs) => None,
-            (Some((None, ours)), None) if is_bare(ours) && is_bare(&theirs) => None,
             // One of the two is from a later version of the app.
             _ => return Ok(None),
         };

@@ -43,7 +43,7 @@ use futures::FutureExt;
 use serde_json::{Map, Value, json};
 use usir_dm::delivery::{Action, Chat, Delivery, DeliveryConfig, MAX_CONTENT_LEN, MSG, ServerUse};
 use usir_matrix::{MatrixClient, MatrixConfig};
-use usir_testkit::devlogin::{DevClock, DevServer};
+use usir_testkit::devlogin::{DevClock, DevLogin, DevServer};
 use usir_testkit::platform::SeededRng;
 use usir_types::matrix::{CreateRoom, EventEncryption, KeyRule, KeyRuleAlert, Membership, StateEvent, SyncItem};
 use usir_types::{
@@ -248,6 +248,14 @@ impl World {
             .login()
             .await
             .expect("development login; is the development environment up (tools/dev/env.sh up)?");
+        let phone = self.device(server, login).await;
+        let set_up = phone.matrix.bootstrap_cross_signing().await;
+        set_up.expect("set up cross-signing");
+        phone
+    }
+
+    /// A new device that logs in.
+    async fn device(&self, server: &DevServer, login: DevLogin) -> Phone {
         let n = self.next.fetch_add(1, Ordering::SeqCst);
         let mut store_key = [0u8; 32];
         SeededRng::new(n).fill_bytes(&mut store_key);
@@ -258,7 +266,6 @@ impl World {
             .login_with_token(&login.login_token, &login.device_id)
             .await
             .expect("log in");
-        matrix.bootstrap_cross_signing().await.expect("set up cross-signing");
         Phone {
             server: server.clone(),
             matrix: Arc::new(matrix),

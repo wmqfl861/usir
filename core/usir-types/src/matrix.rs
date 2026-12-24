@@ -851,6 +851,16 @@ string_id!(
     TimelineGap
 );
 
+impl TimelineGap {
+    /// All that the server has of a room, from its latest event back to the
+    /// beginning. For whoever starts to keep the messages of a room that this
+    /// device has been in for a while: no sync brings the earlier ones again.
+    #[must_use]
+    pub fn whole_timeline() -> Self {
+        Self::new("whole_timeline")
+    }
+}
+
 /// A part of what was missing ([`MatrixGateway::fill_gap`]).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct GapPage {
@@ -1419,7 +1429,8 @@ pub trait MatrixGateway: Send + Sync {
     /// asked of the server with one request: at most `limit`, which counts as
     /// between 1 and 1000. They are as in a sync, state events included; what
     /// the room's history visibility hides from the account does not come,
-    /// nor do deleted messages ([`Self::redact`]).
+    /// nor do deleted messages ([`Self::redact`]). The gap is one of a sync,
+    /// what was left of one, or [`TimelineGap::whole_timeline`].
     ///
     /// There can be fewer than `limit`, or none, with more still missing
     /// ([`GapPage::left`]). Some may be events that this device already has:
@@ -1437,7 +1448,7 @@ pub trait MatrixGateway: Send + Sync {
     /// One gap in place of two in the same room, `earlier` and `later`, for
     /// whoever has nothing to show between them: it stands for what is
     /// missing at both and for the events between them, which come once
-    /// more. `None` for a text that is no gap.
+    /// more. `None` for a text that is no gap of a sync.
     fn join_gaps(&self, earlier: &TimelineGap, later: &TimelineGap) -> Option<TimelineGap> {
         let _ = (earlier, later);
         None

@@ -3416,7 +3416,15 @@ impl MatrixGateway for FakeMatrixClient {
         if server.membership(room, &me.0)?.is_none() {
             return Err(not_found(format!("{room} is not known to {}", me.0)));
         }
-        let gap = Gap::from_text(gap).ok_or_else(|| UsirError::invalid_input("not a gap of a timeline"))?;
+        let gap = if *gap == TimelineGap::whole_timeline() {
+            Gap {
+                refused: server.gaps_refused,
+                first: 0,
+                end: server.room(room)?.timeline.len(),
+            }
+        } else {
+            Gap::from_text(gap).ok_or_else(|| UsirError::invalid_input("not a gap of a timeline"))?
+        };
         if gap.refused != server.gaps_refused {
             return Err(UsirError::new(
                 ErrorKind::NotFound,

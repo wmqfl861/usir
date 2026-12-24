@@ -359,6 +359,7 @@ macro_rules! matrix_conformance_tests {
             a_state_that_is_there_already_makes_no_new_event,
             new_rooms_bring_their_state_without_the_members,
             messages_left_out_of_a_sync_can_be_fetched,
+            the_whole_timeline_can_be_fetched,
             new_rooms_have_a_gap_back_to_their_beginning,
             gaps_keep_to_the_history_visibility,
             gaps_of_direct_chats_leave_third_accounts_out,
