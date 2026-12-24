@@ -34,4 +34,4 @@ pub mod push;
 mod stand_in;
 pub mod webpush;
 
-pub use notice::{AppData, Kind, Notice, Outcome, Text, notice};
+pub use notice::{AppData, Kept, Kind, Notice, Outcome, Text, Unread, notice};

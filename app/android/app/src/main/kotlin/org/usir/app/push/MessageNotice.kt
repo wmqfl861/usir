@@ -16,17 +16,22 @@ import org.usir.app.R
 import org.usir.core.Notice
 import java.util.Locale
 
-/** The notifications that say that there are new messages, one for each conversation. */
+/**
+ * The notifications that say that there are new messages, one for each conversation, and another
+ * one for those in it that mention the user.
+ */
 internal object MessageNotice {
     private const val CHANNEL = "messages"
     private const val NEW_MESSAGE = 1
+    private const val MENTION = 3
 
     /** What the address of an intent begins with that names a room. */
     private const val ROOM = "room"
 
     /**
      * Shows what [notice] says of a message in [room], in place of what was there about the same
-     * conversation. A tap opens that.
+     * conversation. A tap opens that. A message that mentions the user takes only the place of
+     * another one that does.
      */
     fun show(
         context: Context,
@@ -44,6 +49,8 @@ internal object MessageNotice {
                 .setSubText(notice.community)
                 // Where the user hides on the lock screen what is private.
                 .setPublicVersion(general.build())
+                // Most home screens add these up on the app's icon.
+                .setNumber(notice.number)
                 .setDefaults(NotificationCompat.DEFAULT_ALL)
                 .setContentIntent(PendingIntent.getActivity(context, NEW_MESSAGE, tap(context, room), flags))
                 .setAutoCancel(true)
@@ -51,14 +58,15 @@ internal object MessageNotice {
             shown.setContentText(says).setStyle(NotificationCompat.BigTextStyle().bigText(says))
         }
         // The system drops it if the user does not want any.
-        notifications(context).notify(room, NEW_MESSAGE, shown.build())
+        notifications(context).notify(room, if (notice.mentionsMe) MENTION else NEW_MESSAGE, shown.build())
+        notice.badge?.let { Badge.set(context, it) }
     }
 
     /** Takes them away: the app is in front and shows what is new itself. */
     fun remove(context: Context) {
         val notifications = notifications(context)
         for (shown in notifications.activeNotifications) {
-            if (shown.id == NEW_MESSAGE) notifications.cancel(shown.tag, shown.id)
+            if (shown.id == NEW_MESSAGE || shown.id == MENTION) notifications.cancel(shown.tag, shown.id)
         }
     }
 
@@ -84,7 +92,14 @@ internal object MessageNotice {
                 "file" -> words.getString(R.string.notice_file, notice.text.orEmpty()).trim()
                 else -> null
             } ?: words.getString(R.string.notice_new_message)
-        return notice.sender?.let { words.getString(R.string.notice_from, it, what) } ?: what
+        val who =
+            when {
+                !notice.mentionsMe -> notice.sender ?: return what
+                notice.sender == null -> words.getString(R.string.notice_mention)
+                else -> words.getString(R.string.notice_mention_by, notice.sender)
+            }
+        // More than that there is a message says the mention itself.
+        return if (notice.kind == "message" && notice.mentionsMe) who else words.getString(R.string.notice_from, who, what)
     }
 
     /** Has the texts in [language], the user's choice for the app; without one, in the phone's. */

@@ -22,6 +22,7 @@ use usir_community::{
     Update,
 };
 use usir_core::channels::{self, Channels, Outgoing, OutgoingState, Start};
+use usir_core::content::{names, names_everyone};
 use usir_core::online::{Communities, Connection, InUse, Kept, Modules, Present, changes_only};
 use usir_store::SqlArchive;
 use usir_types::archive::{Archive, ArchiveChange, Doubt, MessageRecord, Window as Part};
@@ -751,7 +752,7 @@ impl Timeline for Messages {
         let content = &record.content;
         record.sender != self.me
             && unvouched(record).is_none()
-            && (mentions::names(content, &self.me) || (mentions::names_everyone(content) && self.is_from_admin(record)))
+            && (names(content, &self.me) || (names_everyone(content) && self.is_from_admin(record)))
     }
 
     fn news(&self) -> BoxStream<'static, Anew> {

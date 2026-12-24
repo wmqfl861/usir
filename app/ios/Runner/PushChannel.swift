@@ -73,12 +73,26 @@ final class PushChannel: NSObject {
       let values = call.arguments as? [String: Any] ?? [:]
       decide(values["room"] as? String, values["event"] as? String, show: values["show"] as? Bool ?? true)
       result(nil)
+    case "badge":
+      setBadge(call.arguments as? Int ?? 0)
+      result(nil)
     case "openSettings":
       openSettings()
       result(nil)
     default:
       result(FlutterMethodNotImplemented)
     }
+  }
+
+  /// The number on the app's icon. At 0 there is nothing left to tell of.
+  private func setBadge(_ number: Int) {
+    let center = UNUserNotificationCenter.current()
+    if #available(iOS 16, *) {
+      center.setBadgeCount(number)
+    } else {
+      UIApplication.shared.applicationIconBadgeNumber = number
+    }
+    if number == 0 { center.removeAllDeliveredNotifications() }
   }
 
   /// Where the user allows the app to show notifications. Before iOS 16 that
@@ -154,8 +168,11 @@ extension PushChannel: UNUserNotificationCenterDelegate {
     _ center: UNUserNotificationCenter, willPresent notification: UNNotification,
     withCompletionHandler done: @escaping (UNNotificationPresentationOptions) -> Void
   ) {
+    // The app itself says what number is on its icon.
     let shown: UNNotificationPresentationOptions = [.banner, .list, .sound]
     let push = notification.request.content.userInfo
+    // NotificationService has looked at it before.
+    if push["is_news"] as? Bool == false { return done([]) }
     guard let room = push["room_id"] as? String, let event = push["event_id"] as? String else { return done(shown) }
     DispatchQueue.main.async { [self] in
       ask(about: event, in: room) { done($0 ? shown : []) }

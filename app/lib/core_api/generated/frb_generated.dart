@@ -29640,7 +29640,11 @@ class PushApiImpl extends RustOpaque implements PushApi {
 
   /// The number on the app's icon: how it is now first, then every change.
   /// It counts what the app itself shows as unread in conversations that are
-  /// not muted, and it is 0 without an account.
+  /// not muted, and it is 0 without an account. What notices told of while
+  /// the app was closed counts from the start, also before the app has it.
+  ///
+  /// The app puts each number on the icon, also one that is the same as the
+  /// one before: a notice may have put another there.
   Stream<int> badge() =>
       RustLib.instance.api.crateApiPushPushApiBadge(that: this);
 
@@ -29651,12 +29655,13 @@ class PushApiImpl extends RustOpaque implements PushApi {
   Future<NoticePlace?> placeOf({required String roomId}) => RustLib.instance.api
       .crateApiPushPushApiPlaceOf(that: this, roomId: roomId);
 
-  /// A signal came while the app is in the foreground. The core library gets
-  /// the message at once if it is not here yet.
+  /// A signal came while the app is in the foreground. The message comes
+  /// with the next sync, if it is not here yet.
   ///
-  /// Returns whether to show a notice all the same: not when the user is
-  /// looking at the end of that conversation, nor for an event that needs no
-  /// notice.
+  /// Returns whether to show a notice all the same: not when the user is in
+  /// that conversation, wherever in it, also with another page on top. This
+  /// does not say whether `event_id` is worth one: the native code looks at
+  /// the event itself before it shows a notice.
   Future<bool> received({required String roomId, required String eventId}) =>
       RustLib.instance.api.crateApiPushPushApiReceived(
         that: this,

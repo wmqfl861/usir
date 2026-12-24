@@ -5,6 +5,8 @@
     <string name="notice_new_message">New message</string>
     <!-- Below the name of the other person. -->
     <string name="notice_nudge">Asks you to come online</string>
+    <string name="notice_mention">Somebody mentioned you</string>
+    <string name="notice_mention_by">%1$s mentioned you</string>
     <string name="notice_image">[Image]</string>
     <string name="notice_voice">[Voice message]</string>
     <string name="notice_video">[Video]</string>
