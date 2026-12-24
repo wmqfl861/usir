@@ -10,6 +10,7 @@ import '../../design/design.dart';
 import '../../shell/core_values.dart';
 import '../../shell/navigation.dart';
 import '../common/common.dart';
+import '../community_admin/closing_page.dart';
 import '../conversation/conversation_host.dart';
 import '../conversation/conversation_view.dart';
 import '../conversation/mentioning.dart';
@@ -189,6 +190,7 @@ class _Warnings extends StatelessWidget {
           ClosingBanner(
             key: const Key('channels.closing'),
             dissolvesAtMs: dissolvesAtMs,
+            onWhy: whyClosing(context, community),
           ),
         for (final (name, title, text) in [
           if (community.hints.any((h) => h is CommunityHint_ServerUnreachable))

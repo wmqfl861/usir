@@ -54,7 +54,7 @@ use usir_types::error_codes::{self, *};
 use usir_types::identity::{IdentityPublicKey, MAX_ROTATIONS};
 use usir_types::media::{MediaClaim, MediaDeclaration};
 use usir_types::server_api::{
-    Challenge, ChallengeAnswer, CodeAddress, CodeSent, CodeSession, CommunityMedia, CommunityPreview,
+    Challenge, ChallengeAnswer, Closing, CodeAddress, CodeSent, CodeSession, CommunityMedia, CommunityPreview,
     DirectoryCategory, DirectoryPage, DirectoryQuery, FoundServer, KeyChallenge, KeyLogin, ListingStatus, LoginGuard,
     LoginMethod, LoginResult, LoginService, MediaUsage, NewCommunity, NewReport, Reachability, ReauthProof,
     ReauthScope, ReauthSigner, ReauthStarted, Reauthenticated, RelayCredentials, ReportOperator, ReportReceipt,
@@ -1485,5 +1485,9 @@ impl ServerApi for FakeServerApi {
 
     async fn suspension(&self) -> Result<Option<Suspension>> {
         self.as_account(|state, _, user, _| Ok(state.suspensions.get(user).cloned()))
+    }
+
+    async fn closing(&self, space_id: &RoomId) -> Result<Option<Closing>> {
+        self.told(space_id)
     }
 }

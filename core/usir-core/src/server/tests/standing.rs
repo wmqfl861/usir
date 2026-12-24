@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! What the server says of the account itself.
+//! What the server says of the account itself, and of its communities that
+//! are being closed.
 
-use usir_types::ReportReason;
-use usir_types::server_api::Suspension;
-use usir_types::server_api::standing::MAX_SUSPENSION_MESSAGE;
+use usir_types::server_api::standing::MAX_OPERATOR_MESSAGE;
+use usir_types::server_api::{Closing, Suspension};
+use usir_types::{ReportReason, RoomId};
 
 use super::*;
 
@@ -79,9 +80,9 @@ async fn nothing_of_it_can_do_harm_on_the_page() {
         message("a\u{202e}b\u{0}c\u{2066}d\u{7}e\tf\r\ng").await.unwrap(),
         "abcde\tf\ng"
     );
-    let long = "字".repeat(MAX_SUSPENSION_MESSAGE + 1);
+    let long = "字".repeat(MAX_OPERATOR_MESSAGE + 1);
     let kept = message(long).await.expect("a text");
-    assert_eq!(kept.chars().count(), MAX_SUSPENSION_MESSAGE);
+    assert_eq!(kept.chars().count(), MAX_OPERATOR_MESSAGE);
     for nothing in ["", " \n\t", "\u{0}\u{202e}"] {
         assert_eq!(message(nothing).await, None, "{nothing:?}");
     }
@@ -129,5 +130,78 @@ async fn a_server_that_does_not_tell_knows_of_no_suspension() {
     let server = TestServer::always(reply(200, json!({ "v": 1 }))).await;
     let nobody = server.api(None).suspension().await;
     assert_eq!(nobody, Err(UsirError::no_session()));
+    assert_eq!(server.received().len(), 0);
+}
+
+/// Asks why the community of the account is being closed.
+async fn why(reply: Reply) -> Result<Option<Closing>> {
+    let server = TestServer::always(reply).await;
+    let (api, space) = (server.api(Some("s3cret")), RoomId::new("!a/../b:example.org"));
+    let closing = api.closing(&space).await;
+    assert_eq!(
+        server.lines(),
+        ["GET /_usir/client/v1/communities/!a%2F..%2Fb:example.org/closure"]
+    );
+    assert_eq!(server.received()[0].authorization.as_deref(), Some("Bearer s3cret"));
+    closing
+}
+
+#[tokio::test]
+async fn the_server_says_why_a_community_is_being_closed() {
+    let answer = |closure: Value| reply(200, json!({ "v": 1, "closure": closure }));
+    let said = json!({
+        "closed_ts": SINCE,
+        "dissolves_ts": UNTIL,
+        "reason": "scam",
+        "message": "刷单的广告\r\n三次了\u{202e}",
+        "of_a_later_version": true,
+    });
+    let full = Closing {
+        since: Timestamp::from_millis(SINCE),
+        reason: Some(ReportReason::Scam),
+        message: Some("刷单的广告\n三次了".to_owned()),
+    };
+    assert_eq!(why(answer(said)).await, Ok(Some(full.clone())));
+
+    let bare = json!({ "closed_ts": SINCE, "dissolves_ts": UNTIL });
+    let nothing_told = Closing {
+        reason: None,
+        message: None,
+        ..full.clone()
+    };
+    assert_eq!(why(answer(bare)).await, Ok(Some(nothing_told)));
+
+    let newer = json!({ "closed_ts": SINCE, "dissolves_ts": UNTIL, "reason": "gambling", "message": " \n" });
+    let other = Closing {
+        reason: Some(ReportReason::Other),
+        message: None,
+        ..full
+    };
+    assert_eq!(why(answer(newer)).await, Ok(Some(other)));
+
+    for odd in [json!({}), json!({ "dissolves_ts": UNTIL }), json!(true), json!(null)] {
+        assert_eq!(failure(why(answer(odd.clone())).await), unwell(), "{odd}");
+    }
+}
+
+/// The app goes by what the space of the community says.
+#[tokio::test]
+async fn a_server_may_have_nothing_to_say_about_a_closing() {
+    for nothing in ["M_NOT_FOUND", "M_UNRECOGNIZED"] {
+        assert_eq!(why(refusal(404, nothing)).await, Ok(None));
+    }
+    assert_eq!(
+        failure(why(reply(404, "words of the server")).await),
+        (ErrorKind::NotFound, M_UNKNOWN.to_owned())
+    );
+    assert_eq!(failure(why(reply(502, "")).await), unwell());
+
+    let server = TestServer::always(reply(200, json!({}))).await;
+    let nobody = server.api(None).closing(&RoomId::new("!a:example.org")).await;
+    assert_eq!(nobody, Err(UsirError::no_session()));
+    for id in ["", "!", "..", "books", "!a b", "!a?b", "!a#b"] {
+        let refused = server.api(Some("s3cret")).closing(&RoomId::new(id)).await;
+        assert_eq!(refused.unwrap_err().kind, ErrorKind::InvalidInput, "{id:?}");
+    }
     assert_eq!(server.received().len(), 0);
 }

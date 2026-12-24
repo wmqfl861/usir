@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! What the operator of a server has done to an account (C3,
-//! `getAccountStanding` of `client-governance.yaml`).
+//! What the operator of a server has done to an account or to a community, and
+//! what they say about it to its owner (C3, `getAccountStanding` and
+//! `getCommunityClosure` of `client-governance.yaml`).
 
 use std::fmt;
 
@@ -9,8 +10,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::{ReportReason, Timestamp};
 
-/// The most characters of [`Suspension::message`].
-pub const MAX_SUSPENSION_MESSAGE: usize = 1000;
+/// The most characters of what an operator writes to an owner:
+/// [`Suspension::message`] and [`Closing::message`].
+pub const MAX_OPERATOR_MESSAGE: usize = 1000;
 
 /// The operator of its server has suspended an account. Its owner can still
 /// log in, read, leave, take their own messages back and delete the account.
@@ -27,7 +29,7 @@ pub struct Suspension {
     /// The rule that the account broke. `None` when the operator named none.
     pub reason: Option<ReportReason>,
     /// What the operator wrote to the owner: plain text of at most
-    /// [`MAX_SUSPENSION_MESSAGE`] characters, with line breaks. `None` when
+    /// [`MAX_OPERATOR_MESSAGE`] characters, with line breaks. `None` when
     /// they wrote nothing.
     pub message: Option<String>,
 }
@@ -35,6 +37,26 @@ pub struct Suspension {
 impl fmt::Debug for Suspension {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("Suspension(<hidden>)")
+    }
+}
+
+/// The operator of its server is closing a community: what they tell its
+/// owner. That they are, and when it will be dissolved, everybody in it has
+/// from its space (`org.usir.community.frozen`).
+#[derive(Clone, PartialEq, Eq)]
+pub struct Closing {
+    /// Since when.
+    pub since: Timestamp,
+    /// The rule that the community broke. `None` when the operator named
+    /// none.
+    pub reason: Option<ReportReason>,
+    /// What the operator wrote to the owner, like [`Suspension::message`].
+    pub message: Option<String>,
+}
+
+impl fmt::Debug for Closing {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Closing(<hidden>)")
     }
 }
 
@@ -61,5 +83,15 @@ mod tests {
         let bare = json!({ "since": 1, "appeal_until": 2, "reason": null, "message": null });
         let bare = serde_json::from_value::<Suspension>(bare).unwrap();
         assert_eq!((bare.reason, bare.message), (None, None));
+    }
+
+    #[test]
+    fn the_words_about_a_community_do_not_get_into_a_log() {
+        let closing = Closing {
+            since: Timestamp::from_millis(1),
+            reason: Some(ReportReason::Scam),
+            message: Some("s3cret words".to_owned()),
+        };
+        assert_eq!(format!("{closing:?}"), "Closing(<hidden>)");
     }
 }

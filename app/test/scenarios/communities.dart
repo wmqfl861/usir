@@ -2,14 +2,18 @@
 
 // How people meet in a community, one step of one of them at a time: make it,
 // hand on its link or put it into the public directory, join or apply from
-// there, let somebody in, invite somebody. Run against the mock core (test/)
-// and by two people on two real servers (integration_test/).
+// there, let somebody in, invite somebody, find out why the operator closes
+// it. Run against the mock core (test/) and on real servers
+// (integration_test/).
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:usir_app/core_api/generated/api/community.dart';
+import 'package:usir_app/core_api/generated/api/reports.dart';
+import 'package:usir_app/features/community_admin/closing_page.dart';
 import 'package:usir_app/features/directory/card_row.dart';
 import 'package:usir_app/features/directory/categories.dart';
+import 'package:usir_app/features/reports/report_texts.dart';
 
 import '../support/core_harness.dart';
 
@@ -203,6 +207,30 @@ Future<void> findMember(WidgetTester tester, {required String nickname}) async {
   await _tap(tester, 'profile.members');
   await pumpUntilFound(tester, find.text(nickname));
   await _backToChannels(tester);
+}
+
+/// Reads why the operator of its server is closing the community that is open,
+/// whose owner is the user: for [reason], with the words [message]. Stays on
+/// the page that says so.
+Future<void> readWhyClosing(
+  WidgetTester tester, {
+  required ReportReason reason,
+  required String message,
+}) async {
+  await _tap(tester, 'channels.closing');
+  await pumpUntilFound(tester, find.text(message));
+  final page = tester.element(find.byType(ClosingPage));
+  expect(find.text(reason.label(page)), findsOneWidget);
+  expect(find.text('可以申诉'), findsOneWidget);
+}
+
+/// Learns there that the operator has taken it back, and goes back to the
+/// tabs.
+Future<void> learnThatItStays(WidgetTester tester) async {
+  await pumpUntilFound(tester, find.text('不再关闭了'));
+  await _backToChannels(tester);
+  expect(find.byKey(const Key('channels.closing')), findsNothing);
+  await _back(tester);
 }
 
 /// Dissolves the community that is open, whose owner is the user, and goes back

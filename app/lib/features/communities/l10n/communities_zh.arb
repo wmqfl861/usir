@@ -695,6 +695,10 @@
   "@communitiesClosingInside": {
     "description": "After communitiesClosingText, for a member."
   },
+  "communitiesClosingWhy": "看原因和怎样申诉",
+  "@communitiesClosingWhy": {
+    "description": "Button below communitiesClosingInside, for the owner alone: opens the page that says why the operator is closing the community."
+  },
   "communitiesClosingOutside": "现在不能加入，也不能申请。",
   "@communitiesClosingOutside": {
     "description": "After communitiesClosingText, for somebody who wants to join."
