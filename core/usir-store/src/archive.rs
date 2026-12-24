@@ -29,7 +29,7 @@ use usir_types::{
 use crate::claim::Claim;
 use crate::connection::{self, Access, ArchiveKey, error};
 use crate::migrate::{Module, migrate};
-use crate::worker::Workers;
+use crate::worker::{Occupied, Workers};
 
 /// Every module with tables in the archive.
 const MODULES: &[Module] = &[Module {
@@ -69,6 +69,14 @@ pub struct SqlArchive {
 }
 
 type Subscribers = Arc<Mutex<Vec<UnboundedSender<Vec<ArchiveChange>>>>>;
+
+/// Nothing is written into the archive as long as this is here, which keeps
+/// it open.
+pub struct Paused {
+    /// Dropped first: the archive waits for its writer.
+    _writer: Occupied,
+    _archive: Arc<SqlArchive>,
+}
 
 impl SqlArchive {
     /// Opens the archive of `config`, and brings its tables up to date. If
@@ -115,11 +123,21 @@ impl SqlArchive {
     /// commits, and what was deleted stands in the file until then.
     pub async fn settle(&self) -> Result<()> {
         self.writer
-            .run(|conn| {
-                conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))
-                    .map_err(|e| error("empty the log", &e))
-            })
+            .run(|conn| empty_log(conn).map_err(|e| error("empty the log", &e)))
             .await
+    }
+
+    /// Does what [`Self::settle`] does, and then writes nothing until the
+    /// answer is dropped; what is handed over waits for that. For a system
+    /// that freezes the app and ends it when that happens in the middle of a
+    /// write, as iOS does.
+    pub async fn pause(self: &Arc<Self>) -> Result<Paused> {
+        // A log that stays as it is does no harm.
+        let writer = self.writer.occupy(|conn| drop(empty_log(conn)));
+        Ok(Paused {
+            _writer: writer.await?,
+            _archive: Arc::clone(self),
+        })
     }
 
     /// Hands `changes` to every subscriber. On the writer's thread, so that
@@ -170,6 +188,11 @@ async fn archive_key(path: &Path, name: &str, secrets: &dyn SecretStore, rng: &d
     let key = ArchiveKey::generate(rng);
     secrets.put(name, key.secret()).await?;
     Ok(key)
+}
+
+/// Moves the log into the file.
+fn empty_log(conn: &Connection) -> rusqlite::Result<()> {
+    conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))
 }
 
 /// The path stays out: it can have the account's name in it.

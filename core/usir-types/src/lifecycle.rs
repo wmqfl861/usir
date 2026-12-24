@@ -4,8 +4,7 @@
 //!
 //! The UI pushes changes through a method of `UsirApp` (C1 `HostServices`);
 //! `usir-core` turns them into this interface. Fake:
-//! `usir_testkit::platform::ManualLifecycle`. WP9 adds states the platforms
-//! need, for example the short time iOS grants after going to the background.
+//! `usir_testkit::platform::ManualLifecycle`.
 
 use futures::stream::BoxStream;
 use serde::{Deserialize, Serialize};
@@ -18,6 +17,10 @@ pub enum LifecycleState {
     Foreground,
     /// The app is not visible and may be suspended at any time.
     Background,
+    /// The app is not visible, and the system is about to suspend it or has
+    /// done so. Nothing goes on until the app is visible again: iOS ends an
+    /// app that it suspends in the middle of a write.
+    Suspending,
 }
 
 /// The current lifecycle state and its changes.

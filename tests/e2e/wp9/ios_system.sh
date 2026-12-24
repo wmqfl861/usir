@@ -63,6 +63,11 @@ do_step() {
       sleep 2
       xcrun simctl launch "$simulator" "$app"
       ;;
+    stay-away)
+      xcrun simctl launch "$simulator" com.apple.Preferences
+      sleep 45
+      xcrun simctl launch "$simulator" "$app"
+      ;;
     see-photo)
       [ "$(photos)" -eq $((photos + 1)) ] || fail 'the picture is not among the photos'
       ;;

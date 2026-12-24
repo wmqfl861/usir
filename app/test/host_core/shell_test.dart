@@ -32,6 +32,8 @@ void main() {
     }))!;
     addTearDown(core.dispose);
     expect(core.coreVersion(), isNot('mock'));
+    // The app is in front, so there is nothing to wait for.
+    await tester.runAsync(core.restInBackground);
     await firstStart(tester, core);
   });
 }

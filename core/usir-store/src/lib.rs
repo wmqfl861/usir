@@ -25,4 +25,4 @@ mod migrate;
 pub mod selfcheck;
 mod worker;
 
-pub use archive::{ArchiveConfig, SqlArchive};
+pub use archive::{ArchiveConfig, Paused, SqlArchive};

@@ -611,6 +611,118 @@ async fn everything_rests_and_goes_on() {
     bob.shows(Connection::Connected).await;
 }
 
+/// iOS ends an app that it suspends in the middle of a write.
+#[tokio::test]
+async fn everything_rests_before_the_system_suspends_the_app() {
+    let world = World::new();
+    let alice = App::set_up(&world, ALICE).await;
+    let bob = App::set_up(&world, BOB).await;
+    let chat = start_chat(&alice, &bob).await;
+    alice.send(&chat, "before").await;
+    in_time(&world, || async { bob.says(&chat).await == ["before"] }).await;
+    in_time(&world, || has_receipts(&alice, &chat)).await;
+    let archive = bob.account.state().archive.unwrap();
+    let write = || {
+        archive.commit(vec![Mutation::SetRecord {
+            module: "dm".to_owned(),
+            key: "later/x".to_owned(),
+            value: Some(vec![0]),
+        }])
+    };
+    let goes = || bob.host.set_lifecycle(LifecycleState::Background);
+    let comes_back = || bob.host.set_lifecycle(LifecycleState::Foreground);
+    let rests = || takes(&world, TENTH, bob.online.rest_in_background());
+
+    // Not as long as the app is in front, and who comes back soon finds
+    // everything as it was.
+    bob.online.rest_in_background().await;
+    let before = bob.modules().await.identity;
+    goes();
+    let soon = async {
+        for _ in 0..14 {
+            time_goes_by(&world, SECOND).await;
+        }
+        comes_back();
+    };
+    tokio::join!(bob.online.rest_in_background(), soon);
+    assert!(Arc::ptr_eq(&before, &bob.modules().await.identity));
+    write().await.unwrap();
+
+    let call = bob.online.with(|_| pending::<Result<()>>());
+    goes();
+    let (((), waited), cut_short) = tokio::join!(rests(), call);
+    assert!(waited > 15 * SECOND && waited < 25 * SECOND, "{waited:?}");
+    assert_eq!(cut_short.unwrap_err().code, error::codes::TIMEOUT);
+    let mut written = write();
+    alice.send(&chat, "meanwhile").await;
+    in_time(&world, || is_on_the_server(&alice, &chat)).await;
+    bob.host.set_network(NetworkState::Cellular);
+    goes();
+    for _ in 0..10 {
+        world.clock.advance(Duration::from_secs(30));
+        all_rest().await;
+    }
+    assert!(written.as_mut().now_or_never().is_none());
+    // Calls wait for the user to come back.
+    assert!(bob.online.present().now_or_never().is_none());
+    assert_eq!(said(&*archive, &chat).await, ["before"]);
+
+    comes_back();
+    written.await.unwrap();
+    in_time(&world, || async { bob.says(&chat).await == ["before", "meanwhile"] }).await;
+    bob.shows(Connection::Connected).await;
+
+    // What a migration brings waits as well, and nothing begins before that
+    // is over.
+    let rest = bob.online.rest();
+    takes(&world, TENTH, rest.stop()).await.0.unwrap();
+    write().await.unwrap();
+    goes();
+    rests().await;
+    let mut written = write();
+    all_rest().await;
+    assert!(written.as_mut().now_or_never().is_none());
+    comes_back();
+    written.await.unwrap();
+    assert!(!bob.is_at_work().await);
+    rest.go_on().await;
+    bob.shows(Connection::Connected).await;
+
+    // Without a login there is nothing to stop. One that comes meanwhile
+    // waits.
+    bob.account.log_out(true).await.unwrap();
+    goes();
+    rests().await;
+    world.log_in(&bob.account, BOB).await.unwrap();
+    all_rest().await;
+    assert!(bob.online.present().now_or_never().is_none());
+    comes_back();
+    bob.shows(Connection::Connected).await;
+}
+
+/// What was deleted is in the archive's file until the log is moved there.
+#[tokio::test]
+async fn an_app_that_is_away_empties_the_log_of_its_archive() {
+    let world = World::new();
+    let app = App::set_up(&world, ALICE).await;
+    let archive = app.account.state().archive.unwrap();
+    let log = app.phone.place("archive").0.join("archive.db-wal");
+    let size = || std::fs::metadata(&log).unwrap().len();
+    for (network, value) in [(NetworkState::Wifi, 1), (NetworkState::Offline, 2)] {
+        app.host.set_lifecycle(LifecycleState::Foreground);
+        let written = archive.commit(vec![Mutation::SetRecord {
+            module: "dm".to_owned(),
+            key: "later/x".to_owned(),
+            value: Some(vec![value]),
+        }]);
+        written.await.unwrap();
+        assert!(size() > 0);
+        app.host.set_network(network);
+        app.host.set_lifecycle(LifecycleState::Background);
+        in_time(&world, || ready(size() == 0)).await;
+    }
+}
+
 /// A byte in the file of an archive that changes, and changes back.
 struct Spot {
     file: PathBuf,
