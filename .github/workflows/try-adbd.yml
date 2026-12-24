@@ -1,0 +1,43 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# A trial, not to be merged: what becomes of the connection to the emulator in the
+# first minute and a half after it has booted.
+
+name: try adbd after the boot
+
+on:
+  push:
+    branches: [claude/wp0-try-app-server-1798073064]
+
+permissions:
+  contents: read
+
+jobs:
+  watch:
+    name: watch
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        copy: [1, 2, 3, 4, 5, 6]
+    steps:
+      - uses: actions/checkout@v6
+      - run: tools/ci/runner-info.sh
+      - name: start the emulator
+        timeout-minutes: 20
+        run: tools/ci/android-emulator.sh start
+      - name: watch
+        run: |
+          adb="$ANDROID_HOME/platform-tools/adb"
+          begin=$(date +%s%3N) last=
+          while [ $(( $(date +%s%3N) - begin )) -lt 90000 ]; do
+            state=$(timeout 5 "$adb" -s emulator-5554 get-state 2>&1 | tail -n 1)
+            pid=$(timeout 5 "$adb" -s emulator-5554 shell pidof adbd 2>&1 | tr -d '\r' | tail -n 1)
+            line="$state | $pid"
+            [ "$line" = "$last" ] || echo "WATCH $(( $(date +%s%3N) - begin )) ms: $line"
+            last=$line
+            sleep 0.1
+          done
+          "$adb" -s emulator-5554 shell 'date +%s.%N; uptime -s; getprop | grep -i "usb\|adb\|boot_completed\|boottime.adbd"' || true
+          "$adb" -s emulator-5554 logcat -d -b all | grep -iE "adbd|usbdevicemanager|adb_enabled|sys.boot_completed" | tail -n 60 || true
