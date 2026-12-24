@@ -3,11 +3,10 @@
 //! Reports of a community to the operators of servers, with messages of its
 //! channels.
 
-use usir_core::online::Modules;
-use usir_types::archive::{Doubt, Marks, MessageRecord, Mutation, RecalledBy, Unreadable};
+use usir_types::MessageId;
+use usir_types::archive::{RecalledBy, Unreadable};
 use usir_types::error::codes::INVALID_INPUT;
 use usir_types::server_api::{Evidence, ReportTarget};
-use usir_types::{Archive, ConversationId, EventId, MessageId};
 
 use super::reports::Club;
 use super::*;
@@ -15,41 +14,10 @@ use crate::api::reports::{
     ChannelMessage, EvidenceCheck, EvidenceResult, OperatorReport, OperatorReportTarget, ReportReason, ReportsApi,
 };
 
-/// A community of Alice, which Bob reports for what she writes in a channel.
-struct Reported {
-    world: World,
-    id: String,
-    alice: App,
-    bob: App,
-    room: RoomId,
-}
-
-impl Reported {
-    /// An encrypted one.
-    async fn new() -> Self {
-        let world = World::new();
-        let (alice, bob) = (App::of(&world, "alice").await, App::of(&world, "bob").await);
-        let id = alice.creates("读书会", JoinMode::Approval).await;
-        bob.api.apply_to_community(id.clone(), None).await.unwrap();
-        let mut asking = List::of(applications(&alice.phone.core, &named(&id).unwrap())).await;
-        asking.until(|people| !people.is_empty()).await;
-        let page = alice.opens(&id).await;
-        let invites = page.approve_application(bob.user.clone()).await.unwrap();
-        assert_eq!(invites.wait().await.unwrap(), invited(&bob.user, &CHANNELS));
-        let mut channels = bob.is_in(&id).await.channels.into_iter();
-        let general = channels.find(|channel| channel.key == "general").unwrap();
-        let room = RoomId::new(general.room_id.unwrap());
-        Self {
-            world,
-            id,
-            alice,
-            bob,
-            room,
-        }
-    }
-
-    /// An open one.
-    async fn open() -> Self {
+/// Bob reports the community for what Alice writes in a channel.
+impl Two {
+    /// The community is an open one.
+    async fn meet_in_an_open_one() -> Self {
         let club = Club::new().await;
         let room = club.lets_into("general").await;
         Self {
@@ -67,26 +35,8 @@ impl Reported {
     }
 
     async fn sends(&self, app: &App, content: Value) -> MessageRecord {
-        let matrix = modules(app).await.login.device.matrix;
-        let event = matrix
-            .send_message(&self.room, "m.room.message", content)
-            .await
-            .unwrap();
-        let (archive, channel) = (modules(&self.bob).await.archive, ConversationId::of_channel(&self.room));
-        for _ in 0..2000 {
-            if let Some(message) = archive.message_of_event(&channel, &event).await.unwrap() {
-                return message;
-            }
-            SystemClock.sleep(Duration::from_millis(5)).await;
-        }
-        panic!("the message does not come");
-    }
-
-    /// Bob's phone has it like that from now on.
-    async fn keeps(&self, message: &MessageRecord) {
-        let archive = modules(&self.bob).await.archive;
-        let puts = Mutation::PutMessage(message.clone());
-        archive.commit(vec![puts]).await.unwrap();
+        let event = app.sends(&self.room, content).await;
+        self.bob.gets(&self.room, &event).await
     }
 
     fn report(&self, messages: &[&MessageId]) -> OperatorReport {
@@ -106,23 +56,8 @@ impl Reported {
     }
 }
 
-async fn modules(app: &App) -> Modules {
-    let modules = app.phone.core.online.with(|modules| async { Ok(modules) });
-    modules.await.unwrap()
-}
-
 fn event_of(message: &MessageRecord) -> EventId {
     message.event_id.clone().unwrap()
-}
-
-/// `message`, of which this phone doubts who wrote it.
-fn doubted(mut message: MessageRecord, doubt: Doubt) -> MessageRecord {
-    let marks = Marks {
-        doubt: Some(doubt),
-        ..Marks::default()
-    };
-    assert!(message.set_marks(&marks));
-    message
 }
 
 /// The acceptance criterion for the app of whoever reports: the key of each
@@ -130,7 +65,7 @@ fn doubted(mut message: MessageRecord, doubt: Doubt) -> MessageRecord {
 /// report the community also after its owner put them out.
 #[tokio::test]
 async fn messages_of_channels_go_to_the_operators_with_their_keys() {
-    let club = Reported::new().await;
+    let club = Two::meet_in("general").await;
     // What she writes in the place of the phone's own marks counts for
     // nothing, and those of the phone say nothing about the message.
     let one = json!({ "msgtype": "m.text", "body": "one", "org.usir.local": { "gap": "hers" } });
@@ -139,7 +74,7 @@ async fn messages_of_channels_go_to_the_operators_with_their_keys() {
         club.writes(&club.alice, "two").await,
         club.writes(&club.alice, "three").await,
     );
-    let hers = modules(&club.alice).await.login.device.matrix;
+    let hers = club.alice.modules().await.login.device.matrix;
     hers.redact(&club.room, &event_of(&deleted)).await.unwrap();
     recalled.recall(RecalledBy::Sender);
     let open = doubted(club.writes(&club.alice, "four").await, Doubt::NotEncrypted);
@@ -150,7 +85,7 @@ async fn messages_of_channels_go_to_the_operators_with_their_keys() {
         ..picked.clone()
     };
     for message in [&picked, &recalled, &open, &old] {
-        club.keeps(message).await;
+        club.bob.keeps(message).await;
     }
     let bans = club.alice.opens(&club.id).await;
     bans.ban(club.bob.user.clone(), None).await.unwrap();
@@ -193,7 +128,7 @@ async fn messages_of_channels_go_to_the_operators_with_their_keys() {
 
 #[tokio::test]
 async fn messages_of_an_open_community_need_no_key() {
-    let club = Reported::open().await;
+    let club = Two::meet_in_an_open_one().await;
     let picked = club.writes(&club.alice, "one").await;
     let api = ReportsApi::new(club.bob.phone.core.clone());
     let receipt = api.submit(club.report(&[&picked.id])).await.unwrap();
@@ -208,7 +143,7 @@ async fn messages_of_an_open_community_need_no_key() {
 
 #[tokio::test]
 async fn a_message_of_a_channel_that_cannot_go_along_stops_the_report() {
-    let club = Reported::new().await;
+    let club = Two::meet_in("general").await;
     let picked = club.writes(&club.alice, "one").await;
     let own = club.writes(&club.bob, "two").await;
     // The server has another message in the place of this one, and this one
@@ -227,7 +162,7 @@ async fn a_message_of_a_channel_that_cannot_go_along_stops_the_report() {
         ..club.writes(&club.alice, "seven").await
     };
     for message in [&swapped, &of_another, &without_key] {
-        club.keeps(message).await;
+        club.bob.keeps(message).await;
     }
 
     let api = ReportsApi::new(club.bob.phone.core.clone());

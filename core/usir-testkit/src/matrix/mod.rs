@@ -323,6 +323,8 @@ struct Server {
     /// Test control: how often the server stopped taking the gaps it gave
     /// out.
     gaps_refused: u64,
+    /// Test control: see [`FakeMatrix::fail_gaps`].
+    gaps_fail: Option<UsirError>,
     /// Test control: see [`FakeMatrix::fix_names`].
     names_are_fixed: bool,
     /// Test control: see [`FakeMatrix::withhold_identity`].
@@ -2333,6 +2335,7 @@ impl FakeMatrix {
                 remote_applicants: BTreeSet::new(),
                 deleted_rooms: BTreeMap::new(),
                 gaps_refused: 0,
+                gaps_fail: None,
                 names_are_fixed: false,
                 withheld_identities: BTreeSet::new(),
             })),
@@ -2453,6 +2456,13 @@ impl FakeMatrix {
     /// far any more ([`matrix_codes::GAP_REFUSED`]).
     pub fn refuse_gaps(&self) {
         self.lock().gaps_refused += 1;
+    }
+
+    /// Test control: whoever asks for what was missing of a room gets `error`
+    /// from now on, while everything else goes on, as with a server that has
+    /// too much to do. With `None` it answers again.
+    pub fn fail_gaps(&self, error: Option<UsirError>) {
+        self.lock().gaps_fail = error;
     }
 
     /// Test control: what `user` has asked for so far of what was missing of
@@ -3431,6 +3441,10 @@ impl MatrixGateway for FakeMatrixClient {
     async fn fill_gap(&self, room: &RoomId, gap: &TimelineGap, limit: usize) -> Result<GapPage> {
         let rule = self.lock().key_rules.get(room).cloned();
         let mut server = self.server.lock();
+        server.network.reach()?;
+        if let Some(error) = &server.gaps_fail {
+            return Err(error.clone());
+        }
         let me = self.me(&server)?;
         if server.membership(room, &me.0)?.is_none() {
             return Err(not_found(format!("{room} is not known to {}", me.0)));

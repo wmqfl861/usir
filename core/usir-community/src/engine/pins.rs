@@ -23,17 +23,21 @@ const PINNED: &str = "m.room.pinned_events";
 impl Engine {
     /// The pinned announcements of one community, the one pinned last first,
     /// at most [`MAX_PINNED`]: the IDs of their messages in the
-    /// announcements channel ([`Engine::fixed_channel`]). A message that was
-    /// taken back or deleted since is still among them; the app leaves it
-    /// out. Has what [`Engine::pin`] and [`Engine::unpin`] did as soon as
-    /// they return; read it again after an [`Update::Pinned`], and after an
+    /// announcements channel ([`Engine::fixed_channel`]), and none for as
+    /// long as the account is not in it. A message that was taken back or
+    /// deleted since is still among them; the app leaves it out. Has what
+    /// [`Engine::pin`] and [`Engine::unpin`] did as soon as they return; read
+    /// it again after an [`Update::Pinned`], and after an
     /// [`Update::Changed`] that brings the channel.
     pub async fn pinned(&self, space: &RoomId) -> Result<Vec<EventId>> {
         let Some(room) = self.fixed_channel(space, ChannelKind::Announcement) else {
             return Ok(Vec::new());
         };
-        let content = self.pinned_content(space, &room).await?;
-        Ok(pins(&content).into_iter().rev().collect())
+        match self.pinned_content(space, &room).await {
+            Ok(content) => Ok(pins(&content).into_iter().rev().collect()),
+            Err(e) if matches!(e.kind, ErrorKind::NotFound | ErrorKind::Forbidden) => Ok(Vec::new()),
+            Err(e) => Err(e),
+        }
     }
 
     /// Pins `announcement`, a message of the announcements channel, for

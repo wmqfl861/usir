@@ -5,9 +5,11 @@
 //! engine and the account's server say of them, and what the user has the
 //! engine do.
 
+mod files;
 mod invites;
 mod live;
 pub(crate) mod notices;
+mod pinned;
 pub(crate) mod reports;
 mod shown;
 #[cfg(test)]
@@ -17,8 +19,10 @@ use usir_community::{Change, Update};
 use usir_core::online::InUse;
 use usir_types::{CommunityRef, Timestamp, UserId, UsirError, server_api};
 
+pub(crate) use self::files::GroupFiles;
 pub(crate) use self::invites::{Batches, Told, start as invites};
 pub(crate) use self::live::{applications, banned, known, list, members, view, waiting, watch_server};
+pub(crate) use self::pinned::{pin, pinned};
 pub(crate) use self::shown::same_names;
 use crate::api::{communities, community, directory};
 use crate::core::Core;
