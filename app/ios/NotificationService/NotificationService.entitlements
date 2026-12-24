@@ -6,7 +6,7 @@
 	<!-- The app's files and keys, as in ../Runner/Runner.entitlements. -->
 	<key>com.apple.security.application-groups</key>
 	<array>
-		<string>group.org.usir.app</string>
+		<string>group.$(APP_ID)</string>
 	</array>
 </dict>
 </plist>

@@ -1,5 +1,4 @@
 #include "Generated.xcconfig"
-#include "Website.xcconfig"
 
 // The core library is only there for Apple silicon (app/rust_builder/ios/).
 // After the include: Flutter's file excludes only i386.

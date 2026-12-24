@@ -65,6 +65,7 @@
 
 - 在 `contracts/constants.yaml` 里填上 `official_server_name`、`website_domain` 和 `push_gateway_url`，确认 `app_id` 和 `namespace`，去掉这五项的 `placeholder`，运行 `tools/gen.sh`。
 - 有几处测试和样例写着占位的域名，同一个 PR 里改：App 的几条测试，每晚在安卓模拟器上跑的 `tests/e2e/wp9/android_system.sh`，还有 `contracts/events/push/pusher-data.schema.json` 的样例。改完常量，CI 会指出来。官网和服务器的测试不用改。
+- 定下来的 `app_id` 不是 `org.usir.app` 时，`tests/e2e/wp9/` 里还有四个脚本写着它：`emulator.sh`、`android_backup.sh`、`ios_system.sh`、`ios_notice.sh`。PR 的检查不跑它们，合并前手动跑一次 mobile-build。
 
 做完的样子：`python3 tools/gen_constants.py --release` 列出来的只剩第 6 步才有的几项。
 
@@ -151,7 +152,7 @@ WP9 和项目方，苹果和安卓的手机各至少一台，再加一台没有�
 - 把账号和消息搬到另一台手机；
 - 在私聊里举报一条消息，到后台里处理。一小时以内，`--operator-email` 的邮箱收到一封信，写着有几条举报在等；没有收到的先看垃圾邮件（每天最多一封，当天收到过的要等到第二天）；
 - 在官网上注销一个账号；
-- 安卓：从官网装旧的一版，在 App 里更新到新的一版；从商店版换到官网版，再换回来，聊天记录都在。为了试这一条，先后把两版临时放上官网（命令见第 10 步），试完拿下来，到第 10 步再放：`sudo /opt/usir/bin/publish-site --android-release "" --android-package ""`。
+- 安卓：从官网装旧的一版，在 App 里更新到新的一版；从商店版换到官网版，再换回来，聊天记录都在。为了试这一项，先后把两版临时放上官网（[发布 App](../app/release/README.md#每一版)的第 7 步），试完用 `sudo /opt/usir/bin/publish-site --android-release "" --android-package ""` 去掉，第 10 步再正式放。这时注册还要邀请码，别人下载了也注册不了。
 
 ### 第 9 步：提交两个商店
 
