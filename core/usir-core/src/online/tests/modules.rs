@@ -15,13 +15,15 @@ use usir_dm::view::{self, ChatRow};
 use usir_security::provider::SetUp;
 use usir_types::archive::{Mutation, Window};
 use usir_types::clock::timeout;
-use usir_types::crypto::RecoverySecret;
 use usir_types::server_api::NewCommunity;
-use usir_types::{Archive, CommunityRef, ConversationId, IdentityProvider, JoinMode, Result, RoomId, error};
+use usir_types::{Archive, CommunityRef, ConversationId, JoinMode, Result, RoomId, error};
 
 use super::*;
 use crate::SystemClock;
 use crate::test_phone::{BOB, by_mail, keys_phone};
+
+/// What brings the keys of an account back.
+pub(super) const PASSWORD: &str = "correct horse battery";
 
 impl App {
     /// The app on a phone of the account with that address, once it has set
@@ -33,15 +35,14 @@ impl App {
         app
     }
 
-    /// The same, and what the user has written down for the next phone.
-    async fn set_up_with_recovery(world: &World, email: &str) -> (Self, RecoverySecret) {
+    /// The same, where the user has set [`PASSWORD`] for the next phone.
+    pub(super) async fn set_up_with_password(world: &World, email: &str) -> Self {
         let app = Self::set_up(world, email).await;
-        let crypto = app.login().device.crypto;
-        let recovery = RecoverySecret::Key(crypto.generate_recovery_key().unwrap());
-        crypto.enable_recovery(&recovery).await.unwrap();
+        // After [`Online::set_recovery`] the phone would set itself up once
+        // more, while the test goes on.
         let identity = app.modules().await.identity;
-        identity.set_up_record_key(Some(&recovery)).await.unwrap();
-        (app, recovery)
+        identity.set_recovery(PASSWORD).await.unwrap();
+        app
     }
 
     /// Waits until the phone has set itself up as far as that.
@@ -50,12 +51,10 @@ impl App {
         eventually(move || *now.borrow() == Some(how_far)).await;
     }
 
-    /// The user types that in on this phone.
-    pub(super) async fn recover(&self, recovery: &RecoverySecret) {
-        self.login().device.crypto.recover(recovery).await.unwrap();
-        let modules = self.modules().await;
-        modules.identity.receive_record_key(recovery).await.unwrap();
-        modules.keys_have_changed();
+    /// The user types `secret` on this phone.
+    pub(super) async fn recover(&self, secret: &str) {
+        let room_keys = self.online.restore_from_server(Some(secret)).await.unwrap();
+        assert!(room_keys.await.unwrap().is_some());
     }
 
     /// What works for the account now.
@@ -293,7 +292,7 @@ async fn who_comes_back_has_their_identity_at_once() {
 #[tokio::test]
 async fn only_the_phone_that_has_the_account_sets_it_up() {
     let world = World::new();
-    let (old, recovery) = App::set_up_with_recovery(&world, ALICE).await;
+    let old = App::set_up_with_password(&world, ALICE).await;
     let mut looked = old.modules().await.set_up;
     looked.mark_unchanged();
     let new = App::open(&world, Phone::new(&world)).await;
@@ -314,7 +313,7 @@ async fn only_the_phone_that_has_the_account_sets_it_up() {
     new.account.complete_takeover().await.unwrap();
     // Only the user has what opens the identity that the account has.
     new.has_set_up(SetUp::NotHeld).await;
-    new.recover(&recovery).await;
+    new.recover(PASSWORD).await;
     new.has_set_up(SetUp::Ready).await;
 }
 
@@ -565,12 +564,12 @@ async fn it_all_ends_with_the_login() {
 #[tokio::test]
 async fn a_new_phone_answers_nobody_until_it_has_the_account() {
     let world = World::new();
-    let (old, recovery) = App::set_up_with_recovery(&world, ALICE).await;
+    let old = App::set_up_with_password(&world, ALICE).await;
     let bob = App::set_up(&world, BOB).await;
     let new = App::open(&world, Phone::new(&world)).await;
     world.log_in(&new.account, ALICE).await.unwrap();
     new.shows(Connection::Connected).await;
-    new.recover(&recovery).await;
+    new.recover(PASSWORD).await;
     assert_eq!(stands(&new.account).0, Phase::TakeoverPending);
     // Those who wait for that keep nobody waiting.
     let rest = new.online.rest();
@@ -821,11 +820,11 @@ async fn chats_that_cannot_be_read_keep_nobody_from_working() {
 #[tokio::test]
 async fn what_nobody_has_stored_comes_again() {
     let world = World::new();
-    let (old, recovery) = App::set_up_with_recovery(&world, ALICE).await;
+    let old = App::set_up_with_password(&world, ALICE).await;
     let new = App::open(&world, Phone::new(&world)).await;
     world.log_in(&new.account, ALICE).await.unwrap();
     new.shows(Connection::Connected).await;
-    new.recover(&recovery).await;
+    new.recover(PASSWORD).await;
     let mut asked = Vec::new();
     for email in [BOB, "carol@mail.test"] {
         let mut items = new.login().device.matrix.subscribe();

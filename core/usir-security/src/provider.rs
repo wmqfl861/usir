@@ -26,8 +26,9 @@
 //! What this device does on its own after the login is in
 //! `provider/set_up.rs`; what it found out about its own identity that the
 //! user has to hear in `provider/standing.rs`; the recovery key or password
-//! of a regular account in `provider/recovery.rs`; how it starts over with a
-//! new cross-signing identity in `provider/reset.rs`; what goes into a backup
+//! of a regular account in `provider/recovery.rs`; what a new phone gets back
+//! from the server in `provider/restore.rs`; how it starts over with a new
+//! cross-signing identity in `provider/reset.rs`; what goes into a backup
 //! besides the archive, and what comes from one, in `provider/backup.rs`; how
 //! the account's two phones know each other face to face in
 //! `provider/migration.rs`; how an old phone that verifies a new one hands
@@ -84,6 +85,7 @@ mod migration;
 mod record_key;
 mod recovery;
 mod reset;
+mod restore;
 mod set_up;
 mod standing;
 mod verification;

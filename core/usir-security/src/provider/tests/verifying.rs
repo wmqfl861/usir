@@ -6,6 +6,7 @@
 use std::task::Poll;
 
 use futures::poll;
+use usir_types::crypto::RecoveryOutcome;
 use usir_types::matrix::ToDeviceReport;
 use usir_types::verification::{DeviceVerification, Emoji, VerificationState};
 use usir_types::{CryptoGateway as _, MatrixGateway as _};
@@ -188,6 +189,8 @@ fn a_verified_phone_reads_the_records_of_the_account() {
         let (room, record) = dm();
         let sealed = phones.old.identity.seal(CTX, &room, &record).await.unwrap();
         assert_eq!(cannot_seal(&phones.new.identity).await, waits());
+        let error = phones.new.identity.restore_keys(None).await.unwrap_err();
+        assert_eq!(error.code, codes::CROSS_SIGNING_NOT_HELD);
         let (mut new, mut old) = phones.compare().await;
         let emoji = new.emoji();
         for page in [&new, &old] {
@@ -214,6 +217,10 @@ fn a_verified_phone_reads_the_records_of_the_account() {
             let states = page.verification.states().collect::<Vec<_>>().await;
             assert_eq!(states, [VerificationState::Done]);
         }
+        // Then the user has nothing to type. This account has no key backup.
+        let restored = phones.new.identity.restore_keys(None).await.unwrap();
+        assert_eq!(restored, RecoveryOutcome::Complete);
+        assert_eq!(phones.new.identity.restore_room_keys().await.unwrap(), None);
     });
 }
 

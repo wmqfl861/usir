@@ -4227,8 +4227,8 @@ impl CryptoGateway for FakeMatrixClient {
 
     async fn recovery_state(&self) -> Result<RecoveryState> {
         let server = self.server.lock();
-        let (me, _) = self.me(&server)?;
-        Ok(server.recovery_state(&me))
+        let (me, device) = self.me(&server)?;
+        Ok(server.recovery_state(&me, &device))
     }
 
     async fn recovery_takes_passphrase(&self) -> Result<bool> {
@@ -4287,6 +4287,7 @@ impl CryptoGateway for FakeMatrixClient {
     async fn restore_room_keys_from_backup(&self) -> Result<u64> {
         let mut server = self.server.lock();
         let (me, device) = self.me(&server)?;
+        server.network.reach()?;
         server.restore_room_keys(&me, &device)
     }
 

@@ -86,8 +86,9 @@
 //! - `USIR_MATRIX_RECOVERY_SECRET_WRONG` (`InvalidInput`): it is not the
 //!   account's present recovery key or password.
 //! - `USIR_MATRIX_RECOVERY_INCOMPLETE` (`Conflict`): it opens the copy, and
-//!   the encryption identity is not in it. The old phone or a backup file
-//!   can still help, else `SecurityApi::reset_identity`.
+//!   the encryption identity is not in it. With a key identity, whose user
+//!   types nothing, it stands for all of the above as well. The old phone or
+//!   a backup file can still help, else `SecurityApi::reset_identity`.
 //! - `USIR_MATRIX_CROSS_SIGNING_MISMATCH` (`Conflict`): the copy holds
 //!   another encryption identity than the server shows for the account. The
 //!   app warns as for `SecurityAlert::IdentityReplaced`.
@@ -100,7 +101,7 @@ use std::sync::{Arc, Mutex};
 
 use flutter_rust_bridge::frb;
 use futures::FutureExt;
-use usir_core::backup_files::{self, FileArchive};
+use usir_core::backup_files::{self, FileArchive, Progress, Stage};
 use usir_security::backup::origin::Origin;
 use usir_security::stored_key::StoredKey;
 use usir_types::{ConversationId, DeviceId, UsirError};
@@ -112,6 +113,7 @@ use crate::backup::{self, Given, lock, new_password, steps};
 use crate::conversation::archived;
 use crate::core::Core;
 use crate::frb_generated::StreamSink;
+use crate::task::cancelled_error;
 
 /// What a backup file is, once the password has opened it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -160,12 +162,15 @@ pub enum BackupOrigin {
 /// missing.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TransferReport {
-    /// The chats and channels with messages in it.
+    /// The chats and channels with messages in it. When restoring from the
+    /// server the messages come later, as the app opens the conversations;
+    /// this is 0 then, and so is `messages`.
     pub conversations: u32,
-    /// The messages. When restoring from the server they come later, as the
-    /// app opens the conversations; this is 0 then.
+    /// The messages.
     pub messages: u32,
-    /// The keys that open earlier messages on the server.
+    /// The keys that open earlier messages on the server. When restoring
+    /// from there, only those that this phone did not have yet: once the
+    /// user has verified it with the old phone, that sends some by itself.
     pub message_keys: u32,
     /// Entries that could not be read, or on exporting could not be
     /// written. Everything else is there.
@@ -195,8 +200,8 @@ pub struct TransferTask {
 impl TransferTask {
     /// How far it is: the latest progress first, then every update until
     /// the task ends, when the stream closes. `done` and `total` count
-    /// bytes of the file, and when restoring from the server message keys.
-    /// `stage` is
+    /// bytes of the file; restoring from the server counts nothing, and
+    /// `done` stays 0. `stage` is
     ///
     /// - `check`: reading the file through once, before anything of it is
     ///   imported;
@@ -691,6 +696,13 @@ impl BackupApi {
     /// already, and once the old phone has verified this one
     /// (`SecurityApi::start_verification`).
     ///
+    /// Once this returns, this phone holds the encryption identity, whatever
+    /// becomes of the task, which only fetches the message keys. When that
+    /// fails or the user stops it, the app can call this again without
+    /// `secret`; if it does not, this phone fetches them by itself once it
+    /// has the account. What the server does not have of the account, such as
+    /// a backup of the message keys, is set up anew under the same `secret`.
+    ///
     /// The app says before that this phone will not know whom the user had
     /// confirmed or verified in person: private chats ask again, one by one.
     /// Only a backup file and the old phone bring that along.
@@ -699,8 +711,26 @@ impl BackupApi {
     /// with `USIR_SECURITY_CROSS_SIGNING_NOT_HELD` without `secret` when this
     /// phone does not hold the encryption identity.
     pub async fn restore_from_server(&self, secret: Option<String>) -> Result<TransferTask, UsirError> {
-        let _ = secret;
-        Err(self.not_yet())
+        let secret = secret.map(Zeroizing::new);
+        let typed = secret.as_ref().map(|secret| secret.as_str());
+        let room_keys = self.core.online.restore_from_server(typed).await?;
+        let (task, report) = backup::run(&self.core, move |reporter| {
+            async move {
+                let begun = Progress {
+                    stage: Stage::Keys,
+                    done: 0,
+                    total: None,
+                };
+                reporter.progress(begun.into());
+                tokio::select! {
+                    biased;
+                    () = reporter.cancelled() => Err(cancelled_error()),
+                    fetched = room_keys => fetched.map(backup::restored),
+                }
+            }
+            .boxed()
+        });
+        Ok(TransferTask { task, report })
     }
 
     /// Writes the user's contacts and communities to the new file `path` as

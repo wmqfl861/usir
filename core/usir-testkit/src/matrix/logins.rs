@@ -29,7 +29,8 @@ pub(super) struct Login {
 
 /// The way to the server. Only logging in and out, the list of the devices,
 /// syncs and what they left out, the questions for an identity and for what a
-/// profile says, and the server modules go by it.
+/// profile says, the room keys of the key backup, and the server modules go by
+/// it.
 #[derive(Default)]
 pub(super) struct Network {
     down: bool,
