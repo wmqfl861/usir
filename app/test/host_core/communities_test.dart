@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// The stream of CommunitiesApi against the core library built for this
-// machine (`cargo build -p usir-ffi` in core/ first). A function with a
-// stream never fails: an error it returned would reach no listener and
-// surface as an error nobody can catch. The streams of Community cannot be
-// reached yet: no community opens before the engine is wired in.
+// CommunitiesApi against the core library built for this machine
+// (`cargo build -p usir-ffi` in core/ first), on a phone without an account.
+// A function with a stream never fails: an error it returned would reach no
+// listener and surface as an error nobody can catch. The streams of Community
+// cannot be reached here: without an account no community opens.
 @Tags(['host-core'])
 library;
 
@@ -70,18 +70,29 @@ void main() {
   );
 
   test('the other functions fail as the caller can catch', () async {
-    Object? caught;
-    final errors = await _uncaughtErrors(() async {
-      try {
-        await core.communities().openCommunity(communityId: 'mock-community-1');
-      } on UsirError catch (error) {
-        caught = error;
-      }
-    });
-    expect(errors, isEmpty);
-    expect(
-      caught,
-      isA<UsirError>().having((e) => e.kind, 'kind', ErrorKind.unsupported),
-    );
+    final communities = core.communities();
+    const id = 'usir.example/!space';
+    for (final (call, kind) in [
+      (() => communities.openCommunity(communityId: id), ErrorKind.notFound),
+      (
+        () => communities.openCommunity(communityId: ''),
+        ErrorKind.invalidInput,
+      ),
+      (
+        () => communities.joinCommunity(communityId: id),
+        ErrorKind.unauthorized,
+      ),
+    ]) {
+      Object? caught;
+      final errors = await _uncaughtErrors(() async {
+        try {
+          await call();
+        } on UsirError catch (error) {
+          caught = error;
+        }
+      });
+      expect(errors, isEmpty);
+      expect(caught, isA<UsirError>().having((e) => e.kind, 'kind', kind));
+    }
   });
 }

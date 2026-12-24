@@ -150,7 +150,8 @@ impl AtWork {
             clock: clock.clone(),
             rng: rng.clone(),
         };
-        let communities = Communities::new(usir_community::Engine::new(parts, user_id.clone()));
+        let engine = usir_community::Engine::new(parts, user_id.clone());
+        let communities = Communities::new(engine, work.host.clone(), clock.clone());
 
         let turn = Turn {
             account: work.account.states(),

@@ -31,7 +31,7 @@ use tokio::sync::watch;
 use usir_security::migration::Rest;
 use usir_types::{Clock, Rng};
 
-pub use self::communities::{Communities, InUse};
+pub use self::communities::{Communities, InUse, Updates};
 use self::modules::AtWork;
 pub use self::modules::Modules;
 pub use self::notices::Place;

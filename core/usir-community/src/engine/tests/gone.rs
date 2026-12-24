@@ -47,7 +47,7 @@ async fn a_community_deleted_while_the_phone_was_off_shows_as_dissolved() {
         }
         if closed {
             alice = alice.restart(&c).await;
-            alice.engine.start().await.unwrap();
+            alice.engine.begin().await.unwrap();
             // All the server says is that the account is not in it.
             assert_eq!(alice.view(&c).state, CommunityState::Member);
         }
@@ -65,7 +65,7 @@ async fn a_community_deleted_while_the_phone_was_off_shows_as_dissolved() {
         assert_eq!(alice.view(&other).state, CommunityState::Member);
 
         let alice = alice.restart(&c).await;
-        alice.engine.start().await.unwrap();
+        alice.engine.begin().await.unwrap();
         alice.settle().await;
         assert_eq!(alice.view(&c), gone);
         assert_eq!(alice.view(&other).state, CommunityState::Member);
@@ -139,7 +139,7 @@ async fn a_deleted_channel_leaves_the_rest_of_the_community() {
         assert_eq!(joined, key != "talk", "{key}");
     }
     let alice = alice.restart(&c).await;
-    alice.engine.start().await.unwrap();
+    alice.engine.begin().await.unwrap();
     assert_eq!(alice.view(&c), view);
 }
 

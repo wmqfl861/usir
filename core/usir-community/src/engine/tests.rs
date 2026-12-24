@@ -43,6 +43,7 @@ use crate::invites::CHAT_FALLBACK_AFTER;
 use crate::roles::Role;
 use crate::view::{CommunityState, Hint, HistoryAccess, SinceJoinedReason};
 
+mod again;
 mod gone;
 mod identity;
 mod manage;
@@ -50,8 +51,10 @@ mod origin;
 mod outside;
 mod pins;
 mod profile;
+mod records;
 mod reports;
 mod server;
+mod start;
 mod tasks;
 
 const SERVER: &str = "hs1.usir.test";
@@ -436,6 +439,16 @@ impl Community {
         };
         let member = Member::new(self, client, Arc::new(MemoryArchive::new()), user(localpart));
         (member, knobs)
+    }
+}
+
+impl Engine {
+    /// [`Self::start`], and the first of what is due then: reads the spaces
+    /// anew and catches up.
+    async fn begin(&self) -> Result<Vec<Update>> {
+        let mut updates = self.start().await?;
+        self.catch_up_all(self.clock.now(), &mut updates).await?;
+        Ok(updates)
     }
 }
 
@@ -826,6 +839,9 @@ struct Knobs {
     /// a room, and leaves state out of its syncs, also for a room just
     /// joined.
     state_unreadable: Arc<AtomicBool>,
+    /// The rooms that the device asked the server for the whole state of, in
+    /// order.
+    states_read: Arc<std::sync::Mutex<Vec<RoomId>>>,
     /// The state of the space that the device has from its last sync, by
     /// event type, where the server has a newer one ([`Knobs::hold`]).
     held: Arc<std::sync::Mutex<BTreeMap<String, Value>>>,
@@ -890,6 +906,7 @@ impl Default for Knobs {
             history_tries: Arc::new(AtomicU32::new(0)),
             history_invites: Arc::new(AtomicU32::new(0)),
             state_unreadable: Arc::new(AtomicBool::new(false)),
+            states_read: Arc::default(),
             held: Arc::default(),
             creator_unknown: Arc::new(AtomicBool::new(false)),
             creator: Arc::new(std::sync::Mutex::new(None)),
@@ -948,6 +965,11 @@ impl Knobs {
             let ahead = Duration::from_millis(self.ahead.load(Ordering::SeqCst));
             event.origin_server_ts = event.origin_server_ts.saturating_add(ahead);
         }
+    }
+
+    /// The rooms whose state the device asked for since the last call.
+    fn states_read(&self) -> Vec<RoomId> {
+        std::mem::take(&mut self.states_read.lock().unwrap())
     }
 
     fn history_tries(&self) -> u32 {
@@ -1177,6 +1199,7 @@ impl MatrixGateway for Flaky {
         }
     }
     async fn room_state(&self, room: &RoomId) -> usir_types::Result<Vec<RoomEvent>> {
+        self.knobs.states_read.lock().unwrap().push(room.clone());
         if self.knobs.state_unreadable.load(Ordering::SeqCst) {
             return Err(usir_types::UsirError::network("read room state: timed out"));
         }
@@ -1282,6 +1305,13 @@ fn full() -> ChannelAccess {
     ChannelAccess::Joined {
         history: HistoryAccess::Full,
     }
+}
+
+/// `view` without the hint that the service account has a device, which goes
+/// with a restart. The fake one has a device, and the real one never does.
+fn without_warning(mut view: CommunityView) -> CommunityView {
+    view.hints.retain(|hint| *hint != Hint::ServiceDevice);
+    view
 }
 
 fn changed(updates: &[Update], space: &RoomId) -> bool {
@@ -1451,7 +1481,7 @@ async fn an_invitation_of_no_use_does_not_keep_a_member_out() {
             // The sync still brought the invitation.
             bob.client.sync_once(Duration::ZERO).await.unwrap();
             bob = bob.restart_flaky(&c, &knobs).await;
-            bob.engine.start().await.unwrap();
+            bob.engine.begin().await.unwrap();
             ChannelAccess::Invited
         } else {
             bob.settle().await;
@@ -1712,7 +1742,7 @@ async fn chat_channels_fall_back_after_24_hours_and_the_rest_wait() {
     // The sync brings the joins back; the fallback stays marked, also
     // after a restart in between.
     let dave = dave.restart(&c).await;
-    dave.engine.start().await.unwrap();
+    dave.engine.begin().await.unwrap();
     dave.settle().await;
     assert!(matches!(
         dave.access(&c, "talk"),
@@ -1765,7 +1795,7 @@ async fn a_start_without_the_network_is_made_up_for() {
     let knobs = Knobs::default();
     knobs.state_unreadable.store(true, Ordering::SeqCst);
     let bob = phones[0].restart_flaky(&c, &knobs).await;
-    bob.engine.start().await.unwrap();
+    bob.engine.begin().await.unwrap();
     for _ in 0..2 {
         assert_eq!(members(&bob), all - 1);
         let next = c.clock.now() + RETRY_AFTER;
@@ -1812,7 +1842,7 @@ async fn the_fallback_waits_for_the_network() {
     // The app closes before the next sync. It still knows that the earlier
     // messages are missing, which no server can tell it.
     let dave = dave.restart_flaky(&c, &knobs).await;
-    dave.engine.start().await.unwrap();
+    dave.engine.begin().await.unwrap();
     assert_eq!(dave.access(&c, "general"), general);
 }
 
@@ -1831,7 +1861,7 @@ async fn the_fallback_leaves_channels_the_member_was_invited_to() {
     c.write_status(&[]).await;
 
     let dave = dave.restart(&c).await;
-    dave.engine.start().await.unwrap();
+    dave.engine.begin().await.unwrap();
     dave.engine.tick().await.unwrap();
     assert_eq!(c.channels_of(&dave.id).await, [Some(Membership::Invite); 4]);
     assert_eq!(dave.engine.next_deadline(), None);
@@ -1906,12 +1936,12 @@ async fn a_restart_reads_the_archive_and_sets_the_key_rules_again() {
         c.owner.invite(c.room(key), &erin.id).await.unwrap();
     }
     erin.settle().await;
-    let before = erin.view(&c);
+    let before = without_warning(erin.view(&c));
 
     let erin = erin.restart(&c).await;
     assert!(erin.engine.view(&c.space).is_none());
     assert_eq!(erin.rule(&c, "general"), None);
-    let updates = erin.engine.start().await.unwrap();
+    let updates = erin.engine.begin().await.unwrap();
     assert!(changed(&updates, &c.space));
     assert_eq!(erin.view(&c), before);
     for key in ["announcements", "files", "general"] {
@@ -1946,7 +1976,7 @@ async fn a_record_of_a_later_version_is_left_alone() {
     erin.archive.commit(vec![set]).await.unwrap();
 
     let erin = erin.restart(&c).await;
-    assert_eq!(erin.engine.start().await.unwrap(), []);
+    assert_eq!(erin.engine.begin().await.unwrap(), []);
     assert_eq!(erin.engine.communities(), []);
     assert_eq!(erin.archive.record(ARCHIVE_MODULE, &key).await.unwrap(), Some(later));
 }
@@ -2000,7 +2030,7 @@ async fn a_community_seen_encrypted_never_counts_as_open_again() {
     // After a restart the device reads the space again, and still knows. A
     // channel it is joined to only now gets the rule as well.
     let carol = carol.restart(&c).await;
-    carol.engine.start().await.unwrap();
+    carol.engine.begin().await.unwrap();
     assert_eq!(carol.view(&c).join_mode, Some(JoinMode::Open));
     assert!(carol.shown_encrypted(&c));
     assert_eq!(carol.rules(&c), c.encrypted_rules());
@@ -2067,7 +2097,7 @@ async fn a_restart_sets_the_key_rules_of_a_dissolved_community_too() {
 
     let erin = erin.restart(&c).await;
     assert_eq!(erin.rules(&c), UNSET);
-    erin.engine.start().await.unwrap();
+    erin.engine.begin().await.unwrap();
     assert_eq!(erin.rules(&c), c.encrypted_rules());
 }
 
@@ -2085,7 +2115,7 @@ async fn the_archive_keeps_the_community_while_the_server_is_away() {
 
     // A client with no session cannot read the space: as if offline.
     let offline = Member::new(&c, c.server.client(), alice.archive.clone(), alice.id.clone());
-    offline.engine.start().await.unwrap();
+    offline.engine.begin().await.unwrap();
     assert_eq!(offline.view(&c), before);
     // The record keeps the member and the owner, not the other ordinary
     // members, who come back with the next read of the space.
@@ -2103,7 +2133,7 @@ async fn key_rule_alerts_reach_the_user() {
     alice.settle().await;
     c.reconcile_join(&alice.id);
     let updates = alice.settle().await;
-    // The fake service account has a device, which the real one never has.
+    // The fake service account has a device.
     let alerts: Vec<_> = updates
         .iter()
         .filter_map(|u| match u {
@@ -2120,6 +2150,15 @@ async fn key_rule_alerts_reach_the_user() {
             .iter()
             .all(|(space, creator)| *space == c.space && *creator == user("usir-service"))
     );
+
+    // The view says so until the app closes, and once the warning comes again.
+    let warns = |member: &Member| member.view(&c).hints.contains(&Hint::ServiceDevice);
+    assert!(changed(&updates, &c.space) && warns(&alice));
+    let again = alice.restart(&c).await;
+    again.engine.begin().await.unwrap();
+    assert!(!warns(&again));
+    assert!(changed(&again.settle().await, &c.space));
+    assert!(warns(&again));
 }
 
 #[tokio::test]
@@ -2130,6 +2169,8 @@ async fn leaving_leaves_the_channels_then_the_space() {
     bob.settle().await;
 
     bob.engine.leave(&c.space).await.unwrap();
+    // Somebody who is out of it leaves nothing.
+    assert_eq!(bob.engine.leave(&c.space).await.unwrap(), []);
     bob.settle().await;
     assert_eq!(bob.view(&c).state, CommunityState::Left);
     for key in ["general", "files"] {
@@ -2154,7 +2195,7 @@ async fn leaving_leaves_the_channels_then_the_space() {
     );
     // The community stays on the phone, marked as left.
     let bob = bob.restart(&c).await;
-    bob.engine.start().await.unwrap();
+    bob.engine.begin().await.unwrap();
     assert_eq!(bob.view(&c).state, CommunityState::Left);
 
     // Joining again joins the channels again, that one by the invitation.
@@ -2167,6 +2208,19 @@ async fn leaving_leaves_the_channels_then_the_space() {
     assert_eq!(bob.access(&c, "files"), ChannelAccess::NotJoined);
     bob.stay_uninvited(&c).await;
     assert_eq!(bob.access(&c, "files"), full());
+}
+
+/// A community is never without an owner, who has to hand it over first.
+#[tokio::test]
+async fn the_owner_does_not_leave() {
+    let c = Community::new("open").await;
+    let owner = c.owner_app().await;
+    let error = owner.engine.leave(&c.space).await.unwrap_err();
+    assert_eq!(error.code, codes::M_FORBIDDEN);
+    for room in c.rooms.values().chain([&c.space]) {
+        let own = membership_in(&c.service, room, &owner.id).await;
+        assert_eq!(own, Some(Membership::Join), "{room}");
+    }
 }
 
 #[tokio::test]
@@ -2188,6 +2242,12 @@ async fn removals_say_who_made_them() {
     bob.settle().await;
     assert_eq!(bob.view(&c).state, CommunityState::Removed { by_operator: true });
     assert!(bob.view(&c).actions.is_empty());
+    // They have nothing to leave.
+    c.owner.ban(&c.space, &alice.id, None).await.unwrap();
+    alice.settle().await;
+    for m in [&alice, &bob] {
+        assert_eq!(m.engine.leave(&c.space).await.unwrap(), []);
+    }
 }
 
 /// `sender` changes the membership of `member` in the space, as a sync
@@ -2216,7 +2276,7 @@ async fn leaving_and_applying_again_at_once_is_an_application() {
         bob.engine.apply(c.here(), Some("还是想加入")).await.unwrap();
         if restart {
             bob = bob.restart(&c).await;
-            bob.engine.start().await.unwrap();
+            bob.engine.begin().await.unwrap();
         }
         // Only now a sync brings the leave.
         let items = bob.client.sync_once(Duration::ZERO).await.unwrap();
@@ -2233,7 +2293,7 @@ async fn leaving_and_applying_again_at_once_is_an_application() {
         // account is used elsewhere.
         if restart {
             bob = bob.restart(&c).await;
-            bob.engine.start().await.unwrap();
+            bob.engine.begin().await.unwrap();
         }
         assert_eq!(bob.view(&c).state, CommunityState::Applied, "{name}");
         let left = membership_event(&c, &bob.id, &bob.id, "leave");
@@ -2328,7 +2388,7 @@ async fn a_join_that_a_server_undid_shows_why_until_the_member_joins_again() {
 
         // Still so after a restart, until the member joins again.
         let member = member.restart(&c).await;
-        member.engine.start().await.unwrap();
+        member.engine.begin().await.unwrap();
         assert_eq!(member.view(&c).state, undone, "{name}");
         member.engine.join(c.here()).await.unwrap();
         assert_eq!(member.view(&c).state, CommunityState::Member, "{name}");
@@ -2496,7 +2556,7 @@ async fn how_a_member_left_does_not_keep_them_out_after_a_restart() {
     bob.engine.leave(&c.space).await.unwrap();
     bob.settle().await;
     let bob = bob.restart_flaky(&c, &knobs).await;
-    bob.engine.start().await.unwrap();
+    bob.engine.begin().await.unwrap();
     bob.join_uninvited(&c).await;
     for (key, ..) in CHANNELS {
         assert_eq!(bob.access(&c, key), full(), "{key}");
@@ -2613,6 +2673,8 @@ async fn with_time<T>(clock: &ManualClock, future: impl Future<Output = T>) -> T
         if let Some(out) = (&mut future).now_or_never() {
             return out;
         }
+        // Whatever it lets go first is told so by the runtime.
+        tokio::task::yield_now().await;
         turns += 1;
         if clock.advance_to_next().is_some() {
             turns = 0;
@@ -2654,7 +2716,7 @@ async fn a_member_the_server_has_not_heard_of_asks_again_until_it_has() {
     // After a restart it asks as soon as it has waited for invitations.
     let bob = bob.restart_flaky(&c, &knobs).await;
     let before = tried();
-    bob.engine.start().await.unwrap();
+    bob.engine.begin().await.unwrap();
     assert_eq!(tried(), before);
     bob.stay_uninvited(&c).await;
     assert_eq!(tried(), before + round);
@@ -2989,7 +3051,7 @@ async fn invitations_not_accepted_yet_survive_a_restart() {
 
     // The server does not send the invitation again; the record has it.
     let carol = carol.restart(&c).await;
-    carol.engine.start().await.unwrap();
+    carol.engine.begin().await.unwrap();
     assert_eq!(carol.access(&c, "announcements"), full());
     carol.settle().await;
     assert_eq!(carol.rule(&c, "announcements"), c.encrypted_rule());
@@ -3289,7 +3351,7 @@ async fn an_approval_cut_off_midway_goes_on_after_a_restart() {
     // The phone restarts before the reconciler lists carol: nothing to do
     // until it does.
     let owner = owner.restart(&c).await;
-    owner.engine.start().await.unwrap();
+    owner.engine.begin().await.unwrap();
     owner.settle().await;
     assert_eq!(owner.engine.next_deadline(), None);
     let now = c.clock.now();
@@ -3513,7 +3575,7 @@ async fn a_cancelled_approval_is_left_to_the_admin() {
     assert!(!waiting[0].continued_here);
     assert_eq!(owner.engine.next_deadline(), None);
     let restarted = owner.restart(&c).await;
-    restarted.engine.start().await.unwrap();
+    restarted.engine.begin().await.unwrap();
     restarted.settle().await;
     assert_eq!(restarted.engine.next_deadline(), None);
     restarted.engine.tick().await.unwrap();
@@ -3794,7 +3856,7 @@ async fn an_approval_that_cannot_be_accepted_shows_as_an_invitation() {
     // Nothing to try again on its own, also after a restart.
     assert_eq!(carol.engine.next_deadline(), None);
     let carol = carol.restart(&c).await;
-    carol.engine.start().await.unwrap();
+    carol.engine.begin().await.unwrap();
     carol.settle().await;
     assert_eq!(carol.view(&c).state, CommunityState::Invited);
 
@@ -3929,7 +3991,7 @@ async fn a_member_who_leaves_or_waits_a_month_is_let_go() {
     knobs.online();
     assert_eq!(owner.engine.next_deadline(), None);
     let restarted = owner.restart(&c).await;
-    restarted.engine.start().await.unwrap();
+    restarted.engine.begin().await.unwrap();
     assert_eq!(restarted.engine.next_deadline(), None);
     assert_eq!(knobs.history_invites(), 0);
 }
@@ -4025,7 +4087,7 @@ async fn an_applicant_hears_that_the_application_was_turned_down() {
     assert_eq!(view.reason.as_deref(), Some("名额满了"));
     // It stays so after a restart.
     let dave = dave.restart(&c).await;
-    dave.engine.start().await.unwrap();
+    dave.engine.begin().await.unwrap();
     assert_eq!(dave.view(&c).state, CommunityState::Rejected);
 
     // An invitation now is for the user to accept, not the app.
@@ -4147,7 +4209,7 @@ async fn a_notice_about_an_earlier_application_is_ignored() {
     dave.settle().await;
     assert!(applied(&dave));
     let dave = dave.restart(&c).await;
-    dave.engine.start().await.unwrap();
+    dave.engine.begin().await.unwrap();
     c.notify(&user("usir-service"), &dave.id, refusal);
     dave.settle().await;
     assert!(applied(&dave));
@@ -4267,8 +4329,12 @@ async fn a_notice_waits_until_the_device_knows_who_created_the_space() {
     assert_eq!(dave.view(&c).state, CommunityState::Rejected);
     assert_eq!(dave.engine.next_deadline(), None);
 
-    // Still unknown after a day: the notice is dropped.
-    c.clock.advance(CLOSING_KEPT);
+    // As long as it is unknown, this device looks once a minute, and drops the
+    // notice after a day.
+    erin.engine.tick().await.unwrap();
+    let next = c.clock.now().saturating_add(RETRY_AFTER);
+    assert_eq!(erin.engine.next_deadline(), Some(next));
+    c.clock.set(received.saturating_add(CLOSING_KEPT));
     erin.engine.tick().await.unwrap();
     assert_eq!(erin.engine.next_deadline(), None);
     erin_knobs.creator_unknown.store(false, Ordering::SeqCst);

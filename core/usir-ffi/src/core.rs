@@ -52,7 +52,7 @@ struct CoreState {
 }
 
 /// Something that can stop anywhere, and does when this is dropped.
-struct Working(AbortHandle);
+pub(crate) struct Working(pub(crate) AbortHandle);
 
 impl Drop for Working {
     fn drop(&mut self) {

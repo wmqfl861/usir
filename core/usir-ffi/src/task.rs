@@ -94,7 +94,6 @@ impl TaskReporter {
     }
 
     /// Whether the app asked the task to stop.
-    #[cfg_attr(not(test), expect(dead_code, reason = "for operations that look between two steps"))]
     pub(crate) fn is_cancelled(&self) -> bool {
         *self.shared.cancelled.borrow()
     }

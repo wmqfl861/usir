@@ -5,15 +5,17 @@
 //! what is due, and everybody who listens hears what changes.
 
 use std::ops::Deref;
+use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::task::{Context, Poll, ready};
 use std::time::Duration;
 
-use futures::StreamExt;
 use futures::channel::mpsc;
-use futures::stream::BoxStream;
+use futures::{Stream, StreamExt};
 use tokio::sync::{Notify, watch};
 use usir_community::{Engine, Update};
-use usir_types::{AppLifecycle, Clock, Connectivity, LifecycleState, Result, Timestamp, UsirError};
+use usir_types::clock::timeout;
+use usir_types::{AppLifecycle, Clock, Connectivity, LifecycleState, Result, RoomId, Timestamp, UsirError};
 
 use super::Work;
 use super::modules::Inbox;
@@ -29,6 +31,12 @@ const PAUSE: Duration = Duration::from_secs(1);
 /// The same after one that failed: what was due then still is.
 const LONG_PAUSE: Duration = Duration::from_secs(60);
 
+/// How long [`Communities::show`] waits for those who listen.
+const SHOWN_WITHIN: Duration = Duration::from_secs(1);
+
+/// How often [`Communities::watch_server`] asks.
+const SERVER_ASKED_EVERY: Duration = Duration::from_secs(60);
+
 /// The communities of the account. A clone is the same.
 #[derive(Clone)]
 pub struct Communities {
@@ -41,16 +49,53 @@ struct Inner {
     ready: watch::Sender<bool>,
     /// Something else may be due now.
     touched: Notify,
-    listeners: Mutex<Vec<mpsc::UnboundedSender<Update>>>,
+    listeners: Mutex<Vec<mpsc::UnboundedSender<News>>>,
+    host: Host,
+    clock: Arc<dyn Clock>,
+}
+
+/// What a call of the engine gave, on the way to one who listens.
+#[derive(Clone)]
+struct News {
+    updates: Arc<[Update]>,
+    /// Held for as long as they are not dealt with, for whoever waits for
+    /// that ([`Communities::show`]).
+    pending: Option<mpsc::Sender<()>>,
+}
+
+/// What changes in the communities, from when this was made on: at each time
+/// everything that has changed since the last one. Whoever asks for more has
+/// dealt with what they were given, and shows it to the user if they do that.
+pub struct Updates {
+    news: mpsc::UnboundedReceiver<News>,
+    pending: Vec<mpsc::Sender<()>>,
+}
+
+impl Stream for Updates {
+    type Item = Vec<Update>;
+
+    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Vec<Update>>> {
+        self.pending.clear();
+        let mut next = ready!(self.news.poll_next_unpin(cx));
+        let mut updates = Vec::new();
+        while let Some(news) = next {
+            updates.extend_from_slice(&news.updates);
+            self.pending.extend(news.pending);
+            next = self.news.try_recv().ok();
+        }
+        Poll::Ready((!updates.is_empty()).then_some(updates))
+    }
 }
 
 impl Communities {
-    pub(super) fn new(engine: Engine) -> Self {
+    pub(super) fn new(engine: Engine, host: Host, clock: Arc<dyn Clock>) -> Self {
         let inner = Inner {
             engine,
             ready: watch::Sender::new(false),
             touched: Notify::new(),
             listeners: Mutex::default(),
+            host,
+            clock,
         };
         Self { inner: Arc::new(inner) }
     }
@@ -65,23 +110,73 @@ impl Communities {
     }
 
     /// What changes from now on.
-    pub fn updates(&self) -> BoxStream<'static, Update> {
-        let (listener, updates) = mpsc::unbounded();
+    pub fn updates(&self) -> Updates {
+        let (listener, news) = mpsc::unbounded();
         self.listeners().push(listener);
-        updates.boxed()
+        let pending = Vec::new();
+        Updates { news, pending }
     }
 
     /// Tells everybody who listens what a call of the engine gave.
     pub fn tell(&self, updates: Vec<Update>) {
-        let hears = |listener: &mpsc::UnboundedSender<Update>| {
-            let mut updates = updates.iter().cloned();
-            updates.all(|update| listener.unbounded_send(update).is_ok())
-        };
-        self.listeners().retain(hears);
+        self.spread(updates, None);
     }
 
-    fn listeners(&self) -> MutexGuard<'_, Vec<mpsc::UnboundedSender<Update>>> {
+    /// Tells it to them like [`Self::tell`], and waits until they have dealt
+    /// with it: for a call of the user's, which is over when its outcome
+    /// shows. One who does not get to it in time is not waited for.
+    pub async fn show(&self, updates: Vec<Update>) {
+        let (pending, mut all) = mpsc::channel(0);
+        self.spread(updates, Some(pending));
+        // Nothing comes there. It ends when nobody holds the other side.
+        let _ = timeout(&*self.inner.clock, SHOWN_WITHIN, all.next()).await;
+    }
+
+    /// Asks about once a minute whether the server of a community answers,
+    /// and tells what that changes. For as long as the user looks at the
+    /// community: it goes on until it is dropped.
+    pub async fn watch_server(&self, space: &RoomId) {
+        let Inner { host, clock, .. } = &*self.inner;
+        loop {
+            in_use(host).await;
+            // Without an answer nobody knows.
+            if let Ok(updates) = self.engine().await.check_server(space).await {
+                self.tell(updates);
+            }
+            clock.sleep(SERVER_ASKED_EVERY).await;
+        }
+    }
+
+    fn spread(&self, updates: Vec<Update>, pending: Option<mpsc::Sender<()>>) {
+        if updates.is_empty() {
+            return;
+        }
+        let updates = updates.into();
+        let news = News { updates, pending };
+        let mut listeners = self.listeners();
+        listeners.retain(|listener| listener.unbounded_send(news.clone()).is_ok());
+    }
+
+    fn listeners(&self) -> MutexGuard<'_, Vec<mpsc::UnboundedSender<News>>> {
         self.inner.listeners.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// Whether the app is in front and has a network.
+fn is_in_use(host: &Host) -> bool {
+    AppLifecycle::current(host) == LifecycleState::Foreground && Connectivity::current(host).is_online()
+}
+
+/// Waits until it is.
+async fn in_use(host: &Host) {
+    let (mut lifecycle, mut network) = (host.lifecycle(), host.network());
+    while !is_in_use(host) {
+        tokio::select! {
+            Ok(()) = lifecycle.changed() => {}
+            Ok(()) = network.changed() => {}
+            // The app is closing.
+            else => std::future::pending().await,
+        }
     }
 }
 
@@ -165,9 +260,7 @@ impl Driver {
         loop {
             lifecycle.mark_unchanged();
             network.mark_unchanged();
-            let is_ready = AppLifecycle::current(&self.host) == LifecycleState::Foreground
-                && Connectivity::current(&self.host).is_online();
-            let due = self.engine().next_deadline().filter(|_| is_ready);
+            let due = self.engine().next_deadline().filter(|_| is_in_use(&self.host));
             tokio::select! {
                 () = self.wait_until(due.map(|due| due.max(not_before))) => {}
                 () = self.communities.inner.touched.notified() => continue,

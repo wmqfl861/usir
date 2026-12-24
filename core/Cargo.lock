@@ -4974,6 +4974,7 @@ dependencies = [
  "flutter_rust_bridge",
  "futures",
  "rusqlite",
+ "serde_json",
  "tempfile",
  "tokio",
  "usir-async-trait",

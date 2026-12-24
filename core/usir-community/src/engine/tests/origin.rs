@@ -143,7 +143,7 @@ async fn a_direct_chat_listed_as_a_channel_keeps_its_rule() {
         // Nor does the engine set one of its own before WP5 sets it again,
         // or stay in the way of that.
         let bob = bob.restart(&c).await;
-        bob.engine.start().await.unwrap();
+        bob.engine.begin().await.unwrap();
         assert_eq!(bob.client.key_rule(&chat), None, "{mode}");
         bob.client.set_key_rule(&chat, rule.clone()).await.unwrap();
         c.write_status(&[]).await;
@@ -175,7 +175,7 @@ async fn a_server_that_changes_its_word_takes_no_channel_from_its_community() {
 
     // After a restart this device can tell only that it is not true.
     let carol = carol.restart(&c).await;
-    carol.engine.start().await.unwrap();
+    carol.engine.begin().await.unwrap();
     carol.settle().await;
     for community in [&c, &open] {
         assert_eq!(carol.channel_keys(community), all_but("general"));
@@ -210,7 +210,7 @@ async fn a_channel_moved_into_an_open_community_stays_encrypted() {
     assert!(!carol.shown_encrypted(&open));
 
     let carol = carol.restart(&c).await;
-    carol.engine.start().await.unwrap();
+    carol.engine.begin().await.unwrap();
     carol.settle().await;
     assert_ne!(carol.client.key_rule(&general), Some(KeyRule::Unencrypted));
     assert!(carol.cannot_write(&general).await);
@@ -249,7 +249,7 @@ async fn a_channel_an_open_community_lists_as_well_stays_encrypted() {
         carol.settle().await;
         for restart in 1..=2 {
             let carol = carol.restart(&c).await;
-            carol.engine.start().await.unwrap();
+            carol.engine.begin().await.unwrap();
             let rule = carol.client.key_rule(&news);
             assert_eq!(rule, c.encrypted_rule(), "restart {restart}; {case}");
         }
@@ -279,7 +279,7 @@ async fn another_community_cannot_make_an_open_ones_channel_count_as_encrypted()
     assert_eq!(bob.rules(&c), OPEN);
     assert!(!bob.shown_encrypted(&c));
     let bob = bob.restart(&c).await;
-    bob.engine.start().await.unwrap();
+    bob.engine.begin().await.unwrap();
     bob.settle().await;
     assert_eq!(bob.rules(&c), OPEN);
     assert!(!bob.shown_encrypted(&c));
@@ -302,7 +302,7 @@ async fn leaving_a_community_leaves_no_other_ones_channel() {
         let knobs = Knobs::default();
         knobs.creator_unknown.store(!known, Ordering::SeqCst);
         let bob = bob.restart_flaky(&c, &knobs).await;
-        bob.engine.start().await.unwrap();
+        bob.engine.begin().await.unwrap();
         bob.settle().await;
 
         knobs.creator_unknown.store(false, Ordering::SeqCst);
@@ -326,7 +326,7 @@ async fn leaving_a_community_leaves_no_other_ones_channel() {
 
 /// A server lists the space of another of its communities as a channel: the
 /// owner of both lets nobody into it by an approval in the first, and stays
-/// in it when they leave the first.
+/// in it when they hand the first over and leave it.
 #[tokio::test]
 async fn a_space_listed_as_a_channel_is_none() {
     let c = Community::new("approval").await;
@@ -337,13 +337,16 @@ async fn a_space_listed_as_a_channel_is_none() {
     owner.settle().await;
     let eve = other.approved(&owner, "eve").await;
     assert_eq!(membership_in(&c.owner, &c.space, &eve.id).await, None);
+    let mut handed_over = settings("approval");
+    handed_over.content["owner"] = json!(eve.id);
+    other.show_settings(handed_over).await;
     let owner = owner.restart(&c).await;
-    owner.engine.start().await.unwrap();
+    owner.engine.begin().await.unwrap();
+    owner.settle().await;
     owner.engine.leave(&other.space).await.unwrap();
-    assert_eq!(
-        membership_in(&c.service, &c.space, &owner.id).await,
-        Some(Membership::Join)
-    );
+    for (space, expected) in [(&other.space, Membership::Leave), (&c.space, Membership::Join)] {
+        assert_eq!(membership_in(&c.service, space, &owner.id).await, Some(expected));
+    }
 }
 
 /// The app of a member on another server joins an open community's channels
@@ -385,7 +388,7 @@ async fn a_room_of_someone_else_that_the_app_joined_is_left_again() {
     c.write_status(&[]).await;
     bob.settle().await;
     let again = bob.restart(&c).await;
-    again.engine.start().await.unwrap();
+    again.engine.begin().await.unwrap();
     c.write_status(&[]).await;
     again.settle().await;
     assert!(left().await);
@@ -625,7 +628,7 @@ async fn a_space_with_a_false_creation_has_no_channels() {
 
     c.show_as_created(&c.space, &user("usir-service"), origin);
     let alice = alice.restart(&c).await;
-    alice.engine.start().await.unwrap();
+    alice.engine.begin().await.unwrap();
     assert_eq!(alice.rules(&c), OPEN);
 }
 
@@ -735,7 +738,7 @@ async fn one_channel_created_encrypted_tells_for_the_community() {
     c.write_status(&[]).await;
     alice.settle().await;
     let alice = alice.restart(&c).await;
-    alice.engine.start().await.unwrap();
+    alice.engine.begin().await.unwrap();
     assert!(alice.shown_encrypted(&c));
     assert_eq!(alice.rules(&c), c.encrypted_rules());
     assert_eq!(alice.client.key_rule(&news), None);
@@ -797,7 +800,7 @@ async fn an_approval_gives_nothing_of_another_communitys_channel() {
         let knobs = Knobs::default();
         knobs.creator_unknown.store(!known, Ordering::SeqCst);
         let owner = owner.restart_flaky(&c, &knobs).await;
-        owner.engine.start().await.unwrap();
+        owner.engine.begin().await.unwrap();
 
         let eve = other.cross_signed_member("eve").await;
         eve.engine.apply(other.here(), None).await.unwrap();

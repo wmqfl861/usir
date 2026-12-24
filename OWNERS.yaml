@@ -285,7 +285,9 @@ paths:
     note: diagnostics.rs 背后的任务和测量用的存档
   - pattern: core/usir-ffi/src/communities.rs
     owner: wp6
-    note: api/communities.rs 和 api/directory.rs 背后，把服务器的回答换成 C1 的类型
+    note: api/communities.rs、api/community.rs 和 api/directory.rs 背后，把引擎和服务器给的换成 C1 的类型
+  - pattern: core/usir-ffi/src/communities/
+    owner: wp6
   - pattern: core/usir-ffi/src/reports.rs
     owner: wp6
     note: api/reports.rs 背后，交给运营者的举报

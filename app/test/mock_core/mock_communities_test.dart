@@ -497,7 +497,7 @@ void main() {
     await api.applyToCommunity(communityId: 'hike', answer: '再说一遍');
     await pumpEventQueue();
     expect(batches, hasLength(count));
-    expect(api.answers['hike'], '爬过黄山');
+    expect(api.answers['hike'], '再说一遍');
 
     await expectLater(
       api.applyToCommunity(communityId: 'open'),

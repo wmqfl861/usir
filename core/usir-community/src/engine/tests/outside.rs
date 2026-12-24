@@ -110,7 +110,7 @@ impl Member {
     pub(super) async fn new_phone(&self, c: &Community, backup: Arc<MemoryArchive>) -> Member {
         let client = c.server.logged_in_client(self.id.localpart().unwrap()).await;
         let phone = Member::new(c, client, backup, self.id.clone());
-        phone.engine.start().await.unwrap();
+        phone.engine.begin().await.unwrap();
         phone
     }
 }
@@ -129,7 +129,7 @@ async fn an_invitation_lists_the_community_with_what_came_along() {
 
     // No sync brings the invitation to this device again.
     let restarted = dave.restart(&c).await;
-    restarted.engine.start().await.unwrap();
+    restarted.engine.begin().await.unwrap();
     for dave in [&dave, &restarted] {
         let view = dave.view(&c);
         assert_eq!(view.state, CommunityState::Invited);
@@ -165,7 +165,7 @@ async fn an_invitation_says_who_sent_it() {
     c.invites(&dave.id).await;
     dave.settle().await;
     let restarted = dave.restart(&c).await;
-    restarted.engine.start().await.unwrap();
+    restarted.engine.begin().await.unwrap();
     for dave in [&dave, &restarted] {
         let by = dave.view(&c).invited_by.expect("known");
         assert_eq!(
@@ -217,7 +217,7 @@ async fn invitations_from_blocked_accounts_do_not_show() {
     assert_eq!(dave.engine.communities(), []);
     assert_eq!(dave.records(&c).await, [""; 0]);
     let dave = dave.restart(&c).await;
-    dave.engine.start().await.unwrap();
+    dave.engine.begin().await.unwrap();
     dave.settle().await;
     assert_eq!(dave.engine.communities(), []);
 
@@ -244,7 +244,7 @@ async fn invitations_from_blocked_accounts_do_not_show() {
     carol.invite(&c.space, &frank.id).await.unwrap();
     assert_eq!(frank.settle().await, []);
     let frank = frank.restart(&c).await;
-    frank.engine.start().await.unwrap();
+    frank.engine.begin().await.unwrap();
     let by = frank.view(&c).invited_by.expect("known");
     assert_eq!(by.user_id, user("owner"));
 }
@@ -261,7 +261,7 @@ async fn accepting_after_a_restart_brings_the_user_into_the_channels() {
     assert_eq!(sent.stopped, None);
     dave.settle().await;
     let dave = dave.restart(&c).await;
-    dave.engine.start().await.unwrap();
+    dave.engine.begin().await.unwrap();
     assert_eq!(c.channels_of(&dave.id).await, [Some(Membership::Invite); 4]);
 
     dave.engine.join(c.here()).await.unwrap();
@@ -279,7 +279,7 @@ async fn a_channel_that_refuses_an_invited_member_shows_the_invitation() {
     owner.engine.invite(&c.space, &phone.id, &()).await.unwrap();
     phone.settle().await;
     let phone = phone.restart_flaky(&c, &knobs).await;
-    phone.engine.start().await.unwrap();
+    phone.engine.begin().await.unwrap();
 
     // The user accepts on another device, whose app is closed right away.
     c.member("dave").await.client.join(&c.space).await.unwrap();
@@ -596,7 +596,7 @@ async fn an_application_turned_down_elsewhere_ends_at_the_applicants_server() {
     assert_eq!(tried, 1, "it asks the server for nothing");
     assert_eq!(dave.settle().await, []);
     let dave = dave.restart(&c).await;
-    dave.engine.start().await.unwrap();
+    dave.engine.begin().await.unwrap();
     for device in [&dave, &tablet] {
         let view = device.view(&c);
         assert_eq!(view.state, CommunityState::Rejected);
@@ -626,7 +626,7 @@ async fn devices_told_together_know_that_the_application_was_taken_back() {
     }
     for device in [&dave, &tablet] {
         let device = device.restart(&c).await;
-        device.engine.start().await.unwrap();
+        device.engine.begin().await.unwrap();
         assert_eq!(device.state(&c), Some(CommunityState::Rejected));
         device.engine.handle(&c.knocked()).await.unwrap();
         assert_eq!(device.state(&c), Some(CommunityState::Applied));
@@ -750,7 +750,7 @@ async fn an_application_right_after_a_refusal_stays() {
             dave.engine.handle(&item).await.unwrap();
         }
         let dave = dave.restart(&c).await;
-        dave.engine.start().await.unwrap();
+        dave.engine.begin().await.unwrap();
         assert_eq!(dave.state(&c), Some(CommunityState::Rejected));
         if on_this_device {
             dave.engine.apply(c.elsewhere(), None).await.unwrap();
@@ -799,7 +799,7 @@ async fn a_backup_brings_back_only_what_still_stands() {
     erin.engine.apply(c.here(), None).await.unwrap();
     // Here the app was only closed before a sync had the application.
     let restarted = erin.restart(&c).await;
-    restarted.engine.start().await.unwrap();
+    restarted.engine.begin().await.unwrap();
     assert_eq!(restarted.state(&c), Some(CommunityState::Applied));
     frank.engine.leave(&c.space).await.unwrap();
     frank.settle().await;
@@ -819,7 +819,7 @@ async fn a_backup_brings_back_only_what_still_stands() {
             let now = if stands { &state } else { &CommunityState::Left };
             assert_eq!(phone.state(&c).as_ref(), Some(now), "{state:?}, {stands}");
             let restarted = phone.restart(&c).await;
-            restarted.engine.start().await.unwrap();
+            restarted.engine.begin().await.unwrap();
             assert_eq!(restarted.state(&c).as_ref(), Some(now), "{state:?}, {stands}");
         }
     }
@@ -890,7 +890,7 @@ async fn a_backup_makes_nobody_a_member_who_is_out_by_now() {
         };
         assert_eq!(shows(&phone), expected);
         let restarted = phone.restart(&c).await;
-        restarted.engine.start().await.unwrap();
+        restarted.engine.begin().await.unwrap();
         restarted.settle().await;
         assert_eq!(shows(&restarted), expected);
     }
@@ -900,7 +900,7 @@ async fn a_backup_makes_nobody_a_member_who_is_out_by_now() {
     let dave = c.insider("dave").await;
     c.owner.ban(&c.space, &dave.id, Some("发广告")).await.unwrap();
     let restarted = dave.restart(&c).await;
-    restarted.engine.start().await.unwrap();
+    restarted.engine.begin().await.unwrap();
     assert_eq!(restarted.state(&c), Some(CommunityState::Member));
     restarted.settle().await;
     let view = restarted.view(&c);
@@ -912,7 +912,7 @@ async fn a_backup_makes_nobody_a_member_who_is_out_by_now() {
     let (phone, knobs) = c.flaky_member("erin").await;
     erin.back_up_into(&phone.archive).await;
     knobs.state_unreadable.store(true, Ordering::SeqCst);
-    phone.engine.start().await.unwrap();
+    phone.engine.begin().await.unwrap();
     assert_eq!(phone.state(&c), Some(CommunityState::Member));
 }
 
@@ -1060,7 +1060,7 @@ async fn an_earlier_invitation_does_not_approve_a_later_application() {
     for applicant in [dave, erin, frank] {
         assert_eq!(applicant.state(&c), applied, "{}", applicant.id);
         let restarted = applicant.restart(&c).await;
-        restarted.engine.start().await.unwrap();
+        restarted.engine.begin().await.unwrap();
         assert_eq!(restarted.state(&c), applied, "{}", applicant.id);
     }
 }
