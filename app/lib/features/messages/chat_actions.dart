@@ -14,21 +14,24 @@ import 'l10n/messages_localizations.dart';
 // page, which shows its error, and says at the bottom of the screen when it
 // went through. It gives whether it did.
 
-/// Blocks the peer of [chat].
+/// Blocks the peer of [chat]. The question ends with [also]: what comes with
+/// it on that page.
 Future<bool> blockPeer(
   BuildContext context,
   UserAction action,
-  ChatSummary chat,
-) => _block(
+  ChatSummary chat, {
+  String? also,
+}) => _block(
   context,
   action,
   chatName(context, chat),
   (chats) => chats.blockPeer(chatId: chat.chatId),
+  also: also,
 );
 
 /// Blocks somebody that there may be no chat with, such as a member of a
-/// community, who has the [name] there. The question ends with [also]: what
-/// comes with it on that page.
+/// community, who has the [name] there. The question ends with [also], as in
+/// [blockPeer].
 Future<bool> blockAccount(
   BuildContext context,
   UserAction action,

@@ -484,6 +484,10 @@
   "@messagesBlockText": {
     "description": "Explains messagesBlockTitle."
   },
+  "messagesBlockRequestText": "要举报的话，先举报再拉黑：拉黑以后，这个请求就不显示了。",
+  "@messagesBlockRequestText": {
+    "description": "Follows messagesBlockText in the question before the user blocks somebody whose request for a private chat they have not answered. The way to report is on the same page."
+  },
   "messagesBlockConfirm": "拉黑",
   "@messagesBlockConfirm": {
     "description": "Button that confirms messagesBlockTitle."

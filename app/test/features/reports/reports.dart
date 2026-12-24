@@ -7,6 +7,7 @@ import 'package:usir_app/core_api/generated/api/community.dart';
 import 'package:usir_app/core_api/generated/api/conversation.dart';
 import 'package:usir_app/core_api/generated/api/reports.dart';
 import 'package:usir_app/core_api/mock/mock_conversation.dart';
+import 'package:usir_app/core_api/mock/mock_directory.dart';
 import 'package:usir_app/core_api/mock/mock_reports.dart';
 import 'package:usir_app/core_api/mock/mock_usir_app.dart';
 import 'package:usir_app/features/reports/report_page.dart';
@@ -45,20 +46,30 @@ List<MemberEntry> people(CommunityRole role) => [
 
 /// [hiking] on the mock core, where the user has a role and reports are sent.
 class Reporting {
-  /// The user has [role] there, among [members] or [people].
+  /// The user has [role] there, among [members] or [people]. The community
+  /// is on [server]; [directory] and [operators] take part in what is
+  /// reported to the operators of servers.
   Reporting({
     CommunityRole role = CommunityRole.member,
     List<MemberEntry>? members,
     JoinMode joinMode = JoinMode.approval,
     SessionPhase phase = SessionPhase.signedIn,
+    String server = elsewhere,
+    MockDirectoryApi? directory,
+    MockReportsApi? operators,
   }) {
     communities = TestCommunities(
-      views: [managed(role: role, joinMode: joinMode)],
+      views: [managed(server: server, role: role, joinMode: joinMode)],
       members: members ?? people(role),
     );
     community.channels['general'] = general;
     community.channels['files'] = files;
-    core = signedIn(communities, phase: phase);
+    core = signedIn(
+      communities,
+      phase: phase,
+      directory: directory,
+      reports: operators,
+    );
   }
 
   /// The core library.

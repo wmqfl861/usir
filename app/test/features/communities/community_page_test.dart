@@ -204,6 +204,8 @@ void main() {
       await tapOn(tester, key('outside.block'));
       expect(find.text('拉黑Bob？'), findsOneWidget);
       expect(find.textContaining('这个邀请会一起拒绝'), findsOneWidget);
+      // With the invitation goes the way to report the community.
+      expect(find.textContaining('先举报再拉黑'), findsOneWidget);
       await tapOn(tester, refuse);
       expect(chats.blocked, isEmpty);
       expect(communities.state, isA<CommunityState_Invited>());

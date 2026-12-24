@@ -13,6 +13,7 @@ import '../account/account_banner.dart';
 import '../community_admin/manage_page.dart';
 import '../me/setting_rows.dart';
 import '../reports/l10n/reports_localizations.dart';
+import '../reports/operator_report_page.dart';
 import '../reports/sent_reports_page.dart';
 import 'community_link_page.dart';
 import 'community_parts.dart';
@@ -153,6 +154,8 @@ class _CommunityProfilePageState extends State<CommunityProfilePage> {
                 SentReportsPage(communityId: community.communityId),
               ),
             ),
+            if (community.role != CommunityRole.owner)
+              ReportCommunityRow(community: community, readOnly: readOnly),
           ],
         ),
         if (community.actions.contains(CommunityAction.leave))

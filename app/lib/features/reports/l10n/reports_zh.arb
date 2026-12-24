@@ -122,6 +122,318 @@
   "@reportsNotFound": {
     "description": "Error on the pages that report a member or a message."
   },
+  "reportsCommunity": "举报社群“{name}”",
+  "@reportsCommunity": {
+    "description": "Heading of the page on which the user chooses why they report a whole community to the operators of the servers.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "周末爬山"
+      }
+    }
+  },
+  "reportsCommunityRow": "举报这个社群",
+  "@reportsCommunityRow": {
+    "description": "Row on the pages about a community, and button on the page about a report that nobody answered. Opens the page that reports the community to the operators of the servers."
+  },
+  "reportsCommunityRowText": "交给服务器的运营者",
+  "@reportsCommunityRowText": {
+    "description": "Explains reportsCommunityRow."
+  },
+  "reportsWhole": "这里举报的是整个社群。只想举报某个人或者某条消息，就打开那个人的资料，或者长按那条消息。",
+  "@reportsWhole": {
+    "description": "Below the reasons on the page on which a member reports the community."
+  },
+  "reportsInstead": "你也可以改向服务器的运营者举报这个社群。",
+  "@reportsInstead": {
+    "description": "Goes after reportsNobodyText and reportsUnansweredText, above a button with reportsCommunityRow."
+  },
+  "reportsToOperators": "交给服务器的运营者",
+  "@reportsToOperators": {
+    "description": "Heading of the page on which the user sends a report to the operators of the servers."
+  },
+  "reportsMessages": "附上的消息（可以不选）",
+  "@reportsMessages": {
+    "description": "Title above the row with which the user picks messages that go with the report."
+  },
+  "reportsChooseMessages": "选消息",
+  "@reportsChooseMessages": {
+    "description": "Row that opens the page on which the user picks messages that go with a report, and title of that page."
+  },
+  "reportsNoneChosen": "没有选",
+  "@reportsNoneChosen": {
+    "description": "At reportsChooseMessages: the user has not picked any."
+  },
+  "reportsChosen": "{count} 条",
+  "@reportsChosen": {
+    "description": "At reportsChooseMessages: how many messages the user has picked.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "reportsReadChosen": "运营者会看到你选的这几条，和其中的图片、语音、文件。别的消息他们看不到，前后紧挨着的也看不到。",
+  "@reportsReadChosen": {
+    "description": "Below reportsChooseMessages where the messages are end-to-end encrypted."
+  },
+  "reportsReadOpen": "这个社群的内容不加密，服务器的运营者本来就看得到。选出几条，他们就知道你说的是哪些。",
+  "@reportsReadOpen": {
+    "description": "Below reportsChooseMessages in a community where nothing is encrypted."
+  },
+  "reportsNote": "附上对方的附言",
+  "@reportsNote": {
+    "description": "Switch on the page that sends a report about a request for a private chat."
+  },
+  "reportsNoteText": "对方写的是：“{note}”",
+  "@reportsNoteText": {
+    "description": "Below reportsNote: the start of what the other person wrote.",
+    "placeholders": {
+      "note": {
+        "type": "String",
+        "example": "加个好友，不加我就一直发。"
+      }
+    }
+  },
+  "reportsReadNote": "运营者会看到这段附言。服务器上没有留着它，所以没有人能证明是对方写的，运营者也知道这一点。",
+  "@reportsReadNote": {
+    "description": "Below reportsNote."
+  },
+  "reportsOwnOperator": "你的服务器的运营者",
+  "@reportsOwnOperator": {
+    "description": "Somebody who gets a report: the operator of the server that the user's account is on."
+  },
+  "reportsOwnOperatorText": "{server}。知道是你举报的。",
+  "@reportsOwnOperatorText": {
+    "description": "Below reportsOwnOperator.",
+    "placeholders": {
+      "server": {
+        "type": "String",
+        "example": "chat.example.org"
+      }
+    }
+  },
+  "reportsCommunityOperator": "社群所在服务器的运营者",
+  "@reportsCommunityOperator": {
+    "description": "Somebody who gets a report: the operator of the server that the reported community is on."
+  },
+  "reportsPeerOperator": "对方服务器的运营者",
+  "@reportsPeerOperator": {
+    "description": "Somebody who gets a report: the operator of the server that the other account in the private chat is on."
+  },
+  "reportsPeerOperatorText": "{server}。看得出是你举报的，因为这段私聊里只有你们两个人。",
+  "@reportsPeerOperatorText": {
+    "description": "Below reportsPeerOperator.",
+    "placeholders": {
+      "server": {
+        "type": "String",
+        "example": "chat.example.org"
+      }
+    }
+  },
+  "reportsProject": "U社 的项目方",
+  "@reportsProject": {
+    "description": "Somebody who gets a report: those who run the public directory of communities."
+  },
+  "reportsSeesServer": "{server}。只看得到举报来自 {own}。那里没有几个人的话，猜得出是你。",
+  "@reportsSeesServer": {
+    "description": "Below reportsCommunityOperator: that operator is not told who reported, but sees the members of the community, and with them who has an account on the other server.",
+    "placeholders": {
+      "server": {
+        "type": "String",
+        "example": "chat.example.org"
+      },
+      "own": {
+        "type": "String",
+        "example": "usir.example"
+      }
+    }
+  },
+  "reportsProjectText": "这个社群上架在公开目录里，项目方能把它下架。只看得到举报来自 {own}。那里没有几个人的话，猜得出是你。",
+  "@reportsProjectText": {
+    "description": "Below reportsProject. What the project learns is as in reportsSeesServer.",
+    "placeholders": {
+      "own": {
+        "type": "String",
+        "example": "usir.example"
+      }
+    }
+  },
+  "reportsForwardCommunity": "也交给社群所在的服务器",
+  "@reportsForwardCommunity": {
+    "description": "Switch on the page that reports a community: whether the operator of its server gets the report, too."
+  },
+  "reportsForwardCommunityText": "那里的运营者往往就是群主本人。不想让他们看到，就关掉。",
+  "@reportsForwardCommunityText": {
+    "description": "Explains reportsForwardCommunity."
+  },
+  "reportsForwardListed": "关掉以后，项目方照样会收到。",
+  "@reportsForwardListed": {
+    "description": "After reportsForwardCommunityText, when the community is in the public directory."
+  },
+  "reportsForwardPeer": "也交给对方的服务器",
+  "@reportsForwardPeer": {
+    "description": "Switch on the page that reports a private chat: whether the operator of the other account's server gets the report, too."
+  },
+  "reportsForwardPeerText": "只有那里的运营者能暂停对方的账号。不想让他们看到，就关掉。",
+  "@reportsForwardPeerText": {
+    "description": "Explains reportsForwardPeer."
+  },
+  "reportsAdvice": "运营者会看到原文。别写名字、号码和邮箱。",
+  "@reportsAdvice": {
+    "description": "Below the field for what the user adds to a report to the operators."
+  },
+  "reportsTargetInvalid": "你的服务器不接受这份举报：它找不到你要举报的社群或者私聊。",
+  "@reportsTargetInvalid": {
+    "description": "Error on the page that sends a report to the operators."
+  },
+  "reportsMessageDiffers": "有一条消息和服务器上的对不上，或者这台手机没有它的密钥，所以举报没有提交。去掉那一条再试。",
+  "@reportsMessageDiffers": {
+    "description": "Error after the user sent a report to the operators."
+  },
+  "reportsWhichOne": "看是哪一条",
+  "@reportsWhichOne": {
+    "description": "Button below reportsMessageDiffers: goes to the message."
+  },
+  "reportsTakeOut": "去掉它",
+  "@reportsTakeOut": {
+    "description": "Button below reportsMessageDiffers: the message no longer goes with the report."
+  },
+  "reportsRequestGone": "找不到这个请求或者里面的附言了，可能刚刚撤回。可以不附上附言再试一次。",
+  "@reportsRequestGone": {
+    "description": "Error after the user sent a report about a request for a private chat."
+  },
+  "reportsMessageGone": "你选的消息有一条已经找不到了。换几条再试。",
+  "@reportsMessageGone": {
+    "description": "Error after the user sent a report to the operators."
+  },
+  "reportsTooManyMessages": "一份举报最多附 20 条消息，修改过的消息算两条。去掉几条再试。",
+  "@reportsTooManyMessages": {
+    "description": "Error after the user sent a report to the operators."
+  },
+  "reportsTooManyToday": "你今天举报了太多次。明天再试。",
+  "@reportsTooManyToday": {
+    "description": "Error after the user sent a report to the operators."
+  },
+  "reportsSuspended": "你的账号被服务器的运营者暂停了，现在不能举报。",
+  "@reportsSuspended": {
+    "description": "Error on the page that sends a report to the operators."
+  },
+  "reportsNobodyKnows": "服务器没有回答，不知道举报交上去了没有。再提交一次也没有关系。",
+  "@reportsNobodyKnows": {
+    "description": "Error after the user sent a report to the operators."
+  },
+  "reportsChooseHint": "点一条消息就选上，最多 20 条。自己发的不能选。",
+  "@reportsChooseHint": {
+    "description": "Below the messages on the page of reportsChooseMessages, before the user has picked any."
+  },
+  "reportsChosenOf": "选了 {count} 条，最多 20 条",
+  "@reportsChosenOf": {
+    "description": "Below the messages on the page of reportsChooseMessages.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "reportsChosenMost": "最多选 20 条",
+  "@reportsChosenMost": {
+    "description": "Shown for a moment when the user picks one more message than a report can have."
+  },
+  "reportsNothingToChoose": "这台手机上没有这个社群的消息",
+  "@reportsNothingToChoose": {
+    "description": "On the page of reportsChooseMessages."
+  },
+  "reportsSubmitted": "举报已经提交",
+  "@reportsSubmitted": {
+    "description": "Heading of the page after the user sent a report to the operators."
+  },
+  "reportsSubmittedText": "运营者怎样处理，App 不会告诉你。想问结果，就把编号告诉你的服务器的运营者。",
+  "@reportsSubmittedText": {
+    "description": "Below reportsSubmitted."
+  },
+  "reportsNumber": "举报编号",
+  "@reportsNumber": {
+    "description": "Name of the row with the number of a report to the operators. A tap copies it."
+  },
+  "reportsNumberText": "App 不保存这个编号。以后可能要用的话，现在就复制下来。",
+  "@reportsNumberText": {
+    "description": "Below reportsNumber."
+  },
+  "reportsWentTo": "已经交给",
+  "@reportsWentTo": {
+    "description": "Title above those who got a report to the operators."
+  },
+  "reportsIncluded": "附上的消息",
+  "@reportsIncluded": {
+    "description": "Title above what the server found of the messages in a report."
+  },
+  "reportsVerified": "{count} 条核对过了",
+  "@reportsVerified": {
+    "description": "On the page after a report: how many messages match what the server has.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "reportsVerifiedText": "和服务器上的一样，运营者看得到内容。",
+  "@reportsVerifiedText": {
+    "description": "Below reportsVerified."
+  },
+  "reportsUnverified": "{count} 条没有办法核对",
+  "@reportsUnverified": {
+    "description": "On the page after a report: how many messages went from phone to phone, so that no server has them.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "reportsUnverifiedText": "在手机之间直接传送的，没有经过服务器。运营者看得到内容，也知道没有人能证明。",
+  "@reportsUnverifiedText": {
+    "description": "Below reportsUnverified."
+  },
+  "reportsFailed": "{count} 条没有通过核对",
+  "@reportsFailed": {
+    "description": "On the page after a report: how many messages did not match, or were taken back.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "reportsFailedText": "可能已经撤回了。运营者只知道你指的是哪条，看不到内容。",
+  "@reportsFailedText": {
+    "description": "Below reportsFailed."
+  },
+  "reportsNotHeld": "{count} 条在服务器上已经没有了",
+  "@reportsNotHeld": {
+    "description": "On the page after a report: how many messages the server does not have any more.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "reportsNotHeldText": "运营者只知道你指的是哪条，看不到内容。",
+  "@reportsNotHeldText": {
+    "description": "Below reportsNotHeld."
+  },
+  "reportsStillThere": "举报不会让对方停下来",
+  "@reportsStillThere": {
+    "description": "On the page after the user reported a private chat, above a button that blocks the other person."
+  },
+  "reportsStillThereText": "不想再收到对方的消息，就拉黑对方。",
+  "@reportsStillThereText": {
+    "description": "Below reportsStillThere."
+  },
   "reportsMine": "我的举报",
   "@reportsMine": {
     "description": "Row on the page about a community, and title of the page that it opens: the reports that the user sent to the owner and admins."

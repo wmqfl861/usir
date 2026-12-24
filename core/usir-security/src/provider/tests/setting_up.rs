@@ -444,6 +444,33 @@ fn the_room_keys_need_a_sync() {
     });
 }
 
+/// A login on the same phone after a logout is a new device: it has the
+/// archive of the one before, and none of its room keys.
+#[test]
+fn a_new_login_on_the_same_phone_fetches_the_room_keys() {
+    let harness = RealIdentityHarness::new();
+    let setup = Setup::new(&harness);
+    block_on(async {
+        let alice = registered(&setup, 1267).await;
+        alice.client.sync_once(Duration::ZERO).await.unwrap();
+        assert_eq!(alice.identity.set_up().await.unwrap(), SetUp::Ready);
+        let message = write_message(&alice).await;
+        let new = with_the_words_of(&setup, &alice, 1268).await;
+        new.client.sync_once(Duration::ZERO).await.unwrap();
+        let (phone, device) = (&alice.identity, &new.identity);
+        let again = DeviceIdentity::new(
+            device.matrix.clone(),
+            device.crypto.clone(),
+            phone.secrets.clone(),
+            phone.archive.clone(),
+            phone.clock.clone(),
+            phone.rng.clone(),
+        );
+        assert_eq!(again.set_up().await.unwrap(), SetUp::Ready);
+        assert!(reads_message(&new, &message).await);
+    });
+}
+
 /// The account data that the server shows for `user` from now on is what it
 /// was when this was called.
 fn rollback<'a>(setup: &'a Setup<'_, RealIdentityHarness>, user: &UserId) -> impl Fn() + use<'a> {
@@ -496,6 +523,28 @@ fn an_identity_from_before_a_reset_is_not_taken() {
             let own = phone.client.own_cross_signing().await.unwrap();
             assert!(!own.has_private_keys, "{own:?}");
         }
+    });
+}
+
+/// While a server shows another identity the phone has no private keys. It
+/// takes them back once the account's own is there again.
+#[test]
+fn the_keys_come_back_with_the_own_identity() {
+    let harness = RealIdentityHarness::new();
+    let setup = Setup::new(&harness);
+    block_on(async {
+        let alice = registered(&setup, 1275).await;
+        let user = alice.user_id();
+        alice.client.sync_once(Duration::ZERO).await.unwrap();
+        assert_eq!(alice.identity.set_up().await.unwrap(), SetUp::Ready);
+        let own = setup.server.shown_identity(&user).expect("an identity");
+        for (shown, set_up) in [(MasterKey::new("another"), SetUp::NotHeld), (own, SetUp::Ready)] {
+            setup.server.show_identity(&user, &shown).unwrap();
+            assert_eq!(alice.identity.set_up().await.unwrap(), set_up);
+            let holds = alice.client.own_cross_signing().await.unwrap().has_private_keys;
+            assert_eq!(holds, set_up == SetUp::Ready);
+        }
+        comes_back(&setup, &alice, 1276, "after another identity").await;
     });
 }
 
@@ -610,11 +659,18 @@ fn a_rotated_key_gets_a_backup_of_its_own() {
         assert_eq!(alice.identity.set_up().await.unwrap(), SetUp::Ready);
         assert_eq!(harness.network.requests(), [&LOOKS[..], &["recover"]].concat());
 
-        // An account that never had an identity gets it with the rotation.
+        // An account that never had an identity gets it with the rotation,
+        // whether or not the server shows that secret storage has one.
         let carol = registered(&setup, 1303).await;
         harness.rotate_key(&setup.server, &carol.identity).await;
-        assert_eq!(carol.identity.set_up().await.unwrap(), SetUp::NotReset);
-        assert_eq!(setup.server.shown_identity(&carol.user_id()), None);
+        for _ in 0..2 {
+            assert_eq!(carol.identity.set_up().await.unwrap(), SetUp::NotReset);
+            assert_eq!(setup.server.shown_identity(&carol.user_id()), None);
+            setup
+                .server
+                .set_account_data(&carol.user_id(), DEFAULT_KEY, None)
+                .unwrap();
+        }
     });
 }
 
