@@ -162,6 +162,42 @@ impl PushKeys {
     }
 }
 
+/// What the gateway does, for tests.
+#[cfg(any(test, all(target_os = "android", debug_assertions)))]
+impl PushKeys {
+    /// `text` in a push for these keys.
+    pub(crate) fn seal(&self, text: &[u8]) -> Vec<u8> {
+        self.seal_record(&[text, &[2]].concat(), 4096)
+    }
+
+    /// A push with one record, `text` with the delimiter and the padding in it.
+    fn seal_record(&self, text: &[u8], record_size: u32) -> Vec<u8> {
+        let private = PrivateKey::generate(&ECDH_P256).unwrap();
+        let sender = private.compute_public_key().unwrap();
+        let receiver = UnparsedPublicKey::new(&ECDH_P256, self.public.as_ref());
+        let salt = [7; 16];
+        let keys = agree(&private, receiver, Unspecified, |shared| {
+            let mut input = [0; 32];
+            let info = [b"WebPush: info\0", self.public.as_ref(), sender.as_ref()];
+            Salt::new(HKDF_SHA256, &*self.auth)
+                .extract(shared)
+                .expand(&info, HKDF_SHA256)?
+                .fill(&mut input)?;
+            Ok(Salt::new(HKDF_SHA256, &salt).extract(&input))
+        })
+        .unwrap();
+        let key = keys.expand(&[b"Content-Encoding: aes128gcm\0"], &AES_128_GCM).unwrap();
+        let mut nonce = [0; NONCE_LEN];
+        let info: [&[u8]; 1] = [b"Content-Encoding: nonce\0"];
+        keys.expand(&info, NonceLength).unwrap().fill(&mut nonce).unwrap();
+        let mut record = text.to_vec();
+        LessSafeKey::new(UnboundKey::from(key))
+            .seal_in_place_append_tag(Nonce::assume_unique_for_key(nonce), Aad::empty(), &mut record)
+            .unwrap();
+        [&salt, &record_size.to_be_bytes()[..], &[65], sender.as_ref(), &record].concat()
+    }
+}
+
 struct NonceLength;
 
 impl KeyType for NonceLength {
@@ -198,36 +234,6 @@ mod tests {
         PushKeys::from_secret(&[private, auth].concat()).unwrap()
     }
 
-    /// Encrypts `text`, with the delimiter and the padding in it, as a sender
-    /// does for `keys`.
-    fn seal(keys: &PushKeys, text: &[u8], record_size: u32) -> Vec<u8> {
-        let private = PrivateKey::generate(&ECDH_P256).unwrap();
-        let sender = private.compute_public_key().unwrap();
-        let receiver = UnparsedPublicKey::new(&ECDH_P256, keys.public.as_ref());
-        let salt = [7; 16];
-        let prk = agree(&private, receiver, Unspecified, |shared| {
-            let mut input = [0; 32];
-            Salt::new(HKDF_SHA256, &*keys.auth)
-                .extract(shared)
-                .expand(
-                    &[b"WebPush: info\0", keys.public.as_ref(), sender.as_ref()],
-                    HKDF_SHA256,
-                )?
-                .fill(&mut input)?;
-            Ok(Salt::new(HKDF_SHA256, &salt).extract(&input))
-        })
-        .unwrap();
-        let key = prk.expand(&[b"Content-Encoding: aes128gcm\0"], &AES_128_GCM).unwrap();
-        let mut nonce = [0; NONCE_LEN];
-        let info: [&[u8]; 1] = [b"Content-Encoding: nonce\0"];
-        prk.expand(&info, NonceLength).unwrap().fill(&mut nonce).unwrap();
-        let mut record = text.to_vec();
-        LessSafeKey::new(UnboundKey::from(key))
-            .seal_in_place_append_tag(Nonce::assume_unique_for_key(nonce), Aad::empty(), &mut record)
-            .unwrap();
-        [&salt, &record_size.to_be_bytes()[..], &[65], sender.as_ref(), &record].concat()
-    }
-
     #[test]
     fn the_example_of_the_rfc() {
         let keys = receiver();
@@ -252,7 +258,7 @@ mod tests {
             event_id: "$event".into(),
         };
         for padding in [&[2][..], &[2, 0, 0, 0]] {
-            let push = seal(&keys, &[text, padding].concat(), 4096);
+            let push = keys.seal_record(&[text, padding].concat(), 4096);
             assert_eq!(keys.read(&push).unwrap(), expected);
         }
         // Not JSON, and nothing about a message.
@@ -262,7 +268,7 @@ mod tests {
             br#"{"room_id":"!room:a.usir.test"}"#,
             b"",
         ] {
-            let push = seal(&keys, &[text, &[2]].concat(), 4096);
+            let push = keys.seal(text);
             assert_eq!(keys.read(&push).unwrap_err().message, "the push names no message");
         }
     }
@@ -270,8 +276,7 @@ mod tests {
     #[test]
     fn what_is_not_for_this_phone() {
         let keys = receiver();
-        let text = b"{}\x02";
-        let push = seal(&keys, text, 4096);
+        let push = keys.seal(b"{}");
         assert!(keys.open(&push).is_ok());
 
         // Other keys, and only another authentication secret.
@@ -292,9 +297,9 @@ mod tests {
         }
 
         // More than one record, and one that is not the last.
-        assert!(keys.open(&seal(&keys, text, 18)).is_err());
-        assert!(keys.open(&seal(&keys, b"{}\x01", 4096)).is_err());
-        assert!(keys.open(&seal(&keys, b"\0\0\0", 4096)).is_err());
+        assert!(keys.open(&keys.seal_record(b"{}\x02", 18)).is_err());
+        assert!(keys.open(&keys.seal_record(b"{}\x01", 4096)).is_err());
+        assert!(keys.open(&keys.seal_record(b"\0\0\0", 4096)).is_err());
     }
 
     #[test]
