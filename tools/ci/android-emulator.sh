@@ -118,7 +118,8 @@ start() {
   "$EMULATOR" -version 2>&1 | sed -n 1p || true
   # Prints whether KVM is usable; the x86_64 image does not run without it.
   "$EMULATOR" -accel-check || true
-  [ "$API" -ge 26 ] || install_from_file
+  # The newer versions are called 37.0 and the like.
+  [ "${API%%.*}" -ge 26 ] || install_from_file
   "$ADB" start-server
   local camera=()
   if [ -n "${EMULATOR_POSTER:-}" ]; then
