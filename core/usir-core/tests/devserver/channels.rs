@@ -18,6 +18,12 @@ use super::apps::STEP;
 use super::online::App;
 use super::*;
 
+/// How many of a channel's events a sync brings (`MatrixConfig::timeline_limit`).
+const A_SYNC: usize = 50;
+
+/// How many of them the first one of a new phone does.
+const FIRST_SYNC: usize = usir_matrix::FEW_EVENTS as usize;
+
 fn text(body: &str) -> Value {
     json!({ "msgtype": "m.text", "body": body })
 }
@@ -180,12 +186,13 @@ fn an_open_channel_is_all_there_on_a_new_phone() {
         alice.has_community(&community, Role::Owner).await;
         let room = &alice.general(&community).await;
         alice.writes(room, text("before")).await;
-        // The server made the channel and then let its owner in.
-        alice.comes_to(room, &["…", "before"], 0).await;
-        assert_eq!(alice.fetches_all_older(room).await, Start::Beginning);
+        // The server made the channel and then let its owner in, which is
+        // little enough for one sync.
         alice.comes_to(room, &["before"], 0).await;
+        assert_eq!(alice.fetches_all_older(room).await, Start::Beginning);
 
-        // Whoever joins has nothing to catch up on.
+        // Whoever joins has nothing to catch up on. What was before is not on
+        // a server that has only just come into the room.
         bob.join(&community).await;
         bob.has_community(&community, Role::Member).await;
         bob.comes_to(room, &["…"], 0).await;
@@ -195,7 +202,7 @@ fn an_open_channel_is_all_there_on_a_new_phone() {
         // Bob's app is closed while more is written than a sync brings.
         let (bobs_name, token) = (bob.user(), bob.matrix().session().unwrap().access_token);
         drop(bob);
-        let numbers: Vec<String> = (1..=14).map(|number| number.to_string()).collect();
+        let numbers: Vec<String> = (1..=A_SYNC + 4).map(|number| number.to_string()).collect();
         let mut last = None;
         for number in &numbers {
             last = Some(alice.writes(room, text(number)).await);
@@ -205,22 +212,25 @@ fn an_open_channel_is_all_there_on_a_new_phone() {
         let bob = App::open(&bobs).await;
         let mut all: Vec<&str> = numbers.iter().map(String::as_str).collect();
         all.insert(0, "before");
-        bob.comes_to(room, &[&["before", "…"], &all[5..]].concat(), 10).await;
+        let end = numbers.len();
+        bob.comes_to(room, &[&["before", "…"], &all[5..]].concat(), 50).await;
         bob.fills_the_last_gap(room).await;
-        bob.comes_to(room, &all, 14).await;
+        bob.comes_to(room, &all, 54).await;
 
         alice.matrix().redact(room, &last).await.unwrap();
-        all[14] = "recalled by Sender";
-        bob.comes_to(room, &all, 13).await;
+        all[end] = "recalled by Sender";
+        bob.comes_to(room, &all, 53).await;
         alice.comes_to(room, &all, 0).await;
 
         let login = second.dev.login_as(bobs_name.localpart().unwrap()).await.unwrap();
         let new = Phone::new(&second);
         let new = App::of(&new, login).await;
-        // The servers do not show any more that there was another one.
-        new.comes_to(room, &[&["…"], &all[6..14]].concat(), 0).await;
+        // The servers do not show any more that there was another one, only
+        // that something was taken back.
+        let shown = &all[end + 2 - FIRST_SYNC..end];
+        new.comes_to(room, &[&["…"], shown].concat(), 0).await;
         assert_eq!(new.fetches_all_older(room).await, Start::Beginning);
-        new.comes_to(room, &all[..14], 0).await;
+        new.comes_to(room, &all[..end], 0).await;
     });
 }
 
@@ -261,7 +271,7 @@ fn an_encrypted_channel_says_whose_its_messages_are() {
         alice.matrix().redact(room, &after).await.unwrap();
         alice.writes(room, numbered("last", 3)).await;
         bob.comes_to(room, &["before, HandedOver", "after", "last"], 2).await;
-        alice.comes_to(room, &["…", "before", "after", "last"], 0).await;
+        alice.comes_to(room, &["before", "after", "last"], 0).await;
         let copy = bob.matrix().event(room, &copy).await.unwrap();
         assert_eq!(copy.content["body"], "after");
         assert!(is_copy(&*bob.archive(), &copy).await.unwrap());

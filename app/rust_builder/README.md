@@ -14,4 +14,6 @@ iOS 上分成两个 pod（`ios/`），因为通知扩展也要用核心库，但
 - `UsirCore`：核心库，加上 App 和通知扩展共用的 Swift（`Core/`）：数据放在哪里，读推送说的那条消息。框架只在 App 里放一份，扩展用的也是它。
 - `usir_rust_builder`：Flutter 的插件，依赖 `UsirCore`，告诉 Dart 数据目录在哪里（`Classes/`）。
 
+`NOTICES` 是核心库用到的第三方代码的许可，Flutter 自己把它收进 App 的许可页。里面有各个 Rust 组件，SQLCipher、OpenSSL 和 AWS-LC，Rust 的标准库，和安卓那一半用到的库。由 `app/licenses/notices.py` 按 `core/Cargo.lock` 生成，不手改；核心库的依赖有增减时重新生成，CI 会核对。
+
 `cargokit/` 是从 flutter_rust_bridge 2.13.0 的模板拷来的（上游许可是 MIT 或 Apache-2.0，见 `cargokit/LICENSE`），我们改过的地方都标了 `U社:`，清单和原因见 `docs/adr/0006-three-target-build.md`。升级 cargokit 时照着清单重做。

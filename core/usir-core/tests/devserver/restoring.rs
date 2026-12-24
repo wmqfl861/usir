@@ -47,7 +47,7 @@ async fn has_written(app: &App, server: &SynapseHarness) -> (CommunityRef, RoomI
     let room = app.general(&community).await;
     app.writes(&room, numbered("one", 1)).await;
     app.writes(&room, numbered("two", 2)).await;
-    app.comes_to(&room, &["…", "one", "two"], 0).await;
+    app.comes_to(&room, &["one", "two"], 0).await;
     let login = app.account.state().login.unwrap();
     let token = login.device.matrix.session().unwrap().access_token;
     eventually("the key of the messages is not in the key backup", async || {

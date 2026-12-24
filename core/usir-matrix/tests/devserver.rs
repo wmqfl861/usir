@@ -45,12 +45,15 @@ use sha2::Sha256;
 use usir_matrix::{MatrixClient, MatrixConfig};
 use usir_testkit::clock::ManualClock;
 use usir_testkit::devlogin::{DevClock, DevLogin, DevServer, GoogleAccount};
+use usir_testkit::matrix::TIMELINE_LIMIT;
 use usir_testkit::matrix::conformance::{
     KeyBackupVersion, MatrixHarness, TestAccount, shared_encrypted_room, sync_until,
 };
 use usir_types::clock::timeout;
 use usir_types::crypto::{CrossSigningReset, OldKeyBackups, ReauthCredential, RecoveryOutcome, RecoverySecret};
-use usir_types::matrix::{CreateRoom, DeviceInfo, EventEncryption, KeyRule, RoomEvent, SyncItem, TimelineGap, codes};
+use usir_types::matrix::{
+    CreateRoom, DeviceInfo, EventEncryption, KeyRule, RoomEvent, StateEvent, SyncItem, TimelineGap, codes,
+};
 use usir_types::push::PushRuleKind;
 use usir_types::{
     Clock, CryptoGateway, DeviceId, ErrorKind, EventId, MatrixGateway, RoomId, SecretBytes, Timestamp, UserId,
@@ -121,9 +124,11 @@ impl SynapseHarness {
     }
 
     /// A client of the server at `homeserver_url` whose stores live in
-    /// `store_dir`, on the clock of this run.
+    /// `store_dir`, on the clock of this run. A sync brings as much of a room
+    /// as in the fake.
     async fn open_client(&self, homeserver_url: &str, store_dir: &Path, store_key: &[u8; 32]) -> MatrixClient {
-        let config = MatrixConfig::new(homeserver_url, store_dir).with_clock(self.clock.clone());
+        let mut config = MatrixConfig::new(homeserver_url, store_dir).with_clock(self.clock.clone());
+        config.timeline_limit = u16::try_from(TIMELINE_LIMIT).expect("a few events");
         MatrixClient::new(config, store_key).await.expect("open the client")
     }
 
@@ -855,6 +860,70 @@ fn profile_fields_across_servers() {
             .await
             .expect("read a field that is not set");
         assert_eq!(unset, None);
+    });
+}
+
+/// What the messages of `room` say that `account` gets once it is there:
+/// those of its syncs, and all that they left out.
+async fn messages_there(harness: &SynapseHarness, account: &TestAccount, room: &RoomId) -> Vec<Value> {
+    let mut items = Vec::new();
+    let of_room = |item: &SyncItem| matches!(item, SyncItem::Timeline(event) if event.room_id == *room);
+    while !items.iter().any(of_room) {
+        items = account.matrix.sync_once(harness.sync_timeout()).await.expect("sync");
+    }
+    let (mut gap, mut events) = (None, Vec::new());
+    for item in items {
+        match item {
+            SyncItem::Gap { room_id, gap: missing } if room_id == *room => gap = Some(missing),
+            SyncItem::Timeline(event) if event.room_id == *room => events.push(event),
+            _ => {}
+        }
+    }
+    while let Some(missing) = gap {
+        let page = account.matrix.fill_gap(room, &missing, 20).await.expect("fill the gap");
+        events.splice(0..0, page.events);
+        gap = page.left;
+    }
+    let messages = events.into_iter().filter(|event| event.event_type == "m.room.message");
+    messages.map(|event| event.content["n"].clone()).collect()
+}
+
+/// A server that came into a room by way of another one asks that for what was
+/// there before, once somebody wants to see it. Whoever joins there after that
+/// can go back through all of it as well (#1135).
+#[test]
+fn nothing_is_left_out_that_the_server_fetched_from_another_one() {
+    usir_testkit::block_on(async {
+        let there = SynapseHarness::new();
+        let here = SynapseHarness::on(DevServer::second_from_env());
+        let alice = there.new_account().await;
+        let request = CreateRoom {
+            encrypted: false,
+            initial_state: vec![StateEvent::new("m.room.join_rules", json!({ "join_rule": "public" }))],
+            ..Default::default()
+        };
+        let room = alice.matrix.create_room(request).await.expect("create room");
+        let rule = alice.matrix.set_key_rule(&room, KeyRule::Unencrypted).await;
+        rule.expect("set the rule");
+        let all: Vec<Value> = (0..30).map(Value::from).collect();
+        for n in &all {
+            let content = json!({ "msgtype": "m.text", "body": "message", "n": n });
+            let message = alice.matrix.send_message(&room, "m.room.message", content);
+            message.await.expect("send a message");
+        }
+
+        let via = [there.server.server_name().await.expect("its name")];
+        let accounts = [
+            here.new_account().await,
+            here.new_account().await,
+            here.new_account().await,
+        ];
+        // For the last one the room is new, and its device is not.
+        accounts[2].matrix.sync_once(Duration::ZERO).await.expect("sync");
+        for (n, account) in accounts.iter().enumerate() {
+            account.matrix.join_via(&room, &via).await.expect("join");
+            assert_eq!(messages_there(&here, account, &room).await, all, "account {n}");
+        }
     });
 }
 

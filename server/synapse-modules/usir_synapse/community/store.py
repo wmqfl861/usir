@@ -273,6 +273,7 @@ class Store:
                 "usir_community_channels",
                 "usir_community_joined",
                 "usir_community_requests",
+                "usir_community_answers",
             ):
                 t.execute(f"DELETE FROM {table} WHERE space_id = ?", (space_id,))  # noqa: S608
 
@@ -347,6 +348,38 @@ class Store:
             return sorted(rows - members)
 
         return await self._db.run_db_interaction("usir_community_sync_joined", txn)
+
+    # -- what applicants answered (``knocks``) -----------------------------------
+
+    async def note_answer(self, space_id: str, user_id: str, event_id: str) -> None:
+        """An application with an answer is there. Repeating it changes nothing."""
+
+        def txn(t: Any) -> None:
+            t.execute(
+                "INSERT INTO usir_community_answers (event_id, space_id, user_id)"
+                " VALUES (?, ?, ?) ON CONFLICT (event_id) DO NOTHING",
+                (event_id, space_id, user_id),
+            )
+
+        await self._db.run_db_interaction("usir_community_note_answer", txn)
+
+    async def answers(self, space_id: str) -> dict[str, str]:
+        """The applications whose answer is still there, and who applied."""
+
+        def txn(t: Any) -> dict[str, str]:
+            t.execute(
+                "SELECT event_id, user_id FROM usir_community_answers WHERE space_id = ?",
+                (space_id,),
+            )
+            return {str(row[0]): str(row[1]) for row in t.fetchall()}
+
+        return await self._db.run_db_interaction("usir_community_answers", txn)
+
+    async def forget_answer(self, event_id: str) -> None:
+        def txn(t: Any) -> None:
+            t.execute("DELETE FROM usir_community_answers WHERE event_id = ?", (event_id,))
+
+        await self._db.run_db_interaction("usir_community_forget_answer", txn)
 
     # -- accepted and rejected desired state ----------------------------------
 
@@ -587,5 +620,6 @@ class Store:
                 " WHERE space_id = ? AND deleted_ts IS NULL",
                 (now, room_id),
             )
+            t.execute("DELETE FROM usir_community_answers WHERE space_id = ?", (room_id,))
 
         await self._db.run_db_interaction("usir_community_room_deleted", txn)

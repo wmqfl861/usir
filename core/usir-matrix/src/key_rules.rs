@@ -168,7 +168,7 @@ impl KeyRules {
         *write(&self.own_user) = Some(user);
     }
 
-    fn own_user(&self) -> Option<OwnedUserId> {
+    pub(crate) fn own_user(&self) -> Option<OwnedUserId> {
         read(&self.own_user).clone()
     }
 

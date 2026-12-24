@@ -4,6 +4,7 @@
 // library share.
 
 import 'dart:io';
+import 'dart:math';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:material_ui/material_ui.dart';
@@ -49,7 +50,7 @@ Never _failFor(WidgetTester tester, Finder finder) {
 /// Taps what [finder] finds once it is there and its page has come to its
 /// place, after scrolling to it if need be.
 Future<void> tapWhenFound(WidgetTester tester, Finder finder) async {
-  await _bringIntoView(tester, finder);
+  await bringIntoView(tester, finder);
   // A short message at the bottom of the screen lies over it for a moment.
   for (var i = 0; i < 20 && finder.hitTestable().evaluate().isEmpty; i++) {
     await tester.pump(const Duration(milliseconds: 500));
@@ -71,8 +72,14 @@ Future<void> tapUntilFound(
   _failFor(tester, finder);
 }
 
-Future<void> _bringIntoView(WidgetTester tester, Finder finder) async {
-  await pumpUntilFound(tester, finder);
+/// Waits for what [finder] finds, wherever it is on the page, and scrolls to
+/// it if need be.
+Future<void> bringIntoView(WidgetTester tester, Finder finder) async {
+  // Soon for the first time, and less and less often while a server is slow.
+  for (var i = 0; !await _comes(tester, finder, attempts: 25 << i); i++) {
+    if (i == 4) _failFor(tester, finder);
+    await _lookFurtherDown(tester, finder);
+  }
   // The keyboard of a slow phone comes up late and makes the page shorter,
   // which builds only what is near. It may come after the page was scrolled.
   do {
@@ -81,6 +88,29 @@ Future<void> _bringIntoView(WidgetTester tester, Finder finder) async {
     await tester.ensureVisible(finder);
     await tester.pumpAndSettle();
   } while (finder.evaluate().isEmpty);
+}
+
+/// Scrolls down to what [finder] finds, if the page has it: it builds only
+/// what is near, and the keyboard of a phone leaves little of it on the
+/// screen. Otherwise the page stays where it is.
+Future<void> _lookFurtherDown(WidgetTester tester, Finder finder) async {
+  // It may still be coming in over the one before.
+  await tester.pump(const Duration(seconds: 1));
+  await tester.pump();
+  final pages = find.byType(Scrollable);
+  if (pages.evaluate().isEmpty) return;
+  final page = tester.state<ScrollableState>(pages.first);
+  // The latest message of a conversation is at the end already.
+  if (page.axisDirection != AxisDirection.down) return;
+  final position = page.position;
+  final start = position.pixels;
+  for (var i = 0; i < 50 && position.extentAfter > 0; i++) {
+    position.jumpTo(position.pixels + min(200, position.extentAfter));
+    await tester.pump();
+    if (!page.mounted || finder.evaluate().isNotEmpty) return;
+  }
+  position.jumpTo(start);
+  await tester.pump();
 }
 
 /// Scrolls the page to what [finder] finds, once the page has come to its
@@ -100,7 +130,7 @@ Future<void> typeWhenFound(
   Finder finder,
   String text,
 ) async {
-  await _bringIntoView(tester, finder);
+  await bringIntoView(tester, finder);
   await tester.enterText(finder, text);
   await tester.pump();
 }

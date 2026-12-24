@@ -108,6 +108,10 @@ pub mod codes {
     /// The server no longer takes a gap ([`super::MatrixGateway::fill_gap`]):
     /// what is missing there stays missing.
     pub const GAP_REFUSED: &str = "USIR_MATRIX_GAP_REFUSED";
+    /// The message was deleted ([`super::MatrixGateway::redact`]), and the
+    /// server has nothing of it any more ([`super::MatrixGateway::event`];
+    /// `NotFound`).
+    pub const MESSAGE_DELETED: &str = "USIR_MATRIX_MESSAGE_DELETED";
     /// There was no connection to the server, so nothing of a message left
     /// this device ([`super::MatrixGateway::send_message`]; `Network`). After
     /// any other failure of the network the server may have the message.
@@ -227,6 +231,7 @@ pub mod codes {
         KEY_ROTATION_UNDER_WAY,
         KEY_ROTATION_NEWER,
         SECRET_NOT_KEPT,
+        MESSAGE_DELETED,
     ];
 }
 
@@ -917,8 +922,9 @@ pub enum SyncItem {
     },
     /// The sync left events out of a room's timeline: this device did not
     /// get those between the ones it had before and the ones of this sync. A
-    /// sync gives only the latest few events of each room (10 on Synapse), so
-    /// this comes after the device was away, or in a busy room. Of the state
+    /// sync gives only the latest events of each room, 50 at most, and 10 when
+    /// it is the first one of a device or comes after a failed one. So this
+    /// comes after the device was away, or in a busy room. Of the state
     /// changes among them the last ones come as [`SyncItem::State`], of the
     /// messages none: [`MatrixGateway::fill_gap`] asks for them.
     ///
@@ -947,8 +953,11 @@ pub enum SyncItem {
     /// The first sync after the account joined, and the first one of a new
     /// device, bring the whole state of the room like this, but no member
     /// events of other accounts, of which a large community has thousands;
-    /// [`MatrixGateway::room_state`] and [`MatrixGateway::members`] have
-    /// them. An event can also be one this device has seen before.
+    /// [`MatrixGateway::state_events`] and [`MatrixGateway::members`] have
+    /// them. The syncs after it bring those of everybody who comes or goes.
+    ///
+    /// An event can also be one this device has seen before. Above all the
+    /// server may tell once more who somebody is who wrote something.
     ///
     /// Not a new message: a conversation does not show it. In a room with a
     /// [`KeyRule::Direct`], only the events of the account itself and of the
@@ -962,9 +971,10 @@ pub enum SyncItem {
     /// The list of a room's members that this device keeps
     /// ([`MatrixGateway::members`], and [`MatrixGateway::state_events`] of
     /// `m.room.member`) was replaced as a whole: whoever uses it reads it
-    /// again. By that list goes who gets the room keys, and it can have
-    /// accounts that no sync has shown. Comes after all other items but the
-    /// alerts.
+    /// again. The device asks the server for all of it when somebody needs
+    /// it, because the syncs do not name everybody. By that list goes who gets
+    /// the room keys, and it can have accounts that no sync has shown. Comes
+    /// after all other items but the alerts.
     ///
     /// It is lost when the app ends before anybody has it. So whoever starts
     /// with a list of their own reads this one first.
@@ -1378,7 +1388,9 @@ pub trait MatrixGateway: Send + Sync {
     async fn unban(&self, room: &RoomId, user: &UserId, reason: Option<&str>) -> Result<()>;
 
     /// The content of a state event as of the last sync; `None` if there is
-    /// none.
+    /// none. Only when this device cannot tell whether another account is a
+    /// member does it ask the server, for this one, and fails without an
+    /// answer.
     ///
     /// Of a room that the account is invited to or knocked on, it is what
     /// came along, once the sync with the invite or the knock is in: the
@@ -1395,10 +1407,14 @@ pub trait MatrixGateway: Send + Sync {
     /// key for it. The server shows an event as the room's history
     /// visibility allows: with `shared` (the default) every event to the
     /// current members, with `joined` only those since the account joined.
-    /// Fails with `NotFound` (`M_NOT_FOUND`) when the server does not show
-    /// the event to this account, also when the account is not in the room.
-    /// Events of third accounts in a direct chat are `NotFound` as well, as
-    /// in a sync, and so are deleted messages ([`Self::redact`]).
+    /// Fails with `NotFound`: with [`codes::MESSAGE_DELETED`] for a deleted
+    /// message, else with `M_NOT_FOUND`. That is so when the server does not
+    /// show the event to this account, also when the account is not in the
+    /// room, for events of third accounts in a direct chat, as in a sync, and
+    /// when the server does not know the event. It then may well exist: a
+    /// server knows nothing of what was written before the first of its
+    /// accounts came into the room, until somebody asks it for that
+    /// ([`Self::fill_gap`]).
     async fn event(&self, room: &RoomId, event: &EventId) -> Result<RoomEvent> {
         let _ = (room, event);
         Err(UsirError::unsupported("event"))
@@ -1508,6 +1524,13 @@ pub trait MatrixGateway: Send + Sync {
     /// [taken](Self::taken). [`RoomEvent::replaces`] is always `None`, because
     /// the device does not keep what an event took the place of.
     ///
+    /// Only the member events (`m.room.member`) are not all there from the
+    /// beginning. In a room that the account is in, this asks the server for
+    /// the others and waits up to 10 seconds for them. Without an answer it
+    /// gives those that are there, as it does until a sync has brought a room
+    /// that the account has just joined. Once the others have come,
+    /// [`SyncItem::Members`] says so.
+    ///
     /// There are none of a room that no sync has shown the account in yet:
     /// one that it has just created or joined, or that it is only invited to
     /// or knocks on ([`Self::state`] has what came along with that). Of one
@@ -1519,19 +1542,26 @@ pub trait MatrixGateway: Send + Sync {
         Err(UsirError::unsupported("state_events"))
     }
 
-    /// The member list of `room` as of the last sync: every account that
-    /// has a membership there, including those that left or were banned,
-    /// ordered by account. Not narrowed by the key rule.
+    /// The member list of `room` as of the last sync, ordered by account:
+    /// everybody who is there or invited, and of those who knock, left or were
+    /// banned the ones that this device has heard of. Not narrowed by the key
+    /// rule.
+    ///
+    /// When somebody may be missing who is there, this asks the server, waits
+    /// up to 10 seconds, and fails without an answer. The list can still come
+    /// then, and [`SyncItem::Members`] says so. Until a sync has brought a room
+    /// that the account has just joined, this gives what the device has.
     ///
     /// Also accounts that this device has only from a whole list
     /// ([`Self::complete_members`]). They stay in it when a later one leaves
     /// them out, until a sync says that they are out.
     async fn members(&self, room: &RoomId) -> Result<Vec<Member>>;
 
-    /// The member list of `room` like [`Self::members`], but complete: when
-    /// something may be missing in it, as after a sync that left events out
-    /// or after inviting someone, this asks the server for all of it first,
-    /// and fails when there is no answer. It is the list that decides who
+    /// The member list of `room` like [`Self::members`], but complete, also
+    /// with everybody who left or was banned: when something may be missing in
+    /// it, as after a sync that left events out or after inviting someone,
+    /// this asks the server for all of it first, however long that takes, and
+    /// fails when there is no answer. It is the list that decides who
     /// gets the room keys, before the key rule narrows it. A message to a
     /// community has the device do the same for its space. The next sync says
     /// so ([`SyncItem::Members`]).

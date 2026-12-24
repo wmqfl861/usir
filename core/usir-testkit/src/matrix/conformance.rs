@@ -82,6 +82,7 @@ mod community;
 mod deletion;
 mod device_removal;
 mod gaps;
+mod members;
 mod nudges;
 mod push;
 mod replaced_identity;
@@ -94,6 +95,7 @@ pub use community::*;
 pub use deletion::*;
 pub use device_removal::*;
 pub use gaps::*;
+pub use members::*;
 pub use nudges::*;
 pub use push::*;
 pub use replaced_identity::*;
@@ -448,6 +450,10 @@ macro_rules! matrix_conformance_tests {
             accounts_outside_the_community_are_reported,
             member_lists_can_be_completed,
             whole_member_lists_are_told,
+            members_come_when_somebody_needs_them,
+            who_left_meanwhile_is_not_there,
+            new_devices_know_who_left_a_direct_chat,
+            senders_in_a_gap_are_known_after_the_next_sync,
             state_events_say_what_they_replaced,
             cross_signing_resets_after_a_second_verification,
             first_cross_signing_keys_need_no_verification,
@@ -2366,12 +2372,12 @@ pub async fn kicks_and_bans(harness: &dyn MatrixHarness) {
         membership_event(item, &room, &carol.user_id, "ban")
     })
     .await;
-    let members = alice.matrix.members(&room).await.expect("members");
+    let members = alice.matrix.complete_members(&room).await.expect("members");
     assert!(
         members
             .iter()
             .any(|m| m.user_id == carol.user_id && m.membership == Membership::Ban),
-        "the ban is in the member list"
+        "the ban is in the whole list"
     );
     let refused = alice
         .matrix

@@ -50,6 +50,7 @@ from twisted.internet import defer
 
 from usir_synapse.community import events as ev
 from usir_synapse.community import plan, rules
+from usir_synapse.community.knocks import Knocks
 from usir_synapse.community.matrix import ActionFailed, Rooms, StateEvent, plain
 from usir_synapse.community.merges import Merges
 from usir_synapse.community.recovery import Recovery
@@ -207,6 +208,7 @@ class Reconciler:
         on_members: Callable[[str, Iterable[str]], Awaitable[None]] | None = None,
         joining: Callable[[str, str], int] | None = None,
         recovery: Recovery | None = None,
+        knocks: Knocks | None = None,
         debounce_ms: int = 500,
     ) -> None:
         """``on_members(space_id, user_ids)``: everyone joined to a space, whenever a full
@@ -228,6 +230,7 @@ class Reconciler:
         self._joining = joining or (lambda room_id, user_id: 0)
         self._merges = Merges(rooms, service_user_id=service_user_id, clock_ms=clock_ms)
         self._recovery = recovery
+        self._knocks = knocks
         self.debounce_ms = debounce_ms
         self._communities: dict[str, _Community] = {}
         #: (attempts, not before) of actions that failed, by room and user, and of servers
@@ -1032,6 +1035,8 @@ class Reconciler:
         looked_at = users if users is not None else {*state.pending, *waiting}
         self._update_pending(state, waiting, looked_at, {r.key for r in channels}, partial)
         await self._execute(space_id, actions)
+        if self._knocks is not None and not partial:
+            await self._knocks.settle(space_id, users, in_space)
 
     def _update_pending(
         self,
@@ -1327,6 +1332,8 @@ class Reconciler:
 
         channels = [row for row in await self._store.channels(space_id) if not row.over]
         await concurrently_execute(end, channels, ROOM_CONCURRENCY)
+        if self._knocks is not None:  # while the servers of the members still hear of it
+            await self._knocks.clear(space_id)
         before, left = await self._empty(space_id, cause)
         applicants = [user for user, event in before.items() if event.membership == "knock"]
         if self._on_applicant_removed is not None and applicants:

@@ -960,6 +960,32 @@ async fn a_secret_that_cannot_be_read_yet_is_not_lost() {
     }
 }
 
+/// As a phone says it that does not know whether that will pass.
+#[tokio::test]
+async fn a_secret_that_cannot_be_read_for_whatever_reason_deletes_nothing() {
+    let world = World::new();
+    let (phone, account) = alices_phone(&world).await;
+    phone.close(account).await;
+    let (written, places) = (phone.written(), phone.places());
+
+    // The user can read the messages, and log in again.
+    phone.fail_at("get matrix.");
+    let account = phone.open().await;
+    assert_eq!(stands(&account), (Phase::ReadOnly, Some(Reason::LogInAgain)));
+    assert!(has_note(&account).await);
+    phone.close(account).await;
+    // Without the key of the archive that is no use.
+    phone.fail_at("get archive.");
+    let refusal = phone.try_open().await.err().unwrap();
+    assert_eq!(refusal.message, "it does not work");
+    assert_eq!((phone.written(), phone.places()), (written, places));
+
+    phone.drop_hook();
+    let account = phone.open().await;
+    assert_eq!(stands(&account), (Phase::SignedIn, None));
+    assert!(has_note(&account).await);
+}
+
 /// Locks the phone, and nobody can read that secret until it is unlocked.
 async fn out_of_reach(phone: &Phone, kind: &str) {
     let ((_, name), secrets) = (phone.place(kind), &phone.edge.secrets);

@@ -415,9 +415,9 @@ impl FakeServer {
 
     /// Test control: whether requests reach the server: those of this
     /// interface, and those with which a device logs in and out, asks for the
-    /// list of the devices, for the identity or the profile of an account and
-    /// for what a sync left out of a timeline, the room keys of the key backup,
-    /// and changes its name.
+    /// list of the devices, for the identity or the profile of an account, for
+    /// the members of a room and for what a sync left out of a timeline, the
+    /// room keys of the key backup, and changes its name.
     pub fn set_reachable(&self, reachable: bool) {
         self.matrix.set_reachable(reachable);
     }

@@ -135,7 +135,7 @@ mod uia;
 mod verification;
 mod watch;
 
-pub use client::{KeyRecipients, MatrixClient, MatrixConfig};
+pub use client::{FEW_EVENTS, KeyRecipients, MatrixClient, MatrixConfig};
 pub use reader::MatrixReader;
 pub use recovery::generate_recovery_key;
 pub use request::Requests;
