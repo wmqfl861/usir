@@ -449,6 +449,8 @@ pub trait ServerApi: Send + Sync {
     /// - with `USIR_MEDIA_QUOTA_EXCEEDED`, `scope`, `limit_bytes` and
     ///   `used_bytes` when there is no room for it;
     /// - with `USIR_MEDIA_NOT_ALLOWED` when the account may not put it there;
+    /// - with `USIR_USAGE_LIMIT_EXCEEDED` when the server lets the account
+    ///   upload nothing more;
     /// - with `USIR_MEDIA_ADDRESS_INVALID` when the address is not reserved
     ///   for the account (any more), or something is there.
     async fn declare_media(&self, declaration: &MediaDeclaration) -> Result<MediaClaim> {

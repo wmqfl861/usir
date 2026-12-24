@@ -478,25 +478,37 @@ pub enum Mutation {
         /// The new value.
         value: Option<Vec<u8>>,
     },
-    /// Says what a file belongs to ([`Archive::create_file`]), and what there
-    /// is left to do with it. When the owner has another file in this place,
-    /// that one goes: a message has one file that is [`FileRole::Small`] and
-    /// one that is not.
+    /// Says what a file belongs to ([`Archive::create_file`]). When the owner
+    /// has another file in this place, that one goes: a message has one file
+    /// that is [`FileRole::Small`] and one that is not.
     PutFile {
         /// The file.
         id: FileId,
         /// What it belongs to.
         owner: FileOwner,
-        /// [`FileRecord::notes`].
-        notes: Option<Value>,
     },
-    /// Deletes a file; does nothing if there is none.
+    /// Notes with a file what a module still has to do with it; `None` removes
+    /// the note. Whoever has one there needs the file: [`Self::ClearFiles`]
+    /// leaves it alone.
+    ///
+    /// Does nothing when the file is gone. It has to belong to something
+    /// already, by a [`Self::PutFile`] of the same commit at the latest.
+    SetFileNote {
+        /// The file.
+        id: FileId,
+        /// The module that owns the note, for example `media`.
+        module: String,
+        /// The note, for [`FileRecord::notes`].
+        value: Option<Value>,
+    },
+    /// Deletes a file, also one that belongs to nothing; does nothing if there
+    /// is none.
     DeleteFile {
         /// The file.
         id: FileId,
     },
-    /// Deletes the files of this role in a conversation, but for those with
-    /// [`FileRecord::notes`]: somebody still needs them.
+    /// Deletes the files of this role in a conversation, but for those that a
+    /// module still needs ([`Self::SetFileNote`]).
     ClearFiles {
         /// The conversation.
         conversation: ConversationId,
@@ -536,10 +548,11 @@ impl Mutation {
                 }
                 None
             }
-            Self::PutFile { notes, .. } => notes.as_ref(),
+            Self::SetFileNote { value, .. } => value.as_ref(),
             Self::DeleteConversation(_)
             | Self::DeleteMessage { .. }
             | Self::SetUnread { .. }
+            | Self::PutFile { .. }
             | Self::DeleteFile { .. }
             | Self::ClearFiles { .. }
             | Self::TrimCopies { .. } => None,
@@ -725,7 +738,8 @@ pub trait Archive: Send + Sync {
     /// none. Fails with `NotFound` when a message, a deletion of a message
     /// or an unread count refers to a conversation that does not exist at
     /// that point, or a file is not there or is to belong to a message that
-    /// is not there or was taken back, and as [`Mutation::check`] says.
+    /// is not there or was taken back, with `InvalidInput` for a note with a
+    /// file that belongs to nothing, and as [`Mutation::check`] says.
     /// Returns the changes, in order, without no-ops; every subscriber then
     /// gets the same list.
     async fn commit(&self, mutations: Vec<Mutation>) -> Result<Vec<ArchiveChange>>;
@@ -812,25 +826,31 @@ pub trait Archive: Send + Sync {
     }
 
     /// Begins a new file. It belongs to nothing until [`Mutation::PutFile`]
-    /// says so.
+    /// says so. `size` is how many bytes it is going to have, where that is
+    /// known: only to see whether they fit.
     ///
     /// Fails with [`codes::STORAGE_FULL`] when there is no space for it.
-    async fn create_file(&self) -> Result<Box<dyn FileWriter>> {
+    async fn create_file(&self, size: Option<u64>) -> Result<Box<dyn FileWriter>> {
+        let _ = size;
         Err(UsirError::unsupported("create_file"))
     }
 
     /// Goes on with a file that belongs to something and is not complete.
     /// [`FileWriter::size`] says from where: a little of what was written last
-    /// can be gone when the app was ended meanwhile. Fails with `NotFound`
-    /// when there is no such file. One writer at a time.
+    /// can be gone.
+    ///
+    /// Waits for a writer that was just dropped. Fails with [`codes::BUSY`]
+    /// while there is another one, and with `NotFound` when there is no such
+    /// file.
     async fn resume_file(&self, id: &FileId) -> Result<Box<dyn FileWriter>> {
         let _ = id;
         Err(UsirError::unsupported("resume_file"))
     }
 
-    /// Opens a file to read it; of one that is not complete, what
-    /// [`Self::resume_file`] would go on from. Fails with `NotFound` when
-    /// there is none.
+    /// Opens a file to read it, whether or not it belongs to something; of one
+    /// that is not complete, what [`Self::resume_file`] would go on from. That
+    /// can be read while somebody goes on writing: it stays as it is. Fails
+    /// with `NotFound` when there is none.
     async fn open_file(&self, id: &FileId) -> Result<Arc<dyn FileReader>> {
         let _ = id;
         Err(UsirError::unsupported("open_file"))
@@ -848,13 +868,17 @@ pub trait Archive: Send + Sync {
         Err(UsirError::unsupported("copied_file"))
     }
 
-    /// The files with [`FileRecord::notes`], the first one to come first.
-    async fn noted_files(&self) -> Result<Vec<FileRecord>> {
+    /// The files with a note of this module ([`Mutation::SetFileNote`]), the
+    /// first one to come first.
+    async fn noted_files(&self, module: &str) -> Result<Vec<FileRecord>> {
+        let _ = module;
         Err(UsirError::unsupported("noted_files"))
     }
 
-    /// The complete files of messages, for a backup file: at most `limit` of
-    /// those that come after `after`, by their names. None: that was all.
+    /// The complete files of messages, for a backup file, also those with
+    /// notes: a message that waits to be sent takes its file along. At most
+    /// `limit` of those that come after `after`, by their names. None: that
+    /// was all.
     /// `after` need not be there any more, and what comes in between two
     /// calls can be missing, as with [`Self::export`].
     async fn message_files(&self, after: Option<&FileId>, limit: usize) -> Result<Vec<FileRecord>> {

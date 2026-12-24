@@ -8,10 +8,14 @@
 //! what it belongs to, in the same commit as that. In between it belongs to
 //! nothing: when the app ends there, the archive throws it away the next time
 //! that it is opened. So nothing is left over, and no message has a file that
-//! is not there.
+//! is not there. Whoever finds out that a complete one is of no use deletes it
+//! ([`Mutation::DeleteFile`]).
 //!
 //! [`Archive::create_file`]: super::Archive::create_file
 //! [`Mutation::PutFile`]: super::Mutation::PutFile
+//! [`Mutation::DeleteFile`]: super::Mutation::DeleteFile
+
+use std::collections::BTreeMap;
 
 use async_trait::async_trait;
 use serde_json::Value;
@@ -27,9 +31,12 @@ pub struct FileRecord {
     pub owner: FileOwner,
     /// How many bytes it has; `None` as long as some of them are missing.
     pub size: Option<u64>,
-    /// What there is left to do with it, for whoever does that: how far it is
-    /// on its way to a server, for one. Never in a backup.
-    pub notes: Option<Value>,
+    /// What the modules of the core library still have to do with it, by
+    /// module ([`Mutation::SetFileNote`]): how far it is on its way to a
+    /// server, for one. Never in a backup.
+    ///
+    /// [`Mutation::SetFileNote`]: super::Mutation::SetFileNote
+    pub notes: BTreeMap<String, Value>,
 }
 
 /// What a file belongs to.
@@ -90,11 +97,14 @@ pub struct FileSpace {
     pub bytes: u64,
 }
 
-/// Writes a new file of an archive, from its beginning to its end.
+/// Writes a file of an archive, from its beginning to its end.
 ///
 /// Its bytes are encrypted before they get to the storage. When this is
 /// dropped before [`Self::finish`], a file that belongs to nothing is thrown
 /// away; with one that belongs to something [`Archive::resume_file`] goes on.
+///
+/// The file can be deleted meanwhile, by itself or with its message. From then
+/// on everything here fails with `NotFound`, and nothing brings it back.
 ///
 /// [`Archive::resume_file`]: super::Archive::resume_file
 #[async_trait]
@@ -108,7 +118,8 @@ pub trait FileWriter: Send {
     /// Adds `bytes` at its end.
     ///
     /// Fails with [`codes::STORAGE_FULL`] when there is no space left for
-    /// them. After a failure nothing more can be written.
+    /// them. After a failure nothing more can be written with this writer, and
+    /// a call that is dropped before it has answered counts as one.
     ///
     /// [`codes::STORAGE_FULL`]: super::codes::STORAGE_FULL
     async fn write(&mut self, bytes: &[u8]) -> Result<()>;
@@ -118,16 +129,17 @@ pub trait FileWriter: Send {
     async fn finish(&mut self) -> Result<()>;
 }
 
-/// Reads a complete file of an archive, from anywhere in it.
+/// Reads a file of an archive, from anywhere in it.
 ///
 /// It goes on reading a file that is deleted meanwhile.
 #[async_trait]
 pub trait FileReader: Send + Sync {
-    /// How many bytes the file has.
+    /// How many bytes there are to read: all that the file has, or had when
+    /// this was opened.
     fn size(&self) -> u64;
 
-    /// The bytes from `offset` on: `len` of them, fewer where the file ends,
-    /// and none beyond.
+    /// The bytes from `offset` on: `len` of them, fewer where they end, and
+    /// none beyond.
     ///
     /// Fails with [`codes::FILE_DAMAGED`] when what is on the storage is not
     /// what was written there.

@@ -497,6 +497,7 @@ fn apply(tx: &Transaction<'_>, mutation: Mutation, changes: &mut Vec<ArchiveChan
             .map_err(failed)?
             .then_some(ArchiveChange::RecordChanged { module, key }),
         Mutation::PutFile { .. }
+        | Mutation::SetFileNote { .. }
         | Mutation::DeleteFile { .. }
         | Mutation::ClearFiles { .. }
         | Mutation::TrimCopies { .. } => return Err(UsirError::unsupported("files")),
