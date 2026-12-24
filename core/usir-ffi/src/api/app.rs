@@ -24,6 +24,7 @@ use crate::api::security::{ContactRef, SecurityApi};
 use crate::api::settings::SettingsApi;
 use crate::core::Core;
 use crate::frb_generated::StreamSink;
+use crate::session;
 
 /// How the app was built and how it runs.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -110,6 +111,11 @@ pub enum SessionReason {
     DeviceGone,
     /// The account was deleted: on this phone, or the server said so when
     /// the user logged in again. [`SessionPhase::ReadOnly`].
+    ///
+    /// The app also gets this when the server's answer to
+    /// `AuthApi::delete_account` got lost and the phone finds out later that
+    /// it has worked. Then it can be [`SessionPhase::SignedOut`], too, when
+    /// the user wanted no messages to stay here: until the next login.
     AccountDeleted,
     /// The operator suspended the account: it still gets messages, and can
     /// send nothing and join nothing. The app says how to appeal, for how
@@ -390,14 +396,16 @@ impl UsirApp {
 
     /// The session state: the current one first, then every change.
     pub fn session_state(&self, sink: StreamSink<SessionState>) -> Result<(), UsirError> {
-        self.core.subscribe_session(sink);
+        self.core
+            .watch(self.core.account.states(), session::session_state, sink);
         Ok(())
     }
 
     /// Whether this phone reaches the account's server: how it is now
     /// first, then every change.
     pub fn connection(&self, sink: StreamSink<Connection>) -> Result<(), UsirError> {
-        self.core.subscribe_connection(sink);
+        self.core
+            .watch(self.core.online.connection(), |now| (*now).into(), sink);
         Ok(())
     }
 

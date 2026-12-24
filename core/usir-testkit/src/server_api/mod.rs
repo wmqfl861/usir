@@ -195,6 +195,7 @@ struct State {
     /// The accounts that wait for their other devices to be logged out, each
     /// with the device that stays; `None` when they do not have to.
     to_log_out: Option<Vec<(UserId, DeviceId)>>,
+    slow_to_delete: bool,
     relay: Option<Duration>,
     communities: communities::Communities,
     /// Those that came in, the first one first.
@@ -374,6 +375,7 @@ impl FakeServer {
                 credentials: HashMap::new(),
                 accounts: BTreeMap::new(),
                 to_log_out: None,
+                slow_to_delete: false,
                 relay: Some(Duration::from_secs(3600)),
                 communities: communities::Communities::default(),
                 reports: Vec::new(),
@@ -442,6 +444,12 @@ impl FakeServer {
         for (user, device) in waiting.into_iter().flatten() {
             self.matrix.leave_account_to(&user, &device);
         }
+    }
+
+    /// Test control: while it is `slow`, [`ServerApi::deactivate`] gets no
+    /// answer, and nothing else either: the connection stays open.
+    pub fn set_slow_to_delete(&self, slow: bool) {
+        self.lock().slow_to_delete = slow;
     }
 
     /// Test control: whether mails and text messages do not go out.
@@ -868,14 +876,6 @@ impl FakeServerApi {
     }
 }
 
-/// An account that is there to log in to.
-fn active(state: &State, user: &UserId) -> Result<()> {
-    match state.accounts.get(user) {
-        Some(account) if account.deactivated => Err(deactivated()),
-        _ => Ok(()),
-    }
-}
-
 #[async_trait]
 impl ServerApi for FakeServerApi {
     fn address(&self) -> &ServerAddress {
@@ -1211,8 +1211,8 @@ impl ServerApi for FakeServerApi {
                 let Some(open) = open.filter(|open| open.signer == ReauthSigner::Key) else {
                     return Err(signature_invalid());
                 };
-                active(state, &open.user)?;
-                let key = state.accounts.get(&open.user).and_then(Account::current_key);
+                let account = state.accounts.get(&open.user).filter(|account| !account.deactivated);
+                let key = account.and_then(Account::current_key);
                 let purpose = open.scope.purpose().map(|purpose| purpose.as_str());
                 let fits = signed_field(signature, &self.server_name(), "reauth_id", now) == Some(*reauth_id)
                     && signature["purpose"].as_str() == purpose
@@ -1266,6 +1266,9 @@ impl ServerApi for FakeServerApi {
     }
 
     async fn deactivate(&self, credential: &ReauthCredential) -> Result<()> {
+        if self.server.lock().slow_to_delete {
+            return std::future::pending().await;
+        }
         self.request(|state, now| {
             let held = state.credentials.get(credential.expose());
             if let Some(count @ 1..) = held.map(|held| self.owned_communities(state, &held.user)) {
