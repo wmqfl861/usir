@@ -117,19 +117,32 @@ impl Contents {
         self.delete(gone.into_iter().map(|id| self.path(&id)).collect());
     }
 
-    /// Deletes these one of these days. When the app ends before that, they go
-    /// the next time.
-    fn delete(&self, mut paths: Vec<PathBuf>) {
-        if paths.is_empty() {
-            return;
+    /// Deletes these one of these days, at the latest when the archive is
+    /// closed. When the app ends before that, they go the next time.
+    fn delete(&self, paths: Vec<PathBuf>) {
+        if !paths.is_empty() {
+            self.delete_after(0, paths.into());
         }
+    }
+
+    /// Deletes all but the first `done` of these, after everything that the
+    /// thread has to do already. `false` when it takes no more.
+    fn delete_after(&self, mut done: usize, paths: Arc<[PathBuf]>) -> bool {
         let contents = self.clone();
         self.thread.begin(move |()| {
-            for path in paths.drain(paths.len().saturating_sub(DELETED_AT_ONCE)..) {
-                let _ = fs::remove_file(path);
+            loop {
+                let next = paths.len().min(done + DELETED_AT_ONCE);
+                for path in &paths[done..next] {
+                    let _ = fs::remove_file(path);
+                }
+                done = next;
+                // While the archive is being closed nobody else wants to go
+                // first.
+                if done == paths.len() || contents.delete_after(done, Arc::clone(&paths)) {
+                    return Ok(());
+                }
             }
-            contents.delete(paths);
-        });
+        })
     }
 
     /// Deletes what an earlier run of the app left behind: files that belonged
@@ -145,14 +158,14 @@ impl Contents {
             let names: HashSet<_> = entries
                 .filter_map(|entry| entry.file_name().into_string().ok())
                 .collect();
-            if names.is_empty() {
-                return;
-            }
-            readers.begin(move |conn| {
-                if let Ok(names) = files::without_row(conn, names) {
+            if !names.is_empty() {
+                readers.begin(move |conn| {
+                    let names = files::without_row(conn, names).map_err(|e| error("look for files", &e))?;
                     contents.delete(names.into_iter().map(|name| contents.dir.join(name)).collect());
-                }
-            });
+                    Ok(())
+                });
+            }
+            Ok(())
         });
     }
 
@@ -405,7 +418,10 @@ impl Drop for SqlFileWriter {
         {
             // Somebody may go on from here, after the last whole chunk.
             let content = mem::take(&mut self.waiting);
-            contents.thread.begin(move |()| drop(open.content.write(&content)));
+            contents.thread.begin(move |()| {
+                let written = open.content.write(&content);
+                written.map_err(|e| write_error("write a file", &e))
+            });
         }
         let (id, deleted) = (self.id.clone(), Arc::clone(&self.deleted));
         // Between two commits, one of which may give it an owner.
@@ -414,6 +430,7 @@ impl Drop for SqlFileWriter {
             if was_loose || deleted.load(Ordering::Relaxed) {
                 contents.delete(vec![contents.path(&id)]);
             }
+            Ok(())
         });
     }
 }

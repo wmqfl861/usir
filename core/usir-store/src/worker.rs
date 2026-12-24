@@ -14,9 +14,14 @@ use futures::channel::oneshot;
 use usir_types::archive::codes;
 use usir_types::{Result, UsirError};
 
-/// Answers whether what the thread works with is spent: one damaged page in
-/// the file, and SQLCipher refuses every page on that connection from then on.
+/// Answers whether what the thread works with is spent.
 type Job<C> = Box<dyn FnOnce(&mut C) -> bool + Send>;
+
+/// Whether a job with this answer has spent its connection: one damaged page
+/// in the file, and SQLCipher refuses every page on it from then on.
+fn is_spent<T>(answer: &Result<T>) -> bool {
+    answer.as_ref().is_err_and(|e| e.code == codes::UNREADABLE)
+}
 
 /// Threads that take jobs from one queue, each with a connection of its own,
 /// or whatever else `C` is.
@@ -105,7 +110,7 @@ impl<C> Handle<C> {
         let (reply, answer) = oneshot::channel();
         let job: Job<C> = Box::new(move |conn| {
             let result = job(conn);
-            let spent = result.as_ref().is_err_and(|e| e.code == codes::UNREADABLE);
+            let spent = is_spent(&result);
             let _ = reply.send(result);
             spent
         });
@@ -114,12 +119,9 @@ impl<C> Handle<C> {
     }
 
     /// Runs `job` on one of the threads, for which nobody waits. When they
-    /// take no more, it does not run.
-    pub(crate) fn begin(&self, job: impl FnOnce(&mut C) + Send + 'static) {
-        let _ = self.hand_over(Box::new(move |conn| {
-            job(conn);
-            false
-        }));
+    /// take no more, it does not run, and the answer is `false`.
+    pub(crate) fn begin(&self, job: impl FnOnce(&mut C) -> Result<()> + Send + 'static) -> bool {
+        self.hand_over(Box::new(move |conn| is_spent(&job(conn)))).is_ok()
     }
 
     /// Runs `job` on one of the threads, which then takes no other one until

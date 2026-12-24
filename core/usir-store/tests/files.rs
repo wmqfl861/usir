@@ -402,7 +402,7 @@ fn a_long_conversation_goes_with_all_its_files() {
             role: FileRole::Picture,
         };
         assert_eq!(archive.commit(vec![clear]).await.unwrap().len(), FILES);
-        close(archive).await;
+        drop(archive);
         assert!(place.contents().is_empty());
     });
 }

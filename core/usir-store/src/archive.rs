@@ -1119,6 +1119,8 @@ fn invalid(column: usize, why: &'static str) -> rusqlite::Error {
 
 #[cfg(test)]
 mod tests {
+    use std::pin::pin;
+
     use futures::poll;
     use usir_testkit::platform::{MemorySecretStore, SeededRng};
     use usir_types::SecretBytes;
@@ -1458,6 +1460,57 @@ mod tests {
             drop(writer);
             drop(kept);
             assert_eq!(fs::read_dir(dir.path().join("files")).unwrap().count(), 0);
+        });
+    }
+
+    /// Whoever writes a file does not wait until all those of a long
+    /// conversation are deleted. Whoever closes the archive does, and none of
+    /// them is left.
+    #[test]
+    fn many_files_go_some_at_a_time() {
+        usir_testkit::block_on(async {
+            let (dir, config, secrets) = archive().await;
+            let kept = SqlArchive::open(&config, &secrets, rng()).await.unwrap();
+            let files = Handle::clone(&kept.writing().unwrap()._files);
+            let dir = dir.path().join("files");
+            let there = async || {
+                let dir = dir.clone();
+                let count = files.run(move |()| Ok(fs::read_dir(dir).unwrap().count()));
+                count.await.unwrap()
+            };
+            // Nothing happens to the files until the answer is dropped.
+            let delete_all = async || {
+                let mut deletions = Vec::new();
+                for number in 0..150 {
+                    let writer = kept.create_file(None).await.unwrap();
+                    let id = writer.id().clone();
+                    deletions.push(Mutation::DeleteFile { id: id.clone() });
+                    let name = format!("copy {number}");
+                    let owner = FileOwner::Copy { name };
+                    kept.commit(vec![Mutation::PutFile { id, owner }]).await.unwrap();
+                }
+                assert_eq!(there().await, 150);
+                let occupied = files.occupy(|_| ()).await.unwrap();
+                kept.commit(deletions).await.unwrap();
+                occupied
+            };
+
+            let occupied = delete_all().await;
+            let (mut first, mut second) = (pin!(there()), pin!(there()));
+            assert!(poll!(&mut first).is_pending());
+            assert!(poll!(&mut second).is_pending());
+            drop(occupied);
+            assert_eq!((first.await, second.await), (86, 86));
+            assert_eq!((there().await, there().await), (22, 0));
+
+            let occupied = delete_all().await;
+            let closed = std::thread::spawn(move || drop(kept));
+            while files.begin(|()| Ok(())) {
+                std::thread::yield_now();
+            }
+            drop(occupied);
+            closed.join().unwrap();
+            assert_eq!(fs::read_dir(&dir).unwrap().count(), 0);
         });
     }
 

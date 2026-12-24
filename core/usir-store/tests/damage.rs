@@ -14,8 +14,8 @@ use futures::FutureExt;
 use usir_store::{ArchiveConfig, SqlArchive};
 use usir_testkit::block_on;
 use usir_testkit::platform::{MemorySecretStore, SeededRng};
-use usir_types::archive::{Mutation, Window, codes};
-use usir_types::{Archive, ConversationId, ErrorKind, SecretBytes, SecretStore};
+use usir_types::archive::{FileOwner, FileRole, Mutation, Window, codes};
+use usir_types::{Archive, ConversationId, ErrorKind, MessageId, SecretBytes, SecretStore};
 
 const PAGE: u64 = 4096;
 
@@ -70,6 +70,54 @@ fn a_damaged_page_loses_only_what_stood_there() {
             .commit(vec![Mutation::InsertMessage(message("c", "new", 6000, "still there?"))])
             .await
             .expect("write");
+    });
+}
+
+/// When it was opened, the archive looks by itself for files that nobody
+/// needs. A damaged page that it finds there costs nobody an answer that
+/// stands on another one.
+#[test]
+fn a_damaged_page_that_nobody_asked_for_costs_no_answer() {
+    block_on(async {
+        const MESSAGES: usize = 200;
+        let place = TestArchive::new();
+        let archive = place.open().await.unwrap();
+        let mut history = vec![Mutation::PutConversation(conversation("c", 5))];
+        let name = |number: usize| format!("m{number:03}");
+        history.extend((0..MESSAGES).map(|n| Mutation::InsertMessage(message("c", &name(n), n as i64, "a picture"))));
+        archive.commit(history).await.unwrap();
+        for number in 0..MESSAGES {
+            let writer = archive.create_file(None).await.unwrap();
+            let owner = FileOwner::Message {
+                conversation: ConversationId::new("c"),
+                id: MessageId::new(name(number)),
+                role: FileRole::Picture,
+            };
+            let id = writer.id().clone();
+            archive.commit(vec![Mutation::PutFile { id, owner }]).await.unwrap();
+        }
+        drop(archive);
+        let (whole, contents) = (std::fs::read(place.file()).unwrap(), place.contents());
+        let mut looks = 0;
+        for page in 1..whole.len() as u64 / PAGE {
+            let copy = TestArchive::with_key_of(&place).await;
+            std::fs::write(copy.file(), &whole).unwrap();
+            copy.put_contents(&contents);
+            damage(&copy, page);
+            let Ok(archive) = copy.open().await else {
+                continue;
+            };
+            looks += 1;
+            // Comes after it has read the names of the files.
+            drop(archive.create_file(None).await.unwrap());
+            let mut answers = Vec::new();
+            for _ in 0..10 {
+                answers.push(archive.conversations().await.is_ok());
+            }
+            answers.dedup();
+            assert_eq!(answers.len(), 1, "{page}");
+        }
+        assert!(looks > 0);
     });
 }
 
