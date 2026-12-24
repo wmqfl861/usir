@@ -22,6 +22,20 @@ pub(super) fn gap_in(items: &[SyncItem], room: &RoomId) -> Option<TimelineGap> {
     gap
 }
 
+/// What the first sync of `account` with something of `room` brings, up to
+/// `last`, the latest event there. A busy server takes an event and leaves it
+/// out of the syncs for as long as it is still storing an earlier one,
+/// whatever room that is of: so `sender`, who has sent it, gets it first.
+async fn first_items_up_to(
+    harness: &dyn MatrixHarness,
+    account: &TestAccount,
+    room: &RoomId,
+    (sender, last): (&TestAccount, &EventId),
+) -> Vec<SyncItem> {
+    sees(harness, sender, last).await;
+    first_items_of(harness, account, room).await
+}
+
 /// The timeline of `room` among `items`.
 pub(super) fn timeline_of(items: &[SyncItem], room: &RoomId) -> Vec<RoomEvent> {
     let events = items.iter().filter_map(|item| match item {
@@ -82,7 +96,7 @@ pub async fn messages_left_out_of_a_sync_can_be_fetched(harness: &dyn MatrixHarn
     for n in 0..25 {
         sent.push(send_text(&alice, &room, &format!("message {n}")).await);
     }
-    let items = first_items_of(harness, &bob, &room).await;
+    let items = first_items_up_to(harness, &bob, &room, (&alice, &sent[24])).await;
     let gap = gap_in(&items, &room).expect("messages are missing");
     let timeline = timeline_of(&items, &room);
     assert!(timeline.len() < sent.len(), "the sync left messages out: {timeline:?}");
@@ -121,6 +135,8 @@ pub async fn new_rooms_have_a_gap_back_to_their_beginning(harness: &dyn MatrixHa
     invite_and_join(harness, &alice, &bob, &room).await;
     let after = topics(&alice, &room, 3).await;
     let second = harness.new_device(&alice).await;
+    // As in `first_items_up_to`.
+    sees(harness, &alice, &after[2]).await;
 
     let all: Vec<&EventId> = before.iter().chain(&after).collect();
     for (device, limit) in [(&bob, 7), (&second, 1000)] {
@@ -147,7 +163,7 @@ pub async fn gaps_keep_to_the_history_visibility(harness: &dyn MatrixHarness) {
     invite_and_join(harness, &alice, &bob, &room).await;
     let after = topics(&alice, &room, 12).await;
 
-    let items = first_items_of(harness, &bob, &room).await;
+    let items = first_items_up_to(harness, &bob, &room, (&alice, &after[11])).await;
     let gap = gap_in(&items, &room).expect("events are missing");
     let mut events = filled(&bob, &room, gap, 5).await;
     events.extend(timeline_of(&items, &room));
@@ -171,7 +187,7 @@ pub async fn gaps_of_direct_chats_leave_third_accounts_out(harness: &dyn MatrixH
         sent.push(send_text(&alice, &room, &format!("message {n}")).await);
     }
 
-    let items = first_items_of(harness, &bob, &room).await;
+    let items = first_items_up_to(harness, &bob, &room, (&alice, &sent[11])).await;
     let gap = gap_in(&items, &room).expect("events are missing");
     let mut events = filled(&bob, &room, gap, 1000).await;
     events.extend(timeline_of(&items, &room));

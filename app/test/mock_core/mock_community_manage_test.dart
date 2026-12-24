@@ -802,4 +802,82 @@ void main() {
     await expectLater(community.removeMember(userId: _ann), _isForbidden);
     await expectLater(community.ban(userId: '@x:usir.test'), _isNotFound);
   });
+
+  test('a community that is being closed leaves little to do', () async {
+    final community = await _mine(JoinMode.approval)
+      ..receiveApplication(_carolApplies)
+      ..addWaiting(_annWaits);
+    await community.ban(userId: _stranger);
+    final lists = _Lists(community);
+    await pumpEventQueue();
+    List<List<MemberAction>> actions() => [
+      for (final member in community.memberList) member.actions,
+    ];
+    final (before, onMembers) = (community.current, actions());
+    expect(onMembers.expand((actions) => actions), isNotEmpty);
+    expect((lists.applications, lists.waiting), (1, 1));
+
+    community.close(dissolvesAtMs: _later);
+    await pumpEventQueue();
+    final view = community.current;
+    expect(view.state, const CommunityState.member());
+    expect(view.dissolvesAtMs, _later);
+    expect(view.actions, [CommunityAction.dissolve, CommunityAction.report]);
+    expect(view.applications, 0);
+    expect(view.hints.whereType<CommunityHint_MembersWaiting>(), isEmpty);
+    expect(actions().expand((actions) => actions), isEmpty);
+    expect((lists.applications, lists.waiting), (0, 0));
+    expect(lists.banned, isEmpty);
+    // The rest is as it was.
+    expect(view.settings, before.settings);
+    expect(view.channels, before.channels);
+    for (final refused in [
+      () =>
+          community.change(change: const CommunityChange.muteAll(muted: true)),
+      () => community.setNickname(nickname: '小雨'),
+      () async => (await community.approveApplication(userId: _carol)).wait(),
+      () async => (await community.completeInvites(userIds: [_ann])).wait(),
+      () async => (await community.invite(userId: '@x:usir.test')).wait(),
+      () => community.removeMember(userId: _ann),
+      () => community.unban(userId: _stranger),
+      community.fileUsage,
+    ]) {
+      await expectLater(refused(), _isForbidden);
+    }
+
+    // The operator takes it back.
+    community.close(dissolvesAtMs: null);
+    await pumpEventQueue();
+    final after = community.current;
+    expect(after.dissolvesAtMs, isNull);
+    expect(after.actions, before.actions);
+    expect(after.applications, 1);
+    expect(after.hints, before.hints);
+    expect(actions(), onMembers);
+    expect((lists.applications, lists.waiting), (1, 1));
+    expect(lists.banned, [_stranger]);
+
+    // The owner need not wait for the end.
+    community.close(dissolvesAtMs: _later);
+    await _apply(community, const CommunityChange.dissolve());
+    expect(community.current.state, const CommunityState.dissolved(atMs: _now));
+    expect(community.current.dissolvesAtMs, isNull);
+  });
+
+  test('members still report and leave while it is being closed', () async {
+    for (final role in [CommunityRole.admin, CommunityRole.member]) {
+      final community = await _theirs(role)
+        ..close(dissolvesAtMs: _later);
+      expect(community.current.actions, [
+        CommunityAction.report,
+        CommunityAction.leave,
+      ]);
+      expect(community.memberList.where((m) => m.actions.isNotEmpty), isEmpty);
+      community.close(dissolvesAtMs: null);
+      expect(
+        community.current.actions,
+        MockCommunity.actionsFor(role, JoinMode.approval),
+      );
+    }
+  });
 }

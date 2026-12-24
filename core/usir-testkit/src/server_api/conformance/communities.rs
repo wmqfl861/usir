@@ -155,6 +155,7 @@ pub async fn a_community_shows_itself_to_strangers<H: ServerHarness>(h: &H) {
         max_members: stranger.server_info().await.unwrap().limits.members,
         join_mode: JoinMode::Approval,
         join_question: None,
+        dissolves: None,
     };
     assert_eq!(shown, expected);
 

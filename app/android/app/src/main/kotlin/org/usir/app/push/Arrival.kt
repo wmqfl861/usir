@@ -8,17 +8,18 @@ import android.content.Intent
 import android.os.SystemClock
 import android.util.Log
 import org.usir.core.Notices
+import org.usir.core.Signal
 import java.util.concurrent.Executors
 
 /** For logs: they say neither which room or message a push is about nor where the phone is reached. */
 internal const val TAG = "usir-push"
 
 /**
- * What happens with a push. The app gets it while it is in front; otherwise the core library
- * reads the message, without Flutter, and a notification says that there is one.
+ * What happens when the phone hears of a message. The app gets it while it is in front; otherwise
+ * the core library reads the message, without Flutter, and a notification says that there is one.
  */
 internal object Arrival {
-    /** Android gives a receiver ten seconds, also when it has to wait for others. */
+    /** Android gives the receiver of a push ten seconds, also when it has to wait for others. */
     private const val READ_WITHIN_MS = 8_000L
 
     /** One after the other: together they would need the memory of all. */
@@ -34,19 +35,35 @@ internal object Arrival {
         queue.execute {
             try {
                 val signal = Notices.signal(context, push)
-                if (signal == null) {
+                if (signal != null) {
+                    tell(context, signal, until - SystemClock.elapsedRealtime())
+                } else {
                     // From before the last login, or not from the push gateway.
                     Log.i(TAG, "not for this account")
-                } else if (!PushChannel.handToApp(signal)) {
-                    val left = (until - SystemClock.elapsedRealtime()).coerceAtLeast(0)
-                    val notice = Notices.read(context, signal.room, signal.event, left.toInt())
-                    Log.i(TAG, "a message: ${notice.outcome}")
-                    MessageNotice.show(context, signal.room)
                 }
             } finally {
                 receiver.finish()
             }
         }
+    }
+
+    /** Takes what the app's own connection has brought, and returns when it is done with it. */
+    fun take(
+        context: Context,
+        signal: Signal,
+    ) {
+        queue.submit { tell(context, signal, READ_WITHIN_MS) }.get()
+    }
+
+    private fun tell(
+        context: Context,
+        signal: Signal,
+        leftMs: Long,
+    ) {
+        if (PushChannel.handToApp(signal)) return
+        val notice = Notices.read(context, signal.room, signal.event, leftMs.coerceAtLeast(0).toInt())
+        Log.i(TAG, "a message: ${notice.outcome}")
+        MessageNotice.show(context, signal.room)
     }
 }
 

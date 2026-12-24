@@ -1032,6 +1032,16 @@
       }
     }
   },
+  "conversationCommunityClosing": "社群正在关闭，{time} 解散，不能再发言",
+  "@conversationCommunityClosing": {
+    "description": "In place of the field for writing, while the operator of the server closes the community. The time is when it is dissolved.",
+    "placeholders": {
+      "time": {
+        "type": "String",
+        "example": "2026年7月2日 14:30"
+      }
+    }
+  },
   "conversationNotInChannel": "你不在这个频道里，不能发言",
   "@conversationNotInChannel": {
     "description": "In place of the field for writing."

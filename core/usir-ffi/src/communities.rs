@@ -109,6 +109,7 @@ pub(crate) fn preview(community: &CommunityRef, shown: server_api::CommunityPrev
         max_members: shown.max_members,
         join_mode: shown.join_mode.into(),
         join_question: shown.join_question,
+        dissolves_at_ms: shown.dissolves.map(Timestamp::as_millis),
     }
 }
 

@@ -51,6 +51,7 @@ on:
       - tools/ci/device-test.sh
       - tools/ci/device-test-log.sh
       - tools/ci/app_licenses.py
+      - tools/ci/maven-mirror.init.gradle
       - tests/e2e/wp9/**
   workflow_dispatch:
     inputs:
@@ -120,6 +121,8 @@ jobs:
             ~/.gradle/wrapper/dists
           key: gradle-${{ hashFiles('app/.flutter-version') }}-${{ hashFiles('app/pubspec.lock', 'app/**/*.gradle', 'app/**/*.gradle.kts', 'app/android/gradle/wrapper/gradle-wrapper.properties') }}
           restore-keys: gradle-${{ hashFiles('app/.flutter-version') }}-
+      - name: Google's mirror of Maven Central for Gradle
+        run: mkdir -p ~/.gradle/init.d && cp tools/ci/maven-mirror.init.gradle ~/.gradle/init.d/
       - name: start the emulator
         # Its camera looks at a QR code.
         timeout-minutes: 20

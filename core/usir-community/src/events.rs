@@ -33,6 +33,9 @@ pub const MUTE: &str = "org.usir.community.mute";
 pub const MUTE_ALL: &str = "org.usir.community.mute_all";
 /// `org.usir.community.dissolved`.
 pub const DISSOLVED: &str = "org.usir.community.dissolved";
+/// `org.usir.community.frozen`: the operator of the community's server is
+/// closing it. Only the service account writes it.
+pub const FROZEN: &str = "org.usir.community.frozen";
 /// `org.usir.community.listing`: directory data.
 pub const LISTING: &str = "org.usir.community.listing";
 /// `org.usir.community.join_question`.
@@ -483,6 +486,13 @@ pub fn parse_dissolved(content: &Value) -> Option<Timestamp> {
     timestamp(content, "dissolved_ts")
 }
 
+/// Parses `org.usir.community.frozen`: when the community will be dissolved.
+/// `None` when nobody is closing it, or that was taken back.
+pub fn parse_frozen(content: &Value) -> Option<Timestamp> {
+    let frozen = version_ok(content) && content.get("frozen").and_then(Value::as_bool) == Some(true);
+    frozen.then(|| timestamp(content, "dissolves_ts"))?
+}
+
 /// Parses `org.usir.community.listing`.
 pub fn parse_listing(content: &Value) -> Option<Listing> {
     if !version_ok(content) {
@@ -766,6 +776,7 @@ mod tests {
             MUTE,
             MUTE_ALL,
             DISSOLVED,
+            FROZEN,
             LISTING,
             JOIN_QUESTION,
             CHANNEL_MARKER,
@@ -1091,7 +1102,27 @@ mod tests {
         assert_eq!(reason.chars().count(), MAX_CLOSING_REASON);
     }
 
-    /// The examples of a schema of `contracts/events/report/`.
+    #[test]
+    fn a_frozen_community_reads_the_contract_examples() {
+        let examples = examples(include_str!(
+            "../../../contracts/events/community/org.usir.community.frozen.schema.json"
+        ));
+        let read: Vec<_> = examples.iter().map(parse_frozen).collect();
+        assert_eq!(read, [Some(Timestamp::from_millis(1_798_070_400_000)), None]);
+        for nothing in [
+            json!({}),
+            json!({ "frozen": true, "dissolves_ts": 1 }),
+            json!({ "v": 1, "frozen": true }),
+            json!({ "v": 1, "frozen": "true", "dissolves_ts": 1 }),
+            json!({ "v": 1, "frozen": false, "dissolves_ts": 1 }),
+        ] {
+            assert_eq!(parse_frozen(&nothing), None, "{nothing}");
+        }
+        let later = json!({ "v": 2, "frozen": true, "dissolves_ts": 1, "why": "spam" });
+        assert_eq!(parse_frozen(&later), Some(Timestamp::from_millis(1)));
+    }
+
+    /// The examples of a schema of `contracts/events/`.
     fn examples(schema: &str) -> Vec<Value> {
         let schema: Value = serde_json::from_str(schema).expect("the schema is JSON");
         schema["examples"].as_array().expect("examples").clone()

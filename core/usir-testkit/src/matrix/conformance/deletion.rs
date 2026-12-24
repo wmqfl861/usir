@@ -41,7 +41,11 @@ pub async fn deleted_messages_are_gone(harness: &dyn MatrixHarness) {
 
     for device in [&bob, &alice] {
         let who = &device.user_id;
-        let items = first_items_of(harness, device, &room).await;
+        let is_last = |item: &SyncItem| match item {
+            SyncItem::Timeline(event) => deletion(event).is_some_and(|(_, message)| message == deleted[2]),
+            _ => false,
+        };
+        let items = items_until(harness, device, "the last deletion", is_last).await;
         let gap = gap_in(&items, &room).expect("the first messages are missing");
         let mut events = filled(device, &room, gap, 4).await;
         events.extend(timeline_of(&items, &room));

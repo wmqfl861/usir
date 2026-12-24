@@ -49,6 +49,16 @@ async fn a_community_is_described_by_others() {
         max_members: Some(5000),
         join_mode: JoinMode::Approval,
         join_question: Some("Why?\nReally?".to_owned()),
+        dissolves: None,
+    };
+    assert_eq!(api.preview_community(&book_club()).await.unwrap(), expected);
+
+    let mut closing = preview();
+    closing["dissolves_ts"] = json!(1_798_070_400_000_i64);
+    let (_server, api) = answering(closing).await;
+    let expected = CommunityPreview {
+        dissolves: Some(Timestamp::from_millis(1_798_070_400_000)),
+        ..expected
     };
     assert_eq!(api.preview_community(&book_club()).await.unwrap(), expected);
 

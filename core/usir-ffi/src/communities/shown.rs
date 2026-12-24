@@ -63,6 +63,7 @@ impl From<view::CommunityView> for c1::CommunityView {
             invited_by: view.invited_by.map(Into::into),
             since_ms: view.since.map(Timestamp::as_millis),
             reason: view.reason,
+            dissolves_at_ms: view.dissolves.map(Timestamp::as_millis),
             role: view.role.into(),
             nickname: view.nickname,
             own_avatar: None,

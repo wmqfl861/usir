@@ -177,7 +177,7 @@ impl World {
 
 impl Community {
     /// `member` comes to be in the community and in its channels.
-    async fn lets_in(&self, owner: &Member, member: &Member) {
+    pub(super) async fn lets_in(&self, owner: &Member, member: &Member) {
         if self.encrypted {
             member.engine.apply(self.here(), None).await.unwrap();
             owner.settle().await;

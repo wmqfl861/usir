@@ -20,10 +20,12 @@
 //! icon, come with the login and the archive that they need (WP3).
 //!
 //! [`push`] is for the app: it registers the phone with the account's
-//! homeserver, so that signals come in the first place.
+//! homeserver, so that signals come in the first place. [`connection`] is for
+//! a phone that no push service reaches.
 
 #[cfg(target_os = "android")]
 mod android;
+pub mod connection;
 mod entry;
 #[cfg(not(target_os = "android"))]
 mod ios;

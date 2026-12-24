@@ -20,6 +20,7 @@ mod own_server;
 mod present;
 mod profile;
 mod rest;
+mod set_up;
 mod settings;
 mod signals;
 mod syncing;

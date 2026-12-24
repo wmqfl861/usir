@@ -802,6 +802,11 @@ class ConversationLocalizationsEn extends ConversationLocalizations {
   }
 
   @override
+  String conversationCommunityClosing(String time) {
+    return 'This community is being closed and will be dissolved at $time. Nobody can write in it any more.';
+  }
+
+  @override
   String get conversationNotInChannel => 'You are not in this channel';
 
   @override

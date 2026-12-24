@@ -57,6 +57,9 @@ fn a_key_identity_moves_from_phone_to_phone() {
 
         let had_digits = chat.moves(&old, &new).await;
         assert!(!had_digits, "the phones know each other");
+        assert!(old.identity.standing().await.expect("its keys").shows_qr_code);
+        let unchecked = new.identity.standing().await.expect("its keys");
+        assert!(!unchecked.shows_qr_code, "it has not looked yet");
 
         // The new phone takes the account over, which logs the old one out.
         new.post(&format!("{AUTH}/takeover/complete"), &json!({ "v": 1 })).await;
@@ -64,6 +67,8 @@ fn a_key_identity_moves_from_phone_to_phone() {
         assert_eq!(new.identity.set_up().await.expect("set up"), SetUp::Ready);
         assert_eq!(new.own().await.master_key, Some(of_old));
         assert_eq!(own_declaration(&new).await, OwnDeclaration::Published);
+        let standing = new.identity.standing().await.expect("its keys");
+        assert!(standing.shows_qr_code && standing.concerns.is_empty(), "{standing:?}");
         chat.goes_on(&new).await;
     });
 }
@@ -260,11 +265,15 @@ impl ModuleImport for AsTheyAre {
 }
 
 /// What a phone has in its archive for another one, but for the record of an
-/// accepted contact, in which the new phone notes that it has it from there.
+/// accepted contact, in which the new phone notes that it has it from there,
+/// and that of how the account's own keys stand, which it finds out itself.
 async fn carried(phone: &Phone) -> Vec<ArchiveRow> {
     let rows = phone.archive.export(None, 1000).await.expect("the archive");
-    let accepted = |row: &ArchiveRow| matches!(row, ArchiveRow::Record { key, .. } if key.starts_with("accepted/"));
+    let differs = |row: &ArchiveRow| match row {
+        ArchiveRow::Record { key, .. } => key.starts_with("accepted/") || key == "standing",
+        _ => false,
+    };
     rows.into_iter()
-        .filter(|row| row.is_carried() && !accepted(row))
+        .filter(|row| row.is_carried() && !differs(row))
         .collect()
 }

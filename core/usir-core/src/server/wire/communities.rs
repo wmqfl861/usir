@@ -101,6 +101,7 @@ pub(crate) struct Preview {
     max_members: Option<u64>,
     join_mode: JoinMode,
     join_question: Option<String>,
+    dissolves_ts: Option<i64>,
 }
 
 impl Wire<CommunityPreview> for Preview {
@@ -114,6 +115,7 @@ impl Wire<CommunityPreview> for Preview {
             max_members: self.max_members.map(count),
             join_question: question.filter(asks),
             join_mode: self.join_mode,
+            dissolves: self.dissolves_ts.map(Timestamp::from_millis),
         })
     }
 }

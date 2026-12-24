@@ -223,7 +223,9 @@ function Registration({ config }: { config: Config }) {
   return (
     <>
       <p class="methods">
-        {on.length === 0 ? O.noMethods : O.methodsOn(on.map((m) => METHOD_LABELS[m]).join("、"))}
+        {on.length === 0
+          ? O.noMethods
+          : O.methodsOn(on.map((m) => METHOD_LABELS[m]).join(C.listGap))}
       </p>
       <p class="invite">
         {config.values[INVITE_REQUIRED]?.value === true ? O.inviteRequired : O.inviteNotRequired}

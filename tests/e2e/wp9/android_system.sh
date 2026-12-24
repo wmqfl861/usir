@@ -120,6 +120,10 @@ shows_green() {
 is_locked() { grep -q 'deviceLocked=1' <<<"$(shell 'dumpsys trust')"; }
 is_unlocked() { ! is_locked; }
 
+# Whether the app has heard that nobody sees it any more. The system says so once the home
+# screen has settled, which takes some seconds on a slow machine.
+is_stopped() { grep -q 'mStopped=true' <<<"$(shell "dumpsys activity $package/.MainActivity")"; }
+
 # From the home screen: opened from the app, the list shows the app itself, still
 # running, and not the picture that the system keeps of it.
 recent_apps() {
@@ -297,7 +301,7 @@ do_step() {
     allow-microphone) choose 'allow|while using the app' ;;
     leave-app)
       shell 'input keyevent HOME'
-      until_true 20 not_in_front "$package/" || fail 'the home screen does not open'
+      until_true 30 is_stopped || fail 'the app does not hear that nobody sees it'
       sleep 1
       ;;
     take-a-call)

@@ -32,7 +32,7 @@ App 的数据和密钥有了地方放（R11-17、R11-18），做法、理由和�
 - 手机上的聊天记录：先写进一百万条编造的消息，关掉 App 再打开，然后量打开存档、第一屏、往上翻、跳到日期、搜索和全部读出。步骤和 `core/usir-store/examples/archive_bench.rs` 一样，存档用另外的目录和密钥，量完就删。
 - 滚动很长的聊天：WP8 的自测页（#657），结果在那一页上复制。
 - 前两项由核心库的 `core/usir-measure` 测，用的是 App 自己连服务器和存消息的代码。结果只留在手机上，由测试者自己分享出来，每行一个 JSON，`tests/e2e/wp1/mainland_probe.py report` 汇总，里面没有消息内容、账号和 IP 地址。
-- Android 上它有自己的名字和应用编号（`org.usir.app.measure`），能和正式的 App 装在同一部手机上。手机编译流水线每次都编出它的安装包（附件 `measuring-app`），签名是临时的，装新的一版要先卸载旧的。iOS 上编号还和正式的 App 一样，等有了苹果的开发者账号再分开。
+- Android 上它有自己的名字和应用编号（`org.usir.app.measure`），能和正式的 App 装在同一部手机上。手机编译流水线每晚编出它的安装包（附件 `measuring-app`），签名是临时的，装新的一版要先卸载旧的。iOS 上编号还和正式的 App 一样，等有了苹果的开发者账号再分开。
 - 测试：`app/integration_test/measure_test.dart` 在模拟器上打开它，量一份两千条消息的存档，再连一台不存在的服务器，核对两种测量都走得完。
 
 通知能读到一条消息了，做法、理由和剩下的风险见 [ADR 0020](../adr/0020-reading-messages-for-notifications.md)。
@@ -66,6 +66,14 @@ App 没有打开时，手机也问得到核心库推送说的是什么消息了�
 - 别的 App 也能往这里发假的推送。不是用这个账号登记的公钥加密的，都打不开，丢掉，不显示通知。
 - 测试：`tests/e2e/wp9/android_notice.sh` 在 App 结束以后送一条推送来，`android_system.sh` 有几步在 App 开着时送；推送由调试包里的替身照网关的样子加密。`app/test/platform/push_test.dart` 是 Dart 的一半。谷歌和 UnifiedPush 真的送来的，只在模拟器上手动试过，流水线里不连它们。
 
+没有谷歌服务、也没有装 UnifiedPush 分发应用的安卓手机，可以由 App 自己保持连接（ADR 0027 的第三条路），用户打开才有。App 没打开时，手机在一个前台服务里连着账号的服务器，来了消息就显示同样的通知；通知栏里一直有一条“保持连接”，这是安卓的规定。
+
+- 问服务器的一半是 `core/usir-matrix/src/watch.rs`，不经过 SDK：不碰 App 的数据库，也拿不走服务器给 App 留着的设备间消息，所以 App 开着、关着都能用。接口是 C2 的 `Watch`。
+- 什么时候问、断了怎么办在 `core/usir-notify/src/connection.rs`，不分平台，用假的钟测。手机睡着时等着服务器答，每 270 秒空答一次；失败以后等得一次比一次久，最多五分钟；换了网络马上再连。看到哪一条记在手机上，中断的时候来的消息，连上以后补上提醒。
+- 安卓的一半是 `ConnectionService.kt`：前台服务、不让手机睡着的锁、闹钟、网络的变化、开机和更新 App 以后自己接上。登录失效了就停下，那条通知也消失。
+- Dart 的一半在 `PhonePush`：`ways` 里多一条 `ownConnection`，只有用户选了才走；系统会让 App 睡着、消息要晚到时，`problem` 是 `heldBack`，`askToWorkAsleep` 打开系统的对话框，请用户准许。它不登记推送，`PushApi.state` 不知道有它。
+- 测试：`core/usir-matrix/tests/watch.rs` 对着写好的应答，`tests/devserver/watch.rs` 在开发服务器上核对 App 自己的同步什么也没有少；`core/usir-notify/tests/connection.rs` 是循环；`android_notice.sh` 的后一半在模拟器上试睡着、断网、App 被系统结束、开机。
+
 App 的页面要用的手机功能有了，就是和 WP7 商定的 `SystemServices`（见下面），`UsirApp` 也知道手机用的是哪种网络了。Dart 的一半在 `app/lib/platform/` 的 `phone_services.dart` 和 `network.dart`，原生的一半在两个平台的 `SystemChannel`、`Links`、`FileDialogs`、`NetworkChannel`，另有 Android 的 `OwnerDialog.kt` 和 iOS 的 `ScreenCover.swift`。
 
 - 点开的链接：Android 上先由没有界面的 `LinkActivity` 接，再转给唯一的 `MainActivity`。直接交给 `MainActivity` 的话，在浏览器里点一次链接就多开一个，两份核心库同时开同一份数据。iOS 现在只接 `usir://`，官网的链接等有了域名和苹果的开发者账号再登记。
@@ -85,10 +93,11 @@ App 的页面要用的手机功能有了，就是和 WP7 商定的 `SystemServic
 ## 下一步
 
 1. iOS 进后台时向系统要几秒，等核心库把数据写完再挂起，否则系统会结束 App（ADR 0018 的“影响”）。
-2. App 自己保持连接（ADR 0027 的第三条路），和打开它时带用户做的两步：移出电池优化，打开手机牌子自己的自启动和后台设置。
-3. 测量 App 的另外两页：推送到达，直连。用固定的测试签名编安装包，发到测试者手里，在国内的安卓手机上量三条路，写验证报告 12。
-4. 相机和录音在真机上试：iPhone 的模拟器没有相机，模拟器的麦克风里只有静音。
-5. 安卓安装包的发布：给安装包和版本清单签名的流水线（先跑 `tools/gen_constants.py --release`，还有占位的常量就不发），`contracts/constants.yaml` 里的三个常量（安卓发布公钥、安装包的证书指纹、苹果的 Team ID），换签名密钥的测试向量。WP10 的官网下载页（#638）等着用，不急。
+2. 打开“自己保持连接”时，带用户按手机的牌子打开它自己的自启动和后台设置。移出电池优化已经有了。
+3. 通知写上会话的名字和内容预览，等通知读得到存档（WP3）。同时加上“某某叫你上线”（#897）：事件是 `org.usir.dm.nudge`，不加密，内容不用看；只在一对一的私聊里、发的人就是登记的对方时显示，名字用本机登记的；私聊不在进行中、对方被拉黑、开关关着（存档的 `privacy.accept_nudges` 是 false，没有这一项算开着）、App 在前台，都不显示。
+4. 测量 App 的另外两页：推送到达，直连。用固定的测试签名编安装包，发到测试者手里，在国内的安卓手机上量三条路，写验证报告 12。
+5. 相机和录音在真机上试：iPhone 的模拟器没有相机，模拟器的麦克风里只有静音。
+6. 安卓安装包的发布：给安装包和版本清单签名的流水线（先跑 `tools/gen_constants.py --release`，还有占位的常量就不发），`contracts/constants.yaml` 里的三个常量（安卓发布公钥、安装包的证书指纹、苹果的 Team ID），换签名密钥的测试向量。WP10 的官网下载页（#638）等着用，不急。
 
 开启之前积下的约定变更看过了，现在的代码都不用改。做到相应的部分时照办：
 

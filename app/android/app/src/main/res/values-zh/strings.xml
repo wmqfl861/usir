@@ -2,4 +2,7 @@
 <resources>
     <string name="notice_channel_messages">消息</string>
     <string name="notice_new_message">有新消息</string>
+    <string name="notice_channel_connection">保持连接</string>
+    <string name="notice_connected">正在等新消息</string>
+    <string name="notice_connected_why">有它在，App 没打开时也收得到提醒</string>
 </resources>
