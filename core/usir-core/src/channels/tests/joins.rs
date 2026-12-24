@@ -2,7 +2,7 @@
 
 //! How much a phone has of a channel that it comes into.
 
-use usir_types::matrix::ReplacedState;
+use usir_types::matrix::{ReplacedState, TimelineGap};
 
 use super::*;
 
@@ -95,6 +95,22 @@ async fn an_invitation_brings_the_earlier_messages_along() {
     assert_eq!(alice.stands().await, all);
 }
 
+/// `event` as it comes in a channel that is encrypted or not, from `device`,
+/// or with a key from somebody else.
+fn arrived(event: RoomEvent, encrypted: bool, device: Option<&str>) -> RoomEvent {
+    RoomEvent {
+        encryption: match encrypted {
+            true => EventEncryption::Decrypted {
+                sender_device: device.map(Into::into),
+                sender_master_key: device.map(MasterKey::new),
+                room_key: RoomKeyId::new("key"),
+            },
+            false => EventEncryption::Plain,
+        },
+        ..event
+    }
+}
+
 /// A sync shows what was before the account came as well.
 #[tokio::test]
 async fn what_was_before_goes_when_it_is_not_for_the_account() {
@@ -117,24 +133,13 @@ async fn what_was_before_goes_when_it_is_not_for_the_account() {
         let alice = community.phone("alice").await;
         alice.matrix.sync_once(Duration::ZERO).await.unwrap();
         alice.channels.has_begun().await.unwrap();
-        let from = |event: RoomEvent, device: Option<&str>| RoomEvent {
-            encryption: match encrypted {
-                true => EventEncryption::Decrypted {
-                    sender_device: device.map(Into::into),
-                    sender_master_key: device.map(MasterKey::new),
-                    room_key: RoomKeyId::new("key"),
-                },
-                false => EventEncryption::Plain,
-            },
-            ..event
-        };
-        let before = from(community.text("before", "bob"), None);
+        let before = arrived(community.text("before", "bob"), encrypted, None);
         let join = RoomEvent {
             state_key: Some(alice.me.to_string()),
             replaces: replaces.cloned(),
             ..community.event("join", "alice", "m.room.member", content.clone())
         };
-        let after = from(community.text("after", "bob"), Some("BOB"));
+        let after = arrived(community.text("after", "bob"), encrypted, Some("BOB"));
         alice.hear_of(&[&before, &join, &after]).await;
         let handed_over = if encrypted { "before, HandedOver" } else { "before" };
         let shown = match start {
@@ -142,6 +147,60 @@ async fn what_was_before_goes_when_it_is_not_for_the_account() {
             _ => stand(&[handed_over, "after"], 1, start),
         };
         assert_eq!(alice.stands().await, shown);
+    }
+}
+
+/// For a while after the account came into a channel its server may take it
+/// for new there once more, and gives it the last events again: also how the
+/// account was out of the channel before.
+#[tokio::test]
+async fn how_the_account_came_can_come_again() {
+    for (encrypted, state, was, start) in [
+        (false, Vec::new(), "leave", None),
+        (false, history_off(), "leave", HISTORY_OFF),
+        (true, Vec::new(), "leave", NO_KEYS),
+        // The invitation has brought the keys along.
+        (true, Vec::new(), "invite", None),
+    ] {
+        let community = Community::with(encrypted, "chat", state).await;
+        community.let_in("alice");
+        let alice = community.phone("alice").await;
+        alice.matrix.sync_once(Duration::ZERO).await.unwrap();
+        alice.channels.has_begun().await.unwrap();
+        let own = |id: &str, was: &str, is: &str| RoomEvent {
+            state_key: Some(alice.me.to_string()),
+            replaces: Some(ReplacedState {
+                event_id: EventId::new(format!("$before {id}")),
+                content: Some(json!({ "membership": was })),
+            }),
+            ..community.event(id, "alice", "m.room.member", json!({ "membership": is }))
+        };
+        let says = |body: &str| arrived(community.text(body, "bob"), encrypted, Some("BOB"));
+        let hears = async |gap: &str, events: &[&RoomEvent]| {
+            let gap = SyncItem::Gap {
+                room_id: community.room.clone(),
+                gap: TimelineGap::new(gap),
+            };
+            let events = events.iter().map(|event| SyncItem::Timeline((*event).clone()));
+            alice.hear(&iter::once(gap).chain(events).collect::<Vec<_>>()).await;
+        };
+        let events = [
+            &says("before"),
+            &own("left", "join", "leave"),
+            &own("invited", "leave", "invite"),
+            &own("joined", was, "join"),
+            &says("after"),
+            &own("has another name", "join", "join"),
+        ];
+        hears("one", &events[..4]).await;
+        alice.hear_of(&events[4..5]).await;
+        let before: &[&str] = if start.is_none() { &["…", "before"] } else { &[] };
+        let shown = stand(&[before, &["after"]].concat(), 1, start);
+        assert_eq!(alice.stands().await, shown);
+        for from in 0..4 {
+            hears("another", &events[from..]).await;
+            assert_eq!(alice.stands().await, shown, "{encrypted} {from}");
+        }
     }
 }
 

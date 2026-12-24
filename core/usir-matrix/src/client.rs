@@ -1382,7 +1382,7 @@ impl MatrixGateway for MatrixClient {
         let devices = listed.into_iter().map(|device| LoggedInDevice {
             device_id: DeviceId::new(device.device_id.as_str()),
             display_name: device.display_name,
-            last_seen: device.last_seen_ts.map(|ts| Timestamp::from_millis(ts.0.into())),
+            last_seen: device.last_seen_ts.map(|ts| Timestamp::said_by_server(ts.0.into())),
         });
         Ok(devices.collect())
     }

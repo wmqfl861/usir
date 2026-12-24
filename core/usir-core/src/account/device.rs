@@ -9,6 +9,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 use usir_security::b64;
 use usir_types::matrix::{Device, Session};
+use usir_types::secret_store::codes::LOST;
 use usir_types::server_api::ServerAddress;
 use usir_types::{Result, Rng, SecretBytes, SecretStore, UsirError};
 use zeroize::Zeroizing;
@@ -35,6 +36,22 @@ impl Secret {
         let read: Self = serde_json::from_slice(secret.expose()).ok()?;
         let key = b64::decode_array(&Zeroizing::new(read.store_key))?;
         (read.session.device_id == entry.id).then(|| (Zeroizing::new(key), read.session))
+    }
+
+    /// The secret of the device of `entry` in `stores`, as `secrets` has it.
+    /// `None` when it is missing or damaged, or nobody will ever read it
+    /// again. Fails when it only cannot be read right now, such as before the
+    /// user has unlocked the phone after a restart.
+    async fn kept(
+        secrets: &dyn SecretStore,
+        stores: &Place,
+        entry: &DeviceEntry,
+    ) -> Result<Option<(StoreKey, Session)>> {
+        match secrets.get(&stores.secret()).await {
+            Ok(secret) => Ok(secret.and_then(|secret| Self::read(&secret, entry))),
+            Err(e) if e.code == LOST => Ok(None),
+            Err(e) => Err(e),
+        }
     }
 }
 
@@ -66,8 +83,7 @@ pub async fn kept_login(data_dir: &Path, secrets: &Arc<dyn SecretStore>) -> Resu
     };
     let Some(device) = entry.device else { return Ok(None) };
     let stores = Place::new(Kind::Device, &device.stores);
-    let secret = secrets.get(&stores.secret()).await?;
-    let login = secret.and_then(|secret| Secret::read(&secret, &device));
+    let login = Secret::kept(&**secrets, &stores, &device).await?;
     Ok(login.map(|(store_key, session)| KeptLogin {
         account: Known {
             server: entry.server,
@@ -100,23 +116,28 @@ impl Inner {
     }
 
     /// The device of `entry`, logged in as before; `None` when something that
-    /// it needs is missing or damaged.
-    pub(super) async fn open_device(&self, server: &ServerAddress, entry: &DeviceEntry) -> Option<Login> {
+    /// it needs is missing or damaged. Fails while the phone's secure storage
+    /// cannot be read.
+    pub(super) async fn open_device(&self, server: &ServerAddress, entry: &DeviceEntry) -> Result<Option<Login>> {
         let stores = Place::new(Kind::Device, &entry.stores);
         // In an empty directory this would be another device.
-        if !self.places.is_filled(&stores).await.ok()? {
-            return None;
+        if !self.places.is_filled(&stores).await.unwrap_or_default() {
+            return Ok(None);
         }
-        let secret = self.secrets.get(&stores.secret()).await.ok()??;
-        let (key, session) = Secret::read(&secret, entry)?;
-        let dir = self.places.dir(&stores);
-        let device = self.devices.open(&server.url, &dir, &key).await.ok()?;
+        let Some((key, session)) = Secret::kept(&*self.secrets, &stores, entry).await? else {
+            return Ok(None);
+        };
+        // Nobody can tell whether what is wrong with the stores will pass. The
+        // messages are there to read all the same.
+        let Ok(device) = self.devices.open(&server.url, &self.places.dir(&stores), &key).await else {
+            return Ok(None);
+        };
         let api = self.servers.open(server, Some(&session.access_token));
-        device.matrix.restore_session(session).await.ok()?;
-        Some(Login {
+        let restored = device.matrix.restore_session(session).await;
+        Ok(restored.is_ok().then(|| Login {
             device_id: entry.id.clone(),
             device,
             server: api,
-        })
+        }))
     }
 }

@@ -119,7 +119,7 @@ impl Wire<CommunityPreview> for Preview {
             max_members: self.max_members.map(count),
             join_question: question.filter(asks),
             join_mode: self.join_mode,
-            dissolves: self.dissolves_ts.map(Timestamp::from_millis),
+            dissolves: self.dissolves_ts.map(Timestamp::said_by_server),
         })
     }
 }
@@ -207,7 +207,7 @@ impl Wire<DirectoryPage> for Found {
                 language: card.lang,
                 join_mode: card.join_mode,
                 member_count: count(card.member_count),
-                updated: Timestamp::from_millis(card.updated_ts),
+                updated: Timestamp::said_by_server(card.updated_ts),
             })
         });
         Ok(DirectoryPage {
@@ -242,8 +242,8 @@ impl Wire<ListingStatus> for Listing {
                 "refused" => ListingState::Refused(refusal),
                 _ => ListingState::Waiting,
             },
-            since: self.since_ts.map(Timestamp::from_millis),
-            answered: self.answered_ts.map(Timestamp::from_millis),
+            since: self.since_ts.map(Timestamp::said_by_server),
+            answered: self.answered_ts.map(Timestamp::said_by_server),
         })
     }
 }
@@ -311,7 +311,7 @@ impl Wire<CommunityMedia> for Media {
                     mxc_uri: file.mxc_uri,
                     size: file.size,
                     user_id: file.user_id,
-                    uploaded: Timestamp::from_millis(file.ts),
+                    uploaded: Timestamp::said_by_server(file.ts),
                     channel_key: file.channel_key,
                     event_id: file.event_id.filter(|id| is_id(id, '$')).map(EventId::new),
                 })

@@ -14,7 +14,8 @@ use futures::StreamExt;
 use usir_testkit::archive::conformance::ArchiveHarness;
 use usir_testkit::block_on;
 use usir_types::archive::{ArchiveChange, Mutation, Window, codes};
-use usir_types::{Archive, ConversationId, ErrorKind, SecretBytes, SecretStore};
+use usir_types::secret_store::codes::LOCKED;
+use usir_types::{Archive, ConversationId, ErrorKind, SecretAccess, SecretBytes, SecretStore};
 
 /// Opens each archive in a new directory, which stays until the harness
 /// goes.
@@ -125,15 +126,51 @@ fn a_lost_key_leaves_the_archive_alone() {
         let key = place.keys.get(TestArchive::KEY).await.unwrap().expect("the key");
         let files = place.files();
 
+        // Either way nobody will ever read it again.
+        place.keys.lose(TestArchive::KEY);
+        let missing = (ErrorKind::NotFound, codes::KEY_MISSING.to_owned());
+        assert_eq!(refusal(&place).await, missing);
         place.keys.delete(TestArchive::KEY).await.unwrap();
-        let err = place.open().await.err().expect("no key");
-        assert_eq!((err.kind, err.code.as_str()), (ErrorKind::NotFound, codes::KEY_MISSING));
+        assert_eq!(refusal(&place).await, missing);
         assert_eq!(place.keys.get(TestArchive::KEY).await.unwrap(), None);
         assert_eq!(place.files(), files);
 
         place.keys.put(TestArchive::KEY, key).await.unwrap();
         let archive = place.open().await.unwrap();
         assert_eq!(archive.conversations().await.unwrap(), [conversation("c", 5)]);
+    });
+}
+
+/// Why the archive at `place` does not open.
+async fn refusal(place: &TestArchive) -> (ErrorKind, String) {
+    let error = place.open().await.err().expect("it does not open");
+    (error.kind, error.code)
+}
+
+/// As long as the phone is locked that says nothing about the archive.
+#[test]
+fn a_key_that_cannot_be_read_yet_is_not_missing() {
+    block_on(async {
+        let place = TestArchive::new();
+        drop(place.open().await.unwrap());
+        let key = place.keys.get(TestArchive::KEY).await.unwrap().expect("the key");
+        let access = SecretAccess::WhileUnlocked;
+        place.keys.put_with_access(TestArchive::KEY, key, access).await.unwrap();
+        let files = place.files();
+
+        place.keys.set_locked(true);
+        let locked = (ErrorKind::Unavailable, LOCKED.to_owned());
+        assert_eq!(refusal(&place).await, locked);
+        assert_eq!(place.files(), files);
+        place.keys.set_locked(false);
+        place.open().await.unwrap();
+
+        // Without an archive nothing is lost with it, and there is a new one.
+        let place = TestArchive::with_key_of(&place).await;
+        place.keys.lose(TestArchive::KEY);
+        for _ in 0..2 {
+            place.open().await.unwrap();
+        }
     });
 }
 
