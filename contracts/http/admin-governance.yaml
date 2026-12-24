@@ -4,7 +4,7 @@
 openapi: 3.1.0
 info:
   title: U社 admin API - governance
-  version: 0.9.1
+  version: 0.9.2
   license:
     name: AGPL-3.0-only
     identifier: AGPL-3.0-only
@@ -1269,13 +1269,15 @@ components:
             - invite.create
             - invite.revoke
             - config.set
+            - session.end_all
         target:
           type: string
           description: >
             What it was done to: a report ID, an account ID, the ID of a community's
             space, an mxc:// URI, an entry of the list of blocked servers, an
             announcement ID, the session_id of directory_assertion, the first group of an
-            invite code or the key of a tunable.
+            invite code, the key of a tunable, or for session.end_all how many sessions of
+            others it ended.
         note:
           type: string
           description: >

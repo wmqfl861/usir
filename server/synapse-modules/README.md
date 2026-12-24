@@ -190,7 +190,7 @@ Synapse 自带的 `POST /account/deactivate` 会跳过注销前的检查，模�
 | `auth.sms_country_per_hour` | 60 | 发往同一个国家或地区的短信验证码每小时最多的条数 |
 | `auth.sms_daily_budget` | 200 | 每天（UTC）最多发出的短信验证码条数，0 表示全部停发 |
 
-数据表（`auth/migrations/`）：放行、接管、密钥身份的全部密钥（换掉的密钥连同引入它的更换声明）、各设备登录时用的是第几把密钥、最近一天的更换、最近一天里结束的设备（留着登出之后才建出来的）、一次性的挑战和随机数（只存散列）、邀请码、身份的哈希和验证码会话（只存哈希）、后台会话（只存散列）、二次验证和它的凭证（编号、凭证和 Matrix 会话编号都只存散列）、进行中的注销、每天发出的短信条数。这些表里没有客户端地址、邮箱和手机号。
+数据表（`auth/migrations/`）：放行、接管、密钥身份的全部密钥（换掉的密钥连同引入它的更换声明）、各设备登录时用的是第几把密钥、最近一天的更换、最近一天里结束的设备（留着登出之后才建出来的）、一次性的挑战和随机数（只存散列）、邀请码、身份的哈希和验证码会话（只存哈希）、后台会话（只存散列，和签它的链接的是哪一把密钥，密钥只存指纹）、上一次结束全部后台会话的时间、二次验证和它的凭证（编号、凭证和 Matrix 会话编号都只存散列）、进行中的注销、每天发出的短信条数。这些表里没有客户端地址、邮箱和手机号。
 
 配置（`UsirModule` 配置里的 `auth:`）：
 
@@ -220,16 +220,18 @@ auth:
 接口见 `contracts/http/admin-auth.yaml`。后台没有口令：
 
 1. 部署者在服务器上运行 `usir-admin -c /data/homeserver.yaml link --name ak`（也就是 `python -m usir_synapse.auth.admin_cli`，`-c` 和 Synapse 的一样可以写多次，不写时取 `SYNAPSE_CONFIG_PATH`），得到 `<public_baseurl>admin/#link=<令牌>`。令牌由后台链接密钥离线签出，不用连服务器，写明操作人（治理日志记下它），15 分钟内有效（`--minutes` 最多 1440），只能用一次，只对这台服务器有效。令牌在 `#` 后面，服务器和代理的日志都看不到它。
-2. 后台网页取出令牌、从地址栏去掉，交给 `POST /_usir/admin/v1/session`，得到会话 Cookie `usir_admin_session`：随机 32 字节，HttpOnly、Secure、SameSite=Strict，只在 `/_usir/admin/` 下发送，8 小时，不续期。数据库里只存它的 SHA-256。`GET /session` 告诉网页谁登录着、到什么时候。
+2. 后台网页取出令牌、从地址栏去掉，交给 `POST /_usir/admin/v1/session`，得到会话 Cookie `usir_admin_session`：随机 32 字节，HttpOnly、Secure、SameSite=Strict，只在 `/_usir/admin/` 下发送，8 小时，不续期。数据库里只存它的 SHA-256。`GET /session` 告诉网页谁登录着、到什么时候。`GET /sessions` 列出现在还有效的全部会话：名字、什么时候登录的、什么时候到期、是不是自己。
 3. 之后的请求都带着 Cookie。写操作必须是 JSON，并且不能来自别的网站（`common/router.py`）；交换链接也一样，别的网站不能把浏览器登录进它挑的会话。只有交换失败才限速，正确的链接从不受限，所以限速挡不住部署者。限速按客户端地址计数，但标准的入口代理只在 `/_usir/client/v1/auth/` 和 `/_usir/public/` 下带客户端地址，所以它后面所有失败的交换共用一个限额。
+4. 登录可能落到了别人手里时，`DELETE /sessions`（网页的概况页上是一个按钮，命令行是 `logout-operators`）结束全部会话，自己的也算，因为别人拿到的可能正是它。在那以前签发的链接一起作废：链接里签着签发的时间，数据库记着上一次结束是什么时候（`usir_auth_admin_links`），所以别人手里还没用过的链接也进不来。用户的登录不受影响。
 
-每次发放、撤销邀请码（记邀请码的第一组，不记整个）、修改可调数值（记键和新值）和替人关掉登录保护口令（记账号和备注）都连同操作人记进治理日志（经 `hooks.admin_action`，由 `governance` 写）。
+每次发放、撤销邀请码（记邀请码的第一组，不记整个）、修改可调数值（记键和新值）、替人关掉登录保护口令（记账号和备注）和结束全部会话（记除了自己还有几个）都连同操作人记进治理日志（经 `hooks.admin_action`，由 `governance` 写）。
 
-没有配置后台链接密钥时，谁都登录不了后台，所有后台接口都答 401。换掉密钥只让还没用的链接作废，已经登录的会话到期为止。
+没有配置后台链接密钥时，谁都登录不了后台，所有后台接口都答 401。换掉密钥，以前签发的链接就作废了，用它们登录的会话也一起结束：拿到旧密钥的人在换掉以前能给自己签链接、登录进来，换掉以后不该还留在里面。
 
 命令行的其他命令替网页做同样的事，网页后台没做好时用它代替：
 
 ```sh
+usir-admin -c /data/homeserver.yaml logout-operators             # 结束所有人的后台登录，作废以前签发的链接
 usir-admin -c /data/homeserver.yaml invite create --max-uses 5 --days 7 --count 10
 usir-admin -c /data/homeserver.yaml invite list
 usir-admin -c /data/homeserver.yaml invite revoke K7QM-2XRA-9WEH
