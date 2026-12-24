@@ -81,8 +81,8 @@ Future<void> recordAndPlay(SystemServices system) async {
 }
 
 /// Records into the file at [path] until something ends that, which [happen]
-/// has happen. What is there by then stays.
-Future<void> recordUntil(
+/// has happen. What is there by then stays, and this is how long it is.
+Future<Duration> recordUntil(
   SystemServices system,
   String path,
   Future<void> Function() happen,
@@ -95,13 +95,19 @@ Future<void> recordUntil(
   final length = await recorder.stop();
   debugPrint('recorded $length until then');
   expect(length, greaterThan(const Duration(milliseconds: 500)));
+  return length;
 }
 
 Future<void> wait(int milliseconds) =>
     Future<void>.delayed(Duration(milliseconds: milliseconds));
 
-/// Waits until [value] is as [isSo] has it.
-Future<void> until<T>(ValueListenable<T> value, bool Function(T) isSo) async {
+/// Waits until [value] is as [isSo] has it: 20 seconds, and [longer] for what
+/// takes its time.
+Future<void> until<T>(
+  ValueListenable<T> value,
+  bool Function(T) isSo, {
+  Duration longer = Duration.zero,
+}) async {
   final done = Completer<void>();
   void look() {
     if (isSo(value.value) && !done.isCompleted) done.complete();
@@ -110,7 +116,7 @@ Future<void> until<T>(ValueListenable<T> value, bool Function(T) isSo) async {
   value.addListener(look);
   look();
   await done.future.timeout(
-    const Duration(seconds: 20),
+    const Duration(seconds: 20) + longer,
     onTimeout: () => fail('it is still ${value.value}'),
   );
   value.removeListener(look);

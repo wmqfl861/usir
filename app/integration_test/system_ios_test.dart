@@ -105,9 +105,11 @@ void main() {
     await recordAndPlay(system);
 
     final path = await system.newFile();
-    await recordUntil(system, path, () => outside('leave-app'));
+    // A slow machine takes its time to leave the app and to come back.
+    final length = await recordUntil(system, path, () => outside('leave-app'));
     final player = system.openVoice(File(path).readAsBytesSync());
-    await until(player.state, (state) => state == VoicePlayerState.ended);
+    bool isOver(VoicePlayerState state) => state == VoicePlayerState.ended;
+    await until(player.state, isOver, longer: length);
     player.close();
   });
 
