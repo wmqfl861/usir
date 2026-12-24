@@ -175,6 +175,7 @@ macro_rules! identity_conformance_tests {
             a_declarations_ts_follows_only_the_key_identitys_own,
             a_declaration_the_server_does_not_keep_is_an_error,
             the_own_declaration_is_checked_against_the_chain_and_cross_signing,
+            a_master_key_that_somebody_else_holds_is_not_declared_again,
             contacts_are_checked_against_what_is_remembered,
             an_unconfirmed_extension_moves_nothing_and_a_second_one_is_forked,
             a_new_master_key_needs_a_confirmation_and_an_old_one_warns,
@@ -1427,6 +1428,52 @@ pub async fn the_own_declaration_is_checked_against_the_chain_and_cross_signing<
         alice.identity.check_own_declaration().await.unwrap(),
         OwnDeclaration::NotHeld
     );
+}
+
+/// Whoever holds a retired key holds the private key of the present master key
+/// too. Once this phone has seen that, by checking or by publishing, it
+/// declares that master key no more, whatever the profile shows by then: until
+/// cross-signing is reset.
+pub async fn a_master_key_that_somebody_else_holds_is_not_declared_again<H: IdentityHarness>(harness: &H) {
+    let setup = Setup::new(harness);
+    let shared = OwnDeclaration::Foreign { names_master_key: true };
+    for (seed, checks) in [(46, true), (48, false)] {
+        let alice = setup.key_account(seed).await;
+        let alice_id = alice.user_id();
+        setup.rotate(&alice).await;
+        let ours = setup.harness.declaration(&alice_id);
+        let (master_key, x) = (alice.master_key().await, setup.stranger_key(seed + 1).await);
+        let mut chain = alice.chain().await;
+        let theirs = declared(&alice_id, &[chain[0].clone(), x.clone()], &master_key, START + 10);
+        chain.push(x);
+        let of_the_current_key = declared(&alice_id, &chain, &master_key, START + 11);
+        setup.harness.set_declaration(&alice_id, theirs.clone());
+        if checks {
+            assert_eq!(alice.identity.check_own_declaration().await.unwrap(), shared);
+        }
+        // What the current key has signed is said first.
+        let shows = [
+            (theirs, shared),
+            (ours, shared),
+            (of_the_current_key, OwnDeclaration::Leaked),
+            (None, shared),
+        ];
+        for (shown, found) in shows.into_iter().skip(usize::from(checks)) {
+            setup.harness.set_declaration(&alice_id, shown.clone());
+            let refused = alice.identity.publish_declaration().await.unwrap_err();
+            assert_eq!(
+                code(refused),
+                (ErrorKind::Conflict, codes::CROSS_SIGNING_NOT_RESET.into())
+            );
+            assert_eq!(setup.harness.declaration(&alice_id), shown);
+            assert_eq!(alice.identity.check_own_declaration().await.unwrap(), found);
+        }
+        setup.go_on_with_rotation(&alice).await;
+        assert_eq!(
+            alice.identity.check_own_declaration().await.unwrap(),
+            OwnDeclaration::Published
+        );
+    }
 }
 
 /// A check compares a contact's chain and master key with what is

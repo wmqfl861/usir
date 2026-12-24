@@ -72,6 +72,7 @@ pub mod sealed;
 pub mod seed;
 mod signed;
 pub mod signing;
+mod standing;
 pub mod stored_key;
 
 /// Canonical JSON. It is in `usir-types`, because `usir-matrix` reads the
