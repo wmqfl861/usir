@@ -8,7 +8,9 @@
 # Runs app/integration_test/two_people_test.dart on the device that Flutter
 # has for tests, which needs no screen: they sign up on hs1 and hs2 of the
 # development environment, meet in a community that anybody can join, one lets
-# the other into a second one, and they come to a private chat.
+# the other into a second one, they come to a private chat, and report the chat
+# and the first community. tests/e2e/wp10/app_report.py then looks at what the
+# operators have got.
 #
 # Needs the environment (tools/dev/env.sh up), Flutter and the core library
 # for this machine (`cargo build -p usir-ffi` in core/, or USIR_FFI_LIBRARY).
@@ -37,4 +39,6 @@ export USIR_FFI_LIBRARY="${USIR_FFI_LIBRARY:-$root/core/target/debug/libusir_ffi
 export no_proxy="${no_proxy:+$no_proxy,}$names" NO_PROXY="${NO_PROXY:+$NO_PROXY,}$names"
 
 cd "$root/app"
+began="$(date +%s)"
 flutter test integration_test/two_people_test.dart -d flutter-tester --reporter expanded "$@"
+python3 "$root/tests/e2e/wp10/app_report.py" "$began"

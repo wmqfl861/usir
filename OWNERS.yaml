@@ -552,6 +552,9 @@ paths:
   - pattern: app/test/scenarios/messages.dart
     owner: wp8
     note: 会话里收发消息的场景，对着 Mock 核心和真实的核心库都跑
+  - pattern: app/test/scenarios/reports.dart
+    owner: wp8
+    note: 向运营者举报私聊和社群的场景，对着 Mock 核心和真实的核心库都跑；后台那一侧由 tests/e2e/wp10/app_report.py 查
   - pattern: app/integration_test/https_test.dart
     owner: wp9
     note: 模拟器上经核心库连 HTTPS 服务器；这个目录里没有另列的测试归 app/
