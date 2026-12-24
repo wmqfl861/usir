@@ -19,10 +19,10 @@ use usir_types::{AppLifecycle, Clock, LifecycleState, NetworkState, Rng, RoomId,
 use usir_update::{Installed, Updates};
 
 use crate::api::app::{AppConfig, HostServices, NetworkKind, Notice};
-use crate::communities::notices::notices;
 use crate::conversation::OnScreen;
 use crate::frb_generated::{SseEncode, StreamSink};
 use crate::measure::Measurements;
+use crate::notices::notices;
 use crate::session;
 
 /// The opened core library.
@@ -165,8 +165,7 @@ impl Core {
         self.runtime.spawn(session::follow(states, view, listener));
     }
 
-    /// Sends the current notices, then the whole list on every change. So far
-    /// they are those of the communities.
+    /// Sends the current notices, then the whole list on every change.
     pub(crate) fn subscribe_notices(&self, sink: StreamSink<Vec<Notice>>) {
         self.forward(notices(self), sink);
     }

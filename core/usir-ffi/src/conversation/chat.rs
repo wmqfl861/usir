@@ -21,6 +21,7 @@ use usir_dm::engine::{ChatState, MessageProgress, OtherAccount, Progress, WaitsF
 use usir_dm::view::{self, ChatView};
 use usir_store::SqlArchive;
 use usir_types::archive::{self, Archive, ArchiveChange, MessageRecord};
+use usir_types::error::codes;
 use usir_types::{Clock, ConversationId, MessageId, UserId, UsirError};
 
 use super::content::{content, quoted, text_to_send};
@@ -155,8 +156,15 @@ impl Backend for Chat {
 
     async fn mark_read(&self, message_id: String) -> Result<(), UsirError> {
         let last = MessageId::new(message_id);
-        self.call(async |engine, chat| engine.mark_read(&chat, &last).await)
-            .await
+        let marked = self.call(async |engine, chat| engine.mark_read(&chat, &last).await);
+        match marked.await {
+            // What is on the phone can be read without a login too.
+            Err(error) if error.code == codes::NO_SESSION => match self.core.online.present().await? {
+                Present::Kept(kept) => view::mark_read(&*kept.archive, &self.id, &last).await,
+                _ => Err(error),
+            },
+            marked => marked,
+        }
     }
 
     async fn send(&self, message: NewMessage) -> Result<String, UsirError> {

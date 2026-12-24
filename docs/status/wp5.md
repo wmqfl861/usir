@@ -14,7 +14,7 @@
 - 面对面迁移的入口（给 WP4）：`LocalConnector` 和 `LocalListening`，新手机 `listen` 得到二维码里的 `LocalInvite`（协议版本、新手机的公钥、一次性密钥、最多 4 个地址），旧手机扫码后 `dial`，两边拿到 `LocalChannel`（通道和握手摘要，两台手机各自签这个摘要，让对方认出来）。一张二维码只接受一次握手。按 #181 的评审和 WP4 一起定的。假实现是 `usir_testkit::transport::FakeLocalNetwork`（可以模拟“不在同一网络”和“网络把手机互相隔开”）。
 - 真实的面对面通道 `usir_p2p::local::LanConnector`：局域网 TCP，上面是 NKpsk0 握手和逐帧加密。新手机只在本机局域网接口的地址上监听（每个网段一个，不含移动数据和 VPN），只接受本机局域网网段来的连接，同时最多 8 个握手，每个限时 10 秒；旧手机只连同一网段的地址，被系统挡住或没有回应时在 20 秒内重试（iOS 第一次连接时弹“本地网络”权限窗口），被拒绝或握手失败就不再试。地址的判断 `local_address_allowed` 放在 `usir-types`，WP4 解析二维码时也用它。规则写在 `docs/protocol/wp5-session.md` 第 8 节，包括两个平台的本地网络权限。
 - 真实的私聊通道 `usir_p2p::webrtc::WebRtcConnector`：webrtc-rs 0.21.4 的数据通道（带外协商的 0 号流，有序可靠），上面是 NNpsk0 握手和逐帧加密，前言绑定连接描述里真实的 DTLS 证书指纹。牵线照假实现的顺序：应答方立刻回应答，再分批发出候选；发起方收到应答后才开始收集，所以对方同意之前不发地址，并且知道是不是要只用中继。只用中继时双方都只收集中继候选，本机没有 TURN 服务器就立刻失败。不用多播 DNS；对方的候选只用 UDP 的 IP 地址（不收环回、链路本地、主机名和 TCP），最多 64 个。ICE 5 秒算断开、再 10 秒算失败，中继路径等直连 1 秒，每次尝试限时 30 秒。STUN 和 TURN 服务器每次尝试从 `IceServerSource` 取，App 里是 `OwnRelay`（见下面“中继”）。做法写在 `docs/protocol/wp5-session.md` 第 2.1 节。
-- 开发环境里的中继（`core/usir-p2p/tests/devserver.rs`，#301）：每个账号向自己的服务器要中继凭据（C3 `getRelayCredentials`，WP1 的 #54），在 CI 的 devserver 作业里跑。四种情形都通过：两台服务器各用自己的中继（经 UDP，和经 TCP）、同一台服务器的两个账号走同一台中继、有中继但不要求只用中继时仍然直连；只用中继时发出的候选全是中继候选，相关地址是 `0.0.0.0`。顺带核对凭据的格式（用户名的到期时间和标签、口令长度、地址数量）。
+- 开发环境里的中继（`core/usir-p2p/tests/devserver.rs`，#301）：每个账号向自己的服务器要中继凭据（C3 `getRelayCredentials`，WP1 的 #54），在 CI 的 devserver 作业里跑。四种情形都通过：两台服务器各用自己的中继（经 UDP，和经 TCP）、同一台服务器的两个账号走同一台中继、有中继但不要求只用中继时仍然直连；只用中继时发出的候选全是中继候选，相关地址是 `0.0.0.0`。顺带核对凭据的格式（用户名的到期时间和标签、口令长度、地址数量）。每条测试收尾时双方都关掉通道，中继马上收回端口：开发环境的中继各只有 40 个端口，手机不打招呼就走的，要占十分钟，反复跑就不够用了。
 - 验证 11（中继）有了结论：通过，传输库继续用 webrtc-rs 0.21.4。报告是 `docs/verification/11-relay.md`：开发容器里另测了吞吐量（经中继约 46 Mbit/s，经 TCP 约 33 Mbit/s，直连约 246 Mbit/s）、线上的开销（每跳比载荷多约 15%，算每个用户占中继多少带宽用）、中继监听 443 端口、中继断掉后约 16 秒发现。安卓两种架构和 iOS 都能编译；不支持经 TLS 连接中继（首版不要求）；不会编译进 ring。公网测试环境上的复测在 G1 之后。
 
 建立通道的规则（发起方收到应答之后才发自己的候选地址；任何一方要求只用中继，双方都只用中继；过期的邀请不建立连接，迟到的应答回一条 `bye`）写在 `docs/protocol/wp5-session.md` 第 2.1 节。另外两条：
@@ -242,7 +242,9 @@
 
 同一个 PR 里还改了一处：接受私聊请求时，发请求的账号已经注销或者被删除的，服务器答“找不到”，以前请求一直留在列表里、怎么点都接受不了，现在从列表里去掉，和对方撤回了请求一样。
 
-证据：`core/usir-dm/tests/engine/restored.rs`（58 个场景），`peers.rs`、`backup.rs` 和 `requests.rs` 里另加的 6 个，整个引擎的固定场景 487 个、随机测试 2 组；从 App 的接口走，用真实的身份模块和模拟的服务器：`core/usir-ffi/src/conversation/chat/tests.rs::a_chat_from_the_server_goes_on`、`the_user_says_who_the_peer_of_a_chat_from_the_server_is`；接受已经没有人的房间，模拟的服务器和真实的过同一个测试（`core/usir-testkit/src/matrix/conformance.rs::nobody_joins_a_room_that_everybody_left`）。两台真实服务器上的第二组对抗测试和 WP3、WP4 一起另做。
+证据：`core/usir-dm/tests/engine/restored.rs`（58 个场景），`peers.rs`、`backup.rs` 和 `requests.rs` 里另加的 6 个，整个引擎的固定场景 489 个、随机测试 2 组；从 App 的接口走，用真实的身份模块和模拟的服务器：`core/usir-ffi/src/conversation/chat/tests.rs::a_chat_from_the_server_goes_on`、`the_user_says_who_the_peer_of_a_chat_from_the_server_is`；接受已经没有人的房间，模拟的服务器和真实的过同一个测试（`core/usir-testkit/src/matrix/conformance.rs::nobody_joins_a_room_that_everybody_left`）。两台真实服务器上的第二组对抗测试和 WP3、WP4 一起另做。
+
+两台真实服务器上也走过一遍最平常的情形（`core/usir-dm/tests/devserver/apps.rs::a_new_phone_goes_on_with_nothing_but_what_the_server_has`）：一方丢了手机，没有备份，新手机凭恢复密钥拿回账号的身份，私聊照对方记录回到列表里，没有告警；对方的手机自己认出新手机，双方接着收发。看到一处不足：新手机的第一批回执要晚十几秒才经服务器发出，因为服务器上还有发给旧手机的消息，新手机打不开，先重试了几次。消息照样马上显示，只是对方晚些才看到“已送达”。
 
 验证 16（点对点版 Matrix 的进展）有了结论：通过（已经查明）。报告是 `docs/verification/16-p2p-matrix.md`：
 
@@ -264,6 +266,7 @@ C1 的 `ChatsApi`（`core/usir-ffi/src/api/chats.rs`）接上了真的引擎，�
 - 接受（可以顺带开“隐藏 IP”，账号的服务器没有中继时请求不作答）、拒绝。`delete_chat` 退出任何状态的私聊，连同消息从这台手机上删掉：等待中的请求算撤回，收到的算拒绝，进行中的对方看到这一方退出。
 - 拉黑按账号：和这个对方的每个私聊都算，私聊离开列表以后还在；被拉黑的账号发来的请求不显示，服务器也不再送它发的消息，包括社群里的。名单是 `blocked_accounts`，从名单取消用 `unblock_account`；没有私聊的账号（比如社群的成员）用 `block_account`。只从成员列表认识的账号，名单里不显示账号 ID。
 - 每个私聊的“永不经服务器”和“隐藏 IP”是自己的选择或跟着默认值，默认值归 `SettingsApi`；改了以后这台手机马上照新的做，对方要等没有告警挡着发送时才知道。
+- “消息”页的通知（`UsirApp::notices`）：有人发来私聊请求，对方的身份变了。一段私聊最多一条，带着是什么时候的事；用户回答了请求、拉黑了对方或者确认了新的身份，它就没有了。别的告警不另外通知，列表里看得到。只能看的账号什么也处理不了，所以没有通知。它们和社群的通知合成一个列表，最近的在前（`core/usir-ffi/src/notices.rs`），从接口走一遍的测试是 `core/usir-ffi/src/session/tests/chats.rs::what_waits_in_the_chats_is_among_the_notices`。
 - 流的函数不出错，什么时候结束写在各自的说明里：私聊列表和拉黑名单只在核心库关闭时结束；传送设置对不在列表里的私聊不给值就结束，私聊离开列表时也结束。flutter_rust_bridge 2.13 里流的函数返回错误时，Dart 的流直接结束，错误成了谁也接不住的异步错误，所以 C1 的流不能用错误表示“没有这个东西”（写进 `api/mod.rs` 归 WP3，#383）。
 - 安全告警 `ChatAlert`：房间里多出的账号、对方身份变了、对方正在更新、对方身份核对不过、要用户选定对方、对方没有经过本机确认。除了第一种都什么也不发：“对方正在更新”自己会过去，一分钟后还对不上就变成核对不过；其余的等用户确认、当面核对或选定（项目方 2026-12-17 定的：只从服务器恢复、读不到对方记录的私聊先确认对方再发）；确认由 WP4 的 `SecurityApi` 管，`Conversation` 和 `ChatsApi` 不再另设：引擎听身份提供者的事件，用户一确认就换登记、接着发（和 WP4 商定，#601）；多出账号时选定对方是 `Conversation` 的操作。
 - 客户端的错误码在 `usir_dm::codes`，八个：`USIR_CHAT_NOTE_UNCONFIRMED`、`USIR_CHAT_NO_RELAY`、`USIR_CHAT_WRONG_STATE`、`USIR_CHAT_PEER_BLOCKED`、`USIR_CHAT_PEER_UNAVAILABLE`、`USIR_CHAT_IDENTITY_UNCONFIRMED`、`USIR_CHAT_IDENTITY_UPDATING`、`USIR_CHAT_IDENTITY_REFUSED`，单元测试保证不和服务器的 `USIR_DM_*` 重叠。
@@ -273,7 +276,7 @@ C1 的 `ChatsApi`（`core/usir-ffi/src/api/chats.rs`）接上了真的引擎，�
 
 - 消息之间的几行：私聊已经建立、对方退出了、你的服务器不再和对方的服务器来往、你确认了对方的新身份。引擎把它们存成会话里的一条记录（C2 `MessageRecord::of_note`），所以有自己的位置，也随备份走；它们不是消息，不能引用和撤回，不算未读，列表里也不当最新一条。双方的钟差多少，“已经建立”都在附言后面、别的消息前面，“退出了”都在最后：让开的是这一行，消息不动（`core/usir-dm/src/delivery/timeline.rs`）。对方写不进来（威胁模型 T27）。
 - 谁结束了私聊：运营者屏蔽了对方的服务器以后，自己的服务器让用户退出和它的用户的私聊，在离开的事件里写明原因（ADR 0004）。C1 的 `ChatSummary.ended` 把这种情形和“对方退出了”分开，App 的列表和会话页各有自己的说法，不再给“再发一次请求”的按钮，因为服务器会拒绝。对方移出我时写上同样的原因不算。
-- 未读数：`Engine::mark_read` 说看到哪一条，它后面的仍然未读；对方撤回一条还没有读到的，未读数减一。
+- 未读数：`Engine::mark_read` 说看到哪一条，它后面的仍然未读；对方撤回一条还没有读到的，未读数减一。登录已经结束、只留着记录的账号没有引擎，用户看到哪一条由 `usir_dm::view::mark_read` 直接记进存档。
 - 随机测试多查了这几行的位置，还有未读数和真正没有读到的是不是一样多。它因此找到一处原来就有的问题：App 退到后台时，直连的应答如果还没有交给服务器，通道后来照样建成，一直开着，对方就看得出 App 的状态。现在晚到的通道马上关掉（`core/usir-dm/tests/engine/channels.rs::a_channel_that_comes_too_late_for_the_app_closes`）。
 - 已知的不足：离开的事件没有到（离线太久，或者服务器没有给），或者用户在别的 Matrix 客户端里退出了这个房间，App 说的是“对方退出了”。来得晚的消息排在看过的前面时，未读数不记得是哪一条没有读；对方这时撤回一条看过的，未读数会早减一。
 

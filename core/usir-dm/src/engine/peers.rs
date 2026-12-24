@@ -292,7 +292,7 @@ impl Core {
                     // The user verified the identity that the account has.
                     Some(registration) if proceeds => self.identified(&id, registration),
                     _ => {
-                        chat.standing = standing;
+                        chat.stands(standing, now);
                         self.unsaved.insert(Kept::Chat(id));
                     }
                 }
@@ -309,7 +309,7 @@ impl Core {
                 registration.declared = declared;
                 chat.record_due = chat.state != ChatState::Incoming;
             }
-            chat.standing = standing;
+            chat.stands(standing, now);
             // While the identity stood against it, no request went out.
             chat.looked = None;
             self.unsaved.insert(Kept::Chat(id.clone()));
@@ -326,6 +326,7 @@ impl Core {
             // This identity may vouch for them.
             self.strangers.remove(user);
         }
+        let now = self.now();
         for id in self.with_peer(user) {
             let Some(chat) = self.chats.get_mut(&id) else {
                 continue;
@@ -337,7 +338,7 @@ impl Core {
             }
             let is_active = chat.state == ChatState::Active;
             let is_new = chat.go_by(registration.clone());
-            chat.standing = Standing::Proceed;
+            chat.stands(Standing::Proceed, now);
             self.unsaved.insert(Kept::Chat(id.clone()));
             if is_new && is_active {
                 self.deliver(&id, Delivery::note_confirmed);
@@ -357,11 +358,12 @@ impl Core {
     /// that the server has of the chat comes in from now on: what the syncs
     /// brought of it, this phone passed over.
     pub fn identified(&mut self, id: &ConversationId, registration: Registration) {
+        let now = self.now();
         let Some(chat) = self.chats.get_mut(id) else {
             return;
         };
         chat.go_by(registration);
-        chat.standing = Standing::Proceed;
+        chat.stands(Standing::Proceed, now);
         let is_heard = chat.state != ChatState::Incoming && !self.blocks.contains_key(&chat.peer);
         chat.gaps = is_heard.then(TimelineGap::whole_timeline).into_iter().collect();
         self.unsaved.insert(Kept::Chat(id.clone()));

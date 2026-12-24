@@ -53,8 +53,8 @@ abstract class UsirApp implements RustOpaqueInterface {
   /// The community directory.
   DirectoryApi directory();
 
-  /// The notices waiting for the user: the whole list first and on
-  /// every change.
+  /// The notices waiting for the user, the latest first: the whole list
+  /// first and on every change.
   Stream<List<Notice>> notices();
 
   /// Opens the core library. Fails if the data directory does not exist,
@@ -420,7 +420,8 @@ class NewPhone {
 
 /// Something that waits for the user. A community gives one notice of a
 /// kind, however many people or reports wait there: it stays until the last
-/// of them is dealt with.
+/// of them is dealt with. A private chat gives one at most. There are none
+/// while the account can only be read.
 class Notice {
   /// Opaque, stable identifier.
   final String id;
@@ -428,7 +429,8 @@ class Notice {
   /// What it is about.
   final NoticeKind kind;
 
-  /// The account, community or room it concerns; opaque.
+  /// The private chat (`ChatSummary::chat_id`), the community or the
+  /// announcement it concerns; opaque.
   final String subjectId;
 
   /// When the last thing arrived that it is about, milliseconds since the
@@ -459,7 +461,8 @@ class Notice {
 
 /// What a notice is about.
 enum NoticeKind {
-  /// Someone asks to start a private chat.
+  /// Someone asks to start a private chat (`ChatState::Incoming`). The
+  /// notice goes when the user has answered or has blocked them.
   dmRequest,
 
   /// Someone asks to join a community the account manages.
@@ -474,7 +477,10 @@ enum NoticeKind {
   /// (`Community::dismiss_report`).
   reportUnanswered,
 
-  /// The identity of a contact changed.
+  /// The identity of the peer of a private chat changed, and nothing is
+  /// sent there before the user has confirmed it
+  /// (`ChatAlert::IdentityChanged`). The other alerts of a chat give no
+  /// notice: the list of chats has them.
   identityChanged,
 
   /// An announcement of the server's operator.

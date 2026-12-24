@@ -29137,7 +29137,8 @@ class ConversationImpl extends RustOpaque implements Conversation {
   );
 
   /// The user has seen this message and everything before it. Nobody else
-  /// learns that.
+  /// learns that. A private chat takes it in as well when the account can
+  /// only be read.
   Future<void> markRead({required String messageId}) =>
       RustLib.instance.api.crateApiConversationConversationMarkRead(
         that: this,
@@ -30710,8 +30711,8 @@ class UsirAppImpl extends RustOpaque implements UsirApp {
   DirectoryApi directory() =>
       RustLib.instance.api.crateApiAppUsirAppDirectory(that: this);
 
-  /// The notices waiting for the user: the whole list first and on
-  /// every change.
+  /// The notices waiting for the user, the latest first: the whole list
+  /// first and on every change.
   Stream<List<Notice>> notices() =>
       RustLib.instance.api.crateApiAppUsirAppNotices(that: this);
 

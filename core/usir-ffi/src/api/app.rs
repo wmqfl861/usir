@@ -197,7 +197,8 @@ pub enum Connection {
 /// What a notice is about.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NoticeKind {
-    /// Someone asks to start a private chat.
+    /// Someone asks to start a private chat (`ChatState::Incoming`). The
+    /// notice goes when the user has answered or has blocked them.
     DmRequest,
     /// Someone asks to join a community the account manages.
     JoinRequest,
@@ -208,7 +209,10 @@ pub enum NoticeKind {
     /// (`SentReportState::Unanswered`). The notice goes with the report
     /// (`Community::dismiss_report`).
     ReportUnanswered,
-    /// The identity of a contact changed.
+    /// The identity of the peer of a private chat changed, and nothing is
+    /// sent there before the user has confirmed it
+    /// (`ChatAlert::IdentityChanged`). The other alerts of a chat give no
+    /// notice: the list of chats has them.
     IdentityChanged,
     /// An announcement of the server's operator.
     OperatorAnnouncement,
@@ -216,14 +220,16 @@ pub enum NoticeKind {
 
 /// Something that waits for the user. A community gives one notice of a
 /// kind, however many people or reports wait there: it stays until the last
-/// of them is dealt with.
+/// of them is dealt with. A private chat gives one at most. There are none
+/// while the account can only be read.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Notice {
     /// Opaque, stable identifier.
     pub id: String,
     /// What it is about.
     pub kind: NoticeKind,
-    /// The account, community or room it concerns; opaque.
+    /// The private chat (`ChatSummary::chat_id`), the community or the
+    /// announcement it concerns; opaque.
     pub subject_id: String,
     /// When the last thing arrived that it is about, milliseconds since the
     /// Unix epoch.
@@ -416,8 +422,8 @@ impl UsirApp {
         Ok(())
     }
 
-    /// The notices waiting for the user: the whole list first and on
-    /// every change.
+    /// The notices waiting for the user, the latest first: the whole list
+    /// first and on every change.
     pub fn notices(&self, sink: StreamSink<Vec<Notice>>) -> Result<(), UsirError> {
         self.core.subscribe_notices(sink);
         Ok(())

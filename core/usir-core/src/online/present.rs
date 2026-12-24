@@ -38,7 +38,8 @@ pub enum Present {
 pub struct Kept {
     /// The account.
     pub user_id: UserId,
-    /// Its archive. Only to be read.
+    /// Its archive. Only to be read; but where there is no login
+    /// ([`codes::NO_SESSION`]) it takes in what the user has seen.
     pub archive: Arc<SqlArchive>,
 }
 
@@ -195,7 +196,7 @@ pub(super) fn values<T: Clone + Send + Sync + 'static>(mut says: watch::Receiver
 
 /// Both in one: how they are once each has said it, and then whenever one of
 /// them says something else.
-pub(super) fn together<A, B>(one: BoxStream<'static, A>, other: BoxStream<'static, B>) -> BoxStream<'static, (A, B)>
+pub fn together<A, B>(one: BoxStream<'static, A>, other: BoxStream<'static, B>) -> BoxStream<'static, (A, B)>
 where
     A: Clone + Send + 'static,
     B: Clone + Send + 'static,

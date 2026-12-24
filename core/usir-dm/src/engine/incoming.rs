@@ -402,8 +402,8 @@ impl Core {
         chat.name = member.and_then(|member| member.display_name);
         chat.peer_policy = checked.policy;
         chat.requested.insert(checked.device);
-        chat.standing = standing;
         chat.checked = self.now();
+        chat.stands(standing, chat.checked);
         self.add(chat).await;
     }
 

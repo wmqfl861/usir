@@ -22,7 +22,8 @@ use futures::{FutureExt, StreamExt};
 use serde_json::{Map, Value, json};
 use usir_dm::delivery::{Delivery, DeliveryConfig, OutgoingState, OutgoingStatus, Path};
 use usir_dm::engine::{
-    BackupImport, Block, ChatState, Deps, LinkConfig, MessageProgress, OpenChat, Progress, Registered, StartChat,
+    BackupImport, Block, ChatAlert, ChatState, Deps, LinkConfig, MessageProgress, OpenChat, Progress, Registered,
+    StartChat,
 };
 use usir_dm::events::{self, Note, Request};
 use usir_dm::view::{self, ChatRow, ChatView};
@@ -1157,6 +1158,10 @@ impl Phone {
     /// The chats in it, by ID.
     pub fn chats(&self) -> Vec<ChatView> {
         let mut chats: Vec<_> = self.list().into_iter().map(|row| row.chat).collect();
+        for chat in &chats {
+            let is_changed = chat.alerts.contains(&ChatAlert::IdentityChanged);
+            assert_eq!(chat.identity_changed.is_some(), is_changed, "{chat:?}");
+        }
         chats.sort_by(|one, other| one.id.cmp(&other.id));
         chats
     }

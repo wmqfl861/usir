@@ -301,9 +301,12 @@ pub(crate) struct Chat {
     /// no [`Standing::Proceed`], and nothing goes out in it or comes in.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub registration: Option<Registration>,
-    /// The last word on the peer's identity.
+    /// The last word on the peer's identity ([`Chat::stands`]).
     #[serde(default)]
     pub standing: Standing,
+    /// Since when the user is asked about it ([`Standing::Ask`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asks_since: Option<Timestamp>,
     /// When the peer's identity was last checked.
     pub checked: Timestamp,
     /// Since when this phone sees that the peer is changing its identity.
@@ -419,6 +422,7 @@ impl Chat {
             request: Some(request),
             registration,
             standing,
+            asks_since: None,
             others: Vec::new(),
             server_blocked: false,
             requested: BTreeSet::new(),
@@ -561,6 +565,12 @@ impl Chat {
         is_new
     }
 
+    /// The peer's identity stands at `standing` now.
+    pub fn stands(&mut self, standing: Standing, now: Timestamp) {
+        self.asks_since = (standing == Standing::Ask).then_some(now);
+        self.standing = standing;
+    }
+
     /// Whether both this and what a backup has of the same chat know the
     /// peer, and it is not the same.
     pub fn is_with_another(&self, theirs: &Self) -> bool {
@@ -605,7 +615,8 @@ impl Chat {
                 }
                 // The backup knows whom this phone had to ask for.
                 None => {
-                    (self.peer, self.standing, self.others) = (theirs.peer, theirs.standing, theirs.others);
+                    (self.peer, self.others) = (theirs.peer, theirs.others);
+                    (self.standing, self.asks_since) = (theirs.standing, theirs.asks_since);
                     self.go_by(registration);
                 }
             }
@@ -890,8 +901,10 @@ mod tests {
 
     #[test]
     fn a_backup_says_who_the_peer_is_that_this_phone_would_ask_for() {
+        let asks_since = Some(Timestamp::from_millis(7));
         let theirs = Chat {
             standing: Standing::Ask,
+            asks_since,
             ..chat(ChatState::Active, registered("key", 1, false), 1)
         };
         let mut unknown = lost(ChatState::Active);
@@ -908,7 +921,8 @@ mod tests {
         for ours in [&mut unknown, &mut without_peer] {
             ours.take_in(theirs.clone());
             assert_eq!((&ours.peer, &ours.registration), (&theirs.peer, &theirs.registration));
-            assert_eq!((ours.standing, &ours.others), (Standing::Ask, &vec![]));
+            assert_eq!((ours.standing, ours.asks_since), (Standing::Ask, asks_since));
+            assert_eq!(ours.others, []);
             assert!(ours.record_due);
         }
         // A backup that does not know it either says nothing.

@@ -18,6 +18,9 @@
 //!   other (item 16).
 //! - A phone that logged in before the user picked the backup file gets what
 //!   it passed over from its server once more (item 3).
+//! - A new phone without a backup goes on with the chats, whose peers the
+//!   account has noted on its server, and the peer's phone finds it by itself
+//!   (items 3 and 18).
 //! - When the operator of one side's server puts a third account into the
 //!   room, both conversations say so and take in none of its messages (item
 //!   18).
@@ -35,6 +38,7 @@ use usir_dm::delivery::{DM_KEY, OutgoingState, OutgoingStatus, Path, RECORD_MODU
 use usir_dm::engine::{
     ACCEPT_NUDGES, BackupImport, ChatAlert, ChatState, Deps, Engine, LinkConfig, Progress, StartChat,
 };
+use usir_dm::events::PEER_RECORD;
 use usir_dm::view::{self, ChatView};
 use usir_p2p::MatrixSignaling;
 use usir_p2p::webrtc::{OwnRelay, WebRtcConnector};
@@ -60,14 +64,24 @@ const NOTE: &str = "It is Alice";
 /// What a conversation shows of a message that was taken back.
 const RECALLED: &str = "(taken back)";
 
+/// Runs a scenario. What its phones have open then they close in the
+/// background, which gives the relays the ports back: they have few, and keep
+/// those of a phone that just goes away for ten minutes.
+fn run(scenario: impl Future<Output = ()>) {
+    usir_testkit::block_on(async {
+        scenario.await;
+        DevClock.sleep(Duration::from_millis(500)).await;
+    });
+}
+
 #[test]
 fn two_open_apps_talk_past_both_servers() {
-    usir_testkit::block_on(async { talk_past_both_servers(Path::Direct).await });
+    run(async { talk_past_both_servers(Path::Direct).await });
 }
 
 #[test]
 fn two_open_apps_talk_through_the_relays_of_both_servers() {
-    usir_testkit::block_on(async { talk_past_both_servers(Path::Relayed).await });
+    run(async { talk_past_both_servers(Path::Relayed).await });
 }
 
 /// The path through relays comes of Bob, who hides his address from the
@@ -110,7 +124,7 @@ async fn talk_past_both_servers(path: Path) {
 
 #[test]
 fn what_the_user_allows_is_all_that_the_servers_get() {
-    usir_testkit::block_on(async {
+    run(async {
         let world = World::new();
         let alice = App::new(&world, &world.first).await;
         let bob = App::new(&world, &world.second).await;
@@ -148,7 +162,7 @@ fn what_the_user_allows_is_all_that_the_servers_get() {
 
 #[test]
 fn what_is_taken_back_is_gone_from_both_servers_and_the_other_phone() {
-    usir_testkit::block_on(async {
+    run(async {
         let world = World::new();
         let alice = App::new(&world, &world.first).await;
         let bob = App::new(&world, &world.second).await;
@@ -213,7 +227,7 @@ fn what_is_taken_back_is_gone_from_both_servers_and_the_other_phone() {
 
 #[test]
 fn a_request_that_is_taken_back_goes_away_on_the_other_server() {
-    usir_testkit::block_on(async {
+    run(async {
         let world = World::new();
         let alice = App::new(&world, &world.first).await;
         let bob = App::new(&world, &world.second).await;
@@ -237,7 +251,7 @@ fn a_request_that_is_taken_back_goes_away_on_the_other_server() {
 
 #[test]
 fn a_nudge_wakes_only_who_wants_it() {
-    usir_testkit::block_on(async {
+    run(async {
         let world = World::new();
         let alice = App::new(&world, &world.first).await;
         let bob = App::new(&world, &world.second).await;
@@ -260,7 +274,7 @@ fn a_nudge_wakes_only_who_wants_it() {
 #[test]
 fn both_conversations_tell_of_a_third_account() {
     let _turn = OPERATOR.lock().unwrap_or_else(PoisonError::into_inner);
-    usir_testkit::block_on(async {
+    run(async {
         let world = World::new();
         let alice = App::new(&world, &world.first).await;
         let bob = App::new(&world, &world.second).await;
@@ -316,7 +330,7 @@ fn both_conversations_tell_of_a_third_account() {
 /// server again.
 #[test]
 fn what_came_before_an_import_comes_from_the_server_again() {
-    usir_testkit::block_on(async {
+    run(async {
         let world = World::new();
         let alice = App::new(&world, &world.first).await;
         let bob = App::new(&world, &world.second).await;
@@ -327,15 +341,7 @@ fn what_came_before_an_import_comes_from_the_server_again() {
         let room_keys = alice.phone.matrix.export_room_keys().await.expect("the room keys");
         let room_keys = room_keys.collect().await;
 
-        let (old, recovery) = (alice.phone.clone(), alice.recovery.clone());
-        drop(alice);
-        let login = old.server.login_as(old.id.localpart().expect("a name")).await;
-        let new = world.device(&old.server, login.expect("log in again")).await;
-        new.matrix
-            .recover(&recovery)
-            .await
-            .expect("the identity of the account");
-        old.matrix.log_out().await.expect("log the old phone out");
+        let (new, recovery) = alice.moves(&world).await;
         bob.knows(&new).await;
         let id = bob.send(&chat, "to the new phone").await;
         bob.until_progress(&chat, &[Progress::Sent]).await;
@@ -356,6 +362,39 @@ fn what_came_before_an_import_comes_from_the_server_again() {
         assert_eq!(bob.delivered(&chat, &id).await, BTreeSet::from([Path::Server]));
         let id = alice.send(&chat, "from the new phone").await;
         assert_eq!(alice.delivered(&chat, &id).await, BTreeSet::from([Path::Server]));
+    });
+}
+
+/// Bob lost his phone, and has no file. With what opens his account the new
+/// one learns from the server which chats there are and who the others are.
+/// Alice's phone hears of it without being asked.
+#[test]
+fn a_new_phone_goes_on_with_nothing_but_what_the_server_has() {
+    run(async {
+        let world = World::new();
+        let alice = App::new(&world, &world.first).await;
+        let bob = App::new(&world, &world.second).await;
+        let chat = start_chat(&alice, &bob, false).await;
+        let id = alice.send(&chat, "to the old phone").await;
+        alice.delivered(&chat, &id).await;
+        bob.has_noted_the_peer(&chat).await;
+
+        let (new, recovery) = bob.moves(&world).await;
+        alice.knows(&new).await;
+        let bob = App::open(&world, new, recovery, MemoryArchive::new()).await;
+        let is_with_alice = |view: &ChatView| {
+            view.state == ChatState::Active && view.peer.as_ref() == Some(&alice.phone.id) && view.alerts.is_empty()
+        };
+        bob.until(&chat, "the chat with Alice", is_with_alice).await;
+        let id = alice.send(&chat, "to the new phone").await;
+        bob.shows(&chat, &["to the new phone"]).await;
+        // First it tries for a while whether what the old phone got opens.
+        assert_eq!(alice.delivered(&chat, &id).await, BTreeSet::from([Path::Server]));
+        let id = bob.send(&chat, "from the new phone").await;
+        assert_eq!(bob.delivered(&chat, &id).await, BTreeSet::from([Path::Server]));
+        assert_eq!(bob.texts(&chat).await, ["to the new phone", "from the new phone"]);
+        let all = [NOTE, "to the old phone", "to the new phone", "from the new phone"];
+        assert_eq!(alice.texts(&chat).await, all);
     });
 }
 
@@ -479,6 +518,37 @@ impl App {
             engine,
             online,
             background: [syncs, runs],
+        }
+    }
+
+    /// The user logs in on a new phone, with what opens the account, and the
+    /// old one is logged out.
+    async fn moves(self, world: &World) -> (Phone, RecoverySecret) {
+        let (old, recovery) = (self.phone.clone(), self.recovery.clone());
+        drop(self);
+        let login = old.server.login_as(old.id.localpart().expect("a name")).await;
+        let new = world.device(&old.server, login.expect("log in again")).await;
+        new.matrix
+            .recover(&recovery)
+            .await
+            .expect("the identity of the account");
+        old.matrix.log_out().await.expect("log the old phone out");
+        (new, recovery)
+    }
+
+    /// Waits until this side's server has what the phone notes about the peer
+    /// of a chat.
+    async fn has_noted_the_peer(&self, chat: &ConversationId) {
+        let (matrix, room) = (&self.phone.matrix, room_of(chat));
+        let deadline = DevClock.now().saturating_add(STEP);
+        while matrix
+            .room_account_data(&room, PEER_RECORD)
+            .await
+            .expect("the account data")
+            .is_none()
+        {
+            assert!(DevClock.now() < deadline, "{} waited {STEP:?}", self.phone.id);
+            DevClock.sleep(Duration::from_millis(50)).await;
         }
     }
 
