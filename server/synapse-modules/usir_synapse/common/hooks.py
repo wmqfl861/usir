@@ -16,6 +16,10 @@ set-up and fire them when the event happens.
   the space and deletes the rooms later. Returns once it is marked, because the rest takes
   minutes in a big community; an error in marking it reaches the caller. None of the three
   does anything about a community that is dissolved, or not of this server.
+- ``recover_community(space_id)``: WP10 is about to go by what the space of a community says
+  about its closing. If this server went back to a backup, WP2 first gets what it lost of the
+  community from the other servers in it. Returns once that is done or nobody answers, at
+  once if there is nothing to get; raises if they are still being asked after a minute.
 - ``community_dissolved(space_id)``: a community was dissolved by its owner or closed. For
   one of another server, ``retention`` says so in every purge round while this server's
   copy of the space is there: handlers must not mind hearing it again.
@@ -86,6 +90,7 @@ class Hooks:
         self.freeze_community = Hook("freeze_community")
         self.unfreeze_community = Hook("unfreeze_community")
         self.close_community = Hook("close_community")
+        self.recover_community = Hook("recover_community")
         self.admin_action = Hook("admin_action")
         self.community_dissolved = Notification("community_dissolved")
         self.listing_changed = Notification("listing_changed")

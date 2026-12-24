@@ -19,6 +19,12 @@ done. ``run`` sees to it every minute: it keeps those communities frozen, ends t
 whose time has come, and makes up for what an error or a restart cut short. A row goes
 only once the community's space shows that it is done.
 
+A server that went back to a backup may have closures in there that were taken back since.
+So their days count anew from the restore (``after-restore.sql`` of the deployment), and
+``run`` first has WP2 ask the other servers in the community what happened meanwhile
+(``hooks.recover_community``): if the space says then that the closing was taken back, it
+was. If nobody else is in there, or nobody answers, it is up to the operators to do so again.
+
 Which rooms are this server's communities comes from ``ctx.rooms`` (WP2's classifier
 answers for the spaces its reconciler keeps). A space this server knows that was created
 by an account of another server answers ``USIR_GOVERNANCE_NOT_LOCAL``: it can only be
@@ -113,6 +119,11 @@ def name_of(event: Any) -> str | None:
     if not isinstance(name, str) or not name.strip():
         return None
     return to_store(name[:NAME_MAX])
+
+
+def is_frozen(marker: Any) -> bool:
+    """Whether a space is frozen, by its event ``FROZEN``. It has none if it never was."""
+    return getattr(marker, "content", {}).get("frozen") is True
 
 
 def encode_cursor(ts: int, space_id: str) -> str:
@@ -355,17 +366,28 @@ class CommunitiesAdmin:
     async def run(self) -> None:
         """Every ``TASK_INTERVAL_MS``."""
         for space_id in await self.closures.space_ids():
+            try:
+                # That can take a minute: the operators need not wait for it.
+                await self._hooks.recover_community(space_id)
+            except Exception as e:
+                logger.warning("a community is not back from a restore yet: %s", type(e).__name__)
+                continue
             async with turn(self._lock):
                 closure = await self.closures.due(space_id, self._clock_ms())
                 if closure is not None:
-                    await self._see_to(closure)
+                    await self._see_to(closure, asked=False)
 
-    async def _see_to(self, closure: Closure) -> bool:
+    async def _see_to(self, closure: Closure, *, asked: bool = True) -> bool:
         """Have the community be as its closure says, and forget the closure once there is
         nothing left to do about it. False if the community is dissolved, by its owner or
-        because of this. What does not work now is up to the next round."""
+        because of this. What does not work now is up to the next round. ``asked``: an
+        operator wants that now, whatever happened before."""
         space_id = closure.space_id
         try:
+            if not asked and await self._taken_back(closure):
+                logger.info("a closing was taken back since the backup that was restored")
+                await self.closures.done(closure)
+                return True
             if closure.state == CLOSING:
                 await self._hooks.freeze_community(space_id, closure.dissolves_ts)
             elif closure.state == REOPENING:
@@ -380,10 +402,20 @@ class CommunitiesAdmin:
             logger.warning("%s a community did not work: %s", closure.state, type(e).__name__)
             return True
         over = (CREATE, "") not in state or (DISSOLVED, "") in state
-        frozen = getattr(state.get((FROZEN, "")), "content", {}).get("frozen") is True
-        if over or (closure.state == REOPENING and not frozen):
+        if over or (closure.state == REOPENING and not is_frozen(state.get((FROZEN, "")))):
             await self.closures.done(closure)
         return not over
+
+    async def _taken_back(self, closure: Closure) -> bool:
+        """Whether an operator took this closing back before. The closure went with that, so
+        it is from a backup, and what the space says about it is from another server."""
+        if closure.state != CLOSING:
+            return False
+        state = await self._api.get_room_state(closure.space_id, [(FROZEN, "")])
+        marker = state.get((FROZEN, ""))
+        if marker is None or is_frozen(marker):
+            return False
+        return bool(marker.origin_server_ts > closure.closed_ts)
 
     async def _space_of_another_server(self, room_id: str) -> bool:
         """A space this server has, created by an account of another server."""

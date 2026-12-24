@@ -52,3 +52,31 @@ ON CONFLICT DO NOTHING;
 -- (usir_synapse/community/recovery.py). The mark is the place in the stream of events, as
 -- moved ahead above: what is stored from now on lies behind it.
 UPDATE usir_community_spaces SET pending_since = -(SELECT last_value FROM events_stream_seq);
+
+-- What an operator set for a later day, and could take back until then, may have been taken
+-- back since the backup: nobody here knows that any more. If that day is over by now, it
+-- would happen as soon as Synapse has started, and what it deletes is gone for good. So the
+-- days count anew from now on, and the operator can take it back once more (README.md):
+-- - a community that is being closed, which is dissolved then
+--   (usir_synapse/governance/communities.py);
+-- - a shorter time for which something is kept (LOWER_WAIT_DAYS in
+--   usir_synapse/common/tunables.py), unless that had taken effect by the last event in the
+--   backup.
+-- A backup of an older version of the module has neither.
+DO $$
+DECLARE
+  now_ms CONSTANT bigint := extract(epoch FROM now()) * 1000;
+BEGIN
+  IF to_regclass('usir_governance_closures') IS NOT NULL THEN
+    UPDATE usir_governance_closures SET dissolves_ts = now_ms + dissolves_ts - closed_ts
+    WHERE state = 'closing';
+  END IF;
+  IF EXISTS (
+    SELECT FROM pg_attribute
+    WHERE attrelid = to_regclass('usir_common_tunables') AND attname = 'before_until_ts'
+  ) THEN
+    UPDATE usir_common_tunables SET before_until_ts = now_ms + 7 * 86400000
+    WHERE before_until_ts > (SELECT received_ts FROM events ORDER BY stream_ordering DESC LIMIT 1);
+  END IF;
+END
+$$;
