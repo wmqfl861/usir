@@ -282,6 +282,9 @@ paths:
     owner: wp9
   - pattern: core/usir-core/tests/devserver/quiet.rs
     owner: wp9
+  # The second group of adversarial tests of the direct chats needs the whole app.
+  - pattern: core/usir-core/tests/devserver/operator.rs
+    owner: wp5
   - pattern: core/spikes/
     owner: shared
     note: 第一阶段的验证原型，每个工作包用自己的子目录，G1 时清理
