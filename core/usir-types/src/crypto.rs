@@ -650,7 +650,12 @@ pub trait CryptoGateway: Send + Sync {
     /// Fails with `Unavailable` [`codes::KEY_ROTATION_UNDER_WAY`] while a key
     /// rotation pauses this device: it would store what the old secret
     /// opened. [`Self::store_cross_signing_keys`] stores the new keys.
-    async fn enable_recovery(&self, secret: &RecoverySecret) -> Result<()> {
+    ///
+    /// Answers the key itself, for the calls that follow: it opens what
+    /// `secret` opens, and a passphrase is slow, as every call derives the key
+    /// from it again. It is as secret as `secret` is: drop it after those
+    /// calls, and show it to nobody.
+    async fn enable_recovery(&self, secret: &RecoverySecret) -> Result<RecoveryKey> {
         let _ = secret;
         Err(UsirError::unsupported("enable_recovery"))
     }
@@ -1036,7 +1041,9 @@ pub trait CryptoGateway: Send + Sync {
     /// (C7 `identity.md`, "恢复"), as there never was one or the server does
     /// not show it. A new key holds nothing: step 5 of a key rotation comes
     /// next, from the reset of cross-signing on. Can be run again.
-    async fn create_default_recovery_key(&self, secret: &RecoverySecret) -> Result<()> {
+    ///
+    /// Answers the key itself, as [`Self::enable_recovery`] does.
+    async fn create_default_recovery_key(&self, secret: &RecoverySecret) -> Result<RecoveryKey> {
         let _ = secret;
         Err(UsirError::unsupported("create_default_recovery_key"))
     }

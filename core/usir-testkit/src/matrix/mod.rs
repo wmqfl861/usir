@@ -4122,7 +4122,7 @@ impl CryptoGateway for FakeMatrixClient {
         server.opens_recovery_key(&me, secret)
     }
 
-    async fn enable_recovery(&self, secret: &RecoverySecret) -> Result<()> {
+    async fn enable_recovery(&self, secret: &RecoverySecret) -> Result<RecoveryKey> {
         let mut server = self.server.lock();
         let (me, device) = self.me(&server)?;
         server.enable_recovery(&me, &device, secret)
@@ -4236,7 +4236,7 @@ impl CryptoGateway for FakeMatrixClient {
         server.set_default_recovery_key(&me, new)
     }
 
-    async fn create_default_recovery_key(&self, secret: &RecoverySecret) -> Result<()> {
+    async fn create_default_recovery_key(&self, secret: &RecoverySecret) -> Result<RecoveryKey> {
         let mut server = self.server.lock();
         let (me, _) = self.me(&server)?;
         server.create_default_recovery_key(&me, secret)

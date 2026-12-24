@@ -409,7 +409,7 @@ pub async fn paused_devices_hold_back_what_is_new(harness: &dyn MatrixHarness) {
     );
     let value = secret_bytes("a value");
     let refused = [
-        ("enable recovery", alice.crypto.enable_recovery(&new).await),
+        ("enable recovery", alice.crypto.enable_recovery(&new).await.map(drop)),
         (
             "change the secret",
             alice
@@ -435,7 +435,7 @@ pub async fn paused_devices_hold_back_what_is_new(harness: &dyn MatrixHarness) {
     let made = reset_cross_signing(harness, &alice).await;
     assert_sends_nothing(&alice, &room, "a message after the reset").await;
     for (what, result) in [
-        ("enable recovery", alice.crypto.enable_recovery(&new).await),
+        ("enable recovery", alice.crypto.enable_recovery(&new).await.map(drop)),
         (
             "change the secret",
             alice
@@ -916,6 +916,22 @@ pub async fn a_default_key_can_be_made_anew(harness: &dyn MatrixHarness) {
     assert_eq!(
         second.crypto.recover(&secret).await.expect("recover"),
         RecoveryOutcome::Complete
+    );
+
+    // One from a passphrase: what is stored with the key itself, the
+    // passphrase opens too.
+    let typed = passphrase("correct horse battery staple");
+    let made_into = crypto.create_default_recovery_key(&typed).await;
+    let made_into = RecoverySecret::Key(made_into.expect("a key from a passphrase"));
+    assert_ne!(default_key_id(harness, &alice).await, key_id, "another key");
+    crypto
+        .store_cross_signing_keys(&made_into, &made)
+        .await
+        .expect("store the keys once more");
+    let third = harness.new_device(&alice).await;
+    assert_eq!(
+        third.crypto.recover(&typed).await.expect("recover with the passphrase"),
+        RecoveryOutcome::WithoutKeyBackup
     );
 }
 

@@ -806,6 +806,28 @@ fn the_keys_of_messages_go_along() {
     });
 }
 
+/// Making a key from a password is slow by design, and the user waits for
+/// it: it happens once to look whether the new password opens the old
+/// identity, and once for the new one.
+#[test]
+fn the_new_password_is_made_into_a_key_once() {
+    let harness = RealIdentityHarness::new();
+    let setup = Setup::new(&harness);
+    block_on(async {
+        let before = with_everything(&setup, false, 1735).await;
+        harness.network.derivations();
+        let verified = verified(&setup, &before.phone, given(false)).await.unwrap();
+        assert_eq!(harness.network.derivations(), ["opens_recovery_key"]);
+        let finishing = before
+            .phone
+            .identity
+            .finish_reset(&verified.pending, &verified.credential);
+        finishing.await.unwrap();
+        assert_eq!(harness.network.derivations(), ["create_default_recovery_key"]);
+        has_started_over(&setup, &before.phone, &before, "with the key").await;
+    });
+}
+
 /// The user can start over as often as they like. An identity that the
 /// account gets first needs no second verification.
 #[test]
