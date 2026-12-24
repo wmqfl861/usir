@@ -357,6 +357,7 @@ macro_rules! matrix_conformance_tests {
             new_rooms_have_a_gap_back_to_their_beginning,
             gaps_keep_to_the_history_visibility,
             gaps_of_direct_chats_leave_third_accounts_out,
+            two_gaps_can_be_taken_as_one,
             refused_gaps_have_their_own_code,
             deleted_rooms_are_gone,
             deleted_messages_are_gone,

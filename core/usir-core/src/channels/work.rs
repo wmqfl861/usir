@@ -14,7 +14,7 @@ use usir_types::{ConversationId, MessageId, Result, RoomId, RoomKeyId, Timestamp
 
 use super::kept::{About, Here, Waiting};
 use super::stamp::stamp;
-use super::{Channel, Inner, counts_as_unread, places};
+use super::{Channel, Inner, counts_as_unread, messages, places};
 
 /// How many messages are read at a time to count them.
 const AT_ONCE: usize = 200;
@@ -104,7 +104,10 @@ impl<'a> Work<'a> {
 
     /// The first message of `window`.
     async fn first_of(&self, window: Window) -> Result<Option<MessageRecord>> {
-        Ok(self.inner.archive.messages(&self.id, window).await?.into_iter().next())
+        Ok(messages(&*self.inner.archive, &self.id, window)
+            .await?
+            .into_iter()
+            .next())
     }
 
     /// The last message of the channel.
@@ -501,10 +504,10 @@ impl<'a> Work<'a> {
             limit: AT_ONCE,
         };
         loop {
-            let messages = self.inner.archive.messages(&self.id, window).await?;
-            let seen = messages.iter().filter(is_seen).count();
+            let page = messages(&*self.inner.archive, &self.id, window).await?;
+            let seen = page.iter().filter(is_seen).count();
             left = left.saturating_sub(u32::try_from(seen).unwrap_or(u32::MAX));
-            window = match messages.last() {
+            window = match page.last() {
                 Some(last) if last.timestamp < place => Window::After {
                     anchor: last.id.clone(),
                     limit: AT_ONCE,

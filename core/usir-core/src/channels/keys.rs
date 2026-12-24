@@ -3,8 +3,6 @@
 //! Messages whose key comes later than they do, or of whose key it turns out
 //! later whose it is.
 
-use std::collections::BTreeSet;
-
 use usir_types::archive::{Doubt, MessageRecord, Unreadable};
 use usir_types::matrix::{EventEncryption, RoomEvent};
 use usir_types::{ConversationId, Result, RoomId, RoomKeyId};
@@ -14,33 +12,22 @@ use super::kept::Waiting;
 use super::work::{Work, is_message};
 
 impl Inner {
-    /// Looks at all messages again that wait for a key. It may have come while
-    /// the app was not there.
-    pub(super) async fn open_all(&self) -> Result<()> {
-        let waiting = Waiting::all(&*self.archive).await?;
-        let keys: BTreeSet<_> = waiting.into_iter().map(|waiting| (waiting.room, waiting.key)).collect();
-        let mut outcome = Ok(());
-        for (room, key) in keys {
-            // One that does not work must not hold up the others.
-            outcome = self.open(&room, &key).await.and(outcome);
-        }
-        outcome
-    }
-
-    /// Looks at the messages of `room` again that wait for `key`.
+    /// See [`super::Channels::open`].
     pub(super) async fn open(&self, room: &RoomId, key: &RoomKeyId) -> Result<()> {
-        if Waiting::for_key(&*self.archive, room, key).await?.is_empty() {
-            return Ok(());
-        }
         let Some(channel) = self.channel(room).await? else {
             return Ok(());
         };
+        // One that is taken in right now waits from the end of that on.
         let _writing = self.writing.lock().await;
+        let all_waiting = Waiting::for_key(&*self.archive, room, key).await?;
+        if all_waiting.is_empty() {
+            return Ok(());
+        }
         let id = ConversationId::of_channel(room);
         let mut work = Work::on(self, room, Some(channel)).await?;
         work.look_around().await?;
         let mut messages = Vec::new();
-        for waiting in Waiting::for_key(&*self.archive, room, key).await? {
+        for waiting in all_waiting {
             let message = self.archive.message(&id, &waiting.message).await?;
             match message.and_then(|message| Some((sealed(&message, room, key)?, message))) {
                 Some((event, message)) => messages.push((message, event, waiting)),

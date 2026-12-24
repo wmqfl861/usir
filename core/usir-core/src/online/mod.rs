@@ -7,11 +7,12 @@
 //! when another phone is taking the account over.
 //!
 //! For each login it makes the modules that work for it ([`Modules`]): who
-//! the account is, the direct chats, the communities. They get what the syncs
-//! bring.
+//! the account is, the direct chats, the communities and the messages in
+//! their channels. They get what the syncs bring.
 //!
 //! `docs/adr/0028-sync-loop.md` has the reasons.
 
+mod channels;
 mod communities;
 mod modules;
 mod new_phone;

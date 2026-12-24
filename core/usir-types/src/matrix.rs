@@ -1367,6 +1367,15 @@ pub trait MatrixGateway: Send + Sync {
         Err(UsirError::unsupported("fill_gap"))
     }
 
+    /// One gap in place of two in the same room, `earlier` and `later`, for
+    /// whoever has nothing to show between them: it stands for what is
+    /// missing at both and for the events between them, which come once
+    /// more. `None` for a text that is no gap.
+    fn join_gaps(&self, earlier: &TimelineGap, later: &TimelineGap) -> Option<TimelineGap> {
+        let _ = (earlier, later);
+        None
+    }
+
     /// The creation of `room`, as the ID of the room proves it: which
     /// account created it, with which content. No server can tell another
     /// story about an existing room, but a server can make up a room that

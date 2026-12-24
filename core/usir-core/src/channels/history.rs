@@ -14,7 +14,7 @@ use super::arrivals::{begins_with_nothing, just_before};
 use super::work::{
     Entry, Next, Work, is_creation, is_join_of, is_message, is_proven, says_encrypted, turns_encryption_on,
 };
-use super::{Channel, Inner, Start};
+use super::{Channel, Inner, Start, messages};
 
 /// How many events the first request asks for. Each further one asks for twice
 /// as many, up to [`LARGEST_PAGE`]: where thousands of members have come one
@@ -87,7 +87,7 @@ impl Inner {
             anchor: gap.clone(),
             limit: OLD_ENOUGH,
         };
-        let behind = self.archive.messages(&id, behind).await?;
+        let behind = messages(&*self.archive, &id, behind).await?;
         if is_too_old(behind.iter().map(MessageRecord::sent_at), kept_from) {
             self.give_up(room, gap).await?;
             return Ok(Page::Done);
@@ -121,7 +121,7 @@ impl Inner {
             anchor: message.clone(),
             limit: 1,
         };
-        Ok(self.archive.messages(conversation, before).await?.is_empty())
+        Ok(messages(&*self.archive, conversation, before).await?.is_empty())
     }
 
     /// The server does not have what is missing at `gap` any more.
@@ -194,9 +194,9 @@ impl Inner {
     async fn gap_behind(&self, conversation: &ConversationId, time: Timestamp) -> Result<Option<MessageId>> {
         let windows = [(just_before(time), NEAR), (Timestamp::from_millis(i64::MIN), 1)];
         for (position, limit) in windows {
-            let messages = Window::Since { position, limit };
-            let messages = self.archive.messages(conversation, messages).await?;
-            let gap = messages.into_iter().find(|message| message.marks().gap.is_some());
+            let near = Window::Since { position, limit };
+            let near = messages(&*self.archive, conversation, near).await?;
+            let gap = near.into_iter().find(|message| message.marks().gap.is_some());
             if let Some(gap) = gap {
                 return Ok(Some(gap.id));
             }
@@ -221,7 +221,7 @@ impl Work<'_> {
         if is_too_old(events.iter().map(|event| event.origin_server_ts), kept_from) {
             let is_kept = |event: &&RoomEvent| Some(event.origin_server_ts) >= kept_from;
             events.drain(..events.iter().position(is_kept).unwrap_or(events.len()));
-            left = None;
+            (left, start) = (None, Some(Start::Deleted));
         }
 
         // What was before the account came is not for it, unless it has the
@@ -276,10 +276,11 @@ impl Work<'_> {
             Some(left) => self.put_gap(gap.id.clone(), left, places.first().copied().unwrap_or(gap.timestamp)),
             None => self.delete(&gap.id),
         }
-        if left.is_none() && ahead.is_none() {
-            let begins = events.iter().any(|event| is_creation(event));
-            let reached = if begins { Start::Beginning } else { Start::Deleted };
-            self.about.start = start.or(Some(reached));
+        let begins = events.iter().any(|event| is_creation(event));
+        if left.is_none() && (ahead.is_none() || begins) {
+            // Without any reason it ends where this phone had been before.
+            let reached = if begins { Some(Start::Beginning) } else { start };
+            self.about.start = reached.or(self.about.start).or(Some(Start::Deleted));
         }
 
         // Before one that turned it on, messages were not encrypted.

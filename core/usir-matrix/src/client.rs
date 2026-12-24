@@ -1709,6 +1709,10 @@ impl MatrixGateway for MatrixClient {
         Ok(GapPage { events, left })
     }
 
+    fn join_gaps(&self, earlier: &TimelineGap, later: &TimelineGap) -> Option<TimelineGap> {
+        Some(Gap::from_text(earlier)?.up_to(Gap::from_text(later)?).to_text())
+    }
+
     async fn members(&self, room: &RoomId) -> Result<Vec<Member>> {
         let room = self.room(room)?;
         self.member_list(&room).await

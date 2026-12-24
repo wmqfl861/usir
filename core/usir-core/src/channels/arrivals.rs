@@ -13,11 +13,11 @@ use super::work::{
     Entry, Next, Work, is_creation, is_join_of, is_member_event, is_message, is_proven, says_encrypted,
     turns_encryption_on,
 };
-use super::{Inner, Start};
+use super::{Inner, Start, messages};
 
-/// What `items` of a sync bring of one room.
-pub(super) struct News<'a> {
-    pub(super) room: &'a RoomId,
+/// What a sync brings of one room.
+pub(crate) struct News<'a> {
+    room: &'a RoomId,
     stretches: Vec<Stretch<'a>>,
     /// The server has deleted the room.
     is_gone: bool,
@@ -34,7 +34,7 @@ struct Stretch<'a> {
 
 impl<'a> News<'a> {
     /// Those of each room that `items` say something about, in order.
-    pub(super) fn of(items: &'a [SyncItem]) -> Vec<Self> {
+    pub(crate) fn of(items: &'a [SyncItem]) -> Vec<Self> {
         let (mut all, mut places) = (Vec::<Self>::new(), HashMap::new());
         for item in items {
             let room = match item {
@@ -75,8 +75,8 @@ impl<'a> News<'a> {
 
     /// Whether `me` is not in the room any more.
     fn is_over_for(&self, me: &UserId) -> bool {
-        let events = self.stretches.iter().flat_map(|s| s.timeline.iter().chain(&s.state));
-        let last = events.filter(|event| is_member_event(event, me)).last();
+        let mut events = self.stretches.iter().flat_map(|s| s.timeline.iter().chain(&s.state));
+        let last = events.rfind(|event| is_member_event(event, me));
         let has_left = last.is_some_and(|event| event.content["membership"] != "join");
         self.is_gone || has_left
     }
@@ -117,7 +117,7 @@ impl Inner {
         if self.archive.unread(&id).await? == 0 {
             return Ok(());
         }
-        let last = self.archive.messages(&id, Window::Latest { limit: 1 }).await?;
+        let last = messages(&*self.archive, &id, Window::Latest { limit: 1 }).await?;
         let mut about = About::of(&conversation);
         about.read = about.read.max(last.first().map(|message| message.timestamp));
         let changes = vec![
@@ -168,16 +168,18 @@ impl Work<'_> {
         let first = events.iter().position(|event| is_message(event));
         let is_connected = first.is_some_and(|at| known[at].as_ref().is_some_and(is_proven));
         let gap = stretch.gap.filter(|_| cut.is_none() && !is_connected);
+        let mut gap = gap.map(|gap| (MessageId::new(format!("gap/{gap}")), gap.clone()));
 
         // Two gaps with nothing between them are one.
         let mut last = self.last().await?;
-        let mut gap_id = gap.map(|gap| MessageId::new(format!("gap/{gap}")));
-        if gap.is_some()
+        if let Some((_, later)) = &gap
             && known.iter().all(Option::is_none)
-            && let Some(other) = last.take_if(|last| last.marks().gap.is_some())
+            && let Some(other) = &last
+            && let Some(earlier) = other.marks().gap
+            && let Some(both) = self.inner.matrix.join_gaps(&earlier, later)
         {
+            gap = Some((other.id.clone(), both));
             last = self.ahead_of(&other.id).await?;
-            gap_id = Some(other.id);
         }
 
         let now = self.inner.clock.now();
@@ -219,8 +221,8 @@ impl Work<'_> {
             self.about.read = Some(had.unwrap_or(came));
         }
 
-        if let (Some(gap), Some(id)) = (gap, gap_id) {
-            self.put_gap(id, gap, first_place);
+        if let Some((id, gap)) = gap {
+            self.put_gap(id, &gap, first_place);
         } else if last.is_none() {
             let begins = events.iter().any(|event| is_creation(event));
             let reached = if begins { Start::Beginning } else { Start::Deleted };

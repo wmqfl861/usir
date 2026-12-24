@@ -25,10 +25,10 @@ mod keys;
 mod places;
 mod stamp;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 mod work;
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use futures::stream::{self, BoxStream, StreamExt};
@@ -38,16 +38,16 @@ use tokio::sync::watch;
 use usir_community::events::{ChannelKind, parse_origin};
 use usir_community::view::SinceJoinedReason;
 use usir_types::archive::{MessageRecord, Window};
-use usir_types::matrix::{SyncItem, codes};
+use usir_types::matrix::codes;
 use usir_types::room_creation::RoomCreation;
 use usir_types::server_api::ServerInfo;
 use usir_types::{
-    Archive, Clock, ConversationId, DeviceId, EventId, MatrixGateway, MessageId, Result, RoomId, RoomKeyId, Timestamp,
-    UserId, UsirError,
+    Archive, Clock, ConversationId, DeviceId, ErrorKind, EventId, MatrixGateway, MessageId, Result, RoomId, RoomKeyId,
+    Timestamp, UserId, UsirError,
 };
 
-use self::arrivals::News;
-use self::kept::About;
+pub(crate) use self::arrivals::News;
+use self::kept::{About, Waiting};
 use self::work::Work;
 
 /// The messages of the channels that the account is in. A clone is the same.
@@ -124,6 +124,9 @@ pub enum OutgoingState {
     Waiting,
     /// It did not go, and does not before [`Channels::send_again`].
     Failed(UsirError),
+    /// It came with a backup in which it had not gone yet: it goes with
+    /// [`Channels::send_again`] if the user wants that.
+    FromBackup,
 }
 
 impl Channels {
@@ -146,6 +149,41 @@ impl Channels {
             rooms: Mutex::default(),
         };
         Self { inner: Arc::new(inner) }
+    }
+
+    /// Whether this device has not taken in its first sync yet. That one
+    /// brings all rooms of the account, and nobody needs to be told of what is
+    /// in them.
+    pub(crate) async fn is_new(&self) -> Result<bool> {
+        let begun = kept::has_begun(&*self.inner.archive, &self.inner.device).await?;
+        Ok(!begun)
+    }
+
+    /// This device has taken in its first sync.
+    pub(crate) async fn has_begun(&self) -> Result<()> {
+        let begun = kept::begun(&self.inner.device)?;
+        self.inner.archive.commit(vec![begun]).await?;
+        Ok(())
+    }
+
+    /// Takes in what a sync brings of a room, if that is a channel; it can
+    /// come more than once. `is_first` says that it is the first sync of this
+    /// device ([`Self::is_new`]).
+    pub(crate) async fn take(&self, news: &News<'_>, is_first: bool) -> Result<()> {
+        self.inner.take(news, is_first).await
+    }
+
+    /// The keys that messages wait for, each with its room.
+    pub(crate) async fn waiting(&self) -> Result<Vec<(RoomId, RoomKeyId)>> {
+        let waiting = Waiting::all(&*self.inner.archive).await?;
+        let keys: BTreeSet<_> = waiting.into_iter().map(|waiting| (waiting.room, waiting.key)).collect();
+        Ok(keys.into_iter().collect())
+    }
+
+    /// Looks at the messages of `room` again that wait for `key`, which has
+    /// come or says more by now.
+    pub(crate) async fn open(&self, room: &RoomId, key: &RoomKeyId) -> Result<()> {
+        self.inner.open(room, key).await
     }
 
     /// Asks the server for what comes before the first message of a channel.
@@ -343,7 +381,16 @@ async fn first_of(archive: &dyn Archive, conversation: &ConversationId) -> Resul
         position: Timestamp::from_millis(i64::MIN),
         limit: 1,
     };
-    Ok(archive.messages(conversation, first).await?.into_iter().next())
+    Ok(messages(archive, conversation, first).await?.into_iter().next())
+}
+
+/// The messages in `window`; none when the archive does not have the
+/// conversation, or not the anchor any more.
+async fn messages(archive: &dyn Archive, conversation: &ConversationId, window: Window) -> Result<Vec<MessageRecord>> {
+    match archive.messages(conversation, window).await {
+        Err(e) if e.kind == ErrorKind::NotFound => Ok(Vec::new()),
+        messages => messages,
+    }
 }
 
 /// Whether the unread count of a channel has `message` for the account `me`,

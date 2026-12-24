@@ -316,11 +316,16 @@ async fn two_accounts_chat_with_each_other() {
 
 impl App {
     pub(super) async fn create_community(&self) -> CommunityRef {
+        self.create_community_for(JoinMode::Open).await
+    }
+
+    /// Creates one that others come into as `join_mode` says.
+    pub(super) async fn create_community_for(&self, join_mode: JoinMode) -> CommunityRef {
         let new = NewCommunity {
             name: "Book club".to_owned(),
             description: None,
             avatar: None,
-            join_mode: JoinMode::Open,
+            join_mode,
             retention_days: None,
         };
         let created = self.online.with(|modules| async move {

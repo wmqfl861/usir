@@ -179,6 +179,14 @@ impl Gap {
         Self::from_json(&serde_json::from_str(text.as_str()).ok()?)
     }
 
+    /// Everything from the beginning of this one to the end of `later`.
+    pub(crate) fn up_to(self, later: Self) -> Self {
+        Self {
+            from: later.from,
+            to: self.to,
+        }
+    }
+
     fn to_json(&self) -> Value {
         json!({ "from": self.from, "to": self.to })
     }

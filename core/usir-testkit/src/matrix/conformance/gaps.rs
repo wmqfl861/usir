@@ -200,6 +200,36 @@ pub async fn gaps_of_direct_chats_leave_third_accounts_out(harness: &dyn MatrixH
     assert_eq!(messages, sent.iter().collect::<Vec<_>>());
 }
 
+/// Whoever has nothing to show between two gaps can take them as one, which
+/// brings what is missing at both, and what came between them once more.
+pub async fn two_gaps_can_be_taken_as_one(harness: &dyn MatrixHarness) {
+    let alice = harness.new_account().await;
+    let bob = harness.new_account().await;
+    let room = plain_room(&alice, Vec::new()).await;
+    invite_and_join(harness, &alice, &bob, &room).await;
+    let mut set = topics(&alice, &room, 1).await;
+    sees(harness, &bob, &set[0]).await;
+
+    // Bob is offline, comes back for one sync, and is offline again.
+    let (mut gaps, mut latest) = (Vec::new(), Vec::new());
+    for _ in 0..2 {
+        set.extend(topics(&alice, &room, 13).await);
+        let last = set.last().expect("the topics");
+        let items = first_items_up_to(harness, &bob, &room, (&alice, last)).await;
+        gaps.push(gap_in(&items, &room).expect("events are missing"));
+        latest = timeline_of(&items, &room);
+    }
+    let both = bob.matrix.join_gaps(&gaps[0], &gaps[1]).expect("they are gaps");
+    let mut events = filled(&bob, &room, both, 7).await;
+    events.extend(latest);
+    assert_eq!(topics_in(&events), set[1..].iter().collect::<Vec<_>>());
+
+    let text = TimelineGap::new("gap");
+    for (earlier, later) in [(&text, &gaps[1]), (&gaps[0], &text)] {
+        assert_eq!(bob.matrix.join_gaps(earlier, later), None);
+    }
+}
+
 /// A gap that the server does not take any more has an error of its own,
 /// unlike a room this device does not know and a text that is no gap.
 pub async fn refused_gaps_have_their_own_code(harness: &dyn MatrixHarness) {

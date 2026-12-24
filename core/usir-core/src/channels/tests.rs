@@ -1,1 +1,457 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 
+//! Phones of the members of a community on a fake server. What Synapse shows
+//! and the fake does not, the tests show a phone themselves
+//! ([`Community::event`]).
+
+mod gaps;
+mod joins;
+mod keys;
+
+use std::time::Duration;
+
+use serde_json::json;
+use usir_testkit::archive::MemoryArchive;
+use usir_testkit::clock::ManualClock;
+use usir_testkit::matrix::{FakeMatrix, FakeMatrixClient};
+use usir_testkit::server_api::FakeServer;
+use usir_types::archive::{ConversationKind, ConversationRecord, Mutation};
+use usir_types::crypto::MasterKey;
+use usir_types::matrix::{CreateRoom, EventEncryption, KeyRule, RoomEvent, StateEvent, SyncItem};
+use usir_types::server_api::ServerRetention;
+use usir_types::{CryptoGateway, ServerApi};
+
+use super::*;
+
+const SERVER: &str = "hs1.usir.test";
+const SECOND: Duration = Duration::from_secs(1);
+const DAY: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// How long the server keeps the messages of a chat channel, in days.
+const KEPT: u32 = 90;
+
+fn user(name: &str) -> UserId {
+    UserId::new(format!("@{name}:{SERVER}"))
+}
+
+/// A community with one channel.
+struct Community {
+    clock: Arc<ManualClock>,
+    server: FakeMatrix,
+    service: FakeMatrixClient,
+    info: ServerInfo,
+    space: RoomId,
+    room: RoomId,
+    rule: KeyRule,
+}
+
+impl Community {
+    /// Its channel is there to chat, and encrypted or not.
+    async fn new(encrypted: bool) -> Self {
+        Self::with(encrypted, "chat", Vec::new()).await
+    }
+
+    /// Its channel is of that kind, and has `state` from the beginning.
+    async fn with(encrypted: bool, kind: &str, state: Vec<StateEvent>) -> Self {
+        let clock = Arc::new(ManualClock::default());
+        let server = FakeMatrix::with_clock(SERVER, clock.clone());
+        let modules = FakeServer::new(&server);
+        let mut info = modules.api(None).server_info().await.unwrap();
+        info.retention = ServerRetention {
+            community_days_default: Some(KEPT),
+            community_days_max: Some(365),
+            ..ServerRetention::default()
+        };
+        let service = server.logged_in_client("usir-service").await;
+        let room_as = |origin: Value, encrypted, state| CreateRoom {
+            encrypted,
+            initial_state: state,
+            creation_content: [("org.usir.origin".to_owned(), origin)].into_iter().collect(),
+            ..CreateRoom::default()
+        };
+        let origin = json!({ "v": 1, "encrypted": encrypted });
+        let space = service.create_room(room_as(origin, false, Vec::new())).await.unwrap();
+        let origin = json!({ "v": 1, "space_id": space, "key": "general", "kind": kind, "encrypted": encrypted });
+        let room = service.create_room(room_as(origin, encrypted, state)).await.unwrap();
+        let rule = match encrypted {
+            true => KeyRule::Community { space: space.clone() },
+            false => KeyRule::Unencrypted,
+        };
+        Self {
+            clock,
+            server,
+            service,
+            info,
+            space,
+            room,
+            rule,
+        }
+    }
+
+    /// The server puts `name` into the community, whom nobody has invited.
+    fn let_in(&self, name: &str) {
+        self.clock.advance(SECOND);
+        // There is an account from the first login token on.
+        self.server.login_token(name);
+        for room in [&self.space, &self.room] {
+            self.server.force_join(room, &user(name)).unwrap();
+        }
+    }
+
+    /// Another phone of `name`, which has not synced yet.
+    async fn phone(&self, name: &str) -> Phone {
+        let matrix = self.server.logged_in_client(name).await;
+        let device = matrix.session().unwrap().device_id;
+        let archive = Arc::new(MemoryArchive::new());
+        let parts = Parts {
+            matrix: Arc::new(matrix.clone()),
+            archive: archive.clone(),
+            clock: self.clock.clone(),
+            server: watch::channel(Some(self.info.clone())).1,
+        };
+        Phone {
+            me: user(name),
+            room: self.room.clone(),
+            rule: self.rule.clone(),
+            clock: self.clock.clone(),
+            matrix,
+            archive,
+            channels: Channels::new(parts, user(name), device),
+        }
+    }
+
+    /// The first phone of `name`, who comes into the community now.
+    async fn member(&self, name: &str) -> Phone {
+        let phone = self.phone(name).await;
+        phone.matrix.bootstrap_cross_signing().await.unwrap();
+        phone.sync().await;
+        self.let_in(name);
+        phone.sync().await;
+        phone
+    }
+
+    /// An event in the channel, one second after the last one, which no phone
+    /// has sent.
+    fn event(&self, id: &str, sender: &str, event_type: &str, content: Value) -> RoomEvent {
+        self.clock.advance(SECOND);
+        RoomEvent {
+            room_id: self.room.clone(),
+            event_id: EventId::new(format!("${id}")),
+            sender: user(sender),
+            event_type: event_type.to_owned(),
+            state_key: None,
+            origin_server_ts: self.clock.now(),
+            content,
+            encryption: EventEncryption::Plain,
+            replaces: None,
+        }
+    }
+
+    /// A message that says its own ID.
+    fn text(&self, id: &str, sender: &str) -> RoomEvent {
+        self.event(id, sender, "m.room.message", text(id))
+    }
+}
+
+fn text(body: &str) -> Value {
+    json!({ "msgtype": "m.text", "body": body })
+}
+
+/// A phone of a member, with the messages of the channel.
+struct Phone {
+    me: UserId,
+    room: RoomId,
+    rule: KeyRule,
+    clock: Arc<ManualClock>,
+    matrix: FakeMatrixClient,
+    archive: Arc<MemoryArchive>,
+    channels: Channels,
+}
+
+impl Phone {
+    async fn sync(&self) {
+        let items = self.matrix.sync_once(Duration::ZERO).await.unwrap();
+        self.hear(&items).await;
+        // The engine of the communities does that.
+        if self.matrix.key_rule(&self.room).as_ref() != Some(&self.rule) {
+            let _ = self.matrix.set_key_rule(&self.room, self.rule.clone()).await;
+        }
+    }
+
+    /// Takes in `items` as those of one sync.
+    async fn hear(&self, items: &[SyncItem]) {
+        let is_first = self.channels.is_new().await.unwrap();
+        for news in News::of(items) {
+            self.channels.take(&news, is_first).await.unwrap();
+        }
+        if is_first {
+            self.channels.has_begun().await.unwrap();
+        }
+    }
+
+    /// Hears of `events` in the timeline of the channel, with nothing missing
+    /// before them.
+    async fn hear_of(&self, events: &[&RoomEvent]) {
+        let items: Vec<_> = events
+            .iter()
+            .map(|event| SyncItem::Timeline((*event).clone()))
+            .collect();
+        self.hear(&items).await;
+    }
+
+    async fn sends(&self, content: Value) -> EventId {
+        self.clock.advance(SECOND);
+        let sent = self.matrix.send_message(&self.room, "m.room.message", content);
+        sent.await.unwrap()
+    }
+
+    async fn says(&self, body: &str) -> EventId {
+        self.sends(text(body)).await
+    }
+
+    fn conversation(&self) -> ConversationId {
+        ConversationId::of_channel(&self.room)
+    }
+
+    async fn messages(&self) -> Vec<MessageRecord> {
+        let all = Window::Since {
+            position: Timestamp::from_millis(i64::MIN),
+            limit: 10_000,
+        };
+        let messages = self.archive.messages(&self.conversation(), all).await;
+        messages.unwrap_or_default()
+    }
+
+    /// How the channel stands: its messages in words, how many of them are
+    /// unread, and why there are no older ones.
+    async fn stands(&self) -> Stand {
+        let shown = self.messages().await.iter().map(in_words).collect();
+        let unread = self.archive.unread(&self.conversation()).await.unwrap_or_default();
+        (shown, unread, start(&*self.archive, &self.room).await.unwrap())
+    }
+
+    /// The first gap after the message that says `body`.
+    async fn gap_after(&self, body: &str) -> MessageId {
+        let messages = self.messages().await;
+        let mut after = messages.iter().skip_while(|message| message.content["body"] != body);
+        let gap = after.find(|message| message.marks().gap.is_some());
+        gap.expect("there is a gap").id.clone()
+    }
+
+    async fn marks_read(&self, event: &EventId) {
+        let message = MessageId::of_event(event);
+        self.channels.mark_read(&self.room, &message).await.unwrap();
+    }
+}
+
+type Stand = (Vec<String>, u32, Option<Start>);
+
+fn stand(messages: &[&str], unread: u32, start: Option<Start>) -> Stand {
+    let messages = messages.iter().map(|&message| message.to_owned()).collect();
+    (messages, unread, start)
+}
+
+/// What `message` says, and what this phone thinks of that; "…" for a gap.
+pub(crate) fn in_words(message: &MessageRecord) -> String {
+    let marks = message.marks();
+    let what = match (marks.gap, message.recalled_by(), marks.unreadable) {
+        (Some(_), ..) => "…".to_owned(),
+        (_, Some(by), _) => format!("recalled by {by:?}"),
+        (_, _, Some(why)) => format!("{why:?}"),
+        _ => message.content["body"].as_str().unwrap().to_owned(),
+    };
+    match marks.doubt {
+        Some(doubt) => format!("{what}, {doubt:?}"),
+        None => what,
+    }
+}
+
+#[tokio::test]
+async fn the_unread_messages_are_counted() {
+    let community = Community::new(false).await;
+    let (alice, bob) = (community.member("alice").await, community.member("bob").await);
+    let mut said = Vec::new();
+    for body in ["one", "two", "three"] {
+        said.push(bob.says(body).await);
+    }
+    alice.sync().await;
+    assert_eq!(alice.stands().await, stand(&["…", "one", "two", "three"], 3, None));
+
+    alice.marks_read(&said[1]).await;
+    assert_eq!(alice.stands().await.1, 1);
+    // She scrolls up again.
+    alice.marks_read(&said[0]).await;
+    assert_eq!(alice.stands().await.1, 1);
+    let nowhere = MessageId::new("$nowhere");
+    let refused = alice.channels.mark_read(&alice.room, &nowhere).await.unwrap_err();
+    assert_eq!(refused.kind, ErrorKind::NotFound);
+
+    // Whoever answers has read what came before that.
+    let tablet = community.phone("alice").await;
+    tablet.sync().await;
+    bob.says("four").await;
+    tablet.says("five").await;
+    bob.says("six").await;
+    alice.sync().await;
+    let all = ["…", "one", "two", "three", "four", "five", "six"];
+    assert_eq!(alice.stands().await, stand(&all, 1, None));
+    bob.sync().await;
+    assert_eq!(bob.stands().await.1, 0);
+}
+
+#[tokio::test]
+async fn a_message_that_is_taken_back_says_nothing_any_more() {
+    let levels = json!({ "users": { user("carol").as_str(): 50 }, "users_default": 0 });
+    let levels = StateEvent::new("m.room.power_levels", levels);
+    let community = Community::with(false, "chat", vec![levels]).await;
+    let (alice, bob) = (community.member("alice").await, community.member("bob").await);
+    let carol = community.member("carol").await;
+    let (oops, spam, abuse) = (bob.says("oops").await, bob.says("spam").await, bob.says("abuse").await);
+    bob.says("well").await;
+    alice.sync().await;
+    assert_eq!(alice.stands().await.1, 4);
+    alice.marks_read(&oops).await;
+
+    bob.matrix.redact(&community.room, &oops).await.unwrap();
+    carol.matrix.redact(&community.room, &spam).await.unwrap();
+    community.service.redact(&community.room, &abuse).await.unwrap();
+    alice.sync().await;
+    let now = [
+        "…",
+        "recalled by Sender",
+        "recalled by Admin",
+        "recalled by Operator",
+        "well",
+    ];
+    assert_eq!(alice.stands().await, stand(&now, 1, None));
+
+    // In the same sync, and then once more.
+    let sorry = community.text("sorry", "bob");
+    let recall = json!({ "redacts": sorry.event_id });
+    let recall = community.event("recall", "bob", "m.room.redaction", recall);
+    alice.hear_of(&[&sorry, &recall]).await;
+    alice.hear_of(&[&sorry, &recall]).await;
+    alice.hear_of(&[&sorry]).await;
+    let now = [&now[..], &["recalled by Sender"]].concat();
+    assert_eq!(alice.stands().await, stand(&now, 1, None));
+}
+
+#[tokio::test]
+async fn a_sync_that_comes_again_changes_nothing() {
+    let community = Community::new(false).await;
+    let (alice, bob) = (community.phone("alice").await, community.member("bob").await);
+    alice.sync().await;
+    community.let_in("alice");
+    let items = alice.matrix.sync_once(Duration::ZERO).await.unwrap();
+    for _ in 0..2 {
+        alice.hear(&items).await;
+        assert_eq!(alice.stands().await, stand(&["…"], 0, None));
+    }
+    for body in 1..=15 {
+        bob.says(&body.to_string()).await;
+    }
+    let items = alice.matrix.sync_once(Duration::ZERO).await.unwrap();
+    for _ in 0..2 {
+        alice.hear(&items).await;
+        let shown = ["…", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15"];
+        assert_eq!(alice.stands().await, stand(&shown, 10, None));
+    }
+}
+
+#[tokio::test]
+async fn nothing_is_unread_in_a_channel_that_the_account_is_not_in() {
+    let community = Community::new(false).await;
+    let bob = community.member("bob").await;
+    let (alice, carol) = (community.member("alice").await, community.member("carol").await);
+    bob.says("hello").await;
+    alice.sync().await;
+    carol.sync().await;
+    assert_eq!(alice.stands().await, stand(&["…", "hello"], 1, None));
+
+    alice.matrix.leave(&community.room).await.unwrap();
+    alice.sync().await;
+    assert_eq!(alice.stands().await, stand(&["…", "hello"], 0, None));
+
+    // Nobody tells whoever was in there when the community is dissolved.
+    community.server.delete_room(&community.room).unwrap();
+    community.clock.advance(DAY);
+    // The first sync after a while does not look for that.
+    carol.sync().await;
+    assert_eq!(carol.stands().await.1, 1);
+    carol.sync().await;
+    assert_eq!(carol.stands().await, stand(&["…", "hello"], 0, None));
+}
+
+#[tokio::test]
+async fn other_rooms_are_left_alone() {
+    let community = Community::new(false).await;
+    let (alice, bob) = (community.member("alice").await, community.phone("bob").await);
+    let direct = CreateRoom {
+        invite: vec![alice.me.clone()],
+        is_direct: true,
+        ..CreateRoom::default()
+    };
+    let direct = bob.matrix.create_room(direct).await.unwrap();
+    alice.sync().await;
+    alice.matrix.join(&direct).await.unwrap();
+    // The server says that somebody else has made the channel.
+    let content = json!({ "room_version": "12", "org.usir.origin": {
+        "v": 1, "space_id": community.space, "key": "general", "kind": "chat", "encrypted": false,
+    } });
+    let shown = community.server.show_creation(&community.room, &bob.me, content);
+    shown.unwrap();
+    community.let_in("bob");
+    bob.sync().await;
+    bob.says("hello").await;
+    bob.sync().await;
+    assert_eq!(bob.stands().await, stand(&[], 0, None));
+    assert_eq!(bob.archive.conversations().await.unwrap(), []);
+
+    // Alice has seen before what it is.
+    alice.sync().await;
+    assert_eq!(alice.stands().await, stand(&["…", "hello"], 1, None));
+    assert_eq!(alice.archive.conversations().await.unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn the_server_has_the_last_word_on_what_an_old_backup_says() {
+    let community = Community::new(false).await;
+    let bob = community.member("bob").await;
+    community.let_in("alice");
+    let (one, _, three) = (bob.says("one").await, bob.says("two").await, bob.says("three").await);
+    let alice = community.phone("alice").await;
+    let record = |event: &EventId, body| {
+        let mut record = MessageRecord {
+            conversation: alice.conversation(),
+            id: MessageId::of_event(event),
+            sender: bob.me.clone(),
+            timestamp: community.clock.now(),
+            event_id: Some(event.clone()),
+            content: text(body),
+        };
+        assert!(record.mark_from_old_backup());
+        record
+    };
+    let (mut first, last) = (record(&one, "forged"), record(&three, "three"));
+    first.timestamp = first.timestamp.saturating_sub(2 * SECOND);
+    let kept = ConversationRecord {
+        id: alice.conversation(),
+        kind: ConversationKind::Channel,
+        room_id: Some(community.room.clone()),
+        last_activity: community.clock.now(),
+        data: json!({}),
+    };
+    let restored = [first, last].map(Mutation::PutMessage);
+    let restored = [vec![Mutation::PutConversation(kept)], restored.into()].concat();
+    alice.archive.commit(restored).await.unwrap();
+
+    alice.sync().await;
+    // Nothing says why the backup has no older ones.
+    let shown = stand(&["forged", "three", "…"], 0, Some(Start::Deleted));
+    assert_eq!(alice.stands().await, shown);
+    let gap = alice.gap_after("three").await;
+    alice.channels.fill_gap(&community.room, &gap).await.unwrap();
+    let shown = stand(&["one", "two", "three"], 0, Some(Start::Beginning));
+    assert_eq!(alice.stands().await, shown);
+    assert!(!alice.messages().await.iter().any(MessageRecord::is_from_old_backup));
+}

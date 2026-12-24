@@ -128,7 +128,7 @@ pub use devices::FakeDevices;
 pub use signals::{NUDGE_WINDOW, NUDGES};
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::ops::{Deref, DerefMut};
+use std::ops::{Deref, DerefMut, Range};
 use std::pin::pin;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -151,7 +151,7 @@ use usir_types::error::codes;
 use usir_types::error_codes::USIR_AUTH_LOGIN_NOT_ALLOWED;
 use usir_types::matrix::{
     CreateRoom, DeviceInfo, DeviceTarget, EventEncryption, GapPage, KeyRule, KeyRuleAlert, LoggedInDevice, Member,
-    Membership, NUDGE, Outsiders, ReplacedState, RoomEvent, RoomListCheck, RoomProfile, Session, StateEvent, SyncItem,
+    Membership, Outsiders, ReplacedState, RoomEvent, RoomListCheck, RoomProfile, Session, StateEvent, SyncItem,
     SyncPosition, TimelineGap, ToDeviceEvent, ToDeviceReport, check_encryptable, codes as matrix_codes,
     is_plain_to_device_type, rooms_left, target_account,
 };
@@ -478,6 +478,9 @@ struct Room {
     outbound: BTreeMap<(UserId, DeviceId), usize>,
     /// The key bundles of history invites that no device has taken yet.
     bundles: Vec<KeyBundle>,
+    /// Which part of the timeline each request for what is missing went over,
+    /// and whose it was ([`FakeMatrix::pages_of`]).
+    pages: Vec<(UserId, Range<usize>)>,
 }
 
 /// One event of a room's timeline, as the server keeps it.
@@ -551,6 +554,7 @@ impl Room {
             sessions: Vec::new(),
             outbound: BTreeMap::new(),
             bundles: Vec::new(),
+            pages: Vec::new(),
         }
     }
 
@@ -663,11 +667,6 @@ impl Room {
     fn event_for(&self, room_id: &RoomId, position: usize, device: &(UserId, DeviceId)) -> RoomEvent {
         let stored = &self.timeline[position];
         let (event_type, content, encryption) = match &stored.megolm {
-            None if self.encrypted && stored.state_key.is_none() && !is_never_encrypted(&stored.event_type) => (
-                "m.room.encrypted".to_owned(),
-                json!({ "algorithm": MEGOLM }),
-                EventEncryption::UnableToDecrypt,
-            ),
             None => (
                 stored.event_type.clone(),
                 stored.content.clone(),
@@ -777,11 +776,6 @@ impl Room {
             *seen = (*seen).max(ts);
         }
     }
-}
-
-/// Whether messages of this type go in the clear in an encrypted room, too.
-fn is_never_encrypted(event_type: &str) -> bool {
-    matches!(event_type, REDACTION | NUDGE)
 }
 
 /// Whether `event` is the member event of `user`.
@@ -2277,6 +2271,18 @@ impl FakeMatrix {
         self.lock().gaps_refused += 1;
     }
 
+    /// Test control: what `user` has asked for so far of what was missing of
+    /// `room` ([`MatrixGateway::fill_gap`]): for each request the events that it
+    /// went over, the oldest first, whether or not the account gets to see
+    /// them.
+    pub fn pages_of(&self, room: &RoomId, user: &UserId) -> Result<Vec<Vec<EventId>>> {
+        let server = self.lock();
+        let room = server.room(room)?;
+        let pages = room.pages.iter().filter(|(asked_by, _)| asked_by == user);
+        let events = |page: &Range<usize>| room.timeline[page.clone()].iter().map(|event| event.event_id.clone());
+        Ok(pages.map(|(_, page)| events(page).collect()).collect())
+    }
+
     /// Test control: `user` is like an account of another server that has
     /// nobody in the rooms `user` knocks on or is invited to: that server
     /// does not see the answer to a knock, so no sync tells `user` when one
@@ -3158,6 +3164,7 @@ impl MatrixGateway for FakeMatrixClient {
         // As Synapse, which counts events that it then leaves out because
         // the account may not see them, and those that were deleted.
         let first = gap.end.saturating_sub(limit.clamp(1, 1000)).max(gap.first);
+        server.room_mut(room)?.pages.push((me.0.clone(), first..gap.end));
         let asked = server.room(room)?;
         let seen: Vec<usize> = (first..gap.end)
             .filter(|position| asked.visible_to(&me.0, *position) && !asked.is_deleted(*position))
@@ -3175,6 +3182,16 @@ impl MatrixGateway for FakeMatrixClient {
         }
         let left = (gap.first < first).then(|| Gap { end: first, ..gap }.to_text());
         Ok(GapPage { events, left })
+    }
+
+    fn join_gaps(&self, earlier: &TimelineGap, later: &TimelineGap) -> Option<TimelineGap> {
+        let (earlier, later) = (Gap::from_text(earlier)?, Gap::from_text(later)?);
+        let both = Gap {
+            refused: earlier.refused.min(later.refused),
+            first: earlier.first,
+            end: later.end,
+        };
+        Some(both.to_text())
     }
 
     async fn room_state(&self, room: &RoomId) -> Result<Vec<RoomEvent>> {
