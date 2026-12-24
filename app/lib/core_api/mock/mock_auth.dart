@@ -10,6 +10,7 @@ import '../generated/api/auth.dart';
 import '../generated/api/error.dart';
 import '../generated/api/security.dart';
 import '../generated/api/task.dart';
+import '../session.dart';
 import 'mock_security.dart';
 import 'mock_server.dart';
 import 'mock_support.dart';
@@ -549,13 +550,7 @@ class MockAuthApi with MockOpaque implements AuthApi {
   @override
   Future<void> discardKeyIdentity() async {
     if ((phone.key ?? phone.keyWithoutArchive) != null) {
-      final loggedIn = switch (phone.session.value.phase) {
-        SessionPhase.signedIn || SessionPhase.takeoverPending => true,
-        SessionPhase.signedOut ||
-        SessionPhase.readOnly ||
-        SessionPhase.archiveUnavailable => false,
-      };
-      if (loggedIn || storedKeyError == null) {
+      if (phone.session.value.isLoggedIn || storedKeyError == null) {
         throw MockSecurityErrors.keyIdentityInUse;
       }
     }

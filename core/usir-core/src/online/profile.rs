@@ -95,12 +95,18 @@ impl Online {
     /// at once, and the server gets it as soon as it can; should it refuse,
     /// the name that it shows to others comes back. Fails with
     /// `USIR_CLIENT_INVALID_INPUT` when `name` is empty or longer than 64
-    /// characters, both without the white space around it, and as
+    /// characters, both without the white space around it, with
+    /// `M_USER_SUSPENDED` while the account is suspended, and as
     /// [`Self::with`] does.
     pub async fn set_name(&self, name: Option<&str>) -> Result<()> {
         let name = name.map(checked).transpose()?.map(ToOwned::to_owned);
-        self.with(|modules| async move { modules.profile.set_name(name).await })
-            .await
+        self.with(|modules| async move {
+            if modules.suspended {
+                return Err(UsirError::suspended());
+            }
+            modules.profile.set_name(name).await
+        })
+        .await
     }
 }
 
@@ -171,7 +177,7 @@ impl ProfileKeeper {
             if due.is_none_or(|due| self.clock.now() < due) {
                 continue;
             }
-            let settled = timeout(&*self.clock, LIMIT, self.settle()).await;
+            let settled = timeout(&*self.clock, LIMIT, self.settle(&account)).await;
             if let Ok(Err(e)) = &settled {
                 account.refused(&self.login.device_id, e).await;
             }
@@ -184,16 +190,18 @@ impl ProfileKeeper {
     }
 
     /// Tells the server the name that the user has given the account, and then
-    /// takes over what it shows to others.
-    async fn settle(&self) -> Result<()> {
+    /// takes over what it shows to others. `account` hears why it refuses.
+    async fn settle(&self, account: &Account) -> Result<()> {
         let look = self.look.borrow().clone();
+        let mut refusal = None;
         if look.named_by.is_some() {
             let named = self.login.device.matrix.set_global_name(look.name.as_deref()).await;
-            // When it refuses, the name that it has comes back below.
-            if let Err(e) = named
-                && !matches!(e.kind, ErrorKind::Forbidden | ErrorKind::InvalidInput)
-            {
-                return Err(e);
+            if let Err(e) = named {
+                if !matches!(e.kind, ErrorKind::Forbidden | ErrorKind::InvalidInput) {
+                    return Err(e);
+                }
+                // The name that it has comes back below.
+                refusal = Some(e);
             }
             self.change(|now| {
                 // Unless the user has given it yet another one since.
@@ -203,6 +211,17 @@ impl ProfileKeeper {
             })
             .await?;
         }
+        let taken_over = self.take_over().await;
+        // Last: when the account turns out to be suspended, everything that
+        // works for it is made anew, and this with it.
+        if let Some(refusal) = refusal {
+            account.refused(&self.login.device_id, &refusal).await;
+        }
+        taken_over
+    }
+
+    /// Takes over what the server shows to others.
+    async fn take_over(&self) -> Result<()> {
         let shown = self.ask().await?;
         self.change(|now| {
             now.avatar = shown.avatar;

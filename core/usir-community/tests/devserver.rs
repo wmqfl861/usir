@@ -2488,10 +2488,16 @@ fn how_soon_a_large_community_shows_on_another_server() {
         let view = phone.view(&space);
         assert_eq!(view.state, CommunityState::Member);
         println!("it shows as {} with {} channels", view.name, view.channels.len());
-        let members = async || phone.engine.members(&space).expect("followed").len();
-        let everybody = phone.until_true("all members", async || members().await > 1000);
+        let members = || phone.engine.members(&space).expect("followed").len();
+        let everybody = async {
+            while members() < 1000 {
+                // The app waits as long for news.
+                let items = phone.matrix.sync_once(Duration::from_secs(30)).await;
+                phone.takes(&items.expect("sync")).await;
+            }
+        };
         measured("until it has all members", everybody).await;
-        println!("{} members", members().await);
+        println!("{} members", members());
         phone.engine.leave(&space).await.expect("leave");
     });
 }

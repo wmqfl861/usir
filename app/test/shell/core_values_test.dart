@@ -4,6 +4,8 @@ import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:usir_app/core_api/generated/api/app.dart';
+import 'package:usir_app/core_api/mock/mock_security.dart';
 import 'package:usir_app/core_api/mock/mock_support.dart';
 import 'package:usir_app/core_api/mock/mock_usir_app.dart';
 import 'package:usir_app/core_api/mock/throwing_core.dart';
@@ -145,5 +147,34 @@ void main() {
     expect(find.text('null'), findsOneWidget);
     await _pumpChange(tester);
     expect(find.text('0'), findsOneWidget);
+  });
+
+  testWidgets('a suspended account can only be read, by a login that goes on', (
+    tester,
+  ) async {
+    final phone = MockPhone.regular();
+    final userId = phone.session.value.userId!;
+    await tester.pumpWidget(
+      show(
+        ReadOnlyValue(
+          builder: (context, readOnly) => LoggedInValue(
+            builder: (context, loggedIn) => Text('$readOnly $loggedIn'),
+          ),
+        ),
+        core: MockUsirApp(phone: phone),
+      ),
+    );
+    // Before the first event everything is as it mostly is.
+    expect(find.text('false true'), findsOneWidget);
+    for (final (change, text) in [
+      (() => phone.suspend(MockPhone.suspension()), 'true true'),
+      (() => phone.suspend(null), 'false true'),
+      (() => phone.endSession(SessionReason.loggedOut), 'true false'),
+      (() => phone.signIn(userId), 'false true'),
+    ]) {
+      change();
+      await _pumpChange(tester);
+      expect(find.text(text), findsOneWidget);
+    }
   });
 }

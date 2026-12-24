@@ -15,9 +15,9 @@ use std::time::Duration;
 
 use futures::stream::{BoxStream, ReadyChunks, unfold};
 use futures::{FutureExt, StreamExt, select_biased};
-use usir_types::archive::{Archive, ArchiveChange, ConversationRecord, MessageRecord, Window};
+use usir_types::archive::{Archive, ArchiveChange, ConversationRecord, MessageRecord, Mutation, Window};
 use usir_types::matrix::KeyRule;
-use usir_types::{Clock, ConversationId, MessageId, Result, Timestamp, UserId};
+use usir_types::{Clock, ConversationId, MessageId, Result, Timestamp, UserId, UsirError};
 
 use crate::chat::Chat;
 use crate::delivery::{Delivery, OutgoingStatus, Path, RECORD_MODULE};
@@ -27,6 +27,8 @@ use crate::engine::{Block, ChatAlert, ChatRequest, ChatState, Entry, OtherAccoun
 const AT_ONCE: usize = 64;
 /// How long after a failure to read the archive it is read again.
 const READ_AGAIN: Duration = Duration::from_secs(5);
+/// How many messages are read at once to count them.
+const COUNT_AT_ONCE: usize = 100;
 
 /// A direct chat.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -53,6 +55,8 @@ pub struct ChatView {
     pub blocked: bool,
     /// What the user should know, in the order of [`ChatAlert`].
     pub alerts: Vec<ChatAlert>,
+    /// With [`ChatAlert::IdentityChanged`]: when this phone found that.
+    pub identity_changed: Option<Timestamp>,
     /// The accounts in the room that do not belong there, up to twenty of
     /// them; or, without a [`ChatView::peer`], those that can be the peer.
     pub others: Vec<OtherAccount>,
@@ -102,6 +106,8 @@ impl ChatView {
     }
 
     fn of(chat: &Chat, blocked: bool, unread: u32) -> Self {
+        let alerts = chat.alerts();
+        let is_changed = alerts.contains(&ChatAlert::IdentityChanged);
         Self {
             id: chat.id(),
             peer: chat.has_peer().then(|| chat.peer.clone()),
@@ -111,7 +117,8 @@ impl ChatView {
             server_blocked: chat.server_blocked,
             request: chat.request.clone(),
             blocked,
-            alerts: chat.alerts(),
+            alerts,
+            identity_changed: chat.asks_since.filter(|_| is_changed),
             others: chat.others.clone(),
             unread,
             settings: ChatSettings {
@@ -177,6 +184,48 @@ pub async fn read_chat(archive: &dyn Archive, id: &ConversationId) -> Result<Opt
     };
     let is_blocked = is_blocked(archive, &chat.peer).await?;
     Ok(Some(ChatView::of(&chat, is_blocked, archive.unread(id).await?)))
+}
+
+/// Marks the messages of a direct chat up to `last` as read, for an account
+/// whose login is over: no engine works for it that could do that
+/// ([`crate::Engine::mark_read`]), and what waits to be read is in the archive.
+pub async fn mark_read(archive: &dyn Archive, id: &ConversationId, last: &MessageId) -> Result<()> {
+    let record = archive.conversation(id).await?;
+    let chat = record.as_ref().and_then(Chat::from_record);
+    let chat = chat.ok_or_else(|| UsirError::not_found("no such direct chat"))?;
+    let unread = archive.unread(id).await?;
+    let count = count_behind(archive, id, &chat.peer, last, unread).await?;
+    if count < unread {
+        let conversation = id.clone();
+        archive
+            .commit(vec![Mutation::SetUnread { conversation, count }])
+            .await?;
+    }
+    Ok(())
+}
+
+/// How many messages are behind `anchor` that count as unread until the user
+/// has seen them: those of the peer that it did not take back. `most` are
+/// enough.
+pub(crate) async fn count_behind(
+    archive: &dyn Archive,
+    id: &ConversationId,
+    peer: &UserId,
+    anchor: &MessageId,
+    most: u32,
+) -> Result<u32> {
+    let counts =
+        |message: &MessageRecord| message.sender == *peer && !message.is_note() && message.recalled_by().is_none();
+    let (mut count, mut anchor) = (0, anchor.clone());
+    loop {
+        let limit = COUNT_AT_ONCE;
+        let messages = archive.messages(id, Window::After { anchor, limit }).await?;
+        count += messages.iter().map(|message| u32::from(counts(message))).sum::<u32>();
+        match messages.last() {
+            Some(last) if messages.len() == limit && count < most => anchor = last.id.clone(),
+            _ => return Ok(count),
+        }
+    }
 }
 
 /// Whether the user has blocked `user`.

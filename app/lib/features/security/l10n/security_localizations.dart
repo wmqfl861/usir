@@ -669,6 +669,12 @@ abstract class SecurityLocalizations {
   /// **'先转让给别人，或者解散，才能注销。'**
   String get securityDeleteOwnsText;
 
+  /// The same for an account that the operator of the server has suspended: the server refuses both. An operator can close a community
+  ///
+  /// In zh, this message translates to:
+  /// **'先转让给别人，或者解散，才能注销。账号暂停的时候这两样都做不了：不想等暂停解除，就请服务器的运营者来关闭社群。'**
+  String get securityDeleteOwnsSuspended;
+
   /// The server refused to delete an account that owns communities
   ///
   /// In zh, this message translates to:

@@ -141,9 +141,19 @@ async fn a_report_goes_to_the_owner_and_shows_that_it_arrived() {
         state: SentReportState::Pending,
         recipients: vec![to_alice(ReportDelivery::Sent)],
     };
-    assert_eq!(report, expected);
-    // The list has it when the call returns.
-    assert_eq!(outbox.0.try_recv().unwrap(), std::slice::from_ref(&expected));
+    let arrived = SentReport {
+        state: SentReportState::Arrived,
+        recipients: vec![to_alice(ReportDelivery::Arrived)],
+        ..expected.clone()
+    };
+    // It has gone out when the call returns, and the list has it. Her phone
+    // can be so quick that it has confirmed it by then, too.
+    assert!([&expected, &arrived].contains(&&report), "{report:?}");
+    let mut shown = outbox.now().unwrap();
+    assert!(
+        [&expected, &arrived].map(std::slice::from_ref).contains(&&*shown),
+        "{shown:?}"
+    );
 
     let came = in_time(&club.world, inbox.until(|reports| !reports.is_empty())).await;
     let [got] = came else {
@@ -164,13 +174,10 @@ async fn a_report_goes_to_the_owner_and_shows_that_it_arrived() {
     };
     assert_eq!(*got, expected_there);
     let id = got.report_id.clone();
-    let arrived = SentReport {
-        state: SentReportState::Arrived,
-        recipients: vec![to_alice(ReportDelivery::Arrived)],
-        ..expected
-    };
     let has_arrived = |sent: &Vec<SentReport>| sent[0].state == SentReportState::Arrived;
-    let shown = in_time(&club.world, outbox.until(has_arrived)).await;
+    if !has_arrived(&shown) {
+        shown = in_time(&club.world, outbox.until(has_arrived)).await;
+    }
     assert_eq!(shown, [arrived]);
     // Nobody else hears of it.
     for other in [&club.bob, &club.carol] {

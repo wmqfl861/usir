@@ -576,6 +576,53 @@ async fn a_channel_stays_to_be_read() {
     assert_eq!(refused.code, NO_SESSION);
 }
 
+/// The operator of the server suspends the account of the owner.
+#[tokio::test]
+async fn a_suspended_account_reads_and_takes_back() {
+    let world = World::new();
+    let (alice, bob) = (App::of(&world, "alice").await, App::of(&world, "bob").await);
+    let id = alice.creates("读书会").await;
+    bob.joins(&alice, &id, "小波").await;
+    let hers = alice.channel(&id, "general").await;
+    let mut unsent = message(&hers, 3, &alice.user, text("Oh"));
+    unsent.event_id = None;
+    let messages = vec![
+        message(&hers, 1, &bob.user, text("Hi")),
+        message(&hers, 2, &alice.user, answer(1, "Hello")),
+        unsent,
+    ];
+    alice.has(&hers, messages, 0).await;
+    let (mut state, mut pane) = (Screen::of(hers.state()), Pane::of(&hers, WindowStart::Latest).await);
+    pane.shows("$1", |view| view.actions.len() == 4).await;
+
+    let step = Duration::from_secs(10);
+    world.suspend(&alice.user, true);
+    let read_only = Some(NoSendReason::AccountReadOnly);
+    let is_read_only = |state: &ConversationState| state.no_send == read_only && !state.may_mention_everyone;
+    world.meanwhile(step, state.shows(is_read_only)).await;
+    pane.shows("$1", |view| view.actions.is_empty()).await;
+    for own in ["$2", "$3"] {
+        let shown = pane.shows(own, |view| view.actions.len() == 1).await;
+        assert_eq!(shown.actions, [MessageAction::Recall]);
+    }
+    let writes = NewMessage {
+        content: NewContent::Text {
+            text: "Hey".to_owned(),
+            mentions: Vec::new(),
+        },
+        reply_to: None,
+    };
+    for refused in [hers.send(writes).await.map(drop), hers.delete("$1".to_owned()).await] {
+        assert_eq!(refused.unwrap_err().code, codes::M_USER_SUSPENDED);
+    }
+
+    world.suspend(&alice.user, false);
+    world
+        .meanwhile(step, state.shows(|state| state.no_send.is_none()))
+        .await;
+    pane.shows("$1", |view| view.actions.len() == 4).await;
+}
+
 /// The community is off the list while the page is open.
 #[tokio::test]
 async fn messages_outlast_their_community() {

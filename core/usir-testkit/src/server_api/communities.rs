@@ -326,6 +326,7 @@ impl FakeServerApi {
             if days < retention.community_days_min.unwrap_or(1) || days > most {
                 return Err(limit_exceeded("retention_days", most));
             }
+            state.require_good_standing(user)?;
             let full = |has: i64, limit: Option<u32>| limit.filter(|max| has >= i64::from(*max));
             if let Some(max) = full(self.owned_communities(state, user), limits.owned_communities) {
                 return Err(limit_exceeded("owned_communities", max));

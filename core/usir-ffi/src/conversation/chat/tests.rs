@@ -15,7 +15,7 @@ use usir_dm::engine;
 use usir_dm::events::PEER_RECORD;
 use usir_types::archive::{Mutation, RecalledBy};
 use usir_types::crypto::{RecoveryKey, RecoverySecret};
-use usir_types::error::codes::{INVALID_INPUT, NO_SESSION, NOT_FOUND, UNSUPPORTED};
+use usir_types::error::codes::{INVALID_INPUT, M_USER_SUSPENDED, NO_SESSION, NOT_FOUND, UNSUPPORTED};
 use usir_types::matrix::SyncItem;
 use usir_types::signaling::event_types::OFFER;
 use usir_types::{IdentityProvider, MatrixGateway, RoomId, Timestamp};
@@ -491,8 +491,11 @@ async fn a_chat_stays_to_be_read_after_the_login() {
     assert_eq!(Screen::of(again.state()).shows(|_| true).await.no_send, read_only);
     assert!(again.message(&hi).await.is_ok());
     assert_eq!(again.draft().await.unwrap(), None);
+    // She has not seen what he wrote. Now she has.
+    assert_eq!(Screen::of(again.state()).shows(|_| true).await.unread, 1);
+    again.mark_read(hi.clone()).await.unwrap();
+    state.shows(|state| state.unread == 0).await;
     for refused in [
-        again.mark_read(hi.clone()).await,
         again.recall(unsent.clone()).await,
         again.save_draft(None).await,
         again.send(write("Hey")).await.map(drop),
@@ -507,6 +510,56 @@ async fn a_chat_stays_to_be_read_after_the_login() {
     assert_eq!(code(again.open_window(WindowStart::Latest).await), NO_SESSION);
     let again = Chat::open(two.alice.core.clone(), two.id.clone()).await;
     assert_eq!(code(again), NO_SESSION);
+}
+
+/// The operator of her server suspends Alice's account.
+#[tokio::test]
+async fn a_suspended_account_reads_and_takes_back() {
+    let two = Two::talk().await;
+    // Without a channel between the two everything goes through the servers.
+    two.lose_bob().await;
+    let hers = two.open(&two.alice).await;
+    let (mut state, mut pane) = (Screen::of(hers.state()), Pane::of(&hers, WindowStart::Latest).await);
+    let items = pane.items.shows(|items| items.len() == 2).await;
+    let note = messages(&items)[0].clone();
+    assert_eq!(note.actions.len(), 3);
+    let alice = UserId::new(two.alice.core.user_id().unwrap());
+    two.world.suspend(&alice, true);
+    // Her phone does not know that yet.
+    let unsent = hers.send(write("Oh")).await.unwrap();
+
+    let read_only = Some(NoSendReason::AccountReadOnly);
+    two.until(state.shows(|state| state.no_send == read_only)).await;
+    let failed = SendState::Failed {
+        error: UsirError::suspended(),
+    };
+    let is_kept = |view: &MessageView| is(&failed)(view) && view.actions == [MessageAction::Recall];
+    pane.shows(&unsent, is_kept).await;
+    for refused in [
+        hers.send(write("Hey")).await.map(drop),
+        hers.send_now(unsent.clone()).await,
+    ] {
+        assert_eq!(code(refused), M_USER_SUSPENDED);
+    }
+    // What he writes comes, and she can still take back what she said.
+    two.bob.core.set_network(NetworkKind::Wifi);
+    let his = two.open(&two.bob).await;
+    let mut on_his = Pane::of(&his, WindowStart::Latest).await;
+    let there = his.send(write("Are you there?")).await.unwrap();
+    two.until(pane.shows(&there, |view| view.actions.is_empty())).await;
+    let shown = pane.shows(&note.message_id, |view| view.actions.len() == 1).await;
+    assert_eq!(shown.actions, [MessageAction::Recall]);
+    hers.recall(note.message_id.clone()).await.unwrap();
+    let is_gone = |view: &MessageView| matches!(view.content, MessageContent::Recalled { .. });
+    two.until(on_his.shows(&note.message_id, is_gone)).await;
+
+    two.world.suspend(&alice, false);
+    // The phone asks only every few minutes.
+    let is_over = state.shows(|state| state.no_send.is_none());
+    two.world.meanwhile(Duration::from_secs(5), is_over).await;
+    two.until(on_his.shows(&unsent, |view| view.content == text("Oh")))
+        .await;
+    two.until(pane.shows(&there, |view| view.actions.len() == 3)).await;
 }
 
 /// A new phone has only what the server keeps. The record there says who the

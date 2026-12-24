@@ -11846,6 +11846,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  AccountSuspension dco_decode_account_suspension(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 4)
+      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    return AccountSuspension(
+      sinceMs: dco_decode_i_64(arr[0]),
+      appealUntilMs: dco_decode_i_64(arr[1]),
+      reason: dco_decode_opt_box_autoadd_report_reason(arr[2]),
+      message: dco_decode_opt_String(arr[3]),
+    );
+  }
+
+  @protected
   Announcement dco_decode_announcement(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
@@ -12084,6 +12098,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     return dco_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerReauth(
       raw,
     );
+  }
+
+  @protected
+  AccountSuspension dco_decode_box_autoadd_account_suspension(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_account_suspension(raw);
   }
 
   @protected
@@ -12452,6 +12472,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ReportPerson dco_decode_box_autoadd_report_person(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return dco_decode_report_person(raw);
+  }
+
+  @protected
+  ReportReason dco_decode_box_autoadd_report_reason(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_report_reason(raw);
   }
 
   @protected
@@ -14665,6 +14691,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  AccountSuspension? dco_decode_opt_box_autoadd_account_suspension(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_account_suspension(raw);
+  }
+
+  @protected
   AppLanguage? dco_decode_opt_box_autoadd_app_language(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw == null ? null : dco_decode_box_autoadd_app_language(raw);
@@ -14856,6 +14890,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ReportPerson? dco_decode_opt_box_autoadd_report_person(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw == null ? null : dco_decode_box_autoadd_report_person(raw);
+  }
+
+  @protected
+  ReportReason? dco_decode_opt_box_autoadd_report_reason(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_report_reason(raw);
   }
 
   @protected
@@ -15318,13 +15358,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   SessionState dco_decode_session_state(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 4)
-      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    if (arr.length != 5)
+      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
     return SessionState(
       phase: dco_decode_session_phase(arr[0]),
       userId: dco_decode_opt_String(arr[1]),
       reason: dco_decode_opt_box_autoadd_session_reason(arr[2]),
-      newPhone: dco_decode_opt_box_autoadd_new_phone(arr[3]),
+      suspension: dco_decode_opt_box_autoadd_account_suspension(arr[3]),
+      newPhone: dco_decode_opt_box_autoadd_new_phone(arr[4]),
     );
   }
 
@@ -16966,6 +17007,23 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  AccountSuspension sse_decode_account_suspension(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_sinceMs = sse_decode_i_64(deserializer);
+    var var_appealUntilMs = sse_decode_i_64(deserializer);
+    var var_reason = sse_decode_opt_box_autoadd_report_reason(deserializer);
+    var var_message = sse_decode_opt_String(deserializer);
+    return AccountSuspension(
+      sinceMs: var_sinceMs,
+      appealUntilMs: var_appealUntilMs,
+      reason: var_reason,
+      message: var_message,
+    );
+  }
+
+  @protected
   Announcement sse_decode_announcement(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_id = sse_decode_String(deserializer);
@@ -17224,6 +17282,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     return (sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerReauth(
       deserializer,
     ));
+  }
+
+  @protected
+  AccountSuspension sse_decode_box_autoadd_account_suspension(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_account_suspension(deserializer));
   }
 
   @protected
@@ -17668,6 +17734,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return (sse_decode_report_person(deserializer));
+  }
+
+  @protected
+  ReportReason sse_decode_box_autoadd_report_reason(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_report_reason(deserializer));
   }
 
   @protected
@@ -20476,6 +20550,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  AccountSuspension? sse_decode_opt_box_autoadd_account_suspension(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_account_suspension(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
   AppLanguage? sse_decode_opt_box_autoadd_app_language(
     SseDeserializer deserializer,
   ) {
@@ -20870,6 +20957,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
     if (sse_decode_bool(deserializer)) {
       return (sse_decode_box_autoadd_report_person(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  ReportReason? sse_decode_opt_box_autoadd_report_reason(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_report_reason(deserializer));
     } else {
       return null;
     }
@@ -21408,11 +21508,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_phase = sse_decode_session_phase(deserializer);
     var var_userId = sse_decode_opt_String(deserializer);
     var var_reason = sse_decode_opt_box_autoadd_session_reason(deserializer);
+    var var_suspension = sse_decode_opt_box_autoadd_account_suspension(
+      deserializer,
+    );
     var var_newPhone = sse_decode_opt_box_autoadd_new_phone(deserializer);
     return SessionState(
       phase: var_phase,
       userId: var_userId,
       reason: var_reason,
+      suspension: var_suspension,
       newPhone: var_newPhone,
     );
   }
@@ -23438,6 +23542,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_account_suspension(
+    AccountSuspension self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_64(self.sinceMs, serializer);
+    sse_encode_i_64(self.appealUntilMs, serializer);
+    sse_encode_opt_box_autoadd_report_reason(self.reason, serializer);
+    sse_encode_opt_String(self.message, serializer);
+  }
+
+  @protected
   void sse_encode_announcement(Announcement self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(self.id, serializer);
@@ -23650,6 +23766,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       self,
       serializer,
     );
+  }
+
+  @protected
+  void sse_encode_box_autoadd_account_suspension(
+    AccountSuspension self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_account_suspension(self, serializer);
   }
 
   @protected
@@ -24181,6 +24306,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_report_person(self, serializer);
+  }
+
+  @protected
+  void sse_encode_box_autoadd_report_reason(
+    ReportReason self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_report_reason(self, serializer);
   }
 
   @protected
@@ -26582,6 +26716,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_opt_box_autoadd_account_suspension(
+    AccountSuspension? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_account_suspension(self, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_opt_box_autoadd_app_language(
     AppLanguage? self,
     SseSerializer serializer,
@@ -26985,6 +27132,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_bool(self != null, serializer);
     if (self != null) {
       sse_encode_box_autoadd_report_person(self, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_opt_box_autoadd_report_reason(
+    ReportReason? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_report_reason(self, serializer);
     }
   }
 
@@ -27420,6 +27580,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_session_phase(self.phase, serializer);
     sse_encode_opt_String(self.userId, serializer);
     sse_encode_opt_box_autoadd_session_reason(self.reason, serializer);
+    sse_encode_opt_box_autoadd_account_suspension(self.suspension, serializer);
     sse_encode_opt_box_autoadd_new_phone(self.newPhone, serializer);
   }
 
@@ -29186,7 +29347,8 @@ class ConversationImpl extends RustOpaque implements Conversation {
   );
 
   /// The user has seen this message and everything before it. Nobody else
-  /// learns that.
+  /// learns that. A private chat takes it in as well when the account can
+  /// only be read.
   Future<void> markRead({required String messageId}) =>
       RustLib.instance.api.crateApiConversationConversationMarkRead(
         that: this,
@@ -30377,7 +30539,10 @@ class SecurityApiImpl extends RustOpaque implements SecurityApi {
   /// `USIR_CLIENT_INVALID_INPUT` for a regular account without `secret` and
   /// for a key identity with one, and with `USIR_CLIENT_UNSUPPORTED` for a
   /// key identity whose key somebody else has ([`SecurityAlert::KeyLeaked`])
-  /// or was replaced before.
+  /// or was replaced before. For a key identity whose account is suspended
+  /// (`SessionReason::AccountSuspended`) it fails with `M_USER_SUSPENDED`:
+  /// the server would not let it tell its contacts that the new identity is
+  /// its own.
   ///
   /// Once the server has taken the new identity, this phone does the rest
   /// on its own, also after the network broke in between. When the app is
@@ -30759,8 +30924,8 @@ class UsirAppImpl extends RustOpaque implements UsirApp {
   DirectoryApi directory() =>
       RustLib.instance.api.crateApiAppUsirAppDirectory(that: this);
 
-  /// The notices waiting for the user: the whole list first and on
-  /// every change.
+  /// The notices waiting for the user, the latest first: the whole list
+  /// first and on every change.
   Stream<List<Notice>> notices() =>
       RustLib.instance.api.crateApiAppUsirAppNotices(that: this);
 

@@ -9,7 +9,8 @@
 # for tests, which needs no screen: signs up on hs1 of the development
 # environment with an email address, a key identity and a Google account, goes
 # through the three tabs, logs in again with a backup file, and on another
-# phone, which is a second app there.
+# phone, which is a second app there. tests/e2e/wp10/app_suspended.py then has
+# the operator of hs1 suspend an account, whose owner finds out why.
 #
 # Needs the environment (tools/dev/env.sh up), Flutter and the core library
 # for this machine (`cargo build -p usir-ffi` in core/, or USIR_FFI_LIBRARY).
@@ -38,3 +39,4 @@ export no_proxy="${no_proxy:+$no_proxy,}$name" NO_PROXY="${NO_PROXY:+$NO_PROXY,}
 
 cd "$root/app"
 flutter test integration_test/server_test.dart -d flutter-tester --reporter expanded
+python3 "$root/tests/e2e/wp10/app_suspended.py"

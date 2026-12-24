@@ -193,7 +193,7 @@ export const ACCOUNT_TEXT = {
   deactivate: "Deactivate",
   suspendHints: [
     "A suspended account can still sign in, read, leave rooms and delete its own messages, but not write, join, invite, start private chats or upload files. The appeal period starts now. Until it is over, you can leave the account suspended or restore it, but not deactivate it.",
-    "Suspending an account does not stop it in the private chats it already has: those messages go straight from phone to phone, past the server, and a modified app can go on sending them. Ask whoever it harasses to block it in the app, which works at once. Once it is deactivated, it cannot send them either.",
+    "While an account is suspended, its app sends nothing in private chats. A modified app can go on in the chats it already has, though: those messages go straight from phone to phone, past the server. Ask whoever it harasses to block it in the app, which works at once. Once it is deactivated, it cannot send them either.",
   ],
   tellReason: "Tell the owner which rule the account broke",
   tellNoReason: "Do not say",

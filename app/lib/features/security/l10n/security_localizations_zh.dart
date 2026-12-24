@@ -329,6 +329,10 @@ class SecurityLocalizationsZh extends SecurityLocalizations {
   String get securityDeleteOwnsText => '先转让给别人，或者解散，才能注销。';
 
   @override
+  String get securityDeleteOwnsSuspended =>
+      '先转让给别人，或者解散，才能注销。账号暂停的时候这两样都做不了：不想等暂停解除，就请服务器的运营者来关闭社群。';
+
+  @override
   String get securityDeleteOwnsError => '这个账号名下还有社群，先转让或者解散，才能注销。';
 
   @override

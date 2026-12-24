@@ -606,6 +606,45 @@ async fn somebody(h: &FakeHarness) -> (UserId, FakeServerApi) {
 }
 
 #[test]
+fn a_suspended_account_learns_why_and_starts_nothing() {
+    block_on(async {
+        let h = FakeHarness::new();
+        let (user, server) = somebody(&h).await;
+        let (_, other) = somebody(&h).await;
+        let community = server.create_community(&open_community("a"), "1").await.unwrap();
+        let said = Suspension {
+            since: h.clock.now(),
+            appeal_until: h.clock.now().saturating_add(Duration::from_secs(30 * 24 * 3600)),
+            reason: Some(ReportReason::Spam),
+            message: Some("words of the operator".to_owned()),
+        };
+        h.server.set_suspension(&user, Some(said.clone()));
+        assert_eq!(server.suspension().await, Ok(Some(said)));
+        assert_eq!(other.suspension().await, Ok(None));
+
+        let suspended = (ErrorKind::Forbidden, M_USER_SUSPENDED.to_owned());
+        let refused = server.create_community(&open_community("a"), "2").await;
+        assert_eq!(refusal(refused), suspended);
+        let report = report_of(&community);
+        let refused = server.report_operators(&report.target, true).await;
+        assert_eq!(refusal(refused), suspended);
+        assert_eq!(refusal(server.submit_report(&report).await), suspended);
+        assert_eq!(refusal(server.relay_credentials().await), suspended);
+        other.submit_report(&report).await.unwrap();
+        // The answer that was lost before still comes, and what is about the
+        // login goes on.
+        assert_eq!(server.create_community(&open_community("a"), "1").await, Ok(community));
+        assert_eq!(server.takeover().await, Ok(None));
+        server.set_login_guard("eight words", None).await.unwrap();
+
+        h.server.set_suspension(&user, None);
+        assert_eq!(server.suspension().await, Ok(None));
+        server.submit_report(&report).await.unwrap();
+        server.create_community(&open_community("a"), "2").await.unwrap();
+    });
+}
+
+#[test]
 fn an_account_owns_and_joins_only_so_many_communities() {
     block_on(async {
         let h = FakeHarness::new();

@@ -216,7 +216,7 @@ pub(super) async fn start_chat(one: &App, other: &App) -> ConversationId {
 }
 
 /// The messages of `app` in `chat` that the other side has not confirmed.
-async fn waiting(app: &App, chat: &ConversationId) -> Vec<MessageProgress> {
+pub(super) async fn waiting(app: &App, chat: &ConversationId) -> Vec<MessageProgress> {
     let chats = app.modules().await.chats;
     chats.progress(chat).next().await.unwrap()
 }

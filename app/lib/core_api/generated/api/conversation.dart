@@ -90,7 +90,8 @@ abstract class Conversation implements RustOpaqueInterface {
   Future<void> forward({required String messageId, required ForwardTarget to});
 
   /// The user has seen this message and everything before it. Nobody else
-  /// learns that.
+  /// learns that. A private chat takes it in as well when the account can
+  /// only be read.
   Future<void> markRead({required String messageId});
 
   /// The bytes of an image or a voice message that is on this phone. One
@@ -884,7 +885,9 @@ sealed class NoSendReason with _$NoSendReason {
   const factory NoSendReason.notInChannel() = NoSendReason_NotInChannel;
 
   /// The account can only be read on this phone
-  /// (`SessionPhase::ReadOnly`).
+  /// (`SessionPhase::ReadOnly`). While the operator of the server has
+  /// suspended it (`SessionReason::AccountSuspended`), the user can still
+  /// take back what they said.
   const factory NoSendReason.accountReadOnly() = NoSendReason_AccountReadOnly;
 
   /// The conversation is from a backup file.

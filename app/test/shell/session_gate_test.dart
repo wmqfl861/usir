@@ -16,8 +16,10 @@ import 'package:usir_app/core_api/mock/mock_usir_app.dart';
 import 'package:usir_app/features/account/archive_unavailable_page.dart';
 import 'package:usir_app/features/account/code_page.dart';
 import 'package:usir_app/features/account/new_account_page.dart';
+import 'package:usir_app/features/account/read_only_page.dart';
 import 'package:usir_app/features/account/welcome_page.dart';
 import 'package:usir_app/features/common/common.dart';
+import 'package:usir_app/features/me/privacy_page.dart';
 import 'package:usir_app/features/moving/bring_over_page.dart';
 import 'package:usir_app/features/recovery/recovery_page.dart';
 import 'package:usir_app/shell/home_tabs.dart';
@@ -133,6 +135,41 @@ void main() {
     expect(find.byType(HomeTabs), findsOneWidget);
   });
 
+  testWidgets('a suspension closes no pages, and no more does its end', (
+    tester,
+  ) async {
+    final phone = MockPhone.regular();
+    await startApp(tester, MockUsirApp(phone: phone));
+    await tapOn(tester, key('tab.me'));
+    await tapOn(tester, key('me.privacy'));
+    for (final suspension in [MockPhone.suspension(), null]) {
+      phone.suspend(suspension);
+      await settle(tester);
+      expect(find.byType(PrivacyPage), findsOneWidget, reason: '$suspension');
+    }
+  });
+
+  testWidgets('pages close when an account is logged in again, suspended or '
+      'not', (tester) async {
+    final phone = MockPhone.regular();
+    final userId = phone.session.value.userId!;
+    await startApp(tester, MockUsirApp(phone: phone));
+    await tapOn(tester, key('tab.me'));
+    for (final logIn in [
+      () => phone.signIn(userId),
+      () => phone.suspend(MockPhone.suspension()),
+    ]) {
+      phone.endSession(SessionReason.loggedOut);
+      await settle(tester);
+      await tapOn(tester, key('banner.readOnly'));
+      expect(find.byType(ReadOnlyPage), findsOneWidget);
+      logIn();
+      await settle(tester);
+      expect(find.byType(ReadOnlyPage), findsNothing);
+      expect(find.byType(HomeTabs), findsOneWidget);
+    }
+  });
+
   /// Logs in to an account from before.
   Future<MockUsirApp> logIn(
     WidgetTester tester, {
@@ -169,6 +206,23 @@ void main() {
     final core = await logIn(tester);
     core.phone.endSession(SessionReason.deviceGone);
     await settle(tester);
+    expect(find.byType(HomeTabs), findsOneWidget);
+  });
+
+  testWidgets('the messages come first for a suspended account, too', (
+    tester,
+  ) async {
+    final core = await logIn(tester);
+    core.phone.suspend(MockPhone.suspension());
+    await settle(tester);
+    expect(find.textContaining('以前的聊天记录还不在这台手机上'), findsOneWidget);
+    core.phone.suspend(null);
+    await settle(tester);
+    expect(find.byType(BringOverPage), findsOneWidget);
+    core.phone.suspend(MockPhone.suspension());
+    await settle(tester);
+    await tapOn(tester, key('moving.start'));
+    await tapOn(tester, key('dialog.confirm'));
     expect(find.byType(HomeTabs), findsOneWidget);
   });
 
