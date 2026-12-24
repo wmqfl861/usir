@@ -484,7 +484,7 @@ void main() {
       (MockReportErrors.messageDiffers('said'), '有一条消息和服务器上的对不上'),
       (MockReportErrors.targetInvalid, '你的服务器不接受这份举报'),
       (MockReportErrors.tooManyToOperators, '你今天举报了太多次'),
-      (MockErrors.invalidInput, '一份举报最多附 20 条消息，修改过的消息算两条'),
+      (MockErrors.invalidInput, '一份举报最多附 20 条消息。'),
       (MockErrors.notFound, '你选的消息有一条已经找不到了'),
       (MockErrors.offline, '不知道举报交上去了没有。再提交一次也没有关系'),
       (_suspended, '你的账号被服务器的运营者暂停了'),

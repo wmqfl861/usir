@@ -224,8 +224,12 @@ impl Fake {
 
     /// The items of the whole timeline.
     fn shown(&self) -> Vec<TimelineItem> {
-        let shown = self.all().into_iter().filter_map(|record| self.show_now(&record));
-        shown.map(|shown| shown.item).collect()
+        let all = self.all();
+        let shown = all.iter().enumerate().filter_map(|(index, record)| {
+            let shown = self.show_now(record)?;
+            (index > 0 || !is_gap(record)).then_some(shown.item)
+        });
+        shown.collect()
     }
 
     fn show_now(&self, record: &MessageRecord) -> Option<Shown> {
@@ -246,7 +250,7 @@ impl Fake {
             return None;
         }
         let id = content["was"].as_str().unwrap_or(record.id.as_str()).to_owned();
-        if content["gap"] == true {
+        if is_gap(record) {
             let state = GapState::Open;
             return Some(Shown {
                 item: TimelineItem::Gap { id, state },
@@ -323,6 +327,10 @@ fn at(number: usize) -> i64 {
     i64::try_from(number).unwrap() * 10
 }
 
+fn is_gap(record: &MessageRecord) -> bool {
+    record.content["gap"] == true
+}
+
 fn quoted(record: &MessageRecord) -> Option<MessageId> {
     record.content["quotes"].as_str().map(MessageId::new)
 }
@@ -337,6 +345,15 @@ impl Timeline for Fake {
     }
 
     async fn show(&self, record: &MessageRecord) -> Result<Option<Shown>, UsirError> {
+        if is_gap(record) {
+            // One before all messages stands for what is older, and says so
+            // nowhere else.
+            let (anchor, limit) = (record.id.clone(), 1);
+            let before = none_if_gone(self.archive.messages(&self.id, Part::Before { anchor, limit }).await)?;
+            if before.is_empty() {
+                return Ok(None);
+            }
+        }
         let quoted = match quoted(record) {
             Some(quoted) => self.archive.message(&self.id, &quoted).await?,
             None => None,
@@ -1132,6 +1149,61 @@ fn what_does_not_show_does_not_count_as_more() {
     bench.check();
 }
 
+/// The first gap says that there is something older, which is what the edge
+/// says already.
+#[test]
+fn a_gap_before_all_messages_does_not_show() {
+    let fake = Fake::new(16);
+    let gap = |id: &str, at| Mutation::PutMessage(fake.record(id, at, json!({ "gap": true })));
+    fake.commit([gap("first", at(10) + 5)]);
+    fake.put(20..23);
+    fake.world().older = (15..20).map(|number| fake.message(number)).collect();
+    let mut bench = Bench::open(&fake, LATEST, SIZE);
+    assert_eq!((bench.items().len(), bench.edges().older), (3, WindowEdge::More));
+    while !fake.world().older.is_empty() {
+        bench.load(Side::Older);
+        bench.settle();
+        bench.check();
+    }
+    assert_eq!((bench.items().len(), bench.numbers()), (8, Vec::from_iter(15..23)));
+
+    // It is one like any other while something is before it.
+    let ids = |bench: &Bench| {
+        bench
+            .items()
+            .iter()
+            .map(|item| item_id(item).to_owned())
+            .collect::<Vec<_>>()
+    };
+    fake.put([10]);
+    bench.settle();
+    assert_eq!(ids(&bench)[..3], ["m0010", "first", "m0015"]);
+    let gone = Mutation::DeleteMessage {
+        conversation: fake.id.clone(),
+        id: fake.message(10).id,
+    };
+    fake.commit([gone]);
+    bench.settle();
+    assert_eq!(ids(&bench)[0], "m0015");
+    bench.check();
+}
+
+#[test]
+fn a_window_of_which_nothing_is_left_goes_to_the_end() {
+    let fake = Fake::new(17);
+    fake.put(0..20);
+    let mut bench = Bench::open(&fake, message("m0005"), SMALL);
+    assert_eq!((bench.numbers(), bench.edges().newer), (vec![4, 5], WindowEdge::More));
+    let mut hidden = [fake.message(4), fake.message(5)];
+    for message in &mut hidden {
+        message.content["hidden"] = true.into();
+    }
+    fake.commit(hidden.map(Mutation::PutMessage));
+    bench.settle();
+    assert_eq!((bench.numbers(), bench.edges().newer), (vec![18, 19], end(None)));
+    bench.check();
+}
+
 #[test]
 fn a_window_follows_the_archive_whatever_happens() {
     for seed in 0..150 {
@@ -1142,6 +1214,10 @@ fn a_window_follows_the_archive_whatever_happens() {
         fake.put(1000..next);
         let older = 1000 - dice.throw(12);
         fake.world().older = (older..1000).map(|number| fake.message(number)).collect();
+        if dice.throw(2) == 0 {
+            // It stands for all that is older, which comes in after it.
+            fake.commit([Mutation::PutMessage(fake.record("before", 0, json!({ "gap": true })))]);
+        }
         let start = match dice.one_of(&fake.all()) {
             Some(record) if dice.throw(2) == 0 => WindowStart::Message {
                 message_id: record.id.to_string(),

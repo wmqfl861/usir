@@ -893,11 +893,24 @@ impl<'a, T: Timeline> Run<'a, T> {
                 newer: Beyond::AsBefore,
             },
         };
-        let entries = self.look.entries(stretch.records, &before, &self.due).await?;
+        if self.due.stretch {
+            // How the first of all messages shows can depend on being that.
+            let (was_first, is_first) = (before.first().map(|entry| &entry.record), stretch.records.first());
+            let first = [was_first, is_first].into_iter().flatten();
+            self.due.messages.extend(first.map(|record| record.id.clone()));
+        }
+        let mut entries = self.look.entries(stretch.records, &before, &self.due).await?;
+        let (mut older, mut newer) = (stretch.older, stretch.newer);
+        if show_nothing(&entries) {
+            // Nobody looks at this part any more.
+            let latest = self.look.latest().await?;
+            entries = self.look.entries(latest.records, &before, &self.due).await?;
+            (older, newer) = (latest.older, latest.newer);
+        }
         self.shared.change(|inner| {
             inner.entries = entries;
-            stretch.older.settle(&mut inner.edges.older);
-            stretch.newer.settle(&mut inner.edges.newer);
+            older.settle(&mut inner.edges.older);
+            newer.settle(&mut inner.edges.newer);
         });
         Ok(())
     }
@@ -1021,9 +1034,13 @@ impl<'a, T: Timeline> Run<'a, T> {
 /// to come more still.
 fn still_loading_if_nothing_shows(edge: WindowEdge, came: &[Arc<Entry>]) -> WindowEdge {
     match edge {
-        WindowEdge::More if came.iter().all(|entry| entry.shown.is_none()) => WindowEdge::Loading,
+        WindowEdge::More if show_nothing(came) => WindowEdge::Loading,
         edge => edge,
     }
+}
+
+fn show_nothing(entries: &[Arc<Entry>]) -> bool {
+    entries.iter().all(|entry| entry.shown.is_none())
 }
 
 #[cfg(test)]

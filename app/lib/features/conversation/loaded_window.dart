@@ -33,6 +33,9 @@ class LoadedWindow extends ChangeNotifier implements ShownMessages {
   /// How far beyond the screen a gap is filled.
   static const _nearby = 20;
 
+  /// What is on the screen while there are no [rows].
+  static const _nothing = SeenItems(first: 0, last: -1, atEnd: true);
+
   /// Where the user starts to read.
   final WindowPlace place;
 
@@ -134,10 +137,13 @@ class LoadedWindow extends ChangeNotifier implements ShownMessages {
     } finally {
       _asked.remove(what);
     }
+    // There may be more although nothing came that shows.
+    _fetchAhead();
   }
 
   void _fetchAhead() {
-    final seen = _seen;
+    // Without any rows there is no list that says what is on the screen.
+    final seen = _rows.isEmpty ? _nothing : _seen;
     if (seen == null) return;
     if (seen.first < _reserve && older is WindowEdge_More) loadOlder();
     if (_rows.length - seen.last <= _reserve && newer is WindowEdge_More) {
@@ -164,6 +170,7 @@ class LoadedWindow extends ChangeNotifier implements ShownMessages {
     }
     _setRows();
     if (!_ready.isCompleted) _ready.complete();
+    _fetchAhead();
   }
 
   void _takeEdges(WindowEdges edges) {
