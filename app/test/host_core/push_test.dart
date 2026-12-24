@@ -2,8 +2,8 @@
 
 // PushApi against the core library built for this machine (`cargo build -p
 // usir-ffi` in core/ first), without an account: the core library keeps where
-// the phone is reached. What needs messages and conversations is not
-// implemented yet and says so.
+// the phone is reached. What needs messages is not implemented yet and says
+// so.
 @Tags(['host-core'])
 library;
 
@@ -75,16 +75,15 @@ void main() {
     expect(await next(), const PushState(registered: false));
   });
 
-  test('nothing is unread', () async {
+  test('nothing is unread, and a notice leads nowhere', () async {
     expect(await push.badge().first, 0);
+    expect(await push.placeOf(roomId: '!room:usir.test'), isNull);
   });
 
   test('the rest is not implemented yet', () async {
-    for (final call in <Future<Object?> Function()>[
-      () => push.received(roomId: '!room:usir.test', eventId: r'$event'),
-      () => push.placeOf(roomId: '!room:usir.test'),
-    ]) {
-      await expectLater(call(), _throwsUnsupported);
-    }
+    await expectLater(
+      push.received(roomId: '!room:usir.test', eventId: r'$event'),
+      _throwsUnsupported,
+    );
   });
 }

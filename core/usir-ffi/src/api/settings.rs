@@ -46,6 +46,7 @@
 use std::sync::Arc;
 
 use flutter_rust_bridge::frb;
+use futures::StreamExt;
 use usir_types::UsirError;
 
 use crate::api::auth::ServerInfo;
@@ -272,7 +273,8 @@ impl SettingsApi {
     /// foreground, at most every few minutes. An announcement that the user
     /// has not seen is also a notice (`NoticeKind::OperatorAnnouncement`).
     pub fn server(&self, sink: StreamSink<Option<ServerInfo>>) -> Result<(), UsirError> {
-        let _ = sink.add(None);
+        let says = self.core.online.server_info().map(|info| info.map(Into::into));
+        self.core.forward(says, sink);
         Ok(())
     }
 

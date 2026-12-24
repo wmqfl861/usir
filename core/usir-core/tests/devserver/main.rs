@@ -7,7 +7,7 @@
 //! Apple, Matrix devices that log in with the result, and communities on this
 //! server and on the second one. And the account on a phone ([`account`]) and
 //! its sync loop ([`online`]), and signing up and in with a key identity
-//! ([`keys`]), with that server.
+//! ([`keys`]), with that server, and whole apps ([`apps`]) with both.
 //!
 //! Needs the development environment: `tools/dev/env.sh up`, then
 //! `cargo test --workspace --features usir-matrix/devserver --test devserver`.
@@ -16,6 +16,7 @@
 //! accounts, because the servers keep their data.
 
 mod account;
+mod apps;
 mod keys;
 mod online;
 
@@ -128,7 +129,10 @@ struct SynapseHarness {
 
 impl SynapseHarness {
     async fn new() -> Self {
-        let dev = DevServer::from_env();
+        Self::with(DevServer::from_env()).await
+    }
+
+    async fn with(dev: DevServer) -> Self {
         let address = address_of(&dev).await;
         Self {
             dev,

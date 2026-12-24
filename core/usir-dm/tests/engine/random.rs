@@ -91,7 +91,7 @@ use usir_types::{
 
 use crate::communities::Service;
 use crate::network::{Call, Disk, Fault, Gate};
-use crate::world::{Begun, Following, Lets, Phone, World, body_of, raw_offer, room_of, start_with, status_of};
+use crate::world::{Begun, Following, Lets, Phone, World, body_of, raw_offer, room_of, start_with, status_of, written};
 
 const PEOPLE: [&str; 3] = ["alice", "bob", "carol"];
 /// How many of them, from the first on, are in the community.
@@ -1737,7 +1737,7 @@ impl Run {
             let master_key = self.world.master_key(&chat.peer);
             let record = self.world.peer_record(phone, &chat.id).expect("a peer record");
             assert_eq!(record["peer"], chat.peer.as_str());
-            assert_eq!(record["peer_master_key"], master_key.as_str());
+            assert_eq!(record["peer_master_key"], written(&master_key));
             let rule = KeyRule::Direct {
                 peer: chat.peer.clone(),
                 master_key,

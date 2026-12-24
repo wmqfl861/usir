@@ -250,9 +250,9 @@ class NoticePlace_Channel extends NoticePlace {
   const NoticePlace_Channel({required this.communityId, required this.channelId}): super._();
   
 
-/// The community.
+/// See `CommunityView::community_id`.
  final  String communityId;
-/// The channel.
+/// See `ChannelView::key`.
  final  String channelId;
 
 /// Create a copy of NoticePlace
