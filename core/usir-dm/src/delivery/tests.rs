@@ -4,9 +4,11 @@
 // not look at are dropped.
 #![allow(unused_must_use)]
 
+use std::collections::BTreeMap;
+
 use serde_json::json;
 use usir_testkit::platform::SeededRng;
-use usir_types::archive::TimelineNote;
+use usir_types::archive::{ImportSource, TimelineNote};
 use usir_types::matrix::{EventEncryption, RoomEvent};
 use usir_types::transport::MAX_FRAME_LEN;
 use usir_types::{EventId, RoomKeyId};
@@ -1051,6 +1053,353 @@ fn a_restore_on_another_device_starts_an_epoch() {
     assert!(Delivery::load(alice_chat(), DeliveryConfig::default(), b"{", at(0)).is_err());
 }
 
+/// What Alice's phone has saved after `step`.
+fn saved(step: &Step) -> Saved {
+    Saved::from_bytes(&state_bytes(step, &alice_chat().conversation)).expect("a state")
+}
+
+/// Alice's phone once it has loaded `saved`.
+fn loaded(saved: &Saved, now: Timestamp) -> Delivery {
+    let (alice, _) = Delivery::load(alice_chat(), DeliveryConfig::default(), &saved.to_bytes(), now).unwrap();
+    alice
+}
+
+/// Alice's phone, which had `ours` of the chat, after it took in the backup
+/// `theirs`, and the statuses that it wrote.
+fn imported(
+    ours: Option<&Saved>,
+    theirs: &Saved,
+    from: ImportSource,
+    now: Timestamp,
+) -> (Delivery, BTreeMap<MessageId, OutgoingStatus>) {
+    let (merged, statuses) = Saved::merge(ours.cloned(), theirs.clone(), &BTreeSet::new(), from, now);
+    (loaded(&merged, now), statuses)
+}
+
+#[test]
+fn a_phone_with_the_state_of_a_backup_counts_anew() {
+    let rng = SeededRng::new(90);
+    let (_, step) = send(&mut alice(), "x", at(1), &rng);
+    let backup = saved(&step);
+    let epoch = |ours| imported(ours, &backup, ImportSource::File, at(2)).0.epoch();
+    // Also the one that wrote the backup, once it has forgotten the chat.
+    assert_eq!(epoch(None), millis(at(2)));
+    // Its own state goes on.
+    assert_eq!(epoch(Some(&backup)), millis(at(0)));
+}
+
+#[test]
+fn a_backup_and_the_state_of_this_phone_come_together() {
+    let rng = SeededRng::new(91);
+    let written = |ms| saved(&send(&mut alice(), "x", at(ms), &rng).1);
+    let (early, middle, late) = (written(5), written(6), written(7));
+    let both = |ours: &Saved, theirs: &Saved| {
+        let nothing = BTreeSet::new();
+        Saved::merge(Some(ours.clone()), theirs.clone(), &nothing, ImportSource::File, at(3)).0
+    };
+    for (ours, backup, written_at, newest) in [
+        (None, &middle, 6, 6),
+        (Some(&early), &late, 7, 7),
+        (Some(&late), &early, 5, 7),
+        // Nobody has compared the first one yet, on this phone or on the one
+        // that wrote the backup.
+        (Some(&both(&early, &middle)), &late, 6, 7),
+        (Some(&both(&early, &late)), &middle, 6, 7),
+        (Some(&early), &both(&late, &middle), 6, 7),
+    ] {
+        let (merged, _) = Saved::merge(
+            ours.cloned(),
+            backup.clone(),
+            &BTreeSet::new(),
+            ImportSource::File,
+            at(3),
+        );
+        let mut marked = merged.clone();
+        marked.compare_later();
+        assert_eq!(marked, merged);
+        let mut alice = loaded(&merged, at(3));
+        assert_eq!(alice.backup_written_at(), Some(at(written_at)));
+        // What the user writes next comes after everything.
+        let (_, step) = send(&mut alice, "y", at(3), &rng);
+        assert_eq!(inserted(&step)[0].timestamp, at(newest + 1));
+    }
+
+    // Nothing comes before the note, also when only the backup had it.
+    let start = saved(&alice().begin(&note(at(100), &rng), true, at(100)));
+    let mut bob = bob();
+    bob.channel_opened(Path::Direct);
+    let (_, step) = send(&mut bob, "earlier", at(1), &rng);
+    let earlier = IncomingMsg::from_frame(&msgs(&step)[0], &DeviceId::new("BOBPHONE")).unwrap();
+    let (mut alice, _) = imported(Some(&early), &start, ImportSource::File, at(200));
+    let stored = alice.on_msg(earlier, Path::Direct, at(200));
+    assert_eq!(inserted(&stored)[0].timestamp, at(101));
+}
+
+/// The new phone deletes what the old one still had to.
+#[test]
+fn the_copies_of_what_the_user_took_back_come_with_a_backup() {
+    let rng = SeededRng::new(92);
+    let mut old = alice();
+    old.set_server_use(ServerUse::Everything);
+    let (record, step) = sent(&mut old, at(1), &rng);
+    let attempt = posts(&step)[0].1;
+    let posted = saved(&took(&mut old, attempt, at(2)));
+    let recalled = saved(&take_back(&mut old, &record));
+    for ours in [None, Some(&recalled), Some(&posted)] {
+        let (mut alice, _) = imported(ours, &recalled, ImportSource::File, at(3));
+        assert_eq!(alice.owed_redaction(), Some(&copy(attempt)));
+        alice.redacted(&copy(attempt));
+        assert_eq!(alice.owed_redaction(), None, "once");
+    }
+    // The same backup once more changes nothing.
+    let once_more = recalled.clone();
+    let (merged, _) = Saved::merge(
+        Some(recalled.clone()),
+        once_more,
+        &BTreeSet::new(),
+        ImportSource::File,
+        at(3),
+    );
+    let (twice, _) = Saved::merge(
+        Some(merged.clone()),
+        recalled,
+        &BTreeSet::new(),
+        ImportSource::File,
+        at(4),
+    );
+    assert_eq!(twice, merged);
+}
+
+/// The peer gets those anyway, also when a channel came and went since.
+#[test]
+fn what_the_server_took_lately_does_not_wait_for_the_user() {
+    let rng = SeededRng::new(93);
+    let mut old = alice();
+    old.set_server_use(ServerUse::Everything);
+    let record = posted(&mut old, at(1), &rng);
+    old.set_server_use(ServerUse::Nothing);
+    old.channel_opened(Path::Direct);
+    old.on_summary(&bob().summary(), at(2));
+    assert_eq!(status(&old, &record.id).unwrap().state, OutgoingState::Sent);
+    let backup = saved(&old.channel_closed());
+    for (later, goes) in [(2 * DAY, true), (4 * DAY, false)] {
+        let (alice, _) = imported(None, &backup, ImportSource::File, at(1 + later));
+        let state = status(&alice, &record.id).unwrap().state;
+        assert_eq!(state == OutgoingState::Pending, goes);
+        assert_eq!(state == OutgoingState::FromBackup, !goes);
+        // Nobody has to be there for one that waits for the user.
+        assert_eq!((alice.has_waiting(), alice.waits_for_peer()), (goes, goes));
+    }
+}
+
+#[test]
+fn what_comes_with_a_backup_gets_a_number_of_this_phone() {
+    let rng = SeededRng::new(94);
+    let (mut old, mut this) = (alice(), alice());
+    this.channel_opened(Path::Direct);
+    let (_, ours) = send(&mut this, "ours", at(1), &rng);
+    old.set_server_use(ServerUse::Everything);
+    let (_, step) = send(&mut old, "theirs", at(2), &rng);
+    took(&mut old, posts(&step)[0].1, at(2));
+    old.set_server_use(ServerUse::Nothing);
+    let (waits, theirs) = sent(&mut old, at(3), &rng);
+    let (mut alice, _) = imported(Some(&saved(&ours)), &saved(&theirs), ImportSource::File, at(4));
+    let step = alice.channel_opened(Path::Direct);
+    let sent: Vec<_> = msgs(&step).into_iter().map(|msg| (msg.seq, msg.clock)).collect();
+    assert_eq!(sent, [(1, millis(at(1))), (2, millis(at(2)))]);
+    // The other phone may have sent it since, so the peer has to hear of it.
+    take_back(&mut alice, &waits);
+    assert_eq!(alice.unconfirmed_recalls().collect::<Vec<_>>(), [&waits.id]);
+}
+
+/// Two phones of Alice had the same message, and each did something with it.
+#[test]
+fn what_two_phones_know_of_a_message_comes_together() {
+    let rng = SeededRng::new(95);
+    let (record, step) = sent(&mut alice(), at(1), &rng);
+    let id = &record.id;
+    let written = saved(&step);
+    let mut one = loaded(&written, at(2));
+    one.set_server_use(ServerUse::Everything);
+    let on_server = saved(&took(&mut one, 1, at(2)));
+    let mut other = loaded(&written, at(2));
+    other.set_exception(id, true);
+    other.channel_opened(Path::Direct);
+    other.channel_closed();
+    let elsewhere = saved(&other.on_copy(&record, None, &copy(7)));
+
+    let ways = |status: &OutgoingStatus| (status.paths.clone(), status.events.iter().cloned().collect());
+    let both = (paths(&[Path::Direct, Path::Server]), BTreeSet::from([copy(1), copy(7)]));
+    for (ours, theirs, state) in [
+        (&on_server, &elsewhere, OutgoingState::Sent),
+        (&elsewhere, &on_server, OutgoingState::Pending),
+    ] {
+        // What waits in an old file does not stop what goes on here.
+        let (alice, statuses) = imported(Some(ours), theirs, ImportSource::File, at(4 * DAY));
+        let now = alice.unconfirmed().next().unwrap();
+        assert_eq!((now.status.state, now.exception), (state, Some(true)));
+        assert_eq!(ways(&now.status), both);
+        assert_eq!(statuses, BTreeMap::from([(id.clone(), now.status)]));
+    }
+
+    // One that waits for the user goes once the old phone hands it over.
+    let (waits, _) = Saved::merge(None, written.clone(), &BTreeSet::new(), ImportSource::File, at(3));
+    for (from, state) in [
+        (ImportSource::File, OutgoingState::FromBackup),
+        (ImportSource::OldPhone, OutgoingState::Pending),
+    ] {
+        let (alice, _) = imported(Some(&waits), &written, from, at(4));
+        assert_eq!(status(&alice, id).unwrap().state, state);
+    }
+
+    // The other phone may have sent it since, so the peer hears that the user
+    // took it back.
+    let (mut alice, _) = imported(Some(&written), &written, ImportSource::File, at(3));
+    take_back(&mut alice, &record);
+    assert!(alice.owes_recall());
+
+    // Taken back on either of them, it is taken back, with all its copies.
+    let mut taken_back = loaded(&on_server, at(3));
+    let taken_back = saved(&take_back(&mut taken_back, &record));
+    for (ours, theirs) in [(&elsewhere, &taken_back), (&taken_back, &elsewhere)] {
+        let (mut alice, statuses) = imported(Some(ours), theirs, ImportSource::File, at(4));
+        assert!(alice.owes_recall());
+        for copies in [2, 1] {
+            let event = alice.owed_redaction().cloned().expect("a copy");
+            assert!([copy(1), copy(7)].contains(&event), "{copies} left");
+            alice.redacted(&event);
+        }
+        assert_eq!(alice.owed_redaction(), None);
+        assert!(statuses.values().all(|status| status.events.is_empty()));
+        assert_eq!(statuses.contains_key(id), ours == &elsewhere);
+    }
+}
+
+#[test]
+fn what_the_peer_confirmed_to_the_other_phone_has_arrived() {
+    let rng = SeededRng::new(96);
+    let (record, step) = sent(&mut alice(), at(1), &rng);
+    let theirs = OutgoingStatus {
+        events: vec![copy(7)],
+        ..status_with(OutgoingState::Delivered, &[Path::Direct])
+    };
+    let mut waits = saved(&step);
+    let arrived = OutgoingStatus {
+        paths: paths(&[Path::Direct, Path::Server]),
+        ..theirs.clone()
+    };
+    assert_eq!(waits.confirm(&record.id, theirs.clone()), Some(arrived));
+    assert!(!waits.has(&record.id));
+    assert_eq!(waits.confirm(&record.id, theirs.clone()), None);
+
+    // One that has a number here goes on: the peer would wait for the number.
+    let mut phone = loaded(&saved(&step), at(2));
+    phone.channel_opened(Path::Direct);
+    let mut under_way = saved(&phone.channel_closed());
+    assert_eq!(under_way.confirm(&record.id, theirs), None);
+    assert!(under_way.has(&record.id));
+}
+
+/// What the archive has of a message, for [`Delivery::compare`].
+fn found(message: &MessageRecord, status: Option<OutgoingStatus>) -> Found {
+    Found {
+        id: message.id.clone(),
+        message: Some(message.clone()),
+        status,
+    }
+}
+
+#[test]
+fn messages_beside_the_state_of_a_backup_wait_for_the_user() {
+    let rng = SeededRng::new(97);
+    let mut old = alice();
+    let [first, second, third] = [1, 2, 3].map(|ms| sent(&mut old, at(ms), &rng).0);
+    let mut later = alice();
+    let (waits, step) = sent(&mut later, at(4), &rng);
+    let (mut alice, _) = imported(None, &saved(&step), ImportSource::File, at(5));
+    let mut taken_back = third.clone();
+    taken_back.recall(RecalledBy::Sender);
+    let sent = OutgoingStatus {
+        events: vec![copy(7)],
+        ..status_with(OutgoingState::Sent, &[Path::Server])
+    };
+    let step = alice.compare(vec![
+        found(&waits, status(&alice, &waits.id)),
+        found(&second, None),
+        found(&taken_back, Some(status_with(OutgoingState::Sent, &[]))),
+        found(&first, Some(sent.clone())),
+    ]);
+    // What the user took back does not come up again.
+    let ids = [&first.id, &second.id, &waits.id];
+    assert_eq!(
+        alice.unconfirmed().map(|message| message.id).collect::<Vec<_>>(),
+        ids.map(Clone::clone)
+    );
+    let from_backup = |status| OutgoingStatus {
+        state: OutgoingState::FromBackup,
+        ..status
+    };
+    let conversation = alice.chat().conversation.clone();
+    for (id, expected) in [
+        (&first.id, from_backup(sent)),
+        (&second.id, status_with(OutgoingState::FromBackup, &[])),
+    ] {
+        assert_eq!(status_in(&step, &conversation, id).as_ref(), Some(&expected));
+        assert_eq!(status(&alice, id).as_ref(), Some(&expected));
+    }
+    // They go in the order in which they were written.
+    let step = alice.let_go(&waits.id);
+    let now = status_in(&step, &conversation, &waits.id);
+    assert_eq!(now, Some(status_with(OutgoingState::Pending, &[])));
+    alice.let_go(&first.id);
+    let step = alice.channel_opened(Path::Direct);
+    assert_eq!(
+        msgs(&step).iter().map(|msg| msg.clock).collect::<Vec<_>>(),
+        [&first, &waits].map(|message| millis(message.timestamp))
+    );
+    // The old phone may have sent it since.
+    take_back(&mut alice, &second);
+    assert_eq!(alice.unconfirmed_recalls().next(), Some(&second.id));
+}
+
+#[test]
+fn what_the_user_took_back_while_the_app_wrote_the_backup_is_taken_back() {
+    let rng = SeededRng::new(98);
+    let mut old = alice();
+    old.set_server_use(ServerUse::Everything);
+    let mut record = posted(&mut old, at(1), &rng);
+    let on_server = saved(&old.retry());
+    let recalled = saved(&take_back(&mut old, &record));
+
+    // The file has the recall, but not what the phone was to do about it.
+    let (mut alice, _) = imported(None, &on_server, ImportSource::File, at(2));
+    let unchanged = record.clone();
+    record.recall(RecalledBy::Sender);
+    let status = status(&alice, &record.id);
+    alice.compare(vec![found(&record, status)]);
+    assert!(alice.owes_recall());
+    assert_eq!(alice.owed_redaction(), Some(&copy(1)));
+
+    // The other way round, the message is out of date.
+    let (mut alice, _) = imported(None, &recalled, ImportSource::File, at(2));
+    let step = alice.compare(vec![found(&unchanged, None)]);
+    assert!(step.mutations.contains(&Mutation::PutMessage(record.clone())));
+    assert!(alice.owes_recall());
+
+    // An import that ended early has not brought the message.
+    let missing = |id: &MessageId| Found {
+        id: id.clone(),
+        message: None,
+        status: None,
+    };
+    for (backup, goes_on) in [(&on_server, false), (&recalled, true)] {
+        let (mut alice, _) = imported(None, backup, ImportSource::File, at(2));
+        alice.compare(vec![missing(&record.id)]);
+        assert_eq!(alice.unconfirmed().count(), 0);
+        assert_eq!(alice.owes_recall(), goes_on);
+    }
+}
+
 #[test]
 fn a_restart_during_a_post_sends_it_again() {
     let rng = SeededRng::new(20);
@@ -1774,7 +2123,6 @@ fn sent(delivery: &mut Delivery, now: Timestamp, rng: &SeededRng) -> (MessageRec
     (inserted(&step).remove(0), step)
 }
 
-/// The user takes back the message `record`, which has this status.
 /// The same for one that the server has right away.
 fn posted(delivery: &mut Delivery, now: Timestamp, rng: &SeededRng) -> MessageRecord {
     let (record, step) = sent(delivery, now, rng);
@@ -1783,6 +2131,7 @@ fn posted(delivery: &mut Delivery, now: Timestamp, rng: &SeededRng) -> MessageRe
     record
 }
 
+/// The user takes back the message `record`.
 fn take_back(delivery: &mut Delivery, record: &MessageRecord) -> Step {
     let status = status(delivery, &record.id);
     delivery.recall(record, status)

@@ -20,7 +20,7 @@ use usir_types::{Clock, ConversationId, MessageId, Result, Timestamp, UserId};
 
 use crate::chat::Chat;
 use crate::delivery::{Delivery, OutgoingStatus, Path, RECORD_MODULE};
-use crate::engine::{BLOCK_PREFIX, Block, ChatAlert, ChatRequest, ChatState, OtherAccount};
+use crate::engine::{Block, ChatAlert, ChatRequest, ChatState, Entry, OtherAccount};
 
 /// How many commits are looked at together when there are many.
 const AT_ONCE: usize = 64;
@@ -158,22 +158,17 @@ pub async fn read_chat(archive: &dyn Archive, id: &ConversationId) -> Result<Opt
     let Some(chat) = record.as_ref().and_then(Chat::from_record) else {
         return Ok(None);
     };
-    let key = format!("{BLOCK_PREFIX}{}", chat.peer);
+    let key = format!("{}{}", Block::PREFIX, chat.peer);
     let block = archive.record(RECORD_MODULE, &key).await?;
-    let is_blocked = block.and_then(|block| parse_block(&block)).is_some();
+    let is_blocked = block.and_then(|block| Block::from_bytes(&block)).is_some();
     Ok(Some(ChatView::of(&chat, is_blocked, archive.unread(id).await?)))
 }
 
 /// The accounts that the user has blocked now.
 pub async fn read_blocks(archive: &dyn Archive) -> Result<Vec<Block>> {
-    let records = archive.records(RECORD_MODULE, BLOCK_PREFIX).await?;
-    Ok(records.iter().filter_map(|(_, block)| parse_block(block)).collect())
-}
-
-/// `None` for what a later version of the app wrote: the engine leaves it for
-/// that version.
-fn parse_block(record: &[u8]) -> Option<Block> {
-    serde_json::from_slice(record).ok()
+    let records = archive.records(RECORD_MODULE, Block::PREFIX).await?;
+    let blocks = records.iter().filter_map(|(_, block)| Block::from_bytes(block));
+    Ok(blocks.collect())
 }
 
 /// Something that the archive has, as the app shows it.
@@ -248,7 +243,7 @@ impl<S: Shown> Following<S> {
 
 fn is_block(change: &ArchiveChange) -> bool {
     matches!(change, ArchiveChange::RecordChanged { module, key }
-        if module == RECORD_MODULE && key.starts_with(BLOCK_PREFIX))
+        if module == RECORD_MODULE && key.starts_with(Block::PREFIX))
 }
 
 struct Blocks;

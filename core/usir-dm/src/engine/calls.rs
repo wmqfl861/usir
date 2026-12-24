@@ -119,7 +119,7 @@ impl Core {
                 let waiting = self.opening.entry(peer.clone()).or_default();
                 waiting.push(reply);
                 if waiting.len() == 1 {
-                    let registered = self.registered(&peer).map(|r| r.master_key.clone());
+                    let registered = self.registered(&peer).map(|r| r.master_key);
                     let overdue = self.is_overdue(&peer);
                     let open = self.remote().open(peer, registered, overdue);
                     self.jobs.push(open.map(|outcome| Done::Opened(start, outcome)));
@@ -185,10 +185,7 @@ impl Core {
         };
         let result = match (created, &outcome.check) {
             (Ok(room), Some(check)) if !self.blocks.contains_key(&peer) => {
-                let registration = self
-                    .registered(&peer)
-                    .cloned()
-                    .or_else(|| Registration::from_check(check, now));
+                let registration = self.registered(&peer).or_else(|| Registration::from_check(check, now));
                 match registration {
                     Some(registration) => {
                         let note = start.note.filter(|note| !note.trim().is_empty());
