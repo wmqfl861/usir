@@ -4,9 +4,7 @@
 //! gets of it.
 
 use std::fs;
-use std::future::poll_fn;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::task::Poll;
 
 use tempfile::TempDir;
 use usir_core::backup_files::BackupFile;
@@ -311,18 +309,23 @@ async fn files_rest_with_everything_else() {
     let backup = BackupFile::open(path.into(), PASSWORD).await.unwrap();
     let online = &reader.alice.phone.core.online;
     let agreed = online.backup_origin(backup.front()).await.unwrap();
-    let steps = AtomicU32::new(0);
     let import = online.for_import(Arc::new(backup), Some(agreed), true).unwrap();
-    let mut import = Box::pin(import.run(|_| {
-        steps.fetch_add(1, Ordering::Relaxed);
+    // It has a thread of its own, and stands still there once it has taken in
+    // the first piece.
+    let (stands, mut stood) = tokio::sync::mpsc::unbounded_channel();
+    let (goes_on, may_go_on) = std::sync::mpsc::channel::<()>();
+    let (steps, may_go_on) = (AtomicU32::new(0), Mutex::new(may_go_on));
+    let step = move |_| {
+        if steps.fetch_add(1, Ordering::Relaxed) == 1 {
+            stands.send(()).unwrap();
+            // Until the other end is gone.
+            let _ = lock(&may_go_on).recv();
+        }
         Ok(())
-    }));
-    // It has taken in the first piece, and stands still there.
-    let begins = poll_fn(|cx| match import.poll_unpin(cx) {
-        Poll::Pending if steps.load(Ordering::Relaxed) < 2 => Poll::Pending,
-        it => Poll::Ready(it.is_pending()),
-    });
-    assert!(begins.await);
+    };
+    let runtime = tokio::runtime::Handle::current();
+    let import = tokio::task::spawn_blocking(move || runtime.block_on(import.run(step)));
+    stood.recv().await.unwrap();
     assert_eq!(reader.files().thumbnail(id(1)).await.unwrap(), small);
     assert_eq!(reader.files().media(id(1)).await.unwrap(), small);
     assert_eq!(code(reader.files().download(id(2)).await), CLOSED);
@@ -334,7 +337,8 @@ async fn files_rest_with_everything_else() {
         there.media(id(1)).await.unwrap();
     }
     reader.world.matrix.stop_files_after(None);
-    import.await.unwrap();
+    drop(goes_on);
+    import.await.unwrap().unwrap();
     assert_eq!(comes.await.unwrap(), small);
     assert!(
         reader

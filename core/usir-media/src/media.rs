@@ -347,7 +347,9 @@ impl Media {
                     Some(small) => return Ok(small),
                     // It has come, and is none that can stand in a list.
                     None if here::find(archive, conversation, message, is_small).await?.is_some() => {}
-                    None => error = UsirError::new(ErrorKind::Cancelled, CANCELLED, "others came first"),
+                    // The image itself would only come before those that the
+                    // user looks at now.
+                    None => return Err(UsirError::new(ErrorKind::Cancelled, CANCELLED, "others came first")),
                 },
             }
         }

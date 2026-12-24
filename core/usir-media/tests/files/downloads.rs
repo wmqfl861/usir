@@ -1230,6 +1230,33 @@ fn what_the_user_scrolls_back_to_comes_first() {
     }
 }
 
+/// What the user has scrolled past does not come back as another file, before
+/// what they look at now.
+#[test]
+fn what_made_way_for_others_stays_away() {
+    let mut phone = Phone::new();
+    let images: Vec<_> = (0..65)
+        .map(|number| {
+            let name = format!("image{number}");
+            let small = phone.upload(&format!("{name}-small"), SMALL_JPEG);
+            let uri = phone.upload(&name, SMALL_JPEG);
+            let info = json!({ "size": SMALL_JPEG.len(), "w": 40, "h": 30, "thumbnail_url": small });
+            phone.hears(json!({ "msgtype": "m.image", "url": uri, "info": info }))
+        })
+        .collect();
+    phone.server.stop_files_after(Some(0));
+    let mut small: Vec<_> = images.iter().map(|image| phone.small(image)).collect();
+    // Four are on their way, and sixty may wait.
+    let dropped = small[4].now().unwrap();
+    assert_eq!(dropped.unwrap_err().kind, ErrorKind::Cancelled);
+
+    phone.server.stop_files_after(None);
+    phone.settle();
+    let order = (0..4).chain((5..65).rev());
+    let order: Vec<_> = order.map(|number| format!("image{number}-small")).collect();
+    assert_eq!(phone.asked(), order);
+}
+
 #[test]
 fn a_damaged_file_comes_again() {
     let mut phone = Phone::new();
