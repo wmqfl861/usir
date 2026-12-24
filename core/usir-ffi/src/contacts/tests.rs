@@ -86,15 +86,6 @@ impl Phone {
         });
         read.await.unwrap()
     }
-
-    /// Has its profile declare `declaration`.
-    async fn declares(&self, declaration: Option<Value>) {
-        let set = self.core.online.with(|modules| async move {
-            let matrix = &modules.login.device.matrix;
-            matrix.set_profile_field(DECLARATION, declaration).await
-        });
-        set.await.unwrap();
-    }
 }
 
 fn of_user(user: &str) -> ContactRef {
@@ -722,10 +713,20 @@ async fn a_key_identity_proves_who_it_is() {
         ..fine(&k)
     };
     let kims_link = kim.link().await;
+    let declaration = kim.declaration().await.expect("it was published");
+
+    // The phone puts its declaration back after each change of its devices, and
+    // there was one just now. So it goes, and only the server has a say in what
+    // the profile declares.
+    kim.core.account.log_out(true).await.unwrap();
+    let profile = world.matrix.logged_in_client(UserId::new(&k).localpart().unwrap()).await;
+    let declares = async |declaration: Option<Value>| {
+        let set = profile.set_profile_field(DECLARATION, declaration).await;
+        set.unwrap();
+    };
 
     // Nothing proves it yet, except a meeting.
-    let declaration = kim.declaration().await.expect("it was published");
-    kim.declares(None).await;
+    declares(None).await;
     let unproven = says(ContactIdentityState::Unproven, Some("missing"));
     assert_eq!(alice.asks_about(&page, Some(&kims_link)).await.unwrap(), unproven);
     let met = LinkTarget::VerifiedInPerson { user_id: k.clone() };
@@ -735,7 +736,7 @@ async fn a_key_identity_proves_who_it_is() {
         ..unproven
     };
     assert_eq!(alice.looks_at(&page).await, met);
-    kim.declares(Some(declaration.clone())).await;
+    declares(Some(declaration.clone())).await;
     let proven = ContactIdentity {
         verified_in_person: true,
         ..says(ContactIdentityState::Fine, None)
@@ -752,7 +753,7 @@ async fn a_key_identity_proves_who_it_is() {
     assert_eq!(code(alice.scans(None, &another_key).await), codes::IN_PERSON_MISMATCH);
 
     // From a version of the app that this one does not know.
-    kim.declares(Some(json!({"v": 2, "ctx": DECLARATION_CTX}))).await;
+    declares(Some(json!({"v": 2, "ctx": DECLARATION_CTX}))).await;
     let reason = WarningReason::UpdateNeeded;
     let warning = ContactIdentity {
         verified_in_person: true,
@@ -769,7 +770,7 @@ async fn a_key_identity_proves_who_it_is() {
     assert_eq!(code(mismatch), codes::IN_PERSON_MISMATCH);
 
     // It may be making a new identity right now, but not for ever.
-    kim.declares(Some(declaration)).await;
+    declares(Some(declaration)).await;
     let updating = says(ContactIdentityState::Updating, Some("master_key_mismatch"));
     assert_eq!(alice.looks_at(&page).await, updating);
     world.clock.advance(Duration::from_secs(59));
