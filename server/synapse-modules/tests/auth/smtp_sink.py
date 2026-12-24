@@ -2,9 +2,9 @@
 """A minimal SMTP server for tests: takes every email and keeps it in memory.
 
 Speaks enough SMTP for smtplib: EHLO/HELO, AUTH PLAIN, MAIL, RCPT, DATA, RSET, NOOP and
-QUIT. It offers no STARTTLS. ``refuse_rcpt`` makes it refuse every recipient. Runs on
-127.0.0.1 in a thread; also used by the integration test, where Synapse connects to it
-from its own process.
+QUIT. It offers no STARTTLS. ``refuse_rcpt`` makes it refuse every recipient, and ``answers``
+has it answer a command, or a whole email (``.``), in another way. Runs on 127.0.0.1 in a
+thread; also used by the integration test, where Synapse connects to it from its own process.
 """
 
 from __future__ import annotations
@@ -52,7 +52,12 @@ class _Handler(socketserver.StreamRequestHandler):
                 return
             line = raw.rstrip(b"\r\n")
             verb = line.split(b" ", 1)[0].upper()
-            if verb in (b"EHLO", b"HELO"):
+            sink.commands.append(verb.decode("ascii", "replace"))
+            if (answer := sink.answers.get(sink.commands[-1])) is not None:
+                if not answer:
+                    return  # hangs up
+                self.reply(answer)
+            elif verb in (b"EHLO", b"HELO"):
                 session = _Session(helo=line[5:].decode("ascii", "replace").strip())
                 if verb == b"EHLO":
                     self.reply("250-sink.test")
@@ -90,6 +95,9 @@ class _Handler(socketserver.StreamRequestHandler):
                     if data_line.startswith(b".."):
                         data_line = data_line[1:]
                     lines.append(data_line)
+                if "." in sink.answers:
+                    self.reply(sink.answers["."])
+                    continue
                 with sink.lock:
                     sink.received.append(
                         Envelope(
@@ -117,6 +125,9 @@ class SmtpSink:
         self.received: list[Envelope] = []
         self.logins: list[tuple[str, str]] = []
         self.refuse_rcpt = False
+        #: By the command, "." for the end of an email; "" to hang up.
+        self.answers: dict[str, str] = {}
+        self.commands: list[str] = []
         self.lock = threading.Lock()
         self._server = _Server(("127.0.0.1", 0), _Handler)
         self._server.sink = self

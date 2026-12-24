@@ -267,6 +267,21 @@ usir-admin config set governance.backup_days=0
 usir-admin config set governance.condition_emails=false
 ```
 
+### When no codes go out {#codes}
+
+To sign in with an email address on a new phone, people need a code. When none go out, they cannot sign in and nobody new can sign up, while everything else on the server goes on as usual. So while nobody asks for a code, the server tries once an hour whether it can sign in to the mail server; it sends nothing. After three failures in a row the console's page Overview says so at the top, and so does the log; how it is at any other time is on that page under Codes. The server cannot write to you about this, so open the console every few days.
+
+Run the [self-check](#selfcheck). It tries again at once and says which it is:
+
+- The mail server cannot be reached. With `TimeoutError` in brackets, often the provider of your server blocks the ports for sending email unless you ask; some block 25, 465 and 587. Ask them to open one, or use `--smtp-port` to change to another port of your mail service, such as 2525. With anything else there, look at `--smtp-host` and `--smtp-port`; port 465 also needs `--smtp-security tls`.
+- The mail server does not let yours sign in. Often the password is wrong or has expired. Write the new one to a file and run this:
+
+```sh
+sudo usir-admin upgrade --smtp-password-file /root/smtp-password
+```
+
+Then sign in with an email address yourself to see that it works.
+
 ### Blocking servers, and other Matrix servers {#blocking}
 
 Enter a server name on the console's page Blocked servers, or `*.` followed by a domain (every server below it). It takes effect at once:
@@ -308,7 +323,7 @@ Both are in MiB. Setting `relay.daily_mib` to 0 lets nobody use the relay.
 /opt/usir/bin/selfcheck
 ```
 
-It also runs at the end of every installation. It checks the certificate, the client and federation APIs, the web console, the relay and its traffic limit, makes sure that the services meant only for the server itself cannot be reached on its other addresses, and makes sure that no address of anyone connecting is left in the database or the logs. It also looks on GitHub once for a newer version and, if a community directory is set, asks that once; when either does not answer it only says so, and that does not count as a failure. Otherwise it connects only to the server itself, so once it is installed, connect with a phone, or open `https://<server name>/_matrix/client/versions` from another machine, to make sure the firewall and DNS are right.
+It also runs at the end of every installation. It checks the certificate, the client and federation APIs, the web console, the relay and its traffic limit, makes sure that the services meant only for the server itself cannot be reached on its other addresses, and makes sure that no address of anyone connecting is left in the database or the logs. It also looks on GitHub once for a newer version, asks the community directory once if one is set, and signs in to the mail server once if there is one, without sending anything; when one of these does not work it only says so, and that does not count as a failure. Otherwise it connects only to the server itself, so once it is installed, connect with a phone, or open `https://<server name>/_matrix/client/versions` from another machine, to make sure the firewall and DNS are right.
 
 ## Upgrading {#upgrade}
 

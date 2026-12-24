@@ -5,7 +5,7 @@
 openapi: 3.1.0
 info:
   title: U社 admin API - governance
-  version: 0.14.0
+  version: 0.15.0
   license:
     name: AGPL-3.0-only
     identifier: AGPL-3.0-only
@@ -992,19 +992,19 @@ paths:
   /_usir/admin/v1/condition:
     get:
       operationId: getServerCondition
-      summary: Whether the server's disk, backups and certificates need the operator
+      summary: Whether the server's codes, disk, backups and certificates need the operator
       description: >
-        What stops a server some day unless somebody looks after it, as it is now: how much
-        room is left on the disk, when bin/backup made the last backup, and until when the
-        certificates are good that the ingress proxy shows. The server can put none of them
-        right by itself. needs names those that the operator has to do something about; the
-        server writes to the operator about the same ones (the tunable
-        governance.condition_emails).
+        What stops a server some day unless somebody looks after it, as it is now: whether
+        codes by email and SMS go out, how much room is left on the disk, when bin/backup made
+        the last backup, and until when the certificates are good that the ingress proxy
+        shows. The server can put none of them right by itself. needs names those that the
+        operator has to do something about; the server writes to the operator about the same
+        ones (the tunable governance.condition_emails), but not that its emails do not go out.
 
-        Only a server that install.sh set up watches all this (governance option
-        watch_host); any other answers with empty needs and nothing else. What the server
-        could not read is missing from the answer, and needs nobody. A database that is on a
-        disk of its own is not seen from here.
+        mail and sms are there on every server that sends such codes. Only a server that
+        install.sh set up watches the rest (governance option watch_host); any other leaves it
+        out. What the server could not read is missing from the answer, and needs nobody. A
+        database that is on a disk of its own is not seen from here.
       responses:
         '200':
           description: The condition.
@@ -1432,6 +1432,28 @@ components:
       required: [v, needs]
       properties:
         v: {$ref: 'common.yaml#/components/schemas/V'}
+        mail:
+          $ref: '#/components/schemas/Sending'
+          description: Emails, those with codes above all. Absent without a mail server.
+        sms:
+          description: Codes by SMS. Absent without an SMS gateway.
+          allOf:
+            - $ref: '#/components/schemas/Sending'
+            - type: object
+              required: [used_today, daily_budget]
+              properties:
+                used_today:
+                  type: integer
+                  minimum: 0
+                  description: >
+                    How much of daily_budget is used since 00:00 UTC. Tries that failed count
+                    as well.
+                daily_budget:
+                  type: integer
+                  minimum: 0
+                  description: >
+                    The tunable auth.sms_daily_budget: how many it is given in a day at most.
+                    With 0 none go out at all.
         disk:
           type: object
           description: >
@@ -1480,14 +1502,65 @@ components:
           type: array
           description: >
             The most urgent first; empty while all is well. disk_full: less than 5% of the
-            disk is left, and less than 5 GB. disk_low: less than 15%, and less than 20 GB.
-            certificate_late: one of the certificates is late. backup_late: the last backup
-            is more than backup.days ago, and so is the day on which this server first
-            looked, counted anew after a restore. New values may be added.
+            disk is left, and less than 5 GB. mail_failing and sms_failing: at least 3 tries in
+            a row have failed, the last one within a day. sms_spent: within a day, somebody got
+            no code because daily_budget was used up, and it has not been raised since.
+            disk_low: less than 15% of the disk is left, and less than 20 GB. certificate_late:
+            one of the certificates is late. backup_late: the last backup is more than
+            backup.days ago, and so is the day on which this server first looked, counted anew
+            after a restore. New values may be added.
           items:
             type: string
             pattern: '^[a-z][a-z_]{0,31}$'
-            examples: [disk_full, disk_low, certificate_late, backup_late]
+            examples:
+              - disk_full
+              - mail_failing
+              - sms_failing
+              - sms_spent
+              - disk_low
+              - certificate_late
+              - backup_late
+    Sending:
+      type: object
+      description: >
+        How sending has gone by email or by SMS since the server last started. No address,
+        number or code is in it, and nothing of what the other server said.
+      required: [refused]
+      properties:
+        worked_ts:
+          $ref: 'common.yaml#/components/schemas/TsMs'
+          description: >
+            When it last worked: a message was taken, or the mail server let this server log
+            in, which the server tries once an hour. Absent if it has not yet.
+        failure:
+          type: object
+          description: The tries that failed in a row. Absent while the last one worked.
+          required: [step, detail, since_ts, last_ts, count]
+          properties:
+            step:
+              type: string
+              pattern: '^[a-z][a-z_]{0,31}$'
+              examples: [connect, login, sender, message]
+              description: >
+                Where the last one failed. connect: the mail server or the gateway could not be
+                reached, or not in an encrypted way. login: the mail server refused the user
+                name and the password. sender: it does not let this server write as the sender
+                that it is set up with. message: it did not take the message. New values may be
+                added.
+            detail:
+              type: string
+              pattern: '^[A-Za-z0-9_ ]{1,64}$'
+              examples: [TimeoutError, SMTP 535, HTTP 402]
+              description: The status that the last one was answered with, or the kind of error.
+            since_ts: {$ref: 'common.yaml#/components/schemas/TsMs'}
+            last_ts: {$ref: 'common.yaml#/components/schemas/TsMs'}
+            count: {type: integer, minimum: 1}
+        refused:
+          type: integer
+          minimum: 0
+          description: >
+            How many recipients were refused in a row since a message was last taken. Most
+            often they are mistyped, so this is in no needs.
     Action:
       type: object
       description: An entry of the governance log.
