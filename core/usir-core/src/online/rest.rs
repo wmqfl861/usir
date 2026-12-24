@@ -28,7 +28,8 @@ const GOES_ON: Duration = Duration::from_secs(15);
 const LOCKS_GIVEN_BACK: Duration = Duration::from_millis(200);
 
 pub(super) struct Resting {
-    wanted: watch::Sender<bool>,
+    /// For how many everything is to rest, whether it is their turn or not.
+    wanted: watch::Sender<usize>,
     pub(super) at_rest: watch::Receiver<Option<Stand>>,
     /// Whoever has everything rest holds this.
     turn: Arc<Mutex<()>>,
@@ -46,7 +47,7 @@ impl Resting {
     pub(super) fn new() -> (Self, watch::Sender<Option<Stand>>) {
         let (says, at_rest) = watch::channel(Some(Stand::Over));
         let resting = Self {
-            wanted: watch::Sender::new(false),
+            wanted: watch::Sender::new(0),
             at_rest,
             turn: Arc::default(),
             writing: Arc::default(),
@@ -54,8 +55,9 @@ impl Resting {
         (resting, says)
     }
 
-    /// Follows whether everything is to rest.
-    pub(super) fn is_wanted(&self) -> watch::Receiver<bool> {
+    /// Follows for how many everything is to rest. Only the first one and the
+    /// last one are a change.
+    pub(super) fn wanted(&self) -> watch::Receiver<usize> {
         self.wanted.subscribe()
     }
 
@@ -65,25 +67,43 @@ impl Resting {
 
     /// Stops the syncs and the modules, and waits until nothing goes on any
     /// more. They go on when what this gives is dropped. Somebody else for
-    /// whom everything rests comes first. Fails when the app closes.
+    /// whom everything rests comes first, and nothing goes on in between.
+    /// Fails when the app closes.
     pub(super) async fn rest(self: &Arc<Self>) -> Result<Rests> {
-        let turn = self.turn.clone().lock_owned().await;
-        self.wanted.send_replace(true);
         // Whoever does not wait any longer lets everything go on as well.
-        let rests = Rests {
-            resting: self.clone(),
-            _turn: turn,
-        };
+        let wanted = Wanted::new(self.clone());
+        let turn = self.turn.clone().lock_owned().await;
         let stopped = self.at_rest.clone().wait_for(Option::is_some).await.map(drop);
         stopped.map_err(|_| UsirError::closed("the app is closing"))?;
-        Ok(rests)
+        Ok(Rests { wanted, _turn: turn })
+    }
+}
+
+/// Somebody wants everything to rest.
+struct Wanted(Arc<Resting>);
+
+impl Wanted {
+    fn new(resting: Arc<Resting>) -> Self {
+        resting.wanted.send_if_modified(|wanted| {
+            *wanted += 1;
+            *wanted == 1
+        });
+        Self(resting)
+    }
+}
+
+impl Drop for Wanted {
+    fn drop(&mut self) {
+        self.0.wanted.send_if_modified(|wanted| {
+            *wanted -= 1;
+            *wanted == 0
+        });
     }
 }
 
 /// Everything rests for as long as somebody has this.
 pub(super) struct Rests {
-    resting: Arc<Resting>,
-    /// Goes last: then the next one may want everything to rest.
+    wanted: Wanted,
     _turn: OwnedMutexGuard<()>,
 }
 
@@ -92,13 +112,7 @@ impl Rests {
     /// of the SDK. There is none while the system keeps the app suspended, and
     /// it is not suspended before this is dropped: so not for long.
     pub(super) async fn may_write(&self) -> OwnedMutexGuard<()> {
-        self.resting.writing().lock_owned().await
-    }
-}
-
-impl Drop for Rests {
-    fn drop(&mut self) {
-        self.resting.wanted.send_replace(false);
+        self.wanted.0.writing().lock_owned().await
     }
 }
 

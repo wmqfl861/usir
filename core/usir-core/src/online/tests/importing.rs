@@ -409,6 +409,8 @@ async fn one_import_waits_for_the_other() {
     assert!(begun > 0 && begun < 5_000, "{begun}");
     let mut works = new.next_modules();
     drop(one);
+    // The other one has not even noticed yet.
+    assert!(!new.is_at_work().await);
     let imported = other.ends().await.unwrap();
     assert_eq!(imported.messages, 5_000);
     assert!(works.next().now_or_never().is_none());
