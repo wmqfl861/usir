@@ -49,7 +49,7 @@ pub(super) struct Out {
 }
 
 impl Out {
-    const ALL: &str = "out/";
+    pub(super) const ALL: &str = "out/";
 
     fn key(&self) -> String {
         format!("{}{}/{}", Self::ALL, self.room, self.message)
@@ -193,6 +193,12 @@ impl Queue {
                 remember(&mut row.done, gone.message);
             }
         });
+    }
+
+    /// The archive has nothing of `room` any more. An attempt that is under
+    /// way does not bring it back.
+    pub(super) fn forget(&self, room: &RoomId) {
+        self.rows.send_if_modified(|rows| rows.remove(room).is_some());
     }
 
     /// The first one in `room` waits for something.

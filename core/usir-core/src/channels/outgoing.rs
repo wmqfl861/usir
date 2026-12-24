@@ -49,14 +49,14 @@ const MESSAGE: &str = "m.room.message";
 /// The number of the last message that a device has sent in a channel
 /// (`field.org.usir.number.schema.json`).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-struct Number {
+pub(super) struct Number {
     device: DeviceId,
     epoch: u64,
     seq: u64,
 }
 
 impl Number {
-    fn key(room: &RoomId) -> String {
+    pub(super) fn key(room: &RoomId) -> String {
         format!("number/{room}")
     }
 

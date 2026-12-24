@@ -12,6 +12,8 @@ use usir_types::{
     Archive, ConversationId, DeviceId, MessageId, Result, RoomId, RoomKeyId, Timestamp, UserId, UsirError,
 };
 
+use super::outgoing::Number;
+use super::queue::Out;
 use super::work::is_message;
 use super::{Start, counts_as_unread, is_copy, read_up_to};
 use crate::content::{names, names_everyone};
@@ -207,9 +209,12 @@ impl Waiting {
 
 /// What takes the records about the channel `room` out of the archive.
 pub(super) async fn without(archive: &dyn Archive, room: &RoomId) -> Result<Vec<Mutation>> {
-    let waiting = archive.records(MODULE, &format!("{}{room}/", Waiting::ALL)).await?;
-    let keys = waiting.into_iter().map(|(key, _)| key).chain([Here::key(room)]);
-    keys.map(|key| write(key, None::<&()>)).collect()
+    let mut keys = vec![Here::key(room), Number::key(room)];
+    for of_messages in [Waiting::ALL, Out::ALL] {
+        let records = archive.records(MODULE, &format!("{of_messages}{room}/")).await?;
+        keys.extend(records.into_iter().map(|(key, _)| key));
+    }
+    keys.into_iter().map(|key| write(key, None::<&()>)).collect()
 }
 
 pub(super) async fn read<T: DeserializeOwned>(archive: &dyn Archive, key: &str) -> Result<Option<T>> {

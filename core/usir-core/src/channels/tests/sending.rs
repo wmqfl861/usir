@@ -45,7 +45,7 @@ impl Community {
     }
 
     /// What was said in the channel, as the server has it for `reader`.
-    async fn has(&self, reader: &Phone) -> Vec<String> {
+    pub(super) async fn has(&self, reader: &Phone) -> Vec<String> {
         let all = TimelineGap::whole_timeline();
         let page = reader.matrix.fill_gap(&self.room, &all, 1000).await.unwrap();
         let messages = page.events.iter().filter(|event| work::is_message(event));
@@ -57,7 +57,7 @@ impl Community {
 
 impl Phone {
     /// The user writes something, a second after the last.
-    async fn writes(&self, body: &str) -> MessageId {
+    pub(super) async fn writes(&self, body: &str) -> MessageId {
         self.clock.advance(SECOND);
         self.channels.send(&self.room, text(body)).await.unwrap()
     }
@@ -135,7 +135,7 @@ fn how_far(state: &OutgoingState) -> &str {
 /// Goes on with `work` for that many steps, or until it ends. An archive that
 /// takes turns makes a step of each time that somebody reads or writes
 /// something there.
-async fn goes_on<F: Future + Unpin>(work: &mut F, steps: usize) -> Option<F::Output> {
+pub(super) async fn goes_on<F: Future + Unpin>(work: &mut F, steps: usize) -> Option<F::Output> {
     for _ in 0..steps {
         if let Poll::Ready(output) = poll!(&mut *work) {
             return Some(output);

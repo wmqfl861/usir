@@ -122,6 +122,7 @@ impl Inner {
             && !KeptCommunity::is_there(&*self.archive, space).await?
         {
             self.archive.commit(self.without(room).await?).await?;
+            self.queue.forget(room);
             return Ok(());
         }
         if self.archive.unread(&id).await? == 0 {

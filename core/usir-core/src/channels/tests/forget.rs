@@ -2,11 +2,15 @@
 
 //! The user deletes a community that the account is out of from the phone.
 
+use std::future::pending;
 use std::pin::pin;
 
 use tokio::sync::oneshot;
 
 use super::kept::Here;
+use super::outgoing::Number;
+use super::queue::Out;
+use super::sending::goes_on;
 use super::*;
 
 impl Community {
@@ -88,12 +92,23 @@ async fn nothing_of_its_channels_stays() {
         key: key.clone(),
         message: MessageId::new("$one"),
     };
+    let goes = |room: &RoomId| Out {
+        room: room.clone(),
+        message: MessageId::new("mine"),
+        device: here.device.clone(),
+        tried: None,
+        failed: None,
+    };
     let more = vec![
         Mutation::PutConversation(conversation(&other, &community.space)),
         here.write(&other).unwrap(),
+        goes(&other).write().unwrap(),
+        kept::write(Number::key(&other), Some(&1)).unwrap(),
         Mutation::PutConversation(conversation(&elsewhere, &another)),
         here.write(&elsewhere).unwrap(),
         waits.begins().unwrap(),
+        goes(&elsewhere).write().unwrap(),
+        kept::write(Number::key(&elsewhere), Some(&1)).unwrap(),
         Mutation::PutConversation(chat),
     ];
     alice.archive.commit(more).await.unwrap();
@@ -101,8 +116,13 @@ async fn nothing_of_its_channels_stays() {
     let (mut rooms, records) = alice.has().await;
     rooms.sort();
     assert_eq!(rooms, [direct, elsewhere.clone()]);
-    let waiting = format!("waits/{elsewhere}/{key}/$one");
-    let kept = ["device".to_owned(), format!("here/{elsewhere}"), waiting];
+    let kept = [
+        "device".to_owned(),
+        format!("here/{elsewhere}"),
+        format!("number/{elsewhere}"),
+        format!("out/{elsewhere}/mine"),
+        format!("waits/{elsewhere}/{key}/$one"),
+    ];
     assert_eq!(records, kept);
     assert_eq!(alice.stands().await, stand(&[], 0, None));
     assert_eq!(alice.channels.waiting().await.unwrap().len(), 1);
@@ -124,6 +144,30 @@ async fn they_go_with_the_community_or_stay() {
     assert_eq!(alice.stands().await, stand(&["…", "one", "two"], 2, None));
     community.is_deleted_from(&alice).await.unwrap();
     assert!(alice.has_nothing().await);
+}
+
+/// Neither do the messages of the user go out any more. One that is under way
+/// goes, but does not come back to the phone with the answer.
+#[tokio::test]
+async fn what_is_on_its_way_goes_with_them() {
+    let community = Community::new(true).await;
+    let (alice, bob) = (community.member("alice").await, community.member("bob").await);
+    community.server.hold_answers_to_messages(true);
+    let mut sending = Box::pin(alice.channels.keep_sending(|_, _| pending()));
+    for body in ["one", "two"] {
+        alice.writes(body).await;
+        assert_eq!(goes_on(&mut sending, 10).await, None);
+    }
+    let mut outgoing = alice.channels.outgoing(&community.room);
+    assert_eq!(outgoing.next().await.unwrap().len(), 2);
+    community.is_deleted_from(&alice).await.unwrap();
+    assert!(alice.has_nothing().await);
+    assert_eq!(outgoing.next().now_or_never(), Some(Some(Vec::new())));
+
+    community.server.hold_answers_to_messages(false);
+    assert_eq!(goes_on(&mut sending, 100).await, None);
+    assert!(alice.has_nothing().await);
+    assert_eq!(community.has(&bob).await, ["one"]);
 }
 
 /// The syncs can bring something of a channel for as long as the account is
@@ -149,6 +193,7 @@ async fn what_comes_late_goes_with_the_last_of_it() {
     for last in [SyncItem::Timeline(community.left("alice")), gone] {
         let late = [community.text("three", "bob"), community.left("bob")];
         alice.hear_of(&late.each_ref()).await;
+        alice.writes("from a page that was still open").await;
         assert_eq!(alice.has().await.0, std::slice::from_ref(&community.room));
         // Nobody asks for it, and nothing is lost when the disk is full.
         alice.archive.fail_next_commit();
@@ -157,6 +202,8 @@ async fn what_comes_late_goes_with_the_last_of_it() {
         alice.channels.take(news, false).await.unwrap_err();
         alice.channels.take(news, false).await.unwrap();
         assert!(alice.has_nothing().await);
+        let on_their_way = alice.channels.outgoing(&community.room).next().await;
+        assert_eq!(on_their_way, Some(Vec::new()));
     }
 }
 
