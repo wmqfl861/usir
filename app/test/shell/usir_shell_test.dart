@@ -5,6 +5,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:usir_app/core_api/generated/api/app.dart';
+import 'package:usir_app/core_api/generated/api/auth.dart';
 import 'package:usir_app/core_api/mock/mock_security.dart';
 import 'package:usir_app/core_api/mock/mock_server.dart';
 import 'package:usir_app/core_api/mock/mock_usir_app.dart';
@@ -102,7 +103,12 @@ void main() {
   });
 
   _onPhones('backs up while logged in and afterwards', (tester) async {
-    final core = MockUsirApp(phone: MockPhone.regular());
+    const address = 'me@example.org';
+    final core = MockUsirApp(
+      phone: MockPhone.regular(
+        loginIdentity: const LoginIdentity.email(address: address),
+      ),
+    );
     await tester.pumpWidget(
       UsirShell(
         core: core,
@@ -113,6 +119,11 @@ void main() {
     // The one chat in every file of the mock, without a message.
     Future<void> read() => readChat(tester, name: 'Alice', messages: const []);
     await backUp(tester, read: read);
+    await comeBackWithBackup(
+      tester,
+      address: address,
+      code: () async => MockCodeCheck.code,
+    );
     await backUpAfterLogOut(tester, read: read);
     await writeContacts(tester, contacts: 5, communities: 2);
   });
