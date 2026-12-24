@@ -14,31 +14,140 @@ async fn reader(c: &Community, localpart: &str) -> Member {
     member
 }
 
+/// The name of `user` that `member` sees at a message of theirs.
+fn name_of(member: &Member, c: &Community, user: &UserId) -> Option<String> {
+    let sender = member.engine.sender(&c.space, user);
+    sender.and_then(|sender| sender.display_name)
+}
+
+/// Whether the engine of `member` knows that `user` is in the community.
+fn knows(member: &Member, c: &Community, user: &UserId) -> bool {
+    let sender = member.engine.sender(&c.space, user).expect("followed");
+    sender.role.is_some()
+}
+
+/// First they show as the archive has them, then with everybody's name, as
+/// the last sync left them. What has changed since comes with the next one.
 #[tokio::test]
 async fn a_start_waits_for_no_server() {
     let c = Community::new("open").await;
-    let bob = reader(&c, "bob").await;
+    let (eve, bob) = (reader(&c, "eve").await, reader(&c, "bob").await);
+    eve.engine.set_nickname(&c.space, Some("夏娃")).await.unwrap();
+    bob.settle().await;
     let before = bob.view(&c);
+    eve.engine.set_nickname(&c.space, Some("小夏")).await.unwrap();
     let knobs = Knobs::default();
     let bob = bob.restart_flaky(&c, &knobs).await;
     let updates = bob.engine.start().await.unwrap();
     assert!(changed(&updates, &c.space));
-    assert_eq!(knobs.states_read(), []);
     assert_eq!(bob.view(&c), before);
     assert_eq!(bob.rules(&c), OPEN);
+    assert_eq!(name_of(&bob, &c, &eve.id), None);
 
-    // Then it reads the space, once.
-    assert_eq!(bob.engine.next_deadline(), Some(c.clock.now()));
-    let updates = bob.engine.tick().await.unwrap();
+    let updates = bob.engine.recall().await.unwrap();
     assert!(changed(&updates, &c.space));
-    assert_eq!(knobs.states_read(), std::slice::from_ref(&c.space));
-    assert_eq!(bob.engine.next_deadline(), None);
+    assert_eq!(bob.engine.recall().await, None);
+    assert_eq!(bob.view(&c), before);
+    assert_eq!(name_of(&bob, &c, &eve.id).as_deref(), Some("夏娃"));
+
+    // Nor is there anything to ask for once there is a network.
+    assert_eq!(bob.engine.next_deadline(), Some(c.clock.now()));
     assert_eq!(bob.engine.tick().await.unwrap(), []);
+    assert_eq!(bob.engine.next_deadline(), None);
+    bob.settle().await;
+    assert_eq!(name_of(&bob, &c, &eve.id).as_deref(), Some("小夏"));
     assert_eq!(knobs.states_read(), []);
 }
 
-/// Each question to a server that does not answer takes its time, and the
-/// user may have dozens of communities.
+fn name(name: &str) -> StateEvent {
+    StateEvent::new("m.room.name", json!({ "name": name }))
+}
+
+/// Each community is read once, by whatever comes first, and what the app did
+/// meanwhile is not undone. The device has all of it.
+#[tokio::test]
+async fn a_community_is_read_once_after_a_start() {
+    let c = Community::new("open").await;
+    let (eve, bob) = (reader(&c, "eve").await, reader(&c, "bob").await);
+    let knobs = Knobs::default();
+    for first in ["tick", "handle", "leave"] {
+        let phone = bob.restart_flaky(&c, &knobs).await;
+        phone.engine.start().await.unwrap();
+        match first {
+            "tick" => assert!(changed(&phone.engine.tick().await.unwrap(), &c.space)),
+            "handle" => {
+                c.owner.send_state(&c.space, name("电影会")).await.unwrap();
+                phone.settle().await;
+                assert_eq!(phone.view(&c).name, "电影会");
+            }
+            _ => {
+                phone.engine.leave(&c.space).await.unwrap();
+            }
+        }
+        let before = (phone.view(&c), phone.engine.members(&c.space));
+        assert_eq!(phone.engine.recall().await, Some(Vec::new()), "{first}");
+        assert_eq!(phone.engine.recall().await, None);
+        assert_eq!((phone.view(&c), phone.engine.members(&c.space)), before, "{first}");
+        assert_eq!(knows(&phone, &c, &eve.id), first != "leave", "{first}");
+        assert_eq!(knobs.states_read(), [], "{first}");
+    }
+}
+
+/// Whoever comes to a community sees it as it is, not as the device has it
+/// from the last time that they were in.
+#[tokio::test]
+async fn who_comes_back_sees_what_has_changed() {
+    for joins in [true, false] {
+        let c = Community::new("open").await;
+        let bob = reader(&c, "bob").await;
+        c.owner.kick(&c.space, &bob.id, None).await.unwrap();
+        c.owner.send_state(&c.space, name("电影会")).await.unwrap();
+        if joins {
+            bob.engine.join(c.here()).await.unwrap();
+        } else {
+            c.server.force_join(&c.space, &bob.id).unwrap();
+            bob.engine.adopt(c.here()).await.unwrap();
+        }
+        assert_eq!(bob.view(&c).name, "电影会");
+    }
+}
+
+/// The server did not answer when the account came back, and to the device it
+/// is still out.
+#[tokio::test]
+async fn a_community_joined_again_is_not_the_one_that_was_left() {
+    let c = Community::new("open").await;
+    let (bob, knobs) = c.flaky_member("bob").await;
+    bob.engine.join(c.here()).await.unwrap();
+    bob.settle().await;
+    bob.engine.leave(&c.space).await.unwrap();
+    bob.settle().await;
+    c.owner.send_state(&c.space, name("电影会")).await.unwrap();
+    knobs.state_unreadable.store(true, Ordering::SeqCst);
+    bob.engine.join(c.here()).await.unwrap();
+    knobs.state_unreadable.store(false, Ordering::SeqCst);
+    c.clock.advance(RETRY_AFTER);
+    bob.engine.tick().await.unwrap();
+    let view = bob.view(&c);
+    assert_eq!((view.state, &*view.name), (CommunityState::Member, "电影会"));
+}
+
+/// The server has all of a community that the phone's own store cannot give.
+#[tokio::test]
+async fn a_community_that_the_phone_cannot_read_comes_from_the_server() {
+    let c = Community::new("open").await;
+    let (eve, bob) = (reader(&c, "eve").await, reader(&c, "bob").await);
+    let knobs = Knobs::default();
+    knobs.unreadable.lock().unwrap().insert("m.room.topic");
+    let bob = bob.restart_flaky(&c, &knobs).await;
+    bob.engine.begin().await.unwrap();
+    assert_eq!(knobs.states_read(), std::slice::from_ref(&c.space));
+    assert!(knows(&bob, &c, &eve.id));
+    assert_eq!(bob.engine.next_deadline(), None);
+}
+
+/// Each question to a server that does not answer takes its time, and a new
+/// phone may have dozens of communities from a backup.
 #[tokio::test]
 async fn a_server_that_does_not_answer_is_asked_about_two_at_a_time() {
     let c = Community::new("open").await;
@@ -52,11 +161,12 @@ async fn a_server_that_does_not_answer_is_asked_about_two_at_a_time() {
     bob.settle().await;
     let knobs = Knobs::default();
     knobs.state_unreadable.store(true, Ordering::SeqCst);
-    let bob = bob.restart_flaky(&c, &knobs).await;
-    bob.engine.start().await.unwrap();
+    let bob = bob.new_flaky_phone(&c, bob.backup().await, &knobs).await;
     let mut asked = Vec::new();
     for round in 0..5 {
-        bob.engine.tick().await.unwrap();
+        if round > 0 {
+            bob.engine.tick().await.unwrap();
+        }
         let read = knobs.states_read();
         assert_eq!(read.len(), 2, "round {round}");
         asked.extend(read);
@@ -77,7 +187,7 @@ async fn a_server_that_does_not_answer_is_asked_about_two_at_a_time() {
 }
 
 /// A community that the account joined with another device, or that a new
-/// phone hears of first, while the server says little.
+/// phone hears of first, while the server says nothing but in its syncs.
 #[tokio::test]
 async fn a_community_found_without_an_answer_shows_all_the_same() {
     let c = Community::new("open").await;
@@ -93,24 +203,14 @@ async fn a_community_found_without_an_answer_shows_all_the_same() {
         assert_eq!(view.channels.len(), CHANNELS.len());
         assert!(!bob.shown_encrypted(&c));
         assert_eq!(bob.rules(&c), OPEN);
+        let members = bob.engine.members(&c.space).unwrap();
+        assert!(members.iter().any(|member| member.role == Role::Owner));
+        assert_eq!(bob.engine.next_deadline(), None);
     };
     shown(&bob);
-
-    // It is not lost when the app closes before the server answers.
     let bob = bob.restart_flaky(&c, &knobs).await;
     bob.engine.begin().await.unwrap();
     shown(&bob);
-    assert_eq!(
-        bob.engine.next_deadline(),
-        Some(c.clock.now().saturating_add(RETRY_AFTER))
-    );
-    knobs.state_unreadable.store(false, Ordering::SeqCst);
-    c.clock.advance(RETRY_AFTER);
-    assert!(changed(&bob.engine.tick().await.unwrap(), &c.space));
-    shown(&bob);
-    let members = bob.engine.members(&c.space).unwrap();
-    assert!(members.iter().any(|member| member.role == Role::Owner));
-    assert_eq!(bob.engine.next_deadline(), None);
 }
 
 /// A room that is no community stays out of the list, whether or not the

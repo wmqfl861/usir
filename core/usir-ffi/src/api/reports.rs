@@ -125,14 +125,14 @@ pub struct ReportPerson {
     pub handle: String,
     /// The account: only for the owner and admins.
     pub user_id: Option<String>,
-    /// The nickname in the community, if this phone knows it.
+    /// The nickname in the community, if this phone knows it. It stays when
+    /// they leave, and so does the picture.
     pub display_name: Option<String>,
     /// The picture, an `mxc://` URI, for fetching the picture only.
     pub avatar: Option<String>,
     /// The role; `None` for somebody who is no longer in the community.
-    /// Without a login it is `None` for ordinary members as well, and there
-    /// is no nickname: the phone keeps only the owner, the admins and the
-    /// user.
+    /// Without a login it is `None` for ordinary members as well: the phone
+    /// keeps only who runs the community.
     pub role: Option<CommunityRole>,
 }
 

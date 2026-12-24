@@ -14,7 +14,7 @@ use crate::api::reports::{
 use crate::communities::reports::{received, received_report, sent};
 
 /// Lets the time pass until `done`: the apps do what is due once a second.
-async fn in_time<T>(world: &World, done: impl Future<Output = T>) -> T {
+pub(super) async fn in_time<T>(world: &World, done: impl Future<Output = T>) -> T {
     let passes = async {
         loop {
             SystemClock.sleep(Duration::from_millis(5)).await;
@@ -28,17 +28,17 @@ async fn in_time<T>(world: &World, done: impl Future<Output = T>) -> T {
 }
 
 /// An open community of Alice, with Bob and Carol in it.
-struct Club {
-    world: World,
-    id: String,
+pub(super) struct Club {
+    pub(super) world: World,
+    pub(super) id: String,
     community: CommunityRef,
-    alice: App,
-    bob: App,
-    carol: App,
+    pub(super) alice: App,
+    pub(super) bob: App,
+    pub(super) carol: App,
 }
 
 impl Club {
-    async fn new() -> Self {
+    pub(super) async fn new() -> Self {
         let world = World::new();
         let (alice, bob) = (App::of(&world, "alice").await, App::of(&world, "bob").await);
         let carol = App::of(&world, "carol").await;
@@ -58,7 +58,7 @@ impl Club {
     }
 
     /// Each of the three as `app` shows them in a report.
-    async fn people(&self, app: &App) -> [ReportPerson; 3] {
+    pub(super) async fn people(&self, app: &App) -> [ReportPerson; 3] {
         let mut members = List::of(members(&app.phone.core, &self.community)).await;
         let all = members.until(|members| members.len() == 3).await;
         let person = |of: &App| {
@@ -100,7 +100,7 @@ impl Club {
         room
     }
 
-    async fn inbox(&self, app: &App) -> List<ReceivedReportListDiff> {
+    pub(super) async fn inbox(&self, app: &App) -> List<ReceivedReportListDiff> {
         List::of(received(&app.phone.core, &self.community)).await
     }
 
@@ -209,11 +209,15 @@ async fn a_report_goes_to_the_owner_and_shows_that_it_arrived() {
 }
 
 /// A message is reported with whoever sent it. Once another phone has taken
-/// over, the reports are there to read.
+/// over, the reports are there to read, with the names of those in them.
 #[tokio::test]
 async fn reports_of_messages_stay_when_another_phone_takes_over() {
     let club = Club::new().await;
     let page = club.bob.opens(&club.id).await;
+    for (member, name) in [(&club.bob, "小波"), (&club.carol, "小兰")] {
+        let hers = member.opens(&club.id).await;
+        hers.set_nickname(Some(name.to_owned())).await.unwrap();
+    }
     let general = club.lets_into("general").await;
     let matrix = club.carol.phone.core.account.state().login.unwrap().device.matrix;
     let text = json!({ "msgtype": "m.text", "body": "加我赚钱" });
@@ -241,12 +245,10 @@ async fn reports_of_messages_stay_when_another_phone_takes_over() {
         new.log_in(&club.world, &format!("{name}@mail.test")).await;
         new.auth.complete_takeover().await.unwrap();
     }
-    // The phone keeps the names of those who run the community, and those
-    // of nobody else.
-    let of_somebody = |person: &ReportPerson, handle: &str| ReportPerson {
+    // Of the ordinary members it is not said who they are in the community.
+    let of_somebody = |person: &ReportPerson, handle: &str, name: &str| ReportPerson {
         handle: handle.to_owned(),
-        display_name: None,
-        avatar: None,
+        display_name: Some(name.to_owned()),
         role: None,
         ..person.clone()
     };
@@ -260,8 +262,8 @@ async fn reports_of_messages_stay_when_another_phone_takes_over() {
     let handles = [&kept.reporter, kept.reported.as_ref().unwrap()].map(|person| person.handle.clone());
     assert_ne!(handles[0], handles[1]);
     let expected = ReceivedReport {
-        reporter: of_somebody(&got.reporter, &handles[0]),
-        reported: Some(of_somebody(got.reported.as_ref().unwrap(), &handles[1])),
+        reporter: of_somebody(&got.reporter, &handles[0], "小波"),
+        reported: Some(of_somebody(got.reported.as_ref().unwrap(), &handles[1], "小兰")),
         ..got.clone()
     };
     assert_eq!(*kept, expected);
