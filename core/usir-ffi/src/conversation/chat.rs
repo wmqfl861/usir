@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use async_trait::async_trait;
 use futures::future::BoxFuture;
 use futures::future::Either::{Left, Right};
-use futures::stream::{BoxStream, iter, once, select};
+use futures::stream::{BoxStream, iter, once, select, select_all};
 use futures::{FutureExt, StreamExt};
 use serde_json::{Map, Value};
 use usir_core::online::{Kept, Modules, Present, QuietRooms, changes_only, together};
@@ -19,12 +19,14 @@ use usir_dm::Engine;
 use usir_dm::delivery::{DM_KEY, Delivery, OutgoingState, RECORD_MODULE};
 use usir_dm::engine::{ChatState, MessageProgress, OtherAccount, Progress, WaitsFor};
 use usir_dm::view::{self, ChatView};
+use usir_media::Media;
 use usir_store::SqlArchive;
 use usir_types::archive::{self, Archive, ArchiveChange, MessageRecord};
 use usir_types::error::codes;
 use usir_types::{Clock, ConversationId, MessageId, UserId, UsirError};
 
 use super::content::{content, quoted, text_to_send};
+use super::files::locate;
 use super::on_screen::Page;
 use super::timeline::{Anew, Shown, Timeline};
 use super::window::Window;
@@ -48,7 +50,7 @@ pub(crate) struct Chat {
     id: ConversationId,
     /// For the engine and for [`Core::is_on_screen`] the chat is on the screen
     /// for as long as this is here.
-    _on_screen: Option<(Working, Page)>,
+    on_screen: Mutex<Option<(Working, Page)>>,
 }
 
 impl Chat {
@@ -63,12 +65,12 @@ impl Chat {
         Ok(Self {
             core,
             id,
-            _on_screen: None,
+            on_screen: Mutex::default(),
         })
     }
 
     /// The chat `chat_id`, if there is one, for the page that shows it: it is
-    /// on the screen until this is dropped.
+    /// on the screen until that closes.
     pub(crate) async fn open(core: Arc<Core>, chat_id: String) -> Result<Self, UsirError> {
         let chat = Self::find(core, chat_id).await?;
         let id = chat.id.clone();
@@ -85,8 +87,8 @@ impl Chat {
         });
         let on_screen = chat.core.runtime.spawn(on_screen.for_each(async |()| {}));
         let page = chat.core.on_screen.open(&chat.id);
-        let _on_screen = Some((Working(on_screen.abort_handle()), page));
-        Ok(Self { _on_screen, ..chat })
+        *lock(&chat.on_screen) = Some((Working(on_screen.abort_handle()), page));
+        Ok(chat)
     }
 
     /// Has the engine do `what` with the chat.
@@ -141,6 +143,14 @@ impl Backend for Chat {
         // Nobody is mentioned in a private chat.
         let handle = |_: &UserId| PEER.to_owned();
         draft::read(&*self.now().await?.archive, &self.id, handle).await
+    }
+
+    fn close(&self) {
+        lock(&self.on_screen).take();
+    }
+
+    fn has_files_of(&self) -> Option<&ConversationId> {
+        Some(&self.id)
     }
 
     async fn save_draft(&self, draft: Option<Draft>) -> Result<(), UsirError> {
@@ -337,6 +347,7 @@ pub(super) struct Messages {
     archive: Arc<SqlArchive>,
     clock: Arc<dyn Clock>,
     engine: Option<Engine>,
+    media: Option<Media>,
     /// The operator of the server has suspended the account.
     suspended: bool,
     known: Arc<Mutex<Known>>,
@@ -362,23 +373,26 @@ struct OfChat {
 
 impl Messages {
     pub(super) async fn of(present: Present, id: ConversationId, clock: Arc<dyn Clock>) -> Option<Self> {
-        let (me, archive, engine, suspended) = match present {
+        let (me, archive, works, suspended) = match present {
             Present::Nothing => return None,
             Present::Kept(Kept { user_id, archive }) => (user_id, archive, None, false),
             Present::AtWork(Modules {
                 user_id,
                 archive,
                 chats,
+                media,
                 suspended,
                 ..
-            }) => (user_id, archive, Some(chats), suspended),
+            }) => (user_id, archive, Some((chats, media)), suspended),
         };
+        let (engine, media) = works.unzip();
         let messages = Self {
             id,
             me,
             archive,
             clock,
             engine,
+            media,
             suspended,
             known: Arc::default(),
         };
@@ -390,7 +404,7 @@ impl Messages {
     }
 
     fn lock(&self) -> MutexGuard<'_, Known> {
-        self.known.lock().unwrap_or_else(PoisonError::into_inner)
+        lock(&self.known)
     }
 
     fn of_chat(&self, chat: &ChatView) -> OfChat {
@@ -479,7 +493,9 @@ impl Timeline for Messages {
             let paths = view::read_paths(self.archive(), &self.id, &record.id, false).await?;
             (paths, None)
         };
-        let content = content(record);
+        let mut content = content(record);
+        let shown = vec![(record, &mut content)];
+        locate(self.archive(), self.media.as_ref(), &self.id, shown).await?;
         let mut actions = match is_logged_in {
             true => actions(&content, sending.as_ref(), self.lock().of_chat.may_send),
             false => Vec::new(),
@@ -536,7 +552,9 @@ impl Timeline for Messages {
             Left(chat) => messages.take_chat(&chat),
             Right(progress) => messages.take_progress(progress),
         });
-        news.flat_map(iter).boxed()
+        let of_files = self.media.as_ref().map(|media| media.news(&self.id).map(Anew::Message));
+        let of_files = of_files.into_iter().map(StreamExt::boxed);
+        select_all(of_files.chain([news.flat_map(iter).boxed()])).boxed()
     }
 
     async fn find(&self, message_id: &str) -> Result<Option<MessageRecord>, UsirError> {
@@ -550,6 +568,10 @@ impl Timeline for Messages {
             false => HistoryStart::Deleted,
         }))
     }
+}
+
+fn lock<T>(one: &Mutex<T>) -> MutexGuard<'_, T> {
+    one.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// The message that one with this content answers.

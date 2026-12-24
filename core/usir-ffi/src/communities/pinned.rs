@@ -107,20 +107,18 @@ async fn look(
     space: &RoomId,
     messages: &Messages,
 ) -> Result<(Vec<MessageView>, Vec<EventId>), UsirError> {
-    let (mut shown, mut missing) = (Vec::new(), Vec::new());
+    let (mut pinned, mut missing) = (Vec::new(), Vec::new());
     for event in engine.pinned(space).await? {
         // One that the archive does not have comes from the server, a little
         // later. It does not go into the archive, which would then have to
         // have everything after it as well.
-        let Some(message) = messages.of_event(&event).await? else {
-            missing.push(event);
-            continue;
-        };
-        let view = messages.view(&message);
-        if !matches!(view.content, MessageContent::Recalled { .. }) {
-            shown.push(view);
+        match messages.of_event(&event).await? {
+            Some(message) => pinned.push(message),
+            None => missing.push(event),
         }
     }
+    let mut shown = messages.views(&pinned.iter().collect::<Vec<_>>()).await?;
+    shown.retain(|view| !matches!(view.content, MessageContent::Recalled { .. }));
     Ok((shown, missing))
 }
 

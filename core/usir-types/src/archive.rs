@@ -887,7 +887,8 @@ pub trait Archive: Send + Sync {
     /// says so. `size` is how many bytes it is going to have, where that is
     /// known: only to see whether they fit.
     ///
-    /// Fails with [`codes::STORAGE_FULL`] when there is no space for it.
+    /// Fails with [`codes::STORAGE_FULL`] when there is no space for it, or
+    /// too little would be left for all else.
     async fn create_file(&self, size: Option<u64>) -> Result<Box<dyn FileWriter>> {
         let _ = size;
         Err(UsirError::unsupported("create_file"))

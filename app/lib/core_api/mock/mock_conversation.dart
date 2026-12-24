@@ -85,6 +85,10 @@ class MockConversation with MockOpaque implements Conversation {
   /// left; `null` to take messages in.
   UsirError? refusal;
 
+  /// What [media] fails with, for example because the file is no image that
+  /// anybody can show; `null` to give what is in [mediaBytes].
+  UsirError? mediaError;
+
   /// The bytes of images and voice messages, by message.
   final Map<String, Uint8List> mediaBytes = {};
 
@@ -108,6 +112,7 @@ class MockConversation with MockOpaque implements Conversation {
   final List<MockMessageWindow> _windows = [];
   Draft? _draft;
   int _lastId = 0;
+  bool _closed = false;
 
   static int _wallClock() => DateTime.now().millisecondsSinceEpoch;
 
@@ -215,6 +220,16 @@ class MockConversation with MockOpaque implements Conversation {
   }
 
   // The interface.
+
+  @override
+  void close() => _closed = true;
+
+  @override
+  void dispose() {
+    // The real one stays on the screen for as long as anything runs on it.
+    assert(_closed, 'a page closes a conversation before it disposes of it');
+    super.dispose();
+  }
 
   @override
   Stream<ConversationState> state() => _state.stream();
@@ -389,6 +404,7 @@ class MockConversation with MockOpaque implements Conversation {
           _ => true,
         };
     if (!isHere) throw MockErrors.notFound;
+    if (mediaError case final error?) throw error;
     return mediaBytes[messageId] ?? (throw MockErrors.notFound);
   }
 

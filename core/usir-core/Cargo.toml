@@ -19,6 +19,7 @@ usir-security.workspace = true
 # What works for whoever is logged in (online/).
 usir-community.workspace = true
 usir-dm.workspace = true
+usir-media.workspace = true
 usir-p2p.workspace = true
 # The puzzles of a server (puzzle.rs).
 argon2.workspace = true

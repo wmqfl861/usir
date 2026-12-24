@@ -350,6 +350,9 @@ class ConversationLocalizationsEn extends ConversationLocalizations {
       'The image did not load. Tap to try again';
 
   @override
+  String get conversationImageNoPreview => 'No preview. Tap to open the image';
+
+  @override
   String get conversationImageBroken => 'This image cannot be opened';
 
   @override
@@ -395,6 +398,18 @@ class ConversationLocalizationsEn extends ConversationLocalizations {
 
   @override
   String get conversationDownloadFailed => 'The download failed';
+
+  @override
+  String get conversationDownloadNoSpace =>
+      'The download failed: this phone has no space left';
+
+  @override
+  String get conversationDownloadNotAsSent =>
+      'The download failed: the server gave a different file';
+
+  @override
+  String get conversationFileNotAsSent =>
+      'The server gave a different file from the one that was sent, so the app did not keep it. You can ask the sender to send it again.';
 
   @override
   String get conversationFileGone => 'The file is gone';

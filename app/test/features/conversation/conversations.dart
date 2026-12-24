@@ -85,6 +85,13 @@ const offline = UsirError(
   message: 'mock error for tests',
 );
 
+/// The server gave another file than the message tells of.
+const notAsSent = UsirError(
+  kind: ErrorKind.internal,
+  code: 'USIR_FILE_NOT_AS_SENT',
+  message: 'mock error for tests',
+);
+
 /// A message that came [ago] before the pictures.
 MessageView incoming(
   String id,

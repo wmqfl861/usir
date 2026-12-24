@@ -10,6 +10,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:usir_app/core_api/generated/api/conversation.dart';
 import 'package:usir_app/core_api/generated/api/task.dart';
 import 'package:usir_app/core_api/mock/mock_conversation.dart';
+import 'package:usir_app/core_api/mock/mock_support.dart';
 import 'package:usir_app/design/design.dart';
 import 'package:usir_app/features/conversation/image_page.dart';
 
@@ -193,6 +194,29 @@ void main() {
     );
     await settle(tester);
     expect(find.text('这张图片打不开'), findsOneWidget);
+  });
+
+  testWidgets('one that the app must not show can still be saved', (
+    tester,
+  ) async {
+    final conversation = _conversation(const AttachmentState.local())
+      ..mediaError = MockErrors.invalidInput;
+    await pumpPage(tester, conversationPage(conversation));
+    await _open(tester);
+    expect(find.text('这张图片打不开'), findsOneWidget);
+    expect(_whole, findsNothing);
+    // Trying again changes nothing.
+    expect(find.byType(NoticeCard), findsNothing);
+    expect(tester.widget<IconButton>(key('image.save')).onPressed, isNotNull);
+  });
+
+  testWidgets('another one than was sent is not kept', (tester) async {
+    final conversation = _conversation(const AttachmentState.remote());
+    await pumpPage(tester, conversationPage(conversation));
+    await _open(tester);
+    conversation.finishTransfer('image', notAsSent);
+    await settle(tester);
+    expect(find.text('服务器给的文件和发送者发的不一样，没有收下。可以请对方再发一次。'), findsOneWidget);
   });
 
   testWidgets('an error of reading it can be tried again', (tester) async {

@@ -452,6 +452,10 @@
   "@conversationImageFailed": {
     "description": "In place of an image."
   },
+  "conversationImageNoPreview": "没有预览，点这里打开图片",
+  "@conversationImageNoPreview": {
+    "description": "In place of an image whose small version does not come. The image itself may."
+  },
   "conversationImageBroken": "这张图片打不开",
   "@conversationImageBroken": {
     "description": "In place of an image whose file is damaged or of an unknown kind."
@@ -523,6 +527,18 @@
   "conversationDownloadFailed": "没有下载成功",
   "@conversationDownloadFailed": {
     "description": "Below the name of a file."
+  },
+  "conversationDownloadNoSpace": "没有下载成功，手机的空间不够了",
+  "@conversationDownloadNoSpace": {
+    "description": "Below a file or a voice message that did not come to this phone, because the storage of the phone is full."
+  },
+  "conversationDownloadNotAsSent": "没有下载成功，服务器给的和发送者发的不一样",
+  "@conversationDownloadNotAsSent": {
+    "description": "Below a file or a voice message that did not come to this phone, because the server gave another file than the message tells of."
+  },
+  "conversationFileNotAsSent": "服务器给的文件和发送者发的不一样，没有收下。可以请对方再发一次。",
+  "@conversationFileNotAsSent": {
+    "description": "On a page about an image or a file: why it did not come to this phone."
   },
   "conversationFileGone": "文件已经不在了",
   "@conversationFileGone": {

@@ -12,16 +12,16 @@ use futures::stream::{BoxStream, FuturesUnordered, empty, iter, unfold};
 use futures::{StreamExt, TryStreamExt};
 use serde_json::Value;
 use tokio::sync::watch;
-use usir_types::archive::{Archive, FileOwner, FileRole, Mutation};
+use usir_types::archive::{Archive, ArchiveChange, FileOwner, FileRole, MessageRecord, Mutation};
 use usir_types::clock::timeout;
 use usir_types::error::codes::CANCELLED;
 use usir_types::media::MediaDownload;
-use usir_types::{Clock, ConversationId, ErrorKind, MatrixGateway, MessageId, Result, UsirError};
+use usir_types::{Clock, Connectivity, ConversationId, ErrorKind, MatrixGateway, MessageId, Result, UsirError};
 
 use crate::cipher::Decryption;
 use crate::codes::NOT_AS_SENT;
 use crate::content::{MAX_SHOWN_BYTES, RemoteFile, file_of, is_image, role_of, small_of};
-use crate::expected::{Expected, Files, Job, Lane, Outcome, Progress, State, Which};
+use crate::expected::{Asks, Expected, Files, Job, Lane, Outcome, Progress, State, Which};
 use crate::here::{self, MAX_SMALL_BYTES};
 use crate::picture::{Picture, SMALL_SIDE};
 
@@ -54,6 +54,8 @@ pub struct Parts {
     pub archive: Arc<dyn Archive>,
     /// Time.
     pub clock: Arc<dyn Clock>,
+    /// Whether there is a network at all.
+    pub connectivity: Arc<dyn Connectivity>,
 }
 
 /// What brings the files of messages for one login. A clone is the same.
@@ -70,7 +72,17 @@ impl Media {
     }
 
     /// Brings what is asked for, until this is dropped. For one caller only.
+    /// Without a network everything waits for one.
     pub async fn run(self) {
+        let Parts {
+            archive,
+            clock,
+            connectivity,
+            ..
+        } = &self.parts;
+        let mut network = connectivity.subscribe();
+        let mut is_online = connectivity.current().is_online();
+        let mut changes = archive.changes();
         self.expected.change(|files| {
             files.begin();
             false
@@ -79,8 +91,9 @@ impl Media {
         let mut at_work = FuturesUnordered::new();
         loop {
             news.mark_unchanged();
-            at_work.extend(self.next_ones().into_iter().map(|job| self.work(job)));
-            let clock = &*self.parts.clock;
+            if is_online {
+                at_work.extend(self.next_ones().into_iter().map(|job| self.work(job)));
+            }
             let wait = self.expected.now(|files| files.wait(clock.now()));
             let again = async {
                 match wait {
@@ -91,7 +104,29 @@ impl Media {
             tokio::select! {
                 Some(()) = at_work.next() => {}
                 Ok(()) = news.changed() => {}
+                Some(state) = network.next() => {
+                    if is_online != state.is_online() {
+                        is_online = state.is_online();
+                        self.expected.change(|files| {
+                            files.begin_anew();
+                            false
+                        });
+                    }
+                }
+                Some(changes) = changes.next() => self.give_up_what_went(&changes).await,
                 () = again => {}
+            }
+        }
+    }
+
+    /// Stops the files of messages that these changes have deleted, or that
+    /// were taken back.
+    async fn give_up_what_went(&self, changes: &[ArchiveChange]) {
+        for change in changes {
+            for which in self.expected.now(|files| files.concerned(change)) {
+                if let Ok(None) = self.message(&which.conversation, &which.message).await {
+                    self.expected.change(|files| files.give_up(&which));
+                }
             }
         }
     }
@@ -129,14 +164,15 @@ impl Media {
     }
 
     async fn bring(&self, which: &Which, progress: &watch::Sender<Progress>) -> Result<Outcome> {
-        let Parts { matrix, archive, clock } = &self.parts;
+        let Parts {
+            matrix, archive, clock, ..
+        } = &self.parts;
         let Which {
             conversation,
             message,
             is_small,
         } = which;
-        let record = archive.message(conversation, message).await?;
-        let Some(record) = record.filter(|record| record.recalled_by().is_none()) else {
+        let Some(record) = self.message(conversation, message).await? else {
             return Ok(Outcome::Done);
         };
         if here::find(&**archive, conversation, message, *is_small)
@@ -224,7 +260,7 @@ impl Media {
         let file = Wanted::of(&content, false).ok_or_else(|| UsirError::not_found("no file of it is on a server"))?;
         if here::file(archive, conversation, message).await?.is_none() {
             let which = Which::of(conversation, message, false);
-            self.expected.change(|files| files.ask(which, file.lane));
+            self.expected.change(|files| files.ask(which, file.lane, Asks::User));
         }
         Ok(())
     }
@@ -309,6 +345,8 @@ impl Media {
                 Some(State::Gone) => error = UsirError::not_found("the image is not there any more"),
                 Some(State::Coming) | None => match here::small(archive, conversation, message).await? {
                     Some(small) => return Ok(small),
+                    // It has come, and is none that can stand in a list.
+                    None if here::find(archive, conversation, message, is_small).await?.is_some() => {}
                     None => error = UsirError::new(ErrorKind::Cancelled, CANCELLED, "others came first"),
                 },
             }
@@ -323,15 +361,20 @@ impl Media {
             return state;
         }
         let mut news = self.expected.follow();
-        self.expected.change(|files| files.ask(which.clone(), lane));
+        self.expected.change(|files| files.ask(which.clone(), lane, Asks::List));
         let files = news.wait_for(|files| !files.is_coming(&which)).await.ok()?;
         files.state(&which)
     }
 
-    async fn content(&self, conversation: &ConversationId, message: &MessageId) -> Result<Value> {
+    /// The message, unless it went or was taken back.
+    async fn message(&self, conversation: &ConversationId, message: &MessageId) -> Result<Option<MessageRecord>> {
         let record = self.parts.archive.message(conversation, message).await?;
-        let record = record.ok_or_else(|| UsirError::not_found("no such message"))?;
-        Ok(record.content)
+        Ok(record.filter(|record| record.recalled_by().is_none()))
+    }
+
+    async fn content(&self, conversation: &ConversationId, message: &MessageId) -> Result<Value> {
+        let record = self.message(conversation, message).await?;
+        Ok(record.ok_or_else(|| UsirError::not_found("no such message"))?.content)
     }
 }
 

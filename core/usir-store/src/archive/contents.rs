@@ -42,6 +42,10 @@ const READ_BYTES: usize = 16 * CHUNK_BYTES;
 /// How many files the thread deletes before it lets others go first.
 const DELETED_AT_ONCE: usize = 64;
 
+/// How much of the phone's storage a new file leaves free: the database has
+/// to go on, and so do the other apps.
+const LEFT_FREE: u64 = 64 << 20;
+
 /// The contents of the files of one archive. A clone is the same.
 #[derive(Clone)]
 pub(super) struct Contents {
@@ -261,7 +265,7 @@ impl SqlFileWriter {
         let writer = Self::new(id, commits, &turn);
         writer
             .opened(contents, move |dir| {
-                if size.is_some_and(|size| free_space(dir).is_ok_and(|free| free < sealed_size(size))) {
+                if free_space(dir).is_ok_and(|free| !fits(size, free)) {
                     return Err(io::ErrorKind::StorageFull.into());
                 }
                 let content = ChunkWriter::create(&path, &key, rng)?;
@@ -470,6 +474,12 @@ fn free_space(dir: &Path) -> io::Result<u64> {
     Ok(disk.f_bavail.saturating_mul(disk.f_frsize))
 }
 
+/// Whether a new file may begin while so much is `free`. Without a `size`
+/// nobody knows yet how many bytes it is going to have.
+fn fits(size: Option<u64>, free: u64) -> bool {
+    sealed_size(size.unwrap_or_default()).saturating_add(LEFT_FREE) <= free
+}
+
 fn write_error(step: &str, err: &io::Error) -> UsirError {
     match err.kind() {
         io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => {
@@ -522,5 +532,20 @@ fn read_error(err: &io::Error) -> UsirError {
             UsirError::new(ErrorKind::Internal, codes::FILE_DAMAGED, text)
         }
         _ => file_error("read a file", err),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_new_file_leaves_some_space_free() {
+        assert!(fits(None, LEFT_FREE) && !fits(None, LEFT_FREE - 1));
+        // On the storage it is a little longer than what is in it.
+        let size = 10 << 20;
+        let free = LEFT_FREE + sealed_size(size);
+        assert!(free > LEFT_FREE + size);
+        assert!(fits(Some(size), free) && !fits(Some(size), free - 1));
     }
 }

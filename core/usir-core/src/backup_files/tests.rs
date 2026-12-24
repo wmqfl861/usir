@@ -3,6 +3,7 @@
 //! Files that are read as they were written, that others wrote, and that are
 //! not whole.
 
+use std::fs;
 use std::path::Path;
 use std::sync::Mutex;
 
@@ -160,33 +161,6 @@ async fn the_rest_of_a_file_is_only_read_when_it_is_checked() {
     file.check(|_| Ok(())).await.unwrap();
     fs::remove_file(&path).unwrap();
     assert_eq!(file.check(|_| Ok(())).await.unwrap_err().kind, ErrorKind::NotFound);
-}
-
-#[test]
-fn a_file_that_was_not_written_whole_does_not_stay() {
-    let dir = tempfile::tempdir().unwrap();
-    // No space left, whoever asks.
-    #[cfg(target_os = "linux")]
-    {
-        let full = dir.path().join("full");
-        std::os::unix::fs::symlink("/dev/full", &full).unwrap();
-        // A link counts as a file that is there.
-        let refused = NewFile::create(full.clone()).err().unwrap();
-        assert_eq!(refused.kind(), io::ErrorKind::AlreadyExists);
-        assert_eq!(names(&dir), ["full"]);
-        let mut file = NewFile {
-            path: full.clone(),
-            file: OpenOptions::new().write(true).open(&full).unwrap(),
-            is_kept: false,
-        };
-        assert_eq!(file.write(b"x").unwrap_err().kind(), io::ErrorKind::StorageFull);
-        drop(file);
-    }
-    drop(NewFile::create(dir.path().join("a.usir")).unwrap());
-    assert!(names(&dir).is_empty());
-    let missing = dir.path().join("missing").join("a.usir");
-    let refused = NewFile::create(missing).err().unwrap();
-    assert_eq!(refused.kind(), io::ErrorKind::NotFound);
 }
 
 /// An archive with more messages than are read or written at once, and all

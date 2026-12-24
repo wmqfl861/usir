@@ -89,6 +89,7 @@ use usir_types::UsirError;
 use crate::api::chats::{ChatAlert, MessagePath, PreviewKind};
 use crate::api::community::{CommunityRole, SinceJoinedReason};
 use crate::api::task::TaskProgress;
+use crate::conversation::files::{self, Files};
 use crate::conversation::window::Window;
 use crate::conversation::{self, Backend};
 use crate::core::Core;
@@ -871,10 +872,12 @@ pub struct Draft {
 
 /// See the module documentation.
 ///
-/// The app disposes of it when it leaves the conversation. As long as the
-/// object of a private chat exists, the core library takes the chat to be on
-/// the screen: it keeps looking for the peer's phone and holds the direct
-/// connection, so the object must not wait for the garbage collector.
+/// The core library takes the conversation to be on the screen until the app
+/// calls [`Self::close`]: no notification tells of a message there, and in a
+/// private chat it keeps looking for the peer's phone and holds the direct
+/// connection. So the app closes it when it leaves the conversation, and then
+/// disposes of it. That alone is not enough: the object lives on for as long
+/// as one of its calls runs, such as one that waits for an image.
 #[frb(opaque)]
 pub struct Conversation {
     core: Arc<Core>,
@@ -886,8 +889,20 @@ impl Conversation {
         Self { core, backend }
     }
 
-    fn not_yet(&self) -> UsirError {
-        UsirError::unsupported("this is not implemented yet")
+    fn files(&self) -> Result<Files<'_>, UsirError> {
+        let conversation = self.backend.has_files_of().ok_or_else(files::not_here)?;
+        Ok(Files {
+            core: &self.core,
+            conversation,
+        })
+    }
+
+    /// The page that shows it closes; see above. What the app has begun goes
+    /// on: a call that still runs, a file that is coming or a message that is
+    /// on its way.
+    #[frb(sync)]
+    pub fn close(&self) {
+        self.backend.close();
     }
 
     /// What the app shows besides the messages: the current state first,
@@ -980,11 +995,11 @@ impl Conversation {
     /// A small version of an image for the list, at most 800 pixels a side
     /// and upright, as the bytes of a JPEG, PNG or WebP file. Comes from the
     /// server or the peer's phone when it is not here yet, whatever
-    /// [`AttachmentInfo::state`] says about the image itself; fails when it
-    /// cannot come now.
+    /// [`AttachmentInfo::state`] says about the image itself. While nobody
+    /// can be reached this waits; it fails when the image does not come even
+    /// so.
     pub async fn thumbnail(&self, message_id: String) -> Result<Vec<u8>, UsirError> {
-        let _ = message_id;
-        Err(self.not_yet())
+        self.files()?.thumbnail(message_id).await
     }
 
     /// The bytes of an image or a voice message that is on this phone. One
@@ -994,19 +1009,19 @@ impl Conversation {
     /// is [`AttachmentState::Local`]. Fails with `USIR_CLIENT_NOT_FOUND` when
     /// it is not here, also once the message was taken back or deleted, and
     /// with `USIR_CLIENT_INVALID_INPUT` for any other file, which may be too
-    /// large for the memory: that one the app exports.
+    /// large for the memory, and for an image that is none or that no phone
+    /// can show, whatever its sender says: those the app exports.
     pub async fn media(&self, message_id: String) -> Result<Vec<u8>, UsirError> {
-        let _ = message_id;
-        Err(self.not_yet())
+        self.files()?.media(message_id).await
     }
 
     /// Fetches an attachment, or goes on with one that broke off. Returns at
     /// once; [`AttachmentInfo::state`] says how it goes, also when the app
-    /// leaves the conversation meanwhile. Does nothing for one that is here
-    /// or on its way.
+    /// leaves the conversation meanwhile. Without a network the attachment is
+    /// on its way as well, and comes once there is one. Does nothing for one
+    /// that is here or on its way.
     pub async fn download(&self, message_id: String) -> Result<(), UsirError> {
-        let _ = message_id;
-        Err(self.not_yet())
+        self.files()?.download(message_id).await
     }
 
     /// How far an attachment is on its way to or from this phone: the current
@@ -1018,7 +1033,9 @@ impl Conversation {
     /// - `upload`: leaving this phone;
     /// - `download`: coming to it.
     pub fn transfer_progress(&self, message_id: String, sink: StreamSink<TaskProgress>) -> Result<(), UsirError> {
-        let _ = (message_id, sink);
+        if let Ok(files) = self.files() {
+            self.core.forward(files.progress(message_id), sink);
+        }
         Ok(())
     }
 
@@ -1027,8 +1044,7 @@ impl Conversation {
     /// the user asks for it again. An own one that is on its way out the user
     /// stops with [`Self::recall`].
     pub async fn cancel_download(&self, message_id: String) -> Result<(), UsirError> {
-        let _ = message_id;
-        Err(self.not_yet())
+        self.files()?.cancel(message_id).await
     }
 
     /// Writes an attachment that is on this phone, decrypted, to the new file
@@ -1038,8 +1054,7 @@ impl Conversation {
     /// attachment is not here, and with `USIR_ARCHIVE_STORAGE_FULL`, with
     /// nothing left at `path`, when the phone has no space for it.
     pub async fn export_attachment(&self, message_id: String, path: String) -> Result<(), UsirError> {
-        let _ = (message_id, path);
-        Err(self.not_yet())
+        self.files()?.export(message_id, path).await
     }
 
     /// How a file would travel if the user sent it now, and how large it may

@@ -23,6 +23,7 @@ use crate::api::conversation::{QuotedMessage, UnreadableReason, UnvouchedReason}
 use crate::conversation::tests::Pane;
 use crate::session::tests::{Phone as TestPhone, Screen, World};
 
+mod files;
 mod flows;
 
 /// An app with somebody logged in.
@@ -770,8 +771,8 @@ async fn messages_outlast_their_community() {
         room,
     };
     let core = alice.phone.core.clone();
-    let _page = None;
-    let channel = Channel { core, place, _page };
+    let page = Mutex::default();
+    let channel = Channel { core, place, page };
     let user = |name: &str| UserId::new(format!("@{name}:other.test"));
     let messages = vec![
         message(&channel, 1, &user("ada"), text("Hi")),
@@ -804,8 +805,8 @@ async fn older_messages_wait_for_the_first_ones() {
         room,
     };
     let core = alice.phone.core.clone();
-    let _page = None;
-    let channel = Channel { core, place, _page };
+    let page = Mutex::default();
+    let channel = Channel { core, place, page };
     let messages = channel.now().await.unwrap();
     assert_eq!(messages.start().await.unwrap(), None);
     let mut older = Box::pin(messages.fetch_older());

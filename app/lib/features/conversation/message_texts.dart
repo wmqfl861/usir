@@ -33,6 +33,7 @@ String fileErrorText(
     UsirErrorCodes.mediaTooLarge => texts.conversationFileTooLarge(
       size(params?.maxBytes),
     ),
+    _notAsSent => texts.conversationFileNotAsSent,
     UsirErrorCodes.mediaQuotaExceeded => switch (params?.scope) {
       'community' => texts.conversationSpaceCommunity(size(params?.limitBytes)),
       'member' => texts.conversationSpaceMember(size(params?.limitBytes)),
@@ -42,6 +43,35 @@ String fileErrorText(
     _ => otherwise(context, error),
   };
 }
+
+/// The server gave another file than the message tells of (`usir_media`).
+const _notAsSent = 'USIR_FILE_NOT_AS_SENT';
+
+/// That a file did not come, for a line below it. It says why when trying
+/// again is not enough.
+String downloadFailedText(BuildContext context, UsirError error) {
+  final texts = ConversationLocalizations.of(context);
+  return switch (error.code) {
+    CoreErrorCodes.archiveStorageFull => texts.conversationDownloadNoSpace,
+    _notAsSent => texts.conversationDownloadNotAsSent,
+    _ => texts.conversationDownloadFailed,
+  };
+}
+
+/// Whether it is no use to ask again for the small version of an image that
+/// did not come because of [error]. The image itself can come even so.
+bool hasNoPreview(Object error) => switch (error) {
+  UsirError(code: _notAsSent) => true,
+  UsirError(:final kind) => switch (kind) {
+    ErrorKind.unsupported ||
+    ErrorKind.notFound ||
+    ErrorKind.forbidden ||
+    ErrorKind.invalidInput => true,
+    _ => false,
+  },
+  // It has come, and the phone cannot draw it.
+  _ => true,
+};
 
 /// Which way a file goes that the user sends now, and how large it may be.
 /// The files of a channel all go through the server.

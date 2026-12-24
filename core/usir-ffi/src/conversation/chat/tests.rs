@@ -17,16 +17,18 @@ use usir_types::archive::{Mutation, RecalledBy};
 use usir_types::crypto::{RecoveryKey, RecoverySecret};
 use usir_types::error::codes::{INVALID_INPUT, M_USER_SUSPENDED, NO_SESSION, NOT_FOUND, UNSUPPORTED};
 use usir_types::matrix::SyncItem;
+use usir_types::media::MediaUri;
 use usir_types::signaling::event_types::OFFER;
 use usir_types::{IdentityProvider, MatrixGateway, RoomId, Timestamp};
 
 use super::*;
 use crate::api::app::NetworkKind;
 use crate::api::chats::{ChatState, ChatSummary, MessagePath, PreviewKind};
-use crate::api::conversation::{Mention, MentionTarget, QuotedMessage, WindowEdge};
+use crate::api::conversation::{AttachmentState, Mention, MentionTarget, QuotedMessage, WindowEdge};
 use crate::api::reports::{OperatorReport, OperatorReportTarget, ReportReason, ReportsApi};
 use crate::api::security::{ContactRef, SecurityApi};
 use crate::chats::tests::active_chat;
+use crate::conversation::files::Files;
 use crate::conversation::tests::Pane;
 use crate::session::tests::chats::{by_id, request};
 use crate::session::tests::{Phone, Screen, World};
@@ -489,6 +491,49 @@ async fn a_chat_is_muted_on_its_page_and_in_the_list() {
     let is_over = |state: &ConversationState| state.no_send == Some(NoSendReason::AccountReadOnly);
     assert_eq!(state.shows(is_over).await.mute, is(true));
     assert_eq!(code(hers.set_muted(false).await), NO_SESSION);
+}
+
+/// What went through the servers comes from there, as in a channel. What came
+/// straight from the peer's phone is nowhere else.
+#[tokio::test]
+async fn a_file_comes_from_the_servers() {
+    let two = Two::talk().await;
+    let [(hers, mut pane), _] = two.opened().await;
+    let bob = UserId::new(two.bob.core.user_id().unwrap());
+    let uri = "mxc://peer.test/plan";
+    let server = &two.world.matrix;
+    server.put_file(&MediaUri::parse(uri).unwrap(), b"a plan");
+    for (id, uri) in [("plan", Some(uri)), ("photo", None)] {
+        let came = MessageRecord {
+            conversation: ConversationId::new(&two.id),
+            id: MessageId::new(id),
+            sender: bob.clone(),
+            timestamp: two.world.clock.now(),
+            event_id: None,
+            content: json!({ "msgtype": "m.file", "body": id, "url": uri }),
+        };
+        archive(&two.alice)
+            .await
+            .commit(vec![Mutation::PutMessage(came)])
+            .await
+            .unwrap();
+    }
+    let is = |state: AttachmentState| move |view: &MessageView| matches!(&view.content, MessageContent::File { file } if file.state == state);
+    pane.shows("photo", is(AttachmentState::Gone)).await;
+    pane.shows("plan", is(AttachmentState::Remote)).await;
+
+    let files = Files {
+        core: &two.alice.core,
+        conversation: hers.has_files_of().unwrap(),
+    };
+    server.stop_files_after(Some(0));
+    files.download("plan".to_owned()).await.unwrap();
+    pane.shows("plan", is(AttachmentState::Transferring)).await;
+    server.stop_files_after(None);
+    pane.shows("plan", is(AttachmentState::Local)).await;
+    two.alice.auth.log_out(true).await.unwrap();
+    let is_read_only = |view: &MessageView| view.actions.is_empty() && is(AttachmentState::Local)(view);
+    pane.shows("plan", is_read_only).await;
 }
 
 #[tokio::test]
