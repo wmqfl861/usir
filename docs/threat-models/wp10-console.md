@@ -82,6 +82,8 @@ Synapse 里的模块 ──STARTTLS 或 TLS──> 邮件服务商 ──> 运�
 | T30 | 把运营者的邮箱刷满，或者让他听不到新来的：一直举报，用错的时间，让目录不回答 | R | 每天最多一封，来多少条都一样；“伤害未成年人”的不等满一天，但是离上一封至少 6 小时，一直编造这类举报，一天也最多四封。只问有没有比上一封更新的；从未来来的举报不算，目录说的时间最多算到现在，记着的时间在未来的不认，所以谁的时钟错了都不会让后来的不算新的。目录不回答，信照发。信寄出去了、还没有记下来模块就重启，同一封会再来一次：这只在数据库正好出错时才有，举报的人造不出来 | `governance/test_letters.py::test_one_a_day_at_most`、`test_harm_to_a_minor_does_not_wait_for_the_next_day`、`test_reports_of_harm_to_minors_all_day_long_bring_a_few_letters`、`test_nothing_new_brings_no_letter`、`test_a_clock_that_was_wrong_silences_nothing`、`test_a_directory_whose_clock_is_ahead_hides_nothing`、`test_a_directory_that_does_not_answer_holds_no_letter_up`、`test_what_came_in_while_the_directory_was_silent_is_told_of_later` |
 | T31 | 拿到会话的人借“写给账号主人的话”骗人：暂停一个账号，或者关闭一个社群，写上假的客服、要助记词、解封要付钱的链接 | O | App 把这段话放在单独的一栏，标题写明是运营者写的，和 App 自己的说明分开；只当作文字显示，里面的链接点不开。怎样申诉由 App 自己写：官方服务器的到官网上去看，别的服务器的去找它的运营者。每次暂停、关闭和写的话都记进治理日志（`account.suspend`、`account.tell`、`community.close`、`community.tell`），恢复账号、撤销关闭以后就问不到了 | App 的 `read_only_page_test.dart`“reads the words of the operator as theirs”、`closing_page_test.dart`“says since when, which rule, and what the operator wrote”；`governance/test_accounts.py::test_nothing_of_a_lifted_suspension_comes_back`、`test_the_owner_learns_that_the_account_is_suspended_and_why`；`governance/test_communities.py::test_nothing_of_a_closing_that_was_taken_back_comes_back` |
 
+| T32 | 让服务器停下来，而运营者一直不知道：一直上传文件把磁盘填满；或者备份、证书早就坏了，没有人看得出来 | R，失误 | 每个账号、每个社群能放多少有上限（[0007](../adr/0007-admin-console.md) 的第 9 条）。服务器每小时看一次磁盘、备份和证书，快出事时写在概况页最上面，并寄信给运营者，没有处理好的每周再说；数据库已经因为磁盘满了停下时，信照样寄得出。信里只有服务器名、还剩多少、上一次备份和证书到期的日子（第 17 条）。拿着会话的人能关掉这些信，治理日志里有，概况页照样写着 | `governance/test_condition.py`；`deploy/test_backup.py::test_the_server_is_told_when_the_last_backup_is_from`；`deploy/test_deploy_files.py::test_the_module_watches_the_certificate_of_every_name_that_the_proxy_answers_to`；`overview-page.test.tsx`“puts what needs the operator first on the page, with what to do about it” |
+
 ## 接受的剩余风险
 
 - R1 运营者的权限都一样大，没有“只能看举报”这样的分级。首版的服务器多半只有一两个运营者，分级要到有人需要时再做。名字由签发链接的人写，所以日志分得清谁是谁，靠的是各用各的链接（部署说明写明）。
@@ -95,7 +97,7 @@ Synapse 里的模块 ──STARTTLS 或 TLS──> 邮件服务商 ──> 运�
 - R9 备注由运营者自己写，治理日志又一直保留：写进去的姓名、号码删不掉。写备注的地方和部署说明都提醒不要写。
 - R10 有的内容本来就不该被任何人看到，运营者处理举报时却要看。是否看、怎么保护看的人，由运营者自己安排；页面不自动显示任何内容，这是能做到的。
 - R11 后台默认从互联网上任何地方都连得到，守住它的是 T1、T2 和 T22。地址固定的运营者可以限制（T28），默认不限制，因为多数人的地址会变，先挡住的往往是自己。限制了也只是多一层：和运营者用同一个公网地址的人都算在里面。它看的是连到这台服务器的地址，所以前面另有负载均衡的部署用不了，要在那里自己限制 `/admin`、`/_usir/admin/`，还有目录域名下的 `/admin/`。
-- R12 信可能到不了：没有设邮件服务器，进了垃圾邮件，邮件服务器坏了，或者有人在后台里关掉了它。部署说明写明没有邮件服务器的每天自己看一次概况页，收得到信的也隔几天看一次。经手邮件的服务商看得到这台服务器有几条举报在等、有没有“伤害未成年人”的、哪几天来过新的。
+- R12 信可能到不了：没有设邮件服务器，进了垃圾邮件，邮件服务器坏了，或者有人在后台里关掉了它。部署说明写明没有邮件服务器的每天自己看一次概况页，收得到信的也隔几天看一次。经手邮件的服务商看得到这台服务器有几条举报在等、有没有“伤害未成年人”的、哪几天来过新的，也看得到磁盘快满了、好几天没有备份（T32）。
 
 ## 后续工作
 

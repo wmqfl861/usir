@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// The first page: what waits on this server (open reports, suspended accounts), and in the
-// directory where this backend manages it (communities to review, open reports); what the
-// server blocks, which listed communities the directory has not got, which communities are
-// being closed, what will soon be kept for less time, how registering is set, who is logged
-// in to this backend, and its version. Reports about harm to minors come first: where some
-// are open, they have a line of their own, which leads to them alone.
+// The first page: a disk, backups or a certificate that need the operator; what waits on this
+// server (open reports, suspended accounts), and in the directory where this backend manages
+// it (communities to review, open reports); what the server blocks, which listed communities
+// the directory has not got, which communities are being closed, what will soon be kept for
+// less time, how registering is set, who is logged in to this backend, how the disk, the
+// backups and the certificates are, and the server's version. Reports about harm to minors
+// come first: where some are open, they have a line of their own, which leads to them alone.
 // The counts of this server are those of each list's first page; each links to its page. A
 // list that cannot be read says so and leaves the others.
 
@@ -12,10 +13,11 @@ import type { JSX } from "preact";
 import { useEffect, useState } from "preact/hooks";
 import type { AdminApi } from "./api.ts";
 import { CLOSING_PATH, ClosingNotice } from "./closing-communities.tsx";
+import { ConditionNotice, ConditionSection } from "./condition.tsx";
 import { type Config, INVITE_REQUIRED, METHODS } from "./config.ts";
 import { formatValue } from "./config-pages.tsx";
 import type { DirectoryApi, DirectoryWaiting } from "./directory.ts";
-import type { ClosingCommunity, Listed } from "./governance.ts";
+import type { ClosingCommunity, Listed, ServerCondition } from "./governance.ts";
 import { Logins } from "./logins.tsx";
 import type { Go } from "./places.ts";
 import type { ReportReason } from "./reports.ts";
@@ -138,6 +140,7 @@ export function OverviewPage({
   const [counts, setCounts] = useState<Read<FirstPage>[]>(COUNTS.map(() => null));
   const [waiting, setWaiting] = useState<Read<DirectoryWaiting>>(null);
   const [closing, setClosing] = useState<Read<Listed<ClosingCommunity>>>(null);
+  const [condition, setCondition] = useState<Read<ServerCondition>>(null);
   const [config, setConfig] = useState<Read<Config>>(null);
   const [sessions, setSessions] = useState<Read<OpenSessions>>(null);
   const [round, setRound] = useState(0);
@@ -181,6 +184,7 @@ export function OverviewPage({
           );
         });
         get(CLOSING_PATH, setClosing);
+        get("/condition", setCondition);
         get("/config", setConfig);
         get(SESSIONS_PATH, setSessions);
       }),
@@ -236,6 +240,7 @@ export function OverviewPage({
 
   return (
     <>
+      <ConditionNotice read={condition} />
       <p class="hint">{O.intro}</p>
       <ul class="counts">
         {own.slice(0, REPORTS.length)}
@@ -269,6 +274,7 @@ export function OverviewPage({
         </p>
       </section>
       <Logins api={api} read={sessions} onAllEnded={onAllEnded} onSessionEnded={onSessionEnded} />
+      <ConditionSection read={condition} />
       <ServerVersion updates={updates} />
     </>
   );

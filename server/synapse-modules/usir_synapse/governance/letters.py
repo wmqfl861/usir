@@ -151,9 +151,9 @@ def _queue(value: Any) -> Queue:
 # ---- The letter ----------------------------------------------------------------------------
 
 
-def _parts(language: str) -> dict[str, string.Template]:
-    """The parts of the letter in one language: texts/, a line ``[name]`` before each."""
-    path = resources.files("usir_synapse.governance") / "texts" / f"report_email.{language}.txt"
+def parts_of(letter: str, language: str) -> dict[str, string.Template]:
+    """The parts of a letter in one language: texts/, a line ``[name]`` before each."""
+    path = resources.files("usir_synapse.governance") / "texts" / f"{letter}.{language}.txt"
     found = re.split(r"^\[([a-z_]+)\]\n", path.read_text(encoding="utf-8"), flags=re.MULTILINE)
     return {
         name: string.Template(text.strip())
@@ -161,7 +161,7 @@ def _parts(language: str) -> dict[str, string.Template]:
     }
 
 
-_TEXTS = {language: _parts(language) for language in LANGUAGES}
+_TEXTS = {language: parts_of("report_email", language) for language in LANGUAGES}
 
 
 def letter(

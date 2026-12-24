@@ -27,7 +27,9 @@ from synapse.api import urls
 from synapse.config.homeserver import HomeServerConfig
 
 from tests.deploy.scripts import NO_OFFICIAL_SETTINGS, YAML_CONSTANTS, constants, functions
+from usir_synapse import UsirModule
 from usir_synapse.common.router import Group
+from usir_synapse.common.testing import FakeAdminApi, FakeModuleApi
 from usir_synapse.community.rules import Limits
 from usir_synapse.governance.console import PATH as CONSOLE
 from usir_synapse.governance.evidence import EvidenceKey
@@ -106,7 +108,26 @@ def test_the_backend_pages_are_in_the_image_where_governance_reads_them(
     assert module["config"]["governance"] == {
         "admin_ui_dir": ADMIN_UI_DIR,
         "evidence_key_path": "/run/usir/evidence_key",
+        "watch_host": ["hs1.example.org"],
     }
+
+
+@pytest.mark.parametrize("site", ["www.example.org", "hs1.example.org"])
+def test_the_module_watches_the_certificate_of_every_name_that_the_proxy_answers_to(
+    tmp_path: Path, site: str
+) -> None:
+    others = {"PUSH_DOMAIN": "push.example.org", "DIRECTORY_DOMAIN": "directory.example.org"}
+    (module,) = server_yaml(tmp_path, SITE_DOMAIN=site, **others)["modules"]
+    watched = module["config"]["governance"]["watch_host"]
+    # The website may have the server's own name.
+    assert watched == list(dict.fromkeys(["hs1.example.org", *others.values(), site]))
+    # Each one has a site of the proxy's; the module takes them as they are.
+    for variable in ("USIR_DOMAIN", *(f"USIR_{name}" for name in (*others, "SITE_DOMAIN"))):
+        sites = [path.read_text(encoding="utf-8") for path in (DEPLOY / "ingress").iterdir()]
+        assert any(re.search(rf"^{{\${variable}}} {{$", text, re.M) for text in sites), variable
+    api = FakeModuleApi()
+    config = {"subpackages": ["governance"], "governance": {"watch_host": watched}}
+    UsirModule(UsirModule.parse_config(config), api, http=FakeAdminApi(api))  # type: ignore[arg-type]
 
 
 def test_the_evidence_key_is_one_governance_reads() -> None:

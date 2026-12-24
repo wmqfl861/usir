@@ -23,6 +23,8 @@ from usir_synapse.auth.updates import UpdatesConfig, installed_release, parse_up
 REPO = DEPLOY.parents[1]
 SMTP = "mail.example.org"
 OPERATOR = "operator@example.org"
+#: What it says of the third kind of letter.
+MACHINE = "磁盘、备份或者证书要你处理时"
 
 
 def _constant(name: str) -> str:
@@ -120,10 +122,15 @@ def test_the_address_and_the_look_for_newer_versions_are_apart(tmp_path: Path) -
 @pytest.mark.parametrize(
     ("said", "smtp", "address", "looks"),
     [
-        ("缺安全更新、有新的举报时，发到 operator@example.org", SMTP, OPERATOR, "yes"),
-        ("有新的举报时，发到 operator@example.org", SMTP, OPERATOR, "no"),
-        ("不发。缺安全更新、有新的举报时想收到，加上 --operator-email", SMTP, "", "yes"),
-        ("没有设置邮件服务器，发不了。有没有新的举报，请自己到网页后台看", "", "", "yes"),
+        (f"缺安全更新、有新的举报，{MACHINE}，发到 {OPERATOR}", SMTP, OPERATOR, "yes"),
+        (f"有新的举报，{MACHINE}，发到 {OPERATOR}", SMTP, OPERATOR, "no"),
+        ("不发。缺安全更新、有新的举报、磁盘快满时想收到，加上 --operator-email", SMTP, "", "yes"),
+        (
+            "没有设置邮件服务器，发不了。有没有新的举报，磁盘和备份怎样，请自己到网页后台看",
+            "",
+            "",
+            "yes",
+        ),
     ],
 )
 def test_the_summary_says_what_the_operator_hears_of(

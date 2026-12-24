@@ -90,7 +90,7 @@ Only the first installation needs this. When you upgrade later, the release that
 | `--invites N` | How many invite codes the first installation issues, 5 by default |
 | `--smtp-host HOST` | The mail server that sends email codes, with `--smtp-port`, `--smtp-security` (`starttls` or `tls`), `--smtp-user`, `--smtp-password-file` and `--mail-from`. Without it there is no sign-up by email, only with a key identity. Keep the password in a file, not on the command line |
 | `--no-smtp` | Removes the mail server set before |
-| `--operator-email EMAIL` | The server writes to this address when a security update is missing and when there are new reports, see [Hearing of new versions](#updates) and [Hearing of new reports](#report-emails). It needs a mail server |
+| `--operator-email EMAIL` | The server writes to this address when a security update is missing, when there are new reports, and when the disk is filling up, a backup is overdue or a certificate was not renewed, see [Hearing of new versions](#updates), [Hearing of new reports](#report-emails) and [Disk, backups and certificates](#condition). It needs a mail server |
 | `--update-check no` | Do not look for new versions; `yes` by default |
 | `--directory-url URL` | The community directory. Only with it can people search for communities in the app and list their own, see [Not there yet](#not-yet). The console's page Communities says whether the directory took the listed ones |
 | `--ref REF` | Installs a version that is not signed: a branch, tag or commit, for development and testing only |
@@ -251,6 +251,21 @@ usir-admin config set governance.report_emails=false
 
 **Without a mail server there are no emails, so look for yourself:** open the console's page Overview once a day; it says how many reports are waiting. Even with the emails, look every few days, as one may have ended up in the spam folder.
 
+### Disk, backups and certificates {#condition}
+
+When the disk is full, the database stops and nobody can use the server any more. When the backup fails every night, you find out on the day you need one. When the certificate is not renewed, nobody's app can connect from the day it expires. So the server looks at these three every hour. The console's page Overview says how they are, and puts what needs you at the top, with what to run on the server. If you left an address, you also get an email, and again every week about what still needs you:
+
+- The disk is filling up: less than 15% of it is left, and less than 20 GB. Once the old backups are copied to another machine, you can delete them. If files and messages take up the space, get a larger disk, or lower the storage limits and shorten how long things are kept in the console.
+- `/opt/usir/bin/backup` has not made a backup for 3 days, or never since the installation. For how to make one every day, see [Backups](#backup).
+- A certificate was not renewed when it should have been. Usually it renews itself. Run the [self-check](#selfcheck); it says why not. Often the A record of the domain has changed, or the firewall does not let TCP 80 and 443 through. When you have fixed it, run `docker compose restart ingress` in `/opt/usir` to try again at once; otherwise it can take up to six hours.
+
+If you back up in another way, such as with snapshots of your provider, the first command stops the reminders about backups. The second stops all of these emails:
+
+```sh
+usir-admin config set governance.backup_days=0
+usir-admin config set governance.condition_emails=false
+```
+
 ### Blocking servers, and other Matrix servers {#blocking}
 
 Enter a server name on the console's page Blocked servers, or `*.` followed by a domain (every server below it). It takes effect at once:
@@ -335,7 +350,7 @@ Nobody knows that you run a server, so nobody can write to you about it. The ser
 - If you left an address with `--operator-email`, you get one email for each security update. Without a mail server there is none.
 - The check of the server has a line about it, and while a security update is missing, the log has a warning every day.
 
-You may not open the console every day, so set up a mail server and leave an address that you read; the server also writes there when there are [new reports](#report-emails):
+You may not open the console every day, so set up a mail server and leave an address that you read; the server also writes there when there are [new reports](#report-emails) or the [disk is filling up](#condition):
 
 ```sh
 sudo usir-admin upgrade --operator-email you@example.org
@@ -377,6 +392,8 @@ What you get is the server as it was when the backup was made; everything after 
 Afterwards, look at the console's page Overview. For the communities that were being closed when the backup was made, and for the shorter retention times that had not taken effect yet, the days are counted again from the restore. If one of them is something that you had already taken back since the backup, and it is still there after a few minutes, take it back once more. Otherwise the community is dissolved, or the content deleted, when the days are over. A community that you closed after the backup has to be closed again.
 
 Whatever else you did in the console after the backup has to be done again too: accounts that you suspended can write again, servers that you blocked can connect again, and files that you quarantined or deleted can be opened again.
+
+On another machine, write the line for the daily backup again: it is not part of the backup.
 
 ### The database or a backup got into other hands {#leak}
 

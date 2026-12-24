@@ -117,9 +117,17 @@ sql "INSERT INTO usir_governance_closures (space_id, state, closed_ts, dissolves
   SELECT room_id, 'closing', due - 7 * 86400000, due
   FROM rooms, (SELECT (extract(epoch FROM now()) * 1000)::bigint + 600000 AS due) AS ten_minutes
   LIMIT 1"
+# And that the operator was told of a full disk, on this machine.
+sql "INSERT INTO usir_governance_meta (name, value)
+  VALUES ('condition', '{\"since_ts\": 1, \"told\": {\"disk_full\": 2}}')
+  ON CONFLICT (name) DO UPDATE SET value = excluded.value"
 
 # ---- 2. backups ---------------------------------------------------------------------
+started=$(date +%s)
 "$home/bin/backup" --to "$work/backups" >/dev/null
+[ "$(sql "SELECT (value::json ->> 'made_ts')::bigint >= ${started}000
+  FROM usir_governance_meta WHERE name = 'backup'")" = t ] ||
+  fail "服务器不知道刚做好的备份：过几天会说没有备份"
 sleep 1
 "$home/bin/backup" --to "$work/backups" --keep 1 >"$work/backup.log"
 backups=("$work"/backups/usir-backup-*.tar.age)
@@ -192,6 +200,9 @@ pass "恢复后邀请码和可调数值都在，密钥、签名密钥和备份�
   AND value = '300' AND before_value = '365' AND before_until_ts >= $week_after")" = 1 ] ||
   fail "改短的保存期，恢复以后没有重新等 7 天"
 pass "备份之后可能撤销过的，恢复以后重新数天数：正在关闭的社群和改短的保存期"
+[ "$(sql "SELECT count(*) FROM usir_governance_meta
+  WHERE name = 'condition' AND (value::json ->> 'since_ts')::bigint = 1")" = 0 ] ||
+  fail "恢复以后，服务器还以为原来那台机器的磁盘和备份说的就是这一台"
 clients check
 pass "设备带着备份之后的同步位置回来，恢复之后别人发的消息和设备间消息都收到了，一次性密钥没有再发出去"
 status=0

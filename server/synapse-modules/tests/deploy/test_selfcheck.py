@@ -21,6 +21,7 @@ import ssl
 import struct
 import sys
 import threading
+import time
 from collections.abc import Iterator
 from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -33,6 +34,7 @@ import pytest
 from tests.relay.fakes import CLI_PASSWORD, STATS_PASSWORD, FakeCli, FakeValkey, wait_until
 from usir_synapse.auth import updates
 from usir_synapse.auth.oidc import DEFAULTS
+from usir_synapse.governance import condition
 from usir_synapse.governance.assertions import AssertionKey
 from usir_synapse.relay.traffic import Endpoint
 
@@ -1172,6 +1174,83 @@ def test_a_server_that_does_not_look_for_newer_versions(
     assert capsys.readouterr().out == (
         "注意  这台是第 4 版（2027-01-04）。每天查新版本是关着的，请自己留意安全更新\n"
     )
+
+
+# -- the disk and the certificates --------------------------------------------------------
+
+
+@pytest.fixture
+def watched(sc: ModuleType, monkeypatch: pytest.MonkeyPatch) -> dict[str, condition.Certificate]:
+    """A server with a website of its own name, a roomy disk and the certificates that the
+    test puts in."""
+    certificates: dict[str, condition.Certificate] = {}
+    roomy = condition.Disk(60 * condition.GB, 100 * condition.GB)
+    monkeypatch.setattr(sc, "DOMAIN", HERE)
+    monkeypatch.setattr(sc, "SITE_DOMAIN", HERE)
+    monkeypatch.setattr(sc, "DIRECTORY_DOMAIN", "directory.example.org")
+    monkeypatch.setattr(condition, "read_disk", lambda paths: roomy if "/data" in paths else None)
+
+    def shown(names: list[str]) -> dict[str, condition.Certificate]:
+        assert names == [HERE, "directory.example.org"]
+        return certificates
+
+    monkeypatch.setattr(condition, "read_certificates", shown)
+    return certificates
+
+
+def certificate(left_days: int) -> condition.Certificate:
+    """One for 90 days."""
+    now = int(time.time() * 1000)
+    day = condition.DAY_MS
+    return condition.Certificate(now - (90 - left_days) * day, now + left_days * day)
+
+
+def test_the_room_on_the_disk_and_the_days_of_the_certificates(
+    sc: ModuleType,
+    watched: dict[str, condition.Certificate],
+    failures: list[str],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    watched[HERE] = certificate(40)
+    sc.condition_checks()
+    day = condition.day_of(watched[HERE].expires_ts)
+    assert capsys.readouterr().out.splitlines() == [
+        "通过  磁盘还剩 60 GB，一共 100 GB",
+        f"通过  {HERE} 的证书 {day}（UTC）到期，到期以前会自己续",
+    ]  # and nothing about trying again
+    assert failures == []
+
+
+def test_a_low_disk_and_a_late_certificate_are_notes_that_say_what_to_do(
+    sc: ModuleType,
+    watched: dict[str, condition.Certificate],
+    monkeypatch: pytest.MonkeyPatch,
+    failures: list[str],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    low = condition.Disk(4 * condition.GB, 100 * condition.GB)
+    monkeypatch.setattr(condition, "read_disk", lambda _paths: low)
+    watched[HERE] = certificate(14)
+    watched["directory.example.org"] = certificate(5)
+    watched["push.example.org"] = certificate(40)
+    error = f"HTTP 400 {ACME}dns - no valid A records found for {HERE}"
+    monkeypatch.setattr(sc, "REFUSALS", refused(error))
+    sc.condition_checks()
+    out = capsys.readouterr().out
+    assert "注意  磁盘还剩 4.0 GB，一共 100 GB。满了以后数据库会停下来" in out
+    well, first, second = out.split("早就该续了，还没有续上\n")
+    assert "通过  push.example.org 的证书" in well
+    # The one that the CA refused, in its words, and one that nothing was logged of.
+    assert "Let's Encrypt 没有签发：no valid A records found" in first
+    assert "看 A 记录" in first
+    assert "没有写为什么" in second
+    # Told once, whatever the number of names: the proxy waits for hours by itself.
+    assert "docker compose restart ingress" not in first
+    assert "改好以后在安装目录里运行 docker compose restart ingress" in second
+    # The server works: whoever installs an update must not think that it has failed.
+    assert failures == []
+    readme = (SELFCHECK.parent / "README.md").read_text(encoding="utf-8")
+    assert "\n### 磁盘、备份和证书\n" in readme
 
 
 # -- the push gateway -------------------------------------------------------------------
