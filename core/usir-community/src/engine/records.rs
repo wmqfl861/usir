@@ -51,6 +51,9 @@ struct DeviceRecord {
     /// See [`Followed::waits`].
     #[serde(default)]
     waits: bool,
+    /// See [`Followed::still_lost`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    lost: Vec<RoomId>,
     /// See [`Followed::profile`].
     #[serde(default, skip_serializing_if = "OwnProfile::is_empty")]
     profile: OwnProfile,
@@ -60,7 +63,7 @@ impl DeviceRecord {
     /// The record as the archive keeps it: none when nothing is at hand.
     fn bytes(&self) -> Result<Option<Vec<u8>>> {
         let lists_empty = self.invitations.is_empty() && self.inviting.is_empty() && self.profile.is_empty();
-        let nothing = lists_empty && !self.left && !self.waits;
+        let nothing = lists_empty && !self.left && !self.waits && self.lost.is_empty();
         (!nothing).then(|| to_record(self)).transpose()
     }
 }
@@ -125,6 +128,7 @@ pub(super) async fn read_records(
             followed.inviting = record.inviting;
             followed.left = record.left;
             followed.waits = record.waits;
+            followed.lost = record.lost.into_iter().collect();
             followed.profile = record.profile;
             invitations.extend(record.invitations);
         }
@@ -160,6 +164,7 @@ impl Engine {
                 inviting: f.inviting.clone(),
                 left: f.left,
                 waits: f.waits && matches!(own, Some(Membership::Invite | Membership::Knock)),
+                lost: f.still_lost(&self.me),
                 profile: f.profile.clone(),
             };
             let people = f.people.keys().cloned().collect();
