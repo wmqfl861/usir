@@ -36,6 +36,9 @@ class CommunitiesLocalizationsZh extends CommunitiesLocalizations {
   String get communitiesPending => '还没有加入';
 
   @override
+  String get communitiesEnded => '不再是成员';
+
+  @override
   String get communitiesPast => '以前的社群';
 
   @override
@@ -236,7 +239,14 @@ class CommunitiesLocalizationsZh extends CommunitiesLocalizations {
   }
 
   @override
-  String get communitiesBlockedText => '社群里没有人移出你。取消屏蔽以后，才能再加入。';
+  String communitiesBlockedText(String again) {
+    return '社群里没有人移出你。屏蔽取消以后就能再加入，可以点“$again”试试。';
+  }
+
+  @override
+  String communitiesBlockedBefore(String server) {
+    return '你不在里面了，是因为 $server 不再和你的服务器来往。现在怎么样，要加入时才知道。';
+  }
 
   @override
   String get communitiesKept => '以前收到的内容还在这台手机上。';

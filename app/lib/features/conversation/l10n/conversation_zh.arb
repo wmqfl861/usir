@@ -1044,6 +1044,10 @@
   "@conversationReadOnly": {
     "description": "In place of the field for writing while the account can only be read on this phone."
   },
+  "conversationSuspended": "服务器的运营者暂停了你的账号，现在不能发送。",
+  "@conversationSuspended": {
+    "description": "In place of the field for writing while the operator of the user's server has suspended the account. What others write still comes."
+  },
   "conversationArchive": "这是备份文件里的会话，只能查看。",
   "@conversationArchive": {
     "description": "In place of the field for writing."

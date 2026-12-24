@@ -7,8 +7,10 @@ import '../../core_api/generated/api/chats.dart';
 import '../../core_api/generated/api/community.dart';
 import '../../core_api/generated/api/conversation.dart';
 import '../../core_api/generated/api/error.dart';
+import '../../core_api/session.dart';
 import '../../design/design.dart';
 import '../../generated/usir_error_codes.g.dart';
+import '../../shell/core_values.dart';
 import '../../shell/system_services.dart';
 import '../common/common.dart';
 import 'l10n/conversation_localizations.dart';
@@ -270,8 +272,43 @@ String historyStartText(BuildContext context, HistoryStart start) {
   };
 }
 
-/// Why the user cannot write in a conversation. What a private chat knows
-/// better, its page says itself.
+/// Builds on the sentence why the user cannot write in a conversation. The
+/// conversation does not say why an account can only be read: the operator of
+/// its server may have suspended it.
+class WhyNoSending extends StatelessWidget {
+  const WhyNoSending({
+    super.key,
+    required this.reason,
+    required this.builder,
+    this.text = noSendText,
+  });
+
+  /// What the conversation says.
+  final NoSendReason reason;
+
+  /// Builds on the sentence.
+  final Widget Function(BuildContext context, String text) builder;
+
+  /// Puts the other reasons into words.
+  final String Function(BuildContext context, NoSendReason reason) text;
+
+  @override
+  Widget build(BuildContext context) => switch (reason) {
+    NoSendReason_AccountReadOnly() => CoreValue(
+      stream: (core) => core.sessionState(),
+      builder: (context, session) => builder(
+        context,
+        session?.isSuspended ?? false
+            ? ConversationLocalizations.of(context).conversationSuspended
+            : text(context, reason),
+      ),
+    ),
+    _ => builder(context, text(context, reason)),
+  };
+}
+
+/// Why the user cannot write in a conversation, but see [WhyNoSending]. What
+/// a private chat knows better, its page says itself.
 String noSendText(BuildContext context, NoSendReason reason) {
   final texts = ConversationLocalizations.of(context);
   return switch (reason) {

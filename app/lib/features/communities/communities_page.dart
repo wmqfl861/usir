@@ -97,6 +97,7 @@ class CommunitiesPage extends StatelessWidget {
         (CommunityGroup.invited, texts.communitiesInvitations),
         (CommunityGroup.joined, texts.communitiesJoined),
         (CommunityGroup.pending, texts.communitiesPending),
+        (CommunityGroup.ended, texts.communitiesEnded),
       ])
         if (groups[group] case final group?) ...[
           SliverToBoxAdapter(child: ListHeading(text: heading)),
@@ -152,14 +153,18 @@ enum CommunityGroup {
   /// The user wants to be a member.
   pending,
 
+  /// The user has not been a member for some days, and did not leave.
+  ended,
+
   /// The user was a member, or it did not come to that.
   past,
 }
 
 /// The group of a community.
 extension GroupOfCommunity on CommunityView {
-  /// How long an application that was turned down stays in sight, and a
-  /// joining that a server undid: nothing else takes them off the page.
+  /// How long an application that was turned down stays in sight, a joining
+  /// that a server undid, and a community that ended for the user without
+  /// their doing: nothing else takes them off the page.
   static const inSight = Duration(days: 7);
 
   /// Where it stands.
@@ -169,11 +174,12 @@ extension GroupOfCommunity on CommunityView {
     CommunityState_Applied() => CommunityGroup.pending,
     CommunityState_Rejected() || CommunityState_JoinUndone() =>
       _isNew ? CommunityGroup.pending : CommunityGroup.past,
-    CommunityState_Left() ||
     CommunityState_Removed() ||
     CommunityState_Banned() ||
     CommunityState_Blocked() ||
-    CommunityState_Dissolved() => CommunityGroup.past,
+    CommunityState_Dissolved() =>
+      sinceMs != null && _isNew ? CommunityGroup.ended : CommunityGroup.past,
+    CommunityState_Left() => CommunityGroup.past,
   };
 
   bool get _isNew {
