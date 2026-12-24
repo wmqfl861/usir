@@ -575,6 +575,13 @@ class MockCommunity with MockOpaque implements Community {
   /// answers.
   UsirError? listingStatusError;
 
+  /// What [closing] fails with; `null` answers.
+  UsirError? closingError;
+
+  /// Whether the community's server is new enough to tell the owner why its
+  /// operator closes the community: [closing] says `null` otherwise.
+  bool tellsWhyItCloses = true;
+
   /// The reports to the owner and admins: those that the user sent, and
   /// those that the user got.
   late final reports = MockCommunityReports(
@@ -604,6 +611,7 @@ class MockCommunity with MockOpaque implements Community {
 
   final MockValue<CommunityView> _view;
   int? _dissolvesAtMs;
+  CommunityClosing? _closing;
 
   /// When the listing last changed; `null` if it has not since the start.
   int? _listingChangedAtMs;
@@ -989,6 +997,14 @@ class MockCommunity with MockOpaque implements Community {
       sinceMs: listed ? _listingChangedAtMs : null,
       answeredAtMs: _listingChangedAtMs,
     );
+  }
+
+  @override
+  Future<CommunityClosing?> closing() async {
+    if (closingError case final error?) throw error;
+    return tellsWhyItCloses && current.role == CommunityRole.owner
+        ? _closing
+        : null;
   }
 
   /// The community's server applies the changes that wait for it, in order,
@@ -1467,10 +1483,23 @@ class MockCommunity with MockOpaque implements Community {
   int? get dissolvesAtMs => _dissolvesAtMs;
 
   /// The operator of the community's server closes it, for it to be
-  /// dissolved at [dissolvesAtMs]; `null` takes that back. For it to end
-  /// then, use [out] with [CommunityState.dissolved].
-  void close({required int? dissolvesAtMs}) {
+  /// dissolved at [dissolvesAtMs]; `null` takes that back. They tell the
+  /// owner the [reason] and a [message], see [closing]; once more, they
+  /// change what they said. For it to end then, use [out] with
+  /// [CommunityState.dissolved].
+  void close({
+    required int? dissolvesAtMs,
+    ReportReason? reason,
+    String? message,
+  }) {
     _dissolvesAtMs = dissolvesAtMs;
+    _closing = dissolvesAtMs == null
+        ? null
+        : CommunityClosing(
+            sinceMs: _closing?.sinceMs ?? _clock(),
+            reason: reason,
+            message: message,
+          );
     if (current.state is! CommunityState_Member) return;
     current = copyView(
       current,
@@ -1494,7 +1523,10 @@ class MockCommunity with MockOpaque implements Community {
   /// The user is out of the community from now on, as [state] says.
   void out(CommunityState state) {
     final view = current;
-    if (state is CommunityState_Dissolved) _dissolvesAtMs = null;
+    if (state is CommunityState_Dissolved) {
+      _dissolvesAtMs = null;
+      _closing = null;
+    }
     current = copyView(
       view,
       state: state,

@@ -8,7 +8,8 @@
 #
 #   app/android/check_release.sh [--website | --bundle <aab>] <apk>...
 #
-#   - the permission to use the network
+#   - the permissions that the app needs, and no other: the stores want to know
+#     what each is for (docs/stores/forms.md), and a library can bring one along
 #   - the Kotlin code that the library finds by name; R8 renames and removes
 #     what app/rust_builder/android/consumer-rules.pro does not keep
 #   - the functions of the library that the Kotlin code finds by name
@@ -50,6 +51,41 @@ if [ $# -eq 0 ]; then
   exit 2
 fi
 apkanalyzer="${ANDROID_HOME:+$ANDROID_HOME/cmdline-tools/latest/bin/}apkanalyzer"
+
+permissions=(
+  android.permission.INTERNET
+  android.permission.ACCESS_NETWORK_STATE
+  # Codes, pictures and voice messages. The user is asked for the first two.
+  android.permission.CAMERA
+  android.permission.RECORD_AUDIO
+  # To save a picture, for which the user is asked. Android adds the second one.
+  "android.permission.WRITE_EXTERNAL_STORAGE up to 28"
+  "android.permission.READ_EXTERNAL_STORAGE up to 28"
+  # The app's lock.
+  android.permission.USE_BIOMETRIC
+  # Notifications, for which the user is asked, and Google's push service.
+  android.permission.POST_NOTIFICATIONS
+  com.google.android.c2dm.permission.RECEIVE
+  # The number on the app's icon.
+  com.huawei.android.launcher.permission.CHANGE_BADGE
+  com.hihonor.android.launcher.permission.CHANGE_BADGE
+  com.vivo.notification.permission.BADGE_ICON
+  # The app's own connection, only for whoever turns it on.
+  android.permission.FOREGROUND_SERVICE
+  android.permission.FOREGROUND_SERVICE_SPECIAL_USE
+  android.permission.WAKE_LOCK
+  android.permission.RECEIVE_BOOT_COMPLETED
+  android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS
+  # The app's own, with which androidx.core keeps others from talking to it.
+  org.usir.app.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION
+)
+if [ "$website" = no ]; then
+  # From Google's component for the login, for Android 8 and older.
+  permissions+=(android.permission.USE_FINGERPRINT)
+else
+  # To have updates installed.
+  permissions+=(android.permission.REQUEST_INSTALL_PACKAGES)
+fi
 
 # As apkanalyzer prints them: the class, then the member with its types.
 members=(
@@ -110,10 +146,13 @@ only_when_website() {
 
 for apk in "$@"; do
   name="$(basename "$apk")"
-  "$apkanalyzer" manifest permissions "$apk" >"$work/permissions"
-  grep -qx 'android.permission.INTERNET' "$work/permissions" || missing "$name" "permission INTERNET"
-  only_when_website yes "$name" 'the permission to have updates installed' \
-    "$work/permissions" android.permission.REQUEST_INSTALL_PACKAGES
+  # One for older versions of Android alone is printed as "name' maxSdkVersion='28".
+  "$apkanalyzer" manifest permissions "$apk" | sed "s/' maxSdkVersion='/ up to /" | LC_ALL=C sort >"$work/permissions"
+  if ! printf '%s\n' "${permissions[@]}" | LC_ALL=C sort | diff - "$work/permissions" >"$work/differences"; then
+    echo "error: $name does not have the permissions that this script lists (<), or has more (>):" >&2
+    grep '^[<>]' "$work/differences" >&2
+    failed=1
+  fi
 
   # The kind, the counts and the size come first, the name after the last tab.
   "$apkanalyzer" dex packages --defined-only "$apk" | sed 's/.*\t//' >"$work/dex"

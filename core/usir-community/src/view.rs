@@ -705,6 +705,14 @@ pub enum Hint {
     /// encryption keys. It gets no keys of the channels
     /// (`KeyRuleAlert::CreatorDevice`). Shown until the engine starts anew.
     ServiceDevice,
+    /// Somebody has been in an encrypted channel for a while without being
+    /// in the community (`KeyRuleAlert::OutsideCommunity`): the member list
+    /// does not have them, and they get no keys. Shown until they are out of
+    /// the channel or in the community.
+    Outsiders {
+        /// Who. Empty for ordinary members, who see no account IDs.
+        user_ids: Vec<UserId>,
+    },
 }
 
 /// Who invited the user to a community.

@@ -146,20 +146,18 @@ fn what_was_set_last_brings_everything_back() {
 
 /// Making a key from a password is slow by design, and the user waits for
 /// it: it happens once to look whether the password opens an identity from
-/// before a reset, and once to set it.
+/// before a reset, where there is one, and once for a new password.
 #[test]
-fn a_password_is_made_into_a_key_twice() {
+fn a_password_is_seldom_made_into_a_key() {
     let harness = RealIdentityHarness::new();
     let setup = Setup::new(&harness);
     block_on(async {
         let alice = alices_phone(&setup, 1405).await;
-        // The first starts the key backup too.
-        for password in [OTHER_PASSWORD, PASSWORD, PASSWORD] {
+        // The first starts the key backup too. The last is there already.
+        for (password, times) in [(OTHER_PASSWORD, 1), (PASSWORD, 2), (PASSWORD, 1)] {
+            let before = setup.server.derivations();
             alice.identity.set_recovery(password).await.unwrap();
-            assert_eq!(
-                harness.network.derivations(),
-                ["cross_signing_master_secret", "enable_recovery"]
-            );
+            assert_eq!(setup.server.derivations() - before, times);
         }
         brings_back(&setup, &alice, PASSWORD, &[], "with the key").await;
     });

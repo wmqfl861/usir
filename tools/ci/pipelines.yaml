@@ -144,6 +144,9 @@ pipelines:
     - tools/ci/app_checks.py
     - tools/ci/install-flutter.sh
     - tools/ci/runner-info.sh
+    # What the app stores show of the app: a test looks whether each text fits
+    # into its field and calls the pages what the app calls them.
+    - docs/stores/
     # The characters that the font of the screenshot tests has, and the fontTools
     # that reads them.
     - tools/fonts/

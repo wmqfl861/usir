@@ -933,6 +933,24 @@ abstract class CommunitiesLocalizations {
   /// **'建立这个社群的服务账号不该有自己的设备，现在却多了一台：可能有人用它登录了，也可能是服务器编出来的。App 不给它密钥，加密的消息它读不到。'**
   String get communitiesServiceDeviceText;
 
+  /// The title of a warning: accounts are in channels of the community, but not in the community itself.
+  ///
+  /// In zh, this message translates to:
+  /// **'频道里有不在社群里的账号'**
+  String get communitiesOutsiders;
+
+  /// Explains communitiesOutsiders.
+  ///
+  /// In zh, this message translates to:
+  /// **'成员列表里没有它们。App 不给它们密钥，加密的消息它们读不到。可能是服务器还没有把退出的人移出频道，也可能是服务器把它们放进来的。一直这样的话，请问问服务器的运营者。'**
+  String get communitiesOutsidersText;
+
+  /// Below the first account IDs of communitiesOutsiders, which only the owner and admins see: how many more there are.
+  ///
+  /// In zh, this message translates to:
+  /// **'{count, plural, other{还有 {count} 个账号}}'**
+  String communitiesOutsidersMore(int count);
+
   /// For a community that the operator of its server is closing: title of what the pages about it say, and a line in the list of communities.
   ///
   /// In zh, this message translates to:
@@ -956,6 +974,12 @@ abstract class CommunitiesLocalizations {
   /// In zh, this message translates to:
   /// **'现在谁也不能发言和改设置，以前的内容还能看。'**
   String get communitiesClosingInside;
+
+  /// Button below communitiesClosingInside, for the owner alone: opens the page that says why the operator is closing the community.
+  ///
+  /// In zh, this message translates to:
+  /// **'看原因和怎样申诉'**
+  String get communitiesClosingWhy;
 
   /// After communitiesClosingText, for somebody who wants to join.
   ///

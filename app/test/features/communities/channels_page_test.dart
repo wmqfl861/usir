@@ -440,6 +440,22 @@ void main() {
     expect(find.byType(TextField), findsOneWidget);
   });
 
+  testWidgets('warns of accounts that are only in a channel', (tester) async {
+    final accounts = [for (var i = 1; i <= 12; i++) '@stranger$i:hs.test'];
+    final now = communities(
+      hints: [CommunityHint.outsiders(userIds: accounts)],
+      role: CommunityRole.admin,
+    );
+    await pumpPage(tester, signedIn(now), page);
+    await tapOn(tester, key('channels.outsiders'));
+    expect(find.textContaining('成员列表里没有它们'), findsOneWidget);
+    // One of the communities can have thousands of them.
+    expect(find.textContaining('@stranger10:hs.test'), findsOneWidget);
+    expect(find.textContaining('@stranger11:hs.test'), findsNothing);
+    expect(find.textContaining('还有 2 个账号'), findsOneWidget);
+    await tapOn(tester, key('dialog.ok'));
+  });
+
   testWidgets('says in every channel that the community is being closed', (
     tester,
   ) async {

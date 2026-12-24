@@ -10,7 +10,7 @@ use usir_community::{
 };
 use usir_core::online::QuietRooms;
 use usir_security::links::Site;
-use usir_types::{JoinMode, Timestamp};
+use usir_types::{JoinMode, Timestamp, UserId};
 
 use super::mute_of;
 use crate::api::community as c1;
@@ -197,6 +197,9 @@ fn hint(hint: Hint) -> Option<c1::CommunityHint> {
             reason: reason.into(),
         },
         Hint::ServiceDevice => Shown::ServiceDevice,
+        Hint::Outsiders { user_ids } => Shown::Outsiders {
+            user_ids: user_ids.into_iter().map(UserId::into_string).collect(),
+        },
     })
 }
 

@@ -33,6 +33,7 @@ mod migrating;
 mod moving;
 mod network;
 mod recovering;
+mod replacing;
 mod resetting;
 mod restoring;
 mod setting_up;
@@ -120,7 +121,10 @@ impl IdentityHarness for RealIdentityHarness {
             }),
             keys,
             secrets,
-            Arc::new(SlowArchive::default()),
+            Arc::new(SlowArchive {
+                network: self.network.clone(),
+                ..SlowArchive::default()
+            }),
             self.clock.clone(),
             Arc::new(SeededRng::new(seed)),
         )
@@ -1238,6 +1242,14 @@ fn a_forgotten_key_identity_leaves_nothing_behind() {
             .write_record(offered_record(&user), Some(waiting))
             .await
             .unwrap();
+        // Another key is about to take the place of this one.
+        let next = alice.identity.prepare_replacement(MnemonicLanguage::English);
+        drop(next.await.unwrap());
+        let of_a_replacement = [renew::RENEWAL_RECORD, renew::NEWS_RECORD];
+        for record in of_a_replacement {
+            let kept = alice.identity.write_record(record.to_owned(), Some(b"{}".to_vec()));
+            kept.await.unwrap();
+        }
         let logged_out = setup.phone(491).identity;
         let phone = DeviceIdentity {
             secrets: alice.identity.secrets.clone(),
@@ -1246,7 +1258,7 @@ fn a_forgotten_key_identity_leaves_nothing_behind() {
         };
         assert_eq!(
             harness.secrets(&phone).store.names(),
-            [own::SECRET_NAME, own::SEED_NAME]
+            [own::SECRET_NAME, own::SEED_NAME, own::SECOND_SEED_NAME]
         );
         phone.forget_key_identity().await.unwrap();
         assert_eq!(phone.own_key_identity().await.unwrap(), None);
@@ -1255,7 +1267,10 @@ fn a_forgotten_key_identity_leaves_nothing_behind() {
             DECLARATION_RECORD.to_owned(),
             record_key_record(&user),
             offered_record(&user),
-        ] {
+        ]
+        .into_iter()
+        .chain(of_a_replacement.map(str::to_owned))
+        {
             assert_eq!(phone.archive.record(MODULE, &key).await.unwrap(), None, "{key}");
         }
     });

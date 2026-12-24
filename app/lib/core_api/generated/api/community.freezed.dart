@@ -3307,7 +3307,7 @@ extension CommunityHintPatterns on CommunityHint {
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( CommunityHint_ServerUnreachable value)?  serverUnreachable,TResult Function( CommunityHint_Retention value)?  retention,TResult Function( CommunityHint_Encryption value)?  encryption,TResult Function( CommunityHint_HistoryOffForNewMembers value)?  historyOffForNewMembers,TResult Function( CommunityHint_MutedAll value)?  mutedAll,TResult Function( CommunityHint_Muted value)?  muted,TResult Function( CommunityHint_MembersWaiting value)?  membersWaiting,TResult Function( CommunityHint_ChangeRejected value)?  changeRejected,TResult Function( CommunityHint_ServiceDevice value)?  serviceDevice,required TResult orElse(),}){
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( CommunityHint_ServerUnreachable value)?  serverUnreachable,TResult Function( CommunityHint_Retention value)?  retention,TResult Function( CommunityHint_Encryption value)?  encryption,TResult Function( CommunityHint_HistoryOffForNewMembers value)?  historyOffForNewMembers,TResult Function( CommunityHint_MutedAll value)?  mutedAll,TResult Function( CommunityHint_Muted value)?  muted,TResult Function( CommunityHint_MembersWaiting value)?  membersWaiting,TResult Function( CommunityHint_ChangeRejected value)?  changeRejected,TResult Function( CommunityHint_ServiceDevice value)?  serviceDevice,TResult Function( CommunityHint_Outsiders value)?  outsiders,required TResult orElse(),}){
 final _that = this;
 switch (_that) {
 case CommunityHint_ServerUnreachable() when serverUnreachable != null:
@@ -3319,7 +3319,8 @@ return mutedAll(_that);case CommunityHint_Muted() when muted != null:
 return muted(_that);case CommunityHint_MembersWaiting() when membersWaiting != null:
 return membersWaiting(_that);case CommunityHint_ChangeRejected() when changeRejected != null:
 return changeRejected(_that);case CommunityHint_ServiceDevice() when serviceDevice != null:
-return serviceDevice(_that);case _:
+return serviceDevice(_that);case CommunityHint_Outsiders() when outsiders != null:
+return outsiders(_that);case _:
   return orElse();
 
 }
@@ -3337,7 +3338,7 @@ return serviceDevice(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( CommunityHint_ServerUnreachable value)  serverUnreachable,required TResult Function( CommunityHint_Retention value)  retention,required TResult Function( CommunityHint_Encryption value)  encryption,required TResult Function( CommunityHint_HistoryOffForNewMembers value)  historyOffForNewMembers,required TResult Function( CommunityHint_MutedAll value)  mutedAll,required TResult Function( CommunityHint_Muted value)  muted,required TResult Function( CommunityHint_MembersWaiting value)  membersWaiting,required TResult Function( CommunityHint_ChangeRejected value)  changeRejected,required TResult Function( CommunityHint_ServiceDevice value)  serviceDevice,}){
+@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( CommunityHint_ServerUnreachable value)  serverUnreachable,required TResult Function( CommunityHint_Retention value)  retention,required TResult Function( CommunityHint_Encryption value)  encryption,required TResult Function( CommunityHint_HistoryOffForNewMembers value)  historyOffForNewMembers,required TResult Function( CommunityHint_MutedAll value)  mutedAll,required TResult Function( CommunityHint_Muted value)  muted,required TResult Function( CommunityHint_MembersWaiting value)  membersWaiting,required TResult Function( CommunityHint_ChangeRejected value)  changeRejected,required TResult Function( CommunityHint_ServiceDevice value)  serviceDevice,required TResult Function( CommunityHint_Outsiders value)  outsiders,}){
 final _that = this;
 switch (_that) {
 case CommunityHint_ServerUnreachable():
@@ -3349,7 +3350,8 @@ return mutedAll(_that);case CommunityHint_Muted():
 return muted(_that);case CommunityHint_MembersWaiting():
 return membersWaiting(_that);case CommunityHint_ChangeRejected():
 return changeRejected(_that);case CommunityHint_ServiceDevice():
-return serviceDevice(_that);}
+return serviceDevice(_that);case CommunityHint_Outsiders():
+return outsiders(_that);}
 }
 /// A variant of `map` that fallback to returning `null`.
 ///
@@ -3363,7 +3365,7 @@ return serviceDevice(_that);}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( CommunityHint_ServerUnreachable value)?  serverUnreachable,TResult? Function( CommunityHint_Retention value)?  retention,TResult? Function( CommunityHint_Encryption value)?  encryption,TResult? Function( CommunityHint_HistoryOffForNewMembers value)?  historyOffForNewMembers,TResult? Function( CommunityHint_MutedAll value)?  mutedAll,TResult? Function( CommunityHint_Muted value)?  muted,TResult? Function( CommunityHint_MembersWaiting value)?  membersWaiting,TResult? Function( CommunityHint_ChangeRejected value)?  changeRejected,TResult? Function( CommunityHint_ServiceDevice value)?  serviceDevice,}){
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( CommunityHint_ServerUnreachable value)?  serverUnreachable,TResult? Function( CommunityHint_Retention value)?  retention,TResult? Function( CommunityHint_Encryption value)?  encryption,TResult? Function( CommunityHint_HistoryOffForNewMembers value)?  historyOffForNewMembers,TResult? Function( CommunityHint_MutedAll value)?  mutedAll,TResult? Function( CommunityHint_Muted value)?  muted,TResult? Function( CommunityHint_MembersWaiting value)?  membersWaiting,TResult? Function( CommunityHint_ChangeRejected value)?  changeRejected,TResult? Function( CommunityHint_ServiceDevice value)?  serviceDevice,TResult? Function( CommunityHint_Outsiders value)?  outsiders,}){
 final _that = this;
 switch (_that) {
 case CommunityHint_ServerUnreachable() when serverUnreachable != null:
@@ -3375,7 +3377,8 @@ return mutedAll(_that);case CommunityHint_Muted() when muted != null:
 return muted(_that);case CommunityHint_MembersWaiting() when membersWaiting != null:
 return membersWaiting(_that);case CommunityHint_ChangeRejected() when changeRejected != null:
 return changeRejected(_that);case CommunityHint_ServiceDevice() when serviceDevice != null:
-return serviceDevice(_that);case _:
+return serviceDevice(_that);case CommunityHint_Outsiders() when outsiders != null:
+return outsiders(_that);case _:
   return null;
 
 }
@@ -3392,7 +3395,7 @@ return serviceDevice(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function()?  serverUnreachable,TResult Function( int days)?  retention,TResult Function( bool encrypted)?  encryption,TResult Function()?  historyOffForNewMembers,TResult Function()?  mutedAll,TResult Function( PlatformInt64 untilMs)?  muted,TResult Function( int count)?  membersWaiting,TResult Function( CommunityPart about,  RejectReason reason)?  changeRejected,TResult Function()?  serviceDevice,required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function()?  serverUnreachable,TResult Function( int days)?  retention,TResult Function( bool encrypted)?  encryption,TResult Function()?  historyOffForNewMembers,TResult Function()?  mutedAll,TResult Function( PlatformInt64 untilMs)?  muted,TResult Function( int count)?  membersWaiting,TResult Function( CommunityPart about,  RejectReason reason)?  changeRejected,TResult Function()?  serviceDevice,TResult Function( List<String> userIds)?  outsiders,required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case CommunityHint_ServerUnreachable() when serverUnreachable != null:
 return serverUnreachable();case CommunityHint_Retention() when retention != null:
@@ -3403,7 +3406,8 @@ return mutedAll();case CommunityHint_Muted() when muted != null:
 return muted(_that.untilMs);case CommunityHint_MembersWaiting() when membersWaiting != null:
 return membersWaiting(_that.count);case CommunityHint_ChangeRejected() when changeRejected != null:
 return changeRejected(_that.about,_that.reason);case CommunityHint_ServiceDevice() when serviceDevice != null:
-return serviceDevice();case _:
+return serviceDevice();case CommunityHint_Outsiders() when outsiders != null:
+return outsiders(_that.userIds);case _:
   return orElse();
 
 }
@@ -3421,7 +3425,7 @@ return serviceDevice();case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function()  serverUnreachable,required TResult Function( int days)  retention,required TResult Function( bool encrypted)  encryption,required TResult Function()  historyOffForNewMembers,required TResult Function()  mutedAll,required TResult Function( PlatformInt64 untilMs)  muted,required TResult Function( int count)  membersWaiting,required TResult Function( CommunityPart about,  RejectReason reason)  changeRejected,required TResult Function()  serviceDevice,}) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function()  serverUnreachable,required TResult Function( int days)  retention,required TResult Function( bool encrypted)  encryption,required TResult Function()  historyOffForNewMembers,required TResult Function()  mutedAll,required TResult Function( PlatformInt64 untilMs)  muted,required TResult Function( int count)  membersWaiting,required TResult Function( CommunityPart about,  RejectReason reason)  changeRejected,required TResult Function()  serviceDevice,required TResult Function( List<String> userIds)  outsiders,}) {final _that = this;
 switch (_that) {
 case CommunityHint_ServerUnreachable():
 return serverUnreachable();case CommunityHint_Retention():
@@ -3432,7 +3436,8 @@ return mutedAll();case CommunityHint_Muted():
 return muted(_that.untilMs);case CommunityHint_MembersWaiting():
 return membersWaiting(_that.count);case CommunityHint_ChangeRejected():
 return changeRejected(_that.about,_that.reason);case CommunityHint_ServiceDevice():
-return serviceDevice();}
+return serviceDevice();case CommunityHint_Outsiders():
+return outsiders(_that.userIds);}
 }
 /// A variant of `when` that fallback to returning `null`
 ///
@@ -3446,7 +3451,7 @@ return serviceDevice();}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function()?  serverUnreachable,TResult? Function( int days)?  retention,TResult? Function( bool encrypted)?  encryption,TResult? Function()?  historyOffForNewMembers,TResult? Function()?  mutedAll,TResult? Function( PlatformInt64 untilMs)?  muted,TResult? Function( int count)?  membersWaiting,TResult? Function( CommunityPart about,  RejectReason reason)?  changeRejected,TResult? Function()?  serviceDevice,}) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function()?  serverUnreachable,TResult? Function( int days)?  retention,TResult? Function( bool encrypted)?  encryption,TResult? Function()?  historyOffForNewMembers,TResult? Function()?  mutedAll,TResult? Function( PlatformInt64 untilMs)?  muted,TResult? Function( int count)?  membersWaiting,TResult? Function( CommunityPart about,  RejectReason reason)?  changeRejected,TResult? Function()?  serviceDevice,TResult? Function( List<String> userIds)?  outsiders,}) {final _that = this;
 switch (_that) {
 case CommunityHint_ServerUnreachable() when serverUnreachable != null:
 return serverUnreachable();case CommunityHint_Retention() when retention != null:
@@ -3457,7 +3462,8 @@ return mutedAll();case CommunityHint_Muted() when muted != null:
 return muted(_that.untilMs);case CommunityHint_MembersWaiting() when membersWaiting != null:
 return membersWaiting(_that.count);case CommunityHint_ChangeRejected() when changeRejected != null:
 return changeRejected(_that.about,_that.reason);case CommunityHint_ServiceDevice() when serviceDevice != null:
-return serviceDevice();case _:
+return serviceDevice();case CommunityHint_Outsiders() when outsiders != null:
+return outsiders(_that.userIds);case _:
   return null;
 
 }
@@ -3940,6 +3946,84 @@ String toString() {
 
 
 
+
+/// @nodoc
+
+
+class CommunityHint_Outsiders extends CommunityHint {
+  const CommunityHint_Outsiders({required  List<String> userIds}): _userIds = userIds,super._();
+  
+
+/// Their accounts, for the owner and admins; empty for the others,
+/// who see no account IDs.
+ final  List<String> _userIds;
+/// Their accounts, for the owner and admins; empty for the others,
+/// who see no account IDs.
+ List<String> get userIds {
+  if (_userIds is EqualUnmodifiableListView) return _userIds;
+  // ignore: implicit_dynamic_type
+  return EqualUnmodifiableListView(_userIds);
+}
+
+
+/// Create a copy of CommunityHint
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$CommunityHint_OutsidersCopyWith<CommunityHint_Outsiders> get copyWith => _$CommunityHint_OutsidersCopyWithImpl<CommunityHint_Outsiders>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is CommunityHint_Outsiders&&const DeepCollectionEquality().equals(other.userIds, _userIds));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,const DeepCollectionEquality().hash(_userIds));
+}
+
+@override
+String toString() {
+    return 'CommunityHint.outsiders(userIds: $userIds)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $CommunityHint_OutsidersCopyWith<$Res> implements $CommunityHintCopyWith<$Res> {
+  factory $CommunityHint_OutsidersCopyWith(CommunityHint_Outsiders value, $Res Function(CommunityHint_Outsiders) _then) = _$CommunityHint_OutsidersCopyWithImpl;
+@useResult
+$Res call({
+ List<String> userIds
+});
+
+
+
+
+}
+/// @nodoc
+class _$CommunityHint_OutsidersCopyWithImpl<$Res>
+    implements $CommunityHint_OutsidersCopyWith<$Res> {
+  _$CommunityHint_OutsidersCopyWithImpl(this._self, this._then);
+
+  final CommunityHint_Outsiders _self;
+  final $Res Function(CommunityHint_Outsiders) _then;
+
+/// Create a copy of CommunityHint
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? userIds = null,}) {
+  return _then(CommunityHint_Outsiders(
+userIds: null == userIds ? _self._userIds : userIds // ignore: cast_nullable_to_non_nullable
+as List<String>,
+  ));
+}
+
+
+}
 
 /// @nodoc
 mixin _$CommunityState {

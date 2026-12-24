@@ -98,37 +98,62 @@ class CommunityDescription extends StatelessWidget {
 /// be dissolved, and what that means for the user.
 class ClosingNotice extends StatelessWidget {
   /// For a member of the community.
-  const ClosingNotice.inside({super.key, required this.dissolvesAtMs})
-    : _inside = true;
+  const ClosingNotice.inside({
+    super.key,
+    required this.dissolvesAtMs,
+    this.onWhy,
+  }) : _inside = true;
 
   /// For somebody who wants to join it.
   const ClosingNotice.outside({super.key, required this.dissolvesAtMs})
-    : _inside = false;
+    : _inside = false,
+      onWhy = null;
 
   /// When the community will be dissolved.
   final int dissolvesAtMs;
+
+  /// Opens why the operator is closing it, for the owner; without it the
+  /// notice does not offer that.
+  final VoidCallback? onWhy;
 
   final bool _inside;
 
   @override
-  Widget build(BuildContext context) => NoticeCard(
-    tone: Tone.warning,
-    title: CommunitiesLocalizations.of(context).communitiesClosing,
-    text: closingText(context, dissolvesAtMs, inside: _inside),
-  );
+  Widget build(BuildContext context) {
+    final texts = CommunitiesLocalizations.of(context);
+    return NoticeCard(
+      tone: Tone.warning,
+      title: texts.communitiesClosing,
+      text: closingText(context, dissolvesAtMs, inside: _inside),
+      actions: [
+        if (onWhy != null)
+          UsirButton(
+            key: const Key('closing.why'),
+            label: texts.communitiesClosingWhy,
+            rank: ButtonRank.plain,
+            expand: false,
+            onPressed: onWhy,
+          ),
+      ],
+    );
+  }
 }
 
 /// Says the same above the channels of the community.
 class ClosingBanner extends StatelessWidget {
-  const ClosingBanner({super.key, required this.dissolvesAtMs});
+  const ClosingBanner({super.key, required this.dissolvesAtMs, this.onWhy});
 
   /// When the community will be dissolved.
   final int dissolvesAtMs;
+
+  /// As [ClosingNotice.onWhy].
+  final VoidCallback? onWhy;
 
   @override
   Widget build(BuildContext context) => StatusBanner(
     text: CommunitiesLocalizations.of(context)
         .communitiesClosingBanner(_timeOf(context, dissolvesAtMs)),
+    onTap: onWhy,
   );
 }
 

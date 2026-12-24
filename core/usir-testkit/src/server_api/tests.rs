@@ -5,9 +5,12 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use async_trait::async_trait;
+use futures::{StreamExt as _, TryStreamExt as _, stream};
 use serde_json::{Value, json};
+use usir_types::error::codes::M_NOT_FOUND;
 use usir_types::identity::{IdentityProvider as _, IdentityPublicKey, MnemonicLanguage, ReauthPurpose};
 use usir_types::matrix::{Device, Session, StateEvent};
+use usir_types::media::{InCommunity, MediaDeclaration, MediaUri, MediaUse};
 use usir_types::server_api::{
     CommunityCard, CommunityPreview, DirectoryCategory, DirectoryQuery, ListingRefusal, ListingState, NewCommunity,
     NewReport, OperatorKind, ReportOperator, ReportTarget,
@@ -19,7 +22,7 @@ use super::*;
 use crate::block_on;
 use crate::clock::ManualClock;
 use crate::identity::{FakeIdentity, FakeIdentityNetwork};
-use crate::matrix::FakeMatrixClient;
+use crate::matrix::{FILES_WAIT, FakeMatrixClient, LARGEST_FILE};
 use crate::platform::SeededRng;
 
 /// The suite on the fake, whose clock moves only when a test says so.
@@ -74,6 +77,25 @@ impl FakeKey {
         }
         identity::signed(&self.key, object)
     }
+
+    /// What replaces this key by `next`, signed at `ts`.
+    fn proof(&self, next: &Self, ts: i64) -> Value {
+        let rotation = json!({
+            "v": 1,
+            "ctx": "usir:key-rotation:v1",
+            "prev_key": self.key,
+            "new_key": next.key,
+            "ts": ts,
+        });
+        let proof = json!({
+            "v": 1,
+            "ctx": "usir:key-rotation-proof:v1",
+            "server_name": "fake.usir.test",
+            "rotation": identity::signed(&self.key, rotation),
+            "ts": ts,
+        });
+        identity::signed(&next.key, proof)
+    }
 }
 
 #[async_trait]
@@ -101,11 +123,8 @@ impl TestKey for FakeKey {
             key: IdentityPublicKey::new(URL_SAFE_NO_PAD.encode(next)),
             server: self.server.clone(),
         };
-        let proof = json!({
-            "server_name": "fake.usir.test",
-            "rotation": { "prev_key": self.key, "new_key": next.key },
-            "ts": self.server.matrix.clock().now().as_millis(),
-        });
+        let now = self.server.matrix.clock().now().as_millis();
+        let proof = self.proof(&next, now);
         (Box::new(next), proof)
     }
 }
@@ -160,14 +179,6 @@ impl ServerHarness for FakeHarness {
         self.server
             .add_community_elsewhere(&community, Some(small(name, JoinMode::Open)));
         community
-    }
-
-    async fn declare_file(&self, session: &Session, community: &CommunityRef, channel_key: &str, size: u64) -> String {
-        let name = format!("file{}", self.next());
-        let file = file_of(&session.user_id, &name, channel_key, size, self.clock.now());
-        let address = file.uri.as_str().to_owned();
-        self.server.add_file(&community.space_id, file);
-        address
     }
 
     async fn pass(&self, duration: Duration) {
@@ -308,6 +319,47 @@ fn nobody_comes_into_a_community_that_is_being_closed_unless_invited() {
 }
 
 #[test]
+fn the_owner_of_a_community_that_is_being_closed_learns_why() {
+    block_on(async {
+        let h = FakeHarness::new();
+        let ((_, owner), (_, other)) = (somebody(&h).await, somebody(&h).await);
+        let space = owner
+            .create_community(&open_community("a"), "1")
+            .await
+            .unwrap()
+            .space_id;
+        let since = h.clock.now();
+        let close = |days: u32| {
+            h.server
+                .close_community(&space, Some(since.saturating_add(days * 24 * 60 * MINUTE)))
+        };
+        close(7).unwrap();
+        let bare = Closing {
+            since,
+            reason: None,
+            message: None,
+        };
+        assert_eq!(owner.closing(&space).await, Ok(Some(bare.clone())));
+
+        h.server
+            .tell_owner(&space, Some(ReportReason::Scam), Some("words of the operator"));
+        // Another time to dissolve it takes none of that back.
+        h.clock.advance(MINUTE);
+        close(14).unwrap();
+        let told = Closing {
+            reason: Some(ReportReason::Scam),
+            message: Some("words of the operator".to_owned()),
+            ..bare
+        };
+        assert_eq!(owner.closing(&space).await, Ok(Some(told)));
+        assert_eq!(other.closing(&space).await, Ok(None));
+
+        h.server.close_community(&space, None).unwrap();
+        assert_eq!(owner.closing(&space).await, Ok(None));
+    });
+}
+
+#[test]
 fn a_method_can_be_off() {
     block_on(async {
         let h = FakeHarness::new();
@@ -334,6 +386,40 @@ fn a_method_can_be_off() {
             invite_code: None,
         };
         assert_eq!(refusal(server.verify_key(&login).await).1, USIR_AUTH_METHOD_DISABLED);
+    });
+}
+
+/// The checks of a proof go in the order of `identity.md` ("持有证明"): one
+/// that starts at a replaced key is a conflict however old it is, so a phone
+/// that hears of the time knows that its key was not replaced.
+#[test]
+fn a_replaced_key_is_a_conflict_before_the_time_counts() {
+    block_on(async {
+        let h = FakeHarness::new();
+        let (first, second, third) = (h.key(), h.key(), h.key());
+        let user = h.server.add_key_account(&[first.public_key()]);
+        let device = h.server.matrix.logged_in_client(user.localpart().unwrap()).await;
+        let server = h.server.api(Some(&device.session().unwrap().access_token));
+        let refused = async |proof: &Value| refusal(server.rotate_key(proof).await).1;
+        let now = || h.clock.now().as_millis();
+        let eleven_minutes = 11 * 60 * 1000;
+
+        for ts in [now() - eleven_minutes, now() + eleven_minutes] {
+            let proof = first.proof(&second, ts);
+            assert_eq!(refused(&proof).await, USIR_AUTH_KEY_ROTATION_INVALID, "{ts}");
+        }
+        let mut forged = first.proof(&second, now());
+        forged["rotation"] = second.proof(&first, now())["rotation"].clone();
+        assert_eq!(refused(&forged).await, USIR_AUTH_KEY_ROTATION_INVALID);
+        let proof = first.proof(&second, now());
+        server.rotate_key(&proof).await.unwrap();
+        h.clock.advance(Duration::from_millis(eleven_minutes as u64));
+        for late in [proof, first.proof(&third, now() - eleven_minutes)] {
+            assert_eq!(refused(&late).await, USIR_AUTH_KEY_ROTATION_CONFLICT);
+        }
+        // A key that an account has had does not come back.
+        let back = second.proof(&first, now());
+        assert_eq!(refused(&back).await, USIR_AUTH_KEY_ROTATION_INVALID);
     });
 }
 
@@ -898,6 +984,228 @@ fn files_come_in_pages_with_everybodys_usage() {
         assert_eq!(
             refusal(of_the_admin.community_media(&community, None).await).1,
             M_FORBIDDEN
+        );
+    });
+}
+
+/// A file of `size` bytes in a channel of `community`, at a new address.
+async fn new_file(device: &FakeMatrixClient, community: &CommunityRef, size: u64) -> MediaDeclaration {
+    MediaDeclaration {
+        uri: device.reserve_media().await.unwrap(),
+        used_for: MediaUse::Community(community.clone(), InCommunity::Channel("files".to_owned())),
+        size,
+        media_type: None,
+    }
+}
+
+async fn upload(device: &FakeMatrixClient, uri: &MediaUri, file: &[u8]) -> Result<()> {
+    let bytes = stream::iter([Ok(file.to_vec())]).boxed();
+    device.upload_media(uri, "image/png", file.len() as u64, bytes).await
+}
+
+async fn download(device: &FakeMatrixClient, uri: &MediaUri) -> Result<Vec<u8>> {
+    let file = device.download_media(uri).await?;
+    file.bytes.try_concat().await
+}
+
+#[test]
+fn there_is_only_so_much_room_for_files() {
+    block_on(async {
+        let h = FakeHarness::new();
+        let owner = h.server.matrix().logged_in_client("owner").await;
+        let server = h.server.api(Some(&owner.session().unwrap().access_token));
+        let community = server.create_community(&open_community("a"), "request").await.unwrap();
+        h.server.set_file_limits(100, 60);
+        let full = async |file: &MediaDeclaration| {
+            let refused = server.declare_media(file).await.unwrap_err();
+            assert_eq!(
+                (refused.kind, refused.code.as_str()),
+                (ErrorKind::Forbidden, USIR_MEDIA_QUOTA_EXCEEDED)
+            );
+            let params = refused.params.unwrap();
+            (
+                params.scope.unwrap(),
+                params.limit_bytes.unwrap(),
+                params.used_bytes.unwrap(),
+            )
+        };
+        let first = new_file(&owner, &community, 41).await;
+        server.declare_media(&first).await.unwrap();
+        // What was declared before is not counted twice.
+        server.declare_media(&first).await.unwrap();
+        let too_much = new_file(&owner, &community, 20).await;
+        assert_eq!(full(&too_much).await, ("community".to_owned(), 60, 41));
+        let elsewhere = MediaDeclaration {
+            used_for: MediaUse::DirectChat,
+            size: 59,
+            ..too_much
+        };
+        server.declare_media(&elsewhere).await.unwrap();
+        let one_more = MediaDeclaration {
+            used_for: MediaUse::DirectChat,
+            ..new_file(&owner, &community, 1).await
+        };
+        assert_eq!(full(&one_more).await, ("account".to_owned(), 100, 100));
+
+        // Everybody has room of their own, and so has every community.
+        let member = h.server.matrix().logged_in_client("member").await;
+        let of_the_member = h.server.api(Some(&member.session().unwrap().access_token));
+        let other = of_the_member.create_community(&open_community("b"), "request").await;
+        let other = other.unwrap();
+        let sixty = new_file(&member, &other, 60).await;
+        of_the_member.declare_media(&sixty).await.unwrap();
+        for (server, community, used) in [(&server, &community, 41), (&of_the_member, &other, 60)] {
+            let usage = server.media_usage(Some(community)).await.unwrap();
+            assert_eq!(usage.community.unwrap().used, used);
+        }
+
+        // Three addresses wait by now.
+        for _ in 3..19 {
+            owner.reserve_media().await.unwrap();
+        }
+        member.reserve_media().await.unwrap();
+        h.clock.advance(MINUTE);
+        owner.reserve_media().await.unwrap();
+        let wait = owner.reserve_media().await.unwrap_err();
+        let a_day_since = (FILES_WAIT - MINUTE).as_millis() as u64;
+        assert_eq!(
+            (wait.kind, wait.code.as_str(), wait.retry_after_ms),
+            (ErrorKind::RateLimited, M_LIMIT_EXCEEDED, Some(a_day_since))
+        );
+        h.clock.advance(FILES_WAIT - MINUTE);
+        owner.reserve_media().await.unwrap();
+
+        h.server.set_file_limits(LARGEST_FILE, LARGEST_FILE);
+        let largest = MediaDeclaration {
+            size: LARGEST_FILE,
+            ..new_file(&owner, &community, 0).await
+        };
+        server.declare_media(&largest).await.unwrap();
+        let too_large = MediaDeclaration {
+            size: LARGEST_FILE + 1,
+            ..new_file(&owner, &community, 0).await
+        };
+        assert_eq!(refusal(server.declare_media(&too_large).await).1, USIR_MEDIA_TOO_LARGE);
+    });
+}
+
+#[test]
+fn a_file_waits_a_day_for_its_message() {
+    block_on(async {
+        let h = FakeHarness::new();
+        let owner = h.server.matrix().logged_in_client("owner").await;
+        let server = h.server.api(Some(&owner.session().unwrap().access_token));
+        let community = server.create_community(&open_community("a"), "request").await.unwrap();
+        owner.sync_once(Duration::ZERO).await.unwrap();
+        let used = async || {
+            server
+                .media_usage(Some(&community))
+                .await
+                .unwrap()
+                .community
+                .unwrap()
+                .used
+        };
+
+        let picture = MediaDeclaration {
+            used_for: MediaUse::Community(community.clone(), InCommunity::Picture),
+            ..new_file(&owner, &community, 3).await
+        };
+        let shown = server.declare_media(&picture).await.unwrap();
+        upload(&owner, &picture.uri, b"one").await.unwrap();
+        let event = StateEvent::new("m.room.avatar", json!({ "url": picture.uri }));
+        let event = owner.send_state(&community.space_id, event).await.unwrap();
+        let shown_by = (&community.space_id, &event);
+        server.confirm_media(&shown.id, Some(shown_by)).await.unwrap();
+
+        let never_used = owner.reserve_media().await.unwrap();
+        let sent = new_file(&owner, &community, 3).await;
+        let claim = server.declare_media(&sent).await.unwrap();
+        upload(&owner, &sent.uri, b"two").await.unwrap();
+        let there = h.server.matrix().file_at(&sent.uri);
+        assert_eq!(there, Some(("image/png".to_owned(), b"two".to_vec())));
+        h.clock.advance(FILES_WAIT - MINUTE);
+        assert_eq!(server.declare_media(&sent).await.unwrap().valid_for, MINUTE);
+        assert_eq!(
+            (download(&owner, &sent.uri).await.unwrap(), used().await),
+            (b"two".to_vec(), 6)
+        );
+
+        h.clock.advance(MINUTE);
+        let late = server.confirm_media(&claim.id, Some(shown_by)).await;
+        assert_eq!(
+            refusal(late),
+            (ErrorKind::NotFound, USIR_MEDIA_CLAIM_EXPIRED.to_owned())
+        );
+        assert_eq!(refusal(server.declare_media(&sent).await).1, USIR_MEDIA_ADDRESS_INVALID);
+        assert_eq!(
+            refusal(server.release_media(&claim.id).await).1,
+            USIR_MEDIA_CLAIM_NOT_FOUND
+        );
+        assert_eq!(refusal(download(&owner, &sent.uri).await).0, ErrorKind::NotFound);
+        assert_eq!(h.server.matrix().file_at(&sent.uri), None);
+        // Nobody can use an address that has waited for so long either.
+        let nothing = refusal(upload(&owner, &never_used, b"three").await);
+        assert_eq!(nothing, (ErrorKind::NotFound, M_NOT_FOUND.to_owned()));
+        assert_eq!(
+            (download(&owner, &picture.uri).await.unwrap(), used().await),
+            (b"one".to_vec(), 3)
+        );
+    });
+}
+
+#[test]
+fn a_server_takes_only_files_it_has_heard_of() {
+    block_on(async {
+        let h = FakeHarness::new();
+        let member = h.server.matrix().logged_in_client("member").await;
+        let of_the_member = h.server.api(Some(&member.session().unwrap().access_token));
+        let undeclared = member.reserve_media().await.unwrap();
+        let refused = refusal(upload(&member, &undeclared, b"photo").await);
+        assert_eq!(refused, (ErrorKind::InvalidInput, "M_TOO_LARGE".to_owned()));
+
+        // What is on another server only that one takes.
+        let elsewhere = MediaUri::parse("mxc://elsewhere.usir.test/photo").unwrap();
+        assert_eq!(refusal(download(&member, &elsewhere).await).0, ErrorKind::NotFound);
+        h.server.matrix().put_file(&elsewhere, b"photo");
+        assert_eq!(download(&member, &elsewhere).await.unwrap(), b"photo");
+        assert_eq!(
+            refusal(upload(&member, &elsewhere, b"photo").await).0,
+            ErrorKind::NotFound
+        );
+
+        // The owner of a community can end what its members put there, and
+        // while it is being closed nobody puts up a new picture of theirs.
+        let (owner, server) = somebody(&h).await;
+        let community = server.create_community(&open_community("a"), "request").await.unwrap();
+        let space = &community.space_id;
+        h.server
+            .matrix()
+            .force_join(space, &member.session().unwrap().user_id)
+            .unwrap();
+        let of_the_owner = file_of(&owner, "of-the-owner", "files", 10, h.clock.now());
+        h.server.add_file(space, of_the_owner);
+        let picture = MediaDeclaration {
+            used_for: MediaUse::Community(community.clone(), InCommunity::MemberPicture),
+            ..new_file(&member, &community, 5).await
+        };
+        let claim = of_the_member.declare_media(&picture).await.unwrap();
+        let not_theirs = of_the_member.release_media("of-the-owner").await;
+        assert_eq!(refusal(not_theirs).1, USIR_MEDIA_CLAIM_NOT_FOUND);
+        server.release_media(&claim.id).await.unwrap();
+        assert_eq!(
+            refusal(of_the_member.release_media(&claim.id).await).1,
+            USIR_MEDIA_CLAIM_NOT_FOUND
+        );
+        h.server.close_community(space, Some(h.clock.now())).unwrap();
+        let picture = MediaDeclaration {
+            uri: member.reserve_media().await.unwrap(),
+            ..picture
+        };
+        let too_late = of_the_member.declare_media(&picture).await;
+        assert_eq!(
+            refusal(too_late),
+            (ErrorKind::Forbidden, USIR_MEDIA_NOT_ALLOWED.to_owned())
         );
     });
 }

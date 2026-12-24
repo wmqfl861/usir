@@ -10,6 +10,7 @@ import '../../design/design.dart';
 import '../../shell/core_values.dart';
 import '../../shell/navigation.dart';
 import '../common/common.dart';
+import '../community_admin/closing_page.dart';
 import '../conversation/conversation_host.dart';
 import '../conversation/conversation_view.dart';
 import '../conversation/mentioning.dart';
@@ -189,27 +190,29 @@ class _Warnings extends StatelessWidget {
           ClosingBanner(
             key: const Key('channels.closing'),
             dissolvesAtMs: dissolvesAtMs,
+            onWhy: whyClosing(context, community),
           ),
-        for (final (name, shows, title, text) in [
-          (
-            'serverDown',
-            community.hints.any((h) => h is CommunityHint_ServerUnreachable),
-            texts.communitiesServerDown,
-            texts.communitiesServerDownText,
-          ),
-          (
-            'serviceDevice',
-            community.hints.any((h) => h is CommunityHint_ServiceDevice),
-            texts.communitiesServiceDevice,
-            texts.communitiesServiceDeviceText,
-          ),
-        ])
-          if (shows)
-            StatusBanner(
-              key: Key('channels.$name'),
-              text: title,
-              onTap: () => tell(context, title: title, text: text),
+        for (final (name, title, text) in [
+          if (community.hints.any((h) => h is CommunityHint_ServerUnreachable))
+            (
+              'serverDown',
+              texts.communitiesServerDown,
+              texts.communitiesServerDownText,
             ),
+          if (community.hints.any((h) => h is CommunityHint_ServiceDevice))
+            (
+              'serviceDevice',
+              texts.communitiesServiceDevice,
+              texts.communitiesServiceDeviceText,
+            ),
+          if (outsidersWarning(context, community) case final warning?)
+            ('outsiders', warning.title, warning.text),
+        ])
+          StatusBanner(
+            key: Key('channels.$name'),
+            text: title,
+            onTap: () => tell(context, title: title, text: text),
+          ),
       ],
     );
   }

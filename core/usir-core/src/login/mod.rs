@@ -39,7 +39,7 @@ use zeroize::Zeroizing;
 
 pub(crate) use self::address::read_code;
 pub use self::human_check::HumanCheck;
-pub(crate) use self::key::{no_key, why_refused};
+pub(crate) use self::key::no_key;
 use self::sent_codes::NewCode;
 pub(crate) use self::sent_codes::{SentCodes, expired};
 pub use self::service::{ServiceAnswer, ServicePrompt};

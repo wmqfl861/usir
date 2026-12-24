@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // The operator of a server of the development environment (tools/dev/env.sh
-// up) suspends an account, and its owner finds out why in the app: the same
-// scenario as in test/features/account/scenario_test.dart, on a real core
-// library. Nothing tells the phone; it asks once the server has refused
-// something.
+// up) closes a community, takes that back, and suspends the account of its
+// owner, who finds out why in the app: the same scenarios as in
+// test/features/communities/scenario_test.dart and
+// test/features/account/scenario_test.dart, on a real core library. That the
+// community is being closed the phone hears from the server, and asks why once
+// the owner wants to know. Of the suspension nothing tells it; it asks once the
+// server has refused something.
 //
 // tests/e2e/wp10/app_suspended.py runs it on this machine, with a session of
 // the operator (USIR_DEV_OPERATOR).
@@ -15,8 +18,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:usir_app/core_api/generated/api/app.dart';
+import 'package:usir_app/core_api/generated/api/communities.dart';
+import 'package:usir_app/core_api/generated/api/community.dart';
 import 'package:usir_app/core_api/generated/api/reports.dart';
 
+import '../test/scenarios/communities.dart';
 import '../test/scenarios/email_sign_up.dart';
 import '../test/scenarios/suspension.dart';
 import '../test/support/core_harness.dart';
@@ -26,7 +32,7 @@ void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(loadHostCore);
 
-  testWidgets('somebody finds out why their account is suspended', (
+  testWidgets('somebody finds out why the operator acts against them', (
     tester,
   ) async {
     final address =
@@ -39,9 +45,19 @@ void main() {
       address: address,
       code: () => codeFromMail(address),
     );
+
+    await makeCommunity(tester, name: '周末爬山', mode: JoinMode.open);
+    final communityId = (await tester.runAsync(() => _onlyCommunity(core)))!;
+    const closed = '说好免费的，去了要交钱。\n要申诉就写信到 appeals@example.org。';
+    await tester.runAsync(
+      () => closeCommunity(communityId, reason: 'scam', message: closed),
+    );
+    await readWhyClosing(tester, reason: ReportReason.scam, message: closed);
+    await tester.runAsync(() => endClosing(communityId));
+    await learnThatItStays(tester);
+
     final session = await tester.runAsync(() => core.sessionState().first);
     final userId = session!.userId!;
-
     const message = '你一直在催别人。\n要申诉就写信到 appeals@example.org。';
     await tester.runAsync(
       () => suspend(userId, reason: 'harassment', message: message),
@@ -65,6 +81,13 @@ void main() {
     await pumpUntilFound(tester, find.text('没有名字'));
     expect(find.text(name), findsNothing);
   });
+}
+
+/// The community that the account has.
+Future<String> _onlyCommunity(UsirApp core) async {
+  final list = await core.communities().communityList().first;
+  final all = (list.single as CommunityListDiff_Reset).items;
+  return all.single.communityId;
 }
 
 /// Opens the core library on a directory of its own.

@@ -48,7 +48,8 @@ use serde_json::{Map, Value, json};
 use usir_types::canonical_json;
 use usir_types::crypto::{
     CrossSigningKeys, KeyBackupKey, KeyRotationChain, KeyRotationPrepared, OldKeyBackups, PrivateKeys, RecoveryKey,
-    RecoveryOutcome, RecoverySecret, RecoveryState, RoomKeysImported, SECRET_NAMES_EVENT_TYPE, is_secret_name,
+    RecoveryOutcome, RecoveryPassphrase, RecoverySecret, RecoveryState, RoomKeysImported, SECRET_NAMES_EVENT_TYPE,
+    Tried, is_secret_name,
 };
 use usir_types::error::codes as client_codes;
 use usir_types::key_rotation::{
@@ -386,11 +387,6 @@ fn unb64(text: &str) -> Option<Vec<u8>> {
     STANDARD_NO_PAD.decode(text.trim_end_matches('=')).ok()
 }
 
-/// The key of a passphrase with `salt`, in place of PBKDF2.
-fn passphrase_material(salt: &str, passphrase: &str) -> [u8; 32] {
-    digest(&[b"pbkdf2", salt.as_bytes(), passphrase.as_bytes()])
-}
-
 /// The check value of a key description: in place of the MAC of 32 zero
 /// bytes encrypted under the empty name.
 fn check_value(material: &[u8; 32], iv: &[u8]) -> [u8; 32] {
@@ -582,17 +578,8 @@ impl Vault {
     }
 }
 
-/// Opens key `id` of the checked `description` with `secret`.
-fn open_key(id: &str, description: &Value, secret: &RecoverySecret) -> Result<Vault> {
-    let material = match secret {
-        RecoverySecret::Passphrase(passphrase) => {
-            let Some(salt) = description["passphrase"]["salt"].as_str() else {
-                return Err(wrong());
-            };
-            passphrase_material(salt, passphrase.expose())
-        }
-        RecoverySecret::Key(key) => decode_recovery_key(key.expose())?,
-    };
+/// Opens key `id` of the checked `description` with `material`.
+fn open_with(id: &str, description: &Value, material: [u8; 32]) -> Result<Vault> {
     let field = |field: &str| description[field].as_str().and_then(unb64).unwrap_or_default();
     let (iv, mac) = (field("iv"), field("mac"));
     if iv.len() != 16 || mac.len() != 32 {
@@ -765,13 +752,44 @@ impl Server {
 
     // -- keys ---------------------------------------------------------------------
 
+    /// The key of a passphrase with `salt`, in place of PBKDF2.
+    fn derive(&self, salt: &str, passphrase: &RecoveryPassphrase) -> [u8; 32] {
+        self.derivations.set(self.derivations.get() + 1);
+        digest(&[b"pbkdf2", salt.as_bytes(), passphrase.expose().as_bytes()])
+    }
+
+    /// Opens key `id` of the checked `description` with `secret`.
+    fn open_key(&self, id: &str, description: &Value, secret: &RecoverySecret) -> Result<Vault> {
+        let passphrase = match secret {
+            RecoverySecret::Passphrase(passphrase) => passphrase,
+            RecoverySecret::Key(key) => return open_with(id, description, decode_recovery_key(key.expose())?),
+        };
+        let Some(salt) = description["passphrase"]["salt"].as_str() else {
+            return Err(wrong());
+        };
+        match passphrase.tried(&description.to_string()) {
+            Some(Tried::Opens(key)) => return open_with(id, description, decode_recovery_key(key.expose())?),
+            Some(Tried::Wrong) => return Err(wrong()),
+            None => {}
+        }
+        let opened = open_with(id, description, self.derive(salt, passphrase));
+        let came = match &opened {
+            Ok(vault) => Some(Tried::Opens(vault.recovery_key())),
+            Err(error) => (error.code == codes::RECOVERY_SECRET_WRONG).then_some(Tried::Wrong),
+        };
+        if let Some(came) = came {
+            passphrase.remember(description.to_string(), came);
+        }
+        opened
+    }
+
     /// A new key made from `secret`, with its description stored; not yet
     /// the default.
     fn create_key(&mut self, user: &UserId, secret: &RecoverySecret) -> Result<Vault> {
         let (material, passphrase) = match secret {
             RecoverySecret::Passphrase(passphrase) => {
                 let salt = self.random_text();
-                let material = passphrase_material(&salt, passphrase.expose());
+                let material = self.derive(&salt, passphrase);
                 let info = json!({ "algorithm": PBKDF2, "salt": salt, "iterations": PBKDF2_ITERATIONS });
                 (material, Some(info))
             }
@@ -787,14 +805,18 @@ impl Server {
         if let Some(info) = passphrase {
             description["passphrase"] = info;
         }
-        self.put(user, &format!("{KEY_PREFIX}{id}"), description);
-        Ok(Vault { id, material })
+        let vault = Vault { id, material };
+        if let RecoverySecret::Passphrase(passphrase) = secret {
+            passphrase.remember(description.to_string(), Tried::Opens(vault.recovery_key()));
+        }
+        self.put(user, &format!("{KEY_PREFIX}{}", vault.id), description);
+        Ok(vault)
     }
 
     fn open_default(&self, user: &UserId, secret: &RecoverySecret) -> Result<Vault> {
         let key_id = self.default_key_id(user).ok_or_else(disabled)?;
         let description = self.description(user, &key_id)?.ok_or_else(disabled)?;
-        open_key(&key_id, &description, secret)
+        self.open_key(&key_id, &description, secret)
     }
 
     /// The default key first, then the keys that the copies of `names` are
@@ -818,7 +840,7 @@ impl Server {
         let mut first_error = None;
         for key_id in candidates {
             let opened = match self.description(user, key_id) {
-                Ok(Some(description)) => open_key(key_id, &description, secret),
+                Ok(Some(description)) => self.open_key(key_id, &description, secret),
                 Ok(None) => continue,
                 Err(e) => Err(e),
             };
@@ -1743,7 +1765,7 @@ impl Server {
         text: &str,
     ) -> Result<()> {
         let description = self.description(user, key_id)?.ok_or_else(disabled)?;
-        let vault = open_key(key_id, &description, recovery)?;
+        let vault = self.open_key(key_id, &description, recovery)?;
         let mut copies = self.copies(user, name);
         copies.insert(vault.id.clone(), vault.encrypt(name, text.as_bytes()));
         self.set_global_account_data(user, name, Some(json!({ "encrypted": copies })));
