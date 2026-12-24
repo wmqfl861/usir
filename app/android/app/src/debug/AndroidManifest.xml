@@ -12,5 +12,31 @@
             android:name=".PushStandIn"
             android:exported="true"
             android:permission="android.permission.DUMP"/>
+        <!-- For tests/e2e/wp9/android_system.sh. -->
+        <receiver
+            android:name=".BrowserStandIn$Switch"
+            android:exported="true"
+            android:permission="android.permission.DUMP"/>
+        <activity
+            android:name=".BrowserStandIn"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <category android:name="android.intent.category.BROWSABLE"/>
+                <data android:scheme="http"/>
+                <data android:scheme="https"/>
+            </intent-filter>
+        </activity>
+        <service
+            android:name=".BrowserStandIn$AuthTabs"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.support.customtabs.action.CustomTabsService"/>
+                <category android:name="androidx.browser.auth.category.AuthTab"/>
+            </intent-filter>
+        </service>
     </application>
 </manifest>

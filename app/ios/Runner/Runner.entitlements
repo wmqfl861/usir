@@ -19,5 +19,10 @@
 	<array>
 		<string>group.org.usir.app</string>
 	</array>
+	<!-- Apple's own dialog for logging in: AppleLogin.swift. -->
+	<key>com.apple.developer.applesignin</key>
+	<array>
+		<string>Default</string>
+	</array>
 </dict>
 </plist>
