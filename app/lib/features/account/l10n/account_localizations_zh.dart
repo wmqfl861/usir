@@ -640,4 +640,7 @@ class AccountLocalizationsZh extends AccountLocalizations {
 
   @override
   String get accountNoticeNotHeld => '这台手机还读不了加密的消息';
+
+  @override
+  String get accountNoticeNoNotifications => 'App 没有打开时，收不到新消息的提醒';
 }

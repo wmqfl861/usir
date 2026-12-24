@@ -13,7 +13,8 @@ import '../core_api/generated/api/updates.dart';
 
 /// Whether this is the Android app that people get from the website, which
 /// brings its own updates (app/README.md). A store updates its own app, and
-/// lets none do that itself: there nothing of this file is in the app.
+/// lets none do that itself: there the app has neither the permission to
+/// install updates nor the code that looks for them.
 const isFromWebsite = bool.fromEnvironment('USIR_WEBSITE');
 
 /// New versions of the app: it looks for them on the website once a day, brings

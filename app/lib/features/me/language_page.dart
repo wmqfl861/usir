@@ -28,7 +28,7 @@ class LanguagePage extends StatelessWidget {
                 SettingChoices<AppLanguage?>(
                   choices: [
                     for (final language in [null, ...AppLanguage.values])
-                      (
+                      SettingChoice(
                         key: Key('language.${language?.name ?? 'phone'}'),
                         value: language,
                         title: languageName(texts, language),
