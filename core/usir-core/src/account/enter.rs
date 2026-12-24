@@ -10,6 +10,7 @@ use std::sync::Arc;
 use usir_security::stored_key::{self, StoredKey};
 use usir_types::archive::Mutation;
 use usir_types::error::codes as error_codes;
+use usir_types::matrix::Device;
 use usir_types::server_api::{LoginResult, ServerAddress};
 use usir_types::{Archive, ErrorKind, Result, UserId, UsirError};
 
@@ -18,6 +19,24 @@ use super::places::{Kind, Place};
 use super::standing::last_known;
 use super::{Inner, Known, LOGIN_IDENTITY, Login, LoginIdentity, Phase, Reason, State};
 use crate::login::other_account;
+
+/// What the server has let the user in with.
+pub(super) struct Pass {
+    /// The server's answer.
+    pub(super) granted: LoginResult,
+    /// What the user chose.
+    pub(super) identity: LoginIdentity,
+    /// The key of a key identity.
+    pub(super) key: Option<StoredKey>,
+}
+
+impl Pass {
+    /// The key when it says itself that it is the one of the account.
+    fn take_known_key(&mut self) -> Option<StoredKey> {
+        let user_id = &self.granted.user_id;
+        self.key.take_if(|key| key.user_id() == user_id)
+    }
+}
 
 /// A login that is complete except for `account.json`.
 struct Entered {
@@ -52,35 +71,35 @@ impl State {
 }
 
 impl Inner {
-    /// See [`super::Account::enter`] and [`super::Account::enter_with_key`],
-    /// whose key is `key`.
-    pub(super) async fn enter(
-        self: Arc<Self>,
-        server: ServerAddress,
-        granted: LoginResult,
-        identity: LoginIdentity,
-        key: Option<StoredKey>,
-    ) -> Result<()> {
+    /// See [`super::Account::enter`] and [`super::Account::enter_with_key`].
+    pub(super) async fn enter(self: Arc<Self>, server: ServerAddress, mut pass: Pass) -> Result<()> {
         let mut held = self.file.lock().await;
         let now = self.state.borrow().clone();
-        now.may_enter(&server.name, Some(&granted.user_id), &identity)?;
-        let brings_key = match &key {
-            Some(key) => {
-                // What an earlier logout has left to delete must not be the
-                // one that comes now.
-                self.forget_key(&mut held).await?;
-                !key.is_here(&*self.secrets).await?
-            }
-            None => false,
+        let user_id = pass.granted.user_id.clone();
+        now.may_enter(&server.name, Some(&user_id), &pass.identity)?;
+        if pass.key.is_some() {
+            // What an earlier logout has left to delete must not be the one
+            // that comes now.
+            self.forget_key(&mut held).await?;
+        }
+        let known_key = pass.take_known_key();
+        let brings_key = match (&known_key, &pass.key) {
+            (Some(key), _) => !key.is_here(&*self.secrets).await?,
+            // Whether it goes with what is here comes out after the login.
+            (None, Some(_)) => match stored_key::account(&*self.secrets).await? {
+                Some(here) if here != user_id => return Err(stored_key::key_identity_exists()),
+                here => here.is_none(),
+            },
+            (None, None) => false,
         };
 
         // Should the app be stopped before the login is complete, the server
         // has a device that is nobody else's, and this phone a key that has
         // to go. A file that cannot be read stays as it is until then.
         let mut file = held.clone().unwrap_or_default();
-        file.remember(&granted.device_id);
+        file.remember(&pass.granted.device_id);
         if brings_key {
-            let user_id = Some(granted.user_id.clone());
+            let user_id = Some(user_id.clone());
             file.forget_key = Some(KeyToForget { user_id });
         }
         if held.is_some() {
@@ -89,11 +108,10 @@ impl Inner {
 
         let mut made = Vec::new();
         let entered = async {
-            if let Some(mut key) = key {
-                key.set_registered();
-                key.store(&*self.secrets).await?;
+            if let Some(key) = known_key {
+                self.keep_key(key).await?;
             }
-            self.log_in(&mut made, &file, now, server, &granted, &identity).await
+            self.log_in(&mut made, &file, now, server, &mut pass).await
         };
         let entered = match entered.await {
             Ok(Entered {
@@ -104,7 +122,7 @@ impl Inner {
                 file.account = Some(entry);
                 file.ended = None;
                 // The key that is here now is that of this login.
-                file.forget_key.take_if(|_| identity == LoginIdentity::Key);
+                file.forget_key.take_if(|_| pass.identity == LoginIdentity::Key);
                 let login = state.login.clone();
                 match self.commit(&mut held, file).await {
                     Ok(()) => {
@@ -126,7 +144,7 @@ impl Inner {
             }
             if brings_key {
                 // The file says so as well, unless nobody can read it.
-                let _ = stored_key::delete(&*self.secrets, Some(&granted.user_id)).await;
+                let _ = stored_key::delete(&*self.secrets, Some(&user_id)).await;
                 let _ = self.forget_key(&mut held).await;
             }
         }
@@ -137,17 +155,26 @@ impl Inner {
         Ok(())
     }
 
+    /// Puts `key`, with which the server has let the user in, into the secure
+    /// storage.
+    async fn keep_key(&self, mut key: StoredKey) -> Result<()> {
+        key.set_registered();
+        key.store(&*self.secrets).await
+    }
+
     /// Everything of the new login, in places of its own, which go into
-    /// `made`.
+    /// `made`. The key that is left in `pass` is kept once it is known to be
+    /// that of the account.
     async fn log_in(
         self: &Arc<Self>,
         made: &mut Vec<Place>,
         file: &AccountFile,
         now: State,
         server: ServerAddress,
-        granted: &LoginResult,
-        identity: &LoginIdentity,
+        pass: &mut Pass,
     ) -> Result<Entered> {
+        let key = pass.key.take();
+        let Pass { granted, identity, .. } = &*pass;
         // What this phone itself could fail at comes first: once the server
         // has made the device, the other phone hears of it.
         let stores = self.places.create(Kind::Device).await?;
@@ -180,6 +207,11 @@ impl Inner {
                     error_codes::M_UNKNOWN,
                     "the server logged in another account or device than it had said",
                 ));
+            }
+            if let Some(key) = key {
+                let Device { matrix, crypto, .. } = &login.device;
+                let key = key.of_account(&granted.user_id, &**matrix, &**crypto).await?;
+                self.keep_key(key).await?;
             }
             self.keep_device(&stores, &store_key, session).await?;
             let setting = Mutation::SetSetting {
