@@ -333,7 +333,7 @@ do_step() {
     see-camera-off) until_true 20 camera_is_off || fail 'the app still has the camera' ;;
     allow-notices)
       # From Android 13 on the system asks.
-      if until_true 10 in_front permissioncontroller; then tap 'Allow|允许'; fi
+      if until_true 10 in_front permissioncontroller; then choose 'Allow|允许'; fi
       until_true 30 in_front "$package/" || fail 'the question is still there'
       ;;
     push-seen)
