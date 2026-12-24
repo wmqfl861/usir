@@ -5,7 +5,7 @@
 //! account's other phone that is at the other end.
 
 use futures::stream::{BoxStream, StreamExt as _};
-use tokio::sync::Semaphore;
+use tokio::sync::{Semaphore, watch};
 use usir_testkit::transport::{FakeLocalNetwork, LoopbackLink};
 use usir_types::archive::{ArchiveRow, ImportSource, ModuleImport, ModuleImported};
 use usir_types::transport::{LocalChannel, LocalConnector, LocalInvite, LocalListening, codes as transport_codes};
@@ -25,16 +25,32 @@ use crate::migration::{Migration, NewPhone, OldPhone, Rest, Stage, State, codes 
 type TestSetup<'a> = Setup<'a, RealIdentityHarness>;
 type Outcome = Result<Imported, (ErrorKind, String)>;
 
-/// Everything else on the old phone. It notes what it is told.
+/// Everything else on a phone. It notes what it is told.
 #[derive(Default)]
 struct Others {
     told: Mutex<Vec<&'static str>>,
     does_not_stop: bool,
+    /// It takes until the test says so to stop.
+    is_slow: watch::Sender<bool>,
+    /// Why the phone cannot go on, once that is so.
+    over: watch::Sender<Option<UsirError>>,
 }
 
 impl Others {
     fn told(&self) -> Vec<&'static str> {
         lock(&self.told).clone()
+    }
+
+    /// Waits until it is told to stop.
+    async fn is_told(&self) {
+        while self.told().is_empty() {
+            tokio::task::yield_now().await;
+        }
+    }
+
+    /// The phone cannot go on from now on.
+    fn end(&self) {
+        self.over.send_replace(Some(UsirError::closed("the login is over")));
     }
 }
 
@@ -42,6 +58,8 @@ impl Others {
 impl Rest for Others {
     async fn stop(&self) -> Result<()> {
         lock(&self.told).push("stop");
+        let mut is_slow = self.is_slow.subscribe();
+        is_slow.wait_for(|is_slow| !is_slow).await.unwrap();
         if self.does_not_stop {
             return Err(UsirError::internal("it does not stop"));
         }
@@ -50,6 +68,12 @@ impl Rest for Others {
 
     async fn go_on(&self) {
         lock(&self.told).push("go on");
+    }
+
+    async fn over(&self) -> UsirError {
+        let mut over = self.over.subscribe();
+        let why = over.wait_for(Option::is_some).await.unwrap().clone();
+        why.unwrap()
     }
 }
 
@@ -86,7 +110,9 @@ struct Nearby {
     clock: Arc<ManualClock>,
     old: Arc<DeviceIdentity>,
     new: Arc<DeviceIdentity>,
+    /// The rest of the old phone, and of the new one.
     others: Arc<Others>,
+    others_on_new: Arc<Others>,
 }
 
 impl Nearby {
@@ -98,6 +124,7 @@ impl Nearby {
             old: Arc::new(restarted(old)),
             new,
             others: Arc::default(),
+            others_on_new: Arc::default(),
         }
     }
 
@@ -111,6 +138,7 @@ impl Nearby {
             connector: Arc::new(self.network.connector()),
             identity: self.new.clone(),
             direct_chats,
+            rest: self.others_on_new.clone(),
             site: Site::OFFICIAL,
         };
         assert_eq!(format!("{new_phone:?}"), "NewPhone");
@@ -314,6 +342,11 @@ fn interrupted() -> Outcome {
     failed(ErrorKind::Network, migration_codes::INTERRUPTED)
 }
 
+/// This phone cannot go on.
+fn closed() -> Outcome {
+    Err(code(UsirError::closed("the login is over")))
+}
+
 fn refused() -> Outcome {
     failed(ErrorKind::Conflict, migration_codes::REFUSED)
 }
@@ -385,10 +418,13 @@ fn a_key_identity_moves_from_phone_to_phone() {
         let mut old = nearby.send(new.code().await);
         assert_eq!((old.end().await, new.end().await), (Ok(ALL), Ok(ALL)));
         assert!(!old.had_digits() && !new.had_digits());
+        // One that shows a QR code after that says that something went wrong.
+        assert!(matches!(new.seen[0], State::ShowCode { .. }), "{:?}", new.seen);
         is_all_there(&nearby).await;
         assert_eq!(chats.source(), Some(ImportSource::OldPhone));
         // The new phone goes on from here.
         assert_eq!(nearby.others.told(), ["stop"]);
+        assert_eq!(nearby.others_on_new.told(), ["stop", "go on"]);
         assert!(!nearby.network.links()[0].is_open());
     });
 }
@@ -468,7 +504,7 @@ fn three_times_wrong_digits_end_it() {
         assert!(new.migration.enter_digits(&digits).is_err());
         assert_eq!((old.end().await, new.end().await), (refused(), refused()));
         is_nothing_there(&nearby).await;
-        assert!(nearby.others.told().is_empty());
+        assert!(nearby.others.told().is_empty() && nearby.others_on_new.told().is_empty());
     });
 }
 
@@ -614,7 +650,8 @@ fn the_old_phone_gives_nothing_to_another_phone() {
                 let expected: Vec<_> = expected.into_iter().map(Frame::Stop).collect();
                 assert_eq!(heard, expected, "{says:?}");
                 assert_eq!(old.end().await, end, "{says:?}");
-                assert!(!old.had_digits());
+                // Its page shows that from the start, and nothing after it.
+                assert_eq!(old.seen[..old.seen.len() - 1], [State::Connecting], "{says:?}");
             }
 
             // The code itself says that it is another account, and nobody
@@ -966,6 +1003,122 @@ fn stopping_on_either_phone_stops_both() {
     });
 }
 
+/// A phone that is logged out, or whose app is leaving, ends it wherever it
+/// is. The other one hears no more than that.
+#[test]
+fn a_phone_that_cannot_go_on_ends_it() {
+    let harness = RealIdentityHarness::new();
+    let setup = Setup::new(&harness);
+    block_on(async {
+        // While the QR code is there, and before that.
+        let mut nearby = of_regular_account(&harness, &setup, 1140).await;
+        let mut new = nearby.receive();
+        let code = new.code().await;
+        nearby.others_on_new.end();
+        assert_eq!(new.end().await, closed());
+        assert_eq!(nearby.send(code).end().await, not_nearby());
+        assert_eq!(nearby.receive().end().await, closed());
+
+        // While the user looks at the digits.
+        for on_the_new_phone in [true, false] {
+            (nearby.others, nearby.others_on_new) = <_>::default();
+            let mut new = nearby.receive();
+            let mut old = nearby.send(new.code().await);
+            old.digits().await;
+            new.asks().await;
+            let expected = if on_the_new_phone {
+                nearby.others_on_new.end();
+                (interrupted(), closed())
+            } else {
+                nearby.others.end();
+                (closed(), interrupted())
+            };
+            assert_eq!((old.end().await, new.end().await), expected);
+            assert!(nearby.others.told().is_empty() && nearby.others_on_new.told().is_empty());
+        }
+
+        // In the middle.
+        let mut nearby = of_key_identity(&harness, &setup, 1160).await;
+        for on_the_new_phone in [true, false] {
+            (nearby.others, nearby.others_on_new) = <_>::default();
+            let (mut old, mut new, held) = nearby.halfway().await;
+            let expected = if on_the_new_phone {
+                nearby.others_on_new.end();
+                (interrupted(), closed())
+            } else {
+                nearby.others.end();
+                nearby.old_phone_stops().await;
+                held.let_go();
+                (closed(), interrupted())
+            };
+            assert_eq!((old.end().await, new.end().await), expected);
+            assert_eq!(nearby.others.told(), ["stop", "go on"]);
+            assert_eq!(nearby.others_on_new.told(), ["stop", "go on"]);
+        }
+    });
+}
+
+/// Nothing comes to the new phone before everything there has stopped, and the
+/// old one, which stops after it, is not kept waiting for that afterwards.
+#[test]
+fn the_new_phone_stops_first_and_goes_on_first() {
+    let harness = RealIdentityHarness::new();
+    let setup = Setup::new(&harness);
+    block_on(async {
+        let alice = regular_with_everything(&setup, "alice", 1180).await;
+        let backup = backup_of(&alice).await;
+        let new = next_phone(&setup, &alice.user_id(), 1190).await;
+        let nearby = Nearby::new(&harness, &alice.identity, new);
+        nearby.others_on_new.is_slow.send_replace(true);
+        let mut new = nearby.receive();
+        let stranger = nearby.stranger(&new.code().await).await;
+        stranger.hears_hello().await;
+        let handshake = stranger.channel.handshake_hash;
+        let commit = digits::commitment(&handshake, &[1; 32]);
+        let hello = nearby.old.sign_hello(Role::Old, &handshake, Some(commit)).await;
+        stranger.say(Frame::Hello(hello.unwrap())).await;
+        let Some(Frame::Nonce(of_new)) = stranger.hears().await else {
+            panic!("the number of the new phone");
+        };
+        stranger.say(Frame::Nonce([1; 32])).await;
+        new.asks().await;
+        assert!(nearby.others_on_new.told().is_empty());
+        let shown = digits::digits(&handshake, &[1; 32], &of_new);
+        assert!(new.migration.enter_digits(&shown).unwrap());
+        nearby.others_on_new.is_told().await;
+        for _ in 0..1000 {
+            tokio::task::yield_now().await;
+        }
+        let link = nearby.network.links()[0].clone();
+        assert_eq!(
+            link.stats(0).sent + link.stats(1).sent,
+            4,
+            "a hello and a number of each"
+        );
+        // The digits are right, and the page does not ask for them any more.
+        new.until(|state| (*state == State::Connecting).then_some(())).await;
+        nearby.others_on_new.is_slow.send_replace(false);
+        assert_eq!(stranger.hears().await, Some(Frame::Ready));
+
+        stranger.say(Frame::Start { about_bytes: 0 }).await;
+        for bytes in backup.chunks(MAX_DATA_BYTES) {
+            stranger.say(Frame::Data(Zeroizing::new(bytes.to_vec()))).await;
+        }
+        assert_eq!(nearby.others_on_new.told(), ["stop"]);
+        stranger.say(Frame::End { left_out: 0 }).await;
+        loop {
+            match stranger.hears().await {
+                Some(Frame::Taken(_)) => {}
+                Some(Frame::Done(imported)) => break assert_eq!(imported, ALL),
+                other => panic!("not done: {other:?}"),
+            }
+        }
+        assert_eq!(nearby.others_on_new.told(), ["stop", "go on"]);
+        stranger.channel.transport.close().await;
+        assert_eq!(new.end().await, Ok(ALL));
+    });
+}
+
 /// The phones lose each other in the middle.
 #[test]
 fn a_break_in_the_middle_leaves_the_rest_for_the_next_time() {
@@ -1001,9 +1154,23 @@ fn an_old_phone_that_does_not_stop_sends_nothing() {
         });
         let mut new = nearby.receive();
         let mut old = nearby.send(new.code().await);
-        assert_eq!(old.end().await, failed(ErrorKind::Internal, client_codes::INTERNAL));
-        assert_eq!(new.end().await, interrupted());
+        let does_not_stop = failed(ErrorKind::Internal, client_codes::INTERNAL);
+        assert_eq!(
+            (old.end().await, new.end().await),
+            (does_not_stop.clone(), interrupted())
+        );
         assert_eq!(nearby.others.told(), ["stop", "go on"]);
+        is_nothing_there(&nearby).await;
+
+        // Nor does it when the new one is not ready for it.
+        std::mem::swap(&mut nearby.others, &mut nearby.others_on_new);
+        lock(&nearby.others_on_new.told).clear();
+        nearby.others = Arc::default();
+        let mut new = nearby.receive();
+        let mut old = nearby.send(new.code().await);
+        assert_eq!((old.end().await, new.end().await), (interrupted(), does_not_stop));
+        assert_eq!(nearby.others_on_new.told(), ["stop", "go on"]);
+        assert!(nearby.others.told().is_empty());
         is_nothing_there(&nearby).await;
     });
 }
@@ -1033,6 +1200,7 @@ fn phones_that_do_not_reach_each_other_say_so() {
             connector: Arc::new(Elsewhere),
             identity: nearby.new.clone(),
             direct_chats: Chats::new(&nearby.new.archive),
+            rest: nearby.others_on_new.clone(),
             site: Site::OFFICIAL,
         };
         assert_eq!(Shown::of(elsewhere.receive()).end().await, not_nearby());
@@ -1104,6 +1272,7 @@ fn whoever_gets_through_when_the_user_stops_is_sent_away() {
             connector: Arc::new(JustThen(nearby.network.clone())),
             identity: nearby.new.clone(),
             direct_chats: Chats::new(&nearby.new.archive),
+            rest: nearby.others_on_new.clone(),
             site: Site::OFFICIAL,
         };
         let mut new = Shown::of(new_phone.receive());

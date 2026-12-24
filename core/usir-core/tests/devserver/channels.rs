@@ -49,7 +49,7 @@ fn in_words(message: &MessageRecord) -> String {
 }
 
 impl App {
-    fn matrix(&self) -> Arc<dyn MatrixGateway> {
+    pub(super) fn matrix(&self) -> Arc<dyn MatrixGateway> {
         self.account.state().login.unwrap().device.matrix
     }
 
