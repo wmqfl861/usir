@@ -2,8 +2,8 @@
 
 // The app on the real core library and a real server, one of the
 // development environment (tools/dev/env.sh up): signs up in two ways, goes
-// through the three tabs, changes settings and logs out, the same scenarios
-// as in smoke_test.dart.
+// through the three tabs, changes settings, logs out and deletes an account,
+// the same scenarios as in smoke_test.dart.
 //
 // tests/e2e/wp7/ runs it, on this machine with the core library built for it
 // and on the Android emulator with the one in the package: the device must
@@ -18,6 +18,7 @@ import 'package:usir_app/core_api/generated/api/error.dart';
 import 'package:usir_app/main.dart' show openCore;
 
 import '../test/scenarios/change_settings.dart';
+import '../test/scenarios/delete_account.dart';
 import '../test/scenarios/email_sign_up.dart';
 import '../test/scenarios/key_sign_up.dart';
 import '../test/scenarios/log_out.dart';
@@ -56,8 +57,9 @@ void main() {
     await logOutAndDelete(tester);
   });
 
-  testWidgets('signs up with a key identity', (tester) async {
+  testWidgets('signs up with a key identity and deletes it', (tester) async {
     await keySignUp(tester, core, server: devServer);
+    await deleteKeyIdentity(tester);
   });
 }
 

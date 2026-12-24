@@ -585,20 +585,22 @@ async fn another_account_does_not_get_in() {
 
 #[tokio::test]
 async fn a_deleted_account_says_so() {
-    let world = World::new();
-    let (phone, account) = alices_phone(&world).await;
-    // Only where the user logs in again.
-    account.deleted_at_server(&by_mail(ALICE)).await.unwrap();
-    assert_eq!(stands(&account), (Phase::SignedIn, None));
-    account.log_out(true).await.unwrap();
-    account.deleted_at_server(&by_mail(BOB)).await.unwrap();
-    assert_eq!(stands(&account), (Phase::ReadOnly, Some(Reason::LoggedOut)));
-    account.deleted_at_server(&by_mail(ALICE)).await.unwrap();
-    assert_eq!(stands(&account), (Phase::ReadOnly, Some(Reason::AccountDeleted)));
-    phone.close(account).await;
-    let account = phone.open().await;
-    assert_eq!(stands(&account), (Phase::ReadOnly, Some(Reason::AccountDeleted)));
-    assert!(has_note(&account).await);
+    for is_logged_in in [false, true] {
+        let world = World::new();
+        let (phone, account) = alices_phone(&world).await;
+        if !is_logged_in {
+            account.log_out(true).await.unwrap();
+        }
+        let before = stands(&account);
+        account.deleted_at_server(&by_mail(BOB)).await.unwrap();
+        assert_eq!(stands(&account), before);
+        account.deleted_at_server(&by_mail(ALICE)).await.unwrap();
+        assert_eq!(stands(&account), (Phase::ReadOnly, Some(Reason::AccountDeleted)));
+        phone.close(account).await;
+        let account = phone.open().await;
+        assert_eq!(stands(&account), (Phase::ReadOnly, Some(Reason::AccountDeleted)));
+        assert!(has_note(&account).await);
+    }
 }
 
 /// A phone with a key identity: its key is there, and messages.

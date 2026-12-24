@@ -24,6 +24,7 @@ use crate::api::security::{ContactRef, SecurityApi};
 use crate::api::settings::SettingsApi;
 use crate::core::Core;
 use crate::frb_generated::StreamSink;
+use crate::session;
 
 /// How the app was built and how it runs.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -390,14 +391,16 @@ impl UsirApp {
 
     /// The session state: the current one first, then every change.
     pub fn session_state(&self, sink: StreamSink<SessionState>) -> Result<(), UsirError> {
-        self.core.subscribe_session(sink);
+        self.core
+            .watch(self.core.account.states(), session::session_state, sink);
         Ok(())
     }
 
     /// Whether this phone reaches the account's server: how it is now
     /// first, then every change.
     pub fn connection(&self, sink: StreamSink<Connection>) -> Result<(), UsirError> {
-        self.core.subscribe_connection(sink);
+        self.core
+            .watch(self.core.online.connection(), |now| (*now).into(), sink);
         Ok(())
     }
 

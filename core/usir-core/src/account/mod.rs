@@ -36,6 +36,7 @@ use usir_security::account_id::{self, AccountKind};
 use usir_security::stored_key;
 use usir_store::SqlArchive;
 use usir_types::archive::codes as archive_codes;
+use usir_types::crypto::ReauthCredential;
 use usir_types::matrix::{Device, Devices};
 use usir_types::server_api::{LoginResult, ServerAddress};
 use usir_types::{
@@ -153,7 +154,8 @@ pub struct Known {
 }
 
 impl Known {
-    fn is_key_identity(&self) -> bool {
+    /// Whether the account is a key identity, as its ID says.
+    pub fn is_key_identity(&self) -> bool {
         account_id::parse(self.user_id.as_str()).is_ok_and(|id| id.kind == AccountKind::Key)
     }
 }
@@ -450,6 +452,26 @@ impl Account {
         self.run(Arc::clone(&self.inner).log_out(keep_messages)).await?
     }
 
+    /// Deletes the account on its server, for good, and then ends the login
+    /// here as [`Self::log_out`] does, for [`Reason::AccountDeleted`].
+    /// `credential` is that of a second verification for
+    /// [`ReauthScope::Deactivate`](usir_types::server_api::ReauthScope::Deactivate).
+    ///
+    /// As long as the server has not said that it is done, nothing changes
+    /// here. When its answer gets lost this asks again, for a few seconds and
+    /// each time that it is called: what the credential was used up for shows
+    /// then.
+    ///
+    /// Only for a phone that has the account ([`Phase::SignedIn`]), else fails
+    /// with `USIR_CLIENT_NO_SESSION`. Fails with `USIR_AUTH_OWNS_COMMUNITIES`,
+    /// after which the same credential still counts, and with
+    /// `USIR_AUTH_REAUTH_INVALID`. An error after the state has changed is as
+    /// one of [`Self::log_out`].
+    pub(crate) async fn delete(&self, credential: &ReauthCredential, keep_messages: bool) -> Result<()> {
+        let inner = Arc::clone(&self.inner);
+        self.run(inner.delete(credential.clone(), keep_messages)).await?
+    }
+
     /// A server refused a request of `device`. When it says that the login is
     /// over ([`UsirError::is_login_over`]), and that login is the one here,
     /// the account can only be read from now on. Anything else is not for
@@ -474,9 +496,9 @@ impl Account {
         });
     }
 
-    /// The server said, when the user logged in again as `identity`, that
-    /// this account was deleted (`M_USER_DEACTIVATED`). Nothing happens
-    /// unless the account here logs in that way.
+    /// The server said, when the user showed that they are `identity`, that
+    /// their account was deleted (`M_USER_DEACTIVATED`). It can only be read
+    /// from now on. Nothing happens unless the account here logs in that way.
     pub async fn deleted_at_server(&self, identity: &LoginIdentity) -> Result<()> {
         if self.login_identity().await?.as_ref() != Some(identity) {
             return Ok(());

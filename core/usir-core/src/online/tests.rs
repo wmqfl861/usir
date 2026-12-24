@@ -16,7 +16,7 @@ use usir_types::{Clock, DeviceId, LifecycleState, NetworkState, UserId};
 
 use super::*;
 use crate::account::{Login, Phase, Reason};
-use crate::test_phone::{ALICE, Phone, World, eventually, stands};
+use crate::test_phone::{ALICE, Phone, World, code_for, eventually, stands};
 
 /// The app on a phone while it is open.
 struct App {
@@ -309,6 +309,42 @@ async fn a_phone_that_takes_the_account_over_is_noticed() {
     sees(None).await;
     new.shows(Connection::Connected).await;
     assert_eq!(new.account.state().new_phone, None);
+}
+
+/// The server logs the phone out before it answers, and the answer gets lost:
+/// the sync is the first to hear of it.
+#[tokio::test]
+async fn an_account_that_the_user_deletes_is_not_taken_for_lost() {
+    let world = World::new();
+    let app = App::of_alice(&world).await;
+    let heard = Arc::new(Mutex::new(Vec::new()));
+    let mut states = app.account.states();
+    tokio::spawn({
+        let heard = heard.clone();
+        async move {
+            while states.changed().await.is_ok() {
+                heard.lock().unwrap().push(states.borrow_and_update().reason);
+            }
+        }
+    });
+
+    let logins = app.phone.logins(&app.account);
+    let reauth = logins.delete_account(true).await.unwrap().unwrap();
+    let code = code_for(&world, &reauth).await;
+    // The one to the code arrives.
+    world.server.lose_answer_after(1);
+    let deletion = tokio::spawn(async move { reauth.verify_code(&code, None).await });
+    let clock = &world.clock;
+    let asks_again = || clock.next_deadline() == Some(clock.now().saturating_add(Duration::from_secs(1)));
+    eventually(asks_again).await;
+    all_rest().await;
+    assert_eq!(stands(&app.account), (Phase::SignedIn, None));
+    clock.advance_to_next();
+    deletion.await.unwrap().unwrap();
+    app.shows(Connection::Idle).await;
+    all_rest().await;
+    assert_eq!(stands(&app.account), (Phase::ReadOnly, Some(Reason::AccountDeleted)));
+    assert_eq!(*heard.lock().unwrap(), [Some(Reason::AccountDeleted)]);
 }
 
 #[tokio::test]

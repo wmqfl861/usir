@@ -674,8 +674,8 @@ impl AuthApi {
     /// key identity, fails with `USIR_AUTH_OWNS_COMMUNITIES` (`Conflict`)
     /// while the account owns a community.
     pub async fn delete_account(&self, keep_messages: bool) -> Result<Option<Reauth>, UsirError> {
-        let _ = keep_messages;
-        Err(self.not_yet())
+        let reauth = self.core.logins.delete_account(keep_messages).await?;
+        Ok(reauth.map(Reauth::new))
     }
 
     /// The account's login passphrase, as the server has it now.
