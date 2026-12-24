@@ -18,16 +18,78 @@
 //!
 //! [`Marks::gap`]: usir_types::archive::Marks::gap
 
+mod arrivals;
+mod history;
+mod kept;
+mod keys;
+mod places;
+mod stamp;
+#[cfg(test)]
+mod tests;
+mod work;
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
 use futures::stream::{self, BoxStream, StreamExt};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use tokio::sync::watch;
+use usir_community::events::{ChannelKind, parse_origin};
 use usir_community::view::SinceJoinedReason;
-use usir_types::archive::MessageRecord;
-use usir_types::{Archive, ConversationId, EventId, MessageId, Result, RoomId, UserId, UsirError};
+use usir_types::archive::{MessageRecord, Window};
+use usir_types::matrix::{SyncItem, codes};
+use usir_types::room_creation::RoomCreation;
+use usir_types::server_api::ServerInfo;
+use usir_types::{
+    Archive, Clock, ConversationId, DeviceId, EventId, MatrixGateway, MessageId, Result, RoomId, RoomKeyId, Timestamp,
+    UserId, UsirError,
+};
+
+use self::arrivals::News;
+use self::kept::About;
+use self::work::Work;
 
 /// The messages of the channels that the account is in. A clone is the same.
 #[derive(Clone)]
-pub struct Channels {}
+pub struct Channels {
+    inner: Arc<Inner>,
+}
+
+struct Inner {
+    me: UserId,
+    device: DeviceId,
+    matrix: Arc<dyn MatrixGateway>,
+    archive: Arc<dyn Archive>,
+    clock: Arc<dyn Clock>,
+    /// What the account's server says about itself.
+    server: watch::Receiver<Option<ServerInfo>>,
+    /// Whoever changes something about the messages holds this from the first
+    /// look to the end. Nobody asks the server meanwhile.
+    writing: tokio::sync::Mutex<()>,
+    /// The rooms of which this phone knows whether they are channels.
+    rooms: Mutex<HashMap<RoomId, Option<Arc<Channel>>>>,
+}
+
+/// A room that was created as a channel, which nobody can change later
+/// ([`usir_types::room_creation`]).
+struct Channel {
+    /// The space of its community.
+    space: RoomId,
+    kind: ChannelKind,
+    /// The account of the server that created both.
+    creator: UserId,
+    /// Everything in it is encrypted from the beginning.
+    encrypted: bool,
+}
+
+/// What [`Channels`] works with.
+pub(crate) struct Parts {
+    pub(crate) matrix: Arc<dyn MatrixGateway>,
+    pub(crate) archive: Arc<dyn Archive>,
+    pub(crate) clock: Arc<dyn Clock>,
+    pub(crate) server: watch::Receiver<Option<ServerInfo>>,
+}
 
 /// Why there is nothing in the archive before the first message of a channel,
 /// and nothing to fetch.
@@ -65,6 +127,27 @@ pub enum OutgoingState {
 }
 
 impl Channels {
+    /// Those of the account `me` on the phone `device`.
+    pub(crate) fn new(parts: Parts, me: UserId, device: DeviceId) -> Self {
+        let Parts {
+            matrix,
+            archive,
+            clock,
+            server,
+        } = parts;
+        let inner = Inner {
+            me,
+            device,
+            matrix,
+            archive,
+            clock,
+            server,
+            writing: tokio::sync::Mutex::default(),
+            rooms: Mutex::default(),
+        };
+        Self { inner: Arc::new(inner) }
+    }
+
     /// Asks the server for what comes before the first message of a channel.
     /// Afterwards the archive has some of it, or [`start`] says why there is
     /// none; when neither is so, there was nothing to show among what came,
@@ -73,8 +156,12 @@ impl Channels {
     /// Fails when the server cannot be reached, and with `Forbidden` or
     /// `NotFound` when the account is not in the channel any more.
     pub async fn fetch_older(&self, room: &RoomId) -> Result<()> {
-        let _ = room;
-        Err(UsirError::unsupported("fetch_older"))
+        let id = ConversationId::of_channel(room);
+        let first = first_of(&*self.inner.archive, &id).await?;
+        match first.filter(|first| first.marks().gap.is_some()) {
+            Some(gap) => self.inner.fill(room, &gap.id).await,
+            None => Ok(()),
+        }
     }
 
     /// Asks the server for the latest of what is missing at `gap`, up to 100
@@ -86,8 +173,7 @@ impl Channels {
     /// [`GAP_REFUSED`](usir_types::matrix::codes::GAP_REFUSED) when the server
     /// does not have it any more; then it stays.
     pub async fn fill_gap(&self, room: &RoomId, gap: &MessageId) -> Result<()> {
-        let _ = (room, gap);
-        Err(UsirError::unsupported("fill_gap"))
+        self.inner.fill(room, gap).await
     }
 
     /// The message that is `event`, for whoever goes there: when the archive
@@ -95,16 +181,14 @@ impl Channels {
     /// what the archive has next. `None` when the server does not have it, or
     /// does not show it to this account.
     pub async fn fetch(&self, room: &RoomId, event: &EventId) -> Result<Option<MessageRecord>> {
-        let _ = (room, event);
-        Err(UsirError::unsupported("fetch"))
+        self.inner.fetch(room, event).await
     }
 
     /// The message that is `event`, for whoever only quotes it: from the
     /// archive, or else from the server, and then it does not go into the
     /// archive. `None` as for [`Self::fetch`].
     pub async fn message(&self, room: &RoomId, event: &EventId) -> Result<Option<MessageRecord>> {
-        let _ = (room, event);
-        Err(UsirError::unsupported("message"))
+        self.inner.message(room, event).await
     }
 
     /// The user has seen `message` and everything before it. The unread count
@@ -113,8 +197,7 @@ impl Channels {
     ///
     /// Fails with `NotFound` when the archive does not have the message.
     pub async fn mark_read(&self, room: &RoomId, message: &MessageId) -> Result<()> {
-        let _ = (room, message);
-        Err(UsirError::unsupported("mark_read"))
+        self.inner.mark_read(room, message).await
     }
 
     /// Sends a message with `content` as an `m.room.message` has it, with all
@@ -158,12 +241,109 @@ impl Channels {
     }
 }
 
+impl Inner {
+    fn rooms(&self) -> MutexGuard<'_, HashMap<RoomId, Option<Arc<Channel>>>> {
+        self.rooms.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The channel that `room` is. `None` for another room, and as long as
+    /// this phone cannot tell.
+    async fn channel(&self, room: &RoomId) -> Result<Option<Arc<Channel>>> {
+        if let Some(known) = self.rooms().get(room) {
+            return Ok(known.clone());
+        }
+        let Some(creation) = self.creation(room).await? else {
+            return Ok(None);
+        };
+        let mut channel = creation.and_then(created_as);
+        if let Some(created) = &channel {
+            let Some(space) = self.creation(&created.space).await? else {
+                return Ok(None);
+            };
+            let is_its_space = space.is_some_and(|space| {
+                let origin = parse_origin(&space.content);
+                space.creator == created.creator && origin.is_none_or(|origin| origin.channel.is_none())
+            });
+            channel = channel.filter(|_| is_its_space);
+        }
+        let channel = channel.map(Arc::new);
+        self.rooms().insert(room.clone(), channel.clone());
+        Ok(channel)
+    }
+
+    /// How `room` was created: `Some(None)` when nothing proves that, `None`
+    /// as long as this phone does not know.
+    async fn creation(&self, room: &RoomId) -> Result<Option<Option<RoomCreation>>> {
+        match self.matrix.room_creation(room).await {
+            Ok(creation) => Ok(creation.map(Some)),
+            Err(e) if e.code == codes::ROOM_CREATION_UNPROVEN => Ok(Some(None)),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// See [`Channels::message`].
+    async fn message(&self, room: &RoomId, event: &EventId) -> Result<Option<MessageRecord>> {
+        let id = ConversationId::of_channel(room);
+        let here = self.archive.message_of_event(&id, event).await?;
+        if here.is_some() {
+            return Ok(here);
+        }
+        let (Some(channel), Some(event)) = (self.channel(room).await?, self.event(room, event).await?) else {
+            return Ok(None);
+        };
+        let mut work = Work::on(self, room, Some(channel)).await?;
+        work.look_around().await?;
+        Ok(work.record(&event, event.origin_server_ts).map(|(record, _)| record))
+    }
+
+    /// See [`Channels::mark_read`].
+    async fn mark_read(&self, room: &RoomId, message: &MessageId) -> Result<()> {
+        let _writing = self.writing.lock().await;
+        let id = ConversationId::of_channel(room);
+        let message = self.archive.message(&id, message).await?;
+        let message = message.ok_or_else(|| UsirError::not_found("no such message"))?;
+        let mut work = Work::on(self, room, None).await?;
+        work.read_up_to(message.timestamp).await?;
+        work.finish().await
+    }
+}
+
+/// The channel that `creation` says a room is.
+fn created_as(creation: RoomCreation) -> Option<Channel> {
+    let origin = parse_origin(&creation.content)?;
+    let marker = origin.channel?;
+    Some(Channel {
+        space: marker.space_id,
+        kind: marker.kind,
+        creator: creation.creator,
+        encrypted: origin.encrypted,
+    })
+}
+
 /// Why there is nothing before the first message that `archive` has of the
 /// channel `room`; `None` while the server may have more
 /// ([`Channels::fetch_older`]).
 pub async fn start(archive: &dyn Archive, room: &RoomId) -> Result<Option<Start>> {
-    let _ = (archive, ConversationId::of_channel(room));
-    Err(UsirError::unsupported("start"))
+    let id = ConversationId::of_channel(room);
+    let Some(conversation) = archive.conversation(&id).await? else {
+        return Ok(None);
+    };
+    let first = first_of(archive, &id).await?;
+    if first.is_some_and(|first| first.marks().gap.is_some()) {
+        return Ok(None);
+    }
+    // One that came with a backup may have none.
+    let start = About::of(&conversation).start;
+    Ok(start.or(Some(Start::Deleted)))
+}
+
+/// The first message that `archive` has of a conversation.
+async fn first_of(archive: &dyn Archive, conversation: &ConversationId) -> Result<Option<MessageRecord>> {
+    let first = Window::Since {
+        position: Timestamp::from_millis(i64::MIN),
+        limit: 1,
+    };
+    Ok(archive.messages(conversation, first).await?.into_iter().next())
 }
 
 /// Whether the unread count of a channel has `message` for the account `me`,

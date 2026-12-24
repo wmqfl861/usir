@@ -113,6 +113,11 @@ pub const RECORD_KINDS: &[RecordKind] = &[
     record("community", "device/", false),
     record("community", "report/", true),
     record("community", "space/", true),
+    // The messages of the channels (WP3): since when this phone is in them,
+    // and which ones wait for a key.
+    record("channel", "device", false),
+    record("channel", "here/", false),
+    record("channel", "waits/", true),
     // The account's server (WP3), and how the account shows there (WP7).
     record("server", "info", false),
     record("profile", "own", false),
