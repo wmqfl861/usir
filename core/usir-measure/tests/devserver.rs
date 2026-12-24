@@ -5,6 +5,7 @@
 //! `cargo test --workspace --features usir-matrix/devserver --test devserver`.
 
 use std::fmt::Write;
+use std::pin::pin;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -247,10 +248,16 @@ fn two_phones_measure_how_they_connect() {
             direct::rounds(side, &user, 3, &mut record).await?;
             Ok(results)
         });
+        let mut wait = pin!(wait);
         let results = tokio::select! {
-            ended = wait => panic!("the phone does not wait any more: {ended:?}"),
+            ended = &mut wait => panic!("the phone does not wait any more: {ended:?}"),
             results = timeout(&DevClock, Duration::from_secs(120), measure) => results.expect("in time"),
         };
+        // It closes the last channel as well. The relay of the development
+        // environment has 40 ports, and keeps those of a phone that just goes
+        // away for ten minutes.
+        let still_waits = timeout(&DevClock, Duration::from_secs(1), wait).await;
+        assert!(still_waits.is_err(), "{still_waits:?}");
         let results = results.expect("the other phone is there");
         for number in 1..=3 {
             let round = results.iter().filter(|(round, _)| *round == number);
