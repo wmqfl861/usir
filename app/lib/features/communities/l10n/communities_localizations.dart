@@ -939,11 +939,11 @@ abstract class CommunitiesLocalizations {
   /// **'频道里有不在社群里的账号'**
   String get communitiesOutsiders;
 
-  /// Explains communitiesOutsiders.
+  /// Explains communitiesOutsiders. Listed is yes when the accounts are below it, which only the owner and admins see.
   ///
   /// In zh, this message translates to:
-  /// **'成员列表里没有它们。App 不给它们密钥，加密的消息它们读不到。可能是服务器还没有把退出的人移出频道，也可能是服务器把它们放进来的。一直这样的话，请问问服务器的运营者。'**
-  String get communitiesOutsidersText;
+  /// **'成员列表里没有它们。App 不给它们密钥，加密的消息它们读不到。可能是服务器还没有把退出的人移出频道，也可能是服务器把它们放进来的。一直这样的话，{listed, select, yes{请问问服务器的运营者} other{请告诉群主或管理员，他们看得到是哪些账号}}。'**
+  String communitiesOutsidersText(String listed);
 
   /// Below the first account IDs of communitiesOutsiders, which only the owner and admins see: how many more there are.
   ///

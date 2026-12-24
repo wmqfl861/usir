@@ -448,7 +448,7 @@ void main() {
     );
     await pumpPage(tester, signedIn(now), page);
     await tapOn(tester, key('channels.outsiders'));
-    expect(find.textContaining('成员列表里没有它们'), findsOneWidget);
+    expect(find.textContaining('请问问服务器的运营者。'), findsOneWidget);
     // One of the communities can have thousands of them.
     expect(find.textContaining('@stranger10:hs.test'), findsOneWidget);
     expect(find.textContaining('@stranger11:hs.test'), findsNothing);

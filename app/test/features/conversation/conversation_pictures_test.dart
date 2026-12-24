@@ -190,6 +190,7 @@ void main() {
             'joined',
             const TimelineNote.member(
               name: '小本',
+              others: 0,
               change: MemberChange.joined,
               byOperator: false,
             ),
@@ -228,6 +229,7 @@ void main() {
             'removed',
             const TimelineNote.member(
               name: 'Dora',
+              others: 2,
               change: MemberChange.removed,
               byOperator: true,
             ),

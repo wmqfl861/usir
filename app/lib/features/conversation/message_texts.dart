@@ -241,13 +241,23 @@ String noteText(BuildContext context, TimelineNote note) {
       return texts.conversationServerBlocked;
     case TimelineNote_PeerConfirmed():
       return texts.conversationPeerConfirmed;
-    case TimelineNote_Member(:final name, :final change, :final byOperator):
-      final who = nameLine(name) ?? texts.conversationSomebody;
+    case TimelineNote_Member(
+      :final name,
+      :final others,
+      :final change,
+      :final byOperator,
+    ):
+      final known = nameLine(name);
+      final one = known ?? texts.conversationSomebody;
+      final all = known == null
+          ? texts.conversationMembersUnnamed(others + 1)
+          : texts.conversationMembers(known, others, others + 1);
       final what = switch (change) {
-        MemberChange.joined => texts.conversationMemberJoined(who),
-        MemberChange.left => texts.conversationMemberLeft(who),
-        MemberChange.removed => texts.conversationMemberRemoved(who),
-        MemberChange.banned => texts.conversationMemberBanned(who),
+        MemberChange.invited => texts.conversationMemberInvited(all),
+        MemberChange.joined => texts.conversationMemberJoined(one),
+        MemberChange.left => texts.conversationMemberLeft(one),
+        MemberChange.removed => texts.conversationMemberRemoved(all),
+        MemberChange.banned => texts.conversationMemberBanned(all),
       };
       return byOperator ? texts.conversationByOperator(what) : what;
     case TimelineNote_ChannelRenamed(:final name):
