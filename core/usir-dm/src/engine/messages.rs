@@ -198,9 +198,7 @@ impl Core {
         let Some(written_at) = line.backup_written_at() else {
             return Ok(());
         };
-        let messages = line.unconfirmed().map(|message| message.id);
-        let recalls = line.unconfirmed_recalls().cloned();
-        let mut open: BTreeSet<_> = messages.chain(recalls).collect();
+        let mut open: BTreeSet<_> = line.unconfirmed_recalls().cloned().collect();
         let mut later = self.own_after(id, written_at).await?;
         let prefix = Delivery::outgoing_prefix(id);
         for (key, status) in self.deps.archive.records(RECORD_MODULE, &prefix).await? {

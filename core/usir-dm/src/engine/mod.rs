@@ -86,6 +86,14 @@
 //!   sync brings those that the account is still in, so once it is over
 //!   ([`Engine::synced`]) the others are over too: a request goes, a chat
 //!   keeps its messages.
+//! - What a backup has comes in while the engine rests ([`BackupImport`]),
+//!   and what this phone has stays. Of two registrations of a peer the one
+//!   counts that the user confirmed, then the one that was seen first. A
+//!   message that the peer had not confirmed waits for the user when it comes
+//!   from a file, as nobody knows whether it went since; the old phone, face
+//!   to face, hands its messages over, and they go on from here. The next
+//!   start of the engine compares what came in with the messages, because the
+//!   app went on while it wrote the file.
 //! - Messages go over a channel between the two phones when there is one,
 //!   direct or through relays, and through relays only when one side hides
 //!   its address; without a relay of its own server a phone has none then.

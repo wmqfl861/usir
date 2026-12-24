@@ -84,7 +84,6 @@ impl Saved {
             // No phone has this ID, so the one that loads it counts anew.
             state.device = DeviceId::new("");
             state.outgoing.clear();
-            state.redactions.clear();
             Self(state)
         });
         let theirs = theirs.0;
@@ -92,7 +91,6 @@ impl Saved {
         state.from_backup = written_at.into_iter().flatten().min();
         state.clock = state.clock.max(theirs.clock);
         state.earliest = state.earliest.max(theirs.earliest);
-        state.ends.add_start(theirs.ends);
         let mut copies = theirs.redactions;
         let mut statuses = BTreeMap::new();
         for mut entry in theirs.outgoing {
@@ -111,8 +109,6 @@ impl Saved {
             };
             statuses.extend(status.map(|status| (id, status)));
         }
-        // In the order in which they were written.
-        state.outgoing.sort_by_key(|entry| entry.clock);
         copies.retain(|copy| !state.redactions.contains(copy));
         state.redactions.append(&mut copies);
         (Self(state), statuses)
@@ -232,6 +228,7 @@ impl Delivery {
         for found in found {
             self.compare_one(found, &mut step);
         }
+        // In the order in which they were written.
         self.state.outgoing.sort_by_key(|entry| entry.clock);
         self.flush(&mut step, false);
         self.finish(&mut step);

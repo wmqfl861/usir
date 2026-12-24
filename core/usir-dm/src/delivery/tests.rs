@@ -7,7 +7,7 @@
 use serde_json::json;
 use usir_testkit::platform::SeededRng;
 use usir_types::EventId;
-use usir_types::archive::TimelineNote;
+use usir_types::archive::{ImportSource, TimelineNote};
 use usir_types::matrix::{EventEncryption, RoomEvent};
 use usir_types::transport::MAX_FRAME_LEN;
 
@@ -999,6 +999,93 @@ fn a_restore_on_another_device_starts_an_epoch() {
     );
 
     assert!(Delivery::load(alice_chat(), DeliveryConfig::default(), b"{", at(0)).is_err());
+}
+
+/// What Alice's phone has saved after `step`.
+fn saved(step: &Step) -> Saved {
+    Saved::from_bytes(&state_bytes(step, &alice_chat().conversation)).expect("a state")
+}
+
+/// Alice's phone, which had `ours` of the chat, after it took in `backups`.
+fn imported(ours: Option<&Step>, backups: &[&Step], now: Timestamp) -> Delivery {
+    let merged = backups.iter().fold(ours.map(saved), |ours, theirs| {
+        let (merged, _) = Saved::merge(ours, saved(theirs), &BTreeSet::new(), ImportSource::File, now);
+        Some(merged)
+    });
+    let record = merged.expect("a backup").to_bytes();
+    let (alice, _) = Delivery::load(alice_chat(), DeliveryConfig::default(), &record, now).unwrap();
+    alice
+}
+
+#[test]
+fn a_phone_with_the_state_of_a_backup_counts_anew() {
+    let rng = SeededRng::new(90);
+    let (_, step) = send(&mut alice(), "x", at(1), &rng);
+    // Also the one that wrote the backup, once it has forgotten the chat.
+    assert_eq!(imported(None, &[&step], at(2)).epoch(), millis(at(2)));
+    // Its own state goes on.
+    assert_eq!(imported(Some(&step), &[&step], at(2)).epoch(), millis(at(0)));
+}
+
+#[test]
+fn a_backup_and_the_state_of_this_phone_come_together() {
+    let rng = SeededRng::new(91);
+    let written = |ms| send(&mut alice(), "x", at(ms), &rng).1;
+    let (early, middle, late) = (written(5), written(6), written(7));
+    for (ours, backups, written_at) in [
+        (None, vec![&middle], at(6)),
+        (Some(&early), vec![&late], at(7)),
+        (Some(&late), vec![&early], at(5)),
+        // Nobody compared the first one before the second one came.
+        (Some(&early), vec![&middle, &late], at(6)),
+        (Some(&early), vec![&late, &middle], at(6)),
+    ] {
+        let mut alice = imported(ours, &backups, at(3));
+        assert_eq!(alice.backup_written_at(), Some(written_at));
+        // What the user writes next comes after everything.
+        let newest = ours
+            .into_iter()
+            .chain(backups)
+            .map(|step| inserted(step)[0].timestamp)
+            .max();
+        let (_, step) = send(&mut alice, "y", at(3), &rng);
+        assert_eq!(
+            inserted(&step)[0].timestamp,
+            newest.unwrap().saturating_add(Duration::from_millis(1))
+        );
+    }
+
+    // Nothing comes before the note, also when only the backup had it.
+    let start = alice().begin(&note(at(100), &rng), true, at(100));
+    let mut bob = bob();
+    bob.channel_opened(Path::Direct);
+    let (_, step) = send(&mut bob, "earlier", at(1), &rng);
+    let earlier = IncomingMsg::from_frame(&msgs(&step)[0], &DeviceId::new("BOBPHONE")).unwrap();
+    let mut alice = imported(Some(&early), &[&start], at(200));
+    let stored = alice.on_msg(earlier, Path::Direct, at(200));
+    assert_eq!(inserted(&stored)[0].timestamp, at(101));
+}
+
+/// The new phone deletes what the old one still had to.
+#[test]
+fn the_copies_of_what_the_user_took_back_come_with_a_backup() {
+    let rng = SeededRng::new(92);
+    let mut old = alice();
+    old.set_server_use(ServerUse::Everything);
+    let (record, step) = sent(&mut old, at(1), &rng);
+    let attempt = posts(&step)[0].1;
+    let posted = took(&mut old, attempt, at(2));
+    let recalled = take_back(&mut old, &record);
+    for ours in [None, Some(&recalled), Some(&posted)] {
+        let mut alice = imported(ours, &[&recalled], at(3));
+        assert_eq!(alice.owed_redaction(), Some(&copy(attempt)));
+        alice.redacted(&copy(attempt));
+        assert_eq!(alice.owed_redaction(), None, "once");
+    }
+    // This phone knows of the recall, and the backup of the copy.
+    let mut alice = imported(Some(&recalled), &[&posted], at(3));
+    alice.redacted(&copy(attempt));
+    assert_eq!(alice.owed_redaction(), None);
 }
 
 #[test]
