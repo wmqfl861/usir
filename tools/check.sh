@@ -16,8 +16,8 @@
 # CI runs everything. Left to CI because they download tools or take minutes:
 # the Redocly and json-schema-ref-parser review and the TypeScript and Dart
 # compile of the contracts pipeline, the website's check in a browser (web), the
-# dev environment's smoke test (tools/dev/env.sh up && tools/dev/env.sh smoke) and
-# the core library's tests against it (integration).
+# dev environment's smoke test (tools/dev/env.sh up && tools/dev/env.sh smoke),
+# the core library's tests against it (integration) and its build for Android.
 #
 # Each check_<pipeline> function mirrors .github/workflows/<pipeline>.yml. Keep
 # them in step when a workflow changes; tools/tests/test_check_scripts.py checks
@@ -176,6 +176,13 @@ check_core() {
   step "core clippy" bash -c \
     "cd core && cargo clippy --workspace --all-targets --all-features --locked -- -D warnings"
   step "core tests" bash -c "cd core && cargo test --workspace --locked"
+  step "core dependency rules" python3 tools/ci/core_deps.py
+  step "the licenses that the app shows" python3 app/licenses/notices.py --check
+  if have cargo-deny; then
+    step "core cargo-deny" bash -c "cd core && cargo deny --locked check"
+  else
+    skip "core cargo-deny" "cargo install cargo-deny --version 0.22.3 --locked"
+  fi
 }
 
 check_integration() {

@@ -523,4 +523,19 @@ class BackupLocalizationsEn extends BackupLocalizations {
 
   @override
   String get backupBringOver => 'From a backup file or from the server';
+
+  @override
+  String backupContactsTitle(String time) {
+    return 'Contacts and communities from U社, written down on $time.\nOpen a link on a phone with U社 to find them again.';
+  }
+
+  @override
+  String get backupContactsPeople => 'Contacts';
+
+  @override
+  String get backupContactsCommunities => 'Communities';
+
+  @override
+  String get backupContactsNobody =>
+      'You have no contacts yet and are in no community, so there is nothing to write down.';
 }

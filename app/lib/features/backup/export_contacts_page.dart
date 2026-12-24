@@ -31,6 +31,9 @@ class _ExportContactsPageState extends State<ExportContactsPage> {
   /// Whether the user has closed the system's dialog without saving.
   bool _notKept = false;
 
+  /// Whether there was nobody to write down.
+  bool _isEmpty = false;
+
   @override
   void dispose() {
     _export.dispose();
@@ -40,15 +43,25 @@ class _ExportContactsPageState extends State<ExportContactsPage> {
   Future<void> _go() async {
     final backup = CoreScope.of(context).backup();
     final system = SystemScope.of(context);
-    final name = BackupLocalizations.of(context)
-        .backupContactsName(fileDay(clock.now()));
-    setState(() => _notKept = false);
-    ContactsReport? report;
+    final texts = BackupLocalizations.of(context);
+    final now = clock.now();
+    final name = texts.backupContactsName(fileDay(now));
+    final words = ContactsWords(
+      title: texts.backupContactsTitle(fullTime(context, now)),
+      contacts: texts.backupContactsPeople,
+      communities: texts.backupContactsCommunities,
+    );
+    setState(() {
+      _notKept = false;
+      _isEmpty = false;
+    });
+    var report = const ContactsReport(contacts: 0, communities: 0);
     var isKept = false;
     final went = await _export.run(() async {
       final path = await system.newFile();
       try {
-        report = await backup.exportContacts(path: path);
+        report = await backup.exportContacts(path: path, words: words);
+        if (report.contacts + report.communities == 0) return;
         isKept = await system.keepFile(path, name: name);
       } finally {
         await system.deleteFile(path);
@@ -56,8 +69,9 @@ class _ExportContactsPageState extends State<ExportContactsPage> {
     });
     if (!mounted || !went) return;
     setState(() {
+      _isEmpty = report.contacts + report.communities == 0;
       _saved = isKept ? report : null;
-      _notKept = !isKept;
+      _notKept = !isKept && !_isEmpty;
     });
   }
 
@@ -97,6 +111,12 @@ class _ExportContactsPageState extends State<ExportContactsPage> {
                 saved.contacts,
                 saved.communities,
               ),
+              announce: true,
+            ),
+          if (_isEmpty)
+            NoticeCard(
+              tone: Tone.info,
+              text: texts.backupContactsNobody,
               announce: true,
             ),
           if (_notKept)

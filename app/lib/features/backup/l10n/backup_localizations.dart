@@ -905,6 +905,30 @@ abstract class BackupLocalizations {
   /// In zh, this message translates to:
   /// **'用备份文件，或者从服务器恢复'**
   String get backupBringOver;
+
+  /// First lines of the text file with the contacts and communities, below the heading of which each has a name and a link
+  ///
+  /// In zh, this message translates to:
+  /// **'{time} 从 U社 导出的联系人和社群。\n在装了 U社 的手机上点开链接，就能重新找到他们。'**
+  String backupContactsTitle(String time);
+
+  /// Heading above the contacts in the text file
+  ///
+  /// In zh, this message translates to:
+  /// **'联系人'**
+  String get backupContactsPeople;
+
+  /// Heading above the communities in the text file
+  ///
+  /// In zh, this message translates to:
+  /// **'社群'**
+  String get backupContactsCommunities;
+
+  /// In place of the text file, when it would be empty
+  ///
+  /// In zh, this message translates to:
+  /// **'你还没有联系人，也没有加入社群，没有可以写下来的。'**
+  String get backupContactsNobody;
 }
 
 class _BackupLocalizationsDelegate

@@ -322,6 +322,13 @@ impl RootMemory {
         self.chain.end()
     }
 
+    /// The current key of the accepted chain, when the master key accepted with
+    /// it for the account `user` is `master_key`.
+    pub(crate) fn current_key_with(&self, user: &UserId, master_key: &MasterKey) -> Option<[u8; 32]> {
+        self.account(user).filter(|known| known.master_key == *master_key)?;
+        key_bytes(&self.accepted().key)
+    }
+
     /// The accounts the root ID is known from when `user` is none of them.
     pub(crate) fn others_than(&self, user: &UserId) -> Vec<UserId> {
         match self.account(user) {

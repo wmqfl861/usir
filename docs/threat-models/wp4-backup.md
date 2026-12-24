@@ -1,7 +1,7 @@
 # WP4 威胁模型：备份文件
 
 - 负责方：wp4
-- 范围：备份文件 `usir-backup-v1` 的导出、打开、导入和只读打开。密钥身份的密钥文件是只有清单和种子两项的备份文件，下面说备份文件的地方都包括它。面对面迁移传的是同一份正文，导入的规则也一样；两台手机怎样互相认出来、旧手机上的六位数字和逐步的做法见 [wp4-migration.md](../protocol/wp4-migration.md)，它们的威胁在 [wp4-links.md](wp4-links.md) 的 T4 到 T7、T20 到 T23。
+- 范围：备份文件 `usir-backup-v1` 的导出、打开、导入和只读打开，和不加密的联系人和社群清单（T26、R9）。密钥身份的密钥文件是只有清单和种子两项的备份文件，下面说备份文件的地方都包括它。面对面迁移传的是同一份正文，导入的规则也一样；两台手机怎样互相认出来、旧手机上的六位数字和逐步的做法见 [wp4-migration.md](../protocol/wp4-migration.md)，它们的威胁在 [wp4-links.md](wp4-links.md) 的 T4 到 T7、T20 到 T23。
 - 依据：C7 的 [backup.md](../../contracts/formats/backup.md)、[identity.md](../../contracts/formats/identity.md)、[sealed-record.md](../../contracts/formats/sealed-record.md)；C2 的存档和各模块的导入（`core/usir-types/src/archive.rs`）；审核线程 2026-12-22 的两次评审：对草稿的（重要 2 条、一般 5 条、建议 12 条），连同它只照文字另写的一套读写程序和两个测试；对第二版的（2 处）。
 - 日期：2026-12-24
 
@@ -70,6 +70,7 @@ Rust 的测试在 `core/usir-security`：`tests/backup.rs` 用全部样例，`sr
 | T23 | 备份里的某条记忆写坏了，或者不是任何手机写得出的样子（根密钥推不出根 ID，账号不属于它），收进来以后每次核对都出错 | — | 写法和归属都查过才要，不对的只丢那一条，计入没有读出来的条数 | `a_memory_that_cannot_be_one_is_left_out`、`what_cannot_be_taken_is_counted` |
 | T24 | 文件里一处写得古怪，整份就看不成：会话列表或者会话的页面打不开，App 崩溃。比如一条消息的时间晚到写不成日期，社群的记录缺了一半 | E | 读不出来的只算少了那一处：名字没有就空着，会话和别的消息照样列出来；写不成日期的时间，那一行不收 | `core/usir-ffi/src/backup/tests.rs` 的 `no_record_keeps_the_conversations_from_the_user`，`core/usir-ffi/src/conversation/archived/tests.rs` 的 `no_message_keeps_the_others_from_the_user`（各 2000 份随机改过的内容）；`created-after-the-last-date`；Rust `a_line_with_a_field_that_is_not_right_is_no_row` |
 | T25 | 看过的文件留在手机上：别人的手机上打开看完，内容还在里面 | F | 读出来的内容放进一个单独的、加密的存档，密钥只在内存里，哪里也不存；页面关掉就删，App 被系统结束的，下次启动时删 | `core/usir-ffi/src/conversation/archived/tests.rs` 的 `an_archive_goes_with_the_last_page`，`core/usir-ffi/src/backup/tests.rs` 的 `a_task_that_is_stopped_leaves_nothing`、`what_an_open_file_left_behind_goes_with_the_next_start` |
+| T26 | 联系人和社群的清单（[contacts.md](../../contracts/formats/contacts.md)）说的和手机上的不一样：给自己起名字的人放进换行，名字下面就多出一个假的联系人；名字里改变文字方向的字符让旁边的链接看起来是另一个；清单把人引到对方早就换掉的、或者用户没有接受过的密钥上 | E、A | 名字去掉换行、别的控制字符和改变文字方向的字符，一个联系人一段，链接总在最后一行。名字本身可以是一条链接，看文本的程序会让它也点得动；它只能把人引到对方自己选的地方，和他把自己的链接换掉一样，所以不拦。链接里的主公钥是私聊登记的那一把，密钥身份的当前密钥只取用户接受过、绑定的就是这把主公钥的那份声明里的，对不上的只写账号 ID。不问服务器 | `core/usir-core/src/online/contacts.rs` 的 `a_name_does_not_make_another_contact`，`core/usir-core/src/online/tests/contacts.rs` 的 `the_contacts_and_communities_are_written_down`；Rust `a_kept_link_names_what_the_user_accepted` |
 
 ## 接受的剩余风险
 
@@ -81,3 +82,4 @@ Rust 的测试在 `core/usir-security`：`tests/backup.rs` 用全部样例，`sr
 - R6 更换密钥之前的备份里，聊天记录是真是假分不出来：拿着旧种子的人写得出一份。用户确认时写明这份备份是更换密钥之前导出的，导入之后里面的消息一直标成没有人担保是谁发的（T6）。
 - R7 解密之后的内容在内存里。种子、私钥、派生的密钥和 Argon2id 用过的内存用完清零；JSON 解析时和缓冲区变长时留下的旧副本清不掉。
 - R8 当面核对没有记下时间。这台手机上当面核对过的链，别的手机见过两条走向不同的更换（有一把密钥已经泄露），导入时不带过来，因为分不出哪个在先：它在核对之前的话，核对已经了结了。真是之后的，这台手机下次核对时按普通的更换请用户确认，不是直接警告。
+- R9 联系人和社群的清单不加密，拿到它的人看得出用户认识谁、在哪些社群里：需求要它不用 App 也读得出来。导出之前的页面写明。里面不写用户自己的账号 ID，也不写屏蔽了的、还没有回答的，和从社群的成员列表里请求、对方还没有接受的人。

@@ -16,7 +16,7 @@ import 'task.dart';
 part 'backup.freezed.dart';
 
 // These functions are ignored because they are not marked as `pub`: `new`, `not_yet`, `not_yet`, `not_yet`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<BackupApi>>
 abstract class BackupApi implements RustOpaqueInterface {
@@ -65,10 +65,22 @@ abstract class BackupApi implements RustOpaqueInterface {
   });
 
   /// Writes the user's contacts and communities to the new file `path` as
-  /// text that anyone can read, with a link for each. The file is not
-  /// encrypted, which the app says first. Works while the account can only
-  /// be read, as [`Self::export_backup`] does.
-  Future<ContactsReport> exportContacts({required String path});
+  /// text that anyone can read (`contracts/formats/contacts.md`), for the day
+  /// when the account or its server is gone: the name and a link of each,
+  /// between the `words` of the app. The file is not encrypted, which the app
+  /// says first. Asks no server, and works while the account can only be
+  /// read, as [`Self::export_backup`] does.
+  ///
+  /// A contact is whoever the user has a private chat with, or has asked for
+  /// one, and has not blocked. Whoever still waits for the user's answer is
+  /// none. Nor is a member of a community who has not accepted the user's
+  /// request, whose account ID the app does not show either.
+  ///
+  /// Fails with `USIR_CLIENT_NO_SESSION` when there is no account here.
+  Future<ContactsReport> exportContacts({
+    required String path,
+    required ContactsWords words,
+  });
 
   /// Opens the backup file or key file `path`, with or without an account
   /// on this phone. Nothing is taken from it yet. Takes about a second.
@@ -398,6 +410,38 @@ class ContactsReport {
       identical(this, other) ||
       other is ContactsReport &&
           runtimeType == other.runtimeType &&
+          contacts == other.contacts &&
+          communities == other.communities;
+}
+
+/// What the text of [`BackupApi::export_contacts`] says around the names and
+/// links, in the language that the app is in.
+class ContactsWords {
+  /// Comes first: what this is, when it was written, and what the links are
+  /// good for.
+  final String title;
+
+  /// The heading above the contacts.
+  final String contacts;
+
+  /// The heading above the communities.
+  final String communities;
+
+  const ContactsWords({
+    required this.title,
+    required this.contacts,
+    required this.communities,
+  });
+
+  @override
+  int get hashCode => title.hashCode ^ contacts.hashCode ^ communities.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ContactsWords &&
+          runtimeType == other.runtimeType &&
+          title == other.title &&
           contacts == other.contacts &&
           communities == other.communities;
 }

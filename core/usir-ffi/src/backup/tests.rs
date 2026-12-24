@@ -8,6 +8,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 use usir_core::SystemClock;
 use usir_security::backup::codes as backup_codes;
+use usir_security::links::Site;
 use usir_testkit::archive::MemoryArchive;
 use usir_testkit::platform::SeededRng;
 use usir_types::archive::{ConversationRecord, MessageRecord, Mutation};
@@ -329,6 +330,41 @@ async fn a_backup_with_a_key_logs_in() {
     let info = file.info();
     assert_eq!((info.origin, info.can_log_in), (BackupOrigin::Own, false));
     assert_eq!(new.origin_of(&path).await, BackupOrigin::Own);
+}
+
+/// What the user finds everybody again with, from another account.
+#[tokio::test]
+async fn the_contacts_are_written_between_the_words_of_the_app() {
+    let world = World::new();
+    let [alice, bob] = talk(&world).await;
+    let (community, _) = alice.creates_a_community().await;
+    let words = || ContactsWords {
+        title: "Written today\nOpen a link".to_owned(),
+        contacts: "Contacts".to_owned(),
+        communities: "Communities".to_owned(),
+    };
+    let path = alice.file("contacts.txt");
+    let written = alice.backup().export_contacts(path.clone(), words()).await;
+    let report = ContactsReport {
+        contacts: 1,
+        communities: 1,
+    };
+    assert_eq!(written, Ok(report));
+
+    let books = Site::OFFICIAL.community_link(&community.server_name, community.space_id.as_str());
+    let text = format!(
+        "usir-contacts-v1\n\nWritten today\nOpen a link\n\nContacts\n\nBob\n{}\n\nCommunities\n\n读书会\n{}\n",
+        bob.link().await,
+        books.unwrap()
+    );
+    assert_eq!(std::fs::read_to_string(path).unwrap(), text);
+
+    let nobody = world.phone().await;
+    let refused = nobody
+        .backup()
+        .export_contacts(nobody.file("contacts.txt"), words())
+        .await;
+    assert_eq!(refused.unwrap_err().code, codes::NO_SESSION);
 }
 
 #[tokio::test]

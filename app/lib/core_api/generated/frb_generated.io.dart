@@ -886,6 +886,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ContactRef dco_decode_box_autoadd_contact_ref(dynamic raw);
 
   @protected
+  ContactsWords dco_decode_box_autoadd_contacts_words(dynamic raw);
+
+  @protected
   DirectoryListing dco_decode_box_autoadd_directory_listing(dynamic raw);
 
   @protected
@@ -1159,6 +1162,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ContactsReport dco_decode_contacts_report(dynamic raw);
+
+  @protected
+  ContactsWords dco_decode_contacts_words(dynamic raw);
 
   @protected
   ConversationState dco_decode_conversation_state(dynamic raw);
@@ -2698,6 +2704,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ContactRef sse_decode_box_autoadd_contact_ref(SseDeserializer deserializer);
 
   @protected
+  ContactsWords sse_decode_box_autoadd_contacts_words(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   DirectoryListing sse_decode_box_autoadd_directory_listing(
     SseDeserializer deserializer,
   );
@@ -3029,6 +3040,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ContactsReport sse_decode_contacts_report(SseDeserializer deserializer);
+
+  @protected
+  ContactsWords sse_decode_contacts_words(SseDeserializer deserializer);
 
   @protected
   ConversationState sse_decode_conversation_state(SseDeserializer deserializer);
@@ -4880,6 +4894,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_contacts_words(
+    ContactsWords self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_directory_listing(
     DirectoryListing self,
     SseSerializer serializer,
@@ -5334,6 +5354,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     ContactsReport self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_contacts_words(ContactsWords self, SseSerializer serializer);
 
   @protected
   void sse_encode_conversation_state(
