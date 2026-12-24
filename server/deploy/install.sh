@@ -91,6 +91,8 @@ usage() {
   --delayed-events DUR    打开 Synapse 的定时发送（MSC4140），最长 DUR，比如 2d（数字后面可带 s/m/h/d/w/y）。
                           只给跑“推送到达”测量的测试服务器用，正式服务器不用；给空的值（""）就关掉，默认关
   --directory-url URL     社群目录的地址。给了才能在 App 里搜索社群、把社群上架
+  --admin-from LIST       网页后台只让这些地址打开，别的地址看不到它：IP 地址或者网段，用逗号分开，比如
+                          203.0.113.7,2001:db8:1::/48。默认不限制；给空的值（""）就去掉
   --from DIR|URL          从本机目录或网址取签名的清单和代码包，而不是 GitHub；签名照样核对。连不上
                           GitHub 的机器，在别处下载好拷过去就能装
   --ref REF               装没有签名的某一版：分支、标签或提交，会警告，只给开发和测试用。这两个选项
@@ -446,7 +448,7 @@ parse_args() {
         --site-domain | --site-google-client-id | --site-apple-client-id | \
         --push-domain | --push-app-id | --push-apns-key-file | \
         --push-apns-key-id | --push-apns-team-id | --push-endpoints | --push-contact | \
-        --operator-email | --update-check | --delayed-events)
+        --operator-email | --update-check | --delayed-events | --admin-from)
         [ $# -ge 2 ] || die "$1 后面要跟一个值" 2
         ARG[$1]=$2
         shift 2
@@ -552,6 +554,30 @@ valid_ipv4() {
   done
 }
 
+# An address or a range (203.0.113.0/24) as Caddy reads them: no leading zeros, no zone, and
+# no IPv4 address at the end of one of IPv6. In lower case.
+ip_range() {
+  local ip=${1%%/*} bits=1 count=0 part
+  local -a parts
+  if [[ $1 == */* ]]; then
+    bits=${1#*/}
+    [[ $bits =~ ^[1-9][0-9]{0,2}$ ]] || return 1
+  fi
+  if valid_ipv4 "$ip"; then
+    [[ .$ip != *.0[0-9]* ]] && [ "$bits" -le 32 ]
+    return
+  fi
+  # Eight groups, or up to seven and one "::" for all that are left out.
+  [[ $ip =~ ^(::|[0-9a-f])[0-9a-f:]*$ && $ip =~ (::|[0-9a-f])$ && $ip == *:* ]] || return 1
+  [[ $ip != *:::* && $ip != *::*::* ]] || return 1
+  IFS=: read -r -a parts <<<"$ip"
+  for part in "${parts[@]}"; do
+    [ "${#part}" -le 4 ] || return 1
+    [ -z "$part" ] || count=$((count + 1))
+  done
+  if [[ $ip == *::* ]]; then [ "$count" -le 7 ]; else [ "$count" = 8 ]; fi && [ "$bits" -le 128 ]
+}
+
 # A host name with a dot in it, in lower case.
 domain_name() {
   [ "${#1}" -le 253 ] &&
@@ -620,6 +646,7 @@ load_settings() {
     die "读不到 --smtp-password-file：$SMTP_PASSWORD_FILE" 2
   fi
   load_update_settings
+  load_admin_from
   load_official_settings
   load_push_settings
   load_directory_settings
@@ -644,6 +671,23 @@ load_update_settings() {
       die "--operator-email 要有发邮件的服务器（--smtp-host），也不能关掉 --update-check" 2
     OPERATOR_EMAIL=""
   fi
+}
+
+# Who may open the back end, for the ingress proxy (admin_from in the Caddyfile): its
+# addresses and ranges, separated by spaces, as it takes them. None: everybody. An empty
+# value given now removes what was set before.
+load_admin_from() {
+  local range
+  local -a ranges
+  ADMIN_FROM=$(pick --admin-from USIR_ADMIN_FROM)
+  ADMIN_FROM=${ADMIN_FROM,,}
+  read -r -a ranges <<<"${ADMIN_FROM//[,$'\n\t']/ }"
+  [ "${#ranges[@]}" -le 50 ] || die "--admin-from 最多写 50 个，改成写网段" 2
+  for range in "${ranges[@]}"; do
+    ip_range "$range" ||
+      die "--admin-from 要是 IP 地址或者网段，用逗号分开，比如 203.0.113.7,2001:db8:1::/48：$range" 2
+  done
+  ADMIN_FROM="${ranges[*]}"
 }
 
 # An https URL with a host name, a port and a path at most. No secret belongs in
@@ -1288,7 +1332,7 @@ RESTORE_MARK=.restore-unfinished
 # and the images and version (USIR_SYNAPSE_IMAGE, USIR_DIRECTORY_IMAGE, USIR_SITE_IMAGE,
 # USIR_REVISION), which this run builds and writes anew: until write_env, a docker compose
 # run by hand in the home finds no image to start, rather than one the backup names.
-RESTORED_SETTINGS="DOMAIN TLS SMTP_HOST SMTP_PORT SMTP_SECURITY SMTP_USER MAIL_FROM OPERATOR_EMAIL UPDATE_CHECK DELAYED_EVENTS GOOGLE_CLIENT_IDS APPLE_CLIENT_IDS SMS_URL SMS_SIGNATURE DIRECTORY_URL DIRECTORY_DOMAIN DIRECTORY_ADMIN SITE_DOMAIN SITE_GOOGLE_CLIENT_ID SITE_APPLE_CLIENT_ID PUSH_DOMAIN PUSH_APP_ID PUSH_ENDPOINTS PUSH_CONTACT PUSH_APNS_KEY_ID PUSH_APNS_TEAM_ID PUSH_VAPID_KEY EVIDENCE_KEY BACKUP_KEY"
+RESTORED_SETTINGS="DOMAIN TLS SMTP_HOST SMTP_PORT SMTP_SECURITY SMTP_USER MAIL_FROM OPERATOR_EMAIL UPDATE_CHECK DELAYED_EVENTS ADMIN_FROM GOOGLE_CLIENT_IDS APPLE_CLIENT_IDS SMS_URL SMS_SIGNATURE DIRECTORY_URL DIRECTORY_DOMAIN DIRECTORY_ADMIN SITE_DOMAIN SITE_GOOGLE_CLIENT_ID SITE_APPLE_CLIENT_ID PUSH_DOMAIN PUSH_APP_ID PUSH_ENDPOINTS PUSH_CONTACT PUSH_APNS_KEY_ID PUSH_APNS_TEAM_ID PUSH_VAPID_KEY EVIDENCE_KEY BACKUP_KEY"
 
 # --restore goes into an empty --home only (a new disk's lost+found aside), or
 # into one that a restore left half done, which clear_unfinished_restore then
@@ -1857,6 +1901,7 @@ write_env() {
     printf "USIR_OPERATOR_EMAIL='%s'\n" "$OPERATOR_EMAIL"
     printf "USIR_UPDATE_CHECK='%s'\n" "$UPDATE_CHECK"
     printf "USIR_DELAYED_EVENTS='%s'\n" "$DELAYED_EVENTS"
+    printf "USIR_ADMIN_FROM='%s'\n" "$ADMIN_FROM"
     printf "USIR_GOOGLE_CLIENT_IDS='%s'\n" "$GOOGLE_CLIENT_IDS"
     printf "USIR_APPLE_CLIENT_IDS='%s'\n" "$APPLE_CLIENT_IDS"
     printf "USIR_SMS_URL='%s'\n" "$SMS_URL"
@@ -2244,6 +2289,9 @@ summary() {
   fi
   echo
   echo "后台：https://$DOMAIN/admin/。登录链接用 usir-admin link --name <你的名字> 签发，一次有效"
+  if [ -n "$ADMIN_FROM" ]; then
+    echo "  只有这些地址打得开：$ADMIN_FROM。换掉或者去掉：sudo usir-admin upgrade --admin-from <地址>，去掉就给空的值"
+  fi
   echo "管理：usir-admin invite create | list | revoke，usir-admin config get | set（usir-admin --help）"
   echo "自检：$HOME_DIR/bin/selfcheck。升级：sudo usir-admin upgrade，版本变了会先备份到 $HOME_DIR/backups/before-upgrade"
   # shellcheck disable=SC1111 # Chinese quotation marks in the text

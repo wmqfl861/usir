@@ -216,8 +216,13 @@ String _mark(JoinMode mode) => mode == JoinMode.open ? '任何人可加入，内
 Future<void> _tap(WidgetTester tester, String key) =>
     tapWhenFound(tester, find.byKey(Key(key)));
 
-Future<void> _type(WidgetTester tester, String key, String text) =>
-    typeWhenFound(tester, find.byKey(Key(key)), text);
+/// Types [text] and closes the keyboard: that of a slow phone may come up any
+/// time later, and takes away the room for what is at the end of the page.
+Future<void> _type(WidgetTester tester, String key, String text) async {
+  await typeWhenFound(tester, find.byKey(Key(key)), text);
+  FocusManager.instance.primaryFocus?.unfocus();
+  await tester.pump();
+}
 
 /// Taps what is at the end of a long page, which builds it only once that
 /// comes near; [on] is a text at its beginning.

@@ -97,8 +97,10 @@ enum EvidenceResult {
   /// The server does not have it (any more): the same.
   notFound,
 
-  /// It went from phone to phone and no server has it. They read what the
-  /// user's phone says, and are told that nobody else can confirm it.
+  /// Nobody but this phone can say what it said: it went from phone to
+  /// phone, the server has deleted it since, or the phone does not have its
+  /// key any more. They read what the user's phone says, and are told that
+  /// nobody else can confirm it. Only in private chats.
   unverified,
 }
 
@@ -402,16 +404,16 @@ class ReportPerson {
   /// The account: only for the owner and admins.
   final String? userId;
 
-  /// The nickname in the community, if this phone knows it.
+  /// The nickname in the community, if this phone knows it. It stays when
+  /// they leave, and so does the picture.
   final String? displayName;
 
   /// The picture, an `mxc://` URI, for fetching the picture only.
   final String? avatar;
 
   /// The role; `None` for somebody who is no longer in the community.
-  /// Without a login it is `None` for ordinary members as well, and there
-  /// is no nickname: the phone keeps only the owner, the admins and the
-  /// user.
+  /// Without a login it is `None` for ordinary members as well: the phone
+  /// keeps only who runs the community.
   final CommunityRole? role;
 
   const ReportPerson({

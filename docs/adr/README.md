@@ -42,3 +42,4 @@
 | [0029](0029-modules-follow-the-login.md) | 私聊、社群和身份跟着登录走：登录了拼起来，登录结束就停，页面不用管换没换账号 | 提议 |
 | [0030](0030-async-trait-macro.md) | 核心库的异步接口用自己写的宏，编译快几倍 | 提议 |
 | [0031](0031-verifying-with-the-old-phone.md) | 旧手机验证：密码学用 SDK 的，每一步自己带着走 | 提议 |
+| [0032](0032-updates-of-the-website-app.md) | 官网版的安卓 App 自己检查和安装更新：一个编译开关，商店版里没有这段代码 | 提议 |

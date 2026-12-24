@@ -6,6 +6,7 @@ use std::pin::pin;
 
 use usir_community::Update;
 use usir_community::view::Hint;
+use usir_types::clock::timeout;
 use usir_types::{CommunityRef, RoomId};
 
 use super::modules::{SECOND, TENTH, in_time, takes};
@@ -69,6 +70,44 @@ async fn a_call_waits_for_those_who_show_it() {
     let _slow = communities.updates();
     let ((), time) = takes(&world, TENTH, show()).await;
     assert!((SECOND..2 * SECOND).contains(&time), "{time:?}");
+}
+
+/// The archive has only some of the members. The app shows the others as
+/// well when it opens where there is no network, and says so to whoever looks
+/// already.
+#[tokio::test]
+async fn everybody_has_a_name_without_a_network() {
+    let world = World::new();
+    let app = App::set_up(&world, ALICE).await;
+    let bob = App::set_up(&world, BOB).await;
+    let community = app.create_community().await;
+    let user = bob.login().device.matrix.session().unwrap().user_id;
+    world.server.matrix().set_global_name(&user, Some("Bob")).unwrap();
+    let theirs = bob.modules().await.communities;
+    theirs.engine().await.join(community.clone()).await.unwrap();
+    let names = async |app: &App| {
+        let engine = app.modules().await.communities.engine().await;
+        let members = engine.members(&community.space_id).unwrap_or_default();
+        members
+            .into_iter()
+            .filter_map(|member| member.display_name)
+            .collect::<Vec<_>>()
+    };
+    in_time(&world, || async { names(&app).await == ["Bob"] }).await;
+
+    let phone = app.close().await;
+    world.server.set_reachable(false);
+    let app = App::open(&world, phone).await;
+    app.host.set_network(NetworkState::Offline);
+    let mut updates = app.modules().await.communities.updates();
+    let shown = async {
+        while names(&app).await != ["Bob"] {
+            let updates = updates.next().await.unwrap();
+            assert!(updates.contains(&changed(community.space_id.as_str())));
+        }
+    };
+    let (shown, _) = takes(&world, TENTH, timeout(&world.clock, 10 * SECOND, shown)).await;
+    shown.unwrap();
 }
 
 /// While the user looks at a community of another server, the app says when

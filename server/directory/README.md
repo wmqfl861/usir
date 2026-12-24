@@ -102,6 +102,7 @@
 | `GET /admin/v1/session` | 核对断言，把读到的断言答回去 | 不记 |
 | `GET /admin/v1/listings`、`GET /admin/v1/review_queue` | 目录知道的社群，等待审核的社群；状态最近变过的在前，每页 50 条。前一个可以按状态筛选，也可以用 `find` 找：名称里有它的（不分大小写），或者服务器名、空间编号就是它的，下架的也找得到 | 不记 |
 | `PATCH /admin/v1/listings/{server_name}/{space_id}` | `listed: false` 下架并拒收它的提交；`listed: true` 恢复下架的（重新拉取）或通过审核的（只对当前的内容）；可以带备注 | `listing.remove`、`listing.restore`、`listing.approve`，只改了备注的是 `listing.note` |
+| `GET /admin/v1/waiting` | 等审核的社群和待处理的举报各有几条，最近的一条是什么时候来的。后台的概况页读它，不用把两个队列读一遍 | 不记 |
 | `GET`、`PUT /admin/v1/rejected_servers` | 拒收名单，整份替换。写法和服务器自己的屏蔽名单一样：服务器名不带端口，管这台服务器的所有端口；`*.` 加域名，管这个域名下面的所有服务器名，不管域名自己。拒收的服务器，社群和举报都不收 | 增删的每一项：`rejected_server.add`、`rejected_server.remove` |
 | `GET`、`PUT /admin/v1/keywords` | 过滤关键词，整份替换 | `keywords.set`，对象记条数 |
 | `GET`、`PUT /admin/v1/categories` | 兴趣分类：读出和公开的 `/v1/categories` 一样的内容，但不带缓存头（后台读不了不答跨域的 `/v1`）；整份替换，版本加一 | 读出不记；替换记 `categories.set`，对象记新的版本 |

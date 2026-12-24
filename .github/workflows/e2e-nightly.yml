@@ -478,7 +478,7 @@ jobs:
           path: |
             ~/.gradle/caches/modules-2
             ~/.gradle/wrapper/dists
-          key: gradle-${{ hashFiles('app/.flutter-version') }}-${{ hashFiles('app/pubspec.lock', 'app/**/*.gradle', 'app/**/*.gradle.kts', 'app/android/gradle/wrapper/gradle-wrapper.properties') }}
+          key: gradle-${{ hashFiles('app/.flutter-version') }}-${{ github.run_id }}
           restore-keys: gradle-${{ hashFiles('app/.flutter-version') }}-
       - name: Google's mirror of Maven Central for Gradle
         run: mkdir -p ~/.gradle/init.d && cp tools/ci/maven-mirror.init.gradle ~/.gradle/init.d/

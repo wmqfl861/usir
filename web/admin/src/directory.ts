@@ -131,6 +131,19 @@ export interface Page<T> {
   next_cursor?: string;
 }
 
+/** One of the directory's queues: how much is in it, and when the newest of it came there. */
+export interface WaitingQueue {
+  count: number;
+  newest_ts?: number;
+}
+
+/** What waits for an operator in the directory: communities to review, open reports. */
+export interface DirectoryWaiting {
+  v: 1;
+  review: WaitingQueue;
+  reports: WaitingQueue;
+}
+
 export interface StringList {
   v: 1;
   items: string[];

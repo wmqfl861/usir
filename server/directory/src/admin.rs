@@ -37,7 +37,7 @@ use crate::error::ApiError;
 use crate::error_codes;
 use crate::ids;
 use crate::signing::{self, SignatureError};
-use crate::store::{Entry, Operator, ReportRow, Status};
+use crate::store::{Entry, Operator, ReportRow, Status, Waiting};
 use crate::text;
 
 /// `ctx` of directory assertions (contracts/formats/signing.md).
@@ -471,6 +471,24 @@ pub async fn review_queue(
         .await?;
     let (rows, next) = page(rows, offset);
     Ok(page_body(rows.iter().map(entry_json).collect(), next))
+}
+
+fn waiting_json(waiting: Waiting) -> Value {
+    let mut out = json!({"count": waiting.count});
+    if let Some(ts) = waiting.newest_ts {
+        out["newest_ts"] = json!(ts);
+    }
+    out
+}
+
+/// `GET /admin/v1/waiting`: how much is in the two queues, without reading them.
+pub async fn waiting(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
+    let (review, reports) = state.store.waiting().await?;
+    Ok(Json(json!({
+        "v": 1,
+        "review": waiting_json(review),
+        "reports": waiting_json(reports),
+    })))
 }
 
 fn note_of(body: &Map<String, Value>) -> Result<Option<&str>, ApiError> {

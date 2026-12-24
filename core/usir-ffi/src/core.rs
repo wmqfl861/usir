@@ -5,7 +5,7 @@
 
 use std::future::ready;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::Arc;
 
 use futures::{Stream, StreamExt};
 use tokio::runtime::Handle;
@@ -19,6 +19,7 @@ use usir_types::{Clock, LifecycleState, NetworkState, SecretStore, ServerApi, Us
 use usir_update::{Installed, Updates};
 
 use crate::api::app::{AppConfig, HostServices, NetworkKind, Notice};
+use crate::communities::notices::notices;
 use crate::frb_generated::{SseEncode, StreamSink};
 use crate::measure::Measurements;
 use crate::session;
@@ -49,12 +50,6 @@ pub(crate) struct Core {
     /// Where everything runs. The functions of C1 that are not asynchronous
     /// are called from other threads.
     pub(crate) runtime: Handle,
-    state: Mutex<CoreState>,
-}
-
-struct CoreState {
-    notices: Vec<Notice>,
-    notice_sinks: Vec<StreamSink<Vec<Notice>>>,
 }
 
 /// Something that can stop anywhere, and does when this is dropped.
@@ -109,15 +104,7 @@ impl Core {
             phone_file,
             clock,
             runtime,
-            state: Mutex::new(CoreState {
-                notices: Vec::new(),
-                notice_sinks: Vec::new(),
-            }),
         })
-    }
-
-    fn lock(&self) -> MutexGuard<'_, CoreState> {
-        self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     /// The account on this phone, if any, logged in or not.
@@ -170,12 +157,10 @@ impl Core {
         self.runtime.spawn(session::follow(states, view, listener));
     }
 
-    /// Sends the current notices, then the whole list on every change.
+    /// Sends the current notices, then the whole list on every change. So far
+    /// they are those of the communities.
     pub(crate) fn subscribe_notices(&self, sink: StreamSink<Vec<Notice>>) {
-        let mut state = self.lock();
-        if sink.add(state.notices.clone()).is_ok() {
-            state.notice_sinks.push(sink);
-        }
+        self.forward(notices(self), sink);
     }
 
     pub(crate) fn set_foreground(&self, foreground: bool) {

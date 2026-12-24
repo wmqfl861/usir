@@ -77,20 +77,22 @@ pub enum Evidence {
         /// The messages, at least one.
         events: Vec<EventId>,
     },
-    /// Ones of a direct chat that went from device to device, at least one.
-    /// No server has them, so nobody but this account can say that they are
-    /// real, and the operators are told so.
+    /// Ones of a direct chat that this device can only tell about, at least
+    /// one: they went from device to device, the server has deleted them
+    /// since, or this device does not have their keys. Nobody but this
+    /// account can say that they are real, and the operators are told so.
     Direct(Vec<DirectMessage>),
 }
 
-/// A message that went from device to device, as this device has it.
+/// A message of a direct chat, as this device has it.
 #[derive(Clone, PartialEq, Eq)]
 pub struct DirectMessage {
     /// Whether the other account sent it, not this one.
     pub from_reported: bool,
     /// When.
     pub ts: Timestamp,
-    /// Its text, at most [`MAX_DIRECT_BODY`] characters.
+    /// Its text, at most [`MAX_DIRECT_BODY`] characters. Of a picture or a
+    /// file this is the name.
     pub body: String,
 }
 
@@ -139,7 +141,8 @@ pub enum EvidenceResult {
     Failed,
     /// It does not have the message, or not any more.
     NotFound,
-    /// Nobody can tell: the message went from device to device.
+    /// Nobody can tell: only the account says what it was
+    /// ([`Evidence::Direct`]).
     Unverified,
 }
 

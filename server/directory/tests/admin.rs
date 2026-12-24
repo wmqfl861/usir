@@ -47,6 +47,7 @@ fn routes(space_id: &str) -> Vec<(&'static str, String, Option<Value>)> {
             Some(json!({"v": 1, "state": "resolved"})),
         ),
         ("GET", "/admin/v1/review_queue".into(), None),
+        ("GET", "/admin/v1/waiting".into(), None),
         ("GET", "/admin/v1/keywords".into(), None),
         (
             "PUT",
@@ -1271,6 +1272,60 @@ async fn operators_work_through_the_report_queue() {
             pair("report.reopen", &second),
         ]
     );
+    dir.finish().await;
+}
+
+#[tokio::test]
+async fn what_waits_for_an_operator_is_counted() {
+    let (hs1, _hs2, dir, listed) = setup().await;
+    let waiting = async || {
+        let (status, got) = dir.admin("GET", "/admin/v1/waiting", None).await;
+        assert_eq!((status, got["v"].as_i64()), (200, Some(1)));
+        (got["review"].clone(), got["reports"].clone())
+    };
+    let nothing = json!({"count": 0});
+    assert_eq!(waiting().await, (nothing.clone(), nothing.clone()));
+
+    // A listed community that a new keyword holds back.
+    dir.clock.advance(1000);
+    let held_ts = dir.clock.now_ms();
+    let keyword = json!({"v": 1, "items": ["跑步"]});
+    dir.admin("PUT", "/admin/v1/keywords", Some(keyword)).await;
+    let held = json!({"count": 1, "newest_ts": held_ts});
+    assert_eq!(waiting().await, (held.clone(), nothing.clone()));
+
+    // Two reports, the second a minute after the first; then they are resolved, that one first.
+    let mut taken_ts = Vec::new();
+    for seed in 1..=2 {
+        dir.clock.advance(60_000);
+        let copy = handed_over(&report_id(seed), HS1, &listed, BOB);
+        hs1.offer(&report_id(seed), &token(seed), Answer::Json(copy));
+        dir.announce(HS1, &report_id(seed), &token(seed)).await;
+        dir.pick_up().await;
+        taken_ts.push(dir.clock.now_ms());
+    }
+    let (_, page) = dir.admin("GET", "/admin/v1/reports", None).await;
+    for (left, newest) in [(2, Some(taken_ts[1])), (1, Some(taken_ts[0])), (0, None)] {
+        let (review, reports) = waiting().await;
+        assert_eq!(review, held);
+        assert_eq!(
+            (reports["count"].as_i64(), reports["newest_ts"].as_i64()),
+            (Some(left), newest)
+        );
+        if left > 0 {
+            let at = usize::try_from(2 - left).expect("index");
+            let id = page["items"][at]["id"].as_str().expect("id");
+            let path = format!("/admin/v1/reports/{id}");
+            let resolved = json!({"v": 1, "state": "resolved"});
+            assert_eq!(dir.admin("PUT", &path, Some(resolved)).await.0, 200);
+        }
+    }
+
+    // Approved, it no longer waits.
+    let path = format!("/admin/v1/listings/{HS2}/{}", listed.id);
+    let approved = json!({"v": 1, "listed": true});
+    assert_eq!(dir.admin("PATCH", &path, Some(approved)).await.0, 200);
+    assert_eq!(waiting().await, (nothing.clone(), nothing));
     dir.finish().await;
 }
 

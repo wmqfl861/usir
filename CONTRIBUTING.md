@@ -75,15 +75,15 @@ U社首版由多条开发线程并行开发，每条线程负责一个工作包�
 | server | 改动 `server/` 或 `tools/dev/`（开发环境从源码构建目录服务和后台的网页，安装脚本还构建官网，所以改动 `server/directory/` 和 `web/` 也算），或模块的测试读的接口约定：`contracts/http/`、`contracts/events/`、`contracts/testvectors/`，或在装好的服务器上跑的两个检查（`tests/e2e/wp1/` 的 `backup_restore.sh` 和 `push_gateway.sh`） | Synapse 模块的 ruff 和 pytest；拉起开发环境跑冒烟测试；在新的 Ubuntu 机器上跑一键安装脚本 `server/deploy/install.sh`，和运营者一样从签好名的发布装（密钥是这一次临时生成的，`tools/release/trial_release.py`），装好且自检全部通过，再升级到下一版，改过的、别人签的和更旧的都要被拒绝（`tools/release/check_upgrade.sh`）；然后在这台服务器上跑 WP1 的两个检查：备份、从备份恢复和升级（`backup_restore.sh`），打开推送网关、经它发推送再去掉（`push_gateway.sh`） |
 | directory | 改动 `server/directory/`，或它编进去的常量和错误码、它读的签名测试向量 | 目录服务的 rustfmt、clippy 和连 PostgreSQL 的 cargo test；按 `server/directory/deny.toml` 跑 cargo-deny |
 | core | 改动 `core/`，或它的测试读的 `contracts/testvectors/` 和 `contracts/formats/bip39/` | rustfmt 和 clippy（含 `core/clippy.toml` 禁止的方法）；`cargo test`，含两套一致性测试；cargo-deny 和 `tools/ci/core_deps.py` 的依赖规则；Android 的交叉编译，和只在 Android 上编译的代码（`core/usir-platform`）的 clippy。PR 里只编手机的架构，模拟器的那种（x86_64）等合并到主干再编 |
-| integration | 改动 `core/`、Synapse 模块的代码（`server/synapse-modules/` 下的 `usir_synapse/` 和 `usir_synapse_dev/`）或开发环境（`tools/dev/`、`server/deploy/dev/`） | 核心库连开发环境的测试（`core/*/tests/devserver.rs`）：Matrix 一致性测试和密文检查、中继、对着服务器运营者的私聊测试、跨两台服务器的社群。它们认的是模块的行为，所以只改模块也要跑 |
+| integration | 改动 `core/`、Synapse 模块的代码（`server/synapse-modules/` 下的 `usir_synapse/` 和 `usir_synapse_dev/`）或开发环境（`tools/dev/`、`server/deploy/dev/`），或 App 对着它们走的场景（`app/test/scenarios/`） | 核心库连开发环境的测试（`core/*/tests/devserver.rs`）：Matrix 一致性测试和密文检查、中继、对着服务器运营者的私聊测试、跨两台服务器的社群。然后整个 App 用真实的核心库走两遍：一个人注册和使用（`tests/e2e/wp7/app.sh`），两个人在两台服务器上从注册走到私聊（`tests/e2e/wp8/app.sh`）。它们认的是模块的行为，所以只改模块也要跑 |
 | app | 改动 `app/`，或它运行的脚本。只改 `core/` 时不跑：这里的测试都对着 Mock 核心 | 格式和静态检查；重新生成的文案类与提交的一致，两种语言的文案一致，生成的 Dart 里没有 Mock 拦不住的调用，文案里的字都在截图测试的字体里；组件测试、截图比对和场景测试 |
 | bindings | 改动 `app/`、`core/`，或它运行的脚本 | App 和核心库合在一起：重新生成的绑定与提交的一致；场景测试对着本机编出的核心库再跑一遍（`app/test/host_core/`） |
-| licenses | 改动 App 的依赖：`app/pubspec.lock`、`app/android/`、`app/rust_builder/`、Flutter 的版本，或许可证名单 `app/licenses/` | Dart、CocoaPods 和 Gradle 依赖的许可证 |
+| licenses | 改动 App 的依赖：`app/pubspec.lock`、`app/android/`、`app/rust_builder/`、Flutter 的版本，或许可证名单 `app/licenses/` | Dart、CocoaPods 和 Gradle 依赖的许可证。安卓的商店版和官网版各查一遍：闭源的库只有商店版可以有，在 `app/licenses/gradle.yaml` 的 `closed` 一格里一个一个写上全名，官网版里有了就失败 |
 | font | 改动截图测试的字体 `app/test/fonts/` 或做字体的 `tools/fonts/` | 从固定的 Ubuntu 软件包重新做字体，和提交的比对 |
 | web | 改动 `web/`、`contracts/testvectors/links/`、`tests/e2e/wp10/browser/`，或官网的测试对照的文件（安装脚本、部署的说明、入口代理里官网的那一份） | 管理后台的网页（`web/admin/`）和官网（`web/site/`）各一个任务：先查 lockfile 里所有包的许可，再 `npm ci`（不运行安装脚本）、tsc 和 Biome、Vitest、构建。Node 的版本取各自的 `.nvmrc`。官网建好以后，在真的浏览器里跑 WP10 的 `tests/e2e/wp10/browser/site.mjs`（页面发出的请求、`/oidc` 的交还、`links/` 里网页的测试向量），不需要开发环境 |
 | tools | 改动 `tools/`、`OWNERS.yaml`、`.github/`、需求追踪表 `docs/trace/`，或者 App、核心库、目录和网页的依赖（锁文件和 `app/licenses/`） | CI 脚本和生成器的测试，需求追踪表的格式检查，依赖里没有第三方的统计和崩溃上报，actionlint |
 | release | 改动 `tools/release/`、它用的测试向量和常量、`server/deploy/install.sh`，或签好的清单 `server/deploy/signed-release.json` | 服务器的代码包谁来打都一样、不缺安装脚本用的文件；主干上签好的清单签名对、代码包就是那个提交打出来的，以前签过的每一版都认得它。项目方签名用的网页（`tools/release/sign.html`）在 Chrome 和 Firefox 里各走一遍：新建密钥、打开、签名，结果和测试向量一致，不发出任何请求 |
-| mobile-build | 合并到主干且改动了 `core/` 或 `app/`，每晚，或手动触发 | 在 Android 模拟器和 iOS 模拟器上跑核心库的自检和接 Mock 核心的冒烟测试。Android 上还让系统各做一次云备份和换机迁移，核对带不走 App 的文件（`tests/e2e/wp9/android_backup.sh`），打开测量 App 量一遍（`app/integration_test/measure_test.dart`），把界面要用的手机功能走一遍（点链接、存取文件、验证机主、扫码、录音这些，`tests/e2e/wp9/android_system.sh`；iOS 模拟器上能试的少一些，`tests/e2e/wp9/ios_system.sh`），让核心库连七台证书有好有坏的 HTTPS 服务器（`tests/e2e/wp9/android_https.sh`）。安装包编得慢，只在每晚和手动触发时编，改了打包的 PR 合并前在自己的分支上手动触发一次：Android 两种架构的发布包，核对里面有联网的权限和核心库按名字找的类（`app/android/check_release.sh`）；给测试者用的测量 App（附件 `measuring-app`，只有 arm64，签名是临时的）；iOS 模拟器的包和不签名的真机构建。主干上失败时建一条 issue |
+| mobile-build | 合并到主干且改动了 `core/` 或 `app/`，每晚，或手动触发 | 在 Android 模拟器和 iOS 模拟器上跑核心库的自检和接 Mock 核心的冒烟测试。Android 上还让系统各做一次云备份和换机迁移，核对带不走 App 的文件（`tests/e2e/wp9/android_backup.sh`），打开测量 App 量一遍（`app/integration_test/measure_test.dart`），把界面要用的手机功能走一遍（点链接、存取文件、验证机主、扫码、录音这些，`tests/e2e/wp9/android_system.sh`；iOS 模拟器上能试的少一些，`tests/e2e/wp9/ios_system.sh`），让核心库连七台证书有好有坏的 HTTPS 服务器（`tests/e2e/wp9/android_https.sh`），让官网版的 App 从旧的一版更新到新的一版（`tests/e2e/wp9/android_update.sh`）。安装包编得慢，只在每晚和手动触发时编，改了打包的 PR 合并前在自己的分支上手动触发一次：Android 两种架构的商店版和 arm64 的官网版，核对里面有联网的权限和核心库按名字找的类，只有官网版带着更新自己的那一份（`app/android/check_release.sh`）；给测试者用的测量 App（附件 `measuring-app`，只有 arm64，签名是临时的）；iOS 模拟器的包和不签名的真机构建。iPhone 怎样提醒新消息（`tests/e2e/wp9/ios_notice.sh`）也只在这时候试。主干上失败时建一条 issue |
 | e2e-nightly | 每晚 | 开发环境的冒烟测试，然后在同一个环境里跑 `tests/e2e/` 下各工作包的套件（目前有 WP1 的登录架构、短信验证码、Google 和 Apple 登录以及私聊的服务器端规则，WP2 的社群服务、WP10 的举报、举报的转交、目录、治理、服务器的屏蔽和与别的 Matrix 服务器的互通；换成配置基线的限速后，WP1 的批量批准和 WP10 在浏览器里的管理后台、目录页、治理页、设置页和官网注销页检查）；另外两个任务并行，一个跑 WP1 的 5000 人社群模拟（验证 14），约一个半小时，一个用一键安装脚本装一台服务器、在浏览器里打开它的后台。全部的套件见 [tests/e2e/README.md](tests/e2e/README.md)。失败时自动建一条 issue，由集成值守分诊 |
 | server-release | 合并到主干，且加了一版服务器或放进了签好的清单；另外每天一次 | 把那一版的代码包放进 GitHub 的 Release，建一条 issue 等签名，过了一天还没有签就每天在那里提醒；签好的那一版去掉“预发布”。失败时建一条 issue。项目方还没有密钥时什么也不做。之后怎样签，见 [tools/release/README.md](tools/release/README.md) |
 | advisories | 每天，或手动触发 | 查主干用的东西有没有新的安全漏洞，查出来就建一条 issue 给集成值守和负责方。锁定的 Rust 依赖按 `core/deny.toml` 和 `server/directory/deny.toml` 查公告库，同一条还没关就不再建。服务器上跑的 Synapse、PostgreSQL、Caddy、HAProxy、coturn、Valkey 和 Sygnal 用 `tools/ci/upstreams.py` 直接看它们的作者公布了什么。锁文件里的 npm 包和 Dart 包、`requirements*.txt` 里和 Synapse、Sygnal 两个镜像里的 Python 包，用 `tools/ci/advisories.py` 查 GitHub 的公告库，每个锁文件或镜像各建一条。后面这两种 issue 带标签 `security-update`，不受影响时写明理由关掉，同一条更新或公告不会再提醒 |
@@ -94,7 +94,7 @@ U社首版由多条开发线程并行开发，每条线程负责一个工作包�
 
 Maven Central 有时嫌 GitHub 的运行器问得太多，回答 `429 Too Many Requests`，缓存里还没有的库就下载不到，安卓编不过。所以运行 Gradle 的任务（mobile-build 的 android、licenses、e2e-nightly 的 app）先放好 `tools/ci/maven-mirror.init.gradle`：Gradle 先向谷歌的镜像要，镜像没有的照旧向 Maven Central 要。它只用在流水线里，不写进 App 的 Gradle 文件，因为国内连不上谷歌的地址。新加这样的任务也照做。
 
-编 Rust 的任务从缓存里最新的一份开始，里面只有第三方的库（`tools/ci/prune_cargo_target.py`）。只有主干写缓存，而且只在编了缓存里没有的库时才存下一份：全部缓存一共只能放 10 GB，存得勤了，会把别的挤掉。
+编 Rust 的任务从缓存里最新的一份开始，里面只有第三方的库（`tools/ci/prune_cargo_target.py`）。只有主干写缓存，而且只在编了缓存里没有的库时才存下一份：全部缓存一共只能放 10 GB，存得勤了，会把别的挤掉。安卓编译时 Gradle 下载的库也这样存（`tools/ci/gradle-downloads.sh`）。手机编译有测试失败时也存，不然直到下一次通过，每一轮都要重新编、重新下载。
 
 编社群目录的镜像要一分半钟，所以 integration 和 server 的 devserver 把编好的存进缓存（`USIR_DEV_DIRECTORY_IMAGE`，见 `tools/dev/env.sh`）。缓存的名字由编它用到的每一个文件算出来，改了哪一个都重新编；只有主干写这份缓存，每晚的测试照旧从源码编。以后编这个镜像要多用一个文件，`server/directory/Dockerfile.dockerignore` 和两个工作流里的名单一起改，漏了 `tools/tests/test_ci_workflow.py` 会报。
 
@@ -120,7 +120,7 @@ Maven Central 有时嫌 GitHub 的运行器问得太多，回答 `429 Too Many R
 - 每项技术验证写一份报告放在 `docs/verification/`，文件名以验证项的两位编号开头，例如 `08-local-archive.md`。报告写明做法、数据、结论和复现命令。结论只有两种：通过，或者改用需求文档写明的备选方案。
 - 第一阶段的验证原型可以放在 `core/spikes/wp<编号>/` 下直接调用 SDK，G1 时删除或并入正式模块。
 - 自研协议在实现的同时写公开文档，放在 `docs/protocol/`，文件名以 `wp<编号>-` 开头。
-- WP1、WP4、WP5 在第一阶段各写一份威胁模型，WP6 随后补一份社群的，WP10 在第四阶段补网页后台、治理、目录和官网的，放在 `docs/threat-models/`，文件名以 `wp<编号>-` 开头。
+- WP1、WP4、WP5 在第一阶段各写一份威胁模型，WP6 随后补一份社群的，WP9 补官网版 App 自己更新的，WP10 在第四阶段补网页后台、治理、目录和官网的，放在 `docs/threat-models/`，文件名以 `wp<编号>-` 开头。
 - `docs/trace/` 的需求追踪表把需求文档的每一条对应到工作包和测试。各工作包在第一阶段填自己牵头的行的测试一栏，G1 和 G3 各核对一次。格式、范围的取值和检查脚本 `tools/ci/trace_table.py` 的用法见 [docs/trace/README.md](docs/trace/README.md)。
 
 ## 安全、隐私和凭据
@@ -163,5 +163,6 @@ flutter test test/host_core                # 对着本机版的核心库
 - 对着真实核心库的测试放在 `app/test/host_core/`，打上 `@Tags(['host-core'])`，在 `setUpAll` 里调用 `loadHostCore()`。它显式打开 `core/target/debug/` 下的动态库，因为生成的代码默认去 `rust/target/release/` 找；环境变量 `USIR_FFI_LIBRARY` 可以指定别的文件。
 - `testWidgets` 跑在假的时钟里，真实核心库返回的 Future 和 Stream 不会自己完成。打开核心库放在 `tester.runAsync` 里，等界面变化用 `pumpUntilFound`，它在两帧之间让真实的时间走一会儿。辅助函数都在 `app/test/support/core_harness.dart`。
 - `app/test/scenarios/` 里的场景对着 Mock 核心和真实核心库各跑一遍，`integration_test/smoke_test.dart` 再在两个平台的模拟器上跑接 Mock 核心的那一遍，防止两者越走越远。新场景按同样的办法写，两边都调用它。
+- `integration_test/` 里的两个测试不要同时在同一个 `app/` 目录里跑。Flutter 把这一次要编的是哪一个写进 `build/` 下的一个文件，文件名是固定的，后写的盖掉先写的，结果两边跑的是同一个测试，还都显示通过。要同时跑，就各用一份目录，像 `.github/workflows/integration.yml` 那样。`test/` 里的测试不受影响。
 - 截图比对用 `app/test/support/page_goldens.dart`：`pageGolden` 把一个页面按中英文 × 浅色深色画进一张图，放在测试文件旁边的 `goldens/`，同时检查点按的大小、读屏的名称、文字的对比度，以及小屏幕加两倍字号时有没有溢出。测试放在和页面对应的目录，例如 `app/test/features/me/`；怎样写见 `app/README.md` 的“写一个页面”。文字用测试自带的字体画（`app/test/fonts/`，说明见那里的 README），只在 Linux 上生成和比对，因为别的系统画出来略有不同。改了页面就在 Linux 上对那个测试文件运行 `flutter test --update-goldens`，逐张看过新截图再提交。CI 上比对失败时，不同的截图和差异图在产物 `golden-failures` 里。
 - `app/test/checks/` 读 `app/lib/` 的源码：界面里不能有写死的文字，不能访问网络，`app/lib/design/` 不引用别的目录，新加的直接依赖要在那里写明理由。

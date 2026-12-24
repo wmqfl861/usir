@@ -1,0 +1,140 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! The people whose messages this device has: the archive keeps how each of
+//! them shows in the community, so that their messages have a name also when
+//! they are out of it, and where nobody can read the community, as on a phone
+//! that is not logged in.
+
+use super::*;
+
+/// The archive has a record for each of them, in the module of the engine
+/// ([`ARCHIVE_MODULE`]): keyed with this, the room ID of the space, `/` and
+/// the account. A backup or a new phone takes them along, like the messages.
+const PERSON_PREFIX: &str = "person/";
+
+/// The most characters of a name that are kept. The app gives nobody one of
+/// more than [`events::MAX_NAME`].
+const KEPT_NAME: usize = 256;
+
+/// The longest address of a picture that is kept, in bytes.
+const KEPT_AVATAR: usize = 512;
+
+/// How somebody shows in a community, or did when they were in it last. It
+/// has neither a name nor a picture until this device learns them.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct Person {
+    v: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    avatar: Option<String>,
+}
+
+impl Person {
+    fn new(member: Option<&SpaceMember>) -> Self {
+        let name = member.and_then(|member| member.display_name.as_ref());
+        let avatar = member.and_then(|member| member.avatar.as_ref());
+        Self {
+            v: RECORD_VERSION,
+            name: name.map(|name| name.chars().take(KEPT_NAME).collect()),
+            avatar: avatar.filter(|avatar| avatar.len() <= KEPT_AVATAR).cloned(),
+        }
+    }
+
+    fn is_known(&self) -> bool {
+        self.name.is_some() || self.avatar.is_some()
+    }
+}
+
+/// Puts `value` into the archive for `user`, or takes them out of it.
+pub(super) fn set_person(space: &RoomId, user: &UserId, value: Option<Vec<u8>>) -> Mutation {
+    Mutation::SetRecord {
+        module: ARCHIVE_MODULE.to_owned(),
+        key: format!("{PERSON_PREFIX}{space}/{user}"),
+        value,
+    }
+}
+
+/// Puts the people that `archive` has into their `communities`.
+pub(super) async fn read_people(archive: &dyn Archive, communities: &mut BTreeMap<RoomId, Followed>) -> Result<()> {
+    for (key, bytes) in archive.records(ARCHIVE_MODULE, PERSON_PREFIX).await? {
+        // The ID of a community's space has no `/`.
+        let whom = key.strip_prefix(PERSON_PREFIX).and_then(|key| key.split_once('/'));
+        let Some(((space, user), person)) = whom.zip(from_record::<Person>(&bytes)) else {
+            continue;
+        };
+        if let Some(f) = communities.get_mut(&RoomId::new(space)) {
+            f.people.insert(UserId::new(user), person);
+        }
+    }
+    Ok(())
+}
+
+impl Followed {
+    /// See [`Engine::sender`].
+    pub(super) fn sender(&self, user: &UserId, handle: String) -> view::Sender {
+        let mut sender = view::sender(&self.space, user, handle);
+        let kept = self.people.get(user).filter(|person| person.is_known());
+        if let Some(kept) = kept.filter(|_| sender.role.is_none()) {
+            sender.display_name.clone_from(&kept.name);
+            sender.avatar.clone_from(&kept.avatar);
+        }
+        sender
+    }
+
+    /// What the archive should have of `user`; `None` when it has that. What
+    /// counts is how somebody showed while they were in the community.
+    fn person(&self, user: &UserId) -> Option<Person> {
+        let kept = self.people.get(user);
+        let member = self.space.members.get(user);
+        let is_in = member.is_some_and(|member| member.membership == Membership::Join);
+        if !is_in && kept.is_some_and(Person::is_known) {
+            return None;
+        }
+        let person = Person::new(member);
+        (kept != Some(&person)).then_some(person)
+    }
+}
+
+impl Engine {
+    /// Has the archive keep how `people` show in a community. Whoever stores
+    /// messages of theirs calls this before: once it is through, the archive
+    /// has them, also those whom this device does not know yet. From then on
+    /// the engine keeps up with their names, and [`Self::sender`] gives the
+    /// last one when they are out. It waits for no server, and does nothing
+    /// for a community that the engine does not follow.
+    pub async fn keep_people(&self, space: &RoomId, people: &BTreeSet<UserId>) -> Result<()> {
+        // One after the other, so that the last one written is the latest.
+        let _turn = self.people_writes.lock().await;
+        let changed: BTreeMap<UserId, Person> = {
+            let inner = self.lock();
+            let Some(f) = inner.followed.get(space) else {
+                return Ok(());
+            };
+            let people = people.iter();
+            people
+                .filter_map(|user| Some((user.clone(), f.person(user)?)))
+                .collect()
+        };
+        if changed.is_empty() {
+            return Ok(());
+        }
+        let records = changed
+            .iter()
+            .map(|(user, person)| Ok(set_person(space, user, Some(to_record(person)?))));
+        let written = self.archive.commit(records.collect::<Result<_>>()?).await;
+        let mut inner = self.lock();
+        if written.is_err() {
+            inner.unsaved.insert(space.clone());
+        } else if let Some(f) = inner.followed.get_mut(space) {
+            f.people.extend(changed);
+        }
+        written.map(|_| ())
+    }
+
+    /// Whether the archive has `user` for their messages in `space`.
+    pub(super) fn is_kept(&self, space: &RoomId, user: &UserId) -> bool {
+        let inner = self.lock();
+        inner.followed.get(space).is_some_and(|f| f.people.contains_key(user))
+    }
+}

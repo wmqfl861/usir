@@ -23,7 +23,8 @@ use usir_store::SqlArchive;
 use usir_types::clock::timeout;
 use usir_types::matrix::{DeviceTarget, SyncItem};
 use usir_types::server_api::ServerInfo;
-use usir_types::signaling::SignalingConfig;
+use usir_types::signaling::{Signaling, SignalingConfig};
+use usir_types::transport::Connector;
 use usir_types::{Clock, DeviceId, Result, Timestamp, UserId};
 
 use super::communities::{self, Communities};
@@ -76,6 +77,10 @@ pub struct Modules {
     pub chats: Engine,
     /// The communities. They wait for that as well.
     pub communities: Communities,
+    /// Brings the direct chats what other phones say to get a channel.
+    pub signaling: Arc<dyn Signaling>,
+    /// Makes the channels of the direct chats.
+    pub connector: Arc<dyn Connector>,
     contact: watch::Sender<Contact>,
 }
 
@@ -137,7 +142,7 @@ impl AtWork {
 
         let host = Arc::new(work.host.clone());
         let signaling = MatrixSignaling::new(matrix.clone(), clock.clone(), SignalingConfig::default());
-        let signaling = Arc::new(signaling);
+        let signaling: Arc<dyn Signaling> = Arc::new(signaling);
         let relay = OwnRelay::new(login.server.clone(), &*host, clock.clone(), rng.clone());
         let this_phone = DeviceTarget {
             user_id: user_id.clone(),
@@ -150,6 +155,7 @@ impl AtWork {
             clock.clone(),
             rng.clone(),
         );
+        let connector: Arc<dyn Connector> = Arc::new(connector);
 
         let (server_says, server_info) = watch::channel(own_server::last_known(&archive).await);
         let delivery = delivery(server_info.borrow().as_ref());
@@ -165,8 +171,8 @@ impl AtWork {
             rng: rng.clone(),
             connectivity: host.clone(),
             lifecycle: host,
-            signaling,
-            connector: Arc::new(connector),
+            signaling: signaling.clone(),
+            connector: connector.clone(),
             has_relay: Arc::new(has_relay),
             delivery,
             link: LinkConfig::default(),
@@ -252,6 +258,8 @@ impl AtWork {
                 set_up,
                 chats,
                 communities,
+                signaling,
+                connector,
                 contact,
             },
         };

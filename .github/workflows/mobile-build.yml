@@ -13,17 +13,20 @@
 #   android  on an x86_64 emulator with KVM the self-check of the core
 #            library, the smoke test of the app on the mock core and the
 #            measuring app (app/integration_test/), and from tests/e2e/wp9/
-#            what Android's backups take of the app, a push while the app is
-#            not running, what the phone does for the app's pages, such as
-#            links, files and the camera, and requests to HTTPS servers with
-#            good and bad certificates. With the packages: those for release,
-#            for arm64-v8a and x86_64, a check that nothing was stripped from
-#            them that the core library needs, and the measuring app for
-#            arm64-v8a
+#            what Android's backups take of the app, how the phone hears of
+#            messages while the app is not running, what it does for the
+#            app's pages, such as links, files and the camera, requests to
+#            HTTPS servers with good and bad certificates, and the update that
+#            the app from the website brings itself. With the packages: those
+#            for the stores, for arm64-v8a and x86_64, a check that nothing
+#            was stripped from them that the core library needs, and for
+#            arm64-v8a the one for the website and the measuring app
 #   ios      the self-check, the smoke test and what the phone does for the
 #            app's pages on an Apple silicon simulator of the selected
 #            Xcode's iOS version (tools/ci/ios_simulator.py). With the
-#            packages: that for simulators, an unsigned release build for
+#            packages: how the phone tells of messages while the app is open,
+#            in the background and not running (tests/e2e/wp9/ios_notice.sh),
+#            the package for simulators, an unsigned release build for
 #            devices and the license check of its pods. GitHub is short of
 #            these machines at times and gives a job up that has waited 15
 #            minutes for one; ios-again then does the same steps
@@ -141,7 +144,7 @@ jobs:
           path: |
             ~/.gradle/caches/modules-2
             ~/.gradle/wrapper/dists
-          key: gradle-${{ hashFiles('app/.flutter-version') }}-${{ hashFiles('app/pubspec.lock', 'app/**/*.gradle', 'app/**/*.gradle.kts', 'app/android/gradle/wrapper/gradle-wrapper.properties') }}
+          key: gradle-${{ hashFiles('app/.flutter-version') }}-${{ github.run_id }}
           restore-keys: gradle-${{ hashFiles('app/.flutter-version') }}-
       - name: Google's mirror of Maven Central for Gradle
         run: mkdir -p ~/.gradle/init.d && cp tools/ci/maven-mirror.init.gradle ~/.gradle/init.d/
@@ -172,10 +175,14 @@ jobs:
       - name: what the phone does for the pages
         timeout-minutes: 45
         run: tests/e2e/wp9/android_system.sh emulator-5554 "$RUNNER_TEMP/system.log"
+      # The last two on the emulator: they add certificate authorities.
       - name: HTTPS test on the emulator
-        # The last one on the emulator: it adds certificate authorities.
         timeout-minutes: 45
         run: tests/e2e/wp9/android_https.sh emulator-5554 "$RUNNER_TEMP/https.log"
+      - name: update from the website on the emulator
+        # Builds the app twice, as the version before and the one after.
+        timeout-minutes: 30
+        run: tests/e2e/wp9/android_update.sh emulator-5554
       - name: test logs
         if: always()
         run: tools/ci/device-test-log.sh "${{ job.status }}" "$RUNNER_TEMP/selfcheck.log" "$RUNNER_TEMP/smoke.log" "$RUNNER_TEMP/measure.log" "$RUNNER_TEMP/system.log" "$RUNNER_TEMP/https.log"
@@ -229,6 +236,16 @@ jobs:
           name: android-packages
           path: app/build/app/outputs/flutter-apk/app-*-release.apk
           retention-days: 14
+      - name: package for the website
+        if: env.PACKAGES == 'true'
+        # It brings its own updates. Those for the stores may not, and the
+        # check above looks for that as well.
+        timeout-minutes: 15
+        run: |
+          start=$(date +%s)
+          (cd app && flutter build apk --release --target-platform android-arm64 --dart-define=USIR_WEBSITE=true)
+          echo "- package for the website (arm64-v8a): $(( $(date +%s) - start )) s" >> "$GITHUB_STEP_SUMMARY"
+          app/android/check_release.sh --website app/build/app/outputs/flutter-apk/app-release.apk
       - name: measuring app
         if: env.PACKAGES == 'true'
         # For the testers, so for real phones only. After the upload above: it
@@ -249,28 +266,22 @@ jobs:
           retention-days: 14
       - id: prune
         name: prune target
-        if: github.ref == 'refs/heads/main'
+        if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
         run: tools/ci/prune_cargo_target.py core/target
       - uses: actions/cache/save@v6
-        if: steps.prune.outputs.compiled == 'true'
+        if: ${{ !cancelled() && steps.prune.outputs.compiled == 'true' }}
         with:
           path: |
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             core/target
           key: ${{ steps.cache.outputs.cache-primary-key }}
-      - name: release the Gradle cache
-        if: github.ref == 'refs/heads/main' && env.PACKAGES == 'true' && steps.gradle.outputs.cache-hit != 'true'
-        # The daemon holds it open; its lock and clean-up files are not to be
-        # copied (Gradle user guide, "Dependency Caching"), and the unpacked
-        # Gradle does not need its archive.
-        run: |
-          app/android/gradlew --stop
-          rm -f ~/.gradle/caches/modules-2/*.lock ~/.gradle/caches/modules-2/gc.properties \
-            ~/.gradle/wrapper/dists/*/*/*.zip
-          du -sh ~/.gradle/caches/modules-2 ~/.gradle/wrapper/dists
+      - id: downloads
+        name: release the Gradle cache
+        if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
+        run: tools/ci/gradle-downloads.sh
       - uses: actions/cache/save@v6
-        if: github.ref == 'refs/heads/main' && env.PACKAGES == 'true' && steps.gradle.outputs.cache-hit != 'true'
+        if: ${{ !cancelled() && steps.downloads.outputs.new == 'true' }}
         with:
           path: |
             ~/.gradle/caches/modules-2
@@ -339,6 +350,14 @@ jobs:
         run: |
           unset OPENSSL_DIR OPENSSL_LIB_DIR OPENSSL_INCLUDE_DIR
           tests/e2e/wp9/ios_system.sh "$SIMULATOR" "$RUNNER_TEMP/system.log"
+      - name: notices on the simulator
+        # Not after every merge: it builds the app once more, and a program that taps on what
+        # the system shows.
+        if: env.PACKAGES == 'true'
+        timeout-minutes: 30
+        run: |
+          unset OPENSSL_DIR OPENSSL_LIB_DIR OPENSSL_INCLUDE_DIR
+          tests/e2e/wp9/ios_notice.sh "$SIMULATOR"
       - name: test logs
         if: always()
         run: tools/ci/device-test-log.sh "${{ job.status }}" "$RUNNER_TEMP/selfcheck.log" "$RUNNER_TEMP/smoke.log" "$RUNNER_TEMP/system.log"
@@ -406,10 +425,10 @@ jobs:
           retention-days: 14
       - id: prune
         name: prune target
-        if: github.ref == 'refs/heads/main'
+        if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
         run: tools/ci/prune_cargo_target.py core/target
       - uses: actions/cache/save@v6
-        if: steps.prune.outputs.compiled == 'true'
+        if: ${{ !cancelled() && steps.prune.outputs.compiled == 'true' }}
         with:
           path: |
             ~/.cargo/registry/index

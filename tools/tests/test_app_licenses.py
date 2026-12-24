@@ -156,6 +156,65 @@ dependencies:
     assert errors == ["dependency org.example:copyleft: LGPL-2.1-only"]
 
 
+def test_gradle_versions(tmp_path: Path, monkeypatch) -> None:
+    # The lines are as Gradle 9.5.0 prints them.
+    monkeypatch.setattr(app_licenses, "REPO_ROOT", tmp_path)
+    deps = tmp_path / "deps.txt"
+    write(deps, """
+------------------------------------------------------------
+Project ':app'
+------------------------------------------------------------
+
++--- com.example:a:1.0 (*)
+|    \\--- com.example:b:1.0 -> 1.1
++--- com.example:c -> 1.0
++--- com.example:d:{strictly [1.0,2.0[; prefer 1.5} -> 1.5
+|    +--- com.example:e:[1.0,2.0) -> 1.9
+|    \\--- com.example:f:1.0 -> org.example:g:2.0
++--- com.example:h:1.0 -> project :plugin
++--- project :plugin
++--- com.example:i:1.0 (c)
++--- com.example:j:1.0 -> 1.1 FAILED
+\\--- something else
+
+(c) - A dependency constraint, not a dependency.
+""")
+    listed = tmp_path / "gradle.yaml"
+    write(listed, 'dependencies: {"*": MIT}')
+    names = [f"com.example:{name}" for name in "abcdei"] + ["org.example:g"]
+    assert gradle(deps, listed) == (
+        [(name, "MIT") for name in names],
+        [
+            "Gradle did not get com.example:j:1.0 -> 1.1, nor what it brings along",
+            "cannot tell which library this is: something else",
+        ],
+    )
+
+
+def test_gradle_closed_parts(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(app_licenses, "REPO_ROOT", tmp_path)
+    deps = tmp_path / "deps.txt"
+    write(deps, """
++--- androidx.credentials:credentials:1.6.0
+\\--- com.example:closed:1.0
+     \\--- com.example:closed-too:1.0
+""")
+    listed = tmp_path / "gradle.yaml"
+    write(listed, """
+dependencies:
+  "androidx.*:*": Apache-2.0
+closed:
+  "com.example:closed": Closed
+""")
+    open_part = ("androidx.credentials:credentials", "Apache-2.0")
+    not_listed = "dependency com.example:closed-too is not in gradle.yaml; add it with its license"
+    assert gradle(deps, listed, store=True) == ([open_part, ("com.example:closed", "Closed")], [not_listed])
+    assert gradle(deps, listed) == (
+        [open_part],
+        [not_listed, "dependency com.example:closed is closed source: only the app of the stores may have it"],
+    )
+
+
 def test_the_repository_lists_parse() -> None:
     import yaml
 

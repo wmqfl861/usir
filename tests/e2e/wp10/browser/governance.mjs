@@ -33,18 +33,19 @@
 // first page names it as long as it can be given back; at the end its owner dissolves it. The
 // appeal period lasts a week at least, so before the deactivation the run ends it in hs1's
 // database. The page of the governance log then shows what the operator did.
-// Checks that the page talks only to hs1's admin API, without tokens, keeps nothing in
-// web storage, never violates its content security policy, and that hs1's log has none
-// of the operator's notes. Never prints tokens, links or cookies. USIR_E2E_CHROMIUM names
-// a Chromium to use instead of Playwright's own. Prints PASS or FAIL per check and ALL
-// PASS at the end; exits 1 on any failure.
+// Checks that the page talks only to hs1's admin API, without tokens (but for what the
+// overview asks the directory, which does not answer hs1's backend), keeps nothing in web
+// storage, never violates its content security policy, and that hs1's log has none of the
+// operator's notes. Never prints tokens, links or cookies. USIR_E2E_CHROMIUM names a
+// Chromium to use instead of Playwright's own. Prints PASS or FAIL per check and ALL PASS at
+// the end; exits 1 on any failure.
 
 import { createCipheriv, createHash, randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { chromium } from "playwright";
 import { registrar } from "./accounts.mjs";
 import { idle, recordRequests } from "./requests.mjs";
-import { devServer, newLink, openLink } from "./server.mjs";
+import { asksDirectory, devServer, newLink, openLink, saysStopped } from "./server.mjs";
 
 const server = devServer("hs1");
 const HS1 = server.origin;
@@ -353,8 +354,9 @@ try {
     // The browser reports every answer of 400 and up as an error. hs1 answers 404 for the
     // space made up for this run, which it does not know.
     const expected =
-      m.text().includes("a status of 404") &&
-      m.location().url === `${HS1}${ADMIN}/communities/${q(aheadSpace)}`;
+      saysStopped(m) ||
+      (m.text().includes("a status of 404") &&
+        m.location().url === `${HS1}${ADMIN}/communities/${q(aheadSpace)}`);
     if (m.type() === "error" && !expected) errors.push(m.text());
   });
   page.on("pageerror", (e) => errors.push(`pageerror ${e.message}`));
@@ -876,16 +878,17 @@ try {
 
   // -- what the page did not do ------------------------------------------------------
   await idle(page);
-  const elsewhere = requests.filter(
+  const own = requests.filter((r) => !asksDirectory(r));
+  const elsewhere = own.filter(
     (r) => r.origin !== HS1 || !(r.path.startsWith("/admin/") || r.path.startsWith(`${ADMIN}/`)),
   );
   check(
-    `the page talks only to hs1's admin API (${requests.length} requests)`,
+    `the page talks only to hs1's admin API (${own.length} requests)`,
     elsewhere.length === 0,
   );
   check(
     "no request carries a bearer token",
-    requests.every((r) => r.authorization === null),
+    own.every((r) => r.authorization === null),
   );
   check(
     "nothing is kept in web storage",

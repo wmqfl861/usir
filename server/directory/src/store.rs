@@ -183,10 +183,12 @@ fn entry_from_row(row: &PgRow) -> Result<Entry, sqlx::Error> {
 }
 
 /// Result of a submission.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SubmitResult {
-    /// The community will be pulled soon.
+    /// A worker will pull the community soon.
     Queued,
+    /// The caller, who asked for that, pulls it now.
+    Claimed(Claimed),
     /// An operator removed this community; it stays out until restored.
     Removed,
     /// The server is on the list of refused servers.
@@ -268,7 +270,7 @@ pub enum Due {
 }
 
 /// A claimed fetch.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Claimed {
     pub server_name: String,
     pub space_id: String,
@@ -375,13 +377,16 @@ impl Store {
         tx.commit().await
     }
 
-    /// Records a submission.
+    /// Records a submission. With `lease_ms` its fetch is claimed for the caller in the
+    /// same step, as by [`Store::claim_due`]: a worker that looks for submissions at that
+    /// moment cannot take it away.
     pub async fn submit(
         &self,
         server_name: &str,
         space_id: &str,
         now: i64,
         pending_limit: i64,
+        lease_ms: Option<i64>,
     ) -> Result<SubmitResult, sqlx::Error> {
         let mut tx = self.pool.begin().await?;
         if refused_until_commit(&mut tx, server_name).await? {
@@ -443,8 +448,24 @@ impl Store {
                 .await?;
             }
         }
+        let Some(lease_ms) = lease_ms else {
+            tx.commit().await?;
+            return Ok(SubmitResult::Queued);
+        };
+        let row = sqlx::query(
+            "UPDATE entries SET next_fetch_ts = $3 + $4 WHERE server_name = $1 AND space_id = $2 \
+             RETURNING server_name, space_id, status, attempts, unreachable_since_ts, approved_hash, \
+                 last_ok_ts",
+        )
+        .bind(server_name)
+        .bind(space_id)
+        .bind(now)
+        .bind(lease_ms)
+        .fetch_one(&mut *tx)
+        .await?;
+        let claimed = claimed_from_row(&row)?;
         tx.commit().await?;
-        Ok(SubmitResult::Queued)
+        Ok(SubmitResult::Claimed(claimed))
     }
 
     /// Claims up to `limit` due fetches of one group, the longest due first. A claim
@@ -474,34 +495,6 @@ impl Store {
         .fetch_all(&self.pool)
         .await?;
         rows.iter().map(claimed_from_row).collect()
-    }
-
-    /// Claims one community if its fetch is due, as [`Store::claim_due`]
-    /// does. `None` when it is not due or another worker holds it.
-    pub async fn claim_one(
-        &self,
-        server_name: &str,
-        space_id: &str,
-        now: i64,
-        lease_ms: i64,
-    ) -> Result<Option<Claimed>, sqlx::Error> {
-        let row = sqlx::query(
-            "UPDATE entries SET next_fetch_ts = $3 + $4 \
-             WHERE (server_name, space_id) IN ( \
-                 SELECT server_name, space_id FROM entries \
-                 WHERE server_name = $1 AND space_id = $2 \
-                   AND next_fetch_ts IS NOT NULL AND next_fetch_ts <= $3 \
-                 FOR UPDATE SKIP LOCKED) \
-             RETURNING server_name, space_id, status, attempts, unreachable_since_ts, approved_hash, \
-                 last_ok_ts",
-        )
-        .bind(server_name)
-        .bind(space_id)
-        .bind(now)
-        .bind(lease_ms)
-        .fetch_optional(&self.pool)
-        .await?;
-        row.as_ref().map(claimed_from_row).transpose()
     }
 
     /// Puts the due fetches of one server `pace_ms` apart, the longest due first. Those
@@ -731,6 +724,27 @@ impl Store {
         .await?;
         let rows: Result<Vec<ReportRow>, _> = rows.iter().map(report_from_row).collect();
         Ok((rows?, ids.len() < sizes.len()))
+    }
+
+    /// How much waits for an operator: the entries in review, and the open reports.
+    pub async fn waiting(&self) -> Result<(Waiting, Waiting), sqlx::Error> {
+        let row = sqlx::query(
+            "SELECT review.count AS review, review.newest AS review_ts, \
+                    reports.count AS reports, reports.newest AS reports_ts \
+             FROM (SELECT count(*), max(status_ts) AS newest FROM entries \
+                   WHERE status = 'review') AS review, \
+                  (SELECT count(*), max(received_ts) AS newest FROM reports \
+                   WHERE state = 'open') AS reports",
+        )
+        .fetch_one(&self.pool)
+        .await?;
+        let of = |count, newest| -> Result<Waiting, sqlx::Error> {
+            Ok(Waiting {
+                count: row.try_get(count)?,
+                newest_ts: row.try_get(newest)?,
+            })
+        };
+        Ok((of("review", "review_ts")?, of("reports", "reports_ts")?))
     }
 
     /// One report of the queue.
@@ -1244,6 +1258,14 @@ pub struct AdminAction {
     pub session_id: String,
     pub action: String,
     pub target: String,
+}
+
+/// How much is in a queue, and when the newest of it came there.
+#[derive(Debug, Clone, Copy)]
+pub struct Waiting {
+    pub count: i64,
+    /// None when there is nothing.
+    pub newest_ts: Option<i64>,
 }
 
 /// A report in the queue.
