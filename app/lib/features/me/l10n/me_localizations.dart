@@ -756,10 +756,10 @@ abstract class MeLocalizations {
   /// **'App 没有打开时，收不到提醒'**
   String get meNoticeNone;
 
-  /// Below that title, above the button meNoticeUseOwn, which an iPhone does not have. way: what the user has chosen; apple on an iPhone
+  /// Below that title, above the button meNoticeUseOwn, which an iPhone does not have. way: what the user has chosen, with Gone when the phone has it no more; apple on an iPhone
   ///
   /// In zh, this message translates to:
-  /// **'{way, select, google{Google 的推送现在用不了。可以换一种，或者让 App 自己保持连接，费电会多一些。} unifiedPush{手机上的分发应用没有给出地址，UnifiedPush 现在用不了。可以换一种，或者让 App 自己保持连接，费电会多一些。} apple{从这个网络连不上 Apple 的推送服务。换一个网络，再回到 App，它会再试一次。} other{Google 的推送和 UnifiedPush 现在都用不了。可以让 App 自己保持连接，费电会多一些。}}'**
+  /// **'{way, select, google{Google 的推送现在用不了。可以换一种，或者让 App 自己保持连接，费电会多一些。} googleGone{这台手机上已经没有 Google 服务，Google 的推送用不了。可以换一种，或者让 App 自己保持连接，费电会多一些。} unifiedPush{手机上的分发应用没有给出地址，UnifiedPush 现在用不了。可以换一种，或者让 App 自己保持连接，费电会多一些。} unifiedPushGone{手机上已经没有分发应用，UnifiedPush 用不了。可以换一种，或者让 App 自己保持连接，费电会多一些。} apple{从这个网络连不上 Apple 的推送服务。换一个网络，再回到 App，它会再试一次。} other{Google 的推送和 UnifiedPush 现在都用不了。可以让 App 自己保持连接，费电会多一些。}}'**
   String meNoticeNoService(String way);
 
   /// Below the title meNoticeNone, above the button meNoticeUseOwn; services is a list of hosts

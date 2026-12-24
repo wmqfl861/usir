@@ -409,7 +409,9 @@ class MeLocalizationsEn extends MeLocalizations {
   String meNoticeNoService(String way) {
     String _temp0 = intl.Intl.selectLogic(way, {
       'google': 'Google push does not work now. You can choose another way, or have the app stay connected, which uses more battery.',
+      'googleGone': 'This phone has no Google Play services any more, so Google push does not work. You can choose another way, or have the app stay connected, which uses more battery.',
       'unifiedPush': 'The distributor app on this phone gives out no address, so UnifiedPush does not work now. You can choose another way, or have the app stay connected, which uses more battery.',
+      'unifiedPushGone': 'This phone has no distributor app any more, so UnifiedPush does not work. You can choose another way, or have the app stay connected, which uses more battery.',
       'apple': 'The push service of Apple cannot be reached from this network. Change to another one and come back to the app, which then tries again.',
       'other': 'Neither Google push nor UnifiedPush works now. You can have the app stay connected, which uses more battery.',
     });

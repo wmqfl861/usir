@@ -46,6 +46,8 @@ class _NoticeProblemCardState extends State<NoticeProblemCard> {
   Widget build(BuildContext context) {
     final texts = MeLocalizations.of(context);
     final NoticeWays(:possible, :chosen) = widget.push.ways.value;
+    // The phone may have it no more, whatever the user chose.
+    final isGone = chosen != null && !possible.contains(chosen);
     return switch (widget.problem) {
       NoticeProblem.notAllowed => NoticeCard(
         tone: Tone.warning,
@@ -63,8 +65,10 @@ class _NoticeProblemCardState extends State<NoticeProblemCard> {
       ),
       NoticeProblem.noService => _noService(
         texts,
-        // An iPhone has nothing to choose from.
-        texts.meNoticeNoService(possible.isEmpty ? 'apple' : '${chosen?.name}'),
+        texts.meNoticeNoService(
+          // An iPhone has nothing to choose from.
+          possible.isEmpty ? 'apple' : '${chosen?.name}${isGone ? 'Gone' : ''}',
+        ),
       ),
       NoticeProblem.serviceNotSupported => _noService(
         texts,

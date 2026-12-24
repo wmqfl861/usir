@@ -187,6 +187,28 @@ void main() {
     expect(push.settingsOpened, 1);
   });
 
+  for (final (choice, text) in [
+    (NoticeWay.google, '这台手机上已经没有 Google 服务'),
+    (NoticeWay.unifiedPush, '手机上已经没有分发应用'),
+  ]) {
+    testWidgets('says that the phone has ${choice.name} no more', (
+      tester,
+    ) async {
+      final push = FakePush(
+        possible: [
+          for (final way in NoticeWay.values)
+            if (way != choice) way,
+        ],
+        chosen: choice,
+        problem: NoticeProblem.noService,
+      );
+      await show(tester, push);
+      expect(find.textContaining(text), findsOneWidget);
+      expect(find.textContaining('没有给出地址'), findsNothing);
+      expect(key('notifications.useOwn'), findsOneWidget);
+    });
+  }
+
   for (final (problem, choice, text) in [
     (NoticeProblem.noService, null, 'Google 的推送和 UnifiedPush 现在都用不了'),
     (NoticeProblem.noService, NoticeWay.google, 'Google 的推送现在用不了'),
