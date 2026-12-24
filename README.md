@@ -63,7 +63,7 @@ python3 tools/ci/owners.py who <路径>            # 某个文件归哪个工作
 
 要装的工具：
 
-- Rust：装好 [rustup](https://rustup.rs) 即可。`core/rust-toolchain.toml` 固定了 1.97.0、rustfmt、clippy 和手机的编译目标，第一次在 `core/` 里运行 `cargo` 时 rustup 会自动下载并校验。
+- Rust：装好 [rustup](https://rustup.rs) 即可。`core/rust-toolchain.toml` 固定了 1.100.1、rustfmt、clippy 和手机的编译目标，第一次在 `core/` 里运行 `cargo` 时 rustup 会自动下载并校验。
 - 系统软件包：C 编译器、`make`、`perl`、`pkg-config` 和 `libssl-dev`。SQLCipher 在 Linux 上链接系统的 libcrypto，aws-lc 和 SQLCipher 用 C 编译器编译，Android 上从源码编译 OpenSSL 要用 perl 和 make。Ubuntu 上是 `sudo apt-get install build-essential perl pkg-config libssl-dev`。
 - cargo-deny 0.22.3，检查依赖的许可证和安全公告：`cargo install cargo-deny --version 0.22.3 --locked`。
 

@@ -478,7 +478,8 @@ impl DeviceIdentity {
     pub(super) async fn offered(&self, user: &UserId) -> Result<Vec<BoundRecordKey>> {
         let bytes = self.archive.record(MODULE, &offered_record(user)).await?;
         let bytes = Zeroizing::new(bytes.unwrap_or_default());
-        let offered = bytes.chunks_exact(OFFER_BYTES).filter_map(|offer| {
+        let (offers, _) = bytes.as_chunks::<OFFER_BYTES>();
+        let offered = offers.iter().filter_map(|offer| {
             let (key, master_key) = offer.split_first_chunk()?;
             Some(BoundRecordKey {
                 key: RecordKey::from_bytes(key),
