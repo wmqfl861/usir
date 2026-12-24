@@ -56,7 +56,7 @@ use usir_types::matrix::codes;
 use usir_types::{DeviceId, ErrorKind, MasterKey, Result, RoomId, SecretBytes, UserId, UsirError};
 
 use super::conformance::KeyBackupVersion;
-use super::{Device, MEGOLM, Server, base64_unpadded, fake_public_key, unknown_token};
+use super::{Device, MEGOLM, Server, base64_unpadded, fake_public_key, not_found, unknown_token};
 
 const ALGORITHM: &str = "m.secret_storage.v1.aes-hmac-sha2";
 const PBKDF2: &str = "m.pbkdf2";
@@ -111,6 +111,15 @@ pub(super) struct KeyBackup {
 pub(super) struct BackupKey {
     version: u64,
     private_key: String,
+}
+
+/// The private keys that a device gives another one it has verified
+/// (`verification.rs`).
+pub(super) struct GivenKeys {
+    /// Master, self-signing, user-signing.
+    cross_signing: Vec<String>,
+    /// The key of the key backup, whichever version it belongs to.
+    backup: Option<String>,
 }
 
 /// The pause of a key rotation on a device, with what the real client
@@ -1273,6 +1282,42 @@ impl Server {
         Ok(())
     }
 
+    // -- the verification of a device ----------------------------------------------------
+
+    /// Fails unless `device` can ask the others for the account's private
+    /// keys.
+    pub(super) fn check_lacks_keys(&self, user: &UserId, device: &DeviceId) -> Result<()> {
+        self.check_not_paused(user, device)?;
+        if self.master_key(user).is_none() {
+            return Err(not_found("the account has no cross-signing identity"));
+        }
+        if self.shows_replaced(user, device) {
+            return Err(mismatch());
+        }
+        if self.held_cross_signing_keys(user, device).is_some() {
+            return Err(UsirError::invalid_input("this device has the private keys already"));
+        }
+        Ok(())
+    }
+
+    /// What `device` can give another one: nothing while it does not hold the
+    /// private keys of the account's identity, or a key rotation pauses it.
+    pub(super) fn keys_to_give(&self, user: &UserId, device: &DeviceId) -> Option<GivenKeys> {
+        self.check_not_paused(user, device).ok()?;
+        let held = self.own_device(user, device).ok()?.backup_key.as_ref();
+        Some(GivenKeys {
+            cross_signing: self.held_cross_signing_keys(user, device)?,
+            backup: held.map(|held| held.private_key.clone()),
+        })
+    }
+
+    /// `device` takes `keys`, which another one has given it.
+    pub(super) fn take_given_keys(&mut self, user: &UserId, device: &DeviceId, keys: &GivenKeys) -> Result<()> {
+        self.check_not_paused(user, device)?;
+        let taken = self.take_current(user, device, &keys.cross_signing, keys.backup.as_slice());
+        taken.map(|_| ())
+    }
+
     // -- a key rotation ---------------------------------------------------------------
 
     /// Whether a key rotation pauses `device`.
@@ -1280,7 +1325,7 @@ impl Server {
         self.own_device(user, device).is_ok_and(|device| device.pause.is_some())
     }
 
-    fn check_not_paused(&self, user: &UserId, device: &DeviceId) -> Result<()> {
+    pub(super) fn check_not_paused(&self, user: &UserId, device: &DeviceId) -> Result<()> {
         if self.is_paused(user, device) {
             return Err(under_way());
         }

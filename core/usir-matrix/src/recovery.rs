@@ -163,7 +163,7 @@ pub(crate) fn keys_missing() -> UsirError {
     )
 }
 
-fn mismatch() -> UsirError {
+pub(crate) fn mismatch() -> UsirError {
     UsirError::new(
         ErrorKind::Conflict,
         codes::CROSS_SIGNING_MISMATCH,
@@ -725,7 +725,7 @@ impl Recovery<'_> {
 
     /// The account's public cross-signing keys, as this device last fetched
     /// them.
-    async fn own_public_keys(&self) -> Result<Option<OwnUserIdentityData>> {
+    pub(crate) async fn own_public_keys(&self) -> Result<Option<OwnUserIdentityData>> {
         let identity = self
             .store
             .get_user_identity(&self.user)
@@ -847,7 +847,7 @@ impl Recovery<'_> {
     /// The account's identity, as this device last fetched it, unless this
     /// device knows that the account has replaced it: a server that shows it
     /// again would undo the reset.
-    async fn current_identity(&self) -> Result<Option<OwnUserIdentityData>> {
+    pub(crate) async fn current_identity(&self) -> Result<Option<OwnUserIdentityData>> {
         let public = self.own_public_keys().await?;
         let master_key = self.master_key().await?;
         let held = self.held_master_keys().await?;

@@ -44,8 +44,9 @@
 //! [`rotation`], those of the keys in a backup file in [`backup_file`],
 //! those of the rooms of a community in [`community`], those of the
 //! registrations and the rules for push in [`push`], those of nudges in
-//! [`nudges`], and those of a server that shows an identity from before a
-//! reset in [`replaced_identity`]. The
+//! [`nudges`], those of verifying a new device with an old one in
+//! [`verification`], and those of a server that shows an identity from before
+//! a reset in [`replaced_identity`]. The
 //! last ones and [`false_creations_are_found_out`] need a server that answers
 //! what the test wants ([`MatrixHarness::new_deceivable_account`]): the real
 //! client has one in front of Synapse, which neither takes earlier public
@@ -85,6 +86,7 @@ mod push;
 mod replaced_identity;
 mod rotation;
 mod syncs;
+mod verification;
 
 pub use backup_file::*;
 pub use community::*;
@@ -95,6 +97,7 @@ pub use push::*;
 pub use replaced_identity::*;
 pub use rotation::*;
 pub use syncs::*;
+pub use verification::*;
 
 /// One logged-in device of a test account.
 pub struct TestAccount {
@@ -402,6 +405,17 @@ macro_rules! matrix_conformance_tests {
             restores_take_an_earlier_version_only_while_the_current_one_is_empty,
             restores_take_earlier_message_indexes,
             restored_room_keys_count_as_unseen,
+            a_new_phone_gets_the_keys_from_the_old_one,
+            different_emoji_give_nothing_away,
+            verifications_can_be_ended_at_every_step,
+            phones_that_cannot_give_the_keys_are_not_asked,
+            requests_at_the_same_time_end_each_other,
+            another_request_takes_the_place_of_the_first,
+            a_phone_that_was_off_hears_of_the_request,
+            a_request_does_not_wait_forever,
+            a_pause_ends_a_verification,
+            recovering_ends_a_verification,
+            an_app_that_stops_loses_its_verification,
             the_ids_of_rooms_prove_their_creation,
             false_creations_are_found_out,
             only_members_of_the_space_get_room_keys,
@@ -3921,14 +3935,14 @@ async fn recovered_device(harness: &dyn MatrixHarness, account: &TestAccount, se
     device
 }
 
-/// Syncs `account` until it sees `device`, a new one of the same account,
-/// cross-signed: its next message, also one in a session that it has used
-/// before, then gives that device the room key from there on.
+/// Syncs `account` until it sees `device`, a new one of its own account or of
+/// another one, cross-signed: its next message, also one in a session that it
+/// has used before, then gives that device the room key from there on.
 async fn sees_signed(harness: &dyn MatrixHarness, account: &TestAccount, device: &TestAccount) {
     let device_id = device.device_id();
     for _ in 0..harness.max_syncs() {
         account.matrix.sync_once(harness.sync_timeout()).await.expect("sync");
-        let devices = account.matrix.devices(&account.user_id).await.expect("devices");
+        let devices = account.matrix.devices(&device.user_id).await.expect("devices");
         if devices
             .iter()
             .any(|d| d.device_id == device_id && d.signed_by.is_some())

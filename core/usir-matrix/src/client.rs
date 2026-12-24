@@ -65,6 +65,7 @@ use usir_types::matrix::{
 };
 use usir_types::push::{PushRule, PushRuleKind, Pusher};
 use usir_types::room_creation;
+use usir_types::verification::{DeviceVerification, VerificationRequest};
 use usir_types::{
     Clock, CryptoGateway, DeviceId, ErrorKind, EventId, MatrixGateway, PushRules, Pushers, Result, RoomCreation,
     RoomId, SecretBytes, Timestamp, UserId, UsirError,
@@ -83,6 +84,7 @@ use crate::room_keys;
 use crate::senders::{Timeline, stored_identity};
 use crate::store_version;
 use crate::stores::{HandedOut, KeyRuleCryptoStore, KeyRuleStateStore};
+use crate::verification::{self, SecretRequests, Verifier};
 use crate::{push_rules, pushers};
 
 /// How long a request may take, with its answer. That a connection is dead
@@ -213,7 +215,9 @@ pub struct MatrixClient {
     /// Whether a key rotation pauses this device.
     pause: Arc<RotationPause>,
     /// The identities of the account whose private keys it has held.
-    held: HeldIdentities,
+    held: Arc<HeldIdentities>,
+    /// The verifications of this device and others of the account.
+    verifier: Arc<Verifier>,
     /// New cross-signing keys that the server has not taken yet.
     pending_reset: AsyncMutex<Option<PendingReset>>,
     /// The sync that waits for the server.
@@ -245,6 +249,7 @@ impl MatrixClient {
         // with every upgrade).
         let mut base = BaseClient::new(stores.config, ThreadingSupport::Disabled, DmRoomDefinition::MatrixSpec);
         base.room_key_recipient_strategy = config.key_recipients.strategy();
+        let held = Arc::<HeldIdentities>::default();
         let waiting = Arc::<Waiting>::default();
         let client = Client::builder()
             .homeserver_url(&config.homeserver_url)
@@ -263,6 +268,17 @@ impl MatrixClient {
             .build()
             .await
             .map_err(|e| UsirError::internal(format!("open the matrix client: {e}")))?;
+        let verifier = Verifier {
+            client: client.clone(),
+            base: base.clone(),
+            store: Arc::clone(&stores.crypto),
+            handed_out: Arc::clone(&stores.handed_out),
+            pause: Arc::clone(&stores.pause),
+            held: Arc::clone(&held),
+            secret_requests: stores.secret_requests,
+            clock: config.clock.clone(),
+            state: verification::State::default(),
+        };
         Ok(Self {
             client,
             base,
@@ -281,7 +297,8 @@ impl MatrixClient {
             alerted: Mutex::new(HashSet::new()),
             outsiders: Mutex::default(),
             pause: stores.pause,
-            held: HeldIdentities::default(),
+            held,
+            verifier: Arc::new(verifier),
             pending_reset: AsyncMutex::new(None),
             waiting,
         })
@@ -1032,6 +1049,7 @@ struct Stores {
     /// The crypto store without its wrapper.
     crypto: Arc<DynCryptoStore>,
     handed_out: Arc<HandedOut>,
+    secret_requests: Arc<SecretRequests>,
     rules: Arc<KeyRules>,
     pause: Arc<RotationPause>,
 }
@@ -1054,6 +1072,7 @@ async fn open_stores(dir: &Path, key: &[u8; 32], history: &Arc<History>) -> Resu
     let pause = Arc::new(RotationPause::load(crypto.as_ref()).await?);
     let rules = Arc::new(KeyRules::new(Arc::clone(&pause)));
     let handed_out = Arc::new(HandedOut::default());
+    let secret_requests = Arc::new(SecretRequests::default());
     // The holder name the SDK's builder uses by default.
     let config = StoreConfig::new(CrossProcessLockConfig::multi_process("main"))
         .state_store(KeyRuleStateStore::new(Arc::clone(&state), Arc::clone(&rules)))
@@ -1064,6 +1083,7 @@ async fn open_stores(dir: &Path, key: &[u8; 32], history: &Arc<History>) -> Resu
             Arc::clone(history),
             Arc::clone(&pause),
             Arc::clone(&handed_out),
+            Arc::clone(&secret_requests),
         ))
         .event_cache_store(event_cache)
         .media_store(media);
@@ -1072,6 +1092,7 @@ async fn open_stores(dir: &Path, key: &[u8; 32], history: &Arc<History>) -> Resu
         state,
         crypto,
         handed_out,
+        secret_requests,
         rules,
         pause,
     })
@@ -1215,6 +1236,7 @@ impl MatrixGateway for MatrixClient {
             .collect();
         let compares = last.room_list.is_due(self.now());
         let answered = attempt.run(async {
+            self.verifier.send_what_waits().await;
             let unlisted = if compares {
                 self.unlisted_rooms(&followed).await
             } else {
@@ -1271,6 +1293,7 @@ impl MatrixGateway for MatrixClient {
             items.push(SyncItem::Gone { room_id });
         }
         last.room_list.synced(self.now(), unlisted.is_some());
+        self.verifier.advance(&response.to_device).await;
         items.extend(self.key_rule_alerts(&own_user).await?);
         self.subscribers()
             .retain(|subscriber| items.iter().all(|item| subscriber.unbounded_send(item.clone()).is_ok()));
@@ -2053,7 +2076,9 @@ impl CryptoGateway for MatrixClient {
     }
 
     async fn import_private_keys(&self, keys: &PrivateKeys) -> Result<RecoveryOutcome> {
-        self.recovery()?.import_private_keys(keys).await
+        let recovery = self.recovery()?;
+        let _stopped = self.verifier.stop().await;
+        recovery.import_private_keys(keys).await
     }
 
     async fn export_room_keys(&self) -> Result<BoxStream<'static, Value>> {
@@ -2107,7 +2132,9 @@ impl CryptoGateway for MatrixClient {
     }
 
     async fn recover(&self, secret: &RecoverySecret) -> Result<RecoveryOutcome> {
-        self.recovery()?.recover(secret).await
+        let recovery = self.recovery()?;
+        let _stopped = self.verifier.stop().await;
+        recovery.recover(secret).await
     }
 
     async fn change_recovery_secret(&self, current: &RecoverySecret, new: &RecoverySecret) -> Result<()> {
@@ -2154,6 +2181,7 @@ impl CryptoGateway for MatrixClient {
         let recovery = self.recovery()?;
         self.pause.begin(self.crypto_store.as_ref()).await?;
         self.answer_room_key_requests().await;
+        drop(self.verifier.stop().await);
         recovery.let_upload_end(self.clock.as_deref()).await;
         Ok(())
     }
@@ -2199,6 +2227,7 @@ impl CryptoGateway for MatrixClient {
 
     async fn submit_cross_signing_reset(&self) -> Result<CrossSigningReset> {
         self.own_user()?;
+        let _stopped = self.verifier.stop().await;
         let mut pending = self.pending_reset.lock().await;
         let new = pending.as_mut().ok_or_else(reset::not_started)?;
         let outcome = new.submit(&self.client).await?;
@@ -2210,6 +2239,7 @@ impl CryptoGateway for MatrixClient {
 
     async fn finish_cross_signing_reset(&self, credential: &ReauthCredential) -> Result<()> {
         self.own_user()?;
+        let _stopped = self.verifier.stop().await;
         let mut pending = self.pending_reset.lock().await;
         let new = pending.as_ref().ok_or_else(reset::not_started)?;
         new.finish(&self.client, credential).await?;
@@ -2233,6 +2263,22 @@ impl CryptoGateway for MatrixClient {
     async fn finish_key_rotation(&self, recovery: &RecoverySecret) -> Result<OldKeyBackups> {
         let synced = self.sync_token().await?.is_some();
         self.recovery()?.finish_rotation(recovery, synced).await
+    }
+
+    async fn request_verification(&self) -> Result<Arc<dyn DeviceVerification>> {
+        self.verifier.request().await
+    }
+
+    fn verification_requests(&self) -> BoxStream<'static, Vec<VerificationRequest>> {
+        self.verifier.requests()
+    }
+
+    async fn accept_verification(&self, id: &str) -> Result<Arc<dyn DeviceVerification>> {
+        self.verifier.accept(id).await
+    }
+
+    async fn decline_verification(&self, id: &str) -> Result<()> {
+        self.verifier.decline(id).await
     }
 }
 
