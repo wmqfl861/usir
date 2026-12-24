@@ -1,0 +1,50 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# A trial, not to be merged: how often `adb root` says that it failed though the shell
+# becomes root's, and whether the new become_root of tests/e2e/wp9/emulator.sh minds.
+
+name: try to become root
+
+on:
+  push:
+    branches: [claude/wp0-try-app-server-1798073064]
+
+permissions:
+  contents: read
+
+jobs:
+  root:
+    name: root
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        copy: [1, 2]
+    steps:
+      - uses: actions/checkout@v6
+      - run: tools/ci/runner-info.sh
+      - name: start the emulator
+        timeout-minutes: 20
+        run: tools/ci/android-emulator.sh start
+      - name: become root again and again
+        shell: bash
+        run: |
+          set -uo pipefail
+          serial=emulator-5554
+          . tests/e2e/wp9/emulator.sh
+          not_root() { local id; id=$(shell 'id -u' 2>/dev/null); [ -n "$id" ] && [ "$id" != 0 ]; }
+          back() { "$adb" -s "$serial" unroot >/dev/null 2>&1 || true; until_true 30 not_root || echo "TRY not back"; }
+          old=0 new=0
+          for i in $(seq 40); do
+            back
+            "$adb" -s "$serial" root >/dev/null 2>"$RUNNER_TEMP/said" || { old=$((old + 1)); echo "TRY old $i: $(cat "$RUNNER_TEMP/said")"; }
+            until_true 30 is_root || echo "TRY old $i: never root"
+          done
+          echo "TRY the old way failed $old of 40 times"
+          for i in $(seq 40); do
+            back
+            (become_root) || { new=$((new + 1)); echo "TRY new $i failed"; }
+            is_root || echo "TRY new $i: not root after all"
+          done
+          echo "TRY the new way failed $new of 40 times"
