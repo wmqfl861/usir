@@ -574,6 +574,39 @@ fn what_the_user_wrote_while_the_app_wrote_the_backup_waits_as_well() {
     }
 }
 
+/// The file has the chat and what became of its messages, but not which of
+/// them wait.
+#[test]
+fn a_chat_that_began_while_the_app_wrote_the_backup_comes_along() {
+    let mut world = World::new();
+    let [mut alice, bob, carol] = ["alice", "bob", "carol"].map(|name| world.phone(name));
+    let other = world.chat(&alice, &carol);
+    world.send(&carol, &other, "Hello").unwrap();
+    let chat = world.request(&alice, &bob);
+    world.sync(&alice);
+    let mut message = None;
+    let rows = backup_with(&mut world, &alice, "in/", |world| {
+        world.accept(&bob, &chat).unwrap();
+        world.sync(&alice);
+        world.set_online(&alice, false);
+        message = world.send(&alice, &chat, "Are you there?").ok();
+    });
+    let message = message.unwrap();
+    // This phone has finished with the message.
+    world.recall(&alice, &chat, &message).unwrap();
+    assert_eq!(world.messages(&alice, &chat), []);
+    world.import(&mut alice, &rows, ImportSource::File);
+    assert_eq!(world.progress(&alice, &chat), [FROM_BACKUP]);
+
+    let mut alice = world.blank_phone(alice, &[&bob, &carol]);
+    world.import(&mut alice, &rows, ImportSource::File);
+    world.sync_all(&[&alice, &bob, &alice]);
+    assert_eq!(world.progress(&alice, &chat), [FROM_BACKUP]);
+    world.send_now(&alice, &chat, &message).unwrap();
+    world.sync(&bob);
+    assert_eq!(world.messages(&bob, &chat), said(&[("alice", "Are you there?")]));
+}
+
 #[test]
 fn what_the_user_took_back_while_the_app_wrote_the_backup_stays_so() {
     for from in [ImportSource::File, ImportSource::OldPhone] {

@@ -26,7 +26,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use serde_json::json;
 use usir_types::archive::{
-    ArchiveRow, ConversationKind, ConversationRecord, ImportSource, ModuleImport, ModuleImported, Mutation, record_kind,
+    ArchiveRow, ConversationKind, ConversationRecord, ImportSource, ModuleImport, ModuleImported, Mutation,
 };
 use usir_types::{Archive, Clock, ConversationId, MessageId, Result, Timestamp, UserId};
 
@@ -134,9 +134,6 @@ impl Import<'_> {
 
     /// Takes in a record; `false` for one that this version does not know.
     async fn record(&mut self, key: String, value: Vec<u8>) -> Result<bool> {
-        if !record_kind(RECORD_MODULE, &key).is_some_and(|kind| kind.carried) {
-            return Ok(false);
-        }
         if let Some(chat) = Delivery::chat_of(&key) {
             return self.delivery(&chat, &value).await;
         }
@@ -263,12 +260,12 @@ impl Import<'_> {
         else {
             return Ok(None);
         };
-        let ours = self.archive.conversation(&theirs.id).await?;
         // One that the user deleted on this phone stays gone.
         let leaving = format!("{}{room}", Leaving::PREFIX);
-        if ours.is_none() && self.at(&leaving).await?.is_some() {
+        if self.at(&leaving).await?.is_some() {
             return Ok(None);
         }
+        let ours = self.archive.conversation(&theirs.id).await?;
         // A backup from before the account replaced its key says nothing
         // about whose a chat is.
         let is_bare = |record: &ConversationRecord| record.data == json!({});
