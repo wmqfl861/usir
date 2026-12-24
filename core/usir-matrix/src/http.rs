@@ -117,7 +117,7 @@ impl Waiting {
     pub(crate) fn begin(&self) -> Attempt<'_> {
         self.answered.store(false, Ordering::SeqCst);
         Attempt {
-            answered: &self.answered,
+            waiting: self,
             given_up: self.given_up.notified(),
         }
     }
@@ -127,6 +127,19 @@ impl Waiting {
         self.given_up.notify_waiters();
     }
 
+    /// Runs `sync`, a part of the one that has begun, to its end, or until
+    /// `end` comes before its answer: `None`.
+    pub(crate) async fn run_until<T>(&self, end: impl Future<Output = ()>, sync: impl Future<Output = T>) -> Option<T> {
+        // The end first: when it has come already, nothing is asked at all.
+        match select(pin!(end), pin!(sync)).await {
+            Either::Right((done, _)) => Some(done),
+            // Nobody else polls the sync: when it has not seen the answer by
+            // now, it has done nothing with it.
+            Either::Left(((), sync)) if self.answered.load(Ordering::SeqCst) => Some(sync.await),
+            Either::Left(_) => None,
+        }
+    }
+
     fn answer_comes(&self) {
         self.answered.store(true, Ordering::SeqCst);
     }
@@ -134,7 +147,7 @@ impl Waiting {
 
 /// A sync that [`Waiting`] knows of.
 pub(crate) struct Attempt<'a> {
-    answered: &'a AtomicBool,
+    waiting: &'a Waiting,
     given_up: Notified<'a>,
 }
 
@@ -142,13 +155,7 @@ impl Attempt<'_> {
     /// Runs `sync` to its end, or until it is given up before its answer
     /// comes: `None`.
     pub(crate) async fn run<T>(self, sync: impl Future<Output = T>) -> Option<T> {
-        match select(pin!(sync), pin!(self.given_up)).await {
-            Either::Left((done, _)) => Some(done),
-            // Nobody else polls the sync: when it has not seen the answer by
-            // now, it has done nothing with it.
-            Either::Right(((), sync)) if self.answered.load(Ordering::SeqCst) => Some(sync.await),
-            Either::Right(_) => None,
-        }
+        self.waiting.run_until(self.given_up, sync).await
     }
 }
 
