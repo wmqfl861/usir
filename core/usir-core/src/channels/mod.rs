@@ -291,7 +291,9 @@ impl Channels {
     /// is not among them is sent.
     pub fn outgoing(&self, room: &RoomId) -> BoxStream<'static, Vec<Outgoing>> {
         let _ = room;
-        stream::pending().boxed()
+        stream::once(std::future::ready(Vec::new()))
+            .chain(stream::pending())
+            .boxed()
     }
 }
 
