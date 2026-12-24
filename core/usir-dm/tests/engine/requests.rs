@@ -178,6 +178,24 @@ fn accepting_a_request_withdrawn_meanwhile_says_that_it_is_gone() {
     assert_eq!(bob.chats(), []);
 }
 
+/// Her account is gone, and with it everybody who could let Bob in. Nothing
+/// says so before he accepts.
+#[test]
+fn accepting_a_request_of_a_deleted_account_says_that_it_is_gone() {
+    let mut world = World::new();
+    let (alice, bob) = (world.phone("alice"), world.phone("bob"));
+    let chat = world.request(&alice, &bob);
+    let (client, room) = (alice.client(), room_of(&chat));
+    world.call(async move { client.leave(&room).await.unwrap() });
+    world.sync(&bob);
+    assert_eq!(bob.state(&chat), Some(ChatState::Incoming));
+    let error = world.accept(&bob, &chat).unwrap_err();
+    assert_eq!(error.code, client_codes::NOT_FOUND);
+    assert_eq!(bob.chats(), []);
+    let members = members(&mut world, &bob, &room_of(&chat));
+    assert!(members.contains(&(bob.user.clone(), Membership::Leave)));
+}
+
 #[test]
 fn a_chat_ends_when_one_side_deletes_it() {
     let mut world = World::new();

@@ -264,8 +264,8 @@ impl Core {
     /// not try again on its own.
     pub fn not_joined(&mut self, id: &ConversationId, error: &UsirError) {
         if is_not_invited(error) {
-            // The peer withdrew the request, or the server let the invitation
-            // go: there is nothing to accept any more.
+            // The peer withdrew the request or left the room, or the server
+            // let the invitation go: there is nothing to accept any more.
             self.leave(id);
         } else {
             self.not_accepted(id);
@@ -359,9 +359,9 @@ pub(super) fn peer_blocked() -> UsirError {
     )
 }
 
-/// The server's answer to joining a room without an invitation. Its own
-/// rules for direct chats have codes of their own.
+/// The server's answer to joining a room without an invitation, or one that
+/// nobody is in. Its own rules for direct chats have codes of their own.
 fn is_not_invited(error: &UsirError) -> bool {
-    use usir_types::error::codes::{M_FORBIDDEN, M_NOT_FOUND};
-    matches!(error.code.as_str(), M_FORBIDDEN | M_NOT_FOUND)
+    use usir_types::error::codes::M_FORBIDDEN;
+    error.code == M_FORBIDDEN || error.kind == ErrorKind::NotFound
 }

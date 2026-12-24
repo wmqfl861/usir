@@ -1039,11 +1039,14 @@ impl Server {
         }
     }
 
-    /// Fails as Synapse does when an account wants to get into a room that it
-    /// has deleted, by way of `via`. It asks the others among them, and says
-    /// the same whether they do not know the room either or do not answer.
-    fn not_deleted(&self, room: &RoomId, via: &[String]) -> Result<()> {
-        if !self.deleted_rooms.contains_key(room) {
+    /// Fails as Synapse does when an account wants to get into a room that
+    /// nobody is in any more, or that it has deleted, by way of `via`. It asks
+    /// the others among them, and says the same whether they do not know the
+    /// room either or do not answer.
+    fn not_deserted(&self, room: &RoomId, via: &[String]) -> Result<()> {
+        let is_in = |membership: &Membership| *membership == Membership::Join;
+        let has_one = |room: &Room| room.members.values().any(is_in);
+        if !self.deleted_rooms.contains_key(room) && self.rooms.get(room).is_none_or(has_one) {
             return Ok(());
         }
         if via.iter().all(|server| *server == self.name) {
@@ -3380,7 +3383,7 @@ impl MatrixGateway for FakeMatrixClient {
     async fn join(&self, room: &RoomId) -> Result<()> {
         let mut server = self.server.lock();
         let (me, device) = self.me(&server)?;
-        server.not_deleted(room, &[])?;
+        server.not_deserted(room, &[])?;
         if server.not_lost(room, &me).is_err() {
             return Err(no_server_in_room());
         }
@@ -3419,7 +3422,7 @@ impl MatrixGateway for FakeMatrixClient {
     async fn join_via(&self, room: &RoomId, via: &[String]) -> Result<()> {
         let mut server = self.server.lock();
         let (me, device) = self.me(&server)?;
-        server.not_deleted(room, via)?;
+        server.not_deserted(room, via)?;
         let lost = server.not_lost(room, &me).is_err();
         if lost && via.is_empty() {
             return Err(no_server_in_room());
@@ -3452,7 +3455,7 @@ impl MatrixGateway for FakeMatrixClient {
     async fn knock(&self, room: &RoomId, via: &[String], reason: Option<&str>) -> Result<()> {
         let mut server = self.server.lock();
         let (me, device) = self.me(&server)?;
-        server.not_deleted(room, via)?;
+        server.not_deserted(room, via)?;
         if let Some(Membership::Join | Membership::Invite | Membership::Ban) = server.membership(room, &me)? {
             return Err(forbidden(format!("{me} cannot knock on {room}")));
         }
