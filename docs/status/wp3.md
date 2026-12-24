@@ -5,7 +5,7 @@
 
 ## 做到哪一步
 
-频道里能发消息了，不丢也不重（PR #PRNUM）：先存进手机再发，断网、关掉 App、重新登录以后都接着来，服务器上每条只有一份。做法和理由见 [ADR 0033](../adr/0033-messages-of-channels.md) 第 17 到 23 条。
+频道里能发消息了，不丢也不重（PR #1284）：先存进手机再发，断网、关掉 App、重新登录以后都接着来，服务器上每条只有一份。做法和理由见 [ADR 0033](../adr/0033-messages-of-channels.md) 第 17 到 23 条。
 
 - 在 `core/usir-core/src/channels/`：`outgoing.rs` 一条一条地发，`queue.rs` 记着每条走到哪一步，`echoes.rs` 认出同步带回来的是自己的哪一条、排在哪里。失败以后隔多久再发，由 `core/usir-core/src/online/channels.rs` 定。
 - 同一条用同一个 ID 再发，服务器只收一次（C2 `send_message_as`）。过了一天，或者换了设备，服务器就认不出了：那时先看同步有没有把它带回来，还是不知道，才停下来让用户决定（`USIR_CHANNEL_MAY_BE_SENT`）。
