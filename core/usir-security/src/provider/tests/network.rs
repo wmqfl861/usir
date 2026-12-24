@@ -36,6 +36,7 @@ use usir_types::matrix::{
     CreateRoom, DeviceInfo, DeviceTarget, KeyRule, Member, RoomEvent, Session, StateEvent, SyncItem, ToDeviceEvent,
     ToDeviceReport,
 };
+use usir_types::verification::{DeviceVerification, VerificationRequest};
 use usir_types::{
     Archive, ConversationId, CryptoGateway, DeviceId, ErrorKind, EventId, MasterKey, MatrixGateway, MessageId, Result,
     RoomId, SecretAccess, SecretBytes, SecretStore, UserId, UsirError,
@@ -74,6 +75,8 @@ struct Inner {
     outdated: HashMap<UserId, MasterKey>,
     /// Every device that a to-device message went to.
     messaged: Vec<DeviceTarget>,
+    /// The answer to the next to-device message, which does not arrive.
+    lost_message: Option<Result<ToDeviceReport>>,
     /// The requests of the devices, by the name of the call.
     requests: Vec<&'static str>,
     /// How many requests get their answer before one does not, and whether
@@ -177,6 +180,11 @@ impl Network {
     /// The devices that to-device messages went to since the last call.
     pub(super) fn messaged(&self) -> Vec<DeviceTarget> {
         std::mem::take(&mut self.lock().messaged)
+    }
+
+    /// The next to-device message does not arrive, and gets `answer`.
+    pub(super) fn lose_message(&self, answer: Result<ToDeviceReport>) {
+        self.lock().lost_message = Some(answer);
     }
 
     /// The requests since the last call.
@@ -643,6 +651,18 @@ impl CryptoGateway for Keys {
         self.device.import_room_keys(room_keys).await
     }
 
+    async fn request_verification(&self) -> Result<Arc<dyn DeviceVerification>> {
+        self.device.request_verification().await
+    }
+
+    fn verification_requests(&self) -> BoxStream<'static, Vec<VerificationRequest>> {
+        self.device.verification_requests()
+    }
+
+    async fn accept_verification(&self, id: &str) -> Result<Arc<dyn DeviceVerification>> {
+        self.device.accept_verification(id).await
+    }
+
     async fn sign_with_device_key(&self, message: &str) -> Result<[u8; 64]> {
         self.network.arrives("sign_with_device_key").await;
         self.device.sign_with_device_key(message).await
@@ -728,6 +748,9 @@ impl MatrixGateway for Profiles {
     ) -> Result<ToDeviceReport> {
         let name = {
             let mut inner = self.network.lock();
+            if let Some(answer) = inner.lost_message.take() {
+                return answer;
+            }
             inner.messaged.extend_from_slice(targets);
             inner.names.get(signed_by).cloned()
         };

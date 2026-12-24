@@ -457,10 +457,10 @@ impl Verifier {
     pub(crate) async fn decline(&self, id: &str) -> Result<()> {
         let mut steps = self.state.steps.lock().await;
         let open = self.open_requests(&mut steps).await?;
-        if let Some(request) = open.iter().find(|request| request.flow_id().as_str() == id) {
-            steps.outbox.add(request.cancel());
+        if open.iter().any(|request| request.flow_id().as_str() == id) {
             steps.is_over(id);
         }
+        // This tells the other device.
         self.list(&mut steps).await;
         self.send(&mut steps.outbox).await;
         Ok(())

@@ -4,6 +4,7 @@
 //! ([`usir_types::verification`]). Both devices sync in turn until what the
 //! case waits for is there: how many messages that takes is up to the client.
 
+use usir_types::crypto::CrossSigningReset;
 use usir_types::verification::{DeviceVerification, Emoji, VerificationRequest, VerificationState};
 
 use super::backup_file::private_keys;
@@ -35,7 +36,16 @@ impl Phones {
 
     /// The old phone has not heard of the new one yet.
     async fn strangers(harness: &dyn MatrixHarness) -> Self {
-        let old = cross_signed_account(harness).await;
+        Self::of(harness, harness.new_account().await).await
+    }
+
+    /// `old` has no identity yet and gets one. It has not heard of the new
+    /// phone.
+    async fn of(harness: &dyn MatrixHarness, old: TestAccount) -> Self {
+        old.crypto
+            .bootstrap_cross_signing()
+            .await
+            .expect("set up cross-signing");
         let recovery = new_recovery_key(&old);
         old.crypto.enable_recovery(&recovery).await.expect("enable recovery");
         old.crypto.reset_key_backup(&recovery).await.expect("a key backup");
@@ -454,16 +464,51 @@ pub async fn a_pause_ends_a_verification(harness: &dyn MatrixHarness) {
     phones.nothing_was_given().await;
 }
 
-/// The new phone gets the keys from secret storage while it compares the
-/// emoji: that ends the verification.
+/// The new phone gets the keys from secret storage or from a backup file
+/// while it compares the emoji: that ends the verification.
 pub async fn recovering_ends_a_verification(harness: &dyn MatrixHarness) {
-    let phones = Phones::new(harness).await;
-    let both = phones.compare(harness).await;
-    let recovered = phones.new.crypto.recover(&phones.recovery).await;
-    assert_eq!(recovered.expect("recover"), RecoveryOutcome::Complete);
-    assert_eq!(both.new.state(), ENDED);
-    phones.come_to(harness, &both, ENDED, ENDED).await;
-    phones.keys_were_given().await;
+    let mut phones = Phones::new(harness).await;
+    for from_a_file in [true, false] {
+        let both = phones.compare(harness).await;
+        let crypto = &phones.new.crypto;
+        let recovered = match from_a_file {
+            true => crypto.import_private_keys(&private_keys(&phones.old).await).await,
+            false => crypto.recover(&phones.recovery).await,
+        };
+        assert_eq!(recovered.expect("recover"), RecoveryOutcome::Complete);
+        assert_eq!(both.new.state(), ENDED);
+        phones.come_to(harness, &both, ENDED, ENDED).await;
+        phones.keys_were_given().await;
+        if from_a_file {
+            phones.new = harness.new_device(&phones.old).await;
+            knows(harness, &phones.old, &phones.new).await;
+        }
+    }
+}
+
+/// The user of the new phone gives the account another identity instead: that
+/// ends the verification, and also one that begins before the second
+/// verification of the reset.
+pub async fn a_reset_ends_a_verification(harness: &dyn MatrixHarness) {
+    let phones = Phones::of(harness, harness.new_reauth_account().await).await;
+    knows(harness, &phones.old, &phones.new).await;
+    let crypto = &phones.new.crypto;
+    let first = phones.compare(harness).await;
+    let made = crypto.start_cross_signing_reset().await.expect("make the keys");
+    let submitted = crypto.submit_cross_signing_reset().await.expect("submit them");
+    let CrossSigningReset::NeedsReauth { uia_session } = submitted else {
+        panic!("another identity needs a second verification");
+    };
+    assert_eq!(first.new.state(), ENDED);
+    phones.come_to(harness, &first, ENDED, ENDED).await;
+
+    let second = phones.compare(harness).await;
+    let credential = harness.reauth_credential(&phones.new, &uia_session).await;
+    let finished = crypto.finish_cross_signing_reset(&credential).await;
+    finished.expect("finish the reset");
+    assert_eq!(second.new.state(), ENDED);
+    phones.come_to(harness, &second, ENDED, ENDED).await;
+    assert_eq!(held_master_key(&phones.new).await, Some(made));
 }
 
 /// What a phone knows of a verification is gone when its app stops. The other

@@ -17,8 +17,8 @@
 //!   one that the account's identity signed;
 //! - what a phone does on its own after the login goes on wherever the
 //!   connection broke ([`setting_up`]);
-//! - an account comes back from the server alone, with its recovery key, its
-//!   recovery password or its mnemonic ([`from_server`]);
+//! - an account comes back from the server, with its recovery key, its
+//!   recovery password, its mnemonic or the old phone ([`from_server`]);
 //! - an account moves to another phone face to face ([`moving`]).
 //!
 //! Needs the development environment: `tools/dev/env.sh up`, then in

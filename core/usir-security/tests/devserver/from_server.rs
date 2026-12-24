@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! The phone is gone, and a new one gets back what the server keeps, with
-//! nothing but what the user has put aside: the recovery key, the recovery
-//! password, or the mnemonic of a key identity. Each time the new phone gets
+//! A new phone gets back what the server keeps, with nothing but what the
+//! user has put aside: the recovery key, the recovery password, or the
+//! mnemonic of a key identity. Or the old phone is still there and verifies
+//! it. Each time the new phone gets
 //!
 //! - the encryption identity, so that others take it for one of the account's;
 //! - the room keys, and so the messages that the server still has;
@@ -12,8 +13,13 @@
 //! What only the old phone knew is gone with it: whom the user had verified
 //! in person.
 
+use std::cell::Cell;
+
+use futures::StreamExt as _;
+use futures::future::join;
 use usir_types::crypto::RecoveryPassphrase;
 use usir_types::matrix::{EventEncryption, codes as matrix_codes};
+use usir_types::verification::{DeviceVerification, Emoji, VerificationState};
 use usir_types::{EventId, MasterKey};
 
 use super::chat::Chat;
@@ -87,6 +93,74 @@ fn a_key_identity_comes_back_with_its_mnemonic() {
     });
 }
 
+/// The user has nothing at hand but the old phone, on which they are still
+/// logged in.
+#[test]
+fn a_regular_account_comes_back_with_its_old_phone() {
+    usir_testkit::block_on(async {
+        let world = World::new();
+        let old = world.regular(&world.first).await;
+        protected(&old).await;
+        let mut chat = Chat::begin(&world, &old).await;
+        let left = Left::of(&old, &chat).await;
+
+        let new = world.device_of(&world.first, &left.user).await;
+        let first_sync = left.first_sync(&new, &chat).await;
+        assert_eq!(new.identity.set_up().await.expect("set up"), SetUp::NotHeld);
+        verify(&new, &old).await;
+        drop(old);
+        assert_eq!(new.identity.set_up().await.expect("set up"), SetUp::Ready);
+        left.is_back(&new, first_sync, &mut chat).await;
+    });
+}
+
+/// The user holds both phones, and says on each that they show the same
+/// emoji.
+async fn verify(new: &Phone, old: &Phone) {
+    // A phone syncs all the time, so it has heard of a new one by the time
+    // that the user opens the page there.
+    old.sync().await;
+    let on_new = new.identity.request_verification().await.expect("ask the old phone");
+    let requests = async || old.matrix.verification_requests().next().await.expect("the requests");
+    both_until(new, old, "the request", async || !requests().await.is_empty()).await;
+    let request = requests().await.remove(0);
+    assert_eq!(request.device_id, new.matrix.session().expect("logged in").device_id);
+    let on_old = old.identity.accept_verification(&request.id).await.expect("accept it");
+
+    let is_over = Cell::new(false);
+    let shown = async {
+        let shown = join(says_the_same(&*on_new), says_the_same(&*on_old)).await;
+        is_over.set(true);
+        shown
+    };
+    let syncs = both_until(new, old, "the keys", async || is_over.get());
+    let ((on_new, on_old), ()) = join(shown, syncs).await;
+    assert_eq!(on_new, on_old);
+}
+
+/// Both phones sync until `done`.
+async fn both_until(new: &Phone, old: &Phone, what: &str, done: impl AsyncFn() -> bool) {
+    let deadline = DevClock.now().saturating_add(STEP);
+    while !done().await {
+        assert!(DevClock.now() < deadline, "waited {STEP:?} for {what}");
+        join(new.sync(), old.sync()).await;
+    }
+}
+
+/// Gives the emoji that a phone shows, once it is done.
+async fn says_the_same(phone: &dyn DeviceVerification) -> Emoji {
+    let mut shown = None;
+    let mut states = phone.states();
+    while let Some(state) = states.next().await {
+        if let VerificationState::Compare(emoji) = state {
+            shown = Some(emoji);
+            phone.confirm(true).await.expect("they are the same");
+        }
+    }
+    assert_eq!(phone.state(), VerificationState::Done);
+    shown.expect("seven emoji")
+}
+
 /// The encryption of a regular account as the app sets it up once the user
 /// has a recovery key, which this gives.
 async fn protected(phone: &Phone) -> RecoverySecret {
@@ -100,7 +174,7 @@ async fn protected(phone: &Phone) -> RecoverySecret {
     recovery
 }
 
-/// What a phone that is gone has left on the server.
+/// What a phone has left on the server.
 pub(super) struct Left {
     pub(super) user: UserId,
     master_key: MasterKey,
@@ -109,9 +183,14 @@ pub(super) struct Left {
 }
 
 impl Left {
-    /// `old` puts its room keys into the key backup, notes who is at the other
-    /// end of `chat`, and is gone.
+    /// The same as [`Self::of`], and `old` is gone.
     pub(super) async fn by(old: Phone, chat: &Chat) -> Self {
+        Self::of(&old, chat).await
+    }
+
+    /// `old` puts its room keys into the key backup, and notes who is at the
+    /// other end of `chat`.
+    async fn of(old: &Phone, chat: &Chat) -> Self {
         // Its own room key, and that of Bob.
         old.until("the key backup", async || old.room_keys_backed_up().await == 2)
             .await;
