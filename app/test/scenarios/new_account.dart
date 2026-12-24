@@ -40,7 +40,7 @@ Future<void> _keepRecoveryKey(WidgetTester tester) async {
     TypeBackField.endOf(recoveryKey),
   );
   // The core library makes the account's encryption identity first.
-  await pumpUntilFound(
+  await bringIntoView(
     tester,
     find.byWidgetPredicate(
       (widget) =>

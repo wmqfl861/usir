@@ -147,6 +147,9 @@ jobs:
       - name: cargo-deny
         if: success() || failure()
         run: cargo deny --manifest-path core/Cargo.toml --locked check
+      - name: the licenses that the app shows
+        if: success() || failure()
+        run: python3 app/licenses/notices.py --check
 
   android:
     name: android (${{ matrix.target }})

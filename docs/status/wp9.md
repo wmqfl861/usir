@@ -54,7 +54,7 @@ App 没有打开时，手机也知道推送说的是什么消息了，通知写�
 
 桌面图标上有未读数了，有人 @ 你时另外出一条通知，正在看的会话不弹通知（R08-11）。做法和理由见 [ADR 0037](../adr/0037-the-number-on-the-icon.md)。
 
-- 数字是存档里的未读，加上通知说过而存档里还没有的。后一种每条是存档旁边的一个空文件，名字是散列，App 同步到最新以后就删，所以 App 没有打开时数字会涨，在 App 里读过就减。App 和通知的代码用同一个函数算（`core/usir-core/src/online/announced.rs`），不用服务器的计数。
+- 数字是存档里的未读，加上通知说过而存档里还没有的。后一种每条是存档旁边的一个空文件，名字是散列，App 同步、存好以后就删，所以 App 没有打开时数字会涨，在 App 里读过就减。App 和通知的代码用同一个函数算（`core/usir-core/src/online/announced.rs`），不用服务器的计数。
 - 频道里有人 @ 你，或者群主和管理员 @ 了所有人：另外一条通知，不被后来的消息顶掉，默认只写“有人 @ 你”。
 - App 在前台、那段会话的页面开着时不弹（`usir-ffi` 的 `Core::is_on_screen`），在别的页面上照常弹。
 - iOS 由扩展和 App 各自写。安卓上，小米、三星这些由桌面照通知自己数；华为、荣耀和 vivo 要告诉桌面，按查到的说明写了，还没有在真机上试过；OPPO 要向厂商申请，先不做，图标上是圆点。
@@ -137,6 +137,12 @@ App 离开屏幕以后，iOS 冻住它之前，核心库先写完、停下，不
 - 安卓的一节由 `tests/e2e/wp9/building.sh` 每月照原样跑一遍，在一台什么都没装的 Ubuntu 24.04 里从取源码做到编出安装包，4 核的机器上约 17 分钟（`.github/workflows/building.yml`）。
 - 包名只写在 `contracts/constants.yaml` 的 `app_id`，安卓和 iOS 的工程、权限文件、Swift 和核心库都从生成的文件里取，改一处就都改了。端到端测试的脚本里还写着 `org.usir.app`，换了包名就要一起改。
 
+“关于”里的开源许可页列出了核心库里的第三方代码（R15-02）：三百多个 Rust 组件，SQLCipher、OpenSSL 和 AWS-LC，Rust 的标准库，和安卓那一半用到的库。原来只有 Flutter 和 Dart 的包。
+
+- `app/licenses/notices.py` 按 `core/Cargo.lock` 生成 `app/rust_builder/NOTICES`，编译时 Flutter 自己把它收进许可页，页面不用改。改了核心库的依赖要重新生成，`core / deps` 会核对。
+- 一个组件有几种许可可选时用 Apache-2.0，全文只放一份；MPL-2.0 的写明源码在哪里。没有带许可全文的组件用标准的文本，加上它写的作者。
+- 测试：`tools/tests/test_notices.py`；`app/android/check_release.sh` 看编好的安装包里有没有。
+
 ## 下一步
 
 - 图标上的数字在各家的真机上看：华为、荣耀、vivo、小米、三星、OPPO。免打扰做好以后，免打扰的会话不算进去（`Announced::badge` 一处）。
@@ -144,7 +150,7 @@ App 离开屏幕以后，iOS 冻住它之前，核心库先写完、停下，不
 - 相机和录音在真机上试：iPhone 的模拟器没有相机，模拟器的麦克风里只有静音。
 - iOS 的测试版和发布进流水线，等苹果开发者账号；`contracts/constants.yaml` 里也还差苹果的 Team ID。
 - 提交商店要的几样（报告 15）：`Info.plist` 里的 `ITSAppUsesNonExemptEncryption`，等项目方定要不要在法国上架；安卓前台服务的申报和视频。
-- “关于”里的开源许可现在只有 Flutter 和 Dart 的包。发布之前加上核心库的 Rust 依赖、原生库，和谷歌组件里用到的开源代码（[谷歌的说明](https://developers.google.com/android/guides/opensource)）。
+- “关于”里的开源许可还差一样：商店版里谷歌的闭源组件自己用到的开源代码。它们的许可放在谷歌的包里，要在编译时取出来（[谷歌的说明](https://developers.google.com/android/guides/opensource)），发布之前加上。
 
 开启之前积下的约定变更看过了，现在的代码都不用改。做到相应的部分时照办：
 

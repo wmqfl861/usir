@@ -102,6 +102,9 @@ pipelines:
     - contracts/formats/bip39/
     # Its examples are what the messages of a channel are checked against (WP8).
     - contracts/events/community/field.org.usir.mentions.schema.json
+    # What the app says of the licenses of the core library's dependencies (WP9).
+    - app/licenses/
+    - app/rust_builder/NOTICES
     - .github/workflows/core.yml
     # Scripts the core pipeline runs.
     - tools/ci/core_deps.py

@@ -24,7 +24,7 @@ use usir_types::archive::{
 use usir_types::secret_store::codes::LOST;
 use usir_types::{
     Archive, ConversationId, ErrorKind, EventId, MessageId, Result, Rng, RoomId, SecretStore, Timestamp, UserId,
-    UsirError, secret_store,
+    UsirError,
 };
 
 use crate::claim::Claim;
@@ -146,11 +146,8 @@ impl SqlArchive {
             Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(file_error("look for the archive", &e)),
             _ => return Ok(None),
         }
-        let key = match secrets.get(&config.key_name).await {
-            Ok(Some(secret)) => ArchiveKey::from_secret(secret)?,
-            Ok(None) => return Ok(None),
-            Err(e) if e.code == secret_store::codes::LOST => return Ok(None),
-            Err(e) => return Err(e),
+        let Some(key) = kept_key(&config.key_name, secrets).await? else {
+            return Ok(None);
         };
         let dir = config
             .dir
@@ -230,15 +227,21 @@ impl SqlArchive {
     }
 }
 
+/// The key of an archive in `secrets`; `None` also for one that nobody will
+/// ever read again, which is gone just the same.
+async fn kept_key(name: &str, secrets: &dyn SecretStore) -> Result<Option<ArchiveKey>> {
+    match secrets.get(name).await {
+        Ok(secret) => secret.map(ArchiveKey::from_secret).transpose(),
+        Err(e) if e.code == LOST => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
 /// The key of the archive at `path`: the one in `secrets`, or a new one if
 /// there is neither a key nor an archive.
 async fn archive_key(path: &Path, name: &str, secrets: &dyn SecretStore, rng: &dyn Rng) -> Result<ArchiveKey> {
-    match secrets.get(name).await {
-        Ok(Some(secret)) => return ArchiveKey::from_secret(secret),
-        Ok(None) => {}
-        // It is gone just the same.
-        Err(e) if e.code == LOST => {}
-        Err(e) => return Err(e),
+    if let Some(key) = kept_key(name, secrets).await? {
+        return Ok(key);
     }
     match fs::metadata(path) {
         Ok(file) if file.len() > 0 => {

@@ -84,6 +84,16 @@ void main() {
     expect(taps, 1);
   });
 
+  testWidgets('and one that the page has not built yet', (tester) async {
+    var taps = 0;
+    await tester.pumpWidget(_Page(above: 2000, onTap: () => taps++));
+    final button = find.byKey(const Key('button'));
+    expect(button, findsNothing);
+
+    await tapWhenFound(tester, button);
+    expect(taps, 1);
+  });
+
   testWidgets('also when the keyboard comes after the page was scrolled', (
     tester,
   ) async {

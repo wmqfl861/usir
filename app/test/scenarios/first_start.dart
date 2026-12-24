@@ -22,12 +22,23 @@ Future<void> firstStart(
   UsirApp core, {
   SystemServices system = const NoSystemServices(),
 }) async {
-  await tester.pumpWidget(
-    UsirShell(core: core, system: system, locale: const Locale('zh')),
-  );
+  await showApp(tester, core, system: system);
   await pumpUntilFound(tester, find.text('官方服务器'));
   expect(find.text(UsirConstants.officialServerName), findsOneWidget);
   expect(find.byKey(const Key('tab.messages')), findsNothing);
+}
+
+/// Shows the app on a phone with [core] that does [system] for it, in place
+/// of the one that was there.
+Future<void> showApp(
+  WidgetTester tester,
+  UsirApp core, {
+  SystemServices system = const NoSystemServices(),
+}) async {
+  await tester.pumpWidget(const SizedBox());
+  await tester.pumpWidget(
+    UsirShell(core: core, system: system, locale: const Locale('zh')),
+  );
 }
 
 /// Chooses the self-hosted server [name] on the first page. The app asks it

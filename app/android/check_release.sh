@@ -14,6 +14,8 @@
 #   - the functions of the library that the Kotlin code finds by name
 #   - for every processor that the package has a library for, all of the app:
 #     otherwise it installs on phones where it cannot start
+#   - the licences of what the library is made of, for the page of the app that
+#     shows them (app/rust_builder/NOTICES)
 #
 # And that only the app from the website brings its own updates, which no store
 # takes (docs/adr/0032), and that only the app of the stores has Google's dialog
@@ -145,6 +147,9 @@ for apk in "$@"; do
     only_when_website yes "$name" 'the code that looks for updates' "$library" /android/release.json
     if grep -q StandIn "$work/symbols"; then not_here "$name" 'a stand-in for the tests'; fi
   done
+
+  unzip -p "$apk" assets/flutter_assets/NOTICES.Z | gunzip >"$work/notices" || true
+  grep -qx SQLCipher "$work/notices" || missing "$name" 'the licences of the core library'
   [ "$failed" -ne 0 ] || echo "$name: ok, $(du -h "$apk" | cut -f 1)"
 done
 
