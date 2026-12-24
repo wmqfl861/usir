@@ -78,15 +78,18 @@ async fn contacts(archive: &dyn Archive) -> Result<Vec<String>> {
     let mut seen = HashSet::new();
     let mut contacts = Vec::new();
     for record in archive.conversations().await? {
-        let chat = view::read_chat(archive, &record.id).await?.filter(is_contact);
-        let Some(chat) = chat.filter(|chat| seen.insert(chat.peer.clone())) else {
+        let Some(chat) = view::read_chat(archive, &record.id).await?.filter(is_contact) else {
+            continue;
+        };
+        // There is none while the user has to say who it is.
+        let Some(peer) = chat.peer.as_ref().filter(|peer| seen.insert((*peer).clone())) else {
             continue;
         };
         let link = match view::read_key_rule(archive, &chat.id).await? {
-            Some(KeyRule::Direct { master_key, .. }) => kept_link(archive, &chat.peer, &master_key).await?,
+            Some(KeyRule::Direct { master_key, .. }) => kept_link(archive, peer, &master_key).await?,
             _ => None,
         };
-        let address = link.unwrap_or_else(|| chat.peer.to_string());
+        let address = link.unwrap_or_else(|| peer.to_string());
         contacts.push(paragraph(chat.peer_name(), &address));
     }
     Ok(contacts)

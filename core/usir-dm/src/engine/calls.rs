@@ -100,6 +100,7 @@ impl Core {
                 // Nobody waits any more when the caller gave up.
                 let _ = reply.send(Ok(self.goes_by(&user)));
             }
+            Command::ChoosePeer(id, peer, reply) => self.choose_peer(id, peer, reply),
             Command::Follow(id, watcher) => self.follow(id, watcher),
         }
     }
@@ -119,7 +120,7 @@ impl Core {
                 let waiting = self.opening.entry(peer.clone()).or_default();
                 waiting.push(reply);
                 if waiting.len() == 1 {
-                    let registered = self.registered(&peer).map(|r| r.master_key);
+                    let registered = self.goes_by(&peer);
                     let overdue = self.is_overdue(&peer);
                     let open = self.remote().open(peer, registered, overdue);
                     self.jobs.push(open.map(|outcome| Done::Opened(start, outcome)));
@@ -187,7 +188,7 @@ impl Core {
             (Ok(room), Some(check)) if !self.blocks.contains_key(&peer) => {
                 let registration = self.registered(&peer).or_else(|| Registration::from_check(check, now));
                 match registration {
-                    Some(registration) => {
+                    Some(_) => {
                         let note = start.note.filter(|note| !note.trim().is_empty());
                         let clock = clock_after(Timestamp::UNIX_EPOCH, now);
                         let note = note.map(|text| Note {
@@ -263,8 +264,8 @@ impl Core {
     /// not try again on its own.
     pub fn not_joined(&mut self, id: &ConversationId, error: &UsirError) {
         if is_not_invited(error) {
-            // The peer withdrew the request, or the server let the invitation
-            // go: there is nothing to accept any more.
+            // The peer withdrew the request or left the room, or the server
+            // let the invitation go: there is nothing to accept any more.
             self.leave(id);
         } else {
             self.not_accepted(id);
@@ -358,9 +359,9 @@ pub(super) fn peer_blocked() -> UsirError {
     )
 }
 
-/// The server's answer to joining a room without an invitation. Its own
-/// rules for direct chats have codes of their own.
+/// The server's answer to joining a room without an invitation, or one that
+/// nobody is in. Its own rules for direct chats have codes of their own.
 fn is_not_invited(error: &UsirError) -> bool {
-    use usir_types::error::codes::{M_FORBIDDEN, M_NOT_FOUND};
-    matches!(error.code.as_str(), M_FORBIDDEN | M_NOT_FOUND)
+    use usir_types::error::codes::M_FORBIDDEN;
+    error.code == M_FORBIDDEN || error.kind == ErrorKind::NotFound
 }

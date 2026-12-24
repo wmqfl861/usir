@@ -86,6 +86,12 @@
 //!   sync brings those that the account is still in, so once it is over
 //!   ([`Engine::synced`]) the others are over too: a request goes, a chat
 //!   keeps its messages.
+//! - Without a backup the first sync still brings the rooms of the chats.
+//!   The peer record of each, once this phone has the account's record key,
+//!   says who the peer is and which identity it had, and the chat goes on by
+//!   that. When there is none that this phone can read, nothing goes out in
+//!   the chat, and nothing comes in, until the user confirms the peer, or
+//!   says which account it is.
 //! - What a backup has comes in while the engine rests ([`BackupImport`]),
 //!   and what this phone has stays. Of two registrations of a peer the one
 //!   counts that the user confirmed, then the one that was seen first. A
@@ -116,11 +122,12 @@
 //!   never by the server. An account that the user blocked is told as well,
 //!   but only once. A chat that the user deletes is left when both are done.
 //!
-//! Still to come: restoring the registration from peer records, files, and
-//! the block list on the server (C2 has no call for it yet).
+//! Still to come: the messages from before a new phone that has no backup,
+//! files, and the block list on the server (C2 has no call for it yet).
 
 mod calls;
 mod channels;
+mod found;
 mod gaps;
 mod import;
 mod incoming;
@@ -148,7 +155,7 @@ use serde_json::{Map, Value};
 use usir_types::archive::ArchiveChange;
 #[cfg(doc)]
 use usir_types::archive::MessageRecord;
-use usir_types::identity::IdentityEvent;
+use usir_types::identity::{self, IdentityEvent};
 use usir_types::lifecycle::LifecycleState;
 use usir_types::matrix::SyncItem;
 use usir_types::signaling::IncomingSignal;
@@ -278,6 +285,17 @@ pub enum Registered {
     Lost,
 }
 
+impl Registered {
+    /// The same for a check of the account's identity.
+    fn as_registration(&self) -> identity::Registration<'_> {
+        match self {
+            Self::Nothing => identity::Registration::None,
+            Self::Asked(master_key) | Self::Key(master_key) => identity::Registration::Key(master_key),
+            Self::Lost => identity::Registration::Lost,
+        }
+    }
+}
+
 type Reply<T> = oneshot::Sender<Result<T>>;
 
 enum Command {
@@ -314,6 +332,7 @@ enum Command {
     },
     Unblock(UserId, Reply<()>),
     Registered(UserId, Reply<Registered>),
+    ChoosePeer(ConversationId, UserId, Reply<()>),
     Follow(ConversationId, mpsc::UnboundedSender<Vec<MessageProgress>>),
 }
 
@@ -579,6 +598,21 @@ impl Engine {
     /// [`codes::NO_RELAY`] when the account's server has no relay.
     pub async fn set_hide_ip(&self, chat: &ConversationId, choice: Option<bool>) -> Result<()> {
         self.call(|reply| Command::SetHideIp(chat.clone(), choice, reply)).await
+    }
+
+    /// The user says which of [`ChatView::others`] the peer of a chat is, as
+    /// [`ChatAlert::PeerChoiceNeeded`] asks. The chat goes on with that
+    /// account: by what this phone knows of it from another chat, or else by
+    /// the identity that its server shows. When that fails its check, or is
+    /// not the one that this phone knows, the chat has the alert for that.
+    ///
+    /// Fails with `USIR_CLIENT_NOT_FOUND` for an account that is not one of
+    /// them, with [`codes::WRONG_STATE`] when there is nothing to choose, and
+    /// with [`codes::PEER_UNAVAILABLE`] when nobody can say which identity the
+    /// account has.
+    pub async fn choose_peer(&self, chat: &ConversationId, peer: &UserId) -> Result<()> {
+        self.call(|reply| Command::ChoosePeer(chat.clone(), peer.clone(), reply))
+            .await
     }
 
     /// Blocks an account; does nothing when it is blocked. `name` and

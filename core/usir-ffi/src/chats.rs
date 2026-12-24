@@ -15,7 +15,7 @@ use usir_core::online::{Modules, changes_only};
 use usir_dm::delivery::Path;
 use usir_dm::engine::{self, Block, StartChat};
 use usir_dm::view::{self, ChatRow, ChatView, LatestMessage};
-use usir_types::{CommunityRef, ConversationId, UserId, UsirError};
+use usir_types::{CommunityRef, ConversationId, ErrorKind, UserId, UsirError};
 
 use crate::api::chats::{
     BlockedAccount, ChatAlert, ChatEnd, ChatListDiff, ChatPreview, ChatRequest, ChatSettings, ChatState, ChatSummary,
@@ -98,13 +98,24 @@ pub(crate) async fn block(modules: Modules, target: ChatTarget) -> Result<(), Us
 pub(crate) async fn block_peer(modules: Modules, chat_id: String) -> Result<(), UsirError> {
     let chat = read(&modules, chat_id).await?;
     let (name, shows_account) = (chat.peer_name().cloned(), !chat.is_through_community());
-    modules.chats.block(chat.peer, name, shows_account).await
+    let peer = chat.peer.ok_or_else(no_peer)?;
+    modules.chats.block(peer, name, shows_account).await
 }
 
 /// Unblocks the peer of a chat.
 pub(crate) async fn unblock_peer(modules: Modules, chat_id: String) -> Result<(), UsirError> {
-    let chat = read(&modules, chat_id).await?;
-    modules.chats.unblock(chat.peer).await
+    match read(&modules, chat_id).await?.peer {
+        Some(peer) => modules.chats.unblock(peer).await,
+        // Nobody could block it either.
+        None => Ok(()),
+    }
+}
+
+/// Why something about the peer is not possible in a chat of which the user
+/// has to say first who that is.
+pub(crate) fn no_peer() -> UsirError {
+    let message = "the user has not said who the peer of the chat is";
+    UsirError::new(ErrorKind::Conflict, usir_dm::codes::IDENTITY_UNCONFIRMED, message)
 }
 
 /// Unblocks the account of an entry of the list of the blocked ones.
@@ -165,7 +176,10 @@ impl From<ChatRow> for ChatSummary {
         let ChatRow { chat, latest } = row;
         Self {
             peer_name: chat.peer_name().cloned(),
-            peer_user_id: (!chat.is_through_community()).then(|| chat.peer.to_string()),
+            peer_user_id: match chat.is_through_community() {
+                true => None,
+                false => chat.peer.map(UserId::into_string),
+            },
             chat_id: chat.id.into_string(),
             state: chat.state.into(),
             ended: chat.server_blocked.then_some(ChatEnd::ServerBlocked),
@@ -250,6 +264,8 @@ impl From<engine::ChatAlert> for ChatAlert {
             engine::ChatAlert::IdentityChanged => Self::IdentityChanged,
             engine::ChatAlert::IdentityUpdating => Self::IdentityUpdating,
             engine::ChatAlert::IdentityRefused => Self::IdentityRefused,
+            engine::ChatAlert::PeerChoiceNeeded => Self::PeerChoiceNeeded,
+            engine::ChatAlert::PeerUnconfirmed => Self::PeerUnconfirmed,
         }
     }
 }
@@ -285,7 +301,7 @@ pub(crate) mod tests {
     pub(crate) fn active_chat() -> ChatView {
         ChatView {
             id: ConversationId::new("dm/!room"),
-            peer: UserId::new("@bob:peer.test"),
+            peer: Some(UserId::new("@bob:peer.test")),
             name: None,
             display_name: None,
             state: engine::ChatState::Active,

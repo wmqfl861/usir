@@ -358,6 +358,7 @@ macro_rules! matrix_conformance_tests {
             state_events_and_room_account_data,
             leaving_is_seen_by_members,
             the_end_of_an_invite_is_seen_by_the_invited,
+            nobody_joins_a_room_that_everybody_left,
             leaving_and_a_new_invite_come_in_order,
             state_changes_left_out_of_the_timeline_come_as_state,
             a_state_that_is_there_already_makes_no_new_event,
@@ -1612,6 +1613,20 @@ pub async fn the_end_of_an_invite_is_seen_by_the_invited(harness: &dyn MatrixHar
         let refused = bob.matrix.join(&room).await.expect_err("the invite is over");
         assert_eq!(refused.code, M_FORBIDDEN);
     }
+}
+
+/// An invite to a room that everybody has left leads nowhere, and the invited
+/// can only decline it.
+pub async fn nobody_joins_a_room_that_everybody_left(harness: &dyn MatrixHarness) {
+    let alice = harness.new_account().await;
+    let bob = harness.new_account().await;
+    let room = plain_room(&alice, Vec::new()).await;
+    alice.matrix.invite(&room, &bob.user_id).await.expect("invite");
+    sync_until(harness, &bob, "the invite", |item| invited(item, &room)).await;
+    alice.matrix.leave(&room).await.expect("alice leaves");
+    let refused = bob.matrix.join(&room).await.expect_err("nobody is in there");
+    assert_eq!(refused.kind, ErrorKind::NotFound);
+    bob.matrix.leave(&room).await.expect("decline");
 }
 
 /// An account that left a room and was invited again between two syncs sees

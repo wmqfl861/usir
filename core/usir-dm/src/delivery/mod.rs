@@ -1317,6 +1317,12 @@ impl Delivery {
         step
     }
 
+    /// Who the peer is, of a chat that had none until now: nobody has written
+    /// anything in it but this account.
+    pub fn set_peer(&mut self, peer: UserId) {
+        self.chat.peer = peer;
+    }
+
     /// The peer's current device. When it changes, a new epoch starts and the
     /// messages the peer never confirmed go again, to the new device; the
     /// open channel, to the old device, counts as closed. Call it on every

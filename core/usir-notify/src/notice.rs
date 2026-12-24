@@ -135,7 +135,8 @@ pub enum Outcome {
     /// The message is there, and its sender is one that the rule of the room
     /// takes.
     Read,
-    /// Nobody is logged in, or the app has no such room yet.
+    /// Nobody is logged in, or the app has no such room yet, or the user has
+    /// not said yet whether it is a chat with somebody they know.
     NotSetUp,
     /// The app has to be opened once before others can read what it keeps,
     /// after an update for example.
@@ -275,14 +276,17 @@ async fn read(
     let Some(conversation) = Conversation::find(archive, room).await? else {
         return Ok(Outcome::NotSetUp);
     };
-    (text.title, text.community) = conversation.names(room);
     if conversation.is_blocked() {
         return Ok(Outcome::NoNews);
     }
+    let Some(rule) = conversation.rule() else {
+        return Ok(Outcome::NotSetUp);
+    };
+    (text.title, text.community) = conversation.names(room);
 
     let settings = AccountSettings::read(archive).await;
     let reader = app.reader.await?;
-    let event = reader.event(room, event, conversation.rule()).await?;
+    let event = reader.event(room, event, rule).await?;
     if event.sender == app.me {
         return Ok(Outcome::NoNews);
     }
@@ -294,7 +298,7 @@ async fn read(
     if event.encryption == EventEncryption::UnableToDecrypt {
         return Ok(Outcome::NoKey);
     }
-    if !vouched_for(&event, conversation.rule()) {
+    if !vouched_for(&event, rule) {
         return Ok(Outcome::NotVouched);
     }
     let Some(content) = conversation.news(archive, &app.me, &event).await? else {
@@ -310,28 +314,28 @@ async fn read(
 
 /// The conversation that a message belongs to.
 enum Conversation {
-    Chat(Box<ChatView>, KeyRule),
+    Chat(Box<ChatView>, Option<KeyRule>),
     Channel(Box<KeptChannel>),
 }
 
 impl Conversation {
-    /// Finds the one in `room`. `None` when the app has none there, or only a
-    /// request that the user has not accepted.
+    /// Finds the one in `room`. `None` when the app has none there.
     async fn find(archive: &dyn Archive, room: &RoomId) -> Result<Option<Self>> {
         let id = ConversationId::of_direct_chat(room);
         if let Some(chat) = read_chat(archive, &id).await? {
             let rule = read_key_rule(archive, &id).await?;
-            return Ok(rule.map(|rule| Self::Chat(Box::new(chat), rule)));
+            return Ok(Some(Self::Chat(Box::new(chat), rule)));
         }
         let channel = KeptChannel::read(archive, room).await?;
         Ok(channel.map(|channel| Self::Channel(Box::new(channel))))
     }
 
-    /// Whose word counts in it.
-    fn rule(&self) -> &KeyRule {
+    /// Whose word counts in it. `None` for a request that the user has not
+    /// accepted, and for a chat whose peer they have not confirmed.
+    fn rule(&self) -> Option<&KeyRule> {
         match self {
-            Self::Chat(_, rule) => rule,
-            Self::Channel(channel) => &channel.rule,
+            Self::Chat(_, rule) => rule.as_ref(),
+            Self::Channel(channel) => Some(&channel.rule),
         }
     }
 
@@ -341,7 +345,10 @@ impl Conversation {
             Self::Chat(chat, _) => {
                 let name = chat.peer_name().and_then(|name| short_name(name));
                 // As the app shows somebody who has no name.
-                let account = (!chat.is_through_community()).then(|| chat.peer.to_string());
+                let account = match chat.is_through_community() {
+                    true => None,
+                    false => chat.peer.as_ref().map(ToString::to_string),
+                };
                 (name.or(account), None)
             }
             Self::Channel(channel) => {
@@ -361,7 +368,7 @@ impl Conversation {
 
     /// Whether it is a chat with `user` that is going on.
     fn takes_nudge_of(&self, user: &UserId) -> bool {
-        matches!(self, Self::Chat(chat, _) if chat.peer == *user && chat.state == ChatState::Active)
+        matches!(self, Self::Chat(chat, _) if chat.peer.as_ref() == Some(user) && chat.state == ChatState::Active)
     }
 
     /// What `event` says, which this phone can read and for whose sender the

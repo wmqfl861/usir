@@ -442,7 +442,7 @@ App 按顺序：
 
 链和主公钥分开按这张表比较。“更早”“更晚”按记录的 `updated_ts` 和备份的 `created_ts` 比。
 
-已有历史的私聊读不到对方记录时（没有这份记录，C2 的 `unseal` 答 `Unreadable`、`NewerFormat`、`OtherRecordKey`，或者答错误 `USIR_SECURITY_NO_RECORD_KEY`：账号的秘密存储里没有记录密钥了，或者更换密钥、重置加密身份之后还没有新的；读到的记录 `source` 是 `membership`），App 以前认识这个账号，服务器这时给出的不算第一次见到：服务器删掉或弄坏记录（或者删掉记录密钥那个秘密），再换上自己的主公钥，正是这个样子。私聊这时把 `Registration::Lost` 交给 `IdentityCheck::action`：结论是“没有异议”时也先问用户，除非这把主公钥已经核对过（`verified`：当面核对过，或者 Matrix 的用户验证）。“没有绑定”的只有当面核对过才到得了这一步，照常继续。用户确认之后，私聊按确认的结果登记；没有记录、`Unreadable` 的和 `membership` 的重写一份（`source` 是 `confirmed`），`NewerFormat` 和 `OtherRecordKey` 的不改写（[sealed-record.md](sealed-record.md)，记录密钥刚换的时候例外）；账号还没有记录密钥时，等有了再写。
+已有历史的私聊读不到对方记录时（没有这份记录，C2 的 `unseal` 答 `Unreadable`、`NewerFormat`、`OtherRecordKey`，或者答错误 `USIR_SECURITY_NO_RECORD_KEY`：账号的秘密存储里没有记录密钥了，或者更换密钥、重置加密身份之后还没有新的；读到的记录 `source` 是 `membership`），App 以前认识这个账号，服务器这时给出的不算第一次见到：服务器删掉或弄坏记录（或者删掉记录密钥那个秘密），再换上自己的主公钥，正是这个样子。私聊这时把 `Registration::Lost` 交给 `IdentityCheck::action`：结论是“没有异议”时也先问用户，除非这把主公钥已经核对过（`verified`：当面核对过，或者 Matrix 的用户验证）。“没有绑定”的只有当面核对过才到得了这一步，照常继续。用户确认之后，私聊按确认的结果登记；没有记录、`Unreadable` 的和 `membership` 的重写一份（`source` 是 `confirmed`），`NewerFormat` 的不改写，`OtherRecordKey` 的只在本机刚拿到或者刚换了记录密钥时改写，只从服务器恢复的手机就是这样（[sealed-record.md](sealed-record.md)“换了之后重新封装”）；账号还没有记录密钥时，等有了再写。
 
 ## 核对的结论
 
