@@ -306,4 +306,51 @@ void main() {
       expect(key('report.instead'), findsNothing);
     });
   });
+
+  group('besides a report to the owner and the admins', () {
+    testWidgets('are where it is about harm to minors', (tester) async {
+      final now = Reporting();
+      await open(tester, now.core, now.page(now.about(said)));
+      await tapOn(tester, key('report.reason.minors'));
+      await tapOn(tester, key('report.send'));
+      expect(find.byType(SentReportPage), findsOneWidget);
+      expect(find.text('也可以告诉运营者'), findsOneWidget);
+      await tapOn(tester, key('report.instead'));
+      expect((opened(tester).subject as ReportedCommunity).communityId, hiking);
+      expect(opened(tester).messages, const [_said]);
+      await goBack(tester);
+
+      // One way there is enough once nobody answered.
+      now.reports.giveUp(now.reports.sent.single.reportId);
+      await settle(tester);
+      expect(key('report.minors'), findsNothing);
+      expect(key('report.instead'), findsOneWidget);
+    });
+
+    testWidgets('are also there once somebody has it', (tester) async {
+      final now = Reporting();
+      final id = now.sent(reason: ReportReason.minors);
+      now.reports.confirm(id, '@uada:usir.test');
+      await open(
+        tester,
+        now.core,
+        SentReportPage(communityId: hiking, reportId: id),
+      );
+      expect(find.text('已经送到'), findsOneWidget);
+      expect(key('report.minors'), findsOneWidget);
+    });
+
+    testWidgets('are not for the owner', (tester) async {
+      final owner = Reporting(role: CommunityRole.owner);
+      final id = owner.sent(reason: ReportReason.minors);
+      await open(
+        tester,
+        owner.core,
+        SentReportPage(communityId: hiking, reportId: id),
+      );
+      expect(key('report.status'), findsOneWidget);
+      expect(key('report.minors'), findsNothing);
+      expect(key('report.instead'), findsNothing);
+    });
+  });
 }
