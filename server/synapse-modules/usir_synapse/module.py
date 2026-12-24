@@ -40,6 +40,7 @@ from synapse.module_api import ModuleApi
 from usir_synapse.common.context import ModuleContext, UsirConfig, build_context, parse_config
 from usir_synapse.common.lost_rooms import LostRooms
 from usir_synapse.common.migrations import migrate, package_migrations
+from usir_synapse.common.remote_files import RemoteFiles
 from usir_synapse.common.service import HttpSender, set_up_service_account
 from usir_synapse.common.state import StateStore
 from usir_synapse.common.visits import forget_visits
@@ -69,6 +70,8 @@ class UsirModule:
         forget_visits(self.ctx)
         self._wakeups = Wakeups(self.ctx)
         self._wakeups.install()
+        self._remote_files = RemoteFiles(self.ctx)
+        self._remote_files.install()
         self.started = api.run_as_background_process("usir_start", self.start)
 
     @staticmethod

@@ -421,6 +421,10 @@ impl FileReader for MemoryFileReader {
     }
 
     async fn read_at(&self, offset: u64, len: usize) -> Result<Vec<u8>> {
+        if self.is_damaged {
+            let text = "archive: a file is damaged";
+            return Err(UsirError::new(ErrorKind::Internal, codes::FILE_DAMAGED, text));
+        }
         let start = usize::try_from(offset).unwrap_or(usize::MAX).min(self.size);
         let end = start.saturating_add(len).min(self.size);
         let damaged_from = lock(&self.archive).damaged.get(&self.id).copied();

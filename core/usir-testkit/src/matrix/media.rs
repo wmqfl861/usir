@@ -34,8 +34,6 @@ pub const LARGEST_FILE: u64 = 100 << 20;
 
 /// How many addresses of one account wait at a time on our servers.
 const WAITING: usize = 20;
-/// How much of a file comes at once: a number that nobody counts on.
-const PIECE: usize = 10_007;
 
 /// How much the files of an account, and those of a community, may take.
 #[derive(Clone, Copy)]
@@ -49,6 +47,14 @@ pub(super) struct Files {
     addresses: BTreeMap<MediaUri, Address>,
     /// By their names, in the order in which the server lists them.
     claims: BTreeMap<String, Claim>,
+    /// Those that somebody has asked for, in order.
+    asked_for: Vec<MediaUri>,
+    /// Test control: see [`FakeMatrix::stop_files_after`].
+    stop_after: Option<usize>,
+    /// Test control: see [`FakeMatrix::fail_files`].
+    fail: Option<UsirError>,
+    /// Test control: see [`FakeMatrix::hide_file_sizes`].
+    hides_sizes: bool,
 }
 
 struct Address {
@@ -285,6 +291,10 @@ impl Server {
 }
 
 impl FakeMatrix {
+    /// How many bytes of a file come at once: a number that nobody but a test
+    /// may count on.
+    pub const PIECE: usize = 10_007;
+
     /// Test control: the server gets `file` when somebody asks for `uri`, the
     /// address of a file on another one.
     pub fn put_file(&self, uri: &MediaUri, file: &[u8]) {
@@ -295,6 +305,56 @@ impl FakeMatrix {
             file: Some((file.into(), "application/octet-stream".to_owned())),
         };
         server.files.addresses.insert(uri.clone(), address);
+    }
+
+    /// Test control: the server has nothing at `uri` any more, as when it was
+    /// kept for long enough.
+    pub fn lose_file(&self, uri: &MediaUri) {
+        self.lock().files.addresses.remove(uri);
+    }
+
+    /// Test control: from now on every file comes to a stop after so many of
+    /// its pieces ([`FakeMatrix::PIECE`]); with 0 not even its beginning
+    /// comes. With `None` all of them go on.
+    pub fn stop_files_after(&self, pieces: Option<usize>) {
+        self.lock().files.stop_after = pieces;
+    }
+
+    /// Test control: from now on whoever asks for a file, or waits for more of
+    /// one, gets `error`. With `None` the files come again.
+    pub fn fail_files(&self, error: Option<UsirError>) {
+        self.lock().files.fail = error;
+    }
+
+    /// Test control: from now on the server does not say how large a file is
+    /// that somebody asks for.
+    pub fn hide_file_sizes(&self) {
+        self.lock().files.hides_sizes = true;
+    }
+
+    /// Test control: the files that somebody has asked the server for so far,
+    /// in order.
+    pub fn files_asked_for(&self) -> Vec<MediaUri> {
+        self.lock().files.asked_for.clone()
+    }
+
+    /// Waits until this piece of a file comes, the first one being 0.
+    async fn piece_comes(&self, number: usize) -> Result<()> {
+        loop {
+            // Counts from before the look at the server.
+            let changed = self.changed.notified();
+            {
+                let server = self.lock();
+                server.network.reach()?;
+                if let Some(error) = &server.files.fail {
+                    return Err(error.clone());
+                }
+                if server.files.stop_after.is_none_or(|pieces| number < pieces) {
+                    return Ok(());
+                }
+            }
+            changed.await;
+        }
     }
 
     /// Test control: the media type and the bytes that the server has at
@@ -460,9 +520,11 @@ impl FakeMatrix {
 
 impl FakeMatrixClient {
     pub(super) fn reserve(&self) -> Result<MediaUri> {
-        let mut server = self.server.lock();
-        let (user, _) = self.me(&server)?;
-        server.reserve_file(&user)
+        self.server.over_network(|| {
+            let mut server = self.server.lock();
+            let (user, _) = self.me(&server)?;
+            server.reserve_file(&user)
+        })
     }
 
     pub(super) async fn upload(
@@ -478,26 +540,39 @@ impl FakeMatrixClient {
         }
         let mut file = Vec::new();
         while let Some(piece) = bytes.try_next().await? {
+            self.server.lock().network.reach()?;
             file.extend(piece);
         }
         if file.len() as u64 != size {
             return Err(UsirError::invalid_input("the file has another size"));
         }
-        let mut server = self.server.lock();
-        let (user, _) = self.me(&server)?;
-        server.take_file(&user, to, media_type, file)
+        self.server.over_network(|| {
+            let mut server = self.server.lock();
+            let (user, _) = self.me(&server)?;
+            server.take_file(&user, to, media_type, file)
+        })
     }
 
-    pub(super) fn download(&self, from: &MediaUri) -> Result<MediaDownload> {
-        let server = self.server.lock();
-        self.me(&server)?;
-        let file = server.give_file(from)?;
-        let size = Some(file.len() as u64);
-        let starts = (0..file.len()).step_by(PIECE);
-        let pieces = stream::iter(starts).map(move |start| Ok(file[start..].iter().take(PIECE).copied().collect()));
+    pub(super) async fn download(&self, from: &MediaUri) -> Result<MediaDownload> {
+        self.me(&self.server.lock())?;
+        self.server.lock().files.asked_for.push(from.clone());
+        self.server.piece_comes(0).await?;
+        let file = self.server.over_network(|| self.server.lock().give_file(from))?;
+        let (server, size) = (self.server.clone(), file.len());
+        let says_size = !server.lock().files.hides_sizes;
+        let pieces = stream::iter((0..size).step_by(FakeMatrix::PIECE).enumerate());
+        let bytes = pieces.then(move |(number, start)| {
+            let (server, file) = (server.clone(), file.clone());
+            async move {
+                if number > 0 {
+                    server.piece_comes(number).await?;
+                }
+                Ok(file[start..file.len().min(start + FakeMatrix::PIECE)].to_vec())
+            }
+        });
         Ok(MediaDownload {
-            size,
-            bytes: pieces.boxed(),
+            size: says_size.then_some(size as u64),
+            bytes: bytes.boxed(),
         })
     }
 }

@@ -102,6 +102,11 @@ impl MemoryArchive {
         self.set_space(Some(0));
     }
 
+    /// Test control: there is space again.
+    pub fn make_room(&self) {
+        self.set_space(None);
+    }
+
     /// Test control: how many bytes more of files there is space for, `None`
     /// for any number of them. What is deleted makes no space.
     pub fn set_space(&self, bytes: Option<u64>) {

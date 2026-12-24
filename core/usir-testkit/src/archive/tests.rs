@@ -42,7 +42,7 @@ fn a_storage_that_is_full_or_broken_can_be_played() {
         writer.write(b"so").await.unwrap();
         archive.fill_up();
         assert_eq!(writer.write(b"x").await.unwrap_err().code, codes::STORAGE_FULL);
-        archive.set_space(None);
+        archive.make_room();
         assert!(writer.write(b"x").await.is_err(), "it has ended");
     });
 }

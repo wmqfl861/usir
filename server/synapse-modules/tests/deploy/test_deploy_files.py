@@ -27,7 +27,9 @@ from synapse.api import urls
 from synapse.config.homeserver import HomeServerConfig
 
 from tests.deploy.scripts import NO_OFFICIAL_SETTINGS, YAML_CONSTANTS, constants, functions
+from usir_synapse import UsirModule
 from usir_synapse.common.router import Group
+from usir_synapse.common.testing import FakeAdminApi, FakeModuleApi
 from usir_synapse.community.rules import Limits
 from usir_synapse.governance.console import PATH as CONSOLE
 from usir_synapse.governance.evidence import EvidenceKey
@@ -261,6 +263,18 @@ def test_copies_of_other_servers_files_expire_and_this_servers_files_do_not(
     media = baseline_config(tmp_path).media
     assert media.media_retention_remote_media_lifetime_ms == 3 * 24 * 3600 * 1000
     assert media.media_retention_local_media_lifetime_ms is None
+
+
+def test_an_account_can_fetch_all_files_of_a_full_community(tmp_path: Path) -> None:
+    """Whoever joins one on another server looks through what is there (issue #1205)."""
+    settings = load("synapse/production.yaml")  # loaded after it
+    assert not [key for key in settings if key.startswith("remote_media_download")]
+    limit = baseline_config(tmp_path).ratelimiting.remote_media_downloads
+    api = FakeModuleApi()
+    config = UsirModule.parse_config({"subpackages": ["media"]})
+    tunables = UsirModule(config, api, http=FakeAdminApi(api)).ctx.tunables
+    community = tunables.get("media.community_bytes")
+    assert isinstance(community, int) and limit.burst_count >= community > 0
 
 
 def test_an_account_gets_into_three_full_communities_in_a_row(tmp_path: Path) -> None:

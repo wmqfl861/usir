@@ -5030,6 +5030,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "usir-async-trait",
+ "usir-media",
  "usir-testkit",
  "usir-types",
  "zeroize",
@@ -5059,6 +5060,21 @@ dependencies = [
  "usir-matrix",
  "usir-p2p",
  "usir-security",
+ "usir-testkit",
+ "usir-types",
+]
+
+[[package]]
+name = "usir-media"
+version = "0.0.0"
+dependencies = [
+ "aes 0.9.4",
+ "base64 0.23.1",
+ "ctr 0.10.1",
+ "futures",
+ "serde_json",
+ "sha2 0.11.3",
+ "tokio",
  "usir-testkit",
  "usir-types",
 ]

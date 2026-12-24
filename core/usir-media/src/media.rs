@@ -1,0 +1,397 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! Brings the files of messages from the servers.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::future::pending;
+use std::sync::Arc;
+use std::time::Duration;
+
+use futures::future::Abortable;
+use futures::stream::{BoxStream, FuturesUnordered, empty, iter, unfold};
+use futures::{StreamExt, TryStreamExt};
+use serde_json::Value;
+use tokio::sync::watch;
+use usir_types::archive::{Archive, FileOwner, FileRole, Mutation};
+use usir_types::clock::timeout;
+use usir_types::error::codes::CANCELLED;
+use usir_types::media::MediaDownload;
+use usir_types::{Clock, ConversationId, ErrorKind, MatrixGateway, MessageId, Result, UsirError};
+
+use crate::cipher::Decryption;
+use crate::codes::NOT_AS_SENT;
+use crate::content::{MAX_SHOWN_BYTES, RemoteFile, file_of, is_image, role_of, small_of};
+use crate::expected::{Expected, Files, Job, Lane, Outcome, Progress, State, Which};
+use crate::here::{self, MAX_SMALL_BYTES};
+use crate::picture::{Picture, SMALL_SIDE};
+
+/// How large a file is at most whose message does not say it: what a server
+/// takes by default.
+const MAX_FILE_BYTES: u64 = 100 << 20;
+
+/// How long the server has for the first bytes of a small file. It gives none
+/// before it has all of them, and they may be on another server.
+const FIRST_BYTES: Duration = Duration::from_secs(30);
+
+/// How much more of a file it gets from there in a second at least.
+const BYTES_PER_SECOND: u64 = 640 << 10;
+
+/// The longest that it has.
+const LONGEST_FIRST_BYTES: Duration = Duration::from_secs(180);
+
+/// How long until a connection counts as broken over which nothing comes.
+const NO_MORE_BYTES: Duration = Duration::from_secs(60);
+
+/// How often at most the app hears how far a file is.
+const PROGRESS_EVERY: Duration = Duration::from_millis(100);
+
+/// What [`Media`] works with.
+#[derive(Clone)]
+pub struct Parts {
+    /// The account's server.
+    pub matrix: Arc<dyn MatrixGateway>,
+    /// Where the messages are, and where their files come.
+    pub archive: Arc<dyn Archive>,
+    /// Time.
+    pub clock: Arc<dyn Clock>,
+}
+
+/// What brings the files of messages for one login. A clone is the same.
+#[derive(Clone)]
+pub struct Media {
+    parts: Parts,
+    expected: Expected,
+}
+
+impl Media {
+    /// Goes on with what is `expected`, once somebody calls [`Self::run`].
+    pub fn new(parts: Parts, expected: Expected) -> Self {
+        Self { parts, expected }
+    }
+
+    /// Brings what is asked for, until this is dropped. For one caller only.
+    pub async fn run(self) {
+        self.expected.change(|files| {
+            files.begin();
+            false
+        });
+        let mut news = self.expected.follow();
+        let mut at_work = FuturesUnordered::new();
+        loop {
+            news.mark_unchanged();
+            at_work.extend(self.next_ones().into_iter().map(|job| self.work(job)));
+            let clock = &*self.parts.clock;
+            let wait = self.expected.now(|files| files.wait(clock.now()));
+            let again = async {
+                match wait {
+                    Some(wait) => clock.sleep(wait).await,
+                    None => pending().await,
+                }
+            };
+            tokio::select! {
+                Some(()) = at_work.next() => {}
+                Ok(()) = news.changed() => {}
+                () = again => {}
+            }
+        }
+    }
+
+    /// What there is a place for now.
+    fn next_ones(&self) -> Vec<Job> {
+        let now = self.parts.clock.now();
+        let mut jobs = Vec::new();
+        self.expected.change(|files| {
+            for lane in Lane::ALL {
+                while let Some(job) = files.next(lane, now) {
+                    jobs.push(job);
+                }
+            }
+            false
+        });
+        jobs
+    }
+
+    /// Tries once to bring a file.
+    async fn work(&self, job: Job) {
+        let number = job.number();
+        let Job {
+            which,
+            stopped,
+            progress,
+            ..
+        } = job;
+        let Ok(outcome) = Abortable::new(self.bring(&which, &progress), stopped).await else {
+            return;
+        };
+        let outcome = outcome.unwrap_or_else(Outcome::Failed);
+        let now = self.parts.clock.now();
+        self.expected.change(|files| files.settle(&which, number, outcome, now));
+    }
+
+    async fn bring(&self, which: &Which, progress: &watch::Sender<Progress>) -> Result<Outcome> {
+        let Parts { matrix, archive, clock } = &self.parts;
+        let Which {
+            conversation,
+            message,
+            is_small,
+        } = which;
+        let record = archive.message(conversation, message).await?;
+        let Some(record) = record.filter(|record| record.recalled_by().is_none()) else {
+            return Ok(Outcome::Done);
+        };
+        if here::find(&**archive, conversation, message, *is_small)
+            .await?
+            .is_some()
+        {
+            return Ok(Outcome::Done);
+        }
+        let Some(wanted) = Wanted::of(&record.content, *is_small) else {
+            return Ok(Outcome::Gone);
+        };
+
+        let RemoteFile {
+            uri,
+            secret,
+            size: said,
+        } = &wanted.file;
+        let answer = timeout(&**clock, first_bytes_within(*said), matrix.download_media(uri)).await?;
+        let MediaDownload { size, mut bytes } = match answer {
+            Err(error) if error.kind == ErrorKind::NotFound => return Ok(Outcome::Gone),
+            answer => answer?,
+        };
+        let total = size.or(*said);
+        if total.is_some_and(|total| total > wanted.most) {
+            return Err(not_as_sent("it is too large"));
+        }
+
+        let mut writer = archive.create_file(total).await?;
+        let mut decryption = secret.as_ref().map(Decryption::new);
+        let mut small = Vec::new();
+        let mut done = 0;
+        while let Some(mut piece) = timeout(&**clock, NO_MORE_BYTES, bytes.try_next()).await?? {
+            done += piece.len() as u64;
+            if done > wanted.most {
+                return Err(not_as_sent("it is larger than its message says"));
+            }
+            if let Some(decryption) = &mut decryption {
+                decryption.open(&mut piece);
+            }
+            writer.write(&piece).await?;
+            if *is_small {
+                small.append(&mut piece);
+            }
+            progress.send_replace(Progress { done, total });
+        }
+        if !decryption.is_none_or(Decryption::is_right) {
+            return Err(not_as_sent("it has another hash than its message says"));
+        }
+        if *is_small && !Picture::of(&small).is_some_and(|picture| picture.is_small()) {
+            return Err(not_as_sent("it is no small version of an image"));
+        }
+        writer.finish().await?;
+
+        let id = writer.id().clone();
+        let owner = FileOwner::Message {
+            conversation: conversation.clone(),
+            id: message.clone(),
+            role: wanted.role,
+        };
+        let put = archive.commit(vec![Mutation::PutFile { id: id.clone(), owner }]).await;
+        match put {
+            Ok(_) => Ok(Outcome::Done),
+            Err(error) => {
+                // Otherwise it goes when the archive is opened next.
+                let _ = archive.commit(vec![Mutation::DeleteFile { id }]).await;
+                match error.kind {
+                    // The message went meanwhile, or was taken back.
+                    ErrorKind::NotFound => Ok(Outcome::Done),
+                    _ => Err(error),
+                }
+            }
+        }
+    }
+
+    /// Has the file of a message come to this phone, unless it is here or on
+    /// its way. [`Self::state`] says how it goes.
+    ///
+    /// # Errors
+    ///
+    /// `NotFound` when there is no such message, or when it has no file on a
+    /// server, and when the archive cannot be read.
+    pub async fn fetch(&self, conversation: &ConversationId, message: &MessageId) -> Result<()> {
+        let archive = &*self.parts.archive;
+        let content = self.content(conversation, message).await?;
+        let file = Wanted::of(&content, false).ok_or_else(|| UsirError::not_found("no file of it is on a server"))?;
+        if here::file(archive, conversation, message).await?.is_none() {
+            let which = Which::of(conversation, message, false);
+            self.expected.change(|files| files.ask(which, file.lane));
+        }
+        Ok(())
+    }
+
+    /// Stops the file of a message that is coming.
+    pub fn cancel(&self, conversation: &ConversationId, message: &MessageId) {
+        let which = Which::of(conversation, message, false);
+        self.expected.change(|files| files.give_up(&which));
+    }
+
+    /// How the file of a message is that is not here; `None` when nobody has
+    /// asked for it.
+    pub fn state(&self, conversation: &ConversationId, message: &MessageId) -> Option<State> {
+        let which = Which::of(conversation, message, false);
+        self.expected.now(|files| files.state(&which))
+    }
+
+    /// The messages in a conversation whose [`Self::state`] is another one
+    /// from now on.
+    pub fn news(&self, conversation: &ConversationId) -> BoxStream<'static, MessageId> {
+        let conversation = conversation.clone();
+        let mut news = self.expected.follow();
+        let before = news.borrow_and_update().states(&conversation);
+        let next = move |(mut news, before): (watch::Receiver<Files>, BTreeMap<MessageId, State>)| {
+            let conversation = conversation.clone();
+            async move {
+                news.changed().await.ok()?;
+                let now = news.borrow_and_update().states(&conversation);
+                let all: BTreeSet<&MessageId> = before.keys().chain(now.keys()).collect();
+                let is_another = |id: &&MessageId| before.get(*id) != now.get(*id);
+                let others: Vec<MessageId> = all.into_iter().filter(is_another).cloned().collect();
+                Some((iter(others), (news, now)))
+            }
+        };
+        unfold((news, before), next).flatten().boxed()
+    }
+
+    /// How much of the file of a message has come: now, and then every tenth
+    /// of a second at most. Ends when it is not coming any more.
+    pub fn progress(&self, conversation: &ConversationId, message: &MessageId) -> BoxStream<'static, Progress> {
+        let which = Which::of(conversation, message, false);
+        let Some(progress) = self.expected.now(|files| files.progress(&which)) else {
+            return empty().boxed();
+        };
+        let clock = self.parts.clock.clone();
+        let next = move |(mut progress, is_first): (watch::Receiver<Progress>, bool)| {
+            let clock = clock.clone();
+            async move {
+                if !is_first {
+                    clock.sleep(PROGRESS_EVERY).await;
+                    progress.changed().await.ok()?;
+                }
+                let now = *progress.borrow_and_update();
+                Some((now, (progress, false)))
+            }
+        };
+        unfold((progress, true), next).boxed()
+    }
+
+    /// The bytes of the small version of a message's image, at most 800 pixels
+    /// a side. They come from the server when they are not here.
+    ///
+    /// # Errors
+    ///
+    /// With what the server says when they do not come, and `Cancelled` when
+    /// the app has asked for many others since.
+    pub async fn small(&self, conversation: &ConversationId, message: &MessageId) -> Result<Vec<u8>> {
+        let archive = &*self.parts.archive;
+        if let Some(small) = here::small(archive, conversation, message).await? {
+            return Ok(small);
+        }
+        let content = self.content(conversation, message).await?;
+        let mut error = UsirError::unsupported("a small version of an image that has none");
+        for is_small in [true, false] {
+            let Some(wanted) = Wanted::of(&content, is_small).filter(|wanted| wanted.is_for_lists) else {
+                continue;
+            };
+            let which = Which::of(conversation, message, is_small);
+            match self.wait_for(which, wanted.lane).await {
+                Some(State::Failed(why)) if why.is_retryable() => return Err(why),
+                Some(State::Failed(why)) => error = why,
+                Some(State::Gone) => error = UsirError::not_found("the image is not there any more"),
+                Some(State::Coming) | None => match here::small(archive, conversation, message).await? {
+                    Some(small) => return Ok(small),
+                    None => error = UsirError::new(ErrorKind::Cancelled, CANCELLED, "others came first"),
+                },
+            }
+        }
+        Err(error)
+    }
+
+    /// Waits until `which` has come. Says what became of it when it has not.
+    async fn wait_for(&self, which: Which, lane: Lane) -> Option<State> {
+        let state = self.expected.now(|files| files.state(&which));
+        if state.as_ref().is_some_and(State::is_final) {
+            return state;
+        }
+        let mut news = self.expected.follow();
+        self.expected.change(|files| files.ask(which.clone(), lane));
+        let files = news.wait_for(|files| !files.is_coming(&which)).await.ok()?;
+        files.state(&which)
+    }
+
+    async fn content(&self, conversation: &ConversationId, message: &MessageId) -> Result<Value> {
+        let record = self.parts.archive.message(conversation, message).await?;
+        let record = record.ok_or_else(|| UsirError::not_found("no such message"))?;
+        Ok(record.content)
+    }
+}
+
+/// A file on a server that a message tells of, and what it is to that.
+struct Wanted {
+    file: RemoteFile,
+    role: FileRole,
+    lane: Lane,
+    /// How many bytes it has at most.
+    most: u64,
+    /// Whether it can be shown in a list as it is, by what the message says.
+    is_for_lists: bool,
+}
+
+impl Wanted {
+    /// The file of a message with this content, or the small version of its
+    /// image. `None` when it does not say where on a server that is.
+    fn of(content: &Value, is_small: bool) -> Option<Self> {
+        if is_small {
+            let file = small_of(content)?;
+            let most = file.size.unwrap_or(MAX_SMALL_BYTES);
+            return (most <= MAX_SMALL_BYTES).then_some(Self {
+                file,
+                role: FileRole::Small,
+                lane: Lane::InSight,
+                most,
+                is_for_lists: true,
+            });
+        }
+        let (file, role) = (file_of(content)?, role_of(content)?);
+        let is_shown = role == FileRole::Voice || (content["msgtype"] == "m.image" && is_image(content));
+        let (lane, most) = match is_shown {
+            true => (Lane::InSight, MAX_SHOWN_BYTES),
+            false => (Lane::Other, MAX_FILE_BYTES),
+        };
+        let is_short = |side: &str| {
+            content["info"][side]
+                .as_u64()
+                .is_none_or(|side| side <= SMALL_SIDE.into())
+        };
+        let is_light = file.size.is_some_and(|size| size <= MAX_SMALL_BYTES);
+        Some(Self {
+            most: file.size.unwrap_or(most),
+            is_for_lists: is_shown && role == FileRole::Picture && is_light && is_short("w") && is_short("h"),
+            file,
+            role,
+            lane,
+        })
+    }
+}
+
+/// How long until the first bytes of a file have to come that has so many, as
+/// its message says.
+fn first_bytes_within(size: Option<u64>) -> Duration {
+    let more = size.map(|size| Duration::from_secs(size / BYTES_PER_SECOND));
+    let all = more.map(|more| FIRST_BYTES.saturating_add(more));
+    all.unwrap_or(LONGEST_FIRST_BYTES).min(LONGEST_FIRST_BYTES)
+}
+
+fn not_as_sent(why: &str) -> UsirError {
+    let message = format!("the server has another file: {why}");
+    UsirError::new(ErrorKind::Internal, NOT_AS_SENT, message)
+}
