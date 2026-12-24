@@ -198,6 +198,11 @@ class KeysLocalizationsZh extends KeysLocalizations {
       '这个账号换过密钥，这份备份已经作废，要用换密钥时做的新备份。要是你没有换过，那就是别人换的：账号已经被人接管，谁也收不回来。';
 
   @override
+  String keysErrorHistoryMissing(String server) {
+    return '这 12 个词没有错。它们的账号换过密钥，$server 上却没有更换的记录，这台手机核对不了是哪个账号，所以没有登录。请用换密钥以后存的密钥文件或者备份文件登录。';
+  }
+
+  @override
   String get keysErrorClock => '手机的时间差得太多，服务器不接受。请在系统设置里打开自动设置时间，然后再试一次。';
 
   @override
@@ -435,6 +440,11 @@ class KeysLocalizationsZh extends KeysLocalizations {
   String get keysReplaceDropped => '没有换，还是原来的密钥';
 
   @override
+  String keysReplaceLost(String drop) {
+    return '这台手机上，新的那把密钥坏了，用不了。点“$drop”，再重新生成一把。';
+  }
+
+  @override
   String get keysReplaceReady => '换上新的密钥';
 
   @override
@@ -464,6 +474,10 @@ class KeysLocalizationsZh extends KeysLocalizations {
 
   @override
   String get keysReplacingMessages => '正在把以前的消息转到新的密钥下';
+
+  @override
+  String get keysReplacingLost =>
+      '这台手机上，新的那把密钥坏了，没法接着换。请退出登录，再用新的备份登录。登录不了的话，用原来的那一份。';
 
   @override
   String get keysReplaceGoOn => '看看换到哪里了';

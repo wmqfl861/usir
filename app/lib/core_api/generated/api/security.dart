@@ -815,13 +815,6 @@ enum SecurityAlert {
   /// [`SecurityApi::dismiss_alert`].
   earlierMessagesLost,
 
-  /// This key identity replaced its key before, and this phone cannot find
-  /// out how, so it cannot show others that the account is still the same:
-  /// contacts are not able to verify it. The user opens a key file or a
-  /// backup file from after the last replacement and imports it
-  /// (`BackupApi::open_backup`).
-  keyHistoryMissing,
-
   /// The key of this key identity cannot be read from this phone's secure
   /// storage. The app first has the user check their backup, which works
   /// without the key ([`SecurityApi::check_mnemonic_backup`],

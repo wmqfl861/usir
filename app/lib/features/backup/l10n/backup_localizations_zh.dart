@@ -411,16 +411,7 @@ class BackupLocalizationsZh extends BackupLocalizations {
   String get backupKeyFileGood => '它是这个账号的密钥文件，打得开，也是对的。以后换手机或者重新登录时用它。';
 
   @override
-  String get backupImportedHistory => '更换密钥的记录补上了。';
-
-  @override
-  String get backupImportedHistoryOld => '这个文件里没有最后一次更换密钥的记录。请换一个那以后存的文件。';
-
-  @override
   String get backupStopped => '停下了。已经导入的会留着，再导入一次就接着补上缺的。';
-
-  @override
-  String get backupAnotherFile => '换一个文件';
 
   @override
   String backupArchiveFileName(String date) {
@@ -450,9 +441,6 @@ class BackupLocalizationsZh extends BackupLocalizations {
 
   @override
   String get backupOpenWelcome => '打开备份文件（不用登录）';
-
-  @override
-  String get backupKeyFileHistory => '它是这个账号的密钥文件。导入它，就能补上更换密钥的记录。';
 
   @override
   String get backupImportedPart => '文件坏了：坏掉的地方往后的都没有导入。';

@@ -16781,11 +16781,10 @@ impl SseDecode for crate::api::security::SecurityAlert {
             2 => crate::api::security::SecurityAlert::IdentityRebuilt,
             3 => crate::api::security::SecurityAlert::OldKeyUsed,
             4 => crate::api::security::SecurityAlert::EarlierMessagesLost,
-            5 => crate::api::security::SecurityAlert::KeyHistoryMissing,
-            6 => crate::api::security::SecurityAlert::KeyUnreadable,
-            7 => crate::api::security::SecurityAlert::UpdateNeeded,
-            8 => crate::api::security::SecurityAlert::KeyReplaced,
-            9 => crate::api::security::SecurityAlert::RecoveryMissing,
+            5 => crate::api::security::SecurityAlert::KeyUnreadable,
+            6 => crate::api::security::SecurityAlert::UpdateNeeded,
+            7 => crate::api::security::SecurityAlert::KeyReplaced,
+            8 => crate::api::security::SecurityAlert::RecoveryMissing,
             _ => unreachable!("Invalid variant for SecurityAlert: {}", inner),
         };
     }
@@ -21731,11 +21730,10 @@ impl flutter_rust_bridge::IntoDart for crate::api::security::SecurityAlert {
             Self::IdentityRebuilt => 2.into_dart(),
             Self::OldKeyUsed => 3.into_dart(),
             Self::EarlierMessagesLost => 4.into_dart(),
-            Self::KeyHistoryMissing => 5.into_dart(),
-            Self::KeyUnreadable => 6.into_dart(),
-            Self::UpdateNeeded => 7.into_dart(),
-            Self::KeyReplaced => 8.into_dart(),
-            Self::RecoveryMissing => 9.into_dart(),
+            Self::KeyUnreadable => 5.into_dart(),
+            Self::UpdateNeeded => 6.into_dart(),
+            Self::KeyReplaced => 7.into_dart(),
+            Self::RecoveryMissing => 8.into_dart(),
             _ => unreachable!(),
         }
     }
@@ -27144,11 +27142,10 @@ impl SseEncode for crate::api::security::SecurityAlert {
                 crate::api::security::SecurityAlert::IdentityRebuilt => 2,
                 crate::api::security::SecurityAlert::OldKeyUsed => 3,
                 crate::api::security::SecurityAlert::EarlierMessagesLost => 4,
-                crate::api::security::SecurityAlert::KeyHistoryMissing => 5,
-                crate::api::security::SecurityAlert::KeyUnreadable => 6,
-                crate::api::security::SecurityAlert::UpdateNeeded => 7,
-                crate::api::security::SecurityAlert::KeyReplaced => 8,
-                crate::api::security::SecurityAlert::RecoveryMissing => 9,
+                crate::api::security::SecurityAlert::KeyUnreadable => 5,
+                crate::api::security::SecurityAlert::UpdateNeeded => 6,
+                crate::api::security::SecurityAlert::KeyReplaced => 7,
+                crate::api::security::SecurityAlert::RecoveryMissing => 8,
                 _ => {
                     unimplemented!("");
                 }

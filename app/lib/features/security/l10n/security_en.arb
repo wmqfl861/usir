@@ -154,8 +154,6 @@
   "securityAlertOldKeyText": "They posed as you with it, and the server showed that to others. Contacts who saw it get a warning, which goes away only once they have checked your code in person. The app has put it right already, and replacing the key again does not help.",
   "securityAlertMessagesLost": "A new phone will not get some old messages",
   "securityAlertMessagesLostText": "When the key was replaced, the server did not give back all of their keys. You can still read them on this phone. When you change phones, transfer them from this one or use a backup file.",
-  "securityAlertHistory": "Contacts cannot check your identity",
-  "securityAlertHistoryText": "The key of this account was replaced before, but this phone cannot find out how and has no proof of it. Import a key file or backup file from after the last time you replaced the key.",
   "securityAlertUnreadable": "This phone cannot read the key of the account",
   "securityAlertUnreadableText": "Log in again with your backup to put it right. First check that the backup you have is good, and only then log out.",
   "securityAlertUnreadableGood": "The backup is good. Now log out, and log in again with it.",
