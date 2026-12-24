@@ -53,6 +53,11 @@ final class SystemChannel: NSObject, ASWebAuthenticationPresentationContextProvi
       FileDialogs.shared.pickPictures(to: copies, result: result)
     case "keepFile":
       FileDialogs.shared.keep(file("path"), name: values["name"] as? String ?? "", result: result)
+    case "savePicture":
+      PhotoLibrary.add(file("path"), name: values["name"] as? String ?? "", result: result)
+    case "openFile":
+      FilePreview.shared.open(URL(fileURLWithPath: text))
+      result(true)
     default:
       result(FlutterMethodNotImplemented)
     }

@@ -1,4 +1,7 @@
 /* SPDX-License-Identifier: AGPL-3.0-only */
 
+NSCameraUsageDescription = "用来扫二维码：当面核对对方是谁，添加别人，换手机。画面不保存，也不发给任何人。";
 NSFaceIDUsageDescription = "解锁 U社，或者做只有你本人能做的事之前，用来确认是你。";
 NSLocalNetworkUsageDescription = "用来和同一个网络里的手机直接传消息：换手机时把聊天记录传给新手机，私聊的消息不用经过服务器。";
+NSMicrophoneUsageDescription = "用来录语音消息，只在你录的时候用。";
+NSPhotoLibraryAddUsageDescription = "用来把你要保存的图片放进相册。App 看不到相册里的别的照片。";
