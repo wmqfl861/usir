@@ -125,7 +125,8 @@ async fn a_new_name_shows_at_once_and_goes_out_when_the_server_is_there() {
     let app = App::open(&world, phone).await;
     app.name().is(is("书虫")).await;
     app.shows(Connection::ServerUnreachable).await;
-    app.others_see(Some("爱丽丝")).await;
+    let others_see = world.server.matrix().global_name(&app.user_id());
+    assert_eq!(others_see.as_deref(), Some("爱丽丝"));
     world.server.set_reachable(true);
     app.host.set_network(NetworkState::Cellular);
     app.others_see(Some("书虫")).await;

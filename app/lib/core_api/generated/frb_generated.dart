@@ -29902,8 +29902,13 @@ class SecurityApiImpl extends RustOpaque implements SecurityApi {
   /// The user confirms that the identity they were shown is the contact's:
   /// `shown` is [`ContactIdentity::shown`] of what they saw. Messages and
   /// invitations go to it from now on, and it is what later changes are
-  /// compared with. Gives the identity as it reads now. Fails with
-  /// `USIR_SECURITY_CHECK_CHANGED` and `USIR_SECURITY_NOT_CONFIRMABLE`.
+  /// compared with. Gives the identity as it reads now, and asks no server.
+  ///
+  /// Fails with `USIR_SECURITY_CHECK_CHANGED` when this phone has found
+  /// something else since, and with `USIR_SECURITY_NOT_CONFIRMABLE` when
+  /// that is nothing the user can confirm: the app shows the identity
+  /// anew. Fails with `USIR_CLIENT_NOT_FOUND` when the chat or member is
+  /// gone, or when this phone never checked the account.
   ///
   /// Verifying in person is stronger, and the app offers it next to this:
   /// each scans the QR code on the other's phone
@@ -29921,8 +29926,9 @@ class SecurityApiImpl extends RustOpaque implements SecurityApi {
   /// a change. Asks the servers, which tells them that this phone looks at
   /// the account, so the app calls it when the user opens the page, not
   /// for every entry of a list. `link` is the link or the content of the
-  /// QR code that the user came from, if any: what it names is compared
-  /// too ([`ContactIdentity::link_mismatch`]).
+  /// QR code that the user came from, if any: the account, the identity
+  /// and, of a key identity, the current key in it are compared with what
+  /// the servers show ([`ContactIdentity::link_mismatch`]).
   ///
   /// Asks no server about an account that is blocked, or whose message
   /// request the user has not answered: the contact's server could tell
@@ -30498,10 +30504,11 @@ class UsirAppImpl extends RustOpaque implements UsirApp {
   /// that is not complete or not right, with `USIR_LINK_NEWER_VERSION`
   /// (`Unsupported`) for the QR code of a new phone whose app is newer or
   /// older: the app asks the user to update both. The same code comes with
-  /// [`LinkEntry::InPersonScan`] when what the servers show of the contact
-  /// is in a format that this app does not know
-  /// (`WarningReason::UpdateNeeded`): the app asks the user to update it
-  /// and to scan again. Fails with `USIR_CLIENT_NOT_FOUND` when the chat or
+  /// [`LinkEntry::InPersonScan`] when the account does use the identity in
+  /// the code and only what it has published about it is in a format that
+  /// this app does not know (`WarningReason::UpdateNeeded`): the app asks
+  /// the user to update it and to scan again. With another identity it
+  /// stays the mismatch. Fails with `USIR_CLIENT_NOT_FOUND` when the chat or
   /// member that the user came from is gone, and with
   /// `USIR_LOGIN_SERVICE_FAILED` (`Unavailable`) when the login service
   /// that the user is logging in with right now sent them back without an

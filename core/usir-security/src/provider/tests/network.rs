@@ -70,6 +70,8 @@ struct Inner {
     dropping: HashSet<UserId>,
     /// Servers whose profiles cannot be fetched.
     unreachable: HashSet<String>,
+    /// Accounts whose profile the server does not show to strangers.
+    private: HashSet<UserId>,
     /// The request whose next answer takes many turns.
     slow: Option<&'static str>,
     /// The master keys that the next look at an account still shows.
@@ -292,6 +294,11 @@ impl Network {
             true => inner.unreachable.remove(server_name),
             false => inner.unreachable.insert(server_name.to_owned()),
         };
+    }
+
+    /// From now on the server refuses to show the profile of `user`.
+    pub(super) fn keep_private(&self, user: &UserId) {
+        self.lock().private.insert(user.clone());
     }
 }
 
@@ -703,23 +710,32 @@ pub(super) struct Profiles {
 #[async_trait]
 impl MatrixGateway for Profiles {
     async fn profile_field(&self, user: &UserId, field: &str) -> Result<Option<Json>> {
-        assert_eq!(field, DECLARATION_FIELD);
         let answer = {
             let inner = self.network.lock();
-            let server = user.server_name().expect("a user ID names its server");
-            if inner.unreachable.contains(server) {
+            let server = user.server_name();
+            if server.is_some_and(|server| inner.unreachable.contains(server)) {
                 Err(UsirError::new(
                     ErrorKind::Network,
                     client_codes::NETWORK,
                     "the profile's server could not be reached",
                 ))
+            } else if inner.private.contains(user) {
+                let message = "the profile is not for strangers";
+                Err(UsirError::new(ErrorKind::Forbidden, "M_FORBIDDEN", message))
             } else {
                 Ok(inner.profiles.get(user).cloned())
             }
         };
         let shown = async {
             self.network.arrives("profile_field").await;
-            answer
+            match field {
+                DECLARATION_FIELD => answer,
+                // The rest is with the fake server.
+                _ => {
+                    answer?;
+                    self.device.profile_field(user, field).await
+                }
+            }
         };
         self.network.request("profile_field", shown).await
     }

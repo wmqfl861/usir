@@ -2630,6 +2630,11 @@ impl FakeMatrix {
         Ok(())
     }
 
+    /// The name in the global profile of `user` as the server keeps it.
+    pub fn global_name(&self, user: &UserId) -> Option<String> {
+        self.lock().accounts.get(user)?.name.clone()
+    }
+
     /// Global account data `event_type` of `user` as the server keeps it:
     /// secret storage, for one.
     pub fn account_data(&self, user: &UserId, event_type: &str) -> Option<Value> {
@@ -3867,6 +3872,7 @@ impl MatrixGateway for FakeMatrixClient {
 
     async fn profile_field(&self, user: &UserId, field: &str) -> Result<Option<Value>> {
         let server = self.server.lock();
+        server.network.reach()?;
         self.me(&server)?;
         check_profile_key(field)?;
         let account = server.accounts.get(user);
@@ -4060,6 +4066,7 @@ impl CryptoGateway for FakeMatrixClient {
     }
 
     async fn fetch_peer_cross_signing(&self, user: &UserId) -> Result<PeerCrossSigning> {
+        self.server.lock().network.reach()?;
         self.peer_cross_signing(user).await
     }
 

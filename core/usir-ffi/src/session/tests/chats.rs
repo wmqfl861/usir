@@ -78,7 +78,7 @@ impl Phone {
     }
 
     /// Creates a community, or joins `community`, under that nickname.
-    async fn is_in_community(&self, community: Option<&CommunityRef>, nickname: &str) -> CommunityRef {
+    pub(crate) async fn is_in_community(&self, community: Option<&CommunityRef>, nickname: &str) -> CommunityRef {
         let done = self.core.online.with(|modules| async move {
             let engine = modules.communities.engine().await;
             let (community, mut updates) = match community {
@@ -94,7 +94,7 @@ impl Phone {
 
     /// What the member list of `community` has for the one with that nickname,
     /// once it has them.
-    async fn member(&self, community: &CommunityRef, nickname: &str) -> ChatTarget {
+    pub(crate) async fn member(&self, community: &CommunityRef, nickname: &str) -> ChatTarget {
         for _ in 0..2000 {
             let space = community.space_id.clone();
             let members = self

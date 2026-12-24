@@ -140,14 +140,21 @@ void main() {
       security.dismissAlert(alert: SecurityAlert.recoveryMissing),
       nobody,
     );
-    await expectLater(security.resetIdentity(), _throwsUnsupported);
     await expectLater(
       security.contactIdentity(
         contact: const ContactRef.member(communityId: 'c', memberId: 'm'),
         link: 'usir://u#',
       ),
-      _throwsUnsupported,
+      nobody,
     );
+    await expectLater(
+      security.confirmContact(
+        contact: const ContactRef.user(userId: '@ben:usir.test'),
+        shown: 'x',
+      ),
+      nobody,
+    );
+    await expectLater(security.resetIdentity(), _throwsUnsupported);
     await expectLater(security.replaceKey(), _throwsUnsupported);
   });
 
@@ -246,7 +253,7 @@ void main() {
           contact: ContactRef.chat(chatId: 'chat-1'),
         ),
       ),
-      _throwsUnsupported,
+      _fails('USIR_CLIENT_NO_SESSION', ErrorKind.unauthorized),
     );
   });
 

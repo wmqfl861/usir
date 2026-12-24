@@ -415,6 +415,18 @@ pub enum MasterKeyBinding {
     Replayed,
 }
 
+impl MasterKeyBinding {
+    /// The result code of `identity.md` and the test vectors.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::New => "new",
+            Self::Accepted => "accepted",
+            Self::Changed => "changed",
+            Self::Replayed => "replayed",
+        }
+    }
+}
+
 /// What the identity declaration of a key identity's profile shows.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DeclarationStatus {
@@ -1077,9 +1089,10 @@ pub trait IdentityProvider: Send + Sync {
     /// warning; it refuses meanwhile.
     ///
     /// Fails with `Network` or `Unavailable` when the profile cannot be
-    /// fetched: that is not a missing declaration; the last result stays and
-    /// no event goes out. A result that differs from the previous check of
-    /// `user` also goes out as [`IdentityEvent::ContactChanged`].
+    /// fetched, for any account whose server does not answer: that is not a
+    /// missing declaration, nor a missing master key; the last result stays
+    /// and no event goes out. A result that differs from the previous check
+    /// of `user` also goes out as [`IdentityEvent::ContactChanged`].
     async fn check_contact(&self, user: &UserId) -> Result<IdentityCheck>;
 
     /// The last check of `user` on this device, without asking any server,

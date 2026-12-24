@@ -158,10 +158,29 @@ pub async fn read_chat(archive: &dyn Archive, id: &ConversationId) -> Result<Opt
     let Some(chat) = record.as_ref().and_then(Chat::from_record) else {
         return Ok(None);
     };
-    let key = format!("{}{}", Block::PREFIX, chat.peer);
-    let block = archive.record(RECORD_MODULE, &key).await?;
-    let is_blocked = block.and_then(|block| Block::from_bytes(&block)).is_some();
+    let is_blocked = is_blocked(archive, &chat.peer).await?;
     Ok(Some(ChatView::of(&chat, is_blocked, archive.unread(id).await?)))
+}
+
+/// Whether the user has blocked `user`.
+async fn is_blocked(archive: &dyn Archive, user: &UserId) -> Result<bool> {
+    let key = format!("{}{user}", Block::PREFIX);
+    let block = archive.record(RECORD_MODULE, &key).await?;
+    Ok(block.and_then(|block| Block::from_bytes(&block)).is_some())
+}
+
+/// Whether this phone hides from `user` that it is in use: the user has
+/// blocked the account, or has not answered its request and has no other chat
+/// with it. Whoever would ask a server about it leaves that out then: its own
+/// server could tell from the question.
+pub async fn hides_from(archive: &dyn Archive, user: &UserId) -> Result<bool> {
+    if is_blocked(archive, user).await? {
+        return Ok(true);
+    }
+    let records = archive.conversations().await?;
+    let chats = records.iter().filter_map(Chat::from_record);
+    let states: Vec<_> = chats.filter(|chat| chat.peer == *user).map(|chat| chat.state).collect();
+    Ok(states.contains(&ChatState::Incoming) && !states.iter().any(|state| state.is_wanted()))
 }
 
 /// The accounts that the user has blocked now.
