@@ -138,6 +138,12 @@ class MePage extends StatelessWidget {
           Section(
             children: [
               SectionRow(
+                key: const Key('me.help'),
+                leading: const Icon(Icons.help_outline),
+                title: accountTexts.accountHelp,
+                onTap: () => openWebsite(context, WebsitePage.help),
+              ),
+              SectionRow(
                 key: const Key('me.rules'),
                 leading: const Icon(Icons.gavel_outlined),
                 title: accountTexts.accountRules,

@@ -111,14 +111,18 @@ void main() {
     }
   });
 
-  testWidgets('leads to the rules and the privacy policy', (tester) async {
+  testWidgets('leads to the rules, the privacy policy and help', (
+    tester,
+  ) async {
     final system = FakeSystem();
     await startApp(tester, newPhone(), system: system);
     await tapOn(tester, key('welcome.rules'));
     await tapOn(tester, key('welcome.privacy'));
+    await tapOn(tester, key('welcome.help'));
     expect(system.opened, [
       'https://usir.example/rules',
       'https://usir.example/privacy',
+      'https://usir.example/help',
     ]);
 
     // Without a browser the user can type the address elsewhere.
