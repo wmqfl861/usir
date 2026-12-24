@@ -417,7 +417,7 @@ class CommunitiesLocalizationsEn extends CommunitiesLocalizations {
 
   @override
   String get communitiesBlockInviterText =>
-      'They can no longer invite you either. This invitation is declined as well.';
+      'They can no longer invite you either. This invitation is declined as well, so if you want to report it, do so first.';
 
   @override
   String get communitiesAppliedText =>

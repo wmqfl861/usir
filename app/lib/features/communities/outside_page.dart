@@ -9,6 +9,7 @@ import '../../shell/user_action.dart';
 import '../account/account_banner.dart';
 import '../common/common.dart';
 import '../messages/chat_texts.dart';
+import '../reports/operator_report_page.dart';
 import 'channels_page.dart';
 import 'community_parts.dart';
 import 'community_texts.dart';
@@ -113,6 +114,11 @@ class OutsidePage extends StatelessWidget {
               ..._buttons(context),
             ],
           ),
+        ),
+        Section(
+          children: [
+            ReportCommunityRow(community: community, readOnly: readOnly),
+          ],
         ),
       ],
     );

@@ -212,7 +212,12 @@ class _DirectorySearchPageState extends State<DirectorySearchPage> {
             onTap: _onSubmitted,
           );
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: Gaps.l),
+      padding: EdgeInsets.fromLTRB(
+        Gaps.l,
+        0,
+        Gaps.l,
+        MediaQuery.paddingOf(context).bottom,
+      ),
       child: Section(children: [row]),
     );
   }

@@ -57,7 +57,15 @@ class TimelineRowView extends StatelessWidget {
                 ? UsirColors.of(context).infoPanel
                 : UsirColors.of(context).infoPanel.withValues(alpha: 0),
             child: ContentWidth(
-              child: _Message(row: row, message: message, host: host),
+              child: switch (host.choosing) {
+                null => _Message(row: row, message: message, host: host),
+                final choosing => _Choosable(
+                  row: row,
+                  message: message,
+                  host: host,
+                  choosing: choosing,
+                ),
+              },
             ),
           ),
           TimelineItem_Note(:final note) => TimelineLine(
@@ -82,6 +90,78 @@ class TimelineRowView extends StatelessWidget {
       ],
     );
   }
+}
+
+/// A message where the user picks some, with a sign before it that says
+/// whether they have picked it. One that they cannot pick has none.
+class _Choosable extends StatelessWidget {
+  const _Choosable({
+    required this.row,
+    required this.message,
+    required this.host,
+    required this.choosing,
+  });
+
+  final TimelineRow row;
+  final MessageView message;
+  final ConversationHost host;
+  final MessageChoosing choosing;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: choosing,
+    // A tap does nothing else here, wherever it lands.
+    child: IgnorePointer(
+      child: _Message(row: row, message: message, host: host),
+    ),
+    builder: (context, child) {
+      final colors = UsirColors.of(context);
+      final offered = choosing.offers(message);
+      final chosen = offered && choosing.has(message);
+      final line = Row(
+        children: [
+          SizedBox.square(
+            dimension: minTapHeight,
+            child: offered
+                ? Icon(
+                    chosen ? Icons.check_circle : Icons.radio_button_unchecked,
+                    color: chosen ? colors.accent : colors.muted,
+                  )
+                : null,
+          ),
+          Expanded(child: child!),
+        ],
+      );
+      if (!offered) return line;
+      void toggle() => choosing.toggle(message);
+      return Semantics(
+        container: true,
+        checked: chosen,
+        label: _inWords(context),
+        onTap: toggle,
+        excludeSemantics: true,
+        child: GestureDetector(
+          key: Key('choose.${message.messageId}'),
+          behavior: HitTestBehavior.opaque,
+          onTap: toggle,
+          child: line,
+        ),
+      );
+    },
+  );
+
+  /// Who sent it, what it says and when that was.
+  String _inWords(BuildContext context) => [
+    if (message.outgoing)
+      ConversationLocalizations.of(context).conversationMe
+    else if (message.sender case final sender?)
+      nameOfSender(context, sender.name, inChannel: host.showsSenders),
+    switch (message.content) {
+      MessageContent_Unvouched(:final reason) => unvouchedText(context, reason),
+      final content => contentOnOneLine(context, content),
+    },
+    sentAtText(context, message, dated: row.dated),
+  ].join('\n');
 }
 
 /// A message: a line in place of one that is gone or that nobody vouches
@@ -582,10 +662,7 @@ class _UnvouchedState extends State<_Unvouched> {
     return Column(
       children: [
         TimelineLine(
-          text: switch (widget.reason) {
-            UnvouchedReason.notEncrypted => texts.conversationNotEncrypted,
-            UnvouchedReason.unknownDevice => texts.conversationUnknownDevice,
-          },
+          text: unvouchedText(context, widget.reason),
           icon: Icons.no_encryption_outlined,
         ),
         if (text != null && !_shown)

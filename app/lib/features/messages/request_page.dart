@@ -11,6 +11,9 @@ import '../../shell/navigation.dart';
 import '../../shell/user_action.dart';
 import '../account/account_banner.dart';
 import '../common/common.dart';
+import '../reports/l10n/reports_localizations.dart';
+import '../reports/operator_report_page.dart';
+import '../reports/operator_subject.dart';
 import 'chat_actions.dart';
 import 'chat_texts.dart';
 import 'l10n/messages_localizations.dart';
@@ -101,7 +104,13 @@ class _RequestPageState extends State<RequestPage> {
 
   Future<void> _onBlock(ChatSummary chat) async {
     _start(chat);
-    final blocked = await blockPeer(context, _block, chat);
+    final blocked = await blockPeer(
+      context,
+      _block,
+      chat,
+      // The request goes with it, and with that the way to report it.
+      also: MessagesLocalizations.of(context).messagesBlockRequestText,
+    );
     if (!mounted) return;
     if (blocked) {
       closePage(context);
@@ -228,6 +237,17 @@ class _RequestPageState extends State<RequestPage> {
                       danger: true,
                       busy: _block.running,
                       onPressed: free ? () => _onBlock(chat) : null,
+                    ),
+                    UsirButton(
+                      key: const Key('request.report'),
+                      label: ReportsLocalizations.of(context).reportsReport,
+                      rank: ButtonRank.plain,
+                      onPressed: free
+                          ? () => openPage<void>(
+                              context,
+                              OperatorReportPage(subject: ReportedChat(chat)),
+                            )
+                          : null,
                     ),
                   ],
                 );

@@ -5,6 +5,7 @@ library;
 
 import 'dart:async';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:usir_app/core_api/demo/demo_core.dart';
@@ -108,6 +109,19 @@ void main() {
       expect(isGone(tester), isTrue);
       expect(find.byType(CircularProgressIndicator), findsOneWidget);
     });
+  });
+
+  testWidgets('uses the whole screen from the start', (tester) async {
+    final asked = <String>[];
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async {
+        asked.add(call.method);
+        return null;
+      },
+    );
+    await tester.pumpWidget(StartUp(open: () => Completer<UsirApp>().future));
+    expect(asked, contains('SystemChrome.setEnabledSystemUIMode'));
   });
 
   testWidgets('says why it does not start, and tries again', (tester) async {

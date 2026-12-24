@@ -42,6 +42,7 @@ class _StartUpState extends State<StartUp> {
   @override
   void initState() {
     super.initState();
+    useWholeScreen();
     _open();
   }
 

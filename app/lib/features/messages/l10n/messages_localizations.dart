@@ -723,6 +723,12 @@ abstract class MessagesLocalizations {
   /// **'对方的消息和请求都不再送到你这里，包括对方在社群里发的消息。对方不会知道。'**
   String get messagesBlockText;
 
+  /// Follows messagesBlockText in the question before the user blocks somebody whose request for a private chat they have not answered. The way to report is on the same page.
+  ///
+  /// In zh, this message translates to:
+  /// **'要举报的话，先举报再拉黑：拉黑以后，这个请求就不显示了。'**
+  String get messagesBlockRequestText;
+
   /// Button that confirms messagesBlockTitle.
   ///
   /// In zh, this message translates to:

@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core_api/generated/api/app.dart';
@@ -139,21 +138,15 @@ class _NewPhoneStripState extends State<NewPhoneStrip> {
     required Key key,
     required String text,
     required VoidCallback onTap,
-  }) => AnnotatedRegion<SystemUiOverlayStyle>(
-    value: switch (Theme.of(context).brightness) {
-      Brightness.light => SystemUiOverlayStyle.dark,
-      Brightness.dark => SystemUiOverlayStyle.light,
-    },
-    child: ColoredBox(
-      color: Tone.danger.panel(UsirColors.of(context)),
-      child: SafeArea(
-        bottom: false,
-        child: StatusBanner(
-          key: key,
-          tone: Tone.danger,
-          text: text,
-          onTap: onTap,
-        ),
+  }) => ColoredBox(
+    color: Tone.danger.panel(UsirColors.of(context)),
+    child: SafeArea(
+      bottom: false,
+      child: StatusBanner(
+        key: key,
+        tone: Tone.danger,
+        text: text,
+        onTap: onTap,
       ),
     ),
   );

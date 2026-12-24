@@ -9,6 +9,7 @@ import 'package:usir_app/core_api/generated/api/app.dart';
 import 'package:usir_app/core_api/generated/api/chats.dart';
 import 'package:usir_app/core_api/generated/api/security.dart';
 import 'package:usir_app/core_api/mock/mock_chats.dart';
+import 'package:usir_app/core_api/mock/mock_reports.dart';
 import 'package:usir_app/core_api/mock/mock_security.dart';
 import 'package:usir_app/core_api/mock/mock_usir_app.dart';
 
@@ -30,11 +31,13 @@ MockUsirApp signedIn(
   SessionPhase phase = SessionPhase.signedIn,
   Map<String, LinkTarget>? links,
   MockSecurityApi? security,
+  MockReportsApi? reports,
 }) => MockUsirApp(
   session: SessionState(phase: phase, userId: me),
   chats: chats,
   links: links,
   security: security,
+  reports: reports,
 );
 
 /// What the phone knows about who [user] is. What can be confirmed goes by

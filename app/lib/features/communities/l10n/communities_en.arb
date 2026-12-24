@@ -105,7 +105,7 @@
   "communitiesDeclined": "Declined",
   "communitiesInviter": "Invited by",
   "communitiesBlockInviter": "Block who invited you",
-  "communitiesBlockInviterText": "They can no longer invite you either. This invitation is declined as well.",
+  "communitiesBlockInviterText": "They can no longer invite you either. This invitation is declined as well, so if you want to report it, do so first.",
   "communitiesAppliedText": "If they turn you down, the news may not reach you. When you have waited long, you can withdraw your application and apply again.",
   "communitiesWithdraw": "Withdraw application",
   "communitiesWithdrawTitle": "Withdraw your application?",
