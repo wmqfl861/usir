@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! What the operator has done to the account, as `client-governance.yaml`
-//! has it.
+//! What the operator has done to the account or to a community of it, as
+//! `client-governance.yaml` has it.
 
 use serde::Deserialize;
 use usir_types::server_api::ServerAddress;
-use usir_types::server_api::standing::{MAX_SUSPENSION_MESSAGE, Suspension};
+use usir_types::server_api::standing::{Closing, MAX_OPERATOR_MESSAGE, Suspension};
 use usir_types::{ReportReason, Result, Timestamp};
 
 use super::{Answer, Wire, plain};
@@ -27,16 +27,43 @@ struct Suspended {
 
 impl Wire<Option<Suspension>> for Standing {
     fn check(self, _: &Answer, _: &ServerAddress) -> Result<Option<Suspension>> {
-        Ok(self.suspension.map(|suspended| {
-            // The app shows it as it is, so it gets no more than C3 allows.
-            let message = suspended.message.unwrap_or_default();
-            let message = plain(&message, MAX_SUSPENSION_MESSAGE, |c| c == '\n' || c == '\t');
-            Suspension {
-                since: Timestamp::said_by_server(suspended.since_ts),
-                appeal_until: Timestamp::said_by_server(suspended.appeal_until_ts),
-                reason: suspended.reason,
-                message: Some(message).filter(|message| !message.trim().is_empty()),
-            }
+        Ok(self.suspension.map(|suspended| Suspension {
+            since: Timestamp::said_by_server(suspended.since_ts),
+            appeal_until: Timestamp::said_by_server(suspended.appeal_until_ts),
+            reason: suspended.reason,
+            message: words(suspended.message),
         }))
     }
+}
+
+/// The answer of `getCommunityClosure`.
+#[derive(Deserialize)]
+pub(crate) struct Closed {
+    closure: Closure,
+}
+
+/// `CommunityClosure`. When the community will be dissolved is also in its
+/// space, from where the app has it.
+#[derive(Deserialize)]
+struct Closure {
+    closed_ts: i64,
+    reason: Option<ReportReason>,
+    message: Option<String>,
+}
+
+impl Wire<Closing> for Closed {
+    fn check(self, _: &Answer, _: &ServerAddress) -> Result<Closing> {
+        Ok(Closing {
+            since: Timestamp::said_by_server(self.closure.closed_ts),
+            reason: self.closure.reason,
+            message: words(self.closure.message),
+        })
+    }
+}
+
+/// `OperatorMessage`: the app shows it as it is, so it gets no more than C3
+/// allows.
+fn words(message: Option<String>) -> Option<String> {
+    let message = plain(&message?, MAX_OPERATOR_MESSAGE, |c| c == '\n' || c == '\t');
+    Some(message).filter(|message| !message.trim().is_empty())
 }

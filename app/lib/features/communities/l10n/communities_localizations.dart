@@ -957,6 +957,12 @@ abstract class CommunitiesLocalizations {
   /// **'现在谁也不能发言和改设置，以前的内容还能看。'**
   String get communitiesClosingInside;
 
+  /// Button below communitiesClosingInside, for the owner alone: opens the page that says why the operator is closing the community.
+  ///
+  /// In zh, this message translates to:
+  /// **'看原因和怎样申诉'**
+  String get communitiesClosingWhy;
+
   /// After communitiesClosingText, for somebody who wants to join.
   ///
   /// In zh, this message translates to:

@@ -1431,11 +1431,95 @@ abstract class CommunityAdminLocalizations {
   /// **'所有成员都会退出，频道都会关闭，服务器上的消息和群文件都会删掉。上架了的话，也从社群目录里下架。成员手机上已经收到的还在。'**
   String get adminDissolveText;
 
+  /// On the page adminDissolve, while the operator of the server is closing the community. Below the title communitiesClosing.
+  ///
+  /// In zh, this message translates to:
+  /// **'想申诉的话，先不要自己解散：解散以后，申诉成功也恢复不了。'**
+  String get adminDissolveAppeal;
+
   /// Next to a tick on the page adminDissolve, without which the button does nothing.
   ///
   /// In zh, this message translates to:
   /// **'我知道解散以后不能恢复'**
   String get adminDissolveKnow;
+
+  /// Title of the page for the owner of a community that the operator of its server is closing. The name of the community stands below it.
+  ///
+  /// In zh, this message translates to:
+  /// **'为什么被关闭'**
+  String get adminClosingTitle;
+
+  /// On the page adminClosingTitle, until the server has answered.
+  ///
+  /// In zh, this message translates to:
+  /// **'正在问服务器为什么'**
+  String get adminClosingAsking;
+
+  /// Row: when the operator began to close the community.
+  ///
+  /// In zh, this message translates to:
+  /// **'关闭的时间'**
+  String get adminClosingSince;
+
+  /// Row: which rule the community broke, as the operator says.
+  ///
+  /// In zh, this message translates to:
+  /// **'理由'**
+  String get adminClosingReason;
+
+  /// Below adminClosingReason when the operator gave no reason and wrote nothing.
+  ///
+  /// In zh, this message translates to:
+  /// **'运营者没有写明，可以去问。'**
+  String get adminClosingNoReason;
+
+  /// Title above the words of the operator, which the app only passes on.
+  ///
+  /// In zh, this message translates to:
+  /// **'运营者写给你的话'**
+  String get adminClosingWords;
+
+  /// Title of the note about appealing against the closing of a community.
+  ///
+  /// In zh, this message translates to:
+  /// **'可以申诉'**
+  String get adminClosingAppeal;
+
+  /// How the owner of a community on the official server appeals, and until when: a date and a time.
+  ///
+  /// In zh, this message translates to:
+  /// **'请在 {until} 以前写信来申诉，过了就解散，收不回来。申诉成立的，社群恢复原样。地址和要写的内容都在官网上。'**
+  String adminClosingAppealOfficial(String until);
+
+  /// How the owner of a community on a self-hosted server appeals, and until when: a date and a time.
+  ///
+  /// In zh, this message translates to:
+  /// **'这台服务器不是我们运营的，请在 {until} 以前直接找它的运营者，过了就解散，收不回来。申诉成立的，社群恢复原样。'**
+  String adminClosingAppealOwn(String until);
+
+  /// After adminClosingAppealOfficial and adminClosingAppealOwn: what not to do while the owner can still appeal.
+  ///
+  /// In zh, this message translates to:
+  /// **'在那以前不要自己解散社群：解散以后，申诉成功也恢复不了。'**
+  String get adminClosingAppealKeep;
+
+  /// Button: opens the page about reasons and appeals on the website.
+  ///
+  /// In zh, this message translates to:
+  /// **'看理由和申诉的办法'**
+  String get adminClosingAppealHow;
+
+  /// On the page adminClosingTitle, once the operator has called it off.
+  ///
+  /// In zh, this message translates to:
+  /// **'不再关闭了'**
+  String get adminClosingOver;
+
+  /// Below adminClosingOver.
+  ///
+  /// In zh, this message translates to:
+  /// **'服务器的运营者撤销了关闭，社群照常能用。'**
+  String get adminClosingOverText;
 
   /// Below something that the owner or an admin has just changed, when there was no answer within 20 seconds.
   ///

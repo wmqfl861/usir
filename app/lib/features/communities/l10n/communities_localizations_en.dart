@@ -562,6 +562,9 @@ class CommunitiesLocalizationsEn extends CommunitiesLocalizations {
       'Nobody can write in it or change its settings now. What was written before can still be read.';
 
   @override
+  String get communitiesClosingWhy => 'Why, and how to appeal';
+
+  @override
   String get communitiesClosingOutside =>
       'Nobody can join it or apply to it now.';
 

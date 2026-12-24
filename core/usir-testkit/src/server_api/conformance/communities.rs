@@ -162,6 +162,19 @@ pub async fn a_community_shows_itself_to_strangers<H: ServerHarness>(h: &H) {
     };
     assert_eq!(shown, expected);
 
+    // Only the operator can close a community, and the suite is none. What
+    // the server tells its owner then is in `tests/e2e/wp10/`.
+    let space = &community.space_id;
+    for (account, space) in [
+        (&server, space),
+        (&stranger, space),
+        (&server, &RoomId::new("!nowhere")),
+    ] {
+        assert_eq!(account.closing(space).await, Ok(None));
+    }
+    let no_room = server.closing(&RoomId::new("nowhere")).await.unwrap_err();
+    assert_eq!(no_room.kind, ErrorKind::InvalidInput);
+
     let question = "你最近在读什么？\n为什么？";
     let asks = json!({ "v": 1, "question": question });
     change(&owner, &community, "org.usir.community.join_question", asks).await;
@@ -384,6 +397,7 @@ pub async fn communities_need_a_login<H: ServerHarness>(h: &H) {
         code(server.directory_categories().await),
         code(server.search_directory(&query).await),
         code(server.listing_status(&community.space_id).await),
+        code(server.closing(&community.space_id).await),
         code(server.media_usage(None).await),
         code(server.community_media(&community, None).await),
         code(server.server_reachability(NOWHERE).await),

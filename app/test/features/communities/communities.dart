@@ -235,6 +235,19 @@ class TestCommunity extends MockCommunity {
     return status;
   }
 
+  /// How often the app asked why the operator closes the community.
+  int closingAsked = 0;
+
+  /// What the answer to that waits for, if anything, as on a slow network.
+  Completer<void>? closingWaits;
+
+  @override
+  Future<CommunityClosing?> closing() async {
+    closingAsked++;
+    await closingWaits?.future;
+    return super.closing();
+  }
+
   /// The accounts whose applications were rejected, and for what reasons.
   final List<(String, String?)> rejected = [];
 

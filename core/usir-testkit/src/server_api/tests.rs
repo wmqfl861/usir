@@ -308,6 +308,47 @@ fn nobody_comes_into_a_community_that_is_being_closed_unless_invited() {
 }
 
 #[test]
+fn the_owner_of_a_community_that_is_being_closed_learns_why() {
+    block_on(async {
+        let h = FakeHarness::new();
+        let ((_, owner), (_, other)) = (somebody(&h).await, somebody(&h).await);
+        let space = owner
+            .create_community(&open_community("a"), "1")
+            .await
+            .unwrap()
+            .space_id;
+        let since = h.clock.now();
+        let close = |days: u32| {
+            h.server
+                .close_community(&space, Some(since.saturating_add(days * 24 * 60 * MINUTE)))
+        };
+        close(7).unwrap();
+        let bare = Closing {
+            since,
+            reason: None,
+            message: None,
+        };
+        assert_eq!(owner.closing(&space).await, Ok(Some(bare.clone())));
+
+        h.server
+            .tell_owner(&space, Some(ReportReason::Scam), Some("words of the operator"));
+        // Another time to dissolve it takes none of that back.
+        h.clock.advance(MINUTE);
+        close(14).unwrap();
+        let told = Closing {
+            reason: Some(ReportReason::Scam),
+            message: Some("words of the operator".to_owned()),
+            ..bare
+        };
+        assert_eq!(owner.closing(&space).await, Ok(Some(told)));
+        assert_eq!(other.closing(&space).await, Ok(None));
+
+        h.server.close_community(&space, None).unwrap();
+        assert_eq!(owner.closing(&space).await, Ok(None));
+    });
+}
+
+#[test]
 fn a_method_can_be_off() {
     block_on(async {
         let h = FakeHarness::new();

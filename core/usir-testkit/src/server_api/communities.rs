@@ -13,10 +13,10 @@ use std::collections::BTreeSet;
 
 use usir_types::media::InCommunity;
 use usir_types::server_api::{
-    CommunityCard, CommunityFile, CommunityMedia, CommunityPreview, DirectoryCategory, DirectoryPage, DirectoryQuery,
-    ListingState, ListingStatus, MediaUsage, MemberUsage, NewCommunity, Reachability, Usage,
+    Closing, CommunityCard, CommunityFile, CommunityMedia, CommunityPreview, DirectoryCategory, DirectoryPage,
+    DirectoryQuery, ListingState, ListingStatus, MediaUsage, MemberUsage, NewCommunity, Reachability, Usage,
 };
-use usir_types::{CommunityRef, EventId, JoinMode, MediaUri, RoomId};
+use usir_types::{CommunityRef, EventId, JoinMode, MediaUri, ReportReason, RoomId};
 
 use super::*;
 use crate::matrix::KnownCommunity;
@@ -41,6 +41,9 @@ pub(super) struct Communities {
     tried: BTreeMap<String, Tried>,
     blocked_servers: BTreeSet<String>,
     blocked_communities: BTreeSet<RoomId>,
+    /// What the owners of the communities that the operator is closing are
+    /// told.
+    closings: BTreeMap<RoomId, Closing>,
     /// `None` while it does not answer.
     directory: Option<FakeDirectory>,
     /// What the directory made of communities, where a test says so.
@@ -65,6 +68,7 @@ impl Default for Communities {
             tried: BTreeMap::new(),
             blocked_servers: BTreeSet::new(),
             blocked_communities: BTreeSet::new(),
+            closings: BTreeMap::new(),
             directory: Some(FakeDirectory {
                 categories: vec![learning],
                 cards: Vec::new(),
@@ -129,9 +133,38 @@ impl FakeServer {
 
     /// Test control: the operator of this server closes its community whose
     /// space is `space`, for it to be dissolved at `dissolves`; `None` takes
-    /// that back.
+    /// that back. The owner is not told why, but with [`Self::tell_owner`].
     pub fn close_community(&self, space: &RoomId, dissolves: Option<Timestamp>) -> Result<()> {
-        self.matrix.close_community(space, dissolves)
+        self.matrix.close_community(space, dissolves)?;
+        let since = self.matrix.clock().now();
+        let closings = &mut self.lock().communities.closings;
+        match dissolves {
+            // Another time to dissolve it does not begin it anew.
+            Some(_) => {
+                closings.entry(space.clone()).or_insert(Closing {
+                    since,
+                    reason: None,
+                    message: None,
+                });
+            }
+            None => {
+                closings.remove(space);
+            }
+        }
+        Ok(())
+    }
+
+    /// Test control: what the operator tells the owner of the community that
+    /// they are closing, whose space is `space`.
+    ///
+    /// # Panics
+    ///
+    /// Panics when nobody is closing it.
+    pub fn tell_owner(&self, space: &RoomId, reason: Option<ReportReason>, message: Option<&str>) {
+        let mut state = self.lock();
+        let closing = state.communities.closings.get_mut(space);
+        let closing = closing.expect("a community that is being closed");
+        (closing.reason, closing.message) = (reason, message.map(str::to_owned));
     }
 
     /// Test control: what the directory has; `None` when it does not answer.
@@ -410,6 +443,17 @@ impl FakeServerApi {
                 since,
                 answered: since.filter(|_| answers),
             })
+        })
+    }
+
+    pub(super) fn told(&self, space: &RoomId) -> Result<Option<Closing>> {
+        self.as_account(|state, _, user, _| {
+            if !is_room(space) {
+                return Err(UsirError::invalid_input("not the ID of a space"));
+            }
+            let known = self.server.matrix.community(space);
+            let owned = known.is_some_and(|known| known.owner == *user && !known.dissolved);
+            Ok(state.communities.closings.get(space).filter(|_| owned).cloned())
         })
     }
 

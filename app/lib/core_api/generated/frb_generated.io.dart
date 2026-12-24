@@ -877,6 +877,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   CommunityChange dco_decode_box_autoadd_community_change(dynamic raw);
 
   @protected
+  CommunityClosing dco_decode_box_autoadd_community_closing(dynamic raw);
+
+  @protected
   CommunityInviter dco_decode_box_autoadd_community_inviter(dynamic raw);
 
   @protected
@@ -1129,6 +1132,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   CommunityChange dco_decode_community_change(dynamic raw);
+
+  @protected
+  CommunityClosing dco_decode_community_closing(dynamic raw);
 
   @protected
   CommunityHint dco_decode_community_hint(dynamic raw);
@@ -1635,6 +1641,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ChatRequest? dco_decode_opt_box_autoadd_chat_request(dynamic raw);
+
+  @protected
+  CommunityClosing? dco_decode_opt_box_autoadd_community_closing(dynamic raw);
 
   @protected
   CommunityInviter? dco_decode_opt_box_autoadd_community_inviter(dynamic raw);
@@ -2704,6 +2713,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  CommunityClosing sse_decode_box_autoadd_community_closing(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   CommunityInviter sse_decode_box_autoadd_community_inviter(
     SseDeserializer deserializer,
   );
@@ -3022,6 +3036,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   CommunityChange sse_decode_community_change(SseDeserializer deserializer);
+
+  @protected
+  CommunityClosing sse_decode_community_closing(SseDeserializer deserializer);
 
   @protected
   CommunityHint sse_decode_community_hint(SseDeserializer deserializer);
@@ -3622,6 +3639,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ChatRequest? sse_decode_opt_box_autoadd_chat_request(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  CommunityClosing? sse_decode_opt_box_autoadd_community_closing(
     SseDeserializer deserializer,
   );
 
@@ -4914,6 +4936,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_community_closing(
+    CommunityClosing self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_community_inviter(
     CommunityInviter self,
     SseSerializer serializer,
@@ -5342,6 +5370,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_community_change(
     CommunityChange self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_community_closing(
+    CommunityClosing self,
     SseSerializer serializer,
   );
 
@@ -6124,6 +6158,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_box_autoadd_chat_request(
     ChatRequest? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_community_closing(
+    CommunityClosing? self,
     SseSerializer serializer,
   );
 

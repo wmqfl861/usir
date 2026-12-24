@@ -61,6 +61,9 @@
 //! and of the banned are empty. The channel invitations that have not gone
 //! out yet wait. Taken back, everything is as it was.
 //!
+//! Why is between the operator and the owner: only the owner gets to know it
+//! from the app ([`Community::closing`]), which also says how to appeal.
+//!
 //! Nobody joins or applies in those days
 //! ([`crate::api::communities::CommunityPreview`]), but somebody who was
 //! invited before can still come in.
@@ -184,6 +187,7 @@
 //! the privacy notes say. In an open community nothing is checked, because
 //! nothing is handed over.
 
+use std::fmt;
 use std::sync::{Arc, OnceLock};
 
 use flutter_rust_bridge::frb;
@@ -585,6 +589,27 @@ pub struct DirectoryListing {
     pub tags: Vec<String>,
     /// Its language, a BCP 47 tag.
     pub lang: Option<String>,
+}
+
+/// What the operator of its server tells the owner of a community that they
+/// are closing ([`Community::closing`]).
+#[derive(Clone, PartialEq, Eq)]
+pub struct CommunityClosing {
+    /// Since when, milliseconds since the Unix epoch.
+    pub since_ms: i64,
+    /// Which rule the community broke, as the operator says; `None` when
+    /// they named none.
+    pub reason: Option<ReportReason>,
+    /// What the operator wrote to the owner; `None` when they wrote nothing.
+    /// To be shown like `AccountSuspension::message`.
+    pub message: Option<String>,
+}
+
+// By hand, so that no log shows the message.
+impl fmt::Debug for CommunityClosing {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("CommunityClosing").finish_non_exhaustive()
+    }
 }
 
 /// What the directory makes of a community that is listed, or was
@@ -1501,6 +1526,20 @@ impl Community {
         let space = self.space();
         let request = |server: Arc<dyn ServerApi>| async move { server.listing_status(&space).await };
         Ok(self.core.ask_server(request).await?.into())
+    }
+
+    /// Why the operator of its server is closing the community, for its
+    /// owner; see "While a community is being closed" above. The app asks
+    /// when the owner wants to know, also while the operator has suspended
+    /// their account; nothing is pushed. When it will be dissolved the app
+    /// has from [`CommunityView::dissolves_at_ms`].
+    ///
+    /// `None` when nobody is closing it (any more), for everybody but the
+    /// owner, and from a server that is too old to tell.
+    pub async fn closing(&self) -> Result<Option<CommunityClosing>, UsirError> {
+        let space = self.space();
+        let request = |server: Arc<dyn ServerApi>| async move { server.closing(&space).await };
+        Ok(self.core.ask_server(request).await?.map(Into::into))
     }
 
     /// Gives the user a nickname in this community, 1 to 64 characters, or

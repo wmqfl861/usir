@@ -501,6 +501,9 @@ class CommunitiesLocalizationsZh extends CommunitiesLocalizations {
   String get communitiesClosingInside => '现在谁也不能发言和改设置，以前的内容还能看。';
 
   @override
+  String get communitiesClosingWhy => '看原因和怎样申诉';
+
+  @override
   String get communitiesClosingOutside => '现在不能加入，也不能申请。';
 
   @override

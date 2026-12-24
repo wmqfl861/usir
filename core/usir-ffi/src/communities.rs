@@ -154,6 +154,16 @@ impl From<server_api::DirectoryPage> for directory::DirectoryPage {
     }
 }
 
+impl From<server_api::Closing> for community::CommunityClosing {
+    fn from(closing: server_api::Closing) -> Self {
+        Self {
+            since_ms: closing.since.as_millis(),
+            reason: closing.reason.map(Into::into),
+            message: closing.message,
+        }
+    }
+}
+
 impl From<server_api::ListingStatus> for community::ListingStatus {
     fn from(status: server_api::ListingStatus) -> Self {
         Self {

@@ -42,7 +42,7 @@ use usir_types::error::codes::M_LIMIT_EXCEEDED;
 use usir_types::identity::{IdentityPublicKey, ReauthPurpose};
 use usir_types::matrix::{Device, Session};
 use usir_types::server_api::{
-    Challenge, ChallengeAnswer, CodeAddress, CodeSent, CodeSession, CommunityMedia, CommunityPreview,
+    Challenge, ChallengeAnswer, Closing, CodeAddress, CodeSent, CodeSession, CommunityMedia, CommunityPreview,
     DirectoryCategory, DirectoryPage, DirectoryQuery, KeyChallenge, KeyLogin, ListingStatus, LoginGuard, LoginMethod,
     LoginResult, LoginService, MediaUsage, NewCommunity, NewReport, Reachability, ReauthProof, ReauthScope,
     ReauthSigner, ReauthStarted, Reauthenticated, RelayCredentials, ReportOperator, ReportReceipt, ReportTarget,
@@ -124,6 +124,7 @@ patient! {
     async fn report_operators(&self, target: &ReportTarget, forward: bool) -> Vec<ReportOperator>;
     async fn submit_report(&self, report: &NewReport) -> ReportReceipt;
     async fn suspension(&self) -> Option<Suspension>;
+    async fn closing(&self, space_id: &RoomId) -> Option<Closing>;
 }
 
 struct SynapseHarness {
