@@ -230,6 +230,92 @@ def test_the_ios_build_asks_twice_for_a_machine() -> None:
     assert set(jobs["report"]["needs"]) == set(jobs) - {"report"}
 
 
+PACKAGES = ROOT / "tools" / "ci" / "mobile-packages.sh"
+
+
+def _commit(repo: Path, path: str) -> str:
+    """Changes the file at the path and commits that. Returns the commit."""
+    file = repo / path
+    file.parent.mkdir(parents=True, exist_ok=True)
+    file.write_text(f"{file.read_text(encoding='utf-8') if file.exists() else ''}.", encoding="utf-8")
+    git = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.org"]
+    subprocess.run([*git, "add", "-A"], check=True)
+    subprocess.run([*git, "commit", "-q", "-m", path], check=True)
+    done = subprocess.run([*git, "rev-parse", "HEAD"], check=True, capture_output=True, text=True)
+    return done.stdout.strip()
+
+
+@pytest.mark.parametrize(
+    ("event", "cache_hit", "passed", "wanted", "packages"),
+    [
+        # After a merge: what changed since the run that passed last, not only the merge.
+        ("push", "true", "before the code", "", False),
+        ("push", "true", "before the packing", "", True),
+        # The run that fills the cache has to build everything.
+        ("push", "false", "before the code", "", True),
+        ("push", "", "before the code", "", True),
+        # When nobody knows what the last run covered.
+        ("push", "true", "", "", True),
+        ("push", "true", "0" * 40, "", True),
+        ("schedule", "true", "before the code", "", True),
+        ("workflow_dispatch", "true", "before the code", "true", True),
+        ("workflow_dispatch", "true", "before the packing", "false", False),
+    ],
+)
+def test_when_the_phones_packages_are_built(
+    tmp_path: Path, event: str, cache_hit: str, passed: str, wanted: str, packages: bool
+) -> None:
+    origin, clone = tmp_path / "origin", tmp_path / "clone"
+    subprocess.run(["git", "init", "-q", str(origin)], check=True)
+    # GitHub gives out any commit.
+    allow = ["config", "uploadpack.allowAnySHA1InWant", "true"]
+    subprocess.run(["git", "-C", str(origin), *allow], check=True)
+    commits = {"before the packing": _commit(origin, "app/lib/main.dart")}
+    _commit(origin, "app/android/app/build.gradle.kts")
+    commits["before the code"] = _commit(origin, "app/rust_builder/pubspec.yaml")
+    _commit(origin, "core/usir-core/src/lib.rs")
+    # As actions/checkout does it: the last commit only.
+    subprocess.run(["git", "clone", "-q", "--depth=1", f"file://{origin}", str(clone)], check=True)
+
+    gh = tmp_path / "gh"
+    gh.write_text("#!/bin/sh\necho \"$PASSED\"\n", encoding="utf-8")
+    gh.chmod(0o755)
+    output = tmp_path / "output"
+    subprocess.run(
+        [str(PACKAGES), cache_hit],
+        cwd=clone,
+        env={
+            "PATH": f"{tmp_path}:/usr/bin:/bin",
+            "PASSED": commits.get(passed, passed),
+            "WANTED": wanted,
+            "GITHUB_EVENT_NAME": event,
+            "GITHUB_REPOSITORY": "o/r",
+            "GITHUB_OUTPUT": str(output),
+            "GITHUB_STEP_SUMMARY": str(tmp_path / "summary"),
+        },
+        check=True,
+    )
+    assert output.read_text(encoding="utf-8") == f"packages={'true' if packages else 'false'}\n"
+
+
+def test_what_says_how_the_app_is_packed_is_there() -> None:
+    """A file that has moved would no longer have the packages built."""
+    listed = re.search(r"^PACKED_BY=\((.*?)^\)", PACKAGES.read_text(encoding="utf-8"), re.S | re.M)
+    paths = [line.split("#")[0].strip() for line in listed.group(1).splitlines()]
+    assert "app/android" in paths
+    assert [path for path in paths if path and not (ROOT / path).exists()] == []
+
+
+def test_only_a_phone_build_with_packages_saves_its_caches() -> None:
+    """A cache is never written again: what the first run did not compile, all others would."""
+    for job in ("android", "ios"):
+        steps = _mobile_build()[job]["steps"]
+        saves = [step for step in steps if step.get("uses", "").startswith("actions/cache/save@")]
+        assert saves
+        for step in saves:
+            assert "steps.packages.outputs.packages == 'true'" in step["if"]
+
+
 def _told(args: list[str]) -> str:
     """A call of gh in short: open <title>, comment <number> or close <number>."""
     (path,) = (a.split("/") for a in args if a.startswith("repos/o/r/issues"))
