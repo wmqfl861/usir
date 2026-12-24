@@ -5,7 +5,7 @@
 //! brings everything back, and it alone, wherever setting it was interrupted;
 //! what a phone remembers of it; and the account's own link.
 
-use futures::poll;
+use futures::{FutureExt, poll};
 use usir_types::crypto::RecoveryOutcome;
 use usir_types::{EventId, MatrixGateway as _};
 
@@ -220,6 +220,69 @@ fn it_can_be_set_again_wherever_the_app_was_closed() {
             alice.identity.set_recovery(PASSWORD).await.expect(&what);
             brings_back(&setup, &alice, PASSWORD, &[&message], &what).await;
             opens_nothing(&alice, OTHER_PASSWORD, &what).await;
+        }
+    });
+}
+
+/// The phone says that something brings the account back only when it does:
+/// what was set by half counts as missing, wherever it broke off, and also
+/// after the next start.
+#[test]
+fn what_is_only_half_set_counts_as_missing() {
+    block_on(async {
+        let mut missing = 0;
+        for (is_replaced, heard) in [(false, false), (false, true), (true, false), (true, true)] {
+            for answered in 0.. {
+                let what = format!("replaced: {is_replaced}, {answered} answered, heard: {heard}");
+                let harness = RealIdentityHarness::new();
+                let setup = Setup::new(&harness);
+                let mut alice = alices_phone(&setup, 1415).await;
+                if is_replaced {
+                    alice.identity.set_recovery(OTHER_PASSWORD).await.unwrap();
+                }
+                let message = write_message(&alice).await;
+                harness.network.break_after(answered, heard);
+                let mut is_set = alice.identity.set_recovery(PASSWORD).await.is_ok();
+                if harness.network.is_whole() {
+                    break;
+                }
+                // Also when it breaks off once more.
+                for _ in 0..answered % 3 {
+                    harness.network.break_after(answered, heard);
+                    is_set |= alice.identity.set_recovery(PASSWORD).await.is_ok();
+                    alice.identity = restarted(&alice.identity);
+                }
+                harness.network.break_after(usize::MAX, false);
+                alice.identity.look_at_recovery().await.expect(&what);
+                if known(&alice).await.expect(&what).has == Recovery::Missing {
+                    missing += 1;
+                    continue;
+                }
+                let works = if is_set { PASSWORD } else { OTHER_PASSWORD };
+                brings_back(&setup, &alice, works, &[&message], &what).await;
+            }
+        }
+        assert!(missing > 10, "{missing}");
+        for turns in 1.. {
+            let what = format!("closed after {turns} turns");
+            let harness = RealIdentityHarness::new();
+            let setup = Setup::new(&harness);
+            let mut alice = alices_phone(&setup, 1416).await;
+            alice.identity.set_recovery(OTHER_PASSWORD).await.unwrap();
+            let message = write_message(&alice).await;
+            let is_done = {
+                let mut set = Box::pin(alice.identity.set_recovery(PASSWORD));
+                (0..turns).any(|_| set.as_mut().now_or_never().is_some())
+            };
+            alice.identity = restarted(&alice.identity);
+            alice.identity.look_at_recovery().await.expect(&what);
+            if known(&alice).await.expect(&what).has != Recovery::Missing {
+                let works = if is_done { PASSWORD } else { OTHER_PASSWORD };
+                brings_back(&setup, &alice, works, &[&message], &what).await;
+            }
+            if is_done {
+                break;
+            }
         }
     });
 }

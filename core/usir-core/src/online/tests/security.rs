@@ -327,7 +327,7 @@ async fn the_user_hears_what_is_wrong_with_the_identity() {
     // It begins with its version.
     for (stored, concern) in [
         (vec![1; 9], Concern::KeyUnreadable),
-        (vec![2; 40], Concern::UpdateNeeded),
+        (vec![u8::MAX; 40], Concern::UpdateNeeded),
     ] {
         phone
             .edge

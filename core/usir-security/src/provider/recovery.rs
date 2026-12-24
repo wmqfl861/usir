@@ -57,8 +57,19 @@ pub struct KnownRecovery {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct Kept {
     device: String,
-    has: Recovery,
+    /// `None` while the server has not been asked.
+    has: Option<Recovery>,
     missing: Option<Missing>,
+    begun: Option<Begun>,
+}
+
+/// That setting it has begun and has not worked yet.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct Begun {
+    /// The account's default secret storage key before that. While it still
+    /// is the default everything is as it was. Any other one may lack
+    /// something, which the server does not say.
+    default_key: Option<String>,
 }
 
 /// That there is nothing, and since when.
@@ -96,10 +107,12 @@ impl DeviceIdentity {
     pub async fn known_recovery(&self) -> Result<Option<KnownRecovery>> {
         let kept = self.kept_recovery().await?;
         let held = self.held_identity().await?;
-        Ok(kept.map(|kept| KnownRecovery {
-            has: kept.has,
-            remind_from: kept
-                .missing
+        let Some((has, missing)) = kept.and_then(|kept| Some((kept.has?, kept.missing))) else {
+            return Ok(None);
+        };
+        Ok(Some(KnownRecovery {
+            has,
+            remind_from: missing
                 .filter(|missing| Some(&missing.identity) == held.as_ref())
                 .map(|missing| missing.at(self.clock.now()).remind_from()),
         }))
@@ -116,14 +129,16 @@ impl DeviceIdentity {
         if contacts::root_id(&self.session_user()?).is_some() {
             return Ok(());
         }
+        let half_set = self.half_set().await?;
         let has = match self.crypto.recovery_state().await? {
+            _ if half_set.is_some() => Recovery::Missing,
             RecoveryState::Enabled if self.crypto.recovery_takes_passphrase().await? => Recovery::Password,
             RecoveryState::Enabled => Recovery::Key,
             // What is there does not bring everything back, and only setting
             // it again helps.
             RecoveryState::Disabled | RecoveryState::Incomplete => Recovery::Missing,
         };
-        self.keep_recovery(has).await
+        self.keep_recovery(has, half_set).await
     }
 
     /// The user has read that it is missing, and wants to hear no more of it
@@ -147,8 +162,9 @@ impl DeviceIdentity {
     /// It takes several requests. When it fails, the account may have the one
     /// from before, the new one, or for some of its keys the one and for some
     /// the other. Calling it again brings that in order, with the same
-    /// `secret` or another one: until it has worked, the app keeps what the
-    /// user was shown.
+    /// `secret` or another one. Until it has worked, the app keeps what the
+    /// user was shown, and this device counts it as [`Recovery::Missing`],
+    /// unless nothing has changed yet.
     ///
     /// Fails with `InvalidInput` ([`PASSWORD_WEAK`]) for a password that will
     /// not do, with `Conflict` ([`codes::CROSS_SIGNING_NOT_HELD`]) while this
@@ -163,6 +179,7 @@ impl DeviceIdentity {
         if self.held_identity().await?.is_none() {
             return Err(not_held());
         }
+        self.begin_setting().await?;
         self.put_under(&secret)
             .await
             .map_err(|error| match error.code.as_str() {
@@ -170,11 +187,11 @@ impl DeviceIdentity {
                 matrix_codes::CROSS_SIGNING_KEYS_MISSING | matrix_codes::CROSS_SIGNING_MISMATCH => not_held(),
                 _ => error,
             })?;
-        self.keep_recovery(match secret {
+        let has = match secret {
             RecoverySecret::Key(_) => Recovery::Key,
             RecoverySecret::Passphrase(_) => Recovery::Password,
-        })
-        .await
+        };
+        self.keep_recovery(has, None).await
     }
 
     /// What the user has to recover the account with from now on. A password
@@ -208,8 +225,34 @@ impl DeviceIdentity {
         Ok(())
     }
 
-    /// Keeps that the account has `has` now.
-    async fn keep_recovery(&self, has: Recovery) -> Result<()> {
+    /// Keeps that setting it begins, before anything changes.
+    async fn begin_setting(&self) -> Result<()> {
+        let default_key = self.crypto.default_recovery_key_id().await?;
+        let _one = self.remembering.lock().await;
+        let mut kept = self.kept_recovery().await?.unwrap_or(Kept {
+            device: self.this_device()?.device_id.to_string(),
+            has: None,
+            missing: None,
+            begun: None,
+        });
+        // One that broke off before may have changed the default key.
+        kept.begun.get_or_insert(Begun { default_key });
+        self.write_recovery(&kept).await
+    }
+
+    /// That setting it broke off after the account got another default key.
+    async fn half_set(&self) -> Result<Option<Begun>> {
+        let kept = self.kept_recovery().await?;
+        let Some(begun) = kept.and_then(|kept| kept.begun) else {
+            return Ok(None);
+        };
+        let is_changed = self.crypto.default_recovery_key_id().await? != begun.default_key;
+        Ok(is_changed.then_some(begun))
+    }
+
+    /// Keeps that the account has `has` now, and whether setting it is still
+    /// not finished.
+    async fn keep_recovery(&self, has: Recovery, begun: Option<Begun>) -> Result<()> {
         let _one = self.remembering.lock().await;
         let before = self.kept_recovery().await?;
         let now = self.clock.now();
@@ -224,7 +267,13 @@ impl DeviceIdentity {
             })
         });
         let device = self.this_device()?.device_id.to_string();
-        let kept = Kept { device, has, missing };
+        let has = Some(has);
+        let kept = Kept {
+            device,
+            has,
+            missing,
+            begun,
+        };
         if before.as_ref() == Some(&kept) {
             return Ok(());
         }
