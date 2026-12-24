@@ -7,6 +7,9 @@
 //! Both wrappers pass every call through unchanged except these:
 //! - [`KeyRuleStateStore`] narrows `get_user_ids`, the list of accounts a
 //!   room key is shared with, to the recipients of the room's rule;
+//! - [`KeyRuleStateStore`] stores the list of all members of a room, which
+//!   the SDK asks the server for, without those of whom a sync has told in
+//!   the meantime ([`crate::lists::Told`]);
 //! - [`KeyRuleCryptoStore`] checks `save_changes` before it stores an
 //!   outbound room key with to-device messages waiting to carry it, and
 //!   refuses the save when one of those devices is not allowed, for which it
@@ -80,20 +83,17 @@ use zeroize::Zeroizing;
 
 use crate::history::{self, History};
 use crate::key_rules::KeyRules;
+use crate::lists::Told;
 use crate::pause::RotationPause;
 use crate::room_keys::{self, Arrivals};
 use crate::verification::SecretRequests;
 
-/// The SDK's state store with `get_user_ids` narrowed by the key rules.
+/// The SDK's state store with `get_user_ids` narrowed by the key rules, and
+/// with whole lists of members that are no older than the last sync.
 pub(crate) struct KeyRuleStateStore {
-    inner: Arc<DynStateStore>,
-    rules: Arc<KeyRules>,
-}
-
-impl KeyRuleStateStore {
-    pub(crate) fn new(inner: Arc<DynStateStore>, rules: Arc<KeyRules>) -> Self {
-        Self { inner, rules }
-    }
+    pub(crate) inner: Arc<DynStateStore>,
+    pub(crate) rules: Arc<KeyRules>,
+    pub(crate) told: Arc<Told>,
 }
 
 impl fmt::Debug for KeyRuleStateStore {
@@ -131,7 +131,9 @@ impl StateStore for KeyRuleStateStore {
     }
 
     async fn save_changes(&self, changes: &StateChanges) -> Result<(), Self::Error> {
-        self.inner.save_changes(changes).await
+        self.told
+            .save(&self.inner, changes, self.rules.own_user().as_deref())
+            .await
     }
 
     async fn get_presence_event(&self, user_id: &UserId) -> Result<Option<Raw<PresenceEvent>>, Self::Error> {

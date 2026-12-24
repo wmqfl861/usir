@@ -42,9 +42,9 @@ use usir_community::codes::{IDENTITY_UNPROVEN, IDENTITY_WARNING};
 use usir_community::events::{ROLES, SETTINGS};
 use usir_community::view::Hint;
 use usir_community::{
-    Action, Change, ChannelAccess, ChannelKind, CommunityState, CommunityView, DirectContacts, Effect, Engine,
-    FileUploaders, HistoryAccess, Parts, ReceivedReport, Registered, ReportDelivery, ReportTarget, ReportedMessage,
-    Role, SentReport, SentReportState, Waiting,
+    Action, AnnouncementState, Change, ChannelAccess, ChannelKind, CommunityState, CommunityView, DirectContacts,
+    Effect, Engine, FileUploaders, HistoryAccess, Parts, ReceivedReport, Registered, ReportDelivery, ReportTarget,
+    ReportedMessage, Role, SentReport, SentReportState, Waiting,
 };
 use usir_core::HttpServers;
 use usir_matrix::{MatrixClient, MatrixConfig};
@@ -59,7 +59,7 @@ use usir_types::error_codes::USIR_COMMUNITY_LIMIT_EXCEEDED;
 use usir_types::identity::{IdentityProvider, MnemonicLanguage};
 use usir_types::matrix::{
     CreateRoom, DeviceInfo, DeviceTarget, EventEncryption, KeyRule, Member, Membership, RoomEvent, RoomProfile,
-    Session, StateEvent, SyncItem, SyncPosition, ToDeviceReport,
+    Session, StateEvent, SyncItem, SyncPosition, TimelineGap, ToDeviceReport,
 };
 use usir_types::server_api::{NewCommunity, ServerAddress};
 use usir_types::{
@@ -835,6 +835,14 @@ fn members_on_both_servers_join_an_open_community() {
         let view = local.until(&space, "the reconciler's joins", settled(&local)).await;
         assert_eq!(view.role, Role::Member);
 
+        let news = view.channels.iter().find(|c| c.kind == ChannelKind::Announcement);
+        let news = news.and_then(|c| c.room.as_ref()).expect("the announcements channel");
+        let rules = owner.say(news, "先看群规").await;
+        for number in 0..12 {
+            owner.say(news, &format!("第 {number} 条")).await;
+        }
+        owner.engine.pin(&space, &rules, false).await.expect("pin the rules");
+
         // A member on the other server joins the space over federation. The
         // reconciler invites them to every channel, and their app accepts.
         let remote = world.device(&world.second).await;
@@ -846,6 +854,15 @@ fn members_on_both_servers_join_an_open_community() {
         let view = remote.until(&space, "the channels", settled(&remote)).await;
         remote.until_known(std::slice::from_ref(&space)).await;
         remote.until_known(&rooms(&view)).await;
+
+        // Their server knows what is pinned, and gets the message itself, from
+        // before its first member came, only when somebody asks for older ones.
+        remote.until_pinned(&space, &[&rules]).await;
+        let state = async || remote.engine.announcement(&space, &rules).await;
+        assert_eq!(state().await, Ok(AnnouncementState::Unknown));
+        let older = remote.matrix.fill_gap(news, &TimelineGap::whole_timeline(), 100).await;
+        older.expect("older announcements");
+        assert_eq!(state().await, Ok(AnnouncementState::There));
 
         // The channels are not encrypted, and members write in the chats
         // without a key rule.
@@ -1362,9 +1379,13 @@ fn the_owner_and_the_admins_manage_a_community() {
         let board = board.expect("the announcements channel");
         let saturday = owner.say(&board, "周六见").await;
         let sunday = owner.say(&board, "周日见").await;
-        owner.engine.pin(&space, &sunday).await.expect("pin as the owner");
+        owner
+            .engine
+            .pin(&space, &sunday, false)
+            .await
+            .expect("pin as the owner");
         far.until_pinned(&space, &[&sunday]).await;
-        far.engine.pin(&space, &saturday).await.expect("pin as an admin");
+        far.engine.pin(&space, &saturday, false).await.expect("pin as an admin");
         for device in [&far, &owner, &near] {
             device.until_pinned(&space, &[&saturday, &sunday]).await;
         }
@@ -1413,7 +1434,7 @@ fn the_owner_and_the_admins_manage_a_community() {
         let view = near.until(&space, "the new owner", |v| v.role != Role::Owner).await;
         assert_eq!((view.role, view.actions), (Role::Member, ordinary.to_vec()));
         // Nor does the server take what the app does not offer them.
-        let refused = near.engine.pin(&space, &saturday).await;
+        let refused = near.engine.pin(&space, &saturday, false).await;
         assert_eq!(refused.expect_err("not a member's").code, codes::M_FORBIDDEN);
         let pinned = StateEvent::new("m.room.pinned_events", json!({ "pinned": [saturday] }));
         let past_the_app = near.matrix.send_state(&board, pinned).await;

@@ -238,8 +238,9 @@ fn senders_are_named_late() {
 }
 
 /// Nobody hears that the hidden member is there until a device asks for the
-/// whole list, as it does before a message, and then they read along. The
-/// device has them from then on, also when a later list leaves them out.
+/// whole list, as it does before a message or for whoever wants to know who
+/// has left, and then they read along. The device has them from then on, also
+/// when a later list leaves them out.
 #[test]
 fn hidden_members_come_with_the_whole_list() {
     let harness = FakeMatrixHarness::new();
@@ -258,11 +259,8 @@ fn hidden_members_come_with_the_whole_list() {
 
     let named = |events: Vec<RoomEvent>| events.into_iter().filter_map(|event| event.state_key);
     let has = |account: &TestAccount| {
-        let events = block_on(account.matrix.state_events(&room, "m.room.member")).unwrap();
-        let listed = block_on(account.matrix.members(&room)).unwrap().into_iter();
-        let listed: Vec<_> = listed.map(|member| member.user_id.to_string()).collect();
-        assert_eq!(named(events).collect::<BTreeSet<_>>(), listed.iter().cloned().collect());
-        listed.contains(&mallory.user_id.to_string())
+        let listed = block_on(account.matrix.members(&room)).unwrap();
+        listed.iter().any(|member| member.user_id == mallory.user_id)
     };
     let shown = sync(&alice).into_iter().filter_map(|item| match item {
         SyncItem::State(event) | SyncItem::Timeline(event) => event.state_key,
@@ -296,6 +294,9 @@ fn hidden_members_come_with_the_whole_list() {
     sync(&alice);
     assert!(has(&alice) && !has(&bob));
     assert_eq!(read(&send(&alice, &room, "for bob again")), "for bob again");
+    let events = block_on(alice.matrix.state_events(&room, "m.room.member")).unwrap();
+    let everybody = [&alice, &bob, &carol, &dave, &mallory].map(|account| account.user_id.to_string());
+    assert_eq!(named(events).collect::<BTreeSet<_>>(), everybody.into());
 }
 
 /// A device that does not hear that a member went still has them until it asks
@@ -999,6 +1000,9 @@ fn a_server_that_lost_a_room_can_be_played() {
             own.map(|event| event.event_id)
         };
         let joined = own_join().await.expect("a sync brought it");
+        // For that the device asked for the whole list of the members.
+        let list_came = [SyncItem::Members { room_id: room.clone() }];
+        assert_eq!(sync().await, list_came);
         let membership = async |client: &FakeMatrixClient| {
             let content = client.state(&room, "m.room.member", me.as_str()).await.unwrap();
             content.unwrap()["membership"].as_str().unwrap().to_owned()
@@ -1048,8 +1052,39 @@ fn a_server_that_lost_a_room_can_be_played() {
         let messages: Vec<&EventId> = messages.map(|event| &event.event_id).collect();
         assert_eq!(messages, [&seen, &missed]);
         assert_ne!(own_join().await, Some(joined), "a join of its own");
-        assert_eq!(sync().await, []);
+        assert_eq!(sync().await, list_came);
         write(&bob, "back").await.unwrap();
+    });
+}
+
+/// The sync that brings a lost room back names only those who write there. What
+/// the device had of the others may be over.
+#[test]
+fn who_left_a_lost_room_is_not_taken_for_a_member() {
+    let server = FakeMatrix::with_clock("fake.usir.test", Arc::new(ManualClock::default()));
+    block_on(async {
+        let alice = server.logged_in_client("alice").await;
+        let bob = server.logged_in_client("bob").await;
+        let carol = server.logged_in_client("carol").await;
+        let [me, of_carol] = ["bob", "carol"].map(|name| UserId::new(format!("@{name}:fake.usir.test")));
+        let room = alice.create_room(CreateRoom::default()).await.unwrap();
+        for user in [&me, &of_carol] {
+            server.force_join(&room, user).unwrap();
+        }
+        let sync = async || bob.sync_once(Duration::ZERO).await.unwrap();
+        let is_there = async || {
+            let mut members = bob.state_events(&room, "m.room.member").await.unwrap().into_iter();
+            let carol = members.find(|event| event.state_key.as_deref() == Some(of_carol.as_str()));
+            carol.expect("the device has the whole list").content["membership"] == "join"
+        };
+        sync().await;
+        assert!(is_there().await);
+
+        server.lose_room(&room, &me).unwrap();
+        carol.leave(&room).await.unwrap();
+        bob.join_via(&room, &["elsewhere.test".to_owned()]).await.unwrap();
+        sync().await;
+        assert!(!is_there().await);
     });
 }
 
@@ -1126,4 +1161,48 @@ fn a_suspended_account_reads_and_leaves() {
 
     harness.server().set_suspended(&alice.user_id, false);
     send(&alice).unwrap();
+}
+
+/// The server of the first account from there has the state of a room, and the
+/// messages from before as far back as somebody has asked for them
+/// (`FakeMatrix::forget_messages`).
+#[test]
+fn a_server_gets_the_messages_from_before_when_somebody_asks() {
+    let server = FakeMatrix::with_clock("fake.usir.test", Arc::new(ManualClock::default()));
+    block_on(async {
+        let alice = server.logged_in_client("alice").await;
+        let bob = server.logged_in_client("bob").await;
+        let user = UserId::new("@bob:fake.usir.test");
+        let request = CreateRoom {
+            encrypted: false,
+            invite: vec![user.clone()],
+            ..Default::default()
+        };
+        let room = alice.create_room(request).await.unwrap();
+        alice.set_key_rule(&room, KeyRule::Unencrypted).await.unwrap();
+        let send = async |body: &str| {
+            let content = json!({ "body": body });
+            alice.send_message(&room, "m.room.message", content).await.unwrap()
+        };
+        let (one, two) = (send("one").await, send("two").await);
+        bob.join(&room).await.unwrap();
+        server.forget_messages(&room, &user).unwrap();
+        let three = send("three").await;
+
+        let has = async |client: &FakeMatrixClient, event: &EventId| match client.event(&room, event).await {
+            Ok(_) => true,
+            Err(e) if e.code == codes::M_NOT_FOUND => false,
+            Err(e) => panic!("{e:?}"),
+        };
+        let state = bob.room_state(&room).await.unwrap();
+        assert!(has(&bob, &state[0].event_id).await);
+        assert_eq!([has(&bob, &one).await, has(&bob, &two).await], [false, false]);
+        assert_eq!([has(&bob, &three).await, has(&alice, &one).await], [true, true]);
+
+        // The second message, the join and the third.
+        let page = bob.fill_gap(&room, &TimelineGap::whole_timeline(), 3).await.unwrap();
+        assert_eq!([has(&bob, &one).await, has(&bob, &two).await], [false, true]);
+        bob.fill_gap(&room, &page.left.unwrap(), 100).await.unwrap();
+        assert!(has(&bob, &one).await);
+    });
 }

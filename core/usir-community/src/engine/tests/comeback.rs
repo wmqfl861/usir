@@ -613,10 +613,10 @@ async fn what_an_admin_does_goes_through() {
         applied(&c, &owner, Change::Name("读诗会".into())).await;
         assert_eq!(owner.view(&c).name, "读诗会");
         is_lost().await;
-        let other = owner.engine.pin(&c.space, &EventId::new("$other")).await;
+        let other = owner.engine.pin(&c.space, &EventId::new("$other"), false).await;
         assert_eq!(other.unwrap_err().code, codes::NOT_FOUND);
         is_lost().await;
-        owner.engine.pin(&c.space, &said).await.unwrap();
+        owner.engine.pin(&c.space, &said, false).await.unwrap();
         owner.settle().await;
         let pinned = owner.engine.pinned(&c.space).await.unwrap();
         assert_eq!(pinned, std::slice::from_ref(&said));

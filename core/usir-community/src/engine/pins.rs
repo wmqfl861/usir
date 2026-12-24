@@ -9,7 +9,9 @@
 //! so the servers can read which messages are pinned, though not what they
 //! say.
 
+use usir_types::ConversationId;
 use usir_types::matrix::StateEvent;
+use usir_types::matrix::codes::MESSAGE_DELETED;
 
 use super::manage::Permission;
 use super::*;
@@ -19,6 +21,21 @@ use crate::codes::TOO_MANY_PINNED;
 pub const MAX_PINNED: usize = 10;
 
 const PINNED: &str = "m.room.pinned_events";
+
+/// What there is of an announcement ([`Engine::announcement`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AnnouncementState {
+    /// The message.
+    There,
+    /// Nothing any more, as it was taken back or deleted, or never a message
+    /// at all.
+    Gone,
+    /// The server does not know it, or does not show it to this account. It
+    /// may be there for others: a server knows nothing of what was written
+    /// before the first of its accounts came, until somebody asks it for older
+    /// messages.
+    Unknown,
+}
 
 impl Engine {
     /// The pinned announcements of one community, the one pinned last first,
@@ -46,8 +63,10 @@ impl Engine {
     /// For the owner and admins, else `M_FORBIDDEN`. Fails with `NotFound`
     /// for a message that the channel does not have (any more), and with
     /// [`TOO_MANY_PINNED`] when [`MAX_PINNED`] are pinned already, not
-    /// counting those taken back or deleted since: these go off the list.
-    pub async fn pin(&self, space: &RoomId, announcement: &EventId) -> Result<()> {
+    /// counting those that are gone: these go off the list. Those that the
+    /// server does not know count, unless this phone `has_all` that was ever
+    /// written in the channel, for then they are nowhere.
+    pub async fn pin(&self, space: &RoomId, announcement: &EventId, has_all: bool) -> Result<()> {
         let _op = self.ops.lock().await;
         let room = self.may_pin(space)?;
         let content = self.pinned_content(space, &room).await?;
@@ -55,18 +74,20 @@ impl Engine {
         if pinned.contains(announcement) {
             return Ok(());
         }
-        let has_it = || self.has_message(&room, announcement);
-        if !has_it().await? && !(self.come_back(&room).await? && has_it().await?) {
+        let (there, state) = (AnnouncementState::There, || self.what_is_left(&room, announcement));
+        if state().await? != there && !(self.come_back(&room).await? && state().await? == there) {
             return Err(no_announcement());
         }
         if pinned.len() >= MAX_PINNED {
-            let mut there = Vec::new();
+            let mut counts = Vec::new();
             for id in pinned {
-                if self.has_message(&room, &id).await? {
-                    there.push(id);
+                match self.what_is_left(&room, &id).await? {
+                    AnnouncementState::Gone => {}
+                    AnnouncementState::Unknown if has_all => {}
+                    AnnouncementState::There | AnnouncementState::Unknown => counts.push(id),
                 }
             }
-            pinned = there;
+            pinned = counts;
         }
         if pinned.len() >= MAX_PINNED {
             return Err(UsirError::new(
@@ -93,6 +114,15 @@ impl Engine {
             return Ok(());
         }
         self.write_pinned(space, &room, content, &pinned).await
+    }
+
+    /// What there is of `announcement`, a message of the announcements
+    /// channel: what this phone has kept of it, or else what the server says.
+    pub async fn announcement(&self, space: &RoomId, announcement: &EventId) -> Result<AnnouncementState> {
+        match self.fixed_channel(space, ChannelKind::Announcement) {
+            Some(room) => self.what_is_left(&room, announcement).await,
+            None => Err(no_announcement()),
+        }
     }
 
     /// The room of the announcements or of the group files, of which a
@@ -137,14 +167,23 @@ impl Engine {
         })
     }
 
-    /// Whether `room` has the message `id`: not when it was taken back or
-    /// deleted.
-    async fn has_message(&self, room: &RoomId, id: &EventId) -> Result<bool> {
-        match self.matrix.event(room, id).await {
-            Ok(event) => Ok(event.state_key.is_none()),
-            Err(e) if e.kind == ErrorKind::NotFound => Ok(false),
-            Err(e) => Err(e),
-        }
+    /// See [`Self::announcement`]; `room` is the channel.
+    async fn what_is_left(&self, room: &RoomId, id: &EventId) -> Result<AnnouncementState> {
+        let channel = ConversationId::of_channel(room);
+        let is_there = match self.archive.message_of_event(&channel, id).await? {
+            Some(message) => message.recalled_by().is_none(),
+            None => match self.matrix.event(room, id).await {
+                Ok(event) => event.state_key.is_none(),
+                Err(e) if e.code == MESSAGE_DELETED => false,
+                Err(e) if e.kind == ErrorKind::NotFound => return Ok(AnnouncementState::Unknown),
+                Err(e) => return Err(e),
+            },
+        };
+        Ok(if is_there {
+            AnnouncementState::There
+        } else {
+            AnnouncementState::Gone
+        })
     }
 
     /// Writes `pinned` over `before`, whose other fields stay.

@@ -3,6 +3,8 @@
 //! The cases of deleted messages: what the members of a room still get of
 //! one, and who may delete which.
 
+use usir_types::matrix::codes::MESSAGE_DELETED;
+
 use super::*;
 
 /// Of a deletion among the events of a room: who deleted which message.
@@ -60,7 +62,7 @@ pub async fn deleted_messages_are_gone(harness: &dyn MatrixHarness) {
 
         for message in &deleted {
             let found = device.matrix.event(&room, message).await;
-            assert_refused(found, ErrorKind::NotFound, M_NOT_FOUND, "a deleted message");
+            assert_refused(found, ErrorKind::NotFound, MESSAGE_DELETED, "a deleted message");
             let events = std::slice::from_ref(message);
             let keys = device.crypto.message_keys(&room, events, &|_| true).await;
             let refused = keys.expect_err("the keys of a deleted message");
@@ -94,12 +96,14 @@ pub async fn who_may_delete_a_message(harness: &dyn MatrixHarness) {
     });
     assert_eq!(told.await, (alice.user_id.clone(), his.clone()));
     let gone = bob.matrix.event(&room, &his).await;
-    assert_refused(gone, ErrorKind::NotFound, M_NOT_FOUND, "a deleted message");
+    assert_refused(gone, ErrorKind::NotFound, MESSAGE_DELETED, "a deleted message");
 
     // The server looks an event up only for an account that may not delete
     // every message.
     let unknown = EventId::new("$not-an-event-of-this-room");
     let refused = bob.matrix.redact(&room, &unknown).await;
+    assert_refused(refused, ErrorKind::NotFound, M_NOT_FOUND, "an unknown event");
+    let refused = bob.matrix.event(&room, &unknown).await;
     assert_refused(refused, ErrorKind::NotFound, M_NOT_FOUND, "an unknown event");
     alice.matrix.redact(&room, &unknown).await.expect("nothing to delete");
 
@@ -108,7 +112,7 @@ pub async fn who_may_delete_a_message(harness: &dyn MatrixHarness) {
     alice.matrix.send_state(&room, moderator).await.expect("empower bob");
     bob.matrix.redact(&room, &hers).await.expect("delete as a moderator");
     let gone = alice.matrix.event(&room, &hers).await;
-    assert_refused(gone, ErrorKind::NotFound, M_NOT_FOUND, "a deleted message");
+    assert_refused(gone, ErrorKind::NotFound, MESSAGE_DELETED, "a deleted message");
 
     bob.matrix.leave(&room).await.expect("leave");
     let refused = bob.matrix.redact(&room, &last).await;

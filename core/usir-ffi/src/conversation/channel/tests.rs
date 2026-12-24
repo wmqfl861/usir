@@ -93,15 +93,24 @@ impl App {
         present.archive().unwrap().clone()
     }
 
-    /// Has these in the archive.
+    /// Has these in the archive, of which the user has seen all but the last
+    /// `unread` of others.
     async fn has(&self, channel: &Channel, messages: Vec<MessageRecord>, unread: u32) {
         let id = &channel.place.id;
+        let counts = |message: &&MessageRecord| channels::counts_as_unread(message, &self.user);
+        let unseen = messages.iter().rev().filter(counts).take(unread as usize).last();
+        let read = match (unseen, messages.last()) {
+            (Some(first), _) => first.timestamp.as_millis() - 1,
+            (None, last) => last.map_or(0, |last| last.timestamp.as_millis()),
+        };
         let conversation = ConversationRecord {
             id: id.clone(),
             kind: ConversationKind::Channel,
             room_id: None,
             last_activity: Timestamp::from_millis(0),
-            data: json!({}),
+            // Without it the phone would take all of them for seen as soon as
+            // the next event of the channel comes, such as a nickname.
+            data: json!({ "read": read }),
         };
         let mut all = vec![Mutation::PutConversation(conversation)];
         all.extend(messages.into_iter().map(Mutation::PutMessage));

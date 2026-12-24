@@ -42,7 +42,9 @@ use std::future::Future;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use futures::lock::Mutex as AsyncMutex;
-use matrix_sdk::ruma::{OwnedRoomId, OwnedUserId, RoomId, UserId};
+use matrix_sdk::deserialized_responses::TimelineEvent;
+use matrix_sdk::ruma::{EventId, OwnedEventId, OwnedRoomId, OwnedUserId, RoomId, UserId};
+use matrix_sdk::sync::Timeline;
 use matrix_sdk_base::crypto::UserIdentityData;
 use matrix_sdk_base::crypto::store::{CryptoStoreError, DynCryptoStore};
 use serde_json::{Value, json};
@@ -156,19 +158,48 @@ pub(crate) const MAX_GAPS: usize = 32;
 
 /// A stretch of a room's timeline that a sync left out: its timeline was
 /// limited, so the events after the previous sync (`to`) and before the
-/// first event it gave (`from`) never came.
+/// first event it gave never came.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Gap {
-    /// Where paging back starts: the limited timeline's `prev_batch`, or
-    /// where an earlier history invite stopped.
+    /// Where paging back starts ([`Gap::left_by`]), or where an earlier
+    /// request stopped.
     pub(crate) from: String,
     /// Where paging back ends: the `since` token of that sync; `None` for
     /// the first sync of this device, whose gap reaches back to the start
     /// of the room.
     pub(crate) to: Option<String>,
+    /// The events from `from` back that are not missing: the sync gave them.
+    pub(crate) known: Vec<OwnedEventId>,
 }
 
 impl Gap {
+    /// What a sync that ended at the token `end` left out of a room before
+    /// this `timeline`, as far back as the token `to`, or to the start of the
+    /// room. `None` when it left nothing out.
+    ///
+    /// Without `to` the server puts the timeline together by the place of the
+    /// events in the room, but its `prev_batch` says only when the first of
+    /// them reached the server. What that has fetched from another server
+    /// since somebody asked for it carries the numbers of a time before all
+    /// others, and in no order that helps: some of it would be on the wrong
+    /// side of the token, and nobody would hear that it is missing (#1135).
+    /// From the end of the sync on nothing is.
+    pub(crate) fn left_by(timeline: &Timeline, to: Option<&str>, end: &str) -> Option<Self> {
+        let before = timeline.prev_batch.as_ref().filter(|_| timeline.limited)?;
+        Some(match to {
+            Some(to) => Self {
+                from: before.clone(),
+                to: Some(to.to_owned()),
+                known: Vec::new(),
+            },
+            None => Self {
+                from: end.to_owned(),
+                to: None,
+                known: ids(&timeline.events).map(ToOwned::to_owned).collect(),
+            },
+        })
+    }
+
     /// The gap as whoever keeps the messages of the room stores it.
     pub(crate) fn to_text(&self) -> TimelineGap {
         TimelineGap::new(self.to_json().to_string())
@@ -184,19 +215,31 @@ impl Gap {
         Self {
             from: later.from,
             to: self.to,
+            known: later.known,
         }
     }
 
     fn to_json(&self) -> Value {
-        json!({ "from": self.from, "to": self.to })
+        let mut json = json!({ "from": self.from, "to": self.to });
+        if !self.known.is_empty() {
+            json["known"] = json!(self.known);
+        }
+        json
     }
 
     fn from_json(json: &Value) -> Option<Self> {
+        let known = json.get("known").and_then(Value::as_array).into_iter().flatten();
         Some(Self {
             from: json.get("from")?.as_str()?.to_owned(),
             to: json.get("to").and_then(Value::as_str).map(str::to_owned),
+            known: known.filter_map(|event| event.as_str()?.try_into().ok()).collect(),
         })
     }
+}
+
+/// The IDs of these events.
+pub(crate) fn ids(events: &[TimelineEvent]) -> impl Iterator<Item = &EventId> {
+    events.iter().filter_map(TimelineEvent::event_id)
 }
 
 /// What paging back through a gap does after a page.
@@ -452,6 +495,16 @@ mod tests {
         Gap {
             from: from.to_owned(),
             to: to.map(str::to_owned),
+            known: Vec::new(),
+        }
+    }
+
+    /// The gap of a first sync that ended at `from` and gave these events.
+    fn first_gap(from: &str, known: &[&str]) -> Gap {
+        let known = known.iter().map(|event| (*event).try_into().unwrap());
+        Gap {
+            known: known.collect(),
+            ..gap(from, None)
         }
     }
 
@@ -509,12 +562,26 @@ mod tests {
 
     #[test]
     fn a_gap_comes_back_from_its_text() {
-        for gap in [gap("p1", None), gap("p2", Some("s1"))] {
+        for gap in [gap("p1", None), gap("p2", Some("s1")), first_gap("s1", &["$1", "$2"])] {
             assert_eq!(Gap::from_text(&gap.to_text()), Some(gap));
         }
         for text in ["", "p1", "[]", r#"{"to":"s1"}"#, r#"{"from":1}"#] {
             assert_eq!(Gap::from_text(&TimelineGap::new(text)), None, "{text}");
         }
+    }
+
+    #[test]
+    fn two_gaps_are_one_from_the_later_to_the_earlier() {
+        let (first, second) = (first_gap("s1", &["$1", "$2"]), gap("p2", Some("s1")));
+        assert_eq!(first.clone().up_to(second), gap("p2", None));
+        // The account left the room and came back.
+        assert_eq!(gap("p1", Some("s0")).up_to(first), {
+            let joined = first_gap("s1", &["$1", "$2"]);
+            Gap {
+                to: Some("s0".to_owned()),
+                ..joined
+            }
+        });
     }
 
     #[test]
