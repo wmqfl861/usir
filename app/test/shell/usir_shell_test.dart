@@ -12,6 +12,7 @@ import 'package:usir_app/core_api/mock/throwing_core.dart';
 import 'package:usir_app/shell/usir_shell.dart';
 
 import '../scenarios/back_up.dart';
+import '../scenarios/change_phones.dart';
 import '../scenarios/change_settings.dart';
 import '../scenarios/check_backup.dart';
 import '../scenarios/delete_account.dart';
@@ -27,6 +28,7 @@ import '../scenarios/three_tabs.dart';
 import '../support/core_harness.dart';
 import '../support/fake_system.dart';
 import '../support/mock_browser.dart';
+import '../support/second_phone.dart';
 
 /// The phones on whose emulators the same scenarios run: here each brings only
 /// its own ways, such as how pages come and how lists scroll.
@@ -86,6 +88,12 @@ void main() {
     await backUp(tester);
     await logOutAndDelete(tester);
     await logInWithBackup(tester);
+    await changePhones(
+      tester,
+      core: core,
+      other: secondPhone(core),
+      words: words,
+    );
     await deleteKeyIdentity(tester);
   });
 
