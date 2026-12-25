@@ -3,7 +3,7 @@
 """A signed release for tests: what servers would get if the project had the two keys that are
 made here (contracts/formats/server-release.md).
 
-    trial_release.py DIR --keys FILE [--release N] [--security]
+    trial_release.py DIR --keys FILE [--release N] [--security] [--constant NAME=VALUE]...
 
 DIR gets signed-release.json, usir-server-<N>.tar.gz and install.sh, for `install.sh --from`.
 They come from HEAD of this repository, with the public keys where the real ones go: in
@@ -13,8 +13,9 @@ using it. So this changes the script, and a test runs all of it, the check of th
 too.
 
 FILE has the private keys and is made when it is not there. With the same FILE and a higher N
-comes a release to upgrade to; --security has servers say that it closes a hole. No real
-server takes any of this.
+comes a release to upgrade to; --security has servers say that it closes a hole. --constant
+is for what depends on a value of constants.yaml that is not decided yet: the release has
+this one, and no longer calls it a placeholder. No real server takes any of this.
 
     pip install -r tools/requirements.txt
 """
@@ -28,6 +29,7 @@ import re
 import subprocess
 import sys
 import tempfile
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -50,11 +52,18 @@ def private_keys(file: Path) -> list[bytes]:
     return [ref.b64url_decode(key) for key in json.loads(file.read_text(encoding="utf-8"))]
 
 
-def change(root: Path, keys: list[str], release: int | None, security: bool) -> None:
-    """What the pull request with the public keys changes, and the number of the release."""
+def change(root: Path, keys: list[str], release: int | None, security: bool, decided: Mapping[str, str]) -> None:
+    """What the pull requests with the public keys and with the real values change, and the
+    number of the release."""
     file = root / releases.CONSTANTS
     source = yaml.safe_load(file.read_text(encoding="utf-8"))
     others = [constant for constant in source["constants"] if constant["name"] != "server_release_keys"]
+    if unknown := decided.keys() - {constant["name"] for constant in others}:
+        raise releases.ReleaseError(f"{releases.CONSTANTS} has no {', '.join(sorted(unknown))}")
+    for constant in others:
+        if constant["name"] in decided:
+            constant["value"] = decided[constant["name"]]
+            constant.pop("placeholder", None)
     added = {"name": "server_release_keys", "value": keys, "doc": "The keys of a trial release."}
     file.write_text(yaml.safe_dump({**source, "constants": [*others, added]}, allow_unicode=True), encoding="utf-8")
     subprocess.run([sys.executable, root / "tools" / "gen_constants.py"], check=True, stdout=subprocess.DEVNULL)
@@ -73,7 +82,12 @@ def change(root: Path, keys: list[str], release: int | None, security: bool) -> 
 
 
 def trial(
-    root: Path, into: Path, private: list[bytes], release: int | None = None, security: bool = False
+    root: Path,
+    into: Path,
+    private: list[bytes],
+    release: int | None = None,
+    security: bool = False,
+    decided: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
     """Writes the three files, and returns what the manifest says."""
     public = [ref.public_key(key) for key in private]
@@ -81,7 +95,7 @@ def trial(
         copy = Path(folder) / "usir"
         package.git(root, "clone", "-q", "--shared", "--no-checkout", str(root.resolve()), str(copy))
         package.git(copy, "checkout", "-q", "--detach", package.commit_id(root, "HEAD"))
-        change(copy, [ref.b64url(key) for key in public], release, security)
+        change(copy, [ref.b64url(key) for key in public], release, security, decided or {})
         package.git(copy, *AUTHOR, "commit", "-q", "--no-verify", "-a", "-m", "a trial release")
         commit = package.commit_id(copy, "HEAD")
         archive, _ = package.write(copy, commit, into)
@@ -96,9 +110,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--keys", type=Path, required=True, metavar="FILE", help="the private keys, made if not there")
     parser.add_argument("--release", type=int, metavar="N", help="its number, instead of the one at HEAD")
     parser.add_argument("--security", action="store_true", help="it closes a hole of the releases before it")
+    parser.add_argument("--constant", action="append", default=[], metavar="NAME=VALUE", help="a real value")
     args = parser.parse_args(argv)
+    decided = dict(constant.partition("=")[::2] for constant in args.constant)
     try:
-        manifest = trial(package.REPO_ROOT, args.directory, private_keys(args.keys), args.release, args.security)
+        private = private_keys(args.keys)
+        manifest = trial(package.REPO_ROOT, args.directory, private, args.release, args.security, decided)
     except (package.PackageError, releases.ReleaseError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 1

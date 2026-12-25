@@ -112,7 +112,8 @@ def test_a_directory_on_this_server(tmp_path: Path) -> None:
     assert env(tmp_path)["COMPOSE_PROFILES"] == "push,directory"
 
     # An empty value takes it away. The key stays: a directory that comes back knows it.
-    assert configure(tmp_path, "--directory-domain", "", "--push-domain", "").returncode == 0
+    none = ("--directory-domain", "", "--directory-url", "")
+    assert configure(tmp_path, *none, "--push-domain", "").returncode == 0
     assert "directory" not in module(tmp_path)
     assert all(line.startswith("#") for line in site(tmp_path).splitlines())
     assert not [name for name in FILES if (tmp_path / "config" / name).exists()]
@@ -398,8 +399,10 @@ def test_the_site_has_the_two_apis_and_nothing_else(line: str) -> None:
 def summary(**settings: str) -> str:
     done = bash(
         "install.sh",
-        ("directory_admin_section", "new_secrets_summary", "summary"),
-        'admin_key_line() { echo \'"k1" = "key"\'; }\nsummary',
+        ("directory_admin_section", "directory_summary", "new_secrets_summary", "summary"),
+        'admin_key_line() { echo \'"k1" = "key"\'; }\n'
+        'official_directory() { printf %s "${OFFICIAL:-}"; }\n'
+        "summary",
         env={
             **NO_OFFICIAL_SETTINGS,
             "HOME_DIR": "/opt/usir",
@@ -426,10 +429,27 @@ def test_the_closing_notes_say_how_other_servers_use_it() -> None:
     here = summary(DIRECTORY_DOMAIN=DIRECTORY, DIRECTORY_URL=url, DIRECTORY_ADMIN="yes")
     assert f"--directory-url {url}" in here and "[admin]" not in here
     # The configuration of one elsewhere is for its operator to change.
-    elsewhere = summary(DIRECTORY_URL=url, DIRECTORY_ADMIN="yes")
+    settings = {"DIRECTORY_SETTING": url, "DIRECTORY_URL": url}
+    elsewhere = summary(**settings, DIRECTORY_ADMIN="yes")
     assert '    [admin]\n    issuer = "hs1.example.org"\n' in elsewhere
     assert '    [admin.keys]\n    "k1" = "key"\n' in elsewhere
-    assert "[admin]" not in summary(DIRECTORY_URL=url)
+    assert "[admin]" not in summary(**settings)
+
+
+def test_the_closing_notes_about_the_projects_directory() -> None:
+    official = f"https://directory.{DOMAIN}"
+    # On a server that was told nothing: whose it is, and how to do without.
+    used = summary(DIRECTORY_URL=official, OFFICIAL=official)
+    assert official in used and '--directory-url ""' in used
+    # Where it runs: the others find it by its name, so it has to have that one.
+    here = {"DIRECTORY_ADMIN": "yes", "OFFICIAL": official}
+    right = summary(DIRECTORY_DOMAIN=f"directory.{DOMAIN}", DIRECTORY_URL=official, **here)
+    assert "别的服务器不用设置就连它" in right and "--directory-url" not in right
+    wrong = summary(DIRECTORY_DOMAIN=PUSH, DIRECTORY_URL=f"https://{PUSH}", **here)
+    assert f"官方的目录要装在 directory.{DOMAIN}" in wrong
+    # One of somebody's own may have any name.
+    own = {**here, "OFFICIAL": "https://directory.example.net"}
+    assert "官方" not in summary(DIRECTORY_DOMAIN=PUSH, DIRECTORY_URL=f"https://{PUSH}", **own)
 
 
 def test_the_closing_notes_after_new_secrets_say_where_the_new_key_has_to_go() -> None:

@@ -45,7 +45,7 @@
 ## 影响
 
 - **WP1**：安装脚本、编排、入口代理、备份、恢复和自检都有改动。没有目录的服务器，配置里只多一个空的网站文件和 `.env` 里的两行，备份不变。每晚的 `tests/e2e/wp1/two_servers.sh` 里，第一台机器带着目录，第二台用它：两台各上架一个社群，两边都搜得到；第一台的后台下架、恢复另一台的社群；从外面只到得了那两组接口；然后从备份恢复、去掉目录、再装回来。
-- **WP10**：目录的运营说明在 `server/deploy/README.md`“社群目录”一节。目录正式运行以后，它的地址成为 `--directory-url` 的默认值。
+- **WP10**：目录的运营说明在 `server/deploy/README.md`“社群目录”一节。官方服务器的名字定下来以后，`directory.` 加上它就是 `--directory-url` 的默认值（`install.sh` 的 `official_directory`），所以官方的目录要装在这个名字下。
 - **WP0**：没有新的上游镜像。编译用的 Rust 镜像和运行用的 distroless 已经固定在 `server/directory/Dockerfile` 里，数据库和服务器的是同一个。每晚的 `two-servers` 多几分钟，主要是编译。签名的代码包（ADR 0022）要带上编译目录用的文件：`server/directory` 里除了测试和说明的部分，以及 `core/usir-types/src` 的 `error_codes.rs` 和 `constants.rs`。
 - **项目方**：给目录准备一个域名，A 记录指向官方服务器。
 - **代价和风险**：
