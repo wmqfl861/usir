@@ -2418,9 +2418,12 @@ fn every_device_shows_where_the_account_stands() {
         phone.cross_sign().await;
         approve(&owner, &phone, &community, "还想一起读书").await;
         let backup = phone.backup().await;
-        let is_out = async || !is_in(&phone.id).await;
+        owner
+            .until_true("the new member", async || is_in(&phone.id).await)
+            .await;
         phone.engine.leave(&space).await.expect("leave");
-        owner.until_true("the leave", is_out).await;
+        // The community's server takes an application only from who is out.
+        owner.until_true("the leave", async || !is_in(&phone.id).await).await;
         phone.engine.apply(community.clone(), None).await.expect("apply");
         owner.until(&space, "the application", |v| v.applications == 1).await;
         let channel = &there.channels[1];
