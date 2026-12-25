@@ -420,33 +420,40 @@ fn where_the_server_waits_for_less_so_does_the_phone() {
 #[test]
 fn a_file_that_a_message_may_show_stays_for_as_long_as_it_can() {
     let mut phone = Phone::new();
-    let file = phone.sends_file(SIZES[0]);
-    let first = phone.uploads(&file, true);
-    let mut message = phone.record(&file, first.clone());
+    let image = phone.sends_image();
+    let first = phone.uploads(&image, true);
+    let mut message = phone.record(&image, first.clone());
     message.content["org.usir.number"] = 8.into();
     phone.commit(Mutation::PutMessage(message.clone()));
     phone.requests();
 
     phone.wait(24 * HOUR - SECOND);
-    assert_eq!(phone.uploads(&file, true), message.content);
+    assert_eq!(phone.uploads(&image, true), message.content);
     assert_eq!(phone.requests(), []);
     phone.wait(SECOND);
-    let second = phone.uploads(&file, true);
+    let second = phone.uploads(&image, true);
     assert_eq!(second["org.usir.number"], 8);
-    assert_ne!(second["file"], first["file"]);
-    assert_eq!(phone.opened(&second["file"]), bytes(SIZES[0]));
+    for ((new, old), size) in files(&second).into_iter().zip(files(&first)).zip(SIZES) {
+        assert_ne!(new["url"], old["url"]);
+        assert_eq!(phone.opened(new), bytes(size));
+    }
 
     // Also when it has to go another way: it is not the phone that deletes
     // what others may see.
-    message.content["file"] = second["file"].clone();
+    message.content = second.clone();
     phone.commit(Mutation::PutMessage(message));
     phone.requests();
-    let open = phone.uploads(&file, false);
-    let [Reserve, Declare(_), Upload(uri)] = &phone.requests()[..] else {
-        panic!("more than one upload");
-    };
-    assert_eq!(parse(&open["url"]), *uri);
-    assert!(phone.at(&second["file"]["url"]).is_some());
+    let open = phone.uploads(&image, false);
+    let requests = phone.requests();
+    assert_eq!(requests.len(), 2 * 3);
+    assert!(!requests.iter().any(|request| matches!(request, Release(_))));
+    for (now, before) in [&open["url"], &open["info"]["thumbnail_url"]]
+        .into_iter()
+        .zip(files(&second))
+    {
+        assert!(requests.contains(&Upload(parse(now))));
+        assert!(phone.at(&before["url"]).is_some());
+    }
 }
 
 /// A channel can become an encrypted one while a message waits.
@@ -535,6 +542,23 @@ fn a_lost_address_is_replaced_once() {
     };
     assert_eq!((old, &new.uri), (tried, uri));
     assert_ne!(old.uri, new.uri);
+
+    // Or it says so when the phone asks whether the file is there.
+    let file = phone.sends_file(1000);
+    phone.server.stop_files_after(Some(0));
+    drop(phone.begin_upload(&file, true));
+    phone.server.stop_files_after(None);
+    let Some(Upload(uri)) = phone.requests().pop() else {
+        panic!("no upload");
+    };
+    phone.server.lose_file(&uri);
+    let says = phone.uploads(&file, true);
+    assert_eq!(phone.opened(&says["file"]), bytes(1000));
+    let requests = phone.requests();
+    assert!(
+        matches!(&requests[..], [Download(old), Reserve, Declare(_), Upload(_), Release(_)] if *old == uri),
+        "{requests:?}"
+    );
 
     for kind in [ErrorKind::NotFound, ErrorKind::InvalidInput] {
         let error = UsirError::new(kind, "M_UNKNOWN", "not there");
@@ -659,4 +683,17 @@ fn the_page_sees_a_file_leave() {
     assert_eq!(all(&mut progress), [gone(SIZES[0] as u64, SIZES[0])]);
     phone.wait(SECOND);
     assert_eq!(progress.next().now_or_never(), Some(None));
+
+    // Of an image it is the image itself, also when its small version is
+    // there already.
+    let image = phone.sends_image();
+    phone.requests();
+    phone.server.stop_files_after(Some(2));
+    let _upload = phone.begin_upload(&image, true);
+    let requests = phone.requests();
+    let is_there = |request: &&FileRequest| matches!(request, Upload(uri) if phone.server.file_at(uri).is_some());
+    assert_eq!(requests.iter().filter(is_there).count(), 1);
+    assert_eq!(phone.state(&image), Some(State::Leaving));
+    let mut progress = phone.media.progress(&phone.chat, &image);
+    assert_eq!(all(&mut progress), [gone(2 * PIECE, SIZES[0])]);
 }

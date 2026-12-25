@@ -18,7 +18,7 @@ use usir_types::{ConversationId, ErrorKind, FileId, MessageId, Result, UsirError
 
 use crate::codes::EMPTY;
 use crate::content::SHA256;
-use crate::image::{Image, ImageFile};
+use crate::image::Image;
 use crate::media::Media;
 use crate::names::{media_type, of_picture};
 use crate::upload::begin;
@@ -155,11 +155,7 @@ impl Media {
     async fn take_in_image(&self, image: Image<BufReader<File>>, name: Option<String>) -> Result<TakenIn> {
         let is_shown = image.is_shown();
         let Image { file, picture, small } = image;
-        let name = match (name, &file) {
-            (None, _) => of_picture("image", picture.kind),
-            (Some(name), ImageFile::Original(_)) => name,
-            (Some(name), ImageFile::Smaller(_)) => of_picture(&name, picture.kind),
-        };
+        let name = of_picture(name.as_deref().unwrap_or("image"), picture.kind);
         let size = file.size();
         let file = self.copy(file, size).await?;
         let mut info = file.info(picture.kind.media_type());

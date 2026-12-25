@@ -56,9 +56,9 @@
 | T5 | 读不懂的图片和别的文件（视频、文档）带着位置出去，用户以为去掉了 | A、C | 核心库读不懂就不发，答 `USIR_CLIENT_INVALID_INPUT`；App 写明去不掉，用户同意才照原样发。剩下的见 R2 | `what_is_no_picture_is_refused`；`app/test/features/conversation/attachments_test.dart`（“says when nobody can take out where it was taken”、“that is no picture after all asks once more”） |
 | T6 | 做坏的图片，让解码的库越界、崩溃 | B | 要发的图片由核心库解开：五个库都是纯 Rust 写的，自己没有 `unsafe`，崩溃也只当成这张解不开。收到的核心库不解开，只看开头写的宽和高，再交给 Flutter。剩下的见 R3 | `what_cannot_be_unpacked_goes_as_it_is`、`a_broken_picture_is_not_unpacked`、`a_broken_file_gives_nothing_or_a_picture`、`a_broken_file_is_no_trap` |
 | T7 | 很小的文件，解开以后占满内存，或者半天解不完 | B | 解开之前先看文件自己写的宽和高，不看消息里写的：收到的超过 1.1 亿像素的不解；要发的，解开要用的内存最多 256 MB，最多 2.2 亿像素。会动的算所有画面合起来的大小；JPEG 最多 100 遍，一张图最多十几万段 | `a_picture_that_is_too_large_is_not_unpacked`、`the_app_shows_only_so_much`、`the_app_shows_what_fits_into_the_memory`、`frames_count_beyond_the_picture`、`a_jpeg_has_one_picture_that_programs_can_read`、`a_picture_has_only_so_many_parts` |
-| T8 | 服务器看加密的文件 | A | 每个文件一把随机的 AES-256 密钥，只写在加密的消息里。计划（上传接上时）：密钥和起始值在上传之前就记下，同一对只用来加密同一份内容，内容记下以后不再改 | `files_of_others_can_be_read`、`core/usir-matrix/tests/files.rs::what_the_sdk_encrypts_can_be_read`；计划：我们加密的由 matrix-sdk 解开，重传的每个字节都一样 |
+| T8 | 服务器看加密的文件 | A | 每个文件一把随机的 AES-256 密钥，只写在加密的消息里。密钥和起始值在上传之前就和地址一起记进存档，同一对只用来加密同一份内容、放在同一个地址；存档里写完的文件不能再改 | `only_those_who_get_the_message_read_its_files`、`what_broke_off_goes_again_to_the_same_place`、`a_file_that_has_waited_for_long_goes_anew`、`core/usir-matrix/tests/files.rs::the_sdk_can_read_what_this_app_encrypts` |
 | T9 | 换掉、改动、截短一个加密的文件 | A | 消息里有密文的 SHA-256，全部收完、对过才算这条消息的文件，在那之前谁也看不到；多出来的一个字节也不收 | `an_encrypted_file_is_kept_only_as_it_was_sent`、`another_file_is_not_the_right_one`、`nobody_gets_more_than_the_message_says` |
-| T10 | 从名字和种类猜内容 | A | 计划（上传接上时）：声明和上传时都不告诉服务器名字，加密的也不说种类，一律是 `application/octet-stream`；从相册选的图片，消息里也没有名字，因为那里的名字多半是拍摄的时间 | 计划：核对发出去的请求 |
+| T10 | 从名字和种类猜内容 | A | 声明和上传时都不告诉服务器名字，加密的也不说种类，一律是 `application/octet-stream`；从相册选的图片，消息里也没有名字，因为那里的名字多半是拍摄的时间 | `only_those_who_get_the_message_read_its_files`、`an_image_is_called_what_it_is` |
 | T11 | 要手机去别的地址取，拿到用户的 IP，或者去碰内网 | A、B | 只向自己的服务器要，不跟着转到别处；消息里的地址不是 Matrix 的写法的不要 | `core/usir-matrix/tests/files.rs::nobody_else_is_asked`、`a_message_needs_a_file_that_is_somewhere` |
 | T12 | 不停地发大文件，用掉别人的流量和空间 | B | 自己来的只有小图，每张最多 3 MB，同时最多四张，等着的最多 60 张；别的都要用户点。手机始终留 64 MB，写不下的写明 | `an_image_shows_its_small_version`、`a_large_small_version_stays_where_it_is`、`so_many_come_at_a_time_in_their_order`、`a_phone_that_cannot_keep_it_says_so` |
 | T13 | 写着是图片，其实是别的东西 | B | 认种类看文件的开头，不看消息和名字：小图不是图片的不要，整张的打不开就写明 | `only_a_small_version_is_one`、`core/usir-ffi/src/conversation/channel/tests/files.rs::the_app_gets_only_what_it_can_show` |
@@ -66,7 +66,7 @@
 | T15 | 从手机的存储里读出文件，或者看出是什么 | D | 每个文件一把密钥，内容分块加密，名字是随机的，密钥在存档的数据库里，数据库的密钥在手机的安全硬件里；没有写完的、没人要的，打开时清掉。大小看得出来 | `core/usir-store/tests/files.rs::nothing_on_the_storage_says_what_is_there` |
 | T16 | 改掉手机上存着的文件 | D | 每一块都验过才交出去，坏了就当没有，再向服务器要一次 | `core/usir-store/tests/files.rs::a_damaged_file_is_reported`、`a_damaged_file_comes_again` |
 | T17 | 交给别的 App 的副本留在手机上 | D | 副本写在 App 自己的缓存目录里，写完整了才有，用完或者没有交成马上删 | `core/usir-core/src/files.rs::a_file_is_written_whole_or_not_at_all`；`app/test/features/conversation/outside_test.dart` |
-| T18 | 撤回以后文件还在 | A、D | 消息撤回、删除，存档在同一次提交里删掉它的文件，正在来的也停下。计划：发送人的手机随后请服务器删掉 | `a_message_that_goes_takes_its_file_along`、`a_message_that_goes_stops_its_file` |
+| T18 | 撤回以后文件还在 | A、D | 消息撤回、删除，存档在同一次提交里删掉它的文件，正在来的也停下。服务器上的跟着事件走：确认时说过是哪个事件，那个事件撤回了，服务器就删；没有发出去过的，发送人的手机请服务器放掉 | `a_message_that_goes_takes_its_file_along`、`a_message_that_goes_stops_its_file`、`a_message_that_never_went_out_takes_its_files_along`、`a_file_stays_once_its_message_is_out` |
 | T19 | 日志里出现地址、名字和密钥 | D | 装密钥的类型印不出内容，错误里只有原因 | `a_secret_stays_out_of_the_logs` |
 
 ## 接受的剩余风险

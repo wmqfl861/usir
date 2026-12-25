@@ -625,7 +625,10 @@ impl FakeMatrixClient {
         self.server.note_file_request(FileRequest::Upload(to.clone()));
         let (mut file, mut pieces) = (Vec::new(), 0);
         self.server.piece_comes(pieces).await?;
-        while let Some(piece) = bytes.try_next().await? {
+        // As with HTTP, nobody asks for more than there is said to be.
+        while (file.len() as u64) < size
+            && let Some(piece) = bytes.try_next().await?
+        {
             file.extend(piece);
             pieces += 1;
             self.server.piece_comes(pieces).await?;

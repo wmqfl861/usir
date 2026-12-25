@@ -31,13 +31,11 @@ impl Phone {
         self.settle();
     }
 
-    /// The user sends an image, which is out then.
-    fn has_sent_image(&mut self) -> (MessageId, Value, EventId) {
-        let image = self.sends_image();
-        let says = self.uploads(&image, true);
+    /// A message of the user is out, which says this now.
+    pub fn has_sent(&mut self, message: &MessageId, says: Value) -> EventId {
         let event = self.sends_event(&says);
-        self.hears_of_event(&image, says.clone(), &event);
-        (image, says, event)
+        self.hears_of_event(message, says, &event);
+        event
     }
 
     /// The events that the phone has named for files since the last look, and
@@ -130,12 +128,16 @@ fn what_was_not_heard_is_told_again() {
         phone.wait(Duration::from_millis(1));
         assert_eq!(phone.told(), (twice(&event), 0), "{wait:?}");
     }
-    // With a network again it does not wait any longer.
-    phone.network.set(NetworkState::Offline);
-    phone.settle();
-    phone.network.set(NetworkState::Wifi);
-    phone.settle();
-    assert_eq!(phone.told(), (twice(&event), 0));
+    // With another network, or one again, it does not wait any longer.
+    for (network, times_told) in [
+        (NetworkState::Cellular, 2),
+        (NetworkState::Offline, 0),
+        (NetworkState::Wifi, 2),
+    ] {
+        phone.network.set(network);
+        phone.settle();
+        assert_eq!(phone.told(), (times(times_told, &event), 0), "{network:?}");
+    }
     phone.modules.set_reachable(true);
     phone.wait(SECOND);
     assert_eq!((phone.told(), phone.left()), ((twice(&event), 0), 0));
@@ -153,7 +155,9 @@ fn one_that_nobody_wants_to_hear_of_holds_up_no_other() {
     // At once, one second later, and two and four seconds after that.
     assert_eq!(phone.told(), (times(4 * 2, &nowhere), 0));
 
-    let (_, others, event) = phone.has_sent_image();
+    let image = phone.sends_image();
+    let others = phone.uploads(&image, true);
+    let event = phone.has_sent(&image, others.clone());
     assert_eq!((phone.told(), phone.left()), ((twice(&event), 0), 2));
     phone.wait(5 * SECOND);
     assert_eq!(phone.told(), (twice(&nowhere), 0));
@@ -203,9 +207,11 @@ fn a_message_that_never_went_out_takes_its_files_along() {
     let says = phone.uploads(&image, true);
     phone.modules.set_reachable(false);
     deletes(&mut phone, &image);
+    // For as long as the server keeps them it is told again.
+    phone.wait(24 * HOUR - 3 * SECOND);
+    assert_eq!((phone.told(), phone.left()), ((vec![], 4), 2));
     phone.modules.set_reachable(true);
-    phone.told();
-    phone.wait(SECOND);
+    phone.wait(2 * SECOND);
     assert_eq!((phone.told(), phone.left()), ((vec![], 2), 0));
     assert_eq!((phone.has_both(&says), phone.used()), (false, 0));
 

@@ -409,8 +409,8 @@ fn pieces(
             encryption.seal(&mut piece);
             let at = at + piece.len() as u64;
             gone(at);
-            // Whoever knows how many there are need not ask for more.
-            let sealing = match at < size && !piece.is_empty() {
+            // Whoever knows how many there are does not ask for more.
+            let sealing = match at < size {
                 true => Some((encryption, ends)),
                 false => {
                     let _ = ends.send(encryption.sha256());

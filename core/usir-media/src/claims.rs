@@ -228,9 +228,10 @@ impl Media {
             connectivity,
             ..
         } = &self.parts;
-        let mut network = connectivity.subscribe();
         let mut changes = archive.changes();
-        let mut is_online = connectivity.current().is_online();
+        let mut network = connectivity.subscribe();
+        // The first one is what it is now.
+        let mut is_online = network.next().await.is_some_and(|state| state.is_online());
         // What it did not hear, how often in a row that was so, and when it is
         // told again. What is new does not wait for that.
         let (mut failed, mut failures, mut again) = (BTreeSet::new(), 0_u32, None);
@@ -258,8 +259,9 @@ impl Media {
             loop {
                 tokio::select! {
                     Some(state) = network.next() => {
-                        let was_online = std::mem::replace(&mut is_online, state.is_online());
-                        if is_online && !was_online {
+                        is_online = state.is_online();
+                        // Another one may get through where the last did not.
+                        if is_online {
                             (failures, again) = (0, None);
                             break;
                         }

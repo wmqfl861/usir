@@ -115,6 +115,8 @@ fn an_image_is_called_what_it_is() {
     for (original, name, expected) in [
         (false, Some("a.b.PNG"), "a.b.jpg"),
         (true, Some("a.b.PNG"), "a.b.PNG"),
+        // As the app has made it of something else.
+        (true, Some("a.HEIC"), "a.png"),
         (false, None, "image.jpg"),
         (true, None, "image.png"),
         (false, Some("雪山"), "雪山.jpg"),
@@ -208,6 +210,25 @@ fn what_cannot_be_sent_leaves_nothing() {
     let error = error.err().unwrap();
     assert_eq!(error.code, INTERNAL);
     assert!(!error.to_string().contains("private"));
+}
+
+/// Whoever makes room on the phone does not lose what nobody else has yet.
+#[test]
+fn a_file_that_is_still_to_go_out_is_not_cleared() {
+    let mut phone = Phone::new();
+    let taken_in = phone.try_take_in(b"abc", other("a.pdf")).unwrap();
+    let message = phone.commits(&taken_in);
+    let clear = Mutation::ClearFiles {
+        conversation: phone.chat.clone(),
+        role: FileRole::Document,
+    };
+    phone.commit(clear.clone());
+    let says = phone.uploads(&message, true);
+    phone.commit(clear.clone());
+    assert_eq!(phone.kept(&message), Some((FileRole::Document, b"abc".to_vec())));
+    phone.has_sent(&message, says);
+    phone.commit(clear);
+    assert_eq!(phone.kept(&message), None);
 }
 
 #[test]
