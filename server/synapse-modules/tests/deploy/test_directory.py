@@ -112,7 +112,8 @@ def test_a_directory_on_this_server(tmp_path: Path) -> None:
     assert env(tmp_path)["COMPOSE_PROFILES"] == "push,directory"
 
     # An empty value takes it away. The key stays: a directory that comes back knows it.
-    assert configure(tmp_path, "--directory-domain", "", "--push-domain", "").returncode == 0
+    none = ("--directory-domain", "", "--directory-url", "")
+    assert configure(tmp_path, *none, "--push-domain", "").returncode == 0
     assert "directory" not in module(tmp_path)
     assert all(line.startswith("#") for line in site(tmp_path).splitlines())
     assert not [name for name in FILES if (tmp_path / "config" / name).exists()]

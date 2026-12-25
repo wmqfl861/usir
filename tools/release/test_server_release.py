@@ -592,8 +592,12 @@ def test_a_trial_can_have_a_value_that_is_not_decided_yet(checkout: Path, tmp_pa
         assert file is not None
         constants = file.read().decode()
     before, after = constants.split(f'\nexport const {name.upper()} = "example.org";\n')
-    # Only this one is what it would be in a real release.
-    assert "placeholder" not in before.rsplit("/**")[-1] and "A placeholder." in before + after
+    # This one is what it would be in a real release, and the others are what they were.
+    assert "placeholder" not in before.rsplit("/**")[-1]
+    source = (checkout / "web/shared/constants.ts").read_text(encoding="utf-8")
+    was, others = source.split(f"\nexport const {name.upper()} = ")
+    held = (was.rpartition("/**")[0] + others).count("A placeholder.")
+    assert (before + after).count("A placeholder.") == held
     with pytest.raises(ReleaseError, match="has no official_name"):
         trial_release.trial(checkout, tmp_path / "none", private, decided={"official_name": "example.org"})
 

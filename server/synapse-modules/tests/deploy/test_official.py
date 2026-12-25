@@ -39,7 +39,7 @@ def module(home: Path) -> Any:
 
 
 def test_a_server_without_them_has_none_of_it(tmp_path: Path) -> None:
-    done = configure(tmp_path)
+    done = configure(tmp_path, "--directory-url", "")  # the only one that may have a default
     assert done.returncode == 0, done.stderr
     config = module(tmp_path)
     assert set(config["auth"]) == {"identity_key_path", "admin_link_key_path", "updates"}
