@@ -111,6 +111,27 @@ def test_apt_get_passes_on_what_it_could_not_read(tmp_path: Path) -> None:
     assert (status, said) == (0, f"{problem}\n")
 
 
+# -- Docker ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("at_boot", ["enabled", "disabled", "not-found", None])
+def test_the_operators_own_docker_should_start_with_the_machine(
+    tmp_path: Path, at_boot: str | None
+) -> None:
+    program(tmp_path / "docker", "#!/bin/sh\n")
+    if at_boot is not None:  # else there is no systemd
+        program(tmp_path / "systemctl", '#!/bin/sh\necho "$AT_BOOT"\n[ "$AT_BOOT" = enabled ]\n')
+    done = bash(
+        "install.sh",
+        ("ensure_docker",),
+        "ensure_docker\necho goes on",
+        env={"AT_BOOT": at_boot or ""},
+        bin_dir=tmp_path,
+    )
+    assert (done.returncode, done.stdout) == (0, "goes on\n")
+    assert ("systemctl enable docker" in done.stderr) is (at_boot == "disabled")
+
+
 # -- ports ----------------------------------------------------------------------------
 
 #: ss -Hlnp of iproute2 6.1: a web server with two workers on IPv4 and IPv6, a program of

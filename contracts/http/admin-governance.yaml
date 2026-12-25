@@ -5,7 +5,7 @@
 openapi: 3.1.0
 info:
   title: U社 admin API - governance
-  version: 0.15.0
+  version: 0.16.0
   license:
     name: AGPL-3.0-only
     identifier: AGPL-3.0-only
@@ -175,6 +175,86 @@ paths:
         '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
         '404': {$ref: 'common.yaml#/components/responses/NotFound'}
       x-usir-errors: [USIR_ADMIN_SESSION_REQUIRED, USIR_ADMIN_SESSION_INVALID, USIR_GOVERNANCE_REPORT_NOT_FOUND]
+  /_usir/admin/v1/reports/{report_id}/deletions:
+    post:
+      operationId: deleteReportedMessages
+      summary: Delete messages of a report from the channels they are in; irreversible
+      description: >
+        For messages in a community created on this server that its owner and admins do not
+        delete, or wrote themselves. Only messages that this report cites and that this
+        server itself found to be real (verified, and not only by the word of from_server),
+        in the channels of that community; otherwise M_INVALID_PARAM (event_ids), as for
+        something that is no message, such as the name of a member or of a channel. For a
+        report of a private chat M_INVALID_PARAM (report_id), for one of a community of
+        another server USIR_GOVERNANCE_NOT_LOCAL. A community that is being closed is as any
+        other; one that is dissolved answers USIR_COMMUNITY_DISSOLVED, and
+        USIR_COMMUNITY_NOT_FOUND once its members are out: its channels go within minutes.
+
+
+        The service account, which created the channel, deletes each message
+        (m.room.redaction). So every server in the channel drops what it said, its files
+        are deleted, and the apps show that the operator of a server deleted a message. A
+        phone that has an end-to-end encrypted message already keeps it (ADR 0033, point
+        11): if it deleted one on the server's word, a server could make any of them
+        disappear. What was kept for the report stays (decryptReportEvidence).
+
+
+        Whoever wrote the message reads told in the app, never the note, if their account is
+        on this server (getMessageDeletion of client-governance.yaml). For a message that an
+        operator deleted before, for whichever report, this call only replaces the note and
+        told, which are gone when the request has none. After an error some of the messages
+        may be deleted; the same call again does the rest. Recorded in the governance log,
+        always with the report as the target: report.delete_messages with the note, before
+        anything is deleted; report.tell_sender when what a sender is told changes;
+        report.note_deletion when the note of a message deleted before changes.
+      parameters:
+        - $ref: '#/components/parameters/ReportId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [v, event_ids]
+              properties:
+                v: {$ref: 'common.yaml#/components/schemas/V'}
+                event_ids:
+                  type: array
+                  minItems: 1
+                  maxItems: 20
+                  items: {$ref: 'common.yaml#/components/schemas/EventId'}
+                note: {$ref: '#/components/schemas/Note'}
+                told: {$ref: '#/components/schemas/Told'}
+      responses:
+        '200':
+          description: Deleted, but for those in gone; getReport has them in deleted_messages.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [v, gone]
+                properties:
+                  v: {$ref: 'common.yaml#/components/schemas/V'}
+                  gone:
+                    type: array
+                    maxItems: 20
+                    description: >
+                      Those that were gone before: their sender or an admin deleted them, or
+                      their retention was over. Nothing is written down about these.
+                    items: {$ref: 'common.yaml#/components/schemas/EventId'}
+        '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
+        '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
+        '404': {$ref: 'common.yaml#/components/responses/NotFound'}
+        '409': {$ref: 'common.yaml#/components/responses/Conflict'}
+        '410': {$ref: '#/components/responses/Dissolved'}
+        '413': {$ref: 'common.yaml#/components/responses/TooLarge'}
+      x-usir-errors:
+        - USIR_ADMIN_SESSION_REQUIRED
+        - USIR_ADMIN_SESSION_INVALID
+        - USIR_GOVERNANCE_REPORT_NOT_FOUND
+        - USIR_GOVERNANCE_NOT_LOCAL
+        - USIR_COMMUNITY_NOT_FOUND
+        - USIR_COMMUNITY_DISSOLVED
   /_usir/admin/v1/accounts:
     get:
       operationId: listSanctionedAccounts
@@ -1137,17 +1217,18 @@ components:
     Told:
       type: object
       description: >
-        What the owner of a suspended account, or of a community that is being closed, reads
-        in the app about why, both optional: the rule that was broken, which the app says in
-        the user's language, and the operator's own words, for example about which content
-        it is and where to write for an appeal. The operator must not say who reported it.
+        What the owner of a suspended account, or of a community that is being closed, or
+        whoever wrote a message that an operator deleted, reads in the app about why, both
+        optional: the rule that was broken, which the app says in the user's language, and
+        the operator's own words, for example about which content it is and where to write
+        for an appeal. The operator must not say who reported it.
       properties:
         reason: {$ref: 'client-governance.yaml#/components/schemas/ReportReason'}
         message: {$ref: 'client-governance.yaml#/components/schemas/OperatorMessage'}
     ReportOutcome:
       description: >
         no_action: nothing wrong was found. action_taken: something was done, for
-        example a suspension or a block, described in the note. invalid: the report
+        example a deletion, a suspension or a block, described in the note. invalid: the report
         was false or abusive.
       enum: [no_action, action_taken, invalid]
     ReportSummary:
@@ -1238,6 +1319,15 @@ components:
             evidence_viewed_ts:
               description: The last time the content of the evidence was shown (POST .../decrypt).
               $ref: 'common.yaml#/components/schemas/TsMs'
+            deleted_messages:
+              type: array
+              minItems: 1
+              maxItems: 20
+              description: >
+                Those of the messages of this report that an operator deleted
+                (deleteReportedMessages), for this report or for another one. Absent when
+                there are none.
+              items: {$ref: '#/components/schemas/DeletedMessage'}
             handed_over:
               type: array
               description: >
@@ -1265,6 +1355,18 @@ components:
                 outcome: {$ref: '#/components/schemas/ReportOutcome'}
                 note: {$ref: '#/components/schemas/Note'}
                 ts: {$ref: 'common.yaml#/components/schemas/TsMs'}
+    DeletedMessage:
+      type: object
+      required: [event_id, deleted_ts]
+      properties:
+        event_id: {$ref: 'common.yaml#/components/schemas/EventId'}
+        deleted_ts: {$ref: 'common.yaml#/components/schemas/TsMs'}
+        note:
+          description: The note of the last deleteReportedMessages for it.
+          $ref: '#/components/schemas/Note'
+        told:
+          description: What its sender is told. Absent when it is nothing.
+          $ref: '#/components/schemas/Told'
     Account:
       type: object
       required: [user_id, state, tier]
@@ -1588,6 +1690,9 @@ components:
             - report.view_evidence
             - report.resolve
             - report.reopen
+            - report.delete_messages
+            - report.note_deletion
+            - report.tell_sender
             - account.suspend
             - account.note
             - account.tell
@@ -1630,8 +1735,8 @@ components:
           type: string
           description: >
             The operator's note, if there was one; for config.set the new value as JSON,
-            for account.tell and community.tell a Told as JSON, {} when the owner is told
-            nothing any more.
+            for account.tell, community.tell and report.tell_sender a Told as JSON, {}
+            when they are told nothing any more.
             Never message content.
     AnnouncementId:
       type: string

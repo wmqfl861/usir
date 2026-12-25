@@ -1,10 +1,11 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """What an operator tells the owner of an account that they suspend, or of a community that
-they close: which rule was broken, and a few words (``Told`` in admin-governance.yaml).
+they close, and whoever wrote a message that they delete: which rule was broken, and a few
+words (``Told`` in admin-governance.yaml).
 
-The owner reads it in the app and nobody else does, whereas the operators' note is for the
+They read it in the app and nobody else does, whereas the operators' note is for the
 operators alone. Both are optional and kept apart, so that a note written for a colleague
-never reaches the owner by mistake.
+never reaches them by mistake.
 """
 
 from __future__ import annotations
@@ -36,11 +37,11 @@ class Told:
         return {name: part for name, part in parts.items() if part is not None}
 
     def for_the_log(self) -> str:
-        """The note of the actions ``account.tell`` and ``community.tell``."""
+        """The note of ``account.tell``, ``community.tell`` and ``report.tell_sender``."""
         return json.dumps(self.body(), ensure_ascii=False)
 
 
-#: The owner only sees that it happened.
+#: They only see that it happened.
 NOTHING = Told()
 
 
