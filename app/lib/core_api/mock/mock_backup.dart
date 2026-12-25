@@ -77,7 +77,8 @@ abstract final class MockBackupErrors {
   );
 
   /// The phone has no space for all pictures, voice messages and files of the
-  /// backup, or of the old phone. Everything else is there.
+  /// backup, or of the old phone. Everything else is there. An export would
+  /// fit without them.
   static const filesDoNotFit = UsirError(
     kind: ErrorKind.conflict,
     code: 'USIR_BACKUP_FILES_DO_NOT_FIT',
@@ -366,6 +367,9 @@ class MockBackupFile with MockOpaque implements BackupFile {
       if (info().origin == BackupOrigin.own) {
         _api.phone.updateSecurity(encryption: EncryptionState.ready);
       }
+      if (_api.lacksSpaceForFiles && file.report.files > 0) {
+        throw MockBackupErrors.filesDoNotFit;
+      }
       return file.report;
     });
   }
@@ -561,13 +565,17 @@ class MockBackupApi with MockOpaque implements BackupApi {
   /// The moves from phone to phone started so far, the latest last.
   final List<MockMigration> migrations = [];
 
+  /// Takes each of them as it begins, for a test with two phones.
+  void Function(MockMigration migration)? onMigration;
+
   /// The QR codes of the phone that is taking the account over;
   /// [MockUsirApp.openLink] adds those that it takes with
   /// [LinkEntry.migrationScan].
   final Set<String> migrationLinks = {};
 
   /// Whether the phone has no space for the pictures and files: an export
-  /// with them ends with [MockErrors.storageFull].
+  /// with them ends with [MockBackupErrors.filesDoNotFit], and an import once
+  /// everything else is here.
   bool lacksSpaceForFiles = false;
 
   /// Whether the server has no backup of the message keys that this phone
@@ -602,7 +610,9 @@ class MockBackupApi with MockOpaque implements BackupApi {
         : _withoutFiles(mockTransferReport);
     final backup = _backup(password, report);
     return _transfer(() {
-      if (withFiles && lacksSpaceForFiles) throw MockErrors.storageFull;
+      if (withFiles && lacksSpaceForFiles) {
+        throw MockBackupErrors.filesDoNotFit;
+      }
       phone.files[path] = backup;
       return report;
     });
@@ -670,6 +680,7 @@ class MockBackupApi with MockOpaque implements BackupApi {
       },
     );
     migrations.add(migration);
+    onMigration?.call(migration);
     return migration;
   }
 
