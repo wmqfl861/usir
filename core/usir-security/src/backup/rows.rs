@@ -121,10 +121,10 @@ fn kind_of(name: &str) -> Option<ConversationKind> {
 }
 
 /// A line whose fields are taken out one by one.
-struct Line(JsonObject);
+pub(super) struct Line(pub(super) JsonObject);
 
 impl Line {
-    fn text(&mut self, field: &str) -> Option<String> {
+    pub(super) fn text(&mut self, field: &str) -> Option<String> {
         match self.0.remove(field)? {
             Json::String(text) => Some(text),
             _ => None,
@@ -132,7 +132,7 @@ impl Line {
     }
 
     /// A text that may be `null` or missing.
-    fn text_or_null(&mut self, field: &str) -> Option<Option<String>> {
+    pub(super) fn text_or_null(&mut self, field: &str) -> Option<Option<String>> {
         match self.0.remove(field) {
             None | Some(Json::Null) => Some(None),
             Some(Json::String(text)) => Some(Some(text)),

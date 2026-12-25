@@ -217,7 +217,15 @@ class _BackupFilePageState extends State<BackupFilePage> {
       children: [
         if (_isStopped) NoticeCard(text: texts.backupStopped, announce: true),
         if (error != null)
-          ErrorNotice(error: error, text: backupErrorText(context, error)),
+          ErrorNotice(
+            error: error,
+            // What came over before that stays.
+            text: switch (_import.error?.code) {
+              CoreErrorCodes.archiveStorageFull ||
+              BackupErrorCodes.filesDoNotFit => texts.backupErrorImportFull,
+              _ => backupErrorText(context, error),
+            },
+          ),
         Section(
           footer: canImport ? texts.backupImportText : null,
           children: [
@@ -323,7 +331,11 @@ class _Imported extends StatelessWidget {
     final texts = BackupLocalizations.of(context);
     return StepPage(
       heading: texts.backupImported,
-      intro: texts.backupImportedCount(report.messages, report.conversations),
+      intro: texts.backupImportedCount(
+        report.messages,
+        report.conversations,
+        report.files,
+      ),
       actions: [
         UsirButton(
           key: const Key('backup.done'),

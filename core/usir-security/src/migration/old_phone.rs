@@ -3,6 +3,7 @@
 //! The old phone's side: it connects to the phone whose QR code it scanned,
 //! finds out whether that is the account's new phone, and sends everything.
 
+use std::collections::HashSet;
 use std::fmt;
 use std::pin::pin;
 use std::sync::Arc;
@@ -18,10 +19,12 @@ use super::frame::{Frame, MAX_DATA_BYTES, StopReason};
 use super::hello::{HANDSHAKE_BYTES, Role};
 use super::line::{Ended, Line};
 use super::{
-    ANSWER_LIMIT, HELLO_LIMIT, Halt, Migration, Page, Rest, Stage, State, digits, end, not_nearby, other_phone,
+    ANSWER_LIMIT, HELLO_LIMIT, Halt, MAX_FILES_THERE, Migration, Page, Rest, State, digits, end, not_nearby,
+    other_phone,
 };
 use crate::backup::body::BackupWriter;
 use crate::backup::export::Export;
+use crate::backup::files::{self, FileName};
 use crate::backup::import::Imported;
 use crate::links::MigrationCode;
 use crate::provider::DeviceIdentity;
@@ -108,16 +111,10 @@ impl OldPhone {
         stopped: &mut bool,
     ) -> Result<Imported, Ended> {
         self.meet(line, new_phone, handshake, page).await?;
-        let Frame::Ready = line.receive().await? else {
-            return Err(Ended::Wrong("something else than that it is ready"));
-        };
-        // Nobody knows yet how much there is.
-        line.send(&Frame::Start { about_bytes: 0 }).await?;
-        page.show(State::Transferring {
-            done: 0,
-            total: None,
-            stage: Stage::Keys,
-        });
+        let there = files_there(line).await?;
+        let about_bytes = files::bytes_in_backup(self.identity.archive(), &there).await?;
+        line.send(&Frame::Start { about_bytes }).await?;
+        page.show(State::under_way(0, u64::MAX, u64::MAX, about_bytes));
         // Only now: what others send before the new phone has the keys goes
         // to this one alone.
         *stopped = true;
@@ -129,10 +126,10 @@ impl OldPhone {
             .await?;
         let room_keys = self.identity.export_room_keys().await?;
         let archive = self.identity.archive().clone();
-        let mut export = Export::new(BackupWriter::to_body(&front), Some(room_keys), archive);
+        let mut export = Export::new(BackupWriter::to_body(&front), Some(room_keys), archive).without(there);
         drop(front);
-        // Where the messages begin, once that is known.
-        let messages_from = AtomicU64::new(u64::MAX);
+        // Where the messages and the files begin, once that is known.
+        let (messages_from, files_from) = (AtomicU64::new(u64::MAX), AtomicU64::new(u64::MAX));
         let sending = async {
             let mut sent = 0;
             while let Some(bytes) = export.next().await? {
@@ -143,20 +140,24 @@ impl OldPhone {
                 if export.has_keys() {
                     messages_from.fetch_min(sent, Ordering::Relaxed);
                 }
+                if export.has_messages() && about_bytes > 0 {
+                    files_from.fetch_min(sent, Ordering::Relaxed);
+                }
             }
-            let left_out = export.exported().left_out;
-            line.send(&Frame::End { left_out }).await
+            let exported = export.exported();
+            line.send(&Frame::End {
+                left_out: exported.left_out - exported.cut_short,
+                skipped: exported.skipped,
+            })
+            .await
         };
         let listening = async {
             loop {
                 match line.receive().await? {
                     Frame::Taken(done) => {
-                        let messages = done > messages_from.load(Ordering::Relaxed);
-                        page.show(State::Transferring {
-                            done,
-                            total: None,
-                            stage: if messages { Stage::Messages } else { Stage::Keys },
-                        });
+                        let [messages_from, files_from] =
+                            [&messages_from, &files_from].map(|from| from.load(Ordering::Relaxed));
+                        page.show(State::under_way(done, messages_from, files_from, about_bytes));
                     }
                     Frame::Done(imported) => return Ok(imported),
                     _ => return Err(Ended::Wrong("something else than how much it has")),
@@ -198,6 +199,18 @@ impl OldPhone {
             digits: digits::digits(handshake, &nonce, &of_new),
         });
         Ok(())
+    }
+}
+
+/// Which files the new phone has already, as it says until it is ready.
+async fn files_there(line: &Line) -> Result<HashSet<FileName>, Ended> {
+    let mut there = HashSet::new();
+    loop {
+        match line.receive().await? {
+            Frame::Have(names) if there.len() + names.len() <= MAX_FILES_THERE => there.extend(names),
+            Frame::Ready => return Ok(there),
+            _ => return Err(Ended::Wrong("something else than what it has, and that it is ready")),
+        }
     }
 }
 
@@ -262,7 +275,11 @@ mod tests {
             let (line, there) = pair();
             let sending = async {
                 line.send(&Frame::Ready).await?;
-                line.send(&Frame::End { left_out: 0 }).await
+                line.send(&Frame::End {
+                    left_out: 0,
+                    skipped: 0,
+                })
+                .await
             };
             let mut both = pin!(answered(is_done(&line), sending));
             // The last frame has to wait for the one before it.

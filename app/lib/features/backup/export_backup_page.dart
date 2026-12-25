@@ -56,6 +56,10 @@ class _ExportBackupPageState extends State<ExportBackupPage> {
   /// What is in it.
   TransferReport? _report;
 
+  /// Whether the pictures, voice messages and files go into it, or into the
+  /// one that could not be written.
+  bool _withFiles = true;
+
   /// Whether the user has it now.
   bool _isKept = false;
 
@@ -80,7 +84,7 @@ class _ExportBackupPageState extends State<ExportBackupPage> {
     super.dispose();
   }
 
-  Future<void> _go(String password) async {
+  Future<void> _go(String password, {bool withFiles = true}) async {
     final backup = CoreScope.of(context).backup();
     final archive = widget.archive;
     // Whoever holds a file of the account and its password has the account.
@@ -91,12 +95,17 @@ class _ExportBackupPageState extends State<ExportBackupPage> {
       );
       if (!isOwner || !mounted) return;
     }
+    _withFiles = withFiles;
     await _export.run(() async {
       final path = await _system.newFile();
       var isWritten = false;
       try {
         final task = await (archive == null
-            ? backup.exportBackup(path: path, password: password)
+            ? backup.exportBackup(
+                path: path,
+                password: password,
+                withFiles: withFiles,
+              )
             : archive.exportAgain(path: path, password: password));
         final report = await _export.follow(
           task.wait(),
@@ -243,7 +252,28 @@ class _ExportBackupPageState extends State<ExportBackupPage> {
           // The page has been away for as long as the task ran, and the user
           // sees its top first.
           if (_export.error case final error?)
-            ErrorNotice(error: error, text: backupErrorText(context, error)),
+            if (!isAgain &&
+                _withFiles &&
+                error.code == CoreErrorCodes.archiveStorageFull)
+              NoticeCard(
+                tone: Tone.danger,
+                title: texts.backupNoSpace,
+                text: texts.backupNoSpaceText,
+                announce: true,
+                actions: [
+                  UsirButton(
+                    key: const Key('export.withoutFiles'),
+                    label: texts.backupWithoutFiles,
+                    rank: ButtonRank.plain,
+                    expand: false,
+                    onPressed: value == null
+                        ? null
+                        : () => _go(value, withFiles: false),
+                  ),
+                ],
+              )
+            else
+              ErrorNotice(error: error, text: backupErrorText(context, error)),
           if (!isAgain && !hasKeys)
             NoticeCard(
               tone: Tone.warning,
@@ -326,7 +356,11 @@ class _ExportBackupPageState extends State<ExportBackupPage> {
     final texts = BackupLocalizations.of(context);
     return StepPage(
       heading: texts.backupSaved,
-      intro: texts.backupSavedCount(report.messages, report.conversations),
+      intro: texts.backupSavedCount(
+        report.messages,
+        report.conversations,
+        report.files,
+      ),
       actions: [
         UsirButton(
           key: const Key('export.done'),
@@ -340,6 +374,8 @@ class _ExportBackupPageState extends State<ExportBackupPage> {
             tone: Tone.warning,
             text: texts.backupSavedLeftOut(report.leftOut),
           ),
+        if (!_withFiles)
+          NoticeCard(tone: Tone.warning, text: texts.backupSavedWithoutFiles),
         Section(
           children: [
             SectionRow(

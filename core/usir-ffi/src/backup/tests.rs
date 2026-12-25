@@ -12,7 +12,7 @@ use usir_security::backup::codes as backup_codes;
 use usir_security::links::Site;
 use usir_testkit::archive::MemoryArchive;
 use usir_testkit::platform::SeededRng;
-use usir_types::archive::{ConversationRecord, MessageRecord, Mutation};
+use usir_types::archive::{ConversationRecord, FileOwner, FileRole, MessageRecord, Mutation, Window};
 use usir_types::error::codes;
 use usir_types::identity::codes as identity_codes;
 use usir_types::matrix::codes as matrix_codes;
@@ -34,9 +34,33 @@ pub(crate) const PASSWORD: &str = "a boat on the lake";
 
 impl Phone {
     async fn exports(&self, name: &str) -> (String, TransferReport) {
+        self.exports_with(name, true).await
+    }
+
+    async fn exports_with(&self, name: &str, with_files: bool) -> (String, TransferReport) {
         let (backup, path) = (self.backup(), self.file(name));
-        let task = backup.export_backup(path.clone(), PASSWORD.to_owned()).await.unwrap();
-        (path, task.wait().await.unwrap())
+        let task = backup.export_backup(path.clone(), PASSWORD.to_owned(), with_files);
+        let report = task.await.unwrap().wait().await.unwrap();
+        (path, report)
+    }
+
+    /// Puts a picture to the latest message of its chat.
+    async fn has_a_picture(&self, content: &[u8]) {
+        let present = self.core.online.present().await.unwrap();
+        let archive = present.archive().unwrap();
+        let conversation = direct_chat(&**archive).await.id;
+        let latest = archive.messages(&conversation, Window::Latest { limit: 1 });
+        let id = latest.await.unwrap()[0].id.clone();
+        let mut picture = archive.create_file(None).await.unwrap();
+        picture.write(content).await.unwrap();
+        picture.finish().await.unwrap();
+        let owner = FileOwner::Message {
+            conversation,
+            id,
+            role: FileRole::Picture,
+        };
+        let id = picture.id().clone();
+        archive.commit(vec![Mutation::PutFile { id, owner }]).await.unwrap();
     }
 
     /// Writes a backup to the file `name` of this phone, whose path this
@@ -109,6 +133,7 @@ fn the_app_hears_how_far_it_is_and_what_came_of_it() {
         (Stage::Check, "check"),
         (Stage::Keys, "keys"),
         (Stage::Messages, "messages"),
+        (Stage::Files, "files"),
     ];
     for (stage, name) in names {
         step(progress(stage)).unwrap();
@@ -126,12 +151,15 @@ fn the_app_hears_how_far_it_is_and_what_came_of_it() {
         conversations: 1,
         messages: 2,
         room_keys: 3,
+        files: 4,
         left_out: u64::MAX,
+        ..Exported::default()
     };
     let report = TransferReport {
         conversations: 1,
         messages: 2,
         message_keys: 3,
+        files: 4,
         left_out: u32::MAX,
         needs_update: false,
         unsent: 0,
@@ -143,15 +171,17 @@ fn the_app_hears_how_far_it_is_and_what_came_of_it() {
         conversations: 1,
         messages: 2,
         room_keys: 3,
-        left_out: 4,
+        files: 5,
+        left_out: 6,
         needs_update: true,
-        unsent: 5,
+        unsent: 7,
         damaged: true,
     };
     let report = TransferReport {
-        left_out: 4,
+        files: 5,
+        left_out: 6,
         needs_update: true,
-        unsent: 5,
+        unsent: 7,
         ..report
     };
     assert_eq!(TransferReport::from(imported), report);
@@ -286,20 +316,47 @@ async fn a_backup_is_read_on_a_phone_without_an_account() {
     );
 }
 
+/// The pictures, voice messages and files take the most space by far, and the
+/// phone may not have it a second time.
+#[tokio::test]
+async fn the_files_go_along_unless_the_user_leaves_them_out() {
+    let world = World::new();
+    let [alice, _bob] = talk(&world).await;
+    let picture = [7; 300_000];
+    alice.has_a_picture(&picture).await;
+
+    let (all, report) = alice.exports_with("a.usir", true).await;
+    let (some, without) = alice.exports_with("b.usir", false).await;
+    assert_eq!((report.files, without.files), (1, 0));
+    assert_eq!(TransferReport { files: 1, ..without }, report);
+    let size = |path: &str| std::fs::metadata(path).unwrap().len();
+    assert!(size(&all) > size(&some) + picture.len() as u64);
+
+    // Nobody misses them on importing it: they are not in it.
+    for (path, files) in [(all, 1), (some, 0)] {
+        let file = alice.opens(&path).await;
+        let imported = file.import_into_account(false).await.unwrap().wait().await.unwrap();
+        assert_eq!(
+            (imported.files, imported.left_out, imported.needs_update),
+            (files, 0, false)
+        );
+    }
+}
+
 #[tokio::test]
 async fn the_login_says_whose_a_file_is() {
     let world = World::new();
     let [alice, bob] = [world.phone().await, world.phone().await];
     let nobody = alice
         .backup()
-        .export_backup(alice.file("a.usir"), PASSWORD.to_owned())
+        .export_backup(alice.file("a.usir"), PASSWORD.to_owned(), true)
         .await;
     assert_eq!(code(nobody), codes::NO_SESSION);
     alice.chats_as(&world, "alice@mail.test").await;
     bob.chats_as(&world, "bob@mail.test").await;
     let weak = alice
         .backup()
-        .export_backup(alice.file("a.usir"), "lake".to_owned())
+        .export_backup(alice.file("a.usir"), "lake".to_owned(), true)
         .await;
     assert_eq!(code(weak), backup_codes::PASSWORD_WEAK);
     let path = alice.writes_a_backup("a.usir").await;
@@ -510,6 +567,7 @@ async fn the_server_gives_back_the_keys() {
         conversations: 0,
         messages: 0,
         message_keys: 1,
+        files: 0,
         left_out: 0,
         needs_update: false,
         unsent: 0,
@@ -534,7 +592,7 @@ async fn a_task_that_is_stopped_leaves_nothing() {
     let path = phone.file("a.usir");
     let task = phone
         .backup()
-        .export_backup(path.clone(), PASSWORD.to_owned())
+        .export_backup(path.clone(), PASSWORD.to_owned(), true)
         .await
         .unwrap();
     task.cancel().await.unwrap();

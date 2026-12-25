@@ -59,6 +59,8 @@ macro_rules! archive_conformance_tests {
             files_need_a_message,
             files_take_the_place_of_others,
             files_go_with_their_message,
+            made_up_files_do_not_get_to_the_message_itself,
+            files_of_a_message_in_doubt_stay_when_it_is_the_same,
             files_go_on_from_where_they_broke_off,
             files_are_cleared_by_their_role,
             files_have_notes,

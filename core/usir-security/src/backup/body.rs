@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! The items of a backup: the manifest, the identity's seed and chain, the
-//! secrets, room keys and the archive.
+//! secrets, room keys, the archive and the files of its messages.
 //!
 //! What stands in the wrong place, a manifest that cannot be read and a tar
 //! file that is not as the format says stop a reader. Anything else that it
@@ -17,6 +17,7 @@ use usir_types::{Rng, UserId};
 use zeroize::{Zeroize as _, Zeroizing};
 
 use super::file::{FileReader, FileWriter, NewFileError};
+use super::files::{self, Description, FileItem};
 use super::{BackupError, tar};
 use crate::account_id::{self, AccountKind};
 use crate::b64;
@@ -180,6 +181,13 @@ pub enum Entry {
     RoomKey(JsonObject),
     /// A line of the archive.
     Archive(LineKind, JsonObject),
+    /// A file of a message. Its content follows. When something else than an
+    /// [`Self::Piece`] comes before all of its bytes were there, the rest of it
+    /// is lost.
+    File(Box<FileItem>),
+    /// The next bytes of that file, in the order of the file. When they are
+    /// its last ones, it is whole.
+    Piece(Vec<u8>),
     /// The backup is complete. Without this entry it was cut short.
     End,
 }
@@ -197,12 +205,17 @@ pub struct LeftOut {
     pub room_keys: u64,
     /// Lines of the archive that cannot be read.
     pub archive: u64,
+    /// Files that cannot be read, or not all of them.
+    pub files: u64,
     /// Items that a later version wrote, at most a hundred of them.
     pub unknown_items: BTreeSet<String>,
     /// Secrets that a later version wrote, at most a hundred of them.
     pub unknown_secrets: BTreeSet<String>,
     /// Kinds of lines that a later version wrote, at most a hundred of them.
     pub unknown_kinds: BTreeSet<String>,
+    /// What files are to their messages in a later version, at most a hundred
+    /// such roles.
+    pub unknown_roles: BTreeSet<String>,
 }
 
 fn remember(names: &mut BTreeSet<String>, name: &str) {
@@ -222,7 +235,7 @@ const MAX_LEVELS: usize = 127;
 /// `serde_json` reads no more of them by itself, but it starts counting anew
 /// where the text of a string is read as JSON (its own mark for raw JSON,
 /// with the feature `raw_value`).
-fn read_object(line: &[u8]) -> Option<JsonObject> {
+pub(super) fn read_object(line: &[u8]) -> Option<JsonObject> {
     fn nests_within(value: &Json, levels: usize) -> bool {
         match value {
             Json::Array(items) => levels > 0 && items.iter().all(|item| nests_within(item, levels - 1)),
@@ -404,7 +417,7 @@ fn join(parts: &[&str]) -> Zeroizing<String> {
 // ---------------------------------------------------------------------------
 // Reading
 
-/// The places of the known items, in their order.
+/// The known items, in their order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Stage {
     Manifest,
@@ -412,23 +425,55 @@ enum Stage {
     Secrets,
     RoomKeys,
     Archive,
+    Files,
 }
 
-impl Stage {
-    /// The place and the number that a name says, `None` for a name of a
-    /// later version.
-    fn of(name: &str) -> Option<(Self, u32)> {
-        let (stage, number) = match name.split_once('/') {
-            None if name == MANIFEST => return Some((Self::Manifest, 1)),
-            None if name == IDENTITY => return Some((Self::Identity, 1)),
-            None if name == SECRETS => return Some((Self::Secrets, 1)),
-            Some(("room-keys", number)) => (Self::RoomKeys, number),
-            Some(("archive", number)) => (Self::Archive, number),
+/// Which known item it is.
+#[derive(Clone, Copy, Debug)]
+struct Place {
+    stage: Stage,
+    /// From 1 on.
+    number: u32,
+    /// Of a file: from 1 on for the pieces of its content, and `None` for what
+    /// comes before them.
+    piece: Option<u32>,
+}
+
+impl Place {
+    /// The one with this name, `None` for a name of a later version.
+    fn of(name: &str) -> Option<Self> {
+        fn number(digits: &str, len: usize) -> Option<u32> {
+            let is_one = digits.len() == len && digits.bytes().all(|b| b.is_ascii_digit());
+            is_one.then(|| digits.parse().expect("nine digits at most"))
+        }
+        let (stage, number, piece) = match name.split_once('/') {
+            None if name == MANIFEST => (Stage::Manifest, 1, None),
+            None if name == IDENTITY => (Stage::Identity, 1, None),
+            None if name == SECRETS => (Stage::Secrets, 1, None),
+            Some(("room-keys", rest)) => (Stage::RoomKeys, number(rest.strip_suffix(".jsonl")?, 6)?, None),
+            Some(("archive", rest)) => (Stage::Archive, number(rest.strip_suffix(".jsonl")?, 6)?, None),
+            Some(("attachments", rest)) => match rest.split_once('/') {
+                None => (Stage::Files, number(rest.strip_suffix(".json")?, 9)?, None),
+                Some((file, piece)) => (Stage::Files, number(file, 9)?, Some(number(piece, 6)?)),
+            },
             _ => return None,
         };
-        let digits = number.strip_suffix(".jsonl").filter(|digits| digits.len() == 6)?;
-        let all_digits = digits.bytes().all(|b| b.is_ascii_digit());
-        all_digits.then(|| (stage, digits.parse().expect("six digits")))
+        Some(Self { stage, number, piece })
+    }
+
+    /// Whether it can come after `before`, which is `None` at the beginning.
+    fn follows(self, before: Option<Self>) -> bool {
+        let Some(before) = before else {
+            return self.stage == Stage::Manifest;
+        };
+        match self.piece {
+            Some(piece) => {
+                let of = (before.stage, before.number);
+                of == (self.stage, self.number) && piece == before.piece.unwrap_or(0) + 1
+            }
+            None if self.stage == before.stage => self.number == before.number + 1,
+            None => self.stage > before.stage && self.number == 1,
+        }
     }
 }
 
@@ -459,9 +504,19 @@ impl Source {
 
 /// A known item while its content comes in.
 struct Item {
-    stage: Stage,
+    place: Place,
     size: usize,
     content: Zeroizing<Vec<u8>>,
+}
+
+/// The file whose content comes in.
+#[derive(Clone, Copy, Default)]
+enum OpenFile {
+    /// It is left out, and what is still to come of it with it.
+    #[default]
+    LeftOut,
+    /// So many of its bytes are still to come.
+    Missing(u64),
 }
 
 /// The content of an item of lines, and how far it has been handed out.
@@ -494,9 +549,10 @@ pub struct BackupReader {
     at: usize,
     tar: tar::Reader,
     /// Where the known items have come to.
-    place: Option<(Stage, u32)>,
+    place: Option<Place>,
     item: Option<Item>,
     lines: Option<Lines>,
+    file: OpenFile,
     /// Kept back until every item that belongs to it has been read.
     front: Option<Box<Front>>,
     begun: bool,
@@ -532,6 +588,7 @@ impl BackupReader {
             place: None,
             item: None,
             lines: None,
+            file: OpenFile::default(),
             front: None,
             begun: false,
             archive: ArchiveLines::default(),
@@ -576,7 +633,8 @@ impl BackupReader {
 
     /// Reads on as far as the bytes go and keeps nothing, to find out whether
     /// the backup is whole. After [`Self::end`], `Ok` says that it is. Does not
-    /// look at the lines: each that cannot be read costs only itself.
+    /// look at the lines and the files: each that cannot be read costs only
+    /// itself.
     pub fn read_through(&mut self) -> Result<(), BackupError> {
         if let Some(outcome) = self.outcome {
             return outcome;
@@ -614,11 +672,13 @@ impl BackupReader {
         self.line_bytes
     }
 
-    /// The next entry; with `lines` off, none of the ones that are lines.
-    fn advance(&mut self, lines: bool) -> Result<Option<Entry>, BackupError> {
+    /// The next entry; without `all`, none of the lines and the files.
+    fn advance(&mut self, all: bool) -> Result<Option<Entry>, BackupError> {
         loop {
-            self.finish_item()?;
-            self.lines.take_if(|_| !lines);
+            if let Some(entry) = self.finish_item()? {
+                return Ok(Some(entry));
+            }
+            self.lines.take_if(|_| !all);
             if let Some(entry) = self.next_line() {
                 return Ok(Some(entry));
             }
@@ -628,6 +688,7 @@ impl BackupReader {
                     None if self.source.is_complete() => {
                         self.tar.end()?;
                         self.place.ok_or(BackupError::Malformed)?;
+                        self.end_file();
                         return Ok(Some(self.take_front().unwrap_or(Entry::End)));
                     }
                     None => return Ok(None),
@@ -644,8 +705,8 @@ impl BackupReader {
                     }
                 }
                 tar::Step::Item { name, size } => {
-                    self.start_item(&name, size)?;
-                    if self.place > Some((Stage::Secrets, 1))
+                    self.start_item(&name, size, all)?;
+                    if self.place.is_some_and(|place| place.stage > Stage::Secrets)
                         && let Some(front) = self.take_front()
                     {
                         return Ok(Some(front));
@@ -661,38 +722,80 @@ impl BackupReader {
         Some(Entry::Front(front))
     }
 
-    fn start_item(&mut self, name: &str, size: u64) -> Result<(), BackupError> {
-        let Some((stage, number)) = Stage::of(name) else {
+    /// An item begins. Without `all`, the files are passed over.
+    fn start_item(&mut self, name: &str, size: u64, all: bool) -> Result<(), BackupError> {
+        let Some(place) = Place::of(name) else {
             self.place.ok_or(BackupError::Malformed)?;
             remember(&mut self.left_out.unknown_items, name);
             return Ok(());
         };
-        let follows = match self.place {
-            None => stage == Stage::Manifest,
-            Some((before, last)) if before == stage => number == last + 1,
-            Some((before, _)) => before < stage && number == 1,
-        };
         let size = usize::try_from(size).ok().filter(|&size| size <= MAX_ITEM_BYTES);
-        let (true, Some(size)) = (follows, size) else {
+        let (true, Some(size)) = (place.follows(self.place), size) else {
             return Err(BackupError::Malformed);
         };
-        self.place = Some((stage, number));
-        self.item = Some(Item {
-            stage,
+        self.place = Some(place);
+        let is_wanted = match (place.stage, place.piece) {
+            (Stage::Files, None) => {
+                self.end_file();
+                all
+            }
+            (Stage::Files, Some(_)) => self.wants_piece(size),
+            _ => true,
+        };
+        self.item = is_wanted.then(|| Item {
+            place,
             size,
             content: Zeroizing::new(Vec::with_capacity(size)),
         });
         Ok(())
     }
 
-    /// Reads an item once all of its content is there.
-    fn finish_item(&mut self) -> Result<(), BackupError> {
-        let Some(item) = self.item.take_if(|item| item.content.len() == item.size) else {
-            return Ok(());
+    /// Nothing more comes of a file. If it is not whole, it is lost.
+    fn end_file(&mut self) {
+        if let OpenFile::Missing(1..) = std::mem::take(&mut self.file) {
+            self.left_out.files += 1;
+        }
+    }
+
+    /// Whether the piece that begins, of `size` bytes, is the next one of a
+    /// file that can be read. With one that is not, the rest of the file is
+    /// lost, and what there is after its last byte.
+    fn wants_piece(&mut self, size: usize) -> bool {
+        let OpenFile::Missing(missing) = self.file else {
+            return false;
         };
-        let Item { stage, content, .. } = item;
+        let is_next = size > 0 && size == files::next_piece(missing);
+        if !is_next {
+            self.left_out.files += 1;
+            self.file = OpenFile::LeftOut;
+        }
+        is_next
+    }
+
+    /// Reads an item once all of its content is there. Gives an entry when it
+    /// is one of a file.
+    fn finish_item(&mut self) -> Result<Option<Entry>, BackupError> {
+        let Some(item) = self.item.take_if(|item| item.content.len() == item.size) else {
+            return Ok(None);
+        };
+        let Item { place, mut content, .. } = item;
+        let stage = place.stage;
         match (stage, &mut self.front) {
             (Stage::RoomKeys | Stage::Archive, _) => self.lines = Some(Lines { stage, content, at: 0 }),
+            (Stage::Files, _) if place.piece.is_some() => {
+                if let OpenFile::Missing(missing) = &mut self.file {
+                    *missing -= content.len() as u64;
+                }
+                return Ok(Some(Entry::Piece(std::mem::take(&mut content))));
+            }
+            (Stage::Files, _) => match Description::read(&content) {
+                Description::Of(file) => {
+                    self.file = OpenFile::Missing(file.size);
+                    return Ok(Some(Entry::File(Box::new(file))));
+                }
+                Description::Later(role) => remember(&mut self.left_out.unknown_roles, &role),
+                Description::Unreadable => self.left_out.files += 1,
+            },
             (Stage::Identity, Some(front)) => match read_identity(&content, &front.user_id) {
                 Ok(identity) => front.identity = Some(identity),
                 Err(reason) => self.left_out.identity = Some(reason),
@@ -719,7 +822,7 @@ impl BackupReader {
                 }));
             }
         }
-        Ok(())
+        Ok(None)
     }
 
     /// The next line that can be used.
@@ -763,16 +866,20 @@ impl fmt::Debug for BackupReader {
 // Writing
 
 /// Writes a backup: first what it begins with, then the room keys, then the
-/// archive in the order that [`LineKind`] tells. Take the bytes with
-/// [`BackupWriter::take`] as they become ready.
+/// archive in the order that [`LineKind`] tells, then the files of its
+/// messages. Take the bytes with [`BackupWriter::take`] as they become ready.
 pub struct BackupWriter {
     /// `None` for the bare content of a migration.
     file: Option<FileWriter>,
     ready: Zeroizing<Vec<u8>>,
-    /// The item that is being filled: its place, its number and its lines.
     stage: Stage,
+    /// The number of the item that is being filled with `lines`, or that of
+    /// the last file, whose last piece is `piece` and which misses `missing`
+    /// bytes.
     number: u32,
     lines: Zeroizing<Vec<u8>>,
+    piece: u32,
+    missing: u64,
     archive: ArchiveLines,
 }
 
@@ -799,6 +906,8 @@ impl BackupWriter {
             stage: Stage::RoomKeys,
             number: 1,
             lines: Zeroizing::default(),
+            piece: 0,
+            missing: 0,
             archive: ArchiveLines::default(),
         };
         writer.item(MANIFEST, write_manifest(&front.user_id, front.created).as_bytes());
@@ -826,7 +935,12 @@ impl BackupWriter {
     /// Adds a line of the archive. False if a reader could not read it, for
     /// example because the sender of a message nested it too deep: it is
     /// left out, and the user is told.
+    ///
+    /// # Panics
+    ///
+    /// After the first file.
     pub fn archive(&mut self, kind: LineKind, value: &JsonObject) -> bool {
+        assert!(self.stage <= Stage::Archive, "the archive comes before the files");
         if self.stage == Stage::RoomKeys {
             self.end_item();
             (self.stage, self.number) = (Stage::Archive, 1);
@@ -835,6 +949,46 @@ impl BackupWriter {
         serde_json::to_writer(&mut line, value).expect("a JSON object can be written");
         line.push(b'}');
         self.line(line, |archive| archive.accept(kind, value))
+    }
+
+    /// No more lines come, only files.
+    pub fn end_archive(&mut self) {
+        if self.stage != Stage::Files {
+            self.end_item();
+            (self.stage, self.number) = (Stage::Files, 0);
+        }
+    }
+
+    /// Adds a file of a message. All of its content comes next, one
+    /// [`Self::piece`] after the other; if the rest of it cannot be had, go on
+    /// with the next file: a reader leaves out the one that is not whole. False
+    /// if a reader could not read this one, because it has more pieces than
+    /// there are numbers: it is left out, and the user is told.
+    pub fn file(&mut self, file: &FileItem) -> bool {
+        let description = file.to_json();
+        if description.len() > MAX_ITEM_BYTES || !files::has_numbers(file.size) {
+            return false;
+        }
+        self.end_archive();
+        self.number += 1;
+        assert!(self.number < 1_000_000_000, "a billion files");
+        (self.piece, self.missing) = (0, file.size);
+        self.item(&format!("attachments/{:09}.json", self.number), description.as_bytes());
+        true
+    }
+
+    /// Adds the next bytes of the last [`Self::file`]:
+    /// [`PIECE_BYTES`](files::PIECE_BYTES) of them, or all that it has left.
+    ///
+    /// # Panics
+    ///
+    /// When they are more or fewer.
+    pub fn piece(&mut self, bytes: &[u8]) {
+        let is_next = !bytes.is_empty() && bytes.len() == files::next_piece(self.missing);
+        assert!(is_next, "not the next piece of the file");
+        self.missing -= bytes.len() as u64;
+        self.piece += 1;
+        self.item(&format!("attachments/{:09}/{:06}", self.number, self.piece), bytes);
     }
 
     /// The bytes that are ready, in order. Append them to the file, or send

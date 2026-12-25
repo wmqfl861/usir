@@ -70,6 +70,7 @@ impl From<State> for MigrationState {
                 let stage = match stage {
                     migration::Stage::Keys => Stage::Keys,
                     migration::Stage::Messages => Stage::Messages,
+                    migration::Stage::Files => Stage::Files,
                 };
                 let progress = Progress { stage, done, total };
                 Self::Transferring {

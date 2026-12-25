@@ -35,6 +35,11 @@ pub const CHUNK_BYTES: usize = 65_536;
 const TAG_BYTES: usize = 16;
 const SEALED_BYTES: usize = CHUNK_BYTES + TAG_BYTES;
 
+/// How many bytes of a file so many bytes of its content take.
+pub fn sealed_len(bytes: u64) -> u64 {
+    bytes.saturating_add(bytes.div_ceil(CHUNK_BYTES as u64) * TAG_BYTES as u64)
+}
+
 const BODY_LABEL: &[u8] = b"usir-backup-v1:body";
 const CHECK_LABEL: &[u8] = b"usir-backup-v1:check";
 

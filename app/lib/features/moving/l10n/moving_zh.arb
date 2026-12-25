@@ -557,7 +557,7 @@
   "@movingAllHere": {
     "description": "Heading on the new phone when it is done"
   },
-  "movingAllHereText": "{messages} 条消息，来自 {conversations} 个聊天和频道。",
+  "movingAllHereText": "{messages} 条消息，来自 {conversations} 个聊天和频道{files, plural, =0{} other{，还有 {files} 个图片、语音和文件}}。",
   "@movingAllHereText": {
     "description": "Below movingAllHere",
     "placeholders": {
@@ -565,6 +565,9 @@
         "type": "int"
       },
       "conversations": {
+        "type": "int"
+      },
+      "files": {
         "type": "int"
       }
     }
@@ -618,6 +621,14 @@
   "movingBrokenText": "两台手机上什么都没有丢。再来一次，只传还缺的。",
   "@movingBrokenText": {
     "description": "Below movingBroken"
+  },
+  "movingFull": "这台手机放不下了",
+  "@movingFull": {
+    "description": "Heading on the new phone: it ran out of storage while everything was coming over"
+  },
+  "movingFullText": "已经过来的会留着。腾出一些地方再来一次，只传还缺的。",
+  "@movingFullText": {
+    "description": "Below movingFull"
   },
   "movingFar": "两台手机连不上",
   "@movingFar": {

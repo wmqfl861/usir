@@ -4,7 +4,7 @@
   "license": "AGPL-3.0-only",
   "name": "migration/frames",
   "spec": "docs/protocol/wp4-migration.md",
-  "description": "The frames of a face-to-face migration, as pieces: {\"text\": …} is UTF-8, {\"hex\": …, \"times\": n} repeats bytes. frames: written and read the same way. read: what others may send, and what it is. refused: a frame that ends the migration.",
+  "description": "The frames of a face-to-face migration, as pieces: {\"text\": …} is UTF-8, {\"hex\": …, \"times\": n} repeats bytes. frames: written and read the same way. read: what others may send, and what it is. refused: a frame that ends the migration. The bytes of have are the names of files, 16 bytes each, see migration/files.json.",
   "frames": [
     {
       "id": "hello",
@@ -126,12 +126,13 @@
       "id": "end",
       "sent": [
         {
-          "hex": "067b226c6566745f6f7574223a337d"
+          "hex": "067b226c6566745f6f7574223a332c22736b6970706564223a327d"
         }
       ],
       "frame": {
         "type": "end",
-        "left_out": 3
+        "left_out": 3,
+        "skipped": 2
       }
     },
     {
@@ -150,12 +151,13 @@
       "id": "done",
       "sent": [
         {
-          "hex": "087b22636f6e766572736174696f6e73223a322c226c6566745f6f7574223a342c226d65737361676573223a3730302c226e656564735f757064617465223a747275652c22726f6f6d5f6b657973223a33312c22756e73656e74223a317d"
+          "hex": "087b22636f6e766572736174696f6e73223a322c2266696c6573223a352c226c6566745f6f7574223a342c226d65737361676573223a3730302c226e656564735f757064617465223a747275652c22726f6f6d5f6b657973223a33312c22756e73656e74223a317d"
         }
       ],
       "frame": {
         "type": "done",
         "conversations": 2,
+        "files": 5,
         "left_out": 4,
         "messages": 700,
         "needs_update": true,
@@ -221,6 +223,43 @@
         "type": "stop",
         "reason": "failed"
       }
+    },
+    {
+      "id": "have",
+      "sent": [
+        {
+          "hex": "0ba7ac6415e31c6ae653fdc82ff83e9c9b72bc82f0f0efc14db3876d9d3b62007e"
+        }
+      ],
+      "frame": {
+        "type": "have",
+        "bytes": [
+          {
+            "hex": "a7ac6415e31c6ae653fdc82ff83e9c9b72bc82f0f0efc14db3876d9d3b62007e"
+          }
+        ]
+      }
+    },
+    {
+      "id": "have-most",
+      "sent": [
+        {
+          "hex": "0b"
+        },
+        {
+          "hex": "07",
+          "times": 65504
+        }
+      ],
+      "frame": {
+        "type": "have",
+        "bytes": [
+          {
+            "hex": "07",
+            "times": 65504
+          }
+        ]
+      }
     }
   ],
   "read": [
@@ -229,7 +268,7 @@
       "note": "A later version may add fields.",
       "sent": [
         {
-          "hex": "047b2261626f75745f6279746573223a392c2266696c6573223a5b312c7b7d5d7d"
+          "hex": "047b2261626f75745f6279746573223a392c226d6f64656c223a5b312c7b7d5d7d"
         }
       ],
       "frame": {
@@ -253,24 +292,26 @@
       "id": "end-says-more",
       "sent": [
         {
-          "hex": "067b226c6566745f6f7574223a302c22776879223a227370616365227d"
+          "hex": "067b226c6566745f6f7574223a302c22736b6970706564223a302c22776879223a227370616365227d"
         }
       ],
       "frame": {
         "type": "end",
-        "left_out": 0
+        "left_out": 0,
+        "skipped": 0
       }
     },
     {
       "id": "done-says-more",
       "sent": [
         {
-          "hex": "087b22636f6e766572736174696f6e73223a322c226c6566745f6f7574223a342c226d65737361676573223a3730302c226e656564735f757064617465223a747275652c22726f6f6d5f6b657973223a33312c22756e73656e74223a312c227a65627261223a6e756c6c7d"
+          "hex": "087b22636f6e766572736174696f6e73223a322c2266696c6573223a352c226c6566745f6f7574223a342c226d65737361676573223a3730302c226e656564735f757064617465223a747275652c22726f6f6d5f6b657973223a33312c22756e73656e74223a312c227a65627261223a6e756c6c7d"
         }
       ],
       "frame": {
         "type": "done",
         "conversations": 2,
+        "files": 5,
         "left_out": 4,
         "messages": 700,
         "room_keys": 31,
@@ -351,11 +392,11 @@
       ]
     },
     {
-      "id": "type-11",
+      "id": "type-12",
       "note": "New frames come with a new version of the QR code.",
       "sent": [
         {
-          "hex": "0b"
+          "hex": "0c"
         }
       ]
     },
@@ -487,10 +528,26 @@
       ]
     },
     {
-      "id": "end-without-count",
+      "id": "end-without-counts",
       "sent": [
         {
           "hex": "067b7d"
+        }
+      ]
+    },
+    {
+      "id": "end-without-left-out",
+      "sent": [
+        {
+          "hex": "067b22736b6970706564223a307d"
+        }
+      ]
+    },
+    {
+      "id": "end-without-skipped",
+      "sent": [
+        {
+          "hex": "067b226c6566745f6f7574223a307d"
         }
       ]
     },
@@ -514,7 +571,15 @@
       "id": "done-without-unsent",
       "sent": [
         {
-          "hex": "087b22636f6e766572736174696f6e73223a322c226c6566745f6f7574223a342c226d65737361676573223a3730302c226e656564735f757064617465223a747275652c22726f6f6d5f6b657973223a33317d"
+          "hex": "087b22636f6e766572736174696f6e73223a322c2266696c6573223a352c226c6566745f6f7574223a342c226d65737361676573223a3730302c226e656564735f757064617465223a747275652c22726f6f6d5f6b657973223a33317d"
+        }
+      ]
+    },
+    {
+      "id": "done-without-files",
+      "sent": [
+        {
+          "hex": "087b22636f6e766572736174696f6e73223a322c226c6566745f6f7574223a342c226d65737361676573223a3730302c226e656564735f757064617465223a747275652c22726f6f6d5f6b657973223a33312c22756e73656e74223a317d"
         }
       ]
     },
@@ -522,7 +587,7 @@
       "id": "done-update-as-number",
       "sent": [
         {
-          "hex": "087b22636f6e766572736174696f6e73223a322c226c6566745f6f7574223a342c226d65737361676573223a3730302c226e656564735f757064617465223a312c22726f6f6d5f6b657973223a33312c22756e73656e74223a317d"
+          "hex": "087b22636f6e766572736174696f6e73223a322c2266696c6573223a352c226c6566745f6f7574223a342c226d65737361676573223a3730302c226e656564735f757064617465223a312c22726f6f6d5f6b657973223a33312c22756e73656e74223a317d"
         }
       ]
     },
@@ -571,6 +636,23 @@
         {
           "hex": "20",
           "times": 4097
+        }
+      ]
+    },
+    {
+      "id": "have-nothing",
+      "note": "Whoever has nothing does not say so.",
+      "sent": [
+        {
+          "hex": "0b"
+        }
+      ]
+    },
+    {
+      "id": "have-half-a-name",
+      "sent": [
+        {
+          "hex": "0ba7ac6415e31c6ae653fdc82ff83e9c9b72bc82f0f0efc14d"
         }
       ]
     }
