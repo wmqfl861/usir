@@ -996,7 +996,11 @@ EOF
     fi
   fi
   docker compose version >/dev/null 2>&1 || die "缺少 Docker 的 compose 插件（docker-compose-plugin）"
-  docker info >/dev/null 2>&1 || die "Docker 没有运行：systemctl start docker"
+  docker info >/dev/null 2>&1 || die "Docker 没有运行：systemctl enable --now docker"
+  # Some systems leave that to whoever installs it, and all is well until the machine restarts.
+  if [ "$(systemctl is-enabled docker 2>/dev/null)" = disabled ]; then
+    warn "开机时 Docker 不会启动，机器一重启，服务器就停在那里。让它开机就启动：systemctl enable docker"
+  fi
 }
 
 # age encrypts the backups (backup.sh); Debian and Ubuntu have it.
