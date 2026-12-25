@@ -154,8 +154,8 @@ impl Media {
                 }
             };
             tokio::select! {
-                Some(()) = at_work.next() => {}
-                Ok(()) = news.changed() => {}
+                // Whether there is a network has to be known before one begins.
+                biased;
                 Some(state) = network.next() => {
                     if is_online != state.is_online() {
                         is_online = state.is_online();
@@ -165,6 +165,8 @@ impl Media {
                         });
                     }
                 }
+                Some(()) = at_work.next() => {}
+                Ok(()) = news.changed() => {}
                 Some(changes) = changes.next() => self.give_up_what_went(&changes).await,
                 () = again => {}
             }

@@ -126,13 +126,19 @@ impl Media {
     }
 
     /// What has the server delete the files of a message that never went out:
-    /// for the commit that deletes it. Nobody may be at [`Self::upload`] with
-    /// it any more. The server hears of it from [`Self::run`].
+    /// for the commit that deletes it. The server hears of it from
+    /// [`Self::run`].
+    ///
+    /// When somebody is still at [`Self::upload`] with it this stops them
+    /// first, and nobody may begin with that anew. It waits until they have
+    /// heard, so whoever drives the upload has to go on with that meanwhile,
+    /// or drop it before.
     ///
     /// # Errors
     ///
     /// When the archive cannot be read.
     pub async fn let_go(&self, conversation: &ConversationId, message: &MessageId) -> Result<Vec<Mutation>> {
+        self.expected.stop_upload(conversation, message).await;
         let files = self.noted(conversation, message).await?;
         let claims = files.iter().filter_map(|file| Address::of(file)?.claim);
         claims.map(|claim| release(&claim)).collect()
@@ -258,6 +264,8 @@ impl Media {
             });
             loop {
                 tokio::select! {
+                    // Whether there is a network has to be known first.
+                    biased;
                     Some(state) = network.next() => {
                         is_online = state.is_online();
                         // Another one may get through where the last did not.

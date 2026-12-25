@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use usir_media::{Progress, State};
 use usir_testkit::matrix::FileRequest::{self, Declare, Download, Release, Reserve, Upload};
-use usir_types::archive::{FileOwner, FileRole, FileWriter, MessageRecord, Mutation};
+use usir_types::archive::{FileOwner, FileRecord, FileRole, FileWriter, MessageRecord, Mutation};
 use usir_types::error::codes::{M_NOT_YET_UPLOADED, NOT_FOUND, TIMEOUT};
 use usir_types::error_codes::USIR_MEDIA_QUOTA_EXCEEDED;
 use usir_types::media::{MediaDeclaration, MediaUri};
@@ -82,10 +82,14 @@ impl Phone {
     }
 
     /// Begins to have the files of `message` on the server.
-    fn begin_upload(&mut self, message: &MessageId, is_encrypted: bool) -> Begun<Value> {
+    pub fn begin_upload(&mut self, message: &MessageId, is_encrypted: bool) -> Begun<Value> {
         let (media, chat) = (self.media.clone(), self.chat.clone());
         let (message, used_for) = (message.clone(), self.used_for.clone());
         self.begin(async move { media.upload(&chat, &message, &used_for, is_encrypted).await })
+    }
+
+    fn uploaded(&self, message: &MessageId, is_encrypted: bool) -> Result<Option<Value>> {
+        now(self.media.uploaded(&self.chat, message, is_encrypted))
     }
 
     pub fn try_upload(&mut self, message: &MessageId, is_encrypted: bool) -> Result<Value> {
@@ -259,6 +263,58 @@ fn a_file_that_is_not_here_does_not_go() {
         assert_eq!((error.kind, &*error.code), (ErrorKind::NotFound, NOT_FOUND));
     }
     assert_eq!(phone.requests(), []);
+}
+
+/// The sending queue asks this right before a message goes out, when it cannot
+/// wait for a file.
+#[test]
+fn whether_everything_is_there_is_known_without_the_network() {
+    let mut phone = Phone::new();
+    phone.modules.set_reachable(false);
+    let text = json!({ "msgtype": "m.text", "body": "hello" });
+    let message = phone.sends(text.clone(), &[]);
+    assert_eq!(phone.uploaded(&message, true), Ok(Some(text)));
+    let file = phone.sends_file(1);
+    assert_eq!(phone.uploaded(&file, true), Ok(None));
+    let nowhere = phone.hears(json!({ "msgtype": "m.file", "body": "a" }));
+    assert_eq!(phone.uploaded(&nowhere, true).unwrap_err().kind, ErrorKind::NotFound);
+
+    phone.modules.set_reachable(true);
+    let image = phone.sends_image();
+    phone.server.stop_files_after(Some(2));
+    let upload = phone.begin_upload(&image, true);
+    // The small version is there, and the image is not.
+    assert_eq!(phone.uploaded(&image, true), Ok(None));
+    drop(upload);
+    phone.server.stop_files_after(None);
+    let says = phone.uploads(&image, true);
+    phone.requests();
+    assert_eq!(phone.uploaded(&image, true), Ok(Some(says.clone())));
+    assert_eq!(phone.uploaded(&image, false), Ok(None));
+    phone.wait(23 * HOUR - SECOND);
+    assert_eq!(phone.uploaded(&image, true), Ok(Some(says)));
+    phone.wait(SECOND);
+    assert_eq!(phone.uploaded(&image, true), Ok(None));
+    assert_eq!(phone.requests(), []);
+
+    // Now it is the small version that is not there.
+    phone.uploads(&image, true);
+    let files = now(phone.archive.files_of(&phone.chat, std::slice::from_ref(&image))).unwrap();
+    let is_small = |file: &&FileRecord| {
+        matches!(
+            &file.owner,
+            FileOwner::Message {
+                role: FileRole::Small,
+                ..
+            }
+        )
+    };
+    phone.commit(Mutation::SetFileNote {
+        id: files.iter().find(is_small).unwrap().id.clone(),
+        module: "media".to_owned(),
+        value: Some(json!({})),
+    });
+    assert_eq!(phone.uploaded(&image, true), Ok(None));
 }
 
 /// Whatever the phone has not heard, nothing goes twice, nothing takes space

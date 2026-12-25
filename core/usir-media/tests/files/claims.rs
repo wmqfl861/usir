@@ -3,6 +3,7 @@
 use std::time::Duration;
 
 use serde_json::{Value, json};
+use usir_media::State;
 use usir_testkit::matrix::FileRequest::{Confirm, Release};
 use usir_types::archive::{ConversationKind, ConversationRecord, Mutation};
 use usir_types::media::MediaUse;
@@ -223,6 +224,34 @@ fn a_message_that_never_went_out_takes_its_files_along() {
         deletes(&mut phone, &file);
         assert_eq!((phone.told(), phone.left()), (NOTHING, 0));
     }
+}
+
+/// It has a wheel on the screen until then, which has to stop.
+#[test]
+fn a_message_that_is_taken_back_stops_its_upload() {
+    let mut phone = Phone::new();
+    let image = phone.sends_image();
+    phone.server.stop_files_after(Some(1));
+    let mut upload = phone.begin_upload(&image, true);
+    assert_eq!(phone.state(&image), Some(State::Leaving));
+    let (media, chat, id) = (phone.media.clone(), phone.chat.clone(), image.clone());
+    let mut let_go = phone.begin(async move { media.let_go(&chat, &id).await });
+    let error = upload.now().unwrap().unwrap_err();
+    assert_eq!((error.kind, error.is_retryable()), (ErrorKind::NotFound, false));
+    assert_eq!(phone.state(&image), None);
+    phone.commit_all(let_go.now().unwrap().unwrap());
+    phone.commit(Mutation::DeleteMessage {
+        conversation: phone.chat.clone(),
+        id: image,
+    });
+    phone.settle();
+    assert_eq!((phone.told(), phone.left(), phone.used()), ((vec![], 2), 0, 0));
+
+    // One that nobody drives any more is not waited for.
+    let file = phone.sends_file(1);
+    drop(phone.begin_upload(&file, true));
+    phone.settle();
+    assert_eq!(now(phone.media.let_go(&phone.chat, &file)).unwrap().len(), 1);
 }
 
 /// In a direct chat several events can show the same file, for one because

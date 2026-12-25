@@ -158,6 +158,46 @@ impl Expected {
             progress,
         }
     }
+
+    /// Somebody has the files of a message go to the server for as long as
+    /// they have the first answer. The second one stops that
+    /// ([`Self::stop_upload`]).
+    pub(crate) fn upload(&self, conversation: &ConversationId, message: &MessageId) -> (Uploading, AbortRegistration) {
+        let (stop, stopped) = AbortHandle::new_pair();
+        let uploading = Uploading {
+            expected: self.clone(),
+            message: (conversation.clone(), message.clone()),
+        };
+        self.change(|files| {
+            files.uploads.insert(uploading.message.clone(), stop);
+            false
+        });
+        (uploading, stopped)
+    }
+
+    /// Stops an upload of the files of a message, and waits until it has
+    /// ended.
+    pub(crate) async fn stop_upload(&self, conversation: &ConversationId, message: &MessageId) {
+        let message = (conversation.clone(), message.clone());
+        let has_ended = |files: &Files| {
+            let upload = files.uploads.get(&message);
+            upload.map(AbortHandle::abort).is_none()
+        };
+        let _ = self.follow().wait_for(has_ended).await;
+    }
+}
+
+/// See [`Expected::upload`].
+pub(crate) struct Uploading {
+    expected: Expected,
+    message: (ConversationId, MessageId),
+}
+
+impl Drop for Uploading {
+    fn drop(&mut self) {
+        self.expected
+            .change(|files| files.uploads.remove(&self.message).is_some());
+    }
 }
 
 /// See [`Expected::leave`].
@@ -193,6 +233,8 @@ impl Drop for Leaving {
 pub(crate) struct Files {
     coming: BTreeMap<Which, Coming>,
     leaving: BTreeMap<Which, Arc<watch::Sender<Progress>>>,
+    /// What stops the uploads that are going on, by the message.
+    uploads: BTreeMap<(ConversationId, MessageId), AbortHandle>,
     /// Neither [`State::Coming`] nor [`State::Leaving`].
     missing: BTreeMap<Which, State>,
     /// How many have been asked for so far.

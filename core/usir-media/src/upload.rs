@@ -11,7 +11,7 @@ use std::pin::pin;
 use std::sync::Arc;
 use std::time::Duration;
 
-use futures::future::{Either, OptionFuture, select};
+use futures::future::{Abortable, Either, OptionFuture, select};
 use futures::stream::try_unfold;
 use futures::{StreamExt, TryStreamExt};
 use serde::{Deserialize, Serialize};
@@ -118,13 +118,59 @@ impl There {
     }
 }
 
+/// A message that the user sends, and those of its files that are here.
+struct Outgoing {
+    content: Value,
+    files: Vec<FileRecord>,
+}
+
+impl Outgoing {
+    /// Its own file, and the small version of an image.
+    ///
+    /// Fails when the file is not on this phone.
+    fn loads(&self, is_encrypted: bool) -> Result<(Load<'_>, Option<Load<'_>>)> {
+        let (content, info) = (&self.content, &self.content["info"]);
+        let is_shown = is_shown_image(content);
+        let find = |is_small| {
+            let mut files = self.files.iter();
+            files.find(|file| here::message_of(file, is_small).is_some())
+        };
+        let own = Load {
+            file: find(false).ok_or_else(|| UsirError::not_found("the file of the message is not on this phone"))?,
+            media_type: info["mimetype"].as_str(),
+            lane: match is_shown || role_of(content) == Some(FileRole::Voice) {
+                true => Lane::InSight,
+                false => Lane::Other,
+            },
+            is_encrypted,
+            shown_at: file_of(content).map(|file| file.uri),
+        };
+        let small = find(true).filter(|_| is_shown).map(|file| Load {
+            file,
+            media_type: info["thumbnail_info"]["mimetype"].as_str(),
+            lane: Lane::InSight,
+            is_encrypted,
+            shown_at: small_of(content).map(|small| small.uri),
+        });
+        Ok((own, small))
+    }
+
+    /// What it says when they are there.
+    fn says(self, own: There, small: Option<There>) -> Value {
+        let mut content = self.content;
+        own.write(&mut content, ["url", "file"]);
+        if let Some((small, info)) = small.zip(content.get_mut("info")) {
+            small.write(info, ["thumbnail_url", "thumbnail_file"]);
+        }
+        content
+    }
+}
+
 /// A file that goes to the server.
 struct Load<'a> {
-    which: Which,
     file: &'a FileRecord,
     media_type: Option<&'a str>,
     lane: Lane,
-    used_for: &'a MediaUse,
     is_encrypted: bool,
     /// Where its message has said so far that it is. The server may have that
     /// message, when nobody has heard its answer.
@@ -142,11 +188,17 @@ impl Load<'_> {
         let media_type = self.media_type.unwrap_or(ANYTHING);
         (!self.is_encrypted).then_some(media_type)
     }
+
+    /// Where it is, when a message can go out with that at `now`.
+    fn there(&self, now: Timestamp) -> Option<There> {
+        Address::of(self.file).filter(|at| at.is_good_for(self, now))?.says()
+    }
 }
 
 /// A [`Load`] whose turn it is.
 struct Trip<'a> {
     load: Load<'a>,
+    used_for: &'a MediaUse,
     /// Also when the message goes meanwhile this has all of the file.
     reader: Arc<dyn FileReader>,
     leaving: Leaving,
@@ -173,8 +225,9 @@ impl Media {
     ///
     /// It can be called as often as it takes to send the message, and dropped
     /// anywhere, but not twice at the same time. It answers at once when
-    /// everything is there, and says the same as long as the server keeps it.
-    /// [`Self::state`] and [`Self::progress`] say how it goes.
+    /// everything is there, as [`Self::uploaded`] does, and says the same as
+    /// long as the server keeps it. [`Self::state`] and [`Self::progress`] say
+    /// how it goes.
     ///
     /// When the message goes out what this has answered has to be its content
     /// in the archive already. The server may have the message then without
@@ -184,7 +237,7 @@ impl Media {
     /// # Errors
     ///
     /// - `NotFound` when the message or its file is not on this phone any
-    ///   more;
+    ///   more, or [`Self::let_go`] has stopped this;
     /// - what the server refuses it with ([`ServerApi::declare_media`]);
     /// - what the archive fails with.
     ///
@@ -199,60 +252,74 @@ impl Media {
         used_for: &MediaUse,
         is_encrypted: bool,
     ) -> Result<Value> {
-        let mut content = self.content(conversation, message).await?;
-        let Some(role) = role_of(&content) else {
-            return Ok(content);
+        let (_uploading, stopped) = self.expected.upload(conversation, message);
+        let upload = async {
+            let out = self.outgoing(conversation, message).await?;
+            if role_of(&out.content).is_none() {
+                return Ok(out.content);
+            }
+            let which = |is_small| Which::of(conversation, message, is_small);
+            let (own, small) = out.loads(is_encrypted)?;
+            let own = self.carry(which(false), own, used_for);
+            let small = OptionFuture::from(small.map(|small| self.carry(which(true), small, used_for)));
+            let small = async { small.await.transpose() };
+            let (own, small) = futures::try_join!(own, small)?;
+            Ok(out.says(own, small))
         };
+        match Abortable::new(upload, stopped).await {
+            Ok(content) => content,
+            Err(_) => Err(UsirError::not_found("nobody sends the message any more")),
+        }
+    }
+
+    /// What [`Self::upload`] answers when it has nothing to do any more;
+    /// `None` when it has. This never waits for the network.
+    ///
+    /// # Errors
+    ///
+    /// `NotFound` when the message or its file is not on this phone any more,
+    /// and what the archive fails with.
+    pub async fn uploaded(
+        &self,
+        conversation: &ConversationId,
+        message: &MessageId,
+        is_encrypted: bool,
+    ) -> Result<Option<Value>> {
+        let out = self.outgoing(conversation, message).await?;
+        if role_of(&out.content).is_none() {
+            return Ok(Some(out.content));
+        }
+        let (own, small) = out.loads(is_encrypted)?;
+        let now = self.parts.clock.now();
+        let (own, small) = (own.there(now), small.map(|small| small.there(now)));
+        Ok(match (own, small) {
+            (Some(own), None) => Some(out.says(own, None)),
+            (Some(own), Some(Some(small))) => Some(out.says(own, Some(small))),
+            _ => None,
+        })
+    }
+
+    async fn outgoing(&self, conversation: &ConversationId, message: &MessageId) -> Result<Outgoing> {
+        let content = self.content(conversation, message).await?;
         let messages = std::slice::from_ref(message);
         let files = self.parts.archive.files_of(conversation, messages).await?;
-        let find = |is_small| files.iter().find(|file| here::message_of(file, is_small).is_some());
-        let own = find(false).ok_or_else(|| UsirError::not_found("the file of the message is not on this phone"))?;
-        let is_shown = is_shown_image(&content);
-        let own = Load {
-            which: Which::of(conversation, message, false),
-            file: own,
-            media_type: content["info"]["mimetype"].as_str(),
-            lane: match is_shown || role == FileRole::Voice {
-                true => Lane::InSight,
-                false => Lane::Other,
-            },
-            used_for,
-            is_encrypted,
-            shown_at: file_of(&content).map(|file| file.uri),
-        };
-        let small = find(true).filter(|_| is_shown).map(|small| Load {
-            which: Which::of(conversation, message, true),
-            file: small,
-            media_type: content["info"]["thumbnail_info"]["mimetype"].as_str(),
-            lane: Lane::InSight,
-            used_for,
-            is_encrypted,
-            shown_at: small_of(&content).map(|small| small.uri),
-        });
-        let small = OptionFuture::from(small.map(|small| self.carry(small)));
-        let small = async { small.await.transpose() };
-        let (own, small) = futures::try_join!(self.carry(own), small)?;
-        own.write(&mut content, ["url", "file"]);
-        if let Some((small, info)) = small.zip(content.get_mut("info")) {
-            small.write(info, ["thumbnail_url", "thumbnail_file"]);
-        }
-        Ok(content)
+        Ok(Outgoing { content, files })
     }
 
     /// Has one file on the server.
-    async fn carry(&self, load: Load<'_>) -> Result<There> {
+    async fn carry(&self, which: Which, load: Load<'_>, used_for: &MediaUse) -> Result<There> {
         let clock = &*self.parts.clock;
-        let mut address = Address::of(load.file);
-        let known = address.as_ref().filter(|at| at.is_good_for(&load, clock.now()));
-        if let Some(there) = known.and_then(Address::says) {
+        if let Some(there) = load.there(clock.now()) {
             return Ok(there);
         }
-        let leaving = self.expected.leave(load.which.clone(), load.file.size);
+        let mut address = Address::of(load.file);
+        let leaving = self.expected.leave(which, load.file.size);
         let _place = self.places.of(load.lane).await;
         let mut old = address.take_if(|at| !at.is_good_for(&load, clock.now()));
         let trip = Trip {
             reader: self.parts.archive.open_file(&load.file.id).await?,
             load,
+            used_for,
             leaving,
         };
         let mut is_second = false;
@@ -302,7 +369,7 @@ impl Media {
         if at.claim.is_none() {
             let declaration = MediaDeclaration {
                 uri: at.uri.clone(),
-                used_for: load.used_for.clone(),
+                used_for: trip.used_for.clone(),
                 size: trip.reader.size(),
                 media_type: load.media_type().map(str::to_owned),
             };
