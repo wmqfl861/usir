@@ -24,6 +24,7 @@
 
 import { createServer } from "node:http";
 import { chromium } from "playwright";
+import firstPage from "./first-page.json" with { type: "json" };
 import { devServer, newLink, openLink, saysStopped, WAITING } from "./server.mjs";
 
 const server = devServer("hs1");
@@ -32,19 +33,11 @@ const CONSOLE = `${HS1}/admin/`;
 const API = "/_usir/admin/v1/";
 const SESSION_COOKIE = "usir_admin_session";
 const WAIT_MS = 15_000;
-/** What the overview, the first page, reads each time it is shown (below API). */
-const OVERVIEW_READS = [
-  "reports",
-  "accounts",
-  "listed_communities",
-  "blocked_servers",
-  "blocked_communities",
-  "closing_communities",
-  "config",
-  "sessions",
-];
+const belowApi = (calls) => calls.map((call) => call.replace(" ", ` ${API}`));
+/** What the overview, the first page, reads each time it is shown. */
+const OVERVIEW_READS = belowApi(firstPage.overview);
 /** What the page asks for each time it loads, once it knows that somebody is signed in. */
-const EVERY_LOAD = [`POST ${API}directory_assertion`, `GET ${API}updates`];
+const EVERY_LOAD = belowApi(firstPage.each_load);
 
 const results = [];
 function check(name, ok) {
@@ -165,14 +158,14 @@ try {
   // once whether a security update is missing. The first page is the overview, which reads
   // the lists above, that of the logins among them, and the tunables, and asks the
   // directory what waits there.
-  const overview = [...OVERVIEW_READS.map((path) => `GET ${API}${path}`), `GET ${WAITING}`];
+  const expected = [...EVERY_LOAD, ...OVERVIEW_READS, `GET ${WAITING}`];
+  const besides = calls.filter((c) => !c.endsWith(`${API}session`) && !expected.includes(c));
+  if (besides.length > 0) console.log(`not expected: ${besides.join(", ")}`);
   check(
     "the page calls nothing but the admin API: its session, one directory assertion and the server's version a load, the overview's reads; and the directory once for each overview",
     calls.length > 0 &&
-      calls.every(
-        (r) => r.endsWith(`${API}session`) || EVERY_LOAD.includes(r) || overview.includes(r),
-      ) &&
-      EVERY_LOAD.every((call) => calls.filter((r) => r === call).length === loads),
+      besides.length === 0 &&
+      EVERY_LOAD.every((call) => calls.filter((c) => c === call).length === loads),
   );
   check("no request to hs1 carries a token (no Matrix access token in the browser)", !tokens.any);
 
