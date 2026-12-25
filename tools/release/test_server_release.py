@@ -583,6 +583,21 @@ def test_a_trial_release_is_like_a_real_one(checkout: Path, tmp_path: Path) -> N
     assert server_package.git(checkout, "status", "--porcelain") == b""
 
 
+def test_a_trial_can_have_a_value_that_is_not_decided_yet(checkout: Path, tmp_path: Path) -> None:
+    private = trial_release.private_keys(tmp_path / "keys.json")
+    name = "official_server_name"
+    trial_release.trial(checkout, tmp_path / "out", private, 90, decided={name: "example.org"})
+    with tarfile.open(tmp_path / "out/usir-server-90.tar.gz") as tar:
+        file = tar.extractfile("usir-server-90/web/shared/constants.ts")
+        assert file is not None
+        constants = file.read().decode()
+    before, after = constants.split(f'\nexport const {name.upper()} = "example.org";\n')
+    # Only this one is what it would be in a real release.
+    assert "placeholder" not in before.rsplit("/**")[-1] and "A placeholder." in before + after
+    with pytest.raises(ReleaseError, match="has no official_name"):
+        trial_release.trial(checkout, tmp_path / "none", private, decided={"official_name": "example.org"})
+
+
 def test_a_trial_needs_the_line_for_the_keys(checkout: Path, tmp_path: Path) -> None:
     install = checkout / server_package.INSTALL
     install.write_text(trial_release.KEYS_LINE.sub("", install.read_text(encoding="utf-8")), encoding="utf-8")

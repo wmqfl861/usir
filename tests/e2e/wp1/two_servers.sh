@@ -5,16 +5,16 @@
 # with the one command of server/deploy/README.md, federate with each other, and
 # from outside only what should be open can be reached. The first is the official
 # server, with the community directory (docs/adr/0024-official-directory.md), which
-# the second uses as well, and the website (docs/adr/0025-official-website.md), whose
-# operator then puts something on it. The second has a mail server, so that people sign up
-# there with an address. The machine of the first restarts, and all of it is back without
-# anyone's doing. Then the second server moves to a third fresh machine from its backup,
-# and the first comes back from one on its own machine, goes on without its directory and
-# with the website under its own name, and at last with the directory again, without a
-# website and with its back end for one address only (docs/adr/0007-admin-console.md). All
-# of this is installed from a release with the project's signature
-# (docs/adr/0022-signed-server-releases.md), and when the next one is out, the first server
-# upgrades to it.
+# the second uses without being told of it, and the website
+# (docs/adr/0025-official-website.md), whose operator then puts something on it. The
+# second has a mail server, so that people sign up there with an address. The machine of
+# the first restarts, and all of it is back without anyone's doing. Then the second
+# server moves to a third fresh machine from its backup, and the first comes back from
+# one on its own machine, goes on without its directory and with the website under its
+# own name, and at last with the directory again, without a website and with its back end
+# for one address only (docs/adr/0007-admin-console.md). All of this is installed from a
+# release with the project's signature (docs/adr/0022-signed-server-releases.md), and
+# when the next one is out, the first server upgrades to it.
 #
 #   tests/e2e/wp1/two_servers.sh [--systems "ubuntu:24.04 ubuntu:24.04"] [--keep]
 #
@@ -76,7 +76,10 @@ done
 
 name=usir-two-servers
 subnet=44.128.7.0/24
-hs1=hs1.usir.test hs2=hs2.usir.test directory=directory.usir.test site=www.usir.test
+# In the releases that are made here the project's server is called usir.test. So the
+# directory of the first machine is the one that a server finds which was told nothing.
+official=usir.test directory=directory.usir.test
+hs1=hs1.usir.test hs2=hs2.usir.test site=www.usir.test
 mail=mail.usir.test
 # What README.md of server/deploy gives as the least, for the second and the third
 # machine: one core and 2 GB of memory. No swap.
@@ -145,7 +148,8 @@ make_releases() {
   sha=${sha:-$(git -C "$root" rev-parse HEAD)}
   git clone -q --shared --no-checkout "$root" "$source"
   git -C "$source" checkout -q --detach "$sha"
-  local -a trial=(python3 "$source/tools/release/trial_release.py" --keys "$work/keys.json")
+  local -a trial=(python3 "$source/tools/release/trial_release.py" --keys "$work/keys.json"
+    --constant "official_server_name=$official")
   "${trial[@]}" "$work/releases/first" >/dev/null
   "${trial[@]}" "$work/releases/next" --release "$(($(number "$work/releases/first") + 1))" --security >/dev/null
   mkdir -p "$site"/{api/repos/wmqfl861/usir/commits,codeload/wmqfl861/usir/tar.gz}
@@ -477,17 +481,17 @@ start_mail
 start_machine m1 "${systems[0]}" "$hs1 $directory $site" 44.128.7.11
 start_machine m2 "${systems[1]}" "$hs2" 44.128.7.12 "${least[@]}"
 
-say "两台各运行一条命令：sudo bash install.sh --domain <域名>，第一台带着社群目录和官网，第二台用它的目录，有发邮件的服务器"
+say "两台各运行一条命令：sudo bash install.sh --domain <域名>，第一台带着社群目录和官网，第二台没有说用哪个目录，自己找到它，有发邮件的服务器"
 docker exec -i "$name-m2" sh -c 'umask 077 && cat >/root/smtp-password' <"$work/mail/password"
 run_install m1 --domain "$hs1" --directory-domain "$directory" --site-domain "$site" &
 first=$!
-run_install m2 --domain "$hs2" --directory-url "https://$directory" \
-  --smtp-host "$mail" --smtp-user usir --smtp-password-file smtp-password --mail-from "usir@$hs2" \
-  --operator-email operator@example.test &
+run_install m2 --domain "$hs2" --smtp-host "$mail" --smtp-user usir \
+  --smtp-password-file smtp-password --mail-from "usir@$hs2" --operator-email operator@example.test &
 second=$!
 wait "$first" || fail "$hs1 没有装好"
 wait "$second" || fail "$hs2 没有装好"
 grep -qx '通过  官网的注销页管的是这台服务器的账号' "$work/out/m1.txt" || fail "$hs1 的自检没有看官网"
+grep -qx '    别的服务器不用设置就连它' "$work/out/m1.txt" || fail "$hs1 没有说它装的是官方的目录"
 grep -qx '    给 operator@example.test 寄了一封，邮件服务器收下了。' "$work/out/m2.txt" ||
   fail "$hs2 没有说给运营者试试的信寄出去了"
 for machine in m1 m2; do has_release "$machine" "$work/releases/first"; done

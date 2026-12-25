@@ -96,14 +96,23 @@ def test_the_module_takes_what_the_options_write(tmp_path: Path) -> None:
     assert (secrets / "directory_assertion_key").exists()
 
 
-def app_with(tmp_path: Path, google: str, apple: str, doc: str = "") -> Path:
-    """The source of a version whose app has these IDs in it."""
+def version_with(tmp_path: Path, **values: str) -> Path:
+    """The source of a version in which these values are the real ones."""
+    names = ("OFFICIAL_SERVER_NAME", "APP_ID", "GOOGLE_WEB_CLIENT_ID", "APPLE_SERVICES_ID")
+    lines = [
+        f"/** What it is.{'' if name in values else ' A placeholder.'} */\n"
+        f'export const {name} = "{values.get(name, "usir.example")}";'
+        for name in names
+    ]
     constants = tmp_path / "source/web/shared/constants.ts"
     constants.parent.mkdir(parents=True, exist_ok=True)
-    values = {"APP_ID": "org.usir.app", "GOOGLE_WEB_CLIENT_ID": google, "APPLE_SERVICES_ID": apple}
-    lines = [f'/** What it is.{doc} */\nexport const {name} = "{values[name]}";' for name in values]
     constants.write_text("\n\n".join(lines) + "\n", encoding="utf-8")
     return tmp_path / "source"
+
+
+def app_with(tmp_path: Path, google: str, apple: str) -> Path:
+    values = {"APP_ID": "org.usir.app", "GOOGLE_WEB_CLIENT_ID": google, "APPLE_SERVICES_ID": apple}
+    return version_with(tmp_path, **values)
 
 
 def test_a_server_can_take_the_logins_of_the_app_as_it_is(tmp_path: Path) -> None:
@@ -126,10 +135,46 @@ def test_a_server_can_take_the_logins_of_the_app_as_it_is(tmp_path: Path) -> Non
 
 @pytest.mark.parametrize("option", ["--google-client-ids", "--apple-client-ids"])
 def test_not_before_the_app_has_real_ids(tmp_path: Path, option: str) -> None:
-    source = app_with(tmp_path, "dev-web", "org.usir.dev.web", " A placeholder.")
-    done = configure(tmp_path, option, "app", source=source)
+    done = configure(tmp_path, option, "app", source=version_with(tmp_path))
     assert done.returncode == 2 and f"{option} app" in done.stderr
     assert not (tmp_path / "config/server.yaml").exists()
+
+
+def test_a_server_that_was_told_nothing_uses_the_projects_directory(tmp_path: Path) -> None:
+    def directory(*options: str, project: str = "example.org") -> str | None:
+        source = version_with(tmp_path, **({"OFFICIAL_SERVER_NAME": project} if project else {}))
+        done = configure(tmp_path, *options, source=source)
+        assert done.returncode == 0, done.stderr
+        settings = module(tmp_path)
+        assert "directory_assertion_key_path" not in settings["governance"]
+        return parse_settings(settings.get("directory", {})).url
+
+    assert directory(project="") is None  # there is none before the project has a name
+    # From the version on that has it. It follows that version, being written down nowhere.
+    assert directory() == "https://directory.example.org"
+    assert directory(project="example.net") == "https://directory.example.net"
+    # An operator who does not want it is not given it back by the next upgrade.
+    assert directory("--directory-url", "") is None
+    assert directory() is None
+    # Another one stays as well, whatever becomes of the project's.
+    assert directory("--directory-url", "https://elsewhere.example.org/") == (
+        "https://elsewhere.example.org"
+    )
+    assert directory(project="example.net") == "https://elsewhere.example.org"
+
+
+def test_to_manage_a_directory_from_here_takes_its_address(tmp_path: Path) -> None:
+    """The project's takes no orders from a server that merely uses it."""
+    source = version_with(tmp_path, OFFICIAL_SERVER_NAME="example.org")
+    for more in ((), ("--directory-url", "")):
+        done = configure(tmp_path, "--directory-admin", "yes", *more, source=source)
+        assert done.returncode == 2 and "--directory-url" in done.stderr
+    options = ("--directory-admin", "yes", "--directory-url", DIRECTORY)
+    assert configure(tmp_path, *options, source=source).returncode == 0
+    assert "directory_assertion_key_path" in module(tmp_path)["governance"]
+    # What was managed goes with its address.
+    assert configure(tmp_path, "--directory-url", "", source=source).returncode == 0
+    assert "directory_assertion_key_path" not in module(tmp_path)["governance"]
 
 
 def test_the_script_knows_which_values_are_decided() -> None:
