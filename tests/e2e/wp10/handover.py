@@ -44,13 +44,16 @@ do with is refused as before.
 
 import atexit
 import base64
+import contextlib
 import json
 import secrets
+import subprocess
 import sys
 import time
 
 from devenv import (
     ADMIN,
+    COMPOSE,
     DIRECTORY,
     HS1,
     HS2,
@@ -84,9 +87,8 @@ from devenv import (
 
 LISTING = "org.usir.community.listing"
 ONE, TWO = "hs1.usir.test", "hs2.usir.test"
-#: A server that takes the connection and then never says a word: hs1's plain HTTP port,
-#: which waits for the end of a line while hs2 waits for the TLS handshake.
-SILENT = "hs1:8008"
+#: The port of ``silent_server`` in hs1's container.
+SILENT_PORT = 8499
 
 results = Results()
 check = results.check
@@ -699,6 +701,27 @@ check(
 )
 
 
+@contextlib.contextmanager
+def silent_server():
+    """In hs1's container, a server that takes every connection and never says a word.
+
+    Synapse's own plain HTTP port will not do: hs2 greets it in TLS, and in one greeting
+    of about sixty the random part has a line break, which HTTP answers at once."""
+    program = f"""
+import socket, sys
+with socket.create_server(("", {SILENT_PORT}), backlog=64):
+    print("up", flush=True)
+    sys.stdin.read()
+"""
+    with subprocess.Popen(  # noqa: S603
+        [*COMPOSE, "exec", "-T", "hs1", "python", "-c", program],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+    ) as server:
+        need("start the silent server", 200 if server.stdout.readline() == b"up\n" else 0, {})
+        yield f"hs1:{SILENT_PORT}"
+
+
 def announce_to_hs2(from_server):
     """An announcement of a report that was never made: its ID, and hs2's answer."""
     report_id = "r_" + secrets.token_urlsafe(16)[:22]
@@ -720,19 +743,20 @@ check("hs2 keeps nothing of it", handed_to_hs2(forged, tries=1) is None, "")
 # Many of them, of a server that never answers. hs2 waits 20 seconds for each: one after
 # the other, alice's next report would have to wait for minutes, and longer the more there
 # are.
-answers = [announce_to_hs2(SILENT)[1] for _ in range(11)]
-check("one caller has ten reports waiting at most", answers == [200] * 10 + [429], answers)
-since = time.monotonic()
-st, res = report(
-    {
-        "v": 1,
-        "target": listed_target,
-        "reason": "scam",
-        "evidence": [{"type": "room", "room_id": listed_chat, "event_ids": [spam]}],
-    },
-    alice,
-)
-behind = handed_to_hs2(res.get("report_id", "")) if st == 200 else None
+with silent_server() as silent:
+    answers = [announce_to_hs2(silent)[1] for _ in range(11)]
+    check("one caller has ten reports waiting at most", answers == [200] * 10 + [429], answers)
+    since = time.monotonic()
+    st, res = report(
+        {
+            "v": 1,
+            "target": listed_target,
+            "reason": "scam",
+            "evidence": [{"type": "room", "room_id": listed_chat, "event_ids": [spam]}],
+        },
+        alice,
+    )
+    behind = handed_to_hs2(res.get("report_id", "")) if st == 200 else None
 check(
     "alice's next report gets to hs2 all the same",
     behind is not None,

@@ -5,7 +5,8 @@
 //!
 //! From the outside in: [`mod@file`] has the header, the password and the
 //! encrypted chunks, [`tar`] the tar file inside, and [`body`] its items:
-//! whose backup it is, the seed and the secrets, room keys and the archive.
+//! whose backup it is, the seed and the secrets, room keys, the archive and
+//! the [`files`] of its messages.
 //! [`origin`] tells who wrote a backup, which decides what may be imported:
 //! the password proves nothing, because the writer of a file chooses it.
 //!
@@ -31,6 +32,7 @@ use crate::password::OutOfMemory;
 pub mod body;
 pub mod export;
 pub mod file;
+pub mod files;
 pub mod import;
 pub mod origin;
 pub mod rows;
@@ -59,6 +61,9 @@ pub mod codes {
     pub const NOT_OWN: &str = "USIR_BACKUP_NOT_OWN";
     /// The file holds no key of a key identity (`NotFound`).
     pub const NO_KEY: &str = "USIR_BACKUP_NO_KEY";
+    /// The phone has no space for all pictures, voice messages and files of
+    /// the backup (`Conflict`). Everything else of it is here.
+    pub const FILES_DO_NOT_FIT: &str = "USIR_BACKUP_FILES_DO_NOT_FIT";
     /// The password will not do for a new file (`InvalidInput`).
     pub const PASSWORD_WEAK: &str = "USIR_SECURITY_PASSWORD_WEAK";
 }

@@ -177,6 +177,9 @@ class BackupLocalizationsZh extends BackupLocalizations {
   String get backupStageMessages => '正在处理聊天记录';
 
   @override
+  String get backupStageFiles => '正在处理图片和文件';
+
+  @override
   String backupProgress(String done, String total) {
     return '$done，共 $total';
   }
@@ -215,9 +218,27 @@ class BackupLocalizationsZh extends BackupLocalizations {
   String get backupSaved => '备份文件存好了';
 
   @override
-  String backupSavedCount(int messages, int conversations) {
-    return '里面有 $messages 条消息，来自 $conversations 个聊天和频道。';
+  String backupSavedCount(int messages, int conversations, int files) {
+    String _temp0 = intl.Intl.pluralLogic(
+      files,
+      locale: localeName,
+      other: '，还有 $files 个图片、语音和文件',
+      zero: '',
+    );
+    return '里面有 $messages 条消息，来自 $conversations 个聊天和频道$_temp0。';
   }
+
+  @override
+  String get backupNoSpace => '这台手机放不下这份备份文件';
+
+  @override
+  String get backupNoSpaceText => '图片、语音和文件也要写进去，很占地方。腾出一些地方再导出，或者这一次不带它们。';
+
+  @override
+  String get backupWithoutFiles => '不带图片和文件导出';
+
+  @override
+  String get backupSavedWithoutFiles => '图片、语音和文件这次没有写进去。腾出地方以后，再导出一份带上它们的。';
 
   @override
   String backupSavedLeftOut(int count) {
@@ -310,8 +331,14 @@ class BackupLocalizationsZh extends BackupLocalizations {
   String get backupImported => '导入好了';
 
   @override
-  String backupImportedCount(int messages, int conversations) {
-    return '文件里的 $messages 条消息都在这台手机上了，来自 $conversations 个聊天和频道。';
+  String backupImportedCount(int messages, int conversations, int files) {
+    String _temp0 = intl.Intl.pluralLogic(
+      files,
+      locale: localeName,
+      other: '，还有 $files 个图片、语音和文件',
+      zero: '',
+    );
+    return '文件里的 $messages 条消息都在这台手机上了，来自 $conversations 个聊天和频道$_temp0。';
   }
 
   @override
@@ -412,6 +439,10 @@ class BackupLocalizationsZh extends BackupLocalizations {
 
   @override
   String get backupStopped => '停下了。已经导入的会留着，再导入一次就接着补上缺的。';
+
+  @override
+  String get backupErrorImportFull =>
+      '这台手机的存储空间不够了。已经导入的会留着：腾出一些地方，再导入一次，就接着补上缺的。';
 
   @override
   String backupArchiveFileName(String date) {

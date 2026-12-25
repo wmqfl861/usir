@@ -46,11 +46,14 @@ use line::{Ended, Line};
 
 /// How long the other phone's hello may take.
 const HELLO_LIMIT: Duration = Duration::from_secs(10);
-/// How long everything may take that comes before the digits and after the
-/// hello: a phone asks the server about the other one in between.
+/// How long the other phone's number for the digits may take after the hello:
+/// it asks the server about this one in between.
 const ANSWER_LIMIT: Duration = Duration::from_secs(60);
 /// How long whoever stops waits for the other phone to hear it.
 const STOP_LIMIT: Duration = Duration::from_secs(2);
+/// Of how many files the new phone says that they are here already. Those
+/// beyond come again.
+const MAX_FILES_THERE: usize = 1_000_000;
 
 /// Error codes of moving from phone to phone.
 pub mod codes {
@@ -96,6 +99,9 @@ pub enum Stage {
     Keys,
     /// The messages and everything else in the archive.
     Messages,
+    /// The pictures, voice messages and files of the messages, which are all
+    /// there now.
+    Files,
 }
 
 /// Where it stands.
@@ -123,7 +129,7 @@ pub enum State {
     Transferring {
         /// The bytes that the new phone has taken in.
         done: u64,
-        /// About how many there are, if the old phone knows.
+        /// About how many there are, which nobody knows before the files.
         total: Option<u64>,
         /// Which part it is at.
         stage: Stage,
@@ -142,6 +148,21 @@ pub enum State {
 }
 
 impl State {
+    /// The new phone has taken in `done` bytes. The messages begin after
+    /// `messages_from` bytes and the files, about `about_bytes`, after
+    /// `files_from`; both are `u64::MAX` as long as they have not begun.
+    fn under_way(done: u64, messages_from: u64, files_from: u64, about_bytes: u64) -> Self {
+        let (stage, total) = if done > files_from {
+            let total = files_from.saturating_add(about_bytes).max(done);
+            (Stage::Files, (about_bytes > 0).then_some(total))
+        } else if done > messages_from {
+            (Stage::Messages, None)
+        } else {
+            (Stage::Keys, None)
+        };
+        Self::Transferring { done, total, stage }
+    }
+
     fn is_last(&self) -> bool {
         matches!(self, Self::Done { .. } | Self::Failed { .. })
     }
@@ -391,5 +412,27 @@ impl Ended {
             Self::Lost => interrupted("the other phone is gone".to_owned()),
             Self::Wrong(what) => interrupted(format!("the other phone does not keep to the protocol: {what}")),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The old phone says about how many bytes the files have, and is wrong
+    /// when some come in or go meanwhile. The bar never goes beyond its end.
+    #[test]
+    fn there_is_never_more_done_than_there_is() {
+        let shown = |done, files_from, about_bytes| match State::under_way(done, 10, files_from, about_bytes) {
+            State::Transferring { done, total, stage } => (done, total, stage),
+            _ => unreachable!("it is under way"),
+        };
+        assert_eq!(shown(10, u64::MAX, 50), (10, None, Stage::Keys));
+        assert_eq!(shown(11, u64::MAX, 50), (11, None, Stage::Messages));
+        assert_eq!(shown(100, 100, 50), (100, None, Stage::Messages));
+        assert_eq!(shown(101, 100, 50), (101, Some(150), Stage::Files));
+        assert_eq!(shown(160, 100, 50), (160, Some(160), Stage::Files));
+        // It did not know of any.
+        assert_eq!(shown(160, 100, 0), (160, None, Stage::Files));
     }
 }

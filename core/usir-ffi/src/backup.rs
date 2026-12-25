@@ -72,6 +72,7 @@ impl From<Progress> for TaskProgress {
             Stage::Check => "check",
             Stage::Keys => "keys",
             Stage::Messages => "messages",
+            Stage::Files => "files",
         };
         Self {
             done,
@@ -111,6 +112,7 @@ impl From<Exported> for TransferReport {
             conversations: count(exported.conversations),
             messages: count(exported.messages),
             message_keys: count(exported.room_keys),
+            files: count(exported.files),
             left_out: count(exported.left_out),
             needs_update: false,
             unsent: 0,
@@ -126,6 +128,7 @@ pub(crate) fn restored(room_keys: Option<u64>) -> TransferReport {
         conversations: 0,
         messages: 0,
         message_keys: count(room_keys.unwrap_or(0)),
+        files: 0,
         left_out: 0,
         needs_update: false,
         unsent: 0,
@@ -139,6 +142,7 @@ impl From<Imported> for TransferReport {
             conversations: count(imported.conversations),
             messages: count(imported.messages),
             message_keys: count(imported.room_keys),
+            files: count(imported.files),
             left_out: count(imported.left_out),
             needs_update: imported.needs_update,
             unsent: count(imported.unsent),

@@ -390,6 +390,12 @@ abstract class BackupLocalizations {
   /// **'正在处理聊天记录'**
   String get backupStageMessages;
 
+  /// What is going on: the pictures, voice messages and files of the messages are written or read
+  ///
+  /// In zh, this message translates to:
+  /// **'正在处理图片和文件'**
+  String get backupStageFiles;
+
   /// How much of the file is done, such as "12 MB of 80 MB"
   ///
   /// In zh, this message translates to:
@@ -459,8 +465,32 @@ abstract class BackupLocalizations {
   /// Below backupSaved: what is in the file
   ///
   /// In zh, this message translates to:
-  /// **'里面有 {messages} 条消息，来自 {conversations} 个聊天和频道。'**
-  String backupSavedCount(int messages, int conversations);
+  /// **'里面有 {messages} 条消息，来自 {conversations} 个聊天和频道{files, plural, =0{} other{，还有 {files} 个图片、语音和文件}}。'**
+  String backupSavedCount(int messages, int conversations, int files);
+
+  /// Title of the notice on the page that exports: the pictures and files of the messages would go into the file, too, and there is no space for them
+  ///
+  /// In zh, this message translates to:
+  /// **'这台手机放不下这份备份文件'**
+  String get backupNoSpace;
+
+  /// Below backupNoSpace
+  ///
+  /// In zh, this message translates to:
+  /// **'图片、语音和文件也要写进去，很占地方。腾出一些地方再导出，或者这一次不带它们。'**
+  String get backupNoSpaceText;
+
+  /// Button below backupNoSpaceText: writes the file with everything but the pictures, voice messages and files
+  ///
+  /// In zh, this message translates to:
+  /// **'不带图片和文件导出'**
+  String get backupWithoutFiles;
+
+  /// Notice after the user has exported without the pictures and files (backupWithoutFiles)
+  ///
+  /// In zh, this message translates to:
+  /// **'图片、语音和文件这次没有写进去。腾出地方以后，再导出一份带上它们的。'**
+  String get backupSavedWithoutFiles;
 
   /// Notice: some messages could not be written to the file
   ///
@@ -636,11 +666,11 @@ abstract class BackupLocalizations {
   /// **'导入好了'**
   String get backupImported;
 
-  /// Below backupImported: the messages of the file that are on this phone now
+  /// Below backupImported: the messages of the file that are on this phone now, and their pictures, voice messages and files
   ///
   /// In zh, this message translates to:
-  /// **'文件里的 {messages} 条消息都在这台手机上了，来自 {conversations} 个聊天和频道。'**
-  String backupImportedCount(int messages, int conversations);
+  /// **'文件里的 {messages} 条消息都在这台手机上了，来自 {conversations} 个聊天和频道{files, plural, =0{} other{，还有 {files} 个图片、语音和文件}}。'**
+  String backupImportedCount(int messages, int conversations, int files);
 
   /// Notice: some of the file could not be read
   ///
@@ -809,6 +839,12 @@ abstract class BackupLocalizations {
   /// In zh, this message translates to:
   /// **'停下了。已经导入的会留着，再导入一次就接着补上缺的。'**
   String get backupStopped;
+
+  /// Error: the phone ran out of storage while a file was being imported
+  ///
+  /// In zh, this message translates to:
+  /// **'这台手机的存储空间不够了。已经导入的会留着：腾出一些地方，再导入一次，就接着补上缺的。'**
+  String get backupErrorImportFull;
 
   /// File name of an archive that is exported again; it differs from backupFileName, so that it does not take the place of the original
   ///

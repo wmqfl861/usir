@@ -843,8 +843,8 @@ abstract class MovingLocalizations {
   /// Below movingAllHere
   ///
   /// In zh, this message translates to:
-  /// **'{messages} 条消息，来自 {conversations} 个聊天和频道。'**
-  String movingAllHereText(int messages, int conversations);
+  /// **'{messages} 条消息，来自 {conversations} 个聊天和频道{files, plural, =0{} other{，还有 {files} 个图片、语音和文件}}。'**
+  String movingAllHereText(int messages, int conversations, int files);
 
   /// Heading on the old phone when it is done
   ///
@@ -905,6 +905,18 @@ abstract class MovingLocalizations {
   /// In zh, this message translates to:
   /// **'两台手机上什么都没有丢。再来一次，只传还缺的。'**
   String get movingBrokenText;
+
+  /// Heading on the new phone: it ran out of storage while everything was coming over
+  ///
+  /// In zh, this message translates to:
+  /// **'这台手机放不下了'**
+  String get movingFull;
+
+  /// Below movingFull
+  ///
+  /// In zh, this message translates to:
+  /// **'已经过来的会留着。腾出一些地方再来一次，只传还缺的。'**
+  String get movingFullText;
 
   /// Heading: the two phones do not reach each other
   ///

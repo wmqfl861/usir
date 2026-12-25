@@ -211,6 +211,10 @@
   "@backupStageMessages": {
     "description": "What is going on: the messages are written or read"
   },
+  "backupStageFiles": "正在处理图片和文件",
+  "@backupStageFiles": {
+    "description": "What is going on: the pictures, voice messages and files of the messages are written or read"
+  },
   "backupProgress": "{done}，共 {total}",
   "@backupProgress": {
     "description": "How much of the file is done, such as \"12 MB of 80 MB\"",
@@ -268,7 +272,7 @@
   "@backupSaved": {
     "description": "Heading: the backup file is where the user wants it"
   },
-  "backupSavedCount": "里面有 {messages} 条消息，来自 {conversations} 个聊天和频道。",
+  "backupSavedCount": "里面有 {messages} 条消息，来自 {conversations} 个聊天和频道{files, plural, =0{} other{，还有 {files} 个图片、语音和文件}}。",
   "@backupSavedCount": {
     "description": "Below backupSaved: what is in the file",
     "placeholders": {
@@ -277,8 +281,27 @@
       },
       "conversations": {
         "type": "int"
+      },
+      "files": {
+        "type": "int"
       }
     }
+  },
+  "backupNoSpace": "这台手机放不下这份备份文件",
+  "@backupNoSpace": {
+    "description": "Title of the notice on the page that exports: the pictures and files of the messages would go into the file, too, and there is no space for them"
+  },
+  "backupNoSpaceText": "图片、语音和文件也要写进去，很占地方。腾出一些地方再导出，或者这一次不带它们。",
+  "@backupNoSpaceText": {
+    "description": "Below backupNoSpace"
+  },
+  "backupWithoutFiles": "不带图片和文件导出",
+  "@backupWithoutFiles": {
+    "description": "Button below backupNoSpaceText: writes the file with everything but the pictures, voice messages and files"
+  },
+  "backupSavedWithoutFiles": "图片、语音和文件这次没有写进去。腾出地方以后，再导出一份带上它们的。",
+  "@backupSavedWithoutFiles": {
+    "description": "Notice after the user has exported without the pictures and files (backupWithoutFiles)"
   },
   "backupSavedLeftOut": "有 {count} 条读不出来，没有写进去。别的都在。",
   "@backupSavedLeftOut": {
@@ -401,14 +424,17 @@
   "@backupImported": {
     "description": "Heading: the file is imported"
   },
-  "backupImportedCount": "文件里的 {messages} 条消息都在这台手机上了，来自 {conversations} 个聊天和频道。",
+  "backupImportedCount": "文件里的 {messages} 条消息都在这台手机上了，来自 {conversations} 个聊天和频道{files, plural, =0{} other{，还有 {files} 个图片、语音和文件}}。",
   "@backupImportedCount": {
-    "description": "Below backupImported: the messages of the file that are on this phone now",
+    "description": "Below backupImported: the messages of the file that are on this phone now, and their pictures, voice messages and files",
     "placeholders": {
       "messages": {
         "type": "int"
       },
       "conversations": {
+        "type": "int"
+      },
+      "files": {
         "type": "int"
       }
     }
@@ -560,6 +586,10 @@
   "backupStopped": "停下了。已经导入的会留着，再导入一次就接着补上缺的。",
   "@backupStopped": {
     "description": "Notice after the user has stopped importing a file"
+  },
+  "backupErrorImportFull": "这台手机的存储空间不够了。已经导入的会留着：腾出一些地方，再导入一次，就接着补上缺的。",
+  "@backupErrorImportFull": {
+    "description": "Error: the phone ran out of storage while a file was being imported"
   },
   "backupArchiveFileName": "U社存档 {date}.usir",
   "@backupArchiveFileName": {

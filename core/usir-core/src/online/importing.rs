@@ -83,7 +83,7 @@ impl ForImport {
     /// Fails as [`BackupFile::check`] and [`Import`] do, with
     /// `USIR_CLIENT_CLOSED` when the login ends or the app closes, and with
     /// `Network` when only the server can tell whose the file is, and does not
-    /// answer.
+    /// answer. When it fails at [`Stage::Files`], every message is there.
     pub async fn run(self, step: impl Fn(Progress) -> Result<()>) -> Result<Imported> {
         let Self {
             file,
@@ -123,7 +123,9 @@ impl ForImport {
                     Some(piece) => import.push(&piece).await?,
                     None => false,
                 };
-                let stage = if import.has_keys() {
+                let stage = if import.has_messages() {
+                    Stage::Files
+                } else if import.has_keys() {
                     Stage::Messages
                 } else {
                     Stage::Keys

@@ -29,6 +29,7 @@ use crate::sealed::RecordKey;
 use crate::{key_reauth, own_chain, signing};
 
 mod checking;
+mod files;
 mod migrating;
 mod moving;
 mod network;
@@ -56,6 +57,8 @@ struct RealIdentityHarness {
     devices: Mutex<Vec<Arc<Keys>>>,
     /// The secure storage of every provider made.
     stores: Mutex<Vec<Arc<SeenSecretStore>>>,
+    /// The archive of every provider made.
+    archives: Mutex<Vec<Arc<SlowArchive>>>,
 }
 
 impl RealIdentityHarness {
@@ -65,6 +68,7 @@ impl RealIdentityHarness {
             clock: Arc::new(ManualClock::new(Timestamp::from_millis(START))),
             devices: Mutex::default(),
             stores: Mutex::default(),
+            archives: Mutex::default(),
         }
     }
 
@@ -84,6 +88,15 @@ impl RealIdentityHarness {
             .iter()
             .find(|store| std::ptr::addr_eq(Arc::as_ptr(store), Arc::as_ptr(&provider.secrets)));
         store.expect("a provider of this harness").clone()
+    }
+
+    /// The archive of `provider`.
+    fn archive(&self, provider: &DeviceIdentity) -> Arc<SlowArchive> {
+        let archives = lock(&self.archives);
+        let archive = archives
+            .iter()
+            .find(|archive| std::ptr::addr_eq(Arc::as_ptr(archive), Arc::as_ptr(&provider.archive)));
+        archive.expect("a provider of this harness").clone()
     }
 
     /// Steps 2 and 4 of a rotation from `old` to `key` for the logged-in
@@ -115,6 +128,11 @@ impl IdentityHarness for RealIdentityHarness {
             ..SeenSecretStore::default()
         });
         lock(&self.stores).push(secrets.clone());
+        let archive = Arc::new(SlowArchive {
+            network: self.network.clone(),
+            ..SlowArchive::default()
+        });
+        lock(&self.archives).push(archive.clone());
         DeviceIdentity::new(
             Arc::new(Profiles {
                 device: matrix,
@@ -122,10 +140,7 @@ impl IdentityHarness for RealIdentityHarness {
             }),
             keys,
             secrets,
-            Arc::new(SlowArchive {
-                network: self.network.clone(),
-                ..SlowArchive::default()
-            }),
+            archive,
             self.clock.clone(),
             Arc::new(SeededRng::new(seed)),
         )

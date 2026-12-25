@@ -95,7 +95,7 @@ npm run delete-account
 
 `devenv.py` 是几个脚本共用的部分：开发服务器和目录服务的地址、开发环境的登录、hs3 的注册和启动、后台会话、请求、加密消息的生成和发送、`docker compose` 和结果的输出。
 
-`browser/server.mjs` 是后台几个浏览器脚本共用的部分：hs1、hs2 或装好的服务器的地址、管理命令和日志，一次性登录链接的签发和打开。打不开链接时，报错里只写原因，不写带口令的链接。`browser/requests.mjs` 记下页面发出的请求，并且等页面要的都有了回答：这几页不会整个重新打开，Playwright 自己的 `networkidle` 在第一次打开以后就一直成立，等不到后来点出来的请求。`browser/accounts.mjs` 是 `delete-account.mjs` 和 `governance.mjs` 共用的部分：照 App 的做法在 hs1 上用邮箱或手机号注册账号，验证码从 Mailpit 和短信替身取，什么也不打印。
+`browser/server.mjs` 是后台几个浏览器脚本共用的部分：hs1、hs2 或装好的服务器的地址、管理命令和日志，一次性登录链接的签发和打开。打不开链接时，报错里只写原因，不写带口令的链接。`browser/requests.mjs` 记下页面发出的请求，并且等页面要的都有了回答：这几页不会整个重新打开，Playwright 自己的 `networkidle` 在第一次打开以后就一直成立，等不到后来点出来的请求。`browser/first-page.json` 列着后台打开概况页时向管理接口要的每一样，`console.mjs` 和 `directory.mjs` 照它核对，多要一样就不通过。这两个脚本每晚才跑，所以 `web/admin/test/app.test.tsx` 在每个 PR 上也照它核对：概况页改了要什么，当场就看得出这里还没有改。`browser/accounts.mjs` 是 `delete-account.mjs` 和 `governance.mjs` 共用的部分：照 App 的做法在 hs1 上用邮箱或手机号注册账号，验证码从 Mailpit 和短信替身取，什么也不打印。
 
 运行：
 

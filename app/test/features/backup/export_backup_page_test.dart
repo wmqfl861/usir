@@ -12,6 +12,7 @@ import 'package:usir_app/core_api/generated/api/app.dart';
 import 'package:usir_app/core_api/generated/api/backup.dart';
 import 'package:usir_app/core_api/generated/api/error.dart';
 import 'package:usir_app/core_api/generated/api/security.dart';
+import 'package:usir_app/core_api/mock/mock_backup.dart';
 import 'package:usir_app/core_api/mock/mock_security.dart';
 import 'package:usir_app/core_api/mock/mock_support.dart';
 import 'package:usir_app/core_api/mock/mock_usir_app.dart';
@@ -100,6 +101,19 @@ void main() {
   );
 
   pageGolden(
+    'backup_export_no_space',
+    size: tall,
+    core: () =>
+        MockUsirApp(phone: MockPhone.regular())
+          ..backupApi.lacksSpaceForFiles = true,
+    page: () => const ExportBackupPage(),
+    act: (tester) async {
+      await typeNewPassword(tester, password);
+      await tapOn(tester, key('export.go'));
+    },
+  );
+
+  pageGolden(
     'backup_export_done',
     core: () => MockUsirApp(phone: MockPhone.regular()),
     page: () => const ExportBackupPage(),
@@ -136,13 +150,59 @@ void main() {
     expect(name, 'U社备份 2026-07-01.usir');
     expect((file.password, file.key), (password, 3));
     expect(find.textContaining('里面有 40 条消息'), findsOneWidget);
+    expect(find.textContaining('还有 12 个图片、语音和文件'), findsOneWidget);
     expect(find.textContaining('读不出来'), findsNothing);
+    expect(find.textContaining('没有写进去'), findsNothing);
 
     await tapOn(tester, key('export.done'));
     expect(find.byType(ExportBackupPage), findsNothing);
     // Nothing stays in the app.
     expect(system.files, isEmpty);
     expect(core.backupApi.transfers, hasLength(1));
+  });
+
+  testWidgets('leaves the pictures out when there is no space for them', (
+    tester,
+  ) async {
+    final (core, system) = await start(tester, MockPhone.regular());
+    core.backupApi.lacksSpaceForFiles = true;
+    await typeNewPassword(tester, password);
+    await tapOn(tester, key('export.go'));
+    expect(find.text('这台手机放不下这份备份文件'), findsOneWidget);
+    expect(find.textContaining('什么也没有保存'), findsNothing);
+    expect(system.files, isEmpty);
+
+    // The password is still there, and nothing goes without the owner.
+    system.owner = OwnerCheck.closed;
+    await tapOn(tester, key('export.withoutFiles'));
+    expect(core.backupApi.transfers, hasLength(1));
+    system.owner = OwnerCheck.confirmed;
+    await tapOn(tester, key('export.withoutFiles'));
+    await _keep(tester);
+    expect(system.kept.values.single.password, password);
+    expect(find.text('里面有 40 条消息，来自 2 个聊天和频道。'), findsOneWidget);
+    expect(find.textContaining('图片、语音和文件这次没有写进去'), findsOneWidget);
+  });
+
+  testWidgets('has no space for the messages either', (tester) async {
+    final (core, _) = await start(tester, MockPhone.regular());
+    core.backupApi.holdTasks = true;
+    await typeNewPassword(tester, password);
+    await tapOn(tester, key('export.go'));
+    core.backupApi.transfers.single.finish(MockErrors.storageFull);
+    await settle(tester);
+    await tapOn(tester, key('export.withoutFiles'));
+    core.backupApi.transfers.last.finish(MockErrors.storageFull);
+    await settle(tester);
+    expect(key('export.withoutFiles'), findsNothing);
+    expect(find.textContaining('存储空间不够'), findsOneWidget);
+
+    // The user has made some, and exports everything again.
+    core.backupApi.holdTasks = false;
+    await tapOn(tester, key('export.go'));
+    await _keep(tester);
+    expect(find.textContaining('还有 12 个图片、语音和文件'), findsOneWidget);
+    expect(find.textContaining('没有写进去'), findsNothing);
   });
 
   testWidgets('nobody else can export the account', (tester) async {
@@ -183,6 +243,7 @@ void main() {
       final task = await core.backup().exportBackup(
         path: path,
         password: password,
+        withFiles: true,
       );
       await tester.runAsync(task.wait);
       final origin = phone.originOf(core.phone.files.remove(path)!);
@@ -361,9 +422,10 @@ void main() {
     core.backupApi.holdTasks = true;
     await typeNewPassword(tester, password);
     await tapOn(tester, key('export.go'));
-    core.backupApi.transfers.single.finish(_storageFull);
+    core.backupApi.transfers.single.finish(MockBackupErrors.noMemory);
     await settle(tester);
-    expect(find.textContaining('存储空间不够'), findsOneWidget);
+    expect(find.textContaining('手机的内存不够用'), findsOneWidget);
+    expect(key('export.withoutFiles'), findsNothing);
     expect(system.files, isEmpty);
     // The password is still there.
     await tapOn(tester, key('export.go'));

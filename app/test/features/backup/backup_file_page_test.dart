@@ -45,6 +45,7 @@ const _report = TransferReport(
   conversations: 12,
   messages: 4821,
   messageKeys: 90,
+  files: 356,
   leftOut: 3,
   needsUpdate: true,
   unsent: 2,
@@ -194,9 +195,13 @@ void main() {
       await settle(tester);
       expect(find.text('正在处理聊天记录'), findsOneWidget);
       expect(find.text('200 MB，共 340 MB'), findsOneWidget);
+      task.report(progressOf(260, stage: 'files'));
+      await settle(tester);
+      expect(find.text('正在处理图片和文件'), findsOneWidget);
       task.finish();
       await settle(tester);
       expect(find.textContaining('40 条消息都在这台手机上了'), findsOneWidget);
+      expect(find.textContaining('还有 12 个图片、语音和文件'), findsOneWidget);
       for (final text in ['读不出来', '坏了', '更新 App', '没发出去', '更换密钥']) {
         expect(find.textContaining(text), findsNothing, reason: text);
       }
@@ -214,6 +219,7 @@ void main() {
       );
       await tapOn(tester, key('backup.import'));
       expect(find.textContaining('4821 条消息'), findsOneWidget);
+      expect(find.textContaining('还有 356 个图片、语音和文件'), findsOneWidget);
       expect(find.textContaining('有 3 条读不出来'), findsOneWidget);
       expect(find.text('还有这一版 App 读不了的内容'), findsOneWidget);
       expect(find.text('有 2 条消息还没发出去'), findsOneWidget);
@@ -252,6 +258,31 @@ void main() {
       core.backupApi.transfers.single.finish(MockErrors.cancelled);
       await settle(tester);
       expect(find.textContaining('已经导入的会留着'), findsOneWidget);
+
+      await tapOn(tester, key('backup.import'));
+      core.backupApi.transfers.last.finish();
+      await settle(tester);
+      expect(find.text('导入好了'), findsOneWidget);
+    });
+
+    testWidgets('goes on once there is space again', (tester) async {
+      final (core, _) = await start(
+        tester,
+        MockPhone.regular(),
+        backupOf(account),
+      );
+      core.backupApi.holdTasks = true;
+      // There is none for the messages, and then none for the files.
+      for (final error in [
+        MockErrors.storageFull,
+        MockBackupErrors.filesDoNotFit,
+      ]) {
+        await tapOn(tester, key('backup.import'));
+        core.backupApi.transfers.last.finish(error);
+        await settle(tester);
+        expect(find.textContaining('已经导入的会留着'), findsOneWidget);
+        expect(find.textContaining('什么也没有保存'), findsNothing);
+      }
 
       await tapOn(tester, key('backup.import'));
       core.backupApi.transfers.last.finish();

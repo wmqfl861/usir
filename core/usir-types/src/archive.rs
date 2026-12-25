@@ -442,6 +442,28 @@ impl MessageRecord {
     pub fn is_from_old_backup(&self) -> bool {
         self.content.get(UNPROVEN).and_then(Value::as_str) == Some(OLD_BACKUP)
     }
+
+    /// Whether it keeps the files of `before` when it takes its place
+    /// ([`Mutation::PutMessage`]). Not when it is taken back now, and not when
+    /// nobody vouched for who wrote `before` and somebody does for this one:
+    /// nothing would say any more that somebody may have made up those files.
+    /// They stay where it is certain that they are those of this message:
+    /// when `before` said the same, and is not from an old backup, whose
+    /// files are whatever its writer put there.
+    pub fn keeps_files_of(&self, before: &Self) -> bool {
+        if self.recalled_by().is_some() {
+            return false;
+        }
+        if before.is_from_old_backup() {
+            return self.is_from_old_backup();
+        }
+        let says = |message: &Self| {
+            let mut message = message.clone();
+            message.remove_marks();
+            message.content
+        };
+        !before.is_unproven() || self.is_unproven() || says(self) == says(before)
+    }
 }
 
 /// A part of the timeline of one conversation. Results are always oldest
@@ -489,8 +511,8 @@ pub enum Mutation {
     /// Adds a message unless its conversation already has one with this ID;
     /// a message that arrives on two paths is kept once.
     InsertMessage(MessageRecord),
-    /// Adds a message or replaces the one with this ID, which keeps its files
-    /// unless it is taken back now ([`MessageRecord::recalled_by`]).
+    /// Adds a message or replaces the one with this ID, whose files it keeps
+    /// unless [`MessageRecord::keeps_files_of`] says that they go.
     PutMessage(MessageRecord),
     /// Deletes a message with its files; does nothing if there is none.
     DeleteMessage {

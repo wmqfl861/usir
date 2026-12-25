@@ -66,6 +66,16 @@ class MainActivity : FlutterActivity() {
         super.onPause()
     }
 
+    override fun onStop() {
+        system.onStop()
+        super.onStop()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        system.onWindowFocusChanged(hasFocus)
+    }
+
     override fun onActivityResult(
         requestCode: Int,
         resultCode: Int,

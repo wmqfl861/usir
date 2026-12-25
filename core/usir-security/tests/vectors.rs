@@ -6,6 +6,7 @@
 //! here, so Rust gives the same answers as the Python reference
 //! implementation, the server modules and the website.
 
+use std::collections::BTreeSet;
 use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
 
@@ -14,6 +15,7 @@ use hkdf::Hkdf;
 use serde_json::Value as Json;
 use sha2::{Digest as _, Sha256};
 use usir_security::account_id::{self, AccountKind};
+use usir_security::backup::files::{FileItem, Unproven};
 use usir_security::backup::import::Imported;
 use usir_security::canonical_json::{self, Value};
 use usir_security::declaration::{self, ChainComparison};
@@ -28,8 +30,9 @@ use usir_security::record_key::BoundRecordKey;
 use usir_security::sealed::{self, RecordKey};
 use usir_security::seed::IdentitySeed;
 use usir_security::{b64, key_login, oidc_nonce, rotation_proof, signing};
+use usir_types::archive::{ConversationKind, FileRole};
 use usir_types::time::Timestamp;
-use usir_types::{DeviceId, Rng, UserId};
+use usir_types::{ConversationId, DeviceId, EventId, MessageId, Rng, UserId};
 
 mod common;
 
@@ -1093,12 +1096,14 @@ fn frame_of(case: &Json) -> Frame {
         "data" => Frame::Data(bytes().into()),
         "end" => Frame::End {
             left_out: count("left_out"),
+            skipped: count("skipped"),
         },
         "taken" => Frame::Taken(count("bytes_taken")),
         "done" => Frame::Done(Imported {
             conversations: count("conversations"),
             messages: count("messages"),
             room_keys: count("room_keys"),
+            files: count("files"),
             left_out: count("left_out"),
             needs_update: frame["needs_update"].as_bool().unwrap(),
             unsent: count("unsent"),
@@ -1112,6 +1117,12 @@ fn frame_of(case: &Json) -> Frame {
             "failed" => StopReason::Failed,
             other => panic!("{}: no such reason {other}", id(case)),
         }),
+        "have" => {
+            let bytes = bytes();
+            let (names, rest) = bytes.as_chunks();
+            assert!(rest.is_empty(), "{}", id(case));
+            Frame::Have(names.to_vec())
+        }
         other => panic!("{}: no such frame {other}", id(case)),
     }
 }
@@ -1131,4 +1142,38 @@ fn frames_of_a_migration() {
     for case in cases(&data, "refused") {
         assert_eq!(Frame::decode(sent(case)), None, "{}", id(case));
     }
+}
+
+#[test]
+fn names_of_files_in_a_migration() {
+    let data = load("migration/files.json");
+    let mut names = BTreeSet::new();
+    for case in cases(&data, "cases") {
+        let kind = match text(case, "kind") {
+            "channel" => ConversationKind::Channel,
+            "direct" => ConversationKind::Direct,
+            other => panic!("no such conversation: {other}"),
+        };
+        let file = FileItem {
+            conversation: ConversationId::new(text(case, "conversation")),
+            message: MessageId::new(text(case, "message")),
+            event_id: case["event_id"].as_str().map(EventId::new),
+            role: match text(case, "role") {
+                "picture" => FileRole::Picture,
+                "document" => FileRole::Document,
+                "voice" => FileRole::Voice,
+                "small" => FileRole::Small,
+                other => panic!("no such role: {other}"),
+            },
+            size: 1,
+            unproven: case["unproven"].as_str().map(|why| match why {
+                "doubt" => Unproven::Doubt,
+                "old_backup" => Unproven::OldBackup,
+                other => panic!("no such reason: {other}"),
+            }),
+        };
+        assert_eq!(to_hex(&file.name(kind)), text(case, "name"), "{}", id(case));
+        names.insert(file.name(kind));
+    }
+    assert!(names.len() > 5);
 }

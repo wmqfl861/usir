@@ -128,6 +128,7 @@ void main() {
         conversations: 5,
         messages: 1284,
         messageKeys: 40,
+        files: 213,
         leftOut: 3,
         needsUpdate: true,
         unsent: 0,
@@ -306,6 +307,23 @@ void main() {
       expect(system.screenStaysOn, isFalse);
     });
 
+    testWidgets('has no space for everything', (tester) async {
+      await open(tester, isNewPhone: true);
+      // There is none for the messages, and then none for the files.
+      for (final error in [
+        MockErrors.storageFull,
+        MockBackupErrors.filesDoNotFit,
+      ]) {
+        await then(tester, (migration) => migration.report(_progress(450)));
+        await then(tester, (migration) => migration.finish(error: error));
+        expect(find.text('这台手机放不下了'), findsOneWidget);
+        expect(find.textContaining('已经过来的会留着'), findsOneWidget);
+        expect(find.textContaining('什么也没有保存'), findsNothing);
+        await tapOn(tester, _again);
+        expect(key('migration.code'), findsOneWidget);
+      }
+    });
+
     testWidgets('can be stopped half way', (tester) async {
       await open(tester, isNewPhone: true);
       await then(tester, (migration) => migration.report(_progress(450)));
@@ -345,6 +363,7 @@ void main() {
             conversations: 2,
             messages: 20,
             messageKeys: 4,
+            files: 5,
             leftOut: 7,
             needsUpdate: false,
             unsent: 1,
@@ -353,6 +372,7 @@ void main() {
         ),
       );
       expect(find.textContaining('20 条消息'), findsOneWidget);
+      expect(find.textContaining('还有 5 个图片、语音和文件'), findsOneWidget);
       expect(find.textContaining('有 7 条读不出来'), findsOneWidget);
       expect(find.textContaining('有 1 条消息还没发出去'), findsOneWidget);
       expect(find.textContaining('更新这台手机上的 App'), findsNothing);

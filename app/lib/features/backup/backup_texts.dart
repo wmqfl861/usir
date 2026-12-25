@@ -37,6 +37,10 @@ abstract final class BackupErrorCodes {
   /// The file holds no key of a key identity.
   static const noKey = 'USIR_BACKUP_NO_KEY';
 
+  /// This phone has no space for all pictures, voice messages and files of a
+  /// backup. Everything else of it is here.
+  static const filesDoNotFit = 'USIR_BACKUP_FILES_DO_NOT_FIT';
+
   /// The key of the account is only half replaced, and nothing can be
   /// exported until that is done.
   static const keyHalfReplaced = 'USIR_MATRIX_KEY_ROTATION_UNDER_WAY';
