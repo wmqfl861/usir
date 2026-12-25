@@ -189,7 +189,7 @@ void main() {
     core.backupApi.holdTasks = true;
     await typeNewPassword(tester, password);
     await tapOn(tester, key('export.go'));
-    core.backupApi.transfers.single.finish(MockErrors.storageFull);
+    core.backupApi.transfers.single.finish(MockBackupErrors.filesDoNotFit);
     await settle(tester);
     await tapOn(tester, key('export.withoutFiles'));
     core.backupApi.transfers.last.finish(MockErrors.storageFull);

@@ -4,9 +4,9 @@
 // development environment (tools/dev/env.sh up): signs up in three ways, keeps
 // a recovery key, goes through the three tabs, looks at the account, checks
 // its backup, changes settings, sets up the encryption anew, comes back with a
-// backup file, changes phones, with the keys from the server or from the phone
-// before, replaces a key, logs out and deletes accounts, the same scenarios as
-// on the mock core in test/shell/.
+// backup file, changes phones, with the keys from the server, or with these or
+// everything from the phone before, replaces a key, logs out and deletes
+// accounts, the same scenarios as on the mock core in test/shell/.
 //
 // tests/e2e/wp7/ runs it, on this machine with the core library built for it
 // and on the Android emulator with the one in the package: the device must
@@ -31,9 +31,11 @@ import '../test/scenarios/google_sign_up.dart';
 import '../test/scenarios/key_sign_up.dart';
 import '../test/scenarios/log_out.dart';
 import '../test/scenarios/login_passphrase.dart';
+import '../test/scenarios/move_face_to_face.dart';
 import '../test/scenarios/replace_key.dart';
 import '../test/scenarios/see_own_account.dart';
 import '../test/scenarios/start_over.dart';
+import '../test/scenarios/two_phones.dart';
 import '../test/support/core_harness.dart';
 import '../test/support/dev_server.dart';
 
@@ -107,16 +109,21 @@ void main() {
     final password = await startOver(tester);
     // Left out on the emulator, which takes long enough without it.
     if (!Platform.isAndroid) {
+      final phones = TwoPhones(
+        tester,
+        first: core,
+        firstSystem: browser(),
+        other: (await tester.runAsync(_open))!,
+        otherSystem: browser(),
+      );
       await bringKeysOver(
         tester,
-        core: core,
-        browser: browser(),
-        other: (await tester.runAsync(_open))!,
-        otherBrowser: browser(),
+        phones,
         password: password,
         server: devServer,
         messages: false,
       );
+      await moveFaceToFace(tester, phones);
     }
     await deleteGoogleAccount(tester);
   });

@@ -197,24 +197,27 @@ class _ResetIdentityPageState extends State<ResetIdentityPage> {
 
   Widget _done(BuildContext context, SecurityState state) {
     final texts = RecoveryLocalizations.of(context);
-    return StepPage(
-      heading: texts.recoveryResetDone,
-      intro: state.keyIdentity
-          ? texts.recoveryResetDoneKeyText
-          : texts.recoveryResetDoneText,
-      actions: [
-        UsirButton(
-          key: const Key('reset.done'),
-          label: CommonLocalizations.of(context).commonDone,
-          onPressed: () => closePage(context, true),
-        ),
-      ],
-      children: [
-        NoticeCard(
-          title: texts.recoveryResetTell,
-          text: texts.recoveryResetTellText,
-        ),
-      ],
+    return PageResult(
+      result: true,
+      child: StepPage(
+        heading: texts.recoveryResetDone,
+        intro: state.keyIdentity
+            ? texts.recoveryResetDoneKeyText
+            : texts.recoveryResetDoneText,
+        actions: [
+          UsirButton(
+            key: const Key('reset.done'),
+            label: CommonLocalizations.of(context).commonDone,
+            onPressed: () => closePage(context, true),
+          ),
+        ],
+        children: [
+          NoticeCard(
+            title: texts.recoveryResetTell,
+            text: texts.recoveryResetTellText,
+          ),
+        ],
+      ),
     );
   }
 }

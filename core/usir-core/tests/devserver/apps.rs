@@ -19,6 +19,7 @@ use usir_types::clock::timeout;
 use usir_types::{Archive, ConversationId, IdentityProvider};
 
 use super::account::Phone;
+use super::keys::{logins, new_key};
 use super::online::App;
 use super::*;
 
@@ -68,6 +69,16 @@ impl App {
     /// The app of a new account on `server`, once it has set itself up.
     pub(super) async fn of_new_account(phone: &Phone, server: &SynapseHarness) -> Self {
         let app = Self::of(phone, server.dev.login().await.unwrap()).await;
+        app.has_set_up().await;
+        app
+    }
+
+    /// The app of a new key identity on `server`, once it has set itself up.
+    async fn of_new_key(phone: &Phone, server: &Arc<SynapseHarness>) -> Self {
+        let app = Self::open(phone).await;
+        let backup = phone.dir.path().join("key.usir");
+        new_key(&app.account, &server.address.name, backup).await;
+        logins(&app.account, server).register_key(None).await.unwrap();
         app.has_set_up().await;
         app
     }
@@ -251,16 +262,15 @@ impl App {
     }
 }
 
+/// Alice has signed up as most people do, and Bob has a key identity: both can
+/// do the same. A community is on the server of who makes it.
 #[test]
 fn two_apps_chat_and_share_a_community() {
     run(async {
         let first = Arc::new(SynapseHarness::new().await);
         let second = Arc::new(SynapseHarness::with(DevServer::second_from_env()).await);
         let (alices, bobs) = (Phone::new(&first), Phone::new(&second));
-        let (alice, bob) = tokio::join!(
-            App::of_new_account(&alices, &first),
-            App::of_new_account(&bobs, &second)
-        );
+        let (alice, bob) = tokio::join!(App::of_new_account(&alices, &first), App::of_new_key(&bobs, &second));
 
         let chat = alice.start_chat(&bob).await;
         alice.send(&chat, "one").await;
@@ -268,9 +278,16 @@ fn two_apps_chat_and_share_a_community() {
         assert_eq!(bob.online.unread().next().await, Some(1), "the note is read");
 
         let community = alice.create_community(JoinMode::Open).await;
+        assert_eq!(community.server_name, first.address.name);
         alice.has_community(&community, Role::Owner).await;
         bob.join(&community).await;
         bob.has_community(&community, Role::Member).await;
+        let encrypted = bob.create_community(JoinMode::Approval).await;
+        assert_eq!(encrypted.server_name, second.address.name);
+        bob.has_community(&encrypted, Role::Owner).await;
+        alice.apply(&encrypted).await;
+        bob.approve(&encrypted, &alice.user()).await;
+        alice.has_community(&encrypted, Role::Member).await;
 
         // Bob's app is closed for a while.
         drop(bob);
