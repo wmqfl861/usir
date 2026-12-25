@@ -432,8 +432,8 @@ def test_a_server_that_never_had_a_backup_reads_how_to_make_one_every_day() -> N
     never = ("还没有做过备份", "has never made a backup")
     for part, words in zip(text.split("\n\n\n"), never, strict=True):
         assert words in part
-        (cron,) = re.findall(r"^30 3 .*$", part, re.MULTILINE)
-        assert cron in readme
+        (daily,) = re.findall(r"^.* --backup-daily .*$", part, re.MULTILINE)
+        assert f"\n{daily}\n" in readme
         assert "usir-admin config set governance.backup_days=0" in part
 
 

@@ -89,6 +89,9 @@ usage() {
                           “伤害未成年人”的不等到第二天。磁盘快满、几天没有备份、证书没有续上，
                           或者短信验证码发不出去时也发。装完先寄一封试试，结尾写明怎样了。
                           要有 --smtp-host；给空的值（""）就去掉
+  --backup-daily HH:MM    每天这个钟点自动备份一次，写到 <安装目录>/backups，比如 03:30，按这台机器的时区。
+                          给空的值（""）就关掉，默认关
+  --backup-keep N         自动备份留最新的几个，默认 7
   --update-check yes|no   每天从 GitHub 读一次最新版本的编号，有新版本就在自检和网页后台里提示，默认 yes。
                           不发送这台服务器的任何信息，也不自动升级
   --delayed-events DUR    打开 Synapse 的定时发送（MSC4140），最长 DUR，比如 2d（数字后面可带 s/m/h/d/w/y）。
@@ -455,7 +458,8 @@ parse_args() {
         --site-domain | --site-google-client-id | --site-apple-client-id | \
         --push-domain | --push-app-id | --push-apns-key-file | \
         --push-apns-key-id | --push-apns-team-id | --push-endpoints | --push-contact | \
-        --operator-email | --update-check | --delayed-events | --admin-from)
+        --operator-email | --update-check | --delayed-events | --admin-from | \
+        --backup-daily | --backup-keep)
         [ $# -ge 2 ] || die "$1 后面要跟一个值" 2
         ARG[$1]=$2
         shift 2
@@ -664,6 +668,7 @@ load_settings() {
     die "读不到 --smtp-password-file：$SMTP_PASSWORD_FILE" 2
   fi
   load_update_settings
+  load_backup_settings
   load_admin_from
   load_official_settings
   load_push_settings
@@ -672,6 +677,21 @@ load_settings() {
 }
 
 email_address() { [[ $1 =~ ^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,253}$ ]]; }
+
+# When this machine makes a backup every day, and how many of those stay (schedule_backup).
+load_backup_settings() {
+  BACKUP_DAILY=$(pick --backup-daily USIR_BACKUP_DAILY)
+  BACKUP_KEEP=$(pick --backup-keep USIR_BACKUP_KEEP)
+  if [ -z "$BACKUP_DAILY" ]; then
+    [ -z "${ARG[--backup-keep]:-}" ] || die "--backup-keep 要和 --backup-daily 一起给" 2
+    BACKUP_KEEP=""
+    return 0
+  fi
+  [[ $BACKUP_DAILY =~ ^([01][0-9]|2[0-3]):[0-5][0-9]$ ]] ||
+    die "--backup-daily 要是一天里的钟点，比如 03:30：$BACKUP_DAILY" 2
+  BACKUP_KEEP=${BACKUP_KEEP:-7}
+  [[ $BACKUP_KEEP =~ ^[1-9][0-9]{0,3}$ ]] || die "--backup-keep 要是 1 到 9999 之间的整数：$BACKUP_KEEP" 2
+}
 
 # Whether the server looks for newer versions, and whom it writes to about a
 # security update and about new reports.
@@ -1396,7 +1416,7 @@ RESTORE_MARK=.restore-unfinished
 # and the images and version (USIR_SYNAPSE_IMAGE, USIR_DIRECTORY_IMAGE, USIR_SITE_IMAGE,
 # USIR_REVISION), which this run builds and writes anew: until write_env, a docker compose
 # run by hand in the home finds no image to start, rather than one the backup names.
-RESTORED_SETTINGS="DOMAIN TLS SMTP_HOST SMTP_PORT SMTP_SECURITY SMTP_USER MAIL_FROM OPERATOR_EMAIL UPDATE_CHECK DELAYED_EVENTS ADMIN_FROM GOOGLE_CLIENT_IDS APPLE_CLIENT_IDS SMS_URL SMS_SIGNATURE DIRECTORY_URL DIRECTORY_DOMAIN DIRECTORY_ADMIN SITE_DOMAIN SITE_GOOGLE_CLIENT_ID SITE_APPLE_CLIENT_ID PUSH_DOMAIN PUSH_APP_ID PUSH_ENDPOINTS PUSH_CONTACT PUSH_APNS_KEY_ID PUSH_APNS_TEAM_ID PUSH_VAPID_KEY EVIDENCE_KEY BACKUP_KEY"
+RESTORED_SETTINGS="DOMAIN TLS SMTP_HOST SMTP_PORT SMTP_SECURITY SMTP_USER MAIL_FROM OPERATOR_EMAIL BACKUP_DAILY BACKUP_KEEP UPDATE_CHECK DELAYED_EVENTS ADMIN_FROM GOOGLE_CLIENT_IDS APPLE_CLIENT_IDS SMS_URL SMS_SIGNATURE DIRECTORY_URL DIRECTORY_DOMAIN DIRECTORY_ADMIN SITE_DOMAIN SITE_GOOGLE_CLIENT_ID SITE_APPLE_CLIENT_ID PUSH_DOMAIN PUSH_APP_ID PUSH_ENDPOINTS PUSH_CONTACT PUSH_APNS_KEY_ID PUSH_APNS_TEAM_ID PUSH_VAPID_KEY EVIDENCE_KEY BACKUP_KEY"
 
 # --restore goes into an empty --home only (a new disk's lost+found aside), or
 # into one that a restore left half done, which clear_unfinished_restore then
@@ -1988,6 +2008,8 @@ write_env() {
     printf "USIR_SMTP_USER='%s'\n" "$SMTP_USER"
     printf "USIR_MAIL_FROM='%s'\n" "$MAIL_FROM"
     printf "USIR_OPERATOR_EMAIL='%s'\n" "$OPERATOR_EMAIL"
+    printf "USIR_BACKUP_DAILY='%s'\n" "$BACKUP_DAILY"
+    printf "USIR_BACKUP_KEEP='%s'\n" "$BACKUP_KEEP"
     printf "USIR_UPDATE_CHECK='%s'\n" "$UPDATE_CHECK"
     printf "USIR_DELAYED_EVENTS='%s'\n" "$DELAYED_EVENTS"
     printf "USIR_ADMIN_FROM='%s'\n" "$ADMIN_FROM"
@@ -2042,6 +2064,58 @@ EOF
   chmod 0755 "$file.new"
   mv "$file.new" "$file"
   ln -sfn "$file" /usr/local/bin/usir-admin
+}
+
+# Where systemd has the units of this machine, and where an operator may have set up a daily
+# backup without --backup-daily (README.md, "备份").
+UNITS=/etc/systemd/system
+BACKUP_CRON=/etc/cron.d/usir-backup
+
+# The daily backup is started by systemd: small systems have no cron. When the machine was
+# off at that time, it is made once the machine is back, and one that fails is tried twice
+# more, half an hour apart. What bin/backup says goes to the log that copies are compared
+# with (README.md), and why it failed goes to the journal.
+schedule_backup() {
+  local unit=$UNITS/usir-backup
+  if [ -z "$BACKUP_DAILY" ]; then
+    [ -e "$unit.timer" ] || return 0
+    systemctl disable --now usir-backup.timer >/dev/null 2>&1 || true
+    rm -f "$unit.timer" "$unit.service"
+    systemctl daemon-reload
+    return
+  fi
+  cat >"$unit.service" <<EOF
+# Written by U社 install.sh (--backup-daily), and written again by its next run.
+[Unit]
+Description=Backup of the U社 server in $HOME_DIR
+After=docker.service
+StartLimitIntervalSec=6h
+StartLimitBurst=3
+
+[Service]
+Type=oneshot
+ExecStart=$HOME_DIR/bin/backup --keep $BACKUP_KEEP
+StandardOutput=append:/var/log/usir-backup.log
+StandardError=journal
+Restart=on-failure
+RestartSec=30min
+EOF
+  cat >"$unit.timer" <<EOF
+# Written by U社 install.sh (--backup-daily), and written again by its next run.
+[Unit]
+Description=Daily backup of the U社 server in $HOME_DIR
+
+[Timer]
+OnCalendar=*-*-* $BACKUP_DAILY:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+EOF
+  # Not only start: a timer that is running would keep the time that it had.
+  { systemctl daemon-reload && systemctl enable usir-backup.timer && systemctl restart usir-backup.timer; } \
+    >/dev/null 2>&1 || warn "每天的自动备份没有开起来。看为什么：sudo systemctl status usir-backup.timer"
+  [ ! -e "$BACKUP_CRON" ] || warn "$BACKUP_CRON 里也写着备份，这样一天会做两次。不要它了，就删掉这个文件"
 }
 
 # ---- Image, start, checks ---------------------------------------------------------
@@ -2424,8 +2498,14 @@ summary() {
   fi
   echo "管理：usir-admin invite create | list | revoke，usir-admin config get | set（usir-admin --help）"
   echo "自检：$HOME_DIR/bin/selfcheck。升级：sudo usir-admin upgrade，版本变了会先备份到 $HOME_DIR/backups/before-upgrade"
+  if [ -n "$BACKUP_DAILY" ]; then
+    echo "备份：每天 $BACKUP_DAILY 自动做（这台机器的时区是 $(date +%z)），写到 $HOME_DIR/backups，留最新的 $BACKUP_KEEP 个"
+  else
+    echo "备份：$HOME_DIR/bin/backup，服务器不用停，写到 $HOME_DIR/backups"
+    [ -e "$BACKUP_CRON" ] || echo "  每天自动做一次：sudo usir-admin upgrade --backup-daily 03:30"
+  fi
   # shellcheck disable=SC1111 # Chinese quotation marks in the text
-  echo "备份：$HOME_DIR/bin/backup，服务器不用停，写到 $HOME_DIR/backups。请复制到另一台机器上保存（README.md 的“备份”）"
+  echo "  请复制到另一台机器上保存（README.md 的“备份”）"
   if [ "$NEW_BACKUP_KEY" = 1 ]; then
     echo "  新生成了备份的密钥 $HOME_DIR/secrets/backup_key。现在就另外存一份，比如存进密码管理器：它不在备份里，没有它备份就解不开"
   else
@@ -2530,6 +2610,7 @@ main() {
   renew_identity
   pull_images
   start
+  schedule_backup
   remove_old_images
   local status=0
   selfcheck || status=$?

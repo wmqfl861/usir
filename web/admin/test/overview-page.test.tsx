@@ -506,7 +506,7 @@ describe("the disk, the backups and the certificates", () => {
     expect(certificate).not.toContain(T.expires(HERE, formatTime(day + 1)));
     expect(certificate).toContain(T.certificateCommand);
     expect(backup).toContain(`${T.backupLate} ${T.backup(formatTime(day))}`);
-    for (const text of [T.backupCommand, T.backupCron, T.backupHint]) {
+    for (const text of [T.backupCommand, T.backupDailyCommand, T.backupHint]) {
       expect(backup).toContain(text);
     }
     // And the list further down does not say that this one will renew itself.

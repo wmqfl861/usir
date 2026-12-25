@@ -92,6 +92,8 @@ Only the first installation needs this. When you upgrade later, the release that
 | `--smtp-host HOST` | The mail server that sends email codes, with `--smtp-port`, `--smtp-security` (`starttls` or `tls`), `--smtp-user`, `--smtp-password-file` and `--mail-from`. Without it there is no sign-up by email; if Google and Apple below are not turned on either, only with a key identity. Keep the password in a file, not on the command line |
 | `--no-smtp` | Removes the mail server set before |
 | `--operator-email EMAIL` | The server writes to this address when a security update is missing, when there are new reports, and when the disk is filling up, a backup is overdue or a certificate was not renewed, see [Hearing of new versions](#updates), [Hearing of new reports](#report-emails) and [Disk, backups and certificates](#condition). At the end of the installation it gets one email to try it. It needs a mail server |
+| `--backup-daily HH:MM` | Make a backup every day at this time, in the server's time zone; none by default, see [Backups](#backup) |
+| `--backup-keep N` | How many of the daily backups to keep, 7 by default |
 | `--update-check no` | Do not look for new versions; `yes` by default |
 | `--directory-url URL` | The community directory. Only with it can people search for communities in the app and list their own, see [Not there yet](#not-yet). The console's page Communities says whether the directory took the listed ones |
 | `--google-client-ids app` | People can sign up with a Google account; you need not register anything with Google. The server has to reach Google, which it usually cannot from mainland China |
@@ -404,11 +406,13 @@ The server keeps running. Each run makes one encrypted file with everything need
 
 **Right after installing, store a copy of the backup key somewhere else**, in a password manager for example. It is `/opt/usir/secrets/backup_key`; it is not in the backups, and nobody can open them without it. Anyone who has both a backup and this key can read everything on the server, so keep the two apart.
 
-To back up every day, put one line in `/etc/cron.d/usir-backup`:
+To back up every day, run this with the time that suits you. The backups go to `/opt/usir/backups`, and the newest 7 are kept:
 
+```sh
+sudo usir-admin upgrade --backup-daily 03:30
 ```
-30 3 * * * root /opt/usir/bin/backup --keep 7 >>/var/log/usir-backup.log
-```
+
+The time is in the server's time zone, which `timedatectl` shows. On many cloud servers it is UTC.
 
 ### Restoring from a backup {#restore}
 
@@ -426,7 +430,7 @@ Afterwards, look at the console's page Overview. For the communities that were b
 
 Whatever else you did in the console after the backup has to be done again too: accounts that you suspended can write again, servers that you blocked can connect again, files that you quarantined or deleted can be opened again, and messages that you deleted can be read again.
 
-On another machine, write the line for the daily backup again: it is not part of the backup.
+The daily backup moves with the server: on another machine there is nothing to set up again.
 
 ### The database or a backup got into other hands {#leak}
 
@@ -446,7 +450,7 @@ If someone got into the server itself, do not use that machine any more, because
 cd /opt/usir && docker compose down
 ```
 
-Then delete `/opt/usir` and `/usr/local/bin/usir-admin`. The images still take about 2 GB; if nothing else on the machine uses Docker, `docker system prune -a` removes them. Make a [backup](#backup) first and store it and the backup key elsewhere: without one, the accounts and communities on the server cannot be brought back.
+If you set up a daily backup, also run `sudo systemctl disable --now usir-backup.timer && sudo rm /etc/systemd/system/usir-backup.*`. Then delete `/opt/usir` and `/usr/local/bin/usir-admin`. The images still take about 2 GB; if nothing else on the machine uses Docker, `docker system prune -a` removes them. Make a [backup](#backup) first and store it and the backup key elsewhere: without one, the accounts and communities on the server cannot be brought back.
 
 ## No IP addresses kept {#ip}
 

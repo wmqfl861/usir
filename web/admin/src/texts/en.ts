@@ -785,8 +785,8 @@ export const CONDITION_TEXT = {
   backupWhy: "If the server breaks or data is deleted by mistake, only a backup brings it back.",
   backupRun: "Run this on the server to make one. If it cannot, it says why:",
   backupCommand: "sudo /opt/usir/bin/backup --keep 7",
-  backupDaily: "To make one every day, create the file /etc/cron.d/usir-backup with this line:",
-  backupCron: "30 3 * * * root /opt/usir/bin/backup --keep 7 >>/var/log/usir-backup.log",
+  backupDaily: "To make one every day, run this with the time that suits you, in the server's time zone:",
+  backupDailyCommand: "sudo usir-admin upgrade --backup-daily 03:30",
   backupHint:
     "The backups are in /opt/usir/backups on the server itself, so copy them to another machine, too. If you back up in another way, such as with snapshots of your provider, set governance.backup_days to 0 on the “Settings” page to hear no more about backups.",
 } as const;

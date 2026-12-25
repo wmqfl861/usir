@@ -1272,6 +1272,36 @@ def certificate(left_days: int) -> condition.Certificate:
     return condition.Certificate(now - (90 - left_days) * day, now + left_days * day)
 
 
+@pytest.mark.parametrize(
+    ("timer", "result", "says", "does"),
+    [
+        ("active", "success", "通过  每天 03:30 自动备份\n", ""),
+        ("inactive", "success", "注意  每天 03:30 的自动备份停着\n", "systemctl enable --now"),
+        ("", "", "注意  每天 03:30 的自动备份停着\n", "systemctl enable --now"),
+        ("active", "exit-code", "注意  每天 03:30 自动备份，上一次没有做成\n", "journalctl -u"),
+    ],
+)
+def test_a_daily_backup_that_stopped_or_failed_is_a_note(
+    sc: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    failures: list[str],
+    capsys: pytest.CaptureFixture[str],
+    timer: str,
+    result: str,
+    says: str,
+    does: str,
+) -> None:
+    sc.backup_check()
+    assert capsys.readouterr().out == ""  # nobody asked for one
+    monkeypatch.setattr(sc, "BACKUP_DAILY", "03:30")
+    monkeypatch.setattr(sc, "BACKUP_TIMER", timer)
+    monkeypatch.setattr(sc, "BACKUP_RESULT", result)
+    sc.backup_check()
+    out = capsys.readouterr().out
+    assert out.startswith(says) and does in out and out.count("\n") == (2 if does else 1)
+    assert failures == []
+
+
 def test_the_room_on_the_disk_and_the_days_of_the_certificates(
     sc: ModuleType,
     watched: dict[str, condition.Certificate],

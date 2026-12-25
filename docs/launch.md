@@ -115,6 +115,7 @@ sudo bash install.sh --domain example.org --site-domain www.example.org \
   --directory-domain directory.example.org --push-domain push.example.org \
   --smtp-host smtp.example.net --smtp-user codes@example.org --smtp-password-file smtp-password \
   --mail-from "U社 <codes@example.org>" --operator-email operator@example.org \
+  --backup-daily 03:30 \
   --sms-url https://sms.example.net/send --sms-token-file sms-token --sms-signature "报备过的签名" \
   --google-client-ids "<网页的 ID>" --site-google-client-id "<网页的 ID>" \
   --apple-client-ids "org.usir.app,<Services ID>" --site-apple-client-id "<Services ID>" \
@@ -130,8 +131,8 @@ sudo bash install.sh --domain example.org --site-domain www.example.org \
 项目方。
 
 1. 用打印的链接登录后台，15 分钟内有效，只能用一次。一起管理的每个人各签发一个：`usir-admin link --name wang`。名字只能用小写字母、数字和 `_`、`.`、`-`，会写进治理日志，每次登录和退出也记在里面。管理的人都有固定的公网地址的，运行 `sudo usir-admin upgrade --admin-from <地址>`，后台只让这些地址打开（[部署说明](../server/deploy/README.md#网页后台)的“网页后台”）。
-2. 把 `/opt/usir/secrets/backup_key` 存进密码管理器，然后每天自动备份一次，并复制到另一台机器上（[备份](../server/deploy/README.md#备份)）。隐私说明写着官方服务器的备份最多留 30 天，复制出去的也算，两边都要自动删掉旧的。升级前自动做的那些不用管：每天的备份做好以后，会把其中满 29 天的删掉。
-3. 趁还没有用户，搬一次家：做一次备份，停下这一台，四个域名改指到另一台新机器，在那里从备份恢复（[从备份恢复](../server/deploy/README.md#从备份恢复)）。原来那台不要再启动，每天自动做的备份在新机器上再设一次。没有恢复过的备份，不算有备份。
+2. 把 `/opt/usir/secrets/backup_key` 存进密码管理器。上一步的 `--backup-daily 03:30` 已经让服务器每天自动备份，只留最新的 7 个；还要让它们每天自动复制到另一台机器上（[备份](../server/deploy/README.md#备份)）。隐私说明写着官方服务器的备份最多留 30 天，复制出去的也算，那边也要自动删掉旧的。升级前自动做的那些不用管：每天的备份做好以后，会把其中满 29 天的删掉。
+3. 趁还没有用户，搬一次家：做一次备份，停下这一台，四个域名改指到另一台新机器，在那里从备份恢复（[从备份恢复](../server/deploy/README.md#从备份恢复)）。原来那台不要再启动。每天的自动备份跟着搬过去，不用再设；复制到别处的那一半要在新机器上重新安排。没有恢复过的备份，不算有备份。
 4. 在后台的目录部分看一遍分类，再填上要先审核的关键词：一次可以粘贴很多个，每行一个。初始的名单 WP10 备好了，填的时候给你。它不放进仓库，因为看得到名单的人就绕得过去。命中的社群在“待审核”里等着，批准一次，内容不改就不再问。
 5. 确认各项上限（R19-06）。
 
@@ -144,7 +145,7 @@ WP9、WP1、WP10 和集成值守改，项目方签名、升级。**在任何人�
 - 先做安卓的三把密钥，照[发布 App](../app/release/README.md#第一次项目方要做的)：签安装包的和上传到 Google Play 用的，放进 GitHub 的受保护环境，只有发布的流水线用得到；签版本清单的留在项目方自己的电脑上。都另存一份（见最后的表）。
 - 常量：`push_vapid_public_key`（安装脚本打印的），`android_release_key`（给安卓的版本清单签名的公钥），`android_cert_sha256`（安装包的证书指纹，商店和官网的签名不同就两个都写），`apple_team_id`，还有 App 登录时报给两家的 `google_web_client_id`（网页的 OAuth 客户端的 ID，谷歌的登录窗口和网页都用它）和 `apple_services_id`（Services ID，苹果的网页用它）。
 - 官网的自建说明里“还没有的功能”改掉推送网关和社群目录两条，社群目录的选项写明默认就用官方的（WP10）。安装脚本不用改：第 1 步填好服务器名以后，自建服务器就默认连官方的目录。
-- `python3 tools/gen_constants.py --release` 通过，再加一版服务器，照第 2 步签名，在官方服务器上运行 `sudo usir-admin upgrade`。
+- `python3 tools/gen_constants.py --release` 通过，再加一版服务器，照第 2 步签名，在官方服务器上运行 `sudo usir-admin upgrade`。这一版的说明（`server/deploy/RELEASES.md`）里写上：从这一版起，没有设置过社群目录的服务器都连官方的，不用的给 `--directory-url ""`。
 
 做完的样子：`https://www.example.org/.well-known/assetlinks.json` 和 `https://www.example.org/.well-known/apple-app-site-association` 打得开，升级结束时不再有“App 里写的……”的提示。
 
