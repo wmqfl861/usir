@@ -745,6 +745,7 @@ fn nothing_in_a_found_chat_is_from_the_future() {
             content: json!({ "v": 1 }),
             encryption: EventEncryption::Plain,
             replaces: None,
+            sent_as: None,
         })
     };
     let now = world.clock.now();

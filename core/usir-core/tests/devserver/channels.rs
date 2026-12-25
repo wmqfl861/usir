@@ -11,7 +11,7 @@ use usir_testkit::block_on;
 use usir_types::archive::{MessageRecord, Window};
 use usir_types::clock::timeout;
 use usir_types::matrix::codes::KEY_RULE_MISSING;
-use usir_types::{Archive, ConversationId, ErrorKind, EventId, MatrixGateway, RoomId};
+use usir_types::{Archive, ConversationId, ErrorKind, EventId, MatrixGateway, MessageId, RoomId};
 
 use super::account::Phone;
 use super::apps::{STEP, eventually};
@@ -24,13 +24,8 @@ const A_SYNC: usize = 50;
 /// How many of them the first one of a new phone does.
 const FIRST_SYNC: usize = usir_matrix::FEW_EVENTS as usize;
 
-fn text(body: &str) -> Value {
+pub(super) fn text(body: &str) -> Value {
     json!({ "msgtype": "m.text", "body": body })
-}
-
-/// `body` as the message number `seq` of its sender's phone.
-pub(super) fn numbered(body: &str, seq: u64) -> Value {
-    json!({ "msgtype": "m.text", "body": body, "org.usir.number": { "v": 1, "epoch": 1, "seq": seq } })
 }
 
 /// What `message` says, and what this phone thinks of that; "…" for a gap.
@@ -71,8 +66,49 @@ impl App {
         find.await.unwrap().expect("the channel has a room")
     }
 
-    /// Sends a message, once this phone knows the channel and who gets it.
+    /// Writes a message, once this phone knows the channel. It goes out by
+    /// itself.
+    async fn submits(&self, room: &RoomId, content: Value) -> MessageId {
+        let says = async {
+            loop {
+                let content = content.clone();
+                let says = self
+                    .online
+                    .with(|modules| async move { modules.channels.send(room, content).await });
+                match says.await {
+                    Err(e) if e.kind == ErrorKind::NotFound => SystemClock.sleep(Duration::from_millis(100)).await,
+                    said => return said.expect("this phone takes the message"),
+                }
+            }
+        };
+        let said = timeout(&SystemClock, STEP, says).await;
+        said.expect("this phone knows the channel")
+    }
+
+    /// Waits until the server has the message, and gives its event.
+    async fn has_sent(&self, room: &RoomId, message: &MessageId) -> EventId {
+        let (archive, conversation) = (self.archive(), ConversationId::of_channel(room));
+        let sent = async {
+            loop {
+                let message = archive.message(&conversation, message).await.unwrap();
+                if let Some(event) = message.expect("it stays").event_id {
+                    return event;
+                }
+                SystemClock.sleep(Duration::from_millis(100)).await;
+            }
+        };
+        let sent = timeout(&SystemClock, STEP, sent).await;
+        sent.expect("the message goes out")
+    }
+
     pub(super) async fn writes(&self, room: &RoomId, content: Value) -> EventId {
+        let message = self.submits(room, content).await;
+        self.has_sent(room, &message).await
+    }
+
+    /// Has the server take a message for a channel or a private chat, and not
+    /// the app, once this phone knows the room and who gets it.
+    pub(super) async fn posts(&self, room: &RoomId, content: Value) -> EventId {
         let matrix = self.matrix();
         let sends = async {
             loop {
@@ -80,12 +116,12 @@ impl App {
                     Err(e) if e.kind == ErrorKind::NotFound || e.code == KEY_RULE_MISSING => {
                         SystemClock.sleep(Duration::from_millis(100)).await;
                     }
-                    sent => return sent.expect("the message goes out"),
+                    sent => return sent.expect("the server takes the message"),
                 }
             }
         };
         let sent = timeout(&SystemClock, STEP, sends).await;
-        sent.expect("this phone knows the channel")
+        sent.expect("this phone knows the room")
     }
 
     async fn messages(&self, room: &RoomId) -> Vec<MessageRecord> {
@@ -232,9 +268,9 @@ fn an_open_channel_is_all_there_on_a_new_phone() {
         let numbers: Vec<String> = (1..=A_SYNC + 4).map(|number| number.to_string()).collect();
         let mut last = None;
         for number in &numbers {
-            last = Some(alice.writes(room, text(number)).await);
+            last = Some(alice.submits(room, text(number)).await);
         }
-        let last = last.unwrap();
+        let last = alice.has_sent(room, &last.unwrap()).await;
         arrives(&second, &token, room, &last).await;
         let bob = App::open(&bobs).await;
         let mut all: Vec<&str> = numbers.iter().map(String::as_str).collect();
@@ -276,7 +312,7 @@ fn an_encrypted_channel_says_whose_its_messages_are() {
         let community = alice.create_community(JoinMode::Approval).await;
         alice.has_community(&community, Role::Owner).await;
         let room = &alice.general(&community).await;
-        alice.writes(room, numbered("before", 1)).await;
+        alice.writes(room, text("before")).await;
         bob.apply(&community).await;
         alice.approve(&community, &bob.user()).await;
         bob.has_community(&community, Role::Member).await;
@@ -284,7 +320,7 @@ fn an_encrypted_channel_says_whose_its_messages_are() {
         assert_eq!(bob.fetches_all_older(room).await, Start::Beginning);
         bob.comes_to(room, &["before, HandedOver"], 0).await;
 
-        let after = alice.writes(room, numbered("after", 2)).await;
+        let after = alice.writes(room, text("after")).await;
         bob.comes_to(room, &["before, HandedOver", "after"], 1).await;
 
         // The server sends it around once more, and says that it is gone.
@@ -296,12 +332,58 @@ fn an_encrypted_channel_says_whose_its_messages_are() {
         let copy = first.dev.put_json(&path, &token, &sent["content"]).await.unwrap();
         let copy = EventId::new(copy["event_id"].as_str().unwrap());
         alice.matrix().redact(room, &after).await.unwrap();
-        alice.writes(room, numbered("last", 3)).await;
+        alice.writes(room, text("last")).await;
         bob.comes_to(room, &["before, HandedOver", "after", "last"], 2).await;
         alice.comes_to(room, &["before", "after", "last"], 0).await;
         let copy = bob.matrix().event(room, &copy).await.unwrap();
         assert_eq!(copy.content["body"], "after");
         assert!(is_copy(&*bob.archive(), &copy).await.unwrap());
+    });
+}
+
+/// The app is closed at any moment while the messages go out, and goes on with
+/// them when it is opened again. The server has each of them once.
+#[test]
+fn what_was_written_goes_once_although_the_app_is_closed() {
+    block_on(async {
+        let server = Arc::new(SynapseHarness::new().await);
+        let (alices, bobs) = (Phone::new(&server), Phone::new(&server));
+        let (mut alice, bob) = tokio::join!(
+            App::of_new_account(&alices, &server),
+            App::of_new_account(&bobs, &server)
+        );
+        let community = alice.create_community(JoinMode::Approval).await;
+        alice.has_community(&community, Role::Owner).await;
+        let room = &alice.general(&community).await;
+        bob.apply(&community).await;
+        alice.approve(&community, &bob.user()).await;
+        bob.has_community(&community, Role::Member).await;
+        // Nothing is new to him that is from before he came into the channel.
+        eventually("Bob does not get into the channel", async || {
+            start(&*bob.archive(), room).await.unwrap().is_some()
+        })
+        .await;
+
+        let all = ["one", "two", "three", "four", "five", "six", "seven", "eight"];
+        for (body, moment) in all.into_iter().zip(0..) {
+            alice.submits(room, text(body)).await;
+            SystemClock.sleep(Duration::from_millis(10 * moment)).await;
+            drop(alice);
+            alice = App::open(&alices).await;
+        }
+        bob.comes_to(room, &all, 8).await;
+        alice.comes_to(room, &all, 0).await;
+
+        let messages = bob.messages(room).await;
+        let number = async |message: &MessageRecord| {
+            let event = message.event_id.as_ref().unwrap();
+            let event = bob.matrix().event(room, event).await.unwrap();
+            let number = &event.content["org.usir.number"];
+            (number["epoch"].as_u64().unwrap(), number["seq"].as_u64().unwrap())
+        };
+        let (epoch, first) = number(&messages[0]).await;
+        assert_eq!(first, 1);
+        assert_eq!(number(&messages[7]).await, (epoch, 8));
     });
 }
 

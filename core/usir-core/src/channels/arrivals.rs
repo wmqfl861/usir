@@ -122,6 +122,7 @@ impl Inner {
             && !KeptCommunity::is_there(&*self.archive, space).await?
         {
             self.archive.commit(self.without(room).await?).await?;
+            self.queue.forget(room);
             return Ok(());
         }
         if self.archive.unread(&id).await? == 0 {
@@ -179,16 +180,40 @@ impl Work<'_> {
         let gap = stretch.gap.filter(|_| cut.is_none() && !is_connected);
         let mut gap = gap.map(|gap| (MessageId::new(format!("gap/{gap}")), gap.clone()));
 
-        // Two gaps with nothing between them are one.
-        let mut last = self.last().await?;
-        if let Some((_, later)) = &gap
-            && known.iter().all(Option::is_none)
+        // What the user has sent stays behind what comes, for as long as it
+        // is not among that.
+        let (mut last, tail) = self.tail().await?;
+        if gap.is_some() {
+            self.inner.queue.has_gap(self.room);
+        }
+
+        // Two gaps with nothing between them are one, and what was missing may
+        // all have come now.
+        if known.iter().all(Option::is_none)
             && let Some(other) = &last
             && let Some(earlier) = other.marks().gap
-            && let Some(both) = self.inner.matrix.join_gaps(&earlier, later)
         {
-            gap = Some((other.id.clone(), both));
-            last = self.ahead_of(&other.id).await?;
+            let nothing_had_come = earlier == TimelineGap::whole_timeline();
+            let is_all_here = match cut {
+                Some(_) => nothing_had_come,
+                None => stretch.gap.is_none() && events.iter().any(|event| is_creation(event)),
+            };
+            let both = gap
+                .as_ref()
+                .and_then(|(_, later)| self.inner.matrix.join_gaps(&earlier, later));
+            if is_all_here || both.is_some() {
+                if both.is_none() {
+                    self.delete(&other.id);
+                }
+                gap = both.map(|both| (other.id.clone(), both));
+                last = self.ahead_of(&other.id).await?;
+                if nothing_had_come {
+                    // The user has written something before the first sync came.
+                    // What that brings is as new to them as it would be
+                    // otherwise.
+                    self.about.read = None;
+                }
+            }
         }
 
         let now = self.inner.clock.now();
@@ -207,7 +232,9 @@ impl Work<'_> {
             is_gap: false,
         }));
         let last_place = last.as_ref().map(|last| last.timestamp);
-        let places = self.lay_out(&entries, last_place, Next::Nothing).await?;
+        // The user has not seen any of them.
+        let after = last_place.max(self.about.read);
+        let places = self.lay_out(&entries, after, Next::Nothing).await?;
         let of_events = &places[usize::from(gap.is_some())..];
 
         let first_place = places.first().copied().or(last_place).unwrap_or(now);
@@ -230,6 +257,11 @@ impl Work<'_> {
             self.about.read = Some(had.unwrap_or(came));
         }
 
+        let last_message = events.iter().zip(of_events).rfind(|(event, _)| is_message(event));
+        let last_message = last_message.map(|(_, place)| *place);
+        if let Some(behind) = last_message.or(gap.as_ref().map(|_| first_place)) {
+            self.put_behind(behind, tail);
+        }
         if let Some((id, gap)) = gap {
             self.put_gap(id, &gap, first_place);
         } else if last.is_none() {

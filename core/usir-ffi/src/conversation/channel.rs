@@ -273,7 +273,8 @@ pub(crate) struct Messages {
     known: Arc<Known>,
     /// As of the last look.
     may: Arc<Mutex<May>>,
-    /// How far the own messages are that the server has not confirmed.
+    /// How far the own messages are that the server has not confirmed, as far
+    /// as the page has heard of it.
     outgoing: Arc<Mutex<HashMap<MessageId, OutgoingState>>>,
     quoted: Arc<Mutex<Elsewhere>>,
     phone: Phone,
@@ -625,19 +626,17 @@ impl Messages {
 
     /// How far a message of this account is.
     fn sending(&self, record: &MessageRecord) -> SendState {
-        let waits = |reason| SendState::Waiting { reason };
         if record.event_id.is_some() {
             return SendState::Sent;
         }
-        match lock(&self.outgoing).get(&record.id) {
-            Some(OutgoingState::Sending) => SendState::Sending,
-            Some(OutgoingState::Waiting) => waits(WaitReason::Network),
-            Some(OutgoingState::FromBackup) => waits(WaitReason::FromBackup),
-            Some(OutgoingState::Failed(error)) => SendState::Failed { error: error.clone() },
-            // The archive says so in a moment.
-            None if self.channels().is_ok() => SendState::Sent,
-            None => waits(WaitReason::Network),
-        }
+        let Ok(channels) = self.channels() else {
+            // The next login goes on with it.
+            return send_state(Some(OutgoingState::Waiting));
+        };
+        // As the page has heard: only of what is new after that it hears
+        // again. What it has not heard of has just come, or has gone.
+        let heard = lock(&self.outgoing).get(&record.id).cloned();
+        send_state(heard.or_else(|| channels.state_of(&self.place.room, record)))
     }
 
     /// How messages show, but for what they quote.
@@ -1007,6 +1006,18 @@ fn state(
             mentions: None,
         }),
         other_accounts: Vec::new(),
+    }
+}
+
+/// How the page says how far an own message is; `None` when the server has it.
+fn send_state(state: Option<OutgoingState>) -> SendState {
+    let waits = |reason| SendState::Waiting { reason };
+    match state {
+        None => SendState::Sent,
+        Some(OutgoingState::Sending) => SendState::Sending,
+        Some(OutgoingState::Waiting) => waits(WaitReason::Network),
+        Some(OutgoingState::FromBackup) => waits(WaitReason::FromBackup),
+        Some(OutgoingState::Failed(error)) => SendState::Failed { error },
     }
 }
 

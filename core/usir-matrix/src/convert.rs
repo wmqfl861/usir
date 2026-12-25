@@ -27,7 +27,9 @@ use serde::Deserialize;
 use serde::de::IgnoredAny;
 use serde_json::{Value, json};
 use usir_types::matrix::{EventEncryption, ReplacedState, RoomEvent, SyncItem, ToDeviceEvent, is_plain_to_device_type};
-use usir_types::{DeviceId, DeviceKey, EventId, MasterKey, Result, RoomId, RoomKeyId, Timestamp, UserId, UsirError};
+use usir_types::{
+    DeviceId, DeviceKey, EventId, MasterKey, MessageId, Result, RoomId, RoomKeyId, Timestamp, UserId, UsirError,
+};
 
 use crate::history::Gap;
 
@@ -270,7 +272,7 @@ pub(crate) fn decrypted(room_id: &OwnedRoomId, info: &EncryptionInfo, senders: &
 }
 
 /// `event`, which could not be decrypted, as the server gave it: what the SDK
-/// needs of that to decrypt it.
+/// needs of that to decrypt it, and what it takes over from there.
 pub(crate) fn sealed(event: &RoomEvent) -> Result<Raw<OriginalSyncRoomEncryptedEvent>> {
     let json = json!({
         "type": event.event_type,
@@ -278,6 +280,7 @@ pub(crate) fn sealed(event: &RoomEvent) -> Result<Raw<OriginalSyncRoomEncryptedE
         "sender": event.sender,
         "origin_server_ts": event.origin_server_ts.as_millis(),
         "content": event.content,
+        "unsigned": { "transaction_id": event.sent_as },
     });
     let raw = Raw::new(&json).map_err(|e| UsirError::invalid_input(format!("an encrypted event: {e}")))?;
     Ok(raw.cast_unchecked())
@@ -325,6 +328,7 @@ fn event_fields(room_id: RoomId, json: &Value, encryption: EventEncryption) -> O
             .unwrap_or(Value::Object(Default::default())),
         encryption,
         replaces: state_key.and_then(|_| replaced(json)),
+        sent_as: json["unsigned"]["transaction_id"].as_str().map(MessageId::new),
     })
 }
 
@@ -865,6 +869,22 @@ mod tests {
             let event = TimelineEvent::from_plaintext(raw(event));
             let got = room_event(&room, &event, &Senders::default()).expect("readable");
             assert_eq!(got.origin_server_ts, taken);
+        }
+    }
+
+    #[test]
+    fn own_messages_keep_the_id_they_were_sent_under() {
+        for (unsigned, id) in [
+            (json!({ "age": 1, "transaction_id": "m1" }), Some("m1")),
+            (json!({ "age": 1 }), None),
+        ] {
+            let mut json = sent("$own", "m.room.encrypted", None);
+            json["unsigned"] = unsigned;
+            let event = event_fields(RoomId::new("!r"), &json, EventEncryption::UnableToDecrypt).expect("an event");
+            assert_eq!(event.sent_as, id.map(MessageId::new));
+            // The same when it is tried once more.
+            let again: Value = sealed(&event).expect("JSON").deserialize_as_unchecked().expect("JSON");
+            assert_eq!(again["unsigned"]["transaction_id"].as_str(), id);
         }
     }
 

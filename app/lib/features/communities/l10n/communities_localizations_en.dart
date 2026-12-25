@@ -1056,6 +1056,10 @@ class CommunitiesLocalizationsEn extends CommunitiesLocalizations {
       'You cannot do this now. You may no longer be in this community, or what you may do there has changed.';
 
   @override
+  String get communitiesErrorMayBeSent =>
+      'The server did not answer last time, so the message may already be in the channel. If you send it again, others may see it twice.';
+
+  @override
   String get communitiesLimitMembers =>
       'The community is full. Somebody has to leave before you can join.';
 

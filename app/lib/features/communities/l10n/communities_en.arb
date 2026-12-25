@@ -271,6 +271,7 @@
   "communitiesErrorBlocked": "Your server blocked this community, so you can neither see nor join it.",
   "communitiesErrorForbidden": "You cannot do this now. The way people join may have changed, or the community banned you.",
   "communitiesErrorNotAllowed": "You cannot do this now. You may no longer be in this community, or what you may do there has changed.",
+  "communitiesErrorMayBeSent": "The server did not answer last time, so the message may already be in the channel. If you send it again, others may see it twice.",
   "communitiesLimitMembers": "The community is full. Somebody has to leave before you can join.",
   "communitiesLimitMembersMax": "The community is full: it can have {max} members. Somebody has to leave before you can join.",
   "communitiesLimitJoined": "Your account is in as many communities as its server allows. Leave one first.",

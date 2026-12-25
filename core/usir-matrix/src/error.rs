@@ -12,6 +12,7 @@
 use matrix_sdk::ruma::api::error::{ErrorBody, ErrorKind as RumaErrorKind, RetryAfter};
 use matrix_sdk::{Error, HttpError};
 use serde_json::{Map, Value};
+use usir_types::error::codes;
 use usir_types::matrix::codes as matrix_codes;
 use usir_types::{ErrorKind, UsirError};
 
@@ -25,6 +26,10 @@ pub(crate) fn sdk(step: &str, err: Error) -> UsirError {
     match err {
         Error::Http(http) => http_error(step, &http),
         Error::AuthenticationRequired => UsirError::no_session(),
+        // As the server says it, which the SDK does not ask then.
+        Error::WrongRoomState(state) => {
+            UsirError::new(ErrorKind::Forbidden, codes::M_FORBIDDEN, format!("{step}: {state}"))
+        }
         other => UsirError::internal(format!("{step}: {other}")),
     }
 }

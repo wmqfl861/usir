@@ -2478,6 +2478,7 @@ fn membership_event(c: &Community, member: &UserId, sender: &UserId, membership:
         content: json!({ "membership": membership }),
         encryption: EventEncryption::Plain,
         replaces: None,
+        sent_as: None,
     })
 }
 
@@ -2568,6 +2569,7 @@ fn undone(c: &Community, member: &UserId, sender: &UserId, limit: &str, max: u32
         }),
         encryption: EventEncryption::Plain,
         replaces: None,
+        sent_as: None,
     })
 }
 
@@ -4462,6 +4464,7 @@ fn ban_of(c: &Community, applicant: &UserId, sender: &str, event_id: &str, ts: T
         content: json!({ "membership": "ban", "reason": "发广告" }),
         encryption: EventEncryption::Plain,
         replaces: None,
+        sent_as: None,
     })
 }
 

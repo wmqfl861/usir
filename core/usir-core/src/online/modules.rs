@@ -12,7 +12,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use futures::FutureExt;
 use futures::future::BoxFuture;
-use tokio::sync::{Notify, watch};
+use tokio::sync::{Notify, OwnedRwLockWriteGuard, watch};
 use tokio::task::{JoinHandle, JoinSet};
 use usir_community::{DirectContacts, Registered as Known};
 use usir_dm::delivery::DeliveryConfig;
@@ -44,7 +44,8 @@ use crate::account::{Login, Phase, State};
 use crate::channels::{Channels, Parts};
 
 /// How long the direct chats have to say goodbye to the phones that they are
-/// connected to.
+/// connected to, and before that the server to answer for the messages of the
+/// channels that are under way.
 const GOODBYE: Duration = Duration::from_secs(2);
 
 /// How long until the direct chats are read again, when that did not work.
@@ -264,7 +265,9 @@ impl AtWork {
             archive: archive.clone(),
             people: Arc::new(communities.clone()),
             clock: clock.clone(),
+            rng: rng.clone(),
             server: server_info.clone(),
+            suspended,
         };
         let channels = Channels::new(channels, user_id.clone(), login.device_id.clone());
 
@@ -292,7 +295,7 @@ impl AtWork {
             }
         });
         others.spawn({
-            let driver = channels::Driver::new(channels.clone(), &login, work);
+            let driver = channels::Driver::new(channels.clone(), &login, contact.subscribe(), work);
             let turn = turn.clone();
             async move {
                 if turn.comes().await {
@@ -484,6 +487,14 @@ impl AtWork {
             self.to_channels.settled().await;
             self.to_chats.settled().await;
         }
+    }
+
+    /// Has no message of a channel go out any more, for as long as the caller
+    /// keeps what this gives, and waits a moment for the answers to those that
+    /// have gone.
+    pub(super) async fn stop_sending(&self) -> Option<OwnedRwLockWriteGuard<()>> {
+        let stopped = self.modules.channels.stop_sending();
+        timeout(&*self.clock, GOODBYE, stopped).await.ok()
     }
 
     /// Ends all of them. What they are in the middle of goes on with the next
