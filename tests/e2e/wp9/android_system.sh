@@ -135,14 +135,21 @@ is_stopped() {
   fi
 }
 
-# From the home screen: opened from the app, the list shows the app itself, still
-# running, and not the picture that the system keeps of it.
+# recent_apps <green|nothing>: opens the list, in which the app shows this. From the home
+# screen: opened from the app, the list shows the app itself, still running, and not the
+# picture that the system keeps of it.
 recent_apps() {
   shell 'input keyevent HOME'
   until_true 20 not_in_front "$package/" || fail 'the home screen does not open'
   sleep 2
   shell 'input keyevent APP_SWITCH'
-  until_true 20 lists_app || fail 'the app is not in the list of recent apps'
+  if [ "$1" = green ] || [ "$api" -ge 26 ]; then
+    until_true 20 lists_app || fail 'the app is not in the list of recent apps'
+  else
+    # On Android 7 the app leaves the list while it hides there (SystemChannel.kt).
+    until_true 20 in_front com.android.systemui/ || fail 'the list of recent apps does not open'
+    sleep 2
+  fi
   sleep 1
 }
 # Android 11 shows no names there, only what can be done with the app that was
@@ -245,12 +252,12 @@ do_step() {
       ;;
     see-green-in-recent-apps)
       until_true 10 is_green || fail "the screen is $(middle)"
-      recent_apps
+      recent_apps green
       # On an emulator with Android 8 the picture of the app is often black there.
       shows_green || [ "$api" -lt 28 ] || fail 'the list of recent apps does not show the app'
       ;;
     see-nothing-in-recent-apps)
-      recent_apps
+      recent_apps nothing
       ! shows_green || fail 'the list of recent apps shows the app'
       ;;
     see-screen-stays-on) until_true 10 stays_on || fail 'the screen goes off' ;;

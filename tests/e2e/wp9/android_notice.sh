@@ -90,8 +90,8 @@ for versions in notices.values():
         print("|".join(version.get(name, "") for name in ["title", "subText", "text", "number"]))
 ' "$1" | LC_ALL=C sort
 }
-# number <number>: how `notices` has it. Android 8 does not tell.
-number() { [ "$api" -lt 30 ] || echo "$1"; }
+# number <number>: how `notices` has it. Android 9 and older do not tell.
+number() { [ "$api" -lt 29 ] || echo "$1"; }
 # say <private|public> <line>...: whether they say just this.
 say() { [ "$(notices "$1")" = "$(printf '%s\n' "${@:2}" | LC_ALL=C sort)" ]; }
 leave() {
@@ -169,8 +169,9 @@ finds_phone_at() {
   until_true 20 has_ended || fail 'the app does not end'
   stand_in "--es address https://ntfy.sh/$1"
 }
-# The one that asks for the address again (Registrar.kt), if it is there.
-runs_daily_job() { grep -q 'Running job' <<<"$(shell "cmd jobscheduler run -f $package 1" 2>&1)"; }
+# runs_job <its number in Registrar.kt>: has the system do it now, if it is there.
+runs_job() { grep -q 'Running job' <<<"$(shell "cmd jobscheduler run -f $package $1" 2>&1)"; }
+runs_daily_job() { runs_job 1; }
 
 log_in false
 finds_phone_at first
@@ -189,8 +190,11 @@ gets_registered 30 second 'after the homeserver had forgotten it'
 
 to_homeserver -X POST "http://127.0.0.1:$port/test/fail?times=1" >/dev/null
 finds_phone_at third
-# The system tries again when it likes to, after 30 seconds at the earliest.
-gets_registered 240 third 'although the homeserver failed at first'
+# The system tries again when it likes to: after 30 seconds at the earliest, and only after
+# some minutes while the phone is short of memory. Here it does so at once.
+tries_again() { runs_job 2 && until_true 5 is_registered_at third; }
+until_true 60 tries_again || connection_fails "not registered although the homeserver failed at first, but: $(registered)"
+echo 'registered although the homeserver failed at first'
 grep -q strangers "$homeserver_log" && fail 'any app can say where pushes find the phone'
 
 stand_in '--ez withdraw true'
