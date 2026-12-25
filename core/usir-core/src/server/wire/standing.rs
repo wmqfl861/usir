@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! What the operator has done to the account or to a community of it, as
-//! `client-governance.yaml` has it.
+//! What the operator has done to the account, or to a community or a message
+//! of it, as `client-governance.yaml` has it.
 
 use serde::Deserialize;
 use usir_types::server_api::ServerAddress;
-use usir_types::server_api::standing::{Closing, MAX_OPERATOR_MESSAGE, Suspension};
+use usir_types::server_api::standing::{Closing, Deletion, MAX_OPERATOR_MESSAGE, Suspension};
 use usir_types::{ReportReason, Result, Timestamp};
 
 use super::{Answer, Wire, plain};
@@ -57,6 +57,30 @@ impl Wire<Closing> for Closed {
             since: Timestamp::said_by_server(self.closure.closed_ts),
             reason: self.closure.reason,
             message: words(self.closure.message),
+        })
+    }
+}
+
+/// The answer of `getMessageDeletion`.
+#[derive(Deserialize)]
+pub(crate) struct Deleted {
+    deletion: MessageDeletion,
+}
+
+/// `MessageDeletion`.
+#[derive(Deserialize)]
+struct MessageDeletion {
+    deleted_ts: i64,
+    reason: Option<ReportReason>,
+    message: Option<String>,
+}
+
+impl Wire<Deletion> for Deleted {
+    fn check(self, _: &Answer, _: &ServerAddress) -> Result<Deletion> {
+        Ok(Deletion {
+            at: Timestamp::said_by_server(self.deletion.deleted_ts),
+            reason: self.deletion.reason,
+            message: words(self.deletion.message),
         })
     }
 }
