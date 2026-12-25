@@ -5,6 +5,8 @@
 @TestOn('linux')
 library;
 
+import 'dart:ui' show Size;
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:usir_app/core_api/generated/api/app.dart';
 import 'package:usir_app/core_api/generated/api/security.dart';
@@ -90,6 +92,11 @@ void main() {
 
   /// Opens the page on [core].
   Future<MockUsirApp> open(WidgetTester tester, MockUsirApp core) async {
+    // All of the page at once.
+    tester.view
+      ..devicePixelRatio = 1
+      ..physicalSize = const Size(400, 1600);
+    addTearDown(tester.view.reset);
     await pumpPage(tester, core, const RestorePage());
     return core;
   }
@@ -98,6 +105,7 @@ void main() {
     await open(tester, newPhoneOf());
     expect(find.text('两台手机直接传的消息'), findsOneWidget);
     expect(find.text('放得太久的消息'), findsOneWidget);
+    expect(find.text('每条消息是谁写的'), findsOneWidget);
     expect(find.text('当面核对过谁'), findsOneWidget);
     expect(find.text('隐私设置和拉黑名单'), findsOneWidget);
   });

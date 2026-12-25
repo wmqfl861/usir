@@ -186,6 +186,11 @@ class _RestorePageState extends State<RestorePage> {
               subtitle: texts.movingRestoreOldText,
             ),
             SectionRow(
+              leading: const Icon(Icons.drive_file_rename_outline),
+              title: texts.movingRestoreWho,
+              subtitle: texts.movingRestoreWhoText,
+            ),
+            SectionRow(
               leading: const Icon(Icons.how_to_reg_outlined),
               title: texts.movingRestoreContacts,
               subtitle: texts.movingRestoreContactsText,
@@ -299,25 +304,28 @@ class _Restored extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final texts = MovingLocalizations.of(context);
-    return StepPage(
-      heading: texts.movingRestored,
-      intro: texts.movingRestoredText,
-      actions: [
-        UsirButton(
-          key: const Key('restore.done'),
-          label: CommonLocalizations.of(context).commonDone,
-          onPressed: () => closePage(context, true),
-        ),
-      ],
-      children: [
-        if (report.noMessageKeys)
-          NoticeCard(
-            tone: Tone.warning,
-            title: texts.movingRestoredLocked,
-            text: texts.movingRestoredLockedText,
+    return PageResult(
+      result: true,
+      child: StepPage(
+        heading: texts.movingRestored,
+        intro: texts.movingRestoredText,
+        actions: [
+          UsirButton(
+            key: const Key('restore.done'),
+            label: CommonLocalizations.of(context).commonDone,
+            onPressed: () => closePage(context, true),
           ),
-        const _SettingsAgain(),
-      ],
+        ],
+        children: [
+          if (report.noMessageKeys)
+            NoticeCard(
+              tone: Tone.warning,
+              title: texts.movingRestoredLocked,
+              text: texts.movingRestoredLockedText,
+            ),
+          const _SettingsAgain(),
+        ],
+      ),
     );
   }
 }
