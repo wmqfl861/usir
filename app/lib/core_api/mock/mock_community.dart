@@ -1897,7 +1897,7 @@ class MockCommunity with MockOpaque implements Community {
         _ => 0,
       };
       final handle = file.outgoing ? _ownHandle : file.sender?.memberId;
-      if (handle == null || !_isThere(file)) continue;
+      if (handle == null || file.deletedByOperator || !_isThere(file)) continue;
       bytes.update(handle, (before) => before + size, ifAbsent: () => size);
     }
     final here = userId.substring(userId.indexOf(':'));

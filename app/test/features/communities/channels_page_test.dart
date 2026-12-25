@@ -17,6 +17,7 @@ import 'package:usir_app/design/design.dart';
 import 'package:usir_app/features/communities/channel_tabs.dart';
 import 'package:usir_app/features/communities/channels_page.dart';
 import 'package:usir_app/features/communities/community_page.dart';
+import 'package:usir_app/features/communities/deletion_page.dart';
 import 'package:usir_app/features/communities/member_page.dart';
 import 'package:usir_app/features/communities/outside_page.dart';
 import 'package:usir_app/features/communities/profile_page.dart';
@@ -568,6 +569,24 @@ void main() {
       ),
     );
     expect(find.text('在 general 里'), findsOneWidget);
+  });
+
+  testWidgets('leads from what the operator deleted to why', (tester) async {
+    final now = communities();
+    final general = now.inside.channels['general']!;
+    for (final id in ['gone', 'kept']) {
+      general.receive(talk.outgoing(id, id));
+    }
+    general
+      ..deleteByOperator('gone', reason: ReportReason.scam)
+      ..deleteByOperator('kept', encrypted: true, message: '收了押金就不见了。');
+    await pumpPage(tester, signedIn(now), page);
+    await tapOn(tester, key('why.gone'));
+    expect(find.byType(DeletionPage), findsOneWidget);
+    expect(find.text('诈骗'), findsOneWidget);
+    await goBack(tester);
+    await tapOn(tester, key('message.why'));
+    expect(find.text('收了押金就不见了。'), findsOneWidget);
   });
 
   testWidgets('leads to the operators from what is left of a community', (

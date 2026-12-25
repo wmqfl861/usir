@@ -63,6 +63,7 @@ fn names(files: &[MessageView]) -> Vec<&str> {
         MessageContent::Voice { .. } => "voice",
         MessageContent::Unreadable { .. } => "unreadable",
         MessageContent::Unvouched { .. } => "unvouched",
+        MessageContent::Recalled { .. } => "deleted",
         other => panic!("{other:?}"),
     });
     names.collect()
@@ -167,6 +168,45 @@ async fn the_list_says_where_the_files_are() {
     let are_hers = |files: &[MessageView]| files.iter().all(|file| file.sender.as_ref().unwrap().name == nickname);
     let files = late.until(are_hers).await;
     assert!(are(&[Remote, Local])(files));
+}
+
+/// The operator of the server deletes files that somebody reported. What is
+/// not encrypted is gone on every phone, and whoever uploaded it still sees
+/// where it was, to ask why. What is encrypted stays, and says so.
+#[tokio::test]
+async fn whoever_uploaded_a_file_sees_that_the_operator_deleted_it() {
+    let two = Two::meet_in("files").await;
+    let mut to_her = Page::of(&two.alice, &two.id).await;
+    let mut to_him = Page::of(&two.bob, &two.id).await;
+    let mut events = Vec::new();
+    for name in ["章程.pdf", "合同.pdf"] {
+        events.push(two.alice.sends(&two.room, file(name)).await);
+    }
+    for page in [&mut to_her, &mut to_him] {
+        page.lists(&["合同.pdf", "章程.pdf"]).await;
+    }
+    two.world
+        .server
+        .delete_message(&two.room, &events[0], None, None)
+        .unwrap();
+    let is_marked = |files: &[MessageView]| files.iter().map(|file| file.deleted_by_operator).eq([false, true]);
+    for page in [&mut to_her, &mut to_him] {
+        let files = page.list.until(is_marked).await;
+        assert_eq!(names(files), ["合同.pdf", "章程.pdf"]);
+    }
+
+    for app in [&two.alice, &two.bob] {
+        let mut deleted = app.gets(&two.room, &events[1]).await;
+        deleted.recall(RecalledBy::Operator);
+        app.keeps(&deleted).await;
+    }
+    to_him.lists(&["章程.pdf"]).await;
+    to_her.lists(&["deleted", "章程.pdf"]).await;
+    // An admin who does the same leaves nothing to ask.
+    let mut deleted = two.alice.gets(&two.room, &events[0]).await;
+    deleted.recall(RecalledBy::Admin);
+    two.alice.keeps(&deleted).await;
+    to_her.lists(&["deleted"]).await;
 }
 
 /// Nobody can tell what is in a message until its key is there.

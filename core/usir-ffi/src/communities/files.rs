@@ -25,7 +25,7 @@ use usir_types::{CommunityRef, ConversationId, ErrorKind, MessageId, Timestamp, 
 
 use super::live::{READ_AGAIN, places};
 use crate::api::community::{FileSpace, GroupFileListDiff, GroupFilesState, OlderFiles};
-use crate::api::conversation::{MessageContent, MessageView};
+use crate::api::conversation::{MessageContent, MessageView, RecalledBy};
 use crate::conversation::timeline::{Anew, Timeline};
 use crate::conversation::{Messages, Phone, until_answered};
 use crate::core::{Core, Working};
@@ -467,10 +467,7 @@ impl Files {
         let (gaps, records): (Vec<_>, Vec<_>) = records.into_iter().partition(is_gap);
         self.gaps.extend(gaps.into_iter().map(|gap| (gap.timestamp, gap.id)));
         let views = messages.views(&records.iter().collect::<Vec<_>>()).await?;
-        let files = records
-            .into_iter()
-            .zip(views)
-            .filter(|(_, view)| is_file(&view.content));
+        let files = records.into_iter().zip(views).filter(|(_, view)| is_file(view));
         let files = files.map(|(record, view)| (record.id.clone(), (record, view)));
         self.messages.extend(files);
         Ok(())
@@ -491,15 +488,17 @@ impl Files {
     }
 }
 
-/// Whether a message is in the list: one that brings a file, and one of which
-/// nobody can tell.
-fn is_file(content: &MessageContent) -> bool {
-    match content {
+/// Whether a message is in the list: one that brings a file, one of which
+/// nobody can tell, and what is left of an own one that the operator of the
+/// server deleted. That is where the user can ask why.
+fn is_file(message: &MessageView) -> bool {
+    match &message.content {
         MessageContent::File { .. }
         | MessageContent::Image { .. }
         | MessageContent::Voice { .. }
         | MessageContent::Unreadable { .. } => true,
         MessageContent::Unvouched { text, .. } => text.is_none(),
-        MessageContent::Text { .. } | MessageContent::Recalled { .. } | MessageContent::Unknown => false,
+        MessageContent::Recalled { by } => message.outgoing && *by == RecalledBy::Operator,
+        MessageContent::Text { .. } | MessageContent::Unknown => false,
     }
 }

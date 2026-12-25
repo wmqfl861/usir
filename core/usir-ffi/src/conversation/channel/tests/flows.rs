@@ -10,6 +10,7 @@ use super::*;
 use crate::api::app::NetworkKind;
 use crate::api::chats::ChatState;
 use crate::api::conversation::{ForwardTarget, WindowEdge, WindowEdges, WindowPlace};
+use crate::api::reports::ReportReason;
 use crate::conversation::{Chat, forward};
 use crate::session::tests::chats::{by_id, request};
 
@@ -285,6 +286,82 @@ async fn a_message_waits_for_the_end_of_a_suspension() {
     two.meanwhile(to_her.shows(&one, is(SendState::Sent))).await;
     two.meanwhile(to_him.items.shows(|items| in_words(items) == ["one"]))
         .await;
+}
+
+/// The operator of the server deletes a message that somebody reported. The
+/// phones that have it keep it when it is encrypted, and say so. Whoever wrote
+/// it can ask why.
+#[tokio::test]
+async fn the_operator_deletes_a_message_that_is_encrypted() {
+    let two = Two::meet().await;
+    let mut to_her = Pane::of(&two.hers, WindowStart::Latest).await;
+    let mut to_him = Pane::of(&two.his, WindowStart::Latest).await;
+    let events = two.alice_writes(["one", "two"].map(str::to_owned)).await;
+    let [one, other] = [&events[0], &events[1]].map(ToString::to_string);
+    for pane in [&mut to_her, &mut to_him] {
+        pane.items.shows(|items| in_words(items) == ["one", "two"]).await;
+        assert!(!pane.shows(&one, |_| true).await.deleted_by_operator);
+    }
+    assert_eq!(two.hers.deletion(one.clone()).await.unwrap(), None);
+
+    let (server, words) = (
+        &two.world.server,
+        "这个二维码收了押金就不见了。\n觉得删错了，就写信来。",
+    );
+    let reason = Some(usir_types::ReportReason::Scam);
+    let at_ms = two.world.clock.now().as_millis();
+    server
+        .delete_message(&two.hers.place.room, &events[0], reason, Some(words))
+        .unwrap();
+    for pane in [&mut to_her, &mut to_him] {
+        let shown = pane.shows(&one, |view| view.deleted_by_operator).await;
+        assert_eq!(shown.content, says("one"));
+        assert!(!pane.shows(&other, |_| true).await.deleted_by_operator);
+    }
+    let told = two.hers.deletion(one.clone()).await.unwrap().unwrap();
+    let expected = MessageDeletion {
+        at_ms,
+        reason: Some(ReportReason::Scam),
+        message: Some(words.to_owned()),
+    };
+    assert_eq!(told, expected);
+    assert_eq!(format!("{told:?}"), "MessageDeletion { .. }");
+    // Nobody has deleted the other one, and he did not write it.
+    assert_eq!(two.hers.deletion(other).await.unwrap(), None);
+    assert_eq!(two.his.deletion(one.clone()).await.unwrap(), None);
+
+    two.world.suspend(&two.alice.user, true);
+    assert_eq!(two.hers.deletion(one.clone()).await.unwrap(), Some(expected));
+    server.set_reachable(false);
+    assert_eq!(two.hers.deletion(one).await.unwrap_err().code, codes::NETWORK);
+    assert_eq!(two.hers.deletion("$9".to_owned()).await.unwrap_err().code, NOT_FOUND);
+}
+
+/// In an open community nothing is encrypted: what the operator deletes is
+/// gone on every phone, and whoever wrote it can still ask why.
+#[tokio::test]
+async fn the_operator_deletes_a_message_that_is_not_encrypted() {
+    let world = World::new();
+    let alice = App::of(&world, "alice").await;
+    let id = alice.creates_for("读书会", Join::Open).await;
+    let hers = alice.channel(&id, "general").await;
+    let mut to_her = Pane::of(&hers, WindowStart::Latest).await;
+    let one = hers.send(write("one")).await.unwrap();
+    // The phone knows what the others call it.
+    let has_a_name = |view: &MessageView| view.actions.contains(&MessageAction::Quote);
+    assert_eq!(to_her.shows(&one, has_a_name).await.content, says("one"));
+    let event = hers.message(&one).await.unwrap().event_id.unwrap();
+    world
+        .server
+        .delete_message(&hers.place.room, &event, None, None)
+        .unwrap();
+    let by = crate::api::conversation::RecalledBy::Operator;
+    let shown = to_her
+        .shows(&one, |view| view.content == MessageContent::Recalled { by })
+        .await;
+    assert_eq!((shown.deleted_by_operator, shown.actions), (false, vec![]));
+    let told = hers.deletion(one).await.unwrap().unwrap();
+    assert_eq!((told.reason, told.message), (None, None));
 }
 
 #[tokio::test]

@@ -273,11 +273,12 @@ class FileRow extends StatelessWidget {
               spacing: Gaps.m,
               children: [
                 RowIcon(
-                  icon: hidden == null
-                      ? file.content is MessageContent_Voice
-                            ? Icons.mic_none
-                            : fileIcon(attachment?.name)
-                      : Icons.no_encryption_outlined,
+                  icon: switch (file.content) {
+                    MessageContent_Voice() => Icons.mic_none,
+                    MessageContent_Recalled() => Icons.delete_outline,
+                    _ when hidden != null => Icons.no_encryption_outlined,
+                    _ => fileIcon(attachment?.name),
+                  },
                   tone: hidden == null ? Tone.info : Tone.warning,
                 ),
                 Expanded(
