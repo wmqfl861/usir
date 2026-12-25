@@ -79,6 +79,8 @@ pub(super) struct Files {
     fail: Option<UsirError>,
     /// Test control: see [`FakeMatrix::hide_file_sizes`].
     hides_sizes: bool,
+    /// Test control: see [`FakeMatrix::set_files_wait`].
+    wait: Option<Duration>,
 }
 
 /// What is at an address, and its media type.
@@ -100,6 +102,8 @@ struct Claim {
     room: Option<RoomId>,
     size: u64,
     declared: Timestamp,
+    /// How long it waits for its confirmation.
+    wait: Duration,
     confirmed: bool,
     /// The event that shows it, unless it is the picture of a global profile.
     event: Option<EventId>,
@@ -114,7 +118,7 @@ impl Address {
 impl Claim {
     /// How long it still counts unless it is confirmed.
     fn valid_for(&self, now: Timestamp) -> Duration {
-        FILES_WAIT.saturating_sub(now.saturating_duration_since(self.declared))
+        self.wait.saturating_sub(now.saturating_duration_since(self.declared))
     }
 
     fn is_over(&self, now: Timestamp) -> bool {
@@ -382,6 +386,12 @@ impl FakeMatrix {
         }
     }
 
+    /// Test control: from now on the server keeps a new file only for so long
+    /// when nobody confirms it (`media.claim_ttl_s`).
+    pub fn set_files_wait(&self, wait: Duration) {
+        self.lock().files.wait = Some(wait);
+    }
+
     /// Test control: from now on the server does not say how large a file is
     /// that somebody asks for.
     pub fn hide_file_sizes(&self) {
@@ -453,6 +463,7 @@ impl FakeMatrix {
             room: None,
             size: file.size,
             declared: file.uploaded,
+            wait: FILES_WAIT,
             confirmed: true,
             event: file.event_id,
         };
@@ -520,6 +531,7 @@ impl FakeMatrix {
             room,
             size: *size,
             declared: now,
+            wait: server.files.wait.unwrap_or(FILES_WAIT),
             confirmed: false,
             event: None,
         };
@@ -539,7 +551,7 @@ impl FakeMatrix {
         }
         let made = MediaClaim {
             id: format!("mc_{:08}", server.next()),
-            valid_for: FILES_WAIT,
+            valid_for: claim.wait,
         };
         server.files.claims.insert(made.id.clone(), claim);
         Ok(made)

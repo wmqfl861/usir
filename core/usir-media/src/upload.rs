@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 use tokio::sync::{oneshot, watch};
 use usir_types::archive::{FileReader, FileRecord, FileRole, Mutation};
 use usir_types::clock::{Elapsed, timeout};
-use usir_types::error::codes::{M_CANNOT_OVERWRITE_MEDIA, M_NOT_YET_UPLOADED};
+use usir_types::error::codes::{M_CANNOT_OVERWRITE_MEDIA, M_NOT_YET_UPLOADED, TIMEOUT};
 use usir_types::error_codes::USIR_MEDIA_ADDRESS_INVALID;
 use usir_types::media::{MediaDeclaration, MediaStream, MediaUri, MediaUse};
 use usir_types::{Clock, ConversationId, ErrorKind, FileId, MessageId, Result, Timestamp, UsirError};
@@ -37,10 +37,6 @@ pub(crate) const MODULE: &str = "media";
 
 /// How much of a file is encrypted at a time.
 const PIECE: usize = 64 << 10;
-
-/// How long the server has to keep a file at least for a message that is still
-/// to go out. It has to be there for its confirmation, too.
-const LONG_ENOUGH: Duration = Duration::from_secs(60 * 60);
 
 /// How long the server has for its answer once the network has taken the end
 /// of a file: some of it may still be on its way through a slow one.
@@ -74,11 +70,8 @@ impl Address {
     fn is_good_for(&self, load: &Load<'_>, now: Timestamp) -> bool {
         // One that a message shows which may be out stays for as long as it
         // can: if the server has that message, nobody can change it any more.
-        let long_enough = match load.is_shown_at(&self.uri) {
-            true => Duration::ZERO,
-            false => LONG_ENOUGH,
-        };
-        let is_kept = |claim: &Claim| claim.until > now.saturating_add(long_enough);
+        let is_shown = load.is_shown_at(&self.uri);
+        let is_kept = |claim: &Claim| now < if is_shown { claim.until } else { claim.send_by };
         self.key.is_some() == load.is_encrypted && self.claim.as_ref().is_none_or(is_kept)
     }
 
@@ -182,6 +175,11 @@ impl Media {
     /// anywhere, but not twice at the same time. It answers at once when
     /// everything is there, and says the same as long as the server keeps it.
     /// [`Self::state`] and [`Self::progress`] say how it goes.
+    ///
+    /// When the message goes out what this has answered has to be its content
+    /// in the archive already. The server may have the message then without
+    /// anybody hearing of it, and those who see it need the files that it
+    /// shows; what no message has shown makes room for the next attempt.
     ///
     /// # Errors
     ///
@@ -312,17 +310,20 @@ impl Media {
                 Err(error) if error.code == USIR_MEDIA_ADDRESS_INVALID => return Err(Trouble::Address(error)),
                 claim => claim?,
             };
-            at.claim = Some(Claim {
-                until: now.saturating_add(claim.valid_for),
-                id: claim.id,
-            });
+            at.claim = Some(Claim::new(claim, now));
             parts.archive.commit(vec![at.note(id)?]).await?;
         }
 
         at.sha256 = Some(self.fill(trip, at, may_be_there).await?);
         parts.archive.commit(vec![at.note(id)?]).await?;
-        at.says()
-            .ok_or_else(|| UsirError::internal("a file is there and is not").into())
+        let is_kept = |claim: &Claim| parts.clock.now() < claim.until;
+        match at.says().filter(|_| at.claim.as_ref().is_some_and(is_kept)) {
+            Some(there) => Ok(there),
+            None => {
+                let text = "the file took longer than the server waits for its message";
+                Err(Trouble::Address(UsirError::new(ErrorKind::Network, TIMEOUT, text)))
+            }
+        }
     }
 
     /// Has all of the file at this address, and gives the SHA-256 of what is

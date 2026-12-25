@@ -374,6 +374,48 @@ fn a_file_that_has_waited_for_long_goes_anew() {
     assert_ne!(start(&first["file"]), start(&second["file"]));
 }
 
+/// Operators can say for how long a server waits.
+#[test]
+fn where_the_server_waits_for_less_so_does_the_phone() {
+    let mut phone = Phone::new();
+    let file = phone.sends_file(SIZES[0]);
+    phone.server.set_files_wait(HOUR);
+    let first = phone.uploads(&file, true);
+    phone.wait(HOUR / 2 - SECOND);
+    assert_eq!(phone.uploads(&file, true), first);
+    phone.wait(SECOND);
+    let second = phone.uploads(&file, true);
+    assert_ne!(second, first);
+    assert_eq!(phone.opened(&second["file"]), bytes(SIZES[0]));
+
+    // The time is over while a file is on its way: it goes once more.
+    let file = phone.sends_file(SIZES[0]);
+    phone.server.set_files_wait(100 * SECOND);
+    phone.server.stop_files_after(Some(1));
+    let mut upload = phone.begin_upload(&file, true);
+    phone.wait(50 * SECOND);
+    phone.server.stop_files_after(Some(2));
+    phone.wait(50 * SECOND);
+    assert!(upload.now().is_none());
+    phone.requests();
+    phone.server.stop_files_after(None);
+    phone.settle();
+    let says = upload.now().unwrap().unwrap();
+    assert_eq!(phone.opened(&says["file"]), bytes(SIZES[0]));
+    let requests = phone.requests();
+    assert!(
+        matches!(&requests[..], [Reserve, Declare(_), Upload(_)]),
+        "{requests:?}"
+    );
+
+    // Where that does not help either it is for later.
+    phone.server.set_files_wait(Duration::ZERO);
+    let file = phone.sends_file(1);
+    let error = phone.try_upload(&file, true).unwrap_err();
+    assert_eq!((error.kind, &*error.code), (ErrorKind::Network, TIMEOUT));
+    assert_eq!(phone.requests().len(), 2 * 3);
+}
+
 /// The server may have the message, with nobody knowing it here.
 #[test]
 fn a_file_that_a_message_may_show_stays_for_as_long_as_it_can() {

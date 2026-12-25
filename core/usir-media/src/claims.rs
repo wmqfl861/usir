@@ -15,6 +15,7 @@ use std::time::Duration;
 use futures::{StreamExt, stream};
 use serde::{Deserialize, Serialize};
 use usir_types::archive::{ArchiveChange, FileOwner, FileRecord, Mutation};
+use usir_types::media::MediaClaim;
 use usir_types::{ConversationId, ErrorKind, EventId, MessageId, Result, RoomId, Timestamp, UsirError};
 
 use crate::media::{Media, Parts};
@@ -37,12 +38,32 @@ const FIRST_WAIT: Duration = Duration::from_secs(1);
 /// The longest of these waits.
 const LONGEST_WAIT: Duration = Duration::from_secs(600);
 
+/// How long the server has to keep a file at least for a message that is still
+/// to go out: it has to be there for its confirmation, too.
+const LONG_ENOUGH: Duration = Duration::from_secs(60 * 60);
+
 /// What the server keeps space for.
 #[derive(Clone, Serialize, Deserialize)]
 pub(crate) struct Claim {
     pub(crate) id: String,
     /// Until when, if it does not hear anything.
     pub(crate) until: Timestamp,
+    /// Until when a message with the file can go out for the first time.
+    pub(crate) send_by: Timestamp,
+}
+
+impl Claim {
+    /// What the server says about a file at `now`.
+    pub(crate) fn new(claim: MediaClaim, now: Timestamp) -> Self {
+        let MediaClaim { id, valid_for } = claim;
+        // Operators can have it wait for less than that.
+        let rest = LONG_ENOUGH.min(valid_for / 2);
+        Self {
+            id,
+            until: now.saturating_add(valid_for),
+            send_by: now.saturating_add(valid_for - rest),
+        }
+    }
 }
 
 /// What a record says besides the name of the claim.
