@@ -216,11 +216,14 @@ This is what you can do:
 | --- | --- | --- |
 | An account on your server | Accounts | Suspend it first: it can still sign in, read, leave communities and delete its own messages, but not write, join or invite, and you can restore it at any time. Only after the appeal period can you deactivate it, which cannot be undone. If it still owns communities, which the page lists below the account, close them first and wait until they are dissolved |
 | A community created on your server | Communities | Close it. First it is frozen for 7 days: nobody can write, join or change its settings any more, but its members still see what is there. During these days you can take that back, and everything is as it was. After them it is dissolved: its channels are deleted with their messages and files, which cannot be undone |
+| A message in a community created on your server | Reports | Delete it, which cannot be undone. This works only for messages that came with the report and are “Confirmed”: look at the content first, then choose “Delete reported messages”. The report keeps its copy |
 | A community created on another server | Communities | Block it: your users leave and cannot join again. You can unblock it, but those who left do not come back by themselves |
 | A file | Files | Quarantine it: your server no longer hands it out, until you release it. What your users uploaded you can also delete, which cannot be undone |
 | A whole server | Blocked servers | See [Blocking servers, and other Matrix servers](#blocking) |
 
 The console's page Overview lists the communities that are being closed and when they will be dissolved. If you see one there that you did not close, take that back at once on the page Communities, then look up on the page Governance log who closed it. When you close a community, you can choose a reason and write a few words to its owner. Nobody else gets to know them, and you can still change them in that list. The number of days is the setting `governance.closure_days`, 3 at least. When nobody must see a file in the community any longer, do not wait for the end: quarantine it on the page Files.
+
+Messages that do not belong in a community are for its owner and admins to delete. When they do not, or wrote them themselves, you can. A message that is not encrypted becomes “The operator of a server deleted a message” on every phone, and the pictures and files in it are deleted too. An end-to-end encrypted one stays on the phones that have it already, and never reaches those that do not. When somebody writes to you to have a message deleted, open the community in your own app, report it together with that message, and then delete it in the console. You cannot see what is said in an encrypted community that you are not in, so ask somebody who can to report it.
 
 While an account is suspended, its app sends nothing in private chats. A modified app can ignore that, though, and go on in the chats it already has: those messages go straight from phone to phone, past your server, so you cannot stop them. Ask the person who is harassed to block the account in the app, which works at once. After you deactivate the account, it cannot send them either.
 
@@ -421,7 +424,7 @@ What you get is the server as it was when the backup was made; everything after 
 
 Afterwards, look at the console's page Overview. For the communities that were being closed when the backup was made, and for the shorter retention times that had not taken effect yet, the days are counted again from the restore. If one of them is something that you had already taken back since the backup, and it is still there after a few minutes, take it back once more. Otherwise the community is dissolved, or the content deleted, when the days are over. A community that you closed after the backup has to be closed again.
 
-Whatever else you did in the console after the backup has to be done again too: accounts that you suspended can write again, servers that you blocked can connect again, and files that you quarantined or deleted can be opened again.
+Whatever else you did in the console after the backup has to be done again too: accounts that you suspended can write again, servers that you blocked can connect again, files that you quarantined or deleted can be opened again, and messages that you deleted can be read again.
 
 On another machine, write the line for the daily backup again: it is not part of the backup.
 

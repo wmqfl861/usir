@@ -1,10 +1,11 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # C3: report and directory endpoints of /_usir/client/v1, and what an account learns
-# about its suspension and the closing of its community. Owner: WP10.
+# about its suspension, the closing of its community and the deletion of its messages by an
+# operator. Owner: WP10.
 openapi: 3.1.0
 info:
-  title: U社 client API - reports, directory, suspension and closing
-  version: 0.9.0
+  title: U社 client API - reports, directory, suspension, closing and deletion
+  version: 0.10.0
   license:
     name: AGPL-3.0-only
     identifier: AGPL-3.0-only
@@ -286,6 +287,48 @@ paths:
         '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
         '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
         '404': {$ref: 'common.yaml#/components/responses/NotFound'}
+  /_usir/client/v1/messages/{room_id}/{event_id}/deletion:
+    get:
+      operationId: getMessageDeletion
+      summary: Why an operator deleted a message, for whoever wrote it
+      description: >
+        That the operator of a server deleted a message, everybody in the channel sees: the
+        account that created the channel deleted it, which no person uses. Why is for whoever
+        wrote it: this operation says which rule the operator named and what they wrote, if
+        they did. The answer never says who reported the message. What deleting means is
+        written at deleteReportedMessages of admin-governance.yaml.
+
+        Only the server that the community was created on knows, and it tells only its own
+        accounts: the app asks the server of its account, and where the community is on
+        another one it names that server, whose operator can be asked. A sender whose account
+        is suspended may ask too. Everybody else gets 404 M_NOT_FOUND, and so does the sender
+        of a message that no operator deleted. The app asks when the user wants to know why;
+        nothing is pushed. A server that does not have this operation answers 404
+        M_UNRECOGNIZED; the app then knows no more than that the message is deleted.
+      parameters:
+        - name: room_id
+          in: path
+          required: true
+          description: The channel that the message was in.
+          schema: {$ref: 'common.yaml#/components/schemas/RoomId'}
+        - name: event_id
+          in: path
+          required: true
+          schema: {$ref: 'common.yaml#/components/schemas/EventId'}
+      responses:
+        '200':
+          description: The deletion.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [v, deletion]
+                properties:
+                  v: {$ref: 'common.yaml#/components/schemas/V'}
+                  deletion: {$ref: '#/components/schemas/MessageDeletion'}
+        '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
+        '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
+        '404': {$ref: 'common.yaml#/components/responses/NotFound'}
   /_usir/client/v1/account/standing:
     get:
       operationId: getAccountStanding
@@ -356,6 +399,19 @@ components:
           $ref: '#/components/schemas/ReportReason'
         message:
           description: What the operator wrote to the owner. Absent when they wrote nothing.
+          $ref: '#/components/schemas/OperatorMessage'
+    MessageDeletion:
+      type: object
+      required: [deleted_ts]
+      properties:
+        deleted_ts:
+          description: When the operator deleted it.
+          $ref: 'common.yaml#/components/schemas/TsMs'
+        reason:
+          description: The rule that it broke. Absent when the operator named none.
+          $ref: '#/components/schemas/ReportReason'
+        message:
+          description: What the operator wrote to its sender. Absent when they wrote nothing.
           $ref: '#/components/schemas/OperatorMessage'
     OperatorMessage:
       type: string

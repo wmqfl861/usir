@@ -68,6 +68,7 @@ If you do not want to hear from somebody any more, block them. Who gets a report
 
 We cannot see what is said in private chats and in communities that people join by approval or by invitation, so we depend on reports. When we have confirmed one, we do what the case calls for:
 
+- delete the message from a community on the official server, with the pictures and files in it;
 - quarantine or delete files;
 - take the community out of the community directory;
 - close a community on the official server: it is frozen at once and dissolved 7 days later;

@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Whom a report leads to: the accounts that the operator can do something about, and the
-// servers they can block; never whoever reported.
+// servers they can block; never whoever reported. And which of its messages the operator
+// can delete.
 import { describe, expect, it } from "vitest";
 import type { EvidenceItem } from "../src/evidence.tsx";
-import { involved, type Report, type ReportTarget } from "../src/reports.ts";
+import { deletable, involved, type Report, type ReportTarget } from "../src/reports.ts";
 
 const SPACE = `!${"s".repeat(43)}`;
 const HERE = "hs1.usir.test";
@@ -95,5 +96,54 @@ describe("whom a report leads to", () => {
     // The module takes no evidence that the reporter sent, so they are nowhere in it.
     const found = involved(report(community(HERE), [MALLORY]), BOB);
     expect(JSON.stringify(found)).not.toContain(ALICE);
+  });
+});
+
+describe("which messages of a report can be deleted", () => {
+  const message = (about: Partial<EvidenceItem> = {}): EvidenceItem => ({
+    type: "room",
+    status: "verified",
+    verified_by: HERE,
+    room_id: `!${"c".repeat(43)}`,
+    event_id: "$one",
+    event_type: "m.room.message",
+    content: { body: "hi" },
+    ...about,
+  });
+  /** The IDs of those that can be. */
+  const ids = (of: Report, ...shown: EvidenceItem[]) =>
+    deletable(of, shown).map(({ event_id }) => event_id);
+  const here = report(community(HERE), []);
+
+  it("are those in the channels of a community of this server", () => {
+    expect(ids(here, message(), message({ event_id: "$two", type: "megolm" }))).toEqual([
+      "$one",
+      "$two",
+    ]);
+    // A poll or a sticker is one, too.
+    expect(ids(here, message({ event_type: "org.example.poll" }))).toEqual(["$one"]);
+    expect(ids(report(community(THERE), []), message())).toEqual([]);
+    expect(ids(report(dm(MALLORY), []), message())).toEqual([]);
+    expect(ids(here, message({ room_id: SPACE }))).toEqual([]);
+  });
+
+  it("are those that this server found, with their content on the page", () => {
+    const { content: _content, ...unseen } = message();
+    const { event_id: _id, ...lead } = message({ type: "direct" });
+    const missing = message({ status: "failed", failure: "not_found" });
+    expect(ids(here, unseen, lead, missing, message({ status: "unverified" }))).toEqual([]);
+    // What another server handed over it also looked up itself, or did not find.
+    const handed = report(community(HERE), [], THERE);
+    expect(ids(handed, message(), message({ event_id: "$two", verified_by: THERE }))).toEqual([
+      "$one",
+    ]);
+  });
+
+  it("are none that are no messages, and none that are deleted already", () => {
+    for (const event_type of ["m.room.member", "m.room.name", "m.room.redaction"]) {
+      expect(ids(here, message({ event_type }))).toEqual([]);
+    }
+    const done = { ...here, deleted_messages: [{ event_id: "$one", deleted_ts: 1 }] };
+    expect(ids(done, message(), message({ event_id: "$two" }))).toEqual(["$two"]);
   });
 });
