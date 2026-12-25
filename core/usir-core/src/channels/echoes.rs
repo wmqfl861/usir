@@ -13,7 +13,7 @@ use usir_types::archive::{Marks, MessageRecord, Window};
 use usir_types::matrix::{EventEncryption, RoomEvent};
 use usir_types::{MessageId, Result, Timestamp};
 
-use super::stamp::{NUMBER, said, stamp};
+use super::stamp::{NUMBER, is_proven, said, stamp};
 use super::work::{Work, is_message};
 use super::{messages, places};
 
@@ -35,8 +35,11 @@ impl Work<'_> {
                 true => self.inner.archive.message_of_event(&self.id, &event.event_id).await?,
                 false => None,
             };
-            let is_unplaced = known.as_ref().is_some_and(|message| message.marks().unplaced);
-            if is_unplaced && let Some(message) = known {
+            // What an old backup says of it gives way to the message itself.
+            let is_unplaced = |message: &MessageRecord| message.marks().unplaced && is_proven(message);
+            if known.as_ref().is_some_and(is_unplaced)
+                && let Some(message) = known
+            {
                 self.echoes.insert(event.event_id.clone(), message);
                 found.push(None);
             } else {

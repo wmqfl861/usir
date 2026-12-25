@@ -575,6 +575,13 @@ async fn other_rooms_are_left_alone() {
 
 #[tokio::test]
 async fn the_server_has_the_last_word_on_what_an_old_backup_says() {
+    says_what_the_server_has(false).await;
+    // Whoever wrote the backup can say as well that the message only waits for
+    // its place.
+    says_what_the_server_has(true).await;
+}
+
+async fn says_what_the_server_has(unplaced: bool) {
     let community = Community::new(false).await;
     let bob = community.member("bob").await;
     community.let_in("alice");
@@ -589,7 +596,11 @@ async fn the_server_has_the_last_word_on_what_an_old_backup_says() {
             event_id: Some(event.clone()),
             content: text(body),
         };
-        assert!(record.mark_from_old_backup());
+        let marks = Marks {
+            unplaced,
+            ..Marks::default()
+        };
+        assert!(record.set_marks(&marks) && record.mark_from_old_backup());
         record
     };
     let (mut first, last) = (record(&one, "forged"), record(&three, "three"));
