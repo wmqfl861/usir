@@ -267,6 +267,36 @@ async fn a_message_that_did_not_go_waits_for_the_user() {
     );
 }
 
+/// The server refuses it again before the page has heard that it went once
+/// more: then the page hears of nothing, and does not show that it goes.
+#[tokio::test]
+async fn a_message_is_as_far_as_the_page_has_heard() {
+    let two = Two::meet().await;
+    let mut to_her = Pane::of(&two.hers, WindowStart::Latest).await;
+    let error = UsirError::new(ErrorKind::InvalidInput, "M_TOO_LARGE", "too large");
+    two.world.matrix.refuse_messages(Some(error.clone()));
+    let one = two.hers.send(write("one")).await.unwrap();
+    let failed = SendState::Failed { error };
+    two.meanwhile(to_her.shows(&one, is(failed.clone()))).await;
+
+    let messages = two.hers.now().await.unwrap();
+    two.world.matrix.refuse_messages(None);
+    two.world.matrix.hold_answers_to_messages(true);
+    two.hers.send_now(one.clone()).await.unwrap();
+    to_her.shows(&one, is(SendState::Sending)).await;
+    let id = MessageId::new(one);
+    let record = messages
+        .archive
+        .message(&messages.place.id, &id)
+        .await
+        .unwrap()
+        .unwrap();
+    let shows = || messages.view(&record).sending;
+    assert_eq!(shows(), Some(failed));
+    assert_eq!(messages.news().next().await, Some(Anew::Message(id)));
+    assert_eq!(shows(), Some(SendState::Sending));
+}
+
 /// The operator of the server suspends the account before the message has
 /// gone.
 #[tokio::test]

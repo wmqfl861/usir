@@ -626,11 +626,17 @@ impl Messages {
 
     /// How far a message of this account is.
     fn sending(&self, record: &MessageRecord) -> SendState {
-        send_state(match self.channels() {
-            Ok(channels) => channels.state_of(&self.place.room, record),
+        if record.event_id.is_some() {
+            return SendState::Sent;
+        }
+        let Ok(channels) = self.channels() else {
             // The next login goes on with it.
-            Err(_) => record.event_id.is_none().then_some(OutgoingState::Waiting),
-        })
+            return send_state(Some(OutgoingState::Waiting));
+        };
+        // As the page has heard: only of what is new after that it hears
+        // again. What it has not heard of has just come, or has gone.
+        let heard = lock(&self.outgoing).get(&record.id).cloned();
+        send_state(heard.or_else(|| channels.state_of(&self.place.room, record)))
     }
 
     /// How messages show, but for what they quote.
