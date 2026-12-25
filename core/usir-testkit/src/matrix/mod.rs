@@ -2050,6 +2050,16 @@ impl Server {
         device.is_some_and(|device| device.known_rooms.contains(room))
     }
 
+    /// The own member event of `me`, who is not in `room` any more, once a
+    /// sync has brought it.
+    fn heard_of_leaving(&self, me: &(UserId, DeviceId), room: &RoomId) -> Option<&StateEntry> {
+        let key = ("m.room.member".to_owned(), me.0.to_string());
+        let own = self.rooms.get(room)?.state.get(&key)?;
+        let device = self.accounts.get(&me.0)?.devices.get(&me.1)?;
+        let is_own = |item: &SyncItem| matches!(item, SyncItem::Timeline(event) if event.event_id == own.event_id);
+        (!device.inbox.iter().any(is_own)).then_some(own)
+    }
+
     /// The positions of the state events of `event_type` that the syncs of
     /// `me` have brought of `room`, for each state key of the last one: what
     /// waits for the next sync is not among them. None of a room that no sync
@@ -3805,11 +3815,22 @@ impl MatrixGateway for FakeMatrixClient {
             server.membership(room, &me.0)?,
             None | Some(Membership::Leave | Membership::Ban)
         );
-        if is_out && !server.knows_room(room, &me.0, &me.1) {
-            return Err(not_found("the room is not known here"));
+        let is_lost = server.not_lost(room, &me.0).is_err();
+        if is_out && !is_lost {
+            if !server.knows_room(room, &me.0, &me.1) {
+                return Err(not_found("the room is not known here"));
+            }
+            // The real client goes on as if the account were there until a
+            // sync says that it is not. No test may count on that.
+            let Some(own) = server.heard_of_leaving(&me, room) else {
+                return Err(forbidden(format!("{} is not in {room}", me.0)));
+            };
+            if event_type == "m.room.member" && state_key == me.0.as_str() {
+                return Ok(Some(own.content.clone()));
+            }
         }
         // What the syncs have brought stays when the account leaves.
-        if is_out || server.not_lost(room, &me.0).is_err() {
+        if is_out || is_lost {
             let events = &server.room(room)?.timeline;
             let synced = server.synced_state(&me, room, event_type).into_iter();
             let mut synced = synced.map(|position| &events[position]);

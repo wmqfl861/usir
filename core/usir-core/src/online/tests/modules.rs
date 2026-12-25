@@ -577,14 +577,15 @@ async fn it_all_ends_with_the_login() {
     }
 
     // In the background only the answer to a call can tell that it is over.
-    world.log_in(&app.account, ALICE).await.unwrap();
-    app.shows(Connection::Connected).await;
+    // An app that was in front may still be asking for something.
     app.host.set_lifecycle(LifecycleState::Background);
+    world.log_in(&app.account, ALICE).await.unwrap();
     let new = App::open(&world, Phone::new(&world)).await;
     world.log_in(&new.account, ALICE).await.unwrap();
     new.account.complete_takeover().await.unwrap();
     let ask = |modules: Modules| async move { modules.login.server.directory_categories().await };
-    assert!(app.online.with(ask).await.unwrap_err().is_login_over());
+    let refused = app.online.with(ask).await.unwrap_err();
+    assert!(refused.is_login_over(), "{refused:?}");
     assert_eq!(stands(&app.account), (Phase::ReadOnly, Some(Reason::DeviceGone)));
 
     // Nobody holds the archive any more.
