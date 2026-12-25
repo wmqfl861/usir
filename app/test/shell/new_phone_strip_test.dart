@@ -12,11 +12,15 @@ import 'package:material_ui/material_ui.dart';
 import 'package:usir_app/core_api/generated/api/app.dart';
 import 'package:usir_app/core_api/generated/api/security.dart';
 import 'package:usir_app/core_api/mock/mock_security.dart';
+import 'package:usir_app/core_api/mock/mock_support.dart';
 import 'package:usir_app/core_api/mock/mock_usir_app.dart';
+import 'package:usir_app/features/backup/backup_page.dart';
 import 'package:usir_app/features/me/me_page.dart';
 import 'package:usir_app/features/moving/verification_request_page.dart';
 import 'package:usir_app/features/security/devices_page.dart';
 import 'package:usir_app/features/security/new_phone_page.dart';
+import 'package:usir_app/shell/all_sent.dart';
+import 'package:usir_app/shell/connection_watch.dart';
 import 'package:usir_app/shell/session_gate.dart';
 import 'package:usir_app/shell/system_services.dart';
 import 'package:usir_app/shell/usir_shell.dart';
@@ -34,6 +38,9 @@ const _request = VerificationRequest(
   deviceId: 'NEW',
   deviceName: 'Galaxy S26',
 );
+
+/// The QR code that it shows, for everything to go there.
+const _code = 'usir://m#1/new-phone';
 
 final _strip = key('newPhone.strip');
 final _asked = key('newPhone.request');
@@ -61,6 +68,23 @@ Future<void> _start(
   await settle(tester);
 });
 
+/// Goes from the button [from] to the QR code of the other phone, and has
+/// everything go there.
+Future<void> _send(WidgetTester tester, String from) async {
+  await tapOn(tester, key(from));
+  systemOf(tester).showCode(_code);
+  await settle(tester);
+  await tapOn(tester, key('send.go'));
+}
+
+/// What the strip says.
+String _said(WidgetTester tester) => tester
+    .widget<Text>(find.descendant(of: _strip, matching: find.byType(Text)))
+    .data!;
+
+const _logsIn = '另一台手机正在登录你的账号';
+const _allSent = '都传过去了，去新手机上点“开始使用”';
+
 void main() {
   setUpGoldens();
 
@@ -69,6 +93,17 @@ void main() {
     core: _core,
     page: () => const MePage(),
     opened: false,
+  );
+
+  pageGolden(
+    'new_phone_strip_sent',
+    core: _core,
+    page: () => const MePage(),
+    opened: false,
+    act: (tester) async {
+      AllSent.note(tester.element(find.byType(MePage)), _other.deviceId);
+      await settle(tester);
+    },
   );
 
   testWidgets('is above every page, and gone with the other phone', (
@@ -143,6 +178,62 @@ void main() {
     core.session.value = session;
     await settle(tester);
     expect(_strip, findsOneWidget);
+  });
+
+  testWidgets('says to go on there once everything is on that phone', (
+    tester,
+  ) async {
+    final core = _core()
+      ..links[_code] = LinkTarget.migration(deviceId: _other.deviceId);
+    await _start(tester, core);
+    await tapOn(tester, _strip);
+    await _send(tester, 'newPhone.send');
+    core.backupApi.migrations.single.finish();
+    await settle(tester);
+    await tapOn(tester, key('migration.done'));
+    expect(find.text('都传过去了'), findsOneWidget);
+    expect(key('newPhone.send'), findsNothing);
+    // Whoever has just learnt that it is not theirs can still keep it out.
+    expect(find.text('不是你？'), findsOneWidget);
+    await goBack(tester);
+    expect(_said(tester), _allSent);
+    expect(announced(tester), [_allSent]);
+
+    // The account rests here until that phone has it, and nobody waits.
+    core.connectionNow.value = Connection.connecting;
+    await tester.pump(ConnectionWatch.patience);
+    await settle(tester);
+    expect(key('banner.connection'), findsNothing);
+
+    // Everything goes on here when that one does not want it.
+    core.phone.showNewPhone(null);
+    await settle(tester);
+    expect(_strip, findsNothing);
+    expect(key('banner.connection'), findsOneWidget);
+
+    // The next one has nothing yet.
+    core.phone.showNewPhone(const NewPhone(deviceId: 'NEXT'));
+    await settle(tester);
+    expect(_said(tester), _logsIn);
+  });
+
+  testWidgets('says that it logs in while everything goes once more', (
+    tester,
+  ) async {
+    final core = _core()
+      ..links[_code] = LinkTarget.migration(deviceId: _other.deviceId);
+    await _start(tester, core, home: const BackupPage());
+    await _send(tester, 'backup.send');
+    core.backupApi.migrations.last.finish();
+    await settle(tester);
+    expect(_said(tester), _allSent);
+    await tapOn(tester, key('migration.done'));
+
+    await _send(tester, 'backup.send');
+    expect(_said(tester), _logsIn);
+    core.backupApi.migrations.last.finish(error: MockErrors.cancelled);
+    await settle(tester);
+    expect(_said(tester), _logsIn);
   });
 
   group('when the other phone waits for this one', () {

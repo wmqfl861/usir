@@ -50,7 +50,13 @@ Future<void> googleSignUp(
   await firstStart(tester, core, system: browser);
   if (server != null) await chooseServer(tester, server);
   await tap('welcome.google');
-  await tap('service.go');
-  await tap('service.logIn');
+  await logInWithGoogle(tester);
   await startUsing(tester);
+}
+
+/// Logs in to Google in the browser, on the page of the app that asks for it,
+/// and says that the account is theirs.
+Future<void> logInWithGoogle(WidgetTester tester) async {
+  await tapWhenFound(tester, find.byKey(const Key('service.go')));
+  await tapWhenFound(tester, find.byKey(const Key('service.logIn')));
 }

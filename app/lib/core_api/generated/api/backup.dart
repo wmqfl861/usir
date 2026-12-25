@@ -59,9 +59,9 @@ abstract class BackupApi implements RustOpaqueInterface {
   ///
   /// Fails with `USIR_SECURITY_PASSWORD_WEAK`, and with
   /// `USIR_MATRIX_KEY_ROTATION_UNDER_WAY` until the key is replaced. The task
-  /// ends with `USIR_ARCHIVE_STORAGE_FULL` (`Conflict`) when the phone has no
-  /// space for the file, which takes about as much as all the files in it. The
-  /// app then offers to export without them.
+  /// ends with `USIR_BACKUP_FILES_DO_NOT_FIT` when the phone has no space for
+  /// the pictures, voice messages and files, which take about as much again:
+  /// the app then offers to export without them.
   Future<TransferTask> exportBackup({
     required String path,
     required String password,

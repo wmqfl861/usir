@@ -477,7 +477,7 @@ abstract class BackupLocalizations {
   /// Below backupNoSpace
   ///
   /// In zh, this message translates to:
-  /// **'图片、语音和文件也要写进去，很占地方。腾出一些地方再导出，或者这一次不带它们。'**
+  /// **'图片、语音和文件也要写进去，很占地方。腾出一些地方再导出，或者这一次不带它们。\n\n要换手机的话，把两台手机放在一起直接传，不占这台手机的地方。'**
   String get backupNoSpaceText;
 
   /// Button below backupNoSpaceText: writes the file with everything but the pictures, voice messages and files
@@ -495,7 +495,7 @@ abstract class BackupLocalizations {
   /// Notice: some messages could not be written to the file
   ///
   /// In zh, this message translates to:
-  /// **'有 {count} 条读不出来，没有写进去。别的都在。'**
+  /// **'有 {count} 处读不出来，没有写进去。别的都在。'**
   String backupSavedLeftOut(int count);
 
   /// Advice after saving a backup file, above backupSavedElsewhereText
@@ -675,7 +675,7 @@ abstract class BackupLocalizations {
   /// Notice: some of the file could not be read
   ///
   /// In zh, this message translates to:
-  /// **'有 {count} 条读不出来，没有导入。别的都在。'**
+  /// **'有 {count} 处读不出来，没有导入。别的都在。'**
   String backupImportedLeftOut(int count);
 
   /// Notice: the file has something in it that only a newer version of the app reads, above backupImportedUpdateText
@@ -741,7 +741,7 @@ abstract class BackupLocalizations {
   /// Notice above the list of an archive: some of the file could not be read
   ///
   /// In zh, this message translates to:
-  /// **'有 {count} 条读不出来，这里没有。'**
+  /// **'有 {count} 处读不出来，这里没有。'**
   String backupArchiveLeftOut(int count);
 
   /// Notice above the list of an archive, below backupImportedUpdate
@@ -845,6 +845,48 @@ abstract class BackupLocalizations {
   /// In zh, this message translates to:
   /// **'这台手机的存储空间不够了。已经导入的会留着：腾出一些地方，再导入一次，就接着补上缺的。'**
   String get backupErrorImportFull;
+
+  /// Heading at the end of an import, from a file or from the old phone, that brought all messages but not all of their pictures, voice messages and files
+  ///
+  /// In zh, this message translates to:
+  /// **'消息都在这台手机上了'**
+  String get backupFilesLeft;
+
+  /// Below backupFilesLeft; why is "noSpace", "interrupted" or something else, when the user stopped it
+  ///
+  /// In zh, this message translates to:
+  /// **'图片、语音和文件还缺一些{why, select, noSpace{：这台手机放不下} interrupted{：连接断了} other{}}。'**
+  String backupFilesLeftIntro(String why);
+
+  /// Name of the row that says how much is missing, above backupFilesLeftSize
+  ///
+  /// In zh, this message translates to:
+  /// **'还缺'**
+  String get backupFilesLeftMissing;
+
+  /// How much is missing, such as "3.2 GB"
+  ///
+  /// In zh, this message translates to:
+  /// **'大约 {size}'**
+  String backupFilesLeftSize(String size);
+
+  /// Notice below backupFilesLeftIntro: what the user can do, and where the rest is; why is as in backupFilesLeftIntro, and from is "file" or "phone"
+  ///
+  /// In zh, this message translates to:
+  /// **'{why, select, noSpace{腾出一些地方再试一次} other{再试一次}}，只补还缺的。也可以就这样继续：缺的都还在{from, select, file{这个文件里，先不要删掉它} other{旧手机上，先不要清空它}}。'**
+  String backupFilesLeftText(String why, String from);
+
+  /// Button that brings what is missing
+  ///
+  /// In zh, this message translates to:
+  /// **'再试一次'**
+  String get backupFilesLeftAgain;
+
+  /// Button that leaves it at that: the user goes on without the missing files
+  ///
+  /// In zh, this message translates to:
+  /// **'就这样继续'**
+  String get backupFilesLeftGo;
 
   /// File name of an archive that is exported again; it differs from backupFileName, so that it does not take the place of the original
   ///

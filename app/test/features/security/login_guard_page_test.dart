@@ -208,6 +208,28 @@ void main() {
     expect(find.text('没有设'), findsOneWidget);
   });
 
+  testWidgets('what the server did without an answer shows afterwards', (
+    tester,
+  ) async {
+    final phone = _phone();
+    await _start(tester, phone);
+    await tapOn(tester, key('guard.set'));
+    await _type(tester, _new);
+    phone.serverError = MockErrors.offline;
+    await tapOn(tester, key('guard.go'));
+    expect(find.textContaining('网络'), findsOneWidget);
+    phone.account!.loginGuard = _new;
+    phone.serverError = null;
+    await goBack(tester);
+    expect(find.text('已设'), findsOneWidget);
+
+    await tapOn(tester, key('guard.remove'));
+    phone.account!.loginGuard = null;
+    await goBack(tester);
+    expect(find.text('没有设'), findsOneWidget);
+    expect(key('guard.remove'), findsNothing);
+  });
+
   testWidgets('nobody else gets further, with the phone in their hands', (
     tester,
   ) async {

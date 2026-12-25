@@ -33,15 +33,70 @@ Future<T?> openOverFirstPage<T>(
   context,
 ).pushAndRemoveUntil<T>(_routeOf(page, stays: stays), (route) => route.isFirst);
 
-MaterialPageRoute<T> _routeOf<T>(
+_PageRoute<T> _routeOf<T>(
   Widget page, {
   bool modal = false,
   bool stays = false,
-}) => MaterialPageRoute<T>(
+}) => _PageRoute<T>(
   builder: (context) => page,
   fullscreenDialog: modal,
   settings: RouteSettings(arguments: _Opened(page, stays: stays)),
 );
+
+/// The route of a page that one of the functions here opened.
+class _PageRoute<T> extends MaterialPageRoute<T> {
+  _PageRoute({
+    required super.builder,
+    required super.fullscreenDialog,
+    required super.settings,
+  });
+
+  /// See [PageResult].
+  T? result;
+
+  @override
+  T? get currentResult => result;
+}
+
+/// Settles what the page around it closes with, whichever way the user leaves
+/// it from now on: what the page was opened for is done, and the arrow at the
+/// top and the phone's own way back say so as well as its button does. Does
+/// nothing on a page from which nobody waits for a [T].
+class PageResult<T extends Object> extends StatefulWidget {
+  const PageResult({super.key, required this.result, required this.child});
+
+  /// What [closePage] gives where it is told nothing else.
+  final T result;
+
+  /// The page, or what it shows by now.
+  final Widget child;
+
+  @override
+  State<PageResult<T>> createState() => _PageResultState<T>();
+}
+
+class _PageResultState<T extends Object> extends State<PageResult<T>> {
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _settle();
+  }
+
+  @override
+  void didUpdateWidget(PageResult<T> oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _settle();
+  }
+
+  void _settle() {
+    if (ModalRoute.of(context) case final _PageRoute<T> route) {
+      route.result = widget.result;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
+}
 
 /// What a route knows of the page that one of the functions here opened.
 class _Opened {

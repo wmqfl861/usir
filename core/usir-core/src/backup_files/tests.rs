@@ -406,13 +406,25 @@ async fn pictures_that_do_not_fit_are_not_begun() {
     let refused = write(|writer, archive| Export::new(writer, None, archive));
     let refused = refused.await.unwrap_err();
     assert_eq!(refused.kind, ErrorKind::Conflict);
-    assert_eq!(refused.code, usir_types::archive::codes::STORAGE_FULL);
+    assert_eq!(refused.code, codes::FILES_DO_NOT_FIT);
     assert!(names(&dir).is_empty());
 
     let without = write(|writer, archive| Export::new(writer, None, archive).without_files());
     let exported = without.await.unwrap();
     assert_eq!((exported.messages, exported.files, exported.left_out), (2_000, 0, 0));
     open(&path).await.unwrap().check(|_| Ok(())).await.unwrap();
+}
+
+/// The files of the messages can be left out, and nothing else can.
+#[test]
+fn a_full_disk_says_what_did_not_fit() {
+    let says = |stage, error| code(up_to(stage, Err::<(), _>(error)));
+    let full = || UsirError::new(ErrorKind::Conflict, STORAGE_FULL, "the disk is full");
+    assert_eq!(says(Stage::Keys, full()), STORAGE_FULL);
+    assert_eq!(says(Stage::Messages, full()), STORAGE_FULL);
+    assert_eq!(says(Stage::Files, full()), codes::FILES_DO_NOT_FIT);
+    let gone = UsirError::internal("the disk is gone");
+    assert_eq!(says(Stage::Files, gone.clone()), gone.code);
 }
 
 /// Nobody but the app that has it open can open what a file was read into.
