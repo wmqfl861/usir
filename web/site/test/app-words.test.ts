@@ -50,6 +50,12 @@ describe.each(["zh", "en"] as const)("the names of places in the app (%s)", (lan
     expect(REASON_LABELS.minors).toBe(inApp("reports", "reportsMinors"));
   });
 
+  it("are those of what is left of a message that an operator deletes", () => {
+    const { DELETION_TEXT } = language === "zh" ? consoleZh : consoleEn;
+    const left = inApp("conversation", "conversationDeletedByOperator");
+    expect(DELETION_TEXT.plain).toContain(`“${left}”`);
+  });
+
   it("are those of the reasons for a report, which are what the rules do not allow", () => {
     const { text } = readText(language, "rules").body;
     const [, list = ""] = /<h2 id="prohibited">.*?<ul>(.*?)<\/ul>/s.exec(text) ?? [];

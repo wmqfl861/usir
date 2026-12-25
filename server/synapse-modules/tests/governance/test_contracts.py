@@ -36,6 +36,8 @@ VALUES = {
     "report_id": "r_" + "A" * 22,
     "user_id": "@bo:hs1.usir.test",
     "space_id": "!" + "s" * 43,
+    "room_id": "!" + "r" * 43,
+    "event_id": "$" + "e" * 43,
     "server_name": "hs1.usir.test",
     "media_id": "AbCdEf",
     "entry": "spam.example",

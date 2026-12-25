@@ -499,7 +499,7 @@ describe("the self-hosting guide", () => {
     (_, language, texts, onPage) => {
       const guide = decode((pages[LANGUAGES.indexOf(language)] as Document).body.text);
       const { ACCOUNT_TEXT, COMMON_TEXT, EVIDENCE_LABELS, LOGINS_TEXT, PAGE_TITLES } = texts;
-      const { REASON_LABELS, REPORT_TEXT, SUBJECT_TEXT } = texts;
+      const { DELETION_TEXT, REASON_LABELS, REPORT_TEXT, SUBJECT_TEXT } = texts;
       const { retention, storage, settings, ...named } = PAGE_TITLES;
       for (const page of Object.values(named)) {
         expect(guide).toContain(onPage(page));
@@ -514,9 +514,14 @@ describe("the self-hosting guide", () => {
         ACCOUNT_TEXT.removeGuard,
         ...[SUBJECT_TEXT.reports, SUBJECT_TEXT.actions, REPORT_TEXT.goTo].map(withoutColon),
         SUBJECT_TEXT.look,
+        DELETION_TEXT.open,
       ]) {
         expect(guide).toContain(`“${words}”`);
       }
+      // What everybody sees of a message that an operator deleted.
+      const [left = ""] = /“.*?”/.exec(DELETION_TEXT.plain) ?? [];
+      expect(left).not.toBe("");
+      expect(guide).toContain(left);
     },
   );
 

@@ -140,6 +140,33 @@ export const REPORT_TEXT = {
   hasSent: (n: number) => `sent ${count(n, "message")} in the evidence`,
 } as const;
 
+/** Deleting the messages of a report (message-deletion.tsx). */
+export const DELETION_TEXT = {
+  open: "Delete reported messages",
+  which: "Which ones to delete",
+  all: "Select all",
+  submit: "Delete",
+  forGood: "This cannot be undone. The copy that is kept with the report stays.",
+  /** In the words of the app, conversationDeletedByOperator. */
+  plain:
+    "A message that is not encrypted becomes “The operator of a server deleted a message” on every phone, and the pictures and files in it are deleted too.",
+  encrypted:
+    "Of an end-to-end encrypted message, what the servers have is deleted, with the pictures and files in it: a phone that has not received it yet never will, but one that has it keeps it.",
+  gone: (n: number) =>
+    `${count(n, "message was", "messages were")} gone already: taken back by whoever wrote it, deleted by the owner or an admin, or past the retention.`,
+  /** In the evidence, beside who sent the message and when. */
+  deleted: "deleted by an operator",
+  title: "Messages that an operator deleted",
+  deletedAt: (time: string) => `deleted ${time}`,
+  edit: "Edit the reason and the note",
+  dissolved:
+    "This community is dissolved: its channels go in about ten minutes, with all their messages.",
+  refused:
+    "The server did not delete anything: one of these cannot be deleted this way, which is only for messages in the channels of this community.",
+  brokeOff:
+    "Not all of it was done. What is deleted already is listed above; delete once more to go on with the rest.",
+} as const;
+
 /** What an operator sees of a community or an account before they decide (subject.tsx). */
 export const SUBJECT_TEXT = {
   unnamed: "(no name)",
@@ -232,7 +259,8 @@ export const ACCOUNT_TIERS = {
   standard: "normal tier",
 } as const;
 
-/** What the owner of an account or of a community is told about why (told.tsx). */
+/** What the owner of an account or of a community, or whoever wrote a message, is told about
+ * why (told.tsx). */
 export const TOLD_TEXT = {
   noReason: "Do not say",
   account: {
@@ -250,6 +278,14 @@ export const TOLD_TEXT = {
     why: (rule: string) => `The owner is told why: ${rule}`,
     words: (words: string) => `To the owner: ${words}`,
     nothing: "The owner is not told why the community is being closed.",
+  },
+  message: {
+    reason: "Tell whoever wrote it which rule the message broke",
+    message: "To whoever wrote it, who reads it in the app (up to 1000 characters)",
+    hint: "Everybody in the channel sees that the operator of a server deleted the message. These two are only for whoever wrote it, who reads them in the app if the account is on this server; one on another server does not get them. Say which content it is about and how to reach you for an appeal. Do not say who reported it, or anything that gives them away.",
+    why: (rule: string) => `Whoever wrote it is told why: ${rule}`,
+    words: (words: string) => `To whoever wrote it: ${words}`,
+    nothing: "Whoever wrote it is not told why it was deleted.",
   },
 } as const;
 
@@ -920,6 +956,9 @@ export const ACTION_LABELS: Readonly<Record<string, string>> = {
   "report.view_evidence": "Looked at the evidence of a report",
   "report.resolve": "Resolved a report",
   "report.reopen": "Reopened a report",
+  "report.delete_messages": "Deleted messages of a report",
+  "report.note_deletion": "Changed the note on a deleted message",
+  "report.tell_sender": "Told whoever wrote a message why it was deleted",
   "account.suspend": "Suspended an account",
   "account.note": "Changed the note on a suspended account",
   "account.tell": "Told an owner why the account is suspended",

@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // This server's reports, as contracts/http/admin-governance.yaml gives them: the list
 // (listReports), one report (getReport), the content of its evidence
-// (decryptReportEvidence) and its resolution (resolveReport, reopenReport).
+// (decryptReportEvidence), its messages that an operator deletes (deleteReportedMessages)
+// and its resolution (resolveReport, reopenReport).
 
 import type { EvidenceItem } from "./evidence.tsx";
-import { serverOf, validUserId, withoutPort } from "./governance.ts";
+import { serverOf, type Told, validUserId, withoutPort } from "./governance.ts";
 
 export type ReportState = "open" | "resolved";
 export type ReportOrigin = "local" | "inbound";
@@ -72,12 +73,21 @@ export interface Resolution {
   ts: number;
 }
 
+/** A message that an operator deleted, and what was written about it. */
+export interface DeletedMessage {
+  event_id: string;
+  deleted_ts: number;
+  note?: string;
+  told?: Told;
+}
+
 export interface Report extends ReportSummary {
   source_report_id?: string;
   reporter?: string;
   comment?: string;
   evidence: EvidenceItem[];
   evidence_viewed_ts?: number;
+  deleted_messages?: DeletedMessage[];
   handed_over?: HandedOver[];
   resolution?: Resolution;
 }
@@ -96,6 +106,46 @@ export interface ReportAnswer {
 export interface EvidenceAnswer {
   v: 1;
   evidence: EvidenceItem[];
+}
+
+/** What deleteReportedMessages answers: the messages that were gone before. */
+export interface DeletionAnswer {
+  v: 1;
+  gone: string[];
+}
+
+/** One that an operator can delete. */
+export type Message = EvidenceItem & { event_id: string };
+
+/** What happens in a channel without being a message, such as somebody's name there. */
+const NO_MESSAGE = /^m\.room\.(?!message$)/;
+
+/**
+ * The messages that an operator can delete, of a report whose content is ``shown``: those
+ * that this server found to be real, in the channels of a community created on it, and that
+ * no operator deleted yet. The server has the last word.
+ */
+export function deletable(report: Report, shown: readonly EvidenceItem[]): Message[] {
+  const { target, origin, from_server } = report;
+  // Another server hands over only what was reported about a community of this one.
+  if (target.kind !== "community") {
+    return [];
+  }
+  const { community } = target;
+  if (origin === "local" && community.server_name !== from_server) {
+    return [];
+  }
+  const deleted = new Set(report.deleted_messages?.map(({ event_id }) => event_id));
+  return shown.filter(
+    (item): item is Message =>
+      item.event_id !== undefined &&
+      !deleted.has(item.event_id) &&
+      item.content !== undefined &&
+      item.status === "verified" &&
+      (origin === "local" || item.verified_by !== from_server) &&
+      item.room_id !== community.space_id &&
+      !NO_MESSAGE.test(item.event_type ?? ""),
+  );
 }
 
 /** An account of this server in a report, and what it has to do with it. */
