@@ -170,9 +170,10 @@ describe("the governance log page", () => {
     ]);
   });
 
-  it("shows what an owner was told about an account or a community", async () => {
+  it("shows what was told about an account, a community or a message", async () => {
     const li = "@li:hs1.usir.test";
     const space = `!${"s".repeat(43)}`;
+    const report = `r_${"a".repeat(22)}`;
     const told = (action: string, subject: string, note: object) =>
       entry(action, subject, { note: JSON.stringify(note) });
     const message = "<b>发广告</b>\n申诉请写信来";
@@ -182,15 +183,19 @@ describe("the governance log page", () => {
       told("account.tell", li, {}),
       told("community.tell", space, { reason: "scam", message }),
       told("community.tell", space, {}),
+      told("report.tell_sender", report, { reason: "hate", message }),
+      told("report.tell_sender", report, {}),
     ]);
-    await vi.waitFor(() => expect(page.entries()).toHaveLength(5));
-    const { account, community } = TOLD_TEXT;
+    await vi.waitFor(() => expect(page.entries()).toHaveLength(7));
+    const { account, community, message: about } = TOLD_TEXT;
     expect(texts().map((parts) => parts.slice(2))).toEqual([
       [li, account.why(reasonLabel("spam")), account.words(message), S.look],
       [li, account.why(reasonLabel("other")), S.look],
       [li, account.nothing, S.look],
       [space, community.why(reasonLabel("scam")), community.words(message), S.look],
       [space, community.nothing, S.look],
+      [report, about.why(reasonLabel("hate")), about.words(message), S.look],
+      [report, about.nothing, S.look],
     ]);
     expect(root.querySelector("b")).toBeNull();
   });

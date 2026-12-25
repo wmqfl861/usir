@@ -4,7 +4,8 @@
 // content of the evidence only on the operator's explicit request, which the module
 // records, and it stays in this component's state until the entry is closed; so do the
 // pictures and files in it, each on a request of its own (evidence.tsx). What reporters,
-// senders and operators wrote is only ever rendered as text.
+// senders and operators wrote is only ever rendered as text. Messages in a community of this
+// server can be deleted from here (message-deletion.tsx).
 // Whoever reported something gets its number from the app, the only trace that they have
 // of it, and asks the operator with it: so a report can be looked up by its number.
 // A report on a community says which one it is, how often what was reported was reported
@@ -15,6 +16,7 @@ import { type AdminApi, segment } from "./api.ts";
 import { type EvidenceItem, EvidenceList } from "./evidence.tsx";
 import { Foreign } from "./foreign.tsx";
 import type { KnownCommunityAnswer } from "./governance.ts";
+import { MessageDeletion } from "./message-deletion.tsx";
 import type { Go } from "./places.ts";
 import {
   type EvidenceAnswer,
@@ -459,10 +461,21 @@ function ReportDetails({
   clear: () => void;
   onChanged: (report: Report) => void;
 }) {
+  const deleted = new Set(report.deleted_messages?.map(({ event_id }) => event_id));
   const [asking, setAsking] = useState(false);
   const [shown, setShown] = useState<EvidenceItem[] | null>(null);
   const [resolving, setResolving] = useState(false);
-  const [outcome, setOutcome] = useState<ReportOutcome>(report.resolution?.outcome ?? "no_action");
+  const outcomeSoFar =
+    report.resolution?.outcome ?? (deleted.size > 0 ? "action_taken" : "no_action");
+  const [outcome, setOutcome] = useState<ReportOutcome>(outcomeSoFar);
+
+  const readAgain = async () => {
+    try {
+      onChanged((await api.call<ReportAnswer>("GET", path)).report);
+    } catch (error) {
+      fail(error);
+    }
+  };
 
   const showContent = async () => {
     clear();
@@ -470,11 +483,12 @@ function ReportDetails({
       const answer = await api.call<EvidenceAnswer>("POST", `${path}/decrypt`, { v: 1 });
       setShown(answer.evidence);
       setAsking(false);
-      // The module recorded the view: read the time it keeps.
-      onChanged((await api.call<ReportAnswer>("GET", path)).report);
     } catch (error) {
       fail(error);
+      return;
     }
+    // The module recorded the view: read the time it keeps.
+    await readAgain();
   };
 
   const resolve = async (note: string) => {
@@ -553,6 +567,7 @@ function ReportDetails({
         onSessionEnded={onSessionEnded}
         reportId={report.report_id}
         from={report.origin === "local" ? null : report.from_server}
+        deleted={deleted}
       />
       {report.evidence_viewed_ts !== undefined && (
         <p class="meta">{R.viewed(formatTime(report.evidence_viewed_ts))}</p>
@@ -578,6 +593,13 @@ function ReportDetails({
           </p>
         </div>
       )}
+      <MessageDeletion
+        report={report}
+        shown={shown}
+        api={api}
+        onSessionEnded={onSessionEnded}
+        onDeleted={readAgain}
+      />
       <GoTo report={report} owner={community?.owner} onNavigate={onNavigate} />
       {report.resolution !== undefined && (
         <p class="resolution">
@@ -615,7 +637,7 @@ function ReportDetails({
           <button
             type="button"
             onClick={() => {
-              setOutcome(report.resolution?.outcome ?? "no_action");
+              setOutcome(outcomeSoFar);
               setResolving(true);
             }}
           >
