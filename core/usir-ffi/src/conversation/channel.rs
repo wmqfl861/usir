@@ -28,8 +28,9 @@ use usir_media::Media;
 use usir_store::SqlArchive;
 use usir_types::archive::{self, Archive, ArchiveChange, MessageRecord, Window as Part};
 use usir_types::error::codes;
+use usir_types::server_api::Deletion;
 use usir_types::{
-    Clock, CommunityRef, ConversationId, ErrorKind, EventId, MessageId, RoomId, Timestamp, UserId, UsirError,
+    Clock, CommunityRef, ConversationId, ErrorKind, EventId, MessageId, RoomId, ServerApi, Timestamp, UserId, UsirError,
 };
 
 use super::content::{content, quoted, text_to_send, unproven, unvouched};
@@ -42,8 +43,8 @@ use super::{Backend, draft};
 use crate::api::community::CommunityRole;
 use crate::api::conversation::{
     ConversationState, Draft, GapState, HistoryStart, MemberChange, Mention, MentionTarget, MessageAction,
-    MessageContent, MessageSender, MessageView, MuteState, NewContent, NewMessage, NoSendReason, Quote, SendState,
-    TimelineItem, TimelineNote, WaitReason, WindowStart,
+    MessageContent, MessageDeletion, MessageSender, MessageView, MuteState, NewContent, NewMessage, NoSendReason,
+    Quote, RecalledBy, SendState, TimelineItem, TimelineNote, WaitReason, WindowStart,
 };
 use crate::communities;
 use crate::core::Core;
@@ -250,6 +251,20 @@ impl Backend for Channel {
             }
         };
         self.at_work(deletes).await
+    }
+
+    async fn deletion(&self, message_id: String) -> Result<Option<MessageDeletion>, UsirError> {
+        let now = self.now().await?;
+        let message = now.find(&message_id).await?.ok_or_else(no_such_message)?;
+        let view = now.view(&message);
+        let by = RecalledBy::Operator;
+        let is_deleted = view.deleted_by_operator || view.content == MessageContent::Recalled { by };
+        let Some(event) = message.event_id.filter(|_| view.outgoing && is_deleted) else {
+            return Ok(None);
+        };
+        let room = self.place.room.clone();
+        let request = |server: Arc<dyn ServerApi>| async move { server.deletion(&room, &event).await };
+        Ok(self.core.ask_server(request).await?.map(Into::into))
     }
 
     async fn set_muted(&self, muted: bool) -> Result<(), UsirError> {
@@ -661,6 +676,7 @@ impl Messages {
             quote: None,
             mentions_me: self.mentions_me(record),
             unproven: unproven(record),
+            deleted_by_operator: record.marks().deleted_by_operator,
             sending,
             path: None,
         }
@@ -935,6 +951,16 @@ impl From<Start> for HistoryStart {
             Start::Beginning => Self::Beginning,
             Start::Deleted => Self::Deleted,
             Start::Joined(reason) => Self::Joined { reason: reason.into() },
+        }
+    }
+}
+
+impl From<Deletion> for MessageDeletion {
+    fn from(deletion: Deletion) -> Self {
+        Self {
+            at_ms: deletion.at.as_millis(),
+            reason: deletion.reason.map(Into::into),
+            message: deletion.message,
         }
     }
 }

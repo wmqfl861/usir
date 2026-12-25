@@ -3,7 +3,7 @@
 //! Messages whose key comes later than they do, or of whose key it turns out
 //! later whose it is.
 
-use usir_types::archive::{Doubt, MessageRecord, Unreadable};
+use usir_types::archive::{Doubt, Marks, MessageRecord, Unreadable};
 use usir_types::matrix::{EventEncryption, RoomEvent};
 use usir_types::{ConversationId, Result, RoomId, RoomKeyId};
 
@@ -98,6 +98,15 @@ impl Work<'_> {
             return Ok(());
         };
         record.id = message.id.clone();
+        if message.marks().deleted_by_operator {
+            // What it is made of does not say that.
+            let marks = Marks {
+                deleted_by_operator: true,
+                ..record.marks()
+            };
+            let marked = record.set_marks(&marks);
+            debug_assert!(marked, "an object has room for them");
+        }
         if waits_for.is_none() {
             self.change(waiting.ends()?);
         }

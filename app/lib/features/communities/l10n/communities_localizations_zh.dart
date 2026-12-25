@@ -529,6 +529,45 @@ class CommunitiesLocalizationsZh extends CommunitiesLocalizations {
   String get communitiesClosingOutside => '现在不能加入，也不能申请。';
 
   @override
+  String get communitiesDeletionTitle => '为什么被删除';
+
+  @override
+  String get communitiesDeletionBy => '服务器的运营者删除了你发的内容';
+
+  @override
+  String communitiesDeletionGone(String time, String server) {
+    return '你 $time 在这个社群里发的那一条，被 $server 的运营者删除了，恢复不了。';
+  }
+
+  @override
+  String communitiesDeletionKept(String time, String server) {
+    return '你 $time 发的这一条，被 $server 的运营者从服务器上删除了，恢复不了。已经收到它的手机上还留着。';
+  }
+
+  @override
+  String get communitiesDeletionAt => '删除的时间';
+
+  @override
+  String communitiesDeletionUnknown(String server) {
+    return '问不到理由。可以去问 $server 的运营者。';
+  }
+
+  @override
+  String get communitiesDeletionAppeal => '可以申诉';
+
+  @override
+  String get communitiesDeletionAppealOfficial =>
+      '觉得删错了，可以写信来申诉。删掉的恢复不了；申诉成立的，你可以再发一次。地址和要写的内容都在官网上。';
+
+  @override
+  String communitiesDeletionAppealOwn(String server) {
+    return '觉得删错了，可以去找 $server 的运营者，那台服务器不是我们运营的。删掉的恢复不了；运营者同意的，你可以再发一次。';
+  }
+
+  @override
+  String get communitiesDeletionAppealHow => '看理由和申诉的办法';
+
+  @override
   String get communitiesServerDownText => '别的服务器上的成员之间还能聊天。加入、邀请和改设置，要等它恢复。';
 
   @override
@@ -672,6 +711,15 @@ class CommunitiesLocalizationsZh extends CommunitiesLocalizations {
 
   @override
   String get communitiesFilesOldBackup => '来自更换密钥之前的备份，核实不了是谁上传的';
+
+  @override
+  String get communitiesFilesDeletedByOperator => '服务器的运营者已经把它从服务器上删除了';
+
+  @override
+  String get communitiesFilesDeletedOwn => '服务器的运营者删除了你的一个文件';
+
+  @override
+  String get communitiesFilesWhy => '看为什么';
 
   @override
   String get communitiesFilesKeyMissing => '这个文件的密钥还没有到，到了会自动显示';

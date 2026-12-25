@@ -167,6 +167,17 @@ class ConversationLocalizationsEn extends ConversationLocalizations {
       'The operator of a server deleted a message';
 
   @override
+  String get conversationDeletedOwnByOperator =>
+      'The operator of a server deleted a message of yours. Tap here to see why';
+
+  @override
+  String get conversationDeletedStillHere =>
+      'The operator of a server deleted this message. This phone still has it';
+
+  @override
+  String get conversationWhyDeleted => 'See why';
+
+  @override
   String get conversationKeyMissing =>
       'The key of this message has not arrived yet. The message opens by itself when it does';
 

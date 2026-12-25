@@ -1811,7 +1811,7 @@ class MockCommunity with MockOpaque implements Community {
       final files = [
         for (final item in items.reversed)
           if (item case TimelineItem_Message(:final message)
-              when _isFile(message.content))
+              when _isFile(message))
             _picked(message),
       ];
       _files.become(files, (file) => file.messageId);
@@ -1843,15 +1843,18 @@ class MockCommunity with MockOpaque implements Community {
         null => true,
       };
 
-  static bool _isFile(MessageContent content) => switch (content) {
+  /// Whether [message] is in the list of files: one that brings a file, one
+  /// of which nobody can tell, or what is left of an own one that the operator
+  /// deleted.
+  static bool _isFile(MessageView message) => switch (message.content) {
     MessageContent_File() ||
     MessageContent_Image() ||
     MessageContent_Voice() ||
     MessageContent_Unreadable() => true,
     MessageContent_Unvouched(:final text) => text == null,
-    MessageContent_Text() ||
-    MessageContent_Recalled() ||
-    MessageContent_Unknown() => false,
+    MessageContent_Recalled(:final by) =>
+      message.outgoing && by == RecalledBy.operator_,
+    MessageContent_Text() || MessageContent_Unknown() => false,
   };
 
   /// [message] as the two lists have it, which do not say what it answers.
@@ -1865,6 +1868,7 @@ class MockCommunity with MockOpaque implements Community {
           content: message.content,
           mentionsMe: message.mentionsMe,
           unproven: message.unproven,
+          deletedByOperator: message.deletedByOperator,
           sending: message.sending,
           path: message.path,
           actions: message.actions,

@@ -187,16 +187,25 @@ class _Message extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => switch (message.content) {
-    MessageContent_Recalled(:final by) => TimelineLine(
-      text: recalledText(
-        context,
-        by,
-        outgoing: message.outgoing,
-        name: host.showsSenders
-            ? nameOfSender(context, message.sender?.name, inChannel: true)
-            : null,
+    MessageContent_Recalled(:final by) => switch (host.onWhyDeleted) {
+      final onWhy? when message.outgoing && by == RecalledBy.operator_ =>
+        TimelineLine(
+          key: Key('why.${message.messageId}'),
+          text: ConversationLocalizations.of(context)
+              .conversationDeletedOwnByOperator,
+          onTap: () => onWhy(message),
+        ),
+      _ => TimelineLine(
+        text: recalledText(
+          context,
+          by,
+          outgoing: message.outgoing,
+          name: host.showsSenders
+              ? nameOfSender(context, message.sender?.name, inChannel: true)
+              : null,
+        ),
       ),
-    ),
+    },
     MessageContent_Unvouched(:final reason, :final text) => _Unvouched(
       reason: reason,
       text: text,
@@ -343,6 +352,20 @@ class _Side extends StatelessWidget {
                   text: texts.conversationOldBackup,
                   icon: Icons.help_outline,
                 ),
+              if (message.deletedByOperator) ...[
+                _Below(
+                  text: texts.conversationDeletedStillHere,
+                  icon: Icons.delete_outline,
+                ),
+                if (host.onWhyDeleted case final onWhy? when own)
+                  UsirButton(
+                    key: const Key('message.why'),
+                    label: texts.conversationWhyDeleted,
+                    rank: ButtonRank.plain,
+                    expand: false,
+                    onPressed: () => onWhy(message),
+                  ),
+              ],
               if (message.sending case final sending?)
                 _Next(row: row, message: message, sending: sending, host: host),
             ],

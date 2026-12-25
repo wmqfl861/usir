@@ -81,6 +81,10 @@ abstract interface class ConversationHost implements FileHost {
   /// Shows what the user can do with [message].
   void openMenu(MessageView message);
 
+  /// Says why the operator of a server deleted a message of the user; `null`
+  /// where nobody knows.
+  ValueChanged<MessageView>? get onWhyDeleted;
+
   /// Shows an image as large as the screen.
   void openImage(MessageView message);
 

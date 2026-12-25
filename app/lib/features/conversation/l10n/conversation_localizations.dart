@@ -315,6 +315,24 @@ abstract class ConversationLocalizations {
   /// **'服务器运营者删除了一条消息'**
   String get conversationDeletedByOperator;
 
+  /// In place of a message of the user in a channel that the operator of the community's server deleted. A tap opens the page that says why.
+  ///
+  /// In zh, this message translates to:
+  /// **'服务器运营者删除了你的一条消息，点这里看为什么'**
+  String get conversationDeletedOwnByOperator;
+
+  /// Below an encrypted message that the operator of the community's server deleted there. Phones that have it keep it.
+  ///
+  /// In zh, this message translates to:
+  /// **'服务器运营者删除了这条消息，这部手机上还留着'**
+  String get conversationDeletedStillHere;
+
+  /// Button below conversationDeletedStillHere, for a message of the user: opens the page that says why the operator deleted it.
+  ///
+  /// In zh, this message translates to:
+  /// **'看为什么'**
+  String get conversationWhyDeleted;
+
   /// In place of a message that this phone cannot read yet.
   ///
   /// In zh, this message translates to:

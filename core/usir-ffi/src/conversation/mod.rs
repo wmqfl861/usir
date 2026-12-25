@@ -15,7 +15,7 @@ use usir_core::Online;
 use usir_types::archive::MessageRecord;
 use usir_types::{ConversationId, UsirError};
 
-use crate::api::conversation::{ConversationState, Draft, FileRoute, NewMessage, WindowStart};
+use crate::api::conversation::{ConversationState, Draft, FileRoute, MessageDeletion, NewMessage, WindowStart};
 use crate::conversation::window::Window;
 
 pub(crate) mod archived;
@@ -111,6 +111,11 @@ pub(crate) trait Backend: Send + Sync {
     async fn delete(&self, message_id: String) -> Result<(), UsirError> {
         let _ = message_id;
         Err(not_here())
+    }
+
+    async fn deletion(&self, message_id: String) -> Result<Option<MessageDeletion>, UsirError> {
+        let _ = message_id;
+        Ok(None)
     }
 
     async fn set_mention_alerts(&self, enabled: bool) -> Result<(), UsirError> {

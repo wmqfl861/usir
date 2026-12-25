@@ -47,6 +47,9 @@ enum FileCommand {
   /// Take it off the list after the upload failed.
   forgetUpload,
 
+  /// See why the operator of the community's server deleted it.
+  why,
+
   /// See who uploaded it.
   person,
 
@@ -70,6 +73,7 @@ enum FileCommand {
       uploadAgain => CommonLocalizations.of(context).commonRetry,
       stopUpload => texts.communitiesFilesStopUpload,
       forgetUpload => texts.communitiesFilesForget,
+      why => texts.communitiesFilesWhy,
       person => shared.conversationOpenMember(
         memberName(context, file.sender?.name),
       ),
@@ -88,6 +92,7 @@ enum FileCommand {
     forward => Icons.shortcut,
     uploadAgain => Icons.refresh,
     forgetUpload => Icons.playlist_remove,
+    why => Icons.help_outline,
     person => Icons.person_outline,
     report => Icons.flag_outlined,
     delete => Icons.delete_outline,
@@ -102,7 +107,13 @@ enum FileCommand {
     save ||
     uploadAgain ||
     stopUpload => true,
-    look || forward || forgetUpload || person || report || delete => false,
+    look ||
+    forward ||
+    forgetUpload ||
+    why ||
+    person ||
+    report ||
+    delete => false,
   };
 }
 
@@ -119,6 +130,7 @@ String? hiddenFileText(BuildContext context, MessageContent content) {
       UnvouchedReason.notEncrypted => texts.communitiesFilesNotEncrypted,
       UnvouchedReason.unknownDevice => texts.communitiesFilesUnknownDevice,
     },
+    MessageContent_Recalled() => texts.communitiesFilesDeletedOwn,
     _ => null,
   };
 }
@@ -128,6 +140,7 @@ String? hiddenFileText(BuildContext context, MessageContent content) {
 List<FileCommand> fileCommands(MessageView file, {required bool people}) {
   final attachment = attachmentOf(file.content);
   final can = file.actions.contains;
+  if (file.content is MessageContent_Recalled) return const [FileCommand.why];
   switch (file.sending) {
     case SendState_Sending() ||
         SendState_Waiting() ||
@@ -160,6 +173,7 @@ List<FileCommand> fileCommands(MessageView file, {required bool people}) {
         attachment?.state is! AttachmentState_Gone)
       FileCommand.look,
     if (mayForward(file)) FileCommand.forward,
+    if (file.outgoing && file.deletedByOperator) FileCommand.why,
     // Nobody knows who sent what nobody vouches for.
     if (people &&
         !file.outgoing &&
@@ -337,6 +351,9 @@ class FileRow extends StatelessWidget {
         '${texts.conversationDownloadFailed}\n'
         '${host.describe(context, error)}',
         Tone.danger,
+      ),
+      _ when file.deletedByOperator => text(
+        CommunitiesLocalizations.of(context).communitiesFilesDeletedByOperator,
       ),
       AttachmentState_Gone() => text(texts.conversationFileGone),
       _ when file.unproven == UnprovenReason.oldBackup => text(

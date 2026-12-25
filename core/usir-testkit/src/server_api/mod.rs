@@ -56,8 +56,8 @@ use usir_types::identity::{IdentityPublicKey, MAX_ROTATIONS};
 use usir_types::media::{MediaClaim, MediaDeclaration};
 use usir_types::server_api::{
     Challenge, ChallengeAnswer, Closing, CodeAddress, CodeSent, CodeSession, CommunityMedia, CommunityPreview,
-    DirectoryCategory, DirectoryPage, DirectoryQuery, FoundServer, KeyChallenge, KeyLogin, ListingStatus, LoginGuard,
-    LoginMethod, LoginResult, LoginService, MediaUsage, NewCommunity, NewReport, Reachability, ReauthProof,
+    Deletion, DirectoryCategory, DirectoryPage, DirectoryQuery, FoundServer, KeyChallenge, KeyLogin, ListingStatus,
+    LoginGuard, LoginMethod, LoginResult, LoginService, MediaUsage, NewCommunity, NewReport, Reachability, ReauthProof,
     ReauthScope, ReauthSigner, ReauthStarted, Reauthenticated, RelayCredentials, ReportOperator, ReportReceipt,
     ReportTarget, ServerAddress, ServerInfo, ServerLimits, ServerRetention, ServiceLogin, ServiceNonce, Suspension,
     Takeover, codes,
@@ -1515,5 +1515,9 @@ impl ServerApi for FakeServerApi {
 
     async fn closing(&self, space_id: &RoomId) -> Result<Option<Closing>> {
         self.told(space_id)
+    }
+
+    async fn deletion(&self, room_id: &RoomId, event_id: &EventId) -> Result<Option<Deletion>> {
+        self.why_deleted(room_id, event_id)
     }
 }

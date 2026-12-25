@@ -1043,11 +1043,13 @@ pub async fn imports_know_who_wrote_a_message(harness: &dyn ArchiveHarness) {
     }
 
     // What this account sent has another ID on the phone that sent it. The
-    // stamp still tells it from what a server sends around again.
+    // stamp still tells it from what a server sends around again, and that an
+    // operator has deleted it since is news to that phone.
     let archive = harness.open().await;
     let marks = Marks {
         stamp: Some("s".to_owned()),
         doubt: Some(Doubt::HandedOver),
+        deleted_by_operator: true,
         ..Marks::default()
     };
     let from_server = with(event_message("a", "$1", 5, "$1"), marks.clone());

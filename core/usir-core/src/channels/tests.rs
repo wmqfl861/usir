@@ -344,9 +344,10 @@ pub(crate) fn in_words(message: &MessageRecord) -> String {
         (_, _, Some(why)) => format!("{why:?}"),
         _ => message.content["body"].as_str().unwrap().to_owned(),
     };
+    let deleted = if marks.deleted_by_operator { ", deleted" } else { "" };
     match marks.doubt {
-        Some(doubt) => format!("{what}, {doubt:?}"),
-        None => what,
+        Some(doubt) => format!("{what}, {doubt:?}{deleted}"),
+        None => format!("{what}{deleted}"),
     }
 }
 

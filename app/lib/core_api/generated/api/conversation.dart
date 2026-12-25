@@ -13,6 +13,7 @@ import 'error.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 
+import 'reports.dart';
 import 'task.dart';
 part 'conversation.freezed.dart';
 
@@ -60,6 +61,18 @@ abstract class Conversation implements RustOpaqueInterface {
   /// ([`MessageAction::Delete`]). Waits for the server; what
   /// [`Self::recall`] says about who has kept it holds here too.
   Future<void> delete({required String messageId});
+
+  /// Why the operator of the community's server deleted a message of this
+  /// account; see "Messages that the operator of a server deletes" above.
+  /// The app asks when the user wants to know, also while the operator has
+  /// suspended their account; nothing is pushed.
+  ///
+  /// `None` when the user's own server has nothing to say. Only the server
+  /// of the community knows why, and it tells only its own accounts, so the
+  /// app names that server then (`CommunityView::server_name`), whose
+  /// operator can be asked. `None`, too, for a message that no operator
+  /// deleted and for those of others.
+  Future<MessageDeletion?> deletion({required String messageId});
 
   /// Fetches an attachment, or goes on with one that broke off. Returns at
   /// once; [`AttachmentInfo::state`] says how it goes, also when the app
@@ -611,6 +624,35 @@ sealed class MessageContent with _$MessageContent {
   const factory MessageContent.unknown() = MessageContent_Unknown;
 }
 
+/// What the operator of a server tells whoever wrote a message that they
+/// deleted ([`Conversation::deletion`]).
+class MessageDeletion {
+  /// When they deleted it, milliseconds since the Unix epoch.
+  final PlatformInt64 atMs;
+
+  /// Which rule the message broke, as the operator says; `None` when they
+  /// named none.
+  final ReportReason? reason;
+
+  /// What the operator wrote to the user; `None` when they wrote nothing.
+  /// To be shown like `AccountSuspension::message`.
+  final String? message;
+
+  const MessageDeletion({required this.atMs, this.reason, this.message});
+
+  @override
+  int get hashCode => atMs.hashCode ^ reason.hashCode ^ message.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is MessageDeletion &&
+          runtimeType == other.runtimeType &&
+          atMs == other.atMs &&
+          reason == other.reason &&
+          message == other.message;
+}
+
 /// Who sent a message.
 class MessageSender {
   /// In a channel the member's opaque handle in the community's member list
@@ -680,6 +722,11 @@ class MessageView {
   /// that.
   final UnprovenReason? unproven;
 
+  /// The operator of the community's server deleted it there, and this
+  /// phone still has it, because it is encrypted; see "Messages that the
+  /// operator of a server deletes" above. The app says so with the message.
+  final bool deletedByOperator;
+
   /// How far a message of this account is; `None` for those of others, and
   /// in an archive ([`NoSendReason::Archive`]), which does not know what
   /// became of it. One that was taken back waits for nothing any more: it
@@ -704,6 +751,7 @@ class MessageView {
     this.quote,
     required this.mentionsMe,
     this.unproven,
+    this.deletedByOperator = false,
     this.sending,
     this.path,
     required this.actions,
@@ -719,6 +767,7 @@ class MessageView {
       quote.hashCode ^
       mentionsMe.hashCode ^
       unproven.hashCode ^
+      deletedByOperator.hashCode ^
       sending.hashCode ^
       path.hashCode ^
       actions.hashCode;
@@ -736,6 +785,7 @@ class MessageView {
           quote == other.quote &&
           mentionsMe == other.mentionsMe &&
           unproven == other.unproven &&
+          deletedByOperator == other.deletedByOperator &&
           sending == other.sending &&
           path == other.path &&
           actions == other.actions;
@@ -977,7 +1027,8 @@ enum RecalledBy {
   /// The owner or an admin of the community.
   admin,
 
-  /// The operator of a server, for example after a report.
+  /// The operator of the community's server, after a report; see "Messages
+  /// that the operator of a server deletes" above.
   operator_,
 }
 

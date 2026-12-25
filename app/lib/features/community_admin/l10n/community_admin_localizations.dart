@@ -1449,29 +1449,11 @@ abstract class CommunityAdminLocalizations {
   /// **'为什么被关闭'**
   String get adminClosingTitle;
 
-  /// On the page adminClosingTitle, until the server has answered.
-  ///
-  /// In zh, this message translates to:
-  /// **'正在问服务器为什么'**
-  String get adminClosingAsking;
-
   /// Row: when the operator began to close the community.
   ///
   /// In zh, this message translates to:
   /// **'开始关闭的时间'**
   String get adminClosingSince;
-
-  /// Row: which rule the community broke, as the operator says.
-  ///
-  /// In zh, this message translates to:
-  /// **'理由'**
-  String get adminClosingReason;
-
-  /// Below adminClosingReason when the operator gave no reason and wrote nothing.
-  ///
-  /// In zh, this message translates to:
-  /// **'运营者没有写明，可以去问。'**
-  String get adminClosingNoReason;
 
   /// Title of the note about appealing against the closing of a community.
   ///

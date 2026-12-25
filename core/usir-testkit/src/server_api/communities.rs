@@ -11,7 +11,7 @@
 use std::collections::BTreeSet;
 
 use usir_types::server_api::{
-    Closing, CommunityCard, CommunityPreview, DirectoryCategory, DirectoryPage, DirectoryQuery, ListingState,
+    Closing, CommunityCard, CommunityPreview, Deletion, DirectoryCategory, DirectoryPage, DirectoryQuery, ListingState,
     ListingStatus, NewCommunity, Reachability,
 };
 use usir_types::{CommunityRef, JoinMode, ReportReason, RoomId};
@@ -40,6 +40,9 @@ pub(super) struct Communities {
     /// What the owners of the communities that the operator is closing are
     /// told.
     closings: BTreeMap<RoomId, Closing>,
+    /// The messages that the operator has deleted: who sent each, and what
+    /// they are told.
+    deletions: BTreeMap<(RoomId, EventId), (UserId, Deletion)>,
     /// `None` while it does not answer.
     directory: Option<FakeDirectory>,
     /// What the directory made of communities, where a test says so.
@@ -61,6 +64,7 @@ impl Default for Communities {
             blocked_servers: BTreeSet::new(),
             blocked_communities: BTreeSet::new(),
             closings: BTreeMap::new(),
+            deletions: BTreeMap::new(),
             directory: Some(FakeDirectory {
                 categories: vec![learning],
                 cards: Vec::new(),
@@ -157,6 +161,30 @@ impl FakeServer {
         (closing.reason, closing.message) = (reason, message.map(str::to_owned));
     }
 
+    /// Test control: the operator of this server deletes the message `event`
+    /// in `room`, a channel of one of its communities, and tells whoever sent
+    /// it why. Again, it changes only what they are told.
+    pub fn delete_message(
+        &self,
+        room: &RoomId,
+        event: &EventId,
+        reason: Option<ReportReason>,
+        message: Option<&str>,
+    ) -> Result<()> {
+        let sender = self.matrix.delete_message(room, event)?;
+        let new = Deletion {
+            at: self.matrix.clock().now(),
+            reason: None,
+            message: None,
+        };
+        let mut state = self.lock();
+        let deletions = &mut state.communities.deletions;
+        let deleted = deletions.entry((room.clone(), event.clone()));
+        let (_, told) = deleted.or_insert((sender, new));
+        (told.reason, told.message) = (reason, message.map(str::to_owned));
+        Ok(())
+    }
+
     /// Test control: what the directory has; `None` when it does not answer.
     /// At the start it has one category and no community.
     pub fn set_directory(&self, directory: Option<FakeDirectory>) {
@@ -222,8 +250,16 @@ pub(super) fn is_server_name(name: &str) -> bool {
 }
 
 pub(super) fn is_room(id: &RoomId) -> bool {
+    is_id(id.as_str(), '!')
+}
+
+fn is_event(id: &EventId) -> bool {
+    is_id(id.as_str(), '$')
+}
+
+fn is_id(id: &str, sigil: char) -> bool {
     let allowed = |b: u8| b.is_ascii_alphanumeric() || b"._~+/=:-".contains(&b);
-    let rest = id.as_str().strip_prefix('!').filter(|rest| !rest.is_empty());
+    let rest = id.strip_prefix(sigil).filter(|rest| !rest.is_empty());
     rest.is_some_and(|rest| rest.len() < 255 && rest.bytes().all(allowed))
 }
 
@@ -430,6 +466,17 @@ impl FakeServerApi {
             let known = self.server.matrix.community(space);
             let owned = known.is_some_and(|known| known.owner == *user && !known.dissolved);
             Ok(state.communities.closings.get(space).filter(|_| owned).cloned())
+        })
+    }
+
+    pub(super) fn why_deleted(&self, room: &RoomId, event: &EventId) -> Result<Option<Deletion>> {
+        self.as_account(|state, _, user, _| {
+            if !is_room(room) || !is_event(event) {
+                return Err(UsirError::invalid_input("not the ID of a message in a channel"));
+            }
+            let deletion = state.communities.deletions.get(&(room.clone(), event.clone()));
+            let own = deletion.filter(|(sender, _)| sender == user);
+            Ok(own.map(|(_, deletion)| deletion.clone()))
         })
     }
 

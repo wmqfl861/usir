@@ -52,6 +52,7 @@ class ConversationView extends StatelessWidget {
     this.offersEveryone = false,
     this.onForward,
     this.onReport,
+    this.onWhyDeleted,
     this.nudge,
     this.describe = fileErrorText,
     this.notices,
@@ -97,6 +98,16 @@ class ConversationView extends StatelessWidget {
 
   /// Lets the user report a message; `null` where there is no way to do that.
   final void Function(BuildContext context, MessageView message)? onReport;
+
+  /// Says why the operator of a server deleted a message of the user in the
+  /// conversation, which stays open meanwhile; `null` where that does not
+  /// happen.
+  final void Function(
+    BuildContext context, {
+    required Conversation conversation,
+    required MessageView message,
+  })?
+  onWhyDeleted;
 
   /// Has the phone of the peer of a private chat ask them to open the app;
   /// `null` where there is no way to do that.
@@ -270,6 +281,17 @@ class _OpenedState extends State<_Opened>
           host: this,
         ),
         _ => null,
+      };
+
+  @override
+  ValueChanged<MessageView>? get onWhyDeleted =>
+      switch (widget.view.onWhyDeleted) {
+        null => null,
+        final open => (message) => open(
+          context,
+          conversation: conversation,
+          message: message,
+        ),
       };
 
   @override

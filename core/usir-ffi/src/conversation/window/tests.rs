@@ -282,6 +282,7 @@ impl Fake {
                     quote,
                     mentions_me: content["to_me"] == true,
                     unproven: None,
+                    deleted_by_operator: false,
                     sending: None,
                     path: None,
                     actions: Vec::new(),

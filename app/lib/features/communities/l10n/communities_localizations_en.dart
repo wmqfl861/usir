@@ -593,6 +593,46 @@ class CommunitiesLocalizationsEn extends CommunitiesLocalizations {
       'Nobody can join it or apply to it now.';
 
   @override
+  String get communitiesDeletionTitle => 'Why it was deleted';
+
+  @override
+  String get communitiesDeletionBy =>
+      'The operator of the server deleted what you sent';
+
+  @override
+  String communitiesDeletionGone(String time, String server) {
+    return 'The operator of $server deleted what you sent in this community on $time. It cannot be brought back.';
+  }
+
+  @override
+  String communitiesDeletionKept(String time, String server) {
+    return 'The operator of $server deleted from the server what you sent on $time. It cannot be brought back. Phones that already have it keep it.';
+  }
+
+  @override
+  String get communitiesDeletionAt => 'Deleted on';
+
+  @override
+  String communitiesDeletionUnknown(String server) {
+    return 'The reason is not known here. You can ask the operator of $server.';
+  }
+
+  @override
+  String get communitiesDeletionAppeal => 'You can appeal';
+
+  @override
+  String get communitiesDeletionAppealOfficial =>
+      'If you think this was a mistake, write to us. What is deleted cannot be brought back, but if your appeal succeeds, you can send it again. The address and what to write are on our website.';
+
+  @override
+  String communitiesDeletionAppealOwn(String server) {
+    return 'If you think this was a mistake, ask the operator of $server. We do not run that server. What is deleted cannot be brought back, but if they agree, you can send it again.';
+  }
+
+  @override
+  String get communitiesDeletionAppealHow => 'Reasons and how to appeal';
+
+  @override
   String get communitiesServerDownText =>
       'Members on other servers can still talk to each other. Joining, inviting and changing settings have to wait until it is back.';
 
@@ -751,6 +791,17 @@ class CommunitiesLocalizationsEn extends CommunitiesLocalizations {
   @override
   String get communitiesFilesOldBackup =>
       'From a backup from before the keys changed: the app cannot check who uploaded it';
+
+  @override
+  String get communitiesFilesDeletedByOperator =>
+      'The operator of the server has deleted it from there';
+
+  @override
+  String get communitiesFilesDeletedOwn =>
+      'The operator of the server deleted a file of yours';
+
+  @override
+  String get communitiesFilesWhy => 'See why';
 
   @override
   String get communitiesFilesKeyMissing =>

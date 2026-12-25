@@ -519,6 +519,7 @@ impl Timeline for Messages {
             quote,
             mentions_me: false,
             unproven: unproven(record),
+            deleted_by_operator: false,
             sending,
             path: mark(&paths),
         };

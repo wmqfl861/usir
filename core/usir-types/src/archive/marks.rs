@@ -20,6 +20,7 @@ const UNREADABLE: &str = "unreadable";
 const SEALED: &str = "sealed";
 const GAP: &str = "gap";
 const UNPLACED: &str = "unplaced";
+const DELETED_BY_OPERATOR: &str = "deleted_by_operator";
 
 /// What a phone notes about a message ([`MessageRecord::marks`]). It stays
 /// with the message, in backup files too, and never leaves the account's
@@ -50,6 +51,10 @@ pub struct Marks {
     /// yet where it is among the others: its place is only where this phone
     /// has put it, and nothing follows from that about what is before it.
     pub unplaced: bool,
+    /// The operator of the community's server deleted it there. The word of a
+    /// server alone takes nothing that is encrypted off a phone, so this one
+    /// still has it.
+    pub deleted_by_operator: bool,
 }
 
 /// Why it is not certain who wrote a message.
@@ -123,6 +128,7 @@ impl MessageRecord {
             sealed: marks.get(SEALED).cloned(),
             gap: text(GAP).map(TimelineGap::new),
             unplaced: marks.get(UNPLACED) == Some(&Value::Bool(true)),
+            deleted_by_operator: marks.get(DELETED_BY_OPERATOR) == Some(&Value::Bool(true)),
         }
     }
 
@@ -142,6 +148,7 @@ impl MessageRecord {
             sealed,
             gap,
             unplaced,
+            deleted_by_operator,
         } = marks;
         let fields = [
             (SENT_AT, sent_at.map(|time| json!(time.as_millis()))),
@@ -151,6 +158,7 @@ impl MessageRecord {
             (SEALED, sealed.clone()),
             (GAP, gap.as_ref().map(|gap| json!(gap))),
             (UNPLACED, unplaced.then(|| json!(true))),
+            (DELETED_BY_OPERATOR, deleted_by_operator.then(|| json!(true))),
         ];
         let fields: serde_json::Map<String, Value> = fields
             .into_iter()
@@ -181,7 +189,8 @@ impl MessageRecord {
     /// The copy is better when this phone cannot read the message or does not
     /// know who wrote it, and the phone that wrote the backup could and did.
     /// What was taken back here stays so, and what that phone could not know
-    /// yet of an own message, its place, is as this one says.
+    /// yet is as this one says: the place of an own message, and that an
+    /// operator deleted it.
     pub fn better_copy(&self, mut copy: MessageRecord) -> Option<MessageRecord> {
         let is_clear = |message: &Self| !message.is_unproven() && message.marks().unreadable.is_none();
         if self.recalled_by().is_some() || is_clear(self) || !is_clear(&copy) {
@@ -196,6 +205,7 @@ impl MessageRecord {
         }
         // It tells the message from what a server sends around again.
         marks.stamp = marks.stamp.or(here.stamp);
+        marks.deleted_by_operator |= here.deleted_by_operator;
         let _ = copy.set_marks(&marks);
         Some(copy)
     }
@@ -229,6 +239,7 @@ mod tests {
             sealed: Some(json!({ "session_id": "k" })),
             gap: Some(TimelineGap::new("g")),
             unplaced: true,
+            deleted_by_operator: true,
         }
     }
 
@@ -242,7 +253,7 @@ mod tests {
         let mut content = said.clone();
         content["org.usir.local"] = json!({
             "sent_at": 3, "stamp": "s", "doubt": "handed_over", "unreadable": "key_missing",
-            "sealed": { "session_id": "k" }, "gap": "g", "unplaced": true,
+            "sealed": { "session_id": "k" }, "gap": "g", "unplaced": true, "deleted_by_operator": true,
         });
         assert_eq!(marked.content, content);
         assert_eq!((marked.marks(), marked.sent_at()), (all(), Timestamp::from_millis(3)));
@@ -280,7 +291,8 @@ mod tests {
                 (Some(Doubt::UnknownDevice), Some(Unreadable::Damaged))
             );
         }
-        let odd = message(json!({ "org.usir.local": { "sent_at": "3", "stamp": 1, "gap": 2, "unplaced": "true" } }));
+        let odd = json!({ "sent_at": "3", "stamp": 1, "gap": 2, "unplaced": "true", "deleted_by_operator": 1 });
+        let odd = message(json!({ "org.usir.local": odd }));
         assert_eq!(odd.marks(), Marks::default());
         let last = Timestamp::LAST_DATE;
         for (sent_at, shown) in [(last, last), (last + Duration::from_millis(1), odd.timestamp)] {

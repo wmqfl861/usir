@@ -225,7 +225,8 @@ async fn a_copy_goes_when_its_key_comes() {
     assert_eq!(alice.waits().await, 0);
 }
 
-/// The servers cannot know who takes an encrypted message back.
+/// The servers cannot know who takes an encrypted message back. What their
+/// operator does the phone notes, and deletes nothing either.
 #[tokio::test]
 async fn a_server_alone_deletes_nothing_that_can_be_read() {
     let community = Community::new(true).await;
@@ -239,9 +240,12 @@ async fn a_server_alone_deletes_nothing_that_can_be_read() {
     alice.opens(&mut keys).await;
     let start = Some(Start::Joined(SinceJoinedReason::WithoutHistoryKeys));
     assert_eq!(alice.stands().await, stand(&["secret"], 1, start));
-    community.service.redact(&community.room, &secret).await.unwrap();
+    bob.matrix.redact(&community.room, &secret).await.unwrap();
     alice.sync().await;
     assert_eq!(alice.stands().await, stand(&["secret"], 1, start));
+    community.service.redact(&community.room, &secret).await.unwrap();
+    alice.sync().await;
+    assert_eq!(alice.stands().await, stand(&["secret, deleted"], 1, start));
 
     // Of these there is nothing that anybody vouches for.
     let sealed = RoomEvent {
@@ -257,7 +261,11 @@ async fn a_server_alone_deletes_nothing_that_can_be_read() {
             .hear_of(&[&community.event(&id, "bob", "m.room.redaction", redacts)])
             .await;
     }
-    let shown = ["secret", "recalled by Sender", "recalled by Sender, NotEncrypted"];
+    let shown = [
+        "secret, deleted",
+        "recalled by Sender",
+        "recalled by Sender, NotEncrypted",
+    ];
     assert_eq!(alice.stands().await, stand(&shown, 1, start));
     // Its key does not bring it back.
     alice
@@ -267,6 +275,32 @@ async fn a_server_alone_deletes_nothing_that_can_be_read() {
         .unwrap();
     assert_eq!(alice.stands().await, stand(&shown, 1, start));
     assert_eq!(alice.waits().await, 0);
+}
+
+/// Also when the phone finds out later whose it is.
+#[tokio::test]
+async fn a_message_that_the_operator_deleted_goes_on_saying_so() {
+    let community = Community::new(true).await;
+    let alice = community.member("alice").await;
+    let mut keys = alice.matrix.room_keys();
+    community.server.withhold_identity(&user("bob"), true);
+    let bob = community.member("bob").await;
+    let one = bob.says("one").await;
+    alice.sync().await;
+    // Of one that it has deleted itself the fake server has no key any more.
+    let deletion = json!({ "redacts": one });
+    let deletion = community.event("deletion", "usir-service", "m.room.redaction", deletion);
+    let start = Some(Start::Joined(SinceJoinedReason::WithoutHistoryKeys));
+    for _ in 0..2 {
+        alice.hear_of(&[&deletion]).await;
+        let shown = stand(&["one, UnknownDevice, deleted"], 1, start);
+        assert_eq!(alice.stands().await, shown);
+    }
+
+    community.server.withhold_identity(&user("bob"), false);
+    alice.sync().await;
+    alice.opens(&mut keys).await;
+    assert_eq!(alice.stands().await, stand(&["one, deleted"], 1, start));
 }
 
 /// An open community begins to ask for approval.

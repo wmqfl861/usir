@@ -1532,6 +1532,31 @@ impl Server {
         Ok(event_id)
     }
 
+    /// Leaves nothing of what the message `event` said, and says in the room
+    /// that `by` deleted it.
+    fn take_down(
+        &mut self,
+        room_id: &RoomId,
+        event: &EventId,
+        by: &UserId,
+        sent_as: Option<(DeviceId, MessageId)>,
+    ) -> Result<()> {
+        let room = self.room_mut(room_id)?;
+        let message = &mut room.timeline[room.positions[event]];
+        message.content = json!({});
+        message.megolm = None;
+        let deletion = Outgoing {
+            event_type: REDACTION,
+            state_key: None,
+            content: json!({ "redacts": event }),
+            sent_as,
+        };
+        self.files.delete_shown_by(event);
+        let devices = self.devices_in(room_id)?;
+        self.store_event(room_id, by, deletion, None, &devices)?;
+        Ok(())
+    }
+
     /// Puts an event at the end of the room's timeline and into the inboxes
     /// of `devices`.
     fn store_event(
@@ -4011,17 +4036,8 @@ impl MatrixGateway for FakeMatrixClient {
             // The server knows the repetition.
             return server.answers_message();
         }
-        message.content = json!({});
-        message.megolm = None;
-        let deletion = Outgoing {
-            event_type: REDACTION,
-            state_key: None,
-            content: json!({ "redacts": event }),
-            sent_as: Some((me.1.clone(), MessageId::new(format!("redact-{event}")))),
-        };
-        server.files.delete_shown_by(event);
-        let devices = server.devices_in(room)?;
-        server.store_event(room, &me.0, deletion, None, &devices)?;
+        let sent_as = (me.1.clone(), MessageId::new(format!("redact-{event}")));
+        server.take_down(room, event, &me.0, Some(sent_as))?;
         server.answers_message()
     }
 

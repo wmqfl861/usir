@@ -7,6 +7,7 @@ import 'dart:typed_data';
 import '../generated/api/chats.dart';
 import '../generated/api/conversation.dart';
 import '../generated/api/error.dart';
+import '../generated/api/reports.dart';
 import '../generated/api/task.dart';
 import 'mock_chats.dart';
 import 'mock_community.dart';
@@ -18,8 +19,9 @@ import 'mock_task.dart';
 ///
 /// A test gives the whole conversation, the oldest item first, as if the
 /// phone and the server had it together, and plays the rest of the world:
-/// others with [receive], [recallByOther] and [insertNote], the way of its
-/// own messages with [setSending], [setTime] and [onSend], attachments with
+/// others with [receive], [recallByOther], [deleteByOperator] and
+/// [insertNote], the way of its own messages with [setSending], [setTime] and
+/// [onSend], attachments with
 /// [reportTransfer] and [finishTransfer], and the network with [fetch].
 class MockConversation with MockOpaque implements Conversation {
   MockConversation(
@@ -89,6 +91,9 @@ class MockConversation with MockOpaque implements Conversation {
   /// anybody can show; `null` to give what is in [mediaBytes].
   UsirError? mediaError;
 
+  /// What [deletion] fails with; `null` answers.
+  UsirError? deletionError;
+
   /// The bytes of images and voice messages, by message.
   final Map<String, Uint8List> mediaBytes = {};
 
@@ -109,6 +114,7 @@ class MockConversation with MockOpaque implements Conversation {
   final Map<String, List<TimelineItem>> _gaps;
   final MockValue<ConversationState> _state;
   final Map<String, MockTaskHandle> _transfers = {};
+  final Map<String, MessageDeletion> _deletions = {};
   final List<MockMessageWindow> _windows = [];
   Draft? _draft;
   int _lastId = 0;
@@ -200,6 +206,34 @@ class MockConversation with MockOpaque implements Conversation {
     _count(
       unread: current.unread - 1,
       mentions: current.unreadMentions - (message.mentionsMe ? 1 : 0),
+    );
+  }
+
+  /// The operator of the community's server deletes a message there, just
+  /// now, and tells whoever wrote it the [reason] and a [message], see
+  /// [deletion]. One that is [encrypted] stays on this phone. The server of
+  /// the account does not know that when it is not [told], such as when the
+  /// community is on another one.
+  void deleteByOperator(
+    String messageId, {
+    bool encrypted = false,
+    bool told = true,
+    ReportReason? reason,
+    String? message,
+  }) {
+    if (encrypted) {
+      changeMessage(
+        messageId,
+        (message) => message.copy(deletedByOperator: true),
+      );
+    } else {
+      recallByOther(messageId, by: RecalledBy.operator_);
+    }
+    if (!told) return;
+    _deletions[messageId] = MessageDeletion(
+      atMs: _clock(),
+      reason: reason,
+      message: message,
     );
   }
 
@@ -348,6 +382,14 @@ class MockConversation with MockOpaque implements Conversation {
     }
     await _fetch();
     recallByOther(messageId, by: RecalledBy.admin);
+  }
+
+  @override
+  Future<MessageDeletion?> deletion({required String messageId}) async {
+    final message = _messageAt(_indexOf(messageId))!;
+    await _fetch();
+    if (deletionError case final error?) throw error;
+    return message.outgoing ? _deletions[messageId] : null;
   }
 
   @override
@@ -1085,6 +1127,7 @@ extension MockMessageCopy on MessageView {
     SendState? sending,
     MessagePath? path,
     List<MessageAction>? actions,
+    bool? deletedByOperator,
   }) => MessageView(
     messageId: messageId,
     sender: sender,
@@ -1094,6 +1137,7 @@ extension MockMessageCopy on MessageView {
     quote: quote ?? this.quote,
     mentionsMe: mentionsMe,
     unproven: unproven,
+    deletedByOperator: deletedByOperator ?? this.deletedByOperator,
     sending: sending ?? this.sending,
     path: path ?? this.path,
     actions: actions ?? this.actions,
