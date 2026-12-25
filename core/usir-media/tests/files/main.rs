@@ -6,9 +6,12 @@
 
 mod bare;
 mod cipher;
+mod claims;
 mod content;
 mod downloads;
 mod images;
+mod intake;
 mod phone;
 mod pictures;
 mod pixels;
+mod uploads;

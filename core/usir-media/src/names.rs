@@ -99,3 +99,48 @@ fn ending(name: &str) -> Option<(&str, String)> {
     let (rest, ending) = name.rsplit_once('.')?;
     Some((rest, ending.to_ascii_lowercase()))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_name_says_what_a_file_is() {
+        for (name, expected) in [
+            ("report.pdf", "application/pdf"),
+            ("报告.最终版.PDF", "application/pdf"),
+            (".zip", "application/zip"),
+            ("a.docx", MEDIA_TYPES[10].1),
+            // A browser would run these.
+            ("page.html", ANYTHING),
+            ("drawing.svg", ANYTHING),
+            ("pdf", ANYTHING),
+            ("report.pdf ", ANYTHING),
+            ("report.", ANYTHING),
+            ("", ANYTHING),
+        ] {
+            assert_eq!(media_type(name), expected, "{name}");
+        }
+        assert!(MEDIA_TYPES.is_sorted_by_key(|(ending, _)| ending));
+        for kind in [Kind::Jpeg, Kind::Png, Kind::Gif, Kind::WebP] {
+            assert_eq!(media_type(&format!("a.{}", kind.ending())), kind.media_type());
+        }
+    }
+
+    #[test]
+    fn a_picture_is_called_what_it_is_now() {
+        for (name, kind, expected) in [
+            ("IMG_1.HEIC", Kind::Jpeg, "IMG_1.jpg"),
+            ("a.b.png", Kind::Jpeg, "a.b.jpg"),
+            ("a.JPEG", Kind::Jpeg, "a.JPEG"),
+            ("a.jpg", Kind::Png, "a.png"),
+            // What comes after the dot is part of the name.
+            ("Dr. No", Kind::Jpeg, "Dr. No.jpg"),
+            ("v1.2", Kind::Png, "v1.2.png"),
+            ("image", Kind::WebP, "image.webp"),
+            ("", Kind::Gif, ".gif"),
+        ] {
+            assert_eq!(of_picture(name, kind), expected, "{name}");
+        }
+    }
+}

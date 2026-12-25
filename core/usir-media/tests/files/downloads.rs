@@ -4,7 +4,6 @@ use std::time::Duration;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD_NO_PAD;
-use futures::task::LocalSpawnExt;
 use futures::{FutureExt, StreamExt};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -14,7 +13,7 @@ use usir_types::archive::{FileOwner, FileRole, FileWriter, Mutation, RecalledBy,
 use usir_types::media::MediaUri;
 use usir_types::{Archive, ConversationId, ErrorKind, MessageId, NetworkState, Result, RoomId, UsirError};
 
-use crate::phone::{Phone, all, bytes, encrypt, network};
+use crate::phone::{Begun, Phone, all, bytes, encrypt, network};
 
 const SMALL_JPEG: &[u8] = include_bytes!("pictures/plain.jpg");
 const GREY_PNG: &[u8] = include_bytes!("pictures/grey.png");
@@ -53,7 +52,7 @@ impl Phone {
         asked
     }
 
-    fn fetch(&mut self, message: &MessageId) {
+    pub fn fetch(&mut self, message: &MessageId) {
         self.try_fetch(message).unwrap();
     }
 
@@ -74,22 +73,9 @@ impl Phone {
     }
 
     /// Begins to ask for the small version of the image of `message`.
-    fn small(&mut self, message: &MessageId) -> Small {
+    pub fn small(&mut self, message: &MessageId) -> Begun<Vec<u8>> {
         let (media, chat, message) = (self.media.clone(), self.chat.clone(), message.clone());
-        let small = async move { media.small(&chat, &message).await };
-        let small = self.pool.spawner().spawn_local_with_handle(small).unwrap();
-        self.settle();
-        Small(small)
-    }
-}
-
-/// Somebody who waits for a small version.
-struct Small(futures::future::RemoteHandle<Result<Vec<u8>>>);
-
-impl Small {
-    /// What it got, unless it is still waiting.
-    fn now(&mut self) -> Option<Result<Vec<u8>>> {
-        (&mut self.0).now_or_never()
+        self.begin(async move { media.small(&chat, &message).await })
     }
 }
 

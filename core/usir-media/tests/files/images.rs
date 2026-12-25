@@ -21,7 +21,7 @@ const MOST: usize = 50 << 20;
 /// side. It is grey, which is unpacked in a third of the time. It gets lighter
 /// from left to right, less so from the top to the bottom, and the rest is
 /// what makes a photo large.
-fn photo(width: u16, height: u16, quality: u8) -> Vec<u8> {
+pub fn photo(width: u16, height: u16, quality: u8) -> Vec<u8> {
     let of =
         |x: u32, y: u32| 160 * x / u32::from(width) + 60 * y / u32::from(height) + ((x * 7919) ^ (y * 104_729)) % 23;
     let lines = (0..u32::from(height)).map(|y| (0..u32::from(width)).map(move |x| of(x, y) as u8));
@@ -78,14 +78,14 @@ fn image(file: &[u8], original: bool) -> (Image<Cursor<&[u8]>>, Vec<u8>) {
     (image, bytes)
 }
 
-fn bare(file: &[u8]) -> Vec<u8> {
+pub fn bare(file: &[u8]) -> Vec<u8> {
     let mut bytes = Vec::new();
     Bare::of(Cursor::new(file)).unwrap().read_to_end(&mut bytes).unwrap();
     bytes
 }
 
 /// Whether there is nothing in it to be taken out, nor to be turned.
-fn is_bare(file: &[u8]) -> bool {
+pub fn is_bare(file: &[u8]) -> bool {
     let bare = Bare::of(Cursor::new(file)).unwrap();
     bare.size() == file.len() as u64 && bare.orientation().is_upright()
 }
@@ -202,7 +202,7 @@ fn a_small_version_keeps_less() {
 }
 
 /// Bytes that cannot be told in fewer.
-fn noise(count: usize) -> Vec<u8> {
+pub fn noise(count: usize) -> Vec<u8> {
     let mut seed = 1_u32;
     let next = || {
         seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);

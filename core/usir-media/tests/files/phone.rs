@@ -2,6 +2,7 @@
 
 //! The phone with which the tests get and send files.
 
+use std::cell::Cell;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -9,7 +10,7 @@ use aes::Aes256;
 use aes::cipher::{KeyIvInit, StreamCipher};
 use ctr::Ctr128BE;
 use futures::executor::LocalPool;
-use futures::future::{AbortHandle, Abortable};
+use futures::future::{AbortHandle, Abortable, RemoteHandle};
 use futures::stream::BoxStream;
 use futures::task::LocalSpawnExt;
 use futures::{FutureExt, StreamExt};
@@ -17,10 +18,11 @@ use serde_json::{Value, json};
 use usir_media::{Expected, Media, Parts, State, here};
 use usir_testkit::archive::MemoryArchive;
 use usir_testkit::clock::ManualClock;
-use usir_testkit::matrix::{FakeMatrix, FakeMatrixClient};
+use usir_testkit::matrix::{FakeMatrix, FakeMatrixClient, FileRequest};
 use usir_testkit::platform::{ManualConnectivity, SeededRng};
 use usir_testkit::server_api::{FakeServer, FakeServerApi};
 use usir_types::archive::{ConversationKind, ConversationRecord, FileOwner, FileRole, MessageRecord, Mutation};
+use usir_types::matrix::KeyRule;
 use usir_types::media::{InCommunity, MediaUse};
 use usir_types::server_api::NewCommunity;
 use usir_types::{
@@ -49,6 +51,8 @@ pub struct Phone {
     /// What the files of [`Self::chat`] are for.
     pub used_for: MediaUse,
     messages: u32,
+    /// How many of the requests about files [`Self::requests`] has given.
+    seen: Cell<usize>,
 }
 
 impl Phone {
@@ -70,6 +74,8 @@ impl Phone {
         pool.run_until(client.sync_once(Duration::ZERO)).unwrap();
         let status = pool.run_until(client.state(&community.space_id, "org.usir.community.status", ""));
         let room = RoomId::new(status.unwrap().unwrap()["channels"]["general"].as_str().unwrap());
+        pool.run_until(client.set_key_rule(&room, KeyRule::Unencrypted))
+            .unwrap();
 
         let archive = Arc::new(MemoryArchive::new());
         let chat = ConversationId::of_channel(&room);
@@ -109,6 +115,7 @@ impl Phone {
             room,
             used_for: MediaUse::Community(community, InCommunity::Channel("general".to_owned())),
             messages: 0,
+            seen: Cell::new(0),
         }
     }
 
@@ -170,6 +177,13 @@ impl Phone {
         }
     }
 
+    /// What the phone has asked the server about files since the last look.
+    pub fn requests(&self) -> Vec<FileRequest> {
+        let all = self.server.file_requests();
+        let seen = self.seen.replace(all.len());
+        all[seen..].to_vec()
+    }
+
     pub fn state(&self, message: &MessageId) -> Option<State> {
         self.media.state(&self.chat, message)
     }
@@ -194,9 +208,26 @@ impl Phone {
         }
     }
 
+    /// Begins with `work`, which goes on in [`Self::settle`].
+    pub fn begin<T: 'static>(&mut self, work: impl Future<Output = Result<T>> + 'static) -> Begun<T> {
+        let work = self.pool.spawner().spawn_local_with_handle(work).unwrap();
+        self.settle();
+        Begun(work)
+    }
+
     /// How many files there are in the archive that nobody has.
     pub fn left_over(&self) -> usize {
         self.archive.files_of_nobody()
+    }
+}
+
+/// What the phone is at. It ends with this.
+pub struct Begun<T: 'static>(RemoteHandle<Result<T>>);
+
+impl<T> Begun<T> {
+    /// What came of it, unless it is still going on.
+    pub fn now(&mut self) -> Option<Result<T>> {
+        (&mut self.0).now_or_never()
     }
 }
 

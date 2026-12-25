@@ -9,7 +9,7 @@
 //! later. Not simulated: how much of a community one member may fill, and
 //! what else ends a file but the message that shows it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -69,20 +69,26 @@ pub(super) struct Files {
     requests: Vec<FileRequest>,
     /// Test control: see [`FakeMatrix::stop_files_after`].
     stop_after: Option<usize>,
-    /// Test control: see [`FakeMatrix::refuse_next_upload`].
-    refuse: Option<UsirError>,
+    /// Test control: see [`FakeMatrix::refuse_uploads`].
+    refusals: VecDeque<UsirError>,
+    /// Test control: see [`FakeMatrix::cut_off_uploads`].
+    cuts_off: bool,
+    /// What has come since then, without the server saying that it is there.
+    unfinished: BTreeMap<MediaUri, File>,
     /// Test control: see [`FakeMatrix::fail_files`].
     fail: Option<UsirError>,
     /// Test control: see [`FakeMatrix::hide_file_sizes`].
     hides_sizes: bool,
 }
 
+/// What is at an address, and its media type.
+type File = (Arc<[u8]>, String);
+
 struct Address {
     /// `None` when it is one of another server.
     owner: Option<UserId>,
     reserved: Timestamp,
-    /// What is there, and its media type.
-    file: Option<(Arc<[u8]>, String)>,
+    file: Option<File>,
 }
 
 /// What an account said about a file of its own.
@@ -215,17 +221,21 @@ impl Server {
         if address.owner.as_ref() != Some(user) {
             return Err(forbidden("the address of another account"));
         }
-        if address.file.is_some() {
+        if address.file.is_some() || self.files.unfinished.contains_key(uri) {
             return Err(answer(409, "M_CANNOT_OVERWRITE_MEDIA", json!({})));
         }
         match declared {
-            None => Err(answer(413, "M_TOO_LARGE", json!({}))),
-            Some(size) if size != file.len() as u64 => Err(answer(400, M_UNKNOWN, json!({}))),
-            Some(_) => {
-                address.file = Some((file.into(), media_type.to_owned()));
-                Ok(())
-            }
+            None => return Err(answer(413, "M_TOO_LARGE", json!({}))),
+            Some(size) if size != file.len() as u64 => return Err(answer(400, M_UNKNOWN, json!({}))),
+            Some(_) => {}
         }
+        let file = (file.into(), media_type.to_owned());
+        if self.files.cuts_off {
+            self.files.unfinished.insert(uri.clone(), file);
+            return Err(UsirError::network("the way broke off"));
+        }
+        address.file = Some(file);
+        Ok(())
     }
 
     fn give_file(&self, uri: &MediaUri) -> Result<Arc<[u8]>> {
@@ -349,10 +359,27 @@ impl FakeMatrix {
         self.lock().files.fail = error;
     }
 
-    /// Test control: the server answers the next upload with `error`, once it
-    /// has got all of it, and keeps nothing.
-    pub fn refuse_next_upload(&self, error: UsirError) {
-        self.lock().files.refuse = Some(error);
+    /// Test control: the server answers the next uploads with `errors`, each
+    /// once it has got all of the file, and keeps nothing of them.
+    pub fn refuse_uploads(&self, errors: impl IntoIterator<Item = UsirError>) {
+        self.lock().files.refusals.extend(errors);
+    }
+
+    /// Test control: while this is so, uploads break off for the phone when the
+    /// server has got everything, and it does not come to an end with them:
+    /// their addresses take no other file, and have none yet. Afterwards the
+    /// files are there.
+    pub fn cut_off_uploads(&self, cuts_off: bool) {
+        let mut server = self.lock();
+        let files = &mut server.files;
+        files.cuts_off = cuts_off;
+        if !cuts_off {
+            for (uri, file) in std::mem::take(&mut files.unfinished) {
+                if let Some(address) = files.addresses.get_mut(&uri) {
+                    address.file = Some(file);
+                }
+            }
+        }
     }
 
     /// Test control: from now on the server does not say how large a file is
@@ -597,7 +624,7 @@ impl FakeMatrixClient {
         self.server.over_network(|| {
             let mut server = self.server.lock();
             let (user, _) = self.me(&server)?;
-            match server.files.refuse.take() {
+            match server.files.refusals.pop_front() {
                 Some(error) => Err(error),
                 None => server.take_file(&user, to, media_type, file),
             }
