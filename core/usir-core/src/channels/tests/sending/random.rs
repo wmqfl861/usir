@@ -63,8 +63,8 @@ impl App {
     fn of(phone: Phone, unheard: VecDeque<(SyncPosition, Vec<SyncItem>)>) -> Self {
         let (channels, clock) = (phone.channels.clone(), phone.clock.clone());
         let sending = async move {
-            let pause = |_, _| clock.sleep(PAUSE);
-            channels.keep_sending(pause).await;
+            let pause = |(), _, _| clock.sleep(PAUSE);
+            channels.keep_sending(|| (), pause).await;
         };
         Self {
             phone,

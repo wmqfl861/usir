@@ -52,9 +52,10 @@ impl Driver {
     pub(super) async fn run(self, items: Inbox<Arc<[SyncItem]>>) {
         // From here on none gets lost, also while it looks at what waits.
         let keys = self.login.device.matrix.room_keys();
-        let sending = self
-            .channels
-            .keep_sending(|error, failures| self.pause(error, failures));
+        let sending = self.channels.keep_sending(
+            || *self.contact.borrow(),
+            |before, error, failures| self.pause(before, error, failures),
+        );
         tokio::join!(self.hear(items), self.open(keys), sending);
     }
 
@@ -87,10 +88,10 @@ impl Driver {
     }
 
     /// After a message could not go because of `error`, which is how many
-    /// `failures` in a row: waits until it may.
-    async fn pause(&self, error: UsirError, failures: u32) {
-        let mut contact = self.contact.clone();
-        let before = *contact.borrow_and_update();
+    /// `failures` in a row: waits until it may. `before` is from when the
+    /// attempt began, because the server can be there again by the time that it
+    /// has failed.
+    async fn pause(&self, before: Contact, error: UsirError, failures: u32) {
         self.account.refused(&self.login.device_id, &error).await;
 
         let longest = match AppLifecycle::current(&self.host) == LifecycleState::Foreground {
@@ -107,6 +108,7 @@ impl Driver {
             let is_there = is_unreachable && now.times > before.times;
             is_there || now.returns > before.returns
         };
+        let mut contact = self.contact.clone();
         tokio::select! {
             () = self.clock.sleep(pause.min(longest).saturating_sub(least)) => {}
             Ok(_) = contact.wait_for(goes_again) => {}

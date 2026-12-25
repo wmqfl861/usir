@@ -153,7 +153,7 @@ async fn what_is_on_its_way_goes_with_them() {
     let community = Community::new(true).await;
     let (alice, bob) = (community.member("alice").await, community.member("bob").await);
     community.server.hold_answers_to_messages(true);
-    let mut sending = Box::pin(alice.channels.keep_sending(|_, _| pending()));
+    let mut sending = Box::pin(alice.channels.keep_sending(|| (), |(), _, _| pending()));
     for body in ["one", "two"] {
         alice.writes(body).await;
         assert_eq!(goes_on(&mut sending, 10).await, None);

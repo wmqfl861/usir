@@ -77,10 +77,11 @@ impl Phone {
     /// message waits for a better moment.
     async fn sends_out(&self) -> Vec<UsirError> {
         let errors = Mutex::new(Vec::new());
-        let sending = self.channels.keep_sending(|error, _| {
+        let pause = |(), error, _| {
             errors.lock().unwrap().push(error);
             pending()
-        });
+        };
+        let sending = self.channels.keep_sending(|| (), pause);
         assert_eq!(goes_on(&mut Box::pin(sending), 500).await, None);
         errors.into_inner().unwrap()
     }
@@ -790,7 +791,7 @@ async fn the_next_login_knows_what_has_gone() {
         }
         alice.archive.take_turns();
         let ending = alice.clone();
-        let mut sending = Box::pin(ending.channels.keep_sending(|_, _| pending()));
+        let mut sending = Box::pin(ending.channels.keep_sending(|| (), |(), _, _| pending()));
         assert_eq!(goes_on(&mut sending, steps).await, None);
         let stopping = Box::pin(ending.channels.stop_sending());
         let Either::Right((_stopped, mut sending)) = select(sending, stopping).await else {

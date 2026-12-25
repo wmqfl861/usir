@@ -170,14 +170,18 @@ impl Inner {
     }
 
     /// See [`super::Channels::keep_sending`].
-    pub(super) async fn keep_sending<F>(&self, pause: impl Fn(UsirError, u32) -> F)
+    pub(super) async fn keep_sending<T, F>(&self, look: impl Fn() -> T, pause: impl Fn(T, UsirError, u32) -> F)
     where
         F: Future<Output = ()>,
     {
-        let (mut failures, pause) = (0, &pause);
-        while let Err(e) = self.queue.read(&*self.archive).await {
+        let (mut failures, look, pause) = (0, &look, &pause);
+        loop {
+            let seen = look();
+            let Err(e) = self.queue.read(&*self.archive).await else {
+                break;
+            };
             failures += 1;
-            pause(e, failures).await;
+            pause(seen, e, failures).await;
         }
         if self.suspended {
             // The server would refuse them.
@@ -194,7 +198,7 @@ impl Inner {
             for room in rooms {
                 if at_work.insert(room.clone()) {
                     sending.push(async move {
-                        self.send_all(&room, pause).await;
+                        self.send_all(&room, look, pause).await;
                         room
                     });
                 }
@@ -210,18 +214,19 @@ impl Inner {
     }
 
     /// Sends the messages of `room` that wait, one after the other.
-    async fn send_all<F>(&self, room: &RoomId, pause: &impl Fn(UsirError, u32) -> F)
+    async fn send_all<T, F>(&self, room: &RoomId, look: &impl Fn() -> T, pause: &impl Fn(T, UsirError, u32) -> F)
     where
         F: Future<Output = ()>,
     {
         let mut failures = 0;
         loop {
+            let seen = look();
             match self.send_next(room).await {
                 Ok(true) => failures = 0,
                 Ok(false) => return,
                 Err(e) => {
                     failures += 1;
-                    pause(e, failures).await;
+                    pause(seen, e, failures).await;
                 }
             }
         }

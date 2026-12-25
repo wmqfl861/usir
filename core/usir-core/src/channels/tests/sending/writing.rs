@@ -452,7 +452,7 @@ async fn each_channel_goes_on_by_itself() {
         };
         assert_eq!(alice.on_their_way(&other).await, [state]);
     }
-    let mut sending = Box::pin(alice.channels.keep_sending(|_, _| pending()));
+    let mut sending = Box::pin(alice.channels.keep_sending(|| (), |(), _, _| pending()));
     assert_eq!(goes_on(&mut sending, 500).await, None);
     alice.channels.send(&community.room, text("here")).await.unwrap();
     assert_eq!(goes_on(&mut sending, 500).await, None);
