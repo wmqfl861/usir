@@ -1,21 +1,24 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! Brings the files of messages from the servers.
+//! Brings the files of messages from the servers. How they get there is in
+//! [`crate::upload`].
 
 use std::future::pending;
 use std::sync::Arc;
 use std::time::Duration;
 
-use futures::future::Abortable;
+use futures::future::{Abortable, join};
 use futures::stream::{BoxStream, FuturesUnordered, empty, iter, unfold};
 use futures::{StreamExt, TryStreamExt};
 use serde_json::Value;
-use tokio::sync::watch;
+use tokio::sync::{Semaphore, SemaphorePermit, watch};
 use usir_types::archive::{Archive, ArchiveChange, FileOwner, FileRole, MessageRecord, Mutation};
 use usir_types::clock::timeout;
 use usir_types::error::codes::CANCELLED;
 use usir_types::media::MediaDownload;
-use usir_types::{Clock, Connectivity, ConversationId, ErrorKind, MatrixGateway, MessageId, Result, UsirError};
+use usir_types::{
+    Clock, Connectivity, ConversationId, ErrorKind, MatrixGateway, MessageId, Result, Rng, ServerApi, UsirError,
+};
 
 use crate::cipher::Decryption;
 use crate::codes::NOT_AS_SENT;
@@ -30,7 +33,7 @@ const MAX_FILE_BYTES: u64 = 100 << 20;
 
 /// How long the server has for the first bytes of a small file. It gives none
 /// before it has all of them, and they may be on another server.
-const FIRST_BYTES: Duration = Duration::from_secs(30);
+pub(crate) const FIRST_BYTES: Duration = Duration::from_secs(30);
 
 /// How much more of a file it gets from there in a second at least.
 const BYTES_PER_SECOND: u64 = 640 << 10;
@@ -39,7 +42,7 @@ const BYTES_PER_SECOND: u64 = 640 << 10;
 const LONGEST_FIRST_BYTES: Duration = Duration::from_secs(180);
 
 /// How long until a connection counts as broken over which nothing comes.
-const NO_MORE_BYTES: Duration = Duration::from_secs(60);
+pub(crate) const NO_MORE_BYTES: Duration = Duration::from_secs(60);
 
 /// How often at most the app hears how far a file is.
 const PROGRESS_EVERY: Duration = Duration::from_millis(100);
@@ -49,30 +52,80 @@ const PROGRESS_EVERY: Duration = Duration::from_millis(100);
 pub struct Parts {
     /// The account's server.
     pub matrix: Arc<dyn MatrixGateway>,
-    /// Where the messages are, and where their files come.
+    /// Our modules there, which know what the files are for.
+    pub server: Arc<dyn ServerApi>,
+    /// Where the messages are, and their files.
     pub archive: Arc<dyn Archive>,
     /// Time.
     pub clock: Arc<dyn Clock>,
+    /// What the keys are made with.
+    pub rng: Arc<dyn Rng>,
     /// Whether there is a network at all.
     pub connectivity: Arc<dyn Connectivity>,
 }
 
-/// What brings the files of messages for one login. A clone is the same.
+/// What brings the files of messages for one login, and takes those of the
+/// user to the server. A clone is the same.
 #[derive(Clone)]
 pub struct Media {
-    parts: Parts,
-    expected: Expected,
+    pub(crate) parts: Parts,
+    pub(crate) expected: Expected,
+    pub(crate) places: Arc<Places>,
+}
+
+/// How much happens at a time of what takes a lot of the network or of the
+/// memory.
+pub(crate) struct Places {
+    picture: Semaphore,
+    in_sight: Semaphore,
+    other: Semaphore,
+}
+
+impl Places {
+    fn new() -> Self {
+        Self {
+            // An image of the camera takes up to 256 MB to unpack.
+            picture: Semaphore::new(1),
+            in_sight: Semaphore::new(Lane::InSight.at_once()),
+            other: Semaphore::new(Lane::Other.at_once()),
+        }
+    }
+
+    /// Waits until there is one to unpack an image. It is free again when the
+    /// answer is dropped.
+    pub(crate) async fn picture(&self) -> Option<SemaphorePermit<'_>> {
+        self.picture.acquire().await.ok()
+    }
+
+    /// The same for a file that goes to the server.
+    pub(crate) async fn of(&self, lane: Lane) -> Option<SemaphorePermit<'_>> {
+        let places = match lane {
+            Lane::InSight => &self.in_sight,
+            Lane::Other => &self.other,
+        };
+        places.acquire().await.ok()
+    }
 }
 
 impl Media {
     /// Goes on with what is `expected`, once somebody calls [`Self::run`].
     pub fn new(parts: Parts, expected: Expected) -> Self {
-        Self { parts, expected }
+        let places = Arc::new(Places::new());
+        Self {
+            parts,
+            expected,
+            places,
+        }
     }
 
-    /// Brings what is asked for, until this is dropped. For one caller only.
+    /// Brings what is asked for, and tells the server which events show the
+    /// files that went there, until this is dropped. For one caller only.
     /// Without a network everything waits for one.
     pub async fn run(self) {
+        join(self.bring_all(), self.keep_telling()).await;
+    }
+
+    async fn bring_all(&self) {
         let Parts {
             archive,
             clock,
@@ -215,7 +268,11 @@ impl Media {
             if *is_small {
                 small.append(&mut piece);
             }
-            progress.send_replace(Progress { done, total });
+            progress.send_replace(Progress {
+                done,
+                total,
+                leaves: false,
+            });
         }
         if !decryption.is_none_or(Decryption::is_right) {
             return Err(not_as_sent("it has another hash than its message says"));
@@ -270,8 +327,8 @@ impl Media {
         self.expected.change(|files| files.give_up(&which));
     }
 
-    /// How the file of a message is that is not here; `None` when nobody has
-    /// asked for it.
+    /// How the file of a message is that is not here, or that is just leaving;
+    /// `None` when nobody has asked for it.
     pub fn state(&self, conversation: &ConversationId, message: &MessageId) -> Option<State> {
         let which = Which::of(conversation, message, false);
         self.expected.now(|files| files.state(&which))
@@ -298,8 +355,8 @@ impl Media {
         unfold((files, heard), next).flatten().boxed()
     }
 
-    /// How much of the file of a message has come: now, and then every tenth
-    /// of a second at most. Ends when it is not coming any more.
+    /// How much of the file of a message has come or left: now, and then every
+    /// tenth of a second at most. Ends when it is not on its way any more.
     pub fn progress(&self, conversation: &ConversationId, message: &MessageId) -> BoxStream<'static, Progress> {
         let which = Which::of(conversation, message, false);
         let Some(progress) = self.expected.now(|files| files.progress(&which)) else {
@@ -344,7 +401,8 @@ impl Media {
                 Some(State::Failed(why)) if why.is_retryable() => return Err(why),
                 Some(State::Failed(why)) => error = why,
                 Some(State::Gone) => error = UsirError::not_found("the image is not there any more"),
-                Some(State::Coming) | None => match here::small(archive, conversation, message).await? {
+                Some(State::Coming | State::Leaving) | None => match here::small(archive, conversation, message).await?
+                {
                     Some(small) => return Ok(small),
                     // It has come, and is none that can stand in a list.
                     None if here::find(archive, conversation, message, is_small).await?.is_some() => {}
@@ -375,7 +433,7 @@ impl Media {
         Ok(record.filter(|record| record.recalled_by().is_none()))
     }
 
-    async fn content(&self, conversation: &ConversationId, message: &MessageId) -> Result<Value> {
+    pub(crate) async fn content(&self, conversation: &ConversationId, message: &MessageId) -> Result<Value> {
         let record = self.message(conversation, message).await?;
         Ok(record.ok_or_else(|| UsirError::not_found("no such message"))?.content)
     }

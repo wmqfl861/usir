@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Which files are to come to this phone, in which order, and what became of
-//! those that did not.
+//! those that did not; and which ones are on their way to the server.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -46,11 +46,13 @@ impl Which {
     }
 }
 
-/// How the file of a message is that is not here.
+/// How the file of a message is that is not just here.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum State {
     /// It is coming, or waits for its turn.
     Coming,
+    /// It is here, and on its way to the server, or waits for its turn.
+    Leaving,
     /// It did not come. The user can ask for it again.
     Failed(UsirError),
     /// No server has it any more.
@@ -62,7 +64,7 @@ impl State {
     /// the file or in what the server says about it, and not on this phone.
     pub(crate) fn is_final(&self) -> bool {
         match self {
-            Self::Coming => false,
+            Self::Coming | Self::Leaving => false,
             Self::Failed(error) => match error.kind {
                 ErrorKind::Forbidden | ErrorKind::NotFound | ErrorKind::InvalidInput => true,
                 _ => error.code == NOT_AS_SENT,
@@ -72,16 +74,19 @@ impl State {
     }
 }
 
-/// How much of a file has come.
+/// How much of a file has come, or has left.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Progress {
-    /// How many bytes are here.
+    /// How many bytes have so far.
     pub done: u64,
     /// How many there are, as far as anybody says so.
     pub total: Option<u64>,
+    /// It is on its way to the server, and not from there.
+    pub leaves: bool,
 }
 
-/// What keeps the files apart that come at the same time.
+/// What keeps the files apart that come at the same time, and those that
+/// leave.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Lane {
     /// What the user looks at and waits for: images and voice messages.
@@ -93,8 +98,8 @@ pub(crate) enum Lane {
 impl Lane {
     pub(crate) const ALL: [Self; 2] = [Self::InSight, Self::Other];
 
-    /// How many of them come at a time.
-    fn at_once(self) -> usize {
+    /// How many of them come at a time, and how many leave.
+    pub(crate) fn at_once(self) -> usize {
         match self {
             Self::InSight => 4,
             Self::Other => 2,
@@ -133,12 +138,62 @@ impl Expected {
     pub(crate) fn change(&self, change: impl FnOnce(&mut Files) -> bool) {
         self.0.send_if_modified(change);
     }
+
+    /// `which`, of `size` bytes, is on its way to the server for as long as
+    /// somebody has the answer.
+    pub(crate) fn leave(&self, which: Which, size: Option<u64>) -> Leaving {
+        let progress = Arc::new(watch::Sender::new(Progress {
+            done: 0,
+            total: size,
+            leaves: true,
+        }));
+        self.change(|files| {
+            files.leaving.insert(which.clone(), progress.clone());
+            files.note(&which);
+            true
+        });
+        Leaving {
+            expected: self.clone(),
+            which,
+            progress,
+        }
+    }
+}
+
+/// See [`Expected::leave`].
+pub(crate) struct Leaving {
+    expected: Expected,
+    which: Which,
+    progress: Arc<watch::Sender<Progress>>,
+}
+
+impl Leaving {
+    /// What says how much of the file has gone.
+    pub(crate) fn progress(&self) -> Arc<watch::Sender<Progress>> {
+        self.progress.clone()
+    }
+}
+
+impl Drop for Leaving {
+    fn drop(&mut self) {
+        self.expected.change(|files| {
+            let on_its_way = files.leaving.get(&self.which);
+            // Another attempt may have begun meanwhile.
+            let is_this = on_its_way.is_some_and(|progress| Arc::ptr_eq(progress, &self.progress));
+            if is_this {
+                files.leaving.remove(&self.which);
+                files.note(&self.which);
+            }
+            is_this
+        });
+    }
 }
 
 #[derive(Default)]
 pub(crate) struct Files {
     coming: BTreeMap<Which, Coming>,
-    /// Never [`State::Coming`].
+    leaving: BTreeMap<Which, Arc<watch::Sender<Progress>>>,
+    /// Neither [`State::Coming`] nor [`State::Leaving`].
     missing: BTreeMap<Which, State>,
     /// How many have been asked for so far.
     asked: u64,
@@ -217,11 +272,15 @@ impl Files {
         self.coming.keys().filter(is_concerned).cloned().collect()
     }
 
-    /// How `which` is, unless nobody has asked for it or it has come.
+    /// How `which` is, unless nobody has asked for it, or it is where it is
+    /// to be.
     pub(crate) fn state(&self, which: &Which) -> Option<State> {
-        match self.is_coming(which) {
-            true => Some(State::Coming),
-            false => self.missing.get(which).cloned(),
+        if self.is_coming(which) {
+            Some(State::Coming)
+        } else if self.leaving.contains_key(which) {
+            Some(State::Leaving)
+        } else {
+            self.missing.get(which).cloned()
         }
     }
 
@@ -247,9 +306,11 @@ impl Files {
         self.changed.insert(which.clone(), self.changes);
     }
 
-    /// How much of it has come, for as long as it is coming.
+    /// How much of it has come or left, for as long as it is on its way.
     pub(crate) fn progress(&self, which: &Which) -> Option<watch::Receiver<Progress>> {
-        self.coming.get(which).map(|coming| coming.progress.subscribe())
+        let coming = self.coming.get(which).map(|coming| &coming.progress);
+        let progress = coming.or_else(|| self.leaving.get(which));
+        progress.map(|progress| progress.subscribe())
     }
 
     /// `which` is to come, unless it is on its way already. One that only a

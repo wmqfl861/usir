@@ -42,15 +42,35 @@ pub(crate) struct FileLimits {
     pub(crate) community: u64,
 }
 
+/// What a phone has asked its server about files, whether or not that got
+/// there.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FileRequest {
+    /// An address for one.
+    Reserve,
+    /// To know what will be at an address.
+    Declare(MediaDeclaration),
+    /// To take the one for this address.
+    Upload(MediaUri),
+    /// The one at this address.
+    Download(MediaUri),
+    /// To keep the one with this claim for as long as an event shows it.
+    Confirm(String, Option<EventId>),
+    /// To delete the one with this claim.
+    Release(String),
+}
+
 #[derive(Default)]
 pub(super) struct Files {
     addresses: BTreeMap<MediaUri, Address>,
     /// By their names, in the order in which the server lists them.
     claims: BTreeMap<String, Claim>,
-    /// Those that somebody has asked for, in order.
-    asked_for: Vec<MediaUri>,
+    /// What somebody has asked for, in order.
+    requests: Vec<FileRequest>,
     /// Test control: see [`FakeMatrix::stop_files_after`].
     stop_after: Option<usize>,
+    /// Test control: see [`FakeMatrix::refuse_next_upload`].
+    refuse: Option<UsirError>,
     /// Test control: see [`FakeMatrix::fail_files`].
     fail: Option<UsirError>,
     /// Test control: see [`FakeMatrix::hide_file_sizes`].
@@ -315,15 +335,24 @@ impl FakeMatrix {
 
     /// Test control: from now on every file comes to a stop after so many of
     /// its pieces ([`FakeMatrix::PIECE`]); with 0 not even its beginning
-    /// comes. With `None` all of them go on.
+    /// comes. One that a phone uploads does so as well, in the pieces that it
+    /// gives, and after the last one its answer takes one more. With `None`
+    /// all of them go on.
     pub fn stop_files_after(&self, pieces: Option<usize>) {
         self.lock().files.stop_after = pieces;
     }
 
     /// Test control: from now on whoever asks for a file, or waits for more of
-    /// one, gets `error`. With `None` the files come again.
+    /// one, gets `error`, and so does who uploads one. With `None` the files
+    /// come and go again.
     pub fn fail_files(&self, error: Option<UsirError>) {
         self.lock().files.fail = error;
+    }
+
+    /// Test control: the server answers the next upload with `error`, once it
+    /// has got all of it, and keeps nothing.
+    pub fn refuse_next_upload(&self, error: UsirError) {
+        self.lock().files.refuse = Some(error);
     }
 
     /// Test control: from now on the server does not say how large a file is
@@ -335,7 +364,22 @@ impl FakeMatrix {
     /// Test control: the files that somebody has asked the server for so far,
     /// in order.
     pub fn files_asked_for(&self) -> Vec<MediaUri> {
-        self.lock().files.asked_for.clone()
+        let of = |request: FileRequest| match request {
+            FileRequest::Download(uri) => Some(uri),
+            _ => None,
+        };
+        self.file_requests().into_iter().filter_map(of).collect()
+    }
+
+    /// Test control: everything about files that somebody has asked the server
+    /// for so far, in order.
+    pub fn file_requests(&self) -> Vec<FileRequest> {
+        self.lock().files.requests.clone()
+    }
+
+    /// Somebody asks for something.
+    pub(crate) fn note_file_request(&self, request: FileRequest) {
+        self.lock().files.requests.push(request);
     }
 
     /// Waits until this piece of a file comes, the first one being 0.
@@ -520,6 +564,7 @@ impl FakeMatrix {
 
 impl FakeMatrixClient {
     pub(super) fn reserve(&self) -> Result<MediaUri> {
+        self.server.note_file_request(FileRequest::Reserve);
         self.server.over_network(|| {
             let mut server = self.server.lock();
             let (user, _) = self.me(&server)?;
@@ -538,10 +583,13 @@ impl FakeMatrixClient {
         if !media_type.bytes().all(|b| (b' '..=b'~').contains(&b)) {
             return Err(UsirError::invalid_input("not a media type"));
         }
-        let mut file = Vec::new();
+        self.server.note_file_request(FileRequest::Upload(to.clone()));
+        let (mut file, mut pieces) = (Vec::new(), 0);
+        self.server.piece_comes(pieces).await?;
         while let Some(piece) = bytes.try_next().await? {
-            self.server.lock().network.reach()?;
             file.extend(piece);
+            pieces += 1;
+            self.server.piece_comes(pieces).await?;
         }
         if file.len() as u64 != size {
             return Err(UsirError::invalid_input("the file has another size"));
@@ -549,13 +597,16 @@ impl FakeMatrixClient {
         self.server.over_network(|| {
             let mut server = self.server.lock();
             let (user, _) = self.me(&server)?;
-            server.take_file(&user, to, media_type, file)
+            match server.files.refuse.take() {
+                Some(error) => Err(error),
+                None => server.take_file(&user, to, media_type, file),
+            }
         })
     }
 
     pub(super) async fn download(&self, from: &MediaUri) -> Result<MediaDownload> {
         self.me(&self.server.lock())?;
-        self.server.lock().files.asked_for.push(from.clone());
+        self.server.note_file_request(FileRequest::Download(from.clone()));
         self.server.piece_comes(0).await?;
         let file = self.server.over_network(|| self.server.lock().give_file(from))?;
         let (server, size) = (self.server.clone(), file.len());

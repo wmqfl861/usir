@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 [package]
 name = "usir-media"
-description = "Files of messages for the U社 core library: how they get from the servers to the phone (WP8)"
+description = "Files of messages for the U社 core library: how they get from the servers to the phone and back (WP8)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -19,9 +19,10 @@ image-webp.workspace = true
 jpeg-decoder.workspace = true
 jpeg-encoder.workspace = true
 png.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
-tokio = { workspace = true, features = ["macros", "sync"] }
+tokio = { workspace = true, features = ["macros", "rt", "sync"] }
 
 [dev-dependencies]
 usir-testkit.workspace = true

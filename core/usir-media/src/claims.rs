@@ -1,0 +1,266 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! What the server still has to hear about the files that it keeps for the
+//! account: which event shows one, so that it stays for as long as that, and
+//! which ones no event will show. Without a word it deletes a file after a
+//! day.
+//!
+//! The archive has a record for each of these until the server has heard it.
+
+use std::collections::BTreeSet;
+use std::future::pending;
+use std::pin::pin;
+use std::time::Duration;
+
+use futures::{StreamExt, stream};
+use serde::{Deserialize, Serialize};
+use usir_types::archive::{ArchiveChange, FileOwner, FileRecord, Mutation};
+use usir_types::{ConversationId, ErrorKind, EventId, MessageId, Result, RoomId, Timestamp, UsirError};
+
+use crate::media::{Media, Parts};
+use crate::upload::{Address, MODULE, note};
+
+/// The keys of the records about files that an event shows, before the name of
+/// the claim.
+const SHOWN: &str = "shown/";
+
+/// The keys of those about files that none will show.
+const UNUSED: &str = "unused/";
+
+/// How many of them the server hears at a time.
+const AT_ONCE: usize = 4;
+
+/// How long until the next try after the first one that failed. After each
+/// further one it is twice as long.
+const FIRST_WAIT: Duration = Duration::from_secs(1);
+
+/// The longest of these waits.
+const LONGEST_WAIT: Duration = Duration::from_secs(600);
+
+/// What the server keeps space for.
+#[derive(Clone, Serialize, Deserialize)]
+pub(crate) struct Claim {
+    pub(crate) id: String,
+    /// Until when, if it does not hear anything.
+    pub(crate) until: Timestamp,
+}
+
+/// What a record says besides the name of the claim.
+#[derive(Serialize, Deserialize)]
+struct Word {
+    until: Timestamp,
+    /// The event that shows the file, and its room.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    by: Option<(RoomId, EventId)>,
+}
+
+/// Has the server hear that no event will show the file of `claim`.
+pub(crate) fn release(claim: &Claim) -> Result<Mutation> {
+    let (until, by) = (claim.until, None);
+    record(format!("{UNUSED}{}", claim.id), Some(Word { until, by }))
+}
+
+/// Notes that `event` shows `file`. Nothing more has to happen for that then.
+fn shown(file: &FileRecord, room: &RoomId, event: &EventId) -> Result<Vec<Mutation>> {
+    let mut mutations = vec![note(file.id.clone(), None)];
+    if let Some(claim) = Address::of(file).and_then(|at| at.claim) {
+        let (until, by) = (claim.until, Some((room.clone(), event.clone())));
+        mutations.push(record(format!("{SHOWN}{}", claim.id), Some(Word { until, by }))?);
+    }
+    Ok(mutations)
+}
+
+fn record(key: String, word: Option<Word>) -> Result<Mutation> {
+    let value = word.map(|word| serde_json::to_vec(&word)).transpose();
+    Ok(Mutation::SetRecord {
+        module: MODULE.to_owned(),
+        key,
+        value: value.map_err(|e| UsirError::internal(format!("note a claim: {e}")))?,
+    })
+}
+
+impl Media {
+    /// What notes that the server has taken an event that shows the files of a
+    /// message: for the commit that notes the same about the message. The
+    /// server hears of it from [`Self::run`].
+    ///
+    /// Only for messages whose event the archive does not have, as in a
+    /// direct chat, where one can go out as several. It does not take long to
+    /// find out about the others. From then on [`Self::upload`] uploads
+    /// everything anew.
+    ///
+    /// # Errors
+    ///
+    /// When the archive cannot be read.
+    pub async fn shown(
+        &self,
+        conversation: &ConversationId,
+        message: &MessageId,
+        room: &RoomId,
+        event: &EventId,
+    ) -> Result<Vec<Mutation>> {
+        let files = self.noted(conversation, message).await?;
+        let mutations: Result<Vec<_>> = files.iter().map(|file| shown(file, room, event)).collect();
+        Ok(mutations?.concat())
+    }
+
+    /// What has the server delete the files of a message that never went out:
+    /// for the commit that deletes it. Nobody may be at [`Self::upload`] with
+    /// it any more. The server hears of it from [`Self::run`].
+    ///
+    /// # Errors
+    ///
+    /// When the archive cannot be read.
+    pub async fn let_go(&self, conversation: &ConversationId, message: &MessageId) -> Result<Vec<Mutation>> {
+        let files = self.noted(conversation, message).await?;
+        let claims = files.iter().filter_map(|file| Address::of(file)?.claim);
+        claims.map(|claim| release(&claim)).collect()
+    }
+
+    /// The files of a message with which something is still to be done.
+    async fn noted(&self, conversation: &ConversationId, message: &MessageId) -> Result<Vec<FileRecord>> {
+        let messages = std::slice::from_ref(message);
+        let mut files = self.parts.archive.files_of(conversation, messages).await?;
+        files.retain(|file| file.notes.contains_key(MODULE));
+        Ok(files)
+    }
+
+    /// Tells the server now what it still has to hear about files: it can be
+    /// that this phone does not come back for a day. Can be dropped anywhere;
+    /// what is left then has its turn when [`Self::run`] begins again.
+    ///
+    /// # Errors
+    ///
+    /// When the archive cannot be read, or the server has not heard all of it.
+    pub async fn settle_all(&self) -> Result<()> {
+        self.tell_all_but(&mut BTreeSet::new()).await
+    }
+
+    /// Tells the server what it has to hear, but for the records in `failed`.
+    /// Those that it does not hear now come to them.
+    async fn tell_all_but(&self, failed: &mut BTreeSet<String>) -> Result<()> {
+        let archive = &self.parts.archive;
+        for file in archive.noted_files(MODULE).await? {
+            if let Some((room, event)) = self.event_of(&file).await? {
+                archive.commit(shown(&file, &room, &event)?).await?;
+            }
+        }
+        let mut records = archive.records(MODULE, "").await?;
+        records.retain(|(key, _)| !failed.contains(key));
+        let told = stream::iter(records).map(async |(key, value)| {
+            let answer = self.tell(&key, &value).await;
+            answer.map_err(|error| (key, error))
+        });
+        let mut told = pin!(told.buffer_unordered(AT_ONCE));
+        let mut all = Ok(());
+        while let Some(one) = told.next().await {
+            if let Err((key, error)) = one {
+                failed.insert(key);
+                all = Err(error);
+            }
+        }
+        all
+    }
+
+    /// The event in a channel that shows `file`, if the archive has it.
+    async fn event_of(&self, file: &FileRecord) -> Result<Option<(RoomId, EventId)>> {
+        let FileOwner::Message { conversation, id, .. } = &file.owner else {
+            return Ok(None);
+        };
+        let message = self.parts.archive.message(conversation, id).await?;
+        let Some(event) = message.and_then(|message| message.event_id) else {
+            return Ok(None);
+        };
+        let conversation = self.parts.archive.conversation(conversation).await?;
+        let room = conversation.and_then(|conversation| conversation.room_id);
+        Ok(room.map(|room| (room, event)))
+    }
+
+    /// Tells the server what the record at `key` says, which goes then.
+    async fn tell(&self, key: &str, value: &[u8]) -> Result<()> {
+        let Parts {
+            server, archive, clock, ..
+        } = &self.parts;
+        if let Ok(Word { until, by }) = serde_json::from_slice(value) {
+            let by = by.as_ref().map(|(room, event)| (room, event));
+            let answer = match (key.strip_prefix(SHOWN), key.strip_prefix(UNUSED)) {
+                (Some(claim), _) => server.confirm_media(claim, by).await,
+                (_, Some(claim)) => server.release_media(claim).await,
+                (None, None) => Ok(()),
+            };
+            match answer {
+                // There is no such claim any more.
+                Err(error) if error.kind == ErrorKind::NotFound || until <= clock.now() => {}
+                answer => answer?,
+            }
+        }
+        archive.commit(vec![record(key.to_owned(), None)?]).await?;
+        Ok(())
+    }
+
+    /// Tells the server what it has to hear about files as soon as there is
+    /// something, until this is dropped.
+    pub(crate) async fn keep_telling(&self) {
+        let Parts {
+            archive,
+            clock,
+            connectivity,
+            ..
+        } = &self.parts;
+        let mut network = connectivity.subscribe();
+        let mut changes = archive.changes();
+        let mut is_online = connectivity.current().is_online();
+        // What it did not hear, how often in a row that was so, and when it is
+        // told again. What is new does not wait for that.
+        let (mut failed, mut failures, mut again) = (BTreeSet::new(), 0_u32, None);
+        loop {
+            if is_online {
+                if again.is_none_or(|again| again <= clock.now()) {
+                    (failed, again) = (BTreeSet::new(), None);
+                }
+                let is_heard = self.tell_all_but(&mut failed).await.is_ok() && failed.is_empty();
+                if is_heard {
+                    failures = 0;
+                } else if again.is_none() {
+                    let wait = FIRST_WAIT.saturating_mul(1 << failures.min(16)).min(LONGEST_WAIT);
+                    (failures, again) = (failures + 1, Some(clock.now().saturating_add(wait)));
+                }
+            }
+            let wait = again.filter(|_| is_online);
+            let wait = wait.map(|again| again.saturating_duration_since(clock.now()));
+            let mut its_time = pin!(async {
+                match wait {
+                    Some(wait) => clock.sleep(wait).await,
+                    None => pending().await,
+                }
+            });
+            loop {
+                tokio::select! {
+                    Some(state) = network.next() => {
+                        let was_online = std::mem::replace(&mut is_online, state.is_online());
+                        if is_online && !was_online {
+                            (failures, again) = (0, None);
+                            break;
+                        }
+                    }
+                    Some(changes) = changes.next() => {
+                        if changes.iter().any(may_bring_news) {
+                            break;
+                        }
+                    }
+                    () = &mut its_time => break,
+                }
+            }
+        }
+    }
+}
+
+/// Whether the server may have to hear something since this change: the event
+/// of a message has become known, or there is another record.
+fn may_bring_news(change: &ArchiveChange) -> bool {
+    match change {
+        ArchiveChange::MessageUpdated { .. } => true,
+        ArchiveChange::RecordChanged { module, .. } => module == MODULE,
+        _ => false,
+    }
+}

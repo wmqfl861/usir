@@ -5153,6 +5153,7 @@ dependencies = [
  "jpeg-decoder",
  "jpeg-encoder",
  "png",
+ "serde",
  "serde_json",
  "sha2 0.11.3",
  "tokio",

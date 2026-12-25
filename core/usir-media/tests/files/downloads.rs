@@ -1,116 +1,26 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-use std::sync::Arc;
 use std::time::Duration;
 
-use aes::Aes256;
-use aes::cipher::{KeyIvInit, StreamCipher};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD_NO_PAD;
-use ctr::Ctr128BE;
-use futures::executor::LocalPool;
-use futures::future::{AbortHandle, Abortable};
-use futures::stream::BoxStream;
 use futures::task::LocalSpawnExt;
 use futures::{FutureExt, StreamExt};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use usir_media::{Expected, Media, Parts, Progress, State, codes, here};
-use usir_testkit::archive::MemoryArchive;
-use usir_testkit::clock::ManualClock;
-use usir_testkit::matrix::{FakeMatrix, FakeMatrixClient};
-use usir_testkit::platform::ManualConnectivity;
-use usir_types::archive::{
-    ConversationKind, ConversationRecord, FileOwner, FileRole, FileWriter, MessageRecord, Mutation, RecalledBy,
-    codes as archive_codes,
-};
+use usir_media::{Progress, State, codes, here};
+use usir_testkit::matrix::FakeMatrix;
+use usir_types::archive::{FileOwner, FileRole, FileWriter, Mutation, RecalledBy, codes as archive_codes};
 use usir_types::media::MediaUri;
-use usir_types::{
-    Archive, Clock, ConversationId, ErrorKind, MatrixGateway, MessageId, NetworkState, Result, RoomId, UserId,
-    UsirError,
-};
+use usir_types::{Archive, ConversationId, ErrorKind, MessageId, NetworkState, Result, RoomId, UsirError};
+
+use crate::phone::{Phone, all, bytes, encrypt, network};
 
 const SMALL_JPEG: &[u8] = include_bytes!("pictures/plain.jpg");
 const GREY_PNG: &[u8] = include_bytes!("pictures/grey.png");
 const SECOND: Duration = Duration::from_secs(1);
 
-/// A phone that is logged in, with one conversation. Everything on it happens
-/// in [`Self::settle`], and no time passes but what [`Self::wait`] says.
-struct Phone {
-    pool: LocalPool,
-    clock: ManualClock,
-    network: Arc<ManualConnectivity>,
-    server: FakeMatrix,
-    client: Arc<FakeMatrixClient>,
-    archive: Arc<MemoryArchive>,
-    expected: Expected,
-    /// What brings the files now, and what stops it.
-    media: Media,
-    stop: AbortHandle,
-    chat: ConversationId,
-    messages: u32,
-}
-
 impl Phone {
-    fn new() -> Self {
-        let clock = ManualClock::default();
-        let network = Arc::<ManualConnectivity>::default();
-        let server = FakeMatrix::with_clock("hs1.usir.test", Arc::new(clock.clone()));
-        let mut pool = LocalPool::new();
-        let client = Arc::new(pool.run_until(server.logged_in_client("alice")));
-        let archive = Arc::new(MemoryArchive::new());
-        let chat = ConversationId::of_channel(&RoomId::new("!general:hs2.usir.test"));
-        let conversation = ConversationRecord {
-            id: chat.clone(),
-            kind: ConversationKind::Channel,
-            room_id: None,
-            last_activity: clock.now(),
-            data: json!({}),
-        };
-        let put = archive.commit(vec![Mutation::PutConversation(conversation)]);
-        put.now_or_never().unwrap().unwrap();
-        let expected = Expected::default();
-        let (media, stop) = begin(&pool, &client, &archive, &clock, &network, &expected);
-        Self {
-            pool,
-            clock,
-            network,
-            server,
-            client,
-            archive,
-            expected,
-            media,
-            stop,
-            chat,
-            messages: 0,
-        }
-    }
-
-    /// The modules of the login are made anew.
-    fn restart(&mut self) {
-        self.stop.abort();
-        self.settle();
-        (self.media, self.stop) = begin(
-            &self.pool,
-            &self.client,
-            &self.archive,
-            &self.clock,
-            &self.network,
-            &self.expected,
-        );
-    }
-
-    /// Lets everything go on until all of it waits for something.
-    fn settle(&mut self) {
-        self.pool.run_until_stalled();
-    }
-
-    fn wait(&mut self, duration: Duration) {
-        self.settle();
-        self.clock.advance(duration);
-        self.settle();
-    }
-
     /// Puts `file` on the server, and gives its address.
     fn upload(&self, name: &str, file: &[u8]) -> String {
         let uri = address(name);
@@ -122,29 +32,6 @@ impl Phone {
     fn asked(&self) -> Vec<String> {
         let asked = self.server.files_asked_for();
         asked.iter().map(|uri| uri.media_id().to_owned()).collect()
-    }
-
-    fn commit(&self, mutation: Mutation) {
-        self.archive.commit(vec![mutation]).now_or_never().unwrap().unwrap();
-    }
-
-    /// A message with this content comes.
-    fn hears(&mut self, content: Value) -> MessageId {
-        self.messages += 1;
-        let id = MessageId::new(format!("m{}", self.messages));
-        self.commit(Mutation::PutMessage(self.record(&id, content)));
-        id
-    }
-
-    fn record(&self, id: &MessageId, content: Value) -> MessageRecord {
-        MessageRecord {
-            conversation: self.chat.clone(),
-            id: id.clone(),
-            sender: UserId::new("@bob:hs2.usir.test"),
-            timestamp: self.clock.now(),
-            event_id: None,
-            content,
-        }
     }
 
     /// A message with a file of so many bytes comes, which is on the server.
@@ -170,32 +57,6 @@ impl Phone {
         self.try_fetch(message).unwrap();
     }
 
-    fn state(&self, message: &MessageId) -> Option<State> {
-        self.media.state(&self.chat, message)
-    }
-
-    /// Why the file of `message` did not come.
-    fn failure(&self, message: &MessageId) -> UsirError {
-        match self.state(message) {
-            Some(State::Failed(error)) => error,
-            state => panic!("it is {state:?}"),
-        }
-    }
-
-    /// The file of `message` that is here, and what it is to that.
-    fn kept(&self, message: &MessageId) -> Option<(FileRole, Vec<u8>)> {
-        let archive = &*self.archive;
-        let file = here::file(archive, &self.chat, message)
-            .now_or_never()
-            .unwrap()
-            .unwrap()?;
-        let bytes = here::read(archive, &file, u64::MAX).now_or_never().unwrap().unwrap();
-        match file.owner {
-            FileOwner::Message { role, .. } => Some((role, bytes)),
-            FileOwner::Copy { .. } => None,
-        }
-    }
-
     /// Puts these bytes into the archive for `message`, as a module does that
     /// has them from elsewhere.
     fn put(&self, message: &MessageId, role: FileRole, bytes: &[u8]) -> Box<dyn FileWriter> {
@@ -210,11 +71,6 @@ impl Phone {
         let id = writer.id().clone();
         self.commit(Mutation::PutFile { id, owner });
         writer
-    }
-
-    /// How many files there are in the archive that nobody has.
-    fn left_over(&self) -> usize {
-        self.archive.files_of_nobody()
     }
 
     /// Begins to ask for the small version of the image of `message`.
@@ -237,41 +93,14 @@ impl Small {
     }
 }
 
-fn begin(
-    pool: &LocalPool,
-    client: &Arc<FakeMatrixClient>,
-    archive: &Arc<MemoryArchive>,
-    clock: &ManualClock,
-    network: &Arc<ManualConnectivity>,
-    expected: &Expected,
-) -> (Media, AbortHandle) {
-    let parts = Parts {
-        matrix: client.clone() as Arc<dyn MatrixGateway>,
-        archive: archive.clone() as Arc<dyn Archive>,
-        clock: Arc::new(clock.clone()),
-        connectivity: network.clone(),
-    };
-    let media = Media::new(parts, expected.clone());
-    let (stop, stopped) = AbortHandle::new_pair();
-    let run = Abortable::new(media.clone().run(), stopped);
-    pool.spawner().spawn_local(run.map(drop)).unwrap();
-    (media, stop)
-}
-
 fn address(name: &str) -> String {
     format!("mxc://hs2.usir.test/{name}")
 }
 
-/// So many bytes, of which no two pieces are the same.
-fn bytes(length: usize) -> Vec<u8> {
-    (0..length).map(|number| (number * number % 251) as u8).collect()
-}
-
 /// Encrypts `file` for the message that shows it: what goes on the server, and
 /// the `EncryptedFile` for that at `uri`.
-fn encrypt(file: &[u8], uri: &str) -> (Vec<u8>, Value) {
-    let mut encrypted = file.to_vec();
-    Ctr128BE::<Aes256>::new(&[7; 32].into(), &[9; 16].into()).apply_keystream(&mut encrypted);
+fn encrypted(file: &[u8], uri: &str) -> (Vec<u8>, Value) {
+    let encrypted = encrypt(file, [7; 32], [9; 16]);
     let base64 = |bytes: &[u8]| STANDARD_NO_PAD.encode(bytes);
     let says = json!({
         "v": "v2",
@@ -283,21 +112,21 @@ fn encrypt(file: &[u8], uri: &str) -> (Vec<u8>, Value) {
     (encrypted, says)
 }
 
+/// So much of a file has come.
+fn so_far(done: u64, total: Option<u64>) -> Progress {
+    Progress {
+        done,
+        total,
+        leaves: false,
+    }
+}
+
 /// [`SMALL_JPEG`], which says that it is a little too large for a small one.
 fn wide_jpeg() -> Vec<u8> {
     let mut file = SMALL_JPEG.to_vec();
     let frame = file.windows(2).position(|marker| marker == [0xff, 0xc0]).unwrap();
     file[frame + 5..frame + 7].copy_from_slice(&4097_u16.to_be_bytes());
     file
-}
-
-fn network() -> UsirError {
-    UsirError::network("no way there")
-}
-
-/// Everything that has come out of `stream` so far.
-fn all<T>(stream: &mut BoxStream<'static, T>) -> Vec<T> {
-    std::iter::from_fn(|| stream.next().now_or_never().flatten()).collect()
 }
 
 #[test]
@@ -347,7 +176,7 @@ fn a_file_is_kept_as_what_it_is_to_its_message() {
 #[test]
 fn an_encrypted_file_is_kept_only_as_it_was_sent() {
     let mut phone = Phone::new();
-    let (encrypted, says) = encrypt(&bytes(25_000), &address("notes"));
+    let (encrypted, says) = encrypted(&bytes(25_000), &address("notes"));
     let content = json!({ "msgtype": "m.file", "file": says, "info": { "size": 25_000 } });
     phone.upload("notes", &encrypted);
     let file = phone.hears(content.clone());
@@ -394,8 +223,7 @@ fn the_message_knows_the_size_when_the_server_does_not_say_it() {
     phone.server.stop_files_after(Some(1));
     phone.fetch(&file);
     let mut progress = phone.media.progress(&phone.chat, &file);
-    let (done, total) = (FakeMatrix::PIECE as u64, Some(25_000));
-    assert_eq!(all(&mut progress), [Progress { done, total }]);
+    assert_eq!(all(&mut progress), [so_far(FakeMatrix::PIECE as u64, Some(25_000))]);
 }
 
 #[test]
@@ -910,7 +738,6 @@ fn the_app_hears_how_it_goes() {
     phone.fetch(&file);
     assert_eq!(all(&mut news), std::slice::from_ref(&file));
     let mut progress = phone.media.progress(&phone.chat, &file);
-    let so_far = |done, total| Progress { done, total };
     assert_eq!(all(&mut progress), [so_far(0, None)]);
     let tenth = Duration::from_millis(100);
     for (pieces, done) in [(1, 10_007), (2, 20_014)] {
@@ -991,7 +818,7 @@ fn an_image_shows_its_small_version() {
     assert!(all(&mut news).is_empty());
 
     // Of an encrypted one, too.
-    let (encrypted, says) = encrypt(SMALL_JPEG, &address("south-small"));
+    let (encrypted, says) = encrypted(SMALL_JPEG, &address("south-small"));
     phone.upload("south-small", &encrypted);
     let info = json!({ "thumbnail_file": says, "thumbnail_info": { "size": SMALL_JPEG.len() } });
     let image = phone.hears(json!({ "msgtype": "m.image", "file": says, "info": info }));

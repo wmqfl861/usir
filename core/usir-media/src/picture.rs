@@ -29,6 +29,28 @@ pub enum Kind {
     WebP,
 }
 
+impl Kind {
+    /// Its media type.
+    pub fn media_type(self) -> &'static str {
+        match self {
+            Self::Jpeg => "image/jpeg",
+            Self::Png => "image/png",
+            Self::Gif => "image/gif",
+            Self::WebP => "image/webp",
+        }
+    }
+
+    /// What the names of such files end in, without the dot.
+    pub fn ending(self) -> &'static str {
+        match self {
+            Self::Jpeg => "jpg",
+            Self::Png => "png",
+            Self::Gif => "gif",
+            Self::WebP => "webp",
+        }
+    }
+}
+
 /// A picture, by its first bytes. One that moves has the size that all of its
 /// frames together take: some reach beyond what the file says that it has.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

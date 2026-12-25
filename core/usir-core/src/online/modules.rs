@@ -97,7 +97,8 @@ pub struct Modules {
     /// The messages of their channels. Nothing new comes there either before
     /// that.
     pub channels: Channels,
-    /// Brings the files of messages, once this phone has the account.
+    /// Brings the files of messages, and takes those of the user to the
+    /// server, once this phone has the account.
     pub media: Media,
     /// Brings the direct chats what other phones say to get a channel.
     pub signaling: Arc<dyn Signaling>,
@@ -253,8 +254,10 @@ impl AtWork {
 
         let parts = usir_media::Parts {
             matrix: matrix.clone(),
+            server: login.server.clone(),
             archive: archive.clone(),
             clock: clock.clone(),
+            rng: rng.clone(),
             connectivity: host,
         };
         let media = Media::new(parts, course.expected.clone());

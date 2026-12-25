@@ -141,8 +141,11 @@ pub const RECORD_KINDS: &[RecordKind] = &[
     record("channel", "device", false),
     record("channel", "here/", false),
     record("channel", "waits/", true),
-    // What the user has begun to write in a conversation (WP8).
+    // What the user has begun to write in a conversation, and what the
+    // account's server still has to hear about files of messages (WP8).
     record("conversation", "draft/", false),
+    record("media", "shown/", false),
+    record("media", "unused/", false),
     // The account's server (WP3), what its operator has done to the account
     // (WP10), and how the account shows there (WP7).
     record("server", "info", false),

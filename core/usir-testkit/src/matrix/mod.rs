@@ -135,7 +135,7 @@ mod verification;
 pub(crate) use communities::KnownCommunity;
 pub use devices::FakeDevices;
 pub(crate) use media::FileLimits;
-pub use media::{FILES_WAIT, LARGEST_FILE};
+pub use media::{FILES_WAIT, FileRequest, LARGEST_FILE};
 pub use signals::{NUDGE_WINDOW, NUDGES};
 
 use std::cell::Cell;
