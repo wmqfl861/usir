@@ -387,8 +387,7 @@ async fn invitations_stop_when_the_keys_change_midway() {
     owner.settle().await;
     c.server.replace_identity(&dave.id).unwrap();
     knobs.online();
-    let updates = owner.engine.tick().await.unwrap();
-    assert!(changed(&updates, &c.space));
+    assert!(owner.hears_at_once(&c).await);
     assert_eq!(knobs.history_invites(), 1, "nothing for the new keys");
     assert_eq!(marks(&owner), (false, true));
     assert_eq!(owner.engine.next_deadline(), None);

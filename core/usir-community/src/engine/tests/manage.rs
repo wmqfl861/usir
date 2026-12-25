@@ -731,6 +731,7 @@ async fn a_dissolved_community_offers_nothing_more() {
     assert_eq!(view.state, CommunityState::Dissolved { at: Some(at) });
     assert_eq!(view.actions, []);
     assert_eq!(owner.engine.banned(&c.space), Some(Vec::new()));
+    assert!(owner.hears_at_once(&c).await, "before any sync");
     let restarted = owner.restart(&c).await;
     c.service.kick(&c.space, &owner.id, None).await.unwrap();
     restarted.engine.begin().await.unwrap();
@@ -806,10 +807,17 @@ async fn a_change_rejected_after_the_wait_shows_in_the_view() {
     };
     assert!(owner.view(&c).hints.contains(&rejected));
     assert!(owner.engine.communities()[0].hints.contains(&rejected));
-    // Another kind of change leaves it, the next one of its kind ends it.
+    // Another kind of change leaves it, the next one of its kind ends it,
+    // before any answer.
     applied(&c, &owner, Change::MuteAll(true)).await;
     assert!(owner.view(&c).hints.contains(&rejected));
-    applied(&c, &owner, Change::Retention { days: 30 }).await;
+    let mut asked = Box::pin(owner.engine.change(&c.space, Change::Retention { days: 30 }));
+    assert!(futures::poll!(asked.as_mut()).is_pending());
+    assert!(!owner.view(&c).hints.contains(&rejected));
+    assert!(owner.hears_at_once(&c).await);
+    c.reconcile(Applies).await;
+    owner.settle().await;
+    assert_eq!(asked.now_or_never().unwrap().unwrap(), Effect::Applied);
     assert!(!owner.view(&c).hints.contains(&rejected));
 }
 

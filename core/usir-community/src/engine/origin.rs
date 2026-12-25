@@ -228,10 +228,15 @@ impl Engine {
         Ok(is_in.then_some(read))
     }
 
-    /// The member events of `space` as this device has them itself, without
-    /// the account's own. By those goes who gets the room keys.
-    pub(super) async fn members_here(&self, space: &RoomId) -> Result<Vec<StateEntry>> {
-        let events = self.member_events(space).await?;
+    /// The member events of `room` as this device has them itself, without
+    /// the account's own. By those of a space goes who gets the room keys.
+    /// There are none of a room that the account is out of by now, as a sync
+    /// will tell.
+    pub(super) async fn members_here(&self, room: &RoomId) -> Result<Vec<StateEntry>> {
+        let events = match self.member_events(room).await {
+            Err(e) if matches!(e.kind, ErrorKind::Forbidden | ErrorKind::NotFound) => Vec::new(),
+            read => read?,
+        };
         let entries = events.iter().filter_map(StateEntry::from_event);
         Ok(entries.filter(|entry| entry.state_key != self.me.as_str()).collect())
     }

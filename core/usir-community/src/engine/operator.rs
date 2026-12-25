@@ -42,7 +42,11 @@ fn done_by_operator(space: &SpaceState, entry: &StateEntry) -> Option<MemberChan
     }
     let user = UserId::new(entry.state_key.as_str());
     let before = entry.replaced.as_ref().and_then(membership);
-    let before = before.or_else(|| space.members.get(&user)?.previous);
+    let before = before.or_else(|| {
+        // Of a ban that was lifted the space goes on telling.
+        let member = space.members.get(&user).filter(|member| member.since == entry.ts)?;
+        member.previous
+    });
     let was_in = matches!(before, Some(Membership::Invite | Membership::Join));
     match membership(&entry.content)? {
         // The owner comes into a new community like that.

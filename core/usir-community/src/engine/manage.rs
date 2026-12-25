@@ -458,12 +458,16 @@ impl Engine {
             })
             .await?;
             let now = self.clock.now();
-            if let Some(f) = self.lock().followed.get_mut(space) {
-                f.refused.remove(&event.event_type);
+            let had_refused = self.lock().followed.get_mut(space).is_some_and(|f| {
+                let had_refused = f.refused.remove(&event.event_type).is_some();
                 let waiter = f
                     .changes
                     .wrote(id, &event.event_type, &event.state_key, event.content, now);
                 waiters.push(waiter);
+                had_refused
+            });
+            if had_refused {
+                self.tell_later(Update::Changed(space.clone()));
             }
         }
         Ok(waiters)
@@ -487,6 +491,7 @@ impl Engine {
             f.space.seen_encrypted |= encrypted;
             f.space.dissolved = f.space.dissolved.or(dissolved);
         }
+        self.tell_later(Update::Changed(space.clone()));
         self.persist(space).await?;
         self.ensure_all_key_rules(space).await;
         Ok(())

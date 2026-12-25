@@ -400,6 +400,48 @@ async fn a_suspended_account_can_decline_withdraw_and_leave() {
     }
 }
 
+/// Whoever is not in does not know who the admins are, or not any more. A ban
+/// by one of them is not the operator's for that.
+#[tokio::test]
+async fn who_is_not_in_knows_whether_the_operator_banned_them() {
+    let c = Community::new("approval").await;
+    // Members who left before there was the admin, and applicants who were
+    // approved, whom nobody tells how the application ended.
+    let mut outside = Vec::new();
+    for name in ["dave", "erin"] {
+        let member = c.insider(name).await;
+        member.engine.leave(&c.space).await.unwrap();
+        member.settle().await;
+        outside.push(member);
+    }
+    let admin = c.admin_app("admin").await;
+    for name in ["frank", "grace"] {
+        let applicant = c.cross_signed_member(name).await;
+        applicant.engine.apply(c.here(), None).await.unwrap();
+        applicant.settle().await;
+        c.invites(&applicant.id).await;
+        outside.push(applicant);
+    }
+    for (n, account) in outside.into_iter().enumerate() {
+        let by_operator = n % 2 == 1;
+        match by_operator {
+            true => c.service.ban(&c.space, &account.id, Some("发广告")).await.unwrap(),
+            false => admin.client.ban(&c.space, &account.id, Some("发广告")).await.unwrap(),
+        }
+        account.settle().await;
+        let banned = CommunityState::Banned { by_operator };
+        assert_eq!(account.state(&c), Some(banned), "{}", account.id);
+        let account = account.restart(&c).await;
+        account.engine.begin().await.unwrap();
+        assert_eq!(account.state(&c), Some(banned), "{}", account.id);
+
+        // Whoever lifts it, nobody removed them.
+        c.owner.unban(&c.space, &account.id, None).await.unwrap();
+        assert!(changed(&account.settle().await, &c.space));
+        assert_eq!(account.state(&c), Some(CommunityState::Left), "{}", account.id);
+    }
+}
+
 #[tokio::test]
 async fn an_invitation_that_ends_elsewhere_leaves_nothing_behind() {
     let c = Community::new("approval").await;
@@ -832,6 +874,28 @@ async fn an_application_right_after_a_refusal_stays() {
         let view = dave.view(&c);
         assert_eq!(view.state, CommunityState::Applied);
         assert_eq!(view.since, on_this_device.then(|| c.clock.now()));
+    }
+}
+
+/// A new phone, on which the user applied once more, hears with its first sync
+/// how the application before that ended: from the account's own server and
+/// from the community's.
+#[tokio::test]
+async fn how_the_last_application_ended_says_nothing_about_this_one() {
+    let c = Community::new("approval").await;
+    let erin = c.member("erin").await;
+    erin.engine.apply(c.here(), None).await.unwrap();
+    let phone = c.member("erin").await;
+    c.owner.kick(&c.space, &erin.id, Some("名额满了")).await.unwrap();
+    let state = c.owner.room_state(&c.space).await.unwrap();
+    let is_erin = |event: &&RoomEvent| event.state_key.as_deref() == Some(erin.id.as_str());
+    let end = state.iter().find(is_erin).unwrap();
+    c.closed(&erin.id, "refused", end.event_id.as_str(), Some("名额满了"));
+    phone.engine.apply(c.here(), None).await.unwrap();
+    for device in [&phone, &erin] {
+        device.settle().await;
+        assert_eq!(device.state(&c), Some(CommunityState::Applied));
+        assert_eq!(device.view(&c).reason, None);
     }
 }
 

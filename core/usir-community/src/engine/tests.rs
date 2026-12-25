@@ -60,6 +60,7 @@ mod pictures;
 mod pins;
 mod profile;
 mod protocol;
+mod random;
 mod recipients;
 mod records;
 mod reports;
@@ -733,6 +734,16 @@ impl Member {
         panic!("the sync never settled");
     }
 
+    /// What the app hears that calls without updates did to `community`: it
+    /// makes the next one at once.
+    async fn hears_at_once(&self, community: &Community) -> bool {
+        let is_due = self
+            .engine
+            .next_deadline()
+            .is_some_and(|at| at <= community.clock.now());
+        is_due && changed(&self.engine.tick().await.unwrap(), &community.space)
+    }
+
     /// Joins the community from another server. No invitation to its
     /// channels comes, and the app joins them on its own.
     async fn join_uninvited(&self, community: &Community) {
@@ -847,6 +858,9 @@ struct Knobs {
     joins_over_limit: Arc<AtomicU32>,
     /// Leaves that fail with a network error, counting down.
     leaves_to_fail: Arc<AtomicU32>,
+    /// Rooms that the device leaves before it loses the network for that,
+    /// counting down; `u32::MAX`: it keeps it.
+    leaves_until_offline: Arc<AtomicU32>,
     /// Removals that fail with a network error, counting down.
     kicks_to_fail: Arc<AtomicU32>,
     /// The service account that takes the member out of the space when the
@@ -964,6 +978,7 @@ impl Default for Knobs {
             joins_to_fail: Arc::new(AtomicU32::new(0)),
             joins_over_limit: Arc::new(AtomicU32::new(0)),
             leaves_to_fail: Arc::new(AtomicU32::new(0)),
+            leaves_until_offline: Arc::new(AtomicU32::new(u32::MAX)),
             kicks_to_fail: Arc::new(AtomicU32::new(0)),
             undoes_join: Arc::new(std::sync::Mutex::new(None)),
             not_heard_yet: Arc::new(std::sync::Mutex::new(None)),
@@ -1114,6 +1129,12 @@ fn count_down(counter: &AtomicU32) -> bool {
         .is_ok()
 }
 
+/// Whether the network is gone, after as many requests as `counter` still
+/// allowed; `u32::MAX`: it stays.
+fn is_offline(counter: &AtomicU32) -> bool {
+    counter.load(Ordering::SeqCst) != u32::MAX && !count_down(counter)
+}
+
 impl Flaky {
     fn fail(&self) -> usir_types::Result<()> {
         if count_down(&self.knobs.joins_to_fail) {
@@ -1250,9 +1271,7 @@ impl MatrixGateway for Flaky {
         signed_by: Option<&MasterKey>,
     ) -> usir_types::Result<()> {
         self.knobs.history_tries.fetch_add(1, Ordering::SeqCst);
-        let offline = self.knobs.history_until_offline.load(Ordering::SeqCst) != u32::MAX
-            && !count_down(&self.knobs.history_until_offline);
-        if offline {
+        if is_offline(&self.knobs.history_until_offline) {
             return Err(usir_types::UsirError::network("upload: connection reset"));
         }
         Self::limit(&self.knobs.limited)?;
@@ -1286,7 +1305,7 @@ impl MatrixGateway for Flaky {
         Err(UsirError::not_found("join: no servers have been provided"))
     }
     async fn leave(&self, room: &RoomId) -> usir_types::Result<()> {
-        if count_down(&self.knobs.leaves_to_fail) {
+        if count_down(&self.knobs.leaves_to_fail) || is_offline(&self.knobs.leaves_until_offline) {
             return Err(usir_types::UsirError::network("leave: connection reset"));
         }
         self.inner.leave(room).await
@@ -1475,9 +1494,7 @@ impl MatrixGateway for Flaky {
     }
     async fn set_own_room_profile(&self, room: &RoomId, profile: &RoomProfile) -> usir_types::Result<()> {
         self.knobs.names_set.lock().unwrap().push(room.clone());
-        let offline = self.knobs.names_until_offline.load(Ordering::SeqCst) != u32::MAX
-            && !count_down(&self.knobs.names_until_offline);
-        if offline {
+        if is_offline(&self.knobs.names_until_offline) {
             return Err(usir_types::UsirError::network("set a name: connection reset"));
         }
         self.inner.set_own_room_profile(room, profile).await
@@ -1716,6 +1733,50 @@ async fn an_invitation_of_no_use_does_not_keep_a_member_out() {
         }
         assert_eq!(bob.engine.next_deadline(), None, "{case}");
     }
+}
+
+/// The network can fail just when the app gets to an invitation. A channel
+/// that shows as invited already stays so until it works; of one that was
+/// left the app hears that there is something to wait for again.
+#[tokio::test]
+async fn an_invitation_that_is_not_accepted_at_once_shows() {
+    let c = Community::new("open").await;
+    let (bob, knobs) = c.flaky_member("bob").await;
+    bob.engine.join(c.elsewhere()).await.unwrap();
+    bob.settle().await;
+    c.service.invite(c.room("general"), &bob.id).await.unwrap();
+    // The app is closed before the engine gets to it.
+    bob.client.sync_once(Duration::ZERO).await.unwrap();
+    let bob = bob.restart_flaky(&c, &knobs).await;
+    knobs.joins_to_fail.store(u32::MAX, Ordering::SeqCst);
+    bob.engine.begin().await.unwrap();
+    assert_eq!(bob.access(&c, "general"), ChannelAccess::Invited);
+    let items = bob.client.sync_once(Duration::ZERO).await.unwrap();
+    let invited = items.iter().find(|item| matches!(item, SyncItem::Invited { .. }));
+    assert_eq!(bob.engine.handle(invited.unwrap()).await.unwrap(), []);
+    assert_eq!(bob.access(&c, "general"), ChannelAccess::Invited);
+    knobs.joins_to_fail.store(0, Ordering::SeqCst);
+    c.clock.advance(RETRY_AFTER);
+    bob.engine.tick().await.unwrap();
+    assert_eq!(bob.access(&c, "general"), full());
+
+    let c = Community::new("approval").await;
+    let (carol, knobs) = c.flaky_member("carol").await;
+    carol.engine.apply(c.here(), None).await.unwrap();
+    c.owner.invite(&c.space, &carol.id).await.unwrap();
+    carol.settle().await;
+    c.owner.invite(c.room("general"), &carol.id).await.unwrap();
+    carol.settle().await;
+    carol.client.leave(c.room("general")).await.unwrap();
+    carol.settle().await;
+    assert_eq!(carol.access(&c, "general"), ChannelAccess::NotJoined);
+    c.owner.invite(c.room("general"), &carol.id).await.unwrap();
+    knobs.joins_to_fail.store(1, Ordering::SeqCst);
+    assert!(changed(&carol.settle().await, &c.space));
+    assert!(matches!(carol.access(&c, "general"), ChannelAccess::Waiting { .. }));
+    c.clock.advance(RETRY_AFTER);
+    carol.engine.tick().await.unwrap();
+    assert_eq!(carol.access(&c, "general"), full());
 }
 
 /// After one of no use comes one from the community. The app cannot accept
@@ -2422,6 +2483,28 @@ async fn leaving_leaves_the_channels_then_the_space() {
     assert_eq!(bob.access(&c, "files"), ChannelAccess::NotJoined);
     bob.stay_uninvited(&c).await;
     assert_eq!(bob.access(&c, "files"), full());
+}
+
+/// The network goes in the middle of it: the app hears at once which channels
+/// the account is out of already.
+#[tokio::test]
+async fn leaving_that_stops_half_way_shows() {
+    let c = Community::new("open").await;
+    let (bob, knobs) = c.flaky_member("bob").await;
+    bob.join_uninvited(&c).await;
+    bob.settle().await;
+    knobs.leaves_until_offline.store(2, Ordering::SeqCst);
+    let error = bob.engine.leave(&c.space).await.unwrap_err();
+    assert_eq!(error.kind, usir_types::ErrorKind::Network);
+    assert!(bob.hears_at_once(&c).await);
+    assert_eq!(bob.view(&c).state, CommunityState::Member);
+    let accesses = CHANNELS.map(|(key, ..)| bob.access(&c, key));
+    let out = accesses.iter().filter(|access| **access == ChannelAccess::NotJoined);
+    assert_eq!(out.count(), 2, "{accesses:?}");
+
+    knobs.leaves_until_offline.store(u32::MAX, Ordering::SeqCst);
+    bob.engine.leave(&c.space).await.unwrap();
+    assert_eq!(bob.view(&c).state, CommunityState::Left);
 }
 
 /// A community is never without an owner, who has to hand it over first.
@@ -3637,6 +3720,35 @@ async fn the_approver_goes_on_once_the_network_is_back() {
     reads_every_channel(&c, &carol, &earlier).await;
 }
 
+/// The list of those who wait says which of them this phone goes on with. The
+/// app hears of it although nothing comes from the server.
+#[tokio::test]
+async fn the_app_hears_whose_invitations_the_phone_goes_on_with() {
+    let c = Community::new("approval").await;
+    let (owner, knobs) = c.owner_app_flaky().await;
+    let carol = c.cross_signed_member("carol").await;
+    c.server.force_join(&c.space, &carol.id).unwrap();
+    let now = c.clock.now();
+    c.write_status(&[(&carol.id, now, &["general", "talk"])]).await;
+    owner.settle().await;
+    let goes_on = || owner.engine.waiting(&c.space).unwrap()[0].continued_here;
+    assert!(!goes_on());
+
+    knobs.offline_after(1);
+    let whom = std::slice::from_ref(&carol.id);
+    let done = owner.engine.complete_invites(&c.space, whom, &()).await.unwrap();
+    assert_eq!(done[0].1.invited, ["general"]);
+    assert!(goes_on());
+    assert!(owner.hears_at_once(&c).await);
+
+    // It lets go of them after some weeks.
+    c.clock.advance(CONTINUE_FOR);
+    assert!(goes_on());
+    assert!(owner.hears_at_once(&c).await);
+    assert!(!goes_on());
+    assert_eq!(owner.engine.next_deadline(), None);
+}
+
 #[tokio::test]
 async fn a_spent_budget_puts_the_invitations_off_until_the_next_day() {
     let c = Community::new("approval").await;
@@ -4478,17 +4590,16 @@ async fn the_notice_says_who_banned_an_applicant_of_the_community_server() {
     c.clock.advance(Duration::from_secs(5));
     let ts = c.clock.now();
 
-    // The ban first: an applicant sees who the owner is, but not the
-    // admins. So one of theirs looks like the operator's, until the notice
-    // says an owner or admin banned.
-    let by_owner = ban_of(&c, &frank.id, "owner", "$ban-frank", ts);
-    frank.engine.handle(&by_owner).await.unwrap();
-    assert_eq!(frank.view(&c).state, CommunityState::Banned { by_operator: false });
+    // The ban first: an applicant does not see who the admins are, but who
+    // created the space. That account bans for the operator.
+    let by_operator = ban_of(&c, &frank.id, "usir-service", "$ban-frank", ts);
+    frank.engine.handle(&by_operator).await.unwrap();
+    assert_eq!(frank.view(&c).state, CommunityState::Banned { by_operator: true });
     dave.engine
         .handle(&ban_of(&c, &dave.id, "admin", "$ban-dave", ts))
         .await
         .unwrap();
-    assert_eq!(dave.view(&c).state, CommunityState::Banned { by_operator: true });
+    assert_eq!(dave.view(&c).state, CommunityState::Banned { by_operator: false });
     c.notify(
         &user("usir-service"),
         &dave.id,
@@ -4527,7 +4638,7 @@ async fn the_notice_says_who_banned_an_applicant_of_the_community_server() {
     erin.engine.apply(c.here(), None).await.unwrap();
     let later = ts.saturating_add(Duration::from_secs(60));
     erin.engine
-        .handle(&ban_of(&c, &erin.id, "admin", "$again", later))
+        .handle(&ban_of(&c, &erin.id, "usir-service", "$again", later))
         .await
         .unwrap();
     assert_eq!(erin.view(&c).state, CommunityState::Banned { by_operator: true });

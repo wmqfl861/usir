@@ -398,6 +398,11 @@ struct Followed {
     /// How the member's last application ended, as the community's server
     /// said.
     closed: Option<Closed>,
+    /// The last event that a sync brought of those by which somebody else put
+    /// the member out or ended what they waited for. A notice about that one
+    /// ([`Engine::close_application`]) says nothing about an application that
+    /// waits now.
+    ended_by: Option<EventId>,
     /// The member left, or withdrew the application, on this device, and
     /// the event has not come with a sync yet. It may come after the member
     /// applied again, and no sync item tells of the newer application: see
@@ -458,6 +463,7 @@ impl Followed {
             invited_until: Timestamp::UNIX_EPOCH,
             inviting: BTreeMap::new(),
             closed: None,
+            ended_by: None,
             left: false,
             own_until: None,
             waits: false,
@@ -640,8 +646,8 @@ struct Inner {
     /// Whose messages came before the engine knew their community: one sync
     /// can bring both ([`Engine::keep_people`]).
     early: BTreeMap<RoomId, BTreeSet<UserId>>,
-    /// What changed in a call that failed after that, for the next one to
-    /// tell.
+    /// What changed in a call that failed after that, or that gives no
+    /// updates, for the next one to tell ([`Engine::tell_later`]).
     untold: Vec<Update>,
     /// The mutes that ended until then were told ([`Engine::mutes_over`]).
     mutes_told: Timestamp,
@@ -1223,6 +1229,7 @@ impl Engine {
             // out of the space.
             if self.own_channel(space, &room).await.is_ok() && self.matrix.leave(&room).await.is_ok() {
                 self.set_channel_membership(space, &room, Membership::Leave, None, None);
+                self.tell_later(Update::Changed(space.clone()));
             }
         }
         let ended = match self.matrix.leave(space).await {
@@ -1239,7 +1246,7 @@ impl Engine {
             f.left = !ended;
         }
         self.persist(space).await?;
-        Ok(vec![Update::Changed(space.clone())])
+        self.finish(vec![Update::Changed(space.clone())]).await
     }
 
     /// Approves `user`'s application: invites them into the space, then into
@@ -1523,7 +1530,8 @@ impl Engine {
     /// When [`Engine::tick`] has something to do next: the earliest 24-hour
     /// fallback, retry, nickname to show, question to ask, report to see to,
     /// end of a mute or of what is known of a server, or invitation to go on
-    /// with, still ahead or due. It changes with every call of the engine and
+    /// with, still ahead or due; at once when there is something that no call
+    /// could tell or store. It changes with every call of the engine and
     /// once a batch of invitations ends, during which the invitations to go on
     /// with do not count: another call of `tick` may then run beside the one
     /// that sends them.
@@ -1536,11 +1544,13 @@ impl Engine {
         } else {
             Vec::new()
         };
+        let is_behind = !(inner.untold.is_empty() && inner.unsaved.is_empty() && inner.corrected.is_empty());
         inner
             .followed
             .keys()
             .flat_map(|space| inner.own_joins(space, &self.me, now))
             .map(|(at, _)| at)
+            .chain(is_behind.then_some(now))
             .chain(inner.retry_at)
             .chain(inner.followed.values().filter_map(|f| f.look.at))
             .chain(inner.followed.values().filter_map(|f| f.come_back_at(&self.me)))
@@ -1933,6 +1943,8 @@ impl Engine {
             let is_news = f.space.take_in(&entry);
             if own && entry.sender == me {
                 f.own_until = f.own_until.max(entry.ts);
+            } else if own && matches!(membership(&entry.content), Some(Membership::Leave | Membership::Ban)) {
+                f.ended_by.clone_from(&entry.event_id);
             }
             let by_service = f.space.service.as_ref() == Some(&entry.sender);
             let unheard = f
@@ -2152,13 +2164,13 @@ impl Engine {
         let Some(space) = space else {
             return Ok(Vec::new());
         };
-        let members = self.member_events(channel).await?;
+        let members = self.members_here(channel).await?;
         if members.is_empty() {
             // They did not come in time.
             return Ok(Vec::new());
         }
-        let here = members.iter().filter(|event| is_in(membership(&event.content)));
-        let here: BTreeSet<&str> = here.filter_map(|event| event.state_key.as_deref()).collect();
+        let here = members.iter().filter(|member| is_in(membership(&member.content)));
+        let here: BTreeSet<&str> = here.map(|member| member.state_key.as_str()).collect();
         let mut inner = self.lock();
         let followed = inner.followed.get_mut(&space);
         let is_news = followed.is_some_and(|f| f.note_outsiders(channel, |user| Some(here.contains(user.as_str()))));
@@ -2271,14 +2283,16 @@ impl Engine {
     }
 
     /// Which application of the member a notice ends: the one waiting now,
-    /// unless the event is older than it by more than the clocks may differ
-    /// (it ended an earlier one); that one after another device took it back
+    /// unless the event is older than it by more than the clocks may differ,
+    /// or a sync brought the event before it told of this one (it ended an
+    /// earlier one); that one after another device took it back
     /// for the same notice; or one whose end a sync brought already, as for
     /// an applicant of the community's own server, which it then tells more
     /// about. `None` for anything else.
     fn ending(f: &Followed, me: &UserId, closed: &ApplicationClosed) -> Option<Ending> {
         let own = f.space.members.get(me)?;
         match own.membership {
+            Membership::Knock if f.ended_by.as_ref() == Some(&closed.event_id) => None,
             Membership::Knock => own
                 .since
                 .is_none_or(|since| closed.ts.saturating_add(CLOCK_SKEW) >= since)
@@ -2884,6 +2898,7 @@ impl Engine {
             };
             f.inviting.insert(user.clone(), invitee);
         }
+        self.tell_later(Update::Changed(space.clone()));
         self.persist(space).await?;
         Ok(Ok(()))
     }
@@ -2934,6 +2949,7 @@ impl Engine {
                     })
             };
             if noted {
+                self.tell_later(Update::Changed(space.clone()));
                 self.persist(space).await?;
             }
             return Ok(());
@@ -3013,6 +3029,7 @@ impl Engine {
                 .collect()
         };
         for space in &expired {
+            self.tell_later(Update::Changed(space.clone()));
             self.persist(space).await?;
         }
         Ok(())
@@ -3250,6 +3267,7 @@ impl Engine {
             assumed: true,
             reason: None,
             previous: None,
+            before_ban: None,
             undone: None,
             gone: false,
             unexplained: false,
@@ -3265,6 +3283,7 @@ impl Engine {
         member.since = Some(now);
         member.assumed = true;
         member.reason = None;
+        member.before_ban = None;
         member.undone = None;
         member.gone = false;
         member.unexplained = false;
@@ -3367,6 +3386,15 @@ impl Engine {
         if let Some(f) = inner.followed.get_mut(space) {
             f.channels.insert(room.clone(), UNKNOWN_CHANNEL);
             f.await_invitations(now);
+        }
+    }
+
+    /// Keeps an update for the next call that gives any: this one may fail,
+    /// or has none to give.
+    fn tell_later(&self, update: Update) {
+        let mut inner = self.lock();
+        if !inner.untold.contains(&update) {
+            inner.untold.push(update);
         }
     }
 

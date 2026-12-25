@@ -1,0 +1,700 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! A phone for [`super`]. Its app gives the engine what the syncs bring and
+//! has it do what is due, as the core does (`usir-core`,
+//! `online/communities.rs`), and its pages read again what the engine says
+//! has changed. The way to its server and its disk fail as the test says.
+
+use std::cell::{Cell, RefCell};
+use std::future::poll_fn;
+use std::pin::pin;
+use std::sync::Mutex;
+
+use usir_types::matrix::{GapPage, TimelineGap};
+
+use super::reconciler::Reconciler;
+use super::*;
+
+// -- the way to the server ----------------------------------------------------
+
+/// How a request goes wrong.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Trouble {
+    /// It does not reach the server.
+    Lost,
+    /// The server does what it is asked, and its answer gets lost.
+    Unanswered,
+    /// The server has had too many from this account.
+    Limited,
+    /// Something in front of the server is out of order.
+    Unavailable,
+}
+
+/// The way from a phone to its server.
+#[derive(Default)]
+pub(super) struct Link(Mutex<Way>);
+
+#[derive(Default)]
+struct Way {
+    is_down: bool,
+    /// How many requests are answered before one goes wrong.
+    trouble: Option<(u32, Trouble)>,
+    /// How many the engine made. The syncs are the app's.
+    requests: u64,
+}
+
+impl Link {
+    pub(super) fn set_down(&self, is_down: bool) {
+        self.0.lock().unwrap().is_down = is_down;
+    }
+
+    pub(super) fn is_down(&self) -> bool {
+        self.0.lock().unwrap().is_down
+    }
+
+    /// The request after `fine` others goes wrong.
+    pub(super) fn fail_after(&self, fine: u32, trouble: Trouble) {
+        self.0.lock().unwrap().trouble = Some((fine, trouble));
+    }
+
+    /// Nothing goes wrong any more.
+    pub(super) fn repair(&self) {
+        let mut way = self.0.lock().unwrap();
+        way.is_down = false;
+        way.trouble = None;
+    }
+
+    pub(super) fn requests(&self) -> u64 {
+        self.0.lock().unwrap().requests
+    }
+
+    /// What goes wrong with the next request.
+    fn next(&self) -> Option<Trouble> {
+        let mut way = self.0.lock().unwrap();
+        if way.is_down {
+            return Some(Trouble::Lost);
+        }
+        let (fine, trouble) = way.trouble?;
+        way.trouble = fine.checked_sub(1).map(|fine| (fine, trouble));
+        (fine == 0).then_some(trouble)
+    }
+
+    /// The engine asks the server; `answer` is what it does then.
+    async fn ask<T>(&self, answer: impl Future<Output = Result<T>>) -> Result<T> {
+        self.0.lock().unwrap().requests += 1;
+        self.there_and_back(answer).await
+    }
+
+    async fn there_and_back<T>(&self, answer: impl Future<Output = Result<T>>) -> Result<T> {
+        let_others_go_first().await;
+        match self.next() {
+            None => answer.await,
+            Some(Trouble::Lost) => Err(no_network()),
+            Some(Trouble::Unanswered) => {
+                let _ = answer.await;
+                Err(no_network())
+            }
+            Some(Trouble::Limited) => Err(UsirError::new(ErrorKind::RateLimited, "M_LIMIT_EXCEEDED", "HTTP 429")
+                .with_retry_after_ms(LIMIT.as_millis() as u64)),
+            Some(Trouble::Unavailable) => Err(UsirError::new(ErrorKind::Unavailable, "M_UNKNOWN", "HTTP 502")),
+        }
+    }
+}
+
+/// Something else that is under way goes on.
+async fn let_others_go_first() {
+    let mut is_first = true;
+    poll_fn(|cx| match std::mem::take(&mut is_first) {
+        true => {
+            cx.waker().wake_by_ref();
+            Poll::Pending
+        }
+        false => Poll::Ready(()),
+    })
+    .await;
+}
+
+/// The communities that there are, as their server has them.
+#[derive(Clone, Default)]
+pub(super) struct Communities(Arc<Mutex<Vec<Reconciler>>>);
+
+impl Communities {
+    pub(super) fn add(&self, community: Reconciler) {
+        self.0.lock().unwrap().push(community);
+    }
+
+    /// Looks at each of them.
+    pub(super) fn each<T>(&self, look: impl FnMut(&mut Reconciler) -> T) -> Vec<T> {
+        self.0.lock().unwrap().iter_mut().map(look).collect()
+    }
+
+    /// Looks at the one that has `room` for its space or a channel; `None`
+    /// if there is none.
+    pub(super) fn of<T>(&self, room: &RoomId, look: impl FnOnce(&Reconciler) -> T) -> Option<T> {
+        let communities = self.0.lock().unwrap();
+        communities.iter().find(|community| community.has(room)).map(look)
+    }
+
+    /// Looks at the one with this space, also after its end.
+    pub(super) fn with<T>(&self, space: &RoomId, look: impl FnOnce(&Reconciler) -> T) -> T {
+        let communities = self.0.lock().unwrap();
+        look(communities.iter().find(|community| community.space == *space).unwrap())
+    }
+
+    /// The events as the server has them.
+    fn complete<'a>(&self, events: impl IntoIterator<Item = &'a mut RoomEvent>) {
+        for event in events {
+            let room = event.room_id.clone();
+            self.of(&room, |community| community.complete(event));
+        }
+    }
+}
+
+/// The device of a phone, behind its [`Link`]. What the fake server lets
+/// everybody do, a community's own looks at first.
+pub(super) struct Line {
+    inner: FakeMatrixClient,
+    link: Arc<Link>,
+    /// For what the device asks about by itself while it reads its store.
+    server: FakeServer,
+    communities: Communities,
+    id: UserId,
+}
+
+impl Line {
+    /// What the device has stored. Now and then it asks the server on the
+    /// way, while there is one.
+    async fn read<T>(&self, stored: impl Future<Output = T>) -> T {
+        let mut stored = pin!(stored);
+        poll_fn(|cx| {
+            self.server.set_reachable(!self.link.is_down());
+            let read = stored.as_mut().poll(cx);
+            self.server.set_reachable(true);
+            read
+        })
+        .await
+    }
+
+    fn lets_invite(&self, room: &RoomId) -> Result<()> {
+        let answer = self.communities.of(room, |c| c.lets_invite(&self.id, room));
+        answer.unwrap_or(Ok(()))
+    }
+}
+
+#[async_trait]
+impl MatrixGateway for Line {
+    async fn login_with_token(&self, token: &str, device_id: &DeviceId) -> Result<Session> {
+        self.inner.login_with_token(token, device_id).await
+    }
+    async fn restore_session(&self, session: Session) -> Result<()> {
+        self.inner.restore_session(session).await
+    }
+    fn session(&self) -> Option<Session> {
+        self.inner.session()
+    }
+    /// One that gets no answer is asked for again, and brings the same.
+    async fn sync_once(&self, timeout: Duration) -> Result<Vec<SyncItem>> {
+        self.link.there_and_back(std::future::ready(Ok(()))).await?;
+        let mut items = self.inner.sync_once(timeout).await?;
+        let events = items.iter_mut().filter_map(|item| match item {
+            SyncItem::State(event) | SyncItem::Timeline(event) => Some(event),
+            _ => None,
+        });
+        self.communities.complete(events);
+        Ok(items)
+    }
+    fn subscribe(&self) -> BoxStream<'static, SyncItem> {
+        self.inner.subscribe()
+    }
+    fn position(&self) -> SyncPosition {
+        self.inner.position()
+    }
+    async fn taken(&self, position: SyncPosition) -> Result<()> {
+        self.inner.taken(position).await
+    }
+    async fn create_room(&self, request: CreateRoom) -> Result<RoomId> {
+        self.link.ask(self.inner.create_room(request)).await
+    }
+    async fn invite(&self, room: &RoomId, user: &UserId) -> Result<()> {
+        let answer = async {
+            self.lets_invite(room)?;
+            self.inner.invite(room, user).await
+        };
+        self.link.ask(answer).await
+    }
+    async fn invite_with_history(
+        &self,
+        room: &RoomId,
+        user: &UserId,
+        since: Timestamp,
+        signed_by: Option<&MasterKey>,
+    ) -> Result<()> {
+        let answer = async {
+            self.lets_invite(room)?;
+            self.inner.invite_with_history(room, user, since, signed_by).await
+        };
+        self.link.ask(answer).await
+    }
+    async fn join(&self, room: &RoomId) -> Result<()> {
+        self.link.ask(self.inner.join(room)).await
+    }
+    async fn leave(&self, room: &RoomId) -> Result<()> {
+        let answer = async {
+            let let_go = self.communities.of(room, |c| c.lets_leave(&self.id, room));
+            let_go.unwrap_or(Ok(()))?;
+            self.inner.leave(room).await
+        };
+        self.link.ask(answer).await
+    }
+    async fn join_via(&self, room: &RoomId, via: &[String]) -> Result<()> {
+        self.link.ask(self.inner.join_via(room, via)).await
+    }
+    async fn knock(&self, room: &RoomId, via: &[String], reason: Option<&str>) -> Result<()> {
+        self.link.ask(self.inner.knock(room, via, reason)).await
+    }
+    async fn kick(&self, room: &RoomId, user: &UserId, reason: Option<&str>) -> Result<()> {
+        self.link.ask(self.inner.kick(room, user, reason)).await
+    }
+    async fn ban(&self, room: &RoomId, user: &UserId, reason: Option<&str>) -> Result<()> {
+        self.link.ask(self.inner.ban(room, user, reason)).await
+    }
+    async fn unban(&self, room: &RoomId, user: &UserId, reason: Option<&str>) -> Result<()> {
+        self.link.ask(self.inner.unban(room, user, reason)).await
+    }
+    async fn event(&self, room: &RoomId, event: &EventId) -> Result<RoomEvent> {
+        let mut event = self.link.ask(self.inner.event(room, event)).await?;
+        self.communities.complete([&mut event]);
+        Ok(event)
+    }
+    async fn fill_gap(&self, room: &RoomId, gap: &TimelineGap, limit: usize) -> Result<GapPage> {
+        let mut page = self.link.ask(self.inner.fill_gap(room, gap, limit)).await?;
+        self.communities.complete(&mut page.events);
+        Ok(page)
+    }
+    /// The device has what a sync brought it as a server sent it.
+    async fn state(&self, room: &RoomId, event_type: &str, state_key: &str) -> Result<Option<Value>> {
+        let mut content = self.read(self.inner.state(room, event_type, state_key)).await?;
+        if let Some(content) = content.as_mut().filter(|_| event_type == "m.room.member") {
+            let events = self.read(self.inner.state_events(room, event_type)).await;
+            let mut events = events.unwrap_or_default();
+            events.retain(|event| event.state_key.as_deref() == Some(state_key) && event.content == *content);
+            self.communities.complete(&mut events);
+            if let Some(event) = events.pop() {
+                *content = event.content;
+            }
+        }
+        Ok(content)
+    }
+    async fn room_state(&self, room: &RoomId) -> Result<Vec<RoomEvent>> {
+        let mut state = self.link.ask(self.inner.room_state(room)).await?;
+        self.communities.complete(&mut state);
+        Ok(state)
+    }
+    async fn state_events(&self, room: &RoomId, event_type: &str) -> Result<Vec<RoomEvent>> {
+        let mut events = self.read(self.inner.state_events(room, event_type)).await?;
+        self.communities.complete(&mut events);
+        Ok(events)
+    }
+    async fn room_creator(&self, room: &RoomId) -> Result<Option<UserId>> {
+        self.inner.room_creator(room).await
+    }
+    async fn room_creation(&self, room: &RoomId) -> Result<Option<RoomCreation>> {
+        self.inner.room_creation(room).await
+    }
+    async fn members(&self, room: &RoomId) -> Result<Vec<RoomMember>> {
+        self.read(self.inner.members(room)).await
+    }
+    async fn complete_members(&self, room: &RoomId) -> Result<Vec<RoomMember>> {
+        self.link.ask(self.inner.complete_members(room)).await
+    }
+    async fn set_key_rule(&self, room: &RoomId, rule: KeyRule) -> Result<()> {
+        // Messages to everybody, in what never was open to everybody.
+        let was_encrypted = self.communities.of(room, |c| c.was_created_encrypted(room));
+        let opens = rule == KeyRule::Unencrypted && was_encrypted == Some(true);
+        assert!(!opens, "{} sends messages unencrypted in {room}", self.id);
+        self.inner.set_key_rule(room, rule).await
+    }
+    fn key_rule(&self, room: &RoomId) -> Option<KeyRule> {
+        self.inner.key_rule(room)
+    }
+    async fn send_state(&self, room: &RoomId, event: StateEvent) -> Result<EventId> {
+        let answer = async {
+            let admitted = self.communities.of(room, |c| c.admits(&self.id, room, &event));
+            admitted.unwrap_or(Ok(()))?;
+            self.inner.send_state(room, event).await
+        };
+        self.link.ask(answer).await
+    }
+    async fn send_message(&self, room: &RoomId, event_type: &str, content: Value) -> Result<EventId> {
+        self.link.ask(self.inner.send_message(room, event_type, content)).await
+    }
+    async fn devices(&self, user: &UserId) -> Result<Vec<DeviceInfo>> {
+        self.link.ask(self.inner.devices(user)).await
+    }
+    async fn send_to_device(
+        &self,
+        event_type: &str,
+        targets: &[DeviceTarget],
+        signed_by: &MasterKey,
+        content: Value,
+    ) -> Result<ToDeviceReport> {
+        let answer = self.inner.send_to_device(event_type, targets, signed_by, content);
+        self.link.ask(answer).await
+    }
+    async fn room_account_data(&self, room: &RoomId, event_type: &str) -> Result<Option<Value>> {
+        self.link.ask(self.inner.room_account_data(room, event_type)).await
+    }
+    async fn set_room_account_data(&self, room: &RoomId, event_type: &str, content: Value) -> Result<()> {
+        let answer = self.inner.set_room_account_data(room, event_type, content);
+        self.link.ask(answer).await
+    }
+    async fn set_own_room_profile(&self, room: &RoomId, profile: &RoomProfile) -> Result<()> {
+        self.link.ask(self.inner.set_own_room_profile(room, profile)).await
+    }
+    async fn profile_field(&self, user: &UserId, field: &str) -> Result<Option<Value>> {
+        self.link.ask(self.inner.profile_field(user, field)).await
+    }
+    async fn set_profile_field(&self, field: &str, value: Option<Value>) -> Result<()> {
+        self.link.ask(self.inner.set_profile_field(field, value)).await
+    }
+}
+
+/// The modules of the server, behind the [`Link`] of a phone. For a community
+/// "on another server" they ask the one that has it.
+struct Services {
+    inner: Modules,
+    link: Arc<Link>,
+    communities: Communities,
+}
+
+#[async_trait]
+impl ServerApi for Services {
+    fn address(&self) -> &ServerAddress {
+        self.inner.address()
+    }
+
+    fn server_time(&self) -> Option<Timestamp> {
+        self.inner.server_time()
+    }
+
+    async fn create_community(&self, new: &NewCommunity, request_id: &str) -> Result<CommunityRef> {
+        self.link.ask(self.inner.create_community(new, request_id)).await
+    }
+
+    async fn preview_community(&self, community: &CommunityRef) -> Result<CommunityPreview> {
+        let there = match self.communities.with(&community.space_id, Reconciler::is_over) {
+            // It goes on to say so when the rooms are gone.
+            true => dissolved_long_ago(),
+            false => CommunityRef {
+                server_name: SERVER.to_owned(),
+                space_id: community.space_id.clone(),
+            },
+        };
+        self.link.ask(self.inner.preview_community(&there)).await
+    }
+
+    async fn community_media(&self, community: &CommunityRef, cursor: Option<&str>) -> Result<CommunityMedia> {
+        self.link.ask(self.inner.community_media(community, cursor)).await
+    }
+
+    async fn confirm_media(&self, claim_id: &str, shown_by: Option<(&RoomId, &EventId)>) -> Result<()> {
+        self.link.ask(self.inner.confirm_media(claim_id, shown_by)).await
+    }
+
+    async fn release_media(&self, claim_id: &str) -> Result<()> {
+        self.link.ask(self.inner.release_media(claim_id)).await
+    }
+
+    async fn server_reachability(&self, server_name: &str) -> Result<Reachability> {
+        self.link.ask(self.inner.server_reachability(server_name)).await
+    }
+}
+
+/// A community of which every server knows that it is over.
+pub(super) fn dissolved_long_ago() -> CommunityRef {
+    CommunityRef {
+        server_name: ELSEWHERE.to_owned(),
+        space_id: RoomId::new(format!("!{}", "0".repeat(43))),
+    }
+}
+
+// -- the app --------------------------------------------------------------------
+
+/// What the app shows of a community.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Page {
+    pub(super) view: CommunityView,
+    pub(super) members: Vec<MemberEntry>,
+    pub(super) applications: Vec<Application>,
+    pub(super) waiting: Vec<WaitingMember>,
+    pub(super) banned: Vec<BannedAccount>,
+}
+
+impl Page {
+    pub(super) fn of(engine: &Engine, space: &RoomId) -> Option<Self> {
+        Some(Self {
+            view: engine.view(space)?,
+            members: engine.members(space)?,
+            applications: engine.applications(space)?,
+            waiting: engine.waiting(space)?,
+            banned: engine.banned(space)?,
+        })
+    }
+}
+
+/// What a sync brought.
+#[derive(Clone)]
+enum Brought {
+    Item(Box<SyncItem>),
+    /// That was all of it: the next one goes on from here.
+    End(SyncPosition),
+}
+
+/// A phone with the app. See the module documentation.
+pub(super) struct Phone {
+    pub(super) id: UserId,
+    pub(super) link: Arc<Link>,
+    pub(super) client: Arc<Line>,
+    pub(super) engine: Engine,
+    pub(super) archive: Arc<MemoryArchive>,
+    identity: Arc<FakeIdentity>,
+    contacts: Arc<Contacts>,
+    clock: Arc<ManualClock>,
+    /// What the engine has not had yet.
+    queue: RefCell<VecDeque<Brought>>,
+    /// What the app shows, by space.
+    pub(super) pages: RefCell<BTreeMap<RoomId, Page>>,
+    /// It took the place of another one.
+    pub(super) is_new: bool,
+    /// The spaces that the account was in or applied to, as the app showed
+    /// it: these stay until the user takes them off.
+    pub(super) known: RefCell<BTreeSet<RoomId>>,
+    /// The engine rests until then, whatever is due.
+    not_before: Cell<Timestamp>,
+}
+
+impl Phone {
+    /// A phone on which `name` logs in for the first time. The identity comes
+    /// from `old`, the phone before it, which is logged out.
+    pub(super) async fn new(world: &World, name: &str, old: Option<&Self>) -> Self {
+        let client = world.server.logged_in_client(name).await;
+        if let Some(old) = old {
+            let keys = old.client.inner.export_private_keys().await.unwrap();
+            client.import_private_keys(&keys).await.unwrap();
+            old.client.inner.log_out().await.unwrap();
+        }
+        client.bootstrap_cross_signing().await.unwrap();
+        let identity = FakeIdentity::new(
+            &world.identities,
+            Arc::new(client.clone()),
+            world.clock.clone(),
+            Arc::new(SeededRng::new(8)),
+        );
+        let contacts = Contacts::new(&identity);
+        let archive = Arc::new(MemoryArchive::new());
+        Self {
+            is_new: old.is_some(),
+            ..Self::with(world, client, Arc::new(identity), contacts, archive, Arc::default())
+        }
+    }
+
+    fn with(
+        world: &World,
+        client: FakeMatrixClient,
+        identity: Arc<FakeIdentity>,
+        contacts: Arc<Contacts>,
+        archive: Arc<MemoryArchive>,
+        link: Arc<Link>,
+    ) -> Self {
+        let session = client.session().unwrap();
+        let id = session.user_id;
+        let modules = Modules {
+            inner: world.modules.api(Some(&session.access_token)),
+            script: world.script.clone(),
+            id: id.clone(),
+            service: world.service.clone(),
+            clock: world.clock.clone(),
+        };
+        let client = Arc::new(Line {
+            inner: client,
+            link: link.clone(),
+            server: world.modules.clone(),
+            communities: world.communities.clone(),
+            id: id.clone(),
+        });
+        let parts = Parts {
+            matrix: client.clone(),
+            server: Arc::new(Services {
+                inner: modules,
+                link: link.clone(),
+                communities: world.communities.clone(),
+            }),
+            identity: identity.clone(),
+            contacts: contacts.clone(),
+            archive: archive.clone(),
+            clock: world.clock.clone(),
+            rng: Arc::new(SeededRng::new(7)),
+        };
+        Self {
+            engine: Engine::new(parts, id.clone()),
+            id,
+            link,
+            client,
+            archive,
+            identity,
+            contacts,
+            clock: world.clock.clone(),
+            queue: RefCell::default(),
+            pages: RefCell::default(),
+            is_new: false,
+            known: RefCell::default(),
+            not_before: Cell::new(Timestamp::UNIX_EPOCH),
+        }
+    }
+
+    /// The same phone after the app was closed. What the engine did not get
+    /// to comes again.
+    pub(super) async fn restarted(&self, world: &World) -> Self {
+        let client = world.server.client();
+        client.restore_session(self.client.session().unwrap()).await.unwrap();
+        let phone = Self::with(
+            world,
+            client,
+            self.identity.clone(),
+            self.contacts.clone(),
+            self.archive.clone(),
+            self.link.clone(),
+        );
+        Self {
+            is_new: self.is_new,
+            known: RefCell::new(self.known.take()),
+            ..phone
+        }
+    }
+
+    /// The engine reads the archive, before anything else. It tries again
+    /// after a while if that fails.
+    pub(super) async fn start(&self) {
+        loop {
+            match self.engine.start().await {
+                Ok(updates) => return self.show(&updates),
+                Err(e) => assert!(is_of_the_disk(&e), "start: {e:?}"),
+            }
+            self.clock.sleep(Duration::from_secs(10)).await;
+        }
+    }
+
+    /// The engine reads who is in one more of the communities. Tells whether
+    /// there was one.
+    pub(super) async fn recall(&self) -> bool {
+        let read = self.engine.recall().await;
+        let goes_on = read.is_some();
+        self.show(&read.unwrap_or_default());
+        goes_on
+    }
+
+    /// Asks the server for what is new.
+    pub(super) async fn fetch(&self) {
+        // Without an answer the app asks again later.
+        let Ok(mut items) = self.client.sync_once(Duration::ZERO).await else {
+            return;
+        };
+        if !items.is_empty() {
+            sort_by_room(&mut items, &self.id);
+            let mut queue = self.queue.borrow_mut();
+            queue.extend(items.into_iter().map(|item| Brought::Item(Box::new(item))));
+            queue.push_back(Brought::End(self.client.position()));
+        }
+    }
+
+    /// How much the engine has not had yet.
+    pub(super) fn waiting(&self) -> usize {
+        self.queue.borrow().len()
+    }
+
+    /// The engine gets all that is new. Tells whether anything was.
+    pub(super) async fn catch_up(&self) -> bool {
+        self.fetch().await;
+        let is_behind = self.waiting() > 0;
+        while self.waiting() > 0 {
+            self.handle().await;
+        }
+        is_behind
+    }
+
+    /// Gives the engine the next of what the syncs brought, again if it does
+    /// not take it because of the disk.
+    pub(super) async fn handle(&self) {
+        let next = self.queue.borrow().front().cloned();
+        match next {
+            None => return,
+            Some(Brought::End(position)) => self.client.taken(position).await.unwrap(),
+            Some(Brought::Item(item)) => loop {
+                let done = self.engine.handle(&item).await;
+                match done {
+                    Ok(updates) => break self.show(&updates),
+                    Err(e) => assert!(is_of_the_disk(&e), "{} fails at {item:?}: {e:?}", self.id),
+                }
+                self.clock.sleep(Duration::from_secs(1)).await;
+            },
+        }
+        self.queue.borrow_mut().pop_front();
+    }
+
+    /// When the app has the engine do what is due next, which it does only
+    /// with a network, and not all the time.
+    pub(super) fn due_at(&self) -> Option<Timestamp> {
+        let due = self.engine.next_deadline().filter(|_| !self.link.is_down());
+        due.map(|due| due.max(self.not_before.get()))
+    }
+
+    /// The engine does what is due. Tells whether anything was.
+    pub(super) async fn tick(&self) -> bool {
+        if self.due_at().is_none_or(|at| at > self.clock.now()) {
+            return false;
+        }
+        let done = self.engine.tick().await;
+        let pause = match done {
+            Ok(updates) => {
+                self.show(&updates);
+                Duration::from_secs(1)
+            }
+            Err(e) => {
+                assert!(e.kind != ErrorKind::Internal || is_of_the_disk(&e), "tick: {e:?}");
+                Duration::from_secs(60)
+            }
+        };
+        self.not_before.set(self.clock.now().saturating_add(pause));
+        true
+    }
+
+    /// Whether it has heard who created the community. It has not when more
+    /// happened before it got to what came along with an application.
+    pub(super) fn knows_the_operator(&self, space: &RoomId) -> bool {
+        let inner = self.engine.lock();
+        let community = inner.followed.get(space).map(|f| &f.space);
+        community.is_some_and(|space| space.service.is_some() || space.creator.is_some())
+    }
+
+    /// The pages read again what changed.
+    pub(super) fn show(&self, updates: &[Update]) {
+        let mut pages = self.pages.borrow_mut();
+        for update in updates {
+            if let Update::Changed(space) = update {
+                pages.remove(space);
+                let Some(page) = Page::of(&self.engine, space) else {
+                    continue;
+                };
+                if matches!(page.view.state, CommunityState::Member | CommunityState::Applied) {
+                    self.known.borrow_mut().insert(space.clone());
+                }
+                pages.insert(space.clone(), page);
+            }
+        }
+    }
+}
+
+/// Whether the disk is why the engine could not do something.
+pub(super) fn is_of_the_disk(error: &UsirError) -> bool {
+    error.message.starts_with("archive: ")
+}

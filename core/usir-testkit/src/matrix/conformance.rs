@@ -363,6 +363,7 @@ macro_rules! matrix_conformance_tests {
             state_changes_left_out_of_the_timeline_come_as_state,
             a_state_that_is_there_already_makes_no_new_event,
             new_rooms_bring_their_state_without_the_members,
+            a_room_joined_again_comes_as_it_is_now,
             messages_left_out_of_a_sync_can_be_fetched,
             the_whole_timeline_can_be_fetched,
             new_rooms_have_a_gap_back_to_their_beginning,
@@ -1773,6 +1774,44 @@ pub async fn new_rooms_bring_their_state_without_the_members(harness: &dyn Matri
         };
         assert!([&alice, &bob, &carol].iter().all(|a| joined(&a.user_id)), "{listed:?}");
     }
+}
+
+/// The account leaves a room and is back in it before this device syncs. That
+/// sync brings what changed while the account was out, and the member list
+/// is as it is by then.
+pub async fn a_room_joined_again_comes_as_it_is_now(harness: &dyn MatrixHarness) {
+    let alice = harness.new_account().await;
+    let bob = harness.new_account().await;
+    let carol = harness.new_account().await;
+    let room = plain_room(&alice, Vec::new()).await;
+    alice.matrix.invite(&room, &carol.user_id).await.expect("invite");
+    let set_name = async |name: &str| {
+        let event = StateEvent::new("m.room.name", json!({ "name": name }));
+        alice.matrix.send_state(&room, event).await.expect("send state")
+    };
+    let before = set_name("before").await;
+    invite_and_join(harness, &alice, &bob, &room).await;
+    let is_name = |item: &SyncItem, name: &EventId| match item {
+        SyncItem::State(event) | SyncItem::Timeline(event) => event.event_id == *name,
+        _ => false,
+    };
+    items_until(harness, &bob, "the name", |item| is_name(item, &before)).await;
+    let carols = async || {
+        let members = bob.matrix.members(&room).await.expect("members");
+        let mut carols = members.iter().filter(|member| member.user_id == carol.user_id);
+        carols.next().map(|member| member.membership)
+    };
+    assert_eq!(carols().await, Some(Membership::Invite));
+
+    bob.matrix.leave(&room).await.expect("leave");
+    alice.matrix.kick(&room, &carol.user_id, None).await.expect("kick");
+    let after = set_name("after").await;
+    alice.matrix.invite(&room, &bob.user_id).await.expect("invite");
+    let via = [server_of(&alice.user_id)];
+    bob.matrix.join_via(&room, &via).await.expect("join");
+    let items = items_until(harness, &bob, "the room", |item| is_name(item, &after)).await;
+    assert!(!items.iter().any(|item| is_name(item, &before)), "{items:?}");
+    assert_ne!(carols().await, Some(Membership::Invite));
 }
 
 /// A room takes messages only once it has a key rule, encrypted or not: a
