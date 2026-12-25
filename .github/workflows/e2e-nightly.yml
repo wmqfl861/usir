@@ -144,10 +144,11 @@ jobs:
       - name: directory administration (WP10)
         if: ${{ !cancelled() && steps.up.outcome == 'success' }}
         run: python tests/e2e/wp10/directory_admin.py
-      # WP10: its other suites between hs1, hs2 and the directory, 138 checks in
-      # about two minutes (tests/e2e/wp10/README.md). They put back the settings
-      # they change, also when they fail, and print neither links nor cookies. All
-      # but the first restart hs1, most of them hs2 with it.
+      # WP10: its other suites between hs1, hs2 and the directory, about 230 checks
+      # in five minutes, three of them for closure.py (tests/e2e/wp10/README.md).
+      # They put back the settings they change, also when they fail, and print
+      # neither links nor cookies. All but the first restart hs1, most of them hs2
+      # with it.
       - name: directory loop (WP10)
         if: ${{ !cancelled() && steps.up.outcome == 'success' }}
         run: python tests/e2e/wp10/directory_loop.py
@@ -163,6 +164,9 @@ jobs:
       - name: quarantined and deleted files (WP10)
         if: ${{ !cancelled() && steps.up.outcome == 'success' }}
         run: python tests/e2e/wp10/media.py
+      - name: deleted messages (WP10)
+        if: ${{ !cancelled() && steps.up.outcome == 'success' }}
+        run: python tests/e2e/wp10/message_deletion.py
       - name: blocked communities (WP10)
         if: ${{ !cancelled() && steps.up.outcome == 'success' }}
         run: python tests/e2e/wp10/community_blocking.py

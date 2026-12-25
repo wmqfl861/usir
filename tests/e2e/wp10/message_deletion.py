@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""An operator deletes messages that were reported, on two servers (R10-06).
+"""An operator deletes messages that were reported, on two servers (R10-16).
 
     tools/dev/env.sh up
     python3 tests/e2e/wp10/message_deletion.py
