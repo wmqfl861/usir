@@ -794,8 +794,10 @@ export const CODES_TEXT = {
   mailRun:
     "If you used the installer, run the self-check on the server. It tries again at once and says which step fails:",
   mailCommand: "sudo /opt/usir/bin/selfcheck",
-  mailHint:
-    "If there is a new password, write it to a file and run sudo usir-admin upgrade --smtp-password-file <file>. Then try to sign in with an email address yourself.",
+  mailChange: "If there is a new password, write it to a file and run:",
+  mailChangeCommand: "sudo usir-admin upgrade --smtp-password-file <file>",
+  mailTry: "Then send an email to an address of your own to see that it works:",
+  mailTryCommand: "usir-admin test-email <address>",
   smsFailing: "No codes go out as text messages.",
   smsFailingWhy: "Nobody can sign in or register with a phone number now.",
   smsRun:

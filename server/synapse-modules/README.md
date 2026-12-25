@@ -246,7 +246,14 @@ usir-admin -c /data/homeserver.yaml login-guard remove @someone:example.org --no
 usir-admin -c /data/homeserver.yaml call GET /reports            # 任何后台接口，包括别的子包的
 ```
 
-每个命令先用密钥给自己签一个链接（操作人默认是 `cli`，可用 `--name` 改），在本机监听（模块配置的 `admin_api_base_url`，或 `--url`）上换成会话，做完就退出登录，所以 Synapse 要在运行。`config set` 的值按 JSON 读（`true`、`8`、`0.5`、`"8"`），读不成 JSON 的当作字符串；几个值要么一起改好，要么都不改。`--json` 原样输出接口的应答。脚本不理会代理的环境变量，也不跟随重定向，会话不会离开本机。能读到后台链接密钥的人就能操作后台。
+`test-email` 也不连服务器：它从配置里读邮件服务器，像发验证码那样寄一封信，给 `auth.operator_email`，或者写在后面的那个邮箱。没有寄成时说出停在哪一步，退出码是 1；没有邮件服务器、没有邮箱可寄的是 2。寄给谁写在终端上，不写进日志。
+
+```sh
+usir-admin -c /data/homeserver.yaml test-email
+usir-admin -c /data/homeserver.yaml test-email someone@example.net
+```
+
+别的命令先用密钥给自己签一个链接（操作人默认是 `cli`，可用 `--name` 改），在本机监听（模块配置的 `admin_api_base_url`，或 `--url`）上换成会话，做完就退出登录，所以 Synapse 要在运行。`config set` 的值按 JSON 读（`true`、`8`、`0.5`、`"8"`），读不成 JSON 的当作字符串；几个值要么一起改好，要么都不改。`--json` 原样输出接口的应答。脚本不理会代理的环境变量，也不跟随重定向，会话不会离开本机。能读到后台链接密钥的人就能操作后台。
 
 ### 有没有新版本（`updates.py`）
 
@@ -266,12 +273,14 @@ usir-admin -c /data/homeserver.yaml call GET /reports            # 任何后台�
 
 ### 给运营者的邮件（`mail.py`）
 
-`auth.operator_email` 是运营者的邮箱，可以不写；写了就要有 `auth.email`，信从那里的邮件服务器发出。它和 `auth.updates` 互不相干，有一个就行。寄到那里的有四种，中文和英文都在同一封里：
+`auth.operator_email` 是运营者的邮箱，可以不写；写了就要有 `auth.email`，信从那里的邮件服务器发出。它和 `auth.updates` 互不相干，有一个就行。寄到那里的有五种，中文和英文都在同一封里：
 
 - 缺安全更新，每个安全更新一封，见上一节。
 - 有新的举报，每天最多一封，只写有几条、最早的一条是哪天收到的；“伤害未成年人”的写明有几条，不等到第二天，离上一封有 6 小时就发（需求 R10-11，`governance/letters.py`，[ADR 0007](../../docs/adr/0007-admin-console.md) 的第 14 条）。后台同时管着社群目录的，另写目录里几条在等。可调数值 `governance.report_emails` 设成 `false` 就不发。
 - 磁盘快满了、几天没有做成备份、证书没有续上（需求 R10-11，`governance/condition.py`，[ADR 0007](../../docs/adr/0007-admin-console.md) 的第 17 条）。同一件事没有处理好的，每周再说一次。只有写明 `governance.watch_host` 的服务器才看，值是这台机器的入口代理有证书的域名，由安装脚本写；备份的时间由 `bin/backup` 记在 `usir_governance_meta` 里。可调数值 `governance.condition_emails` 设成 `false` 就不发，`governance.backup_days` 是几天算没有备份，0 是不看。
 - 短信验证码连着三次发不出去，或者当天的条数用完了（同一个文件，第 18 条）。每台服务器都看。邮件发不出去的，信也寄不出去，所以只写在概况页、日志和自检里。
+
+- 看看信寄不寄得到的一封：命令行的 `test-email` 寄，安装脚本在邮件的选项给了新的时候也寄（[ADR 0007](../../docs/adr/0007-admin-console.md) 的第 19 条）。
 
 别的子包要写信给运营者，用公共部分的钩子：`await ctx.hooks.write_to_operator(标题, 正文)`，邮件服务器没有收下就报错。没有留邮箱时谁也不登记它，所以先看 `owners` 是不是空的。邮件不加密，标题和正文里都不能有账号、名字和内容。
 
