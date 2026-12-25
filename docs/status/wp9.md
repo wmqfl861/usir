@@ -128,6 +128,10 @@ App 的页面要用的手机功能有了，就是和 WP7 商定的 `SystemServic
 
 安卓的发布流水线有了第一稿（`.github/workflows/app-release.yml`）：编译和签名分成两个任务，签名的密钥在 GitHub 的受保护环境里，编译时跑的代码碰不到；官网版的版本清单由项目方在自己的电脑上签。做法和理由见 [ADR 0035](../adr/0035-releases-of-the-app.md)，每一步谁做什么见[发布 App](../../app/release/README.md)。用临时密钥在 GitHub 上试过；真的发一版，要等项目方的密钥，和 `contracts/constants.yaml` 里正式的名字、签名的公钥、安装包的证书指纹。
 
+正式的安装包每晚在模拟器上打开一次：商店版、官网版和测量 App（`tests/e2e/wp9/android_release.sh`）。别的测试开的都是调试版，而且是给电脑的芯片（x86_64）编的；正式版里 R8 删掉、改名了一部分代码，Dart 也提前编成了手机芯片（arm64）的机器码，模拟器能翻译着跑。再用同样的编法跑一遍自检和 HTTPS 测试，看核心库按名字找的 Kotlin 代码、手机的安全存储和证书检查在正式版里真的能用。2026-12-24 第一次打开就查出 arm64 的包打不开，是 Rust 1.98 以前的编译器的错（`core/rust-toolchain.toml`）。
+
+从谷歌商店装的 App 是谷歌从 `.aab` 里按手机现拼的，[默认只带手机设置的那几种语言](https://developer.android.com/guide/app-bundle/configure-base)。通知的文字在 Kotlin 那边，跟的是 App 里选的语言：手机是英文、App 里选了中文，中文就不在手机上，通知会变成英文。所以 `app/android/app/build.gradle.kts` 让每台手机都带齐两种语言，`check_release.sh --bundle` 核对。
+
 App 离开屏幕以后，iOS 冻住它之前，核心库先写完、停下，不然系统会结束 App。做法和理由见 [ADR 0028](../adr/0028-sync-loop.md) 第 14 条。
 
 - iOS 的 `BackgroundChannel.swift` 在 App 离开屏幕时向系统要后台时间，Dart 的 `app/lib/platform/background.dart` 叫核心库停下（`UsirApp.restInBackground`），停好了再告诉系统。`openCore()` 里已经接上，页面不用管。

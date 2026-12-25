@@ -107,6 +107,15 @@ android {
 
     sourceSets.getByName("main").java.srcDir(if (fromWebsite) "src/website/kotlin" else "src/store/kotlin")
 
+    // Notices are in the language that is set in the app, which the phone need not be set to.
+    // Google Play would leave such a language out
+    // (https://developer.android.com/guide/app-bundle/configure-base).
+    bundle {
+        language {
+            enableSplit = false
+        }
+    }
+
     // The stores compress what they send to a phone. The website sends the package as it is.
     packaging {
         jniLibs {
