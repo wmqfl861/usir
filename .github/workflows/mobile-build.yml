@@ -272,7 +272,8 @@ jobs:
           start=$(date +%s)
           tools/ci/android-emulator.sh start
           tests/e2e/wp9/android_release.sh emulator-5554 "$RUNNER_TEMP" \
-            "$RUNNER_TEMP"/packages/*.apk "$RUNNER_TEMP/usir-measure-arm64-v8a.apk"
+            "$RUNNER_TEMP"/packages/*.apk "$RUNNER_TEMP/usir-measure-arm64-v8a.apk" ||
+            { tail -n 200 "$RUNNER_TEMP/emulator.log"; exit 1; }
           tools/ci/android-emulator.sh stop
           echo "- the packages on the emulator: $(( $(date +%s) - start )) s" >> "$GITHUB_STEP_SUMMARY"
       - id: prune

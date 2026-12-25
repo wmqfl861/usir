@@ -43,7 +43,7 @@ stop_app() {
 # asserts on, so the text fields stay empty here.
 in_release() {
   local adb="${ANDROID_HOME:+$ANDROID_HOME/platform-tools/}adb" limit="${DEVICE_TEST_RELEASE_LIMIT:-600}"
-  local package since follow end result=
+  local package since follow end is_open_by result=
   package="$(sed -n "s/.* appId = '\(.*\)';/\1/p" lib/generated/usir_constants.g.dart)"
   echo '== a release build' >"$log"
   flutter build apk --release --target-platform "$DEVICE_TEST_RELEASE" --target "$test_file" >>"$log" 2>&1
@@ -56,15 +56,20 @@ in_release() {
   follow=$!
   "$adb" -s "$device" shell am start -n "$package/org.usir.app.MainActivity" >>"$log" 2>&1
   end=$((SECONDS + limit))
+  # A slow phone has not opened it at once.
+  is_open_by=$((SECONDS + 60))
   while [ -z "$result" ]; do
     sleep 5
     if grep -q ': All tests passed!' "$log"; then
       result=passed
     elif grep -q ': Some tests failed\.' "$log"; then
       result='some tests failed'
-    elif [ -z "$("$adb" -s "$device" shell pidof "$package" </dev/null | tr -d '\r')" ]; then
+    elif [ -n "$("$adb" -s "$device" shell pidof "$package" </dev/null | tr -d '\r')" ]; then
+      is_open_by=0
+    elif [ "$SECONDS" -ge "$is_open_by" ]; then
       result='the app is not running any more'
-    elif [ "$SECONDS" -ge "$end" ]; then
+    fi
+    if [ -z "$result" ] && [ "$SECONDS" -ge "$end" ]; then
       result="the test did not end within ${limit}s"
     fi
   done
