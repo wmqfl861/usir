@@ -39,6 +39,8 @@ stop_app() {
 # time, and what is in android/app/src/debug is missing. The flutter tool runs
 # no tests there: it needs the VM service, which such an app does not have. So
 # the app is opened like any other, and the phone's log says how the test goes.
+# Not for tests that type: Flutter takes what `enterText` sends only with its
+# asserts on, so the text fields stay empty here.
 in_release() {
   local adb="${ANDROID_HOME:+$ANDROID_HOME/platform-tools/}adb" limit="${DEVICE_TEST_RELEASE_LIMIT:-600}"
   local package since follow end result=

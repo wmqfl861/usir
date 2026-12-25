@@ -18,9 +18,11 @@
 #            app's pages, such as links, files and the camera, requests to
 #            HTTPS servers with good and bad certificates, and the update that
 #            the app from the website brings itself. With the packages: those
-#            for the stores, for arm64-v8a and x86_64, a check that nothing
-#            was stripped from them that the core library needs, and for
-#            arm64-v8a the one for the website and the measuring app
+#            for the stores, for arm64-v8a and x86_64, and the bundle that
+#            Google Play makes its packages from, a check that nothing was
+#            stripped from them that the core library needs, and for arm64-v8a
+#            the one for the website and the measuring app; then all but the
+#            bundle are opened once (tests/e2e/wp9/android_release.sh)
 #   ios      the self-check, the smoke test and what the phone does for the
 #            app's pages on an Apple silicon simulator of the selected
 #            Xcode's iOS version (tools/ci/ios_simulator.py). With the
