@@ -130,6 +130,29 @@ export const REPORT_TEXT = {
   hasSent: (n: number) => `证据里有 ${n} 条是它发的`,
 } as const;
 
+/** Deleting the messages of a report (message-deletion.tsx). */
+export const DELETION_TEXT = {
+  open: "删除被举报的消息",
+  which: "删除哪几条",
+  all: "全选",
+  submit: "删除",
+  forGood: "删掉的收不回来，举报里留下的那一份照旧保留。",
+  /** In the words of the app, conversationDeletedByOperator. */
+  plain: "没有加密的消息，每部手机上都变成“服务器运营者删除了一条消息”，里面的图片和文件一起删掉。",
+  encrypted:
+    "端到端加密的消息，删掉的是服务器上的那一份，连同里面的图片和文件：还没有收到的手机收不到了，已经收到的手机上还留着。",
+  gone: (n: number) =>
+    `有 ${n} 条原来就已经不在了：发的人撤回了，群主或管理员删掉了，或者过了保留期。`,
+  /** In the evidence, beside who sent the message and when. */
+  deleted: "运营者已经删除",
+  title: "运营者删除的消息",
+  deletedAt: (time: string) => `${time} 删除`,
+  edit: "改理由和备注",
+  dissolved: "这个社群已经解散了，过十来分钟，频道连同里面的消息一起删除。",
+  refused: "服务器没有删：里面有不能这样删的，只能删这个社群的频道里的消息。",
+  brokeOff: "没有全部做完。已经删掉的列在上面，再删一次就接着做剩下的。",
+} as const;
+
 /** What an operator sees of a community or an account before they decide (subject.tsx). */
 export const SUBJECT_TEXT = {
   unnamed: "（没有名称）",
@@ -219,7 +242,8 @@ export const ACCOUNT_TIERS = {
   standard: "普通额度",
 } as const;
 
-/** What the owner of an account or of a community is told about why (told.tsx). */
+/** What the owner of an account or of a community, or whoever wrote a message, is told about
+ * why (told.tsx). */
 export const TOLD_TEXT = {
   noReason: "不写",
   account: {
@@ -237,6 +261,14 @@ export const TOLD_TEXT = {
     why: (rule: string) => `告诉群主的理由：${rule}`,
     words: (words: string) => `写给群主的话：${words}`,
     nothing: "没有告诉群主为什么关闭。",
+  },
+  message: {
+    reason: "告诉发消息的人：违反了哪一条",
+    message: "写给发消息的人的话（App 里看得到，最多 1000 字）",
+    hint: "消息被服务器的运营者删掉了，频道里每个人都看得到。上面这两项只有发消息的人在 App 里看得到，账号要在这台服务器上；别的服务器上的账号看不到。写明因为什么内容，想申诉的话怎样找到你。不要写是谁举报的，也不要写让人猜得出是谁的话。",
+    why: (rule: string) => `告诉发消息的人的理由：${rule}`,
+    words: (words: string) => `写给发消息的人的话：${words}`,
+    nothing: "没有告诉发消息的人为什么删除。",
   },
 } as const;
 
@@ -795,6 +827,9 @@ export const ACTION_LABELS: Readonly<Record<string, string>> = {
   "report.view_evidence": "查看举报的证据内容",
   "report.resolve": "处理完一条举报",
   "report.reopen": "重新打开一条举报",
+  "report.delete_messages": "删除举报里的消息",
+  "report.note_deletion": "改删除消息的备注",
+  "report.tell_sender": "告诉发消息的人为什么删除",
   "account.suspend": "暂停账号",
   "account.note": "改暂停的账号的备注",
   "account.tell": "告诉账号的主人为什么暂停",
