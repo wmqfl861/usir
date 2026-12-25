@@ -27,13 +27,15 @@ internal class OwnerDialog(private val activity: Activity) {
         when {
             !keyguard.isDeviceSecure -> answer(NO_SCREEN_LOCK)
             waiting != null -> answer(CLOSED)
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q -> {
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.R -> {
                 waiting = answer
                 ask(reason)
             }
             else -> {
                 // What there is on older systems. It asks for what unlocks the phone, and on
-                // some phones for a fingerprint as well.
+                // some phones for a fingerprint as well. Android 10 has the newer dialog too, but
+                // there it does not open for the PIN on a phone without a sensor for fingerprints
+                // (https://developer.android.com/jetpack/androidx/releases/biometric, 1.2.0-alpha04).
                 @Suppress("DEPRECATION")
                 val unlock = keyguard.createConfirmDeviceCredentialIntent(reason, null)
                 waiting = answer
@@ -52,18 +54,17 @@ internal class OwnerDialog(private val activity: Activity) {
         return true
     }
 
-    @RequiresApi(Build.VERSION_CODES.Q)
+    @RequiresApi(Build.VERSION_CODES.R)
     private fun ask(reason: String) {
-        val dialog = BiometricPrompt.Builder(activity).setTitle(reason)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            // Whatever unlocks the phone will do: who can deceive the face check of a phone
-            // is in it already.
-            dialog.setAllowedAuthenticators(Authenticators.BIOMETRIC_WEAK or Authenticators.DEVICE_CREDENTIAL)
-        } else {
-            @Suppress("DEPRECATION")
-            dialog.setDeviceCredentialAllowed(true)
-        }
-        dialog.build().authenticate(
+        val dialog =
+            BiometricPrompt
+                .Builder(activity)
+                .setTitle(reason)
+                // Whatever unlocks the phone will do: who can deceive the face check of a phone
+                // is in it already.
+                .setAllowedAuthenticators(Authenticators.BIOMETRIC_WEAK or Authenticators.DEVICE_CREDENTIAL)
+                .build()
+        dialog.authenticate(
             CancellationSignal(),
             activity.mainExecutor,
             object : BiometricPrompt.AuthenticationCallback() {

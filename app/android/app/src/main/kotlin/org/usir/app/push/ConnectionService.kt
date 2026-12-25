@@ -45,6 +45,9 @@ class ConnectionService :
     private lateinit var networks: ConnectivityManager
     private lateinit var wakeLock: PowerManager.WakeLock
 
+    /** Whether the system tells of networks. */
+    private var isTold = false
+
     private val main = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadScheduledExecutor()
 
@@ -73,9 +76,24 @@ class ConnectionService :
         networks = getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
         val power = getSystemService(POWER_SERVICE) as PowerManager
         wakeLock = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, NAME).apply { setReferenceCounted(false) }
-        networks.registerDefaultNetworkCallback(network)
+        isTold = tellOfNetworks()
+        // Then there may be one. The connection tries again by itself when it cannot get through.
+        if (!isTold) connection.network(true)
         worker.execute { stay(FIRST_PAUSE_S) }
     }
+
+    /**
+     * False when the system does not: Android 11 can take this app for the system itself, by a
+     * mistake of its own, until it is started anew (https://issuetracker.google.com/issues/175055271).
+     */
+    private fun tellOfNetworks(): Boolean =
+        try {
+            networks.registerDefaultNetworkCallback(network)
+            true
+        } catch (e: SecurityException) {
+            Log.w(TAG, "the system does not tell of networks")
+            false
+        }
 
     override fun onStartCommand(
         intent: Intent?,
@@ -97,7 +115,7 @@ class ConnectionService :
 
     override fun onDestroy() {
         isRunning = false
-        networks.unregisterNetworkCallback(network)
+        if (isTold) networks.unregisterNetworkCallback(network)
         connection.close()
         worker.shutdown()
     }

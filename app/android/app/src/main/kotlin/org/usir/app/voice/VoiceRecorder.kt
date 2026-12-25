@@ -75,11 +75,13 @@ internal class VoiceRecorder(
 
     private fun tick() {
         if (hasEnded) return
-        if (isSilenced() || isFull()) {
+        // It throws when the phone's sound system has just crashed.
+        val loudest = runCatching { recorder.maxAmplitude }.getOrNull()
+        if (loudest == null || isSilenced() || isFull()) {
             stop()
             return
         }
-        tell(mapOf("loudness" to loudness(recorder.maxAmplitude)))
+        tell(mapOf("loudness" to loudness(loudest)))
         // As many of them as there are tenths of a second, also when one was late.
         next += EVERY_MS
         voiceThread.postAtTime(::tick, next)

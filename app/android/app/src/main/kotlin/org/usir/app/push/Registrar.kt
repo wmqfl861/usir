@@ -146,7 +146,8 @@ class RegistrationJob : JobService() {
         /** Asks for the address again when the app has not done so for a day, and every day from then on. */
         fun renewDaily(context: Context) {
             // At some time in the last hours of each day.
-            jobs(context).schedule(job(context, RENEW).setPeriodic(DAY_MS, DAY_MS / 4).build())
+            val job = job(context, RENEW).setPeriodic(DAY_MS, DAY_MS / 4).build()
+            scheduler(context) { schedule(job) }
         }
 
         /** Tells the server of the address, and tries again when that fails, each time after a longer pause. */
@@ -154,19 +155,35 @@ class RegistrationJob : JobService() {
             val job = job(context, TELL)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 // At once, also while the phone sleeps. The system lets an app do so only for a while each day.
-                if (jobs(context).schedule(job.setExpedited(true).build()) == JobScheduler.RESULT_SUCCESS) return
+                val atOnce = job.setExpedited(true).build()
+                if (scheduler(context) { schedule(atOnce) } == JobScheduler.RESULT_SUCCESS) return
                 job.setExpedited(false)
             }
-            jobs(context).schedule(job.build())
+            val later = job.build()
+            scheduler(context) { schedule(later) }
         }
 
         /** Until the app registers again: the server is not to hear every day from a phone whose login is over. */
         fun cancel(context: Context) {
-            jobs(context).cancel(RENEW)
-            jobs(context).cancel(TELL)
+            scheduler(context) { cancel(RENEW) }
+            scheduler(context) { cancel(TELL) }
         }
 
-        private fun jobs(context: Context) = context.getSystemService(Context.JOB_SCHEDULER_SERVICE) as JobScheduler
+        /**
+         * What the phone's scheduler answers to [ask], or null when it throws, which it does on some phones
+         * whatever the job is; WorkManager is prepared for that, too. The app can do without: it asks for
+         * the address and tells the server itself whenever it is open.
+         */
+        private inline fun <T> scheduler(
+            context: Context,
+            ask: JobScheduler.() -> T,
+        ): T? =
+            try {
+                (context.getSystemService(Context.JOB_SCHEDULER_SERVICE) as JobScheduler).ask()
+            } catch (e: RuntimeException) {
+                Log.w(TAG, "the phone's scheduler does not work", e)
+                null
+            }
 
         private fun job(
             context: Context,
