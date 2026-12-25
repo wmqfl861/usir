@@ -2,7 +2,6 @@
 
 //! Brings the files of messages from the servers.
 
-use std::collections::{BTreeMap, BTreeSet};
 use std::future::pending;
 use std::sync::Arc;
 use std::time::Duration;
@@ -20,7 +19,7 @@ use usir_types::{Clock, Connectivity, ConversationId, ErrorKind, MatrixGateway, 
 
 use crate::cipher::Decryption;
 use crate::codes::NOT_AS_SENT;
-use crate::content::{MAX_SHOWN_BYTES, RemoteFile, file_of, is_image, role_of, small_of};
+use crate::content::{MAX_SHOWN_BYTES, RemoteFile, file_of, is_shown_image, role_of, small_of};
 use crate::expected::{Asks, Expected, Files, Job, Lane, Outcome, Progress, State, Which};
 use crate::here::{self, MAX_SMALL_BYTES};
 use crate::picture::{Picture, SMALL_SIDE};
@@ -278,24 +277,25 @@ impl Media {
         self.expected.now(|files| files.state(&which))
     }
 
-    /// The messages in a conversation whose [`Self::state`] is another one
-    /// from now on.
+    /// The messages in a conversation whose [`Self::state`] changes from now
+    /// on. Also one that has its old state again by the time that this is
+    /// read: the app may have shown it as it was in between.
     pub fn news(&self, conversation: &ConversationId) -> BoxStream<'static, MessageId> {
         let conversation = conversation.clone();
-        let mut news = self.expected.follow();
-        let before = news.borrow_and_update().states(&conversation);
-        let next = move |(mut news, before): (watch::Receiver<Files>, BTreeMap<MessageId, State>)| {
+        let mut files = self.expected.follow();
+        let heard = files.borrow_and_update().changes();
+        let next = move |(mut files, heard): (watch::Receiver<Files>, u64)| {
             let conversation = conversation.clone();
             async move {
-                news.changed().await.ok()?;
-                let now = news.borrow_and_update().states(&conversation);
-                let all: BTreeSet<&MessageId> = before.keys().chain(now.keys()).collect();
-                let is_another = |id: &&MessageId| before.get(*id) != now.get(*id);
-                let others: Vec<MessageId> = all.into_iter().filter(is_another).cloned().collect();
-                Some((iter(others), (news, now)))
+                files.changed().await.ok()?;
+                let (changed, now) = {
+                    let files = files.borrow_and_update();
+                    (files.changed_since(heard, &conversation), files.changes())
+                };
+                Some((iter(changed), (files, now)))
             }
         };
-        unfold((news, before), next).flatten().boxed()
+        unfold((files, heard), next).flatten().boxed()
     }
 
     /// How much of the file of a message has come: now, and then every tenth
@@ -407,7 +407,7 @@ impl Wanted {
             });
         }
         let (file, role) = (file_of(content)?, role_of(content)?);
-        let is_shown = role == FileRole::Voice || (content["msgtype"] == "m.image" && is_image(content));
+        let is_shown = role == FileRole::Voice || is_shown_image(content);
         let (lane, most) = match is_shown {
             true => (Lane::InSight, MAX_SHOWN_BYTES),
             false => (Lane::Other, MAX_FILE_BYTES),
