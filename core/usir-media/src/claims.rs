@@ -261,10 +261,8 @@ impl Media {
                     Some(state) = network.next() => {
                         is_online = state.is_online();
                         // Another one may get through where the last did not.
-                        if is_online {
-                            (failures, again) = (0, None);
-                            break;
-                        }
+                        (failures, again) = (0, None);
+                        break;
                     }
                     Some(changes) = changes.next() => {
                         if changes.iter().any(may_bring_news) {
