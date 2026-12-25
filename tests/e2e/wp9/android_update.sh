@@ -31,12 +31,18 @@ root="$(cd "$here/../../.." && pwd)"
 . "$here/emulator.sh"
 website="$(sed -n "s/.*websiteDomain = '\(.*\)';/\1/p" "$root/app/lib/generated/usir_constants.g.dart")"
 
+# Before Android 8 one switch lets all apps install others, and emulators have it on.
+unknown_sources=
+if [ "$api" -lt 26 ]; then unknown_sources="$(shell 'settings get secure install_non_market_apps')"; fi
+allow_all() { shell "settings put secure install_non_market_apps $1"; }
+
 work="$(mktemp -d)"
 site=
 cleanup() {
   lead_here_no_more || true
   trust_no_more || true
   "$adb" -s "$serial" uninstall "$package" >/dev/null 2>&1 || true
+  [ -z "$unknown_sources" ] || allow_all "$unknown_sources" || true
   [ -z "$site" ] || kill "$site" 2>/dev/null || true
   rm -rf "$work"
 }
@@ -73,7 +79,7 @@ offer() {
   echo "2 $work/$1" >"$work/offer"
   shell "am force-stop $package"
   # Only what the app says after this counts. Android 8 often cannot empty its log.
-  offer="$1 by $$"
+  offer="$1 by $$ after $SECONDS s"
   shell "log -t USIR_OFFER '$offer'"
   shell "am start -n $package/.MainActivity" >/dev/null
 }
@@ -94,7 +100,24 @@ is_installed() { [ "$(installed)" = "$1" ]; }
 shows() { [ -n "$(places "$1")" ]; }
 is_allowed() { grep -q allow <<<"$(shell "appops get $package REQUEST_INSTALL_PACKAGES")"; }
 
+# The first time the system asks whether the app may install others, and leads to the setting.
+allow_installing() {
+  tap 'settings'
+  if [ "$api" -ge 26 ]; then
+    tap 'allow from this source'
+    until_true 10 is_allowed || fail 'the app may not install others'
+    shell 'input keyevent BACK'
+    return
+  fi
+  # The switch is far down in a list, and the system does not go on with what it was asked.
+  until_true 30 in_front com.android.settings || fail 'no settings'
+  allow_all 1
+  offer "$1"
+  says 'handed on'
+}
+
 "$adb" -s "$serial" install "$work/version1.apk" >/dev/null
+[ -z "$unknown_sources" ] || allow_all 0
 
 echo '1. another app'
 offer other_app.apk
@@ -104,11 +127,7 @@ is_installed 1 || fail 'the app is another one now'
 echo '2. the app, by a stranger'
 offer by_a_stranger.apk
 says 'handed on'
-# The first time the system asks whether the app may install others.
-tap 'settings'
-tap 'allow from this source'
-until_true 10 is_allowed || fail 'the app may not install others'
-shell 'input keyevent BACK'
+allow_installing by_a_stranger.apk
 tap 'update|install'
 until_true 60 shows 'app not installed.*|.*conflicts with an existing package.*' || fail 'the system does not refuse it'
 is_installed 1 || fail 'the app is that of a stranger now'

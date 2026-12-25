@@ -35,12 +35,15 @@ pictures=/storage/emulated/0/Pictures
 # What the dialogs show of one: when it was taken, or its name, on Android 11
 # with its size.
 a_picture='photo taken on .*|usir-test\.[a-z]*(, .*)?'
+# Android without Google's part has only a small one.
+browser=com.android.chrome
+[ -n "$(shell "pm path $browser")" ] || browser=org.chromium.webview_shell
 test=
 
 cleanup() {
   emulator gsm cancel $caller >/dev/null 2>&1 || true
   networks enable >/dev/null 2>&1 || true
-  shell 'pm enable com.android.chrome' >/dev/null 2>&1 || true
+  shell "pm enable $browser" >/dev/null 2>&1 || true
   shell "locksettings clear --old $pin; rm -f $pictures/usir-test.*; rm -rf $pictures/U社" >/dev/null 2>&1 || true
   if [ -n "$test" ]; then kill "$test" 2>/dev/null || true; fi
 }
@@ -123,7 +126,14 @@ is_unlocked() { ! is_locked; }
 
 # Whether the app has heard that nobody sees it any more. The system says so once the home
 # screen has settled, which takes some seconds on a slow machine.
-is_stopped() { grep -q 'mStopped=true' <<<"$(shell "dumpsys activity $package/.MainActivity")"; }
+is_stopped() {
+  if [ "$api" -ge 26 ]; then
+    grep -q 'mStopped=true' <<<"$(shell "dumpsys activity $package/.MainActivity")"
+  else
+    # Asked for one activity, Android 7 looks only among those on the screen.
+    shell 'dumpsys activity activities' | sed -n "/ Hist .* $package\/.MainActivity /,/ state=/p" | grep ' state=STOPPED ' >/dev/null
+  fi
+}
 
 # From the home screen: opened from the app, the list shows the app itself, still
 # running, and not the picture that the system keeps of it.
@@ -210,10 +220,10 @@ do_step() {
       ;;
     change-browser)
       shell "am broadcast -n '$package/.BrowserStandIn\$Switch' --ez on true" >/dev/null
-      shell 'pm disable-user --user 0 com.android.chrome' >/dev/null
+      shell "pm disable-user --user 0 $browser" >/dev/null
       ;;
     change-browser-back)
-      shell 'pm enable com.android.chrome' >/dev/null
+      shell "pm enable $browser" >/dev/null
       shell "am broadcast -n '$package/.BrowserStandIn\$Switch'" >/dev/null
       ;;
     see-settings)
@@ -381,8 +391,9 @@ while kill -0 "$test" 2>/dev/null; do
     continue
   fi
   done=$((done + 1))
-  # The links so far opened no second one: it would open the same files again.
-  windows="$(shell 'dumpsys window windows' | grep -c "Window #.*$package/.*MainActivity" || true)"
+  # The links so far opened no second one: it would open the same files again. Before
+  # Android 8 what Flutter draws on is listed as well, as "SurfaceView - " and the window.
+  windows="$(shell 'dumpsys window windows' | grep -c "Window #.* u0 $package/.*MainActivity" || true)"
   [ "$windows" = 1 ] || fail "the app has $windows windows"
   echo "step $done: $step"
   do_step "$step"
