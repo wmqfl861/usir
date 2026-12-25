@@ -2501,6 +2501,10 @@ async fn leaving_that_stops_half_way_shows() {
     let accesses = CHANNELS.map(|(key, ..)| bob.access(&c, key));
     let out = accesses.iter().filter(|access| **access == ChannelAccess::NotJoined);
     assert_eq!(out.count(), 2, "{accesses:?}");
+    // So does the app that starts again without a network.
+    let kept = KeptCommunities::read(&*bob.archive, bob.id.clone()).await.unwrap();
+    let kept = kept.view(&c.space, c.clock.now()).unwrap();
+    assert_eq!(kept.channels, bob.view(&c).channels);
 
     knobs.leaves_until_offline.store(u32::MAX, Ordering::SeqCst);
     bob.engine.leave(&c.space).await.unwrap();

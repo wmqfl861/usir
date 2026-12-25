@@ -1850,6 +1850,7 @@ impl Server {
             return;
         };
         device.stand = device.taken.clone();
+        device.lists.values_mut().for_each(lists::MemberList::is_put_down);
         let is_first = !device.stand.synced;
         for given in std::mem::take(&mut device.given) {
             device.again.extend(given.inbox);
@@ -3801,6 +3802,9 @@ impl MatrixGateway for FakeMatrixClient {
             return Err(not_found(format!("{room} is not known to {}", me.0)));
         }
         let is_in = server.has_membership(room, &me.0, Membership::Join);
+        if event_type == "m.room.member" {
+            server.note_reader(&me, room);
+        }
         if event_type == "m.room.member" && is_in && !server.is_brought(&me, room) {
             server.miss_list(&me, room);
         } else if event_type == "m.room.member" && is_in && !server.knows_everybody(&me, room) {
@@ -3887,6 +3891,7 @@ impl MatrixGateway for FakeMatrixClient {
     async fn members(&self, room: &RoomId) -> Result<Vec<Member>> {
         let mut server = self.server.lock();
         let me = self.me(&server)?;
+        server.note_reader(&me, room);
         match server.membership(room, &me.0)? {
             None => return Err(not_found(format!("{room} is not known to {}", me.0))),
             Some(_) if server.is_brought(&me, room) && !server.knows_who_is_there(&me, room) => {

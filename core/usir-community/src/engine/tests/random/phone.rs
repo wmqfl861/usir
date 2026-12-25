@@ -10,10 +10,127 @@ use std::future::poll_fn;
 use std::pin::pin;
 use std::sync::Mutex;
 
+use usir_types::archive::{ArchiveChange, ConversationRecord, MessageRecord, Mutation, Window, record_kind};
 use usir_types::matrix::{GapPage, TimelineGap};
+use usir_types::{ConversationId, MessageId};
 
 use super::reconciler::Reconciler;
 use super::*;
+
+// -- the app while it is open -------------------------------------------------
+
+/// The app while it is open. The system can close it at any time: here it
+/// does in the middle of a request of the engine or of something that the
+/// engine stores, before or after that is done.
+#[derive(Default)]
+pub(super) struct App(Mutex<Running>);
+
+#[derive(Default)]
+struct Running {
+    /// How many of them come before the one that the app is closed at, and
+    /// whether that one is done.
+    end: Option<(u32, bool)>,
+    is_closed: bool,
+}
+
+impl App {
+    /// The system closes it after `others`, before or after the next is done.
+    pub(super) fn close_after(&self, others: u32, is_done: bool) {
+        self.0.lock().unwrap().end = Some((others, is_done));
+    }
+
+    /// Nobody closes it.
+    fn keep_open(&self) {
+        self.0.lock().unwrap().end = None;
+    }
+
+    fn open(&self) {
+        self.0.lock().unwrap().is_closed = false;
+    }
+
+    fn is_closed(&self) -> bool {
+        self.0.lock().unwrap().is_closed
+    }
+
+    /// Something that the engine waits for.
+    async fn waits_for<T>(&self, work: impl Future<Output = T>) -> T {
+        let end = {
+            let mut app = self.0.lock().unwrap();
+            let end = app.end.take();
+            app.end = end.and_then(|(others, is_done)| Some((others.checked_sub(1)?, is_done)));
+            end.filter(|(others, _)| *others == 0).map(|(_, is_done)| is_done)
+        };
+        if end != Some(false) {
+            let done = work.await;
+            if end.is_none() {
+                return done;
+            }
+        }
+        self.0.lock().unwrap().is_closed = true;
+        poll_fn(|cx| {
+            // Whatever else it does ends as well.
+            cx.waker().wake_by_ref();
+            Poll::Pending
+        })
+        .await
+    }
+
+    /// What it does; `None` if it is closed before that is done.
+    async fn does<T>(&self, work: impl Future<Output = T>) -> Option<T> {
+        let mut work = pin!(work);
+        poll_fn(|cx| {
+            if self.is_closed() {
+                return Poll::Ready(None);
+            }
+            let done = work.as_mut().poll(cx).map(Some);
+            if self.is_closed() { Poll::Ready(None) } else { done }
+        })
+        .await
+    }
+}
+
+/// The disk of a phone, whose app can be closed while it stores something.
+struct Disk {
+    inner: Arc<MemoryArchive>,
+    app: Arc<App>,
+}
+
+#[async_trait]
+impl Archive for Disk {
+    async fn commit(&self, mutations: Vec<Mutation>) -> Result<Vec<ArchiveChange>> {
+        self.app.waits_for(self.inner.commit(mutations)).await
+    }
+    async fn conversation(&self, id: &ConversationId) -> Result<Option<ConversationRecord>> {
+        self.inner.conversation(id).await
+    }
+    async fn conversations(&self) -> Result<Vec<ConversationRecord>> {
+        self.inner.conversations().await
+    }
+    async fn message(&self, conversation: &ConversationId, id: &MessageId) -> Result<Option<MessageRecord>> {
+        self.inner.message(conversation, id).await
+    }
+    async fn messages(&self, conversation: &ConversationId, window: Window) -> Result<Vec<MessageRecord>> {
+        self.inner.messages(conversation, window).await
+    }
+    async fn unread(&self, conversation: &ConversationId) -> Result<u32> {
+        self.inner.unread(conversation).await
+    }
+    async fn total_unread(&self) -> Result<u64> {
+        self.inner.total_unread().await
+    }
+    async fn setting(&self, key: &str) -> Result<Option<Value>> {
+        self.inner.setting(key).await
+    }
+    async fn record(&self, module: &str, key: &str) -> Result<Option<Vec<u8>>> {
+        self.inner.record(module, key).await
+    }
+    async fn records(&self, module: &str, prefix: &str) -> Result<Vec<(String, Vec<u8>)>> {
+        self.inner.records(module, prefix).await
+    }
+    fn changes(&self) -> BoxStream<'static, Vec<ArchiveChange>> {
+        self.inner.changes()
+    }
+}
 
 // -- the way to the server ----------------------------------------------------
 
@@ -32,7 +149,10 @@ pub(super) enum Trouble {
 
 /// The way from a phone to its server.
 #[derive(Default)]
-pub(super) struct Link(Mutex<Way>);
+pub(super) struct Link {
+    way: Mutex<Way>,
+    pub(super) app: Arc<App>,
+}
 
 #[derive(Default)]
 struct Way {
@@ -45,32 +165,33 @@ struct Way {
 
 impl Link {
     pub(super) fn set_down(&self, is_down: bool) {
-        self.0.lock().unwrap().is_down = is_down;
+        self.way.lock().unwrap().is_down = is_down;
     }
 
     pub(super) fn is_down(&self) -> bool {
-        self.0.lock().unwrap().is_down
+        self.way.lock().unwrap().is_down
     }
 
     /// The request after `fine` others goes wrong.
     pub(super) fn fail_after(&self, fine: u32, trouble: Trouble) {
-        self.0.lock().unwrap().trouble = Some((fine, trouble));
+        self.way.lock().unwrap().trouble = Some((fine, trouble));
     }
 
     /// Nothing goes wrong any more.
     pub(super) fn repair(&self) {
-        let mut way = self.0.lock().unwrap();
+        self.app.keep_open();
+        let mut way = self.way.lock().unwrap();
         way.is_down = false;
         way.trouble = None;
     }
 
     pub(super) fn requests(&self) -> u64 {
-        self.0.lock().unwrap().requests
+        self.way.lock().unwrap().requests
     }
 
     /// What goes wrong with the next request.
     fn next(&self) -> Option<Trouble> {
-        let mut way = self.0.lock().unwrap();
+        let mut way = self.way.lock().unwrap();
         if way.is_down {
             return Some(Trouble::Lost);
         }
@@ -81,8 +202,8 @@ impl Link {
 
     /// The engine asks the server; `answer` is what it does then.
     async fn ask<T>(&self, answer: impl Future<Output = Result<T>>) -> Result<T> {
-        self.0.lock().unwrap().requests += 1;
-        self.there_and_back(answer).await
+        self.way.lock().unwrap().requests += 1;
+        self.app.waits_for(self.there_and_back(answer)).await
     }
 
     async fn there_and_back<T>(&self, answer: impl Future<Output = Result<T>>) -> Result<T> {
@@ -159,9 +280,31 @@ pub(super) struct Line {
     server: FakeServer,
     communities: Communities,
     id: UserId,
+    /// Whom the user of this phone let into a space, and when: they get the
+    /// keys of the messages before.
+    let_in: Mutex<BTreeMap<(RoomId, UserId), Timestamp>>,
 }
 
 impl Line {
+    /// The user of this phone lets somebody in.
+    pub(super) fn lets_in(&self, space: &RoomId, user: &UserId, now: Timestamp) {
+        self.let_in.lock().unwrap().insert((space.clone(), user.clone()), now);
+    }
+
+    /// The phone has heard of an event.
+    fn hears_of(&self, event: &RoomEvent) {
+        let is_out = event.event_type == "m.room.member"
+            && matches!(event.content["membership"].as_str(), Some("leave" | "ban"));
+        let Some(user) = event.state_key.as_deref().filter(|_| is_out) else {
+            return;
+        };
+        let whom = (event.room_id.clone(), UserId::new(user));
+        let mut let_in = self.let_in.lock().unwrap();
+        if let_in.get(&whom).is_some_and(|at| *at < event.origin_server_ts) {
+            let_in.remove(&whom);
+        }
+    }
+
     /// What the device has stored. Now and then it asks the server on the
     /// way, while there is one.
     async fn read<T>(&self, stored: impl Future<Output = T>) -> T {
@@ -229,6 +372,9 @@ impl MatrixGateway for Line {
         since: Timestamp,
         signed_by: Option<&MasterKey>,
     ) -> Result<()> {
+        let space = self.communities.of(room, |c| c.space.clone()).unwrap();
+        let is_let_in = self.let_in.lock().unwrap().contains_key(&(space, user.clone()));
+        assert!(is_let_in, "{} hands the messages of {room} to {user}", self.id);
         let answer = async {
             self.lets_invite(room)?;
             self.inner.invite_with_history(room, user, since, signed_by).await
@@ -457,6 +603,8 @@ pub(super) struct Phone {
     pub(super) client: Arc<Line>,
     pub(super) engine: Engine,
     pub(super) archive: Arc<MemoryArchive>,
+    /// What the last backup has of it.
+    pub(super) backup: RefCell<Vec<Mutation>>,
     identity: Arc<FakeIdentity>,
     contacts: Arc<Contacts>,
     clock: Arc<ManualClock>,
@@ -471,12 +619,17 @@ pub(super) struct Phone {
     pub(super) known: RefCell<BTreeSet<RoomId>>,
     /// The engine rests until then, whatever is due.
     not_before: Cell<Timestamp>,
+    /// The app gives the engine one thing after the other.
+    hears: OpLock<()>,
+    /// And has it do what is due once at a time.
+    ticks: OpLock<()>,
 }
 
 impl Phone {
     /// A phone on which `name` logs in for the first time. The identity comes
-    /// from `old`, the phone before it, which is logged out.
-    pub(super) async fn new(world: &World, name: &str, old: Option<&Self>) -> Self {
+    /// from `old`, the phone before it, which is logged out, and so does what
+    /// the last backup has if the user `restores` it.
+    pub(super) async fn new(world: &World, name: &str, old: Option<&Self>, restores: bool) -> Self {
         let client = world.server.logged_in_client(name).await;
         if let Some(old) = old {
             let keys = old.client.inner.export_private_keys().await.unwrap();
@@ -492,10 +645,28 @@ impl Phone {
         );
         let contacts = Contacts::new(&identity);
         let archive = Arc::new(MemoryArchive::new());
+        let backup = old.map(|old| old.backup.borrow().clone()).unwrap_or_default();
+        if restores {
+            archive.commit(backup.clone()).await.unwrap();
+        }
         Self {
             is_new: old.is_some(),
+            backup: RefCell::new(backup),
             ..Self::with(world, client, Arc::new(identity), contacts, archive, Arc::default())
         }
+    }
+
+    /// What matters only on one phone is not in a backup.
+    pub(super) async fn back_up(&self) {
+        let records = self.archive.records(ARCHIVE_MODULE, "").await.unwrap();
+        let carried = |key: &str| record_kind(ARCHIVE_MODULE, key).unwrap().carried;
+        let records = records.into_iter().filter(|(key, _)| carried(key));
+        let records = records.map(|(key, value)| Mutation::SetRecord {
+            module: ARCHIVE_MODULE.to_owned(),
+            key,
+            value: Some(value),
+        });
+        *self.backup.borrow_mut() = records.collect();
     }
 
     fn with(
@@ -521,7 +692,12 @@ impl Phone {
             server: world.modules.clone(),
             communities: world.communities.clone(),
             id: id.clone(),
+            let_in: Mutex::default(),
         });
+        let disk = Disk {
+            inner: archive.clone(),
+            app: link.app.clone(),
+        };
         let parts = Parts {
             matrix: client.clone(),
             server: Arc::new(Services {
@@ -531,7 +707,7 @@ impl Phone {
             }),
             identity: identity.clone(),
             contacts: contacts.clone(),
-            archive: archive.clone(),
+            archive: Arc::new(disk),
             clock: world.clock.clone(),
             rng: Arc::new(SeededRng::new(7)),
         };
@@ -541,6 +717,7 @@ impl Phone {
             link,
             client,
             archive,
+            backup: RefCell::default(),
             identity,
             contacts,
             clock: world.clock.clone(),
@@ -549,6 +726,8 @@ impl Phone {
             is_new: false,
             known: RefCell::default(),
             not_before: Cell::new(Timestamp::UNIX_EPOCH),
+            hears: OpLock::new(()),
+            ticks: OpLock::new(()),
         }
     }
 
@@ -557,6 +736,7 @@ impl Phone {
     pub(super) async fn restarted(&self, world: &World) -> Self {
         let client = world.server.client();
         client.restore_session(self.client.session().unwrap()).await.unwrap();
+        self.link.app.open();
         let phone = Self::with(
             world,
             client,
@@ -565,18 +745,38 @@ impl Phone {
             self.archive.clone(),
             self.link.clone(),
         );
+        *phone.client.let_in.lock().unwrap() = self.client.let_in.lock().unwrap().clone();
         Self {
             is_new: self.is_new,
+            backup: RefCell::new(self.backup.take()),
             known: RefCell::new(self.known.take()),
             ..phone
+        }
+    }
+
+    /// The system has closed the app.
+    pub(super) fn is_closed(&self) -> bool {
+        self.link.app.is_closed()
+    }
+
+    /// What the user has the app do. `None` if the app is closed meanwhile or
+    /// it does not work, which they see, and try again or not. But nothing is
+    /// to go wrong inside the engine.
+    pub(super) async fn does<T>(&self, work: impl Future<Output = Result<T>>) -> Option<T> {
+        match self.link.app.does(work).await? {
+            Ok(done) => Some(done),
+            Err(e) => {
+                assert!(e.kind != ErrorKind::Internal || is_of_the_disk(&e), "{e:?}");
+                None
+            }
         }
     }
 
     /// The engine reads the archive, before anything else. It tries again
     /// after a while if that fails.
     pub(super) async fn start(&self) {
-        loop {
-            match self.engine.start().await {
+        while let Some(started) = self.link.app.does(self.engine.start()).await {
+            match started {
                 Ok(updates) => return self.show(&updates),
                 Err(e) => assert!(is_of_the_disk(&e), "start: {e:?}"),
             }
@@ -587,7 +787,7 @@ impl Phone {
     /// The engine reads who is in one more of the communities. Tells whether
     /// there was one.
     pub(super) async fn recall(&self) -> bool {
-        let read = self.engine.recall().await;
+        let read = self.link.app.does(self.engine.recall()).await.flatten();
         let goes_on = read.is_some();
         self.show(&read.unwrap_or_default());
         goes_on
@@ -595,8 +795,9 @@ impl Phone {
 
     /// Asks the server for what is new.
     pub(super) async fn fetch(&self) {
+        let _turn = self.hears.lock().await;
         // Without an answer the app asks again later.
-        let Ok(mut items) = self.client.sync_once(Duration::ZERO).await else {
+        let Some(Ok(mut items)) = self.link.app.does(self.client.sync_once(Duration::ZERO)).await else {
             return;
         };
         if !items.is_empty() {
@@ -609,7 +810,7 @@ impl Phone {
 
     /// How much the engine has not had yet.
     pub(super) fn waiting(&self) -> usize {
-        self.queue.borrow().len()
+        if self.is_closed() { 0 } else { self.queue.borrow().len() }
     }
 
     /// The engine gets all that is new. Tells whether anything was.
@@ -625,14 +826,22 @@ impl Phone {
     /// Gives the engine the next of what the syncs brought, again if it does
     /// not take it because of the disk.
     pub(super) async fn handle(&self) {
-        let next = self.queue.borrow().front().cloned();
+        let _turn = self.hears.lock().await;
+        let next = self.queue.borrow().front().cloned().filter(|_| !self.is_closed());
         match next {
             None => return,
             Some(Brought::End(position)) => self.client.taken(position).await.unwrap(),
             Some(Brought::Item(item)) => loop {
-                let done = self.engine.handle(&item).await;
+                let Some(done) = self.link.app.does(self.engine.handle(&item)).await else {
+                    return;
+                };
                 match done {
-                    Ok(updates) => break self.show(&updates),
+                    Ok(updates) => {
+                        if let SyncItem::State(event) | SyncItem::Timeline(event) = &*item {
+                            self.client.hears_of(event);
+                        }
+                        break self.show(&updates);
+                    }
                     Err(e) => assert!(is_of_the_disk(&e), "{} fails at {item:?}: {e:?}", self.id),
                 }
                 self.clock.sleep(Duration::from_secs(1)).await;
@@ -644,16 +853,20 @@ impl Phone {
     /// When the app has the engine do what is due next, which it does only
     /// with a network, and not all the time.
     pub(super) fn due_at(&self) -> Option<Timestamp> {
-        let due = self.engine.next_deadline().filter(|_| !self.link.is_down());
+        let is_able = !self.link.is_down() && !self.is_closed();
+        let due = self.engine.next_deadline().filter(|_| is_able);
         due.map(|due| due.max(self.not_before.get()))
     }
 
     /// The engine does what is due. Tells whether anything was.
     pub(super) async fn tick(&self) -> bool {
+        let _turn = self.ticks.lock().await;
         if self.due_at().is_none_or(|at| at > self.clock.now()) {
             return false;
         }
-        let done = self.engine.tick().await;
+        let Some(done) = self.link.app.does(self.engine.tick()).await else {
+            return true;
+        };
         let pause = match done {
             Ok(updates) => {
                 self.show(&updates);

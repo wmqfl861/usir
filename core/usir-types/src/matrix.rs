@@ -987,6 +987,12 @@ pub enum SyncItem {
     ///
     /// It is lost when the app ends before anybody has it. So whoever starts
     /// with a list of their own reads this one first.
+    ///
+    /// Whoever has read the list goes by what the syncs tell from then on. But
+    /// a sync can bring the room as a new one ([`SyncItem::State`]) although
+    /// this device had it: what brought it first was not taken
+    /// ([`MatrixGateway::taken`]), or the account's server had lost the room.
+    /// Then nobody says who came or went in between, and this comes as well.
     Members {
         /// The room.
         room_id: RoomId,

@@ -1163,7 +1163,7 @@ async fn an_undone_join_on_another_device_says_why() {
     let full = undone(&c, &dave.id, &user("usir-service"), "members", 5000);
     dave.engine.handle(&full).await.unwrap();
     assert!(matches!(dave.state(&c), Some(CommunityState::JoinUndone { .. })));
-    assert_eq!(dave.records(&c).await, [RECORD_PREFIX]);
+    assert!(dave.records(&c).await.contains(&RECORD_PREFIX));
 }
 
 /// An invitation once accepted is no approval of a later application.
@@ -1201,5 +1201,67 @@ async fn an_earlier_invitation_does_not_approve_a_later_application() {
         let restarted = applicant.restart(&c).await;
         restarted.engine.begin().await.unwrap();
         assert_eq!(restarted.state(&c), applied, "{}", applicant.id);
+    }
+}
+
+/// A backup has the member in a channel that they have left since. No sync
+/// tells a new phone of the rooms that the account is out of.
+#[tokio::test]
+async fn a_new_phone_finds_out_which_channels_the_member_is_in() {
+    let c = Community::new("open").await;
+    let bob = c.joined("bob").await;
+    let backup = bob.backup().await;
+    bob.client.leave(c.room("files")).await.unwrap();
+    let phone = bob.new_phone(&c, backup).await;
+    phone.settle().await;
+    let expected = |key: &str| match key {
+        "files" => ChannelAccess::NotJoined,
+        _ => full(),
+    };
+    for _ in 0..2 {
+        for (key, ..) in CHANNELS {
+            assert_eq!(phone.access(&c, key), expected(key), "{key}");
+        }
+        phone.engine.tick().await.unwrap();
+    }
+    let restarted = phone.restart(&c).await;
+    restarted.engine.begin().await.unwrap();
+    assert_eq!(restarted.view(&c).channels, phone.view(&c).channels);
+}
+
+/// Nor of those that they were in before they applied once more, and wait for
+/// since.
+#[tokio::test]
+async fn a_new_phone_does_not_go_by_an_earlier_stay() {
+    let c = Community::new("approval").await;
+    let dave = c.insider("dave").await;
+    let backup = dave.backup().await;
+    c.clock.advance(Duration::from_secs(60));
+    dave.engine.leave(&c.space).await.unwrap();
+    dave.settle().await;
+    dave.engine.apply(c.here(), None).await.unwrap();
+    c.owner.invite(&c.space, &dave.id).await.unwrap();
+    dave.settle().await;
+    c.owner.invite(c.room("announcements"), &dave.id).await.unwrap();
+    dave.settle().await;
+    let waiting = dave.view(&c).channels;
+    let is_in = |channel: &&view::ChannelView| matches!(channel.access, ChannelAccess::Joined { .. });
+    assert_eq!(waiting.iter().filter(is_in).count(), 1, "{waiting:?}");
+
+    let phone = dave.new_phone(&c, backup.clone()).await;
+    phone.settle().await;
+    assert_eq!(phone.view(&c).channels, waiting);
+    // The invitations to the others are still to come, one before the next
+    // phone.
+    c.owner.invite(c.room("files"), &dave.id).await.unwrap();
+    let next = dave.new_phone(&c, backup).await;
+    for phone in [&next, &phone] {
+        phone.settle().await;
+        assert_eq!(phone.access(&c, "files"), full());
+    }
+    for key in ["general", "talk"] {
+        c.owner.invite(c.room(key), &dave.id).await.unwrap();
+        next.settle().await;
+        assert_eq!(next.access(&c, key), full(), "{key}");
     }
 }

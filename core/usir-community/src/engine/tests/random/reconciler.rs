@@ -250,10 +250,10 @@ pub(super) struct There {
     pub(super) membership: Membership,
     /// How they were there before that, or out.
     pub(super) before: Option<Box<There>>,
-    /// The last of the events with this membership.
+    /// The last event with this membership.
     pub(super) event: RoomEvent,
-    /// Who wrote these events.
-    pub(super) by: BTreeSet<UserId>,
+    /// All of them.
+    pub(super) with_this: Vec<RoomEvent>,
     /// Since when they are in: another name they can have taken later.
     pub(super) entered: Timestamp,
     /// They accepted an invitation to come in.
@@ -282,10 +282,10 @@ pub(super) fn people(timeline: &[RoomEvent]) -> BTreeMap<UserId, There> {
                 None => old.cloned().map(Box::new),
             },
             event: event.clone(),
-            by: {
-                let mut by = stays.map(|old| old.by.clone()).unwrap_or_default();
-                by.insert(event.sender.clone());
-                by
+            with_this: {
+                let mut with_this = stays.map(|old| old.with_this.clone()).unwrap_or_default();
+                with_this.push(event.clone());
+                with_this
             },
             entered: stays.map_or(event.origin_server_ts, |old| old.entered),
             was_invited: match stays {

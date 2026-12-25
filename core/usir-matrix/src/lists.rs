@@ -16,6 +16,11 @@
 //! with that ([`Lists::news`]). In the same way they get the list of a room
 //! that the account has just come to, after the sync that brings the room.
 //!
+//! A room can come as a new one twice: when the app ended before anybody had
+//! stored the first sync that brought it, and when the account's server had
+//! lost the room for a while. Who came or went in between, no sync says.
+//! Whoever has read the list gets it once more ([`Lists::come_anew`]).
+//!
 //! The server may have written the list before a sync that this device has
 //! taken in when the list comes. The SDK would store it over what the sync
 //! said, and nobody would ever correct that: whoever has just left would be
@@ -83,6 +88,9 @@ struct List {
     /// Somebody has gone on without the whole list, and there is no request
     /// for it since.
     is_missed: bool,
+    /// Somebody has read it since the app was opened, and goes by it and by
+    /// what the syncs tell.
+    is_read: bool,
 }
 
 /// A request for the whole list, for all who wait for it. It ends when nobody
@@ -127,6 +135,7 @@ impl Lists {
             updates: room.room_member_updates_sender.subscribe(),
             last: None,
             is_missed: false,
+            is_read: false,
         });
         look(list)
     }
@@ -209,6 +218,7 @@ impl Lists {
             }
             return Ok(());
         }
+        self.with(room, |list| list.is_read = true);
         if self.has(room, who).await? {
             return Ok(());
         }
@@ -230,6 +240,14 @@ impl Lists {
             let is_asked = list.last.as_ref().is_some_and(|last| last.outcome() != Some(Ok(())));
             list.is_missed |= !is_asked;
         });
+    }
+
+    /// A sync has brought `room` as one that is new to the device.
+    pub(crate) fn come_anew(&self, room: &str) {
+        let mut rooms = self.rooms();
+        if let Some((_, list)) = rooms.iter_mut().find(|(here, _)| here.as_str() == room) {
+            list.is_missed |= list.is_read;
+        }
     }
 
     /// Asks for the lists that somebody has gone on without, now that a sync

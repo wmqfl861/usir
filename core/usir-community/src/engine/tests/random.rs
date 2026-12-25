@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! The engine under everything at once. A few people with the app are in two
-//! communities, or out of them, and do what they like in any order, while
-//! their phones have no network, start again or hear of things late, their
-//! disks fail and the community's server lags behind.
+//! communities, or out of them, and do what they like in any order, also two
+//! things at a time, while their phones have no network, close the app in
+//! the middle of something or hear of things late, their disks fail and the
+//! community's server lags behind.
 //!
 //! At any time a page of the app that reads again only what the engine says
 //! has changed shows the same as the engine. And once everything works again
@@ -34,6 +35,10 @@ const PEOPLE: [&str; 4] = ["owner", "alice", "bob", "carol"];
 const OWNER: usize = 0;
 const CAROL: usize = 3;
 
+/// How many others come and go in a crowd. One that comes and goes again is
+/// more than one sync brings.
+const CROWD: usize = 6;
+
 /// An open community, and one that asks for approval.
 const OPEN_ONE: usize = 0;
 const CLOSED_ONE: usize = 1;
@@ -46,6 +51,7 @@ pub(super) struct World {
     identities: FakeIdentityNetwork,
     clock: Arc<ManualClock>,
     service: FakeMatrixClient,
+    crowd: Vec<FakeMatrixClient>,
     communities: Communities,
 }
 
@@ -55,8 +61,13 @@ impl World {
         let server = FakeMatrix::with_clock(SERVER, clock.clone());
         let modules = FakeServer::new(&server);
         modules.add_community_elsewhere(&phone::dissolved_long_ago(), None);
+        let mut crowd = Vec::new();
+        for n in 0..CROWD {
+            crowd.push(server.logged_in_client(&format!("guest{n}")).await);
+        }
         Self {
             service: server.logged_in_client(SERVICE).await,
+            crowd,
             server,
             modules,
             script: Arc::default(),
@@ -194,6 +205,8 @@ enum Op {
     /// They look at a community, and the app asks for its server.
     Look(Who, Which),
     Operator(Which, Does),
+    /// Many others come, and stay or not.
+    Crowd(Which, bool),
     /// Their app gets what is new.
     Fetch(Who),
     /// Their app gets to some of it.
@@ -204,19 +217,26 @@ enum Op {
     /// are.
     Restart(Who, bool),
     Recall(Who),
-    /// A new phone takes the place of theirs.
-    NewPhone(Who),
+    BackUp(Who),
+    /// A new phone takes the place of theirs, with what the last backup has or
+    /// without it.
+    NewPhone(Who, bool),
     Network(Who, bool),
     /// One of their requests to come goes wrong.
     Trouble(Who, u8, Trouble),
     /// Their phone cannot store the next thing.
     FullDisk(Who),
+    /// The system closes their app in the middle of what it does
+    /// ([`phone::App::close_after`]). They open it again.
+    Close(Who, u8, bool),
     /// The community's server gets to it.
     Reconcile,
     /// So many seconds go by.
     Wait(u32),
     /// Everybody gets to everything.
     Settle,
+    /// Two of these at the same time.
+    Both(Box<Op>, Box<Op>),
 }
 
 fn who() -> impl Strategy<Value = Who> {
@@ -298,6 +318,17 @@ fn does() -> impl Strategy<Value = Does> {
 }
 
 fn op() -> impl Strategy<Value = Op> {
+    let both = (alone(), alone()).prop_map(|(one, other)| Op::Both(Box::new(one), Box::new(other)));
+    prop_oneof![
+        60 => alone(),
+        10 => both,
+        3 => (who(), any::<bool>()).prop_map(|(who, reads_all)| Op::Restart(who, reads_all)),
+        2 => (who(), any::<bool>()).prop_map(|(who, restores)| Op::NewPhone(who, restores)),
+    ]
+}
+
+/// What can happen while something else does.
+fn alone() -> impl Strategy<Value = Op> {
     prop_oneof![
         8 => (who(), which()).prop_map(|(who, c)| Op::Enter(who, c)),
         3 => (who(), which()).prop_map(|(who, c)| Op::Leave(who, c)),
@@ -314,15 +345,16 @@ fn op() -> impl Strategy<Value = Op> {
         2 => (who(), which()).prop_map(|(who, c)| Op::Forget(who, c)),
         1 => (who(), which()).prop_map(|(who, c)| Op::Look(who, c)),
         2 => (which(), does()).prop_map(|(c, does)| Op::Operator(c, does)),
+        1 => (which(), any::<bool>()).prop_map(|(c, stays)| Op::Crowd(c, stays)),
         4 => who().prop_map(Op::Fetch),
         4 => (who(), 1_u8..20).prop_map(|(who, n)| Op::Handle(who, n)),
         2 => who().prop_map(Op::Tick),
-        2 => (who(), any::<bool>()).prop_map(|(who, all)| Op::Restart(who, all)),
         1 => who().prop_map(Op::Recall),
-        1 => who().prop_map(Op::NewPhone),
+        1 => who().prop_map(Op::BackUp),
         2 => (who(), any::<bool>()).prop_map(|(who, on)| Op::Network(who, on)),
         3 => (who(), 0_u8..6, trouble()).prop_map(|(who, after, how)| Op::Trouble(who, after, how)),
         1 => who().prop_map(Op::FullDisk),
+        5 => (who(), 0_u8..10, any::<bool>()).prop_map(|(who, others, is_done)| Op::Close(who, others, is_done)),
         4 => Just(Op::Reconcile),
         3 => seconds().prop_map(Op::Wait),
         10 => Just(Op::Settle),
@@ -343,7 +375,7 @@ impl Run {
         run(&clock, async {
             let mut phones = Vec::new();
             for name in PEOPLE {
-                phones.push(Phone::new(&world, name, None).await);
+                phones.push(Phone::new(&world, name, None, false).await);
             }
             world.server.make_remote_applicant(&user(PEOPLE[CAROL]));
             let mut spaces = Vec::new();
@@ -435,23 +467,27 @@ impl Run {
     fn step(&mut self, op: Op) {
         let clock = self.world.clock.clone();
         clock.advance(Duration::from_secs(1));
-        run(&clock, self.act(op));
+        run(&clock, async {
+            match op {
+                Op::Restart(who, reads_all) => self.restart(who, reads_all).await,
+                Op::NewPhone(who, restores) => {
+                    let old = Some(&self.phones[who]);
+                    self.phones[who] = Phone::new(&self.world, PEOPLE[who], old, restores).await;
+                    self.phones[who].start().await;
+                }
+                Op::Both(one, other) => drop(futures::join!(self.act(*one), self.act(*other))),
+                op => self.act(op).await,
+            }
+            for who in 0..PEOPLE.len() {
+                while self.phones[who].is_closed() {
+                    self.restart(who, true).await;
+                }
+            }
+        });
         self.world.answer_applicants();
     }
 
-    async fn act(&mut self, op: Op) {
-        // Whatever goes wrong for the user, they see it, and try again or
-        // not. But nothing is to go wrong inside the engine.
-        fn told<T>(outcome: Result<T>) -> Option<T> {
-            match outcome {
-                Ok(done) => Some(done),
-                Err(e) if phone::is_of_the_disk(&e) => None,
-                Err(e) => {
-                    assert_ne!(e.kind, ErrorKind::Internal, "{e:?}");
-                    None
-                }
-            }
-        }
+    async fn act(&self, op: Op) {
         match op {
             Op::Enter(who, which) => {
                 let community = self.community(who, which);
@@ -469,66 +505,60 @@ impl Run {
                 }
                 let phone = &self.phones[who];
                 let done = match joins {
-                    true => phone.engine.join(community).await,
-                    false => phone.engine.apply(community, Some("想一起读书")).await,
+                    true => phone.does(phone.engine.join(community)).await,
+                    false => phone.does(phone.engine.apply(community, Some("想一起读书"))).await,
                 };
-                phone.show(&told(done).unwrap_or_default());
+                phone.show(&done.unwrap_or_default());
             }
             Op::Leave(who, which) => {
                 let phone = &self.phones[who];
-                let done = phone.engine.leave(&self.spaces[which]).await;
-                phone.show(&told(done).unwrap_or_default());
+                let done = phone.does(phone.engine.leave(&self.spaces[which])).await;
+                phone.show(&done.unwrap_or_default());
             }
             Op::Approve(who, which, nth) => {
-                let who = self.whoever(who, which);
-                let (engine, space) = (&self.phones[who].engine, &self.spaces[which]);
-                let applications = engine.applications(space).unwrap_or_default();
-                if let Some(application) = applications.iter().cycle().nth(nth) {
-                    told(engine.approve(space, &application.user_id, &()).await);
+                let (phone, space) = (&self.phones[self.whoever(who, which)], &self.spaces[which]);
+                let applications = phone.engine.applications(space).unwrap_or_default();
+                if let Some(Application { user_id, .. }) = applications.iter().cycle().nth(nth) {
+                    phone.client.lets_in(space, user_id, self.world.clock.now());
+                    phone.does(phone.engine.approve(space, user_id, &())).await;
                 }
             }
             Op::Reject(who, which, nth) => {
-                let who = self.whoever(who, which);
-                let (engine, space) = (&self.phones[who].engine, &self.spaces[which]);
-                let applications = engine.applications(space).unwrap_or_default();
-                if let Some(application) = applications.iter().cycle().nth(nth) {
-                    told(engine.reject(space, &application.user_id, Some("人满了")).await);
+                let (phone, space) = (&self.phones[self.whoever(who, which)], &self.spaces[which]);
+                let applications = phone.engine.applications(space).unwrap_or_default();
+                if let Some(Application { user_id, .. }) = applications.iter().cycle().nth(nth) {
+                    phone.does(phone.engine.reject(space, user_id, Some("人满了"))).await;
                 }
             }
             Op::Invite(who, which, whom) => {
-                let engine = &self.phones[self.whoever(who, which)].engine;
-                told(engine.invite(&self.spaces[which], &user(PEOPLE[whom]), &()).await);
+                let (phone, space) = (&self.phones[self.whoever(who, which)], &self.spaces[which]);
+                let whom = user(PEOPLE[whom]);
+                phone.client.lets_in(space, &whom, self.world.clock.now());
+                phone.does(phone.engine.invite(space, &whom, &())).await;
             }
             Op::Complete(who, which, nth) => {
-                let who = self.whoever(who, which);
-                let (engine, space) = (&self.phones[who].engine, &self.spaces[which]);
-                let waiting = engine.waiting(space).unwrap_or_default();
-                if let Some(member) = waiting.into_iter().cycle().nth(nth) {
-                    told(engine.complete_invites(space, &[member.user_id], &()).await);
+                let (phone, space) = (&self.phones[self.whoever(who, which)], &self.spaces[which]);
+                let waiting = phone.engine.waiting(space).unwrap_or_default();
+                if let Some(WaitingMember { user_id, .. }) = waiting.into_iter().cycle().nth(nth) {
+                    phone.client.lets_in(space, &user_id, self.world.clock.now());
+                    phone.does(phone.engine.complete_invites(space, &[user_id], &())).await;
                 }
             }
             Op::Remove(who, which, whom) => {
-                let engine = &self.phones[self.whoever(who, which)].engine;
-                told(
-                    engine
-                        .remove(&self.spaces[which], &user(PEOPLE[whom]), Some("刷屏"))
-                        .await,
-                );
+                let (phone, space) = (&self.phones[self.whoever(who, which)], &self.spaces[which]);
+                let whom = user(PEOPLE[whom]);
+                phone.does(phone.engine.remove(space, &whom, Some("刷屏"))).await;
             }
             Op::Ban(who, which, whom) => {
-                let engine = &self.phones[self.whoever(who, which)].engine;
-                told(
-                    engine
-                        .ban(&self.spaces[which], &user(PEOPLE[whom]), Some("发广告"))
-                        .await,
-                );
+                let (phone, space) = (&self.phones[self.whoever(who, which)], &self.spaces[which]);
+                let whom = user(PEOPLE[whom]);
+                phone.does(phone.engine.ban(space, &whom, Some("发广告"))).await;
             }
             Op::Unban(who, which, nth) => {
-                let who = self.whoever(who, which);
-                let (engine, space) = (&self.phones[who].engine, &self.spaces[which]);
-                let banned = engine.banned(space).unwrap_or_default();
-                if let Some(banned) = banned.iter().cycle().nth(nth) {
-                    told(engine.unban(space, &banned.user_id).await);
+                let (phone, space) = (&self.phones[self.whoever(who, which)], &self.spaces[which]);
+                let banned = phone.engine.banned(space).unwrap_or_default();
+                if let Some(BannedAccount { user_id, .. }) = banned.iter().cycle().nth(nth) {
+                    phone.does(phone.engine.unban(space, user_id)).await;
                 }
             }
             Op::Change(who, which, what, is_attended) => {
@@ -539,9 +569,8 @@ impl Run {
                 let phone = &self.phones[who];
                 let is_done = Cell::new(false);
                 let change = async {
-                    let effect = phone.engine.change(&self.spaces[which], change).await;
+                    phone.does(phone.engine.change(&self.spaces[which], change)).await;
                     is_done.set(true);
-                    told(effect);
                 };
                 let meanwhile = async {
                     while is_attended && !is_done.get() {
@@ -558,24 +587,42 @@ impl Run {
             Op::Nickname(who, which, name) => {
                 let phone = &self.phones[who];
                 let name = name.map(|name| format!("书友 {name}"));
-                let done = phone.engine.set_nickname(&self.spaces[which], name.as_deref()).await;
-                phone.show(&told(done).unwrap_or_default());
+                let change = phone.engine.set_nickname(&self.spaces[which], name.as_deref());
+                phone.show(&phone.does(change).await.unwrap_or_default());
             }
             Op::Forget(who, which) => {
                 let (phone, space) = (&self.phones[who], &self.spaces[which]);
-                if let Some(forgetting) = told(phone.engine.forget_community(space).await)
-                    && let Some(updates) = told(forgetting.with(Vec::new()).await)
-                {
+                let forget = async {
+                    let updates = phone.engine.forget_community(space).await?.with(Vec::new()).await?;
+                    let records = phone.archive.records(ARCHIVE_MODULE, "").await?;
+                    let left = records.iter().find(|(key, _)| key.contains(space.as_str()));
+                    assert_eq!(left, None, "{} has forgotten {space}", phone.id);
+                    Ok(updates)
+                };
+                let done = phone.does(forget).await;
+                if done.is_some() || phone.is_closed() {
+                    // If the app was closed, it is gone by now or not.
                     phone.known.borrow_mut().remove(space);
-                    phone.show(&updates);
                 }
+                phone.show(&done.unwrap_or_default());
             }
             Op::Look(who, which) => {
                 let phone = &self.phones[who];
-                let done = phone.engine.check_server(&self.spaces[which]).await;
-                phone.show(&told(done).unwrap_or_default());
+                let done = phone.does(phone.engine.check_server(&self.spaces[which])).await;
+                phone.show(&done.unwrap_or_default());
             }
             Op::Operator(which, does) => self.operate(which, &does).await,
+            Op::Crowd(which, stays) => {
+                let space = &self.spaces[which];
+                for guest in &self.world.crowd {
+                    if guest.join_via(space, &[]).await.is_err() {
+                        let _ = guest.knock(space, &[], None).await;
+                    }
+                }
+                for guest in self.world.crowd.iter().filter(|_| !stays) {
+                    let _ = guest.leave(space).await;
+                }
+            }
             Op::Fetch(who) => self.phones[who].fetch().await,
             Op::Handle(who, items) => {
                 for _ in 0..items {
@@ -583,21 +630,21 @@ impl Run {
                 }
             }
             Op::Tick(who) => drop(self.phones[who].tick().await),
-            Op::Restart(who, reads_all) => self.restart(who, reads_all).await,
             Op::Recall(who) => drop(self.phones[who].recall().await),
-            Op::NewPhone(who) => {
-                self.phones[who] = Phone::new(&self.world, PEOPLE[who], Some(&self.phones[who])).await;
-                self.phones[who].start().await;
-            }
+            Op::BackUp(who) => self.phones[who].back_up().await,
             Op::Network(who, is_there) => self.phones[who].link.set_down(!is_there),
             Op::Trouble(who, after, how) => self.phones[who].link.fail_after(u32::from(after), how),
             Op::FullDisk(who) => self.phones[who].archive.fail_next_commit(),
+            Op::Close(who, others, is_done) => {
+                self.phones[who].link.app.close_after(u32::from(others), is_done);
+            }
             Op::Reconcile => drop(self.world.reconcile()),
             Op::Wait(seconds) => {
                 let until = Duration::from_secs(u64::from(seconds));
                 self.wait(self.world.clock.now().saturating_add(until)).await;
             }
             Op::Settle => self.settle().await,
+            Op::Restart(..) | Op::NewPhone(..) | Op::Both(..) => unreachable!("nothing else happens meanwhile"),
         }
     }
 
@@ -711,9 +758,13 @@ impl Run {
             let pages = phone.pages.borrow();
             let shown: Vec<RoomId> = pages.keys().cloned().collect();
             assert_eq!(shown, followed, "the communities that {} shows", phone.id);
+            let kept = KeptCommunities::read(&*phone.archive, phone.id.clone()).now_or_never();
+            let kept = kept.expect("the disk answers at once").unwrap();
             for (space, page) in &*pages {
                 let there = Page::of(&phone.engine, space).unwrap();
                 assert_eq!(*page, there, "what {} shows is out of date", phone.id);
+                let kept = kept.view(space, now).map(of_the_archive);
+                assert_eq!(kept, Some(of_the_archive(there.view)), "the archive of {}", phone.id);
             }
         }
     }
@@ -776,16 +827,16 @@ impl Run {
                     .with(space, |community| self.truth(community, phone))
                 {
                     Truth::Member(truth) => assert_eq!(page.as_ref(), Some(&*truth), "{}", phone.id),
-                    Truth::Other(mut states) => {
+                    Truth::Other(mut ways) => {
                         if !phone.knows_the_operator(space) {
-                            states = states.into_iter().map(by_somebody).collect();
+                            ways = ways.into_iter().map(by_somebody).collect();
                         }
-                        let shown = page.as_ref().map(|page| page.view.state);
-                        let is_right = match shown {
-                            Some(shown) => states.contains(&shown),
+                        let shown = page.as_ref().map(|page| (page.view.state, page.view.reason.clone()));
+                        let is_right = match &shown {
+                            Some(shown) => ways.contains(shown),
                             None => !phone.known.borrow().contains(space),
                         };
-                        assert!(is_right, "{} shows {shown:?} for {states:?}", phone.id);
+                        assert!(is_right, "{} shows {shown:?} for {ways:?}", phone.id);
                     }
                 }
                 page
@@ -800,21 +851,21 @@ impl Run {
         let (space, me) = (&community.space, &phone.id);
         if let Some(end) = &community.end {
             let at = [None, Some(end.dissolved), Some(end.at)];
-            let mut states = Vec::from(at.map(|at| CommunityState::Dissolved { at }));
+            let mut ways = Vec::from(at.map(|at| (CommunityState::Dissolved { at }, None)));
             // Whoever was not in, nor waiting, may not have heard of it.
             let own = end.others.get(me);
-            states.extend(own.map(|own| how_it_stands(own, me)).unwrap_or_default());
+            ways.extend(own.map(|own| how_it_stands(own, me)).unwrap_or_default());
             let before = own.and_then(|own| own.before.as_deref());
             if !community.has(space) && before.is_some_and(|it| it.membership == Membership::Invite) {
                 // A phone that was off until the server forgot the community
                 // does not hear that the invitation ended.
-                states.push(CommunityState::Invited);
+                ways.push((CommunityState::Invited, None));
             }
             if *me == user(PEOPLE[CAROL]) && end.applicants.contains(me) {
                 // Their app takes an application back that is over by then.
-                states.push(CommunityState::Left);
+                ways.push((CommunityState::Left, None));
             }
-            return Truth::Other(states);
+            return Truth::Other(ways);
         }
         let people = reconciler::people(&community.timeline(space));
         let Some(own) = people.get(me) else {
@@ -827,26 +878,25 @@ impl Run {
         let read = read_space(space, &state);
         let nickname = own.name();
         let shown = phone.engine.view(space).expect("a member's phone shows the community");
-        let shown_since = |room: &RoomId| {
-            let channel = shown
-                .channels
-                .iter()
-                .find(|channel| channel.room.as_ref() == Some(room))?;
-            match channel.access {
-                ChannelAccess::Joined {
-                    history: HistoryAccess::SinceJoined { joined_at, .. },
-                } => joined_at,
-                _ => None,
-            }
+        let shown_as = |room: &RoomId| {
+            let mut channels = shown.channels.iter();
+            let channel = channels.find(|channel| channel.room.as_ref() == Some(room));
+            channel.map(|channel| channel.access)
         };
         let rooms = community.rooms().into_values();
         let channels = rooms.filter_map(|room| {
             let there = reconciler::people(&community.timeline(room)).remove(me)?;
             if there.membership == Membership::Join {
                 assert_eq!(there.name(), nickname, "how {me} goes by in {room}");
-            } else if !is_in(Some(there.membership)) && there.event.origin_server_ts < own.entered {
-                // That was before they came back.
-                return None;
+            }
+            if !is_in(Some(there.membership)) {
+                let left_since = there.event.sender == *me && there.event.origin_server_ts >= own.entered;
+                // A new phone does not hear of that.
+                let waits = matches!(shown_as(room), Some(ChannelAccess::Waiting { .. }));
+                if !left_since || phone.is_new && waits {
+                    // The server lets them in again.
+                    return None;
+                }
             }
             let joined_via = match there.was_invited {
                 true => JoinedVia::Invitation,
@@ -854,7 +904,13 @@ impl Run {
             };
             // A new phone can take a change of the name for that.
             let since = there.entered..=there.event.origin_server_ts;
-            let shown_since = shown_since(room).filter(|at| phone.is_new && since.contains(at));
+            let shown_since = match shown_as(room) {
+                Some(ChannelAccess::Joined {
+                    history: HistoryAccess::SinceJoined { joined_at, .. },
+                }) => joined_at,
+                _ => None,
+            };
+            let shown_since = shown_since.filter(|at| phone.is_new && since.contains(at));
             let state = ChannelState {
                 membership: Some(there.membership),
                 joined_at: Some(shown_since.unwrap_or(there.entered)),
@@ -897,50 +953,66 @@ enum Truth {
     Member(Box<Page>),
     /// One of these, for somebody who is not in it. If they never were, as
     /// far as this phone knows, it can also show nothing.
-    Other(Vec<CommunityState>),
+    Other(Vec<Way>),
 }
 
-/// `state` on a phone that does not know which account the operator uses.
-fn by_somebody(state: CommunityState) -> CommunityState {
+/// How somebody is out of a community or waits to come in, and what reason
+/// they were given.
+type Way = (CommunityState, Option<String>);
+
+/// `way` on a phone that does not know which account the operator uses.
+fn by_somebody((state, reason): Way) -> Way {
     let by_operator = false;
-    match state {
+    let state = match state {
         CommunityState::Removed { .. } => CommunityState::Removed { by_operator },
         CommunityState::Banned { .. } => CommunityState::Banned { by_operator },
         other => other,
-    }
+    };
+    (state, reason)
 }
 
 /// How it can stand with the account `me` that is not in a community, as far
 /// as its phone can know.
-fn how_it_stands(own: &There, me: &UserId) -> Vec<CommunityState> {
-    let mut states = states_of(own, me);
+fn how_it_stands(own: &There, me: &UserId) -> Vec<Way> {
+    let mut ways = ways_of(own, me);
     if *me == user(PEOPLE[CAROL]) {
         // Another server hears little of somebody who is not in: the phone
         // may be behind, or its user has left in the meantime.
         let before = std::iter::successors(own.before.as_deref(), |it| it.before.as_deref());
         let since = before.take_while(|it| it.membership != Membership::Join);
-        states.extend(since.flat_map(|it| states_of(it, me)));
-        states.push(CommunityState::Left);
-        if own.membership == Membership::Ban {
-            // Nor does it hear that somebody banned them once more.
-            let by_operator = own.by.iter().map(|by| *by == user(SERVICE));
-            states.extend(by_operator.map(|by_operator| CommunityState::Banned { by_operator }));
-        }
+        ways.extend(since.flat_map(|it| ways_of(it, me)));
+        ways.push((CommunityState::Left, None));
     }
-    states
+    ways
+}
+
+fn reason_of(event: &RoomEvent) -> Option<String> {
+    event.content["reason"].as_str().map(str::to_owned)
 }
 
 /// How it stands with the account `me` that is not in a community.
-fn states_of(own: &There, me: &UserId) -> Vec<CommunityState> {
+fn ways_of(own: &There, me: &UserId) -> Vec<Way> {
     let (itself, by_operator) = (own.event.sender == *me, own.event.sender == user(SERVICE));
+    let reason = reason_of(&own.event);
     let before = own.before.as_deref();
     let was = before.map(|before| before.membership);
     match own.membership {
-        Membership::Join => vec![CommunityState::Member],
-        Membership::Invite => vec![CommunityState::Invited],
-        Membership::Knock => vec![CommunityState::Applied],
-        Membership::Ban => vec![CommunityState::Banned { by_operator }],
-        Membership::Leave if itself => vec![CommunityState::Left],
+        Membership::Join => vec![(CommunityState::Member, None)],
+        Membership::Invite => vec![(CommunityState::Invited, None)],
+        Membership::Knock => vec![(CommunityState::Applied, None)],
+        Membership::Ban => {
+            let bans = match *me == user(PEOPLE[CAROL]) {
+                // Another server does not hear that somebody banned them again.
+                true => &own.with_this[..],
+                false => std::slice::from_ref(&own.event),
+            };
+            let bans = bans.iter().map(|ban| {
+                let by_operator = ban.sender == user(SERVICE);
+                (CommunityState::Banned { by_operator }, reason_of(ban))
+            });
+            bans.collect()
+        }
+        Membership::Leave if itself => vec![(CommunityState::Left, None)],
         Membership::Leave => match (was, before) {
             // Whose ban is lifted is out as before it, or by it. They can have
             // left before they heard of it, for all that this phone knows.
@@ -953,15 +1025,36 @@ fn states_of(own: &There, me: &UserId) -> Vec<CommunityState> {
                     Some(before) if before.membership == Membership::Leave => before,
                     _ => &out,
                 };
-                let mut states = states_of(out, me);
-                states.push(CommunityState::Left);
-                states
+                let mut ways = ways_of(out, me);
+                ways.push((CommunityState::Left, None));
+                ways
             }
-            (Some(Membership::Knock), _) => vec![CommunityState::Rejected],
-            (Some(Membership::Invite), _) => vec![CommunityState::Left],
-            _ => vec![CommunityState::Removed { by_operator }],
+            (Some(Membership::Knock), _) => vec![(CommunityState::Rejected, reason)],
+            (Some(Membership::Invite), _) => vec![(CommunityState::Left, None)],
+            _ => vec![(CommunityState::Removed { by_operator }, reason)],
         },
     }
+}
+
+/// Whether an app shows `hint` for what it has found out, or done, since it
+/// was opened.
+fn of_this_run(hint: &Hint) -> bool {
+    matches!(
+        hint,
+        Hint::ServiceDevice | Hint::Outsiders { .. } | Hint::ServerUnreachable | Hint::ChangeRejected { .. }
+    )
+}
+
+/// What the archive has of `view`.
+fn of_the_archive(mut view: CommunityView) -> CommunityView {
+    view.actions.clear();
+    // It has no applicants, and nothing that counts until the app ends.
+    view.applications = 0;
+    view.hints.retain(|hint| !of_this_run(hint));
+    if let Some(by) = &mut view.invited_by {
+        by.handle.clear();
+    }
+    view
 }
 
 /// `page` without what differs from phone to phone, and from one start of
@@ -972,13 +1065,7 @@ fn plain(mut page: Page) -> Page {
         page.members.clear();
     }
     let view = &mut page.view;
-    view.hints.retain(|hint| {
-        let of_this_phone = matches!(
-            hint,
-            Hint::ServiceDevice | Hint::Outsiders { .. } | Hint::ServerUnreachable | Hint::ChangeRejected { .. }
-        );
-        !of_this_phone
-    });
+    view.hints.retain(|hint| !of_this_run(hint));
     if let Some(by) = &mut view.invited_by {
         by.handle.clear();
     }

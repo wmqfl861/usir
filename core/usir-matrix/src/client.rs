@@ -1580,6 +1580,13 @@ impl MatrixGateway for MatrixClient {
         room_list.synced(self.now(), answer.unlisted.is_some());
         (*has_begun, *kept) = (true, None);
         *untold = Untold::default();
+        for item in &items {
+            if let SyncItem::State(event) = item
+                && event.event_type == "m.room.create"
+            {
+                self.lists.come_anew(event.room_id.as_str());
+            }
+        }
         self.lists.catch_up(&self.client);
         self.repeat(&items);
         Ok(items)

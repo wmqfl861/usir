@@ -2275,7 +2275,8 @@ fn applications_are_turned_down_and_may_be_made_again() {
 /// of the account and what still stands: no application that was turned
 /// down, though only the community's server told the applicant's devices so.
 /// One that starts with a backup from when the account was in shows how
-/// that ended, or at least that it did.
+/// that ended, or at least that it did, and does not take the channels of an
+/// earlier stay for those that the account is in.
 #[test]
 fn every_device_shows_where_the_account_stands() {
     usir_testkit::block_on(async {
@@ -2410,6 +2411,46 @@ fn every_device_shows_where_the_account_stands() {
         let view = new.view(&space);
         assert_eq!((view.state, view.reason.as_deref()), (banned, reason));
         assert_eq!(view.since, there.since);
+
+        // Out of it since, and in again, but only in one of the channels so
+        // far: the backup has them from the stay before.
+        let phone = world.device(&world.second).await;
+        phone.cross_sign().await;
+        approve(&owner, &phone, &community, "还想一起读书").await;
+        let backup = phone.backup().await;
+        let is_out = async || !is_in(&phone.id).await;
+        phone.engine.leave(&space).await.expect("leave");
+        owner.until_true("the leave", is_out).await;
+        phone.engine.apply(community.clone(), None).await.expect("apply");
+        owner.until(&space, "the application", |v| v.applications == 1).await;
+        let channel = &there.channels[1];
+        assert_eq!(channel.key, "announcements");
+        for room in [&space, channel.room.as_ref().expect("its room")] {
+            owner.matrix.invite(room, &phone.id).await.expect("invite");
+        }
+        let accesses =
+            |view: &CommunityView| -> Vec<ChannelAccess> { view.channels.iter().map(|c| c.access).collect() };
+        let is_in_one = |view: &CommunityView| {
+            let accesses = accesses(view).into_iter();
+            let is_in = |access: &ChannelAccess| matches!(access, ChannelAccess::Joined { .. });
+            let waits = |access: &ChannelAccess| matches!(access, ChannelAccess::Waiting { .. });
+            let [joined, waiting] = [accesses.clone().filter(is_in).count(), accesses.filter(waits).count()];
+            (joined, waiting) == (1, view.channels.len() - 1)
+        };
+        phone.until(&space, "the first channel", is_in_one).await;
+        let new = world.new_phone(&phone, backup).await;
+        new.until(&space, "the first channel", is_in_one).await;
+        owner
+            .until(&space, "whom the others wait for", |v| {
+                v.hints.contains(&Hint::MembersWaiting { count: 1 })
+            })
+            .await;
+        let sent = owner
+            .engine
+            .complete_invites(&space, std::slice::from_ref(&phone.id), &())
+            .await;
+        assert_eq!(sent.expect("complete").len(), 1);
+        new.until(&space, "the other channels", settled(&new)).await;
     });
 }
 

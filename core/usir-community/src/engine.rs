@@ -386,6 +386,10 @@ struct Followed {
     space: SpaceState,
     /// The member's own state in the channel rooms.
     channels: BTreeMap<RoomId, ChannelState>,
+    /// This device knows itself which channels the member is in. Otherwise a
+    /// backup brought `channels`, and they may be out of some by now
+    /// ([`Engine::check_channels`]).
+    knows_channels: bool,
     /// Where `space` was last read from.
     known: Known,
     /// Until then the app leaves the channels of an open community to the
@@ -459,6 +463,7 @@ impl Followed {
             community,
             space: SpaceState::default(),
             channels: BTreeMap::new(),
+            knows_channels: true,
             known: Known::Archive,
             invited_until: Timestamp::UNIX_EPOCH,
             inviting: BTreeMap::new(),
@@ -1130,6 +1135,7 @@ impl Engine {
             return Some(Vec::new());
         };
         self.take_space(&space, read, Known::Device);
+        self.check_channels(&space).await;
         // What the archive does not take now it gets with the next call, which
         // also tells what this one could not.
         let _ = self.persist(&space).await;
@@ -1229,7 +1235,8 @@ impl Engine {
             // out of the space.
             if self.own_channel(space, &room).await.is_ok() && self.matrix.leave(&room).await.is_ok() {
                 self.set_channel_membership(space, &room, Membership::Leave, None, None);
-                self.tell_later(Update::Changed(space.clone()));
+                // Also when it goes no further.
+                self.lock().unsaved.insert(space.clone());
             }
         }
         let ended = match self.matrix.leave(space).await {
@@ -1242,11 +1249,14 @@ impl Engine {
             return self.forget(space, Vec::new()).await;
         }
         self.set_own_space_membership(space, Membership::Leave);
-        if let Some(f) = self.lock().followed.get_mut(space) {
-            f.left = !ended;
+        {
+            let mut inner = self.lock();
+            if let Some(f) = inner.followed.get_mut(space) {
+                f.left = !ended;
+            }
+            inner.unsaved.insert(space.clone());
         }
-        self.persist(space).await?;
-        self.finish(vec![Update::Changed(space.clone())]).await
+        self.finish(Vec::new()).await
     }
 
     /// Approves `user`'s application: invites them into the space, then into
@@ -1897,18 +1907,29 @@ impl Engine {
                 Ok(updates)
             }
             Of::Channel(space) => self.on_channel_event(&space, event).await,
-            Of::Unknown => match membership(&event.content).filter(|_| own) {
-                Some(Membership::Join) => {
-                    let at = event.origin_server_ts;
-                    self.lock().joined_at.entry(room.clone()).or_insert(at);
-                    self.discover(event).await
+            Of::Unknown => {
+                let Some(now) = membership(&event.content).filter(|_| own) else {
+                    return Ok(Vec::new());
+                };
+                let is_in = now == Membership::Join;
+                {
+                    let mut inner = self.lock();
+                    // What the engine found out when a status listed the room
+                    // is over. It looks again if one lists it once more.
+                    inner.probed.remove(room);
+                    if is_in {
+                        let at = event.origin_server_ts;
+                        inner.joined_at.entry(room.clone()).or_insert(at);
+                    } else {
+                        inner.joined_at.remove(room);
+                    }
                 }
-                Some(_) => {
-                    self.lock().joined_at.remove(room);
+                if is_in {
+                    self.discover(event).await
+                } else {
                     Ok(Vec::new())
                 }
-                None => Ok(Vec::new()),
-            },
+            }
         }
     }
 
@@ -1916,6 +1937,7 @@ impl Engine {
         let Some(entry) = StateEntry::from_event(event) else {
             return Ok(Vec::new());
         };
+        self.check_channels(space).await;
         let own = entry.event_type == "m.room.member" && entry.state_key == self.me.as_str();
         let community_event = entry.event_type != "m.room.member";
         if own && (self.is_outdated(space, &entry) || self.is_history(space, &entry).await?) {
@@ -2084,6 +2106,42 @@ impl Engine {
         let until = f.own_until(&self.me);
         // Of a join that it made itself this device does not have the event yet.
         Ok(own.is_some_and(|own| entry.ts < until || own.assumed && entry.ts == until))
+    }
+
+    /// Goes once by the rooms that this device has, where a backup says which
+    /// channels the member is in: of those that they are out of by now no sync
+    /// tells a new phone, and to one that they seem to be in the app would
+    /// accept no invitation. The sync that brings the space brings the rooms
+    /// of its channels too.
+    async fn check_channels(&self, space: &RoomId) {
+        let channels: Vec<(RoomId, Option<Membership>)> = match self.lock().followed.get(space) {
+            Some(f) if !f.knows_channels => {
+                let there = f.channels.iter().filter(|(_, state)| is_in(state.membership));
+                there.map(|(room, state)| (room.clone(), state.membership)).collect()
+            }
+            _ => return,
+        };
+        if !matches!(self.is_in_by_now(space).await, Ok(true)) {
+            return;
+        }
+        let mut unknown = Vec::new();
+        for (room, before) in channels {
+            let own = self.matrix.state(&room, "m.room.member", self.me.as_str()).await;
+            let Ok(own) = at_hand(own) else {
+                return;
+            };
+            if own.flatten().as_ref().and_then(membership) != before {
+                unknown.push(room);
+            }
+        }
+        let mut inner = self.lock();
+        let inner = &mut *inner;
+        if let Some(f) = inner.followed.get_mut(space) {
+            f.knows_channels = true;
+            f.channels
+                .extend(unknown.into_iter().map(|room| (room, UNKNOWN_CHANNEL)));
+            inner.corrected.insert(space.clone());
+        }
     }
 
     /// Whether the account is in `room` by the last sync, which can be ahead

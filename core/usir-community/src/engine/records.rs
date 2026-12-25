@@ -37,6 +37,7 @@ impl From<Record> for Followed {
         let mut followed = Self::new(record.community);
         followed.space = record.space;
         followed.channels = record.channels;
+        followed.knows_channels = false;
         followed.closed = record.closed;
         followed
     }
@@ -56,6 +57,9 @@ struct DeviceRecord {
     /// See [`Followed::inviting`].
     #[serde(default)]
     inviting: BTreeMap<UserId, Invitee>,
+    /// See [`Followed::knows_channels`].
+    #[serde(default)]
+    knows_channels: bool,
     /// See [`Followed::left`].
     #[serde(default)]
     left: bool,
@@ -78,7 +82,8 @@ impl DeviceRecord {
     fn bytes(&self) -> Result<Option<Vec<u8>>> {
         let nobody = self.invitations.is_empty() && self.inviting.is_empty();
         let blank = self.profile.is_empty() && self.pictures.is_empty();
-        let nothing = nobody && blank && !self.left && !self.waits && self.lost.is_empty();
+        let of_the_account = self.knows_channels || self.left || self.waits || !self.lost.is_empty();
+        let nothing = nobody && blank && !of_the_account;
         (!nothing).then(|| to_record(self)).transpose()
     }
 }
@@ -136,6 +141,7 @@ pub(super) async fn read_records(
         };
         if let Some(followed) = space.and_then(|space| communities.get_mut(&space)) {
             followed.inviting = record.inviting;
+            followed.knows_channels = record.knows_channels;
             followed.left = record.left;
             followed.waits = record.waits;
             followed.lost = record.lost.into_iter().collect();
@@ -173,6 +179,7 @@ impl Engine {
                 v: RECORD_VERSION,
                 invitations,
                 inviting: f.inviting.clone(),
+                knows_channels: f.knows_channels,
                 left: f.left,
                 waits: f.waits && matches!(own, Some(Membership::Invite | Membership::Knock)),
                 lost: f.still_lost(&self.me),
@@ -231,7 +238,8 @@ impl KeptCommunities {
         })
     }
 
-    /// The views of all of them, as [`Engine::communities`] gives them.
+    /// The views of all of them, as [`Engine::communities`] gives them, with
+    /// handles as in [`Self::members`].
     pub fn communities(&self, now: Timestamp) -> Vec<CommunityView> {
         self.communities.values().map(|f| self.show(f, now)).collect()
     }
@@ -282,6 +290,9 @@ impl KeptCommunities {
         };
         let mut view = f.view(&self.me, &context);
         view.actions.clear();
+        if let Some(by) = &mut view.invited_by {
+            by.handle = view::opaque(&by.user_id);
+        }
         view
     }
 }

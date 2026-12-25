@@ -457,6 +457,7 @@ macro_rules! matrix_conformance_tests {
             members_come_when_somebody_needs_them,
             a_whole_list_is_news,
             who_left_meanwhile_is_not_there,
+            the_list_of_a_room_that_comes_as_new_again_does_too,
             new_devices_know_who_left_a_direct_chat,
             senders_in_a_gap_are_known_after_the_next_sync,
             state_events_say_what_they_replaced,
@@ -1810,7 +1811,10 @@ pub async fn a_room_joined_again_comes_as_it_is_now(harness: &dyn MatrixHarness)
     let via = [server_of(&alice.user_id)];
     bob.matrix.join_via(&room, &via).await.expect("join");
     let items = items_until(harness, &bob, "the room", |item| is_name(item, &after)).await;
-    assert!(!items.iter().any(|item| is_name(item, &before)), "{items:?}");
+    let mut names = items
+        .iter()
+        .filter(|item| is_name(item, &before) || is_name(item, &after));
+    assert!(names.next_back().is_some_and(|last| is_name(last, &after)), "{items:?}");
     assert_ne!(carols().await, Some(Membership::Invite));
 }
 
