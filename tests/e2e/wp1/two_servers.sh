@@ -6,13 +6,15 @@
 # from outside only what should be open can be reached. The first is the official
 # server, with the community directory (docs/adr/0024-official-directory.md), which
 # the second uses as well, and the website (docs/adr/0025-official-website.md), whose
-# operator then puts something on it. Then the second server moves to a third fresh
-# machine from its backup, and the first comes back from one on its own machine,
-# goes on without its directory and with the website under its own name, and at last
-# with the directory again, without a website and with its back end for one address only
-# (docs/adr/0007-admin-console.md). All of this is installed from a release
-# with the project's signature (docs/adr/0022-signed-server-releases.md), and when the
-# next one is out, the first server upgrades to it.
+# operator then puts something on it. The second has a mail server, so that people sign up
+# there with an address. The machine of the first restarts, and all of it is back without
+# anyone's doing. Then the second server moves to a third fresh machine from its backup,
+# and the first comes back from one on its own machine, goes on without its directory and
+# with the website under its own name, and at last with the directory again, without a
+# website and with its back end for one address only (docs/adr/0007-admin-console.md). All
+# of this is installed from a release with the project's signature
+# (docs/adr/0022-signed-server-releases.md), and when the next one is out, the first server
+# upgrades to it.
 #
 #   tests/e2e/wp1/two_servers.sh [--systems "ubuntu:24.04 ubuntu:24.04"] [--keep]
 #
@@ -20,8 +22,10 @@
 # server has: no Docker, no age, no source. The command is the documented one:
 # curl fetches install.sh, which fetches the newest release and checks its signature,
 # installs Docker from Docker's apt repository, pulls and builds the images, has a
-# certificate issued and checks itself. Three things around the machines are stand-ins,
-# all in one container ("internet"), which the test's network finds under their names:
+# certificate issued and checks itself. It and the operator's other commands run in a
+# terminal, as when someone types them (typed below). Four things around the machines are
+# stand-ins, the first two in one container ("internet"), which the test's network finds
+# under their names:
 #
 # - GitHub hands out this checkout, uncommitted changes of tracked files included, as the
 #   branch main and as two releases, one after the other. Nobody here has the project's
@@ -34,6 +38,8 @@
 #   again when it did not get one. The machines trust this root: it is in
 #   their CA bundle, and their container runtime puts that bundle into every
 #   container (trust_the_test_root below). No file of the product is changed;
+# - mail.usir.test is Mailpit, set up like a mail server that one rents: it wants STARTTLS,
+#   for which it has a certificate of that root, a user and a password;
 # - the addresses are public ones, as Synapse and coturn refuse to connect to private
 #   and documentation addresses: 44.128.0.0/16 belongs to the network of the radio
 #   amateurs, which keeps it for tests and never routes it.
@@ -71,11 +77,13 @@ done
 name=usir-two-servers
 subnet=44.128.7.0/24
 hs1=hs1.usir.test hs2=hs2.usir.test directory=directory.usir.test site=www.usir.test
+mail=mail.usir.test
 # What README.md of server/deploy gives as the least, for the second and the third
 # machine: one core and 2 GB of memory. No swap.
 least=(--cpus 1 --memory 2g --memory-swap 2g)
 synapse_image=$(sed -n 's/^FROM \([^ ]*\).*/\1/p' "$root/server/deploy/synapse/Dockerfile")
 caddy_image=$(sed -n 's/^ *image: \(caddy:[^ ]*\)$/\1/p' "$root/server/deploy/compose.yaml")
+mail_image=$(sed -n 's/^ *image: \(axllent[^ ]*\)$/\1/p' "$root/server/deploy/dev/compose.yaml")
 work=$(mktemp -d /tmp/usir-two-servers.XXXXXX)
 started=$SECONDS
 
@@ -196,6 +204,10 @@ release-assets.githubusercontent.com {
 	root /srv/assets
 	file_server
 }
+# Nobody asks for this page: start_mail takes its certificate.
+mail.usir.test {
+	tls internal
+}
 EOF
   chmod -R a+rX "$site"
   docker run -d --name "$name-internet" --label "$name=internet" \
@@ -216,6 +228,26 @@ EOF
   done
   docker logs "$name-internet" >&2
   fail "替身没有启动起来"
+}
+
+# The mail server; the password of its user is for the operator of the second machine.
+start_mail() {
+  local file certificate=/data/caddy/certificates/local/$mail/$mail
+  mkdir "$work/mail"
+  for file in crt key; do
+    for _ in $(seq 60); do
+      if docker cp -q "$name-internet:$certificate.$file" "$work/mail/$file" 2>/dev/null; then break; fi
+      sleep 0.5
+    done
+    [ -s "$work/mail/$file" ] || fail "发邮件的替身没有拿到证书"
+  done
+  openssl rand -hex 16 >"$work/mail/password"
+  echo "usir:$(cat "$work/mail/password")" >"$work/mail/users"
+  docker run -d --name "$name-mail" --label "$name=mail" --user 0:0 \
+    --network "$name" --ip 44.128.7.3 --network-alias "$mail" -v "$work/mail:/mail:ro" \
+    -e MP_SMTP_BIND_ADDR=0.0.0.0:587 -e MP_SMTP_REQUIRE_STARTTLS=true \
+    -e MP_SMTP_TLS_CERT=/mail/crt -e MP_SMTP_TLS_KEY=/mail/key -e MP_SMTP_AUTH_FILE=/mail/users \
+    -e MP_SMTP_DISABLE_RDNS=true -e MP_DISABLE_VERSION_CHECK=true "$mail_image" >/dev/null
 }
 
 # ---- The machines -----------------------------------------------------------------
@@ -291,15 +323,36 @@ EOF
 # The CA bundle of the proxy that the machines are behind, if there is one.
 machine_ca=${USIR_BUILD_CA:+/usr/local/share/ca-certificates/proxy.crt}
 
-# run_install MACHINE OPTIONS...: the documented command, as an operator types it.
-run_install() {
-  local machine=$1 status=0
-  shift
-  docker exec -w /root -e CA="$machine_ca" "$name-$machine" sh -c '
-      curl -fsSLO https://raw.githubusercontent.com/wmqfl861/usir/main/server/deploy/install.sh &&
-      sudo USIR_BUILD_CA="$CA" bash install.sh "$@"' sh "$@" \
-    >"$work/out/$machine.txt" 2>&1 || status=$?
+# typed MACHINE LOG COMMAND...: what an operator types there, in a terminal. Some programs do
+# something else in one, and whatever reads from it in the background is stopped for good,
+# which nobody sees without a terminal. No one answers here, so what waits for someone never
+# ends: it has ten minutes, twice what the slowest takes. The log holds what one could read
+# at the end.
+typed() {
+  local machine=$1 log=$work/out/$2.txt status=0
+  shift 2
+  timeout 600 docker exec -t -w /root -e CA="$machine_ca" "$name-$machine" \
+    sh -c 'stty rows 40 cols 120 && exec "$@"' sh "$@" \
+    </dev/null >"$work/screen-$machine" 2>&1 || status=$?
+  # Without colours, moves of the cursor and what was written over.
+  sed -E 's/\x1b\[[0-9;?]*[A-Za-z]//g; s/\r+$//; s/.*\r//' "$work/screen-$machine" >"$log"
+  if [ "$status" = 124 ]; then
+    echo "$machine 上的命令等了 10 分钟还没有做完。被终端停住的进程："
+    docker exec "$name-$machine" sh -c '
+      for file in $(grep -l "^State:.*(stopped)" /proc/[0-9]*/status 2>/dev/null); do
+        tr "\0" " " <"${file%status}cmdline" && echo
+      done'
+  fi >&2
   return "$status"
+}
+
+# run_install MACHINE OPTIONS...: the documented command.
+run_install() {
+  local machine=$1
+  shift
+  typed "$machine" "$machine" sh -c '
+    curl -fsSLO https://raw.githubusercontent.com/wmqfl861/usir/main/server/deploy/install.sh &&
+      sudo USIR_BUILD_CA="$CA" bash install.sh "$@"' sh "$@"
 }
 
 # ---- Outside ----------------------------------------------------------------------
@@ -310,7 +363,7 @@ outside() {
   docker run --rm -i --label "$name=outside" --network "$name" --ip "${2:-44.128.7.21}" \
     -e PYTHONDONTWRITEBYTECODE=1 -v "$here:/e2e:ro" -v "$work/root.crt:/root.crt:ro" \
     -v "$work/out:/out:ro" --entrypoint python "$synapse_image" \
-    /e2e/two_servers.py "$1" --ca /root.crt "$hs1" "$hs2" "$directory" "$site" \
+    /e2e/two_servers.py "$1" --ca /root.crt "$hs1" "$hs2" "$directory" "$site" "$mail" \
     <"$work/state.json" >"$work/state.new" || fail "从外面做的这一步没有通过：$1（见上面）"
   mv "$work/state.new" "$work/state.json"
 }
@@ -320,8 +373,7 @@ outside() {
 check_again() {
   local machine killed log
   for machine in "$@"; do
-    docker exec "$name-$machine" /opt/usir/bin/selfcheck >"$work/out/$machine-again.txt" 2>&1 ||
-      fail "用过以后 $machine 的自检没有通过"
+    typed "$machine" "$machine-again" sudo /opt/usir/bin/selfcheck || fail "用过以后 $machine 的自检没有通过"
     if [ "$machine" = m1 ]; then log="目录找得到这台服务器上架的社群"; else log="连得上社群目录"; fi
     grep -qx "通过  $log" "$work/out/$machine-again.txt" || fail "$machine 的自检没有说$log"
     grep -q '^通过  版本：.*，是最新的$' "$work/out/$machine-again.txt" ||
@@ -372,14 +424,26 @@ directory_gone() {
 publish() {
   local log=$work/out/$1-publish.txt
   docker cp -q "$root/web/site/content" "$name-$1:/root/content"
-  docker exec "$name-$1" sh -c '
+  typed "$1" "$1-publish" sh -c '
     for language in zh en; do
       printf "\n两台服务器的公告\n" >>"/root/content/$language/announcements.md" || exit
     done
     /opt/usir/bin/publish-site --text /root/content --app-store-id 1234567890 &&
-      rm -r /root/content' >"$log" 2>&1 || fail "$1 的官网没有更新"
+      rm -r /root/content' || fail "$1 的官网没有更新"
   grep -q '和这一版自带的不同：en/announcements.md zh/announcements.md$' "$log" ||
     fail "$1 没有只记下和自带的不同的文字"
+}
+
+# restart MACHINE: as the provider does for maintenance. No one is there to start anything.
+restart() {
+  docker restart "$name-$1" >/dev/null
+  for _ in $(seq 120); do
+    if docker exec "$name-$1" sh -c '
+      curl -sf -o /dev/null http://127.0.0.1:8008/health &&
+        [ -z "$(docker ps -q --filter health=starting --filter health=unhealthy)" ]'; then return 0; fi
+    sleep 1
+  done
+  fail "$1 重启以后，服务器两分钟里没有自己回来"
 }
 
 # upgrade MACHINE: the next release closes a hole. The self-check tells the operator, and
@@ -388,11 +452,10 @@ upgrade() {
   local next log=$work/out/$1-newer.txt
   next=$(number "$work/releases/next")
   release "$work/releases/next"
-  docker exec "$name-$1" /opt/usir/bin/selfcheck >"$log" 2>&1 || fail "有安全更新时 $1 的自检没有通过"
+  typed "$1" "$1-newer" sudo /opt/usir/bin/selfcheck || fail "有安全更新时 $1 的自检没有通过"
   grep -q "^注意  有安全更新：第 $next 版" "$log" || fail "$1 的自检没有说有安全更新"
   log=$work/out/$1-upgrade.txt
-  docker exec -e USIR_BUILD_CA="$machine_ca" "$name-$1" /opt/usir/bin/usir-admin upgrade >"$log" 2>&1 ||
-    fail "$1 没有升级"
+  typed "$1" "$1-upgrade" sh -c 'sudo USIR_BUILD_CA="$CA" usir-admin upgrade' || fail "$1 没有升级"
   grep -q "^通过  版本：第 $next 版（.*），是最新的$" "$log" || fail "$1 升级以后跑的不是新的一版"
   has_release "$1" "$work/releases/next"
 }
@@ -410,17 +473,23 @@ for system in $(printf '%s\n' "${systems[@]}" | sort -u); do build_machine "$sys
 make_releases
 release "$work/releases/first"
 start_internet
+start_mail
 start_machine m1 "${systems[0]}" "$hs1 $directory $site" 44.128.7.11
 start_machine m2 "${systems[1]}" "$hs2" 44.128.7.12 "${least[@]}"
 
-say "两台各运行一条命令：sudo bash install.sh --domain <域名>，第一台带着社群目录和官网，第二台用它的目录"
+say "两台各运行一条命令：sudo bash install.sh --domain <域名>，第一台带着社群目录和官网，第二台用它的目录，有发邮件的服务器"
+docker exec -i "$name-m2" sh -c 'umask 077 && cat >/root/smtp-password' <"$work/mail/password"
 run_install m1 --domain "$hs1" --directory-domain "$directory" --site-domain "$site" &
 first=$!
-run_install m2 --domain "$hs2" --directory-url "https://$directory" &
+run_install m2 --domain "$hs2" --directory-url "https://$directory" \
+  --smtp-host "$mail" --smtp-user usir --smtp-password-file smtp-password --mail-from "usir@$hs2" \
+  --operator-email operator@example.test &
 second=$!
 wait "$first" || fail "$hs1 没有装好"
 wait "$second" || fail "$hs2 没有装好"
 grep -qx '通过  官网的注销页管的是这台服务器的账号' "$work/out/m1.txt" || fail "$hs1 的自检没有看官网"
+grep -qx '    给 operator@example.test 寄了一封，邮件服务器收下了。' "$work/out/m2.txt" ||
+  fail "$hs2 没有说给运营者试试的信寄出去了"
 for machine in m1 m2; do has_release "$machine" "$work/releases/first"; done
 # What people with a server of their own compare install.sh with before they run it.
 docker exec "$name-m1" grep -rq "$(sha256sum "$work/releases/first/install.sh" | cut -d' ' -f1)" \
@@ -434,8 +503,13 @@ check_again m1 m2
 publish m1
 outside published
 
+say "$hs1 的机器重启"
+restart m1
+check_again m1
+outside published
+
 say "把 $hs2 搬到第三台全新的机器：备份，旧机器不在了，在新机器上从备份恢复"
-docker exec "$name-m2" /opt/usir/bin/backup >"$work/out/backup.txt" 2>&1 || fail "$hs2 的备份没有做成"
+typed m2 backup sudo /opt/usir/bin/backup || fail "$hs2 的备份没有做成"
 backup=$(docker exec "$name-m2" sh -c 'ls /opt/usir/backups/usir-backup-*.tar.age')
 docker cp -q "$name-m2:$backup" "$work/${backup##*/}"
 docker cp -q "$name-m2:/opt/usir/secrets/backup_key" "$work/backup_key"
@@ -449,10 +523,9 @@ outside moved
 check_again m1 m3
 
 say "在原来的机器上从备份恢复 $hs1 和它的社群目录、官网；去掉目录，官网换到服务器的域名，这一次装没有签名的 main；再从签好的那一版装，装回目录，去掉官网，后台只让一个地址打开"
-docker exec "$name-m1" sh -c '
+typed m1 backup sh -c '
   /opt/usir/bin/backup && cd /opt/usir && docker compose down && mv /opt/usir /root/before &&
-  mv /root/before/backups/usir-backup-*.tar.age /root/' >"$work/out/backup.txt" 2>&1 ||
-  fail "$hs1 的备份没有做成"
+  mv /root/before/backups/usir-backup-*.tar.age /root/' || fail "$hs1 的备份没有做成"
 backup=$(docker exec "$name-m1" sh -c 'ls /root/usir-backup-*.tar.age')
 run_install m1 --restore "$backup" --backup-key /root/before/secrets/backup_key || fail "$hs1 没有恢复"
 outside listed
