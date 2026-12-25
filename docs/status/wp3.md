@@ -1,9 +1,18 @@
 # WP3 客户端核心底座
 
 - 阶段：第一阶段（到 G1）
-- 更新时间：2026-12-24
+- 更新时间：2026-12-25
 
 ## 做到哪一步
+
+频道里能发消息了，不丢也不重（PR #1284）：先存进手机再发，断网、关掉 App、重新登录以后都接着来，服务器上每条只有一份。做法和理由见 [ADR 0033](../adr/0033-messages-of-channels.md) 第 17 到 23 条。
+
+- 在 `core/usir-core/src/channels/`：`outgoing.rs` 一条一条地发，`queue.rs` 记着每条走到哪一步，`echoes.rs` 认出同步带回来的是自己的哪一条、排在哪里。失败以后隔多久再发，由 `core/usir-core/src/online/channels.rs` 定。
+- 同一条用同一个 ID 再发，服务器只收一次（C2 `send_message_as`）。过了一天，或者换了设备，服务器就认不出了：那时先看同步有没有把它带回来，还是不知道，才停下来让用户决定（`USIR_CHANNEL_MAY_BE_SENT`）。
+- 会话页说得出每条走到哪一步：正在发、等着发、没有发成（为什么、要不要再发）、从备份里来的还没有发。
+- 从手机上删掉社群时，没有发出去的也一起删。
+- 还不能：撤回服务器可能已经有的、管理员删除别人的，答 `USIR_CLIENT_UNSUPPORTED`，见“下一步”；发图片和文件等 WP8 的上传。
+- 测试：`core/usir-core/src/channels/tests/sending.rs` 和 `sending/`（假服务器；回答丢了、每一步都关一次 App、过了一天、换了设备，`random.rs` 再把这些随机编在一起）；`core/usir-core/src/online/tests/channels.rs`（整个 App）；`core/usir-ffi/src/conversation/channel/tests/flows.rs`（从 C1 看，两台手机）；`core/usir-core/tests/devserver/channels.rs` 的 `what_was_written_goes_once_although_the_app_is_closed`（两台真的开发服务器，每写一条就关一次 App）；C2 的新函数，假的和真的跑同一套（`core/usir-testkit/src/matrix/conformance/sending.rs`）。
 
 对方换了手机，私聊马上知道；对方的服务器连不上，不再说成“没有加密身份”（PR #1169）。
 
@@ -29,7 +38,6 @@
 - 每条消息记着认不准是谁说的、读不出来的原因；密钥晚到了自己打开，App 关着时到的也算。服务器把旧消息换个编号再给一次，认得出来；加密的频道里，服务器自己说删了的不算数。
 - 未读数由它写，`mark_read` 记到哪一条；新登录的手机和刚进的频道不会一下子全是未读。
 - 看到了哪里：`usir_core::channels::read_up_to`，会话页把“以下是新消息”放在它后面的第一条前面，补回来的消息也按它算。
-- 还不能发：`send`、`send_again`、`recall`、`delete` 答 `USIR_CLIENT_UNSUPPORTED`，见“下一步”。
 - 测试：`core/usir-core/src/channels/tests.rs` 和 `tests/`（假服务器）；`core/usir-core/src/online/tests/channels.rs` 是整个 App；`core/usir-core/tests/devserver/channels.rs` 是两台真的开发服务器上的整个 App，公开的和加密的社群各一条；C2 的新函数，假的和真的跑同一套（`core/usir-testkit/src/matrix/conformance/`）。
 
 登录以后，手机自己把账号的加密身份建好（PR #942）：注册完不用做别的，就能和别人私聊。做法见 [ADR 0029](../adr/0029-modules-follow-the-login.md) 第 11 条。
@@ -251,11 +259,9 @@ matrix-sdk 升到 0.20.1（安全修复）。
 
 ## 下一步
 
-1. 频道的消息，发送的一半（收的一半见上面，会话页由 WP8 接）：
-   - 发出去的不丢、不重：先存进手机再发，C2 的 `send_message` 带调用方给的事务 ID，每条写上编号（C4 `field.org.usir.number`）。
-   - 撤回自己的、管理员删除别人的。加密的频道里，撤回的人在加密的消息里再说一遍，别的手机才照做。
-2. “整理存档”：坏了以后把读得出的抄进新文件（ADR 0014 第 6 条）。
-3. 免打扰，`PushApi::received`。
+1. 频道里撤回自己的消息、管理员删除别人的。加密的频道里，撤回的人在加密的消息里再说一遍，别的手机才照做。
+2. 登录已经结束的手机上，频道也能标成看过（私聊在 PR #1203 里做了）。
+3. “整理存档”：坏了以后把读得出的抄进新文件（ADR 0014 第 6 条）。
 4. `export_room_keys` 按房间分段读，用不着一次装下全部房间密钥。
 5. C2 的其余部分：身份变化的事件（WP4 要用；停下时不核对，写进新的私钥之前取消进行中的核对，见 ADR 0015），忽略名单。
 6. `DiagnosticsApi`（WP9 写第一版，WP3 审签名）。
@@ -270,7 +276,6 @@ matrix-sdk 升到 0.20.1（安全修复）。
 
 ## 没有解决的问题
 
-- iOS 的安全存储还不会答“再也读不出来了”。钥匙串里的那一条坏了时，App 每次启动都打不开，用户只能重装（ADR 0026 的“剩下的缺口”，等 WP9）。
 - 更换密钥收尾取得回来的只是这台设备同步过的房间的会话，它登录之前就离开的房间的会话随旧版本删掉（WP4 在更换密钥的说明里写了这一点）。先下载一次整个备份拿到房间 ID、再逐个房间取回，能把它们也移过去，代价是多下载一遍整个备份；计划和 WP4 都接受了现在的做法，所以不做（ADR 0010 的“考虑过而没有选的做法”）。从 `reset_key_backup` 到 `finish_key_rotation` 返回之间丢了这台设备，还没传进新版本、旧版本里也没有的会话别的设备取不回（WP4 的威胁模型草稿记作 R15）。
 - `reset_key_backup` 只把“旧版本的上传请求在新版本建好之后才到服务器、SDK 连新版本一起停传”缩小到正好那时结束的一次同步，没有完全排除；碰上了更换密钥收尾答 `USIR_MATRIX_BACKUP_UPLOAD_STOPPED`，什么也不丢，再 `recover` 一次或者重开客户端。
 - `reset_key_backup` 新建了版本、存密钥时失败又没有重做的话，密钥存储里没有当前版本的密钥：别的设备 `recover` 只答 `WithoutKeyBackup`，读不了当前版本；当前版本里有密钥时，持有更早版本密钥的设备取回也被拒。更换密钥收尾这时什么也不删，先要重做 `reset_key_backup`（ADR 0010 第 17 条和“影响”）。

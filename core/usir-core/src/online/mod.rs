@@ -265,6 +265,12 @@ impl Work {
                     } else {
                         0
                     };
+                    // Neither the next login nor another phone could ask what
+                    // has become of a message.
+                    let _stopped = match self.signals.stand(device) {
+                        Stand::Over | Stand::Resting => at_work.stop_sending().await,
+                        _ => None,
+                    };
                     at_work.end().await;
                 }
                 // The device is logged out, and the account is about to say so.

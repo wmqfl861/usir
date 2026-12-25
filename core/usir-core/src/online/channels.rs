@@ -1,34 +1,50 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! The messages of the channels of a login at work ([`Channels`]): the
-//! archive gets what the syncs bring of them, and those whose key comes later
-//! are opened then.
+//! archive gets what the syncs bring of them, those whose key comes later are
+//! opened then, and those of the user go out.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use futures::stream::{BoxStream, StreamExt};
+use tokio::sync::watch;
+use usir_types::lifecycle::LifecycleState;
 use usir_types::matrix::SyncItem;
-use usir_types::{Clock, Result, RoomId, RoomKeyId};
+use usir_types::{AppLifecycle, Clock, ErrorKind, Result, RoomId, RoomKeyId, UsirError};
 
 use super::Work;
+use super::set_up::Contact;
 use super::unstored::{Inbox, insist};
+use crate::Host;
 use crate::account::{Account, Login};
 use crate::channels::{Channels, News};
+
+/// How long a message waits after an attempt that failed: at first, and twice
+/// as long after each further one, up to that while the app is in front, and
+/// while it is not.
+const SEND_AGAIN: Duration = Duration::from_secs(1);
+const LONGEST_IN_FRONT: Duration = Duration::from_secs(60);
+const LONGEST_BEHIND: Duration = Duration::from_secs(10 * 60);
 
 /// What keeps them going.
 pub(super) struct Driver {
     channels: Channels,
     login: Login,
+    contact: watch::Receiver<Contact>,
     account: Account,
+    host: Host,
     clock: Arc<dyn Clock>,
 }
 
 impl Driver {
-    pub(super) fn new(channels: Channels, login: &Login, work: &Work) -> Self {
+    pub(super) fn new(channels: Channels, login: &Login, contact: watch::Receiver<Contact>, work: &Work) -> Self {
         Self {
             channels,
             login: login.clone(),
+            contact,
             account: work.account.clone(),
+            host: work.host.clone(),
             clock: work.clock.clone(),
         }
     }
@@ -36,7 +52,10 @@ impl Driver {
     pub(super) async fn run(self, items: Inbox<Arc<[SyncItem]>>) {
         // From here on none gets lost, also while it looks at what waits.
         let keys = self.login.device.matrix.room_keys();
-        tokio::join!(self.hear(items), self.open(keys));
+        let sending = self
+            .channels
+            .keep_sending(|error, failures| self.pause(error, failures));
+        tokio::join!(self.hear(items), self.open(keys), sending);
     }
 
     /// Gives them what the syncs bring.
@@ -50,6 +69,7 @@ impl Driver {
             if is_first {
                 is_first = self.stored(|| self.channels.has_begun()).await.is_none();
             }
+            self.channels.has_heard();
         }
     }
 
@@ -64,6 +84,35 @@ impl Driver {
             }
             next = keys.next().await;
         }
+    }
+
+    /// After a message could not go because of `error`, which is how many
+    /// `failures` in a row: waits until it may.
+    async fn pause(&self, error: UsirError, failures: u32) {
+        let mut contact = self.contact.clone();
+        let before = *contact.borrow_and_update();
+        self.account.refused(&self.login.device_id, &error).await;
+
+        let longest = match AppLifecycle::current(&self.host) == LifecycleState::Foreground {
+            true => LONGEST_IN_FRONT,
+            false => LONGEST_BEHIND,
+        };
+        let pause = SEND_AGAIN.saturating_mul(1 << failures.saturating_sub(1).min(16));
+        let least = SEND_AGAIN.max(Duration::from_millis(error.retry_after_ms.unwrap_or_default()));
+        self.clock.sleep(least).await;
+        // The server has answered something else since, or the user has come
+        // back to see it go.
+        let is_unreachable = error.kind == ErrorKind::Network;
+        let goes_again = |now: &Contact| {
+            let is_there = is_unreachable && now.times > before.times;
+            is_there || now.returns > before.returns
+        };
+        tokio::select! {
+            () = self.clock.sleep(pause.min(longest).saturating_sub(least)) => {}
+            Ok(_) = contact.wait_for(goes_again) => {}
+        }
+        // It is there for as long as this is.
+        let _ = self.host.network().wait_for(|network| network.is_online()).await;
     }
 
     /// What `takes_in` gives; `None` when it could not be stored.

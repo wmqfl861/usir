@@ -24,7 +24,7 @@ use usir_types::RoomId;
 
 use super::account::{Phone, stands};
 use super::apps::{eventually, run};
-use super::channels::numbered;
+use super::channels::text;
 use super::keys::{logins, new_key};
 use super::online::{App, becomes};
 use super::restoring::app_of;
@@ -36,7 +36,7 @@ impl App {
         let community = self.create_community(JoinMode::Approval).await;
         self.has_community(&community, Role::Owner).await;
         let room = self.general(&community).await;
-        self.writes(&room, numbered("one", 1)).await;
+        self.writes(&room, text("one")).await;
         self.comes_to(&room, &["one"], 0).await;
         (community, room)
     }
@@ -142,7 +142,7 @@ fn a_regular_account_goes_on_where_the_old_phone_stopped() {
         new.send(&chat, "four").await;
         bob.says(&chat, &["It is me", "one", "two", "three", "four"]).await;
         new.has_community(&community, Role::Owner).await;
-        new.writes(&room, numbered("two", 2)).await;
+        new.writes(&room, text("two")).await;
         new.comes_to(&room, &["one", "two"], 0).await;
     });
 }

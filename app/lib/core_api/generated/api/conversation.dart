@@ -1043,7 +1043,8 @@ sealed class SendState with _$SendState {
   /// ([`MessageAction::SendNow`]) if that can help at all. In a channel it
   /// does not go again before that; in a private chat it also goes by
   /// itself once the peer is not blocked any more, and what a server
-  /// refused is tried again every hour.
+  /// refused is tried again every hour. What waits while the account is
+  /// suspended (`M_USER_SUSPENDED`) goes by itself after that, in either.
   const factory SendState.failed({
     /// Why.
     required UsirError error,

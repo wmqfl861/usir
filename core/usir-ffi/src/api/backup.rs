@@ -203,7 +203,9 @@ pub struct TransferReport {
     /// deletes them there: they may be out of date, or have gone out from
     /// the old phone since. From phone to phone these are only the ones that
     /// waited for the user on the old phone, too. What that one was still
-    /// about to send, the new one sends by itself.
+    /// about to send, the new one sends by itself. Messages of channels that
+    /// had not been sent wait in their channels in either case, and are not
+    /// counted here.
     pub unsent: u32,
     /// Only when restoring from the server: it has no backup of the message
     /// keys that this phone can open, so earlier encrypted messages stay

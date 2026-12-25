@@ -76,7 +76,15 @@
 //! What goes wrong with a message that was stored is in its
 //! [`SendState::Failed`], and with an attachment in its
 //! [`AttachmentState::Failed`]; there the server's codes pass through, such
-//! as `USIR_MEDIA_TOO_LARGE` and `USIR_MEDIA_QUOTA_EXCEEDED`.
+//! as `USIR_MEDIA_TOO_LARGE` and `USIR_MEDIA_QUOTA_EXCEEDED`. One of the
+//! first is about channels only:
+//!
+//! - `USIR_CHANNEL_MAY_BE_SENT`: the server's answer to an earlier attempt got
+//!   lost, and since then the user has logged in again or most of a day has
+//!   gone by. The message may be in the channel, so the phone does not send
+//!   it again by itself: that is for the user to decide
+//!   ([`MessageAction::SendNow`]), and then it may be there twice. It shows as
+//!   sent when the server does bring it.
 //!
 //! The functions with a stream never fail. Their streams end when the core
 //! library closes, unless their documentation says otherwise.
@@ -694,7 +702,8 @@ pub enum SendState {
     /// ([`MessageAction::SendNow`]) if that can help at all. In a channel it
     /// does not go again before that; in a private chat it also goes by
     /// itself once the peer is not blocked any more, and what a server
-    /// refused is tried again every hour.
+    /// refused is tried again every hour. What waits while the account is
+    /// suspended (`M_USER_SUSPENDED`) goes by itself after that, in either.
     Failed {
         /// Why.
         error: UsirError,

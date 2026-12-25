@@ -1725,6 +1725,12 @@ abstract class CommunitiesLocalizations {
   /// **'现在不能这样做。你可能已经不在这个社群里，也可能权限变了。'**
   String get communitiesErrorNotAllowed;
 
+  /// Why an own message in a channel was not sent again by itself: the user decides that.
+  ///
+  /// In zh, this message translates to:
+  /// **'上次发送没有收到服务器的答复，消息可能已经在频道里了。再发一次，别人可能会看到两条。'**
+  String get communitiesErrorMayBeSent;
+
   /// Why the user cannot join a community, or why their joining was undone.
   ///
   /// In zh, this message translates to:

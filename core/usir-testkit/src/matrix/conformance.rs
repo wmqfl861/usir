@@ -44,10 +44,10 @@
 //! [`rotation`], those of the keys in a backup file in [`backup_file`],
 //! those of the rooms of a community in [`community`], those of the
 //! registrations and the rules for push in [`push`], those of nudges in
-//! [`nudges`], those of verifying a new device with an old one in
-//! [`verification`], and those of a server that shows an identity from before
-//! a reset in [`replaced_identity`]. The
-//! last ones and [`false_creations_are_found_out`] need a server that answers
+//! [`nudges`], those of messages that are sent once more in [`sending`], those
+//! of verifying a new device with an old one in [`verification`], and those of
+//! a server that shows an identity from before a reset in
+//! [`replaced_identity`]. The last ones and [`false_creations_are_found_out`] need a server that answers
 //! what the test wants ([`MatrixHarness::new_deceivable_account`]): the real
 //! client has one in front of Synapse, which neither takes earlier public
 //! keys again nor lies about a room.
@@ -69,7 +69,8 @@ use usir_types::error::codes::{
 };
 use usir_types::matrix::{
     CreateRoom, DeviceTarget, EventEncryption, KeyRule, KeyRuleAlert, Member, Membership, NEVER_ENCRYPTED_TYPES,
-    PLAIN_TO_DEVICE_TYPES, RoomEvent, RoomProfile, StateEvent, SyncItem, TimelineGap, ToDeviceEvent, codes,
+    PLAIN_TO_DEVICE_TYPES, RoomEvent, RoomProfile, SentMessage, StateEvent, SyncItem, TimelineGap, ToDeviceEvent,
+    codes,
 };
 use usir_types::push::PushRuleKind;
 use usir_types::{
@@ -87,6 +88,7 @@ mod nudges;
 mod push;
 mod replaced_identity;
 mod rotation;
+mod sending;
 mod syncs;
 mod verification;
 
@@ -100,6 +102,7 @@ pub use nudges::*;
 pub use push::*;
 pub use replaced_identity::*;
 pub use rotation::*;
+pub use sending::*;
 pub use syncs::*;
 pub use verification::*;
 
@@ -373,6 +376,9 @@ macro_rules! matrix_conformance_tests {
             deleted_rooms_are_gone,
             deleted_messages_are_gone,
             who_may_delete_a_message,
+            a_message_sent_again_is_the_same,
+            a_device_knows_its_messages_again,
+            nothing_goes_to_a_room_that_was_left,
             messages_need_a_key_rule,
             community_creators_never_get_room_keys,
             direct_chats_keep_third_accounts_out,
