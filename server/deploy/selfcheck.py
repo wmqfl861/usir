@@ -19,6 +19,9 @@
                           where the website is on this server: its name
     USIR_CHECK_ADMIN_FROM where the back end is for some addresses only: those addresses
                           and ranges, separated by spaces
+    USIR_CHECK_BACKUP_DAILY, USIR_CHECK_BACKUP_TIMER, USIR_CHECK_BACKUP_RESULT
+                          where a backup is made every day: at what time, whether its timer
+                          runs, and how the last one ended, both as systemd puts it
     USIR_CHECK_REFUSALS   what the ingress proxy last logged about certificates it did not
                           get, one JSON object a line
 
@@ -45,7 +48,8 @@ the addresses that the app registers, and be about this server.
 
 Room on the disk and the days of the certificates are judged as the backend's overview
 judges them, and so are the letters to the operator (usir_synapse/governance/condition.py).
-What needs somebody there is a note: the server works today.
+What needs somebody there is a note: the server works today. So is a daily backup that has
+stopped or failed.
 
 Services meant for this host alone (Caddy's health check, PostgreSQL, Synapse, the
 relay's statistics and command line, the push gateway, the directory) must answer on
@@ -117,6 +121,9 @@ DIRECTORY_PROBLEM = os.environ.get("USIR_CHECK_DIRECTORY_PROBLEM", "")
 DIRECTORY_PORT = 8090
 SITE_DOMAIN = os.environ.get("USIR_CHECK_SITE_DOMAIN", "")
 ADMIN_FROM = os.environ.get("USIR_CHECK_ADMIN_FROM", "").split()
+BACKUP_DAILY = os.environ.get("USIR_CHECK_BACKUP_DAILY", "")
+BACKUP_TIMER = os.environ.get("USIR_CHECK_BACKUP_TIMER", "")
+BACKUP_RESULT = os.environ.get("USIR_CHECK_BACKUP_RESULT", "")
 #: This host has it too, but the ingress proxy lets only 127.0.0.1 in as "this host".
 STRANGER = "127.0.0.2"
 
@@ -466,7 +473,22 @@ def release_check(settings: dict[str, Any]) -> None:
     mention(f"{what}：{newest}，这台是{here}。升级：sudo usir-admin upgrade")
 
 
-# ---- the disk and the certificates ----------------------------------------------------
+# ---- the backups, the disk and the certificates ----------------------------------------
+
+
+def backup_check() -> None:
+    """The daily backup (install.sh --backup-daily), as selfcheck.sh found it on this host."""
+    if not BACKUP_DAILY:
+        return
+    if BACKUP_TIMER != "active":
+        mention(f"每天 {BACKUP_DAILY} 的自动备份停着")
+        note("让它接着做：sudo systemctl enable --now usir-backup.timer")
+    elif BACKUP_RESULT != "success":  # what it also is before the first one
+        mention(f"每天 {BACKUP_DAILY} 自动备份，上一次没有做成")
+        note("看为什么：sudo journalctl -u usir-backup -n 20")
+    else:
+        report(True, f"每天 {BACKUP_DAILY} 自动备份")
+
 
 #: Synapse's files, the uploads among them (compose.yaml).
 DATA = "/data"
@@ -1358,6 +1380,7 @@ def main(argv: list[str]) -> int:
         log_checks((raw.decode("utf-8", "replace") for raw in sys.stdin.buffer), own)
     else:
         report(False, "没有拿到各容器的日志：请用 selfcheck.sh 运行")
+    backup_check()
     condition_checks()
     if failures:
         # Again at the end: the list is long.

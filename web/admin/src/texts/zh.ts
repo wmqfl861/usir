@@ -664,8 +664,8 @@ export const CONDITION_TEXT = {
   backupWhy: "服务器坏了、数据被误删了，要靠备份才找得回来。",
   backupRun: "在服务器上运行下面这条做一次，做不成时它会说出原因：",
   backupCommand: "sudo /opt/usir/bin/backup --keep 7",
-  backupDaily: "要每天自动做，新建文件 /etc/cron.d/usir-backup，里面写一行：",
-  backupCron: "30 3 * * * root /opt/usir/bin/backup --keep 7 >>/var/log/usir-backup.log",
+  backupDaily: "要每天自动做，运行下面这条，写明几点，按服务器的时区：",
+  backupDailyCommand: "sudo usir-admin upgrade --backup-daily 03:30",
   backupHint:
     "做好的备份在这台服务器的 /opt/usir/backups 里，还要复制到别的机器上。用别的办法备份的，比如云服务商的快照，在“可调数值”页把 governance.backup_days 改成 0，就不再提醒。",
 } as const;

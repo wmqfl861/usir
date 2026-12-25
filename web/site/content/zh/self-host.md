@@ -77,6 +77,8 @@ echo "{install_sha256}  install.sh" | sha256sum --check &&
 | `--smtp-host HOST` | 发邮箱验证码的邮件服务器，另有 `--smtp-port`、`--smtp-security`（`starttls` 或 `tls`）、`--smtp-user`、`--smtp-password-file` 和 `--mail-from`。不设就不开放邮箱注册，下面的 Google 和 Apple 也没有开的话，只能用密钥身份注册。密码放在文件里，不要写在命令行上 |
 | `--no-smtp` | 去掉以前设置的邮件服务器 |
 | `--operator-email EMAIL` | 缺安全更新、有新的举报，或者磁盘快满、备份没有做成、证书没有续上时，服务器给这个地址发邮件，见[怎样知道有新版本](#updates)、[怎样知道有新的举报](#report-emails)和[磁盘、备份和证书](#condition)。装完先往那里寄一封试试。要先设邮件服务器 |
+| `--backup-daily HH:MM` | 每天这个钟点自动备份一次，按服务器的时区，默认不做，见[备份](#backup) |
+| `--backup-keep N` | 自动备份留最新的几个，默认 7 |
 | `--update-check no` | 不查有没有新版本，默认 `yes` |
 | `--directory-url URL` | 社群目录的地址。给了才能在 App 里搜索社群、把社群上架，见[还没有的部分](#not-yet)。目录有没有收下上架的社群，在后台的“社群”页看 |
 | `--google-client-ids app` | 开放用 Google 账号注册，不用自己去 Google 登记。服务器要连得上 Google，中国大陆的多半连不上 |
@@ -389,11 +391,13 @@ sudo /opt/usir/bin/backup --to /mnt/backup --keep 7
 
 **装好以后，马上把备份的密钥另外存一份**，比如放进密码管理器。它是 `/opt/usir/secrets/backup_key`，不在备份里，没有它谁也解不开备份。同时拿到备份和这个密钥的人能读到服务器上的一切，所以两样分开存放。
 
-要每天自动备份，在 `/etc/cron.d/usir-backup` 里写一行：
+要每天自动备份，运行下面这条，写明几点。备份写到 `/opt/usir/backups`，留最新的 7 个：
 
+```sh
+sudo usir-admin upgrade --backup-daily 03:30
 ```
-30 3 * * * root /opt/usir/bin/backup --keep 7 >>/var/log/usir-backup.log
-```
+
+钟点按服务器的时区，`timedatectl` 看得到。有的云服务器用 UTC，那里的 03:30 是北京时间 11:30；要换成北京时间，运行 `sudo timedatectl set-timezone Asia/Shanghai`。
 
 ### 从备份恢复 {#restore}
 
@@ -411,7 +415,7 @@ sudo bash install.sh --restore <备份的文件> --backup-key <备份的密钥>
 
 备份以后你在后台做过的别的事也要再做一次：暂停的账号又能发言，屏蔽的服务器又连得上，隔离和删除的文件又打得开，删除的消息又看得到。
 
-换了机器的，每天自动备份的那一行不在备份里，要在新机器上再写一次。
+换了机器的，每天自动备份也跟着过去，不用再设。
 
 ### 数据库或备份落到别人手里 {#leak}
 
@@ -431,7 +435,7 @@ sudo bash install.sh --restore <备份的文件> --backup-key <备份的密钥>
 cd /opt/usir && docker compose down
 ```
 
-再删除 `/opt/usir` 和 `/usr/local/bin/usir-admin`。镜像还占着约 2 GB，这台机器上没有别的东西用 Docker 的话，用 `docker system prune -a` 清掉。删除前先[备份](#backup)，把备份和备份的密钥都存到别处；没有备份，删除以后，这台服务器上的账号和社群都无法恢复。
+设过每天自动备份的，再运行 `sudo systemctl disable --now usir-backup.timer && sudo rm /etc/systemd/system/usir-backup.*`。然后删除 `/opt/usir` 和 `/usr/local/bin/usir-admin`。镜像还占着约 2 GB，这台机器上没有别的东西用 Docker 的话，用 `docker system prune -a` 清掉。删除前先[备份](#backup)，把备份和备份的密钥都存到别处；没有备份，删除以后，这台服务器上的账号和社群都无法恢复。
 
 ## 不保留 IP {#ip}
 
