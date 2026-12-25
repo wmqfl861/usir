@@ -6,11 +6,9 @@
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:usir_app/core_api/generated/api/app.dart';
 import 'package:usir_app/core_api/generated/api/community.dart';
 import 'package:usir_app/core_api/generated/api/security.dart';
 import 'package:usir_app/features/moving/emoji_to_compare.dart';
-import 'package:usir_app/shell/usir_shell.dart';
 
 import '../support/core_harness.dart';
 import 'communities.dart';
@@ -18,11 +16,12 @@ import 'first_start.dart';
 import 'google_sign_up.dart';
 import 'messages.dart';
 import 'see_own_account.dart';
+import 'two_phones.dart';
 
-/// The account on the phone with [core], which logs in with Google, moves to
-/// the phone with [other], which has none yet: the user types the recovery
-/// [password] there. Then it moves back, and the user, who has both phones at
-/// hand, only looks whether they show the same emoji.
+/// The account on the first of [phones], which logs in with Google, moves to
+/// the other one, which has none yet: the user types the recovery [password]
+/// there. Then it moves back, and the user, who has both phones at hand, only
+/// looks whether they show the same emoji.
 ///
 /// Each time the phone that has the account shows contacts the same QR code,
 /// and reads what was written in an encrypted community before. In the end the
@@ -30,11 +29,8 @@ import 'see_own_account.dart';
 /// theirs: nobody can delete their account before. Without [messages] there is
 /// no community, for a core library that sends nothing to one yet.
 Future<void> bringKeysOver(
-  WidgetTester tester, {
-  required UsirApp core,
-  required LoginInBrowser browser,
-  required UsirApp other,
-  required LoginInBrowser otherBrowser,
+  WidgetTester tester,
+  TwoPhones phones, {
   required String password,
   String? server,
   bool messages = true,
@@ -42,13 +38,6 @@ Future<void> bringKeysOver(
   Future<void> tap(String key) => tapWhenFound(tester, find.byKey(Key(key)));
   Future<void> comes(String key) =>
       pumpUntilFound(tester, find.byKey(Key(key)));
-  const locale = Locale('zh');
-  final phones = [
-    UsirShell(core: core, system: browser, locale: locale),
-    UsirShell(core: other, system: otherBrowser, locale: locale),
-  ];
-  Future<void> useFirst() => tester.pumpWidget(_SideBySide(phones, inUse: 0));
-  Future<void> useOther() => tester.pumpWidget(_SideBySide(phones, inUse: 1));
 
   const community = '读书会';
   const question = '下次读哪一本？';
@@ -59,7 +48,7 @@ Future<void> bringKeysOver(
     await steps();
   }
 
-  await useFirst();
+  await phones.useFirst();
   final code = await seeOwnCode(tester);
   if (messages) {
     await makeCommunity(tester, name: community, mode: JoinMode.approval);
@@ -67,10 +56,10 @@ Future<void> bringKeysOver(
     await tapWhenFound(tester, find.byType(BackButton));
   }
 
-  await useOther();
+  await phones.useOther();
   if (server != null) await chooseServer(tester, server);
   await tap('welcome.google');
-  await _logIn(tester);
+  await logInWithGoogle(tester);
   await tap('moving.server');
   await tap('restore.secret');
   await typeWhenFound(tester, find.byKey(const Key('restore.field')), password);
@@ -83,63 +72,34 @@ Future<void> bringKeysOver(
     await tapWhenFound(tester, find.byType(BackButton));
   });
 
-  await useFirst();
+  await phones.useFirst();
   await tap('banner.readOnly');
   await tap('readOnly.logIn');
-  await _logIn(tester);
+  await logInWithGoogle(tester);
   await tap('moving.server');
   await tap('restore.oldPhone');
-  await useOther();
+  await phones.useOther();
   await tap('newPhone.request');
   await tap('request.me');
   final emoji = await _emoji(tester);
-  await useFirst();
+  await phones.useFirst();
   expect(await _emoji(tester), emoji);
   await tap('verify.same');
-  await useOther();
+  await phones.useOther();
   await tap('verify.same');
   await tap('verify.done');
-  await useFirst();
+  await phones.useFirst();
   await _use(tester);
-  await useOther();
+  await phones.useOther();
   await comes('banner.readOnly');
 
-  await useFirst();
+  await phones.useFirst();
   expect(await seeOwnCode(tester), code);
   await inCommunity(() async {
     await findMessage(tester, question);
     await findMessage(tester, answer);
     await dissolveCommunity(tester);
   });
-}
-
-/// The app on two phones that lie side by side, with the one [inUse] on the
-/// screen. The other one goes on with its page meanwhile, but nothing moves
-/// on it.
-class _SideBySide extends StatelessWidget {
-  const _SideBySide(this.phones, {required this.inUse});
-
-  final List<Widget> phones;
-  final int inUse;
-
-  @override
-  Widget build(BuildContext context) => Stack(
-    textDirection: TextDirection.ltr,
-    fit: StackFit.expand,
-    children: [
-      for (final (i, phone) in phones.indexed)
-        Offstage(
-          offstage: i != inUse,
-          child: TickerMode(enabled: i == inUse, child: phone),
-        ),
-    ],
-  );
-}
-
-/// Logs in with Google. The account is on the other phone still.
-Future<void> _logIn(WidgetTester tester) async {
-  await tapWhenFound(tester, find.byKey(const Key('service.go')));
-  await tapWhenFound(tester, find.byKey(const Key('service.logIn')));
 }
 
 /// The emoji that the phone in use shows.
