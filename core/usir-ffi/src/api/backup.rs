@@ -362,8 +362,13 @@ impl BackupFile {
     /// and with or without an account on this phone. Nothing in it reaches
     /// the account, and nothing goes to the network. Of a file that is
     /// damaged it has what comes before the damage
-    /// ([`ReadOnlyArchive::missing`]). Large files take a while; the task
+    /// ([`ReadOnlyArchive::missing`]). Many messages take a while; the task
     /// gives the archive.
+    ///
+    /// The pictures, voice messages and files stay in the file, which is open
+    /// as long as the archive is. The app can delete its copy as soon as the
+    /// task has ended, and the space that it takes is free once the archive is
+    /// gone.
     pub async fn open_read_only(&self) -> Result<ReadOnlyTask, UsirError> {
         let (file, rng) = (Arc::clone(&self.file), Arc::clone(&self.core.rng));
         let cache_dir = PathBuf::from(&self.core.host.cache_dir);
@@ -391,7 +396,7 @@ pub struct ReadOnlyTask {
 
 impl ReadOnlyTask {
     /// How far it is, as with [`TransferTask::progress`]; `stage` is
-    /// `messages`.
+    /// `messages`, and `files` while it looks where they are.
     pub fn progress(&self, sink: StreamSink<TaskProgress>) -> Result<(), UsirError> {
         self.task.progress(sink)
     }
@@ -419,10 +424,12 @@ impl ReadOnlyTask {
 /// app says so above the conversations.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MissingParts {
-    /// The file is damaged. What comes after the damage is not here: the
-    /// latest messages of one conversation, or whole conversations.
+    /// The file is damaged. What comes after the damage is not here: pictures,
+    /// voice messages and files, the latest messages of one conversation, or
+    /// whole conversations. A picture that is damaged itself fails when the
+    /// app wants to show it.
     pub damaged: bool,
-    /// Entries that could not be read.
+    /// Entries that could not be read, files among them.
     pub left_out: u32,
     /// There are things in it that this version of the app does not know. The
     /// app asks the user to update it and to open the file once more.
@@ -487,27 +494,39 @@ impl ReadOnlyArchive {
 
     /// A conversation in it. It shows messages like any other, fetches
     /// nothing, and everything that sends or changes something fails with
-    /// `USIR_CLIENT_UNSUPPORTED`. It has neither files nor the pictures of
-    /// the members. Fails with `USIR_CLIENT_NOT_FOUND` for one that is not
-    /// in it.
+    /// `USIR_CLIENT_UNSUPPORTED`. The attachments that the file has are
+    /// `AttachmentState::Local`, and the others `AttachmentState::Gone`. It
+    /// has no pictures of the members. Fails with `USIR_CLIENT_NOT_FOUND` for
+    /// one that is not in it.
     pub async fn open_conversation(&self, conversation_id: String) -> Result<Conversation, UsirError> {
         let id = ConversationId::new(conversation_id);
         let backend = archived::open(&self.core, &self.contents, id).await?;
         Ok(Conversation::new(Arc::clone(&self.core), backend))
     }
 
-    /// Writes the messages to the new backup file `path` with a password of
+    /// Writes the messages, and `with_files` also their pictures, voice
+    /// messages and files, to the new backup file `path` with a password of
     /// its own, for example because the first one was forgotten somewhere.
     /// The app says that the new file, too, can only be read, and that the
-    /// user must not delete the original: only that one can be imported, and
-    /// has the pictures, voice messages and files.
-    /// Fails with `USIR_SECURITY_PASSWORD_WEAK`.
-    pub async fn export_again(&self, path: String, password: String) -> Result<TransferTask, UsirError> {
+    /// user must not delete the original: only that one can be imported.
+    ///
+    /// Fails with `USIR_SECURITY_PASSWORD_WEAK`. The task ends as that of
+    /// [`BackupApi::export_backup`] when the phone has no space for the file.
+    pub async fn export_again(
+        &self,
+        path: String,
+        password: String,
+        with_files: bool,
+    ) -> Result<TransferTask, UsirError> {
         let password = new_password(password)?;
         let (contents, rng) = (Arc::clone(&self.contents), Arc::clone(&self.core.rng));
         let (task, report) = backup::run(&self.core, move |reporter| {
             async move {
-                let (front, rest) = (contents.front(), |writer| contents.export(writer));
+                let front = contents.front();
+                let rest = |writer| match contents.export(writer) {
+                    export if with_files => export,
+                    export => export.without_files(),
+                };
                 let written = backup_files::write(path.into(), front, password, rng, rest, steps(reporter));
                 written.await.map(Into::into)
             }

@@ -199,8 +199,8 @@ impl Backend for Channel {
         lock(&self.page).take();
     }
 
-    fn has_files_of(&self) -> Option<&ConversationId> {
-        Some(&self.place.id)
+    fn conversation(&self) -> &ConversationId {
+        &self.place.id
     }
 
     async fn save_draft(&self, draft: Option<Draft>) -> Result<(), UsirError> {

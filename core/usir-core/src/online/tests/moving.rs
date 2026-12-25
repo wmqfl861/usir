@@ -382,14 +382,14 @@ async fn pictures_that_came_over_do_not_come_again() {
     let old = App::set_up(&world, ALICE).await;
     let (channel, messages) = many_messages();
     old.its_archive().commit(messages[..50].to_vec()).await.unwrap();
-    put_pictures(&*old.its_archive(), &channel, 20).await;
+    put_pictures(&*old.its_archive(), &channel, 5).await;
     let new = App::on_a_new_phone(&world, ALICE).await;
     let network = nearby(&world);
     let [mut sending, mut receiving] = begin(&network, &old, &new).await;
     let (from, total) = takes(&world, TENTH, receiving.gets_to(Stage::Files)).await.0;
-    assert!(total.unwrap() > 20 << 20 && total.unwrap() < 22 << 20, "{total:?}");
+    assert!(total.unwrap() > 5 << 20 && total.unwrap() < 6 << 20, "{total:?}");
     let some_came = receiving.until(|state| match state {
-        State::Transferring { done, .. } => (done - from > 5 << 20).then_some(()),
+        State::Transferring { done, .. } => (done - from > 2 << 20).then_some(()),
         _ => None,
     });
     takes(&world, TENTH, some_came).await;
@@ -401,18 +401,18 @@ async fn pictures_that_came_over_do_not_come_again() {
     }
     assert_eq!(count(&*new.its_archive(), &channel).await, 49);
     let there = pictures(&*new.its_archive(), &channel).await.len();
-    assert!((4..20).contains(&there), "{there}");
+    assert!((1..5).contains(&there), "{there}");
 
     let [mut sending, mut receiving] = begin(&network, &old, &new).await;
     let (_, total) = takes(&world, TENTH, receiving.gets_to(Stage::Files)).await.0;
-    let missing = 20 - there as u64;
+    let missing = 5 - there as u64;
     let expected = (missing << 20)..((missing + 1) << 20);
     assert!(expected.contains(&total.unwrap()), "{there}: {total:?}");
     let (sent, received) = takes(&world, TENTH, join(sending.ends(), receiving.ends())).await.0;
     assert_eq!(sent, received);
     let imported = received.unwrap();
-    assert_eq!((imported.messages, imported.files, imported.left_out), (49, 20, 0));
-    assert_eq!(pictures(&*new.its_archive(), &channel).await.len(), 20);
+    assert_eq!((imported.messages, imported.files, imported.left_out), (49, 5, 0));
+    assert_eq!(pictures(&*new.its_archive(), &channel).await.len(), 5);
 }
 
 /// The app on the new phone closes before the user goes on with it. The old

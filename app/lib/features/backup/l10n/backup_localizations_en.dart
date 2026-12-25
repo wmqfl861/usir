@@ -258,7 +258,11 @@ class BackupLocalizationsEn extends BackupLocalizations {
 
   @override
   String get backupNoSpaceText =>
-      'The pictures, voice messages and files go into it, too, and take up a lot of space. Free up some and export again, or leave them out this time.\n\nIf you are changing phones, put both side by side instead: sending everything straight across takes no space here.';
+      'The pictures, voice messages and files go into it, too, and take up a lot of space. Free up some and export again, or leave them out this time.';
+
+  @override
+  String get backupNoSpaceMove =>
+      'If you are changing phones, put both side by side instead: sending everything straight across takes no space here.';
 
   @override
   String get backupWithoutFiles => 'Export without pictures and files';
@@ -427,6 +431,10 @@ class BackupLocalizationsEn extends BackupLocalizations {
   @override
   String get backupArchivePart =>
       'The file is damaged: nothing after the damaged part is here.';
+
+  @override
+  String get backupArchiveFileDamaged =>
+      'The backup file is damaged here, so this cannot be read.';
 
   @override
   String backupArchiveLeftOut(int count) {

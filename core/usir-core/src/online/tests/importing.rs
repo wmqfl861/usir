@@ -16,6 +16,7 @@ use usir_security::backup::import::Imported;
 use usir_security::backup::origin::Origin;
 use usir_security::password::Password;
 use usir_security::provider::SetUp;
+use usir_testkit::archive::MemoryArchive;
 use usir_types::archive::{ConversationKind, ConversationRecord, FileRole, MessageRecord, Mutation, Window};
 use usir_types::error::codes as client_codes;
 use usir_types::{AppLifecycle, Archive, ConversationId, ErrorKind, MessageId, Result, Timestamp, UsirError};
@@ -31,7 +32,7 @@ use crate::{OsRng, SystemClock};
 /// An import that goes on only while the test waits for it.
 struct Importing {
     job: BoxFuture<'static, Result<Imported>>,
-    heard: Arc<Mutex<Vec<Progress>>>,
+    heard: watch::Receiver<Vec<Progress>>,
 }
 
 impl App {
@@ -54,10 +55,9 @@ impl App {
     async fn imports(&self, file: &Arc<BackupFile>, accept_damaged: bool) -> Importing {
         let agreed = self.agrees_to(file).await;
         let job = self.online.for_import(file.clone(), agreed, accept_damaged).unwrap();
-        let heard = Arc::new(Mutex::new(Vec::new()));
-        let hears = Arc::clone(&heard);
+        let (hears, heard) = watch::channel(Vec::new());
         let step = move |progress| {
-            hears.lock().unwrap().push(progress);
+            hears.send_modify(|heard| heard.push(progress));
             Ok(())
         };
         let job = job.run(step).boxed();
@@ -75,33 +75,25 @@ impl Importing {
         self.is_heard(stage, 1).await;
     }
 
-    /// Goes on with it until it is in the middle of that.
-    async fn gets_into(&mut self, stage: Stage) {
-        self.is_heard(stage, 2).await;
-    }
-
+    /// Goes on with it until somebody has heard so often that it is at `stage`.
     async fn is_heard(&mut self, stage: Stage, times: usize) {
-        let heard = Arc::clone(&self.heard);
-        let is_there = eventually(move || {
-            let heard = heard.lock().unwrap();
-            heard.iter().filter(|progress| progress.stage == stage).count() >= times
-        });
+        let is_so = |heard: &Vec<Progress>| heard.iter().filter(|now| now.stage == stage).count() >= times;
         tokio::select! {
             biased;
-            () = is_there => {}
+            heard = self.heard.wait_for(is_so) => drop(heard.unwrap()),
             ended = &mut self.job => panic!("{ended:?}"),
         }
     }
 
     /// Goes on with it for a while, in which nothing comes of it.
     async fn waits(&mut self) {
-        let before = self.heard.lock().unwrap().len();
+        let before = self.heard.borrow().len();
         tokio::select! {
             biased;
             ended = &mut self.job => panic!("{ended:?}"),
             () = SystemClock.sleep(Duration::from_millis(200)) => {}
         }
-        assert_eq!(self.heard.lock().unwrap().len(), before);
+        assert_eq!(self.heard.borrow().len(), before);
     }
 
     /// Goes on with it whatever the test does.
@@ -166,16 +158,24 @@ pub(super) async fn pictures(archive: &dyn Archive, channel: &ConversationId) ->
     there
 }
 
-/// A file of `app` with room keys that take several megabytes.
-async fn a_file_with_many_keys(app: &App, dir: &TempDir) -> Arc<BackupFile> {
+/// A file of `app` with that many room keys, which take a kilobyte each,
+/// messages of `channel` and pictures of a megabyte, and with nothing else. In
+/// the builds for tests the ciphers do a few megabytes a second.
+async fn a_file_with(app: &App, dir: &TempDir, [keys, messages, pictures]: [usize; 3]) -> Arc<BackupFile> {
     let front = app.online.for_backup().await.unwrap().front;
-    let keys = stream::iter((0..5_000).map(|n| json!({ "n": n, "key": "x".repeat(1_000) })));
-    let archive = app.its_archive();
-    let rest = |writer| Export::new(writer, Some(keys.boxed()), archive);
-    let path = dir.path().join("keys.usir");
+    let archive = Arc::new(MemoryArchive::new());
+    let (channel, mut all) = many_messages();
+    all.truncate(messages + 1);
+    archive.commit(all).await.unwrap();
+    put_pictures(&*archive, &channel, pictures as u8).await;
+    let room_keys = stream::iter((0..keys).map(|n| json!({ "n": n, "key": "x".repeat(1_000) })));
+    let rest = |writer| Export::new(writer, Some(room_keys.boxed()), archive);
+    let path = dir.path().join(format!("{keys} {messages} {pictures}.usir"));
     let password = Password::new(PASSWORD);
     let written = backup_files::write(path.clone(), front, password, Arc::new(OsRng), rest, |_| Ok(()));
-    assert_eq!(written.await.unwrap().room_keys, 5_000);
+    let written = written.await.unwrap();
+    let in_it = [written.room_keys, written.messages, written.files];
+    assert_eq!(in_it, [keys, messages, pictures].map(|n| n as u64));
     Arc::new(open(path).await)
 }
 
@@ -214,12 +214,12 @@ async fn a_backup_goes_on_on_a_new_phone() {
     assert_eq!(agreed, (new.login().device_id, Origin::Own));
     let before = new.modules().await.identity;
     let import = new.imports(&file, false).await;
-    let heard = Arc::clone(&import.heard);
+    let heard = import.heard.clone();
     let imported = takes(&world, TENTH, import.ends()).await.0.unwrap();
     assert_eq!(imported.conversations, exported.conversations);
     assert_eq!((imported.messages, imported.files), (exported.messages, 1));
     assert_eq!((imported.damaged, imported.unsent), (false, 0));
-    let heard = heard.lock().unwrap().clone();
+    let heard = heard.borrow().clone();
     let stages: Vec<_> = heard.iter().map(|progress| progress.stage).collect();
     let rank = |stage: &Stage| {
         [Stage::Check, Stage::Keys, Stage::Messages, Stage::Files]
@@ -367,15 +367,9 @@ async fn a_damaged_file_is_taken_when_the_user_wants_that() {
     let new = App::on_a_new_phone(&world, ALICE).await;
     let before = new.modules().await.identity;
     let refused = new.imports(&file, false).await;
-    let heard = Arc::clone(&refused.heard);
+    let heard = refused.heard.clone();
     assert_eq!(refused.ends().await.unwrap_err().code, codes::DAMAGED);
-    assert!(
-        heard
-            .lock()
-            .unwrap()
-            .iter()
-            .all(|progress| progress.stage == Stage::Check)
-    );
+    assert!(heard.borrow().iter().all(|progress| progress.stage == Stage::Check));
     // Nothing had to rest for that.
     assert!(Arc::ptr_eq(&before, &new.modules().await.identity));
     assert_eq!(new.its_archive().conversations().await.unwrap(), []);
@@ -394,19 +388,21 @@ async fn a_damaged_file_is_taken_when_the_user_wants_that() {
 async fn an_import_stops_when_it_is_told_to() {
     let world = World::new();
     let dir = tempfile::tempdir().unwrap();
-    let (old, channel, _) = a_large_file(&world, &dir).await;
-    put_pictures(&*old.its_archive(), &channel, 4).await;
-    let (path, _) = old.writes_a_backup(&dir, "b.usir").await;
-    let file = Arc::new(open(path).await);
+    let old = App::set_up(&world, ALICE).await;
+    let channel = many_messages().0;
+    // The first megabyte of messages ends in the second one of the file, and
+    // the last message is in the third.
+    let file = a_file_with(&old, &dir, [0, 2_000, 2]).await;
     let new = App::on_a_new_phone(&world, ALICE).await;
     for (stage, time) in [
-        (Stage::Check, 2),
+        (Stage::Check, 1),
         (Stage::Keys, 1),
-        (Stage::Messages, 2),
-        (Stage::Files, 3),
+        (Stage::Messages, 1),
+        (Stage::Files, 2),
     ] {
         let agreed = new.agrees_to(&file).await;
-        let import = new.online.for_import(file.clone(), agreed, false).unwrap();
+        let is_checked = matches!(stage, Stage::Check | Stage::Keys);
+        let import = new.online.for_import(file.clone(), agreed, !is_checked).unwrap();
         let heard = AtomicUsize::new(0);
         let step = |now: Progress| {
             if now.stage == stage && heard.fetch_add(1, Ordering::Relaxed) + 1 == time {
@@ -425,16 +421,15 @@ async fn an_import_stops_when_it_is_told_to() {
         };
         match stage {
             Stage::Check | Stage::Keys => assert_eq!(there, 0, "{stage:?}"),
-            Stage::Messages => assert!((1..5_000).contains(&there), "{there}"),
-            Stage::Files => assert_eq!(there, 5_000),
+            Stage::Messages => assert!((1..2_000).contains(&there), "{there}"),
+            Stage::Files => assert_eq!(there, 2_000),
         }
-        let pictures = pictures(&*new.its_archive(), &channel).await.len();
-        assert_eq!(pictures > 0, stage == Stage::Files, "{stage:?}: {pictures}");
-        assert!(pictures < 4, "{pictures}");
+        let pictures = new.its_archive().message_files(None, 10).await.unwrap().len();
+        assert_eq!(pictures, usize::from(stage == Stage::Files), "{stage:?}");
     }
     let imported = new.imports(&file, true).await.ends().await.unwrap();
-    assert_eq!((imported.messages, imported.files), (5_000, 4));
-    assert_eq!(pictures(&*new.its_archive(), &channel).await, [0, 1, 2, 3]);
+    assert_eq!((imported.messages, imported.files), (2_000, 2));
+    assert_eq!(pictures(&*new.its_archive(), &channel).await, [0, 1]);
 }
 
 /// Two that write at once would each miss what the other one brings, and
@@ -506,23 +501,25 @@ async fn an_import_ends_with_the_login_and_with_the_app() {
 async fn an_import_pauses_while_the_system_suspends_the_app() {
     let world = World::new();
     let dir = tempfile::tempdir().unwrap();
-    let (old, channel, messages) = a_large_file(&world, &dir).await;
-    let keys = a_file_with_many_keys(&old, &dir).await;
-    put_pictures(&*old.its_archive(), &channel, 6).await;
-    let (path, _) = old.writes_a_backup(&dir, "b.usir").await;
-    let files = Arc::new(open(path).await);
+    let old = App::set_up(&world, ALICE).await;
+    let channel = many_messages().0;
     let new = App::on_a_new_phone(&world, ALICE).await;
-    let all = [(messages, Stage::Messages), (keys, Stage::Keys), (files, Stage::Files)];
     let has = async || {
         let archive = new.its_archive();
-        let files = archive.message_files(None, 10).await.unwrap().len();
-        (count(&*archive, &channel).await, files)
+        let there = archive.conversation(&channel).await.unwrap().is_some();
+        let messages = if there { count(&*archive, &channel).await } else { 0 };
+        [messages, archive.message_files(None, 10).await.unwrap().len()]
     };
-    for (file, stage) in all {
+    for (stage, times, [keys, messages, pictures], after) in [
+        (Stage::Keys, 2, [1_500, 0, 0], [0, 0]),
+        (Stage::Messages, 1, [0, 2_000, 0], [2_000, 0]),
+        (Stage::Files, 2, [0, 10, 2], [2_000, 2]),
+    ] {
+        let file = a_file_with(&old, &dir, [keys, messages, pictures]).await;
         let mut import = new.imports(&file, true).await;
-        import.gets_into(stage).await;
-        let heard = Arc::clone(&import.heard);
-        let how_far = || heard.lock().unwrap().last().copied();
+        import.is_heard(stage, times).await;
+        let heard = import.heard.clone();
+        let how_far = || heard.borrow().last().copied();
         new.host.set_lifecycle(LifecycleState::Background);
         let suspended = takes(&world, TENTH, new.online.rest_in_background());
         // Only then it goes on, or it would be over by now.
@@ -539,11 +536,13 @@ async fn an_import_pauses_while_the_system_suspends_the_app() {
         assert!(import.as_mut().now_or_never().is_none());
         assert_eq!((how_far(), has().await), there);
         assert_eq!(there.0.unwrap().stage, stage);
+        assert!(stage == Stage::Keys || there.1 != after);
 
         new.host.set_lifecycle(LifecycleState::Foreground);
-        assert_eq!(import.await.unwrap().messages, 5_000);
+        let imported = import.await.unwrap();
+        assert_eq!((imported.messages, imported.files), (messages as u64, pictures as u64));
         new.shows(Connection::Connected).await;
-        assert_eq!(has().await, (5_000, if stage == Stage::Files { 6 } else { 0 }));
+        assert_eq!(has().await, after);
     }
 }
 

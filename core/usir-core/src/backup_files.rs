@@ -23,6 +23,7 @@ use usir_types::{Rng, UsirError};
 
 use crate::disk::{self, NewFile};
 
+mod attached;
 mod pieces;
 #[cfg(test)]
 pub(crate) mod tests;

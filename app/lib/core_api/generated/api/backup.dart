@@ -214,8 +214,13 @@ abstract class BackupFile implements RustOpaqueInterface {
   /// and with or without an account on this phone. Nothing in it reaches
   /// the account, and nothing goes to the network. Of a file that is
   /// damaged it has what comes before the damage
-  /// ([`ReadOnlyArchive::missing`]). Large files take a while; the task
+  /// ([`ReadOnlyArchive::missing`]). Many messages take a while; the task
   /// gives the archive.
+  ///
+  /// The pictures, voice messages and files stay in the file, which is open
+  /// as long as the archive is. The app can delete its copy as soon as the
+  /// task has ended, and the space that it takes is free once the archive is
+  /// gone.
   Future<ReadOnlyTask> openReadOnly();
 }
 
@@ -247,15 +252,18 @@ abstract class ReadOnlyArchive implements RustOpaqueInterface {
   /// a key file. Channels without a message are not among them.
   Future<List<ArchivedConversation>> conversations();
 
-  /// Writes the messages to the new backup file `path` with a password of
+  /// Writes the messages, and `with_files` also their pictures, voice
+  /// messages and files, to the new backup file `path` with a password of
   /// its own, for example because the first one was forgotten somewhere.
   /// The app says that the new file, too, can only be read, and that the
-  /// user must not delete the original: only that one can be imported, and
-  /// has the pictures, voice messages and files.
-  /// Fails with `USIR_SECURITY_PASSWORD_WEAK`.
+  /// user must not delete the original: only that one can be imported.
+  ///
+  /// Fails with `USIR_SECURITY_PASSWORD_WEAK`. The task ends as that of
+  /// [`BackupApi::export_backup`] when the phone has no space for the file.
   Future<TransferTask> exportAgain({
     required String path,
     required String password,
+    required bool withFiles,
   });
 
   /// What file it is from. The app shows on every page that this is an
@@ -268,9 +276,10 @@ abstract class ReadOnlyArchive implements RustOpaqueInterface {
 
   /// A conversation in it. It shows messages like any other, fetches
   /// nothing, and everything that sends or changes something fails with
-  /// `USIR_CLIENT_UNSUPPORTED`. It has neither files nor the pictures of
-  /// the members. Fails with `USIR_CLIENT_NOT_FOUND` for one that is not
-  /// in it.
+  /// `USIR_CLIENT_UNSUPPORTED`. The attachments that the file has are
+  /// `AttachmentState::Local`, and the others `AttachmentState::Gone`. It
+  /// has no pictures of the members. Fails with `USIR_CLIENT_NOT_FOUND` for
+  /// one that is not in it.
   Future<Conversation> openConversation({required String conversationId});
 }
 
@@ -280,7 +289,7 @@ abstract class ReadOnlyTask implements RustOpaqueInterface {
   Future<void> cancel();
 
   /// How far it is, as with [`TransferTask::progress`]; `stage` is
-  /// `messages`.
+  /// `messages`, and `files` while it looks where they are.
   Stream<TaskProgress> progress();
 
   /// Waits until it ends and gives the archive, once:
@@ -587,11 +596,13 @@ sealed class MigrationState with _$MigrationState {
 /// What a backup file has, or had, and its [`ReadOnlyArchive`] does not. The
 /// app says so above the conversations.
 class MissingParts {
-  /// The file is damaged. What comes after the damage is not here: the
-  /// latest messages of one conversation, or whole conversations.
+  /// The file is damaged. What comes after the damage is not here: pictures,
+  /// voice messages and files, the latest messages of one conversation, or
+  /// whole conversations. A picture that is damaged itself fails when the
+  /// app wants to show it.
   final bool damaged;
 
-  /// Entries that could not be read.
+  /// Entries that could not be read, files among them.
   final int leftOut;
 
   /// There are things in it that this version of the app does not know. The

@@ -31,7 +31,7 @@ class ExportBackupPage extends StatefulWidget {
   /// Everything of the account on this phone.
   const ExportBackupPage({super.key}) : archive = null;
 
-  /// The messages of [archive], once more.
+  /// What is in [archive], once more.
   const ExportBackupPage.again({
     super.key,
     required ReadOnlyArchive this.archive,
@@ -105,7 +105,11 @@ class _ExportBackupPageState extends State<ExportBackupPage> {
                 password: password,
                 withFiles: withFiles,
               )
-            : archive.exportAgain(path: path, password: password));
+            : archive.exportAgain(
+                path: path,
+                password: password,
+                withFiles: withFiles,
+              ));
         final report = await _export.follow(
           task.wait(),
           progress: task.progress(),
@@ -255,7 +259,11 @@ class _ExportBackupPageState extends State<ExportBackupPage> {
               NoticeCard(
                 tone: Tone.danger,
                 title: texts.backupNoSpace,
-                text: texts.backupNoSpaceText,
+                text: [
+                  texts.backupNoSpaceText,
+                  // What is only read goes to no other phone.
+                  if (!isAgain) texts.backupNoSpaceMove,
+                ].join('\n\n'),
                 announce: true,
                 actions: [
                   UsirButton(

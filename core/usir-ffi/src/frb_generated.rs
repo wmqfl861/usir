@@ -7672,6 +7672,7 @@ fn wire__crate__api__backup__ReadOnlyArchive_export_again_impl(
                 );
             let api_path = <String>::sse_decode(&mut deserializer);
             let api_password = <String>::sse_decode(&mut deserializer);
+            let api_with_files = <bool>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| async move {
                 transform_result_sse::<_, crate::api::error::UsirError>(
@@ -7687,9 +7688,13 @@ fn wire__crate__api__backup__ReadOnlyArchive_export_again_impl(
                             }
                         }
                         let api_that_guard = api_that_guard.unwrap();
-                        let output_ok =
-                            crate::api::backup::ReadOnlyArchive::export_again(&*api_that_guard, api_path, api_password)
-                                .await?;
+                        let output_ok = crate::api::backup::ReadOnlyArchive::export_again(
+                            &*api_that_guard,
+                            api_path,
+                            api_password,
+                            api_with_files,
+                        )
+                        .await?;
                         std::result::Result::Ok(output_ok)
                     })()
                     .await,

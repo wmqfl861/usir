@@ -847,6 +847,7 @@ abstract class RustLibApi extends BaseApi {
     required ReadOnlyArchive that,
     required String path,
     required String password,
+    required bool withFiles,
   });
 
   BackupInfo crateApiBackupReadOnlyArchiveInfo({required ReadOnlyArchive that});
@@ -7622,6 +7623,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     required ReadOnlyArchive that,
     required String path,
     required String password,
+    required bool withFiles,
   }) {
     return handler.executeNormal(
       NormalTask(
@@ -7633,6 +7635,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           );
           sse_encode_String(path, serializer);
           sse_encode_String(password, serializer);
+          sse_encode_bool(withFiles, serializer);
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
@@ -7646,7 +7649,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeErrorData: sse_decode_usir_error,
         ),
         constMeta: kCrateApiBackupReadOnlyArchiveExportAgainConstMeta,
-        argValues: [that, path, password],
+        argValues: [that, path, password, withFiles],
         apiImpl: this,
       ),
     );
@@ -7655,7 +7658,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   TaskConstMeta get kCrateApiBackupReadOnlyArchiveExportAgainConstMeta =>
       const TaskConstMeta(
         debugName: "ReadOnlyArchive_export_again",
-        argNames: ["that", "path", "password"],
+        argNames: ["that", "path", "password", "withFiles"],
       );
 
   @override
@@ -28792,8 +28795,13 @@ class BackupFileImpl extends RustOpaque implements BackupFile {
   /// and with or without an account on this phone. Nothing in it reaches
   /// the account, and nothing goes to the network. Of a file that is
   /// damaged it has what comes before the damage
-  /// ([`ReadOnlyArchive::missing`]). Large files take a while; the task
+  /// ([`ReadOnlyArchive::missing`]). Many messages take a while; the task
   /// gives the archive.
+  ///
+  /// The pictures, voice messages and files stay in the file, which is open
+  /// as long as the archive is. The app can delete its copy as soon as the
+  /// task has ended, and the space that it takes is free once the archive is
+  /// gone.
   Future<ReadOnlyTask> openReadOnly() =>
       RustLib.instance.api.crateApiBackupBackupFileOpenReadOnly(that: this);
 }
@@ -30371,19 +30379,23 @@ class ReadOnlyArchiveImpl extends RustOpaque implements ReadOnlyArchive {
   Future<List<ArchivedConversation>> conversations() => RustLib.instance.api
       .crateApiBackupReadOnlyArchiveConversations(that: this);
 
-  /// Writes the messages to the new backup file `path` with a password of
+  /// Writes the messages, and `with_files` also their pictures, voice
+  /// messages and files, to the new backup file `path` with a password of
   /// its own, for example because the first one was forgotten somewhere.
   /// The app says that the new file, too, can only be read, and that the
-  /// user must not delete the original: only that one can be imported, and
-  /// has the pictures, voice messages and files.
-  /// Fails with `USIR_SECURITY_PASSWORD_WEAK`.
+  /// user must not delete the original: only that one can be imported.
+  ///
+  /// Fails with `USIR_SECURITY_PASSWORD_WEAK`. The task ends as that of
+  /// [`BackupApi::export_backup`] when the phone has no space for the file.
   Future<TransferTask> exportAgain({
     required String path,
     required String password,
+    required bool withFiles,
   }) => RustLib.instance.api.crateApiBackupReadOnlyArchiveExportAgain(
     that: this,
     path: path,
     password: password,
+    withFiles: withFiles,
   );
 
   /// What file it is from. The app shows on every page that this is an
@@ -30398,9 +30410,10 @@ class ReadOnlyArchiveImpl extends RustOpaque implements ReadOnlyArchive {
 
   /// A conversation in it. It shows messages like any other, fetches
   /// nothing, and everything that sends or changes something fails with
-  /// `USIR_CLIENT_UNSUPPORTED`. It has neither files nor the pictures of
-  /// the members. Fails with `USIR_CLIENT_NOT_FOUND` for one that is not
-  /// in it.
+  /// `USIR_CLIENT_UNSUPPORTED`. The attachments that the file has are
+  /// `AttachmentState::Local`, and the others `AttachmentState::Gone`. It
+  /// has no pictures of the members. Fails with `USIR_CLIENT_NOT_FOUND` for
+  /// one that is not in it.
   Future<Conversation> openConversation({required String conversationId}) =>
       RustLib.instance.api.crateApiBackupReadOnlyArchiveOpenConversation(
         that: this,
@@ -30432,7 +30445,7 @@ class ReadOnlyTaskImpl extends RustOpaque implements ReadOnlyTask {
       RustLib.instance.api.crateApiBackupReadOnlyTaskCancel(that: this);
 
   /// How far it is, as with [`TransferTask::progress`]; `stage` is
-  /// `messages`.
+  /// `messages`, and `files` while it looks where they are.
   Stream<TaskProgress> progress() =>
       RustLib.instance.api.crateApiBackupReadOnlyTaskProgress(that: this);
 

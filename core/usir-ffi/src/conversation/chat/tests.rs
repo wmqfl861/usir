@@ -520,7 +520,8 @@ async fn a_file_comes_from_the_servers() {
 
     let files = Files {
         core: &two.alice.core,
-        conversation: hers.has_files_of().unwrap(),
+        conversation: hers.conversation(),
+        backup: None,
     };
     server.stop_files_after(Some(0));
     files.download("plan".to_owned()).await.unwrap();

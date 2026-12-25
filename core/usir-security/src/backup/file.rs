@@ -3,7 +3,7 @@
 //! The file around a backup: 71 bytes of header, then the body in encrypted
 //! chunks.
 
-use std::fmt;
+use std::{fmt, io};
 
 use chacha20poly1305::aead::AeadInOut as _;
 use chacha20poly1305::{ChaCha20Poly1305, KeyInit as _, Nonce};
@@ -128,6 +128,14 @@ fn nonce(index: u64, last: bool) -> Nonce {
     nonce.into()
 }
 
+/// Opens the chunk with this number. `None` when it is not what was written
+/// there; no chunk is empty.
+fn open(cipher: &ChaCha20Poly1305, index: u64, last: bool, sealed: Vec<u8>) -> Option<Zeroizing<Vec<u8>>> {
+    let mut chunk = Zeroizing::new(sealed);
+    let opened = cipher.decrypt_in_place(&nonce(index, last), b"", &mut *chunk);
+    (opened.is_ok() && !chunk.is_empty()).then_some(chunk)
+}
+
 /// Opens the chunks of a file, in order. Give it the file from byte
 /// [`HEADER_BYTES`] on with [`FileReader::push`], in pieces of any size, and
 /// take what can be opened with [`FileReader::next_chunk`].
@@ -161,6 +169,16 @@ impl FileReader {
         Self::new(self.cipher.clone())
     }
 
+    /// The body of the same file, for whoever wants only some of it. `file` is
+    /// all of the file and has `len` bytes.
+    pub fn body<F: ReadAt>(&self, file: F, len: u64) -> Body<F> {
+        Body {
+            file,
+            cipher: self.cipher.clone(),
+            sealed: len.saturating_sub(HEADER_BYTES as u64),
+        }
+    }
+
     /// More of the file.
     pub fn push(&mut self, bytes: &[u8]) {
         debug_assert!(!self.ended, "nothing comes after the end of the file");
@@ -192,12 +210,10 @@ impl FileReader {
             return Ok(None);
         }
         let size = waiting.len().min(SEALED_BYTES);
-        let mut chunk = Zeroizing::new(waiting[..size].to_vec());
-        let opened = self.cipher.decrypt_in_place(&nonce(self.index, last), b"", &mut *chunk);
-        if opened.is_err() || chunk.is_empty() {
+        let Some(chunk) = open(&self.cipher, self.index, last, waiting[..size].to_vec()) else {
             self.last = Some(Err(BackupError::Damaged));
             return Err(BackupError::Damaged);
-        }
+        };
         self.at += size;
         self.index += 1;
         if last {
@@ -210,6 +226,92 @@ impl FileReader {
 impl fmt::Debug for FileReader {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "FileReader(chunk {})", self.index)
+    }
+}
+
+/// A file of which any part can be read.
+pub trait ReadAt: Send + Sync {
+    /// Fills `buffer` with what the file has from byte `at` on. Fails with
+    /// `UnexpectedEof` when that is not enough.
+    fn read_exact_at(&self, buffer: &mut [u8], at: u64) -> io::Result<()>;
+}
+
+/// The body of a file, of which any part can be read.
+///
+/// A read fails with an error of the file, or as [`is_damage`] says.
+pub struct Body<F> {
+    file: F,
+    cipher: ChaCha20Poly1305,
+    /// How many bytes the file has after its header.
+    sealed: u64,
+}
+
+/// The chunk that somebody read last from a [`Body`]: what they read next is
+/// often in the same one.
+#[derive(Default)]
+pub struct LastChunk {
+    index: u64,
+    /// Empty before the first one.
+    content: Zeroizing<Vec<u8>>,
+}
+
+impl<F: ReadAt> Body<F> {
+    /// How many bytes it has. Of a file that was cut short at any place there
+    /// may be a chunk among them that nobody can open: the last one.
+    pub fn size(&self) -> u64 {
+        let (sealed, chunk) = (SEALED_BYTES as u64, CHUNK_BYTES as u64);
+        self.sealed / sealed * chunk + (self.sealed % sealed).saturating_sub(TAG_BYTES as u64)
+    }
+
+    /// The bytes from `at` on: `len` of them, fewer where they end, and none
+    /// beyond.
+    pub fn read(&self, at: u64, len: usize, last: &mut LastChunk) -> io::Result<Vec<u8>> {
+        let end = self.size().min(at.saturating_add(len as u64));
+        // No more than the file has.
+        let mut content = Vec::with_capacity(usize::try_from(end.saturating_sub(at)).unwrap_or_default());
+        let mut at = at;
+        while at < end {
+            let (index, skip) = (at / CHUNK_BYTES as u64, (at % CHUNK_BYTES as u64) as usize);
+            if last.content.is_empty() || last.index != index {
+                *last = LastChunk {
+                    index,
+                    content: self.chunk(index)?,
+                };
+            }
+            let there = &last.content[skip..];
+            let used = usize::try_from(end - at).map_or(there.len(), |left| left.min(there.len()));
+            content.extend_from_slice(&there[..used]);
+            at += used as u64;
+        }
+        Ok(content)
+    }
+
+    /// The chunk with this number, which the file has.
+    fn chunk(&self, index: u64) -> io::Result<Zeroizing<Vec<u8>>> {
+        let start = index * SEALED_BYTES as u64;
+        let size = (self.sealed - start).min(SEALED_BYTES as u64);
+        let mut sealed = vec![0; size as usize];
+        self.file.read_exact_at(&mut sealed, HEADER_BYTES as u64 + start)?;
+        let last = start + size == self.sealed;
+        open(&self.cipher, index, last, sealed).ok_or_else(|| io::ErrorKind::InvalidData.into())
+    }
+}
+
+/// Whether a read of a [`Body`] failed because the file is not what was written
+/// there, or not whole. Otherwise the disk did not give it.
+pub fn is_damage(error: &io::Error) -> bool {
+    matches!(error.kind(), io::ErrorKind::InvalidData | io::ErrorKind::UnexpectedEof)
+}
+
+impl<F> fmt::Debug for Body<F> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Body({} bytes sealed)", self.sealed)
+    }
+}
+
+impl fmt::Debug for LastChunk {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "LastChunk({})", self.index)
     }
 }
 
@@ -317,3 +419,6 @@ impl fmt::Debug for FileWriter {
         write!(f, "FileWriter(chunk {})", self.index)
     }
 }
+
+#[cfg(test)]
+mod tests;

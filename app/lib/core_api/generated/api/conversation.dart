@@ -268,7 +268,8 @@ sealed class AttachmentState with _$AttachmentState {
 
   /// Neither on this phone nor anywhere it could come from: the server
   /// deleted it, it went from phone to phone and the user removed it here,
-  /// or the message is in an archive ([`NoSendReason::Archive`]).
+  /// or the message is in an archive ([`NoSendReason::Archive`]) that does
+  /// not have it.
   const factory AttachmentState.gone() = AttachmentState_Gone;
 }
 

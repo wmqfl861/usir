@@ -89,7 +89,7 @@ use usir_types::UsirError;
 use crate::api::chats::{ChatAlert, MessagePath, PreviewKind};
 use crate::api::community::{CommunityRole, SinceJoinedReason};
 use crate::api::task::TaskProgress;
-use crate::conversation::files::{self, Files};
+use crate::conversation::files::Files;
 use crate::conversation::window::Window;
 use crate::conversation::{self, Backend};
 use crate::core::Core;
@@ -764,7 +764,8 @@ pub enum AttachmentState {
     },
     /// Neither on this phone nor anywhere it could come from: the server
     /// deleted it, it went from phone to phone and the user removed it here,
-    /// or the message is in an archive ([`NoSendReason::Archive`]).
+    /// or the message is in an archive ([`NoSendReason::Archive`]) that does
+    /// not have it.
     Gone,
 }
 
@@ -890,12 +891,12 @@ impl Conversation {
         Self { core, backend }
     }
 
-    fn files(&self) -> Result<Files<'_>, UsirError> {
-        let conversation = self.backend.has_files_of().ok_or_else(files::not_here)?;
-        Ok(Files {
+    fn files(&self) -> Files<'_> {
+        Files {
             core: &self.core,
-            conversation,
-        })
+            conversation: self.backend.conversation(),
+            backup: self.backend.backup(),
+        }
     }
 
     /// The page that shows it closes; see above. What the app has begun goes
@@ -1000,7 +1001,7 @@ impl Conversation {
     /// can be reached this waits; it fails when the image does not come even
     /// so.
     pub async fn thumbnail(&self, message_id: String) -> Result<Vec<u8>, UsirError> {
-        self.files()?.thumbnail(message_id).await
+        self.files().thumbnail(message_id).await
     }
 
     /// The bytes of an image or a voice message that is on this phone. One
@@ -1013,7 +1014,7 @@ impl Conversation {
     /// large for the memory, and for an image that is none or that no phone
     /// can show, whatever its sender says: those the app exports.
     pub async fn media(&self, message_id: String) -> Result<Vec<u8>, UsirError> {
-        self.files()?.media(message_id).await
+        self.files().media(message_id).await
     }
 
     /// Fetches an attachment, or goes on with one that broke off. Returns at
@@ -1022,7 +1023,7 @@ impl Conversation {
     /// on its way as well, and comes once there is one. Does nothing for one
     /// that is here or on its way.
     pub async fn download(&self, message_id: String) -> Result<(), UsirError> {
-        self.files()?.download(message_id).await
+        self.files().download(message_id).await
     }
 
     /// How far an attachment is on its way to or from this phone: the current
@@ -1034,9 +1035,7 @@ impl Conversation {
     /// - `upload`: leaving this phone;
     /// - `download`: coming to it.
     pub fn transfer_progress(&self, message_id: String, sink: StreamSink<TaskProgress>) -> Result<(), UsirError> {
-        if let Ok(files) = self.files() {
-            self.core.forward(files.progress(message_id), sink);
-        }
+        self.core.forward(self.files().progress(message_id), sink);
         Ok(())
     }
 
@@ -1045,7 +1044,7 @@ impl Conversation {
     /// the user asks for it again. An own one that is on its way out the user
     /// stops with [`Self::recall`].
     pub async fn cancel_download(&self, message_id: String) -> Result<(), UsirError> {
-        self.files()?.cancel(message_id).await
+        self.files().cancel(message_id).await
     }
 
     /// Writes an attachment that is on this phone, decrypted, to the new file
@@ -1055,7 +1054,7 @@ impl Conversation {
     /// attachment is not here, and with `USIR_ARCHIVE_STORAGE_FULL`, with
     /// nothing left at `path`, when the phone has no space for it.
     pub async fn export_attachment(&self, message_id: String, path: String) -> Result<(), UsirError> {
-        self.files()?.export(message_id, path).await
+        self.files().export(message_id, path).await
     }
 
     /// How a file would travel if the user sent it now, and how large it may

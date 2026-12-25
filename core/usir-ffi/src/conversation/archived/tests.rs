@@ -2,6 +2,7 @@
 
 //! What a backup file holds of the conversations, as the pages show it.
 
+use std::fs;
 use std::time::Duration;
 
 use serde_json::{Value, json};
@@ -10,7 +11,7 @@ use usir_community::KeptCommunities;
 use usir_core::SystemClock;
 use usir_core::backup_files::BackupFile;
 use usir_testkit::platform::SeededRng;
-use usir_types::archive::{ConversationRecord, Mutation, RecalledBy};
+use usir_types::archive::{ConversationRecord, FileRole, Mutation, RecalledBy, codes};
 use usir_types::{Clock as _, ErrorKind, EventId, MessageId, Timestamp, UserId};
 
 use super::*;
@@ -20,8 +21,9 @@ use crate::api::conversation::{
     Conversation, ForwardTarget, GapState, MentionTarget, MessageContent, MessageView, TimelineNote, UnprovenReason,
     WindowEdge, WindowEdges,
 };
-use crate::backup::tests::{PASSWORD, change, direct_chat, talk};
-use crate::conversation::tests::Pane;
+use crate::backup::tests::{PASSWORD, change, direct_chat, put_file, talk};
+use crate::conversation::files::Files;
+use crate::conversation::tests::{Pane, png};
 use crate::session::tests::{Phone, World};
 
 /// A file that is open to be read, on a phone without an account.
@@ -34,7 +36,10 @@ struct Reader {
 impl Reader {
     /// Reads what `phone` has now.
     async fn of(world: &World, phone: &Phone) -> Self {
-        let path = phone.writes_a_backup("a.usir").await;
+        Self::of_file(world, phone.writes_a_backup("a.usir").await).await
+    }
+
+    async fn of_file(world: &World, path: String) -> Self {
         let file = BackupFile::open(path.into(), PASSWORD).await.unwrap();
         let dir = tempfile::tempdir().unwrap();
         let contents = file
@@ -55,7 +60,7 @@ impl Reader {
 
 /// How many archives of files there are in a data directory.
 fn archives(dir: &TempDir) -> usize {
-    std::fs::read_dir(dir.path().join("reading")).unwrap().count()
+    fs::read_dir(dir.path().join("reading")).unwrap().count()
 }
 
 /// The conversation `id` with these messages in it, each sent by somebody and
@@ -190,21 +195,135 @@ async fn a_chat_shows_as_it_was() {
     assert_eq!(window.place().message_id.as_deref(), Some("$1"));
     let page = Conversation::new(alice.core.clone(), page);
     let id_of = |n: i64| format!("${n}");
-    let file = reader.dir.path().join("plan").to_string_lossy().into_owned();
-    for answer in [
-        page.thumbnail(id_of(3)).await.map(drop),
-        page.media(id_of(3)).await.map(drop),
-        page.download(id_of(3)).await,
-        page.cancel_download(id_of(3)).await,
-        page.export_attachment(id_of(3), file).await,
-    ] {
-        assert_eq!(answer.unwrap_err().kind, ErrorKind::NotFound);
-    }
     let chat_id = id.to_string();
     let sent_on = page.forward(id_of(2), ForwardTarget::Chat { chat_id }).await;
     let taken_back = page.recall(id_of(2)).await;
     for answer in [sent_on, taken_back] {
         assert_eq!(answer.unwrap_err().kind, ErrorKind::Unsupported);
+    }
+}
+
+/// What the backup has of the pictures, voice messages and files is there, and
+/// the rest is gone: whoever wrote the file says where it could come from.
+#[tokio::test]
+async fn the_pictures_come_from_the_file() {
+    let world = World::new();
+    let [alice, bob] = talk(&world).await;
+    let bob_id = UserId::new(bob.core.user_id().unwrap());
+    let present = alice.core.online.present().await.unwrap();
+    let archive = present.archive().unwrap();
+    let chat = direct_chat(&**archive).await.id;
+    let channel = ConversationId::of_channel(&RoomId::new("!books"));
+    let (small, large) = (png(300, 200), [png(3000, 2000), vec![7; 300_000]].concat());
+    let said = |kind: &str| {
+        let info = json!({ "size": 5, "thumbnail_url": "mxc://peer.test/small", "thumbnail_info": { "size": 5 } });
+        let mut content = json!({ "msgtype": kind, "body": "a", "url": "mxc://peer.test/a", "info": info });
+        if kind == "m.audio" {
+            content["org.matrix.msc3245.voice"] = json!({});
+        }
+        content
+    };
+    let kinds = ["m.image", "m.image", "m.image", "m.image", "m.audio", "m.file"];
+    let files: [(i64, FileRole, &[u8]); 7] = [
+        (1, FileRole::Picture, &large),
+        (1, FileRole::Small, &small),
+        (2, FileRole::Picture, &large),
+        (3, FileRole::Small, &small),
+        (5, FileRole::Voice, b"a voice"),
+        (6, FileRole::Document, b""),
+        (6, FileRole::Small, b"no picture"),
+    ];
+    for (id, kind) in [(&chat, ConversationKind::Direct), (&channel, ConversationKind::Channel)] {
+        let messages = kinds.map(|kind| (&bob_id, said(kind)));
+        has(&alice, id, kind, messages.into()).await;
+        for (n, role, content) in files {
+            put_file(&**archive, id, &MessageId::new(format!("${n}")), role, content).await;
+        }
+    }
+
+    let reader = Reader::of(&world, &alice).await;
+    // The app deletes its copy of the file.
+    fs::remove_file(alice.file("a.usir")).unwrap();
+    let not_here = Err(ErrorKind::NotFound);
+    for id in [&chat, &channel] {
+        let page = reader.opens(id).await.unwrap();
+        let mut pane = Pane::of(&*page, WindowStart::Latest).await;
+        let (here, gone) = (AttachmentState::Local, AttachmentState::Gone);
+        for (n, state) in (1..).zip([&here, &here, &gone, &gone, &here, &here]) {
+            let mut view = pane.shows(&format!("${n}"), |_| true).await;
+            leads_nowhere(&view);
+            assert_eq!(&file_of(&mut view.content).unwrap().state, state, "{n}");
+        }
+        let files = Files {
+            core: &reader.phone.core,
+            conversation: page.conversation(),
+            backup: page.backup(),
+        };
+        assert_eq!(files.progress("$1".to_owned()).count().await, 0);
+
+        let page = Conversation::new(reader.phone.core.clone(), page);
+        let kind_of = |error: UsirError| error.kind;
+        let neither = Err(ErrorKind::InvalidInput);
+        // What the list shows, what the page of an image or the player gets, and
+        // what the user can save.
+        for (n, in_the_list, open, saved) in [
+            (1, Ok(small.clone()), Ok(large.clone()), Ok(large.clone())),
+            (2, not_here.clone(), Ok(large.clone()), Ok(large.clone())),
+            (3, Ok(small.clone()), not_here.clone(), not_here.clone()),
+            (4, not_here.clone(), not_here.clone(), not_here.clone()),
+            (5, not_here.clone(), Ok(b"a voice".to_vec()), Ok(b"a voice".to_vec())),
+            (6, not_here.clone(), neither, Ok(Vec::new())),
+            (7, not_here.clone(), not_here.clone(), not_here.clone()),
+        ] {
+            let of = || format!("${n}");
+            assert_eq!(page.thumbnail(of()).await.map_err(kind_of), in_the_list, "{n}");
+            assert_eq!(page.media(of()).await.map_err(kind_of), open, "{n}");
+            // Whatever is here is here, and nothing is on its way.
+            assert_eq!(
+                page.download(of()).await.map_err(kind_of),
+                saved.clone().map(drop),
+                "{n}"
+            );
+            page.cancel_download(of()).await.unwrap();
+            let path = reader.dir.path().join("saved");
+            let is_saved = page.export_attachment(of(), path.to_string_lossy().into_owned()).await;
+            assert_eq!(is_saved.map_err(kind_of), saved.clone().map(drop), "{n}");
+            assert_eq!(fs::read(&path).ok(), saved.clone().ok(), "{n}");
+            if saved.is_ok() {
+                fs::remove_file(path).unwrap();
+            }
+        }
+    }
+}
+
+/// It stays, as nothing could bring it once more. The app says that it is
+/// damaged.
+#[tokio::test]
+async fn a_damaged_picture_stays_damaged() {
+    let world = World::new();
+    let [alice, bob] = talk(&world).await;
+    let bob_id = UserId::new(bob.core.user_id().unwrap());
+    let present = alice.core.online.present().await.unwrap();
+    let archive = present.archive().unwrap();
+    let chat = direct_chat(&**archive).await.id;
+    let picture = json!({ "msgtype": "m.image", "body": "a", "url": "mxc://peer.test/a" });
+    has(&alice, &chat, ConversationKind::Direct, vec![(&bob_id, picture)]).await;
+    let (id, content) = (MessageId::new("$1"), [png(300, 200), vec![7; 200_000]].concat());
+    put_file(&**archive, &chat, &id, FileRole::Picture, &content).await;
+    let path = alice.writes_a_backup("a.usir").await;
+    let mut written = fs::read(&path).unwrap();
+    let in_the_picture = written.len() - 100_000;
+    written[in_the_picture] ^= 1;
+    fs::write(&path, written).unwrap();
+
+    let reader = Reader::of_file(&world, path).await;
+    let page = reader.opens(&chat).await.unwrap();
+    let page = Conversation::new(reader.phone.core.clone(), page);
+    for _ in 0..2 {
+        let damaged = page.media(id.to_string()).await.unwrap_err();
+        assert_eq!(damaged.code, codes::FILE_DAMAGED);
+        let not_small = page.thumbnail(id.to_string()).await.unwrap_err();
+        assert_eq!(not_small.kind, ErrorKind::NotFound);
     }
 }
 

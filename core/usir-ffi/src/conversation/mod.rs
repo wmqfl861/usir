@@ -8,12 +8,14 @@
 //!
 //! [`Timeline`]: timeline::Timeline
 
+use std::sync::Arc;
+
 use async_trait::async_trait;
 use futures::stream::BoxStream;
 #[cfg(doc)]
 use usir_core::Online;
 use usir_types::archive::MessageRecord;
-use usir_types::{ConversationId, UsirError};
+use usir_types::{Archive, ConversationId, UsirError};
 
 use crate::api::conversation::{ConversationState, Draft, FileRoute, NewMessage, WindowStart};
 use crate::conversation::window::Window;
@@ -63,9 +65,12 @@ pub(crate) trait Backend: Send + Sync {
     /// The page closes. This may last longer, for as long as a call runs.
     fn close(&self) {}
 
-    /// The conversation in the archive of the account whose files the app
-    /// gets; `None` when it gets none.
-    fn has_files_of(&self) -> Option<&ConversationId> {
+    /// The conversation in its archive.
+    fn conversation(&self) -> &ConversationId;
+
+    /// The archive that it is in, if that is what a backup file holds, with the
+    /// files. Otherwise it is in that of the account.
+    fn backup(&self) -> Option<&Arc<dyn Archive>> {
         None
     }
 

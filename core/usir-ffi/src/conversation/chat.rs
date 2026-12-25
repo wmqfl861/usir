@@ -149,8 +149,8 @@ impl Backend for Chat {
         lock(&self.on_screen).take();
     }
 
-    fn has_files_of(&self) -> Option<&ConversationId> {
-        Some(&self.id)
+    fn conversation(&self) -> &ConversationId {
+        &self.id
     }
 
     async fn save_draft(&self, draft: Option<Draft>) -> Result<(), UsirError> {

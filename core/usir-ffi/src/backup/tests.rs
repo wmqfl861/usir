@@ -44,23 +44,15 @@ impl Phone {
         (path, report)
     }
 
-    /// Puts a picture to the latest message of its chat.
-    async fn has_a_picture(&self, content: &[u8]) {
+    /// Puts a picture to the latest message of its chat, which this gives.
+    async fn has_a_picture(&self, content: &[u8]) -> MessageId {
         let present = self.core.online.present().await.unwrap();
         let archive = present.archive().unwrap();
-        let conversation = direct_chat(&**archive).await.id;
-        let latest = archive.messages(&conversation, Window::Latest { limit: 1 });
+        let chat = direct_chat(&**archive).await.id;
+        let latest = archive.messages(&chat, Window::Latest { limit: 1 });
         let id = latest.await.unwrap()[0].id.clone();
-        let mut picture = archive.create_file(None).await.unwrap();
-        picture.write(content).await.unwrap();
-        picture.finish().await.unwrap();
-        let owner = FileOwner::Message {
-            conversation,
-            id,
-            role: FileRole::Picture,
-        };
-        let id = picture.id().clone();
-        archive.commit(vec![Mutation::PutFile { id, owner }]).await.unwrap();
+        put_file(&**archive, &chat, &id, FileRole::Picture, content).await;
+        id
     }
 
     /// Writes a backup to the file `name` of this phone, whose path this
@@ -100,6 +92,26 @@ impl Phone {
         }
         panic!("the channel does not show");
     }
+}
+
+/// Puts a file to a message.
+pub(crate) async fn put_file(
+    archive: &dyn Archive,
+    conversation: &ConversationId,
+    message: &MessageId,
+    role: FileRole,
+    content: &[u8],
+) {
+    let mut file = archive.create_file(None).await.unwrap();
+    file.write(content).await.unwrap();
+    file.finish().await.unwrap();
+    let owner = FileOwner::Message {
+        conversation: conversation.clone(),
+        id: message.clone(),
+        role,
+    };
+    let id = file.id().clone();
+    archive.commit(vec![Mutation::PutFile { id, owner }]).await.unwrap();
 }
 
 /// The phones of Alice and Bob, who have a chat with "Hello" in it.
@@ -294,7 +306,7 @@ async fn a_backup_is_read_on_a_phone_without_an_account() {
     let again = async |password: &str| {
         let path = reader.file("b.usir");
         archive
-            .export_again(path.clone(), password.to_owned())
+            .export_again(path.clone(), password.to_owned(), true)
             .await
             .map(|task| (path, task))
     };
@@ -323,7 +335,7 @@ async fn the_files_go_along_unless_the_user_leaves_them_out() {
     let world = World::new();
     let [alice, _bob] = talk(&world).await;
     let picture = [7; 300_000];
-    alice.has_a_picture(&picture).await;
+    let of = alice.has_a_picture(&picture).await;
 
     let (all, report) = alice.exports_with("a.usir", true).await;
     let (some, without) = alice.exports_with("b.usir", false).await;
@@ -331,6 +343,31 @@ async fn the_files_go_along_unless_the_user_leaves_them_out() {
     assert_eq!(TransferReport { files: 1, ..without }, report);
     let size = |path: &str| std::fs::metadata(path).unwrap().len();
     assert!(size(&all) > size(&some) + picture.len() as u64);
+
+    // So it is with another file of one that is only read.
+    let reader = world.phone().await;
+    let read = async |path: &str| {
+        let task = reader.opens(path).await.open_read_only().await.unwrap();
+        task.wait().await.unwrap()
+    };
+    let archive = read(&all).await;
+    for (name, files) in [("c.usir", 1), ("d.usir", 0)] {
+        let path = reader.file(name);
+        let task = archive.export_again(path.clone(), PASSWORD.to_owned(), files > 0);
+        let written = task.await.unwrap().wait().await.unwrap();
+        let expected = TransferReport {
+            files,
+            message_keys: 0,
+            ..report.clone()
+        };
+        assert_eq!(written, expected);
+        let chat = archive.conversations().await.unwrap().remove(0).conversation_id;
+        let page = read(&path).await.open_conversation(chat).await.unwrap();
+        let saved = reader.file(&format!("picture of {name}"));
+        let is_there = page.export_attachment(of.to_string(), saved.clone()).await;
+        assert_eq!(is_there.is_ok(), files > 0);
+        assert_eq!(std::fs::read(saved).is_ok_and(|saved| saved == picture), files > 0);
+    }
 
     // Nobody misses them on importing it: they are not in it.
     for (path, files) in [(all, 1), (some, 0)] {

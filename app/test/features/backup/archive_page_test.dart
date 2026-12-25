@@ -11,6 +11,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:usir_app/core_api/generated/api/backup.dart';
 import 'package:usir_app/core_api/generated/api/community.dart';
 import 'package:usir_app/core_api/generated/api/conversation.dart';
+import 'package:usir_app/core_api/generated/api/error.dart';
 import 'package:usir_app/core_api/mock/mock_backup.dart';
 import 'package:usir_app/core_api/mock/mock_conversation.dart';
 import 'package:usir_app/core_api/mock/mock_security.dart';
@@ -20,11 +21,14 @@ import 'package:usir_app/features/backup/archive_page.dart';
 import 'package:usir_app/features/backup/backup_file_page.dart';
 import 'package:usir_app/features/backup/export_backup_page.dart';
 import 'package:usir_app/features/conversation/conversation_view.dart';
+import 'package:usir_app/features/conversation/image_page.dart';
 import 'package:usir_app/features/conversation/input_bar.dart';
+import 'package:usir_app/features/conversation/thumbnail.dart';
 
 import '../../support/fake_system.dart';
 import '../../support/page_goldens.dart';
 import '../../support/taps.dart';
+import '../conversation/conversations.dart' show demoPicture, loadImages;
 import '../me/pages.dart';
 import 'pages.dart';
 
@@ -57,6 +61,7 @@ class _Busy with MockOpaque implements ReadOnlyArchive {
   Future<TransferTask> exportAgain({
     required String path,
     required String password,
+    required bool withFiles,
   }) => throw MockErrors.notFound;
 }
 
@@ -68,7 +73,7 @@ Future<MockReadOnlyArchive> _read(WidgetTester tester) async {
       conversations: 3,
       messages: 4821,
       messageKeys: 0,
-      files: 0,
+      files: 36,
       leftOut: 3,
       needsUpdate: false,
       unsent: 0,
@@ -97,17 +102,19 @@ MessageView _message(
   String text,
   DateTime sentAt, {
   MessageSender sender = _ada,
+  MessageContent? content,
 }) => MessageView(
   messageId: id,
   sender: sender,
   outgoing: false,
   sentAtMs: sentAt.millisecondsSinceEpoch,
-  content: MessageContent.text(text: text, mentions: const []),
+  content: content ?? MessageContent.text(text: text, mentions: const []),
   mentionsMe: false,
   actions: const [],
 );
 
-/// Opens the channel, and has something said there.
+/// Opens the channel, and has something said there. The backup has the picture,
+/// and not the file.
 Future<MockConversation> _openChannel(
   WidgetTester tester,
   MockReadOnlyArchive archive,
@@ -117,10 +124,44 @@ Future<MockConversation> _openChannel(
     ..receive(_message('1', '这个月读《边城》，周五晚上聊。', DateTime(2026, 6, 19, 21, 12)))
     ..receive(
       _message('2', '好的，我带书来', DateTime(2026, 6, 19, 21, 30), sender: _ben),
+    )
+    ..thumbnailBytes['3'] = demoPicture
+    ..mediaBytes['3'] = demoPicture
+    ..receive(
+      _message(
+        '3',
+        '',
+        DateTime(2026, 6, 19, 21, 31),
+        sender: _ben,
+        content: const MessageContent.image(
+          file: AttachmentInfo(state: AttachmentState.local()),
+          width: 480,
+          height: 360,
+        ),
+      ),
+    )
+    ..receive(
+      _message(
+        '4',
+        '',
+        DateTime(2026, 6, 19, 21, 40),
+        content: MessageContent.file(
+          file: AttachmentInfo(
+            name: '书单.pdf',
+            size: BigInt.from(482304),
+            state: const AttachmentState.gone(),
+          ),
+        ),
+      ),
     );
   await settle(tester);
+  await loadImages(tester);
   return channel;
 }
+
+/// How the app calls the conversation on the screen, among all of them.
+String _idOf(WidgetTester tester) =>
+    tester.widget<ConversationView>(find.byType(ConversationView)).id;
 
 void main() {
   setUpGoldens();
@@ -227,6 +268,74 @@ void main() {
     await tapOn(tester, key('export.done'));
     expect(find.byType(ExportBackupPage), findsNothing);
     expect(core.backupApi.transfers, hasLength(1));
+  });
+
+  testWidgets('goes without the pictures into a file that must be small', (
+    tester,
+  ) async {
+    final core = await showOn(tester, MockPhone(), const OpenBackupPage());
+    core.backupApi.lacksSpaceForFiles = true;
+    await _read(tester);
+    await tapOn(tester, key('archive.export'));
+    await typeNewPassword(tester, password);
+    await tapOn(tester, key('export.go'));
+    expect(find.text('这台手机放不下这份备份文件'), findsOneWidget);
+    // It does not go to a new phone of the user.
+    expect(find.textContaining('要换手机的话'), findsNothing);
+    await tapOn(tester, key('export.withoutFiles'));
+    await tapOn(tester, key('export.keep'));
+    expect(find.text('里面有 4821 条消息，来自 3 个聊天和频道。'), findsOneWidget);
+    expect(find.textContaining('图片、语音和文件这次没有写进去'), findsOneWidget);
+  });
+
+  testWidgets('shows the pictures that are in the file', (tester) async {
+    await showOn(tester, MockPhone(), const OpenBackupPage());
+    final channel = await _openChannel(tester, await _read(tester));
+    await tapOn(tester, key('message.image'));
+    await loadImages(tester);
+    expect(key('image.whole'), findsOneWidget);
+    await tapOn(tester, key('image.save'));
+    expect(channel.exported.keys, ['3']);
+    expect(key('image.forward'), findsNothing);
+    await goBack(tester);
+
+    // Somebody has changed it, or the storage has: it does not come again.
+    channel.mediaError = const UsirError(
+      kind: ErrorKind.internal,
+      code: 'USIR_ARCHIVE_FILE_DAMAGED',
+      message: 'not what was written there',
+    );
+    await tapOn(tester, key('message.image'));
+    expect(find.byType(MessageImagePage), findsOneWidget);
+    expect(find.text('备份文件在这一处坏了，读不出来。'), findsOneWidget);
+  });
+
+  // Whoever wrote the file chose the IDs in it, and can have taken those of
+  // messages in the account.
+  testWidgets('keeps its pictures out of the account', (tester) async {
+    final cache = PaintingBinding.instance.imageCache..clear();
+    addTearDown(cache.clear);
+    await showOn(tester, MockPhone(), const OpenBackupPage());
+    final channel = await _openChannel(tester, await _read(tester));
+    expect(key('message.image'), findsOneWidget);
+    bool isKept(String conversationId) => cache.containsKey(
+      Thumbnail(
+        conversation: channel,
+        conversationId: conversationId,
+        messageId: '3',
+      ),
+    );
+    final id = _idOf(tester);
+    expect((isKept(id), isKept('channel-general')), (true, false));
+
+    // Nor does it show in another archive.
+    for (var page = 0; page < 3; page++) {
+      await goBack(tester);
+    }
+    final other = await _read(tester);
+    await tapOn(tester, key('archive.channel-general'));
+    expect(other.opened, isNotEmpty);
+    expect(_idOf(tester), isNot(id));
   });
 
   testWidgets('is stopped or fails while it opens', (tester) async {
