@@ -2,13 +2,15 @@
 
 // The scenarios of the communities on the mock core. The same ones run on real
 // servers: with two people (integration_test/two_people_test.dart), and with
-// an operator who closes one (integration_test/suspended_test.dart).
+// an operator who deletes a message in one and closes it
+// (integration_test/suspended_test.dart).
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:usir_app/core_api/demo/demo_directory.dart';
 import 'package:usir_app/core_api/generated/api/app.dart';
 import 'package:usir_app/core_api/generated/api/community.dart';
+import 'package:usir_app/core_api/generated/api/conversation.dart';
 import 'package:usir_app/core_api/generated/api/directory.dart';
 import 'package:usir_app/core_api/generated/api/reports.dart';
 import 'package:usir_app/core_api/mock/mock_communities.dart';
@@ -19,6 +21,7 @@ import 'package:usir_app/core_api/mock/mock_usir_app.dart';
 import 'package:usir_app/shell/usir_shell.dart';
 
 import '../../scenarios/communities.dart';
+import '../../scenarios/messages.dart';
 import '../../scenarios/private_chats.dart';
 import '../../support/clipboard.dart';
 import '../messages/pages.dart' show knowPeer;
@@ -85,6 +88,26 @@ void main() {
     await joinByLink(tester, name: name, asksFirst: true);
     await takeNickname(tester, nickname: '小本');
     await findMember(tester, nickname: '小本');
+  });
+
+  testWidgets('somebody reads why their message was deleted', (tester) async {
+    const reason = ReportReason.scam;
+    const message = '这个二维码收了押金就不见了。\n要申诉就写信给我。';
+    const advert = '扫码付定金';
+    final owner = MockUsirApp(phone: MockPhone.regular());
+    await _show(tester, owner);
+    await makeCommunity(tester, name: '周末爬山', mode: JoinMode.open);
+    await writeMessage(tester, advert);
+    final made = owner.communitiesApi.communities.single;
+    final channels = (await _community(owner, made.communityId)).channels;
+    final sent = channels['general']!.items.single as TimelineItem_Message;
+    channels['general']!.deleteByOperator(
+      sent.message.messageId,
+      reason: reason,
+      message: message,
+    );
+    await readWhyDeleted(tester, reason: reason, message: message);
+    expect(find.text(advert), findsNothing);
   });
 
   testWidgets('somebody reads why their community is being closed', (

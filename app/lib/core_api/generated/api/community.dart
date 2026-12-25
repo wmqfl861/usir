@@ -132,6 +132,11 @@ abstract class Community implements RustOpaqueInterface {
   /// The group files: the whole list first, then every change. Never
   /// fails. What is known of it besides the files is in
   /// [`Self::group_files_state`].
+  ///
+  /// What is left of a file of this account stays in the list when the
+  /// operator of the community's server deleted it
+  /// (`RecalledBy::Operator`), so that the user can ask why
+  /// (`Conversation::deletion`).
   Stream<List<GroupFileListDiff>> groupFiles();
 
   /// Whether the list of group files is complete, and how much space is

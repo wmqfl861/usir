@@ -9,8 +9,9 @@ import 'dart:io';
 /// The first of its two servers.
 const devServer = 'hs1.usir.test';
 
-/// Where that one answers its operator on this machine.
-const _console = 'http://127.0.0.1:8008/_usir/admin/v1';
+/// Where that one answers on this machine, and there its operator.
+const _home = 'http://127.0.0.1:8008';
+const _console = '$_home/_usir/admin/v1';
 
 /// Where its mail ends up (Mailpit).
 const _inbox = 'http://127.0.0.1:8025/api/v1';
@@ -88,6 +89,85 @@ Future<void> suspend(
 Future<void> endSuspension(String userId) =>
     _operate('DELETE', _suspensionOf(userId));
 
+/// Somebody new comes into the community [communityId], which anybody can join
+/// and where nothing is encrypted, and reports the message there that says
+/// [text]. The operator deletes it, which gives the same to whoever wrote it.
+Future<void> deleteMessage(
+  String communityId,
+  String text, {
+  required String reason,
+  required String message,
+}) async {
+  final space = _spaceOf(communityId);
+  final somebody = 'witness${DateTime.now().millisecondsSinceEpoch}';
+  final login = await _ask('POST', '$_home/_usir/client/v1/auth/dev/login', {
+    'v': 1,
+    'localpart': somebody,
+  });
+  final session = await _ask('POST', '$_home/_matrix/client/v3/login', {
+    'type': 'm.login.token',
+    'token': login['login_token'],
+  });
+  final headers = {
+    HttpHeaders.authorizationHeader: 'Bearer ${session['access_token']}',
+  };
+  String of(String room) => Uri.encodeComponent(room);
+  Future<Map<String, Object?>> ask(
+    String method,
+    String path, [
+    Object? body,
+  ]) => _ask(method, '$_home$path', body, headers);
+
+  await ask('POST', '/_matrix/client/v3/join/${of(space)}', const {});
+  final inside = await ask(
+    'GET',
+    '/_matrix/client/v1/rooms/${of(space)}/hierarchy',
+  );
+  final rooms = [
+    for (final room in inside['rooms']! as List<Object?>)
+      (room! as Map<String, Object?>)['room_id']! as String,
+  ]..remove(space);
+  for (final room in rooms) {
+    await ask('POST', '/_matrix/client/v3/join/${of(room)}', const {});
+  }
+
+  // It may still be on its way.
+  final waiting = Stopwatch()..start();
+  while (waiting.elapsed < const Duration(seconds: 60)) {
+    for (final room in rooms) {
+      final path = '/_matrix/client/v3/rooms/${of(room)}/messages?dir=b';
+      final page = await ask('GET', path);
+      for (final event in page['chunk']! as List<Object?>) {
+        final {'event_id': id, 'content': content} =
+            event! as Map<String, Object?>;
+        if ((content! as Map<String, Object?>)['body'] != text) continue;
+        final report = await ask('POST', '/_usir/client/v1/reports', {
+          'v': 1,
+          'target': {
+            'kind': 'community',
+            'community': {'server_name': devServer, 'space_id': space},
+          },
+          'reason': reason,
+          'evidence': [
+            {
+              'type': 'room',
+              'room_id': room,
+              'event_ids': [id],
+            },
+          ],
+        });
+        return _operate('POST', 'reports/${report['report_id']}/deletions', {
+          'v': 1,
+          'event_ids': [id],
+          'told': {'reason': reason, 'message': message},
+        });
+      }
+    }
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+  }
+  throw StateError('no such message has come');
+}
+
 /// The operator closes the community [communityId], which gives the same to
 /// its owner.
 Future<void> closeCommunity(
@@ -106,27 +186,41 @@ Future<void> endClosing(String communityId) =>
 String _suspensionOf(String userId) =>
     'accounts/${Uri.encodeComponent(userId)}/suspension';
 
-/// The console knows a community by the ID of its space, with which that of the
-/// app ends (`CommunityRef` of core/usir-types).
-String _closureOf(String communityId) {
-  final space = communityId.substring(communityId.indexOf('/') + 1);
-  return 'communities/${Uri.encodeComponent(space)}/closure';
+/// The ID of a community's space, with which that of the app ends
+/// (`CommunityRef` of core/usir-types).
+String _spaceOf(String communityId) =>
+    communityId.substring(communityId.indexOf('/') + 1);
+
+/// The console knows a community by its space.
+String _closureOf(String communityId) =>
+    'communities/${Uri.encodeComponent(_spaceOf(communityId))}/closure';
+
+Future<void> _operate(String method, String path, [Object? body]) {
+  final session = Platform.environment['USIR_DEV_OPERATOR'];
+  return _ask(method, '$_console/$path', body, {
+    HttpHeaders.cookieHeader: 'usir_admin_session=$session',
+  });
 }
 
-Future<void> _operate(String method, String path, [Object? body]) async {
+/// What the server answers at [url], if it does what it is asked to.
+Future<Map<String, Object?>> _ask(
+  String method,
+  String url, [
+  Object? body,
+  Map<String, String> headers = const {},
+]) async {
   final client = HttpClient();
   try {
-    final request = await client.openUrl(method, Uri.parse('$_console/$path'));
-    final session = Platform.environment['USIR_DEV_OPERATOR'];
-    request.headers
-      ..set(HttpHeaders.cookieHeader, 'usir_admin_session=$session')
-      ..contentType = ContentType.json;
+    final request = await client.openUrl(method, Uri.parse(url));
+    headers.forEach(request.headers.set);
+    request.headers.contentType = ContentType.json;
     if (body != null) request.write(jsonEncode(body));
     final answer = await request.close();
-    await answer.drain<void>();
+    final said = await answer.transform(utf8.decoder).join();
     if (answer.statusCode != HttpStatus.ok) {
-      throw StateError('the console answers ${answer.statusCode}');
+      throw StateError('$method $url: the server says ${answer.statusCode}');
     }
+    return jsonDecode(said) as Map<String, Object?>;
   } finally {
     client.close(force: true);
   }
