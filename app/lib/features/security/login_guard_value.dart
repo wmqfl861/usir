@@ -12,7 +12,8 @@ import 'l10n/security_localizations.dart';
 
 /// Builds on how the account logs in, and on its login passphrase as the
 /// server has it now. The server tells no phone when that changes, so this
-/// asks once, and again when a page changed it ([LoginGuardState.reload]).
+/// asks once, and again when a page may have changed it
+/// ([LoginGuardState.reload]).
 class LoginGuardValue extends StatefulWidget {
   const LoginGuardValue({super.key, required this.builder});
 
@@ -40,11 +41,12 @@ class LoginGuardState extends State<LoginGuardValue> {
   /// Why [guard] is not there; null while it is on its way.
   UsirError? get error => _load.error;
 
-  /// Asks again; does nothing once the page is gone.
-  Future<void> reload() async {
+  /// Asks again; does nothing once the page is gone. What is known goes away
+  /// until the server has said, or with [quietly] stays until then.
+  Future<void> reload({bool quietly = false}) async {
     if (!mounted) return;
     final auth = CoreScope.of(context).auth();
-    setState(() => _guard = null);
+    if (!quietly) setState(() => _guard = null);
     await _load.run(() async {
       final login = _login ?? await auth.loginIdentity();
       if (!mounted) return;

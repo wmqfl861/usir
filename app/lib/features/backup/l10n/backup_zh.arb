@@ -291,7 +291,7 @@
   "@backupNoSpace": {
     "description": "Title of the notice on the page that exports: the pictures and files of the messages would go into the file, too, and there is no space for them"
   },
-  "backupNoSpaceText": "图片、语音和文件也要写进去，很占地方。腾出一些地方再导出，或者这一次不带它们。",
+  "backupNoSpaceText": "图片、语音和文件也要写进去，很占地方。腾出一些地方再导出，或者这一次不带它们。\n\n要换手机的话，把两台手机放在一起直接传，不占这台手机的地方。",
   "@backupNoSpaceText": {
     "description": "Below backupNoSpace"
   },
@@ -303,7 +303,7 @@
   "@backupSavedWithoutFiles": {
     "description": "Notice after the user has exported without the pictures and files (backupWithoutFiles)"
   },
-  "backupSavedLeftOut": "有 {count} 条读不出来，没有写进去。别的都在。",
+  "backupSavedLeftOut": "有 {count} 处读不出来，没有写进去。别的都在。",
   "@backupSavedLeftOut": {
     "description": "Notice: some messages could not be written to the file",
     "placeholders": {
@@ -439,7 +439,7 @@
       }
     }
   },
-  "backupImportedLeftOut": "有 {count} 条读不出来，没有导入。别的都在。",
+  "backupImportedLeftOut": "有 {count} 处读不出来，没有导入。别的都在。",
   "@backupImportedLeftOut": {
     "description": "Notice: some of the file could not be read",
     "placeholders": {
@@ -501,7 +501,7 @@
   "@backupArchivePart": {
     "description": "Notice above the list of an archive: only the good part of a damaged file is in it"
   },
-  "backupArchiveLeftOut": "有 {count} 条读不出来，这里没有。",
+  "backupArchiveLeftOut": "有 {count} 处读不出来，这里没有。",
   "@backupArchiveLeftOut": {
     "description": "Notice above the list of an archive: some of the file could not be read",
     "placeholders": {
@@ -590,6 +590,52 @@
   "backupErrorImportFull": "这台手机的存储空间不够了。已经导入的会留着：腾出一些地方，再导入一次，就接着补上缺的。",
   "@backupErrorImportFull": {
     "description": "Error: the phone ran out of storage while a file was being imported"
+  },
+  "backupFilesLeft": "消息都在这台手机上了",
+  "@backupFilesLeft": {
+    "description": "Heading at the end of an import, from a file or from the old phone, that brought all messages but not all of their pictures, voice messages and files"
+  },
+  "backupFilesLeftIntro": "图片、语音和文件还缺一些{why, select, noSpace{：这台手机放不下} interrupted{：连接断了} other{}}。",
+  "@backupFilesLeftIntro": {
+    "description": "Below backupFilesLeft; why is \"noSpace\", \"interrupted\" or something else, when the user stopped it",
+    "placeholders": {
+      "why": {
+        "type": "String"
+      }
+    }
+  },
+  "backupFilesLeftMissing": "还缺",
+  "@backupFilesLeftMissing": {
+    "description": "Name of the row that says how much is missing, above backupFilesLeftSize"
+  },
+  "backupFilesLeftSize": "大约 {size}",
+  "@backupFilesLeftSize": {
+    "description": "How much is missing, such as \"3.2 GB\"",
+    "placeholders": {
+      "size": {
+        "type": "String"
+      }
+    }
+  },
+  "backupFilesLeftText": "{why, select, noSpace{腾出一些地方再试一次} other{再试一次}}，只补还缺的。也可以就这样继续：缺的都还在{from, select, file{这个文件里，先不要删掉它} other{旧手机上，先不要清空它}}。",
+  "@backupFilesLeftText": {
+    "description": "Notice below backupFilesLeftIntro: what the user can do, and where the rest is; why is as in backupFilesLeftIntro, and from is \"file\" or \"phone\"",
+    "placeholders": {
+      "why": {
+        "type": "String"
+      },
+      "from": {
+        "type": "String"
+      }
+    }
+  },
+  "backupFilesLeftAgain": "再试一次",
+  "@backupFilesLeftAgain": {
+    "description": "Button that brings what is missing"
+  },
+  "backupFilesLeftGo": "就这样继续",
+  "@backupFilesLeftGo": {
+    "description": "Button that leaves it at that: the user goes on without the missing files"
   },
   "backupArchiveFileName": "U社存档 {date}.usir",
   "@backupArchiveFileName": {

@@ -306,6 +306,18 @@ abstract class MovingLocalizations {
   /// **'服务器到期就删，私聊往往只留几天。'**
   String get movingRestoreOldText;
 
+  /// In that list: proof of who wrote a message
+  ///
+  /// In zh, this message translates to:
+  /// **'每条消息是谁写的'**
+  String get movingRestoreWho;
+
+  /// Below movingRestoreWho. The chats say so with conversationHandedOver
+  ///
+  /// In zh, this message translates to:
+  /// **'服务器给回来的消息，App 核实不了是谁写的，会话里会写明。旧手机直接传的和备份文件里的，才核实得了。'**
+  String get movingRestoreWhoText;
+
   /// In that list: which contacts the user has checked in person
   ///
   /// In zh, this message translates to:
@@ -858,10 +870,16 @@ abstract class MovingLocalizations {
   /// **'接着在新手机上点“{button}”，这台手机就会退出登录。这里的聊天记录还留着，只能看。'**
   String movingAllSentText(String button);
 
+  /// Line at the top of every page of the old phone from then on, until the new one has the account; a tap opens more about it. button is movingStart, as it stands on the new phone
+  ///
+  /// In zh, this message translates to:
+  /// **'都传过去了，去新手机上点“{button}”'**
+  String movingAllSentStrip(String button);
+
   /// Notice when it is done: this many entries could not be read
   ///
   /// In zh, this message translates to:
-  /// **'有 {count} 条读不出来，没有传。别的都在。'**
+  /// **'有 {count} 处读不出来，没有传。别的都在。'**
   String movingLeftOut(int count);
 
   /// Title of a notice on the new phone when it is done

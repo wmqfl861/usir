@@ -264,6 +264,12 @@ abstract class CommonLocalizations {
   /// **'等了太久没有结果。请再试一次。'**
   String get commonErrorTimeout;
 
+  /// Error: this phone sends and receives nothing for now, and what needs the server cannot be done: messages are coming in or going to a new phone, everything is on that phone and it has not started to use the account yet, or the app has just logged in anew.
+  ///
+  /// In zh, this message translates to:
+  /// **'这台手机暂时不收发消息，所以现在做不了。要是聊天记录已经传到新手机，请去那边做；不然就过一会儿再试。'**
+  String get commonErrorResting;
+
   /// Error: a bug. The placeholder is the error code, for a report to the developers.
   ///
   /// In zh, this message translates to:

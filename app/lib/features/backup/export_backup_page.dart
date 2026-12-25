@@ -56,8 +56,7 @@ class _ExportBackupPageState extends State<ExportBackupPage> {
   /// What is in it.
   TransferReport? _report;
 
-  /// Whether the pictures, voice messages and files go into it, or into the
-  /// one that could not be written.
+  /// Whether the pictures, voice messages and files go into it.
   bool _withFiles = true;
 
   /// Whether the user has it now.
@@ -252,9 +251,7 @@ class _ExportBackupPageState extends State<ExportBackupPage> {
           // The page has been away for as long as the task ran, and the user
           // sees its top first.
           if (_export.error case final error?)
-            if (!isAgain &&
-                _withFiles &&
-                error.code == CoreErrorCodes.archiveStorageFull)
+            if (error.code == BackupErrorCodes.filesDoNotFit)
               NoticeCard(
                 tone: Tone.danger,
                 title: texts.backupNoSpace,

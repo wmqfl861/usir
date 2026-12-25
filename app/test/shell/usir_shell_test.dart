@@ -24,10 +24,12 @@ import '../scenarios/google_sign_up.dart';
 import '../scenarios/key_sign_up.dart';
 import '../scenarios/log_out.dart';
 import '../scenarios/login_passphrase.dart';
+import '../scenarios/move_face_to_face.dart';
 import '../scenarios/replace_key.dart';
 import '../scenarios/see_own_account.dart';
 import '../scenarios/start_over.dart';
 import '../scenarios/three_tabs.dart';
+import '../scenarios/two_phones.dart';
 import '../support/core_harness.dart';
 import '../support/fake_system.dart';
 import '../support/mock_browser.dart';
@@ -139,14 +141,15 @@ void main() {
     await googleSignUp(tester, core, browser: mockBrowser(core));
     final password = await startOver(tester);
     final other = secondPhone(core);
-    await bringKeysOver(
+    final phones = TwoPhones(
       tester,
-      core: core,
-      browser: mockBrowser(core),
+      first: core,
+      firstSystem: mockBrowser(core),
       other: other,
-      otherBrowser: mockBrowser(other),
-      password: password,
+      otherSystem: mockBrowser(other),
     );
+    await bringKeysOver(tester, phones, password: password);
+    await moveFaceToFace(tester, phones);
     await deleteGoogleAccount(tester);
   });
 

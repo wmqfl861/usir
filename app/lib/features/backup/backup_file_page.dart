@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core_api/generated/api/app.dart';
 import '../../core_api/generated/api/backup.dart';
+import '../../core_api/generated/api/task.dart';
 import '../../core_api/session.dart';
 import '../../design/design.dart';
 import '../../shell/core_values.dart';
@@ -15,6 +16,7 @@ import '../keys/key_file_log_in_page.dart';
 import '../keys/l10n/keys_localizations.dart';
 import 'archive_page.dart';
 import 'backup_texts.dart';
+import 'files_left_page.dart';
 import 'l10n/backup_localizations.dart';
 import 'open_file_page.dart';
 import 'opened_backup.dart';
@@ -73,6 +75,12 @@ class _BackupFilePageState extends State<BackupFilePage> {
   /// Whether the user has stopped that.
   bool _isStopped = false;
 
+  /// How far it was when that was last heard of.
+  TaskProgress? _last;
+
+  /// Whether every message came over, but not every picture and file.
+  bool _lacksFiles = false;
+
   @override
   void initState() {
     super.initState();
@@ -111,21 +119,27 @@ class _BackupFilePageState extends State<BackupFilePage> {
 
   Future<void> _take({required bool acceptDamaged}) async {
     TransferReport? report;
+    _last = null;
     final isDone = await _import.run(() async {
       final task = await widget.backup.file.importIntoAccount(
         acceptDamaged: acceptDamaged,
       );
       report = await _import.follow(
         task.wait(),
-        progress: task.progress(),
+        progress: task.progress().map((progress) => _last = progress),
         stop: task.cancel,
       );
     });
     if (!mounted) return;
+    final error = _import.error;
     setState(() {
       _report = report;
       _isPart = acceptDamaged;
-      _isStopped = !isDone && _import.error == null;
+      _lacksFiles =
+          !isDone &&
+          (error?.code == BackupErrorCodes.filesDoNotFit ||
+              (_last?.hasMessages ?? false));
+      _isStopped = !isDone && error == null;
     });
   }
 
@@ -165,6 +179,12 @@ class _BackupFilePageState extends State<BackupFilePage> {
           }
           final info = widget.backup.file.info();
           return switch (_report) {
+            null when _lacksFiles => FilesLeftPage(
+              isFromFile: true,
+              error: _import.error,
+              missing: _last?.missing,
+              onAgain: _onImport,
+            ),
             null => _file(context, info, session),
             final report => _Imported(report: report, isPart: _isPart),
           };
@@ -220,11 +240,9 @@ class _BackupFilePageState extends State<BackupFilePage> {
           ErrorNotice(
             error: error,
             // What came over before that stays.
-            text: switch (_import.error?.code) {
-              CoreErrorCodes.archiveStorageFull ||
-              BackupErrorCodes.filesDoNotFit => texts.backupErrorImportFull,
-              _ => backupErrorText(context, error),
-            },
+            text: _import.error?.code == CoreErrorCodes.archiveStorageFull
+                ? texts.backupErrorImportFull
+                : backupErrorText(context, error),
           ),
         Section(
           footer: canImport ? texts.backupImportText : null,
@@ -329,40 +347,43 @@ class _Imported extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final texts = BackupLocalizations.of(context);
-    return StepPage(
-      heading: texts.backupImported,
-      intro: texts.backupImportedCount(
-        report.messages,
-        report.conversations,
-        report.files,
-      ),
-      actions: [
-        UsirButton(
-          key: const Key('backup.done'),
-          label: CommonLocalizations.of(context).commonDone,
-          onPressed: () => closePage(context, true),
+    return PageResult(
+      result: true,
+      child: StepPage(
+        heading: texts.backupImported,
+        intro: texts.backupImportedCount(
+          report.messages,
+          report.conversations,
+          report.files,
         ),
-      ],
-      children: [
-        if (isPart)
-          NoticeCard(tone: Tone.warning, text: texts.backupImportedPart),
-        if (report.leftOut > 0)
-          NoticeCard(
-            tone: Tone.warning,
-            text: texts.backupImportedLeftOut(report.leftOut),
+        actions: [
+          UsirButton(
+            key: const Key('backup.done'),
+            label: CommonLocalizations.of(context).commonDone,
+            onPressed: () => closePage(context, true),
           ),
-        if (report.needsUpdate)
-          NoticeCard(
-            tone: Tone.warning,
-            title: texts.backupImportedUpdate,
-            text: texts.backupImportedUpdateText,
-          ),
-        if (report.unsent > 0)
-          NoticeCard(
-            title: texts.backupImportedUnsent(report.unsent),
-            text: texts.backupImportedUnsentText,
-          ),
-      ],
+        ],
+        children: [
+          if (isPart)
+            NoticeCard(tone: Tone.warning, text: texts.backupImportedPart),
+          if (report.leftOut > 0)
+            NoticeCard(
+              tone: Tone.warning,
+              text: texts.backupImportedLeftOut(report.leftOut),
+            ),
+          if (report.needsUpdate)
+            NoticeCard(
+              tone: Tone.warning,
+              title: texts.backupImportedUpdate,
+              text: texts.backupImportedUpdateText,
+            ),
+          if (report.unsent > 0)
+            NoticeCard(
+              title: texts.backupImportedUnsent(report.unsent),
+              text: texts.backupImportedUnsentText,
+            ),
+        ],
+      ),
     );
   }
 }

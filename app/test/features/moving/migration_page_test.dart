@@ -21,6 +21,7 @@ import 'package:usir_app/features/moving/migration_errors.dart';
 import 'package:usir_app/features/moving/migration_page.dart';
 import 'package:usir_app/shell/core_scope.dart';
 import 'package:usir_app/shell/navigation.dart';
+import 'package:usir_app/shell/user_action.dart';
 
 import '../../support/fake_system.dart';
 import '../../support/opened_page.dart';
@@ -41,11 +42,12 @@ const _interrupted = UsirError(
   message: 'the other phone is gone',
 );
 
-TaskProgress _progress(int megabytes) => TaskProgress(
-  done: BigInt.from(megabytes * 1000000),
-  total: BigInt.from(1200000000),
-  stage: 'messages',
-);
+TaskProgress _progress(int megabytes, {String stage = 'messages'}) =>
+    TaskProgress(
+      done: BigInt.from(megabytes * 1000000),
+      total: BigInt.from(1200000000),
+      stage: stage,
+    );
 
 /// The page on the new phone, or on the old one after scanning [codeOfPhone].
 class _Page extends StatelessWidget {
@@ -135,6 +137,13 @@ void main() {
         noMessageKeys: false,
       ),
     ),
+  );
+  picture(
+    'migration_files_left',
+    isNewPhone: true,
+    then: (migration) => migration
+      ..report(_progress(450, stage: 'files'))
+      ..finish(error: _interrupted),
   );
   picture(
     'migration_sent',
@@ -309,19 +318,76 @@ void main() {
 
     testWidgets('has no space for everything', (tester) async {
       await open(tester, isNewPhone: true);
-      // There is none for the messages, and then none for the files.
-      for (final error in [
-        MockErrors.storageFull,
-        MockBackupErrors.filesDoNotFit,
+      await then(tester, (migration) => migration.report(_progress(450)));
+      await then(
+        tester,
+        (migration) => migration.finish(error: MockErrors.storageFull),
+      );
+      expect(find.text('这台手机放不下了'), findsOneWidget);
+      expect(find.textContaining('已经过来的会留着'), findsOneWidget);
+      expect(find.textContaining('什么也没有保存'), findsNothing);
+      await tapOn(tester, _again);
+      expect(key('migration.code'), findsOneWidget);
+    });
+
+    testWidgets('has every message, and no space for the pictures', (
+      tester,
+    ) async {
+      await open(tester, isNewPhone: true);
+      // The first of them did not fit any more.
+      await then(tester, (migration) => migration.report(_progress(450)));
+      await then(
+        tester,
+        (migration) => migration.finish(error: MockBackupErrors.filesDoNotFit),
+      );
+      expect(find.text('消息都在这台手机上了'), findsOneWidget);
+      expect(find.textContaining('这台手机放不下'), findsOneWidget);
+      expect(find.textContaining('腾出一些地方再试一次'), findsOneWidget);
+      expect(find.textContaining('都还在旧手机上'), findsOneWidget);
+      await tapOn(tester, key('filesLeft.again'));
+      expect(key('migration.code'), findsOneWidget);
+      // The messages stay, however this one goes.
+      await goBack(tester);
+      expect(closedWith, [true]);
+    });
+
+    testWidgets('has every message when only pictures are missing', (
+      tester,
+    ) async {
+      for (final (error, why) in const [
+        (_interrupted, '图片、语音和文件还缺一些：连接断了。'),
+        (MockErrors.cancelled, '图片、语音和文件还缺一些。'),
+        (UserAction.unexpected, '图片、语音和文件还缺一些。'),
       ]) {
-        await then(tester, (migration) => migration.report(_progress(450)));
+        await open(tester, isNewPhone: true);
+        await then(
+          tester,
+          (migration) => migration
+            ..report(_progress(450))
+            ..report(_progress(1100, stage: 'files')),
+        );
         await then(tester, (migration) => migration.finish(error: error));
-        expect(find.text('这台手机放不下了'), findsOneWidget);
-        expect(find.textContaining('已经过来的会留着'), findsOneWidget);
-        expect(find.textContaining('什么也没有保存'), findsNothing);
-        await tapOn(tester, _again);
-        expect(key('migration.code'), findsOneWidget);
+        expect(find.text('消息都在这台手机上了'), findsOneWidget);
+        expect(find.text(why), findsOneWidget);
+        expect(find.text('大约 95.4 MB'), findsOneWidget);
+        expect(
+          find.byType(ErrorNotice),
+          error == UserAction.unexpected ? findsOneWidget : findsNothing,
+        );
+        await tapOn(tester, key('filesLeft.go'));
+        expect(closedWith, [true]);
+        closedWith.clear();
       }
+    });
+
+    testWidgets('is through with it whichever way the user leaves', (
+      tester,
+    ) async {
+      await open(tester, isNewPhone: true);
+      await then(tester, (migration) => migration.finish());
+      expect(find.text('都过来了'), findsOneWidget);
+      await goBack(tester);
+      expect(closedWith, [true]);
     });
 
     testWidgets('can be stopped half way', (tester) async {
@@ -373,7 +439,7 @@ void main() {
       );
       expect(find.textContaining('20 条消息'), findsOneWidget);
       expect(find.textContaining('还有 5 个图片、语音和文件'), findsOneWidget);
-      expect(find.textContaining('有 7 条读不出来'), findsOneWidget);
+      expect(find.textContaining('有 7 处读不出来'), findsOneWidget);
       expect(find.textContaining('有 1 条消息还没发出去'), findsOneWidget);
       expect(find.textContaining('更新这台手机上的 App'), findsNothing);
     });

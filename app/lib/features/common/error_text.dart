@@ -13,6 +13,10 @@ abstract final class CoreErrorCodes {
   /// The operation did not finish in time.
   static const timeout = 'USIR_CLIENT_TIMEOUT';
 
+  /// Nothing goes to the server or comes from it for now: messages move from
+  /// phone to phone or come in from a file, or the account starts anew.
+  static const closed = 'USIR_CLIENT_CLOSED';
+
   /// The operator of the user's server has suspended the account.
   static const suspended = 'M_USER_SUSPENDED';
 
@@ -67,6 +71,8 @@ String errorText(BuildContext context, UsirError error) {
   switch (error.code) {
     case CoreErrorCodes.timeout:
       return texts.commonErrorTimeout;
+    case CoreErrorCodes.closed:
+      return texts.commonErrorResting;
     case CoreErrorCodes.suspended:
       return texts.commonErrorSuspended;
     case CoreErrorCodes.archiveKeyMissing:

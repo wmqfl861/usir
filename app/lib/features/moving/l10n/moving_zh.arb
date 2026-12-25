@@ -150,6 +150,14 @@
   "@movingRestoreOldText": {
     "description": "Below movingRestoreOld"
   },
+  "movingRestoreWho": "每条消息是谁写的",
+  "@movingRestoreWho": {
+    "description": "In that list: proof of who wrote a message"
+  },
+  "movingRestoreWhoText": "服务器给回来的消息，App 核实不了是谁写的，会话里会写明。旧手机直接传的和备份文件里的，才核实得了。",
+  "@movingRestoreWhoText": {
+    "description": "Below movingRestoreWho. The chats say so with conversationHandedOver"
+  },
   "movingRestoreContacts": "当面核对过谁",
   "@movingRestoreContacts": {
     "description": "In that list: which contacts the user has checked in person"
@@ -585,7 +593,16 @@
       }
     }
   },
-  "movingLeftOut": "有 {count} 条读不出来，没有传。别的都在。",
+  "movingAllSentStrip": "都传过去了，去新手机上点“{button}”",
+  "@movingAllSentStrip": {
+    "description": "Line at the top of every page of the old phone from then on, until the new one has the account; a tap opens more about it. button is movingStart, as it stands on the new phone",
+    "placeholders": {
+      "button": {
+        "type": "String"
+      }
+    }
+  },
+  "movingLeftOut": "有 {count} 处读不出来，没有传。别的都在。",
   "@movingLeftOut": {
     "description": "Notice when it is done: this many entries could not be read",
     "placeholders": {
