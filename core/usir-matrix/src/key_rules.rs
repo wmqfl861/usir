@@ -450,7 +450,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::sync::Arc;
 
     use matrix_sdk::ruma::api::client::keys::get_keys;
@@ -592,30 +592,30 @@ mod tests {
         MemoryStore::new().into_crypto_store()
     }
 
-    fn raw<T>(json: &Value) -> Raw<T> {
+    pub(crate) fn raw<T>(json: &Value) -> Raw<T> {
         Raw::new(json).expect("serializable").cast_unchecked()
     }
 
     /// A new device of `user` with a new cross-signing identity, as a keys
     /// query shows it to others.
-    struct Published {
+    pub(crate) struct Published {
         device_id: OwnedDeviceId,
-        master: Value,
-        self_signing: Value,
+        pub(crate) master: Value,
+        pub(crate) self_signing: Value,
         /// Signed by the device itself and by the self-signing key.
-        device: Value,
+        pub(crate) device: Value,
         /// The master key, unpadded base64.
-        master_key: String,
+        pub(crate) master_key: String,
     }
 
     impl Published {
-        fn key(&self) -> Curve25519PublicKey {
+        pub(crate) fn key(&self) -> Curve25519PublicKey {
             let key = &self.device["keys"][format!("curve25519:{}", self.device_id)];
             Curve25519PublicKey::from_base64(key.as_str().expect("the key it encrypts with")).unwrap()
         }
     }
 
-    async fn published(user: &UserId, device: &DeviceId) -> Published {
+    pub(crate) async fn published(user: &UserId, device: &DeviceId) -> Published {
         let machine = OlmMachine::new(user, device).await;
         let upload = machine
             .outgoing_requests()

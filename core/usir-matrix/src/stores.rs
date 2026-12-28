@@ -34,9 +34,10 @@
 //! - [`KeyRuleCryptoStore`] keeps the requests for the account's private keys
 //!   out of `get_unsent_secret_requests`, what the SDK is about to send, until
 //!   the other device can answer them ([`crate::verification`]);
-//! - [`KeyRuleCryptoStore`] tells of every room key that it has stored
-//!   ([`Arrivals`]), and notes the peers of direct chats whose devices it has
-//!   stored anew or deleted ([`KeyRules::take_changed_peers`]).
+//! - [`KeyRuleCryptoStore`] tells of every room key that it has stored, and
+//!   of those from an account whose identity it has stored ([`Arrivals`]). It
+//!   notes the peers of direct chats whose devices or identity it has stored
+//!   anew or deleted ([`KeyRules::take_changed_peers`]).
 //!
 //! The SDK upgrade checklists in `docs/adr/0008-key-recipient-rules.md`,
 //! `docs/adr/0009-history-key-bundles.md` and `docs/adr/0015-key-rotation.md`
@@ -68,8 +69,8 @@ use matrix_sdk_base::crypto::olm::{
     PrivateCrossSigningIdentity, SenderDataType,
 };
 use matrix_sdk_base::crypto::store::types::{
-    BackupKeys, Changes, DehydratedDeviceKey, DeviceChanges, PendingChanges, RoomKeyCounts, RoomKeyWithheldEntry,
-    RoomPendingKeyBundleDetails, RoomSettings, StoredRoomKeyBundleData, TrackedUser,
+    BackupKeys, Changes, DehydratedDeviceKey, DeviceChanges, IdentityChanges, PendingChanges, RoomKeyCounts,
+    RoomKeyWithheldEntry, RoomPendingKeyBundleDetails, RoomSettings, StoredRoomKeyBundleData, TrackedUser,
 };
 use matrix_sdk_base::crypto::store::{CryptoStore, CryptoStoreError, DynCryptoStore};
 use matrix_sdk_base::crypto::{Account, DeviceData, GossipRequest, SecretInfo, Session, UserIdentityData};
@@ -86,7 +87,7 @@ use crate::history::{self, History};
 use crate::key_rules::KeyRules;
 use crate::lists::Told;
 use crate::pause::RotationPause;
-use crate::room_keys::{self, Arrivals};
+use crate::room_keys::{self, Arrivals, Keys};
 use crate::verification::SecretRequests;
 
 /// The SDK's state store with `get_user_ids` narrowed by the key rules, and
@@ -501,18 +502,20 @@ impl KeyRuleCryptoStore {
         Ok(())
     }
 
-    /// The peers of direct chats who have other devices once `devices` is
-    /// saved, or devices that show something else: also that their identity
-    /// vouches for one now.
-    async fn changed_peers(&self, devices: &DeviceChanges) -> Result<BTreeSet<OwnedUserId>, CryptoStoreError> {
-        let DeviceChanges { new, changed, deleted } = devices;
+    /// The peers of direct chats who have other devices or another identity
+    /// once `changes` is saved, or devices that show something else: also that
+    /// their identity vouches for one now.
+    async fn changed_peers(&self, changes: &Changes) -> Result<BTreeSet<OwnedUserId>, CryptoStoreError> {
+        let DeviceChanges { new, changed, deleted } = &changes.devices;
         let mut others = BTreeSet::new();
-        if new.is_empty() && changed.is_empty() && deleted.is_empty() {
+        let mut users = new_identities(&changes.identities);
+        users.extend(new.iter().chain(deleted).map(DeviceData::user_id));
+        if users.is_empty() && changed.is_empty() {
             return Ok(others);
         }
         let peers = self.rules.peers();
-        let came_or_went = new.iter().chain(deleted).map(DeviceData::user_id);
-        others.extend(came_or_went.filter(|user| peers.contains(*user)).map(ToOwned::to_owned));
+        users.retain(|user| peers.contains(*user));
+        others.extend(users.into_iter().map(ToOwned::to_owned));
         for device in changed {
             let user = device.user_id();
             if !peers.contains(user) || others.contains(user) {
@@ -527,6 +530,53 @@ impl KeyRuleCryptoStore {
         }
         Ok(others)
     }
+
+    /// The room keys of which this device can say better whose they are once
+    /// `identities` is saved: those from devices that it knows already.
+    ///
+    /// matrix-sdk looks at the sender of a room key again, and then stores the
+    /// key once more, only when something about the device is new. A server can
+    /// show a device before the identity that vouches for it: Synapse does for
+    /// a moment after it has heard of an account of another server for the
+    /// first time.
+    async fn keys_with_new_identities(&self, identities: &IdentityChanges) -> Result<Keys, CryptoStoreError> {
+        let mut sender_keys = Vec::new();
+        for user in new_identities(identities) {
+            let devices = self.inner.get_user_devices(user).await?;
+            sender_keys.extend(devices.values().filter_map(DeviceData::curve25519_key));
+        }
+        let mut keys = Keys::new();
+        for sender_key in sender_keys {
+            for unsure in [SenderDataType::UnknownDevice, SenderDataType::DeviceInfo] {
+                let mut after = None;
+                loop {
+                    let sessions = self
+                        .inner
+                        .get_inbound_group_sessions_for_device_batch(sender_key, unsure, after, AT_ONCE)
+                        .await?;
+                    let Some(last) = sessions.last() else {
+                        break;
+                    };
+                    after = Some(last.session_id().to_owned());
+                    keys.extend(room_keys::names(&sessions));
+                }
+            }
+        }
+        Ok(keys)
+    }
+}
+
+/// How many sessions of a device are read at once.
+const AT_ONCE: usize = 50;
+
+/// Whose identity is new or another one once `identities` is saved.
+fn new_identities(identities: &IdentityChanges) -> Vec<&UserId> {
+    let IdentityChanges {
+        new,
+        changed,
+        unchanged: _,
+    } = identities;
+    new.iter().chain(changed).map(UserIdentityData::user_id).collect()
 }
 
 /// Those of `sessions` that are under their own ID.
@@ -579,7 +629,9 @@ impl CryptoStore for KeyRuleCryptoStore {
     /// after this save; a refused save therefore sends nothing, and the SDK
     /// discards that room key. Sessions from a key bundle and the room keys
     /// this device sends with count as used now. Backup keys that other
-    /// devices sent are left out while none may be taken.
+    /// devices sent are left out while none may be taken. Whoever wants to
+    /// hear of room keys hears of the new ones and of those whose sender this
+    /// device knows better now.
     async fn save_changes(&self, mut changes: Changes) -> Result<(), Self::Error> {
         self.rules
             .check_outbound(
@@ -595,12 +647,13 @@ impl CryptoStore for KeyRuleCryptoStore {
                 .secrets
                 .retain(|secret| secret.secret_name != SecretName::RecoveryKey);
         }
-        let stored = room_keys::names(&changes.inbound_group_sessions);
-        let peers = self.changed_peers(&changes.devices).await?;
+        let mut keys = room_keys::names(&changes.inbound_group_sessions);
+        keys.extend(self.keys_with_new_identities(&changes.identities).await?);
+        let peers = self.changed_peers(&changes).await?;
         let saving = self.handed_out.saving(&changes.inbound_group_sessions).await;
         self.inner.save_changes(changes).await?;
         drop(saving);
-        self.arrivals.tell(&stored);
+        self.arrivals.tell(&keys);
         self.rules.note_changed_peers(peers);
         self.note_used_now(&used_now).await
     }
@@ -920,20 +973,26 @@ impl CryptoStore for KeyRuleCryptoStore {
 
 #[cfg(test)]
 mod tests {
+    use futures::{FutureExt, StreamExt};
     use matrix_sdk::ruma::api::client::backup::add_backup_keys;
+    use matrix_sdk::ruma::api::client::keys::get_keys;
     use matrix_sdk::ruma::{device_id, owned_device_id, owned_room_id, owned_user_id, uint, user_id};
     use matrix_sdk_base::crypto::OlmMachineBuilder;
     use matrix_sdk_base::crypto::olm::{ExportedRoomKey, ForwarderData, KnownSenderData, SenderData};
     use matrix_sdk_base::crypto::store::types::{BackupDecryptionKey, SecretsInboxItem};
     use matrix_sdk_base::crypto::store::{IntoCryptoStore, MemoryStore};
-    use matrix_sdk_base::crypto::types::EventEncryptionAlgorithm;
+    use matrix_sdk_base::crypto::types::{DeviceKeys, EventEncryptionAlgorithm};
     use matrix_sdk_base::crypto::vodozemac::Ed25519SecretKey;
     use matrix_sdk_base::crypto::vodozemac::megolm::{GroupSession, SessionConfig};
+    use matrix_sdk_base::deserialized_responses::{VerificationLevel, VerificationState};
     use matrix_sdk_base::store::IntoStateStore;
     use usir_testkit::clock::ManualClock;
-    use usir_types::{Clock, Timestamp};
+    use usir_types::matrix::KeyRule;
+    use usir_types::{Clock, MasterKey, Timestamp};
 
     use super::*;
+    use crate::key_rules::Recipients;
+    use crate::key_rules::tests::{Published, published, raw};
 
     /// A session of `room` as it comes in a key bundle (MSC4268): with the
     /// forwarder's data.
@@ -970,6 +1029,107 @@ mod tests {
             secret_requests: Arc::default(),
             arrivals: Arc::default(),
         }
+    }
+
+    /// A new session of `room` whose room key `phone` has sent.
+    fn session_of(phone: &Published, room: &RoomId, sender: SenderData) -> InboundGroupSession {
+        let keys: DeviceKeys = serde_json::from_value(phone.device.clone()).expect("the keys of a device");
+        InboundGroupSession::new(
+            phone.key(),
+            keys.ed25519_key().expect("the key it signs with"),
+            room,
+            &GroupSession::new(SessionConfig::version_1()).session_key(),
+            sender,
+            None,
+            EventEncryptionAlgorithm::MegolmV1AesSha2,
+            None,
+            false,
+        )
+        .expect("a session")
+    }
+
+    /// A server can show a device without the identity that vouches for it:
+    /// Synapse does for a moment after it has heard of an account of another
+    /// server for the first time. When the identity comes, nothing is new
+    /// about the device, and then matrix-sdk does not look again at whose the
+    /// room keys from there are.
+    #[test]
+    fn a_new_identity_says_whose_the_keys_from_its_devices_are() {
+        usir_testkit::block_on(async {
+            let inner = MemoryStore::new().into_crypto_store();
+            let store = store_on(&inner, Arc::new(History::new(None)), Arc::default());
+            let (rules, arrivals) = (Arc::clone(&store.rules), Arc::clone(&store.arrivals));
+            let store = store.into_crypto_store();
+            let alice = OlmMachineBuilder::new(user_id!("@alice:hs1.usir.test"), device_id!("PHONE"))
+                .with_crypto_store(Arc::clone(&store))
+                .build()
+                .await
+                .unwrap();
+            let bob = user_id!("@bob:hs2.usir.test");
+            let phone = published(bob, device_id!("BOBPHONE")).await;
+            let shows = async |has_identity: bool| {
+                let (request, _) = alice.query_keys_for_users([bob]);
+                let mut answer = get_keys::v3::Response::new();
+                let devices = [(owned_device_id!("BOBPHONE"), raw(&phone.device))].into();
+                answer.device_keys.insert(bob.to_owned(), devices);
+                if has_identity {
+                    answer.master_keys.insert(bob.to_owned(), raw(&phone.master));
+                    let self_signing = raw(&phone.self_signing);
+                    answer.self_signing_keys.insert(bob.to_owned(), self_signing);
+                }
+                alice.mark_request_as_sent(&request, &answer).await.unwrap();
+            };
+            let chat = KeyRule::Direct {
+                peer: usir_types::UserId::new(bob.as_str()),
+                master_key: MasterKey::new(&phone.master_key),
+            };
+            let recipients = Recipients::Peer {
+                peer: bob.to_owned(),
+                master_key: phone.master_key.clone(),
+            };
+            rules.set(owned_room_id!("!chat:hs1.usir.test"), chat, Some(recipients));
+            shows(false).await;
+            assert_eq!(rules.take_changed_peers(), [bob.to_owned()].into());
+
+            let room = owned_room_id!("!room:hs1.usir.test");
+            let mut senders = vec![SenderData::unknown(); 120];
+            let keys = serde_json::from_value(phone.device.clone()).unwrap();
+            senders.push(SenderData::device_info(keys));
+            let sessions = senders.into_iter().map(|sender| session_of(&phone, &room, sender));
+            let sessions: Vec<_> = sessions.collect();
+            let carols = published(user_id!("@carol:hs2.usir.test"), device_id!("CAROLPHONE")).await;
+            let others = vec![session_of(&carols, &room, SenderData::unknown())];
+            store.save_inbound_group_sessions(others, None).await.unwrap();
+            store.save_inbound_group_sessions(sessions.clone(), None).await.unwrap();
+            let mut told = arrivals.subscribe();
+            let mut told = || {
+                let told = std::iter::from_fn(|| told.next().now_or_never().flatten());
+                told.flatten().map(|(_, key)| key.into_string()).collect::<Vec<_>>()
+            };
+            let whose = async |session: &InboundGroupSession| {
+                let info = alice.get_session_encryption_info(&room, session.session_id(), bob);
+                info.await.unwrap().verification_state.clone()
+            };
+            let named = VerificationState::Unverified(VerificationLevel::UnverifiedIdentity);
+
+            shows(false).await;
+            assert_eq!((told(), rules.take_changed_peers()), (Vec::new(), BTreeSet::new()));
+            assert_ne!(whose(&sessions[0]).await, named);
+            told();
+            shows(true).await;
+            let mut again = told();
+            again.sort();
+            let mut all: Vec<_> = sessions.iter().map(|session| session.session_id().to_owned()).collect();
+            all.sort();
+            assert_eq!(again, all);
+            assert_eq!(rules.take_changed_peers(), [bob.to_owned()].into());
+            for session in &sessions {
+                assert_eq!(whose(session).await, named);
+            }
+            told();
+            shows(true).await;
+            assert_eq!((told(), rules.take_changed_peers()), (Vec::new(), BTreeSet::new()));
+        });
     }
 
     /// matrix-sdk keeps the session ID that came with a room key from a key
