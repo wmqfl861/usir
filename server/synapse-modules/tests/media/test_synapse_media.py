@@ -14,7 +14,9 @@ from __future__ import annotations
 
 import itertools
 import json
+import sqlite3
 from collections.abc import Iterator
+from contextlib import closing
 from typing import Any
 
 import pytest
@@ -236,6 +238,32 @@ def test_pictures_are_confirmed_by_the_event_that_shows_them_and_the_profile(
     assert (status, body.get("errcode")) == (400, "M_INVALID_PARAM"), body
     status, body = confirm(owner, member["claim_id"], room_id=space_id, **sent)
     assert status == 200, body
+
+
+def test_a_picture_goes_once_the_profile_does_not_show_it(synapse: Synapse) -> None:
+    owner = login(synapse, "poser")
+    path = f"/_matrix/client/v3/profile/{q(owner.user_id)}/avatar_url"
+
+    def picture() -> str:
+        mxc = reserve(owner)
+        status, claim = declare(owner, "", mxc, 3, **PROFILE)
+        assert status == 200, claim
+        assert upload(owner, mxc, b"xyz") == 200
+        assert owner.call("PUT", path, {"avatar_url": mxc})[0] == 200
+        assert confirm(owner, claim["claim_id"])[0] == 200
+        return mxc
+
+    def a_day_later() -> None:
+        with closing(sqlite3.connect(synapse.database, timeout=30)) as db, db:
+            db.execute("UPDATE usir_media_claims SET checked_ts = 0 WHERE category = 'profile'")
+
+    first, second = picture(), picture()
+    a_day_later()
+    wait("the first picture to go", lambda: True if download(owner, first) == 404 else None)
+    assert download(owner, second) == 200
+    assert owner.call("PUT", path, {"avatar_url": ""})[0] == 200
+    a_day_later()
+    wait("the second to go too", lambda: True if download(owner, second) == 404 else None)
 
 
 def test_the_pictures_of_a_deleted_account_go_with_it(synapse: Synapse) -> None:

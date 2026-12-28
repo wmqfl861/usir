@@ -201,9 +201,11 @@ class Store:
         await self._db.run_db_interaction("usir_media_mark_uploaded", txn)
 
     async def confirm(self, claim: Claim, event_id: str | None, now: int) -> None:
-        # Nobody has to look again at the event of a member's picture (``deletions``).
+        # Nobody has to look again at the event of a member's picture (``deletions``). For the
+        # picture of a profile it is the profile (``expiry``).
         has_room = claim.event_room is not None and claim.category != MEMBER_AVATAR
-        checked = now if event_id is not None and has_room else None
+        looked_at = claim.category == PROFILE or (event_id is not None and has_room)
+        checked = now if looked_at else None
 
         def txn(t: Any) -> None:
             t.execute(
@@ -241,15 +243,19 @@ class Store:
 
         return await self._db.run_db_interaction("usir_media_claims_of_event", txn)
 
-    async def checked_before(self, before: int, limit: int) -> list[Claim]:
+    async def checked_before(
+        self, before: int, limit: int, *, of_profiles: bool = False
+    ) -> list[Claim]:
         """Claims whose event was last looked at by then (``deletions``), the longest ago
-        first."""
+        first; or the pictures of profiles, where that is the profile (``expiry``)."""
+        equals = "=" if of_profiles else "<>"
 
         def txn(t: Any) -> list[Claim]:
             t.execute(
                 f"SELECT {_COLUMNS} FROM usir_media_claims"  # noqa: S608
-                " WHERE checked_ts <= ? ORDER BY checked_ts, claim_id LIMIT ?",
-                (before, limit),
+                f" WHERE checked_ts <= ? AND category {equals} ?"
+                " ORDER BY checked_ts, claim_id LIMIT ?",
+                (before, PROFILE, limit),
             )
             return [_claim(row) for row in t.fetchall()]
 
