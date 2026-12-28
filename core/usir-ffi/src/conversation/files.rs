@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! The files of messages: where the one of each message is, and what the app
-//! gets of them. [`Media`] brings them.
+//! gets of them. [`Media`] brings them. Those in a backup file that the user
+//! reads are there or not.
 
 use std::future::ready;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use futures::stream::{BoxStream, once, pending};
+use futures::stream::{BoxStream, empty, once, pending};
 use futures::{FutureExt, StreamExt};
 use tokio::sync::watch;
 use usir_core::files::export;
@@ -15,7 +16,6 @@ use usir_core::online::{Connection, Modules, Present};
 use usir_media::content::{self as said, MAX_SHOWN_BYTES};
 use usir_media::picture::Picture;
 use usir_media::{Media, Progress, State, here};
-use usir_store::SqlArchive;
 use usir_types::archive::{Archive, FileRecord, MessageRecord};
 use usir_types::{ConversationId, MessageId, UsirError};
 
@@ -28,18 +28,25 @@ use crate::core::Core;
 const DOWNLOAD: &str = "download";
 const UPLOAD: &str = "upload";
 
-/// The files of a conversation that is in the archive of the account. What
-/// each of these does says [`Conversation`].
+/// The files of a conversation. What each of these does says
+/// [`Conversation`].
 ///
 /// [`Conversation`]: crate::api::conversation::Conversation
 pub(crate) struct Files<'a> {
     pub(crate) core: &'a Core,
     pub(crate) conversation: &'a ConversationId,
+    /// The archive of a backup file, if the conversation is in one: what is not
+    /// there comes from nowhere. Otherwise it is in that of the account.
+    pub(crate) backup: Option<&'a Arc<dyn Archive>>,
 }
 
 impl Files<'_> {
     pub(crate) async fn thumbnail(&self, message: String) -> Result<Vec<u8>, UsirError> {
         let (conversation, message) = self.of(message);
+        if let Some(backup) = self.backup {
+            let small = here::small(&**backup, &conversation, &message).await?;
+            return small.ok_or_else(not_here);
+        }
         let account = self.core.account.states();
         let connection = self.core.online.connection();
         let mut answers = self.core.online.follow(move |present| {
@@ -86,11 +93,17 @@ impl Files<'_> {
 
     pub(crate) async fn download(&self, message: String) -> Result<(), UsirError> {
         let (conversation, message) = self.of(message);
+        if let Some(backup) = self.backup {
+            return kept(&**backup, &conversation, &message).await.map(drop);
+        }
         let brings = |modules: Modules| async move { modules.media.fetch(&conversation, &message).await };
         self.core.online.with(brings).await
     }
 
     pub(crate) async fn cancel(&self, message: String) -> Result<(), UsirError> {
+        if self.backup.is_some() {
+            return Ok(());
+        }
         let (conversation, message) = self.of(message);
         let stops = |modules: Modules| async move {
             modules.media.cancel(&conversation, &message);
@@ -100,6 +113,9 @@ impl Files<'_> {
     }
 
     pub(crate) fn progress(&self, message: String) -> BoxStream<'static, TaskProgress> {
+        if self.backup.is_some() {
+            return empty().boxed();
+        }
         let (conversation, message) = self.of(message);
         let account = self.core.account.states();
         let progress = self.core.online.follow(move |present| match present {
@@ -127,9 +143,12 @@ impl Files<'_> {
         (self.conversation.clone(), MessageId::new(message))
     }
 
-    async fn archive(&self) -> Result<Arc<SqlArchive>, UsirError> {
+    async fn archive(&self) -> Result<Arc<dyn Archive>, UsirError> {
+        if let Some(backup) = self.backup {
+            return Ok(Arc::clone(backup));
+        }
         let present = self.core.online.present().await?;
-        present.archive().cloned().ok_or_else(not_here)
+        Ok(present.archive().cloned().ok_or_else(not_here)?)
     }
 }
 
@@ -179,7 +198,7 @@ async fn kept(
     file.ok_or_else(not_here)
 }
 
-pub(crate) fn not_here() -> UsirError {
+fn not_here() -> UsirError {
     UsirError::not_found("the attachment is not on this phone")
 }
 

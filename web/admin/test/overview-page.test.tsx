@@ -531,6 +531,21 @@ describe("the disk, the backups and the certificates", () => {
     expect(notice()?.textContent).toContain("something_new");
   });
 
+  it("says from when the newest backup in the cloud storage is", async () => {
+    const backup = { made_ts: day, days: 3 };
+    await shown({ ...WELL, backup: { ...backup, copy: { made_ts: day - 60_000 } } });
+    await vi.waitFor(() => expect(facts()).toHaveLength(4));
+    const made = T.backup(formatTime(day));
+    expect(facts()[1]?.textContent).toBe(`${made} ${T.copy(formatTime(day - 60_000))}`);
+
+    await shown({ ...WELL, needs: ["copy_late"], backup: { ...backup, copy: {} } });
+    await vi.waitFor(() => expect(notice()?.textContent).toContain(`${T.copyLate} ${T.copyNever}`));
+    for (const text of [T.copyWhy, T.copyCommand, T.copyChangeCommand, T.copyAgainCommand]) {
+      expect(notice()?.textContent).toContain(text);
+    }
+    expect(facts()[1]?.textContent).toBe(`${made} ${T.copyNever}`);
+  });
+
   it("says when it cannot be read", async () => {
     const server = new FakeServer();
     answerAll(server, { email: true });

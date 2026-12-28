@@ -59,6 +59,31 @@ Future<List<MessageContent>> _contents(
   ];
 }
 
+/// How many bytes the files of messages in a conversation of [archive] have, as
+/// the user saves them to [dir]; null for those that are not there.
+Future<List<int?>> _saved(
+  ReadOnlyArchive archive,
+  String conversationId,
+  Directory dir,
+) async {
+  final conversation = await archive.openConversation(
+    conversationId: conversationId,
+  );
+  final sizes = <int?>[];
+  for (final id in ['m1', 'm2']) {
+    final file = File('${dir.path}/saved');
+    try {
+      await conversation.exportAttachment(messageId: id, path: file.path);
+      sizes.add(await file.length());
+      await file.delete();
+    } on UsirError catch (error) {
+      expect(error.kind, ErrorKind.notFound);
+      sizes.add(null);
+    }
+  }
+  return sizes;
+}
+
 void main() {
   setUpAll(loadHostCore);
 
@@ -126,21 +151,39 @@ void main() {
     ];
     expect(await _contents(archive, chat.conversationId), contents);
 
+    // The app deletes its copy of what the user chose.
+    await File(path).delete();
+    expect(await _saved(archive, chat.conversationId, dir), [7, 5]);
+
     final copy = '${dir.path}/copy.usir';
+    Future<TransferTask> export(String password, {bool withFiles = true}) =>
+        archive.exportAgain(
+          path: copy,
+          password: password,
+          withFiles: withFiles,
+        );
     await expectLater(
-      archive.exportAgain(path: copy, password: '123456789012'),
+      export('123456789012'),
       _fails('USIR_SECURITY_PASSWORD_WEAK', ErrorKind.invalidInput),
     );
-    final writing = await archive.exportAgain(path: copy, password: _password);
-    final report = await writing.wait().timeout(_wait);
-    expect((report.conversations, report.messages), (1, 2));
+    for (final (withFiles, sizes) in [
+      (true, [7, 5]),
+      (false, [null, null]),
+    ]) {
+      final writing = await export(_password, withFiles: withFiles);
+      final report = await writing.wait().timeout(_wait);
+      expect((report.conversations, report.messages), (1, 2));
+      expect(report.files, withFiles ? 2 : 0);
 
-    final written = await backup.openBackup(path: copy, password: _password);
-    expect(written.info().userId, _user);
-    // It can only be read.
-    expect(written.info().canLogIn, isFalse);
-    final again = await (await written.openReadOnly()).wait().timeout(_wait);
-    expect(await _contents(again, chat.conversationId), contents);
+      final written = await backup.openBackup(path: copy, password: _password);
+      expect(written.info().userId, _user);
+      // It can only be read.
+      expect(written.info().canLogIn, isFalse);
+      final again = await (await written.openReadOnly()).wait().timeout(_wait);
+      expect(await _contents(again, chat.conversationId), contents);
+      expect(await _saved(again, chat.conversationId, dir), sizes);
+      await File(copy).delete();
+    }
   });
 
   test('the other functions fail as the caller can catch', () async {

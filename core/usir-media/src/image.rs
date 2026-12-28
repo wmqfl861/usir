@@ -5,9 +5,9 @@
 use std::io::{self, Cursor, Read, Seek};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
+use usir_types::content::{MAX_SHOWN_BYTES, MAX_SMALL_BYTES};
+
 use crate::bare::Bare;
-use crate::content::MAX_SHOWN_BYTES;
-use crate::here::MAX_SMALL_BYTES;
 use crate::picture::{Most, Picture, SMALL};
 use crate::pixels::{Packed, Pixels};
 

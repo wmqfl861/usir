@@ -14,6 +14,8 @@
 //!   same positions, so in the same order, and each phone's messages in the
 //!   order it sent them;
 //! - the sender sees every one of its messages delivered;
+//! - the receiver has the file of every message that has one, unless its
+//!   sender or it moved to a backup without files;
 //! - the paths the receiver saw are among those the sender shows;
 //! - of a message that was taken back, neither archive has what it said, nor
 //!   has the server a copy of it. Both archives keep its place, unless the
@@ -35,6 +37,9 @@
 //!   neither, nor one that was taken back; and a confirmed recall neither;
 //! - a message goes away without a trace exactly when this phone knows that
 //!   it never left, and a number never stands for two things that left;
+//! - a message with a file is confirmed only once its receiver has that, or
+//!   nobody does any more; it never goes on a channel that does not take so
+//!   large ones, nor through the server, and holds nothing else up;
 //! - what the server dropped goes again only once the peer shows up;
 //! - once both phones are online with a channel, everything is confirmed
 //!   without waiting for the server's retention period.
@@ -48,7 +53,7 @@ use proptest::strategy::Union;
 use usir_dm::delivery::{Path, ServerUse};
 use usir_types::MessageId;
 use usir_types::archive::RecalledBy;
-use world::{Op, PostOutcome, World};
+use world::{Op, PostOutcome, RELAY_LIMIT, World};
 
 /// Nobody keeps their messages off the server.
 const NOBODY: [bool; 2] = [false, false];
@@ -73,7 +78,9 @@ fn op(restores: bool, epochs: bool) -> impl Strategy<Value = Op> {
         1 => (1..100i64).prop_map(|hours| Op::Advance(hours * 60 * 60 * 1000)),
     ];
     let mut ops: Vec<(u32, BoxedStrategy<Op>)> = vec![
-        (12, phone().prop_map(Op::Send).boxed()),
+        (10, phone().prop_map(Op::Send).boxed()),
+        (2, send_file().boxed()),
+        (6, fetch().boxed()),
         (
             3,
             prop_oneof![Just(Path::Direct), Just(Path::Relayed)]
@@ -137,6 +144,17 @@ fn recall() -> impl Strategy<Value = Op> {
     (phone(), 0..4u8, any::<bool>()).prop_map(|(i, n, on_server)| Op::Recall(i, n, on_server))
 }
 
+/// A message with a file, some of them too large for a relayed channel.
+fn send_file() -> impl Strategy<Value = Op> {
+    let size = prop_oneof![2 => 0..=RELAY_LIMIT, 1 => Just(RELAY_LIMIT + 1)];
+    (phone(), size).prop_map(|(i, size)| Op::SendFile(i, size))
+}
+
+/// One of the files that a phone waits for arrives, mostly the first.
+fn fetch() -> impl Strategy<Value = Op> {
+    (phone(), 0..3u8).prop_map(|(i, n)| Op::Fetch(i, n))
+}
+
 /// Something else than the settings that closes the server to a phone.
 fn limit() -> impl Strategy<Value = Op> {
     let limit = prop_oneof![
@@ -173,7 +191,9 @@ fn hold_op() -> impl Strategy<Value = Op> {
         1 => (60..100i64).prop_map(|hours| Op::Advance(hours * 60 * 60 * 1000)),
     ];
     let ops: Vec<(u32, BoxedStrategy<Op>)> = vec![
-        (8, phone().prop_map(Op::Send).boxed()),
+        (7, phone().prop_map(Op::Send).boxed()),
+        (1, send_file().boxed()),
+        (3, fetch().boxed()),
         (
             6,
             prop_oneof![Just(Path::Direct), Just(Path::Relayed)]
@@ -258,6 +278,12 @@ fn check_world(never: [bool; 2], channel: bool, skew: [i64; 2], seed: u64, ops: 
             if !ids[y].contains(id) {
                 continue;
             }
+            prop_assert!(
+                world.has_file(y, id) || world.traffic.files_gone.contains(id) || world.stale_restore_at(y).is_some(),
+                "phone {} does not have the file of {}",
+                y,
+                id
+            );
             let arrived = world.arrival_paths(y, id);
             let used = world.traffic.paths.get(id).cloned().unwrap_or_default();
             // The peer may only know that it was taken back, which this phone

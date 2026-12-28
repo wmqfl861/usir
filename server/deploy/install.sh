@@ -92,6 +92,13 @@ usage() {
   --backup-daily HH:MM    每天这个钟点自动备份一次，写到 <安装目录>/backups，比如 03:30，按这台机器的时区。
                           给空的值（""）就关掉，默认关
   --backup-keep N         自动备份留最新的几个，默认 7
+  --backup-copy-url URL   写到 <安装目录>/backups 的备份做好以后，再存一份到这个云存储的桶：桶在 S3 接口上的地址，
+                          比如 https://my-backups.s3.eu-central-1.amazonaws.com（README.md 的“存到云存储”）。
+                          给空的值（""）就不存了。下面两个要一起给
+  --backup-copy-key-id ID 云存储给的密钥的 ID，也叫 Access Key ID
+  --backup-copy-secret-file F  存着这把密钥（Secret Access Key）的文件。密钥不要写在命令行上
+  --backup-copy-keep N    那里留最新的几个，默认和本机一样
+  --backup-copy-region R  那里的区域。多半写在地址里，自检说不对时才要给
   --update-check yes|no   每天从 GitHub 读一次最新版本的编号，有新版本就在自检和网页后台里提示，默认 yes。
                           不发送这台服务器的任何信息，也不自动升级
   --delayed-events DUR    打开 Synapse 的定时发送（MSC4140），最长 DUR，比如 2d（数字后面可带 s/m/h/d/w/y）。
@@ -443,6 +450,7 @@ NO_SMTP=0
 NO_BACKUP=0
 SMTP_PASSWORD_FILE=""
 SMS_TOKEN_FILE=""
+BACKUP_COPY_SECRET_FILE=""
 RESTORE_FILE=""
 BACKUP_KEY=""
 LOGOUT_ALL=0
@@ -459,7 +467,8 @@ parse_args() {
         --push-domain | --push-app-id | --push-apns-key-file | \
         --push-apns-key-id | --push-apns-team-id | --push-endpoints | --push-contact | \
         --operator-email | --update-check | --delayed-events | --admin-from | \
-        --backup-daily | --backup-keep)
+        --backup-daily | --backup-keep | --backup-copy-url | --backup-copy-key-id | \
+        --backup-copy-keep | --backup-copy-region)
         [ $# -ge 2 ] || die "$1 后面要跟一个值" 2
         ARG[$1]=$2
         shift 2
@@ -477,6 +486,11 @@ parse_args() {
       --sms-token-file)
         [ $# -ge 2 ] || die "$1 后面要跟一个值" 2
         SMS_TOKEN_FILE=$2
+        shift 2
+        ;;
+      --backup-copy-secret-file)
+        [ $# -ge 2 ] || die "$1 后面要跟一个值" 2
+        BACKUP_COPY_SECRET_FILE=$2
         shift 2
         ;;
       --ref | --from)
@@ -669,6 +683,7 @@ load_settings() {
   fi
   load_update_settings
   load_backup_settings
+  load_backup_copy_settings
   load_admin_from
   load_official_settings
   load_push_settings
@@ -691,6 +706,44 @@ load_backup_settings() {
     die "--backup-daily 要是一天里的钟点，比如 03:30：$BACKUP_DAILY" 2
   BACKUP_KEEP=${BACKUP_KEEP:-7}
   [[ $BACKUP_KEEP =~ ^[1-9][0-9]{0,3}$ ]] || die "--backup-keep 要是 1 到 9999 之间的整数：$BACKUP_KEEP" 2
+}
+
+# The bucket in cloud storage where bin/backup stores each backup once more (copy_backup.py).
+# A number that was not given is not written down: it follows --backup-keep then. The key
+# itself is never sent there, so it stays when only the address changes.
+load_backup_copy_settings() {
+  local option given=$BACKUP_COPY_SECRET_FILE
+  BACKUP_COPY_URL=$(pick --backup-copy-url USIR_BACKUP_COPY_URL)
+  BACKUP_COPY_URL=${BACKUP_COPY_URL%/}
+  if [ -z "$BACKUP_COPY_URL" ]; then
+    for option in key-id keep region; do given+=${ARG[--backup-copy-$option]:-}; done
+    [ -z "$given" ] || die "云存储的其他选项要和 --backup-copy-url 一起给" 2
+    BACKUP_COPY_KEY_ID="" BACKUP_COPY_KEEP="" BACKUP_COPY_REGION=""
+    return 0
+  fi
+  https_url "$BACKUP_COPY_URL" && [[ $BACKUP_COPY_URL =~ ^https://[^/]+(/[^/]+)?$ ]] ||
+    die "--backup-copy-url 要是 https 的网址，里面有桶的名字，不带参数，比如 https://my-backups.s3.eu-central-1.amazonaws.com，或者 https://s3.example.org/my-backups：$BACKUP_COPY_URL" 2
+  BACKUP_COPY_KEY_ID=$(pick --backup-copy-key-id USIR_BACKUP_COPY_KEY_ID)
+  [[ $BACKUP_COPY_KEY_ID =~ ^[A-Za-z0-9._+=@-]{1,128}$ ]] ||
+    die "--backup-copy-url 要和 --backup-copy-key-id 一起给：云存储给的密钥的 ID，不是密钥本身" 2
+  if [ -n "$BACKUP_COPY_SECRET_FILE" ]; then
+    [ -s "$BACKUP_COPY_SECRET_FILE" ] ||
+      die "读不到 --backup-copy-secret-file：$BACKUP_COPY_SECRET_FILE" 2
+  elif [ "$BACKUP_COPY_KEY_ID" != "$(stored USIR_BACKUP_COPY_KEY_ID)" ] ||
+    [ ! -s "$HOME_DIR/secrets/backup_copy_secret" ]; then
+    die "--backup-copy-key-id 要和 --backup-copy-secret-file 一起给：存着这把密钥的文件" 2
+  fi
+  BACKUP_COPY_KEEP=$(pick --backup-copy-keep USIR_BACKUP_COPY_KEEP)
+  [ -z "$BACKUP_COPY_KEEP" ] || [[ $BACKUP_COPY_KEEP =~ ^[1-9][0-9]{0,3}$ ]] ||
+    die "--backup-copy-keep 要是 1 到 9999 之间的整数：$BACKUP_COPY_KEEP" 2
+  # The region of the address before is not that of another.
+  BACKUP_COPY_REGION=${ARG[--backup-copy-region]:-}
+  if [ -z "${ARG[--backup-copy-region]+set}" ] &&
+    [ "$BACKUP_COPY_URL" = "$(stored USIR_BACKUP_COPY_URL)" ]; then
+    BACKUP_COPY_REGION=$(stored USIR_BACKUP_COPY_REGION)
+  fi
+  [[ $BACKUP_COPY_REGION =~ ^[A-Za-z0-9-]{0,64}$ ]] ||
+    die "--backup-copy-region 要是区域的名字，比如 eu-central-1：$BACKUP_COPY_REGION" 2
 }
 
 # Whether the server looks for newer versions, and whom it writes to about a
@@ -1254,6 +1307,12 @@ ensure_secrets() {
     # Another gateway, or none any more, never gets the token of the one before.
     rm -f "$synapse/sms_token"
   fi
+  # For bin/backup, which runs as root: no container of the server sees it.
+  if [ -n "$BACKUP_COPY_SECRET_FILE" ]; then
+    head -n 1 "$BACKUP_COPY_SECRET_FILE" | put_secret "$s/backup_copy_secret" 0
+  elif [ -z "$BACKUP_COPY_URL" ]; then
+    rm -f "$s/backup_copy_secret"
+  fi
   # Signs what the backend shows the directory's admin API (WP10's governance).
   # The directory's configuration names its public half: kept when the option
   # goes away and comes back. A new one goes into the configuration of the directory on
@@ -1416,7 +1475,7 @@ RESTORE_MARK=.restore-unfinished
 # and the images and version (USIR_SYNAPSE_IMAGE, USIR_DIRECTORY_IMAGE, USIR_SITE_IMAGE,
 # USIR_REVISION), which this run builds and writes anew: until write_env, a docker compose
 # run by hand in the home finds no image to start, rather than one the backup names.
-RESTORED_SETTINGS="DOMAIN TLS SMTP_HOST SMTP_PORT SMTP_SECURITY SMTP_USER MAIL_FROM OPERATOR_EMAIL BACKUP_DAILY BACKUP_KEEP UPDATE_CHECK DELAYED_EVENTS ADMIN_FROM GOOGLE_CLIENT_IDS APPLE_CLIENT_IDS SMS_URL SMS_SIGNATURE DIRECTORY_URL DIRECTORY_DOMAIN DIRECTORY_ADMIN SITE_DOMAIN SITE_GOOGLE_CLIENT_ID SITE_APPLE_CLIENT_ID PUSH_DOMAIN PUSH_APP_ID PUSH_ENDPOINTS PUSH_CONTACT PUSH_APNS_KEY_ID PUSH_APNS_TEAM_ID PUSH_VAPID_KEY EVIDENCE_KEY BACKUP_KEY"
+RESTORED_SETTINGS="DOMAIN TLS SMTP_HOST SMTP_PORT SMTP_SECURITY SMTP_USER MAIL_FROM OPERATOR_EMAIL BACKUP_DAILY BACKUP_KEEP BACKUP_COPY_URL BACKUP_COPY_KEY_ID BACKUP_COPY_KEEP BACKUP_COPY_REGION UPDATE_CHECK DELAYED_EVENTS ADMIN_FROM GOOGLE_CLIENT_IDS APPLE_CLIENT_IDS SMS_URL SMS_SIGNATURE DIRECTORY_URL DIRECTORY_DOMAIN DIRECTORY_ADMIN SITE_DOMAIN SITE_GOOGLE_CLIENT_ID SITE_APPLE_CLIENT_ID PUSH_DOMAIN PUSH_APP_ID PUSH_ENDPOINTS PUSH_CONTACT PUSH_APNS_KEY_ID PUSH_APNS_TEAM_ID PUSH_VAPID_KEY EVIDENCE_KEY BACKUP_KEY"
 
 # --restore goes into an empty --home only (a new disk's lost+found aside), or
 # into one that a restore left half done, which clear_unfinished_restore then
@@ -1579,6 +1638,7 @@ copy_files() {
   install -m 0755 "$here/selfcheck.sh" "$HOME_DIR/bin/selfcheck"
   install -m 0644 "$here/selfcheck.py" "$HOME_DIR/bin/selfcheck.py"
   install -m 0755 "$here/backup.sh" "$HOME_DIR/bin/backup"
+  install -m 0644 "$here/copy_backup.py" "$HOME_DIR/bin/copy_backup.py"
   install -m 0755 "$here/logout-all.sh" "$HOME_DIR/bin/logout-all"
   install -m 0644 "$here/logout-all.sql" "$HOME_DIR/bin/logout-all.sql"
   install -m 0755 "$here/publish-site.sh" "$HOME_DIR/bin/publish-site"
@@ -1652,7 +1712,7 @@ update_url() {
 
 write_server_yaml() {
   local email="" operator="" sms="" google="" apple="" directory="" directory_admin="" updates=""
-  local old_keys delayed="" names="\"$DOMAIN\"" name ids
+  local old_keys delayed="" names="\"$DOMAIN\"" name ids copies=""
   local file=$HOME_DIR/config/server.yaml
   old_keys=$(old_signing_keys)
   if [ -n "$SMTP_HOST" ]; then
@@ -1722,6 +1782,12 @@ write_server_yaml() {
     # The website may have the server's own name.
     if [ -n "$name" ] && [ "$name" != "$DOMAIN" ]; then names+=", \"$name\""; fi
   done
+  if [ -n "$BACKUP_COPY_URL" ]; then
+    copies="
+        # And bin/backup stores each backup in the cloud too (--backup-copy-url): when the
+        # newest there is some days old.
+        backup_copies: true"
+  fi
   if [ -n "$DELAYED_EVENTS" ]; then
     delayed="
 # Scheduled sending (MSC4140): a key identity can ask the server to send an event
@@ -1793,7 +1859,7 @@ modules:
         # Watch this machine: the backend's overview and a letter to the operator say when
         # its disk is filling up, bin/backup made no backup for days, or the ingress proxy
         # did not renew the certificate of one of these names.
-        watch_host: [$names]
+        watch_host: [$names]$copies
         # Seals the content of checked reports, which the backend opens.
         evidence_key_path: /run/usir/evidence_key$directory_admin$directory
 EOF
@@ -2010,6 +2076,10 @@ write_env() {
     printf "USIR_OPERATOR_EMAIL='%s'\n" "$OPERATOR_EMAIL"
     printf "USIR_BACKUP_DAILY='%s'\n" "$BACKUP_DAILY"
     printf "USIR_BACKUP_KEEP='%s'\n" "$BACKUP_KEEP"
+    printf "USIR_BACKUP_COPY_URL='%s'\n" "$BACKUP_COPY_URL"
+    printf "USIR_BACKUP_COPY_KEY_ID='%s'\n" "$BACKUP_COPY_KEY_ID"
+    printf "USIR_BACKUP_COPY_KEEP='%s'\n" "$BACKUP_COPY_KEEP"
+    printf "USIR_BACKUP_COPY_REGION='%s'\n" "$BACKUP_COPY_REGION"
     printf "USIR_UPDATE_CHECK='%s'\n" "$UPDATE_CHECK"
     printf "USIR_DELAYED_EVENTS='%s'\n" "$DELAYED_EVENTS"
     printf "USIR_ADMIN_FROM='%s'\n" "$ADMIN_FROM"
@@ -2095,6 +2165,8 @@ StartLimitBurst=3
 [Service]
 Type=oneshot
 ExecStart=$HOME_DIR/bin/backup --keep $BACKUP_KEEP
+# Made, but not stored in the cloud storage too. The next one takes it along.
+SuccessExitStatus=3
 StandardOutput=append:/var/log/usir-backup.log
 StandardError=journal
 Restart=on-failure
@@ -2505,7 +2577,12 @@ summary() {
     [ -e "$BACKUP_CRON" ] || echo "  每天自动做一次：sudo usir-admin upgrade --backup-daily 03:30"
   fi
   # shellcheck disable=SC1111 # Chinese quotation marks in the text
-  echo "  请复制到另一台机器上保存（README.md 的“备份”）"
+  if [ -n "$BACKUP_COPY_URL" ]; then
+    local bucket=${BACKUP_COPY_URL#https://}
+    echo "  做好以后再存一份到 ${bucket%%/*}，那里留最新的 ${BACKUP_COPY_KEEP:-${BACKUP_KEEP:-7}} 个"
+  else
+    echo "  服务器坏了，这些备份也就没了：请复制到另一台机器上，或者让它每次再存一份到云存储（README.md 的“存到云存储”）"
+  fi
   if [ "$NEW_BACKUP_KEY" = 1 ]; then
     echo "  新生成了备份的密钥 $HOME_DIR/secrets/backup_key。现在就另外存一份，比如存进密码管理器：它不在备份里，没有它备份就解不开"
   else
@@ -2534,6 +2611,7 @@ new_secrets_summary() {
   if [ -s "$s/synapse/smtp_password" ]; then provider+="、SMTP 密码（--smtp-password-file）"; fi
   if [ -s "$s/synapse/sms_token" ]; then provider+="、短信网关的令牌（--sms-token-file）"; fi
   if [ -s "$s/push/apns_key.p8" ]; then provider+="、苹果推送的密钥（--push-apns-key-file）"; fi
+  if [ -s "$s/backup_copy_secret" ]; then provider+="、云存储的密钥（--backup-copy-secret-file）"; fi
   if [ -n "$provider" ]; then
     echo "  这些是别家给的，要在那里作废，再把新的交给 sudo usir-admin upgrade：${provider#、}"
   fi

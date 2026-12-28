@@ -45,6 +45,7 @@ pub mod clock;
 pub mod community;
 pub mod connectivity;
 pub mod constants;
+pub mod content;
 pub mod conversation;
 pub mod crypto;
 pub mod error;

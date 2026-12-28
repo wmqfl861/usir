@@ -149,8 +149,8 @@ impl Backend for Chat {
         lock(&self.on_screen).take();
     }
 
-    fn has_files_of(&self) -> Option<&ConversationId> {
-        Some(&self.id)
+    fn conversation(&self) -> &ConversationId {
+        &self.id
     }
 
     async fn save_draft(&self, draft: Option<Draft>) -> Result<(), UsirError> {
@@ -275,8 +275,9 @@ fn sending(is_recalled: bool, kept: Option<OutgoingState>, progress: Option<Prog
         // It goes nowhere any more.
         _ if is_recalled => SendState::Sent,
         (_, Some(progress)) => progress.into(),
-        (Some(OutgoingState::Pending), None) if goes => SendState::Sending,
-        (Some(OutgoingState::Pending), None) => SendState::Waiting {
+        // Not all of it has left this phone.
+        (Some(OutgoingState::Pending | OutgoingState::Transferring), None) if goes => SendState::Sending,
+        (Some(OutgoingState::Pending | OutgoingState::Transferring), None) => SendState::Waiting {
             reason: WaitReason::Network,
         },
         (Some(OutgoingState::FromBackup), None) => SendState::Waiting {

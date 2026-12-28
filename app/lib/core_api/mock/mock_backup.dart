@@ -169,12 +169,17 @@ const mockTransferReport = TransferReport(
   noMessageKeys: false,
 );
 
-/// [report] when the pictures, voice messages and files stay out of it.
-TransferReport _withoutFiles(TransferReport report) => TransferReport(
+/// [report] when the keys, or the pictures, voice messages and files, stay out
+/// of it.
+TransferReport _less(
+  TransferReport report, {
+  bool withKeys = true,
+  required bool withFiles,
+}) => TransferReport(
   conversations: report.conversations,
   messages: report.messages,
-  messageKeys: report.messageKeys,
-  files: 0,
+  messageKeys: withKeys ? report.messageKeys : 0,
+  files: withFiles ? report.files : 0,
   leftOut: report.leftOut,
   needsUpdate: report.needsUpdate,
   unsent: report.unsent,
@@ -395,7 +400,8 @@ class MockReadOnlyArchive with MockOpaque implements ReadOnlyArchive {
   /// The file.
   final MockBackup file;
 
-  /// The conversations opened so far, by ID.
+  /// The conversations opened so far, by ID. Those that the test puts there
+  /// before are in it, such as one with pictures.
   final Map<String, MockConversation> opened = {};
 
   @override
@@ -430,11 +436,15 @@ class MockReadOnlyArchive with MockOpaque implements ReadOnlyArchive {
   Future<TransferTask> exportAgain({
     required String path,
     required String password,
+    required bool withFiles,
   }) async {
     MockPhone.requireStrong(password);
-    final report = _withoutFiles(file.report);
+    final report = _less(file.report, withKeys: false, withFiles: withFiles);
     return _api._transfer(() {
-      // It holds the messages only, so nobody can import it.
+      if (report.files > 0 && _api.lacksSpaceForFiles) {
+        throw MockBackupErrors.filesDoNotFit;
+      }
+      // It holds no keys, so nobody can import it.
       _api.phone.files[path] = MockBackup(
         userId: file.userId,
         password: password,
@@ -574,8 +584,9 @@ class MockBackupApi with MockOpaque implements BackupApi {
   final Set<String> migrationLinks = {};
 
   /// Whether the phone has no space for the pictures and files: an export
-  /// with them ends with [MockBackupErrors.filesDoNotFit], and an import once
-  /// everything else is here.
+  /// with them, also of an archive, ends with
+  /// [MockBackupErrors.filesDoNotFit], and an import once everything else is
+  /// here.
   bool lacksSpaceForFiles = false;
 
   /// Whether the server has no backup of the message keys that this phone
@@ -605,9 +616,7 @@ class MockBackupApi with MockOpaque implements BackupApi {
     required bool withFiles,
   }) async {
     MockPhone.requireStrong(password);
-    final report = withFiles
-        ? mockTransferReport
-        : _withoutFiles(mockTransferReport);
+    final report = _less(mockTransferReport, withFiles: withFiles);
     final backup = _backup(password, report);
     return _transfer(() {
       if (withFiles && lacksSpaceForFiles) {

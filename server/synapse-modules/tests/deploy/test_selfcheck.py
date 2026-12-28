@@ -1302,6 +1302,42 @@ def test_a_daily_backup_that_stopped_or_failed_is_a_note(
     assert failures == []
 
 
+@pytest.mark.parametrize(
+    ("works", "says", "lines"),
+    [
+        (True, "有 7 个，最新的是 2026-12-28 03:30（UTC）做的", []),
+        (False, "", ["没有等到回答"]),
+        (False, "它的证书不对", ["它的证书不对"]),
+        # What Docker says goes over several lines.
+        (False, "docker: Error\n\nRun 'docker run --help'", ["docker: Error", "Run 'docker"]),
+    ],
+)
+def test_cloud_storage_that_takes_no_backups_is_a_note(
+    sc: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    failures: list[str],
+    capsys: pytest.CaptureFixture[str],
+    works: bool,
+    says: str,
+    lines: list[str],
+) -> None:
+    sc.copy_check()
+    assert capsys.readouterr().out == ""  # it was not set up
+    monkeypatch.setattr(sc, "COPY_TO", "s3.example.org")
+    monkeypatch.setattr(sc, "COPY_WORKS", works)
+    monkeypatch.setattr(sc, "COPY_SAYS", says)
+    sc.copy_check()
+    out = capsys.readouterr().out.splitlines()
+    if works:
+        assert out == [f"通过  备份再存一份到 s3.example.org：{says}"]
+    else:
+        assert out[0] == "注意  备份现在存不到 s3.example.org 去"
+        assert "bin/backup --copy-check" in out[-1]
+        for line, start in zip(out[1:-1], lines, strict=True):
+            assert line.startswith(f"      {start}")
+    assert failures == []
+
+
 def test_the_room_on_the_disk_and_the_days_of_the_certificates(
     sc: ModuleType,
     watched: dict[str, condition.Certificate],

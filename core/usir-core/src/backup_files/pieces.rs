@@ -50,8 +50,10 @@ impl Pieces {
         .await
     }
 
-    /// The next one; `None` at the end.
+    /// The next one; `None` at the end. Others have their turn before it, even
+    /// when reading takes no time: whoever has the writing pause, for one.
     pub(crate) async fn next(&mut self) -> Result<Option<Vec<u8>>> {
+        tokio::task::yield_now().await;
         let file = self.file.take();
         let mut file = file.ok_or_else(|| UsirError::internal("a file that could not be read"))?;
         let read = on_disk("read a backup file", move || {

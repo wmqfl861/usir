@@ -477,8 +477,14 @@ abstract class BackupLocalizations {
   /// Below backupNoSpace
   ///
   /// In zh, this message translates to:
-  /// **'图片、语音和文件也要写进去，很占地方。腾出一些地方再导出，或者这一次不带它们。\n\n要换手机的话，把两台手机放在一起直接传，不占这台手机的地方。'**
+  /// **'图片、语音和文件也要写进去，很占地方。腾出一些地方再导出，或者这一次不带它们。'**
   String get backupNoSpaceText;
+
+  /// Below backupNoSpaceText, when the file is one of the account and not another one of an archive
+  ///
+  /// In zh, this message translates to:
+  /// **'要换手机的话，把两台手机放在一起直接传，不占这台手机的地方。'**
+  String get backupNoSpaceMove;
 
   /// Button below backupNoSpaceText: writes the file with everything but the pictures, voice messages and files
   ///
@@ -737,6 +743,12 @@ abstract class BackupLocalizations {
   /// In zh, this message translates to:
   /// **'文件坏了：坏掉的地方往后的都看不到。'**
   String get backupArchivePart;
+
+  /// Error: a picture, voice message or file in an archive cannot be shown or saved, because the backup file is damaged where it is
+  ///
+  /// In zh, this message translates to:
+  /// **'备份文件在这一处坏了，读不出来。'**
+  String get backupArchiveFileDamaged;
 
   /// Notice above the list of an archive: some of the file could not be read
   ///

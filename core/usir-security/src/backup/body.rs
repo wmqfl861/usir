@@ -27,6 +27,8 @@ use crate::own_chain::{self, OwnChain};
 use crate::password::{KdfParams, Password};
 use crate::seed::{IdentitySeed, SEED_BYTES};
 
+pub mod index;
+
 /// The version of the content.
 const VERSION: i64 = 1;
 
@@ -519,6 +521,97 @@ enum OpenFile {
     Missing(u64),
 }
 
+/// Follows the items of a backup: whether each may stand where it does, and
+/// which files are whole.
+#[derive(Default)]
+struct Items {
+    /// Where the known ones have come to.
+    place: Option<Place>,
+    file: OpenFile,
+    left_out: LeftOut,
+}
+
+impl Items {
+    /// The next one begins. `None` when nobody needs its content: a later
+    /// version wrote it, or it is a piece of a file that is lost.
+    fn next(&mut self, name: &str, size: u64) -> Result<Option<(Place, usize)>, BackupError> {
+        let Some(place) = Place::of(name) else {
+            self.place.ok_or(BackupError::Malformed)?;
+            remember(&mut self.left_out.unknown_items, name);
+            return Ok(None);
+        };
+        let size = usize::try_from(size).ok().filter(|&size| size <= MAX_ITEM_BYTES);
+        let (true, Some(size)) = (place.follows(self.place), size) else {
+            return Err(BackupError::Malformed);
+        };
+        self.place = Some(place);
+        let is_needed = match (place.stage, place.piece) {
+            (Stage::Files, None) => {
+                self.end_file();
+                true
+            }
+            (Stage::Files, Some(_)) => self.needs_piece(size),
+            _ => true,
+        };
+        Ok(is_needed.then_some((place, size)))
+    }
+
+    /// There are no more.
+    fn end(&mut self) -> Result<(), BackupError> {
+        self.place.ok_or(BackupError::Malformed)?;
+        self.end_file();
+        Ok(())
+    }
+
+    /// Reads what comes before the content of a file. `None` when that is of
+    /// no use, and the content neither.
+    fn file(&mut self, description: &[u8]) -> Option<FileItem> {
+        match Description::read(description) {
+            Description::Of(file) => {
+                self.file = OpenFile::Missing(file.size);
+                return Some(file);
+            }
+            Description::Later(role) => remember(&mut self.left_out.unknown_roles, &role),
+            Description::Unreadable => self.left_out.files += 1,
+        }
+        None
+    }
+
+    /// Whether the piece that begins, of `size` bytes, is the next one of a
+    /// file that can be read. With one that is not, the rest of the file is
+    /// lost, and what there is after its last byte.
+    fn needs_piece(&mut self, size: usize) -> bool {
+        let OpenFile::Missing(missing) = self.file else {
+            return false;
+        };
+        let is_next = size > 0 && size == files::next_piece(missing);
+        if !is_next {
+            self.left_out.files += 1;
+            self.file = OpenFile::LeftOut;
+        }
+        is_next
+    }
+
+    /// All of such a piece is there.
+    fn piece(&mut self, size: usize) {
+        if let OpenFile::Missing(missing) = &mut self.file {
+            *missing -= size as u64;
+        }
+    }
+
+    /// Whether all of the last file is there.
+    fn is_whole(&self) -> bool {
+        matches!(self.file, OpenFile::Missing(0))
+    }
+
+    /// Nothing more comes of a file. If it is not whole, it is lost.
+    fn end_file(&mut self) {
+        if let OpenFile::Missing(1..) = std::mem::take(&mut self.file) {
+            self.left_out.files += 1;
+        }
+    }
+}
+
 /// The content of an item of lines, and how far it has been handed out.
 struct Lines {
     stage: Stage,
@@ -548,18 +641,15 @@ pub struct BackupReader {
     chunk: Zeroizing<Vec<u8>>,
     at: usize,
     tar: tar::Reader,
-    /// Where the known items have come to.
-    place: Option<Place>,
+    items: Items,
     item: Option<Item>,
     lines: Option<Lines>,
-    file: OpenFile,
     /// Kept back until every item that belongs to it has been read.
     front: Option<Box<Front>>,
     begun: bool,
     archive: ArchiveLines,
     /// The bytes of the line that the last entry is from.
     line_bytes: usize,
-    left_out: LeftOut,
     outcome: Option<Result<(), BackupError>>,
 }
 
@@ -585,15 +675,13 @@ impl BackupReader {
             chunk: Zeroizing::default(),
             at: 0,
             tar: tar::Reader::new(),
-            place: None,
+            items: Items::default(),
             item: None,
             lines: None,
-            file: OpenFile::default(),
             front: None,
             begun: false,
             archive: ArchiveLines::default(),
             line_bytes: 0,
-            left_out: LeftOut::default(),
             outcome: None,
         }
     }
@@ -663,7 +751,7 @@ impl BackupReader {
 
     /// What was left out so far.
     pub fn left_out(&self) -> &LeftOut {
-        &self.left_out
+        &self.items.left_out
     }
 
     /// How many bytes the last entry has in the backup, for one that is a
@@ -687,8 +775,7 @@ impl BackupReader {
                     Some(chunk) => (self.chunk, self.at) = (chunk, 0),
                     None if self.source.is_complete() => {
                         self.tar.end()?;
-                        self.place.ok_or(BackupError::Malformed)?;
-                        self.end_file();
+                        self.items.end()?;
                         return Ok(Some(self.take_front().unwrap_or(Entry::End)));
                     }
                     None => return Ok(None),
@@ -705,10 +792,15 @@ impl BackupReader {
                     }
                 }
                 tar::Step::Item { name, size } => {
-                    self.start_item(&name, size, all)?;
-                    if self.place.is_some_and(|place| place.stage > Stage::Secrets)
-                        && let Some(front) = self.take_front()
-                    {
+                    let item = self.items.next(&name, size)?;
+                    let item = item.filter(|(place, _)| all || place.stage != Stage::Files);
+                    self.item = item.map(|(place, size)| Item {
+                        place,
+                        size,
+                        content: Zeroizing::new(Vec::with_capacity(size)),
+                    });
+                    let is_past_the_front = self.items.place.is_some_and(|place| place.stage > Stage::Secrets);
+                    if is_past_the_front && let Some(front) = self.take_front() {
                         return Ok(Some(front));
                     }
                 }
@@ -722,56 +814,6 @@ impl BackupReader {
         Some(Entry::Front(front))
     }
 
-    /// An item begins. Without `all`, the files are passed over.
-    fn start_item(&mut self, name: &str, size: u64, all: bool) -> Result<(), BackupError> {
-        let Some(place) = Place::of(name) else {
-            self.place.ok_or(BackupError::Malformed)?;
-            remember(&mut self.left_out.unknown_items, name);
-            return Ok(());
-        };
-        let size = usize::try_from(size).ok().filter(|&size| size <= MAX_ITEM_BYTES);
-        let (true, Some(size)) = (place.follows(self.place), size) else {
-            return Err(BackupError::Malformed);
-        };
-        self.place = Some(place);
-        let is_wanted = match (place.stage, place.piece) {
-            (Stage::Files, None) => {
-                self.end_file();
-                all
-            }
-            (Stage::Files, Some(_)) => self.wants_piece(size),
-            _ => true,
-        };
-        self.item = is_wanted.then(|| Item {
-            place,
-            size,
-            content: Zeroizing::new(Vec::with_capacity(size)),
-        });
-        Ok(())
-    }
-
-    /// Nothing more comes of a file. If it is not whole, it is lost.
-    fn end_file(&mut self) {
-        if let OpenFile::Missing(1..) = std::mem::take(&mut self.file) {
-            self.left_out.files += 1;
-        }
-    }
-
-    /// Whether the piece that begins, of `size` bytes, is the next one of a
-    /// file that can be read. With one that is not, the rest of the file is
-    /// lost, and what there is after its last byte.
-    fn wants_piece(&mut self, size: usize) -> bool {
-        let OpenFile::Missing(missing) = self.file else {
-            return false;
-        };
-        let is_next = size > 0 && size == files::next_piece(missing);
-        if !is_next {
-            self.left_out.files += 1;
-            self.file = OpenFile::LeftOut;
-        }
-        is_next
-    }
-
     /// Reads an item once all of its content is there. Gives an entry when it
     /// is one of a file.
     fn finish_item(&mut self) -> Result<Option<Entry>, BackupError> {
@@ -783,33 +825,27 @@ impl BackupReader {
         match (stage, &mut self.front) {
             (Stage::RoomKeys | Stage::Archive, _) => self.lines = Some(Lines { stage, content, at: 0 }),
             (Stage::Files, _) if place.piece.is_some() => {
-                if let OpenFile::Missing(missing) = &mut self.file {
-                    *missing -= content.len() as u64;
-                }
+                self.items.piece(content.len());
                 return Ok(Some(Entry::Piece(std::mem::take(&mut content))));
             }
-            (Stage::Files, _) => match Description::read(&content) {
-                Description::Of(file) => {
-                    self.file = OpenFile::Missing(file.size);
-                    return Ok(Some(Entry::File(Box::new(file))));
-                }
-                Description::Later(role) => remember(&mut self.left_out.unknown_roles, &role),
-                Description::Unreadable => self.left_out.files += 1,
-            },
+            (Stage::Files, _) => {
+                let file = self.items.file(&content);
+                return Ok(file.map(|file| Entry::File(Box::new(file))));
+            }
             (Stage::Identity, Some(front)) => match read_identity(&content, &front.user_id) {
                 Ok(identity) => front.identity = Some(identity),
-                Err(reason) => self.left_out.identity = Some(reason),
+                Err(reason) => self.items.left_out.identity = Some(reason),
             },
             (Stage::Secrets, Some(front)) => {
                 // Those of a key identity go with its seed: without it nobody
                 // can tell who wrote them, or whether they are from before a
                 // rotation.
                 let regular = account_id::parse(front.user_id.as_str()).is_ok_and(|id| id.kind == AccountKind::Regular);
-                let alone = regular && self.left_out.identity.is_none();
+                let alone = regular && self.items.left_out.identity.is_none();
                 let secrets = (alone || front.identity.is_some())
-                    .then(|| read_secrets(&content, &mut self.left_out.unknown_secrets))
+                    .then(|| read_secrets(&content, &mut self.items.left_out.unknown_secrets))
                     .flatten();
-                self.left_out.secrets = secrets.is_none();
+                self.items.left_out.secrets = secrets.is_none();
                 front.secrets = secrets.unwrap_or_default();
             }
             (Stage::Manifest | Stage::Identity | Stage::Secrets, front) => {
@@ -835,20 +871,20 @@ impl BackupReader {
             if room_keys {
                 match object {
                     Some(key) => return Some(Entry::RoomKey(key)),
-                    None => self.left_out.room_keys += 1,
+                    None => self.items.left_out.room_keys += 1,
                 }
                 continue;
             }
             let mut fields = object.into_iter().flatten();
             match (fields.next(), fields.next()) {
                 (Some((name, value)), None) => match (LineKind::from_name(&name), value) {
-                    (None, _) => remember(&mut self.left_out.unknown_kinds, &name),
+                    (None, _) => remember(&mut self.items.left_out.unknown_kinds, &name),
                     (Some(kind), Json::Object(value)) if self.archive.accept(kind, &value) => {
                         return Some(Entry::Archive(kind, value));
                     }
-                    _ => self.left_out.archive += 1,
+                    _ => self.items.left_out.archive += 1,
                 },
-                _ => self.left_out.archive += 1,
+                _ => self.items.left_out.archive += 1,
             }
         }
         self.lines = None;
@@ -858,7 +894,7 @@ impl BackupReader {
 
 impl fmt::Debug for BackupReader {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "BackupReader({:?})", self.place)
+        write!(f, "BackupReader({:?})", self.items.place)
     }
 }
 

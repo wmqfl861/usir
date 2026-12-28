@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use futures::FutureExt;
-use futures::channel::oneshot;
+use futures::channel::{mpsc, oneshot};
 use futures::future::BoxFuture;
 use serde::{Deserialize, Serialize};
 use usir_types::archive::Mutation;
@@ -18,17 +18,20 @@ use usir_types::identity::IdentityCheck;
 use usir_types::lifecycle::LifecycleState;
 use usir_types::matrix::{Session, codes as matrix_codes};
 use usir_types::{
-    Clock, ConversationId, DeviceId, ErrorKind, EventId, NetworkState, Result, RoomId, Timestamp, UserId, UsirError,
+    Clock, ConversationId, DeviceId, ErrorKind, EventId, MessageId, NetworkState, Result, RoomId, Timestamp, UserId,
+    UsirError,
 };
 
 use super::channels::{Connection, Happened};
+use super::files::{FileState, Turn, Want};
 use super::found::{FoundRoom, RecordKey, ThisDevice};
 use super::incoming::{Declined, Invite, Waiting};
 use super::jobs::{Done, Finding, Outcome, Remote, may_have_arrived};
 use super::messages::{Later, Phones, Settings, Stranger};
 use super::peers::Known;
-use super::progress::Follower;
+use super::progress::{Follower, MessageProgress};
 use super::rooms::Leaving;
+use super::taking::News;
 use super::tasks::{Failed, Run, Task, Tasks};
 use super::{Block, Deps, Job, Registered, Reply};
 use crate::chat::{Chat, ChatState, Watch};
@@ -131,6 +134,9 @@ pub(super) enum Kept {
     Declined(UserId),
     Known(UserId),
     Later(ConversationId, EventId),
+    Want(ConversationId, MessageId),
+    /// The peer has the files of this message, which were noted until then.
+    Given(ConversationId, MessageId),
     Found(RoomId),
     /// [`ThisDevice`].
     Device,
@@ -227,7 +233,15 @@ pub(super) struct Core {
     /// Steps of calls, which no task stands for.
     pub jobs: Steps<Done>,
     /// Who follows the messages of which chat.
-    pub followers: Vec<Follower>,
+    pub followers: Vec<Follower<Vec<MessageProgress>>>,
+    /// And who the files that are to come.
+    pub file_followers: Vec<Follower<BTreeMap<MessageId, FileState>>>,
+    /// The messages of the peers of which something is not here.
+    pub wants: BTreeMap<(ConversationId, MessageId), Want>,
+    /// Where what gets the files says what became of them.
+    pub news: mpsc::UnboundedSender<News>,
+    /// Which channel writes the files of a chat.
+    pub turns: BTreeMap<ConversationId, Turn>,
     pub connections: BTreeMap<ConversationId, Connection>,
     /// How many attempts to set up a channel there were.
     pub attempts: u64,
@@ -251,7 +265,7 @@ pub(super) struct Core {
 }
 
 impl Core {
-    pub fn new(deps: Deps, session: Session) -> Self {
+    pub fn new(deps: Deps, session: Session, news: mpsc::UnboundedSender<News>) -> Self {
         Self {
             connections: BTreeMap::new(),
             attempts: 0,
@@ -289,6 +303,10 @@ impl Core {
             answers: Vec::new(),
             jobs: Steps::new(),
             followers: Vec::new(),
+            file_followers: Vec::new(),
+            wants: BTreeMap::new(),
+            news,
+            turns: BTreeMap::new(),
             found: BTreeMap::new(),
             awaits_first_sync: true,
             record_key: None,
@@ -348,6 +366,7 @@ impl Core {
         self.tasks.schedule(Task::KeepNudgeRule, self.now());
 
         self.load_lines(&conversations).await?;
+        self.load_files().await?;
         for id in self.chats.keys().cloned().collect::<Vec<_>>() {
             // Keys may have come while nobody listened.
             self.look_back(&id);
@@ -419,6 +438,12 @@ impl Core {
                     let name = format!("{id}/{event}");
                     mutations.push(record(&name, self.later.get(&key)));
                 }
+                Kept::Want(id, message) => {
+                    let key = (id.clone(), message.clone());
+                    let name = format!("{id}/{message}");
+                    mutations.push(record(&name, self.wants.get(&key).filter(|want| want.is_open())));
+                }
+                Kept::Given(id, message) => mutations.extend(self.unnote(id, message).await?),
                 Kept::Found(room) => mutations.push(record(room, self.found.get(room))),
                 Kept::Device => {
                     let this = ThisDevice {

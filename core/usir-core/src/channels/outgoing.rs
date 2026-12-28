@@ -283,7 +283,7 @@ impl Inner {
             };
             let is_encrypted = match self.is_encrypted(room).await {
                 Ok(is_encrypted) => is_encrypted,
-                Err(error) if self.queue.has_failed(room, &error) => {
+                Err(error) if self.queue.has_failed(room, &message.id, &error) => {
                     work.outs[at].failed = Some(error);
                     work.finish().await?;
                     self.queue.goes_on(room);
@@ -408,7 +408,7 @@ impl Inner {
                 }
                 if out.tried.is_none() && out.taken_back.is_some() {
                     work.lose(at).await?;
-                } else if self.queue.has_failed(room, &e) {
+                } else if self.queue.has_failed(room, &attempt.id, &e) {
                     out.failed = Some(e);
                 } else {
                     work.finish().await?;

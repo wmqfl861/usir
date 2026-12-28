@@ -16,6 +16,8 @@ use usir_types::{EventId, RoomKeyId};
 use super::*;
 use crate::frame::{self, Gap, Msg, MsgKind, Recall};
 
+mod files;
+
 const T0: i64 = 1_797_465_600_000;
 const DAY: i64 = 24 * 60 * 60 * 1000;
 

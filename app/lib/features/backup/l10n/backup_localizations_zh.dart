@@ -232,8 +232,10 @@ class BackupLocalizationsZh extends BackupLocalizations {
   String get backupNoSpace => '这台手机放不下这份备份文件';
 
   @override
-  String get backupNoSpaceText =>
-      '图片、语音和文件也要写进去，很占地方。腾出一些地方再导出，或者这一次不带它们。\n\n要换手机的话，把两台手机放在一起直接传，不占这台手机的地方。';
+  String get backupNoSpaceText => '图片、语音和文件也要写进去，很占地方。腾出一些地方再导出，或者这一次不带它们。';
+
+  @override
+  String get backupNoSpaceMove => '要换手机的话，把两台手机放在一起直接传，不占这台手机的地方。';
 
   @override
   String get backupWithoutFiles => '不带图片和文件导出';
@@ -382,6 +384,9 @@ class BackupLocalizationsZh extends BackupLocalizations {
 
   @override
   String get backupArchivePart => '文件坏了：坏掉的地方往后的都看不到。';
+
+  @override
+  String get backupArchiveFileDamaged => '备份文件在这一处坏了，读不出来。';
 
   @override
   String backupArchiveLeftOut(int count) {

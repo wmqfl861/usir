@@ -7,10 +7,8 @@ use futures::{StreamExt as _, TryStreamExt as _, stream};
 use usir_community::Role;
 use usir_core::files::export;
 use usir_media::{Media, NewFile, here};
-use usir_types::archive::{MessageRecord, Mutation};
-use usir_types::clock::timeout;
-use usir_types::media::{InCommunity, MediaUri, MediaUse};
-use usir_types::{Archive as _, ConversationId, ErrorKind, MessageId, Timestamp};
+use usir_types::media::{MediaUri, MediaUse};
+use usir_types::{Archive as _, ConversationId, ErrorKind, MessageId};
 
 use super::account::Phone;
 use super::apps::eventually;
@@ -61,92 +59,81 @@ async fn media_of(app: &App) -> Media {
     media.await.unwrap()
 }
 
-/// What somebody sends to a channel gets to a phone on another server: the
-/// small version of an image when somebody looks at it, and the image when
-/// they ask.
+/// What somebody sends to a channel gets to a phone on another server, although
+/// the app is closed a few times on the way: the small version of an image when
+/// somebody looks at it, and the image when they ask.
 #[test]
 fn an_image_goes_from_phone_to_phone() {
     usir_testkit::block_on(async {
         let first = Arc::new(SynapseHarness::new().await);
         let second = Arc::new(SynapseHarness::with(DevServer::second_from_env()).await);
         let (alices, bobs) = (Phone::new(&first), Phone::new(&second));
-        let (alice, bob) = tokio::join!(
+        let (mut alice, bob) = tokio::join!(
             App::of_new_account(&alices, &first),
             App::of_new_account(&bobs, &second)
         );
-        let community = alice.create_community(JoinMode::Open).await;
-        alice.has_community(&community, Role::Owner).await;
-        let room = &alice.general(&community).await;
-        bob.join(&community).await;
-        bob.has_community(&community, Role::Member).await;
-        let chat = &ConversationId::of_channel(room);
-        let [hers, his] = &[&alice, &bob].map(|app| app.account.state().archive.unwrap());
-        // What is said before that comes only once somebody scrolls back.
-        for archive in [hers, his] {
-            let is_in = async || archive.conversation(chat).await.unwrap().is_some();
-            eventually("the phone is in the channel", is_in).await;
-        }
-
-        let (sends, gets) = (media_of(&alice).await, media_of(&bob).await);
-        let used_for = MediaUse::Community(community.clone(), InCommunity::Channel("general".to_owned()));
+        let (his, gets) = (bob.account.state().archive.unwrap(), media_of(&bob).await);
         let dir = tempfile::tempdir().unwrap();
-        let chosen = dir.path().join("chosen");
-        for is_encrypted in [false, true] {
+        // Only in the second one files are encrypted.
+        for mode in [JoinMode::Open, JoinMode::Approval] {
+            let community = alice.create_community(mode).await;
+            alice.has_community(&community, Role::Owner).await;
+            let room = &alice.general(&community).await;
+            match mode {
+                JoinMode::Open => bob.join(&community).await,
+                _ => {
+                    bob.apply(&community).await;
+                    alice.approve(&community, &bob.user()).await;
+                }
+            }
+            bob.has_community(&community, Role::Member).await;
+            // What is said before that comes only once somebody scrolls back.
+            let chat = &ConversationId::of_channel(room);
+            let is_in = async || his.conversation(chat).await.unwrap().is_some();
+            eventually("Bob does not get into the channel", is_in).await;
+
+            let chosen = dir.path().join("chosen");
             std::fs::write(&chosen, noise(3000, 2000)).unwrap();
             let (original, name) = (true, None);
-            let taken_in = sends.take_in(&chosen, NewFile::Image { original, name }).await.unwrap();
-            let own = &MessageId::new(format!("own-{is_encrypted}"));
-            let message = MessageRecord {
-                conversation: chat.clone(),
-                id: own.clone(),
-                sender: alice.user(),
-                timestamp: Timestamp::from_millis(0),
-                event_id: None,
-                content: taken_in.content.clone(),
-            };
-            let mut mutations = vec![Mutation::InsertMessage(message)];
-            mutations.extend(taken_in.belong_to(chat, own));
-            mutations.extend(taken_in.to_upload());
-            hers.commit(mutations).await.unwrap();
-
-            // The way breaks off somewhere, and whoever sends it begins again.
-            let upload = || sends.upload(chat, own, &used_for, is_encrypted);
+            let image = NewFile::Image { original, name };
+            let taken = media_of(&alice).await.take_in(&chosen, image).await.unwrap();
+            let files = |id: &MessageId| [taken.belong_to(chat, id), taken.to_upload()].concat();
+            let own = &alice.submits_with(room, taken.content.clone(), files).await;
             for moment in [20, 80, 200] {
-                let _ = timeout(&SystemClock, Duration::from_millis(moment), upload()).await;
+                SystemClock.sleep(Duration::from_millis(moment)).await;
+                drop(alice);
+                alice = App::open(&alices).await;
             }
-            let content = loop {
-                match upload().await {
-                    Err(error) if error.is_retryable() => SystemClock.sleep(Duration::from_millis(200)).await,
-                    content => break content.unwrap(),
-                }
-            };
-            let sent = alice.writes(room, content).await;
-            let shown = sends.shown(chat, own, room, &sent).await.unwrap();
-            hers.commit(shown).await.unwrap();
+            let sent = alice.has_sent(room, own).await;
             // The server hears that it is to keep both files.
             let server = &alice.account.state().login.unwrap().server;
             let are_kept = async || {
                 let files = server.community_media(&community, None).await.unwrap().files;
                 let with_it = files.iter().filter(|file| file.event_id.as_ref() == Some(&sent));
-                with_it.count() == 2
+                with_it.count() == 2 && files.len() == 2
             };
-            eventually("the files stay with their message", are_kept).await;
+            eventually("the server does not keep the files", are_kept).await;
 
             let message = &MessageId::of_event(&sent);
             let is_there = async || his.message(chat, message).await.unwrap().is_some();
-            eventually("the message comes", is_there).await;
+            eventually("the message does not come", is_there).await;
+            let said = his.message(chat, message).await.unwrap().unwrap().content;
+            assert_eq!(said.get("file").is_some(), mode != JoinMode::Open);
+            assert_eq!(said.get("url").is_some(), mode == JoinMode::Open);
+            let (hers, sends) = (alice.account.state().archive.unwrap(), media_of(&alice).await);
             let small = gets.small(chat, message).await.unwrap();
             assert!(small == sends.small(chat, own).await.unwrap());
-            assert_eq!(here::file(&**his, chat, message).await.unwrap(), None);
+            assert_eq!(here::file(&*his, chat, message).await.unwrap(), None);
             gets.fetch(chat, message).await.unwrap();
-            let is_here = async || here::file(&**his, chat, message).await.unwrap().is_some();
-            eventually("the image comes", is_here).await;
-            let [there, here] = [("there", hers, own), ("here", his, message)].map(async |(name, archive, message)| {
-                let file = here::file(&**archive, chat, message).await.unwrap().unwrap();
-                let path = dir.path().join(format!("{name}-{is_encrypted}"));
-                export(&**archive, &file, path.clone()).await.unwrap();
-                std::fs::read(path).unwrap()
-            });
+            let is_here = async || here::file(&*his, chat, message).await.unwrap().is_some();
+            eventually("the image does not come", is_here).await;
+            let [there, here] =
+                [("there", &hers, own), ("here", &his, message)].map(async |(name, archive, message)| {
+                    let file = here::file(&**archive, chat, message).await.unwrap().unwrap();
+                    let path = dir.path().join(format!("{name}-{room}"));
+                    export(&**archive, &file, path.clone()).await.unwrap();
+                    std::fs::read(path).unwrap()
+                });
             let (there, here) = tokio::join!(there, here);
             assert!(there == here && here.len() > 6_000_000);
         }

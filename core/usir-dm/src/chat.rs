@@ -337,6 +337,10 @@ impl Place {
     }
 }
 
+fn is_zero(number: &u64) -> bool {
+    *number == 0
+}
+
 /// A direct chat.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Chat {
@@ -464,6 +468,10 @@ pub(crate) struct Chat {
     /// its clock is behind.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub came_late: BTreeMap<MessageId, Timestamp>,
+    /// How large the files are together that came without the user having
+    /// asked for them, since the user last looked at the chat.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub unasked: u64,
     pub last_activity: Timestamp,
 }
 
@@ -522,6 +530,7 @@ impl Chat {
             nudged: Vec::new(),
             read_to: None,
             came_late: BTreeMap::new(),
+            unasked: 0,
         }
     }
 
@@ -646,6 +655,14 @@ impl Chat {
         let master_key = self.master_key()?.clone();
         let peer = self.peer.clone();
         Some(KeyRule::Direct { peer, master_key })
+    }
+
+    /// Whether one of the two hides its address from the other, as far as
+    /// this phone knows.
+    pub fn hides_ip(&self) -> bool {
+        let told = self.told.as_ref().map(|told| &told.policy);
+        let policies = [Some(&self.policy), self.peer_policy.as_ref(), told];
+        policies.into_iter().flatten().any(|policy| policy.hide_ip)
     }
 
     /// The peer record that the registration gives.

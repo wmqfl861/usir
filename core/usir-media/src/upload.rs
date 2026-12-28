@@ -19,6 +19,7 @@ use serde_json::{Value, json};
 use tokio::sync::{oneshot, watch};
 use usir_types::archive::{FileReader, FileRecord, FileRole, Mutation};
 use usir_types::clock::{Elapsed, timeout};
+use usir_types::content::{is_shown_image, role_of};
 use usir_types::error::codes::{CANCELLED, M_CANNOT_OVERWRITE_MEDIA, M_NOT_YET_UPLOADED, TIMEOUT};
 use usir_types::error_codes::USIR_MEDIA_ADDRESS_INVALID;
 use usir_types::media::{MediaDeclaration, MediaStream, MediaUri, MediaUse};
@@ -26,7 +27,7 @@ use usir_types::{Clock, ConversationId, ErrorKind, FileId, MessageId, Result, Ti
 
 use crate::cipher::{Encryption, Key};
 use crate::claims::{Claim, release};
-use crate::content::{file_of, is_shown_image, role_of, small_of};
+use crate::content::{file_of, small_of};
 use crate::expected::{Lane, Leaving, Progress, Which};
 use crate::here;
 use crate::media::{FIRST_BYTES, Media, NO_MORE_BYTES};

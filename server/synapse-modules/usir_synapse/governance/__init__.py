@@ -73,7 +73,8 @@ seed of 32 bytes), only on the official server, which needs the ``directory`` se
 with it ``directory_console_url``, the directory's address as the backend's browser
 reaches it, by default the ``url`` of the ``directory`` section; ``watch_host``, on a
 server that install.sh set up, the names that the ingress proxy on this machine has
-certificates for: with it, the module watches the machine (``condition``).
+certificates for: with it, the module watches the machine (``condition``); there also
+``backup_copies``, whether ``bin/backup`` stores each backup in the cloud too.
 
 Tables start with ``usir_governance_``; upgrade scripts go in ``migrations/`` (see
 ``usir_synapse.common.migrations``). Talks to other sub-packages only through ``common``.
@@ -279,6 +280,7 @@ class Governance:
         assertion_key: AssertionKey | None = None,
         directory_console_url: str | None = None,
         watch_host: Sequence[str] = (),
+        backup_copies: bool = False,
     ) -> None:
         self.ctx = ctx
         self.admin_ui_dir = admin_ui_dir
@@ -506,6 +508,7 @@ class Governance:
             eyes(ctx.api, files, watch_host) if watch_host else None,
             ctx.deliveries,
             ctx.clock_ms,
+            backup_copies,
         )
 
     def _start_sweep(self, _entry: str) -> None:
@@ -615,6 +618,7 @@ OPTIONS = frozenset(
         "directory_assertion_key_path",
         "directory_console_url",
         "watch_host",
+        "backup_copies",
     }
 )
 
@@ -627,7 +631,7 @@ def setup(ctx: ModuleContext, config: Mapping[str, Any]) -> Governance:
             f"usir_synapse.governance has no options {unknown}; it takes:"
             " admin_ui_dir, evidence_key_path (or evidence_key),"
             " directory_assertion_key_path (or directory_assertion_key),"
-            " directory_console_url, watch_host"
+            " directory_console_url, watch_host, backup_copies"
         )
     admin_ui_dir = config.get("admin_ui_dir")
     if admin_ui_dir is not None and not isinstance(admin_ui_dir, str):
@@ -635,6 +639,9 @@ def setup(ctx: ModuleContext, config: Mapping[str, Any]) -> Governance:
     watch_host = config.get("watch_host", [])
     if not isinstance(watch_host, list) or not all(n and isinstance(n, str) for n in watch_host):
         raise ValueError("governance.watch_host must be a list of host names")
+    backup_copies = config.get("backup_copies", False)
+    if not isinstance(backup_copies, bool):
+        raise ValueError("governance.backup_copies must be true or false")
     evidence_key = EvidenceKey.from_config(config)
     assertion_key = AssertionKey.from_config(config)
     governance = Governance(
@@ -644,6 +651,7 @@ def setup(ctx: ModuleContext, config: Mapping[str, Any]) -> Governance:
         assertion_key=assertion_key,
         directory_console_url=config.get("directory_console_url"),
         watch_host=watch_host,
+        backup_copies=backup_copies,
     )
     governance.register()
     return governance
