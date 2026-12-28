@@ -523,6 +523,34 @@ async fn what_was_taken_back_shows_only_once() {
     assert_eq!(bob.stands().await.1, 0);
 }
 
+/// In a gap a message can go that the user had not seen, and be before one that
+/// they wrote on another device: two reasons for it to count no more.
+#[tokio::test]
+async fn what_goes_from_a_gap_is_counted_out_once() {
+    let community = Community::new(false).await;
+    let (alice, bob) = (community.member("alice").await, community.member("bob").await);
+    let zero = bob.says("zero").await;
+    alice.sync().await;
+    bob.matrix.redact(&community.room, &zero).await.unwrap();
+    let tablet = community.phone("alice").await;
+    tablet.sync().await;
+    tablet.says("mine").await;
+    for body in 1..=11 {
+        bob.says(&body.to_string()).await;
+    }
+    alice.sync().await;
+    let (shown, unread, _) = alice.stands().await;
+    assert_eq!(shown[..4], ["…", "zero", "…", "2"]);
+    assert_eq!((shown.len(), unread), (13, 11));
+
+    let gap = alice.gap_after("zero").await;
+    alice.fills(&gap).await;
+    let (shown, unread, _) = alice.stands().await;
+    assert_eq!(shown[..4], ["…", "recalled by Sender", "mine", "1"]);
+    assert_eq!((shown.len(), unread), (14, 11));
+    assert_eq!(alice.news().await.len(), 11);
+}
+
 /// The server deletes it. In an encrypted channel the phones that have it
 /// already hear from the admin.
 #[tokio::test]
