@@ -336,21 +336,24 @@ impl Network {
     /// Puts a declaration that says `says` into the profile of `user`, or
     /// removes the one there.
     pub(super) fn set_declaration(&self, user: &UserId, says: Option<FakeDeclaration>) {
+        let json = says.map(|says| self.signed(user, &says));
+        let profiles = &mut self.lock().profiles;
+        match json {
+            Some(json) => drop(profiles.insert(user.clone(), json)),
+            None => drop(profiles.remove(user)),
+        }
+    }
+
+    /// A declaration that says `says`, as it can stand in the profile of
+    /// `user`: the one that did, or a new one.
+    pub(super) fn signed(&self, user: &UserId, says: &FakeDeclaration) -> Json {
         let mut inner = self.lock();
-        let Some(says) = says else {
-            inner.profiles.remove(user);
-            return;
-        };
-        let known = inner.known.iter().find(|(known, _)| *known == says);
-        let json = match known.map(|(_, json)| json.clone()) {
-            Some(json) => json,
-            None => {
-                let json = inner.sign(user, &says).to_json();
-                inner.known.push((says, json.clone()));
-                json
-            }
-        };
-        inner.profiles.insert(user.clone(), json);
+        if let Some((_, json)) = inner.known.iter().find(|(known, _)| known == says) {
+            return json.clone();
+        }
+        let json = inner.sign(user, says).to_json();
+        inner.known.push((says.clone(), json.clone()));
+        json
     }
 
     pub(super) fn keep_declarations(&self, user: &UserId, keep: bool) {

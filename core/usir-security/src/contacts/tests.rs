@@ -130,6 +130,15 @@ impl Memory {
         self.change(user, |contact| contact.remember_record(&record).map(drop).unwrap());
     }
 
+    /// The notice of `user` comes that its chain is that of `numbers` now, as
+    /// the provider takes it: `None` when it does not look into it.
+    fn hear_at(&mut self, user: &UserId, numbers: &[u8], now: i64) -> Option<Vec<IdentityEvent>> {
+        let now = Timestamp::from_millis(now);
+        self.change(user, |contact| {
+            contact.is_remembered().then(|| contact.hear(&chain(numbers), now))
+        })
+    }
+
     /// What `fetched` reads as, changing nothing.
     fn reads(&self, user: &UserId, fetched: &Fetched) -> IdentityCheck {
         self.contact(user.clone(), None).reread(fetched)
@@ -213,6 +222,189 @@ fn a_contact_gets_a_minute_for_the_declaration_with_the_new_identity() {
     assert!(is_overdue_at(not_yet(), 9 * MINUTE));
     memory.record(&user, &[1], "other", 10 * MINUTE);
     assert!(memory.contact(user, None).is_overdue());
+}
+
+// ---------------------------------------------------------------------------
+// The notice of a contact that has replaced its key
+
+fn look_again(user: &UserId) -> IdentityEvent {
+    IdentityEvent::DevicesChanged { user_id: user.clone() }
+}
+
+/// Whether `check` says that the contact is making a new identity.
+fn is_updating(check: &IdentityCheck) -> bool {
+    let key_identity = check.key_identity.as_ref().expect("a key identity");
+    let reason = "master_key_mismatch".to_owned();
+    key_identity.declaration == DeclarationStatus::Invalid { reason }
+}
+
+/// From then on the profile has to show it. Until it was looked at again the
+/// last check says that the contact is making a new identity, not that the
+/// former declaration is a warning.
+#[test]
+fn a_contact_that_says_so_has_replaced_its_key() {
+    const MINUTE: i64 = 60_000;
+    let user = home();
+    let before = declares(&[1], "old", 1);
+    let mut heard = device(|memory| {
+        memory.confirm(&user, &before).unwrap();
+    });
+    let events = heard.hear_at(&user, &[1, 2], 5 * MINUTE).unwrap();
+    let last = heard.contact(user.clone(), None).last_check().unwrap();
+    assert!(is_updating(&last));
+    assert_eq!(last.master_key, Some(master("old")));
+    assert_eq!(events, [IdentityEvent::ContactChanged(last), look_again(&user)]);
+    assert!(!heard.contact(user.clone(), None).is_overdue());
+
+    // The profile shows it: the user is asked.
+    let mut looked = heard.clone();
+    let after = declares(&[1, 2], "new", 2);
+    let check = looked.check_at(&user, &after, 5 * MINUTE);
+    assert_eq!(check.verdict(), IdentityVerdict::Changed);
+    assert_eq!(
+        declaration_of(&check),
+        (ChainComparison::Extended, MasterKeyBinding::Changed)
+    );
+    assert_eq!(
+        looked.confirm(&user, &after).unwrap().verdict(),
+        IdentityVerdict::NoObjection
+    );
+
+    // It shows the former one: a server hides the new one.
+    let mut looked = heard.clone();
+    let check = looked.check_at(&user, &before, 5 * MINUTE);
+    assert_eq!(check.verdict(), IdentityVerdict::Warning);
+    assert_eq!(
+        declaration_of(&check),
+        (ChainComparison::Shorter, MasterKeyBinding::Accepted)
+    );
+
+    // It shows the new identity without its declaration: the minute that the
+    // contact gets for that has begun with the notice.
+    for (now, is_overdue) in [(6 * MINUTE - 1, false), (6 * MINUTE, true)] {
+        let mut looked = heard.clone();
+        assert!(is_updating(&looked.check_at(
+            &user,
+            &shows(fails("master_key_mismatch"), "new"),
+            now
+        )));
+        assert_eq!(looked.contact(user.clone(), None).is_overdue(), is_overdue, "{now}");
+    }
+}
+
+/// Once more, the one before, or the declaration that a check has found
+/// already.
+#[test]
+fn a_notice_that_says_nothing_new_changes_nothing() {
+    let user = home();
+    let unconfirmed = device(|memory| {
+        memory.check(&user, &declares(&[1, 2], "a", 1));
+        memory.check(&user, &declares(&[1, 2, 3], "b", 2));
+    });
+    let heard = device(|memory| {
+        memory.check(&user, &declares(&[1, 2], "a", 1));
+        assert_eq!(memory.hear_at(&user, &[1, 2, 3], 2).unwrap().len(), 2);
+    });
+    for memory in [unconfirmed, heard] {
+        // The last one goes another way than what the user accepted, as
+        // whoever holds a replaced key can have it.
+        for numbers in [&[1, 2, 3][..], &[1, 2], &[1], &[1, 9], &[1, 9, 3, 4]] {
+            let mut after = memory.clone();
+            assert_eq!(after.hear_at(&user, numbers, 3), Some(vec![]), "{numbers:?}");
+            assert_eq!(after, memory, "{numbers:?}");
+        }
+    }
+}
+
+/// The current key has signed two replacements, so somebody else holds it.
+#[test]
+fn a_second_replacement_of_the_same_key_is_a_warning_at_once() {
+    let user = home();
+    let mut memory = device(|memory| {
+        memory.check(&user, &declares(&[1], "old", 1));
+        memory.check(&user, &declares(&[1, 2], "new", 2));
+    });
+    let events = memory.hear_at(&user, &[1, 9], 3).unwrap();
+    let last = memory.contact(user.clone(), None).last_check().unwrap();
+    assert_eq!(last.verdict(), IdentityVerdict::Warning);
+    assert_eq!(declaration_of(&last).0, ChainComparison::Forked);
+    assert_eq!(events, [IdentityEvent::ContactChanged(last), look_again(&user)]);
+
+    // While the new identity is on its way, too.
+    let mut memory = device(|memory| {
+        memory.check(&user, &declares(&[1], "old", 1));
+    });
+    memory.hear_at(&user, &[1, 2], 2);
+    memory.hear_at(&user, &[1, 9], 3);
+    for numbers in [&[1][..], &[1, 2], &[1, 9]] {
+        let check = memory.reads(&user, &declares(numbers, "new", 2));
+        assert_eq!(check.verdict(), IdentityVerdict::Warning, "{numbers:?}");
+    }
+}
+
+/// Only a look at the profile takes a warning away, and the minute of a
+/// contact who makes a new identity does not begin again.
+#[test]
+fn no_notice_softens_a_warning() {
+    let user = home();
+    let warnings = [
+        declares(&[1], "a", 1),
+        declares(&[1, 9], "a", 1),
+        declares(&[1, 2], "b", 0),
+        shows(fails("bad_signature"), "a"),
+        shows(Declared::Missing, "a"),
+        shows(fails("master_key_mismatch"), "b"),
+    ];
+    for warning in warnings {
+        let mut memory = device(|memory| {
+            memory.confirm(&user, &declares(&[1, 2], "a", 1)).unwrap();
+            assert_eq!(memory.check(&user, &warning).verdict(), IdentityVerdict::Warning);
+        });
+        let before = memory.clone();
+        assert_eq!(memory.hear_at(&user, &[1, 2, 3], 9), Some(vec![look_again(&user)]));
+        assert_eq!(memory.last, before.last, "{warning:?}");
+        assert_ne!(memory.root, before.root);
+    }
+}
+
+/// What a backup or a peer record brought back was not looked at yet, so there
+/// is nothing that could be out of date.
+#[test]
+fn a_contact_that_was_not_checked_yet_is_looked_at() {
+    let user = home();
+    let old = device(|old| {
+        old.confirm(&user, &declares(&[1, 2], "a", 1)).unwrap();
+    });
+    let recorded = device(|memory| memory.record(&user, &[1, 2], "a", 1));
+    for mut memory in [old.backup(CREATED), recorded] {
+        assert_eq!(memory.hear_at(&user, &[1, 2, 3], 9), Some(vec![look_again(&user)]));
+        assert_eq!(memory.last, BTreeMap::new());
+        let check = memory.reads(&user, &declares(&[1, 2], "a", 1));
+        assert_eq!(declaration_of(&check).0, ChainComparison::Shorter);
+    }
+}
+
+/// A notice is no first sight: nobody else signs it, and the user has not
+/// asked about the account that it is of.
+#[test]
+fn nothing_is_heard_from_an_account_that_is_not_known() {
+    let nothing = Memory::default();
+    let elsewhere = device(|memory| {
+        memory.check(&account_on("hs2"), &declares(&[1], "a", 1));
+        memory.check(&home(), &declares(&[1], "b", 1));
+    });
+    let scanned = device(|memory| {
+        memory.scan(&home(), &uses("a"), 1).unwrap();
+    });
+    for memory in [nothing, elsewhere, scanned] {
+        let mut after = memory.clone();
+        assert_eq!(after.hear_at(&home(), &[1, 2], 9), None);
+        assert_eq!(after, memory);
+    }
+    let accepted = device(|memory| {
+        memory.confirm(&regular(), &uses("a")).unwrap();
+    });
+    assert_eq!(accepted.clone().hear_at(&regular(), &[1, 2], 9), None);
 }
 
 /// What is remembered for a root ID, as this version writes it: backups
@@ -568,6 +760,15 @@ fn verified_in_person_comes_along_while_it_is_used() {
             assert!(!verified(&since.with(&backup).0));
         }
     }
+    // It was verified before there was a declaration, and the first one came
+    // from another account: this one is still to be confirmed.
+    let old = device(|old| {
+        old.scan(&home(), &uses("a"), 1).unwrap();
+        old.scan(&account_on("hs2"), &declares(&[1], "b", 5), 1).unwrap();
+    });
+    assert_eq!(old.in_person.len(), 2);
+    let (new, _) = Memory::default().with(&old.backup(CREATED));
+    assert_eq!(Vec::from_iter(new.in_person.keys()), [&account_on("hs2")]);
 }
 
 /// What no device writes is not taken.
@@ -687,7 +888,7 @@ impl Walk {
         let current = self.any(&[1u8, 2, 3]);
         let numbers: &[u8] = self.any(&[&[1u8][..], &[1, 2], &[1, 2, 3], &[1, 9]]);
         let master_key = self.any(&["a", "b", "c"]);
-        let what = self.below(10);
+        let what = self.below(11);
         let memory = &mut self.devices[device];
         match what {
             0..=2 => drop(memory.check_at(&user, &fetched, now * 1_000)),
@@ -701,7 +902,26 @@ impl Walk {
                 assert_eq!((&same, events), (&*memory, vec![]), "its own backup adds nothing");
                 self.backups.push(backup);
             }
+            8 => self.hear(device, &user, numbers),
             _ => self.join(device, users),
+        }
+    }
+
+    fn hear(&mut self, device: usize, user: &UserId, numbers: &[u8]) {
+        let before = self.devices[device].clone();
+        let memory = &mut self.devices[device];
+        let events = memory.hear_at(user, numbers, self.now * 1_000).unwrap_or_default();
+        assert_eq!(events.is_empty(), *memory == before);
+        assert_eq!(memory.hear_at(user, numbers, self.now * 1_000).unwrap_or_default(), []);
+        decisions_stay(&before, memory);
+        let memory = &self.devices[device];
+        for _ in 0..4 {
+            let fetched = self.fetched(user);
+            let [was, is] = [&before, memory].map(|memory| memory.reads(user, &fetched).verdict());
+            assert!(
+                is == was || is == IdentityVerdict::Warning,
+                "nobody is trusted for a notice: {fetched:?}\n{before:#?}\n{memory:#?}"
+            );
         }
     }
 
@@ -714,7 +934,10 @@ impl Walk {
         let (after, events) = before.with(&backup);
         assert_eq!(after.with(&backup), (after.clone(), vec![]), "the second time");
         if *before == Memory::default() {
-            assert_eq!(after, backup, "nothing was here");
+            let mut all = backup.clone();
+            all.in_person
+                .retain(|user, master_key| backup.accepted_master_key(user) == Some(&*master_key));
+            assert_eq!(after, all, "nothing was here");
         }
         // The last checks still say what they say.
         for event in events {

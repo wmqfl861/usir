@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "org.usir.identity.rotated",
-  "description": "Sent after a key identity rotates its key to every contact it has had a DM with: the account ID and the new identity declaration. The receiver checks the rotation chain and re-reads the profile when the conversation is opened.",
+  "description": "Tells the contacts of a key identity that it has rotated its key: the account ID and the declaration that its profile shows now. Goes to the peers of its DMs and to those whom the user asked for one, on devices that the registered master key signed; not to anybody blocked, or who still waits for an answer. The receiver checks every step but the last, adds the chain to what it has seen of the account, and checks the account at once; nothing is accepted from the notice itself (formats/identity.md, 更换通知).",
   "x-usir": {
     "owner": "wp4",
     "kind": "to-device",

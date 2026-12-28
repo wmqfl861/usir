@@ -5,13 +5,13 @@
 //! before opens nothing of what is new, wherever it was interrupted.
 
 use futures::poll;
-use usir_testkit::identity::conformance::{declared, valid};
+use usir_testkit::identity::conformance::declared;
 use usir_testkit::server_api::FakeServer;
 use usir_types::error_codes::{
     USIR_AUTH_KEY_CHAIN_FULL, USIR_AUTH_KEY_NOT_REGISTERED, USIR_AUTH_KEY_ROTATION_CONFLICT,
     USIR_AUTH_KEY_ROTATION_INVALID, USIR_AUTH_KEY_SUPERSEDED,
 };
-use usir_types::identity::{ChainComparison, MasterKeyBinding};
+use usir_types::identity::{ChainComparison, MasterKeyBinding, RotationNotice};
 use usir_types::key_rotation::KEY_ROTATION_SECRET;
 use usir_types::server_api::KeyLogin;
 use usir_types::{Clock, ServerApi as _};
@@ -154,12 +154,17 @@ async fn everything_is_new(world: &World<'_>, phone: &Real<'_>, replacing: &Repl
     assert!(is_another(setup, before), "{what}");
     assert_ne!(backup(setup, phone), before.backup, "{what}");
     assert_ne!(sealed_with(&phone.identity).await, before.record_key, "{what}");
-    let shown = setup.harness.network.declaration(&user);
-    let Some(FakeDeclaration::Signed { chain, master_key, .. }) = shown else {
+    let shown = setup.harness.network.declaration(&user).expect(what);
+    let FakeDeclaration::Signed { chain, master_key, .. } = &shown else {
         panic!("{what}: {shown:?}");
     };
-    assert_eq!(chain, [old.public_key(), new.public_key()], "{what}");
-    assert_eq!(master_key, phone.master_key().await, "{what}");
+    assert_eq!(*chain, [old.public_key(), new.public_key()], "{what}");
+    assert_eq!(*master_key, phone.master_key().await, "{what}");
+    let notice = Some(RotationNotice {
+        rotations: 1,
+        content: setup.harness.notice(&user, &shown),
+    });
+    assert_eq!(phone.identity.rotation_notice().await, Ok(notice.clone()), "{what}");
 
     let default = default_key(setup, &user);
     for secret in SECRETS {
@@ -182,6 +187,7 @@ async fn everything_is_new(world: &World<'_>, phone: &Real<'_>, replacing: &Repl
     assert_eq!(set_up, Ok(SetUp::Ready), "{what}");
     assert_eq!(next.master_key().await, phone.master_key().await, "{what}");
     assert_eq!(setup.harness.network.profile(&user), declared, "{what}");
+    assert_eq!(next.identity.rotation_notice().await, Ok(notice), "{what}");
     assert_eq!(concerns(&next).await, [], "{what}");
     let opened = next.identity.unseal(CTX, &room, &sealed).await.expect(what);
     assert_eq!(opened, Unsealed::Record(record), "{what}");
@@ -277,7 +283,10 @@ fn a_new_key_takes_the_place_of_the_old_one() {
             ReplacementStage::Messages,
         ];
         assert_eq!(*lock(&stages), expected);
-        assert_eq!(drain(&mut events), [IdentityEvent::RecordKeyChanged]);
+        assert_eq!(
+            drain(&mut events),
+            [IdentityEvent::RotationDeclared, IdentityEvent::RecordKeyChanged]
+        );
         is_replaced(&world, &replacing, "in one go").await;
         let seen = bob.check(&phone.user_id()).await;
         let (chain, master_key) = (ChainComparison::Extended, MasterKeyBinding::Changed);
@@ -1328,11 +1337,13 @@ fn a_suspended_account_replaces_its_key() {
         assert!(!phone.client.paused_for_key_rotation().unwrap());
         assert_eq!(concerns(phone).await, [Concern::KeyReplaced]);
         assert_eq!(declared_keys(&world, &user), 1);
+        assert_eq!(phone.identity.rotation_notice().await, Ok(None));
         let next = world.with_the_key(&replacing.new, 1871).await;
         let set_up = next.identity.set_up_with(&world.reached_by(&next), QUIET).await;
         assert_eq!(set_up, Ok(SetUp::Ready));
         assert_eq!(next.master_key().await, phone.master_key().await);
         assert_eq!(concerns(&next).await, []);
+        assert_eq!(next.identity.rotation_notice().await, Ok(None));
 
         world.setup.server.set_suspended(&user, false);
         assert_eq!(phone.identity.set_up_with(&server, QUIET).await, Ok(SetUp::Ready));

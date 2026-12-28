@@ -174,6 +174,7 @@ impl Core {
             IdentityEvent::RecordKeyChanged => {
                 self.tasks.schedule(Task::FindRecordKey, self.now());
             }
+            IdentityEvent::RotationDeclared => self.count_rotations().await,
             // About this account, not about a peer.
             IdentityEvent::UpdateNeeded => {}
         }

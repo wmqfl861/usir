@@ -41,14 +41,14 @@ use usir_types::archive::{
 use usir_types::crypto::{CrossSigningReset, RecoverySecret};
 use usir_types::identity::{IdentityProvider, ScannedIdentity, Unsealed};
 use usir_types::lifecycle::LifecycleState;
-use usir_types::matrix::{DeviceTarget, KeyRule, MatrixGateway, Session, SyncPosition};
+use usir_types::matrix::{DeviceTarget, KeyRule, MatrixGateway, Session, SyncItem, SyncPosition};
 use usir_types::signaling::{HandshakeNonce, SessionDescription, SessionId, SignalBody, SignalingConfig};
 use usir_types::{
     Archive, Clock, Connectivity, ConversationId, CryptoGateway, DeviceKey, ErrorKind, EventId, MasterKey, MessageId,
     NetworkState, Result, RoomId, Signaling, Timestamp, UserId,
 };
 
-use crate::network::{Disk, LoggedOut, Network};
+use crate::network::{Disk, LoggedOut, Network, Replaced};
 
 /// How long a phone takes to notice that the other end of a channel is gone
 /// without a word: as ICE does.
@@ -72,6 +72,7 @@ pub struct World {
     /// bytes.
     relay_limits: BTreeMap<UserId, Arc<AtomicU64>>,
     logged_out: LoggedOut,
+    replaced: Replaced,
     phones: u64,
 }
 
@@ -220,6 +221,7 @@ impl World {
             recovery: BTreeMap::new(),
             relay_limits: BTreeMap::new(),
             logged_out: LoggedOut::default(),
+            replaced: Replaced::default(),
             phones: 0,
         }
     }
@@ -461,10 +463,12 @@ impl World {
             let (provider, secret) = (identity.clone(), self.recovery[&session.user_id].clone());
             self.call(async move { provider.set_up_record_key(Some(&secret)).await.unwrap() });
         }
+        let (logged_out, replaced) = (self.logged_out.clone(), self.replaced.clone());
+        let network = Network::new(client.clone(), identity.clone(), logged_out, replaced);
         let mut phone = Phone {
             user: session.user_id.clone(),
             session,
-            network: Arc::new(Network::new(client.clone(), identity.clone(), self.logged_out.clone())),
+            network: Arc::new(network),
             client,
             identity,
             disk,
@@ -674,11 +678,16 @@ impl World {
         if phone.app.is_none() || !phone.network.is_online() {
             return false;
         }
-        let (client, network) = (phone.client.clone(), phone.network.clone());
+        let (client, network, identity) = (phone.client.clone(), phone.network.clone(), phone.identity.clone());
         // The device takes in what a sync says before the app hears of it.
         let items = self.call(async move {
             let items = client.sync_once(Duration::ZERO).await.unwrap();
             network.synced(&items);
+            for item in &items {
+                if let SyncItem::ToDevice(event) = item {
+                    identity.hear(event).await.unwrap();
+                }
+            }
             items
         });
         let calls = phone.network.calls();

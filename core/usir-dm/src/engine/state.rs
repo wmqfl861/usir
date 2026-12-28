@@ -262,6 +262,9 @@ pub(super) struct Core {
     pub record_key: Option<RecordKey>,
     /// This phone has the account's record key, or found that there is none.
     pub reads_records: bool,
+    /// How often this account has replaced its key, as far as there is a
+    /// notice of that for the peers.
+    pub rotations: u32,
 }
 
 impl Core {
@@ -311,6 +314,7 @@ impl Core {
             awaits_first_sync: true,
             record_key: None,
             reads_records: false,
+            rotations: 0,
         }
     }
 
@@ -362,6 +366,7 @@ impl Core {
         }
         self.read_settings().await?;
         self.load_found(&conversations).await?;
+        self.count_rotations().await;
         // Another phone or a backup may have left it otherwise.
         self.tasks.schedule(Task::KeepNudgeRule, self.now());
 
@@ -750,6 +755,11 @@ impl Core {
                     .send_online(watcher.clone(), phone.clone(), registered, room)
                     .boxed()
             }
+            Task::SendRotation(peer) => {
+                let mut chats = self.with_peer(peer).into_iter().map(|id| &self.chats[&id]);
+                let registered = chats.find(|chat| self.owes_rotation(chat))?.master_key()?.clone();
+                remote.send_rotation(peer.clone(), registered).boxed()
+            }
             Task::FillGap(id, gap) => {
                 let gap = self.next_gap(id).filter(|next| *next == gap)?;
                 remote.fill_gap(self.chats[id].room_id.clone(), gap.clone()).boxed()
@@ -852,6 +862,7 @@ impl Core {
                     waiting.answered = true;
                 }
             }
+            (Task::SendRotation(peer), Finding::Rotation(rotations)) => self.told_rotation(peer, rotations),
             (Task::Fetch(..), Finding::Message(event)) => self.on_message(&event).await,
             (Task::KeepNudgeRule, Finding::NudgeRule) => {}
             _ => debug_assert!(false, "every task has its own finding"),
@@ -1006,6 +1017,7 @@ fn stays_owed(task: &Task) -> bool {
             | Task::FindRecordKey
             | Task::LookInto(_)
             | Task::FindPhones(_)
+            | Task::SendRotation(_)
             | Task::KeepNudgeRule
     );
     others || task.sends_in().is_some()

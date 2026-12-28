@@ -6,7 +6,7 @@
 //! wherever it was interrupted.
 
 use futures::poll;
-use usir_testkit::identity::conformance::{declared, valid};
+use usir_testkit::identity::conformance::declared;
 use usir_types::crypto::{ReauthCredential, RecoveryOutcome};
 use usir_types::identity::{ChainComparison, IdentityVerdict, MasterKeyBinding};
 

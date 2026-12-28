@@ -5,7 +5,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
 use std::future::ready;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -24,8 +24,8 @@ use usir_types::archive::{
 };
 use usir_types::crypto::RecoverySecret;
 use usir_types::identity::{
-    IdentityCheck, IdentityEvent, MnemonicLanguage, NewKeyIdentity, OwnDeclaration, OwnKeyIdentity, ReauthPurpose,
-    RecordOutcome, RecordedIdentity, ScannedIdentity, ShownIdentity, Unsealed,
+    IdentityCheck, IdentityEvent, MnemonicLanguage, NewKeyIdentity, OwnDeclaration, OwnKeyIdentity, ROTATION_NOTICE,
+    ReauthPurpose, RecordOutcome, RecordedIdentity, RotationNotice, ScannedIdentity, ShownIdentity, Unsealed,
 };
 use usir_types::matrix::{
     CreateRoom, DeviceInfo, DeviceTarget, EventEncryption, GapPage, KeyRule, Member, RoomEvent, Session, StateEvent,
@@ -181,6 +181,27 @@ struct Rooms {
 /// The devices that the server knows no longer, for all phones.
 pub type LoggedOut = Arc<Mutex<HashSet<DeviceTarget>>>;
 
+/// How often accounts replaced their key that have no key identity, for all
+/// phones ([`Network::replace_key`]).
+pub type Replaced = Arc<Mutex<BTreeMap<UserId, u32>>>;
+
+/// What tells the phones of a peer that the account of this one has replaced
+/// its key, as the engine sent it.
+#[derive(Clone, Debug)]
+pub struct Notice {
+    pub to: UserId,
+    /// How often it had by then.
+    pub rotations: u32,
+    is_taken: Arc<AtomicBool>,
+}
+
+impl Notice {
+    /// Whether the server has it for one of those phones by now.
+    pub fn is_taken(&self) -> bool {
+        self.is_taken.load(Ordering::Relaxed)
+    }
+}
+
 /// Who hears of the room keys that a phone gets.
 type KeyListener = mpsc::UnboundedSender<Vec<(RoomId, RoomKeyId)>>;
 
@@ -201,6 +222,15 @@ pub struct Network {
     other_room: Mutex<Option<RoomId>>,
     other_creator: Mutex<Option<UserId>>,
     logged_out: LoggedOut,
+    replaced: Replaced,
+    /// How many of those replacements the identity provider has a notice of.
+    declared: AtomicU32,
+    /// Who hears of that.
+    identity_listeners: Mutex<Vec<mpsc::UnboundedSender<IdentityEvent>>>,
+    /// The notices that the engine got from it.
+    given: Mutex<Vec<RotationNotice>>,
+    /// Those that it sent.
+    notices: Arc<Mutex<Vec<Notice>>>,
     /// The devices of others that the list of this one lacks, and until how
     /// many of its syncs are over.
     unlisted: Arc<Mutex<BTreeMap<DeviceKey, usize>>>,
@@ -245,7 +275,12 @@ fn room_of(item: &SyncItem) -> Option<&RoomId> {
 }
 
 impl Network {
-    pub fn new(matrix: Arc<FakeMatrixClient>, identity: Arc<FakeIdentity>, logged_out: LoggedOut) -> Self {
+    pub fn new(
+        matrix: Arc<FakeMatrixClient>,
+        identity: Arc<FakeIdentity>,
+        logged_out: LoggedOut,
+        replaced: Replaced,
+    ) -> Self {
         let mail = Mail {
             device: matrix.session().map(|session| session.device_id),
             ..Mail::default()
@@ -264,6 +299,11 @@ impl Network {
             other_room: Mutex::default(),
             other_creator: Mutex::default(),
             logged_out,
+            replaced,
+            declared: AtomicU32::new(0),
+            identity_listeners: Mutex::default(),
+            given: Mutex::default(),
+            notices: Arc::default(),
             unlisted: Arc::default(),
             hidden: Arc::default(),
             mail: Arc::new(Mutex::new(mail)),
@@ -286,7 +326,8 @@ impl Network {
             mail: before.mail.clone(),
             rooms: before.rooms.clone(),
             copies: before.copies.clone(),
-            ..Self::new(matrix, identity, before.logged_out.clone())
+            notices: before.notices.clone(),
+            ..Self::new(matrix, identity, before.logged_out.clone(), before.replaced.clone())
         }
     }
 
@@ -332,6 +373,64 @@ impl Network {
     /// The messages to devices since the last time, with their types.
     pub fn take_to_devices(&self) -> Vec<(String, Value)> {
         std::mem::take(&mut *lock(&self.to_devices))
+    }
+
+    /// The notices of a replaced key that the engine sent since the last time.
+    pub fn take_notices(&self) -> Vec<Notice> {
+        std::mem::take(&mut *lock(&self.notices))
+    }
+
+    /// The account replaces its key, although it is no key identity: for the
+    /// engine only the notice counts. The identity provider has it once it
+    /// sees the new key in the profile, which is with the next sync here, and
+    /// so with the first one of each run of the app.
+    pub fn replace_key(&self) {
+        *lock(&self.replaced).entry(self.user()).or_default() += 1;
+    }
+
+    fn user(&self) -> UserId {
+        self.matrix.session().expect("logged in").user_id
+    }
+
+    /// How often the account did.
+    pub fn replacements(&self) -> u32 {
+        lock(&self.replaced).get(&self.user()).copied().unwrap_or_default()
+    }
+
+    fn look_at_profile(&self) {
+        let replacements = self.replacements();
+        if self.declared.swap(replacements, Ordering::Relaxed) != replacements {
+            let declared = IdentityEvent::RotationDeclared;
+            lock(&self.identity_listeners).retain(|listener| listener.unbounded_send(declared.clone()).is_ok());
+        }
+    }
+
+    /// What the identity provider has of such replacements, of which there was
+    /// one. While the key is replaced once more, that is nothing.
+    fn notice_of_replacements(&self) -> Option<RotationNotice> {
+        let rotations = self.declared.load(Ordering::Relaxed);
+        (rotations > 0 && rotations == self.replacements()).then(|| RotationNotice {
+            rotations,
+            content: json!({ "v": 1, "user_id": self.user(), "rotations": rotations }),
+        })
+    }
+
+    /// Notes that the engine sends `content` to `targets`, and gives what says
+    /// whether the server took it.
+    fn note_notice(&self, targets: &[DeviceTarget], content: &Value) -> Arc<AtomicBool> {
+        let given = lock(&self.given);
+        let notice = given.iter().find(|notice| notice.content == *content);
+        let users: BTreeSet<_> = targets.iter().map(|target| &target.user_id).collect();
+        let [to] = Vec::from_iter(users)[..] else {
+            panic!("a notice to {targets:?}");
+        };
+        let is_taken = Arc::new(AtomicBool::new(false));
+        lock(&self.notices).push(Notice {
+            to: to.clone(),
+            rotations: notice.expect("the identity provider gave it").rotations,
+            is_taken: is_taken.clone(),
+        });
+        is_taken
     }
 
     /// What the engine put into rooms and their account data since the last
@@ -382,6 +481,7 @@ impl Network {
         }
         drop(hidden);
         self.learn_rooms(items);
+        self.look_at_profile();
     }
 
     /// The device's list of the devices of others lacks `device` until
@@ -591,6 +691,7 @@ impl MatrixGateway for Network {
         content: Value,
     ) -> Result<ToDeviceReport> {
         lock(&self.to_devices).push((event_type.to_owned(), content.clone()));
+        let notice = (event_type == ROTATION_NOTICE).then(|| self.note_notice(targets, &content));
         let send = async {
             let gone = |target: &DeviceTarget| lock(&self.logged_out).contains(target);
             let (gone, there): (Vec<_>, Vec<_>) = targets.iter().cloned().partition(gone);
@@ -599,6 +700,9 @@ impl MatrixGateway for Network {
                 .send_to_device(event_type, &there, signed_by, content)
                 .await?;
             report.failed.extend(gone);
+            if let Some(is_taken) = notice {
+                is_taken.store(report.failed.len() < targets.len(), Ordering::Relaxed);
+            }
             Ok(report)
         };
         self.pass(Call::SendToDevice, send).await
@@ -833,8 +937,19 @@ impl IdentityProvider for Network {
         self.identity.last_check(user).await
     }
 
+    async fn rotation_notice(&self) -> Result<Option<RotationNotice>> {
+        let notice = match self.replacements() {
+            0 => self.identity.rotation_notice().await?,
+            _ => self.notice_of_replacements(),
+        };
+        lock(&self.given).extend(notice.clone());
+        Ok(notice)
+    }
+
     fn subscribe(&self) -> BoxStream<'static, IdentityEvent> {
-        IdentityProvider::subscribe(self.identity.as_ref())
+        let (listener, declared) = mpsc::unbounded();
+        lock(&self.identity_listeners).push(listener);
+        stream::select(IdentityProvider::subscribe(self.identity.as_ref()), declared).boxed()
     }
 
     // What this part of the engine does not call.

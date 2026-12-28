@@ -4,14 +4,15 @@
 //! by itself.
 
 use tokio::sync::Notify;
+use usir_dm::engine::ChatAlert;
 use usir_security::provider::{Concern, Replacement, ReplacementStage, SetUp};
 use usir_security::stored_key::{StoredKey, codes as key_codes};
 use usir_types::clock::timeout;
 use usir_types::error_codes::{USIR_AUTH_KEY_NOT_REGISTERED, USIR_AUTH_KEY_SUPERSEDED};
-use usir_types::identity::{DeclarationStatus, MnemonicLanguage, codes};
-use usir_types::{ErrorKind, IdentityProvider, Result};
+use usir_types::identity::{DeclarationStatus, MnemonicLanguage, ROTATION_NOTICE, codes};
+use usir_types::{Archive, ConversationId, ErrorKind, IdentityProvider, Result};
 
-use super::modules::{SECOND, in_time, takes};
+use super::modules::{SECOND, a_message_comes, in_time, start_chat, takes};
 use super::security::Heard;
 use super::standing::suspended;
 use super::*;
@@ -22,6 +23,9 @@ const MINUTE: Duration = Duration::from_secs(60);
 
 /// Where the seed of the new key is until it is in place, and from then on.
 const NEXT_SEED: &str = "identity.seed.2";
+
+/// The profile field with the declaration of a key identity.
+const DECLARATION: &str = "org.usir.identity";
 
 fn code<T>(result: Result<T>) -> String {
     result.err().expect("an error").code
@@ -69,6 +73,14 @@ impl App {
     /// The user puts it in place, and waits for that.
     async fn replaces(&self) -> Result<()> {
         self.online.replace_key().await?.run(&|_| {}).await
+    }
+
+    /// Waits until the server has what tells the other side of `chat` that the
+    /// user has replaced the key, for the first time.
+    async fn has_given_notice(&self, world: &World, chat: &ConversationId) {
+        let archive = &self.modules().await.archive;
+        let has = || async { archive.conversation(chat).await.unwrap().unwrap().data["rotations_told"] == 1 };
+        in_time(world, has).await;
     }
 
     /// The user begins to put it in place, which fails. Their login is over
@@ -491,4 +503,69 @@ async fn a_suspended_account_replaces_its_key() {
         }
     };
     in_time(&world, vouches).await;
+}
+
+/// Whoever the user has a chat with hears of the new key at once, and has to
+/// say whether they know the user by it.
+#[tokio::test]
+async fn the_others_hear_of_the_new_key_at_once() {
+    let world = World::new();
+    let app = App::of_a_key(&world).await;
+    let bob = App::set_up(&world, BOB).await;
+    let chat = start_chat(&app, &bob).await;
+    let mut items = bob.login().device.matrix.subscribe();
+    app.prepares().await;
+    app.replaces().await.unwrap();
+    a_message_comes(&mut items, ROTATION_NOTICE).await;
+    bob.chats().await.warns(&chat, ChatAlert::IdentityChanged).await;
+}
+
+/// The server has the new key and shows others the old one, with everything
+/// that belongs to it, as if nothing had happened. What the phone tells them
+/// itself gives that away.
+#[tokio::test]
+async fn a_server_that_goes_on_showing_the_old_key_is_found_out() {
+    let world = World::new();
+    let app = App::of_a_key(&world).await;
+    let bob = App::set_up(&world, BOB).await;
+    let chat = start_chat(&app, &bob).await;
+    let bobs = bob.close().await;
+    let (user, matrix, identity) = (app.user_id(), app.login().device.matrix, app.holds().await);
+    let declaration = matrix.profile_field(&user, DECLARATION).await.unwrap();
+    assert!(declaration.is_some());
+    app.prepares().await;
+    app.replaces().await.unwrap();
+    app.has_given_notice(&world, &chat).await;
+    app.close().await;
+    matrix.set_profile_field(DECLARATION, declaration).await.unwrap();
+    world.server.matrix().show_identity(&user, &identity).unwrap();
+
+    let bob = App::open(&world, bobs).await;
+    bob.chats().await.warns(&chat, ChatAlert::IdentityRefused).await;
+}
+
+/// Whom the user does not want to hear from is told when they do again, also by
+/// the app that is opened after the replacement.
+#[tokio::test]
+async fn the_next_app_tells_whoever_does_not_know_yet() {
+    let world = World::new();
+    let app = App::of_a_key(&world).await;
+    let bob = App::set_up(&world, BOB).await;
+    start_chat(&app, &bob).await;
+    let mut items = bob.login().device.matrix.subscribe();
+    let user = &bob.user_id();
+    let blocked = app
+        .online
+        .with(|modules| async move { modules.chats.block(user.clone(), None, true).await });
+    blocked.await.unwrap();
+    app.prepares().await;
+    app.replaces().await.unwrap();
+
+    let app = App::open(&world, app.close().await).await;
+    app.has_set_up(SetUp::Ready).await;
+    let unblocked = app
+        .online
+        .with(|modules| async move { modules.chats.unblock(user.clone()).await });
+    unblocked.await.unwrap();
+    a_message_comes(&mut items, ROTATION_NOTICE).await;
 }

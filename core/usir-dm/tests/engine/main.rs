@@ -25,6 +25,7 @@ mod random;
 mod recalls;
 mod requests;
 mod restored;
+mod rotation;
 mod settings;
 mod suspended;
 mod timeline;
