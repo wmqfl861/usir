@@ -10,6 +10,7 @@ use std::future::ready;
 use usir_media::content::file_of;
 use usir_types::archive::RecalledBy;
 
+use super::super::super::queue::Tries;
 use super::super::super::recalls::{RECALL, empty_notice};
 use super::super::keys::{numbered, opened};
 use super::files::bytes;
@@ -445,6 +446,32 @@ async fn a_copy_of_what_was_taken_back_goes_as_well() {
     }
 }
 
+/// A copy came first, and the key for all of it at the end. So the message
+/// goes, and stays away although the notice names it.
+#[tokio::test]
+async fn what_was_taken_back_shows_only_once() {
+    let community = Community::new(true).await;
+    let (alice, bob) = (community.member("alice").await, community.member("bob").await);
+    community.server.delay_room_keys(&community.room, &bob.me).unwrap();
+    let one = alice.writes("one").await;
+    assert_eq!(alice.sends_out().await, []);
+    let (event, stamp) = (alice.event_of(&one).await, alice.message(&one).await.marks().stamp);
+    let copy = community.server.replay_message(&community.room, &event).unwrap();
+    let notice = json!({ "event_id": event, "stamp": stamp });
+    let notice = alice.sends_notice(notice).await;
+    for event in [&copy, &event, &notice] {
+        let event = bob.matrix.event(&community.room, event).await.unwrap();
+        assert_eq!(event.encryption, EventEncryption::UnableToDecrypt);
+        bob.hear_of(&[&event]).await;
+    }
+    assert_eq!(bob.shows().await, ["KeyMissing"; 2]);
+    let mut keys = bob.matrix.room_keys();
+    community.server.deliver_room_keys(&community.room, &bob.me).unwrap();
+    bob.opens(&mut keys).await;
+    assert_eq!(bob.shows().await, ["recalled by Sender"]);
+    assert_eq!(bob.stands().await.1, 0);
+}
+
 /// The server deletes it. In an encrypted channel the phones that have it
 /// already hear from the admin.
 #[tokio::test]
@@ -472,8 +499,11 @@ async fn an_admin_can_delete_the_message_of_somebody_else() {
         for _ in 0..2 {
             carol.deletes(&id).await.unwrap();
             assert_eq!(carol.shows().await, ["recalled by Admin"]);
-            assert_eq!(community.has(&bob).await, NOTHING);
+            // For the second time there is nothing to ask the server.
+            community.network.set_reachable(false);
         }
+        community.network.set_reachable(true);
+        assert_eq!(community.has(&bob).await, NOTHING);
         let to_do: &[&str] = if encrypted { &["back"] } else { &[] };
         assert_eq!(carol.still_to_do().await, to_do);
         assert_eq!(carol.sends_out().await, []);
@@ -498,7 +528,7 @@ async fn an_admin_can_delete_the_message_of_somebody_else() {
 /// all when the sender may delete them and says whose it is.
 #[tokio::test]
 async fn nobody_else_can_take_a_message_back() {
-    for encrypted in [false, true] {
+    for (encrypted, all_may) in [(false, false), (false, true), (true, false), (true, true)] {
         let community = Community::with_admins(encrypted, &["carol"]).await;
         let (alice, bob) = (community.member("alice").await, community.member("bob").await);
         let carol = community.member("carol").await;
@@ -515,8 +545,8 @@ async fn nobody_else_can_take_a_message_back() {
             }
             notice
         };
-        let set_levels = async |users: Value| {
-            let levels = json!({ "users": users, "users_default": 0 });
+        let set_levels = async |users: Value, others: i64| {
+            let levels = json!({ "users": users, "users_default": others });
             let levels = StateEvent::new("m.room.power_levels", levels);
             community.service.send_state(&community.room, levels).await.unwrap();
         };
@@ -526,7 +556,7 @@ async fn nobody_else_can_take_a_message_back() {
         for phone in [&alice, &bob] {
             phone.sync().await;
         }
-        set_levels(json!({ carol.me.as_str(): 49 })).await;
+        set_levels(json!({ carol.me.as_str(): 49 }), 50).await;
         carol.sends_notice(of(Some(&alice))).await;
         // One from before there were versions, and one of nothing that this
         // app knows.
@@ -536,7 +566,10 @@ async fn nobody_else_can_take_a_message_back() {
             phone.sync().await;
             assert_eq!(phone.shows().await, ["one"]);
         }
-        set_levels(json!({ carol.me.as_str(): 50 })).await;
+        match all_may {
+            true => set_levels(json!({}), 50).await,
+            false => set_levels(json!({ carol.me.as_str(): 50 }), 0).await,
+        }
         carol.sends_notice(of(Some(&alice))).await;
         for phone in [&alice, &bob] {
             phone.sync().await;
@@ -560,6 +593,13 @@ async fn a_notice_in_doubt_waits() {
     let tablet = community.phone("alice").await;
     tablet.sync().await;
     let two = tablet.says("two").await;
+    bob.sync().await;
+    // This one can be of the server.
+    let mut made_up = empty_notice(&community.room).unwrap();
+    made_up["event_id"] = json!(two);
+    bob.hear_of(&[&community.event("made up", "alice", RECALL, made_up)])
+        .await;
+    assert_eq!(bob.shows().await, ["one", "two, UnknownDevice"]);
     tablet.sends_notice(json!({ "event_id": two })).await;
     tablet.sends_notice(json!({ "event_id": event, "stamp": stamp })).await;
     bob.sync().await;
@@ -661,7 +701,7 @@ async fn a_notice_that_looks_like_a_message_is_one_all_the_same() {
 
 /// A server keeps messages only so long, and the phones have them for good.
 /// Somebody who may delete any message does not hear from the server that it
-/// has none.
+/// has none. Dora has never had the key.
 #[tokio::test]
 async fn a_message_that_the_server_has_no_more_can_be_taken_back() {
     for (encrypted, by) in [(false, "alice"), (false, "carol"), (true, "alice"), (true, "carol")] {
@@ -673,11 +713,19 @@ async fn a_message_that_the_server_has_no_more_can_be_taken_back() {
             old.content = numbered("old", 1);
             old = opened(old, Some("phone"), Some("alice"));
         }
-        let phones = [&alice, &bob, &carol];
-        for phone in phones {
+        for phone in [&alice, &bob, &carol] {
             phone.hear_of(&[&old]).await;
             assert_eq!(phone.shows().await, ["old"]);
         }
+        let dora = community.member("dora").await;
+        let unread = RoomEvent {
+            event_type: "m.room.encrypted".to_owned(),
+            content: json!({ "session_id": "key" }),
+            encryption: EventEncryption::UnableToDecrypt,
+            ..old.clone()
+        };
+        dora.hear_of(&[if encrypted { &unread } else { &old }]).await;
+        assert_eq!(dora.shows().await, [if encrypted { "KeyMissing" } else { "old" }]);
         let id = MessageId::of_event(&old.event_id);
         let who = if by == "alice" { &alice } else { &carol };
         who.deletes(&id).await.unwrap();
@@ -688,7 +736,7 @@ async fn a_message_that_the_server_has_no_more_can_be_taken_back() {
         } else {
             "recalled by Admin"
         };
-        for phone in phones {
+        for phone in [&alice, &bob, &carol, &dora] {
             phone.sync().await;
             assert_eq!(phone.shows().await, [expected], "{encrypted}");
         }
@@ -770,7 +818,10 @@ async fn a_suspended_account_takes_back_only_its_own() {
         community.server.set_suspended(&carol.me, true);
         let carol = community.reopen_as(carol, true).await;
         carol.sync().await;
+        // The phone knows that without the server.
+        community.network.set_reachable(false);
         assert_eq!(carol.deletes(&one).await, Err(UsirError::suspended()));
+        community.network.set_reachable(true);
         carol.deletes(&two).await.unwrap();
         assert_eq!(carol.sends_out().await, []);
         let to_do: &[&str] = if encrypted { &["back"] } else { &[] };
@@ -875,11 +926,11 @@ async fn a_message_that_the_server_does_not_delete_stands_again() {
     }
 }
 
-/// An admin was faster, and then the server refuses it to the user, who may
-/// not say anything any more.
+/// The server refuses it to the user, who may not say anything any more. An
+/// admin does the same before or after that.
 #[tokio::test]
 async fn what_somebody_else_has_deleted_does_not_stand_again() {
-    for encrypted in [false, true] {
+    for (encrypted, is_first) in [(false, false), (false, true), (true, false), (true, true)] {
         let community = Community::with_admins(encrypted, &["carol"]).await;
         let (alice, carol) = (community.member("alice").await, community.member("carol").await);
         let one = alice.writes("one").await;
@@ -888,15 +939,242 @@ async fn what_somebody_else_has_deleted_does_not_stand_again() {
             phone.sync().await;
         }
         alice.takes_back(&one).await.unwrap();
+        let refused = async || {
+            community.server.refuse_messages(Some(forbidden()));
+            assert_eq!(alice.sends_out().await, []);
+            community.server.refuse_messages(None);
+        };
+        if !is_first {
+            refused().await;
+            assert_eq!(alice.shows().await, ["one (not recalled)"]);
+        }
         let event = alice.event_of(&one).await;
         carol.deletes(&MessageId::of_event(&event)).await.unwrap();
+        if !is_first {
+            // In an encrypted channel that alone says that she has.
+            assert_eq!(carol.sends_out().await, []);
+        }
         alice.sync().await;
-        let to_do: &[&str] = if encrypted { &["back"] } else { &[] };
-        assert_eq!(alice.still_to_do().await, to_do);
+        let to_do: &[&str] = if encrypted && is_first { &["back"] } else { &[] };
+        assert_eq!(alice.still_to_do().await, to_do, "{encrypted}, {is_first}");
+        refused().await;
+        assert_eq!(alice.still_to_do().await, NOTHING);
+        // Her notice changes nothing when it was the user who did it first.
+        assert_eq!(carol.sends_out().await, []);
+        alice.sync().await;
+        let by = if is_first {
+            "recalled by Sender"
+        } else {
+            "recalled by Admin"
+        };
+        assert_eq!(alice.shows().await, [by]);
+    }
+}
+
+/// What the phone has heard meanwhile about where the message is, and with
+/// which key it was encrypted, stays.
+#[tokio::test]
+async fn a_message_stands_again_where_it_is() {
+    for is_confirmed in [true, false] {
+        let community = Community::new(true).await;
+        let (alice, bob) = (community.member("alice").await, community.member("bob").await);
+        bob.says("zero").await;
+        community.server.lose_answers_to_messages(!is_confirmed);
+        let one = alice.writes("one").await;
+        assert_eq!(alice.sends_out().await.len(), usize::from(!is_confirmed));
+        community.server.lose_answers_to_messages(false);
+        assert_eq!(alice.sends_out().await, []);
+        alice.takes_back(&one).await.unwrap();
+
+        // The clock of another server is ahead.
+        let mut items = alice.matrix.sync_once(Duration::ZERO).await.unwrap();
+        for item in &mut items {
+            if let SyncItem::Timeline(event) = item
+                && event.sender == bob.me
+            {
+                event.origin_server_ts = event.origin_server_ts + HOUR;
+            }
+        }
+        alice.hear(&items).await;
+        let gone = alice.message(&one).await;
+        assert!(!gone.marks().unplaced && gone.marks().sent_at.is_some());
         community.server.refuse_messages(Some(forbidden()));
         assert_eq!(alice.sends_out().await, []);
+        bob.sync().await;
+        let there = bob.shown_as(gone.event_id.as_ref().unwrap()).await;
+        let stands = alice.message(&one).await;
+        assert_eq!(alice.shows().await, ["zero", "one (not recalled)"]);
+        assert_eq!(stands.timestamp, gone.timestamp);
+        let marks = Marks {
+            stamp: there.marks().stamp,
+            ..gone.marks()
+        };
+        assert!(marks.stamp.is_some());
+        assert_eq!(stands.marks(), marks, "{is_confirmed}");
+    }
+}
+
+/// While the server refuses it to the user, a sync brings that somebody else
+/// has deleted the message there. In an encrypted channel the others hear of
+/// that from nobody but this phone.
+#[tokio::test]
+async fn a_refusal_can_come_too_late() {
+    let community = Community::with_admins(true, &["carol"]).await;
+    let (alice, bob) = (community.member("alice").await, community.member("bob").await);
+    let carol = community.member("carol").await;
+    let one = alice.writes("one").await;
+    assert_eq!(alice.sends_out().await, []);
+    for phone in [&alice, &bob] {
+        phone.sync().await;
+    }
+    alice.takes_back(&one).await.unwrap();
+    let event = alice.event_of(&one).await;
+    community.server.refuse_messages(Some(forbidden()));
+    community.server.hold_answers_to_messages(true);
+    let mut tries = Tries::default();
+    let mut asking = Box::pin(alice.channels.inner.recall_next(&alice.room, &mut tries));
+    assert!(goes_on(&mut asking, 50).await.is_none());
+    community.server.refuse_messages(None);
+
+    // Another app of hers, which sends no notice.
+    let deleted = carol.matrix.redact(&community.room, &event).now_or_never();
+    assert!(deleted.is_none(), "its answer waits as well");
+    alice.sync().await;
+    community.server.hold_answers_to_messages(false);
+    asking.await.unwrap();
+    assert_eq!(alice.sends_out().await, []);
+    assert_eq!(alice.still_to_do().await, NOTHING);
+    for phone in [&alice, &bob] {
+        phone.sync().await;
+        assert_eq!(phone.shows().await, ["recalled by Sender"]);
+    }
+}
+
+/// The user has left it, so a new login does not know the channel at all. What
+/// was to go from there is still there for the others.
+#[tokio::test]
+async fn whoever_is_out_of_the_channel_takes_nothing_back() {
+    for encrypted in [false, true] {
+        let community = Community::new(encrypted).await;
+        let (alice, bob) = (community.member("alice").await, community.member("bob").await);
+        let one = alice.writes("one").await;
+        assert_eq!(alice.sends_out().await, []);
+        // At this one the phone looks first.
+        community.server.lose_answers_to_messages(true);
+        let two = alice.writes("two").await;
+        assert_eq!(alice.sends_out().await.len(), 1);
+        community.server.lose_answers_to_messages(false);
+        assert_eq!(alice.sends_out().await, []);
+        for id in [&one, &two] {
+            alice.takes_back(id).await.unwrap();
+        }
+        alice.matrix.leave(&community.room).await.unwrap();
+
+        let alice = community.log_in_again(alice).await;
+        alice.sync().await;
+        assert_eq!(alice.sends_out().await, []);
+        assert_eq!(alice.shows().await, ["one (not recalled)", "two (not recalled)"]);
+        assert_eq!(community.has(&bob).await, ["one", "two"]);
+    }
+}
+
+/// The user has done that on another phone, or somebody else has.
+#[tokio::test]
+async fn nobody_hears_twice_of_what_is_gone_already() {
+    for (encrypted, is_known) in [(false, false), (false, true), (true, false), (true, true)] {
+        let community = Community::new(encrypted).await;
+        let (alice, bob) = (community.member("alice").await, community.member("bob").await);
+        community.server.lose_answers_to_messages(!is_known);
+        let one = alice.writes("one").await;
+        assert_eq!(alice.sends_out().await.len(), usize::from(!is_known));
+        community.server.lose_answers_to_messages(false);
+        assert_eq!(alice.sends_out().await, []);
+        let event = alice.event_of(&one).await;
+        community.service.redact(&community.room, &event).await.unwrap();
+
+        alice.takes_back(&one).await.unwrap();
+        assert_eq!(alice.sends_out().await, []);
         assert_eq!(alice.still_to_do().await, NOTHING);
+        // When nobody knows which one it was, there is nothing to say.
+        let notices = community.notices(&bob).await.len();
+        assert_eq!(notices, usize::from(encrypted && is_known), "{encrypted}, {is_known}");
+        alice.sync().await;
         assert_eq!(alice.shows().await, ["recalled by Sender"]);
+    }
+}
+
+/// The phone of the admin cannot read it before. The others can, and hear
+/// which one it is.
+#[tokio::test]
+async fn the_key_of_a_message_can_come_while_the_server_deletes_it() {
+    let community = Community::with_admins(true, &["carol"]).await;
+    let (bob, carol) = (community.member("bob").await, community.member("carol").await);
+    community.server.delay_room_keys(&community.room, &carol.me).unwrap();
+    let alice = community.member("alice").await;
+    let one = alice.writes("one").await;
+    assert_eq!(alice.sends_out().await, []);
+    for phone in [&bob, &carol] {
+        phone.sync().await;
+    }
+    assert_eq!(bob.shows().await, ["one"]);
+    assert_eq!(carol.shows().await, ["KeyMissing"]);
+
+    let mut keys = carol.matrix.room_keys();
+    let id = MessageId::of_event(&alice.event_of(&one).await);
+    community.server.hold_answers_to_messages(true);
+    let mut deleting = Box::pin(carol.deletes(&id));
+    assert!(goes_on(&mut deleting, 50).await.is_none());
+    community.server.deliver_room_keys(&community.room, &carol.me).unwrap();
+    carol.opens(&mut keys).await;
+    assert_eq!(carol.shows().await, ["one"]);
+    community.server.hold_answers_to_messages(false);
+    deleting.await.unwrap();
+    assert_eq!(carol.sends_out().await, []);
+    for phone in [&bob, &carol] {
+        phone.sync().await;
+        assert_eq!(phone.shows().await, ["recalled by Admin"]);
+    }
+}
+
+/// From then on the server alone deletes nothing that the phones can read.
+#[tokio::test]
+async fn a_channel_that_was_encrypted_later_needs_notices() {
+    let community = Community::with_admins(false, &["carol"]).await;
+    let mut phones = Vec::new();
+    for name in ["alice", "bob", "carol"] {
+        phones.push(community.member(name).await);
+    }
+    let encryption = json!({ "algorithm": "m.megolm.v1.aes-sha2" });
+    let encryption = StateEvent::new("m.room.encryption", encryption);
+    community.service.send_state(&community.room, encryption).await.unwrap();
+    for phone in &mut phones {
+        phone.rule = KeyRule::Community {
+            space: community.space.clone(),
+        };
+        phone.sync().await;
+    }
+    let [alice, bob, carol] = &phones[..] else {
+        unreachable!("three members");
+    };
+    let mut written = Vec::new();
+    for body in ["one", "two"] {
+        written.push(alice.writes(body).await);
+    }
+    assert_eq!(alice.sends_out().await, []);
+    for phone in &phones {
+        phone.sync().await;
+        assert_eq!(phone.shows().await, ["Encrypted", "one", "two"]);
+    }
+    alice.takes_back(&written[0]).await.unwrap();
+    let two = MessageId::of_event(&alice.event_of(&written[1]).await);
+    carol.deletes(&two).await.unwrap();
+    for phone in [alice, carol] {
+        assert_eq!(phone.sends_out().await, []);
+    }
+    for phone in [alice, bob, carol] {
+        phone.sync().await;
+        let left = ["Encrypted", "recalled by Sender", "recalled by Admin"];
+        assert_eq!(phone.shows().await, left);
     }
 }
 

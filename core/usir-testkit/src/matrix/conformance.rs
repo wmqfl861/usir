@@ -4466,14 +4466,15 @@ pub async fn room_keys_come_back_from_the_key_backup(harness: &dyn MatrixHarness
 
 /// A message that a device cannot read opens once its key has come, here from
 /// the key backup: the device hears of the key, and the message it has is
-/// enough. Without the key, and when it has been read before, it stays as it
-/// is.
+/// enough, also when the server has deleted it meanwhile. Without the key, and
+/// when it has been read before, it stays as it is.
 pub async fn messages_open_once_their_key_has_come(harness: &dyn MatrixHarness) {
     let (alice, bob, room) = shared_encrypted_room(harness).await;
     let secret = new_recovery_key(&alice);
     alice.crypto.enable_recovery(&secret).await.expect("enable recovery");
     alice.crypto.reset_key_backup(&secret).await.expect("a key backup");
     let sent = send_text(&bob, &room, "from bob").await;
+    let regretted = send_text(&bob, &room, "said too much").await;
     let read = sees(harness, &alice, &sent).await;
     assert_eq!(alice.matrix.look_again(&read).await, Ok(read.clone()));
     backed_up(harness, &alice, 1).await;
@@ -4483,6 +4484,8 @@ pub async fn messages_open_once_their_key_has_come(harness: &dyn MatrixHarness) 
     let sealed = second.matrix.event(&room, &sent).await.expect("fetch the message");
     assert_eq!(sealed.encryption, EventEncryption::UnableToDecrypt);
     assert_eq!(second.matrix.look_again(&sealed).await, Ok(sealed.clone()));
+    let taken_back = second.matrix.event(&room, &regretted).await.expect("fetch the other");
+    bob.matrix.redact(&room, &regretted).await.expect("delete it");
 
     let restored = second.crypto.restore_room_keys_from_backup().await;
     restored.expect("restore the room keys");
@@ -4503,6 +4506,10 @@ pub async fn messages_open_once_their_key_has_come(harness: &dyn MatrixHarness) 
     assert_eq!(opened.encryption, from_a_backup);
     assert_eq!(second.matrix.event(&room, &sent).await, Ok(opened.clone()));
     assert_eq!(second.matrix.look_again(&opened).await, Ok(opened));
+    let opened = second.matrix.look_again(&taken_back).await.expect("look again");
+    assert_eq!(opened.content["body"], "said too much");
+    let gone = second.matrix.event(&room, &regretted).await;
+    assert_refused(gone, ErrorKind::NotFound, codes::MESSAGE_DELETED, "a deleted message");
 
     let elsewhere = RoomEvent {
         room_id: RoomId::new("!elsewhere:hs1.usir.test"),

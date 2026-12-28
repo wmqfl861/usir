@@ -445,9 +445,8 @@ impl Work<'_> {
     /// The server has deleted the message of what is at `at` among
     /// [`Self::backs`], and everybody hears of that.
     fn is_deleted_there(&mut self, at: usize) {
-        // Without encryption that is enough. And of one at which this phone
-        // has not looked it cannot tell the others which one it was.
-        match self.is_plain() || self.backs[at].says.is_some() {
+        // Without encryption that is enough.
+        match self.is_plain() {
             true => drop(self.backs.remove(at)),
             false => self.backs[at].is_deleted = true,
         }
@@ -462,10 +461,9 @@ impl Work<'_> {
             false => None,
         };
         let message = self.inner.archive.message(&self.id, &back.message).await?;
-        let message = message.filter(|message| message.recalled_by() == Some(RecalledBy::Sender));
         let Some((was, mut message)) = was.zip(message) else {
-            // Somebody else has taken it back as well, or nobody has any more
-            // what it said.
+            // The server has deleted it, or this phone has not kept what it
+            // said, as after a new login.
             self.backs.remove(at);
             return Ok(());
         };
@@ -681,6 +679,10 @@ mod tests {
         for example in examples {
             let event = event(example);
             assert!(is_recall(&event));
+            assert!(!is_recall(&RoomEvent {
+                state_key: Some(String::new()),
+                ..event.clone()
+            }));
             let notice = Notice::read(&event).unwrap();
             assert_eq!(notice.event, example["event_id"].as_str());
             assert_eq!(notice.stamp, example["stamp"].as_str());

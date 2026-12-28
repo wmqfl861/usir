@@ -143,6 +143,7 @@ pub use signals::{NUDGE_WINDOW, NUDGES};
 
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::mem;
 use std::ops::{Deref, DerefMut, Range};
 use std::pin::pin;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -568,6 +569,10 @@ struct StoredEvent {
     megolm: Option<Megolm>,
     /// The devices that deleted the message; what it said is gone then.
     deleted_by: BTreeSet<(UserId, DeviceId)>,
+    /// For an encrypted message that was deleted: what it said, and where its
+    /// room key comes from. A device that had got it before can open it all
+    /// the same.
+    was: Option<(Value, Megolm)>,
     /// For a message: the device that sent it, and under which ID.
     sent_as: Option<(DeviceId, MessageId)>,
 }
@@ -767,12 +772,28 @@ impl Room {
     /// the session from that index on.
     fn event_for(&self, room_id: &RoomId, position: usize, device: &(UserId, DeviceId)) -> RoomEvent {
         let stored = &self.timeline[position];
-        let (event_type, content, encryption) = match &stored.megolm {
-            None => (
-                stored.event_type.clone(),
-                stored.content.clone(),
-                EventEncryption::Plain,
-            ),
+        self.event_with(room_id, stored, (&stored.content, stored.megolm.as_ref()), device)
+    }
+
+    /// The event at `position` as `device` has it, which got it when it was not
+    /// deleted yet.
+    fn event_kept(&self, room_id: &RoomId, position: usize, device: &(UserId, DeviceId)) -> RoomEvent {
+        let stored = &self.timeline[position];
+        match &stored.was {
+            Some((said, megolm)) => self.event_with(room_id, stored, (said, Some(megolm)), device),
+            None => self.event_for(room_id, position, device),
+        }
+    }
+
+    fn event_with(
+        &self,
+        room_id: &RoomId,
+        stored: &StoredEvent,
+        (said, megolm): (&Value, Option<&Megolm>),
+        device: &(UserId, DeviceId),
+    ) -> RoomEvent {
+        let (event_type, content, encryption) = match megolm {
+            None => (stored.event_type.clone(), said.clone(), EventEncryption::Plain),
             Some(megolm) => {
                 let session = &self.sessions[megolm.session];
                 if session.holders.get(device).is_some_and(|first| *first <= megolm.index) {
@@ -783,7 +804,7 @@ impl Room {
                     let sender_master_key = session.sender_master_key.clone().filter(|_| from_sender);
                     (
                         stored.event_type.clone(),
-                        stored.content.clone(),
+                        said.clone(),
                         EventEncryption::Decrypted {
                             sender_device,
                             sender_master_key,
@@ -793,7 +814,7 @@ impl Room {
                 } else {
                     let mut content = json!({ "algorithm": MEGOLM, "session_id": session.id() });
                     // Never encrypted, because the servers go by it.
-                    if let Some(relation) = stored.content.get("m.relates_to") {
+                    if let Some(relation) = said.get("m.relates_to") {
                         content["m.relates_to"] = relation.clone();
                     }
                     ("m.room.encrypted".to_owned(), content, EventEncryption::UnableToDecrypt)
@@ -1544,8 +1565,13 @@ impl Server {
     ) -> Result<()> {
         let room = self.room_mut(room_id)?;
         let message = &mut room.timeline[room.positions[event]];
-        message.content = json!({});
-        message.megolm = None;
+        let said = mem::replace(&mut message.content, json!({}));
+        // Whoever deletes it again has nothing more to take.
+        message.was = message
+            .megolm
+            .take()
+            .map(|megolm| (said, megolm))
+            .or(message.was.take());
         let deletion = Outgoing {
             event_type: REDACTION,
             state_key: None,
@@ -1593,6 +1619,7 @@ impl Server {
             replaces,
             megolm,
             deleted_by: BTreeSet::new(),
+            was: None,
             sent_as: event.sent_as,
         });
         if let Some(state_key) = event.state_key {
@@ -2117,6 +2144,15 @@ impl Server {
         let devices = self.accounts.get(user).map(|account| &account.devices);
         let device = devices.and_then(|devices| devices.get(device));
         device.is_some_and(|device| device.known_rooms.contains(room))
+    }
+
+    /// Fails like the real client when `device` of `user` does not know
+    /// `room`.
+    fn require_known(&self, room: &RoomId, user: &UserId, device: &DeviceId) -> Result<()> {
+        match self.knows_room(room, user, device) {
+            true => Ok(()),
+            false => Err(not_found("the room is not known here")),
+        }
     }
 
     /// The own member event of `me`, who is not in `room` any more, once a
@@ -3701,6 +3737,7 @@ impl MatrixGateway for FakeMatrixClient {
         let rule = self.lock().key_rules.get(room).cloned();
         let mut server = self.server.lock();
         let (me, device) = self.me(&server)?;
+        server.require_known(room, &me, &device)?;
         let position = server.visible_event(room, &me, event)?;
         if server.room(room)?.is_deleted(position) {
             return Err(UsirError::new(
@@ -3727,17 +3764,13 @@ impl MatrixGateway for FakeMatrixClient {
     async fn look_again(&self, event: &RoomEvent) -> Result<RoomEvent> {
         let mut server = self.server.lock();
         let me = self.me(&server)?;
-        if !server.knows_room(&event.room_id, &me.0, &me.1) {
-            return Err(not_found("the room is not known here"));
-        }
+        server.require_known(&event.room_id, &me.0, &me.1)?;
         let room = server.room(&event.room_id)?;
         let position = room.positions.get(&event.event_id).copied();
-        // Of a deleted message the fake has nothing left to open.
-        let position = position.filter(|&position| !room.is_deleted(position));
         let Some(position) = position.filter(|_| event.encryption != EventEncryption::Plain) else {
             return Ok(event.clone());
         };
-        let mut now = room.event_for(&event.room_id, position, &me);
+        let mut now = room.event_kept(&event.room_id, position, &me);
         server.name_sender(&me, &mut now);
         let EventEncryption::Decrypted { sender_master_key, .. } = &now.encryption else {
             return Ok(event.clone());
@@ -3889,9 +3922,7 @@ impl MatrixGateway for FakeMatrixClient {
         );
         let is_lost = server.not_lost(room, &me.0).is_err();
         if is_out && !is_lost {
-            if !server.knows_room(room, &me.0, &me.1) {
-                return Err(not_found("the room is not known here"));
-            }
+            server.require_known(room, &me.0, &me.1)?;
             // The real client goes on as if the account were there until a
             // sync says that it is not. No test may count on that.
             let Some(own) = server.heard_of_leaving(&me, room) else {
@@ -4083,37 +4114,7 @@ impl MatrixGateway for FakeMatrixClient {
     }
 
     async fn redact(&self, room: &RoomId, event: &EventId) -> Result<()> {
-        let mut server = self.server.lock();
-        let me = self.me(&server)?;
-        server.takes_messages()?;
-        server.require_joined(room, &me.0)?;
-        let standing = server.require_good_standing(&me.0);
-        let may_any = server.power_level(room, &me.0) >= server.required_level(room, "redact");
-        let message = match server.room(room)?.positions.get(event) {
-            Some(&position) => &mut server.room_mut(room)?.timeline[position],
-            // Like Synapse, which does not look it up then.
-            None if may_any => return server.answers_message(),
-            None => return Err(not_found("event not found")),
-        };
-        if message.state_key.is_some() {
-            return Err(UsirError::invalid_input("only messages can be deleted"));
-        }
-        if message.sender != me.0 {
-            standing?;
-            if !may_any {
-                return Err(forbidden(format!(
-                    "{} may not delete a message of {}",
-                    me.0, message.sender
-                )));
-            }
-        }
-        if !message.deleted_by.insert(me.clone()) {
-            // The server knows the repetition.
-            return server.answers_message();
-        }
-        let sent_as = (me.1.clone(), MessageId::new(format!("redact-{event}")));
-        server.take_down(room, event, &me.0, Some(sent_as))?;
-        server.answers_message()
+        self.delete(room, event).await
     }
 
     async fn nudge(&self, room: &RoomId) -> Result<()> {

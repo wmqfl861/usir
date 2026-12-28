@@ -117,6 +117,14 @@ pub async fn who_may_delete_a_message(harness: &dyn MatrixHarness) {
     bob.matrix.leave(&room).await.expect("leave");
     let refused = bob.matrix.redact(&room, &last).await;
     assert_refused(refused, ErrorKind::Forbidden, M_FORBIDDEN, "a room that bob left");
+    // A device that logs in later does not know that there is one.
+    let later = harness.new_device(&bob).await;
+    later.matrix.sync_once(Duration::ZERO).await.expect("sync");
+    let unknown = "a room that this device does not know";
+    let refused = later.matrix.redact(&room, &last).await;
+    assert_refused(refused, ErrorKind::NotFound, M_NOT_FOUND, unknown);
+    let refused = later.matrix.event(&room, &last).await;
+    assert_refused(refused, ErrorKind::NotFound, M_NOT_FOUND, unknown);
     let elsewhere = RoomId::new(format!("!nowhere:{}", server_of(&bob.user_id)));
     let refused = bob.matrix.redact(&elsewhere, &last).await;
     assert_eq!(refused.expect_err("an unknown room").kind, ErrorKind::NotFound);

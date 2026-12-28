@@ -15,8 +15,8 @@ use usir_types::{
 };
 
 use super::{
-    FakeMatrix, FakeMatrixClient, Outgoing, Room, Server, key_rule_missing, outside_community, peer_key_changed,
-    room_not_encrypted, secrets,
+    FakeMatrix, FakeMatrixClient, Outgoing, Room, Server, forbidden, key_rule_missing, not_found, outside_community,
+    peer_key_changed, room_not_encrypted, secrets,
 };
 
 /// How long the server remembers the ID of a message; Synapse takes up to five
@@ -50,8 +50,8 @@ impl FakeMatrix {
         self.lock().mishaps.answers_get_lost = lost;
     }
 
-    /// Test control: from now on whoever sends a message waits for the answer
-    /// until this is over. The server has looked at the message by then.
+    /// Test control: from now on whoever sends or deletes a message waits for
+    /// the answer until this is over. The server has looked at it by then.
     pub fn hold_answers_to_messages(&self, held: bool) {
         self.lock().mishaps.answers_wait = held;
     }
@@ -227,5 +227,47 @@ impl FakeMatrixClient {
         let room_key = server.room(room)?.room_key_of(&event_id);
         let event_id = server.mishaps.named.clone().unwrap_or(event_id);
         Ok(SentMessage { event_id, room_key })
+    }
+
+    /// Deletes a message ([`MatrixGateway::redact`]).
+    pub(super) async fn delete(&self, room: &RoomId, event: &EventId) -> Result<()> {
+        let answer = self.delete_there(room, event);
+        self.server.lets_answers_go().await;
+        answer
+    }
+
+    fn delete_there(&self, room: &RoomId, event: &EventId) -> Result<()> {
+        let mut server = self.server.lock();
+        let me = self.me(&server)?;
+        server.require_known(room, &me.0, &me.1)?;
+        server.takes_messages()?;
+        server.require_joined(room, &me.0)?;
+        let standing = server.require_good_standing(&me.0);
+        let may_any = server.power_level(room, &me.0) >= server.required_level(room, "redact");
+        let message = match server.room(room)?.positions.get(event) {
+            Some(&position) => &mut server.room_mut(room)?.timeline[position],
+            // Like Synapse, which does not look it up then.
+            None if may_any => return server.answers_message(),
+            None => return Err(not_found("event not found")),
+        };
+        if message.state_key.is_some() {
+            return Err(UsirError::invalid_input("only messages can be deleted"));
+        }
+        if message.sender != me.0 {
+            standing?;
+            if !may_any {
+                return Err(forbidden(format!(
+                    "{} may not delete a message of {}",
+                    me.0, message.sender
+                )));
+            }
+        }
+        if !message.deleted_by.insert(me.clone()) {
+            // The server knows the repetition.
+            return server.answers_message();
+        }
+        let sent_as = (me.1.clone(), MessageId::new(format!("redact-{event}")));
+        server.take_down(room, event, &me.0, Some(sent_as))?;
+        server.answers_message()
     }
 }
