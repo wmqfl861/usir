@@ -90,6 +90,29 @@ def test_a_line_for_each_job_that_did_not_pass(github, capsys) -> None:
         failed_steps.main(["https://example.org/7"])
 
 
+def test_a_job_without_a_machine_is_left_out_once_its_second_try_has_one(github, capsys) -> None:
+    android = job(1, "android", "failure", step("pages", "failure", "22:10:07", "22:11:10"))
+    first = job(2, "ios", "cancelled", runner=0)
+    build = step("build", "failure", "22:20:00", "22:30:00")
+
+    def lines(second: dict, first: dict = first) -> list[str]:
+        github["jobs"] = [android, first, second]
+        said_of_android, *others = said(capsys, "7").splitlines()
+        assert said_of_android == f"- [android]({RUN}/job/1)：pages（22:10–22:11 UTC）"
+        return others
+
+    again = "ios (second try)"
+    assert lines(job(3, again, "success", step("build", "success"))) == []
+    assert lines(job(3, again, "failure", build)) == [f"- [{again}]({RUN}/job/3)：build（22:20–22:30 UTC）"]
+    assert lines(job(3, again, "cancelled", runner=0)) == [
+        f"- [ios]({RUN}/job/2)：没有等到机器",
+        f"- [{again}]({RUN}/job/3)：没有等到机器",
+    ]
+    # It is not needed when the first one got a machine.
+    failed = job(2, "ios", "failure", build)
+    assert lines(job(3, again, "skipped", runner=0), failed) == [f"- [ios]({RUN}/job/2)：build（22:20–22:30 UTC）"]
+
+
 def test_what_the_steps_printed_last(github, capsys) -> None:
     github["jobs"] = [
         job(
