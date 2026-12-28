@@ -12,10 +12,13 @@ use std::sync::Mutex;
 
 use usir_types::archive::{ArchiveChange, ConversationRecord, MessageRecord, Mutation, Window, record_kind};
 use usir_types::matrix::{GapPage, TimelineGap};
+use usir_types::media::{InCommunity, MediaDeclaration, MediaUse};
+use usir_types::server_api::CommunityFile;
 use usir_types::{ConversationId, MessageId};
 
 use super::reconciler::Reconciler;
 use super::*;
+use crate::events::Picture;
 
 // -- the app while it is open -------------------------------------------------
 
@@ -511,6 +514,8 @@ impl MatrixGateway for Line {
 /// "on another server" they ask the one that has it.
 struct Services {
     inner: Modules,
+    /// The same without the script: it looks after the files itself.
+    files: Arc<FakeServerApi>,
     link: Arc<Link>,
     communities: Communities,
 }
@@ -542,15 +547,15 @@ impl ServerApi for Services {
     }
 
     async fn community_media(&self, community: &CommunityRef, cursor: Option<&str>) -> Result<CommunityMedia> {
-        self.link.ask(self.inner.community_media(community, cursor)).await
+        self.link.ask(self.files.community_media(community, cursor)).await
     }
 
     async fn confirm_media(&self, claim_id: &str, shown_by: Option<(&RoomId, &EventId)>) -> Result<()> {
-        self.link.ask(self.inner.confirm_media(claim_id, shown_by)).await
+        self.link.ask(self.files.confirm_media(claim_id, shown_by)).await
     }
 
     async fn release_media(&self, claim_id: &str) -> Result<()> {
-        self.link.ask(self.inner.release_media(claim_id)).await
+        self.link.ask(self.files.release_media(claim_id)).await
     }
 
     async fn server_reachability(&self, server_name: &str) -> Result<Reachability> {
@@ -576,6 +581,8 @@ pub(super) struct Page {
     pub(super) applications: Vec<Application>,
     pub(super) waiting: Vec<WaitingMember>,
     pub(super) banned: Vec<BannedAccount>,
+    pub(super) sent: Vec<SentReport>,
+    pub(super) received: Vec<ReceivedReport>,
 }
 
 impl Page {
@@ -586,6 +593,8 @@ impl Page {
             applications: engine.applications(space)?,
             waiting: engine.waiting(space)?,
             banned: engine.banned(space)?,
+            sent: engine.sent_reports(space),
+            received: engine.received_reports(space),
         })
     }
 }
@@ -609,6 +618,8 @@ pub(super) struct Phone {
     pub(super) backup: RefCell<Vec<Mutation>>,
     identity: Arc<FakeIdentity>,
     contacts: Arc<Contacts>,
+    /// What the server has of the files of the account.
+    files: Arc<FakeServerApi>,
     clock: Arc<ManualClock>,
     /// What the engine has not had yet.
     queue: RefCell<VecDeque<Brought>>,
@@ -681,6 +692,7 @@ impl Phone {
     ) -> Self {
         let session = client.session().unwrap();
         let id = session.user_id;
+        let files = Arc::new(world.modules.api(Some(&session.access_token)));
         let modules = Modules {
             inner: world.modules.api(Some(&session.access_token)),
             script: world.script.clone(),
@@ -704,6 +716,7 @@ impl Phone {
             matrix: client.clone(),
             server: Arc::new(Services {
                 inner: modules,
+                files: files.clone(),
                 link: link.clone(),
                 communities: world.communities.clone(),
             }),
@@ -722,6 +735,7 @@ impl Phone {
             backup: RefCell::default(),
             identity,
             contacts,
+            files,
             clock: world.clock.clone(),
             queue: RefCell::default(),
             pages: RefCell::default(),
@@ -772,6 +786,57 @@ impl Phone {
                 None
             }
         }
+    }
+
+    /// The app uploads a picture that the user has chosen for the community,
+    /// or for how they show there. `None` if that does not work.
+    pub(super) async fn uploads(&self, community: &CommunityRef, shown: InCommunity) -> Option<Picture> {
+        if self.link.is_down() {
+            return None;
+        }
+        let picture = b"picture";
+        let uri = self.client.inner.reserve_media().await.ok()?;
+        let declaration = MediaDeclaration {
+            uri: uri.clone(),
+            used_for: MediaUse::Community(community.clone(), shown),
+            size: picture.len() as u64,
+            media_type: None,
+        };
+        let claim = self.files.declare_media(&declaration).await.ok()?;
+        let file = futures::stream::iter([Ok(picture.to_vec())]).boxed();
+        let upload = self
+            .client
+            .inner
+            .upload_media(&uri, "image/png", declaration.size, file);
+        upload.await.unwrap();
+        Some(Picture {
+            uri,
+            claim_id: claim.id,
+        })
+    }
+
+    /// The pictures that the server keeps for a community of which this is
+    /// the phone of the owner or of an admin.
+    pub(super) async fn kept_pictures(&self, community: &CommunityRef) -> Vec<CommunityFile> {
+        let (mut files, mut cursor) = (Vec::new(), None);
+        loop {
+            let page = self.files.community_media(community, cursor.as_deref()).await.unwrap();
+            files.extend(page.files);
+            cursor = page.next_cursor;
+            if cursor.is_none() {
+                return files;
+            }
+        }
+    }
+
+    /// Whether the account data of `space` knows the picture with this claim:
+    /// the one that the account has there, or one that it had.
+    pub(super) async fn has_had(&self, space: &RoomId, claim_id: &str) -> bool {
+        let content = self.client.inner.room_account_data(space, events::PROFILE).await;
+        let content = content.unwrap().unwrap_or_default();
+        let all = events::former_profiles(&content).into_iter().chain([content]);
+        let mut pictures = all.filter_map(|profile| events::parse_own_picture(&profile));
+        pictures.any(|picture| picture.claim_id == claim_id)
     }
 
     /// The engine reads the archive, before anything else. It tries again
@@ -895,15 +960,24 @@ impl Phone {
     pub(super) fn show(&self, updates: &[Update]) {
         let mut pages = self.pages.borrow_mut();
         for update in updates {
-            if let Update::Changed(space) = update {
-                pages.remove(space);
-                let Some(page) = Page::of(&self.engine, space) else {
-                    continue;
-                };
-                if matches!(page.view.state, CommunityState::Member | CommunityState::Applied) {
-                    self.known.borrow_mut().insert(space.clone());
+            match update {
+                Update::Changed(space) => {
+                    pages.remove(space);
+                    let Some(page) = Page::of(&self.engine, space) else {
+                        continue;
+                    };
+                    if matches!(page.view.state, CommunityState::Member | CommunityState::Applied) {
+                        self.known.borrow_mut().insert(space.clone());
+                    }
+                    pages.insert(space.clone(), page);
                 }
-                pages.insert(space.clone(), page);
+                Update::Reports(space) => {
+                    if let Some(page) = pages.get_mut(space) {
+                        page.sent = self.engine.sent_reports(space);
+                        page.received = self.engine.received_reports(space);
+                    }
+                }
+                _ => {}
             }
         }
     }

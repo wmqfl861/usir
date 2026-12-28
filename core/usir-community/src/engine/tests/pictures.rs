@@ -29,6 +29,8 @@ pub(super) struct Uploads {
     replies: Replies,
     /// How many there were.
     asked: AtomicU32,
+    /// The server does not answer to a confirmation while set.
+    is_slow: AtomicBool,
 }
 
 struct Upload {
@@ -44,6 +46,9 @@ impl Uploads {
         shown_by: Option<(&RoomId, &EventId)>,
     ) -> usir_types::Result<()> {
         let reply = self.next_reply()?;
+        while self.is_slow.load(Ordering::SeqCst) {
+            tokio::task::yield_now().await;
+        }
         let (space, uri, used_for) = {
             let now = modules.clock.now();
             let mut there = self.there.lock().unwrap();
@@ -577,23 +582,53 @@ async fn a_picture_that_the_server_dropped_is_taken_away() {
     assert_eq!(c.uploads(), [known(&third)]);
 }
 
-/// Of the community's picture that takes only the owner away. The device has
-/// nothing more to do with it.
+/// The community's goes as well, as soon as the phone can say so.
 #[tokio::test]
 async fn the_server_dropped_the_picture_of_the_community() {
     let c = Community::new("open").await;
-    let owner = c.owner_app().await;
+    let (owner, knobs) = c.owner_app_flaky().await;
     let picture = c.upload(&owner, InCommunity::Picture);
     c.clock.advance(VALID_FOR);
     applied(&c, &owner, Change::Avatar(Some(picture.clone()))).await;
+    // Nobody can see it any more, but the network is gone again.
+    knobs.states_sent.say([Reply::Fails(no_network())]);
     owner.does_the_rest(&c).await;
     assert_eq!((c.uploads(), c.asked_about_media()), (Vec::new(), 1));
+    assert_eq!(owner.view(&c).avatar.as_deref(), Some(picture.uri.as_str()));
+    owner.does_it_all(&c).await;
+    assert_eq!((owner.view(&c).avatar, c.asked_about_media()), (None, 1));
 
     let restarted = owner.restart(&c).await;
     restarted.engine.begin().await.unwrap();
     restarted.does_the_rest(&c).await;
-    assert_eq!(restarted.view(&c).avatar.as_deref(), Some(picture.uri.as_str()));
-    assert_eq!(c.asked_about_media(), 0);
+    assert_eq!((restarted.view(&c).avatar, c.asked_about_media()), (None, 0));
+}
+
+/// Another picture that comes before the server answers stays.
+#[tokio::test]
+async fn a_dropped_picture_takes_no_other_one_along() {
+    let c = Community::new("open").await;
+    let owner = c.owner_app().await;
+    let [first, second] = [(); 2].map(|()| c.upload(&owner, InCommunity::Picture));
+    c.clock.advance(VALID_FOR);
+    applied(&c, &owner, Change::Avatar(Some(first))).await;
+    owner.settle().await;
+    c.script.uploads.is_slow.store(true, Ordering::SeqCst);
+    let another_app = async {
+        while c.asked_about_media() == 0 {
+            tokio::task::yield_now().await;
+        }
+        c.show(&second).await;
+        let items = owner.client.sync_once(Duration::ZERO).await.unwrap();
+        c.script.uploads.is_slow.store(false, Ordering::SeqCst);
+        for item in &items {
+            owner.engine.handle(item).await.unwrap();
+        }
+    };
+    futures::join!(owner.at_the_deadline(&c), another_app);
+    let there = c.owner.room_state(&c.space).await.unwrap();
+    let there = there.iter().find(|event| event.event_type == "m.room.avatar");
+    assert_eq!(there.unwrap().content, json!({ "url": second.uri }));
 }
 
 /// The same for the picture of the community, which the owner changes.

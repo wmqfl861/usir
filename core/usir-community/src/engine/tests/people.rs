@@ -289,6 +289,30 @@ async fn the_banned_keep_their_names() {
     }
 }
 
+/// Also when the archive could not be written just as the ban came.
+#[tokio::test]
+async fn the_name_of_somebody_banned_is_written_later() {
+    let c = Community::new("open").await;
+    let owner = c.owner_app().await;
+    let eve = c.joined("eve").await;
+    shown_as(&c, &eve, &owner, "夏娃").await;
+    c.owner.ban(&c.space, &eve.id, None).await.unwrap();
+    let items = owner.client.sync_once(Duration::ZERO).await.unwrap();
+    // The app does so with everything that could not be stored.
+    for item in &items {
+        owner.archive.fail_next_commit();
+        owner.engine.handle(item).await.unwrap_err();
+        owner.engine.handle(item).await.unwrap();
+    }
+    let restarted = owner.restart(&c).await;
+    restarted.engine.begin().await.unwrap();
+    for phone in [&owner, &restarted] {
+        let banned = phone.engine.banned(&c.space).unwrap();
+        let names: Vec<_> = banned.iter().map(|account| account.display_name.as_deref()).collect();
+        assert_eq!(names, [Some("夏娃")]);
+    }
+}
+
 /// Another client can give itself any name.
 #[tokio::test]
 async fn the_archive_keeps_no_endless_names() {

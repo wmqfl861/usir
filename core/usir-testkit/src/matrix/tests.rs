@@ -970,6 +970,18 @@ fn deleted_rooms_and_refused_gaps_can_be_played() {
         };
         assert_eq!(sync().await, [gone]);
         assert_eq!(sync().await, []);
+        // The same with one that no sync had brought by then.
+        let request = CreateRoom {
+            invite: vec![UserId::new("@bob:fake.usir.test")],
+            ..Default::default()
+        };
+        let brief = alice.create_room(request).await.unwrap();
+        bob.join(&brief).await.unwrap();
+        server.delete_room(&brief).unwrap();
+        clock.advance(Duration::from_secs(60 * 60));
+        assert_eq!(sync().await, []);
+        assert_eq!(sync().await, [SyncItem::Gone { room_id: brief }]);
+        assert_eq!(sync().await, []);
 
         let gap = async || {
             for _ in 0..TIMELINE_LIMIT + 5 {
@@ -990,6 +1002,31 @@ fn deleted_rooms_and_refused_gaps_can_be_played() {
         );
         let later = gap().await.expect("messages are missing");
         assert_eq!(bob.fill_gap(kept, &later, 100).await.unwrap().events.len(), 5);
+    });
+}
+
+/// The app joined a room and was closed as it left it, before the first sync
+/// of the device. No sync says a word of that room: the comparison does.
+#[test]
+fn a_room_left_before_the_first_sync_is_gone() {
+    let server = FakeMatrix::new("fake.usir.test");
+    block_on(async {
+        let alice = server.logged_in_client("alice").await;
+        let bob = server.logged_in_client("bob").await;
+        let request = CreateRoom {
+            invite: vec![UserId::new("@bob:fake.usir.test")],
+            ..Default::default()
+        };
+        let room = alice.create_room(request).await.unwrap();
+        bob.join(&room).await.unwrap();
+        bob.leave(&room).await.unwrap();
+        let session = bob.session().unwrap();
+        let bob = server.client();
+        bob.restore_session(session).await.unwrap();
+        let sync = async || bob.sync_once(Duration::ZERO).await.unwrap();
+        assert_eq!(sync().await, [], "the first sync after a start does not compare");
+        assert_eq!(sync().await, [SyncItem::Gone { room_id: room }]);
+        assert_eq!(sync().await, []);
     });
 }
 

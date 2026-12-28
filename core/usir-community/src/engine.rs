@@ -158,7 +158,7 @@ use usir_types::archive::Mutation;
 use usir_types::error::codes;
 use usir_types::identity::{IdentityProvider, ShownIdentity};
 use usir_types::matrix::codes::{PEER_KEY_CHANGED, RESTRICTED_JOIN_DENIED, ROOM_CREATION_UNPROVEN};
-use usir_types::matrix::{KeyRule, KeyRuleAlert, RoomEvent, RoomProfile, SyncItem, ToDeviceEvent};
+use usir_types::matrix::{KeyRule, KeyRuleAlert, RoomEvent, RoomProfile, SyncItem, SyncPosition, ToDeviceEvent};
 use usir_types::{
     Archive, Clock, CommunityRef, ErrorKind, EventId, MasterKey, MatrixGateway, Result, Rng, RoomCreation, RoomId,
     ServerApi, Timestamp, UserId, UsirError,
@@ -633,6 +633,10 @@ struct Inner {
     /// The rooms that the account's server had lost, and the event by which
     /// the account was in there until it came back ([`Engine::come_back`]).
     back_from: BTreeMap<RoomId, EventId>,
+    /// The spaces that the account has left on this device, or where it took
+    /// back an application or declined an invitation, and how far the syncs
+    /// had come by then ([`Engine::ended_here`]).
+    left_at: BTreeMap<RoomId, SyncPosition>,
     /// Rooms the member joined that are no community's space.
     not_spaces: BTreeSet<RoomId>,
     /// When the member joined the rooms that the engine did not know then.
@@ -1245,6 +1249,7 @@ impl Engine {
             Err(e) if waits && matches!(e.kind, ErrorKind::Forbidden | ErrorKind::NotFound) => true,
             Err(e) => return Err(e),
         };
+        self.has_left(space);
         if self.lock().followed.get(space).is_some_and(|f| self.only_invited(f)) {
             return self.forget(space, Vec::new()).await;
         }
@@ -1478,7 +1483,7 @@ impl Engine {
         updates.extend(self.look_over_profiles(now).await?);
         self.bring_back(now).await?;
         updates.extend(self.explain_an_end(now).await?);
-        updates.extend(self.see_to_reports(now).await?);
+        self.see_to_reports(now, updates).await?;
         self.go_on_inviting(now, updates).await
     }
 
@@ -1554,7 +1559,8 @@ impl Engine {
         } else {
             Vec::new()
         };
-        let is_behind = !(inner.untold.is_empty() && inner.unsaved.is_empty() && inner.corrected.is_empty());
+        let is_told = inner.untold.is_empty() && inner.corrected.is_empty();
+        let is_behind = !(is_told && inner.unsaved.is_empty() && inner.reports.are_saved());
         inner
             .followed
             .keys()
@@ -2089,23 +2095,29 @@ impl Engine {
     /// and hands it over after them.
     async fn is_history(&self, space: &RoomId, entry: &StateEntry) -> Result<bool> {
         let told = membership(&entry.content);
-        let is_in = told != Some(Membership::Join) && self.is_in_by_now(space).await?;
+        let is_in = self.is_in_by_now(space).await?;
         let mut inner = self.lock();
         let Some(f) = inner.followed.get_mut(space) else {
             return Ok(false);
         };
-        if is_in {
+        if told != Some(Membership::Join) {
             // Only a community that asks for approval can be applied to.
-            f.space.seen_encrypted |= told == Some(Membership::Knock);
-            return Ok(true);
+            f.space.seen_encrypted |= is_in && told == Some(Membership::Knock);
+            return Ok(is_in);
         }
-        // A join of an account that is out always counts: the clock of its
-        // server may have gone back since it left.
-        let own = f.space.members.get(&self.me);
-        let own = own.filter(|own| [Some(own.membership), told] == [Some(Membership::Join); 2]);
         let until = f.own_until(&self.me);
-        // Of a join that it made itself this device does not have the event yet.
-        Ok(own.is_some_and(|own| entry.ts < until || own.assumed && entry.ts == until))
+        let own = f.space.members.get(&self.me);
+        Ok(own.is_some_and(|own| match own.membership {
+            // Of a join that it made itself this device does not have the
+            // event yet.
+            Membership::Join => entry.ts < until || own.assumed && entry.ts == until,
+            // The account came in and is out by now: before it applied (again),
+            // or its end comes next and says so.
+            Membership::Knock => !is_in,
+            // It is out, and in now as far as anybody can tell: the clock of
+            // its server may have gone back since it left.
+            _ => false,
+        }))
     }
 
     /// Goes once by the rooms that this device has, where a backup says which
@@ -3288,7 +3300,12 @@ impl Engine {
             let unheard = f.changes.settle(f.space.status.as_ref());
             f.refuse(unheard);
         }
-        inner.reindex(self.clock.now());
+        let now = self.clock.now();
+        inner.reindex(now);
+        let f = inner.followed.get(space);
+        if f.is_some_and(|f| inner.waits_for_server(space, f, &self.me)) {
+            Self::retry_later(&mut inner, now);
+        }
     }
 
     /// The member's own membership in the space after an action of the
@@ -3446,7 +3463,7 @@ impl Engine {
     /// communities that it corrected the channels of, and with what an
     /// operation before it could not save or tell.
     async fn finish(&self, updates: Vec<Update>) -> Result<Vec<Update>> {
-        let (changed, untold) = {
+        let (changed, mut untold) = {
             let mut inner = self.lock();
             let mut changed = std::mem::take(&mut inner.corrected);
             changed.append(&mut inner.unsaved);
@@ -3456,6 +3473,7 @@ impl Engine {
         for space in &changed {
             saved = saved.and(self.persist(space).await);
         }
+        saved = saved.and(self.write_unsaved_reports(&mut untold).await);
         let mut out: Vec<Update> = Vec::with_capacity(changed.len() + untold.len() + updates.len());
         for update in changed.into_iter().map(Update::Changed).chain(untold).chain(updates) {
             if !out.contains(&update) {
