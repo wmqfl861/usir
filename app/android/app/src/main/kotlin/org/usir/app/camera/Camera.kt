@@ -79,40 +79,29 @@ internal class Camera(
         }
     }
 
-    /** Tries again after [pause] milliseconds when something is only in the way for a moment. */
-    // The user has let the app use it.
+    /**
+     * The user has let the app use it. Without a camera this looks again after [pause]
+     * milliseconds, and then after twice as long.
+     */
     @SuppressLint("MissingPermission")
     private fun open(pause: Long) {
         if (isClosed) return
         val cameras = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
         attempt {
-            try {
+            val id = onTheBack(cameras)
+            if (id == null) {
                 // The phone says that it has one (CameraChannel). There is none for a second or two
                 // after the part of the system that runs it has crashed.
-                val id = onTheBack(cameras) ?: return again(pause) { fail("missing") }
-                val about = cameras.getCameraCharacteristics(id)
-                size = sizeFor(about)
-                sensorTurns = (about[CameraCharacteristics.SENSOR_ORIENTATION] ?: 0) / 90
-                isOpening = true
-                cameras.openCamera(id, this, cameraThread)
-            } catch (e: IllegalArgumentException) {
-                // For each of these calls Android 16 goes through the tasks of the app, and gives
-                // up when one of them has just ended: that of the link which brought the user back
-                // to the page (LinkActivity). The next time that task is not in the list any more.
-                isOpening = false
-                again(pause) { throw e }
+                if (pause > LAST_PAUSE) return fail("missing")
+                cameraThread.postDelayed({ open(2 * pause) }, pause)
+                return
             }
+            val about = ask { cameras.getCameraCharacteristics(id) }
+            size = sizeFor(about)
+            sensorTurns = (about[CameraCharacteristics.SENSOR_ORIENTATION] ?: 0) / 90
+            isOpening = true
+            ask { cameras.openCamera(id, this, cameraThread) }
         }
-    }
-
-    /** [open]s it once more, each time after twice the [pause], or in the end does [giveUp]. */
-    private inline fun again(
-        pause: Long,
-        giveUp: () -> Unit,
-    ) {
-        if (pause > LAST_PAUSE) return giveUp()
-        Log.i(TAG, "the camera is tried again")
-        cameraThread.postDelayed({ open(2 * pause) }, pause)
     }
 
     /**
@@ -277,15 +266,32 @@ internal class Camera(
 
         const val MOST_POINTS = 1920 * 1080
 
-        /** Between two tries to open it: six within about three seconds. */
+        /** It looks six times for a camera, within about three seconds. */
         const val FIRST_PAUSE = 100L
         const val LAST_PAUSE = 1600L
 
         fun onTheBack(cameras: CameraManager): String? =
             cameras.cameraIdList.firstOrNull {
-                cameras.getCameraCharacteristics(it)[CameraCharacteristics.LENS_FACING] ==
+                ask { cameras.getCameraCharacteristics(it) }[CameraCharacteristics.LENS_FACING] ==
                     CameraMetadata.LENS_FACING_BACK
             }
+
+        /**
+         * What the [CameraManager] says to [question]. For each one Android 16 goes through the
+         * tasks of the app, and gives up when one of them has just ended: that of the link which
+         * brought the user back to the page (LinkActivity). When it is asked again, that task is
+         * not in the list any more.
+         */
+        inline fun <T> ask(question: () -> T): T {
+            repeat(4) {
+                try {
+                    return question()
+                } catch (e: IllegalArgumentException) {
+                    Log.i(TAG, "the camera is asked again", e)
+                }
+            }
+            return question()
+        }
 
         /** The largest that every camera can show and hand over at once. */
         fun sizeFor(about: CameraCharacteristics): Size {
