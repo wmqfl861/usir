@@ -50,6 +50,12 @@ describe.each(["zh", "en"] as const)("the names of places in the app (%s)", (lan
     expect(REASON_LABELS.minors).toBe(inApp("reports", "reportsMinors"));
   });
 
+  it("are those of the way to get rid of the pictures of people that the phone keeps", () => {
+    const { text } = readText(language, "privacy").body;
+    expect(text).toContain(`“${inApp("me", "meStorage")}”`);
+    expect(text.toLowerCase()).toContain(inApp("me", "meStorageCache").toLowerCase());
+  });
+
   it("are those of what is left of a message that an operator deletes", () => {
     const { DELETION_TEXT } = language === "zh" ? consoleZh : consoleEn;
     const left = inApp("conversation", "conversationDeletedByOperator");
