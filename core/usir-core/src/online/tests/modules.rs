@@ -341,10 +341,10 @@ async fn two_accounts_chat_with_each_other() {
 
 /// Alice hides her address, so the files that she sends go through the relay of
 /// her server. That says how large they can be, or they can be as large as the
-/// plan has it.
+/// plan has it. It may be there for messages alone.
 #[tokio::test]
 async fn a_file_fits_through_the_relay_of_the_server() {
-    for (says, limit) in [(None, 200 << 20), (Some(1000), 1000)] {
+    for (says, limit) in [(None, 200 << 20), (Some(1000), 1000), (Some(0), 0)] {
         let world = World::new();
         world.server.set_info(|info| info.relay_max_file_bytes = says);
         let alice = App::set_up(&world, ALICE).await;

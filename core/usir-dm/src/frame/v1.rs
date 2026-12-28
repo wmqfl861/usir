@@ -55,9 +55,9 @@ pub struct Hello {
     /// the sender's transport settings for this DM
     #[prost(message, optional, tag = "4")]
     pub policy: ::core::option::Option<Policy>,
-    /// bytes the sender's relay accepts per file, 0 = no relay
-    #[prost(uint64, tag = "5")]
-    pub relay_file_limit: u64,
+    /// bytes the sender's relay accepts per file; not set = no relay
+    #[prost(uint64, optional, tag = "5")]
+    pub relay_file_limit: ::core::option::Option<u64>,
     /// what the sender has received
     #[prost(message, optional, tag = "6")]
     pub summary: ::core::option::Option<Summary>,

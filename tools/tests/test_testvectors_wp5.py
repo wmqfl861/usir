@@ -284,6 +284,7 @@ def test_a_message_moved_between_the_channels_is_rejected() -> None:
 # Frames, with a protobuf wire reader written from frame.proto
 
 U64, U32, BOOL, STR, BYTES = "u64", "u32", "bool", "str", "bytes"
+OPTIONAL_U64 = "optional u64"  # written even when it is 0
 GAP = {1: ("first", U64), 2: ("last", U64)}
 ACK = {1: ("epoch", U64), 2: ("acked_seq", U64), 3: ("gaps", [GAP]), 4: ("max_seq", U64)}
 SUMMARY = {1: ("epoch", U64), 2: ("sent_max_seq", U64), 3: ("received", ACK)}
@@ -293,7 +294,7 @@ KIND = ("MSG_KIND_UNSPECIFIED", "MSG_KIND_TEXT", "MSG_KIND_IMAGE", "MSG_KIND_AUD
 PART = ("FILE_PART_UNSPECIFIED", "FILE_PART_WHOLE", "FILE_PART_SMALL")
 FRAME = {
     1: ("hello", {1: ("protocol_version", U32), 2: ("session_id", STR), 3: ("epoch", U64), 4: ("policy", POLICY),
-                  5: ("relay_file_limit", U64), 6: ("summary", SUMMARY)}),
+                  5: ("relay_file_limit", OPTIONAL_U64), 6: ("summary", SUMMARY)}),
     2: ("msg", {1: ("message_id", STR), 2: ("seq", U64), 3: ("epoch", U64), 4: ("clock", U64), 5: ("kind", KIND),
                 6: ("body", BYTES), 7: ("reply_to", STR)}),
     3: ("ack", ACK),
@@ -361,8 +362,8 @@ def _message(data: bytes, schema: dict[int, tuple[str, Any]]) -> dict[str, Any]:
             out.setdefault(name, []).append(_message(value, kind[0]))
         elif isinstance(kind, dict):
             out[name] = _message(value, kind)
-        elif kind in (U64, U32):
-            out[name] = str(value) if kind == U64 else value
+        elif kind in (U64, OPTIONAL_U64, U32):
+            out[name] = value if kind == U32 else str(value)
         elif kind == BOOL:
             out[name] = bool(value)
         elif isinstance(kind, tuple):
@@ -371,8 +372,9 @@ def _message(data: bytes, schema: dict[int, tuple[str, Any]]) -> dict[str, Any]:
             out[name] = value.decode("utf-8")
         else:
             out[name] = base64.b64encode(value).decode()
-    # proto3 leaves default values out; so does the JSON mapping.
-    return {k: v for k, v in out.items() if v not in (0, "0", False, "", KIND[0], PART[0])}
+    # proto3 leaves default values out, unless the field is optional; so does the JSON mapping.
+    optional = {name for name, kind in schema.values() if kind == OPTIONAL_U64}
+    return {k: v for k, v in out.items() if k in optional or v not in (0, "0", False, "", KIND[0], PART[0])}
 
 
 def _frame(data: bytes) -> dict[str, Any] | None:

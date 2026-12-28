@@ -136,7 +136,10 @@ fn to_json(frame: &Frame) -> Json {
                 .text("session_id", &h.session_id)
                 .u64("epoch", h.epoch)
                 .object("policy", h.policy.as_ref().map(policy))
-                .u64("relay_file_limit", h.relay_file_limit)
+                .object(
+                    "relay_file_limit",
+                    h.relay_file_limit.map(|limit| json!(limit.to_string())),
+                )
                 .object("summary", h.summary.as_ref().map(summary))
                 .done(),
         ),

@@ -253,8 +253,9 @@ pub struct Deps {
     /// Sets up the channels, over the same signaling.
     pub connector: Arc<dyn Connector>,
     /// How large a file can be that goes through the relay of the account's
-    /// server, in bytes, as its `server_info` says; `None` when it has none.
-    /// Then "hide IP" cannot be turned on.
+    /// server, in bytes, as its `server_info` says: 0 when that takes only
+    /// messages, and `None` when there is no relay. Then "hide IP" cannot be
+    /// turned on.
     pub relay_file_limit: Arc<dyn Fn() -> Option<u64> + Send + Sync>,
     /// The values of the delivery protocol; how long the homeserver keeps
     /// messages is in its `server_info`.

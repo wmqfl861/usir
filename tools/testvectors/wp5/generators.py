@@ -366,6 +366,16 @@ FRAMES: list[tuple[str, str, dict[str, Any]]] = [
     ("hello-first-contact", "Nothing sent or received yet: zeros and empty fields are left out.", {
         "hello": {"protocol_version": 1, "session_id": SESSION, "epoch": T0, "policy": {}, "summary": {"epoch": T0}}
     }),
+    ("hello-messages-only", "The sender's relay takes no files. Without a relay the limit would be left out.", {
+        "hello": {
+            "protocol_version": 1,
+            "session_id": SESSION,
+            "epoch": T0,
+            "policy": {},
+            "relay_file_limit": 0,
+            "summary": {"epoch": T0},
+        }
+    }),
     ("msg-text-reply", "", {
         "msg": {
             "message_id": MESSAGE_IDS[1],

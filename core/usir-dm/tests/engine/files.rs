@@ -1027,6 +1027,25 @@ fn relays_take_files_up_to_the_smaller_limit() {
 }
 
 #[test]
+fn a_relay_may_be_there_for_messages_alone() {
+    for whose in [0, 1] {
+        let (mut world, alice, bob, chat) = apps_open();
+        set_route(&world, &alice, &bob, FakeRoute::RelayOnly);
+        world.set_relay_limit([&alice, &bob][whose], 0);
+        let _shown = world.show(&alice, &chat);
+        connect(&mut world, &alice, &bob);
+        for phone in [&alice, &bob] {
+            assert_eq!(
+                send(&mut world, phone, &chat, &Attached::document(1)),
+                Err(too_large(0))
+            );
+        }
+        let message = world.send(&alice, &chat, "Hello").unwrap();
+        assert_eq!(world.outgoing(&alice, &chat, &message), delivered(Path::Relayed));
+    }
+}
+
+#[test]
 fn a_file_too_large_for_the_relays_waits_for_a_direct_channel() {
     let (mut world, alice, bob, chat) = apps_open();
     set_route(&world, &alice, &bob, FakeRoute::RelayOnly);
@@ -1460,7 +1479,7 @@ fn a_phone_keeps_to_what_its_relay_takes_whatever_the_other_one_does() {
     end.send(&mut world, get(&small, FilePart::Whole, 0));
     assert_eq!(heard(&mut world, &end), [not_now(&small)]);
     let hello = Hello {
-        relay_file_limit: 5 * MIB as u64,
+        relay_file_limit: Some(5 * MIB as u64),
         ..Hello::default()
     };
     end.send(&mut world, frame::encode(Body::Hello(hello)));

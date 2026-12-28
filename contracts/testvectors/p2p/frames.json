@@ -57,6 +57,23 @@
       "bytes_hex": "0a3a0801122430313962326134652d376331642d376133622d396632652d3564346333623261316630651880e0b18aa834220032070880e0b18aa834"
     },
     {
+      "id": "hello-messages-only",
+      "note": "The sender's relay takes no files. Without a relay the limit would be left out.",
+      "frame": {
+        "hello": {
+          "protocol_version": 1,
+          "session_id": "019b2a4e-7c1d-7a3b-9f2e-5d4c3b2a1f0e",
+          "epoch": "1797465600000",
+          "policy": {},
+          "relay_file_limit": "0",
+          "summary": {
+            "epoch": "1797465600000"
+          }
+        }
+      },
+      "bytes_hex": "0a3c0801122430313962326134652d376331642d376133622d396632652d3564346333623261316630651880e0b18aa8342200280032070880e0b18aa834"
+    },
+    {
       "id": "msg-text-reply",
       "frame": {
         "msg": {

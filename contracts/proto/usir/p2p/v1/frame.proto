@@ -94,7 +94,7 @@ message Hello {
   string session_id = 2;          // UUIDv7 from signalling
   uint64 epoch = 3;
   Policy policy = 4;              // the sender's transport settings for this DM
-  uint64 relay_file_limit = 5;    // bytes the sender's relay accepts per file, 0 = no relay
+  optional uint64 relay_file_limit = 5;  // bytes the sender's relay accepts per file; not set = no relay
   Summary summary = 6;            // what the sender has received
 }
 

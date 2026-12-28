@@ -60,7 +60,8 @@ pub(super) struct Connection {
     /// One of the two hides its address, as far as this phone knew last.
     hides: bool,
     /// How large the files can be that go through the peer's relay, as its
-    /// phone said on the last channel.
+    /// phone said on the last channel; `None` when it said that it has none,
+    /// or nothing yet.
     relay_file_limit: Option<u64>,
 }
 
@@ -568,7 +569,7 @@ impl Core {
                         session_id: session.into_string(),
                         epoch: summary.epoch,
                         policy: Some(chat.policy.to_frame()),
-                        relay_file_limit: self.relay_file_limit(None).unwrap_or(0),
+                        relay_file_limit: (self.deps.relay_file_limit)(),
                         summary: Some(summary),
                     };
                     self.send_frame(id, Body::Hello(hello));
@@ -608,9 +609,9 @@ impl Core {
         };
         match body {
             Body::Hello(hello) => {
-                connection.relay_file_limit = Some(hello.relay_file_limit);
+                connection.relay_file_limit = hello.relay_file_limit;
                 if path == Path::Relayed {
-                    let limit = self.relay_file_limit(Some(hello.relay_file_limit)).unwrap_or(0);
+                    let limit = self.relay_file_limit(hello.relay_file_limit).unwrap_or(0);
                     self.deliver(id, |line, _| line.set_file_limit(limit));
                 }
                 // The two have found each other.

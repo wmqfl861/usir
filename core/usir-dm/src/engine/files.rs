@@ -558,7 +558,7 @@ impl Core {
     /// say.
     pub fn relay_file_limit(&self, peer: Option<u64>) -> Option<u64> {
         let own = (self.deps.relay_file_limit)();
-        own.into_iter().chain(peer).filter(|limit| *limit > 0).min()
+        own.into_iter().chain(peer).min()
     }
 
     /// Fails when a message has a file that is too large for the only way
