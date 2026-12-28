@@ -64,6 +64,14 @@ impl Claim {
             send_by: now.saturating_add(valid_for - rest),
         }
     }
+
+    /// The server has the file since `now`. The message gets at least half of
+    /// the time that is left then: where an upload takes that long, another
+    /// one would not be there any sooner.
+    pub(crate) fn has_its_file(&mut self, now: Timestamp) {
+        let left = self.until.saturating_duration_since(now);
+        self.send_by = self.send_by.max(now.saturating_add(left / 2));
+    }
 }
 
 /// What a record says besides the name of the claim.
@@ -77,8 +85,11 @@ struct Word {
 
 /// Has the server hear that no event will show the file of `claim`.
 pub(crate) fn release(claim: &Claim) -> Result<Mutation> {
-    let (until, by) = (claim.until, None);
-    record(format!("{UNUSED}{}", claim.id), Some(Word { until, by }))
+    unused(&claim.id, claim.until)
+}
+
+fn unused(claim: &str, until: Timestamp) -> Result<Mutation> {
+    record(format!("{UNUSED}{claim}"), Some(Word { until, by: None }))
 }
 
 /// Notes that `event` shows `file`. Nothing more has to happen for that then.
@@ -208,9 +219,11 @@ impl Media {
         let Parts {
             server, archive, clock, ..
         } = &self.parts;
+        let mut mutations = vec![record(key.to_owned(), None)?];
         if let Ok(Word { until, by }) = serde_json::from_slice(value) {
             let by = by.as_ref().map(|(room, event)| (room, event));
-            let answer = match (key.strip_prefix(SHOWN), key.strip_prefix(UNUSED)) {
+            let shown = key.strip_prefix(SHOWN);
+            let answer = match (shown, key.strip_prefix(UNUSED)) {
                 (Some(claim), _) => server.confirm_media(claim, by).await,
                 (_, Some(claim)) => server.release_media(claim).await,
                 (None, None) => Ok(()),
@@ -218,10 +231,15 @@ impl Media {
             match answer {
                 // There is no such claim any more.
                 Err(error) if error.kind == ErrorKind::NotFound || until <= clock.now() => {}
+                // The event was deleted before the server heard of this, so
+                // nobody sees the file any more.
+                Err(error) if error.kind == ErrorKind::InvalidInput => {
+                    mutations.push(unused(shown.ok_or(error)?, until)?);
+                }
                 answer => answer?,
             }
         }
-        archive.commit(vec![record(key.to_owned(), None)?]).await?;
+        archive.commit(mutations).await?;
         Ok(())
     }
 

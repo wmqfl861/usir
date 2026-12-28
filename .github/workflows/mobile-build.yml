@@ -82,6 +82,10 @@ on:
         description: 也编安装包（iOS 是模拟器的包和不签名的真机构建），多花半小时左右
         type: boolean
         default: true
+      ios:
+        description: 在哪一版 iOS 的模拟器上测，例如 15.5；不填就是 Xcode 自带的那一版
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -348,12 +352,28 @@ jobs:
       - name: dependencies
         working-directory: app
         run: flutter pub get
+      - name: an older iOS
+        if: inputs.ios
+        # xcodebuild does not offer those before 16. xcodes, which the runner's image has,
+        # finds them where Apple keeps them: 5 GB, about ten minutes.
+        timeout-minutes: 30
+        env:
+          IOS: ${{ inputs.ios }}
+        run: |
+          runtime="com.apple.CoreSimulator.SimRuntime.iOS-${IOS//./-}"
+          xcrun simctl list runtimes | grep -F "$runtime" ||
+            sudo "$(command -v xcodes)" runtimes install "iOS $IOS"
+          # There is no iPhone on a version that was just installed. This one runs every
+          # version from 15.0 on.
+          xcrun simctl create 'iPhone 13' 'iPhone 13' "$runtime"
       - name: start a simulator
         # After the toolchains, not meanwhile as on Android: it keeps the three processors
         # busy for minutes, and unpacking Flutter then took five of them instead of one.
         timeout-minutes: 15
+        env:
+          IOS: ${{ inputs.ios }}
         run: |
-          udid=$(tools/ci/ios_simulator.py)
+          udid=$(tools/ci/ios_simulator.py --ios "$IOS")
           echo "SIMULATOR=$udid" >> "$GITHUB_ENV"
       - name: self-check on the simulator
         timeout-minutes: 45

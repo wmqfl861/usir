@@ -5,6 +5,7 @@ import '../../core_api/generated/api/error.dart';
 import '../../generated/usir_error_codes.g.dart';
 import '../../shell/system_services.dart';
 import 'file_names.dart';
+import 'message_texts.dart';
 
 /// Lets the user choose a file of at most [limit] bytes in the dialog of the
 /// phone, and gives it to [send]. A picture goes without the place where it
@@ -60,7 +61,8 @@ Future<bool> _send(
       await send(NewContent.image(path: copy, original: true, name: name));
       return true;
     } on UsirError catch (error) {
-      if (error.kind != ErrorKind.invalidInput) rethrow;
+      final isOther = error.kind == ErrorKind.invalidInput;
+      if (!isOther || error.code == fileEmpty) rethrow;
       // It is not what its name says.
     }
     if (!await agrees(name, asItIs: true)) return false;

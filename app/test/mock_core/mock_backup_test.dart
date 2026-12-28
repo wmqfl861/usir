@@ -9,6 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:usir_app/core_api/generated/api/app.dart';
 import 'package:usir_app/core_api/generated/api/auth.dart';
 import 'package:usir_app/core_api/generated/api/backup.dart';
+import 'package:usir_app/core_api/generated/api/conversation.dart';
 import 'package:usir_app/core_api/generated/api/error.dart';
 import 'package:usir_app/core_api/generated/api/security.dart';
 import 'package:usir_app/core_api/generated/api/task.dart';
@@ -378,6 +379,7 @@ void main() {
       await archive.openConversation(conversationId: chat.conversationId),
       same(opened),
     );
+    expect((await opened.state().first).noSend, const NoSendReason.archive());
     await expectLater(
       archive.openConversation(conversationId: 'none'),
       _throwsUsir('USIR_CLIENT_NOT_FOUND', ErrorKind.notFound),

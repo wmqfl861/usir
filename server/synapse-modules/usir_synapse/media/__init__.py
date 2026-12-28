@@ -177,6 +177,10 @@ class Media:
             system_days=int(t.get("media.system_days")),
         )
 
+    def server_limits(self) -> dict[str, int]:
+        """What server_info says: client-community.yaml, x-usir-server-info."""
+        return {"max_file_bytes": self.limits().max_file}
+
     def register(self) -> None:
         ctx = self.ctx
         routes = (
@@ -207,6 +211,7 @@ class Media:
             on_new_event=self.deletions.on_new_event,
             on_user_deactivation_status_changed=self.on_user_deactivation_status_changed,
         )
+        ctx.server_info.provide("limits", self.server_limits, owner=OWNER)
         ctx.hooks.account_deactivated.register(OWNER, self.account_deactivated)
         ctx.hooks.community_dissolved.register(OWNER, self.community_dissolved)
         ctx.hooks.media_deleted.register(OWNER, self.media_deleted)

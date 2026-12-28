@@ -16,10 +16,11 @@ use std::time::Duration;
 
 use futures::{FutureExt, StreamExt};
 use serde_json::json;
+use usir_media::Expected;
 use usir_testkit::archive::MemoryArchive;
 use usir_testkit::clock::ManualClock;
 use usir_testkit::matrix::{FakeMatrix, FakeMatrixClient};
-use usir_testkit::platform::SeededRng;
+use usir_testkit::platform::{ManualConnectivity, SeededRng};
 use usir_testkit::server_api::FakeServer;
 use usir_types::archive::{ConversationKind, ConversationRecord, Mutation};
 use usir_types::crypto::MasterKey;
@@ -89,6 +90,8 @@ struct Community {
     room: RoomId,
     rule: KeyRule,
     phones: AtomicU64,
+    /// How many requests about files a test has looked at.
+    seen: AtomicU64,
 }
 
 impl Community {
@@ -116,9 +119,16 @@ impl Community {
             ..CreateRoom::default()
         };
         let origin = json!({ "v": 1, "encrypted": encrypted });
-        let space = service.create_room(room_as(origin, false, Vec::new())).await.unwrap();
+        let settings = json!({ "owner": "@olga:usir.test", "join_mode": "open" });
+        let settings = StateEvent::new("org.usir.community", settings);
+        let space = room_as(origin, false, vec![settings]);
+        let space = service.create_room(space).await.unwrap();
         let origin = json!({ "v": 1, "space_id": space, "key": "general", "kind": kind, "encrypted": encrypted });
         let room = service.create_room(room_as(origin, encrypted, state)).await.unwrap();
+        // The server lets nobody upload something for a channel that it does
+        // not know.
+        let status = StateEvent::new("org.usir.community.status", json!({ "channels": { "general": room } }));
+        service.send_state(&space, status).await.unwrap();
         let rule = match encrypted {
             true => KeyRule::Community { space: space.clone() },
             false => KeyRule::Unencrypted,
@@ -133,6 +143,7 @@ impl Community {
             room,
             rule,
             phones: AtomicU64::default(),
+            seen: AtomicU64::default(),
         }
     }
 
@@ -167,14 +178,28 @@ impl Community {
     /// The app on a phone that is logged in as `matrix` and has `archive`.
     fn app(&self, matrix: FakeMatrixClient, archive: Arc<MemoryArchive>, told: Arc<Told>, suspended: bool) -> Phone {
         let Session {
-            user_id: me, device_id, ..
+            user_id: me,
+            device_id,
+            access_token,
+            ..
         } = matrix.session().unwrap();
+        let rng: Arc<dyn Rng> = Arc::new(SeededRng::new(self.phones.fetch_add(1, Ordering::SeqCst)));
+        let parts = usir_media::Parts {
+            matrix: Arc::new(matrix.clone()),
+            server: Arc::new(self.network.api(Some(&access_token))),
+            archive: archive.clone(),
+            clock: self.clock.clone(),
+            rng: rng.clone(),
+            connectivity: Arc::<ManualConnectivity>::default(),
+        };
+        let media = Media::new(parts, Expected::default());
         let parts = Parts {
             matrix: Arc::new(matrix.clone()),
             archive: archive.clone(),
             people: told.clone(),
+            media: media.clone(),
             clock: self.clock.clone(),
-            rng: Arc::new(SeededRng::new(self.phones.fetch_add(1, Ordering::SeqCst))),
+            rng,
             server: watch::channel(Some(self.info.clone())).1,
             suspended,
         };
@@ -186,6 +211,7 @@ impl Community {
             matrix,
             archive,
             told,
+            media,
             channels: Channels::new(parts, me, device_id),
         }
     }
@@ -238,6 +264,7 @@ struct Phone {
     matrix: FakeMatrixClient,
     archive: Arc<MemoryArchive>,
     told: Arc<Told>,
+    media: Media,
     channels: Channels,
 }
 

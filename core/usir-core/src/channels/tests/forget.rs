@@ -15,7 +15,7 @@ use super::*;
 
 impl Community {
     /// The user of `phone` deletes it there.
-    async fn is_deleted_from(&self, phone: &Phone) -> Result<()> {
+    pub(super) async fn is_deleted_from(&self, phone: &Phone) -> Result<()> {
         let delete = async |changes: Vec<Mutation>| {
             let changes = [changes, vec![self.record(None)]].concat();
             phone.archive.commit(changes).await.map(drop)
@@ -98,6 +98,7 @@ async fn nothing_of_its_channels_stays() {
         device: here.device.clone(),
         tried: None,
         failed: None,
+        file: None,
     };
     let more = vec![
         Mutation::PutConversation(conversation(&other, &community.space)),
@@ -182,10 +183,13 @@ async fn what_comes_late_goes_with_the_last_of_it() {
     alice.matrix.leave(&community.room).await.unwrap();
     let items = alice.matrix.sync_once(Duration::ZERO).await.unwrap();
     community.is_deleted_from(&alice).await.unwrap();
+    let mut changes = alice.archive.changes();
     for _ in 0..2 {
         alice.hear(&items).await;
         assert!(alice.has_nothing().await);
     }
+    // Nor was there anything in between.
+    assert_eq!(changes.next().now_or_never(), None);
 
     let gone = SyncItem::Gone {
         room_id: community.room.clone(),

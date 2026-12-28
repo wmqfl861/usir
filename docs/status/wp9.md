@@ -13,7 +13,7 @@ Android 上核心库连得上 HTTPS 服务器了，由系统校验证书（#74�
 - Kotlin 这一边在 `app/rust_builder/android/`：`CoreLibrary` 加载核心库、交给它应用的 `Context`，插件在 Dart 代码运行之前调用；`CertificateVerifier` 用系统的信任管理器校验证书。没有用 `rustls-platform-verifier` 自带的组件，因为它连不上放吊销列表的主机时会拒绝好的证书，还信任用户自己装的 CA。做法、理由和剩下的风险见 [ADR 0016](../adr/0016-android-certificate-checks.md)。
 - App 的发布包原来没有 `INTERNET` 权限（只有调试包有），已补上。网络安全配置写明只信任系统自带的 CA；Android 7 上另外带一份 Let's Encrypt 的根证书，那时的系统还没有它，而服务器的证书几乎都来自 Let's Encrypt。
 - 自检（`runSelfcheck`）可以带一台服务器的地址，多做一次 HTTPS 请求；不带时照旧不联网。
-- Android 7 的一些手机，内核比 3.17 旧，没有 `getrandom`。那里 rustls 用的加密库 AWS-LC 第一次要随机数之前，要等内核记的余量到 256 位；别的程序每读一次 `/dev/urandom` 余量就少一些，等不到时第一次连接一直卡着（#635）。现在核心库替内核答这一问：`/dev/random` 读得到了，就说明余量攒够过一次，不用再等。做法和理由写在 `core/usir-platform/src/android/entropy.rs`。在 Android 7.0 的模拟器上对照过：没有这一处时两遍都卡住，直到往内核里加余量才接着走；有了以后，余量一直在 256 以下，九条测试都通过，约 2 秒。手机编译用的是 Android 15 的模拟器，7.0 的每晚跑一遍（`e2e-nightly` 的 `android-7`）。
+- Android 7 的一些手机，内核比 3.17 旧，没有 `getrandom`。那里 rustls 用的加密库 AWS-LC 第一次要随机数之前，要等内核记的余量到 256 位；别的程序每读一次 `/dev/urandom` 余量就少一些，等不到时第一次连接一直卡着（#635）。现在核心库替内核答这一问：`/dev/random` 读得到了，就说明余量攒够过一次，不用再等。做法和理由写在 `core/usir-platform/src/android/entropy.rs`。在 Android 7.0 的模拟器上对照过：没有这一处时两遍都卡住，直到往内核里加余量才接着走；有了以后，余量一直在 256 以下，九条测试都通过，约 2 秒。手机编译用的是新版安卓的模拟器，7.0 的每晚跑一遍（`e2e-nightly` 的 `older-android`）。
 - 测试：
   - `tests/e2e/wp9/android_https.sh` 在模拟器上跑 `app/integration_test/https_test.dart`：一台证书没有问题的服务器，六台证书各错一处的（名字不对、过期、自签、CA 只装在用户的证书库里、缺中间证书、只能给客户端用）。每次合并到主干后由手机编译流水线运行。
   - `app/android/check_release.sh` 核对两个发布包里权限、JNI 要用的类和函数都在，也由手机编译流水线运行。
@@ -146,7 +146,9 @@ App 离开屏幕以后，iOS 冻住它之前，核心库先写完、停下，不
 - 安卓的一节由 `tests/e2e/wp9/building.sh` 每月照原样跑一遍，在一台什么都没装的 Ubuntu 24.04 里从取源码做到编出安装包，4 核的机器上约 17 分钟（`.github/workflows/building.yml`）。
 - 包名只写在 `contracts/constants.yaml` 的 `app_id`，安卓和 iOS 的工程、权限文件、Swift 和核心库都从生成的文件里取，改一处就都改了。端到端测试的脚本里还写着 `org.usir.app`，换了包名就要一起改。
 
-模拟器上的测试在两版安卓上跑（`tools/ci/android-emulator.sh`）：平时是安卓 16，App 是照它编的（Flutter 的 `targetSdkVersion`），系统有些新规矩只对这样的 App、在这一版以上才执行；每晚在安卓 7.0 上再跑一部分，App 支持的最低一版。安卓 8、11、15 上也试过。内存页是 16 KB 的安卓 16 上（镜像 `google_apis_ps16k`）整套测试过了一遍，它要的内存多，模拟器给 6 GB 才够，4 GB 时系统会结束 App；平时不用它，由 `app/android/check_release.sh` 核对每个安装包能在那种手机上打开。安卓 17 的模拟器还用不了：2026-12-24 试的那份系统镜像，自己的画面程序每半分钟退一次，换哪种画图方式都一样，和装了什么 App 无关。
+模拟器上的测试在各版安卓上跑（`tools/ci/android-emulator.sh`）：平时是安卓 16，App 是照它编的（Flutter 的 `targetSdkVersion`），系统有些新规矩只对这样的 App、在这一版以上才执行；每晚再跑两版，安卓 7.0，App 支持的最低一版，和安卓 8 到 15 里的一版，八天轮完。各版系统有自己的毛病（见下一段），只在安卓 16 上试看不出来。云备份和换机迁移从安卓 10 起才试，更早的系统镜像里没有测试用的备份接收方。内存页是 16 KB 的安卓 16 上（镜像 `google_apis_ps16k`）整套测试过了一遍，它要的内存多，模拟器给 6 GB 才够，4 GB 时系统会结束 App；平时不用它，由 `app/android/check_release.sh` 核对每个安装包能在那种手机上打开。安卓 17 的模拟器还用不了：2026-12-24 试的那份系统镜像，自己的画面程序每半分钟退一次，换哪种画图方式都一样，和装了什么 App 无关。
+
+iOS 的模拟器平时是 Xcode 自带的那一版（2026 年 12 月是 iOS 26.5）。App 支持的最低一版是 iOS 15，苹果的机器少，不每晚试，要试的时候手动触发 `mobile-build`，`ios` 填 `15.5`：Xcode 自己不给 iOS 16 以前的模拟器，这一步用 `xcodes` 从苹果那里取，约十分钟。2026-12-28 在 iOS 15.5（iPhone 8）上把自检、整条注册流程、手机功能、通知和手机上留下什么都走了一遍，全过。动到 `app/ios/` 里新的系统接口，或者换 Flutter、Xcode 的版本以后，再试一次。
 
 有些毛病是系统自己的，只在个别版本、个别厂家的手机上才有。用 AndroidX 的 App 由它绕开，它的发行说明里写着哪一版上怎样错；我们直接用系统的接口，要自己绕。2026-12-25 对着说明看了一遍，又在安卓 7 到 15 的模拟器上逐版试，绕开了这几处：
 

@@ -169,6 +169,24 @@ async fn the_whole_list_of_a_channel_says_that_an_outsider_is_gone() {
     }
 }
 
+/// A room can be gone from the server by the time that the engine gets to a
+/// list of its members. The server gives it none then, and later syncs tell
+/// the rest.
+#[tokio::test]
+async fn a_list_of_a_room_that_is_gone_says_nothing() {
+    let c = Community::new("approval").await;
+    let bob = c.insider("bob").await;
+    c.lets_in_there_only("mallory").await;
+    bob.looks_long_enough(&c).await;
+    assert_eq!(bob.warned_of(&c), Some(Vec::new()));
+    for room in [c.room("general"), &c.space] {
+        c.server.delete_room(room).unwrap();
+        let list = SyncItem::Members { room_id: room.clone() };
+        assert_eq!(bob.engine.handle(&list).await.unwrap(), [], "{room}");
+    }
+    assert_eq!(bob.view(&c).state, CommunityState::Member);
+}
+
 /// It is about the channels that the account is in, for as long as it is in
 /// them.
 #[tokio::test]

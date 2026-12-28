@@ -82,6 +82,23 @@ async fn communities_of_the_past_can_be_seen_too() {
     assert_eq!(kept.communities(c.clock.now()), [view]);
 }
 
+/// So is an invitation, with whoever it is from.
+#[tokio::test]
+async fn an_invitation_can_be_seen_without_a_login() {
+    let c = Community::new("invite").await;
+    let alice = c.member("alice").await;
+    c.owner.invite(&c.space, &alice.id).await.unwrap();
+    alice.settle().await;
+    let mut view = alice.view(&c);
+    assert_eq!(view.state, CommunityState::Invited);
+    let by = view.invited_by.as_mut().unwrap();
+    assert_eq!(by.user_id, user("owner"));
+    // The same handle as in the lists of members.
+    by.handle = view::opaque(&user("owner"));
+    let kept = kept_by(&alice).await;
+    assert_eq!(kept.communities(c.clock.now()), [view]);
+}
+
 /// Whoever tells the user of one message reads only the one community, and
 /// finds the same names there.
 #[tokio::test]

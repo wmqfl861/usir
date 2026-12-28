@@ -105,10 +105,15 @@ impl Pictures {
         self.kept.entry(picture.claim_id.clone()).or_insert_with(new)
     }
 
-    /// The account's own picture is `own`, by the account data.
-    pub(super) fn adopt(&mut self, own: Option<Picture>, now: Timestamp) {
-        if let Some(own) = &own {
-            let kept = self.note(own, Whose::Member, now);
+    /// The account's own picture is `own`, by the account data, and those
+    /// `before` it were, the latest first.
+    pub(super) fn adopt(&mut self, own: Option<Picture>, before: impl Iterator<Item = Picture>, now: Timestamp) {
+        for picture in own.iter().cloned().chain(before) {
+            if self.own.as_ref() == Some(&picture.claim_id) {
+                // This device has heard of it, and of all before it.
+                break;
+            }
+            let kept = self.note(&picture, Whose::Member, now);
             kept.stage = kept.stage.max(Stage::Shown);
         }
         self.own = own.map(|own| own.claim_id);

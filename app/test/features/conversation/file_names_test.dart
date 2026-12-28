@@ -158,6 +158,17 @@ void main() {
       ),
       texts.conversationFileUnreadable,
     );
+    for (final (code, text) in [
+      ('USIR_FILE_EMPTY', texts.conversationFileEmpty),
+      ('USIR_MEDIA_CLAIM_EXPIRED', texts.conversationFileExpired),
+    ]) {
+      final error = UsirError(
+        kind: ErrorKind.conflict,
+        code: code,
+        message: 'mock error for tests',
+      );
+      expect(fileErrorText(context, error), text, reason: code);
+    }
     // Everything else as everywhere.
     expect(fileErrorText(context, offline), contains('连不上服务器'));
   });

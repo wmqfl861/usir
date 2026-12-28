@@ -49,6 +49,12 @@ const _unreadable = UsirError(
   message: 'not a picture (test)',
 );
 
+const _empty = UsirError(
+  kind: ErrorKind.invalidInput,
+  code: 'USIR_FILE_EMPTY',
+  message: 'nothing in it (test)',
+);
+
 final _field = find.byType(TextField);
 final _plus = key('input.attach');
 
@@ -665,6 +671,42 @@ void main() {
       conversation.refusal = null;
       await tapOn(tester, agree);
       expect(conversation.sent.single.content, isA<NewContent_File>());
+    });
+
+    testWidgets('with nothing in it does not go, whatever its name', (
+      tester,
+    ) async {
+      final conversation = await _open(tester)
+        ..refusal = _empty;
+      await _chooseFile(tester, '路线图.jpg');
+      await tapOn(tester, agree);
+      expect(find.text('这个文件是空的，没有内容可以发。'), findsOneWidget);
+      expect(agree, findsNothing);
+      expect(conversation.sent, isEmpty);
+      expect(systemOf(tester).files, isEmpty);
+    });
+
+    testWidgets('that is large turns a wheel until it is taken in', (
+      tester,
+    ) async {
+      final conversation = await _open(tester)
+        ..taking = Completer();
+      final wheel = find.descendant(
+        of: _plus,
+        matching: find.byType(CircularProgressIndicator),
+      );
+      await _chooseFile(tester, '全部照片.zip');
+      expect(wheel, findsNothing);
+      await tapOn(tester, agree);
+      expect(wheel, findsOneWidget);
+      expect(find.bySemanticsLabel('正在读取'), findsOneWidget);
+      expect(tester.widget<IconButton>(_plus).onPressed, isNull);
+
+      conversation.taking!.complete();
+      await settle(tester);
+      expect(wheel, findsNothing);
+      expect(tester.widget<IconButton>(_plus).onPressed, isNotNull);
+      expect(conversation.sent, hasLength(1));
     });
 
     testWidgets('that did not go says why', (tester) async {

@@ -47,9 +47,12 @@ in_front() { grep -q "$1" <<<"$(front)"; }
 # Nothing is in front for a moment while the next window opens.
 not_in_front() { grep -qP "^(?!.*$1)." <<<"$(front)"; }
 
+# What is on the screen, as the system describes it (XML).
+screen() { timeout 60 "$adb" -s "$serial" exec-out uiautomator dump /dev/tty </dev/null; }
+
 # The texts on the screen, each with the middle of its place.
 screen_text() {
-  timeout 60 "$adb" -s "$serial" exec-out uiautomator dump /dev/tty </dev/null | python3 -c '
+  screen | python3 -c '
 import re, sys
 from xml.etree import ElementTree
 found = re.search(r"<\?xml.*</hierarchy>", sys.stdin.read(), re.S)
@@ -70,9 +73,9 @@ hold() { press "$1" "$2" 1500; }
 
 # press <x> <y> <milliseconds>
 press() {
-  if [ "$api" = 30 ]; then
-    # Android 11 does not say of its own taps that a finger made them, and its list of
-    # files takes no others.
+  if [ "$api" = 24 ] || [ "$api" = 30 ]; then
+    # Android 7 and 11 do not say of their own taps that a finger made them, and their
+    # list of files takes no others.
     emulator event mouse "$1" "$2" 0 1
     sleep "$3e-3"
     emulator event mouse "$1" "$2" 0 0
@@ -94,6 +97,12 @@ tap() {
   done
   fail "nothing to tap: $1"
 }
+
+# stay_awake, stay_awake_no_more: when the phone sleeps, the processor of an emulator with
+# Android 7 stops as well. Then no message wakes it up, and this computer does not get through
+# to it any more. With this only Android sleeps.
+stay_awake() { shell "su 0 sh -c 'echo usir-test >/sys/power/wake_lock'"; }
+stay_awake_no_more() { shell "su 0 sh -c 'echo usir-test >/sys/power/wake_unlock' 2>/dev/null"; }
 
 # become_root: from now on the shell there is root's, which the system images google_apis
 # allow, not google_apis_playstore.

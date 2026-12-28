@@ -404,9 +404,6 @@ class ConversationLocalizationsEn extends ConversationLocalizations {
   String get conversationStopDownload => 'Stop the download';
 
   @override
-  String get conversationPreparing => 'Preparing';
-
-  @override
   String conversationProgress(String done, String total) {
     return '$done of $total';
   }
@@ -434,6 +431,21 @@ class ConversationLocalizationsEn extends ConversationLocalizations {
   String get conversationFileGone => 'The file is gone';
 
   @override
+  String get conversationArchiveNoImage =>
+      'This image is not in the backup file';
+
+  @override
+  String get conversationArchiveNoVoice =>
+      'This voice message is not in the backup file';
+
+  @override
+  String get conversationArchiveNoFile => 'This file is not in the backup file';
+
+  @override
+  String get conversationArchiveOnlySmall =>
+      'The backup file has only this small version';
+
+  @override
   String conversationFileTooLarge(String limit) {
     String _temp0 = intl.Intl.selectLogic(limit, {
       'none': 'This file is too large.',
@@ -445,6 +457,18 @@ class ConversationLocalizationsEn extends ConversationLocalizations {
   @override
   String get conversationFileUnreadable =>
       'This file cannot be read. It may be only in cloud storage: download it to this phone first, then try again.';
+
+  @override
+  String get conversationFileEmpty =>
+      'This file is empty, so there is nothing to send.';
+
+  @override
+  String get conversationFileExpired =>
+      'This message could not go out for days, and the server no longer keeps its file. Sending it again uploads the file again.';
+
+  @override
+  String get conversationFileNotHere =>
+      'Its file is not on this phone, so it cannot be sent.';
 
   @override
   String conversationSpaceCommunity(String limit) {

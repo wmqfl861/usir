@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "org.usir.community.profile",
-  "description": "How an account wants to show in one community, in the account data of the community's space. Only the account's own devices receive it. What the others see is the account's m.room.member event in the space and in every channel, which one of its devices writes with these fields: the server fills the global profile in when the account joins a room and writes it over the member events of all its rooms when the global profile changes, and a device that sees a room show something else writes these fields there again. The record outlives leaving the community, so that the account shows the same when it returns. It says nothing that the member events do not say, and is not encrypted for that reason. A field that is missing shows what the global profile says. An app that changes one field keeps the others, also those it does not know.",
+  "description": "How an account wants to show in one community, in the account data of the community's space. Only the account's own devices receive it. What the others see is the account's m.room.member event in the space and in every channel, which one of its devices writes with these fields: the server fills the global profile in when the account joins a room and writes it over the member events of all its rooms when the global profile changes, and a device that sees a room show something else writes these fields there again. The record outlives leaving the community, so that the account shows the same when it returns. It says nothing that the member events do not say, and is not encrypted for that reason. A field that is missing shows what the global profile says. An app that changes one field keeps the others, also those it does not know, and puts what the field said at the front of `former`.",
   "x-usir": {
     "owner": "wp6",
     "kind": "room-account-data",
@@ -34,6 +34,25 @@
       "type": "string",
       "minLength": 1,
       "maxLength": 64
+    },
+    "former": {
+      "description": "What this said before its last changes, the latest first and nothing twice: each entry is what one change of the nickname or of the picture took away or replaced. The device that makes a change writes the rooms one after the other, and it may be gone for good before the last one, as when the user gets another phone. Then some rooms still show an earlier nickname or picture, and the picture is still on the server, of which the next device would know nothing. A device that reads the profile for the first time writes the rooms that still show one of these, and releases the claims of the pictures. What is here may be long over: both are to be done only where there is something left.",
+      "type": "array",
+      "maxItems": 10,
+      "items": {
+        "type": "object",
+        "properties": {
+          "displayname": {
+            "$ref": "#/properties/displayname"
+          },
+          "avatar_url": {
+            "$ref": "#/properties/avatar_url"
+          },
+          "avatar_claim_id": {
+            "$ref": "#/properties/avatar_claim_id"
+          }
+        }
+      }
     }
   },
   "examples": [
@@ -49,6 +68,14 @@
     },
     {
       "v": 1
+    },
+    {
+      "v": 1,
+      "former": [
+        {
+          "displayname": "书虫"
+        }
+      ]
     }
   ]
 }

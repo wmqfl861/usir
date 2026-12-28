@@ -9,6 +9,9 @@
 //! ends. In each channel one goes after the other, in the order in which the
 //! user wrote them.
 //!
+//! Files have to be there before the message that shows them goes
+//! (`uploads.rs`). Those that come after it do not wait for that.
+//!
 //! And none goes twice. When there was no answer, nobody knows whether the
 //! server has the message. It goes again under the same ID, of which the
 //! server takes only one from this device
@@ -26,14 +29,16 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::sync::{OwnedRwLockWriteGuard, RwLockReadGuard, watch};
 use usir_dm::delivery::MAX_CONTENT_LEN;
+use usir_media::content::role_of;
 use usir_types::archive::{Marks, MessageRecord, Mutation};
 use usir_types::error::codes::M_FORBIDDEN;
+use usir_types::error_codes::USIR_MEDIA_CLAIM_EXPIRED;
 use usir_types::matrix::{KeyRule, Membership, SentMessage, TimelineGap, check_encryptable, codes};
 use usir_types::{DeviceId, ErrorKind, MessageId, Result, RoomId, Timestamp, UsirError};
 
 use super::arrivals::just_before;
 use super::kept::{read, write};
-use super::queue::{Out, Outlook, Rows, did_not_arrive};
+use super::queue::{Out, Outlook, Row, Rows, did_not_arrive};
 use super::stamp::{NUMBER, said, stamp};
 use super::work::Work;
 use super::{Inner, Outgoing, OutgoingState, not_there, places};
@@ -91,14 +96,30 @@ struct Attempt {
 /// Held for as long as one is under way ([`Inner::under_way`]).
 type UnderWay<'a> = RwLockReadGuard<'a, ()>;
 
+/// What is done in a channel by itself, for as long as it takes. Each of these
+/// waits for nothing but its own failures.
+#[derive(Clone, PartialEq, Eq, Hash)]
+enum What {
+    /// The messages that can go do that, one after the other.
+    Messages,
+    /// The files of this message go to the server.
+    Files(MessageId),
+}
+
 impl Inner {
-    /// See [`super::Channels::send`].
-    pub(super) async fn send(&self, room: &RoomId, content: Value) -> Result<MessageId> {
+    /// See [`super::Channels::send_with`].
+    pub(super) async fn send(
+        &self,
+        room: &RoomId,
+        content: Value,
+        files: impl FnOnce(&MessageId) -> Vec<Mutation>,
+    ) -> Result<MessageId> {
         self.unless_suspended()?;
         let channel = self.channel(room).await?.ok_or_else(not_there)?;
         let _writing = self.writing.lock().await;
         let mut work = Work::on(self, room, Some(channel)).await?;
         let id = work.write(content).await?;
+        files(&id).into_iter().for_each(|file| work.change(file));
         work.finish().await?;
         Ok(id)
     }
@@ -139,6 +160,8 @@ impl Inner {
             return Err(UsirError::unsupported("recall a message that the server may have"));
         }
         work.outs.retain(|out| out.message != message.id);
+        let files = self.media.let_go(&work.id, &message.id).await?;
+        files.into_iter().for_each(|file| work.change(file));
         work.drop_message(&message);
         work.finish().await
     }
@@ -190,24 +213,23 @@ impl Inner {
         let (mut rows, mut at_work) = (self.queue.rows(), HashSet::new());
         let mut sending = FuturesUnordered::new();
         loop {
-            let rooms: Vec<RoomId> = {
-                let rows = rows.borrow_and_update();
-                let rows = rows.iter().filter(|(_, row)| row.has_waiting());
-                rows.map(|(room, _)| room.clone()).collect()
-            };
-            for room in rooms {
-                if at_work.insert(room.clone()) {
+            let all = to_do(&rows.borrow_and_update());
+            for to_do in all {
+                if at_work.insert(to_do.clone()) {
                     sending.push(async move {
-                        self.send_all(&room, look, pause).await;
-                        room
+                        match &to_do {
+                            (room, What::Messages) => self.send_all(room, look, pause).await,
+                            (room, What::Files(message)) => self.upload(room, message, look, pause).await,
+                        }
+                        to_do
                     });
                 }
             }
             tokio::select! {
                 biased;
                 Ok(()) = rows.changed() => {}
-                Some(room) = sending.next() => {
-                    at_work.remove(&room);
+                Some(done) = sending.next() => {
+                    at_work.remove(&done);
                 }
             }
         }
@@ -256,7 +278,8 @@ impl Inner {
         loop {
             let _writing = self.writing.lock().await;
             let mut work = Work::on(self, room, None).await?;
-            let Some(at) = work.outs.iter().position(Out::waits) else {
+            let next = self.queue.next(room);
+            let Some(at) = work.outs.iter().position(|out| next.as_ref() == Some(&out.message)) else {
                 return Ok(None);
             };
             let Some(message) = self.archive.message(&work.id, &work.outs[at].message).await? else {
@@ -264,28 +287,39 @@ impl Inner {
                 work.finish().await?;
                 continue;
             };
-            let Some(rule) = self.matrix.key_rule(room) else {
-                if *heard.borrow() && self.is_out(room).await {
-                    let text = "the account is not in the channel any more";
-                    work.outs[at].failed = Some(UsirError::new(ErrorKind::Forbidden, M_FORBIDDEN, text));
+            let is_encrypted = match self.is_encrypted(room).await {
+                Ok(is_encrypted) => is_encrypted,
+                Err(error) if self.queue.has_failed(room, &message.id, &error) => {
+                    work.outs[at].failed = Some(error);
                     work.finish().await?;
                     self.queue.goes_on(room);
                     continue;
                 }
-                let text = "nobody has said yet who gets the keys of the channel";
-                let error = UsirError::new(ErrorKind::Conflict, codes::KEY_RULE_MISSING, text);
-                self.queue.has_failed(room, &error);
-                return Err(error);
+                Err(error) => return Err(error),
             };
-            if work.outs[at].is_same_for(&self.device, self.clock.now()) {
+            let out = &work.outs[at];
+            let says = match out.is_same_for(&self.device, self.clock.now()) {
+                true => self.with_files(&message, is_encrypted).await?,
+                false => None,
+            };
+            if let Some(says) = says {
                 let Ok(under_way) = self.under_way.try_read() else {
                     drop((work, _writing));
                     return pending().await;
                 };
-                let is_encrypted = matches!(rule, KeyRule::Community { .. });
-                let attempt = work.attempt(at, message, is_encrypted).await?;
+                let attempt = work.attempt(at, message, says, is_encrypted).await?;
                 work.finish().await?;
                 return Ok(Some((attempt, under_way)));
+            }
+            if work.outs[at].tried.is_none() {
+                // They were there, and it cannot show them any more.
+                let text = "the server does not keep the files any longer";
+                let error = UsirError::new(ErrorKind::Conflict, USIR_MEDIA_CLAIM_EXPIRED, text);
+                if self.queue.is_without_files(room, &message.id, &error) {
+                    work.outs[at].failed = Some(error);
+                    work.finish().await?;
+                }
+                continue;
             }
             if *heard.borrow() {
                 let text = "the server may have the message, and would not know it for the same";
@@ -300,6 +334,25 @@ impl Inner {
             // It cannot end before this does.
             let _ = heard.wait_for(|heard| *heard).await;
         }
+    }
+
+    /// Whether what goes out in `room` is encrypted. Fails for good when the
+    /// account is not there any more.
+    pub(super) async fn is_encrypted(&self, room: &RoomId) -> Result<bool> {
+        if let Some(rule) = self.matrix.key_rule(room) {
+            return Ok(matches!(rule, KeyRule::Community { .. }));
+        }
+        let has_heard = *self.heard.borrow();
+        Err(match has_heard && self.is_out(room).await {
+            true => {
+                let text = "the account is not in the channel any more";
+                UsirError::new(ErrorKind::Forbidden, M_FORBIDDEN, text)
+            }
+            false => {
+                let text = "nobody has said yet who gets the keys of the channel";
+                UsirError::new(ErrorKind::Conflict, codes::KEY_RULE_MISSING, text)
+            }
+        })
     }
 
     /// Whether the account is not in `room`, as the syncs tell it. Then nobody
@@ -348,7 +401,7 @@ impl Inner {
                     if !attempt.may_be_there && did_not_arrive(&e) {
                         work.outs[at].tried = None;
                     }
-                    if !self.queue.has_failed(room, &e) {
+                    if !self.queue.has_failed(room, &attempt.id, &e) {
                         work.finish().await?;
                         return Err(e);
                     }
@@ -422,6 +475,7 @@ impl Work<'_> {
             device: self.inner.device.clone(),
             tried: None,
             failed: None,
+            file: role_of(&message.content),
         };
         let failed = None;
         self.outs
@@ -432,18 +486,25 @@ impl Work<'_> {
         Ok(())
     }
 
-    /// Notes that `message`, which is the one at `at` in the queue, goes out
-    /// now, encrypted or not.
-    async fn attempt(&mut self, at: usize, mut message: MessageRecord, is_encrypted: bool) -> Result<Attempt> {
+    /// Notes that `message`, which is the one at `at` in the queue and `says`
+    /// this now, goes out, encrypted or not.
+    async fn attempt(
+        &mut self,
+        at: usize,
+        mut message: MessageRecord,
+        says: Value,
+        is_encrypted: bool,
+    ) -> Result<Attempt> {
         let now = self.inner.clock.now();
+        message.content = says;
         if is_encrypted && message.content.get(NUMBER).is_none() {
             let key = Number::key(self.room);
             let last = read(&*self.inner.archive, &key).await?;
             let number = Number::after(last, &self.inner.device, now);
             message.content[NUMBER] = json!({ "v": 1, "epoch": number.epoch, "seq": number.seq });
             self.change(write(key, Some(&number))?);
-            self.replace(message.clone());
         }
+        self.replace(message.clone());
         let out = &mut self.outs[at];
         let may_be_there = out.tried.is_some();
         if !may_be_there {
@@ -500,6 +561,17 @@ impl Work<'_> {
         let changed = self.outs.iter().filter(|out| !before.contains(out));
         gone.chain(changed.map(Out::write)).collect()
     }
+}
+
+/// What there is to do in all channels.
+fn to_do(rows: &Rows) -> Vec<(RoomId, What)> {
+    let of = |(room, row): (&RoomId, &Row)| {
+        let messages = row.has_waiting().then_some(What::Messages);
+        let files = row.to_upload().map(|message| What::Files(message.clone()));
+        let all = messages.into_iter().chain(files);
+        all.map(|what| (room.clone(), what)).collect::<Vec<_>>()
+    };
+    rows.iter().flat_map(of).collect()
 }
 
 /// Whether an own message has never been confirmed, nor taken back.

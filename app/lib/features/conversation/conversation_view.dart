@@ -246,6 +246,9 @@ class _OpenedState extends State<_Opened>
   String get conversationId => widget.view.id;
 
   @override
+  bool get inArchive => _state?.noSend is NoSendReason_Archive;
+
+  @override
   bool get showsSenders => widget.view.showsSenders;
 
   @override

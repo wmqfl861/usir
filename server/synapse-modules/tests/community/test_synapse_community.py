@@ -309,6 +309,7 @@ def test_server_info_names_the_community_limits(synapse: Synapse) -> None:
         "members": 5000,
         "channels": 30,
         "muted_members": 200,
+        "max_file_bytes": 104_857_600,
     }
     assert info["retention"] == {
         "community_days_default": 90,

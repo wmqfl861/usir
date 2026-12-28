@@ -395,6 +395,9 @@ impl Media {
         }
 
         at.sha256 = Some(self.fill(trip, at, may_be_there).await?);
+        if let Some(claim) = &mut at.claim {
+            claim.has_its_file(parts.clock.now());
+        }
         parts.archive.commit(vec![at.note(id)?]).await?;
         let is_kept = |claim: &Claim| parts.clock.now() < claim.until;
         match at.says().filter(|_| at.claim.as_ref().is_some_and(is_kept)) {

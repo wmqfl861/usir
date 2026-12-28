@@ -28,7 +28,7 @@ use usir_dm::engine::{ChatState, FileState};
 use usir_dm::view::ChatView;
 use usir_testkit::transport::LoopbackLink;
 use usir_types::archive::MessageRecord;
-use usir_types::{Archive, ConversationId, FileId, MessageId};
+use usir_types::{Archive, ConversationId, FileId, MessageId, UserId};
 
 use super::{Run, Sent, peer_of, phone};
 use crate::files::{self, Attached};
@@ -105,12 +105,6 @@ impl Known {
         self.attached.contains_key(message)
     }
 
-    /// Whether relays do not take the files of a message.
-    pub fn is_too_large(&self, message: &MessageId) -> bool {
-        let largest = self.attached.get(message).map(|(_, attached)| attached.largest());
-        largest > Some(RELAY_LIMIT)
-    }
-
     /// Whether phone `i` can have confirmed a message by now.
     pub fn can_be_confirmed(&self, i: usize, message: &MessageId) -> bool {
         let Some((kind, _)) = self.attached.get(message) else {
@@ -139,6 +133,20 @@ impl Known {
 impl Run {
     pub(super) fn set_relay_limits(&mut self) {
         self.world.set_relay_limit(&self.phones[1], RELAY_LIMIT);
+    }
+
+    /// Whether the relays between user `i` and `peer` do not take a file of so
+    /// many bytes.
+    fn is_too_large(&self, i: usize, peer: &UserId, size: u64) -> bool {
+        let limited = &self.phones[1].user;
+        size > RELAY_LIMIT && (self.phones[i].user == *limited || peer == limited)
+    }
+
+    /// The same for the files of a message in `chat`, which is one of user
+    /// `i`.
+    pub(super) fn has_too_large_a_file(&self, i: usize, chat: &ChatView, message: &MessageId) -> bool {
+        let attached = self.known.attached.get(message);
+        attached.is_some_and(|(_, attached)| self.is_too_large(i, peer_of(chat), attached.largest()))
     }
 
     pub(super) fn step_files(&mut self, op: FileOp) {
@@ -200,7 +208,7 @@ impl Run {
                 self.sent.insert(text, Sent { by, chat, id });
             }
             Err(error) if error.code == codes::FILE_TOO_LARGE => {
-                assert!(attached.largest() > RELAY_LIMIT, "{error}");
+                assert!(self.is_too_large(i, peer_of(chat), attached.largest()), "{error}");
             }
             Err(error) => assert!(chat.blocked || self.phones[i].suspended, "{error}"),
         }
@@ -287,7 +295,7 @@ impl Run {
             phone.user
         );
         assert!(
-            !status.paths.contains(&Path::Relayed) || !self.known.is_too_large(message),
+            !status.paths.contains(&Path::Relayed) || !self.has_too_large_a_file(i, chat, message),
             "{} gives a relay more than it takes",
             phone.user
         );
