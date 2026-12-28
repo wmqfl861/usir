@@ -151,6 +151,10 @@ void main() {
     core.diagnosticsApi.arrived = _arrived(12);
     await tapOn(tester, key('measure.look'));
     expect(find.text('谷歌推送'), findsOneWidget);
+    await tapOn(tester, key('measure.icon'));
+    await tapOn(tester, key('measure.icon.dot'));
+    await goBack(tester);
+    expect(find.text('只有一个圆点'), findsOneWidget);
     await tapOn(tester, key('measure.end'));
     await tapOn(tester, agree);
     expect(core.diagnosticsApi.notices, const NoticeTest.none());
@@ -159,6 +163,7 @@ void main() {
     expect(kit.log.read(file), _arrived(12));
     await tapOn(tester, key('measure.share'));
     expect(phone.shared.keys, ['Example One-自启动关.jsonl']);
+    expect(phone.shared.values.single, contains('"icon_shows":"dot"}\n'));
   });
 
   testWidgets('lets the tester choose the way', (tester) async {

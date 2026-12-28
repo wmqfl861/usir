@@ -45,7 +45,7 @@ App 里的未读数由存档照“看到了哪里”算（`Archive::total_unread
 - `core/usir-notify/src/notice/tests.rs`：算不算、代表几条、@ 了用户怎样写。
 - `tests/e2e/wp9/android_notice.sh` 在安卓模拟器上从系统里读出每条通知代表几条；`tests/e2e/wp9/ios_notice.sh` 在 iOS 模拟器上从桌面读出图标上的数字，读完以后没有了。
 - 通知读完才收走：`app/test/platform/push_test.dart`，和两个模拟器上的 `android_system.sh`、`ios_notice.sh`；`android_notice.sh` 装的是 App 本身，登录失效以后打开它，通知都不见了。
-- 华为、荣耀、vivo、小米、三星、OPPO 的图标要在真机上看（G3），写进[验证报告 12](../verification/12-android-push-china.md)。各家怎样要这个数字，华为有[说明](https://dev.to/hmscore/how-to-implement-app-icon-badges-4c0d)，荣耀和 vivo 是从推送厂商的文档里查到的（[阿里云](https://help.aliyun.com/document_detail/2841265.html)、[极光](https://docs.jiguang.cn/en/jpush/practice/set_badge)）。
+- 华为、荣耀、vivo、小米、三星、OPPO 的图标要在真机上看（G3），写进[验证报告 12](../verification/12-android-push-china.md)。测量 App 请测试者看一眼，答案在交出来的结果里（`icon_shows`）。各家怎样要这个数字，华为有[说明](https://dev.to/hmscore/how-to-implement-app-icon-badges-4c0d)，荣耀和 vivo 是从推送厂商的文档里查到的（[阿里云](https://help.aliyun.com/document_detail/2841265.html)、[极光](https://docs.jiguang.cn/en/jpush/practice/set_badge)）。
 
 ## 影响
 

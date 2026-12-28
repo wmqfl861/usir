@@ -95,6 +95,10 @@ internal class PushChannel(private val activity: Activity, messenger: BinaryMess
                 Badge.set(context, (call.arguments as Number).toInt())
                 result.success(null)
             }
+            "tryNumber" -> {
+                MessageNotice.tryNumber(context, (call.arguments as Number).toInt())
+                result.success(null)
+            }
             "shown" -> result.success(MessageNotice.rooms(context))
             "remove" -> {
                 MessageNotice.remove(context, call.arguments<List<String>>()!!)

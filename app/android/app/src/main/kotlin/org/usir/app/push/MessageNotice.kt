@@ -29,6 +29,9 @@ internal object MessageNotice {
     /** What the address of an intent begins with that names a room. */
     private const val ROOM = "room"
 
+    /** Stands for the room of the notification that [tryNumber] shows. */
+    private const val TRIAL = "trial"
+
     /**
      * Shows what [notice] says of a message in [room], in place of what was there about the same
      * conversation. A tap opens that. A message that mentions the user takes only the place of
@@ -61,6 +64,25 @@ internal object MessageNotice {
         // The system drops it if the user does not want any.
         notifications(context).notify(room, if (notice.mentionsMe) MENTION else NEW_MESSAGE, shown.build())
         notice.badge?.let { Badge.set(context, it) }
+    }
+
+    /**
+     * For the measuring app, whose user looks at what the home screen makes of it: a notification
+     * that stands for [number] messages, and the same on the icon. With 0 both are gone.
+     */
+    fun tryNumber(
+        context: Context,
+        number: Int,
+    ) {
+        if (number > 0) {
+            createChannel(context)
+            val words = context.getString(R.string.notice_new_message)
+            val shown = builder(context).setContentTitle(words).setNumber(number)
+            notifications(context).notify(TRIAL, NEW_MESSAGE, shown.build())
+        } else {
+            notifications(context).cancel(TRIAL, NEW_MESSAGE)
+        }
+        Badge.set(context, number)
     }
 
     /** The room that each of them is about, by what [remove] knows it by. */

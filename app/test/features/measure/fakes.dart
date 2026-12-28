@@ -23,6 +23,12 @@ class FakePhone implements Phone {
   /// them.
   final shared = <String, String>{};
 
+  /// Whether the user allows notices.
+  bool allowsNotices = true;
+
+  /// What was to be on the icon, one after the other.
+  final numbers = <int>[];
+
   @override
   Future<PhoneModel> model() async => const PhoneModel(
     model: 'Example One',
@@ -41,6 +47,12 @@ class FakePhone implements Phone {
   Future<void> share(String path) async {
     final file = File(path);
     shared[file.uri.pathSegments.last] = file.readAsStringSync();
+  }
+
+  @override
+  Future<bool> tryNumber(int number) async {
+    if (allowsNotices) numbers.add(number);
+    return allowsNotices;
   }
 }
 
