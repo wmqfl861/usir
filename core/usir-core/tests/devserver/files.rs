@@ -7,6 +7,7 @@ use futures::{StreamExt as _, TryStreamExt as _, stream};
 use usir_community::Role;
 use usir_core::files::export;
 use usir_media::{Media, NewFile, here};
+use usir_types::archive::RecalledBy;
 use usir_types::media::{MediaUri, MediaUse};
 use usir_types::{Archive as _, ConversationId, ErrorKind, MessageId};
 
@@ -176,5 +177,68 @@ fn a_file_comes_from_another_server() {
         let nowhere = MediaUri::parse("mxc://nowhere.usir.test/file").unwrap();
         let unreachable = download(&reader, &nowhere).await.unwrap_err();
         assert_eq!(unreachable.kind, ErrorKind::Unavailable, "{unreachable:?}");
+    });
+}
+
+/// The owner deletes a group file that somebody on another server has uploaded.
+/// It goes from the phones and from that server, where it takes no space any
+/// more.
+#[test]
+fn what_the_owner_deletes_is_gone_from_the_server_that_had_it() {
+    usir_testkit::block_on(async {
+        let first = Arc::new(SynapseHarness::new().await);
+        let second = Arc::new(SynapseHarness::with(DevServer::second_from_env()).await);
+        let (alices, bobs) = (Phone::new(&first), Phone::new(&second));
+        let (alice, bob) = tokio::join!(
+            App::of_new_account(&alices, &first),
+            App::of_new_account(&bobs, &second)
+        );
+        let community = &alice.create_community(JoinMode::Approval).await;
+        alice.has_community(community, Role::Owner).await;
+        let room = &alice.channel(community, "files").await;
+        bob.apply(community).await;
+        alice.approve(community, &bob.user()).await;
+        bob.has_community(community, Role::Member).await;
+
+        let dir = tempfile::tempdir().unwrap();
+        let chosen = dir.path().join("chosen");
+        std::fs::write(&chosen, vec![7; 300_000]).unwrap();
+        let file = NewFile::Other {
+            name: "photos.zip".to_owned(),
+        };
+        let taken = media_of(&bob).await.take_in(&chosen, file).await.unwrap();
+        let chat = &ConversationId::of_channel(room);
+        let files = |id: &MessageId| [taken.belong_to(chat, id), taken.to_upload()].concat();
+        let own = &bob.submits_with(room, taken.content.clone(), files).await;
+        let message = &MessageId::of_event(&bob.has_sent(room, own).await);
+        let server = &bob.account.state().login.unwrap().server;
+        let takes = async |bytes: u64| {
+            let usage = server.media_usage(Some(community)).await.unwrap();
+            let used = [usage.account.used, usage.community.unwrap().used];
+            used == [bytes; 2]
+        };
+        eventually("the file does not count", async || takes(300_000).await).await;
+
+        let [hers, his] = [&alice, &bob].map(|app| app.account.state().archive.unwrap());
+        let is_there = async || hers.message(chat, message).await.unwrap().is_some();
+        eventually("the message does not come", is_there).await;
+        media_of(&alice).await.fetch(chat, message).await.unwrap();
+        let is_here = async || here::file(&*hers, chat, message).await.unwrap().is_some();
+        eventually("the file does not come", is_here).await;
+        let said = hers.message(chat, message).await.unwrap().unwrap().content;
+        let uri = MediaUri::parse(said["file"]["url"].as_str().unwrap()).unwrap();
+
+        alice.deletes(room, message).await;
+        for (whose, archive, message) in [("hers", &hers, message), ("his", &his, own)] {
+            let is_gone = async || {
+                let now = archive.message(chat, message).await.unwrap().unwrap();
+                let file = here::file(&**archive, chat, message).await.unwrap();
+                now.recalled_by() == Some(RecalledBy::Admin) && file.is_none()
+            };
+            eventually(&format!("the phone has it still, {whose}"), is_gone).await;
+        }
+        eventually("the file still counts", async || takes(0).await).await;
+        let refused = bob.matrix().download_media(&uri).await.map(|_| ()).unwrap_err();
+        assert_eq!(refused.kind, ErrorKind::NotFound);
     });
 }

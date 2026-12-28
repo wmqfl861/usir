@@ -133,8 +133,11 @@ class CommunityAdminLocalizationsZh extends CommunityAdminLocalizations {
   String get adminGoOn => '接着发';
 
   @override
+  String get adminIdentityChanged => '对方的加密身份对不上';
+
+  @override
   String get adminIdentityChangedText =>
-      '可能是对方换了手机，或者重新设置了加密，也可能有人在冒充。先当面或者打电话问一问。你确认之前，社群的内容不会交给对方。';
+      '服务器给出的身份，和这台手机记着的不是同一个。可能是对方换了手机，或者重新设置了加密，也可能有人在冒充。先当面或者打电话问一问。你确认之前，社群的内容不会交给对方。';
 
   @override
   String get adminIdentityLostText =>
@@ -255,7 +258,7 @@ class CommunityAdminLocalizationsZh extends CommunityAdminLocalizations {
   String get adminWaitingChannels => '还差的频道';
 
   @override
-  String get adminWaitingChanged => '对方的加密身份变了，所以这台手机停了下来，等你决定。';
+  String get adminWaitingChanged => '对方的加密身份对不上，所以这台手机停了下来，等你决定。';
 
   @override
   String get adminWaitingSend => '补发';

@@ -319,6 +319,18 @@ fn nobody_comes_into_a_community_that_is_being_closed_unless_invited() {
 }
 
 #[test]
+fn a_dissolved_community_stays_dissolved_once_its_rooms_are_deleted() {
+    block_on(async {
+        let h = FakeHarness::new();
+        let (_, owner) = somebody(&h).await;
+        let community = owner.create_community(&open_community("a"), "1").await.unwrap();
+        h.server.matrix().delete_room(&community.space_id).unwrap();
+        let refused = owner.preview_community(&community).await;
+        assert_eq!(refusal(refused).1, USIR_COMMUNITY_DISSOLVED);
+    });
+}
+
+#[test]
 fn the_owner_of_a_community_that_is_being_closed_learns_why() {
     block_on(async {
         let h = FakeHarness::new();

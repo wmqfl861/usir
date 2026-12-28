@@ -319,7 +319,7 @@ void main() {
       ..identityProblems[noor] = MockCommunityErrors.identityChanged;
     await pumpPage(tester, signedIn(communities), _page);
     await tapOn(tester, _approveNoor);
-    expect(_in(noor, find.text('对方的加密身份变了')), findsOneWidget);
+    expect(_in(noor, find.text('对方的加密身份对不上')), findsOneWidget);
     expect(community.applicationList, hasLength(2));
     // Asking again without an answer leads nowhere, but they can be turned
     // down.
@@ -351,7 +351,7 @@ void main() {
     await tapOn(tester, key('invite.confirm'));
     await tapOn(tester, agree);
     expect(community.inviteTasks, hasLength(2));
-    expect(_in(noor, find.text('对方的加密身份变了')), findsOneWidget);
+    expect(_in(noor, find.text('对方的加密身份对不上')), findsOneWidget);
     expect(community.applicationList, hasLength(2));
   });
 

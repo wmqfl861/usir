@@ -215,7 +215,7 @@ void main() {
   group('Somebody whom this phone is not sure of', () {
     testWidgets('is named with what can be done about it', (tester) async {
       for (final (problem, text, verifies, confirms) in [
-        (MockCommunityErrors.identityChanged, '对方的加密身份变了', true, true),
+        (MockCommunityErrors.identityChanged, '对方的加密身份和这台手机记着的不一样', true, true),
         (MockCommunityErrors.identityNoRecord, '不记得对方当时的身份', true, true),
         (MockCommunityErrors.identityNotSetUp, '还没有设置好加密', false, false),
         (MockCommunityErrors.identityUpdating, '正在更换密钥', false, false),

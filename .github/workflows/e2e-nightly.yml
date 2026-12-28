@@ -103,6 +103,15 @@ jobs:
       - name: DM rules (WP1)
         if: ${{ !cancelled() && steps.up.outcome == 'success' }}
         run: python tests/e2e/wp1/dm_rules.py
+      # WP1: whoever scrolls back gets every message (issue 1423): several
+      # members of hs2 at the same time while hs2 still fetches the older ones
+      # from hs1, and after hs1 and hs2 could not reach each other for a while.
+      # About a minute and a half. It stops both ingress proxies and both
+      # homeservers for some seconds and starts them again, also when it fails,
+      # so nothing runs beside it. Fresh accounts through the dev login, no codes.
+      - name: older messages (WP1)
+        if: ${{ !cancelled() && steps.up.outcome == 'success' }}
+        run: python tests/e2e/wp1/older_messages.py
       # WP2: the community service across both servers (tests/e2e/wp2/README.md):
       # federation, hs1 killed with SIGKILL halfway through a batch, retention
       # with compressed time, a restore from a backup, a server without our

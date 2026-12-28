@@ -125,9 +125,10 @@ impl Followed {
         self.people.contains_key(user) || banned && self.space.role_of(me).is_admin()
     }
 
-    /// Everybody whom the archive is to have.
+    /// Everybody of those that this device knows by now whom the archive is to
+    /// have.
     pub(super) fn people_to_keep(&self, me: &UserId) -> BTreeSet<UserId> {
-        let known = self.people.keys().chain(self.space.members.keys());
+        let known = self.space.members.keys();
         known.filter(|user| self.keeps(me, user)).cloned().collect()
     }
 }

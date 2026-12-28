@@ -225,8 +225,9 @@ void main() {
     final guest = _guest(made, name: name, mode: JoinMode.open)
       ..pictures[made.avatar!] = picture;
     await guest.communitiesApi.joinCommunity(communityId: id);
+    final guestsFiles = _QuickChannel('room-files');
     final joined = await _community(guest, id)
-      ..channels['files'] = _QuickChannel('room-files');
+      ..channels['files'] = guestsFiles;
     joined.current = MockCommunity.copyView(
       joined.current,
       avatar: () => made.avatar,
@@ -239,11 +240,20 @@ void main() {
 
     (await _community(owner, id)).channels['files'] = _QuickChannel(
       'room-files',
-    )..receive(fileOf('from-ben', file));
+    )..receive(fileOf('from-ben', file, moderator: true));
     await _show(tester, owner, system: ownersPhone);
     await enterCommunity(tester, name: name, mode: JoinMode.open);
     await keepGroupFile(tester, name: file);
     expect(ownersPhone.keptTexts, [file]);
+    await _show(tester, owner, system: ownersPhone);
+    await enterCommunity(tester, name: name, mode: JoinMode.open);
+    await deleteGroupFile(tester, name: file);
+
+    final uploaded = mockItemId(guestsFiles.items.single);
+    guestsFiles.recallByOther(uploaded, by: RecalledBy.admin);
+    await _show(tester, guest, system: guestsPhone);
+    await enterCommunity(tester, name: name, mode: JoinMode.open);
+    await findNoGroupFile(tester);
   });
 
   testWidgets('people talk in a community and send a picture on to another', (
