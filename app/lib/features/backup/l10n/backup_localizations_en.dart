@@ -404,7 +404,7 @@ class BackupLocalizationsEn extends BackupLocalizations {
 
   @override
   String get backupImportedUnsentText =>
-      'They wait in their chats. Look at each one before you send it: it may be out of date, or the old phone may have sent it since.';
+      'They wait in their chats and channels. Look at each one before you send it: it may be out of date, or the old phone may have sent it since.';
 
   @override
   String get backupReading => 'Opening';

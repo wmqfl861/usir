@@ -699,7 +699,7 @@ abstract class BackupLocalizations {
   /// Below backupImportedUnsent
   ///
   /// In zh, this message translates to:
-  /// **'它们在各自的聊天里等着。看一眼再发：可能已经过时，也可能旧手机后来已经发出去了。'**
+  /// **'它们在各自的聊天和频道里等着。看一眼再发：可能已经过时，也可能旧手机后来已经发出去了。'**
   String get backupImportedUnsentText;
 
   /// Heading while a file is opened to read it
