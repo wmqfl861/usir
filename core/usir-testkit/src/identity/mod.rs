@@ -60,6 +60,8 @@
 //!   storage of the [`CryptoGateway`] with the recovery key or password.
 //!   Sealing that only opens for the same account, room, purpose and record
 //!   key, with the results of [`Unsealed`];
+//! - the notice that this account has replaced its key, once its profile shows
+//!   that, and what the notice of a contact changes ([`FakeIdentity::hear`]);
 //! - the events.
 //!
 //! Not cryptography, and not the C7 formats: keys are random bytes, the root
@@ -106,6 +108,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use async_trait::async_trait;
 use ed25519_dalek::{Signature, VerifyingKey};
 use futures::stream::BoxStream;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 use usir_types::canonical_json;
@@ -114,10 +117,10 @@ use usir_types::error::codes as client_codes;
 use usir_types::identity::{
     AccountKind, ChainComparison, ChainEnd, DeclarationStatus, IdentityCheck, IdentityEvent, IdentityProvider,
     IdentityPublicKey, IdentityVerdict, KeyIdentityCheck, KnownAccounts, MAX_ROTATIONS, MasterKeyBinding, Mnemonic,
-    MnemonicLanguage, NewKeyIdentity, OwnDeclaration, OwnKeyIdentity, ReauthPurpose, RecordOutcome, RecordedIdentity,
-    ScannedIdentity, ShownIdentity, Unsealed, codes,
+    MnemonicLanguage, NewKeyIdentity, OwnDeclaration, OwnKeyIdentity, ROTATION_NOTICE, ReauthPurpose, RecordOutcome,
+    RecordedIdentity, RotationNotice, ScannedIdentity, ShownIdentity, Unsealed, codes,
 };
-use usir_types::matrix::codes as matrix_codes;
+use usir_types::matrix::{ToDeviceEvent, codes as matrix_codes};
 use usir_types::secret_store::codes as store_codes;
 use usir_types::{
     Clock, CryptoGateway, ErrorKind, MasterKey, MatrixGateway, Result, Rng, RoomId, SecretBytes, UserId, UsirError,
@@ -157,8 +160,9 @@ const DAY_MS: i64 = 86_400_000;
 /// regular account.
 const RECORD_KEY_SECRET: &str = "org.usir.record_key";
 
-/// A declaration in a profile, as the fake checks it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// A declaration in a profile, as the fake checks it. As JSON, it is what the
+/// notice of a fake has in the place of the declaration.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum FakeDeclaration {
     /// A declaration signed with the keys of `chain`: the rotation chain,
     /// root key first, the master key it binds, and when it was made; and
@@ -188,6 +192,33 @@ pub enum FakeDeclaration {
         /// The reason code.
         reason: String,
     },
+}
+
+impl FakeDeclaration {
+    /// The chain, and the master key that it names, when this checks out in
+    /// the profile of `user`, whatever master key that is.
+    fn sound(&self, user: &UserId) -> Option<Shown> {
+        let Self::Signed {
+            user_id,
+            chain,
+            master_key,
+            master_signed,
+            ts,
+        } = self
+        else {
+            return None;
+        };
+        let root = root_id_of(user)?;
+        let named = Some(master_key);
+        let fault = declaration_fault(user, root, named, user_id, chain, master_key, *master_signed, *ts);
+        fault.is_none().then(|| (chain.clone(), master_key.clone()))
+    }
+
+    /// The content of the notice with which `user` tells a contact that this
+    /// is its declaration now ([`ROTATION_NOTICE`]), as a fake reads it.
+    pub fn to_notice(&self, user: &UserId) -> Value {
+        json!({ "v": 1, "user_id": user, "declaration": self })
+    }
 }
 
 /// A key of a key identity's secret storage: the one that the passphrase
@@ -525,6 +556,9 @@ struct Device {
     kept_record_key: Option<KeptRecordKey>,
     /// The user was asked to update the app because of the record key.
     record_key_update_needed: bool,
+    /// The current key, when it replaced another one and the profile showed
+    /// its declaration at the last look.
+    declared: Option<IdentityPublicKey>,
     /// Whose user signatures count, as it was when this was locked.
     signer: Option<Signer>,
     subscribers: Subscribers<IdentityEvent>,
@@ -1191,6 +1225,7 @@ impl FakeIdentity {
                 storage_opens: true,
                 kept_record_key: None,
                 record_key_update_needed: false,
+                declared: None,
                 signer: None,
                 subscribers: Subscribers::new(),
             }),
@@ -1241,7 +1276,8 @@ impl FakeIdentity {
     /// [`FakeIdentity::store_cross_signing_keys`],
     /// [`IdentityProvider::check_own_declaration`] says
     /// [`OwnDeclaration::NotReset`], publishing and setting up a record key
-    /// fail, and no user signature counts. Sends no rotation notice.
+    /// fail, no user signature counts, and there is no notice for the
+    /// contacts.
     pub async fn rotate_key(&self, language: MnemonicLanguage) -> Result<NewKeyIdentity> {
         // The app stored the cross-signing keys under the root seed's key
         // when it set them up.
@@ -1422,6 +1458,63 @@ impl FakeIdentity {
     pub fn devices_changed(&self, user: &UserId) {
         let event = IdentityEvent::DevicesChanged { user_id: user.clone() };
         self.lock().subscribers.send(&event);
+    }
+
+    /// Takes a message that came to this device, as the app passes every one
+    /// on to the provider: the notice of a contact that it has replaced its
+    /// key ([`ROTATION_NOTICE`]) changes what is remembered, and every other
+    /// message nothing.
+    ///
+    /// Only the notice of an account that is remembered, about itself, with a
+    /// declaration that checks out whatever master key it names, and only when
+    /// it says something new. Then the last check counts as that of a contact
+    /// who is making a new identity until the next one, unless it was a
+    /// warning or the notice makes it one, and
+    /// [`IdentityEvent::DevicesChanged`] asks for that.
+    pub async fn hear(&self, event: &ToDeviceEvent) -> Result<()> {
+        let (user, content) = (&event.sender, &event.content);
+        let is_notice = event.event_type == ROTATION_NOTICE
+            && content["v"].as_u64().is_some_and(|version| version >= 1)
+            && content["user_id"] == user.as_str();
+        let declaration = FakeDeclaration::deserialize(&content["declaration"]).ok();
+        let declaration = declaration.filter(|_| is_notice);
+        let Some((chain, _)) = declaration.and_then(|declaration| declaration.sound(user)) else {
+            return Ok(());
+        };
+        let root = root_id_of(user).expect("a key identity has declared itself");
+        let mut device = self.remembering().await?;
+        let last = device.last_checks.get(user).cloned();
+        let was_warning = last
+            .as_ref()
+            .is_some_and(|last| device.reread(user, &last.fetched).verdict() == IdentityVerdict::Warning);
+        let memory = device.roots.get(root).filter(|memory| memory.account(user).is_some());
+        let Some(effect) = memory.and_then(|memory| memory.compare(&chain).1) else {
+            return Ok(());
+        };
+        let is_dispute = matches!(effect, Effect::Dispute);
+        device.apply(user, root, effect);
+        if let Some(Checked { mut fetched, .. }) = last {
+            if !was_warning && !is_dispute {
+                let reason = "master_key_mismatch".to_owned();
+                fetched.declaration = Some(FakeDeclaration::Invalid { reason });
+            }
+            let check = device.reread(user, &fetched);
+            device.record_check(user, fetched, check);
+        }
+        let event = IdentityEvent::DevicesChanged { user_id: user.clone() };
+        device.subscribers.send(&event);
+        Ok(())
+    }
+
+    /// The profile of `own` has just been found to show its declaration, or
+    /// not to. Says so when there is a notice for the contacts from now on.
+    fn note_declared(&self, own: &OwnSession, is_published: bool) {
+        let declared = own.chain.last().filter(|_| is_published && own.chain.len() > 1);
+        let mut device = self.lock();
+        let before = std::mem::replace(&mut device.declared, declared.cloned());
+        if device.declared.is_some() && device.declared != before {
+            device.subscribers.send(&IdentityEvent::RotationDeclared);
+        }
     }
 
     /// Whether the seed of this device's key identity opens the account's
@@ -1649,30 +1742,8 @@ impl FakeIdentity {
         cross_signing: &OwnCrossSigning,
     ) -> Result<(Option<Shown>, Option<OwnDeclaration>)> {
         let OwnSession { user_id, chain, .. } = own;
-        let root = root_id_of(user_id).expect("the key identity's account");
-        let shown = match self.network.fetch(user_id)? {
-            Some(FakeDeclaration::Signed {
-                user_id: named,
-                chain: declared,
-                master_key: bound,
-                master_signed,
-                ts,
-            }) if declaration_fault(
-                user_id,
-                root,
-                Some(&bound),
-                &named,
-                &declared,
-                &bound,
-                master_signed,
-                ts,
-            )
-            .is_none() =>
-            {
-                Some((declared, bound))
-            }
-            _ => None,
-        };
+        let shown = self.network.fetch(user_id)?;
+        let shown = shown.and_then(|shown| shown.sound(user_id));
         let master_key = cross_signing.master_key.as_ref();
         let others = shown.as_ref().and_then(|(declared, bound)| {
             if declared.len() > chain.len() && declared.starts_with(chain) {
@@ -1695,6 +1766,41 @@ impl FakeIdentity {
             }
         }
         Ok((shown, others))
+    }
+
+    /// What the check of the declaration of `own` finds.
+    async fn look_at_own_declaration(&self, own: &OwnSession) -> Result<OwnDeclaration> {
+        let OwnSession { user_id, chain, .. } = own;
+        let cross_signing = self.crypto.own_cross_signing().await?;
+        let (declared, others) = self.shown_declaration(own, &cross_signing)?;
+        // First what someone else signed: publishing covers it up.
+        if let Some(others) = others {
+            return Ok(others);
+        }
+        let Some(master_key) = cross_signing.master_key.clone() else {
+            return Ok(OwnDeclaration::NoCrossSigning);
+        };
+        if !holds(&cross_signing) {
+            return Ok(OwnDeclaration::NotHeld);
+        }
+        // Only this key identity's devices sign a declaration of their
+        // current chain, and none with a master key from before it.
+        if declared.is_some_and(|(declared, bound)| declared == *chain && bound == master_key) {
+            if own.fitting(&master_key).is_none()
+                && let Some(kept) = self.lock().own.as_mut()
+            {
+                // Another phone has signed it.
+                kept.last_signed = self.network.fetch(user_id)?;
+            }
+            return Ok(OwnDeclaration::Published);
+        }
+        if chain.len() > 1 && own.fitting(&master_key).is_none() {
+            self.lock().own_with_seed()?;
+            if !self.may_declare(user_id, chain, &master_key) {
+                return Ok(OwnDeclaration::NotReset);
+            }
+        }
+        Ok(OwnDeclaration::Outdated)
     }
 
     /// Condition 4 of "发布身份声明" (`identity.md`): once the key was
@@ -2062,7 +2168,9 @@ impl IdentityProvider for FakeIdentity {
     async fn publish_declaration(&self) -> Result<()> {
         let own = self.own_session()?;
         let cross_signing = self.crypto.own_cross_signing().await?;
-        self.shown_declaration(&own, &cross_signing)?;
+        if self.shown_declaration(&own, &cross_signing)?.1.is_some() {
+            self.note_declared(&own, false);
+        }
         let master_key = held(&cross_signing)?;
         if self.lock().shared.contains(&master_key) {
             return Err(not_reset("somebody with a retired key holds the master key too"));
@@ -2079,36 +2187,15 @@ impl IdentityProvider for FakeIdentity {
                 "the profile does not show the declaration written",
             ));
         }
+        self.note_declared(&own, true);
         Ok(())
     }
 
     async fn check_own_declaration(&self) -> Result<OwnDeclaration> {
         let own = self.own_session()?;
-        let OwnSession { user_id, chain, .. } = &own;
-        let cross_signing = self.crypto.own_cross_signing().await?;
-        let (declared, others) = self.shown_declaration(&own, &cross_signing)?;
-        // First what someone else signed: publishing covers it up.
-        if let Some(others) = others {
-            return Ok(others);
-        }
-        let Some(master_key) = cross_signing.master_key.clone() else {
-            return Ok(OwnDeclaration::NoCrossSigning);
-        };
-        if !holds(&cross_signing) {
-            return Ok(OwnDeclaration::NotHeld);
-        }
-        // Only this key identity's devices sign a declaration of their
-        // current chain, and none with a master key from before it.
-        if declared.is_some_and(|(declared, bound)| declared == *chain && bound == master_key) {
-            return Ok(OwnDeclaration::Published);
-        }
-        if chain.len() > 1 && own.fitting(&master_key).is_none() {
-            self.lock().own_with_seed()?;
-            if !self.may_declare(user_id, chain, &master_key) {
-                return Ok(OwnDeclaration::NotReset);
-            }
-        }
-        Ok(OwnDeclaration::Outdated)
+        let found = self.look_at_own_declaration(&own).await?;
+        self.note_declared(&own, found == OwnDeclaration::Published);
+        Ok(found)
     }
 
     async fn check_contact(&self, user: &UserId) -> Result<IdentityCheck> {
@@ -2484,6 +2571,19 @@ impl IdentityProvider for FakeIdentity {
             Unsealed::OtherRecordKey if current => Unsealed::Unreadable,
             unsealed => unsealed,
         })
+    }
+
+    async fn rotation_notice(&self) -> Result<Option<RotationNotice>> {
+        let Some(declared) = self.lock().declared.clone() else {
+            return Ok(None);
+        };
+        let own = self.own_session()?;
+        // The key may have been replaced once more since.
+        let last = own.last_signed.filter(|_| own.chain.last() == Some(&declared));
+        Ok(last.map(|declaration| RotationNotice {
+            rotations: chain_end(&own.chain).length,
+            content: declaration.to_notice(&own.user_id),
+        }))
     }
 
     fn subscribe(&self) -> BoxStream<'static, IdentityEvent> {

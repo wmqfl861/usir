@@ -7,10 +7,10 @@
 //! phones lose the network or
 //! change it, disks are full, messages come before their keys or are gone
 //! before they come, some phones do not reach each other but through relays
-//! or not at all, or have no relay, users put the app away or move to new
-//! phones, the server's operator suspends accounts, and apps end in the
-//! middle of whatever they do. Some messages have files; [`files`] says what
-//! holds of those.
+//! or not at all, or have no relay, users put the app away, replace the key of
+//! their account or move to new phones, the server's operator suspends
+//! accounts, and apps end in the middle of whatever they do. Some messages
+//! have files; [`files`] says what holds of those.
 //!
 //! Along the way:
 //!
@@ -28,6 +28,9 @@
 //!   that is not open has none;
 //! - a nudge goes only to the peer of an active chat whom the user did not
 //!   block and whose identity it has no doubt about;
+//! - that an account has replaced its key its phone tells nobody but those who
+//!   the user asked or accepted and did not block, and whose identity it has
+//!   no doubt about;
 //! - a phone that knows that its account is suspended sends nothing that the
 //!   user says, and has no channels;
 //! - a phone shows only what one of the two wrote, keeps everything its user
@@ -46,6 +49,9 @@
 //! - every message arrives while both apps are open, whatever may not go
 //!   through the server;
 //! - every call has ended;
+//! - everybody whom the user still wants to hear from was told of the last
+//!   time that the account replaced its key, or was asked after it, and nobody
+//!   is told again;
 //! - the server wakes a phone for nudges if its user wants them;
 //! - both phones agree on every chat, and with the server on who is in its
 //!   room; a request that shows on one side only is one that its receiver
@@ -99,7 +105,7 @@ use usir_types::{
 use self::files::{FileOp, Known};
 use crate::backup::{room_keys, take_room_keys};
 use crate::communities::Service;
-use crate::network::{Call, Disk, Fault, Gate};
+use crate::network::{Call, Disk, Fault, Gate, Notice};
 use crate::world::{
     Begun, FollowingMessages, Lets, Phone, World, body_of, peer_of, raw_offer, room_of, start_with, status_of,
     through_server, written,
@@ -146,6 +152,8 @@ enum Op {
     AcceptNudges(usize, bool),
     Block(usize, usize),
     Unblock(usize, usize),
+    /// The user replaces the key of the account.
+    ReplaceKey(usize),
     Sync(usize),
     SyncAll,
     Pass(Duration),
@@ -362,6 +370,7 @@ fn op(swaps: bool) -> impl Strategy<Value = Op> {
         ),
         (1, pair().prop_map(|(i, j)| Op::Block(i, j)).boxed()),
         (1, pair().prop_map(|(i, j)| Op::Unblock(i, j)).boxed()),
+        (3, phone().prop_map(Op::ReplaceKey).boxed()),
         (8, phone().prop_map(Op::Sync).boxed()),
         (4, Just(Op::SyncAll).boxed()),
         // Not so long that a request waits for a week and is dropped.
@@ -506,6 +515,7 @@ fn talk_and_moves() -> impl Strategy<Value = Op> {
         3 => (chat(), prop::option::of(any::<Index>()))
             .prop_map(|((i, chat), message)| Op::Recall(i, chat, message)),
         5 => chat().prop_map(|(i, chat)| Op::MarkRead(i, chat)),
+        2 => phone().prop_map(Op::ReplaceKey),
         8 => phone().prop_map(Op::Sync),
         3 => Just(Op::SyncAll),
         3 => (1..7_200u64).prop_map(|secs| Op::Pass(Duration::from_secs(secs))),
@@ -581,8 +591,17 @@ struct Run {
     suspended: [bool; 3],
     gates: Vec<Gate>,
     calls: Vec<Begun<Result<()>>>,
-    /// Who sent the request of a chat.
+    /// Who sent the request of a chat, and how often that account had
+    /// replaced its key by then.
     asked: BTreeMap<ConversationId, usize>,
+    asked_after: BTreeMap<ConversationId, u32>,
+    /// What tells others that the account of each phone replaced its key.
+    notices: [Vec<Notice>; 3],
+    /// Whom each user wanted to hear from, without a doubt, at the last check
+    /// or since something hangs, and whether the phone told nobody of a new key
+    /// since the check before.
+    were_wanted: [BTreeSet<UserId>; 3],
+    told_nobody: [bool; 3],
     /// The requests that name the community.
     through: BTreeSet<ConversationId>,
     /// Whether each user ever wanted no such requests.
@@ -702,6 +721,10 @@ impl Run {
             gates: Vec::new(),
             calls: Vec::new(),
             asked: BTreeMap::new(),
+            asked_after: BTreeMap::new(),
+            notices: Default::default(),
+            were_wanted: Default::default(),
+            told_nobody: [true; 3],
             through: BTreeSet::new(),
             unwanted: [false; 3],
             lost: BTreeSet::new(),
@@ -924,6 +947,7 @@ impl Run {
                 let user = self.user(j);
                 self.call(i, async move |engine| engine.unblock(user).await);
             }
+            Op::ReplaceKey(i) => self.phones[i].network.replace_key(),
             // The Matrix client cannot keep what it gets either.
             Op::Sync(i) if self.full[i] => {}
             Op::Sync(i) => {
@@ -1656,6 +1680,8 @@ impl Run {
                     ChatState::Requested => {
                         let asked = *self.asked.entry(chat.id.clone()).or_insert(i);
                         assert_eq!(asked, i, "{} asked and was asked", phone.user);
+                        let replaced = phone.network.replacements();
+                        self.asked_after.entry(chat.id.clone()).or_insert(replaced);
                         let request = chat.request.as_ref().expect("it waits");
                         let Some(Note { id, text, .. }) = request.note.clone() else {
                             assert!(self.found[i].contains(&chat.id), "each has a note");
@@ -1683,6 +1709,7 @@ impl Run {
         for i in 0..PEOPLE.len() {
             self.check_posts(i);
             self.check_signals(i);
+            self.check_notices(i);
             self.check_choices(i);
             for chat in self.phones[i].chats() {
                 self.check_messages(i, &chat);
@@ -1858,6 +1885,55 @@ impl Run {
                 assert!(candidate.contains(" typ relay "), "{} shows its address", phone.user);
             }
         }
+    }
+
+    /// Nobody heard since the last time that the account of phone `i` has
+    /// another key who was not to.
+    fn check_notices(&mut self, i: usize) {
+        let phone = &self.phones[i];
+        let wanted = |chat: &ChatView| {
+            let doubtful = chat.alerts.iter().any(|alert| *alert != ChatAlert::ExtraAccount);
+            matches!(chat.state, ChatState::Requested | ChatState::Active) && !chat.blocked && !doubtful
+        };
+        let chats = phone.chats().into_iter().filter(wanted);
+        let mut wanted: BTreeSet<_> = chats.filter_map(|chat| chat.peer).collect();
+        let were_wanted = std::mem::take(&mut self.were_wanted[i]);
+        let notices = phone.network.take_notices();
+        for Notice { to, .. } in &notices {
+            // An app shows less than its engine knows when there was no room
+            // to write it down.
+            let may = were_wanted.contains(to) || wanted.contains(to) || self.was_full[i];
+            assert!(may, "{} tells {to} of its new key", phone.user);
+        }
+        if !self.gates.is_empty() {
+            // One of them may be on its way to its peer, and hang.
+            wanted.extend(were_wanted);
+        }
+        self.were_wanted[i] = wanted;
+        self.told_nobody[i] = notices.is_empty();
+        self.notices[i].extend(notices);
+    }
+
+    /// Everybody whom the user of phone `i` wants to hear from knows that the
+    /// account has another key, and is not told again.
+    fn check_told(&self, i: usize) {
+        let phone = &self.phones[i];
+        let replaced = phone.network.replacements();
+        for chat in phone.chats() {
+            if !matches!(chat.state, ChatState::Requested | ChatState::Active) {
+                continue;
+            }
+            let peer = peer_of(&chat);
+            let has_asked = self.asked[&chat.id] == i && self.asked_after[&chat.id] == replaced;
+            let mut last = self.notices[i].iter().filter(|notice| notice.rotations == replaced);
+            let is_told = last.any(|notice| notice.to == *peer && notice.is_taken());
+            assert!(
+                replaced == 0 || has_asked || is_told,
+                "{} did not tell {peer} of its new key",
+                phone.user
+            );
+        }
+        assert!(self.told_nobody[i], "{} tells of its new key again", phone.user);
     }
 
     /// What holds of the channels when nothing has happened for a moment.
@@ -2411,6 +2487,7 @@ impl Run {
 
         self.check_no_files_left();
         for i in 0..PEOPLE.len() {
+            self.check_told(i);
             self.check_copies(i);
             let wanted = self.setting(i, ACCEPT_NUDGES) != Some(false);
             let rules = self.world.server.push_rules_of(&self.user(i));
