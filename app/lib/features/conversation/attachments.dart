@@ -13,6 +13,11 @@ bool isLeaving(MessageView message) => switch (message.sending) {
   SendState_Failed() => true,
 };
 
+/// Whether somebody vouches for [message]. In a private chat, one that somebody
+/// vouches for takes the place of the same one that nobody did, and has files
+/// of its own: nothing that came with the first may be shown with it.
+bool isVouchedFor(MessageView message) => message.unproven == null;
+
 /// Where the messages and files of a conversation come from that are not here
 /// yet.
 enum ContentSource {

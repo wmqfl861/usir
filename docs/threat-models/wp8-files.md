@@ -69,6 +69,7 @@
 | T18 | 撤回以后文件还在 | A、D | 消息撤回、删除，存档在同一次提交里删掉它的文件，正在来的也停下。服务器上的跟着事件走：确认时说过是哪个事件，那个事件撤回了，服务器就删；没有发出去过的，和还没有说是哪个事件就撤回了的，发送人的手机请服务器放掉 | `a_message_that_goes_takes_its_file_along`、`a_message_that_goes_stops_its_file`、`a_message_that_never_went_out_takes_its_files_along`、`the_files_of_a_deleted_event_go`、`a_file_stays_once_its_message_is_out`；频道的队列里 `core/usir-core/src/channels/tests/sending/files.rs::what_is_taken_back_does_not_go` |
 | T19 | 日志里出现地址、名字和密钥 | D | 装密钥的类型印不出内容，错误里只有原因 | `a_secret_stays_out_of_the_logs` |
 | T20 | 用头像拖垮别人的手机：几十 MB 的、会动的、解开要占满内存的、让解码的库崩溃的。头像不用谁点，一翻成员列表就自己来 | B | 每张最多收 10 MB，同时最多四张，等着的最多 60 张。大的和会动的由核心库解开、缩小，一次一张，内存和崩溃照 T6、T7 管；交给 Flutter 和留在手机上的，只有长边不超过 512 像素、不会动的一张。留着的合起来最多 50 MB。用不了的，五分钟里不再取 | `any_other_picture_is_made_smaller`、`what_is_no_picture_is_not_there`、`what_the_user_looks_at_now_is_first`、`the_oldest_copies_make_way`（`core/usir-media/tests/files/copies.rs`） |
+| T21 | 让一张假的图片留在真的消息名下：私聊里同一条消息可以先有一份没有人担保的（从备份来的），后来有人担保的那一份把它换掉 | 写得进备份的人，见 [WP5 的](wp5-dm.md) | 换掉的那一份连同它的文件一起删。正在取的，放到消息名下之前和以后各看一眼消息写的还是不是那一处，不是就删掉，照它现在写的重取。App 里记着的小图、开着的大图、正在放的语音也不带过去 | `what_takes_the_place_of_a_message_has_files_of_its_own`、`a_message_can_be_replaced_at_any_moment`；`app/test/features/conversation/conversation_view_test.dart`、`image_page_test.dart`（“that nobody vouched for goes with its message”）、`voice_test.dart`（“stops when another one takes its place”） |
 
 ## 接受的剩余风险
 

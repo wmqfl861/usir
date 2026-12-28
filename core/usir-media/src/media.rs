@@ -18,7 +18,7 @@ use usir_types::content::{MAX_SHOWN_BYTES, MAX_SMALL_BYTES, is_shown_image, role
 use usir_types::error::codes::CANCELLED;
 use usir_types::media::MediaDownload;
 use usir_types::{
-    Clock, Connectivity, ConversationId, ErrorKind, MatrixGateway, MessageId, Result, Rng, ServerApi, UsirError,
+    Clock, Connectivity, ConversationId, ErrorKind, FileId, MatrixGateway, MessageId, Result, Rng, ServerApi, UsirError,
 };
 
 use crate::avatar::Avatars;
@@ -214,15 +214,21 @@ impl Media {
             ..
         } = job;
         let tries = async {
-            // As the message is now: it can have come again since somebody
-            // asked, and tell of another place.
-            let content = match self.message(&which.conversation, &which.message).await {
-                Ok(Some(record)) => record.content,
-                Ok(None) => return (Value::Null, Outcome::Done),
-                Err(error) => return (Value::Null, Outcome::Failed(error)),
-            };
-            let outcome = self.bring(&which, &content, &progress).await;
-            (content, outcome.unwrap_or_else(Outcome::Failed))
+            loop {
+                // As the message is now: it can have come again since somebody
+                // asked, and tell of another place.
+                let content = match self.message(&which.conversation, &which.message).await {
+                    Ok(Some(record)) => record.content,
+                    Ok(None) => return (Value::Null, Outcome::Done),
+                    Err(error) => return (Value::Null, Outcome::Failed(error)),
+                };
+                match self.bring(&which, &content, &progress).await {
+                    // That has just happened.
+                    Ok(None) => progress.send_replace(Progress::default()),
+                    Ok(Some(outcome)) => return (content, outcome),
+                    Err(error) => return (content, Outcome::Failed(error)),
+                };
+            }
         };
         let Ok((content, outcome)) = Abortable::new(tries, stopped).await else {
             return;
@@ -232,7 +238,14 @@ impl Media {
             .change(|files| files.settle(&which, number, &content, outcome, now));
     }
 
-    async fn bring(&self, which: &Which, content: &Value, progress: &watch::Sender<Progress>) -> Result<Outcome> {
+    /// Brings `which`, whose message says `content`. `None` when it does not
+    /// say so any more by the time that the file is here.
+    async fn bring(
+        &self,
+        which: &Which,
+        content: &Value,
+        progress: &watch::Sender<Progress>,
+    ) -> Result<Option<Outcome>> {
         let Parts {
             matrix, archive, clock, ..
         } = &self.parts;
@@ -245,10 +258,10 @@ impl Media {
             .await?
             .is_some()
         {
-            return Ok(Outcome::Done);
+            return Ok(Some(Outcome::Done));
         }
         let Some(wanted) = Wanted::of(content, *is_small) else {
-            return Ok(Outcome::Gone);
+            return Ok(Some(Outcome::Gone));
         };
 
         let RemoteFile {
@@ -258,7 +271,7 @@ impl Media {
         } = &wanted.file;
         let answer = timeout(&**clock, first_bytes_within(*said), matrix.download_media(uri)).await?;
         let MediaDownload { size, mut bytes } = match answer {
-            Err(error) if error.kind == ErrorKind::NotFound => return Ok(Outcome::Gone),
+            Err(error) if error.kind == ErrorKind::NotFound => return Ok(Some(Outcome::Gone)),
             answer => answer?,
         };
         let total = size.or(*said);
@@ -295,26 +308,47 @@ impl Media {
             return Err(not_as_sent("it is no small version of an image"));
         }
         writer.finish().await?;
+        self.put(which, &wanted, writer.id().clone()).await
+    }
 
-        let id = writer.id().clone();
+    /// Has the message of `which` own the file `id`, which is what it was
+    /// `wanted` to be. `None` when the message tells of another one by now:
+    /// one that somebody vouches for can have taken the place of one that
+    /// nobody did, and must not get what came with that.
+    async fn put(&self, which: &Which, wanted: &Wanted, id: FileId) -> Result<Option<Outcome>> {
+        let archive = &self.parts.archive;
         let owner = FileOwner::Message {
-            conversation: conversation.clone(),
-            id: message.clone(),
+            conversation: which.conversation.clone(),
+            id: which.message.clone(),
             role: wanted.role,
         };
-        let put = archive.commit(vec![Mutation::PutFile { id: id.clone(), owner }]).await;
-        match put {
-            Ok(_) => Ok(Outcome::Done),
-            Err(error) => {
-                // Otherwise it goes when the archive is opened next.
-                let _ = archive.commit(vec![Mutation::DeleteFile { id }]).await;
-                match error.kind {
-                    // The message went meanwhile, or was taken back.
-                    ErrorKind::NotFound => Ok(Outcome::Done),
-                    _ => Err(error),
-                }
-            }
+        let mut is_its = self.tells_of(which, &wanted.file).await;
+        if let Ok(true) = is_its {
+            let put = archive.commit(vec![Mutation::PutFile { id: id.clone(), owner }]).await;
+            is_its = match put {
+                // That can have happened in between.
+                Ok(_) => self.tells_of(which, &wanted.file).await,
+                Err(error) => Err(error),
+            };
         }
+        if let Ok(true) = is_its {
+            return Ok(Some(Outcome::Done));
+        }
+        // Otherwise it goes when the archive is opened next.
+        let _ = archive.commit(vec![Mutation::DeleteFile { id }]).await;
+        match is_its {
+            Ok(_) => Ok(None),
+            // The message went meanwhile, or was taken back.
+            Err(error) if error.kind == ErrorKind::NotFound => Ok(Some(Outcome::Done)),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Whether the message of `which` is there and says that this is `file`.
+    async fn tells_of(&self, which: &Which, file: &RemoteFile) -> Result<bool> {
+        let message = self.message(&which.conversation, &which.message).await?;
+        let said = message.and_then(|message| which.said_in(&message.content));
+        Ok(said.as_ref() == Some(file))
     }
 
     /// Has the file of a message come to this phone, unless it is here or on
