@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! The files of messages, which the phone that lacks them gets from the other
-//! one over a channel.
+//! one over a channel. Those that go through the server are in
+//! [`crate::uploads`].
 
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -24,11 +25,11 @@ use crate::channels::{self, MINUTE, RawEnd, SECOND, apps_open, connected, is_con
 use crate::trust;
 use crate::world::{Phone, World, body_of, talking, waiting};
 
-const KIB: usize = 1 << 10;
-const MIB: usize = 1 << 20;
+pub const KIB: usize = 1 << 10;
+pub const MIB: usize = 1 << 20;
 
 /// How long a frame is on its way between phones that are far apart.
-const WAY: Duration = Duration::from_millis(100);
+pub const WAY: Duration = Duration::from_millis(100);
 
 /// `size` bytes, no KiB of which is like another.
 fn bytes(size: usize) -> Vec<u8> {
@@ -164,7 +165,7 @@ pub fn send(world: &mut World, phone: &Phone, chat: &ConversationId, attached: &
 
 /// The files of a message that `phone` has, also those that are not
 /// complete.
-fn records(world: &mut World, phone: &Phone, chat: &ConversationId, message: &MessageId) -> Vec<FileRecord> {
+pub fn records(world: &mut World, phone: &Phone, chat: &ConversationId, message: &MessageId) -> Vec<FileRecord> {
     let (disk, chat, message) = (phone.disk.clone(), chat.clone(), message.clone());
     world.call(async move { disk.files_of(&chat, &[message]).await.unwrap() })
 }
@@ -187,7 +188,12 @@ pub fn complete(
 }
 
 /// What is in them.
-fn here(world: &mut World, phone: &Phone, chat: &ConversationId, message: &MessageId) -> BTreeMap<FileRole, Vec<u8>> {
+pub fn here(
+    world: &mut World,
+    phone: &Phone,
+    chat: &ConversationId,
+    message: &MessageId,
+) -> BTreeMap<FileRole, Vec<u8>> {
     let (files, disk) = (complete(world, phone, chat, message), phone.disk.clone());
     world.call(async move {
         let mut here = BTreeMap::new();
@@ -201,7 +207,7 @@ fn here(world: &mut World, phone: &Phone, chat: &ConversationId, message: &Messa
 
 /// How much `phone` has of the only file of a message, which is not
 /// complete.
-fn part(world: &mut World, phone: &Phone, chat: &ConversationId, message: &MessageId) -> u64 {
+pub fn part(world: &mut World, phone: &Phone, chat: &ConversationId, message: &MessageId) -> u64 {
     let files = records(world, phone, chat, message);
     let [file] = files.as_slice() else {
         panic!("one file, not {files:?}");
@@ -212,7 +218,7 @@ fn part(world: &mut World, phone: &Phone, chat: &ConversationId, message: &Messa
 }
 
 /// Deletes the files of a message on `phone`, behind the back of its app.
-fn lose(world: &mut World, phone: &Phone, chat: &ConversationId, message: &MessageId) {
+pub fn lose(world: &mut World, phone: &Phone, chat: &ConversationId, message: &MessageId) {
     let files = records(world, phone, chat, message).into_iter();
     let lost = files.map(|file| Mutation::DeleteFile { id: file.id }).collect();
     let disk = phone.disk.clone();
@@ -267,7 +273,7 @@ pub fn clear(world: &mut World, phone: &Phone, chat: &ConversationId) {
 }
 
 /// What the app of `phone` shows of the files that are to come.
-fn coming(world: &mut World, phone: &Phone, chat: &ConversationId) -> BTreeMap<MessageId, FileState> {
+pub fn coming(world: &mut World, phone: &Phone, chat: &ConversationId) -> BTreeMap<MessageId, FileState> {
     world.follow_files(phone, chat).files()
 }
 
@@ -293,7 +299,7 @@ fn go_apart(world: &World) {
 
 /// Alice and Bob far apart, with a channel. Alice has the chat on her
 /// screen.
-fn far_apart() -> (World, Phone, Phone, ConversationId, OpenChat) {
+pub fn far_apart() -> (World, Phone, Phone, ConversationId, OpenChat) {
     let (mut world, alice, bob, chat) = apps_open();
     go_apart(&world);
     let shown = world.show(&alice, &chat);
@@ -304,8 +310,16 @@ fn far_apart() -> (World, Phone, Phone, ConversationId, OpenChat) {
     (world, alice, bob, chat, shown)
 }
 
+/// From now on nothing of the chat goes through the server: Bob does not want
+/// that.
+pub fn keep_off_the_server(world: &mut World, alice: &Phone, bob: &Phone, chat: &ConversationId) {
+    world.set_never_server(bob, chat, Some(true)).unwrap();
+    world.sync_all(&[alice, bob]);
+    channels::clear(&[alice, bob]);
+}
+
 /// Waits until there is a channel between the two.
-fn connect(world: &mut World, alice: &Phone, bob: &Phone) {
+pub fn connect(world: &mut World, alice: &Phone, bob: &Phone) {
     for _ in 0..60 {
         world.sync_all(&[alice, bob]);
         if is_connected(world, alice) && is_connected(world, bob) {
@@ -318,14 +332,14 @@ fn connect(world: &mut World, alice: &Phone, bob: &Phone) {
 
 /// The network between the two goes away for a moment. How many frames they
 /// had sent on the channel.
-fn break_off(world: &mut World, alice: &Phone) -> u64 {
+pub fn break_off(world: &mut World, alice: &Phone) -> u64 {
     let [link] = world.channels(alice).try_into().ok().expect("one channel");
     link.disconnect();
     world.run();
     link.stats(0).sent + link.stats(1).sent
 }
 
-fn delivered(path: Path) -> OutgoingStatus {
+pub fn delivered(path: Path) -> OutgoingStatus {
     over(path, OutgoingState::Delivered)
 }
 
@@ -427,6 +441,7 @@ fn many_files_arrive() {
 #[test]
 fn a_file_goes_on_where_it_broke_off() {
     let (mut world, alice, bob, chat, _shown) = far_apart();
+    keep_off_the_server(&mut world, &alice, &bob, &chat);
     let document = Attached::document(12 * MIB);
     let message = send(&mut world, &alice, &chat, &document).unwrap();
     let (mut before, mut frames) = (0, 0);
@@ -453,6 +468,7 @@ fn a_file_goes_on_where_it_broke_off() {
 fn a_file_goes_on_when_an_app_was_closed() {
     for who in 0..2 {
         let (mut world, mut alice, mut bob, chat, _shown) = far_apart();
+        keep_off_the_server(&mut world, &alice, &bob, &chat);
         let document = Attached::document(12 * MIB);
         let message = send(&mut world, &alice, &chat, &document).unwrap();
         world.pass(WAY * 4);
@@ -534,6 +550,7 @@ fn a_file_that_is_not_what_the_message_says_is_thrown_away() {
 #[test]
 fn a_file_waits_for_space() {
     let (mut world, alice, bob, chat, _shown) = connected();
+    keep_off_the_server(&mut world, &alice, &bob, &chat);
     bob.disk.archive.fill_up();
     let document = Attached::document(100 * KIB);
     let (first, second) = (
@@ -562,11 +579,32 @@ fn a_file_waits_for_space() {
 }
 
 #[test]
+fn a_file_stops_on_its_way_when_there_is_no_more_space() {
+    let (mut world, alice, bob, chat, _shown) = far_apart();
+    keep_off_the_server(&mut world, &alice, &bob, &chat);
+    let document = Attached::document(9 * MIB);
+    let message = send(&mut world, &alice, &chat, &document).unwrap();
+    world.pass(WAY * 4);
+    bob.disk.archive.fill_up();
+    world.pass(WAY * 10);
+    let shown = coming(&mut world, &bob, &chat);
+    assert!(matches!(shown[&message], FileState::Failed(_)), "{shown:?}");
+    // What nobody can keep need not come.
+    let sent = break_off(&mut world, &alice);
+    assert!(sent < 5 * 64, "{sent} frames");
+    bob.disk.archive.make_room();
+    connect(&mut world, &alice, &bob);
+    world.pass(WAY * 10);
+    assert_eq!(here(&mut world, &bob, &chat, &message), document.files);
+}
+
+#[test]
 fn a_file_that_its_sender_has_no_more_is_gone() {
     // Its archive deletes it, has only a part of it, or cannot read it any
     // more.
     for way in 0..3 {
         let (mut world, alice, bob, chat, _shown) = far_apart();
+        keep_off_the_server(&mut world, &alice, &bob, &chat);
         let document = Attached::document(9 * MIB);
         let message = send(&mut world, &alice, &chat, &document).unwrap();
         world.pass(WAY * 4);
@@ -626,6 +664,7 @@ fn a_file_that_its_sender_cannot_read_now_comes_later() {
 #[test]
 fn a_large_file_waits_for_the_user() {
     let (mut world, alice, bob, chat, _shown) = connected();
+    keep_off_the_server(&mut world, &alice, &bob, &chat);
     let smaller = send(&mut world, &alice, &chat, &Attached::document(20 * MIB)).unwrap();
     assert_eq!(world.outgoing(&alice, &chat, &smaller), delivered(Path::Direct));
     let document = Attached::document(20 * MIB + 1);
@@ -647,6 +686,7 @@ fn a_large_file_waits_for_the_user() {
 #[test]
 fn a_file_that_the_user_stops_goes_on_when_asked_for() {
     let (mut world, alice, bob, chat, _shown) = far_apart();
+    keep_off_the_server(&mut world, &alice, &bob, &chat);
     let document = Attached::document(9 * MIB);
     let message = send(&mut world, &alice, &chat, &document).unwrap();
     world.pass(WAY * 4);
@@ -861,6 +901,20 @@ fn a_file_that_the_user_cleared_comes_again() {
 }
 
 #[test]
+fn a_file_that_the_user_clears_on_its_way_begins_again() {
+    let (mut world, alice, bob, chat, _shown) = far_apart();
+    let document = Attached::document(9 * MIB);
+    let message = send(&mut world, &alice, &chat, &document).unwrap();
+    world.pass(WAY * 4);
+    assert!(part(&mut world, &bob, &chat, &message) > 0);
+    clear(&mut world, &bob, &chat);
+    assert!(records(&mut world, &bob, &chat, &message).is_empty());
+    world.pass(WAY * 12);
+    assert_eq!(here(&mut world, &bob, &chat, &message), document.files);
+    assert_eq!(world.outgoing(&alice, &chat, &message), delivered(Path::Direct));
+}
+
+#[test]
 fn files_stay_until_the_other_phone_has_them() {
     let (mut world, alice, mut bob, chat) = apps_open();
     world.close(&mut bob);
@@ -926,6 +980,18 @@ fn a_message_taken_back_takes_its_files_along() {
     }
     let error = download(&mut world, &bob, &chat, &message).unwrap_err();
     assert_eq!(error.kind, ErrorKind::NotFound);
+
+    // Nor does Bob see that one is gone, which nobody misses now.
+    let message = send(&mut world, &alice, &chat, &Attached::document(20 * MIB + 1)).unwrap();
+    lose(&mut world, &alice, &chat, &message);
+    world.pass(WAY * 2);
+    download(&mut world, &bob, &chat, &message).unwrap();
+    world.pass(WAY * 2);
+    let gone = [(message.clone(), FileState::Gone)].into();
+    assert_eq!(coming(&mut world, &bob, &chat), gone);
+    world.recall(&alice, &chat, &message).unwrap();
+    world.pass(WAY * 2);
+    assert!(coming(&mut world, &bob, &chat).is_empty());
 }
 
 #[test]
@@ -984,12 +1050,12 @@ fn a_chat_that_ends_leaves_nothing_to_come() {
 
 // --- Through relays ---------------------------------------------------------------------
 
-/// What the user hears about a file for which the relays are too small.
-fn too_large(limit: usize) -> UsirError {
+/// What the user hears about a file that is too large for every way.
+pub fn too_large(limit: usize) -> UsirError {
     let error = UsirError::new(
         ErrorKind::Conflict,
         codes::FILE_TOO_LARGE,
-        "the file is too large for the relay",
+        "the file is too large for every way that there is now",
     );
     error.with_params(ErrorParams {
         max_bytes: Some(limit as i64),
@@ -998,7 +1064,7 @@ fn too_large(limit: usize) -> UsirError {
 }
 
 /// Which paths work between the two from now on.
-fn set_route(world: &World, alice: &Phone, bob: &Phone, route: FakeRoute) {
+pub fn set_route(world: &World, alice: &Phone, bob: &Phone, route: FakeRoute) {
     world.p2p.set_route(&alice.target(), &bob.target(), route);
 }
 
@@ -1007,6 +1073,7 @@ fn relays_take_files_up_to_the_smaller_limit() {
     // The server of one of the two may have no relay.
     for limits in [[Some(3), Some(5)], [Some(5), Some(3)], [None, Some(3)], [Some(3), None]] {
         let (mut world, alice, bob, chat) = apps_open();
+        keep_off_the_server(&mut world, &alice, &bob, &chat);
         set_route(&world, &alice, &bob, FakeRoute::RelayOnly);
         for (phone, limit) in [&alice, &bob].into_iter().zip(limits) {
             world.set_relay(phone, limit.is_some());
@@ -1030,6 +1097,7 @@ fn relays_take_files_up_to_the_smaller_limit() {
 fn a_relay_may_be_there_for_messages_alone() {
     for whose in [0, 1] {
         let (mut world, alice, bob, chat) = apps_open();
+        keep_off_the_server(&mut world, &alice, &bob, &chat);
         set_route(&world, &alice, &bob, FakeRoute::RelayOnly);
         world.set_relay_limit([&alice, &bob][whose], 0);
         let _shown = world.show(&alice, &chat);
@@ -1048,6 +1116,7 @@ fn a_relay_may_be_there_for_messages_alone() {
 #[test]
 fn a_file_too_large_for_the_relays_waits_for_a_direct_channel() {
     let (mut world, alice, bob, chat) = apps_open();
+    keep_off_the_server(&mut world, &alice, &bob, &chat);
     set_route(&world, &alice, &bob, FakeRoute::RelayOnly);
     for phone in [&alice, &bob] {
         world.set_relay_limit(phone, 3 * MIB as u64);
@@ -1095,6 +1164,7 @@ fn a_file_that_the_relays_do_not_take_goes_on_over_a_direct_channel() {
 #[test]
 fn whoever_hides_the_address_hears_of_the_limit_before_there_is_a_channel() {
     let (mut world, alice, bob, chat) = apps_open();
+    keep_off_the_server(&mut world, &alice, &bob, &chat);
     world.set_hide_ip(&alice, &chat, Some(true)).unwrap();
     world.set_relay_limit(&alice, 5 * MIB as u64);
     world.set_relay_limit(&bob, 3 * MIB as u64);
@@ -1141,6 +1211,7 @@ fn a_file_that_came_with_a_backup_stays_until_the_other_phone_has_it() {
 #[test]
 fn a_new_phone_gets_the_files_that_its_backup_lacks() {
     let (mut world, alice, bob, chat, _shown) = far_apart();
+    keep_off_the_server(&mut world, &alice, &bob, &chat);
     let document = Attached::document(9 * MIB);
     let message = send(&mut world, &alice, &chat, &document).unwrap();
     world.pass(WAY * 4);
@@ -1174,6 +1245,7 @@ fn a_new_phone_without_the_files_says_that_they_are_gone() {
 #[test]
 fn a_file_that_was_gone_comes_from_the_next_phone_that_has_it() {
     let (mut world, mut alice, mut bob, chat) = apps_open();
+    keep_off_the_server(&mut world, &alice, &bob, &chat);
     world.close(&mut bob);
     let document = Attached::document(100 * KIB);
     let message = send(&mut world, &alice, &chat, &document).unwrap();
@@ -1206,6 +1278,7 @@ fn a_file_that_was_gone_comes_from_the_next_phone_that_has_it() {
 #[test]
 fn a_file_that_is_here_when_the_app_opens_counts() {
     let (mut world, alice, mut bob, chat, _shown) = far_apart();
+    keep_off_the_server(&mut world, &alice, &bob, &chat);
     let document = Attached::document(9 * MIB);
     let message = send(&mut world, &alice, &chat, &document).unwrap();
     world.pass(WAY * 4);

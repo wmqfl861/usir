@@ -17,6 +17,7 @@ use super::*;
 use crate::frame::{self, Gap, Msg, MsgKind, Recall};
 
 mod files;
+mod uploads;
 
 const T0: i64 = 1_797_465_600_000;
 const DAY: i64 = 24 * 60 * 60 * 1000;
@@ -375,6 +376,8 @@ fn a_copy_on_the_server_is_the_message_that_the_phone_has() {
     };
     let numbered_anew = changed(|event| event.content[DM_KEY]["seq"] = json!(2));
     assert!(is_copy(&numbered_anew, &message), "the number is not kept");
+    let elsewhere = changed(|event| event.content["file"] = json!({ "url": "mxc://hs/one" }));
+    assert!(is_copy(&elsewhere, &message), "each copy has its own files");
     let others = [
         changed(|event| event.content["body"] = json!("two")),
         changed(|event| event.content["format"] = json!("org.matrix.custom.html")),

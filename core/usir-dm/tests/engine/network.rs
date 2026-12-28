@@ -18,6 +18,7 @@ use usir_dm::delivery::MSG;
 use usir_testkit::archive::MemoryArchive;
 use usir_testkit::identity::FakeIdentity;
 use usir_testkit::matrix::FakeMatrixClient;
+use usir_testkit::server_api::FakeServerApi;
 use usir_types::archive::{
     ArchiveChange, ArchiveRow, ConversationRecord, FileReader, FileRecord, FileWriter, Imported, MessageRecord,
     Mutation, Window,
@@ -31,21 +32,28 @@ use usir_types::matrix::{
     CreateRoom, DeviceInfo, DeviceTarget, EventEncryption, GapPage, KeyRule, Member, RoomEvent, Session, StateEvent,
     SyncItem, TimelineGap, ToDeviceReport, codes,
 };
+use usir_types::media::{MediaClaim, MediaDeclaration, MediaDownload, MediaStream, MediaUri};
 use usir_types::push::{PushRule, PushRuleKind};
+use usir_types::server_api::ServerAddress;
 use usir_types::{
     Archive, BoxStream, ConversationId, DeviceId, DeviceKey, ErrorKind, EventId, FileId, IdentityProvider, MasterKey,
-    MatrixGateway, MessageId, PushRules, Result, RoomCreation, RoomId, RoomKeyId, UserId, UsirError,
+    MatrixGateway, MessageId, PushRules, Result, RoomCreation, RoomId, RoomKeyId, ServerApi, Timestamp, UserId,
+    UsirError,
 };
 
 use crate::world::Lets;
 
-/// The calls of the engine that ask the server.
+/// The calls of the engine that ask the server, and those of what takes the
+/// files of messages there.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Call {
     CheckContact,
     CompleteMembers,
+    ConfirmFile,
     CreateRoom,
+    DeclareFile,
     Devices,
+    DownloadFile,
     Event,
     FillGap,
     Join,
@@ -55,9 +63,12 @@ pub enum Call {
     ReadPushRule,
     ReadRecord,
     Redact,
+    ReleaseFile,
     RemovePushRule,
+    ReserveFile,
     SendMessage,
     SendToDevice,
+    UploadFile,
     WritePushRule,
     WriteRecord,
 }
@@ -209,6 +220,8 @@ type KeyListener = mpsc::UnboundedSender<Vec<(RoomId, RoomKeyId)>>;
 pub struct Network {
     matrix: Arc<FakeMatrixClient>,
     identity: Arc<FakeIdentity>,
+    /// What stands beside the homeserver.
+    modules: Arc<FakeServerApi>,
     online: AtomicBool,
     /// The device cannot read what it stored about rooms.
     unreadable: AtomicBool,
@@ -278,6 +291,7 @@ impl Network {
     pub fn new(
         matrix: Arc<FakeMatrixClient>,
         identity: Arc<FakeIdentity>,
+        modules: Arc<FakeServerApi>,
         logged_out: LoggedOut,
         replaced: Replaced,
     ) -> Self {
@@ -288,6 +302,7 @@ impl Network {
         Self {
             matrix,
             identity,
+            modules,
             online: AtomicBool::new(true),
             unreadable: AtomicBool::new(false),
             public_lists: AtomicBool::new(false),
@@ -327,7 +342,13 @@ impl Network {
             rooms: before.rooms.clone(),
             copies: before.copies.clone(),
             notices: before.notices.clone(),
-            ..Self::new(matrix, identity, before.logged_out.clone(), before.replaced.clone())
+            ..Self::new(
+                matrix,
+                identity,
+                before.modules.clone(),
+                before.logged_out.clone(),
+                before.replaced.clone(),
+            )
         }
     }
 
@@ -437,6 +458,13 @@ impl Network {
     /// time.
     pub fn take_in_rooms(&self) -> Vec<Value> {
         std::mem::take(&mut *lock(&self.in_rooms))
+    }
+
+    /// The messages among that.
+    pub fn take_messages(&self) -> Vec<Value> {
+        let mut messages = self.take_in_rooms();
+        messages.retain(|content| content["org.usir.dm"]["id"].is_string());
+        messages
     }
 
     /// The messages that the engine gave to the server since the last time,
@@ -787,6 +815,19 @@ impl MatrixGateway for Network {
         self.pass(Call::WriteRecord, write).await
     }
 
+    async fn reserve_media(&self) -> Result<MediaUri> {
+        self.pass(Call::ReserveFile, self.matrix.reserve_media()).await
+    }
+
+    async fn upload_media(&self, to: &MediaUri, media_type: &str, size: u64, bytes: MediaStream) -> Result<()> {
+        let upload = self.matrix.upload_media(to, media_type, size, bytes);
+        self.pass(Call::UploadFile, upload).await
+    }
+
+    async fn download_media(&self, from: &MediaUri) -> Result<MediaDownload> {
+        self.pass(Call::DownloadFile, self.matrix.download_media(from)).await
+    }
+
     // What needs no network.
 
     fn session(&self) -> Option<Session> {
@@ -911,6 +952,31 @@ impl PushRules for Network {
 
     async fn synced_push_rules(&self) -> Result<Option<Vec<PushRule>>> {
         unused()
+    }
+}
+
+#[async_trait]
+impl ServerApi for Network {
+    fn address(&self) -> &ServerAddress {
+        self.modules.address()
+    }
+
+    fn server_time(&self) -> Option<Timestamp> {
+        self.modules.server_time()
+    }
+
+    async fn declare_media(&self, declaration: &MediaDeclaration) -> Result<MediaClaim> {
+        self.pass(Call::DeclareFile, self.modules.declare_media(declaration))
+            .await
+    }
+
+    async fn confirm_media(&self, claim_id: &str, shown_by: Option<(&RoomId, &EventId)>) -> Result<()> {
+        let confirm = self.modules.confirm_media(claim_id, shown_by);
+        self.pass(Call::ConfirmFile, confirm).await
+    }
+
+    async fn release_media(&self, claim_id: &str) -> Result<()> {
+        self.pass(Call::ReleaseFile, self.modules.release_media(claim_id)).await
     }
 }
 

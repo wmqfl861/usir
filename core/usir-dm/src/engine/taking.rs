@@ -326,3 +326,125 @@ impl Files {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use async_trait::async_trait;
+    use futures::executor::block_on;
+    use futures::future::pending;
+    use serde_json::json;
+    use usir_testkit::archive::MemoryArchive;
+    use usir_types::archive::{ConversationKind, ConversationRecord, FileRole, MessageRecord};
+    use usir_types::{ConnectionKind, Timestamp, UserId};
+
+    /// What went out on a channel that nothing comes on.
+    #[derive(Default)]
+    struct Said(std::sync::Mutex<Vec<Body>>);
+
+    #[async_trait]
+    impl Transport for Said {
+        async fn send(&self, frame: Vec<u8>) -> Result<()> {
+            self.0.lock().unwrap().push(frame::decode(&frame)?);
+            Ok(())
+        }
+
+        async fn recv(&self) -> Result<Option<Vec<u8>>> {
+            pending().await
+        }
+
+        async fn close(&self) {}
+
+        fn is_open(&self) -> bool {
+            true
+        }
+
+        fn connection_kind(&self) -> ConnectionKind {
+            ConnectionKind::Direct
+        }
+
+        fn max_frame_len(&self) -> usize {
+            1 << 16
+        }
+    }
+
+    /// An archive with the picture of a message, which says that there is a
+    /// small version as well.
+    async fn with_a_picture(chat: &ConversationId, message: &MessageId, bytes: &[u8]) -> Result<MemoryArchive> {
+        let archive = MemoryArchive::new();
+        let at = Timestamp::from_millis(1);
+        let conversation = ConversationRecord {
+            id: chat.clone(),
+            kind: ConversationKind::Direct,
+            room_id: None,
+            last_activity: at,
+            data: json!({}),
+        };
+        let record = MessageRecord {
+            conversation: chat.clone(),
+            id: message.clone(),
+            sender: UserId::new("@a:s"),
+            timestamp: at,
+            event_id: None,
+            content: json!({ "msgtype": "m.image" }),
+        };
+        let mut writer = archive.create_file(Some(bytes.len() as u64)).await?;
+        writer.write(bytes).await?;
+        writer.finish().await?;
+        let id = writer.id().clone();
+        let owner = FileOwner::Message {
+            conversation: chat.clone(),
+            id: message.clone(),
+            role: FileRole::Picture,
+        };
+        let came = vec![
+            Mutation::PutConversation(conversation),
+            Mutation::PutMessage(record),
+            Mutation::PutFile { id, owner },
+        ];
+        archive.commit(came).await?;
+        Ok(archive)
+    }
+
+    /// The server gave this phone the file by the time that its turn comes,
+    /// and nobody has said yet that it need not come.
+    #[test]
+    fn nobody_is_asked_for_what_is_here() {
+        let (chat, message) = (ConversationId::new("dm/!1:s"), MessageId::new("m"));
+        let wanted = |role| Wanted {
+            message: message.clone(),
+            file: SaidFile {
+                role,
+                size: 3,
+                sha256: Sha256::digest(b"sea").into(),
+            },
+        };
+        let (said, (news, mut heard)) = (Arc::new(Said::default()), mpsc::unbounded());
+        block_on(async {
+            let archive = with_a_picture(&chat, &message, b"sea").await.unwrap();
+            let taker = Taker {
+                archive: Arc::new(archive),
+                chat: chat.clone(),
+                messages: said.clone(),
+                news,
+            };
+            let mut files = Files {
+                taker,
+                waiting: Vec::new(),
+                coming: BTreeMap::new(),
+            };
+            files
+                .want([FileRole::Picture, FileRole::Small].map(wanted).into())
+                .await;
+        });
+        let first = heard.try_recv().unwrap();
+        assert_eq!((first.wanted, first.fate), (wanted(FileRole::Picture), Fate::Here));
+        assert!(heard.try_recv().is_err());
+        let asked = said.0.lock().unwrap();
+        let [Body::FileGet(get)] = asked.as_slice() else {
+            panic!("{asked:?}");
+        };
+        assert_eq!(get.part(), part_of(FileRole::Small));
+    }
+}

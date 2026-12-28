@@ -58,10 +58,11 @@ pub mod codes {
     /// declares none; only verifying it in person lets it through. Kind
     /// `Forbidden`.
     pub const IDENTITY_REFUSED: &str = "USIR_CHAT_IDENTITY_REFUSED";
-    /// The only way to the peer's phone now is through relays, and those of
-    /// the two servers do not take a file this large. Its message goes by
-    /// itself once the two phones reach each other without them. Kind
-    /// `Conflict`, with the largest size that goes in
+    /// The two phones reach each other only through relays now, and those of
+    /// the two servers do not take a file this large, nor does the server of
+    /// this account, if the message may go there. Its message goes by itself
+    /// once the phones reach each other without them. Kind `Conflict`, with
+    /// the largest size that goes in
     /// [`ErrorParams::max_bytes`](usir_types::ErrorParams::max_bytes).
     pub const FILE_TOO_LARGE: &str = "USIR_CHAT_FILE_TOO_LARGE";
 

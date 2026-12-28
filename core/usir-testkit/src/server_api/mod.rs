@@ -429,7 +429,8 @@ impl FakeServer {
 
     /// Test control: changes what the server says about itself, and with it
     /// which ways to sign up and to log in it has, whether a new account
-    /// needs an invite code, and whether it has a relay.
+    /// needs an invite code, whether it has a relay, and how large a file it
+    /// takes.
     pub fn set_info(&self, change: impl FnOnce(&mut ServerInfo)) {
         change(&mut self.lock().info);
     }

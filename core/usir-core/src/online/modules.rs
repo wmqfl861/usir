@@ -221,20 +221,35 @@ impl AtWork {
         let delivery = delivery(server_info.borrow().as_ref());
         let info = server_info.clone();
         let relay_file_limit = move || relay_file_limit(info.borrow().as_ref());
+        let info = server_info.clone();
+        let server_file_limit = move || info.borrow().as_ref()?.limits.file_bytes;
         let (account, device) = (work.account.clone(), login.device_id.clone());
         let on_suspended = move || account.is_in_doubt(&device);
+
+        let parts = usir_media::Parts {
+            matrix: matrix.clone(),
+            server: login.server.clone(),
+            archive: archive.clone(),
+            clock: clock.clone(),
+            rng: rng.clone(),
+            connectivity: host.clone(),
+        };
+        let media = Media::new(parts, course.expected.clone());
+
         let (chats, runner) = Engine::new(Deps {
             matrix: matrix.clone(),
             push_rules: login.device.push_rules.clone(),
             identity: identity.clone(),
             archive: archive.clone(),
+            uploads: Arc::new(media.clone()),
             clock: clock.clone(),
             rng: rng.clone(),
             connectivity: host.clone(),
-            lifecycle: host.clone(),
+            lifecycle: host,
             signaling: signaling.clone(),
             connector: connector.clone(),
             relay_file_limit: Arc::new(relay_file_limit),
+            server_file_limit: Arc::new(server_file_limit),
             delivery,
             link: LinkConfig::default(),
             suspended,
@@ -255,16 +270,6 @@ impl AtWork {
         };
         let engine = usir_community::Engine::new(parts, user_id.clone());
         let communities = Communities::new(engine, work.host.clone(), clock.clone());
-
-        let parts = usir_media::Parts {
-            matrix: matrix.clone(),
-            server: login.server.clone(),
-            archive: archive.clone(),
-            clock: clock.clone(),
-            rng: rng.clone(),
-            connectivity: host,
-        };
-        let media = Media::new(parts, course.expected.clone());
 
         let channels = Parts {
             matrix,

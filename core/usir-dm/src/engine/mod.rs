@@ -149,11 +149,20 @@
 //!   where it was when the channel broke off. Until all of them are here, and
 //!   just what the message says, the peer gets no receipt. Small ones come by
 //!   themselves, the others once the user asks ([`Engine::download`]).
-//!   Through relays go only those that the relays of both sides take; a
-//!   larger one waits for a channel without them.
+//!   Through relays go only those that the relays of both sides take. A
+//!   larger one goes through the server if it may, and otherwise waits for a
+//!   channel without relays.
+//! - Through the server the files go before their message ([`Uploads`]), and
+//!   what the user writes after it does not wait for them. The server has
+//!   them encrypted for as long as the message, which alone says where they
+//!   are and what opens them, so the receipt is for the message: the peer's
+//!   phone can get them later, or from this one over a channel. The server
+//!   lets go of them when nobody is to get them from there: a channel took
+//!   the message before it was posted, or the user took it back. A file that
+//!   the server does not take waits for a channel, and keeps no other
+//!   message waiting.
 //!
-//! Still to come: files through the server, and the block list on the server
-//! (C2 has no call for it yet).
+//! Still to come: the block list on the server (C2 has no call for it yet).
 
 mod calls;
 mod channels;
@@ -174,8 +183,10 @@ mod recalls;
 mod rooms;
 mod rotation;
 mod state;
+mod stopper;
 mod taking;
 mod tasks;
+mod uploads;
 
 use std::collections::BTreeMap;
 use std::future::{pending, ready};
@@ -198,8 +209,8 @@ use usir_types::signaling::IncomingSignal;
 use usir_types::transport::Connector;
 use usir_types::{
     AppLifecycle, Archive, Clock, CommunityRef, Connectivity, ConversationId, IdentityProvider, MasterKey,
-    MatrixGateway, MessageId, NetworkState, PushRules, Result, Rng, RoomId, RoomKeyId, Signaling, Timestamp, UserId,
-    UsirError,
+    MatrixGateway, MessageId, NetworkState, PushRules, Result, Rng, RoomId, RoomKeyId, Signaling, Timestamp, Uploads,
+    UserId, UsirError,
 };
 
 #[cfg(doc)]
@@ -248,6 +259,8 @@ pub struct Deps {
     pub identity: Arc<dyn IdentityProvider>,
     /// The local archive.
     pub archive: Arc<dyn Archive>,
+    /// Takes the files of messages from there to the homeserver.
+    pub uploads: Arc<dyn Uploads>,
     /// Time.
     pub clock: Arc<dyn Clock>,
     /// Random numbers.
@@ -265,6 +278,10 @@ pub struct Deps {
     /// messages, and `None` when there is no relay. Then "hide IP" cannot be
     /// turned on.
     pub relay_file_limit: Arc<dyn Fn() -> Option<u64> + Send + Sync>,
+    /// How large a file can be that the account's server keeps, in bytes, as
+    /// its `server_info` says; `None` when it does not say that, or nobody
+    /// has asked it yet.
+    pub server_file_limit: Arc<dyn Fn() -> Option<u64> + Send + Sync>,
     /// The values of the delivery protocol; how long the homeserver keeps
     /// messages is in its `server_info`.
     pub delivery: DeliveryConfig,
@@ -424,6 +441,7 @@ impl Engine {
         let runner = Runner {
             commands: received,
             settings: settings_changes(deps.archive.as_ref()).fuse(),
+            updates: message_updates(deps.archive.as_ref()).fuse(),
             items: deps.matrix.subscribe().fuse(),
             keys: deps.matrix.room_keys().fuse(),
             syncs: synced,
@@ -555,15 +573,17 @@ impl Engine {
     /// what makes them the message's ([`Mutation::PutFile`]), once it has its
     /// ID; that is one commit with the message.
     ///
-    /// The peer's phone gets them from the archive, whenever there is a
-    /// channel. They have to stay until it has them, so they bear a note
+    /// The peer's phone gets them from the archive when there is a channel;
+    /// otherwise they go to the server first, if the message may go there.
+    /// They have to stay until the peer has them, so they bear a note
     /// meanwhile, and the user's clearing leaves them.
     ///
     /// Fails as [`Engine::send`] does, with `USIR_CLIENT_INVALID_INPUT` when
     /// `files` and what the message says do not go together, and with
     /// [`codes::FILE_TOO_LARGE`] when the two phones reach each other only
-    /// through relays now, and those do not take a file that large. Whatever
-    /// it fails with, the files are the caller's to delete.
+    /// through relays now, and neither those nor the server, if the message
+    /// may go there, take a file that large. Whatever it fails with, the files
+    /// are the caller's to delete.
     pub async fn send_files(
         &self,
         chat: &ConversationId,
@@ -596,8 +616,9 @@ impl Engine {
 
     /// The user asks for the file of a message that the peer sent. It comes
     /// from the peer's phone as soon as there is a channel, goes on from where
-    /// it was when it broke off, and [`Engine::files`] says how it goes. Does
-    /// nothing for one that is here.
+    /// it was when it broke off, and [`Engine::files`] says how it goes. When
+    /// the archive has it from the server before that, it need not come any
+    /// more. Does nothing for one that is here.
     ///
     /// Fails with `USIR_CLIENT_NOT_FOUND` for anything but a message of the
     /// peer with a file.
@@ -775,6 +796,17 @@ fn settings_changes(archive: &dyn Archive) -> BoxStream<'static, ()> {
         .boxed()
 }
 
+/// The messages that change in the archive, or whose files do.
+fn message_updates(archive: &dyn Archive) -> BoxStream<'static, Vec<(ConversationId, MessageId)>> {
+    let updated = |change| match change {
+        ArchiveChange::MessageUpdated { conversation, id } => Some((conversation, id)),
+        _ => None,
+    };
+    let changes = archive.changes();
+    let messages = changes.map(move |changes| changes.into_iter().filter_map(updated).collect());
+    messages.filter(|messages: &Vec<_>| ready(!messages.is_empty())).boxed()
+}
+
 /// A step at work.
 type Job = BoxFuture<'static, Done>;
 
@@ -783,6 +815,7 @@ pub struct Runner {
     core: Core,
     commands: mpsc::UnboundedReceiver<Command>,
     settings: Fuse<BoxStream<'static, ()>>,
+    updates: Fuse<BoxStream<'static, Vec<(ConversationId, MessageId)>>>,
     items: Fuse<BoxStream<'static, SyncItem>>,
     keys: Fuse<BoxStream<'static, Vec<(RoomId, RoomKeyId)>>>,
     syncs: mpsc::UnboundedReceiver<oneshot::Sender<()>>,
@@ -807,6 +840,8 @@ enum Input {
     Signal(Box<IncomingSignal>),
     /// Something became of a file that was to come.
     File(News),
+    /// These messages changed in the archive, or their files.
+    Updated(Vec<(ConversationId, MessageId)>),
     /// Something happened to a channel, or a step that nobody waits for is
     /// over.
     Channel(Option<Happened>),
@@ -843,6 +878,7 @@ impl Runner {
                 Input::Keys(keys) => self.core.on_room_keys(keys),
                 Input::Signal(signal) => self.core.on_signal(*signal).await,
                 Input::File(news) => self.core.on_file(news),
+                Input::Updated(messages) => self.core.on_updated(messages).await,
                 Input::Channel(happened) => {
                     if let Some(happened) = happened {
                         self.core.on_channel(happened).await;
@@ -867,6 +903,7 @@ impl Runner {
             match self.next().await {
                 Input::Item(item) if !self.core.concerns(&item) => {}
                 Input::Channel(None) => {}
+                Input::Updated(messages) if !messages.iter().any(|key| self.core.has_want(key)) => {}
                 input => return input,
             }
         }
@@ -898,6 +935,7 @@ impl Runner {
             signal = self.signals.select_next_some() => Input::Signal(Box::new(signal)),
             // Before the end of the channel that it came on.
             news = self.files.select_next_some() => Input::File(news),
+            messages = self.updates.select_next_some() => Input::Updated(messages),
             happened = self.channels.select_next_some() => Input::Channel(happened),
             // After the items that the sync brought.
             saved = self.syncs.select_next_some() => Input::Synced(saved),
