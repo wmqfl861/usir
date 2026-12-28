@@ -177,7 +177,11 @@ async fn only_what_follows_from_nothing_is_the_operators() {
 #[tokio::test]
 async fn whoever_is_known_to_be_in_can_be_taken_out() {
     let c = Community::new("approval").await;
-    let (bob, carol) = (c.insider("bob").await, c.insider("carol").await);
+    let (bob, carol, dave) = (
+        c.insider("bob").await,
+        c.insider("carol").await,
+        c.insider("dave").await,
+    );
     bob.settle().await;
     let removed = c.by_service(&carol.id, None, json!({ "membership": "leave" }));
     let line = c.line("general", &carol, MemberChange::Removed);
@@ -188,6 +192,14 @@ async fn whoever_is_known_to_be_in_can_be_taken_out() {
     }
     let unknown = c.by_service(&user("nobody"), None, json!({ "membership": "leave" }));
     assert_eq!(lines(bob.engine.handle(&unknown).await.unwrap()), []);
+    // Nobody goes when a ban ends.
+    for (membership, change) in [("ban", Some(MemberChange::Banned)), ("leave", None)] {
+        c.clock.advance(Duration::from_secs(1));
+        let event = c.by_service(&dave.id, None, json!({ "membership": membership }));
+        let line = change.map(|change| c.line("general", &dave, change));
+        let updates = bob.engine.handle(&event).await.unwrap();
+        assert_eq!(lines(updates), Vec::from_iter(line), "{membership}");
+    }
 }
 
 /// The first chat that the account is in, or else the announcements.

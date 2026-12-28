@@ -380,8 +380,61 @@ async fn a_nickname_taken_away_leaves_nothing_to_do_after_coming_back() {
     alice.engine.join(c.here()).await.unwrap();
     c.reconcile_join(&alice.id);
     alice.settle().await;
+    alice.at_the_deadline(&c).await;
     assert_eq!(alice.engine.next_deadline(), None);
     assert_eq!(knobs.names_set(), 0);
+}
+
+/// A new phone has the community from the backup, but only the server knows
+/// how the account shows there. What the user changes before the phone has
+/// heard that counts in every room all the same.
+#[tokio::test]
+async fn a_nickname_that_a_new_phone_has_not_heard_of_can_be_changed() {
+    for nickname in [None, Some("新昵称")] {
+        let c = Community::new("open").await;
+        let (alice, _) = c.named_member("alice").await;
+        let backup = alice.backup().await;
+        alice.set_nickname(&c, Some(NICKNAME)).await.unwrap();
+        alice.at_the_deadline(&c).await;
+        assert_eq!(c.names_of(&alice.id).await, everywhere(NICKNAME));
+
+        let phone = alice.new_phone(&c, backup).await;
+        phone.set_nickname(&c, nickname).await.unwrap();
+        // It cannot tell the channels yet from other rooms.
+        phone.engine.tick().await.unwrap();
+        let shown = nickname.unwrap_or(GLOBAL);
+        assert_eq!(c.names_of(&alice.id).await, names(shown, NICKNAME));
+        phone.does_the_rest(&c).await;
+        assert_eq!(phone.nickname(&c).as_deref(), nickname);
+        assert_eq!(c.names_of(&alice.id).await, everywhere(shown));
+        assert_eq!(phone.engine.next_deadline(), None);
+    }
+}
+
+/// The phone that took the nickname away can be gone for good before every
+/// room shows that, or even the one before. The next one sees to the others.
+#[tokio::test]
+async fn the_next_phone_takes_the_nickname_out_of_the_other_rooms() {
+    let c = Community::new("open").await;
+    let (alice, knobs) = c.named_member("alice").await;
+    alice.set_nickname(&c, Some("旧昵称")).await.unwrap();
+    alice.at_the_deadline(&c).await;
+    // The space and one channel show the next one, and the network is gone.
+    knobs.names_until_offline.store(2, Ordering::SeqCst);
+    alice.set_nickname(&c, Some(NICKNAME)).await.unwrap();
+    alice.at_the_deadline(&c).await;
+    knobs.names_until_offline.store(1, Ordering::SeqCst);
+    alice.set_nickname(&c, None).await.unwrap();
+    let mut shown = names(GLOBAL, "旧昵称");
+    shown[2] = NICKNAME.to_owned();
+    assert_eq!(c.names_of(&alice.id).await, shown);
+
+    let (phone, knobs) = c.other_phone(&alice).await;
+    assert_eq!(phone.nickname(&c), None);
+    assert!(soon(phone.at_the_deadline(&c).await));
+    assert_eq!(c.names_of(&alice.id).await, everywhere(GLOBAL));
+    assert_eq!(knobs.names_set(), 4);
+    assert_eq!(phone.engine.next_deadline(), None);
 }
 
 /// Who took the nickname away and was out of the space for a moment, before
@@ -890,7 +943,10 @@ async fn the_rest_of_the_profile_stays() {
     alice.set_nickname(&c, Some(NICKNAME)).await.unwrap();
     alice.at_the_deadline(&c).await;
     let kept = alice.client.room_account_data(&c.space, events::PROFILE).await.unwrap();
-    let expected = json!({ "v": 2, "displayname": NICKNAME, "avatar_url": picture, "later": [1] });
+    let expected = json!({
+        "v": 2, "displayname": NICKNAME, "avatar_url": picture, "later": [1],
+        "former": [{ "displayname": "旧昵称" }],
+    });
     assert_eq!(kept, Some(expected));
     for room in [&c.space, c.room("files")] {
         let own = alice

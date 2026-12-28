@@ -43,6 +43,9 @@ pub(super) struct MemberList {
     /// Somebody has gone on without the whole list. The device asks for it
     /// after the next sync that finds or brings the room.
     is_missed: bool,
+    /// Somebody has read it since the app was opened, and goes by it and by
+    /// what the syncs tell.
+    is_read: bool,
     /// The positions of the member events that came with whole lists, or that
     /// it has from an earlier stay, the last one of each account. Like the
     /// SDK's store, it keeps an account that a later list leaves out.
@@ -56,6 +59,11 @@ impl MemberList {
     /// Whether a sync has told of the member event of `user` at `position`.
     pub(super) fn is_told(&self, user: &UserId, position: usize) -> bool {
         self.untold.get(user).is_none_or(|from| position >= *from)
+    }
+
+    /// The app ends, and with it whoever has read the list.
+    pub(super) fn is_put_down(&mut self) {
+        self.is_read = false;
     }
 
     /// The next sync brings the room as if the account had just come there.
@@ -138,7 +146,14 @@ impl Server {
     pub(super) fn introduce(&mut self, me: &(UserId, DeviceId), room: &RoomId, earlier: &[usize], given: &[usize]) {
         let there = &self.rooms[room];
         let mut named: BTreeSet<UserId> = there.heroes(&me.0, given).into_iter().collect();
-        named.extend(given.iter().map(|position| there.timeline[*position].sender.clone()));
+        for event in given.iter().map(|position| &there.timeline[*position]) {
+            named.insert(event.sender.clone());
+            let member = event
+                .state_key
+                .as_deref()
+                .filter(|_| event.event_type == "m.room.member");
+            named.extend(member.map(UserId::new));
+        }
         named.insert(me.0.clone());
         let end = there.timeline.len();
         let members = there
@@ -157,6 +172,9 @@ impl Server {
         });
         let earlier: Vec<(UserId, usize)> = earlier.collect();
         self.change_list(me, room, |list| {
+            // The room was here when the app ended, before anybody had stored
+            // that. Who came since the list was read, no sync says.
+            list.is_missed |= list.is_read;
             list.untold = untold;
             if list.since != came {
                 list.since = came;
@@ -289,6 +307,14 @@ impl Server {
             }
         });
         has_asked
+    }
+
+    /// Somebody reads the list that the device of `me` has of the members of
+    /// `room`.
+    pub(super) fn note_reader(&mut self, me: &(UserId, DeviceId), room: &RoomId) {
+        if self.is_brought(me, room) {
+            self.change_list(me, room, |list| list.is_read = true);
+        }
     }
 
     /// Something may be missing in the list that the device of `me` has of the
