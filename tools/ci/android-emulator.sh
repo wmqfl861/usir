@@ -25,7 +25,7 @@
 # Google's and is much the faster one with Android 7. $EMULATOR_MEMORY is the
 # memory of the phone in MB (default 4096): Android 7 does not start with so
 # much, and with 2048 it does. For Android 7, start also changes the adb of the
-# SDK, see install_from_file.
+# SDK, see install_from_file, and takes a coarser screen, see fewer_pixels.
 
 set -euo pipefail
 
@@ -84,6 +84,16 @@ ADB
   chmod +x "$ADB"
 }
 
+# The screen of the Pixel 6, with everything in the same place, on less than half
+# of its pixels: phones had no more when Android 7 was new. The tests of the
+# pages take a fifth less time. With all the pixels the system itself crashed
+# once, while it copied a picture of the whole screen.
+fewer_pixels() {
+  local config="$ANDROID_AVD_HOME/usir.avd/config.ini"
+  sed -i -E '/^(hw\.lcd\.(width|height|density) *=|skin\.)/d' "$config"
+  printf '%s\n' hw.lcd.width=720 hw.lcd.height=1600 hw.lcd.density=280 >>"$config"
+}
+
 fail() {
   echo "error: $1, the end of $LOG:" >&2
   tail -n 60 "$LOG" >&2 || true
@@ -123,7 +133,10 @@ start() {
   # Prints whether KVM is usable; the x86_64 image does not run without it.
   "$EMULATOR" -accel-check || true
   # The newer versions are called 37.0 and the like.
-  [ "${API%%.*}" -ge 26 ] || install_from_file
+  if [ "${API%%.*}" -lt 26 ]; then
+    install_from_file
+    fewer_pixels
+  fi
   "$ADB" start-server
   local camera=()
   if [ -n "${EMULATOR_POSTER:-}" ]; then
@@ -159,7 +172,8 @@ start() {
   # Holds what log and stop print at the end of a long run.
   on_device 60 logcat -G 16M || true
   on_device 60 logcat -b events -G 8M || true
-  echo "$SERIAL booted in about ${waited}s: Android $(on_device 60 getprop ro.build.version.release) (API $API)"
+  echo "$SERIAL booted in about ${waited}s: Android $(on_device 60 getprop ro.build.version.release) (API $API)," \
+    "$(on_device 60 wm size | sed 's/.*: //') pixels"
 }
 
 # Only members of the repository can download the files that a run keeps. Its log anybody reads.
