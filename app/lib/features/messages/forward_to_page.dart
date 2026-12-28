@@ -364,11 +364,7 @@ class _ForwardToPageState extends State<ForwardToPage> {
     final here = _here;
     if (here is AttachmentState_Gone) {
       return NoticeCard(
-        text: switch (_message.content) {
-          MessageContent_Image() => texts.conversationImageGone,
-          MessageContent_Voice() => texts.conversationVoiceGone,
-          _ => texts.conversationFileGone,
-        },
+        text: goneText(context, _message.content, inArchive: _host.inArchive),
       );
     }
     final failed = here is AttachmentState_Failed && !_fetch.running;

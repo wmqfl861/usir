@@ -560,6 +560,22 @@
   "@conversationFileGone": {
     "description": "Below the name of a file that nobody has any more."
   },
+  "conversationArchiveNoImage": "备份文件里没有这张图片",
+  "@conversationArchiveNoImage": {
+    "description": "In place of an image that a backup file does not have."
+  },
+  "conversationArchiveNoVoice": "备份文件里没有这条语音",
+  "@conversationArchiveNoVoice": {
+    "description": "On a voice message that a backup file does not have."
+  },
+  "conversationArchiveNoFile": "备份文件里没有这个文件",
+  "@conversationArchiveNoFile": {
+    "description": "Below the name of a file that a backup file does not have."
+  },
+  "conversationArchiveOnlySmall": "备份文件里只有这张小图",
+  "@conversationArchiveOnlySmall": {
+    "description": "Below the small version of an image, on the page that is there to show all of it."
+  },
   "conversationFileTooLarge": "{limit, select, none{文件太大了。} other{文件太大了，最大只能 {limit}。}}",
   "@conversationFileTooLarge": {
     "description": "Why a file did not go. The limit is none where the app does not know it.",

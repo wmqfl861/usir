@@ -398,6 +398,18 @@ class ConversationLocalizationsZh extends ConversationLocalizations {
   String get conversationFileGone => '文件已经不在了';
 
   @override
+  String get conversationArchiveNoImage => '备份文件里没有这张图片';
+
+  @override
+  String get conversationArchiveNoVoice => '备份文件里没有这条语音';
+
+  @override
+  String get conversationArchiveNoFile => '备份文件里没有这个文件';
+
+  @override
+  String get conversationArchiveOnlySmall => '备份文件里只有这张小图';
+
+  @override
   String conversationFileTooLarge(String limit) {
     String _temp0 = intl.Intl.selectLogic(limit, {
       'none': '文件太大了。',
