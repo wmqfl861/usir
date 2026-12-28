@@ -146,10 +146,20 @@ start() {
   for setting in window_animation_scale transition_animation_scale animator_duration_scale; do
     on_device 60 settings put global "$setting" 0
   done
+  # Android ends an app that hangs or crashes at once, without a window about
+  # it. Nobody taps on that window here, and it covers the app that a test
+  # looks at: the system UI itself hangs at times when it has just started.
+  # Android 7 does not know this setting.
+  on_device 60 settings put global hide_error_dialogs 1
+  # Holds what stop prints at the end of a long run.
+  on_device 60 logcat -b events -G 8M || true
   echo "$SERIAL booted in about ${waited}s: Android $(on_device 60 getprop ro.build.version.release) (API $API)"
 }
 
+# Prints which apps hung or crashed since the start, a line each.
 stop() {
+  echo "hung (am_anr) or crashed (am_crash) meanwhile:"
+  on_device 30 logcat -b events -d -v time -s am_anr:V am_crash:V | grep -v '^-' | cut -c1-300 || true
   "$ADB" -s "$SERIAL" emu kill >/dev/null 2>&1 || true
 }
 
