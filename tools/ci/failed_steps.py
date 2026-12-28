@@ -208,7 +208,7 @@ def main(argv: list[str] | None = None) -> int:
     jobs = json.loads(ask(f"{actions}/runs/{run[2]}/jobs?per_page=100"))["jobs"]
     # How that one went is all that counts, once it has a machine.
     again = {job["name"].removesuffix(AGAIN) for job in jobs if job["name"].endswith(AGAIN) and job["runner_id"]}
-    jobs = [job for job in jobs if job["runner_id"] or job["name"] not in again]
+    jobs = [job for job in jobs if job["name"] not in again or job["runner_id"]]
     jobs = [job for job in jobs if job["name"] != SUMMARY and about(job)]
     print("\n".join(line for job in jobs if (line := about(job))) or "没有失败的步骤")
     if args.log or args.phone:
