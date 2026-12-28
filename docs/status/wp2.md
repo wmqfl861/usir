@@ -14,6 +14,7 @@
 - 文件到期的检查、旧消息的清除也在这台服务器上量过，都只要几秒，不用改。
 - 测试：`tests/community/test_reconciler.py::test_a_look_at_every_community_leaves_synapse_time_for_its_users`。测量是 `scale.py many`。
 - 顺带的两件：`tests/e2e/wp2/test_recovery.py` 的一个测试，最后两边都再说一句话；需求追踪表的 R05-14 补上服务器备份的测试。
+- App 现在写明一个文件最大多大（WP8 的 #1373）。运营者把 `media.max_file_bytes` 调得比 Synapse 的 `max_upload_size` 还大时，按 Synapse 的算，`server_info` 和声明文件时说的是同一个传得上去的数。
 
 第三十四批（第四阶段）：服务器从备份恢复以后，有三种情形没有补上。把每晚的测试连着跑一遍时查到，从第 11 版起就有。
 
