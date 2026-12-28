@@ -24,14 +24,28 @@ Future<void> pumpUntilFound(
   _failFor(tester, finder);
 }
 
+/// Pumps frames until [finder] finds nothing any more. The core library tells
+/// each widget of a change on its own, so what goes with it may still be there
+/// for a frame when what comes with it is on the screen.
+Future<void> pumpUntilGone(WidgetTester tester, Finder finder) async {
+  if (await _until(tester, () => finder.evaluate().isEmpty)) return;
+  expect(finder, findsNothing);
+}
+
 Future<bool> _comes(
   WidgetTester tester,
   Finder finder, {
   required int attempts,
+}) => _until(tester, () => finder.evaluate().isNotEmpty, attempts: attempts);
+
+Future<bool> _until(
+  WidgetTester tester,
+  bool Function() isSo, {
+  int attempts = 500,
 }) async {
   for (var i = 0; i < attempts; i++) {
     await tester.pump();
-    if (finder.evaluate().isNotEmpty) return true;
+    if (isSo()) return true;
     await tester.runAsync(
       () => Future<void>.delayed(const Duration(milliseconds: 20)),
     );
