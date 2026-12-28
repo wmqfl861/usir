@@ -324,7 +324,7 @@ abstract class ConversationLocalizations {
   /// Below an encrypted message that the operator of the community's server deleted there. Phones that have it keep it.
   ///
   /// In zh, this message translates to:
-  /// **'服务器运营者删除了这条消息，这部手机上还留着'**
+  /// **'服务器运营者删除了这条消息，这台手机上还留着'**
   String get conversationDeletedStillHere;
 
   /// Button below conversationDeletedStillHere, for a message of the user: opens the page that says why the operator deleted it.

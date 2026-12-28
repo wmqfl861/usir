@@ -550,7 +550,7 @@ void main() {
       // The phone keeps what is encrypted, and says so once for each.
       expect(find.text('低价出装备'), findsOneWidget);
       expect(find.text('收款码在这里'), findsOneWidget);
-      expect(find.textContaining('这部手机上还留着'), findsNWidgets(2));
+      expect(find.textContaining('这台手机上还留着'), findsNWidgets(2));
       await _tap(tester, key('message.why'));
       expect(asked, ['own', 'mine']);
     });
