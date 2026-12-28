@@ -16,7 +16,7 @@
 | `fonts/golden_font.py` | App 截图测试用的字体：从固定版本和校验值的 Ubuntu 软件包 fonts-noto-cjk 取出 Noto Sans CJK SC，做出子集（`app/test/fonts/`），检查提交的字体与之一致、文案里的字都在字体里 |
 | `ci/owners.py` | `OWNERS.yaml` 的校验（`validate`）、查归属（`who <路径>`）和 PR 的归属检查（`check`） |
 | `ci/changes.py` | 按 `ci/pipelines.yaml` 决定一次改动要跑哪几条流水线；`--paths` 读路径清单，`--list` 逐行输出，给 `check.sh` 用 |
-| `ci/failed_steps.py` | GitHub 上的一次运行里哪几步没过：给运行的编号或网址。加 `--log` 还说为什么：每一步看着像出错的几行和最后几行，Flutter 的测试连同它说的原因，不用自己翻十万行的日志。每晚的测试和手机编译没过时，issue 里的清单也是它写的 |
+| `ci/failed_steps.py` | GitHub 上的一次运行里哪几步没过：给运行的编号或网址。加 `--log` 还说为什么：每一步看着像出错的几行和最后几行，Flutter 的测试连同它说的原因，不用自己翻十万行的日志。手机上的测试没过时，加 `--phone` 看手机自己的日志里没过之前那一分多钟。每晚的测试和手机编译没过时，issue 里的清单也是它写的 |
 | `ci/spdx.py` | 检查源文件开头的 SPDX 许可标识 |
 | `ci/doc_links.py` | 文档之间的链接指到的文件和标题都要在，用“文件::测试名”写的测试也要在（只讲过去的进度页和验证报告不查测试名）；别的网站的链接不查，官网的页面（`web/site/content/`）由官网自己的测试查 |
 | `ci/doc_tables.py` | 文档里的表格在 GitHub 上看得全：每一行都在表格里（空行会把表格断开），格子不比表头多（多出来的不显示，多半是文字里的竖线没有写成 `\|`） |
@@ -29,7 +29,8 @@
 | `ci/cargo_test.py` | 和 `cargo test` 一样，但是几个测试程序同时跑；连开发服务器的测试用它，`cd core && ../tools/ci/cargo_test.py 2 --workspace --features usir-matrix/devserver --test devserver` |
 | `ci/app_requests.py` | App 有没有告诉服务器用户读到哪里、正在输入、是不是在线（R08-18、R07-18）：看开发环境里两台服务器的日志，核心库和整个 App 的测试跑完以后，里面有它们发过的几千个请求。看的是真的发出去了什么，Matrix SDK 自己发的也算 |
 | `ci/prune_cargo_target.py` | CI 存 Rust 的编译结果之前，清掉以后用不上的：我们自己的代码，锁文件里已经没有的旧版本；再说出这次有没有编了缓存里没有的库，有才存 |
-| `ci/android-emulator.sh` | CI 在 Linux 运行器上开 KVM，启动和关闭无界面的 Android 模拟器；关之前列出这段时间里谁卡住过、谁闪退过 |
+| `ci/android-emulator.sh` | CI 在 Linux 运行器上开 KVM，启动和关闭无界面的 Android 模拟器；关之前列出这段时间里谁卡住过、谁闪退过；有测试没过时（`log`）印出模拟器最后说了什么、手机的日志里和 App 有关的几千行 |
+| `ci/phone_log.py` | 从安卓手机的日志里挑出和 App 有关的：App 的进程自己写的、别人写到它名字的、谁崩溃了。25 分钟的测试有九万多行，挑完剩几千行 |
 | `ci/maven-mirror.init.gradle` | CI 里的 Gradle 先向谷歌的镜像要 Maven Central 上的库；工作流把它放进 `~/.gradle/init.d/` |
 | `ci/gradle-dependencies.sh` | Gradle 往两种安卓安装包里各放哪些库、哪一版，写成它自己打印的那种树，给 `ci/app_licenses.py` 和 `ci/advisories.py` 读 |
 | `ci/gradle-downloads.sh` | CI 存 Gradle 下载的库之前，说出这次有没有下载缓存里没有的，有才存；再去掉不该存的锁和压缩包 |
