@@ -139,6 +139,7 @@ class MeasurementLog {
         'model': phone.model,
         'system': phone.system,
         'kernel': phone.kernel,
+        'key_in_hardware': ?phone.keyInHardware,
       });
 }
 

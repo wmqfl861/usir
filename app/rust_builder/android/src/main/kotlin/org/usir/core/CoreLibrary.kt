@@ -32,6 +32,12 @@ object CoreLibrary {
      */
     fun dataDirectory(context: Context): File = File(context.noBackupFilesDir, "core").apply { mkdirs() }
 
+    /**
+     * Whether the phone's secure hardware keeps the key of the library's secrets, as the system
+     * says. That can take the hardware a moment, so not on the main thread.
+     */
+    fun isKeyInHardware(context: Context): Boolean = SecretFiles.isKeyInHardware(context)
+
     /** `core/usir-platform/src/android.rs`. */
     @JvmStatic
     private external fun setUp(context: Context)

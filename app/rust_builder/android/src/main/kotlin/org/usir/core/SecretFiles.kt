@@ -7,6 +7,7 @@ import android.content.Context
 import android.os.Build
 import android.security.KeyStoreException
 import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyInfo
 import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
 import android.security.keystore.UserNotAuthenticatedException
@@ -23,6 +24,7 @@ import javax.crypto.AEADBadTagException
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
+import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.GCMParameterSpec
 
 /**
@@ -40,7 +42,7 @@ import javax.crypto.spec.GCMParameterSpec
  * After a restart no file can be read before the user has unlocked the phone
  * for the first time.
  */
-@Suppress("unused") // Only Rust calls it.
+@Suppress("unused") // Rust calls it.
 internal object SecretFiles {
     private const val LOCKED = "USIR_SECRET_STORE_LOCKED"
     private const val LOST = "USIR_SECRET_STORE_LOST"
@@ -125,6 +127,22 @@ internal object SecretFiles {
         val file = file(context, name)
         ifThere { Os.remove(file.path) } ?: return
         sync(file.parentFile!!)
+    }
+
+    /**
+     * Whether the secure hardware keeps the key of the files, as the system says. A phone without
+     * such hardware keeps it in software. Makes the key if there is none yet.
+     */
+    @Synchronized
+    fun isKeyInHardware(context: Context): Boolean {
+        val access = Access.AFTER_FIRST_UNLOCK
+        return keyWork(context, access) {
+            val key = key(access) ?: newKey(access.key, isStrict = false)
+            val about = SecretKeyFactory.getInstance(key.algorithm, KEYSTORE).getKeySpec(key, KeyInfo::class.java)
+            // What takes its place is only there from Android 12 on.
+            @Suppress("DEPRECATION")
+            (about as KeyInfo).isInsideSecureHardware
+        }
     }
 
     /** Names are the core library's and may hold anything, so a file is called by the hash of its name. */

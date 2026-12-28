@@ -7,7 +7,9 @@
 //
 //   flutter test integration_test/measure_test.dart -d <device>
 
-import 'package:flutter/widgets.dart' show Key;
+import 'dart:io';
+
+import 'package:flutter/widgets.dart' show Key, debugPrint;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:usir_app/core_api/generated/api/diagnostics.dart';
@@ -30,6 +32,9 @@ void main() {
     const phone = Phone();
     final model = await phone.model();
     expect([model.model, model.system, model.kernel], everyElement(isNotEmpty));
+    // An emulator can say either.
+    expect(model.keyInHardware, Platform.isAndroid ? isNotNull : isNull);
+    debugPrint('the key is in hardware: ${model.keyInHardware}');
     final sinceStart = await phone.sinceStart();
     expect(sinceStart, greaterThan(Duration.zero));
     expect(sinceStart, lessThan(const Duration(hours: 1)));

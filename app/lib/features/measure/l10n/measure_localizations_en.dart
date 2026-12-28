@@ -79,6 +79,15 @@ class MeasureLocalizationsEn extends MeasureLocalizations {
   String get measureKernel => 'Kernel';
 
   @override
+  String get measureKey => 'Key kept in';
+
+  @override
+  String get measureKeyInHardware => 'Secure hardware';
+
+  @override
+  String get measureKeyInSoftware => 'Software of the system';
+
+  @override
   String get measureServer => 'Server address';
 
   @override

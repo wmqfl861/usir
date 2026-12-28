@@ -225,7 +225,7 @@ App 的页面要用的手机功能，接口是 `app/lib/shell/system_services.da
 | --- | --- | --- |
 | App 在后台或被系统结束后仍能收到提醒；网关收到的内容里没有正文和未读数 | 安卓的三条路在模拟器上都收得到；从登记到网关的替身，`core/usir-notify/tests/devserver.rs` 核对送出去的内容 | 苹果的开发者账号；国内各牌子的安卓手机 |
 | iOS 通知扩展的内存低于上限；失败时退回通用提醒；App 和扩展同时读写不损坏 | 模拟器上最多 21.3 MB，上限约 24 MB；后两样有测试（ADR 0023） | 真的 iPhone 上量一次 |
-| 数据库密钥只在安全硬件里，不经过 Dart，不出现在日志和备份里 | 核心库直接交给手机系统存取，C1 里没有它；安卓的备份在模拟器上核对过 | 真手机上看密钥确实在硬件里；用电脑备份一次 iPhone |
+| 数据库密钥只在安全硬件里，不经过 Dart，不出现在日志和备份里 | 核心库直接交给手机系统存取，C1 里没有它；安卓的备份在模拟器上核对过；测量 App 的第一页和交出来的结果里写着密钥是不是在安全硬件里（`key_in_hardware`） | 测试者各自的安卓手机上交出来的结果；用电脑备份一次 iPhone |
 | 图标上的未读数和 App 里的一致 | 数得对，两个平台的模拟器上核对过（ADR 0037） | 华为、荣耀、vivo、小米、三星的手机 |
 | 没有谷歌服务的安卓用 UnifiedPush，或者 App 自己保持连接，说明局限 | 在模拟器上试过，页面上写明了 | 测试服务器上的转发网关；国内的手机 |
 | 安卓和 iOS 的云备份都不包含 App 的数据 | 安卓：`tests/e2e/wp9/android_backup.sh`，云备份和换机都试 | 真的 iPhone |
@@ -237,7 +237,7 @@ App 的页面要用的手机功能，接口是 `app/lib/shell/system_services.da
 
 ## 没有解决的问题
 
-- 要在真机上才能核对的，等有了测试用的手机一起走查：Android 上那把密钥确实在安全硬件里；各厂商手机的换机工具不带走 App 的数据；用电脑备份一次 iPhone，备份里没有 App 的数据；iPhone 卸载再装，原来的密钥不在了；Android 7 的手机连得上用 Let's Encrypt 证书的服务器。
+- 要在真机上才能核对的，等有了测试用的手机一起走查：Android 上那把密钥确实在安全硬件里（看测量 App 的结果）；各厂商手机的换机工具不带走 App 的数据；用电脑备份一次 iPhone，备份里没有 App 的数据；iPhone 卸载再装，原来的密钥不在了；Android 7 的手机连得上用 Let's Encrypt 证书的服务器。
 - Android 的编译工具 AGP 10 [去掉了 `applicationVariants`](https://developer.android.com/build/releases/gradle-plugin-roadmap)，什么时候出来还没有定。cargokit 的 Gradle 插件用着它，升级之前要改用 `androidComponents`，再去掉 `app/android/gradle.properties` 里 `android.newDsl` 和 `android.builtInKotlin` 两行。
 
 ## 正在等什么
