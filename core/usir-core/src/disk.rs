@@ -33,6 +33,27 @@ pub(crate) async fn blocking<T: Send + 'static>(
     }
 }
 
+/// How many bytes the files in `dir` have, with those in the directories in
+/// there. What goes while this counts does not count.
+pub(crate) fn bytes_in(dir: &Path) -> io::Result<u64> {
+    let entries = unless_gone(fs::read_dir(dir))?.into_iter().flatten();
+    let bytes = entries.map(|entry| {
+        let entry = entry?;
+        match unless_gone(entry.metadata())? {
+            Some(found) if found.is_dir() => bytes_in(&entry.path()),
+            found => Ok(found.map_or(0, |file| file.len())),
+        }
+    });
+    bytes.sum()
+}
+
+fn unless_gone<T>(found: io::Result<T>) -> io::Result<Option<T>> {
+    match found {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        found => found.map(Some),
+    }
+}
+
 /// Puts `bytes` in the place of the file at `path`. After a power cut there is
 /// the old file or the new one, and after this has succeeded always the new
 /// one. Meanwhile a file beside it has the same name with the ending `new`.
@@ -115,6 +136,20 @@ impl Drop for NewFile {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn all_files_in_a_directory_count() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(bytes_in(dir.path()).unwrap(), 0);
+        let inside = dir.path().join("1").join("2");
+        fs::create_dir_all(&inside).unwrap();
+        fs::write(dir.path().join("a"), [0; 10]).unwrap();
+        fs::write(inside.join("b"), [0; 5]).unwrap();
+        fs::write(inside.join("c"), []).unwrap();
+        assert_eq!(bytes_in(dir.path()).unwrap(), 15);
+        assert_eq!(bytes_in(&dir.path().join("missing")).unwrap(), 0);
+        assert!(bytes_in(&dir.path().join("a")).is_err(), "that is a file");
+    }
 
     #[test]
     fn a_file_that_was_not_written_whole_does_not_stay() {

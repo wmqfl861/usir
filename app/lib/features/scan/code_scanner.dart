@@ -53,9 +53,14 @@ class CodeScanner extends StatefulWidget {
 }
 
 class _CodeScannerState extends State<CodeScanner> {
+  /// The scanners that are to be seen, the latest last. There are two while
+  /// one page slides over another one or away from it, and the phone has only
+  /// one camera: the other one waits until the first has let go of it.
+  static final List<_CodeScannerState> _line = [];
+
   SystemServices? _system;
 
-  /// The camera, while the page is to be seen.
+  /// The camera, while the page is to be seen and it is the turn of this one.
   CodeCamera? _camera;
   StreamSubscription<String>? _codes;
 
@@ -76,10 +81,11 @@ class _CodeScannerState extends State<CodeScanner> {
     // Pages that another one covers do not animate; nor do they need the
     // camera.
     final seen = TickerMode.valuesOf(context).enabled;
-    if (seen && _camera == null) {
-      _open();
-    } else if (!seen && _camera != null) {
-      _close();
+    if (seen && !_line.contains(this)) {
+      _line.add(this);
+      if (_line.length == 1) _open();
+    } else if (!seen) {
+      _leave();
     }
     _lookOrRest();
   }
@@ -93,8 +99,26 @@ class _CodeScannerState extends State<CodeScanner> {
   @override
   void dispose() {
     _forget?.cancel();
-    _close();
+    _leave();
     super.dispose();
+  }
+
+  /// This one is not to be seen any more. Who waits for the camera gets it.
+  void _leave() {
+    _line.remove(this);
+    if (_camera == null) return;
+    _close();
+    // Not at once: this runs while pages are built.
+    scheduleMicrotask(_passOn);
+  }
+
+  static void _passOn() {
+    if (_line.isEmpty || _line.any((scanner) => scanner._camera != null)) {
+      return;
+    }
+    _line.last
+      ..setState(_line.last._open)
+      .._lookOrRest();
   }
 
   void _open() {
@@ -244,7 +268,7 @@ class _Space extends StatelessWidget {
 /// The body of a page that scans codes: the picture of the camera, and below
 /// it what the page has to say. Long texts scroll there instead of pushing
 /// out the picture.
-class ScannerBody extends StatelessWidget {
+class ScannerBody extends StatefulWidget {
   const ScannerBody({super.key, required this.scanner, required this.below});
 
   /// The picture.
@@ -252,6 +276,16 @@ class ScannerBody extends StatelessWidget {
 
   /// What to scan, and what else there is to do.
   final Widget below;
+
+  @override
+  State<ScannerBody> createState() => _ScannerBodyState();
+}
+
+class _ScannerBodyState extends State<ScannerBody> {
+  /// The picture goes to another place when the user turns the phone or
+  /// changes the size of its texts. A new one would open the camera before the
+  /// old one has closed it, and get no picture.
+  final _picture = GlobalKey();
 
   @override
   Widget build(BuildContext context) {
@@ -262,13 +296,14 @@ class ScannerBody extends StatelessWidget {
         Gaps.l,
         Gaps.l + MediaQuery.paddingOf(context).bottom,
       ),
-      child: below,
+      child: widget.below,
     );
     // The text below keeps clear of the phone's buttons, not the picture.
     final scanner = MediaQuery.removePadding(
+      key: _picture,
       context: context,
       removeBottom: true,
-      child: this.scanner,
+      child: widget.scanner,
     );
     if (TextSizes.areLarge(context)) {
       // Half a page has room for a few words only, so all of it scrolls.

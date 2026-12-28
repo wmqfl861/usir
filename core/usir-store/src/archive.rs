@@ -11,6 +11,7 @@
 
 mod contents;
 mod files;
+mod space;
 
 use std::fs;
 use std::io;
@@ -138,6 +139,8 @@ impl SqlArchive {
         let files = Workers::start("archive-files", 1, || Ok(())).await?;
         let contents = Contents::new(&config.dir, files.clone());
         contents.sweep(&readers);
+        // What an earlier run did not get to.
+        space::give_back(&writer);
         let writing = Writing {
             writer,
             _files: files,
@@ -338,17 +341,22 @@ fn file_error(step: &str, err: &io::Error) -> UsirError {
 #[async_trait]
 impl Archive for SqlArchive {
     async fn commit(&self, mutations: Vec<Mutation>) -> Result<Vec<ArchiveChange>> {
-        self.commits()?
-            .run(move |tx, moves, changes| {
-                for mutation in &mutations {
-                    mutation.check()?;
-                }
-                for mutation in mutations {
-                    apply(tx, mutation, moves, changes)?;
-                }
-                Ok(changes.clone())
-            })
-            .await
+        let commits = self.commits()?;
+        let frees_much = mutations.iter().any(|m| matches!(m, Mutation::DeleteConversation(_)));
+        let commit = commits.run(move |tx, moves, changes| {
+            for mutation in &mutations {
+                mutation.check()?;
+            }
+            for mutation in mutations {
+                apply(tx, mutation, moves, changes)?;
+            }
+            Ok(changes.clone())
+        });
+        let changes = commit.await?;
+        if frees_much {
+            space::give_back(&commits.writer);
+        }
+        Ok(changes)
     }
 
     async fn conversation(&self, id: &ConversationId) -> Result<Option<ConversationRecord>> {
@@ -547,7 +555,9 @@ impl Archive for SqlArchive {
     }
 
     async fn file_space(&self) -> Result<Vec<FileSpace>> {
-        self.read(|tx| files::space(tx)).await
+        let contents = self.contents.clone();
+        self.read(move |tx| files::space(tx, |id| contents.written_bytes(id)))
+            .await
     }
 
     async fn copied_bytes(&self) -> Result<u64> {

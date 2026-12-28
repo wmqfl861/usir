@@ -40,6 +40,7 @@ mod set_up;
 mod settings;
 mod signals;
 mod standing;
+mod storage;
 mod syncing;
 #[cfg(test)]
 mod tests;
@@ -76,6 +77,7 @@ use self::security::Found;
 pub use self::security::{Encryption, Security};
 pub use self::settings::{AccountSetting, AccountSettings, NotificationContent, Settings};
 use self::signals::{Session, Signals, Stand};
+pub use self::storage::{ConversationUse, MakingRoom, StorageUse};
 use self::syncing::Course;
 use crate::account::Account;
 use crate::host::Host;

@@ -31139,10 +31139,12 @@ class SettingsApiImpl extends RustOpaque implements SettingsApi {
 
   /// Deletes the pictures and videos (`pictures`) and the other files
   /// (`files`) of these conversations from this phone. The messages stay
-  /// and say that the file was cleared. The app asks first and says that
-  /// only what the server still keeps can be fetched again: what went
-  /// from phone to phone is gone. The progress counts files; `stage` is
-  /// `files`.
+  /// and say that the file was cleared. Files that the core library still
+  /// has to do something with stay, such as a picture that is being sent.
+  /// The app asks first and says that only what the server still keeps can
+  /// be fetched again: what went from phone to phone is gone. The progress
+  /// counts files; `stage` is `files`. Cancelled, it stops between two
+  /// conversations, or between the pictures and the files of one.
   Future<TaskHandle> clearFiles({
     required List<String> conversationIds,
     required bool pictures,
@@ -31262,7 +31264,7 @@ class SettingsApiImpl extends RustOpaque implements SettingsApi {
       RustLib.instance.api.crateApiSettingsSettingsApiSettings(that: this);
 
   /// What takes up space on this phone. Can take seconds when there is a
-  /// lot.
+  /// lot. Fails with `USIR_CLIENT_NO_SESSION` when there is no account.
   Future<StorageUse> storageUse() =>
       RustLib.instance.api.crateApiSettingsSettingsApiStorageUse(that: this);
 }

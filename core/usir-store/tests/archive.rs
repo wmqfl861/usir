@@ -6,11 +6,14 @@
 
 mod common;
 
+use std::fs;
 use std::sync::Arc;
 
 use async_trait::async_trait;
 use common::{TestArchive, conversation, message};
 use futures::StreamExt;
+use serde_json::Value;
+use usir_store::SqlArchive;
 use usir_testkit::archive::conformance::ArchiveHarness;
 use usir_testkit::block_on;
 use usir_types::archive::{ArchiveChange, Mutation, Window, codes};
@@ -245,5 +248,75 @@ fn reads_do_not_wait_for_a_long_write() {
         writing.await.unwrap().unwrap();
         assert!(reads > 10, "{reads} reads during the write");
         assert_eq!(archive.conversations().await.unwrap(), [conversation("c", 6)]);
+    });
+}
+
+/// A conversation of some 12 MB, and what its messages say.
+async fn write_a_long_one(archive: &SqlArchive, id: &str) -> Vec<Value> {
+    let texts = (0..1000).map(|n| format!("{n} {}", "x".repeat(12_000)));
+    let messages: Vec<_> = texts
+        .enumerate()
+        .map(|(n, text)| message(id, &format!("m{n}"), n as i64, &text))
+        .collect();
+    let contents = messages.iter().map(|message| message.content.clone()).collect();
+    let begin = Mutation::PutConversation(conversation(id, 0));
+    let mutations = [begin]
+        .into_iter()
+        .chain(messages.into_iter().map(Mutation::InsertMessage));
+    archive.commit(mutations.collect()).await.unwrap();
+    contents
+}
+
+/// What was deleted does not take space for ever. It goes in steps, and an app
+/// that was closed in between goes on the next time.
+#[test]
+fn what_a_deleted_conversation_took_goes_back_to_the_phone() {
+    let megabytes = |place: &TestArchive| fs::metadata(place.file()).unwrap().len() >> 20;
+    let delete = |id: &str| vec![Mutation::DeleteConversation(ConversationId::new(id))];
+    let shrinks_to = async |archive: &SqlArchive, place: &TestArchive, most: u64| {
+        for _ in 0..100 {
+            // After each step.
+            archive.settle().await.unwrap();
+            if megabytes(place) <= most {
+                return;
+            }
+        }
+        panic!("it takes {} MB, not {most}", megabytes(place));
+    };
+    block_on(async {
+        let place = TestArchive::new();
+        let archive = place.open().await.unwrap();
+        write_a_long_one(&archive, "a").await;
+        write_a_long_one(&archive, "b").await;
+        let stays = write_a_long_one(&archive, "c").await;
+        archive.settle().await.unwrap();
+        assert!(megabytes(&place) >= 36, "{}", megabytes(&place));
+
+        archive.commit(delete("a")).await.unwrap();
+        shrinks_to(&archive, &place, 26).await;
+
+        archive.commit(delete("b")).await.unwrap();
+        drop(archive);
+        assert!(megabytes(&place) > 13, "all of it went at once");
+        let archive = place.open().await.unwrap();
+        shrinks_to(&archive, &place, 13).await;
+
+        let latest = Window::Latest { limit: 2000 };
+        let left = archive.messages(&ConversationId::new("c"), latest).await.unwrap();
+        let contents: Vec<_> = left.into_iter().map(|message| message.content).collect();
+        assert!(contents == stays);
+        assert_eq!(archive.conversations().await.unwrap().len(), 1);
+
+        // The next messages take the place of a short one.
+        let short = message("d", "m1", 1, &"x".repeat(1 << 20));
+        let put = Mutation::PutConversation(conversation("d", 1));
+        archive.commit(vec![put, Mutation::InsertMessage(short)]).await.unwrap();
+        archive.settle().await.unwrap();
+        let before = megabytes(&place);
+        archive.commit(delete("d")).await.unwrap();
+        for _ in 0..3 {
+            archive.settle().await.unwrap();
+        }
+        assert_eq!(megabytes(&place), before);
     });
 }
