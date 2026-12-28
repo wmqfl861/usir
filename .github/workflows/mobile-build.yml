@@ -28,6 +28,7 @@
 #            Xcode's iOS version (tools/ci/ios_simulator.py). With the
 #            packages: how the phone tells of messages while the app is open,
 #            in the background and not running (tests/e2e/wp9/ios_notice.sh),
+#            what a phone keeps of the app that is gone (ios_storage.sh there),
 #            the package for simulators, an unsigned archive with a check of
 #            what it has and asks for (app/ios/check_release.py), and the
 #            license check of its Swift packages. GitHub is short of these
@@ -374,6 +375,12 @@ jobs:
         run: |
           unset OPENSSL_DIR OPENSSL_LIB_DIR OPENSSL_INCLUDE_DIR
           tests/e2e/wp9/ios_notice.sh "$SIMULATOR"
+      - name: what the simulator keeps of the app
+        if: env.PACKAGES == 'true'
+        timeout-minutes: 30
+        run: |
+          unset OPENSSL_DIR OPENSSL_LIB_DIR OPENSSL_INCLUDE_DIR
+          tests/e2e/wp9/ios_storage.sh "$SIMULATOR"
       - name: test logs
         if: always()
         run: tools/ci/device-test-log.sh "${{ job.status }}" "$RUNNER_TEMP/selfcheck.log" "$RUNNER_TEMP/smoke.log" "$RUNNER_TEMP/system.log"
