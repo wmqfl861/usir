@@ -178,17 +178,21 @@ jobs:
         timeout-minutes: 15
         run: tests/e2e/wp9/android_notice.sh emulator-5554
       - name: measuring app on the emulator
+        if: ${{ !cancelled() }}
         timeout-minutes: 30
         working-directory: app
         run: ../tools/ci/device-test.sh emulator-5554 integration_test/measure_test.dart "$RUNNER_TEMP/measure.log"
       - name: what the phone does for the pages
+        if: ${{ !cancelled() }}
         timeout-minutes: 45
         run: tests/e2e/wp9/android_system.sh emulator-5554 "$RUNNER_TEMP/system.log"
       # The last two on the emulator: they add certificate authorities.
       - name: HTTPS test on the emulator
+        if: ${{ !cancelled() }}
         timeout-minutes: 45
         run: tests/e2e/wp9/android_https.sh emulator-5554 "$RUNNER_TEMP/https.log"
       - name: update from the website on the emulator
+        if: ${{ !cancelled() }}
         # Builds the app twice, as the version before and the one after.
         timeout-minutes: 30
         run: tests/e2e/wp9/android_update.sh emulator-5554
