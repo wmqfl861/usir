@@ -1,5 +1,5 @@
 #include "Generated.xcconfig"
 
-// The core library is only there for Apple silicon (app/rust_builder/ios/).
+// The core library is only there for Apple silicon (app/ios/UsirCore/).
 // After the include: Flutter's file excludes only i386.
 EXCLUDED_ARCHS[sdk=iphonesimulator*] = i386 x86_64

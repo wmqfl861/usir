@@ -12,10 +12,11 @@
 | `gen_ffi.sh` | 用 flutter_rust_bridge 2.13.0 从 `core/usir-ffi/src/api/` 生成 C1 的绑定：`core/usir-ffi/src/frb_generated.rs` 和 `app/lib/core_api/generated/`，补上许可标识并格式化 |
 | `gen_l10n.sh` | 按功能目录生成 App 的文案类：`app/lib/features/<功能>/l10n/` 里的中文和英文 ARB 文件，各生成一个 `<功能>Localizations` |
 | `ci/app_checks.py` | App 的三项检查：`ffi-calls` 确认生成的 Dart 只在 Mock 拦得住的地方调用核心库，`l10n` 确认每个功能的中英文文案条目和占位符一致，`host-core` 确认要用核心库的测试都在 `app/test/host_core/`，CI 只在那里找它们 |
-| `ci/app_licenses.py` | App 第三方依赖的许可证：`dart` 读 pub 缓存里的许可证全文，`pods` 和 `gradle` 对照 `app/licenses/` 的名单；GPL、LGPL、AGPL 和认不出的都失败。名单里 `closed` 一格的库是闭源的，只有商店版可以有（`gradle --store`），官网版里有了就失败 |
+| `ci/app_licenses.py` | App 第三方依赖的许可证：`dart` 读 pub 缓存里的许可证全文，`swift` 和 `gradle` 对照 `app/licenses/` 的名单；GPL、LGPL、AGPL 和认不出的都失败。名单里 `closed` 一格的库是闭源的，只有商店版可以有（`gradle --store`），官网版里有了就失败 |
 | `fonts/golden_font.py` | App 截图测试用的字体：从固定版本和校验值的 Ubuntu 软件包 fonts-noto-cjk 取出 Noto Sans CJK SC，做出子集（`app/test/fonts/`），检查提交的字体与之一致、文案里的字都在字体里 |
 | `ci/owners.py` | `OWNERS.yaml` 的校验（`validate`）、查归属（`who <路径>`）和 PR 的归属检查（`check`） |
 | `ci/changes.py` | 按 `ci/pipelines.yaml` 决定一次改动要跑哪几条流水线；`--paths` 读路径清单，`--list` 逐行输出，给 `check.sh` 用 |
+| `ci/failed_steps.py` | GitHub 上的一次运行里哪几步没过：给运行的编号或网址。加 `--log` 还说为什么：每一步看着像出错的几行和最后几行，Flutter 的测试连同它说的原因，不用自己翻十万行的日志。每晚的测试和手机编译没过时，issue 里的清单也是它写的 |
 | `ci/spdx.py` | 检查源文件开头的 SPDX 许可标识 |
 | `ci/doc_links.py` | 文档之间的链接指到的文件和标题都要在，用“文件::测试名”写的测试也要在（只讲过去的进度页和验证报告不查测试名）；别的网站的链接不查，官网的页面（`web/site/content/`）由官网自己的测试查 |
 | `ci/doc_tables.py` | 文档里的表格在 GitHub 上看得全：每一行都在表格里（空行会把表格断开），格子不比表头多（多出来的不显示，多半是文字里的竖线没有写成 `\|`） |

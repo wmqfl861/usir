@@ -28,10 +28,11 @@
 #            Xcode's iOS version (tools/ci/ios_simulator.py). With the
 #            packages: how the phone tells of messages while the app is open,
 #            in the background and not running (tests/e2e/wp9/ios_notice.sh),
-#            the package for simulators, an unsigned release build for
-#            devices and the license check of its pods. GitHub is short of
-#            these machines at times and gives a job up that has waited 15
-#            minutes for one; ios-again then does the same steps
+#            the package for simulators, an unsigned archive with a check of
+#            what it has and asks for (app/ios/check_release.py), and the
+#            license check of its Swift packages. GitHub is short of these
+#            machines at times and gives a job up that has waited 15 minutes
+#            for one; ios-again then does the same steps
 #   report   opens the issues: one for a commit that fails, and one for a
 #            platform that got no machine, closed when it builds again
 #
@@ -316,7 +317,6 @@ jobs:
           tools/ci/install-flutter.sh
           xcodebuild -version
           echo "xcode=$(xcodebuild -version | awk 'NR == 1 { print $2 }')" >>"$GITHUB_OUTPUT"
-          pod --version
       - id: cache
         # For each Xcode its own: the C libraries in it are built with its SDK.
         uses: actions/cache/restore@v6
@@ -329,7 +329,7 @@ jobs:
           restore-keys: mobile-ios-${{ steps.toolchains.outputs.xcode }}-${{ hashFiles('core/rust-toolchain.toml') }}-
       - name: system libraries of the core library
         if: env.PACKAGES == 'true'
-        # Checks the frameworks in app/rust_builder/ios/UsirCore.podspec.
+        # Checks the frameworks that the target UsirCore of app/ios/Runner.xcodeproj links.
         working-directory: core
         run: |
           unset OPENSSL_DIR OPENSSL_LIB_DIR OPENSSL_INCLUDE_DIR
@@ -408,36 +408,34 @@ jobs:
           unset OPENSSL_DIR OPENSSL_LIB_DIR OPENSSL_INCLUDE_DIR
           flutter build ios --simulator --debug
           ditto -c -k --keepParent build/ios/iphonesimulator/Runner.app "$RUNNER_TEMP/Runner-simulator.zip"
-      - name: device build without signing
+      - name: archive without signing
         if: env.PACKAGES == 'true'
         working-directory: app
+        # What the store gets is made out of it.
         run: |
           unset OPENSSL_DIR OPENSSL_LIB_DIR OPENSSL_INCLUDE_DIR
           start=$(date +%s)
-          flutter build ios --release --no-codesign
-          echo "- unsigned device build: $(( $(date +%s) - start )) s" >> "$GITHUB_STEP_SUMMARY"
+          flutter build ipa --release --no-codesign
+          echo "APP=app/build/ios/archive/Runner.xcarchive/Products/Applications/Runner.app" >> "$GITHUB_ENV"
+          echo "- unsigned archive: $(( $(date +%s) - start )) s" >> "$GITHUB_STEP_SUMMARY"
+      - name: what the app for the store has and asks for
+        if: env.PACKAGES == 'true'
+        run: app/ios/check_release.py "$APP"
       - name: the reasons for what Apple wants to know about
         if: env.PACKAGES == 'true'
         # App Store Connect refuses an app that calls a function of its list and does not say why.
         # An update of the core library's dependencies can bring in one more of them.
-        run: app/ios/check_privacy.py app/build/ios/iphoneos/Runner.app
+        run: app/ios/check_privacy.py "$APP"
       - uses: actions/setup-python@v6
         if: env.PACKAGES == 'true'
         with:
           python-version: "3.13"
-      - name: licenses of the pods
+      - name: licenses of the Swift packages
         if: env.PACKAGES == 'true'
-        # The build wrote app/ios/Podfile.lock; it is kept as an artifact.
+        # Now with those that others need in turn: Xcode has fetched them.
         run: |
           pip install -r tools/requirements.txt
-          python3 tools/ci/app_licenses.py pods app/ios/Podfile.lock
-      - uses: actions/upload-artifact@v6
-        if: env.PACKAGES == 'true'
-        with:
-          name: ios-podfile-lock
-          path: app/ios/Podfile.lock
-          if-no-files-found: ignore
-          retention-days: 14
+          python3 tools/ci/app_licenses.py swift
       - uses: actions/upload-artifact@v6
         if: env.PACKAGES == 'true'
         with:
@@ -474,8 +472,13 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
+      actions: read
+      contents: read
       issues: write
     steps:
+      - uses: actions/checkout@v6
+        # Only for the list of the steps that failed. An issue opens without it, too.
+        continue-on-error: true
       - name: tell the integration on-call
         env:
           GH_TOKEN: ${{ github.token }}
@@ -513,6 +516,9 @@ jobs:
           platform Android "$ANDROID"
           platform iOS "$IOS"
           if [ -n "$failed" ]; then
+            steps=$(tools/ci/failed_steps.py "$GITHUB_RUN_ID" || true)
             gh api "$issues" --silent -f title="手机编译失败：${SHA:0:7}" -f "labels[]=wp0" \
-              -f body="mobile-build 在 main 的 $SHA 上失败（${failed}），请集成值守分诊，交给引入问题的工作包。运行记录：$RUN_URL"
+              -f body="mobile-build 在 main 的 $SHA 上失败（${failed}），请集成值守分诊，交给引入问题的工作包。运行记录：$RUN_URL
+
+          $steps"
           fi

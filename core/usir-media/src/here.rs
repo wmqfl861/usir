@@ -9,8 +9,8 @@ use usir_types::{ConversationId, ErrorKind, MessageId, Result, UsirError};
 
 use crate::picture::Picture;
 
-/// How large a small version of an image is at most, in bytes: a PNG of
-/// [`SMALL_SIDE`](crate::picture::SMALL_SIDE) that does not get any smaller.
+/// How large a small version of an image is at most, in bytes: a PNG file of
+/// 800 by 800 pixels that does not get any smaller.
 pub(crate) const MAX_SMALL_BYTES: u64 = 3 << 20;
 
 /// Which of `messages` have their file here.
@@ -54,7 +54,7 @@ pub(crate) async fn find(
 
 /// The message whose file this is, or the small version of whose image, if
 /// all of it is here.
-fn message_of(file: &FileRecord, is_small: bool) -> Option<&MessageId> {
+pub(crate) fn message_of(file: &FileRecord, is_small: bool) -> Option<&MessageId> {
     match &file.owner {
         FileOwner::Message { id, role, .. } => {
             (file.size.is_some() && (*role == FileRole::Small) == is_small).then_some(id)

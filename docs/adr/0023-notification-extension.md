@@ -19,7 +19,7 @@
 1. **读消息的代码只有一份**，在 `core/usir-notify`。给它房间、消息编号和时限，它打开 App 的数据，取回那条消息并解密，再对照房间的规则，看发的人是不是可信。Swift 和 Kotlin 只管把推送里的两个编号交给它，等答案。
 2. **怎样都有答案，没有错误。** 来了消息，用户总得知道。读不到时，答案里有一个词，说停在哪一步（没有登录、连不上服务器、密钥还没到、时间到了……），和到那时已经知道的。通知里写什么见 [ADR 0036](0036-what-a-notification-says.md)。那个词可以进日志：里面没有房间、消息和账号。
 3. **Swift 和 Kotlin 各用一个手写的函数调用它**（`ios.rs` 是 C 函数，`android.rs` 经 JNI）：参数是文字，答案是 JSON。开发计划写的是用 UniFFI 生成，不合适就手写。
-4. **iOS 上核心库自成一个 pod，`UsirCore`**，不带 Flutter。静态库链接进它的框架，只留下 Dart、Swift 和 C 按名字找的函数（`UsirCore.exports`）和它们用到的代码。App 和通知扩展用的是同一个文件，安装包里只有一份。原来的插件 `usir_rust_builder` 只剩和 Dart 打交道的几行，依赖它。
+4. **iOS 上核心库自成一个框架，`UsirCore`**，不带 Flutter，是 App 的 Xcode 工程里的一个目标（`app/ios/UsirCore/`；原来是一个 pod，[ADR 0006](0006-three-target-build.md) 写了为什么换）。静态库链接进它的框架，只留下 Dart、Swift 和 C 按名字找的函数（`UsirCore.exports`）和它们用到的代码。App 和通知扩展用的是同一个文件，安装包里只有一份。和 Dart 打交道的几行在 App 里（`app/ios/Runner/CoreChannel.swift`）。
 5. **每条消息用一个新的线程和运行时，答案交出去之前就结束**，数据库也跟着关上。iOS 会结束[挂起时还占着共享容器里文件锁的进程](https://developer.apple.com/documentation/xcode/sigkill)。线程的栈是 8 MB，用到多少才占多少内存。不能直接用 Swift 那边的线程：它的栈只有 512 KB，而读一条密钥还没到的消息，调试版要用 825 KB，在模拟器上闪退过。
 6. **一条读完再读下一条。** iOS 可能同时交来几条，都在一个进程里。扩展让它们排队，占的内存不会叠起来。每条从交来时算起最多 25 秒，留几秒给系统。
 7. **扩展不建目录，不改数据。** 数据目录只由 App 建，建的时候还要标上不备份、清掉上一次安装留下的密钥（ADR 0018）。App 没有打开过就没有登记推送，所以扩展找不到这个目录是出了错，照“出错了”答。
@@ -50,7 +50,7 @@
 
 ## 影响
 
-- WP0：`tools/ci/app_licenses.py` 里我们自己的 pod 多一个 `UsirCore`；手机编译流水线多一步 `android_notice.sh`。
+- WP0：手机编译流水线多一步 `android_notice.sh`。
 - WP3：`usir-ffi` 依赖 `usir-notify`，这样它的函数才在同一个库里。
 - WP7：iOS 上核心库的位置换成 `UsirCore.framework`（`app/lib/core_api/library.dart`）。
 - 以后别的原生代码要用核心库（Android 的后台服务、iOS 的后台任务），也走 `UsirCore` 和 `CoreLibrary`，不经过 Flutter。

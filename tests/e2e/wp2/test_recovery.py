@@ -222,6 +222,7 @@ def test_what_an_admin_elsewhere_changed_while_this_server_was_down_counts(
     assert [level(ann, general, user.user_id) for user in (uma, kim)] == [None, -1]
     assert {ann.membership(room_id, vic.user_id) for room_id in rooms} == {"ban"}
     wait_for("the same on hs2", lambda: events(everywhere(rita, rooms)) == events(now), SETTLE_S)
+    talk([general], ann, rita)
 
 
 def scrolled_back(user: User, room_id: str) -> list[str]:

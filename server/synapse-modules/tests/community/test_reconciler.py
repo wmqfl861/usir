@@ -1020,6 +1020,38 @@ def test_after_a_restart_unfinished_communities_come_first(
     assert resolve(restarted.community.store.pending_spaces()) == []
 
 
+def test_a_look_at_every_community_leaves_synapse_time_for_its_users(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    server = start_server()
+    unfinished, *others = sorted(server.create_community(f"owner{i}") for i in range(4))
+    server.settle()
+    resolve(server.community.store.set_pending(unfinished, server.api.clock.now_ms))
+    clock = server.api.clock
+    #: How long each takes. The clock can also be set back meanwhile.
+    takes = dict(zip([unfinished, *others], (40, 50, 60_000, -3_600_000), strict=True))
+    ends: list[int] = []
+    pauses: list[int] = []
+
+    async def slow(self: Reconciler, space_id: str, **options: Any) -> None:
+        pauses.extend(clock.now_ms - end for end in ends[-1:])
+        clock.advance(takes[space_id])
+        ends.append(clock.now_ms)
+
+    monkeypatch.setattr(Reconciler, "run_full", slow)
+    # Right after a start: what was left unfinished is not kept waiting, and of the time for
+    # the others at least as much goes to the users.
+    resolve(server.community.full_passes())
+    assert (pauses, clock.now_ms - ends[-1]) == ([0, 50, 10_000], 0)
+    # Later nearly all of it does.
+    pauses.clear()
+    ends.clear()
+    takes[others[-1]] = 100
+    clock.advance(1_800_000 + 3_600_000)
+    server.api.run_looping_call("usir_community_full_pass")
+    assert (pauses, clock.now_ms - ends[-1]) == ([0, 950, 10_000], 1900)
+
+
 def channels_from_db(server: Server, space_id: str) -> dict[str, str]:
     rows = resolve(server.community.store.channels(space_id))
     return {r.key: r.room_id for r in rows if r.listed and r.room_id is not None}

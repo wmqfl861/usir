@@ -52,6 +52,7 @@ python3 scale.py remote --space <空间 ID> --stamp <编号> --out remote-5000.j
 python3 scale.py approve --out approve.jsonl    # 有 30 个频道的加密社群里连续批准 10 人
 python3 scale.py newchannel --members 5000 --remote 50 --out big.jsonl   # 5000 人的社群新建频道，其中 50 人在 hs2
 python3 scale.py latency --room <房间> --owner <群主> --member <成员>      # 大房间和小房间里发消息的耗时
+python3 scale.py many --communities 400 --members 6 --out many.jsonl   # hs1 上补到 400 个小社群，重启后和平时逐个检查要多久、这时发消息要多久
 python3 first_burst.py --rounds 10              # 每轮约 1 分钟：hs1 重启后头一批移出有几个没有送到 hs2
 ```
 
@@ -81,6 +82,8 @@ python3 first_burst.py --rounds 10              # 每轮约 1 分钟：hs1 重�
 | `remove-channel-5000.jsonl`（在 `results/2026-12-23/`） | 从这个社群里去掉一个频道，紧接着拉黑一个人（发现 16）。`everyone taken out first` 是原来的做法，`silent at once, deleted with everyone in it` 是现在的。`message_elsewhere_ms` 是等删除的时候在别的频道里发一条消息的中位数和最大值 |
 | `newchannel-31st.jsonl` | 在这个社群里再新建频道，从 hs1 自己记的时间整理：`each_500_s` 是每满 500 人的秒数 |
 | `latency-5000.jsonl` | 这个社群的频道里和 3 人的频道里发消息的耗时 |
+
+很多小社群在同一台服务器上（发现 27），在 `results/2026-12-28/`：`many.jsonl` 是 `scale.py many`，`version` 写 `before` 的是原来的做法，`pauses` 是看完一个歇一会儿。`took_ms` 不含歇着的时间，`messages_all_meanwhile` 是不是全部消息都在检查的时候发的。它先量没有在检查的时候，hs1 启动几分钟以后再跑。
 
 清除的测量：
 

@@ -26,14 +26,12 @@ import 'two_phones.dart';
 /// Each time the phone that has the account shows contacts the same QR code,
 /// and reads what was written in an encrypted community before. In the end the
 /// shell shows the first phone, and the user dissolves the community, which is
-/// theirs: nobody can delete their account before. Without [messages] there is
-/// no community, for a core library that sends nothing to one yet.
+/// theirs: nobody can delete their account before.
 Future<void> bringKeysOver(
   WidgetTester tester,
   TwoPhones phones, {
   required String password,
   String? server,
-  bool messages = true,
 }) async {
   Future<void> tap(String key) => tapWhenFound(tester, find.byKey(Key(key)));
   Future<void> comes(String key) =>
@@ -43,18 +41,15 @@ Future<void> bringKeysOver(
   const question = '下次读哪一本？';
   const answer = '《海底两万里》';
   Future<void> inCommunity(Future<void> Function() steps) async {
-    if (!messages) return;
     await enterCommunity(tester, name: community, mode: JoinMode.approval);
     await steps();
   }
 
   await phones.useFirst();
   final code = await seeOwnCode(tester);
-  if (messages) {
-    await makeCommunity(tester, name: community, mode: JoinMode.approval);
-    await writeMessage(tester, question);
-    await tapWhenFound(tester, find.byType(BackButton));
-  }
+  await makeCommunity(tester, name: community, mode: JoinMode.approval);
+  await writeMessage(tester, question);
+  await tapWhenFound(tester, find.byType(BackButton));
 
   await phones.useOther();
   if (server != null) await chooseServer(tester, server);
