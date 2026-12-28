@@ -346,7 +346,15 @@ do_step() {
       done
       fail 'the dialog is still there'
       ;;
-    save-file) choose save ;;
+    save-file)
+      # Android 7 begins with the recent files, and there is no saving among those.
+      if [ "$api" -lt 26 ]; then
+        until_true 30 not_in_front "$package/" || fail 'no dialog'
+        tap 'show roots'
+        tap 'downloads'
+      fi
+      choose save
+      ;;
     choose-file) choose 'U社 test\.backup' ;;
     choose-picture) choose "$a_picture" ;;
     add-picture) put_picture blue usir-test.bmp ;;

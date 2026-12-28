@@ -73,9 +73,9 @@ hold() { press "$1" "$2" 1500; }
 
 # press <x> <y> <milliseconds>
 press() {
-  if [ "$api" = 30 ]; then
-    # Android 11 does not say of its own taps that a finger made them, and its list of
-    # files takes no others.
+  if [ "$api" = 24 ] || [ "$api" = 30 ]; then
+    # Android 7 and 11 do not say of their own taps that a finger made them, and their
+    # list of files takes no others.
     emulator event mouse "$1" "$2" 0 1
     sleep "$3e-3"
     emulator event mouse "$1" "$2" 0 0

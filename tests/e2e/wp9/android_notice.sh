@@ -169,9 +169,11 @@ finds_phone_at() {
   until_true 20 has_ended || fail 'the app does not end'
   stand_in "--es address https://ntfy.sh/$1"
 }
-# runs_job <its number in Registrar.kt>: has the system do it now, if it is there.
-runs_job() { grep -q 'Running job' <<<"$(shell "cmd jobscheduler run -f $package $1" 2>&1)"; }
-runs_daily_job() { runs_job 1; }
+# runs_job <its number in Registrar.kt>: has the system do it now, if it is there. Now and
+# then `cmd` ends at once on Android 7, without a word.
+runs_job() { grep -q 'Running job' <<<"$(run_job "$1")"; }
+has_no_job() { grep -q 'Could not find job' <<<"$(run_job "$1")"; }
+run_job() { shell "cmd jobscheduler run -f $package $1" 2>&1; }
 
 log_in false
 finds_phone_at first
@@ -185,7 +187,7 @@ shell "am broadcast -a org.unifiedpush.android.connector.NEW_ENDPOINT -n $packag
 to_homeserver -X POST "http://127.0.0.1:$port/test/forget" >/dev/null
 [ "$(registered)" = '[]' ] || fail 'the homeserver has not forgotten the phone'
 until_true 20 has_ended || fail 'the app does not end'
-runs_daily_job || connection_fails 'nothing looks after the registration'
+until_true 10 runs_job 1 || connection_fails 'nothing looks after the registration'
 gets_registered 30 second 'after the homeserver had forgotten it'
 
 to_homeserver -X POST "http://127.0.0.1:$port/test/fail?times=1" >/dev/null
@@ -198,13 +200,13 @@ echo 'registered although the homeserver failed at first'
 grep -q strangers "$homeserver_log" && fail 'any app can say where pushes find the phone'
 
 stand_in '--ez withdraw true'
-until_true 20 eval '! runs_daily_job' || connection_fails 'something still looks after the registration'
+until_true 20 has_no_job 1 || connection_fails 'something still looks after the registration'
 
 # The account may be on another phone by now, and this one with somebody else.
 finds_phone_at first
 gets_registered 30 first 'once more'
 log_in false ended
-until_true 60 eval '! runs_daily_job' || connection_fails 'the homeserver still hears of a login that is over'
+until_true 60 has_no_job 1 || connection_fails 'the homeserver still hears of a login that is over'
 echo 'nothing looks after a login that is over'
 log_in false
 
@@ -318,7 +320,7 @@ notices private
 
 to_homeserver -X POST "http://127.0.0.1:$port/test/end" >/dev/null
 until_true 20 has_no_connection_notice || connection_fails 'the connection does not end with the login'
-until_true 20 eval '! runs_daily_job' || connection_fails 'something starts the connection again'
+until_true 20 has_no_job 1 || connection_fails 'something starts the connection again'
 echo 'the connection ended with the login'
 tap_notice 叫你上线
 until_true 30 in_front "$package/" || fail 'the notification does not open the app'
