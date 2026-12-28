@@ -19,7 +19,9 @@ use crate::api::community::{
     ChannelAccess as Access, Community, CommunityChange, CommunityState as State, CommunityView as Page,
     JoinMode as Join,
 };
-use crate::api::conversation::{NewContent, QuotedMessage, UnprovenReason, UnreadableReason, UnvouchedReason};
+use crate::api::conversation::{
+    NewContent, NewMessage, QuotedMessage, UnprovenReason, UnreadableReason, UnvouchedReason,
+};
 use crate::conversation::tests::Pane;
 use crate::session::tests::{Phone as TestPhone, Screen, World};
 
@@ -976,7 +978,7 @@ async fn a_message_goes_out_as_the_user_wrote_it() {
     let to_bob = at(1, 4, MentionTarget::Member { member_id: bobs });
     let to_all = at(5, 9, MentionTarget::Everyone);
     let to_send = async |messages: &Messages, message: NewMessage| {
-        let (content, file) = messages.to_send(message).await?;
+        let (content, file) = messages.to_send(message.content.into(), message.reply_to).await?;
         assert!(file.is_none());
         Ok::<Value, UsirError>(content.into())
     };
@@ -1002,6 +1004,14 @@ async fn a_message_goes_out_as_the_user_wrote_it() {
     assert_eq!(sent[RELATES], expected[RELATES]);
     let plain = to_send(&her_now, new("早", vec![], None)).await.unwrap();
     assert_eq!(plain, json!({ "msgtype": "m.text", "body": "早", "m.mentions": {} }));
+    // Nor does a file mention anybody, whatever its name.
+    let file = NewContent::File {
+        path: "copy".to_owned(),
+        name: "@小波".to_owned(),
+    };
+    let (content, file) = her_now.to_send(file.into(), None).await.unwrap();
+    assert_eq!(Value::from(content), json!({ "m.mentions": {} }));
+    assert!(file.is_some());
 
     let refused = async |messages: &Messages, message: NewMessage| {
         let refusal = to_send(messages, message).await.unwrap_err();

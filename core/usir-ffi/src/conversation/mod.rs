@@ -18,6 +18,7 @@ use usir_types::archive::MessageRecord;
 use usir_types::{Archive, ConversationId, UsirError};
 
 use crate::api::conversation::{ConversationState, Draft, FileRoute, MessageDeletion, NewMessage, WindowStart};
+use crate::conversation::files::ToSend;
 use crate::conversation::window::Window;
 
 pub(crate) mod archived;
@@ -88,7 +89,13 @@ pub(crate) trait Backend: Send + Sync {
     }
 
     async fn send(&self, message: NewMessage) -> Result<String, UsirError> {
-        let _ = message;
+        self.post(message.content.into(), message.reply_to).await
+    }
+
+    /// Sends `what`, as an answer to the message `reply_to` if there is one.
+    /// Gives the ID of the new message.
+    async fn post(&self, what: ToSend, reply_to: Option<String>) -> Result<String, UsirError> {
+        let _ = (what, reply_to);
         Err(not_here())
     }
 

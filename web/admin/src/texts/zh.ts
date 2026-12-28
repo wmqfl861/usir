@@ -924,6 +924,7 @@ export const COMMON_TEXT = {
   noEvidence: "没有附证据。",
   fromReported: "被举报人发的",
   fromReporter: "举报人发的",
+  directHint: "原来是图片、语音或者文件的，举报里只有它的文件名。",
   /** The ID of the edited message follows. */
   editOf: "这是一次编辑，下面是改后的内容。改的是 ",
   wholeContent: "完整内容",

@@ -15521,13 +15521,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ServerLimits dco_decode_server_limits(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 4)
-      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    if (arr.length != 5)
+      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
     return ServerLimits(
       ownedCommunities: dco_decode_opt_box_autoadd_u_32(arr[0]),
       joinedCommunities: dco_decode_opt_box_autoadd_u_32(arr[1]),
       members: dco_decode_opt_box_autoadd_u_32(arr[2]),
       channels: dco_decode_opt_box_autoadd_u_32(arr[3]),
+      fileBytes: dco_decode_opt_box_autoadd_i_64(arr[4]),
     );
   }
 
@@ -21748,11 +21749,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_joinedCommunities = sse_decode_opt_box_autoadd_u_32(deserializer);
     var var_members = sse_decode_opt_box_autoadd_u_32(deserializer);
     var var_channels = sse_decode_opt_box_autoadd_u_32(deserializer);
+    var var_fileBytes = sse_decode_opt_box_autoadd_i_64(deserializer);
     return ServerLimits(
       ownedCommunities: var_ownedCommunities,
       joinedCommunities: var_joinedCommunities,
       members: var_members,
       channels: var_channels,
+      fileBytes: var_fileBytes,
     );
   }
 
@@ -27911,6 +27914,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_opt_box_autoadd_u_32(self.joinedCommunities, serializer);
     sse_encode_opt_box_autoadd_u_32(self.members, serializer);
     sse_encode_opt_box_autoadd_u_32(self.channels, serializer);
+    sse_encode_opt_box_autoadd_i_64(self.fileBytes, serializer);
   }
 
   @protected
@@ -29805,7 +29809,10 @@ class ConversationImpl extends RustOpaque implements Conversation {
   /// Sends the content of a message as a new one, without the quote and
   /// without a word about where it is from. Returns once the target has
   /// stored it; an attachment that is not on this phone comes here first,
-  /// which can take a while. Fails as [`Self::send`] does in the target.
+  /// which can take a while. A picture does not tell where it was taken,
+  /// whoever has sent it, and also when it came as a file; one that the core
+  /// library cannot read goes as it is. Fails as [`Self::send`] does in the
+  /// target.
   Future<void> forward({
     required String messageId,
     required ForwardTarget to,

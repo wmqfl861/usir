@@ -24,7 +24,8 @@ standard output: none of them may be in the logs of the gateway or the ingress p
 push_gateway.sh looks through. What passed goes to standard error.
 
 Environment: PUSH_DOMAIN, PUSH_CA (the test CA's certificate), PUSH_VAPID_KEY (as printed by
-install.sh), PUSH_SERVICE (this container's name on the gateway's network).
+install.sh), PUSH_SERVICE (this container's name on the gateway's network), PUSH_APP_ID (the app
+ID of a phone with a UnifiedPush distributor, one that the gateway knows).
 """
 
 from __future__ import annotations
@@ -57,7 +58,7 @@ SERVICE = os.environ["PUSH_SERVICE"]
 #: The push service listens on both; install.sh was given the first one only.
 PORT, OTHER_PORT = 8080, 8081
 NOTIFY = "/_matrix/push/v1/notify"
-APP_ID = "org.usir.app.unifiedpush"
+APP_ID = os.environ["PUSH_APP_ID"]
 TTL_S = 3 * 24 * 3600
 #: How long a push may take, and how long to wait for one that must not come.
 ARRIVES_S, STAYS_AWAY_S = 15, 3

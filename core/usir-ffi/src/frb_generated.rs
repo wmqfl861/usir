@@ -17072,11 +17072,13 @@ impl SseDecode for crate::api::auth::ServerLimits {
         let mut var_joinedCommunities = <Option<u32>>::sse_decode(deserializer);
         let mut var_members = <Option<u32>>::sse_decode(deserializer);
         let mut var_channels = <Option<u32>>::sse_decode(deserializer);
+        let mut var_fileBytes = <Option<i64>>::sse_decode(deserializer);
         return crate::api::auth::ServerLimits {
             owned_communities: var_ownedCommunities,
             joined_communities: var_joinedCommunities,
             members: var_members,
             channels: var_channels,
+            file_bytes: var_fileBytes,
         };
     }
 }
@@ -22043,6 +22045,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::auth::ServerLimits {
             self.joined_communities.into_into_dart().into_dart(),
             self.members.into_into_dart().into_dart(),
             self.channels.into_into_dart().into_dart(),
+            self.file_bytes.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -27451,6 +27454,7 @@ impl SseEncode for crate::api::auth::ServerLimits {
         <Option<u32>>::sse_encode(self.joined_communities, serializer);
         <Option<u32>>::sse_encode(self.members, serializer);
         <Option<u32>>::sse_encode(self.channels, serializer);
+        <Option<i64>>::sse_encode(self.file_bytes, serializer);
     }
 }
 

@@ -25,6 +25,7 @@ import 'package:usir_app/features/keys/key_log_in_page.dart';
 import 'package:usir_app/features/me/me_page.dart';
 import 'package:usir_app/features/moving/bring_over_page.dart';
 import 'package:usir_app/features/security/remove_account_page.dart';
+import 'package:usir_app/generated/usir_constants.g.dart';
 import 'package:usir_app/shell/home_tabs.dart';
 
 import '../../support/fake_system.dart';
@@ -464,7 +465,9 @@ void main() {
       expect(card.text, contains('${timeOf(tester, month)} 以前都可以申诉'));
       expect(card.text, contains('不要自己注销账号'));
       await tapOn(tester, key('readOnly.appeal'));
-      expect(systemOf(tester).opened, ['https://usir.example/appeals']);
+      expect(systemOf(tester).opened, [
+        'https://${UsirConstants.websiteDomain}/appeals',
+      ]);
     });
 
     testWidgets('reads that the time for that is over', (tester) async {
@@ -550,7 +553,9 @@ void main() {
       expect(find.textContaining('重新登录一次就知道'), findsOneWidget);
       expectWhy();
       await tapOn(tester, key('readOnly.appeal'));
-      expect(systemOf(tester).opened, ['https://usir.example/appeals']);
+      expect(systemOf(tester).opened, [
+        'https://${UsirConstants.websiteDomain}/appeals',
+      ]);
 
       // The server says for certain that it is no more, but not why.
       await tapOn(tester, key('readOnly.logIn'));

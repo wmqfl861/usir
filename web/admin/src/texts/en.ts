@@ -1057,6 +1057,7 @@ export const COMMON_TEXT = {
   noEvidence: "There is no evidence with it.",
   fromReported: "from the reported account",
   fromReporter: "from the reporter",
+  directHint: "Of a picture, a voice message or a file, the report has only the name.",
   /** The ID of the edited message follows. */
   editOf: "This is an edit; what stands below is the text after it. It changes ",
   wholeContent: "Whole content",

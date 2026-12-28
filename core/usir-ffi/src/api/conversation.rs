@@ -1053,7 +1053,10 @@ impl Conversation {
     /// Sends the content of a message as a new one, without the quote and
     /// without a word about where it is from. Returns once the target has
     /// stored it; an attachment that is not on this phone comes here first,
-    /// which can take a while. Fails as [`Self::send`] does in the target.
+    /// which can take a while. A picture does not tell where it was taken,
+    /// whoever has sent it, and also when it came as a file; one that the core
+    /// library cannot read goes as it is. Fails as [`Self::send`] does in the
+    /// target.
     pub async fn forward(&self, message_id: String, to: ForwardTarget) -> Result<(), UsirError> {
         conversation::forward(&self.core, &*self.backend, &message_id, to).await
     }

@@ -89,16 +89,18 @@ MessageView _video({
   content: MessageContent.file(file: _file(state, size: size)),
 );
 
-MessageView _picture({AttachmentState state = const AttachmentState.local()}) =>
-    talk.incoming(
-      'file',
-      '',
-      content: MessageContent.image(
-        file: _file(state, name: null, size: 480_000),
-        width: 480,
-        height: 360,
-      ),
-    );
+MessageView _picture({
+  String? name,
+  AttachmentState state = const AttachmentState.local(),
+}) => talk.incoming(
+  'file',
+  '',
+  content: MessageContent.image(
+    file: _file(state, name: name, size: 480_000),
+    width: 480,
+    height: 360,
+  ),
+);
 
 final _voice = talk.incoming(
   'file',
@@ -533,6 +535,29 @@ void main() {
     expect(now.here.forwarded, [(messageId: 'text', to: toBenTarget)]);
     expect(find.text('已转发'), findsOne);
     expectBack();
+  });
+
+  testWidgets('Warns when nobody can take out where it was taken', (
+    tester,
+  ) async {
+    for (final (message, warns) in [
+      (_video(), true),
+      // As another app has sent it.
+      (_picture(name: 'IMG_0141.HEIC'), true),
+      (_picture(name: 'IMG_0141.jpg'), false),
+      (_picture(), false),
+      (_voice, false),
+    ]) {
+      final now = _Places(messages: [message]);
+      await begin(tester, now, id: 'file');
+      await choose(tester, toBen);
+      expect(
+        find.textContaining('App 去不掉'),
+        warns ? findsOneWidget : findsNothing,
+        reason: '${message.content}',
+      );
+      await tester.pumpWidget(const SizedBox());
+    }
   });
 
   testWidgets('Warns before a message goes where everybody can read it', (

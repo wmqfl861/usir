@@ -290,6 +290,8 @@ pub struct ServerLimits {
     pub members: Option<u32>,
     /// Channels of one community, announcements and group files included.
     pub channels: Option<u32>,
+    /// The size of one file that goes through the server, in bytes.
+    pub file_bytes: Option<i64>,
 }
 
 /// An announcement of a server's operator.

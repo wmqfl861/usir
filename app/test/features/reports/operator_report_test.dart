@@ -275,6 +275,8 @@ void main() {
     ]);
     // Their operator can tell who it was, whatever the server says.
     expect(find.textContaining('因为这段私聊里只有你们两个人'), findsOneWidget);
+    // Nor do they get to see a picture that only this phone has.
+    expect(find.textContaining('图片、语音和文件只看得到文件名'), findsOneWidget);
     await tapOn(tester, key('report.send'));
     final target =
         core.reportsApi.taken.single.target as OperatorReportTarget_Chat;

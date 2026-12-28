@@ -58,7 +58,10 @@ bash "$install" --home "$home" --no-backup --push-domain "$push" --push-endpoint
   --push-apns-key-file "$work/apns.p8" \
   --push-apns-key-id AAAAAAAAAA --push-apns-team-id BBBBBBBBBB >"$work/on.log" 2>&1 ||
   { tail -n 40 "$work/on.log" >&2 && fail "推送网关没有装上（见上面）"; }
-apps=org.usir.app.unifiedpush、org.usir.app.android、org.usir.app.ios、org.usir.app.ios.sandbox
+# The app that install.sh sets the gateway up for: app_id in contracts/constants.yaml.
+app=$(sed -n 's/^DEFAULT_PUSH_APP_ID=//p' "$install")
+[ -n "$app" ] || fail "$install 里没有 DEFAULT_PUSH_APP_ID"
+apps=$app.unifiedpush、$app.android、$app.ios、$app.ios.sandbox
 grep -qx "通过  推送网关只收这几个 App 的推送：$apps" "$work/on.log" ||
   fail "自检里没有看到推送网关认得四个平台的 App"
 key=$(sed -n 's/^    VAPID 公钥 *//p' "$work/on.log")
@@ -79,6 +82,7 @@ pass "推送网关信任的根证书就是 Synapse 的那 $(wc -l <"$work/roots"
 # ---- 2. pushes ----------------------------------------------------------------------
 docker run --rm --network usir_push --network-alias "$service" --add-host "$push:host-gateway" \
   --entrypoint python -e PUSH_DOMAIN="$push" -e PUSH_VAPID_KEY="$key" -e PUSH_SERVICE="$service" \
+  -e PUSH_APP_ID="$app.unifiedpush" \
   -e PUSH_CA="$(cat "$home/data/caddy/caddy/pki/authorities/local/root.crt")" \
   "$(setting USIR_SYNAPSE_IMAGE)" -I -c "$(cat "$root/tests/e2e/wp1/push_gateway.py")" \
   >"$work/names" || fail "推送的这一段没有通过（见上面）"

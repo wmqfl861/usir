@@ -78,6 +78,13 @@ pub(crate) fn media_type(name: &str) -> &'static str {
     known.map_or(ANYTHING, |(_, media_type)| media_type)
 }
 
+/// Whether a file with this name is a picture of a kind that this can read, as
+/// far as the name tells.
+pub(crate) fn is_picture(name: &str) -> bool {
+    let media_type = media_type(name);
+    Kind::ALL.iter().any(|kind| kind.media_type() == media_type)
+}
+
 /// The name of a picture that is of this `kind` now, and had the name `name`
 /// before.
 pub(crate) fn of_picture(name: &str, kind: Kind) -> String {
@@ -120,10 +127,13 @@ mod tests {
             ("", ANYTHING),
         ] {
             assert_eq!(media_type(name), expected, "{name}");
+            assert!(!is_picture(name), "{name}");
         }
         assert!(MEDIA_TYPES.is_sorted_by_key(|(ending, _)| ending));
         for kind in [Kind::Jpeg, Kind::Png, Kind::Gif, Kind::WebP] {
-            assert_eq!(media_type(&format!("a.{}", kind.ending())), kind.media_type());
+            let name = format!("a.{}", kind.ending());
+            assert_eq!(media_type(&name), kind.media_type());
+            assert!(is_picture(&name), "{name}");
         }
     }
 

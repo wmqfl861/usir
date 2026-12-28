@@ -96,7 +96,7 @@ Do not send us content that harms minors; do what the [Child safety standards](/
 
 ## The service can change or end {#service}
 
-- Everything on the official server is free at present. Creating communities, sending messages and sending files have limits, which are under “About the server” in the app. We can change them.
+- Everything on the official server is free at present. Creating communities, sending messages and sending files have limits, which we can change. “About the server” in the app shows how many communities you can own and how large a file can be.
 - The server needs maintenance and can fail. We do our best to keep it running, but we do not promise it. Your chats are on your phone, so please export a backup from time to time.
 - Before we end the official server, we say so at least 90 days ahead, in the app and on the page [Announcements](/en/announcements), unless the law does not let us go on. After that, accounts on the official server cannot be used any more, but you can still read and export the chats on your phone. Anybody can go on with [a server of their own](/en/self-host).
 - The official server is free, and you get it as it is. As far as the law allows, we are not liable for losses from what other users and other servers do; from keys, passphrases or chats that you lost; or from the server being down, changing or ending.

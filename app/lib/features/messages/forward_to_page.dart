@@ -293,7 +293,9 @@ class _ForwardToPageState extends State<ForwardToPage> {
             Section(
               footer: [
                 texts.messagesForwardNote,
-                if (_message.content case MessageContent_File(:final file)
+                if (_message.content
+                    case MessageContent_File(:final file) ||
+                        MessageContent_Image(:final file)
                     when mayTellWhere(file.name ?? ''))
                   ConversationLocalizations.of(context).conversationFileAsItIs,
                 ?_way(context),

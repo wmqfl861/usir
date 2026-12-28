@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import '../../generated/usir_constants.g.dart';
 import '../generated/api/app.dart';
 import '../mock/mock_security.dart';
 import '../mock/mock_usir_app.dart';
@@ -77,7 +78,7 @@ List<Notice> demoNotices() => [
 /// The link of [person], in the shape of `contracts/formats/links.md`; the
 /// keys in it are invented as well.
 String demoUserLink(DemoPerson person) => [
-  'https://usir.example/u#${person.id}',
+  'https://${UsirConstants.websiteDomain}/u#${person.id}',
   _key(person.name),
   // A key identity has its current key in the link too.
   if (person.id.startsWith('@k')) _key('${person.name}-current'),
@@ -85,7 +86,7 @@ String demoUserLink(DemoPerson person) => [
 
 /// The link of [community].
 String demoCommunityLink(DemoCommunity community) =>
-    'https://usir.example/c#${community.server}/!${_key(community.name)}';
+    'https://${UsirConstants.websiteDomain}/c#${community.server}/!${_key(community.name)}';
 
 /// 43 letters, as 32 bytes have in base64url.
 String _key(String name) => 'demo-$name'.padRight(43, 'A');

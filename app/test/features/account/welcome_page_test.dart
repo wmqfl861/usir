@@ -10,6 +10,7 @@ import 'package:usir_app/core_api/generated/api/auth.dart';
 import 'package:usir_app/core_api/mock/mock_server.dart';
 import 'package:usir_app/core_api/mock/mock_support.dart';
 import 'package:usir_app/features/account/welcome_page.dart';
+import 'package:usir_app/generated/usir_constants.g.dart';
 
 import '../../support/fake_system.dart';
 import '../../support/page_goldens.dart';
@@ -120,14 +121,17 @@ void main() {
     await tapOn(tester, key('welcome.privacy'));
     await tapOn(tester, key('welcome.help'));
     expect(system.opened, [
-      'https://usir.example/rules',
-      'https://usir.example/privacy',
-      'https://usir.example/help',
+      'https://${UsirConstants.websiteDomain}/rules',
+      'https://${UsirConstants.websiteDomain}/privacy',
+      'https://${UsirConstants.websiteDomain}/help',
     ]);
 
     // Without a browser the user can type the address elsewhere.
     system.hasBrowser = false;
     await tapOn(tester, key('welcome.rules'));
-    expect(find.text('https://usir.example/rules'), findsOneWidget);
+    expect(
+      find.text('https://${UsirConstants.websiteDomain}/rules'),
+      findsOneWidget,
+    );
   });
 }
