@@ -729,12 +729,6 @@ abstract class ConversationLocalizations {
   /// **'停止下载'**
   String get conversationStopDownload;
 
-  /// A file that the user sends is stored and made smaller.
-  ///
-  /// In zh, this message translates to:
-  /// **'正在处理'**
-  String get conversationPreparing;
-
   /// How much of a file has come or gone.
   ///
   /// In zh, this message translates to:
@@ -788,6 +782,24 @@ abstract class ConversationLocalizations {
   /// In zh, this message translates to:
   /// **'读不了这个文件。它可能只存在网盘里，先下载到手机上再试。'**
   String get conversationFileUnreadable;
+
+  /// Why a file that the user chose did not go.
+  ///
+  /// In zh, this message translates to:
+  /// **'这个文件是空的，没有内容可以发。'**
+  String get conversationFileEmpty;
+
+  /// Below an own message that waited for so long that the server has deleted its picture, voice message or file. A button beside it sends it again.
+  ///
+  /// In zh, this message translates to:
+  /// **'这条消息几天都没有发出去，服务器不再留着它的文件。再发一次会重新上传。'**
+  String get conversationFileExpired;
+
+  /// Below an own message with a picture, voice message or file that came with a backup which did not have the file.
+  ///
+  /// In zh, this message translates to:
+  /// **'它的文件不在这台手机上，所以发不出去。'**
+  String get conversationFileNotHere;
 
   /// Why the server did not take a file. The limit is none where the app does not know it.
   ///

@@ -728,6 +728,9 @@ pub struct ServerLimits {
     pub members: Option<u32>,
     /// Channels of one community.
     pub channels: Option<u32>,
+    /// The size of one file, in bytes.
+    #[serde(default)]
+    pub file_bytes: Option<u64>,
 }
 
 /// An announcement of a server's operator.

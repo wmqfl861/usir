@@ -70,7 +70,7 @@ pub use self::communities::FakeDirectory;
 pub use self::media::file_of;
 pub use self::reports::TakenReport;
 use crate::identity;
-use crate::matrix::{FakeMatrix, FileLimits};
+use crate::matrix::{FakeMatrix, FileLimits, LARGEST_FILE};
 
 const MINUTE: Duration = Duration::from_secs(60);
 /// How long most things count: codes, puzzles, nonces, credentials.
@@ -370,6 +370,7 @@ impl FakeServer {
                 joined_communities: Some(200),
                 members: Some(5000),
                 channels: Some(50),
+                file_bytes: Some(LARGEST_FILE),
             },
             relay_available: true,
             relay_max_file_bytes: Some(200 << 20),

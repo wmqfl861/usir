@@ -14,6 +14,8 @@ use crate::api::reports::ReportReason;
 use crate::conversation::{Chat, forward};
 use crate::session::tests::chats::{by_id, request};
 
+mod files;
+
 /// Alice and Bob, who are both in a channel of her community.
 struct Two {
     world: World,

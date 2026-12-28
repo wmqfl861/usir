@@ -29849,11 +29849,13 @@ class ConversationImpl extends RustOpaque implements Conversation {
 
   /// Sends a message and gives its ID; see "Sending" above. When the window
   /// does not reach the latest message, the app opens one that does. Fails,
-  /// with nothing stored or sent, with `USIR_CLIENT_INVALID_INPUT` for
-  /// anything that is not as [`NewContent`] says and for a file that cannot
-  /// be read, and with one of the codes above while
-  /// [`ConversationState::no_send`] has a reason other than
-  /// [`NoSendReason::ChatAlert`].
+  /// with nothing stored or sent,
+  ///
+  /// - with `USIR_CLIENT_INVALID_INPUT` for anything that is not as
+  ///   [`NewContent`] says, such as an image of another kind;
+  /// - with `USIR_FILE_EMPTY` for a file with nothing in it;
+  /// - with one of the codes above while [`ConversationState::no_send`] has a
+  ///   reason other than [`NoSendReason::ChatAlert`].
   Future<String> send({required NewMessage message}) => RustLib.instance.api
       .crateApiConversationConversationSend(that: this, message: message);
 
@@ -29900,11 +29902,8 @@ class ConversationImpl extends RustOpaque implements Conversation {
   /// How far an attachment is on its way to or from this phone: the current
   /// progress first, then every update, about ten times a second at most.
   /// Ends when nothing is on its way (any more), at once if nothing is.
-  /// `done` and `total` count bytes. `stage` is
-  ///
-  /// - `prepare`: storing the user's file and making images smaller;
-  /// - `upload`: leaving this phone;
-  /// - `download`: coming to it.
+  /// `done` and `total` count bytes. `stage` is `upload` for one that leaves
+  /// this phone, and `download` for one that comes to it.
   Stream<TaskProgress> transferProgress({required String messageId}) =>
       RustLib.instance.api.crateApiConversationConversationTransferProgress(
         that: this,

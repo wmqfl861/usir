@@ -34,6 +34,8 @@ String fileErrorText(
       size(params?.maxBytes),
     ),
     _notAsSent => texts.conversationFileNotAsSent,
+    fileEmpty => texts.conversationFileEmpty,
+    UsirErrorCodes.mediaClaimExpired => texts.conversationFileExpired,
     UsirErrorCodes.mediaQuotaExceeded => switch (params?.scope) {
       'community' => texts.conversationSpaceCommunity(size(params?.limitBytes)),
       'member' => texts.conversationSpaceMember(size(params?.limitBytes)),
@@ -46,6 +48,12 @@ String fileErrorText(
 
 /// The server gave another file than the message tells of (`usir_media`).
 const _notAsSent = 'USIR_FILE_NOT_AS_SENT';
+
+/// There is nothing in the file that is to go (`usir_media`).
+const fileEmpty = 'USIR_FILE_EMPTY';
+
+/// What the core library does not find on this phone.
+const _notHere = 'USIR_CLIENT_NOT_FOUND';
 
 /// That a file did not come, for a line below it. It says why when trying
 /// again is not enough.
@@ -153,8 +161,13 @@ extension SendStateTexts on SendState {
   };
 
   /// Why it has not arrived, and what comes next; `null` when there is
-  /// nothing to say. [describe] puts an error into words.
-  String? explanation(BuildContext context, DescribeError describe) {
+  /// nothing to say. [describe] puts an error into words. A message that
+  /// [hasFile] may lack that on this phone.
+  String? explanation(
+    BuildContext context,
+    DescribeError describe, {
+    required bool hasFile,
+  }) {
     final texts = ConversationLocalizations.of(context);
     return switch (this) {
       SendState_Waiting(:final reason) => switch (reason) {
@@ -168,6 +181,8 @@ extension SendStateTexts on SendState {
       },
       SendState_AsksForServer() => texts.conversationAsksText,
       SendState_NotReceived() => texts.conversationNotReceivedText,
+      SendState_Failed(error: UsirError(code: _notHere)) when hasFile =>
+        texts.conversationFileNotHere,
       SendState_Failed(:final error) => describe(context, error),
       SendState_Sending() || SendState_Sent() || SendState_Delivered() => null,
     };

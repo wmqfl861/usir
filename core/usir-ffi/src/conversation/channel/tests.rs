@@ -19,7 +19,7 @@ use crate::api::community::{
     ChannelAccess as Access, Community, CommunityChange, CommunityState as State, CommunityView as Page,
     JoinMode as Join,
 };
-use crate::api::conversation::{QuotedMessage, UnprovenReason, UnreadableReason, UnvouchedReason};
+use crate::api::conversation::{NewContent, QuotedMessage, UnprovenReason, UnreadableReason, UnvouchedReason};
 use crate::conversation::tests::Pane;
 use crate::session::tests::{Phone as TestPhone, Screen, World};
 
@@ -975,12 +975,17 @@ async fn a_message_goes_out_as_the_user_wrote_it() {
     let at = |start, end, target| Mention { start, end, target };
     let to_bob = at(1, 4, MentionTarget::Member { member_id: bobs });
     let to_all = at(5, 9, MentionTarget::Everyone);
+    let to_send = async |messages: &Messages, message: NewMessage| {
+        let (content, file) = messages.to_send(message).await?;
+        assert!(file.is_none());
+        Ok::<Value, UsirError>(content.into())
+    };
     let her_now = hers.now().await.unwrap();
-    let sent = her_now.to_send(new(
+    let to_both = new(
         " @小波 @所有人 早 ",
         vec![to_bob.clone(), to_all.clone()],
         Some("own-2"),
-    ));
+    );
     let expected = json!({
         "msgtype": "m.text",
         "body": "@小波 @所有人 早",
@@ -991,15 +996,15 @@ async fn a_message_goes_out_as_the_user_wrote_it() {
         ]},
         "m.relates_to": { "m.in_reply_to": { "event_id": "$2" } },
     });
-    assert_eq!(sent.await.unwrap(), expected);
+    assert_eq!(to_send(&her_now, to_both).await.unwrap(), expected);
     // A quote may name it by its event.
-    let sent = her_now.to_send(new("早", vec![], Some("$2"))).await.unwrap();
+    let sent = to_send(&her_now, new("早", vec![], Some("$2"))).await.unwrap();
     assert_eq!(sent[RELATES], expected[RELATES]);
-    let plain = her_now.to_send(new("早", vec![], None)).await.unwrap();
+    let plain = to_send(&her_now, new("早", vec![], None)).await.unwrap();
     assert_eq!(plain, json!({ "msgtype": "m.text", "body": "早", "m.mentions": {} }));
 
     let refused = async |messages: &Messages, message: NewMessage| {
-        let refusal = messages.to_send(message).await.unwrap_err();
+        let refusal = to_send(messages, message).await.unwrap_err();
         refusal.code
     };
     // What the server does not have yet cannot be answered.
@@ -1014,16 +1019,8 @@ async fn a_message_goes_out_as_the_user_wrote_it() {
         INVALID_INPUT
     );
     assert_eq!(refused(&her_now, new(" ", vec![], None)).await, INVALID_INPUT);
-    let file = NewMessage {
-        content: NewContent::File {
-            path: "/a".to_owned(),
-            name: "a".to_owned(),
-        },
-        reply_to: None,
-    };
-    assert_eq!(refused(&her_now, file).await, codes::UNSUPPORTED);
     let his_now = his.now().await.unwrap();
-    assert_eq!(his_now.to_send(new("早", vec![], None)).await.unwrap(), plain);
+    assert_eq!(to_send(&his_now, new("早", vec![], None)).await.unwrap(), plain);
     let to_all = at(0, 4, MentionTarget::Everyone);
     assert_eq!(
         refused(&his_now, new("@所有人", vec![to_all], None)).await,

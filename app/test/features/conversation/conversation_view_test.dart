@@ -1078,6 +1078,21 @@ void main() {
       expect(conversation.message('own')!.sending, const SendState.sending());
     });
 
+    testWidgets('whose file is not on this phone says so', (tester) async {
+      const failed = SendState.failed(error: MockErrors.notFound);
+      const file = MessageContent.file(
+        file: AttachmentInfo(state: AttachmentState.gone()),
+      );
+      final conversation = _conversation([
+        item(outgoing('text', '在路上了', sending: failed)),
+        item(incoming('hers', '好')),
+        item(outgoing('file', '', content: file, sending: failed)),
+      ]);
+      await pumpPage(tester, conversationPage(conversation));
+      expect(find.text('它的文件不在这台手机上，所以发不出去。'), findsOneWidget);
+      expect(find.text('没有找到，可能已经被删除。'), findsOneWidget);
+    });
+
     testWidgets('says how far it is', (tester) async {
       final conversation = await show(tester, const SendState.sending());
       expect(find.text('发送中'), findsOneWidget);

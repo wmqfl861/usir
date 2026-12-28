@@ -16,6 +16,7 @@ import 'message_files.dart';
 import 'message_menu.dart';
 import 'outside.dart';
 import 'thumbnail.dart';
+import 'whole_image.dart';
 
 /// The image of a message on a page of its own, dark whatever the app is. It
 /// comes to this phone if it is not here yet; until then the small version
@@ -55,10 +56,6 @@ class _MessageImagePageState extends State<MessageImagePage> {
   /// Whether the file is no image that the app can show. The user can still
   /// save it.
   bool get _broken => _error?.kind == ErrorKind.invalidInput;
-
-  /// The longest side that the phone decodes: enough to see the details, and
-  /// not so much that a photo of a good camera fills the memory.
-  static const _longestSide = 4096;
 
   Conversation get _conversation => widget.host.conversation;
 
@@ -117,12 +114,7 @@ class _MessageImagePageState extends State<MessageImagePage> {
     UsirError? failure;
     try {
       final bytes = await _conversation.media(messageId: _message.messageId);
-      image = ResizeImage(
-        MemoryImage(bytes),
-        width: _longestSide,
-        height: _longestSide,
-        policy: ResizeImagePolicy.fit,
-      );
+      image = WholeImage(bytes);
     } on UsirError catch (error) {
       failure = error;
     }

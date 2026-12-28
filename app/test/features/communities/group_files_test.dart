@@ -746,7 +746,8 @@ void main() {
     expect(row('theirs'), findsNothing);
     expect(find.text('服务器的运营者删除了你的一个文件'), findsOneWidget);
     expect(find.text('服务器的运营者已经把它从服务器上删除了'), findsNWidgets(2));
-    expect(await menuOf(tester, 'offer'), ['下载', '转发', '小本 的资料', '举报']);
+    // The server has it no more, and it was not on this phone.
+    expect(await menuOf(tester, 'offer'), ['小本 的资料', '举报']);
     expect(await menuOf(tester, 'code'), ['看为什么']);
     expect(await menuOf(tester, 'prices'), [
       '用别的 App 打开',

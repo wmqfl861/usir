@@ -522,10 +522,6 @@
   "@conversationStopDownload": {
     "description": "Button that stops fetching a file."
   },
-  "conversationPreparing": "正在处理",
-  "@conversationPreparing": {
-    "description": "A file that the user sends is stored and made smaller."
-  },
   "conversationProgress": "{done}，共 {total}",
   "@conversationProgress": {
     "description": "How much of a file has come or gone.",
@@ -577,6 +573,18 @@
   "conversationFileUnreadable": "读不了这个文件。它可能只存在网盘里，先下载到手机上再试。",
   "@conversationFileUnreadable": {
     "description": "Why the file that the user chose in the dialog of the phone did not go."
+  },
+  "conversationFileEmpty": "这个文件是空的，没有内容可以发。",
+  "@conversationFileEmpty": {
+    "description": "Why a file that the user chose did not go."
+  },
+  "conversationFileExpired": "这条消息几天都没有发出去，服务器不再留着它的文件。再发一次会重新上传。",
+  "@conversationFileExpired": {
+    "description": "Below an own message that waited for so long that the server has deleted its picture, voice message or file. A button beside it sends it again."
+  },
+  "conversationFileNotHere": "它的文件不在这台手机上，所以发不出去。",
+  "@conversationFileNotHere": {
+    "description": "Below an own message with a picture, voice message or file that came with a backup which did not have the file."
   },
   "conversationSpaceCommunity": "社群的文件空间{limit, select, none{} other{（{limit}）}}用完了。群主或管理员删掉一些群文件以后，可以再上传。",
   "@conversationSpaceCommunity": {

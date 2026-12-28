@@ -578,7 +578,6 @@ class TransferLine extends StatelessWidget {
         ),
         Text(switch (progress) {
           null => '',
-          TaskProgress(stage: 'prepare') => texts.conversationPreparing,
           TaskProgress(:final done, total: null) => size(done),
           TaskProgress(:final done, :final total?) =>
             texts.conversationProgress(size(done), size(total)),
