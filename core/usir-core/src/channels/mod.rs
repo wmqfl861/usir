@@ -24,6 +24,7 @@ mod forget;
 mod history;
 mod kept;
 mod keys;
+mod notes;
 mod outgoing;
 mod places;
 mod queue;
@@ -41,6 +42,7 @@ use futures::stream::BoxStream;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::sync::{OwnedRwLockWriteGuard, watch};
+use usir_community::ByOperator;
 use usir_community::events::{ChannelKind, parse_origin};
 use usir_community::view::SinceJoinedReason;
 use usir_media::Media;
@@ -233,6 +235,17 @@ impl Channels {
     /// device ([`Self::is_new`]).
     pub(crate) async fn take(&self, news: &News<'_>, is_first: bool) -> Result<()> {
         self.inner.take(news, is_first).await
+    }
+
+    /// Has lines between the messages of `room` say what the operator of its
+    /// community's server has `done` ([`TimelineNote::Members`]). They can be
+    /// told of more than once. Nothing says what was done before this phone
+    /// was there, and nothing is written for a channel of which the archive
+    /// has nothing.
+    ///
+    /// [`TimelineNote::Members`]: usir_types::archive::TimelineNote::Members
+    pub(crate) async fn note(&self, room: &RoomId, done: &[ByOperator]) -> Result<()> {
+        self.inner.note(room, done).await
     }
 
     /// What a sync has brought is taken in: if the server has a message of

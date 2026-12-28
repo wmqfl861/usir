@@ -293,11 +293,11 @@ impl AtWork {
         others.spawn(keep_identity(identity.clone(), for_identity, clock.clone()));
         others.spawn(wait_for_chats(for_chats));
         others.spawn({
-            let driver = communities::Driver::new(communities.clone(), &login, work);
-            let turn = turn.clone();
+            let driver = communities::Driver::new(communities.clone(), channels.clone(), &login, work);
+            let (turn, channels) = (turn.clone(), to_channels.progress());
             async move {
                 if turn.comes().await {
-                    driver.run(for_communities).await;
+                    driver.run(for_communities, channels).await;
                 }
             }
         });

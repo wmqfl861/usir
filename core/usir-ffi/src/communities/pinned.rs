@@ -118,7 +118,11 @@ async fn look(
         }
     }
     let mut shown = messages.views(&pinned.iter().collect::<Vec<_>>()).await?;
-    shown.retain(|view| !matches!(view.content, MessageContent::Recalled { .. }));
+    // An encrypted one that the operator deleted stays on the phones that
+    // have it, but nobody who comes later can read it.
+    let is_gone =
+        |view: &MessageView| view.deleted_by_operator || matches!(view.content, MessageContent::Recalled { .. });
+    shown.retain(|view| !is_gone(view));
     Ok((shown, missing))
 }
 
