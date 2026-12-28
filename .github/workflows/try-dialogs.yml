@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# An experiment, not to be merged: what is on the screen of the emulator when its system UI does not answer.
+name: try-dialogs
+on:
+  push:
+    branches: [claude/wp0-try-dialogs-1798420209]
+permissions:
+  contents: read
+jobs:
+  look:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { api: "36", image: google_apis, memory: "4096" }
+          - { api: "24", image: default, memory: "2048" }
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      ANDROID_EMULATOR_API: ${{ matrix.api }}
+      ANDROID_EMULATOR_IMAGE: ${{ matrix.image }}
+      EMULATOR_MEMORY: ${{ matrix.memory }}
+    steps:
+      - uses: actions/checkout@v6
+      - run: tools/ci/android-emulator.sh start
+      - run: bash try-dialogs.sh
