@@ -10,8 +10,10 @@ import '../../design/design.dart';
 import '../../platform/push.dart';
 import '../../shell/core_scope.dart';
 import '../../shell/core_values.dart';
+import '../../shell/navigation.dart';
 import '../../shell/user_action.dart';
 import '../common/common.dart';
+import 'icon_page.dart';
 import 'l10n/measure_localizations.dart';
 import 'measure_kit.dart';
 import 'measurement_log.dart';
@@ -129,13 +131,19 @@ class _NoticesPageState extends State<NoticesPage> {
         final results = await _diagnostics.measureNotices();
         final phone = await kit.phone.model();
         final label = '${phone.model}-${kit.settings.phoneSettings}';
-        kit.log.add(label, results, phone: phone);
+        final icon = kit.settings.icon?.name;
+        kit.log.add(label, results, phone: phone, icon: icon);
         _results = results;
         _file = kit.log.file(label);
       }
       await _diagnostics.endTestAccount();
     });
     await _read();
+  }
+
+  Future<void> _lookAtIcon() async {
+    await openPage<void>(context, IconPage(kit: widget.kit, push: widget.push));
+    if (mounted) setState(() {});
   }
 
   Future<void> _discard() async {
@@ -293,6 +301,21 @@ class _NoticesPageState extends State<NoticesPage> {
         )
       else
         StepRows(results: _results),
+      // An iPhone has the number of the app on the icon, whoever made it.
+      if (widget.push.ways.value.possible.isNotEmpty)
+        Section(
+          children: [
+            SectionRow(
+              key: const Key('measure.icon'),
+              title: texts.measureIcon,
+              subtitle: switch (widget.kit.settings.icon) {
+                null => texts.measureIconAbout,
+                final shows => iconText(texts, shows),
+              },
+              onTap: _lookAtIcon,
+            ),
+          ],
+        ),
       ..._error(),
       if (!isOver)
         UsirButton(

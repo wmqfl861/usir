@@ -64,6 +64,12 @@ class FakePush implements PhonePush {
   /// How many times the page of the phone's maker was opened.
   int makersSettingsOpened = 0;
 
+  /// Whether the user allows notices.
+  bool allowed = true;
+
+  /// What was to be on the icon, one after the other.
+  final numbers = <int>[];
+
   @override
   Future<void> choose(NoticeWay? way) async => ways.value = NoticeWays(
     possible: ways.value.possible,
@@ -79,6 +85,12 @@ class FakePush implements PhonePush {
 
   @override
   Future<void> openMakersSettings() async => makersSettingsOpened++;
+
+  @override
+  Future<bool> tryNumber(int number) async {
+    if (allowed) numbers.add(number);
+    return allowed;
+  }
 
   @override
   Stream<String> get tapped => const Stream.empty();

@@ -67,6 +67,21 @@ class MeasureKit {
   }
 }
 
+/// What a tester sees on the app's icon while a notice stands for several
+/// messages. The files have the names.
+enum IconShows {
+  /// How many they are.
+  number,
+
+  /// Another number, such as that of the notices.
+  other,
+
+  /// Only that there is something.
+  dot,
+
+  nothing,
+}
+
 /// What the pages remember between two starts of the app.
 class MeasureSettings {
   const MeasureSettings({
@@ -76,6 +91,7 @@ class MeasureSettings {
     this.archive,
     this.serverName,
     this.phoneSettings,
+    this.icon,
   });
 
   MeasureSettings._(Map<String, dynamic> json)
@@ -84,7 +100,8 @@ class MeasureSettings {
       inMainland = json['in_mainland'] as bool?,
       archive = json['archive'] as String?,
       serverName = json['server_name'] as String?,
-      phoneSettings = json['phone_settings'] as String?;
+      phoneSettings = json['phone_settings'] as String?,
+      icon = IconShows.values.asNameMap()[json['icon']];
 
   /// The address of the server.
   final String? server;
@@ -104,6 +121,9 @@ class MeasureSettings {
   /// The tester's words for how the phone is set up.
   final String? phoneSettings;
 
+  /// What the home screen makes of the number of messages.
+  final IconShows? icon;
+
   Map<String, Object?> get _json => {
     'server': server,
     'network': network,
@@ -111,6 +131,7 @@ class MeasureSettings {
     'archive': archive,
     'server_name': serverName,
     'phone_settings': phoneSettings,
+    'icon': icon?.name,
   };
 
   /// These, with what is given instead.
@@ -120,6 +141,7 @@ class MeasureSettings {
     bool? inMainland,
     String? serverName,
     String? phoneSettings,
+    IconShows? icon,
   }) => MeasureSettings(
     server: server ?? this.server,
     network: network ?? this.network,
@@ -127,6 +149,7 @@ class MeasureSettings {
     archive: archive,
     serverName: serverName ?? this.serverName,
     phoneSettings: phoneSettings ?? this.phoneSettings,
+    icon: icon ?? this.icon,
   );
 
   /// These, with [archive] instead, which may be null.
@@ -137,5 +160,6 @@ class MeasureSettings {
     archive: archive,
     serverName: serverName,
     phoneSettings: phoneSettings,
+    icon: icon,
   );
 }

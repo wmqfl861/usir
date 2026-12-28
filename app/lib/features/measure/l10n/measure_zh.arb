@@ -642,6 +642,54 @@
   "@measureNoticesDiscardText": {
     "description": "What it means to end the measurement of the notices without results."
   },
+  "measureIcon": "图标上的数字",
+  "@measureIcon": {
+    "description": "Title of the page, and name of the row that leads there: what the home screen shows on the app's icon."
+  },
+  "measureIconAbout": "收到通知时，桌面的图标上有没有数字。去看一眼，不到一分钟",
+  "@measureIconAbout": {
+    "description": "Below the row about the number on the icon, while the tester has not looked yet."
+  },
+  "measureIconHow": "点下面的按钮，App 出一条通知，请桌面在图标上写 {count}。然后回到桌面看一眼 App 的图标，再回来选看到的是什么。",
+  "@measureIconHow": {
+    "description": "At the top of the page about the number on the icon: what to do.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "measureIconShow": "出一条通知",
+  "@measureIconShow": {
+    "description": "Button that shows a notification, so that there is something to see on the icon."
+  },
+  "measureIconSeen": "图标上有什么",
+  "@measureIconSeen": {
+    "description": "Heading above the choices of what the tester has seen on the icon."
+  },
+  "measureIconNumber": "数字 {count}",
+  "@measureIconNumber": {
+    "description": "Choice: the icon has the number that the app has asked for.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "measureIconOther": "别的数字",
+  "@measureIconOther": {
+    "description": "Choice: the icon has a number, but not the one that the app has asked for."
+  },
+  "measureIconDot": "只有一个圆点",
+  "@measureIconDot": {
+    "description": "Choice: the icon has a dot without a number."
+  },
+  "measureIconNothing": "什么也没有",
+  "@measureIconNothing": {
+    "description": "Choice: the icon looks as always."
+  },
   "measureMinutes": "{min} 分钟",
   "@measureMinutes": {
     "description": "A length of time in minutes, in the results.",

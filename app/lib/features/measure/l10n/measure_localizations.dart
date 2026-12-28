@@ -891,6 +891,60 @@ abstract class MeasureLocalizations {
   /// **'到现在的结果会删掉，不能恢复。'**
   String get measureNoticesDiscardText;
 
+  /// Title of the page, and name of the row that leads there: what the home screen shows on the app's icon.
+  ///
+  /// In zh, this message translates to:
+  /// **'图标上的数字'**
+  String get measureIcon;
+
+  /// Below the row about the number on the icon, while the tester has not looked yet.
+  ///
+  /// In zh, this message translates to:
+  /// **'收到通知时，桌面的图标上有没有数字。去看一眼，不到一分钟'**
+  String get measureIconAbout;
+
+  /// At the top of the page about the number on the icon: what to do.
+  ///
+  /// In zh, this message translates to:
+  /// **'点下面的按钮，App 出一条通知，请桌面在图标上写 {count}。然后回到桌面看一眼 App 的图标，再回来选看到的是什么。'**
+  String measureIconHow(int count);
+
+  /// Button that shows a notification, so that there is something to see on the icon.
+  ///
+  /// In zh, this message translates to:
+  /// **'出一条通知'**
+  String get measureIconShow;
+
+  /// Heading above the choices of what the tester has seen on the icon.
+  ///
+  /// In zh, this message translates to:
+  /// **'图标上有什么'**
+  String get measureIconSeen;
+
+  /// Choice: the icon has the number that the app has asked for.
+  ///
+  /// In zh, this message translates to:
+  /// **'数字 {count}'**
+  String measureIconNumber(int count);
+
+  /// Choice: the icon has a number, but not the one that the app has asked for.
+  ///
+  /// In zh, this message translates to:
+  /// **'别的数字'**
+  String get measureIconOther;
+
+  /// Choice: the icon has a dot without a number.
+  ///
+  /// In zh, this message translates to:
+  /// **'只有一个圆点'**
+  String get measureIconDot;
+
+  /// Choice: the icon looks as always.
+  ///
+  /// In zh, this message translates to:
+  /// **'什么也没有'**
+  String get measureIconNothing;
+
   /// A length of time in minutes, in the results.
   ///
   /// In zh, this message translates to:
