@@ -5,8 +5,9 @@
   What the app collects, and why it calls functions of Apple's list of
   "required reason API". What is collected stands here for the whole app;
   docs/stores/privacy.md says where each kind comes from and what the stores'
-  forms say, and all three have to say the same. The functions are those of the
-  app's own Swift; the extension and the core library have files of their own.
+  forms say, and all three have to say the same; app/test/stores/ compares this
+  file with that one. The functions are those of the app's own Swift; the
+  extension and the core library have files of their own.
   app/ios/check_privacy.py compares them with the built app.
 -->
 <plist version="1.0">
@@ -125,6 +126,19 @@
 		<dict>
 			<key>NSPrivacyCollectedDataType</key>
 			<string>NSPrivacyCollectedDataTypeOtherUserContent</string>
+			<key>NSPrivacyCollectedDataTypeLinked</key>
+			<true/>
+			<key>NSPrivacyCollectedDataTypeTracking</key>
+			<false/>
+			<key>NSPrivacyCollectedDataTypePurposes</key>
+			<array>
+				<string>NSPrivacyCollectedDataTypePurposeAppFunctionality</string>
+			</array>
+		</dict>
+		<!-- When a login was used last, and how much an account sent through the relay in a day. -->
+		<dict>
+			<key>NSPrivacyCollectedDataType</key>
+			<string>NSPrivacyCollectedDataTypeOtherUsageData</string>
 			<key>NSPrivacyCollectedDataTypeLinked</key>
 			<true/>
 			<key>NSPrivacyCollectedDataTypeTracking</key>
