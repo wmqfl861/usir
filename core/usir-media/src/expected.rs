@@ -59,7 +59,7 @@ impl Which {
     }
 
     /// What its message, which says `content`, tells of it.
-    fn said_in(&self, content: &Value) -> Option<RemoteFile> {
+    pub(crate) fn said_in(&self, content: &Value) -> Option<RemoteFile> {
         if self.is_small {
             small_of(content)
         } else {

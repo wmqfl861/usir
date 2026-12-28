@@ -14,8 +14,8 @@ import 'package:usir_app/core_api/generated/api/chats.dart';
 import 'package:usir_app/core_api/generated/api/conversation.dart';
 import 'package:usir_app/core_api/generated/api/error.dart';
 import 'package:usir_app/core_api/mock/mock_conversation.dart';
-import 'package:usir_app/core_api/mock/mock_support.dart';
 import 'package:usir_app/core_api/mock/mock_security.dart';
+import 'package:usir_app/core_api/mock/mock_support.dart';
 import 'package:usir_app/core_api/mock/mock_usir_app.dart';
 import 'package:usir_app/core_api/mock/throwing_core.dart';
 import 'package:usir_app/core_api/session.dart';
@@ -27,6 +27,7 @@ import 'package:usir_app/features/conversation/l10n/conversation_localizations.d
 import 'package:usir_app/features/conversation/message_row.dart';
 import 'package:usir_app/shell/navigation.dart';
 
+import '../../support/pictures.dart' show plainPicture, seePicture;
 import 'conversations.dart';
 
 MockConversation _conversation(
@@ -1716,6 +1717,49 @@ void main() {
     becomes(const AttachmentState.gone());
     await settle(tester);
     expect(key('message.image'), findsOneWidget);
+    expect(asked, 2);
+  });
+
+  testWidgets('an image that nobody vouched for goes with its message', (
+    tester,
+  ) async {
+    MessageView image([UnprovenReason? unproven]) => incoming(
+      'image',
+      '',
+      content: const MessageContent.image(
+        file: AttachmentInfo(state: AttachmentState.local()),
+        width: 400,
+        height: 300,
+      ),
+      unproven: unproven,
+    );
+    const before = Color(0xffb71c1c);
+    const after = Color(0xff1565c0);
+    final shown = find.descendant(
+      of: bubble('image'),
+      matching: find.byType(RawImage),
+    );
+    final comes = Completer<void>();
+    var asked = 0;
+    final conversation = _conversation(
+      [item(image(UnprovenReason.handedOver))],
+      id: 'unproven',
+      fetch: () async {
+        if (++asked > 1) await comes.future;
+      },
+    );
+    conversation.thumbnailBytes['image'] = await plainPicture(tester, before);
+    await pumpPage(tester, conversationPage(conversation));
+    await seePicture(tester, on: bubble('image'), color: before);
+
+    // The other phone sends it once more: it takes the place of that one.
+    conversation
+      ..thumbnailBytes['image'] = await plainPicture(tester, after)
+      ..changeMessage('image', (_) => image());
+    await settle(tester);
+    expect(shown, findsNothing);
+    comes.complete();
+    await seePicture(tester, on: bubble('image'), color: after);
     expect(asked, 2);
   });
 

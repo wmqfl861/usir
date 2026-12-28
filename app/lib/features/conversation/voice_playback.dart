@@ -54,6 +54,9 @@ class VoicePlayback extends ChangeNotifier {
 
   /// What the message said about its file before that was asked for.
   AttachmentState? _before;
+
+  /// Tells it from another one that takes its place.
+  bool _isVouchedFor = true;
   bool _opening = false;
 
   /// Counts what was played: only the last one counts.
@@ -113,14 +116,18 @@ class VoicePlayback extends ChangeNotifier {
       if (_player == null && !_opening) stop();
       return;
     }
-    // It was recalled.
-    if (message.content is! MessageContent_Voice) return stop();
+    // It was recalled, or this is another one.
+    if (message.content is! MessageContent_Voice ||
+        isVouchedFor(message) != _isVouchedFor) {
+      return stop();
+    }
     if (_player == null && !_opening) _goOn(message);
   }
 
   void _start(MessageView message) {
     _close();
     _messageId = message.messageId;
+    _isVouchedFor = isVouchedFor(message);
     final state = _stateOf(message);
     if (state is AttachmentState_Local) {
       unawaited(_open());

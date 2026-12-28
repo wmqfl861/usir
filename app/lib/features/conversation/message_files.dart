@@ -48,10 +48,10 @@ class _MessageImageState extends State<MessageImage> {
   /// Whether it is gone.
   bool _gone = false;
 
-  Thumbnail get _thumbnail => Thumbnail(
+  Thumbnail get _thumbnail => Thumbnail.of(
+    widget.message,
     conversation: widget.host.conversation,
     conversationId: widget.host.conversationId,
-    messageId: widget.message.messageId,
   );
 
   bool _isGone() =>
@@ -70,7 +70,8 @@ class _MessageImageState extends State<MessageImage> {
     final gone = _isGone();
     // The same message can come again, with an image that is still there, and
     // the user can log in again.
-    if (_gone && !gone) _attempt++;
+    final another = isVouchedFor(old.message) != isVouchedFor(widget.message);
+    if (_gone && !gone || another) _attempt++;
     _gone = gone;
   }
 

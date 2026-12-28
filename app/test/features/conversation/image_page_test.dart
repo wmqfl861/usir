@@ -15,6 +15,7 @@ import 'package:usir_app/core_api/mock/mock_support.dart';
 import 'package:usir_app/design/design.dart';
 import 'package:usir_app/features/conversation/image_page.dart';
 
+import '../../support/pictures.dart' show plainPicture, seePicture;
 import 'conversations.dart';
 
 /// What a message says that has an image, which is as far as [state].
@@ -200,6 +201,37 @@ void main() {
     await settle(tester);
     await loadImages(tester);
     expect(_whole, findsOneWidget);
+  });
+
+  testWidgets('one that nobody vouched for goes with its message', (
+    tester,
+  ) async {
+    const before = Color(0xffb71c1c);
+    const after = Color(0xff1565c0);
+    MessageView message(AttachmentState state, [UnprovenReason? unproven]) =>
+        incoming('image', '', content: _image(state), unproven: unproven);
+    final conversation = _conversation(const AttachmentState.local())
+      ..changeMessage(
+        'image',
+        (_) => message(const AttachmentState.local(), UnprovenReason.oldBackup),
+      )
+      ..mediaBytes['image'] = await plainPicture(tester, before);
+    await pumpPage(tester, conversationPage(conversation));
+    await _open(tester);
+    await seePicture(tester, on: _whole, color: before);
+
+    // The other phone sends it once more, and it is not here yet.
+    conversation
+      ..mediaBytes['image'] = await plainPicture(tester, after)
+      ..changeMessage('image', (_) => message(const AttachmentState.remote()));
+    await settle(tester);
+    expect(_whole, findsNothing);
+    final comes = _image(const AttachmentState.transferring());
+    expect(conversation.message('image')!.content, comes);
+    conversation.finishTransfer('image');
+    await settle(tester);
+    await loadImages(tester);
+    await seePicture(tester, on: _whole, color: after);
   });
 
   testWidgets('says why there is only the small version', (tester) async {

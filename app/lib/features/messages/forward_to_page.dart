@@ -476,10 +476,10 @@ class _Content extends StatelessWidget {
         MessageContent_Image() => SizedBox(
           height: _picture,
           child: Image(
-            image: Thumbnail(
+            image: Thumbnail.of(
+              message,
               conversation: host.conversation,
               conversationId: host.conversationId,
-              messageId: message.messageId,
             ),
             fit: BoxFit.scaleDown,
             semanticLabel: texts.conversationImageLabel,
