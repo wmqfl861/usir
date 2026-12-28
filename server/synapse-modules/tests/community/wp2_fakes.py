@@ -938,6 +938,7 @@ class FakeHomeServer:
     def __init__(self, server: RoomServer) -> None:
         self._server = server
         self.hostname = server.server_name
+        self.config = SimpleNamespace(media=SimpleNamespace(max_upload_size=100 << 20))
         self.reactor = task.Clock()
         self.clock = Clock(self.reactor, server.server_name)  # type: ignore[arg-type]
         self.member_handler = FakeMemberHandler(server)
