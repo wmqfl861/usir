@@ -7,6 +7,7 @@ use base64::engine::general_purpose::STANDARD_NO_PAD;
 use futures::{FutureExt, StreamExt};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use tokio::task::yield_now;
 use usir_media::{Progress, State, codes, here};
 use usir_testkit::matrix::FakeMatrix;
 use usir_types::archive::{FileOwner, FileRole, FileWriter, Mutation, RecalledBy, codes as archive_codes};
@@ -70,6 +71,15 @@ impl Phone {
         let id = writer.id().clone();
         self.commit(Mutation::PutFile { id, owner });
         writer
+    }
+
+    /// Another message with the same name takes the place of `message`.
+    fn replaces(&self, message: &MessageId, content: Value) -> Vec<Mutation> {
+        let (conversation, id) = (self.chat.clone(), message.clone());
+        vec![
+            Mutation::DeleteMessage { conversation, id },
+            Mutation::PutMessage(self.record(message, content)),
+        ]
     }
 
     /// Begins to ask for the small version of the image of `message`.
@@ -464,6 +474,71 @@ fn a_message_that_comes_again_has_its_files_elsewhere() {
     assert_eq!(phone.small(&image).now(), Some(Ok(SMALL_JPEG.to_vec())));
     phone.fetch(&image);
     assert_eq!(phone.kept(&image), Some((FileRole::Picture, bytes(100))));
+}
+
+/// In a direct chat a message that nobody vouches for goes when somebody does
+/// for the same one. What belonged to the first is not shown with that.
+#[test]
+fn what_takes_the_place_of_a_message_has_files_of_its_own() {
+    let mut phone = Phone::new();
+    let (first, second) = (bytes(25_000), bytes(30_000));
+    let says = |name: &str, file: &[u8], small: &[u8]| {
+        let (uri, small) = (phone.upload(name, file), phone.upload(&format!("{name}-small"), small));
+        let info = json!({ "w": 1600, "h": 1200, "size": file.len(), "thumbnail_url": small });
+        json!({ "msgtype": "m.image", "url": uri, "info": info })
+    };
+    let (first, second_says) = (says("first", &first, SMALL_JPEG), says("second", &second, GREY_PNG));
+    let image = phone.hears(first);
+    phone.server.stop_files_after(Some(0));
+    phone.fetch(&image);
+    let mut small = phone.small(&image);
+    assert_eq!(phone.asked(), ["first", "first-small"]);
+
+    phone.commit_all(phone.replaces(&image, second_says));
+    assert_eq!(phone.state(&image), Some(State::Coming));
+    let mut changes = phone.archive.changes();
+    phone.server.stop_files_after(None);
+    phone.settle();
+    assert_eq!(small.now(), Some(Ok(GREY_PNG.to_vec())));
+    assert_eq!(phone.kept(&image), Some((FileRole::Picture, second)));
+    assert_eq!((phone.state(&image), phone.left_over()), (None, 0));
+    // The others were not there for a moment either.
+    let mut put = 0;
+    while let Some(Some(changes)) = changes.next().now_or_never() {
+        put += changes.len();
+    }
+    assert_eq!(put, 2);
+}
+
+/// Whenever that happens.
+#[test]
+fn a_message_can_be_replaced_at_any_moment() {
+    let (mut moments, mut in_between) = (0, 0);
+    loop {
+        let mut phone = Phone::new();
+        let file = phone.hears_of_file("first", 100);
+        let second = json!({ "msgtype": "m.file", "url": phone.upload("second", &bytes(200)) });
+        let (archive, media, chat) = (phone.archive.clone(), phone.media.clone(), phone.chat.clone());
+        let (replaces, message) = (phone.replaces(&file, second), file.clone());
+        archive.take_turns();
+        phone.begin(async move {
+            media.fetch(&chat, &message).await?;
+            for _ in 0..moments {
+                yield_now().await;
+            }
+            archive.commit(replaces).await
+        });
+        assert_eq!(phone.left_over(), 0, "{moments}");
+        match phone.kept(&file) {
+            // The first one was whole, and went with its message.
+            None => break assert_eq!(phone.asked(), ["first"]),
+            kept => assert_eq!(kept, Some((FileRole::Document, bytes(200))), "{moments}"),
+        }
+        // Both had to come.
+        in_between += usize::from(phone.asked() == ["first", "second"]);
+        moments += 1;
+    }
+    assert!(in_between > 2, "{in_between} of {moments}");
 }
 
 #[test]

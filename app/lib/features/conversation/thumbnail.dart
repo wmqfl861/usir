@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core_api/generated/api/conversation.dart';
+import 'attachments.dart';
 
 /// The small version of an image, which the core library has or fetches.
 /// Flutter keeps the latest ones in its image cache.
@@ -16,7 +17,20 @@ class Thumbnail extends ImageProvider<Thumbnail> {
     required this.conversation,
     required this.conversationId,
     required this.messageId,
+    this.isProven = true,
   });
+
+  /// That of [message].
+  Thumbnail.of(
+    MessageView message, {
+    required Conversation conversation,
+    required String conversationId,
+  }) : this(
+         conversation: conversation,
+         conversationId: conversationId,
+         messageId: message.messageId,
+         isProven: isVouchedFor(message),
+       );
 
   /// The conversation, which has to be there while the image loads.
   final Conversation conversation;
@@ -26,6 +40,10 @@ class Thumbnail extends ImageProvider<Thumbnail> {
 
   /// The message.
   final String messageId;
+
+  /// Whether somebody vouches for that. It tells the message in the cache from
+  /// the one whose place it has taken ([isVouchedFor]).
+  final bool isProven;
 
   @override
   Future<Thumbnail> obtainKey(ImageConfiguration configuration) =>
@@ -54,8 +72,9 @@ class Thumbnail extends ImageProvider<Thumbnail> {
   bool operator ==(Object other) =>
       other is Thumbnail &&
       other.conversationId == conversationId &&
-      other.messageId == messageId;
+      other.messageId == messageId &&
+      other.isProven == isProven;
 
   @override
-  int get hashCode => Object.hash(conversationId, messageId);
+  int get hashCode => Object.hash(conversationId, messageId, isProven);
 }
