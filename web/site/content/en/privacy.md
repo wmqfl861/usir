@@ -197,7 +197,7 @@ Before you send a report, the app says who gets it and what they can see.
 - When you first get in touch with somebody and have not verified them in person, their identity comes from the servers. Until then you have to trust the servers not to pose as them.
 - The same goes for people who apply to join a community. To approve somebody who signed up with an email address, a phone number, or a Google or Apple account is to trust their server and your own not to pose as them. What could happen otherwise is under [What operators of servers can do](#operators).
 - For the other members of a community, your own server says who they are, and the app does not check each of them. If your server gave false identities, it could read what you write in that community from then on.
-- When you meet, scan the QR code on their phone with the app, and you can be sure. Only the camera and their own phone count: a picture of the code that somebody sent you does not, and neither does comparing over the network.
+- When you meet, scan the QR code on their phone with the app, and you can be sure. Only the camera and their own phone count: a picture of the code that somebody sent you does not, and neither does comparing over the network. If what you scan is not what the servers say, somebody may be posing as them: the app keeps telling you, and goes on with private chats and invitations only after a scan that matches, or once you have made sure and confirm.
 - If somebody whom you verified or confirmed, or with whom you have a private chat, gets a new identity, the app tells you, and sends nothing to the new one until you confirm. For people whom you know only from a community, the app cannot tell whether they reset it themselves or somebody swapped it, and says nothing.
 - A key identity publishes a proof that it signed itself, and the apps of others check it. If the servers cannot show that proof, you can neither chat with them nor invite them to a community until you have scanned the QR code on their phone in person.
 
@@ -233,14 +233,16 @@ On the official server:
 
 Once you take back a message, or the owner, an admin or the operator of the community's server deletes one, neither phones nor servers show it to anybody. It can still be in these places:
 
-- on other people's phones, until they hear of it: a phone may be offline, or a server may not pass it on. What somebody has seen, captured from the screen or saved with a modified app cannot be called back. If a message is end-to-end encrypted, operators only delete what the server has, and phones that have the message already go on showing it;
+- on other people's phones, until they hear of it: a phone may be offline, or a server may not pass it on. Those who are no longer in that community do not hear of it. What somebody has seen, captured from the screen or saved with a modified app cannot be called back. If a message is end-to-end encrypted, operators only delete what the server has, and phones that have the message already go on showing it;
+- on your own phone, if you took it back in a channel, until the server has deleted it. It is in the encrypted archive, shown nowhere and in no backup file. If the server refuses, for example because you were just muted, the message comes back as it was, and the app says “Not recalled”;
 - in the database of the server for one more day, or until the message expires if that comes first. If it was end-to-end encrypted, only ciphertext is there; in a community that anybody can join, the operator could still read it during that day;
 - pictures, voice messages and files are usually deleted from the server at once, sometimes after a day, and in private chats no later than when the message expires. Copies on other U社 servers go when nobody has opened them for 3 days;
 - in backup files that were made before, no matter by whom. Restoring one brings the message back;
 - in reports that were sent before;
-- if your phone lost its connection while sending a private message, it may not know that the server has it, and then taking it back does not reach that copy. This is rare. The copy is ciphertext, goes when it expires, and the other person's app does not show it.
+- if your phone lost its connection while sending a private message, it may not know that the server has it, and then taking it back does not reach that copy. This is rare. The copy is ciphertext, goes when it expires, and the other person's app does not show it;
+- if your account is suspended while you take back a message of yours in an end-to-end encrypted channel, the server deletes it all the same, but other people's phones hear of it only once the account is restored.
 
-After you take back a private message that went through the servers, both servers still know that there was a message, who sent it and when, and who took it back. They do not know what it said.
+After you take back a private message that went through the servers, both servers still know that there was a message, who sent it and when, and who took it back. They do not know what it said. When a message of a channel is taken back or deleted, the servers of all members also still know that there was one, who sent it and when, and who took it back or deleted it.
 
 ### The answer in an application, and the reason for a removal {#answers}
 
@@ -264,7 +266,7 @@ When a community is dissolved, its channels are cleared from the server soon aft
 
 ### Deleting a private chat {#deleted-chats}
 
-Your phone, and the backup files that you make later, keep the account ID and the identity of the other person, but nothing of what was said. That way the app notices when they come back with another identity. People with whom you never chatted but whom you verified or confirmed are kept in the same way. Requests that you declined are not.
+Your phone, and the backup files that you make later, keep the account ID and the identity of the other person, but nothing of what was said. That way the app notices when they come back with another identity. People with whom you never chatted but whose QR code you scanned in person, or whom you confirmed, are kept in the same way. Requests that you declined are not.
 
 Who had the chat with whom, and from when until when, your server keeps for 90 more days after everybody on it has deleted the chat. Then it deletes all of that, a day later at most. It keeps this to check reports: nobody gets out of being reported by deleting the chat. Requests that were declined or taken back go in the same way. As long as somebody on the server has the chat, or a request has not been answered, all of this stays. When the other person is on another server, that server counts for itself.
 
