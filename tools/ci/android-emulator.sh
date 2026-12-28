@@ -153,6 +153,7 @@ start() {
   on_device 60 settings put global hide_error_dialogs 1
   # Holds what stop prints at the end of a long run.
   on_device 60 logcat -b events -G 8M || true
+  on_device 60 logcat -b main,system,crash -G 16M || true
   echo "$SERIAL booted in about ${waited}s: Android $(on_device 60 getprop ro.build.version.release) (API $API)"
 }
 

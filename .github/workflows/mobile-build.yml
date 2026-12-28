@@ -189,6 +189,14 @@ jobs:
       - name: test logs
         if: always()
         run: tools/ci/device-test-log.sh "${{ job.status }}" "$RUNNER_TEMP/selfcheck.log" "$RUNNER_TEMP/smoke.log" "$RUNNER_TEMP/measure.log" "$RUNNER_TEMP/system.log" "$RUNNER_TEMP/https.log"
+      - name: "a try: the phone's log"
+        if: always()
+        run: |
+          adb() { "$ANDROID_HOME/platform-tools/adb" -s emulator-5554 "$@"; }
+          adb logcat -g
+          time adb logcat -d -v threadtime -b main,system,crash >"$RUNNER_TEMP/phone.txt"
+          ls -l "$RUNNER_TEMP/phone.txt"
+          python3 tools/ci/phone_log_try.py <"$RUNNER_TEMP/phone.txt"
       - name: emulator log
         if: failure() || cancelled()
         run: tail -n 200 "$RUNNER_TEMP/emulator.log" || true
