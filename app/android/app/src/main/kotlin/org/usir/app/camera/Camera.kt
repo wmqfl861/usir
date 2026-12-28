@@ -66,7 +66,7 @@ internal class Camera(
 
     init {
         displays.registerDisplayListener(this, cameraThread)
-        cameraThread.post { open(ATTEMPTS) }
+        cameraThread.post { open(FIRST_PAUSE) }
     }
 
     /** Turns it off. Nothing is told after this. On the main thread. */
@@ -79,14 +79,17 @@ internal class Camera(
         }
     }
 
+    /** Tries again after [pause] milliseconds when something is only in the way for a moment. */
     // The user has let the app use it.
     @SuppressLint("MissingPermission")
-    private fun open(attempts: Int) {
+    private fun open(pause: Long) {
         if (isClosed) return
         val cameras = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
         attempt {
             try {
-                val id = onTheBack(cameras) ?: return fail("missing")
+                // The phone says that it has one (CameraChannel). There is none for a second or two
+                // after the part of the system that runs it has crashed.
+                val id = onTheBack(cameras) ?: return again(pause) { fail("missing") }
                 val about = cameras.getCameraCharacteristics(id)
                 size = sizeFor(about)
                 sensorTurns = (about[CameraCharacteristics.SENSOR_ORIENTATION] ?: 0) / 90
@@ -96,12 +99,20 @@ internal class Camera(
                 // For each of these calls Android 16 goes through the tasks of the app, and gives
                 // up when one of them has just ended: that of the link which brought the user back
                 // to the page (LinkActivity). The next time that task is not in the list any more.
-                if (attempts == 1) throw e
-                Log.i(TAG, "the camera is asked again", e)
                 isOpening = false
-                cameraThread.postDelayed({ open(attempts - 1) }, PAUSE)
+                again(pause) { throw e }
             }
         }
+    }
+
+    /** [open]s it once more, each time after twice the [pause], or in the end does [giveUp]. */
+    private inline fun again(
+        pause: Long,
+        giveUp: () -> Unit,
+    ) {
+        if (pause > LAST_PAUSE) return giveUp()
+        Log.i(TAG, "the camera is tried again")
+        cameraThread.postDelayed({ open(2 * pause) }, pause)
     }
 
     /**
@@ -266,11 +277,9 @@ internal class Camera(
 
         const val MOST_POINTS = 1920 * 1080
 
-        /** How often it is opened before the page hears that this does not work. */
-        const val ATTEMPTS = 5
-
-        /** Between two of them, in milliseconds. */
-        const val PAUSE = 100L
+        /** Between two tries to open it: six within about three seconds. */
+        const val FIRST_PAUSE = 100L
+        const val LAST_PAUSE = 1600L
 
         fun onTheBack(cameras: CameraManager): String? =
             cameras.cameraIdList.firstOrNull {
