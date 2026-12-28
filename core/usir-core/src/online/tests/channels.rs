@@ -79,6 +79,19 @@ impl App {
         while !outgoing.next().await.unwrap().is_empty() {}
     }
 
+    /// The user takes back what they said in `room`, or deletes it as an
+    /// admin.
+    async fn deletes(&self, room: &RoomId, body: &str) {
+        let Modules { archive, channels, .. } = self.modules().await;
+        let latest = Window::Latest { limit: 100 };
+        let there = archive
+            .messages(&ConversationId::of_channel(room), latest)
+            .await
+            .unwrap();
+        let message = there.iter().find(|message| message.content["body"] == body).unwrap();
+        channels.delete(room, &message.id).await.unwrap();
+    }
+
     /// Waits until the archive has `messages` of `room`, and `unread` that
     /// the user has not seen.
     async fn has(&self, world: &World, room: &RoomId, messages: &[&str], unread: u64) {
@@ -499,6 +512,61 @@ async fn the_next_login_knows_what_became_of_a_message() {
     world.log_in(&alice.account, ALICE).await.unwrap();
     alice.are_so_far(&world, &room, &[]).await;
     bob.has(&world, &room, &["…", "one", "two"], 2).await;
+}
+
+/// The app is closed before the server has heard of it. The others lose the
+/// message all the same.
+#[tokio::test]
+async fn what_was_taken_back_goes_from_the_other_phones() {
+    let world = World::new();
+    let alice = App::set_up(&world, ALICE).await;
+    let bob = App::set_up(&world, BOB).await;
+    let room = both_in_a_channel(&world, &alice, &bob, JoinMode::Approval).await;
+    alice.writes(&world, &room, "one").await;
+    bob.has(&world, &room, &["one"], 1).await;
+    bob.writes(&world, &room, "two").await;
+    alice.has(&world, &room, &["one", "two"], 1).await;
+
+    world.server.set_reachable(false);
+    alice.deletes(&room, "one").await;
+    alice.has(&world, &room, &["recalled by Sender", "two"], 1).await;
+    let phone = alice.close().await;
+    bob.has(&world, &room, &["one", "two"], 0).await;
+    world.server.set_reachable(true);
+    let alice = App::open(&world, phone).await;
+    bob.has(&world, &room, &["recalled by Sender", "two"], 0).await;
+
+    // She is the owner of the community.
+    alice.deletes(&room, "two").await;
+    for app in [&alice, &bob] {
+        app.has(&world, &room, &["recalled by Sender", "recalled by Admin"], 0)
+            .await;
+    }
+    let archive = alice.modules().await.archive;
+    let is_over = async || archive.records("channel", "back/").await.unwrap().is_empty();
+    in_time(&world, is_over).await;
+}
+
+/// An account that the operator has suspended can say nothing any more, but it
+/// can take back what it said.
+#[tokio::test]
+async fn a_suspended_account_can_take_its_messages_back() {
+    let world = World::new();
+    let alice = App::set_up(&world, ALICE).await;
+    let bob = App::set_up(&world, BOB).await;
+    let room = both_in_a_channel(&world, &alice, &bob, JoinMode::Open).await;
+    alice.writes(&world, &room, "one").await;
+    bob.has(&world, &room, &["…", "one"], 1).await;
+
+    let suspension = Some(suspended(&world));
+    let mut begun = alice.next_modules();
+    begun.next().await.unwrap();
+    world.server.set_suspension(&alice.user(), suspension.clone());
+    alice.host.set_network(NetworkState::Cellular);
+    takes(&world, SECOND, alice.knows(&suspension)).await;
+    takes(&world, SECOND, begun.next()).await.0.unwrap();
+    alice.deletes(&room, "one").await;
+    bob.has(&world, &room, &["…", "recalled by Sender"], 0).await;
 }
 
 /// Everything comes to rest before the server has heard that a message shows

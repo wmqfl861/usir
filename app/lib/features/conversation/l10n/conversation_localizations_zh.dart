@@ -266,6 +266,14 @@ class ConversationLocalizationsZh extends ConversationLocalizations {
   String get conversationFailed => '发送失败';
 
   @override
+  String get conversationNotRecalled => '没有撤回';
+
+  @override
+  String conversationNotRecalledText(String reason) {
+    return '没有撤回，大家还看得到。$reason';
+  }
+
+  @override
   String get conversationWaitsForNetwork => '连不上服务器，连上以后自动发出。';
 
   @override

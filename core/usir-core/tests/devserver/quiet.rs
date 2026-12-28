@@ -17,7 +17,7 @@ use super::*;
 
 impl App {
     /// Registers for pushes. Gives what the push gateway knows this phone by.
-    async fn takes_pushes(&self) -> String {
+    pub(super) async fn takes_pushes(&self) -> String {
         let login = self.account.state().login.unwrap();
         let pushkey = format!("https://push.usir.test/{}", login.device_id);
         let data = json!({ "url": PUSH_GATEWAY, "format": "event_id_only" });
