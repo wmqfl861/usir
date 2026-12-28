@@ -52,9 +52,11 @@ expect() {
   fail "the app does not hear: $1"
 }
 
-# push <room>
+# push <room>: with the room as its title, which real ones do not have. The robot has to find
+# this notification: on a slow simulator the one before it can come up late.
 push() {
-  jq --arg room "$1" '.examples[1].default_payload + {room_id: $room, event_id: "$event"}' \
+  jq --arg room "$1" '.examples[1].default_payload * {aps: {alert: {title: $room}}}
+    + {room_id: $room, event_id: "$event"}' \
     "$root/contracts/events/push/pusher-data.schema.json" |
     xcrun simctl push "$simulator" "$app" - >/dev/null
 }
@@ -85,7 +87,7 @@ if robot see "$notice"; then fail 'a notification of the conversation that the u
 echo 'no notification of the conversation that the user is looking at'
 
 push '!other:usir.test'
-robot notice "$notice" || fail 'no notification while the app is in front'
+robot notice '!other:usir.test' || fail 'no notification while the app is in front'
 expect 'tapped !other:usir.test'
 echo 'a notification while the app is in front leads to its conversation'
 
@@ -98,7 +100,7 @@ sleep 5
 no_banner() { ! robot see "$notice"; }
 until_true 60 no_banner || fail 'the notifications do not leave the screen'
 push '!away:usir.test'
-robot notice "$notice" || fail 'no notification while the app is in the background'
+robot notice '!away:usir.test' || fail 'no notification while the app is in the background'
 expect 'tapped !away:usir.test'
 echo 'a notification while the app is in the background leads to its conversation'
 expect 'notices [!unread:usir.test]'
@@ -111,6 +113,6 @@ echo 'the icon has none when everything is read'
 
 xcrun simctl terminate "$simulator" "$app"
 push '!closed:usir.test'
-robot notice "$notice" || fail 'no notification while the app is not running'
+robot notice '!closed:usir.test' || fail 'no notification while the app is not running'
 expect 'tapped !closed:usir.test'
 echo 'a notification while the app is not running starts it and leads to its conversation'
