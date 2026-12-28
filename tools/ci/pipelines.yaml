@@ -127,6 +127,7 @@ pipelines:
     - server/synapse-modules/usir_synapse_dev/
     - server/deploy/dev/
     - tools/dev/
+    - tools/ci/app_requests.py
     - tools/ci/cargo_test.py
     - tools/ci/runner-info.sh
     # The app's scenarios on these servers (WP7, WP8, WP10). Its pages are not among
