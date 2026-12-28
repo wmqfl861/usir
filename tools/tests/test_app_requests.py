@@ -78,7 +78,8 @@ def test_what_the_app_never_asks_for_is_found(look, method, path, what):
 )
 def test_a_sync_that_does_not_say_offline_says_that_the_user_is_there(look, path):
     status, out, err = look([*USUAL, line("GET", path)])
-    assert (status, out, err) == (1, "", "error: App 向服务器发了没有写明“不在线”的同步（R07-18），1 次\n")
+    which = f"GET /_matrix/client/{path.partition('?')[0]}"
+    assert (status, out, err) == (1, "", f"error: App 向服务器发了没有写明“不在线”的同步 {which}（R07-18），1 次\n")
 
 
 def test_a_log_without_requests_of_the_app_is_no_proof(look):

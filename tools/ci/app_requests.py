@@ -64,8 +64,9 @@ def never(asked: list[Request]) -> Counter[str]:
         for requirement, what, pattern in NEVER:
             if pattern.match(request.what):
                 found[f"{what}（{requirement}）"] += 1
-    if without := sum(not OFFLINE.search(sync) for sync in syncs(asked)):
-        found["没有写明“不在线”的同步（R07-18）"] = without
+    for sync in syncs(asked):
+        if not OFFLINE.search(sync):
+            found[f"没有写明“不在线”的同步 {sync.partition('?')[0]}（R07-18）"] += 1
     return found
 
 
