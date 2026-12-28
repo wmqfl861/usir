@@ -146,7 +146,8 @@ void main() {
   });
 
   _onPhones('makes room on the phone', (tester) async {
-    const community = '读书会';
+    const reading = '读书会';
+    const family = '家里人';
     final core = MockUsirApp(phone: MockPhone.regular());
     core.settingsApi.storage = const StorageUse(
       messagesBytes: 4096,
@@ -155,15 +156,23 @@ void main() {
           conversationId: 'files',
           kind: StoredKind.channel,
           name: '群文件',
-          communityName: community,
+          communityName: reading,
           picturesBytes: 0,
           filesBytes: 1024,
+        ),
+        ConversationStorage(
+          conversationId: 'general',
+          kind: StoredKind.channel,
+          name: '综合聊天',
+          communityName: family,
+          picturesBytes: 512,
+          filesBytes: 0,
         ),
       ],
       cacheBytes: 2048,
     );
     await tester.pumpWidget(UsirShell(core: core, locale: const Locale('zh')));
-    await makeRoom(tester, community: community);
+    await makeRoom(tester, communities: [reading, family]);
   });
 
   _onPhones('signs up with a Google account, starts over and deletes it', (
