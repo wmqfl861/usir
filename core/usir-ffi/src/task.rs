@@ -53,6 +53,11 @@ impl TaskShared {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn latest(&self) -> Option<TaskProgress> {
+        self.lock().latest.clone()
+    }
+
     pub(crate) fn cancel(&self) {
         self.cancelled.send_replace(true);
     }

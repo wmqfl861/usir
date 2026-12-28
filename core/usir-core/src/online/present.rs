@@ -39,7 +39,8 @@ pub struct Kept {
     /// The account.
     pub user_id: UserId,
     /// Its archive. Only to be read; but where there is no login
-    /// ([`codes::NO_SESSION`]) it takes in what the user has seen.
+    /// ([`codes::NO_SESSION`]) it takes in what the user has seen, and lets go
+    /// of what they do not need any more.
     pub archive: Arc<SqlArchive>,
 }
 
@@ -67,15 +68,7 @@ impl Online {
     /// What there is of the account right now. Waits when the login has only
     /// just begun, or when what works for it is made anew.
     pub async fn present(&self) -> Result<Present> {
-        let mut view = self.view();
-        loop {
-            if let Some(present) = view.now() {
-                return Ok(present);
-            }
-            if !view.changed().await {
-                return Err(closing());
-            }
-        }
+        self.calls().present().await
     }
 
     /// Calls `work` with what works for the account. Waits when the login has
@@ -151,6 +144,18 @@ pub(super) struct Calls {
 }
 
 impl Calls {
+    pub(super) async fn present(&self) -> Result<Present> {
+        let mut view = self.view.clone();
+        loop {
+            if let Some(present) = view.now() {
+                return Ok(present);
+            }
+            if !view.changed().await {
+                return Err(closing());
+            }
+        }
+    }
+
     pub(super) async fn with<T, F, W>(self, work: W) -> Result<T>
     where
         F: Future<Output = Result<T>>,

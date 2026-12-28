@@ -41,6 +41,7 @@ mod security;
 pub mod selfcheck;
 mod session;
 mod settings;
+mod storage;
 mod task;
 mod verification;
 

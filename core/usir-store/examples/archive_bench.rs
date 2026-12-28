@@ -284,25 +284,29 @@ async fn killed(dir: &Path) {
 /// One commit for each of 500 messages, as they come in.
 async fn receive(archive: &SqlArchive, dice: &Dice, numbers: usize) -> Vec<Duration> {
     let mut times = Vec::new();
-    let now = START + YEARS;
     for n in 0..500 {
-        let to = dice.below(CONVERSATIONS);
-        let record = message(dice, to, numbers + n, now + n as i64);
-        let begin = Instant::now();
-        archive
-            .commit(vec![
-                Mutation::InsertMessage(record),
-                Mutation::PutConversation(conversation(to, now + n as i64)),
-                Mutation::SetUnread {
-                    conversation: conversation_id(to),
-                    count: n as u32,
-                },
-            ])
-            .await
-            .expect("add a message");
-        times.push(begin.elapsed());
+        times.push(receive_one(archive, dice, dice.below(CONVERSATIONS), numbers, n).await);
     }
     times
+}
+
+/// Receives the `n`th message of those that begin at `numbers`.
+async fn receive_one(archive: &SqlArchive, dice: &Dice, to: usize, numbers: usize, n: usize) -> Duration {
+    let now = START + YEARS + n as i64;
+    let record = message(dice, to, numbers + n, now);
+    let begin = Instant::now();
+    archive
+        .commit(vec![
+            Mutation::InsertMessage(record),
+            Mutation::PutConversation(conversation(to, now)),
+            Mutation::SetUnread {
+                conversation: conversation_id(to),
+                count: n as u32,
+            },
+        ])
+        .await
+        .expect("add a message");
+    begin.elapsed()
 }
 
 /// What the user does after that. Deletes the largest conversation in the
@@ -370,6 +374,30 @@ async fn measure_use(dir: &Path) {
         .await
         .expect("delete");
     println!("删除最大的会话: {}", millis(begin.elapsed()));
+    give_back(&archive, &dice).await;
+}
+
+/// How long it takes until the phone has the space of the largest conversation
+/// back, and what a message waits meanwhile.
+async fn give_back(archive: &SqlArchive, dice: &Dice) {
+    /// The end is where the size stays as it is for so many messages.
+    const STAYS: usize = 20;
+    let begin = Instant::now();
+    let full = archive.bytes().await.expect("the size");
+    let (mut size, mut took, mut times, mut stays) = (full, Duration::ZERO, Vec::new(), 0);
+    while stays < STAYS {
+        let to = 1 + dice.below(CONVERSATIONS - 1);
+        times.push(receive_one(archive, dice, to, 1 << 41, times.len()).await);
+        let now = archive.bytes().await.expect("the size");
+        stays += 1;
+        if now < size {
+            (size, took, stays) = (now, begin.elapsed(), 0);
+        }
+    }
+    times.truncate(times.len() - STAYS);
+    let [full, size] = [full, size].map(|bytes| bytes >> 20);
+    println!("归还它的空间: {}，从 {full} MB 到 {size} MB", millis(took));
+    report("同时收到一条消息", &mut times);
 }
 
 /// Takes everything out as for a backup file, and into the archive of

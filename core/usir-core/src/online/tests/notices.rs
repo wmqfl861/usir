@@ -19,7 +19,7 @@ async fn tell_of(archive: &SqlArchive, event: &str) {
 }
 
 impl App {
-    async fn archive(&self) -> Arc<SqlArchive> {
+    pub(super) async fn archive(&self) -> Arc<SqlArchive> {
         self.online.present().await.unwrap().archive().unwrap().clone()
     }
 

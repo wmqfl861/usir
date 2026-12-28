@@ -17,7 +17,7 @@ use usir_security::backup::file::NewFileError;
 use usir_security::backup::import::Imported;
 use usir_security::backup::origin::Origin;
 use usir_security::password::Password;
-use usir_types::archive::{Archive, ConversationKind, Window};
+use usir_types::archive::{Archive, ConversationKind, ConversationRecord, Window};
 use usir_types::{CommunityRef, ConversationId, DeviceId, RoomId, Timestamp, UserId, UsirError};
 use zeroize::Zeroizing;
 
@@ -55,7 +55,7 @@ pub(crate) fn run<T: Send + 'static>(
 
 /// Tells the app how far a task is, and stops it once the app wants that.
 /// Nothing else stops it: when it ends, the file that it had begun is gone.
-pub(crate) fn steps(reporter: &TaskReporter) -> impl Fn(Progress) -> Result<(), UsirError> {
+pub(crate) fn steps<P: Into<TaskProgress>>(reporter: &TaskReporter) -> impl Fn(P) -> Result<(), UsirError> {
     |progress| {
         if reporter.is_cancelled() {
             return Err(cancelled_error());
@@ -225,6 +225,27 @@ pub(crate) async fn channels(
     Ok(channels)
 }
 
+/// What the app calls the conversation of `record`: a direct chat by its peer,
+/// and a channel by its own name and that of its community. `channels` are the
+/// [`channels`] of `archive`.
+pub(crate) async fn names(
+    archive: &dyn Archive,
+    channels: &HashMap<ConversationId, ArchivedChannel>,
+    record: &ConversationRecord,
+) -> Result<(Option<String>, Option<String>), UsirError> {
+    Ok(match record.kind {
+        ConversationKind::Direct => {
+            let chat = view::read_chat(archive, &record.id).await?;
+            (chat.as_ref().and_then(view::ChatView::peer_name).cloned(), None)
+        }
+        ConversationKind::Channel => {
+            let channel = channels.get(&record.id);
+            let names = channel.map(|channel| (channel.name.clone(), channel.community_name.clone()));
+            names.unzip()
+        }
+    })
+}
+
 /// The conversations that `archive` has, which is of `user`: the one with the
 /// latest message first. Whatever else somebody wrote into it, all of them are
 /// there, except for channels without a message: the account was in them, and
@@ -234,7 +255,7 @@ pub(crate) async fn conversations(
     user: &UserId,
     now: Timestamp,
 ) -> Result<Vec<ArchivedConversation>, UsirError> {
-    let mut channels = channels(archive, user, now).await?;
+    let channels = channels(archive, user, now).await?;
     let mut conversations = Vec::new();
     for record in archive.conversations().await? {
         // Where messages are missing there is one that stands for them, never
@@ -244,25 +265,13 @@ pub(crate) async fn conversations(
         if record.kind == ConversationKind::Channel && last.is_none() && latest.len() < 2 {
             continue;
         }
-        let (kind, name, community_name) = match record.kind {
-            ConversationKind::Direct => {
-                let chat = view::read_chat(archive, &record.id).await?;
-                (
-                    ArchivedKind::Chat,
-                    chat.as_ref().and_then(view::ChatView::peer_name).cloned(),
-                    None,
-                )
-            }
-            ConversationKind::Channel => {
-                let channel = channels.remove(&record.id);
-                let names = channel.map(|channel| (channel.name, channel.community_name));
-                let (name, community_name) = names.unzip();
-                (ArchivedKind::Channel, name, community_name)
-            }
-        };
+        let (name, community_name) = names(archive, &channels, &record).await?;
         conversations.push(ArchivedConversation {
             conversation_id: record.id.into_string(),
-            kind,
+            kind: match record.kind {
+                ConversationKind::Direct => ArchivedKind::Chat,
+                ConversationKind::Channel => ArchivedKind::Channel,
+            },
             name,
             community_name,
             last_activity_at_ms: last.map(|message| message.timestamp.as_millis()),

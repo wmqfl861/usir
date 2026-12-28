@@ -99,6 +99,11 @@ impl Contents {
         self.known().loose.get(id).cloned()
     }
 
+    /// How much of the phone's storage a file takes so far.
+    pub(super) fn written_bytes(&self, id: &FileId) -> u64 {
+        fs::metadata(self.path(id)).map_or(0, |file| file.len())
+    }
+
     /// All bytes of a file are there; `false` when it is none that belongs to
     /// nothing.
     pub(super) fn complete(&self, id: &FileId, size: u64) -> bool {
