@@ -270,7 +270,7 @@ Who had the chat with whom, and from when until when, your server keeps for 90 m
 
 ### Deleting a community from your phone {#deleted-communities}
 
-Once you are out of a community, open its page and tap “Delete from this phone”. The messages, the members and the reports are then gone from this phone, and are in no backup file that you make later. Of the pictures that you saw there, the phone still has small copies, encrypted, until newer ones take their place; they are in no backup file. What the phone keeps for its connection to the server still has the names of the channels, their members and their keys, encrypted and without any message; the same goes for private chats that you deleted. Nothing changes for the other members or on the servers. If you went by another name and picture in that community, your server still has those.
+Once you are out of a community, open its page and tap “Delete from this phone”. The messages, the members and the reports are then gone from this phone, and are in no backup file that you make later. Of the pictures that people and the community went by there, the phone still has small copies of those that you saw, encrypted and in no backup file, until newer ones take their place or you clear the cache under “Storage”. What the phone keeps for its connection to the server still has the names of the channels, their members and their keys, encrypted and without any message; the same goes for private chats that you deleted. Nothing changes for the other members or on the servers. If you went by another name and picture in that community, your server still has those.
 
 ### Deleting your account {#delete-account}
 
