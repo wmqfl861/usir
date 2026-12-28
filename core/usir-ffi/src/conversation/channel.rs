@@ -43,8 +43,8 @@ use super::{Backend, draft};
 use crate::api::community::CommunityRole;
 use crate::api::conversation::{
     ConversationState, Draft, FileRoute, GapState, HistoryStart, MemberChange, Mention, MentionTarget, MessageAction,
-    MessageContent, MessageDeletion, MessageSender, MessageView, MuteState, NewMessage, NoSendReason, Quote,
-    RecalledBy, SendState, TimelineItem, TimelineNote, WaitReason, WindowStart,
+    MessageContent, MessageDeletion, MessageSender, MessageView, MuteState, NoSendReason, Quote, RecalledBy, SendState,
+    TimelineItem, TimelineNote, WaitReason, WindowStart,
 };
 use crate::communities;
 use crate::core::Core;
@@ -218,10 +218,10 @@ impl Backend for Channel {
         self.core.online.with(marks).await
     }
 
-    async fn send(&self, message: NewMessage) -> Result<String, UsirError> {
+    async fn post(&self, what: ToSend, reply_to: Option<String>) -> Result<String, UsirError> {
         let sends = |messages: Messages, channels: Channels| async move {
             let Place { room, id, .. } = &messages.place;
-            let (mut content, file) = messages.to_send(message).await?;
+            let (mut content, file) = messages.to_send(what, reply_to).await?;
             let Some(file) = file else {
                 return Ok(channels.send(room, content.into()).await?.to_string());
             };
@@ -788,13 +788,17 @@ impl Messages {
 
     /// The content of a new message as it goes out, and the file that belongs
     /// to it, about which the content does not say anything yet.
-    async fn to_send(&self, message: NewMessage) -> Result<(Map<String, Value>, Option<Chosen>), UsirError> {
+    async fn to_send(
+        &self,
+        what: ToSend,
+        reply_to: Option<String>,
+    ) -> Result<(Map<String, Value>, Option<Chosen>), UsirError> {
         let may = self.may();
         if !may.send {
             return Err(self.refusal());
         }
         let mut content = Map::new();
-        let file = match message.content.into() {
+        let (mentions, file) = match what {
             ToSend::Text { text, mentions } => {
                 let (text, mentions) = text_to_send(&text, mentions)?;
                 let names_everyone = mentions.iter().any(|mention| mention.target == MentionTarget::Everyone);
@@ -803,12 +807,12 @@ impl Messages {
                 }
                 content.insert("msgtype".to_owned(), "m.text".into());
                 content.insert("body".to_owned(), text.into());
-                mentions::write(&mut content, mentions, |handle| self.account(handle))?;
-                None
+                (mentions, None)
             }
-            ToSend::File(file) => Some(file),
+            ToSend::File(file) => (Vec::new(), Some(file)),
         };
-        if let Some(id) = message.reply_to {
+        mentions::write(&mut content, mentions, |handle| self.account(handle))?;
+        if let Some(id) = reply_to {
             let event = self.find(&id).await?.and_then(|message| message.event_id);
             let event = event.ok_or_else(no_such_message)?;
             content.insert(RELATES.to_owned(), json!({ "m.in_reply_to": { "event_id": event } }));

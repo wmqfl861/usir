@@ -31,7 +31,7 @@ pub mod pixels;
 mod upload;
 
 pub use self::expected::{Expected, Progress, State};
-pub use self::intake::{NewFile, TakenIn};
+pub use self::intake::{NewFile, TakenIn, VOICE_TYPE};
 pub use self::media::{Media, Parts};
 
 /// Error codes of this crate.

@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 
 use tempfile::TempDir;
 use usir_media::codes::EMPTY;
+use usir_types::archive::FileRole;
 use usir_types::error_codes::USIR_MEDIA_QUOTA_EXCEEDED;
 
 use super::*;
@@ -93,17 +94,25 @@ impl Two {
     /// What Bob gets of the last message, once there are so many: the message
     /// as he sees it, and its file.
     async fn bob_gets(&self, to_him: &mut Pane, count: usize) -> (MessageView, Vec<u8>) {
+        self.bob_gets_in(&self.his, to_him, count).await
+    }
+
+    /// The same in another channel.
+    async fn bob_gets_in(&self, channel: &Channel, to_him: &mut Pane, count: usize) -> (MessageView, Vec<u8>) {
         let items = to_him.items.shows(|items| items.len() == count).await;
         let id = last(&items).message_id.clone();
-        files(&self.bob, &self.his).download(id.clone()).await.unwrap();
-        let is_here = |view: &MessageView| file_of(view).state == AttachmentState::Local;
+        let his = files(&self.bob, channel);
+        his.download(id.clone()).await.unwrap();
         let shown = self.meanwhile(to_him.shows(&id, is_here)).await;
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("saved");
-        let his = files(&self.bob, &self.his);
         his.export(id, path.to_string_lossy().into_owned()).await.unwrap();
         (shown, fs::read(path).unwrap())
     }
+}
+
+fn is_here(view: &MessageView) -> bool {
+    file_of(view).state == AttachmentState::Local
 }
 
 #[tokio::test]
@@ -183,8 +192,8 @@ async fn nobody_learns_where_a_photo_was_taken() {
     let two = Two::meet().await;
     let mut to_him = Pane::of(&two.his, WindowStart::Latest).await;
     let copies = Copies::new();
-    let tells = |file: &[u8]| file.windows(6).any(|part| part == b"hidden");
-    assert!(tells(PHOTO));
+    let has = |file: &[u8], part: &[u8]| file.windows(part.len()).any(|found| found == part);
+    assert!(has(PHOTO, b"hidden"));
     for (original, count) in [(false, 1), (true, 2)] {
         let photo = NewContent::Image {
             path: copies.of(PHOTO),
@@ -192,8 +201,11 @@ async fn nobody_learns_where_a_photo_was_taken() {
             name: Some("camera.jpg".to_owned()),
         };
         two.hers.send(plain(photo)).await.unwrap();
-        let (_, file) = two.bob_gets(&mut to_him, count).await;
-        assert!(!file.is_empty() && !tells(&file));
+        let (shown, file) = two.bob_gets(&mut to_him, count).await;
+        assert_eq!(file_of(&shown).name.as_deref(), Some("camera.jpg"));
+        assert!(!has(&file, b"hidden"));
+        // An original looks exactly as it did.
+        assert_eq!(has(PHOTO, file.last_chunk::<100>().unwrap()), original);
     }
 }
 
@@ -254,6 +266,12 @@ async fn a_file_says_how_far_it_is() {
     let shown = shown.await;
     assert_eq!(shown.actions, [MessageAction::Forward, MessageAction::Recall]);
     assert_eq!(own.progress(sent.clone()).next().await, None);
+    // Whoever makes room on the phone does not lose it.
+    let clear = Mutation::ClearFiles {
+        conversation: two.hers.place.id.clone(),
+        role: FileRole::Document,
+    };
+    two.alice.archive().await.commit(vec![clear]).await.unwrap();
 
     two.world.matrix.stop_files_after(Some(2));
     two.alice_has_a_server(true).await;
@@ -298,6 +316,77 @@ async fn a_file_that_the_server_refuses_can_go_later() {
     two.hers.send_now(sent.clone()).await.unwrap();
     two.meanwhile(to_her.shows(&sent, is(SendState::Sent))).await;
     assert_eq!(two.bob_gets(&mut to_him, 1).await.1, vec![7; 2000]);
+}
+
+/// Whoever has got a file can send it on without having looked at it, and the
+/// others get the same.
+#[tokio::test]
+async fn what_somebody_has_got_goes_on() {
+    let two = Two::meet().await;
+    let mut to_her = Pane::of(&two.hers, WindowStart::Latest).await;
+    let community_id = two.hers.place.community.id();
+    let announcements = || ForwardTarget::Channel {
+        community_id: community_id.clone(),
+        key: "announcements".to_owned(),
+    };
+    let his = two.bob.channel(&community_id, "announcements").await;
+    let mut to_him = Pane::of(&his, WindowStart::Latest).await;
+    let copies = Copies::new();
+    let image = |path| NewContent::Image {
+        path,
+        original: true,
+        name: Some("Dot.GIF".to_owned()),
+    };
+    let voice = |path| NewContent::Voice {
+        path,
+        duration_ms: 1500,
+        waveform: vec![0, 33, 100],
+    };
+    let file = |path| NewContent::File {
+        path,
+        name: "计划.pdf".to_owned(),
+    };
+    type Content = fn(String) -> NewContent;
+    let all: [(&[u8], Content); 3] = [(DOT, image), (b"Hi", voice), (&[7; LARGE], file)];
+    for (count, (bytes, content)) in (1..).zip(all) {
+        let sent = two.his.send(plain(content(copies.of(bytes)))).await.unwrap();
+        let items = two.meanwhile(to_her.items.shows(|items| items.len() == count));
+        let came = last(&items.await).clone();
+        assert_eq!(file_of(&came).state, AttachmentState::Remote);
+        let goes = forward(&two.alice.phone.core, &two.hers, &came.message_id, announcements());
+        two.meanwhile(goes).await.unwrap();
+        let came = to_her.shows(&came.message_id, is_here).await;
+        let (shown, there) = two.bob_gets_in(&his, &mut to_him, count).await;
+        assert!((&shown.content, &there[..]) == (&came.content, bytes), "{shown:?}");
+
+        // Bob may not write there, and nothing of it stays with him.
+        let data = Path::new(&two.bob.phone.core.host.data_dir);
+        let before = kept_in(data);
+        let refused = forward(&two.bob.phone.core, &two.his, &sent, announcements()).await;
+        assert_eq!(refused.unwrap_err().code, codes::M_FORBIDDEN);
+        assert_eq!(kept_in(data), before);
+    }
+}
+
+/// The user does not have to wait until the server has it.
+#[tokio::test]
+async fn an_own_file_goes_on_before_it_has_gone() {
+    let two = Two::meet().await;
+    let mut to_him = Pane::of(&two.his, WindowStart::Latest).await;
+    two.alice_has_a_server(false).await;
+    let sent = two.hers.send(Copies::new().file("a.txt", b"Hi")).await.unwrap();
+    let here = ForwardTarget::Channel {
+        community_id: two.hers.place.community.id(),
+        key: two.hers.place.key.clone(),
+    };
+    forward(&two.alice.phone.core, &two.hers, &sent, here).await.unwrap();
+    two.alice_has_a_server(true).await;
+    two.meanwhile(to_him.items.shows(|items| items.len() == 2)).await;
+    let (shown, file) = two.bob_gets(&mut to_him, 2).await;
+    assert_eq!(
+        (file_of(&shown).name.as_deref(), &file[..]),
+        (Some("a.txt"), &b"Hi"[..])
+    );
 }
 
 /// So that the app can say so before the user waits for a file that is too

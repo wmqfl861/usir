@@ -49,7 +49,7 @@
 
 | 编号 | 威胁 | 攻击者 | 应对 | 测试 |
 | --- | --- | --- | --- | --- |
-| T1 | 从照片里读出拍摄的地点、时间和机型 | A、C | 不去找要删的，只把显示要用的抄过去：JPEG 只有解码用的几种段，PNG、WebP、GIF 只有认识的几种块，不认识的一律不要。压缩的、发原图的、当文件发的都这样做，没有不经过这一步的路 | `nothing_is_left_but_the_picture`、`a_jpeg_has_only_what_belongs_there`、`a_png_has_only_what_belongs_there`、`a_gif_has_only_what_belongs_there`、`a_webp_has_only_what_belongs_there`、`a_photo_goes_out_smaller`、`an_original_keeps_its_pixels_and_nothing_else` |
+| T1 | 从照片里读出拍摄的地点、时间和机型 | A、C | 不去找要删的，只把显示要用的抄过去：JPEG 只有解码用的几种段，PNG、WebP、GIF 只有认识的几种块，不认识的一律不要。压缩的、发原图的、当文件发的都这样做，没有不经过这一步的路。转发的也再过一遍，不管最早是谁用什么 App 发的 | `nothing_is_left_but_the_picture`、`a_jpeg_has_only_what_belongs_there`、`a_png_has_only_what_belongs_there`、`a_gif_has_only_what_belongs_there`、`a_webp_has_only_what_belongs_there`、`a_photo_goes_out_smaller`、`an_original_keeps_its_pixels_and_nothing_else`、`what_a_message_has_goes_on_with_another_one` |
 | T2 | 藏在别处的：结尾后面的录像和增亮图、嵌在里面的小图（可能是裁剪以前的样子）、段和段之间的字节、表里多出来的字节、写成别的样子的方向 | A、C | 图片结束的地方以后都不要；段之间的字节跳过；每个表都要正好那么长，多一个字节就算读不懂；方向读出来以后重新写一份，只有这一个数 | 同上，和 `a_jpeg_has_tables_and_nothing_in_them`、`a_jpeg_has_one_picture_that_programs_can_read`、`what_the_new_file_says_itself` |
 | T3 | 用颜色描述（ICC）带出文字，例如校准屏幕的人和时间 | A、C | 没有它颜色就不对，所以留着；只认像样的，截到它自己写的长度。剩下的见 R1 | `a_jpeg_says_what_its_colors_mean`、`a_picture_keeps_what_its_colors_mean` |
 | T4 | 透明的地方留着原来的颜色：看上去擦掉了，其实还在 | C | 压缩的，全透明的地方没有颜色。没有压缩的见 R9 | `what_is_clear_leaves_no_trace` |
@@ -72,7 +72,7 @@
 ## 接受的剩余风险
 
 - R1 颜色描述里可以有几行文字，原图的最多 4 MB，压缩的最多 64 KB。手机拍的照片和截图里是手机厂家写的，每部一样；从电脑拷来的图片，里面可能有校准屏幕用的软件写的名字和日期。去掉它，P3 的照片颜色会变淡，所以留着。
-- R2 视频和别的文件里附带的信息去不掉，发之前写明。以后可以加上视频的。
+- R2 视频和别的文件里附带的信息去不掉，发之前写明。以后可以加上视频的。转发别人发来的、核心库读不了的图片也一样，App 只能看名字写明：名字写着 `.jpg`、里面是 HEIC 的，用户不知道。
 - R3 收到的图片由 Flutter 带的解码库解开，它们是 C 和 C++ 写的，没有单独的沙箱。跟着 Flutter 的版本更新。
 - R4 服务器看得到谁在什么时候传了、取了多大的一份，这一份属于哪个房间的哪条消息；加密的也一样。文件的大小没有补成一样。
 - R5 自由加入的社群里的文件不加密，消息里也没有哈希，是不是原来那个只能相信服务器，和那里的文字一样。
