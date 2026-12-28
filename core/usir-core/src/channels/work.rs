@@ -423,7 +423,9 @@ impl<'a> Work<'a> {
 
     /// Takes back what `event`, an `m.room.redaction` at `place`, deletes. Of
     /// what is encrypted it deletes nothing that this phone can read: the
-    /// server alone could make up that somebody did.
+    /// server alone could make up that somebody did. When its operator did,
+    /// the message says so from now on
+    /// ([`Marks::deleted_by_operator`]).
     async fn redact(&mut self, event: &RoomEvent, place: Timestamp) -> Result<()> {
         let Some(target) = event.content["redacts"].as_str().map(Into::into) else {
             return Ok(());
@@ -439,24 +441,33 @@ impl<'a> Work<'a> {
         let Some(mut message) = found.filter(|message| message.recalled_by().is_none()) else {
             return Ok(());
         };
-        let marks = message.marks();
-        let is_vouched_for = marks.unreadable.is_none() && marks.doubt != Some(Doubt::NotEncrypted);
-        if self.is_encrypted_at(message.timestamp) && is_vouched_for {
-            return Ok(());
-        }
-        let is_unread = self.is_unread(&message);
-        if marks.unplaced {
-            // Its own event does not come any more, and was before this one.
-            message.timestamp = place;
-        }
         let operator = self.channel.as_ref().map(|channel| &channel.creator);
-        message.recall(match &event.sender {
+        let by = match &event.sender {
             by if *by == message.sender => RecalledBy::Sender,
             by if Some(by) == operator => RecalledBy::Operator,
             _ => RecalledBy::Admin,
-        });
+        };
+        let mut marks = message.marks();
+        let is_vouched_for = marks.unreadable.is_none() && marks.doubt != Some(Doubt::NotEncrypted);
+        let stays = self.is_encrypted_at(message.timestamp) && is_vouched_for;
+        if stays && (by != RecalledBy::Operator || marks.deleted_by_operator) {
+            return Ok(());
+        }
+        let is_unread = self.is_unread(&message);
+        if std::mem::take(&mut marks.unplaced) {
+            // Its own event does not come any more, and was before this one.
+            marks.sent_at = Some(message.sent_at());
+            message.timestamp = place;
+        }
+        marks.deleted_by_operator = stays;
+        // From a backup there can be one that has no room for them.
+        let _ = message.set_marks(&marks);
+        if !stays {
+            message.recall(by);
+        }
         match new {
             Some(at) => self.added[at] = message.clone(),
+            None if stays => {}
             None => {
                 self.unread = self.unread.saturating_sub(u32::from(is_unread));
                 self.recalled.insert(message.id.clone());

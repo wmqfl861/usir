@@ -54,8 +54,12 @@ fn is_id(id: &str, sigil: char) -> bool {
     id.len() <= MAX_ID && rest.is_some_and(|rest| rest.bytes().all(allowed))
 }
 
-pub(crate) fn is_space(id: &RoomId) -> bool {
+pub(crate) fn is_room(id: &RoomId) -> bool {
     is_id(id.as_str(), '!')
+}
+
+pub(crate) fn is_event(id: &EventId) -> bool {
+    is_id(id.as_str(), '$')
 }
 
 fn is_account(id: &UserId) -> bool {

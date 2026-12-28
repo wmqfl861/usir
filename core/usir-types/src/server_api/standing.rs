@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! What the operator of a server has done to an account or to a community, and
-//! what they say about it to its owner (C3, `getAccountStanding` and
-//! `getCommunityClosure` of `client-governance.yaml`).
+//! What the operator of a server has done to an account, to a community or to
+//! a message, and what they say about it to its owner (C3,
+//! `getAccountStanding`, `getCommunityClosure` and `getMessageDeletion` of
+//! `client-governance.yaml`).
 
 use std::fmt;
 
@@ -11,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use crate::{ReportReason, Timestamp};
 
 /// The most characters of what an operator writes to an owner:
-/// [`Suspension::message`] and [`Closing::message`].
+/// [`Suspension::message`], [`Closing::message`] and [`Deletion::message`].
 pub const MAX_OPERATOR_MESSAGE: usize = 1000;
 
 /// The operator of its server has suspended an account. Its owner can still
@@ -60,6 +61,25 @@ impl fmt::Debug for Closing {
     }
 }
 
+/// The operator of the server of a community deleted a message in one of its
+/// channels: what they tell whoever sent it. That they deleted it, everybody
+/// in the channel has from the deletion itself.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Deletion {
+    /// When they did.
+    pub at: Timestamp,
+    /// The rule that the message broke. `None` when the operator named none.
+    pub reason: Option<ReportReason>,
+    /// What the operator wrote to the sender, like [`Suspension::message`].
+    pub message: Option<String>,
+}
+
+impl fmt::Debug for Deletion {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Deletion(<hidden>)")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
@@ -86,12 +106,16 @@ mod tests {
     }
 
     #[test]
-    fn the_words_about_a_community_do_not_get_into_a_log() {
+    fn the_words_about_a_community_or_a_message_do_not_get_into_a_log() {
+        let (at, reason) = (Timestamp::from_millis(1), Some(ReportReason::Scam));
+        let message = Some("s3cret words".to_owned());
         let closing = Closing {
-            since: Timestamp::from_millis(1),
-            reason: Some(ReportReason::Scam),
-            message: Some("s3cret words".to_owned()),
+            since: at,
+            reason,
+            message: message.clone(),
         };
         assert_eq!(format!("{closing:?}"), "Closing(<hidden>)");
+        let deletion = Deletion { at, reason, message };
+        assert_eq!(format!("{deletion:?}"), "Deletion(<hidden>)");
     }
 }

@@ -516,6 +516,45 @@ void main() {
       );
     });
 
+    testWidgets('say what the operator of the server deleted', (tester) async {
+      final asked = <String>[];
+      final conversation = _conversation([
+        item(incoming('theirs', '扫码领奖', sender: ben)),
+        item(outgoing('own', '扫码付定金')),
+        item(incoming('kept', '低价出装备', sender: ben)),
+        item(outgoing('mine', '收款码在这里')),
+        item(outgoing('fine', '周六见')),
+      ]);
+      conversation
+        ..deleteByOperator('theirs')
+        ..deleteByOperator('own')
+        ..deleteByOperator('kept', encrypted: true)
+        ..deleteByOperator('mine', encrypted: true);
+      // Somewhere the user could not ask it would not say that they can.
+      await pumpPage(tester, conversationPage(conversation, channel: true));
+      expect(find.text('服务器运营者删除了一条消息'), findsNWidgets(2));
+      expect(key('message.why'), findsNothing);
+
+      await pumpPage(
+        tester,
+        conversationPage(
+          conversation,
+          channel: true,
+          onWhyDeleted: (message) => asked.add(message.messageId),
+        ),
+      );
+      // It is gone, but for whoever wrote it.
+      expect(find.text('服务器运营者删除了一条消息'), findsOneWidget);
+      expect(find.text('服务器运营者删除了你的一条消息，点这里看为什么'), findsOneWidget);
+      await _tap(tester, key('why.own'));
+      // The phone keeps what is encrypted, and says so once for each.
+      expect(find.text('低价出装备'), findsOneWidget);
+      expect(find.text('收款码在这里'), findsOneWidget);
+      expect(find.textContaining('这部手机上还留着'), findsNWidgets(2));
+      await _tap(tester, key('message.why'));
+      expect(asked, ['own', 'mine']);
+    });
+
     testWidgets('say what happened in a private chat', (tester) async {
       await pumpPage(
         tester,

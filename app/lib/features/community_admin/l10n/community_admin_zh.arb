@@ -1111,21 +1111,9 @@
   "@adminClosingTitle": {
     "description": "Title of the page for the owner of a community that the operator of its server is closing. The name of the community stands below it."
   },
-  "adminClosingAsking": "正在问服务器为什么",
-  "@adminClosingAsking": {
-    "description": "On the page adminClosingTitle, until the server has answered."
-  },
   "adminClosingSince": "开始关闭的时间",
   "@adminClosingSince": {
     "description": "Row: when the operator began to close the community."
-  },
-  "adminClosingReason": "理由",
-  "@adminClosingReason": {
-    "description": "Row: which rule the community broke, as the operator says."
-  },
-  "adminClosingNoReason": "运营者没有写明，可以去问。",
-  "@adminClosingNoReason": {
-    "description": "Below adminClosingReason when the operator gave no reason and wrote nothing."
   },
   "adminClosingAppeal": "可以申诉",
   "@adminClosingAppeal": {

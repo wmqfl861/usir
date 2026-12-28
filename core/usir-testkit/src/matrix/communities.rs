@@ -197,6 +197,22 @@ impl FakeMatrix {
         Ok(())
     }
 
+    /// The operator of this server deletes the message `event` in `room`: the
+    /// service account does. Says who sent it. Again, it does nothing.
+    pub(crate) fn delete_message(&self, room: &RoomId, event: &EventId) -> Result<UserId> {
+        let mut server = self.lock();
+        let service = server.user_id(SERVICE_ACCOUNT);
+        let stored = server.room_mut(room)?;
+        let position = stored.positions.get(event).copied();
+        let position = position.ok_or_else(|| UsirError::not_found("no such message on this server"))?;
+        let message = &mut stored.timeline[position];
+        let sender = message.sender.clone();
+        if message.deleted_by.insert((service.clone(), DeviceId::new("operator"))) {
+            server.take_down(room, event, &service, None)?;
+        }
+        Ok(sender)
+    }
+
     /// Creates a community as `createCommunity` of C3 does: the space with
     /// its settings, the three first channels and the status that names them,
     /// with `owner` in all of them.

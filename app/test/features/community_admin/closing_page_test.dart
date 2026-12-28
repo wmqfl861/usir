@@ -50,7 +50,7 @@ TestCommunities _closing({
 
 final _why = key('closing.why');
 final _appeal = key('closing.appeal');
-final _said = key('closing.words');
+final _said = key('why.words');
 
 /// The row with [title], and what it says.
 Finder _row(String title, String text) => find.byWidgetPredicate(
@@ -231,7 +231,7 @@ void main() {
     expect(_appeal, findsOneWidget);
 
     community.closingError = null;
-    await tapOn(tester, key('closing.retry'));
+    await tapOn(tester, key('why.retry'));
     expect(find.textContaining('连不上服务器'), findsNothing);
     expect(_row('理由', '诈骗'), findsOneWidget);
 

@@ -10,8 +10,8 @@
 # environment with an email address, a key identity and a Google account, goes
 # through the three tabs, logs in again with a backup file, and on another
 # phone, which is a second app there. tests/e2e/wp10/app_suspended.py then has
-# the operator of hs1 close a community and suspend an account, whose owner
-# finds out why.
+# the operator of hs1 delete a message, close a community and suspend an
+# account, whose owner finds out why.
 #
 # Needs the environment (tools/dev/env.sh up), Flutter and the core library
 # for this machine (`cargo build -p usir-ffi` in core/, or USIR_FFI_LIBRARY).

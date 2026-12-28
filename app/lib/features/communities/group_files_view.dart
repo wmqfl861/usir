@@ -30,6 +30,7 @@ import '../messages/forward_page.dart';
 import '../reports/report_page.dart';
 import 'community_texts.dart';
 import 'community_value.dart';
+import 'deletion_page.dart';
 import 'file_row.dart';
 import 'file_space_bar.dart';
 import 'group_file_list.dart';
@@ -323,6 +324,13 @@ class _GroupFilesState extends State<_GroupFiles>
       case FileCommand.stopUpload || FileCommand.forgetUpload:
         // Nobody has it yet: there is nothing to ask.
         _do(file, () => conversation.recall(messageId: id));
+      case FileCommand.why:
+        openWhyDeleted(
+          context,
+          community: _community,
+          conversation: conversation,
+          message: file,
+        );
       case FileCommand.person:
         if (file.sender case final sender?) _openPerson(sender);
       case FileCommand.report:

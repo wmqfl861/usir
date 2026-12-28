@@ -203,6 +203,7 @@ async fn what_the_two_say_shows_on_both_phones() {
         quote: None,
         mentions_me: false,
         unproven: None,
+        deleted_by_operator: false,
         sending: Some(SendState::Delivered),
         path: Some(MessagePath::Server),
         actions: vec![Answer, Forward, Recall],

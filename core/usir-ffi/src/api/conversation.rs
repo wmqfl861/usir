@@ -43,6 +43,16 @@
 //! it came in: a batch then has a `Remove` and an `Insert` with the same ID,
 //! and the app moves the message.
 //!
+//! # Messages that the operator of a server deletes
+//!
+//! The operator of a community's server can delete a message of a channel that
+//! somebody reported. One that is not encrypted shows as
+//! [`RecalledBy::Operator`] from then on, on every phone. One that is stays on
+//! the phones that have it, with [`MessageView::deleted_by_operator`]: if the
+//! word of a server were enough, that server could make any encrypted message
+//! disappear. Whoever wrote the message can ask why, in either case
+//! ([`Conversation::deletion`]).
+//!
 //! # Attachments
 //!
 //! The phone keeps attachments encrypted, so there is no path to open them
@@ -89,6 +99,7 @@
 //! The functions with a stream never fail. Their streams end when the core
 //! library closes, unless their documentation says otherwise.
 
+use std::fmt;
 use std::sync::Arc;
 
 use flutter_rust_bridge::frb;
@@ -96,6 +107,7 @@ use usir_types::UsirError;
 
 use crate::api::chats::{ChatAlert, MessagePath, PreviewKind};
 use crate::api::community::{CommunityRole, SinceJoinedReason};
+use crate::api::reports::ReportReason;
 use crate::api::task::TaskProgress;
 use crate::conversation::files::{self, Files};
 use crate::conversation::window::Window;
@@ -423,6 +435,7 @@ pub enum MemberChange {
 }
 
 /// One message as the app shows it.
+#[frb]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MessageView {
     /// Opaque; constant from the moment [`Conversation::send`] gives it.
@@ -445,6 +458,11 @@ pub struct MessageView {
     /// Why it is less certain who wrote it; `None` when this phone checked
     /// that.
     pub unproven: Option<UnprovenReason>,
+    /// The operator of the community's server deleted it there, and this
+    /// phone still has it, because it is encrypted; see "Messages that the
+    /// operator of a server deletes" above. The app says so with the message.
+    #[frb(default = false)]
+    pub deleted_by_operator: bool,
     /// How far a message of this account is; `None` for those of others, and
     /// in an archive ([`NoSendReason::Archive`]), which does not know what
     /// became of it. One that was taken back waits for nothing any more: it
@@ -644,8 +662,30 @@ pub enum RecalledBy {
     Sender,
     /// The owner or an admin of the community.
     Admin,
-    /// The operator of a server, for example after a report.
+    /// The operator of the community's server, after a report; see "Messages
+    /// that the operator of a server deletes" above.
     Operator,
+}
+
+/// What the operator of a server tells whoever wrote a message that they
+/// deleted ([`Conversation::deletion`]).
+#[derive(Clone, PartialEq, Eq)]
+pub struct MessageDeletion {
+    /// When they deleted it, milliseconds since the Unix epoch.
+    pub at_ms: i64,
+    /// Which rule the message broke, as the operator says; `None` when they
+    /// named none.
+    pub reason: Option<ReportReason>,
+    /// What the operator wrote to the user; `None` when they wrote nothing.
+    /// To be shown like `AccountSuspension::message`.
+    pub message: Option<String>,
+}
+
+// By hand, so that no log shows the message.
+impl fmt::Debug for MessageDeletion {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("MessageDeletion").finish_non_exhaustive()
+    }
 }
 
 /// Why this phone cannot read a message.
@@ -968,6 +1008,20 @@ impl Conversation {
     /// [`Self::recall`] says about who has kept it holds here too.
     pub async fn delete(&self, message_id: String) -> Result<(), UsirError> {
         self.backend.delete(message_id).await
+    }
+
+    /// Why the operator of the community's server deleted a message of this
+    /// account; see "Messages that the operator of a server deletes" above.
+    /// The app asks when the user wants to know, also while the operator has
+    /// suspended their account; nothing is pushed.
+    ///
+    /// `None` when the user's own server has nothing to say. Only the server
+    /// of the community knows why, and it tells only its own accounts, so the
+    /// app names that server then (`CommunityView::server_name`), whose
+    /// operator can be asked. `None`, too, for a message that no operator
+    /// deleted and for those of others.
+    pub async fn deletion(&self, message_id: String) -> Result<Option<MessageDeletion>, UsirError> {
+        self.backend.deletion(message_id).await
     }
 
     /// Sends the content of a message as a new one, without the quote and

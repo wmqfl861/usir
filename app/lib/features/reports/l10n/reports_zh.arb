@@ -737,5 +737,17 @@
   "reportsGoneText": "举报留 30 天，之后从这台手机上删除。",
   "@reportsGoneText": {
     "description": "Below reportsGone."
+  },
+  "reportsWhyAsking": "正在问服务器为什么",
+  "@reportsWhyAsking": {
+    "description": "On a page about what the operator of a server did to a community or a message of the user, until the server has answered."
+  },
+  "reportsWhyReason": "理由",
+  "@reportsWhyReason": {
+    "description": "On that page, the title of the rule that was broken, such as reportsScam."
+  },
+  "reportsWhyNone": "运营者没有写明，可以去问。",
+  "@reportsWhyNone": {
+    "description": "Below reportsWhyReason when the operator gave no reason and wrote nothing."
   }
 }

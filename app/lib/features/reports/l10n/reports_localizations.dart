@@ -1022,6 +1022,24 @@ abstract class ReportsLocalizations {
   /// In zh, this message translates to:
   /// **'举报留 30 天，之后从这台手机上删除。'**
   String get reportsGoneText;
+
+  /// On a page about what the operator of a server did to a community or a message of the user, until the server has answered.
+  ///
+  /// In zh, this message translates to:
+  /// **'正在问服务器为什么'**
+  String get reportsWhyAsking;
+
+  /// On that page, the title of the rule that was broken, such as reportsScam.
+  ///
+  /// In zh, this message translates to:
+  /// **'理由'**
+  String get reportsWhyReason;
+
+  /// Below reportsWhyReason when the operator gave no reason and wrote nothing.
+  ///
+  /// In zh, this message translates to:
+  /// **'运营者没有写明，可以去问。'**
+  String get reportsWhyNone;
 }
 
 class _ReportsLocalizationsDelegate

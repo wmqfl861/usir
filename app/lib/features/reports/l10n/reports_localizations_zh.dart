@@ -518,4 +518,13 @@ class ReportsLocalizationsZh extends ReportsLocalizations {
 
   @override
   String get reportsGoneText => '举报留 30 天，之后从这台手机上删除。';
+
+  @override
+  String get reportsWhyAsking => '正在问服务器为什么';
+
+  @override
+  String get reportsWhyReason => '理由';
+
+  @override
+  String get reportsWhyNone => '运营者没有写明，可以去问。';
 }

@@ -987,6 +987,66 @@ abstract class CommunitiesLocalizations {
   /// **'现在不能加入，也不能申请。'**
   String get communitiesClosingOutside;
 
+  /// Title of the page that says why the operator of a community's server deleted what the user sent there, a message or a group file.
+  ///
+  /// In zh, this message translates to:
+  /// **'为什么被删除'**
+  String get communitiesDeletionTitle;
+
+  /// On that page, title of the note at its beginning.
+  ///
+  /// In zh, this message translates to:
+  /// **'服务器的运营者删除了你发的内容'**
+  String get communitiesDeletionBy;
+
+  /// Below communitiesDeletionBy: when the user sent it, a date and a time, and the community's server.
+  ///
+  /// In zh, this message translates to:
+  /// **'你 {time} 在这个社群里发的那一条，被 {server} 的运营者删除了，恢复不了。'**
+  String communitiesDeletionGone(String time, String server);
+
+  /// In place of communitiesDeletionGone when it was encrypted.
+  ///
+  /// In zh, this message translates to:
+  /// **'你 {time} 发的这一条，被 {server} 的运营者从服务器上删除了，恢复不了。已经收到它的手机上还留着。'**
+  String communitiesDeletionKept(String time, String server);
+
+  /// On that page, the title of when the operator deleted it.
+  ///
+  /// In zh, this message translates to:
+  /// **'删除的时间'**
+  String get communitiesDeletionAt;
+
+  /// On that page, in place of the reason: the server of the user's account does not know it, for example because the community is on another server, whose name this gives.
+  ///
+  /// In zh, this message translates to:
+  /// **'问不到理由。可以去问 {server} 的运营者。'**
+  String communitiesDeletionUnknown(String server);
+
+  /// On that page, title of the note about appealing.
+  ///
+  /// In zh, this message translates to:
+  /// **'可以申诉'**
+  String get communitiesDeletionAppeal;
+
+  /// How the user appeals when the community is on the official server.
+  ///
+  /// In zh, this message translates to:
+  /// **'觉得删错了，可以写信来申诉。删掉的恢复不了；申诉成立的，你可以再发一次。地址和要写的内容都在官网上。'**
+  String get communitiesDeletionAppealOfficial;
+
+  /// How the user appeals when the community is on a self-hosted server.
+  ///
+  /// In zh, this message translates to:
+  /// **'觉得删错了，可以去找 {server} 的运营者，那台服务器不是我们运营的。删掉的恢复不了；运营者同意的，你可以再发一次。'**
+  String communitiesDeletionAppealOwn(String server);
+
+  /// Button below communitiesDeletionAppealOfficial: opens the page about reasons and appeals on the website.
+  ///
+  /// In zh, this message translates to:
+  /// **'看理由和申诉的办法'**
+  String get communitiesDeletionAppealHow;
+
   /// Explains communitiesServerDown.
   ///
   /// In zh, this message translates to:
@@ -1250,6 +1310,24 @@ abstract class CommunitiesLocalizations {
   /// In zh, this message translates to:
   /// **'来自更换密钥之前的备份，核实不了是谁上传的'**
   String get communitiesFilesOldBackup;
+
+  /// Below an encrypted group file that the operator of the community's server deleted there. Phones that have it keep it.
+  ///
+  /// In zh, this message translates to:
+  /// **'服务器的运营者已经把它从服务器上删除了'**
+  String get communitiesFilesDeletedByOperator;
+
+  /// In place of the name of a group file of the user that the operator of the community's server deleted.
+  ///
+  /// In zh, this message translates to:
+  /// **'服务器的运营者删除了你的一个文件'**
+  String get communitiesFilesDeletedOwn;
+
+  /// What the user can do with such a file: open the page that says why the operator deleted it.
+  ///
+  /// In zh, this message translates to:
+  /// **'看为什么'**
+  String get communitiesFilesWhy;
 
   /// In place of a group file that this phone cannot decrypt yet.
   ///
