@@ -477,7 +477,8 @@ impl<'a> Work<'a> {
     /// ones are counted only in the end.
     pub(super) fn count_out(&mut self, message: &MessageRecord) {
         let is_new = self.added.iter().any(|new| new.id == message.id);
-        if !is_new && self.is_unread(message) && self.counted_out.insert(message.id.clone()) {
+        if !is_new && self.is_unread(message) {
+            self.counted_out.insert(message.id.clone());
             self.unread = self.unread.saturating_sub(1);
         }
     }

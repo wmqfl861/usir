@@ -3,6 +3,7 @@
 //! What the user can write, take back and send again.
 
 use usir_dm::delivery::MAX_CONTENT_LEN;
+use usir_types::archive::RecalledBy;
 use usir_types::archive::codes::NOT_STORABLE;
 
 use super::*;
@@ -165,6 +166,22 @@ async fn what_came_with_a_backup_waits_for_the_user() {
     assert_eq!(alice.shows().await, [of_a_backup[2], "four", "one"]);
     assert_eq!(alice.message(&one).await.id, one);
     assert_eq!(community.has(&bob).await, ["four", "one"]);
+}
+
+/// The earlier phone never heard whether the server has it.
+#[tokio::test]
+async fn what_was_taken_back_before_the_backup_does_not_go() {
+    let community = Community::new(true).await;
+    let (alice, bob) = (community.member("alice").await, community.member("bob").await);
+    let one = alice.restores("one").await;
+    let mut message = alice.message(&one).await;
+    message.recall(RecalledBy::Sender);
+    let changes = vec![Mutation::PutMessage(message)];
+    alice.archive.commit(changes).await.unwrap();
+    alice.sends_again(&one).await.unwrap();
+    assert_eq!(alice.sends_out().await, []);
+    assert_eq!(alice.shows().await, ["recalled by Sender"]);
+    assert!(community.has(&bob).await.is_empty());
 }
 
 #[tokio::test]

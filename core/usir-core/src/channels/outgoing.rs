@@ -555,7 +555,8 @@ impl Work<'_> {
         // What the server has from an earlier attempt can have another key.
         let key = sent.room_key.filter(|_| !attempt.may_be_there);
         let by_its_key = key.and_then(|key| stamp(&key, &attempt.content));
-        let marks = match &there {
+        // What an old backup says of it counts for nothing.
+        let marks = match there.as_ref().filter(|there| is_proven(there)) {
             // One has, and nobody could tell then that it was this one.
             Some(there) => {
                 message.timestamp = there.timestamp;

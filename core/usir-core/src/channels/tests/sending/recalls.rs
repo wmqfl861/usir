@@ -225,6 +225,57 @@ async fn a_message_can_be_taken_back_while_it_goes() {
     }
 }
 
+/// With which key the server got it, the answer to a second attempt does not
+/// say.
+#[tokio::test]
+async fn a_message_can_be_taken_back_while_it_goes_once_more() {
+    let community = Community::new(true).await;
+    let (alice, bob) = (community.member("alice").await, community.member("bob").await);
+    let one = alice.writes("one").await;
+    community.server.lose_answers_to_messages(true);
+    assert_eq!(alice.sends_out().await.len(), 1);
+    community.server.lose_answers_to_messages(false);
+    bob.sync().await;
+    assert_eq!(bob.shows().await, ["one"]);
+
+    community.server.hold_answers_to_messages(true);
+    let mut sending = Box::pin(alice.channels.inner.send_next(&alice.room));
+    assert!(goes_on(&mut sending, 50).await.is_none());
+    alice.takes_back(&one).await.unwrap();
+    community.server.hold_answers_to_messages(false);
+    sending.await.unwrap();
+    alice.sync().await;
+    assert_eq!(alice.sends_out().await, []);
+    assert_eq!(alice.still_to_do().await, NOTHING);
+    assert_eq!(community.has(&bob).await, NOTHING);
+    for phone in [&alice, &bob] {
+        phone.sync().await;
+        assert_eq!(phone.shows().await, ["recalled by Sender"]);
+    }
+}
+
+/// That everybody hears of one can wait until no server has any.
+#[tokio::test]
+async fn what_the_server_still_has_goes_first() {
+    let community = Community::new(true).await;
+    let (alice, bob) = (community.member("alice").await, community.member("bob").await);
+    let ids = [alice.writes("one").await, alice.writes("two").await];
+    assert_eq!(alice.sends_out().await, []);
+    alice.sync().await;
+    for id in &ids {
+        alice.takes_back(id).await.unwrap();
+    }
+    let mut stood = Vec::new();
+    loop {
+        stood.push((community.has(&bob).await.len(), community.notices(&bob).await.len()));
+        let mut tries = Tries::default();
+        if !alice.channels.inner.recall_next(&alice.room, &mut tries).await.unwrap() {
+            break;
+        }
+    }
+    assert_eq!(stood, [(2, 0), (1, 0), (0, 0), (0, 1), (0, 2)]);
+}
+
 /// The app can end at any time. What the server has deleted by then is taken
 /// back here as well.
 #[tokio::test]
@@ -660,6 +711,29 @@ async fn a_notice_that_cannot_be_read_does_not_show() {
     bob.opens(&mut keys).await;
     assert_eq!(bob.shows().await, ["recalled by Admin"]);
     assert_eq!(bob.stands().await.1, 0);
+    assert_eq!(bob.channels.waiting().await.unwrap(), []);
+}
+
+/// The key can come between the sync that has brought the notice and the moment
+/// in which the phone gets to it.
+#[tokio::test]
+async fn the_key_of_a_notice_can_be_there_already() {
+    let community = Community::with_admins(true, &["carol"]).await;
+    let (alice, bob) = (community.member("alice").await, community.member("bob").await);
+    let carol = community.member("carol").await;
+    let one = alice.writes("one").await;
+    assert_eq!(alice.sends_out().await, []);
+    for phone in [&bob, &carol] {
+        phone.sync().await;
+    }
+    community.server.delay_room_keys(&community.room, &bob.me).unwrap();
+    let id = MessageId::of_event(&alice.event_of(&one).await);
+    carol.deletes(&id).await.unwrap();
+    assert_eq!(carol.sends_out().await, []);
+    let items = bob.matrix.sync_once(Duration::ZERO).await.unwrap();
+    community.server.deliver_room_keys(&community.room, &bob.me).unwrap();
+    bob.hear(&items).await;
+    assert_eq!(bob.shows().await, ["recalled by Admin"]);
     assert_eq!(bob.channels.waiting().await.unwrap(), []);
 }
 
@@ -1238,8 +1312,48 @@ async fn an_answer_can_name_what_was_taken_back_meanwhile() {
     assert_eq!(alice.sends_out().await, []);
     assert_eq!(alice.still_to_do().await, NOTHING);
     assert_eq!(community.has(&bob).await, NOTHING);
-    alice.sync().await;
-    assert_eq!(alice.shows().await, ["recalled by Sender"]);
+    for _ in 0..2 {
+        assert_eq!(alice.shows().await, ["recalled by Sender"]);
+        alice.sync().await;
+    }
+}
+
+/// A backup can bring the message as the event that it is, while this phone
+/// has not heard yet which one that is. One of whose origin nobody knows can
+/// say anything of it.
+#[tokio::test]
+async fn an_answer_can_name_what_a_backup_has_brought() {
+    for is_old in [false, true] {
+        let community = Community::new(true).await;
+        let (alice, bob) = (community.member("alice").await, community.member("bob").await);
+        community.server.lose_answers_to_messages(true);
+        let one = alice.writes("one").await;
+        assert_eq!(alice.sends_out().await.len(), 1);
+        community.server.lose_answers_to_messages(false);
+        bob.sync().await;
+        let event = bob.messages().await.pop().unwrap().event_id.unwrap();
+        community.service.redact(&community.room, &event).await.unwrap();
+        bob.sync().await;
+        assert_eq!(bob.shows().await, ["one, deleted"]);
+
+        let mut brought = bob.shown_as(&event).await;
+        let stamp = brought.marks().stamp;
+        if is_old {
+            brought.content["body"] = json!("something else");
+            assert!(brought.mark_from_old_backup());
+        }
+        let changes = vec![Mutation::PutMessage(brought)];
+        alice.archive.commit(changes).await.unwrap();
+        assert_eq!(alice.shows().await.len(), 2);
+        assert_eq!(alice.sends_out().await, []);
+        let is_known = !is_old;
+        let now = if is_known { "one, deleted" } else { "one" };
+        assert_eq!(alice.shows().await, [now]);
+        let marks = alice.message(&one).await.marks();
+        assert_eq!((marks.stamp, marks.unplaced), (stamp.filter(|_| is_known), is_old));
+        alice.sync().await;
+        assert_eq!(alice.shows().await, ["one, deleted"]);
+    }
 }
 
 /// They go from the phone at once, and from the server with the message, or a
