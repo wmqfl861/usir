@@ -188,7 +188,8 @@ impl Work<'_> {
         // The archive has no gap where it has the first of them.
         let known = self.look_up(&events).await?;
         let first = events.iter().position(|event| is_message(event));
-        let is_connected = first.is_some_and(|at| known[at].as_ref().is_some_and(is_proven));
+        let until_first = &known[..first.map_or(known.len(), |at| at + 1)];
+        let is_connected = until_first.iter().flatten().any(is_proven);
         let gap = stretch.gap.filter(|_| cut.is_none() && !is_connected);
         let mut gap = gap.map(|gap| (MessageId::new(format!("gap/{gap}")), gap.clone()));
 
@@ -269,9 +270,9 @@ impl Work<'_> {
             self.about.read = Some(had.unwrap_or(came));
         }
 
-        let last_message = events.iter().zip(of_events).rfind(|(event, _)| is_message(event));
-        let last_message = last_message.map(|(_, place)| *place);
-        if let Some(behind) = last_message.or(gap.as_ref().map(|_| first_place)) {
+        let last_shown = events.iter().zip(of_events).rfind(|(event, _)| self.is_shown(event));
+        let last_shown = last_shown.map(|(_, place)| *place);
+        if let Some(behind) = last_shown.or(gap.as_ref().map(|_| first_place)) {
             self.put_behind(behind, tail);
         }
         if let Some((id, gap)) = gap {

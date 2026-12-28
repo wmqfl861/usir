@@ -5,10 +5,10 @@
 //! is that the real servers show the channels the way that goes by, also one
 //! that hears of a channel only through the other.
 
-use usir_community::Role;
+use usir_community::{Change, Role};
 use usir_core::channels::{Start, is_copy, start};
 use usir_testkit::block_on;
-use usir_types::archive::{MessageRecord, Mutation, Window};
+use usir_types::archive::{MessageRecord, Mutation, TimelineNote, Window};
 use usir_types::clock::timeout;
 use usir_types::matrix::codes::KEY_RULE_MISSING;
 use usir_types::{Archive, ConversationId, ErrorKind, EventId, MatrixGateway, MessageId, RoomId};
@@ -30,6 +30,12 @@ pub(super) fn text(body: &str) -> Value {
 
 /// What `message` says, and what this phone thinks of that; "…" for a gap.
 fn in_words(message: &MessageRecord) -> String {
+    match message.note() {
+        Some(TimelineNote::Members { users, change, .. }) => return format!("{change:?}: {users:?}"),
+        Some(TimelineNote::Renamed { name }) => return format!("Renamed: {name}"),
+        Some(note) => return format!("{note:?}"),
+        None => {}
+    }
     let marks = message.marks();
     let what = match (marks.gap, message.recalled_by(), marks.unreadable) {
         (Some(_), ..) => "…".to_owned(),
@@ -224,6 +230,21 @@ impl App {
             .with(|modules| async move { modules.channels.fill_gap(room, &gap).await });
         filled.await.unwrap();
     }
+}
+
+/// The operator of the first server acts as the account that has created its
+/// communities, and removes `user` from the space of one.
+async fn operator_removes(server: &DevServer, user: &UserId, space: &RoomId) {
+    let services = concat!(env!("CARGO_MANIFEST_DIR"), "/../../server/deploy/dev/compose.yaml");
+    let query = "select token from access_tokens where user_id like '@usir-service:%' limit 1";
+    let read = std::process::Command::new("docker")
+        .args(["compose", "-f", services, "exec", "-T", "hs1-db"])
+        .args(["psql", "-U", "synapse", "-d", "synapse", "-Atc", query])
+        .output();
+    let token = String::from_utf8(read.unwrap().stdout).unwrap();
+    let path = format!("/_matrix/client/v3/rooms/{space}/kick");
+    let removed = server.post_json(&path, token.trim(), &json!({ "user_id": user })).await;
+    removed.unwrap();
 }
 
 /// Waits until the server of `access_token` has `event` as the latest message
@@ -446,5 +467,63 @@ fn a_community_that_the_user_left_goes_off_the_phone() {
             shown.last().is_some_and(|last| last == "three") && unread == 1
         })
         .await;
+    });
+}
+
+/// What the owner makes of a channel, and whom the operator of the server
+/// takes out, stands between the messages on both servers.
+#[test]
+fn a_channel_says_what_has_happened() {
+    block_on(async {
+        let first = Arc::new(SynapseHarness::new().await);
+        let second = Arc::new(SynapseHarness::with(DevServer::second_from_env()).await);
+        let (alices, bobs, carols) = (Phone::new(&first), Phone::new(&second), Phone::new(&first));
+        let (alice, bob, carol) = tokio::join!(
+            App::of_new_account(&alices, &first),
+            App::of_new_account(&bobs, &second),
+            App::of_new_account(&carols, &first)
+        );
+        let community = alice.create_community(JoinMode::Open).await;
+        alice.has_community(&community, Role::Owner).await;
+        let room = &alice.general(&community).await;
+        for member in [&bob, &carol] {
+            member.join(&community).await;
+            member.has_community(&community, Role::Member).await;
+        }
+        bob.comes_to(room, &["…"], 0).await;
+        alice.writes(room, text("one")).await;
+        bob.comes_to(room, &["…", "one"], 1).await;
+
+        let changes = async |change: Change| {
+            let space = &community.space_id;
+            let changed = alice.online.with(|modules| async move {
+                let communities = modules.communities;
+                communities.engine().await.change(space, change).await
+            });
+            changed.await.unwrap();
+        };
+        changes(Change::RenameChannel {
+            key: "general".to_owned(),
+            name: "Chapter two".to_owned(),
+        })
+        .await;
+        let renamed = "Renamed: Chapter two";
+        bob.comes_to(room, &["…", "one", renamed], 1).await;
+        changes(Change::JoinMode(JoinMode::Approval)).await;
+        bob.comes_to(room, &["…", "one", renamed, "Encrypted"], 1).await;
+
+        operator_removes(&first.dev, &carol.user(), &community.space_id).await;
+        let removed = format!("Removed: {:?}", [carol.user()]);
+        let shown = ["one", renamed, "Encrypted", &removed];
+        bob.comes_to(room, &[&["…"], &shown[..]].concat(), 1).await;
+        alice.comes_to(room, &shown, 0).await;
+
+        // Nothing has come since then, so a new phone has all of it.
+        let login = first.dev.login_as(alice.user().localpart().unwrap()).await.unwrap();
+        let new = Phone::new(&first);
+        let new = App::of(&new, login).await;
+        new.has_community(&community, Role::Owner).await;
+        assert_eq!(new.fetches_all_older(room).await, Start::Beginning);
+        new.comes_to(room, &shown, 0).await;
     });
 }

@@ -8,6 +8,7 @@ mod forget;
 mod gaps;
 mod joins;
 mod keys;
+mod notes;
 mod sending;
 
 use std::iter;
@@ -22,7 +23,7 @@ use usir_testkit::clock::ManualClock;
 use usir_testkit::matrix::{FakeMatrix, FakeMatrixClient};
 use usir_testkit::platform::{ManualConnectivity, SeededRng};
 use usir_testkit::server_api::FakeServer;
-use usir_types::archive::{ConversationKind, ConversationRecord, Mutation};
+use usir_types::archive::{ConversationKind, ConversationRecord, Mutation, TimelineNote};
 use usir_types::crypto::MasterKey;
 use usir_types::matrix::{CreateRoom, EventEncryption, KeyRule, RoomEvent, Session, StateEvent, SyncItem};
 use usir_types::server_api::ServerRetention;
@@ -364,6 +365,16 @@ fn stand(messages: &[&str], unread: u32, start: Option<Start>) -> Stand {
 
 /// What `message` says, and what this phone thinks of that; "…" for a gap.
 pub(crate) fn in_words(message: &MessageRecord) -> String {
+    if let Some(note) = message.note() {
+        return match note {
+            TimelineNote::Members { users, change, .. } => {
+                let users: Vec<_> = users.iter().filter_map(UserId::localpart).collect();
+                format!("{change:?}: {}", users.join(", "))
+            }
+            TimelineNote::Renamed { name } => format!("Renamed: {name}"),
+            note => format!("{note:?}"),
+        };
+    }
     let marks = message.marks();
     let what = match (marks.gap, message.recalled_by(), marks.unreadable) {
         (Some(_), ..) => "…".to_owned(),

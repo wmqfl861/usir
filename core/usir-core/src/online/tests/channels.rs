@@ -10,7 +10,7 @@ use usir_testkit::matrix::FileRequest;
 use usir_types::archive::Window;
 use usir_types::error::codes::M_UNKNOWN;
 use usir_types::matrix::{KeyRule, RoomEvent};
-use usir_types::{Archive, ConversationId, ErrorKind, JoinMode, MessageId, RoomId, UsirError};
+use usir_types::{Archive, ConversationId, ErrorKind, JoinMode, MatrixGateway, MessageId, RoomId, UsirError};
 
 use super::modules::{SECOND, TENTH, in_time, takes};
 use super::standing::suspended;
@@ -548,4 +548,41 @@ async fn a_message_goes_into_a_channel_that_the_server_had_lost() {
     bob.writes(&world, &room, "two").await;
     bob.are_so_far(&world, &room, &[]).await;
     alice.has(&world, &room, &["…", "one", "two"], 2).await;
+}
+
+/// The operator of a community's server can take members out of it, as the
+/// account that has created it.
+#[tokio::test]
+async fn everybody_sees_what_the_operator_did() {
+    let world = World::new();
+    let alice = App::set_up(&world, ALICE).await;
+    let bob = App::set_up(&world, BOB).await;
+    let space = alice.create_community_for(JoinMode::Approval).await.space_id;
+    let room = alice.general(&world, &space).await;
+    let server = world.server.matrix();
+    for room in [&space, &room] {
+        server.force_join(room, &bob.user()).unwrap();
+    }
+    alice.writes(&world, &room, "hello").await;
+    bob.has(&world, &room, &["hello"], 1).await;
+
+    // What he wrote before that comes before it, also when one sync brings
+    // both.
+    let service = server.logged_in_client("usir-service").await;
+    bob.writes(&world, &room, "bye").await;
+    bob.are_so_far(&world, &room, &[]).await;
+    for room in [&space, &room] {
+        service.kick(room, &bob.user(), None).await.unwrap();
+    }
+    let line = format!("Removed: {}", bob.user().localpart().unwrap());
+    let shown = ["hello", "bye", &line];
+    alice.has(&world, &room, &shown, 1).await;
+    // It is there once, also when the app has to ask what it has missed.
+    let phone = alice.close().await;
+    let alice = App::open(&world, phone).await;
+    alice.writes(&world, &room, "who was that?").await;
+    let shown = [&shown[..], &["who was that?"]].concat();
+    alice.has(&world, &room, &shown, 0).await;
+    // He sees that himself in another way.
+    bob.has(&world, &room, &["hello", "bye"], 0).await;
 }
