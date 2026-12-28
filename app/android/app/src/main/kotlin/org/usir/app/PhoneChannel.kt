@@ -10,12 +10,15 @@ import android.net.Uri
 import android.os.Build
 import android.os.Process
 import android.os.SystemClock
+import android.util.Log
 import android.view.WindowManager
 import androidx.core.content.FileProvider
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
+import kotlin.concurrent.thread
+import org.usir.core.CoreLibrary
 
 /**
  * The files in two places of the cache directory, `res/xml/shared_files.xml`, each for the app that
@@ -39,6 +42,7 @@ internal class PhoneChannel(private val activity: Activity, messenger: BinaryMes
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
         when (call.method) {
             "model" -> result.success(model())
+            "keyInHardware" -> keyInHardware(result)
             "sinceStart" -> result.success(SystemClock.elapsedRealtime() - Process.getStartElapsedRealtime())
             "keepScreenOn" -> {
                 keepScreenOn(call.arguments as Boolean)
@@ -58,6 +62,20 @@ internal class PhoneChannel(private val activity: Activity, messenger: BinaryMes
         "system" to "Android ${Build.VERSION.RELEASE} (${Build.DISPLAY})",
         "kernel" to System.getProperty("os.version").orEmpty(),
     )
+
+    /** Null when the system does not say. */
+    private fun keyInHardware(result: MethodChannel.Result) {
+        thread {
+            val answer =
+                try {
+                    CoreLibrary.isKeyInHardware(activity.applicationContext)
+                } catch (e: Exception) {
+                    Log.w("usir-phone", "no word about the key", e)
+                    null
+                }
+            activity.runOnUiThread { result.success(answer) }
+        }
+    }
 
     private fun keepScreenOn(on: Boolean) {
         val flag = WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON

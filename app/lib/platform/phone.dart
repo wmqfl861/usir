@@ -12,6 +12,7 @@ class PhoneModel {
     required this.model,
     required this.system,
     required this.kernel,
+    this.keyInHardware,
   });
 
   /// The maker's name for the model, such as `iPhone14,5`.
@@ -22,6 +23,10 @@ class PhoneModel {
 
   /// The version of the kernel, which Android phones keep for years.
   final String kernel;
+
+  /// Whether the phone's secure hardware keeps the key of the core library's
+  /// secrets. Null where the system does not say, as on every iPhone.
+  final bool? keyInHardware;
 }
 
 /// The phone. Tests have their own.
@@ -37,6 +42,7 @@ class Phone {
       model: answer['model']!,
       system: answer['system']!,
       kernel: answer['kernel']!,
+      keyInHardware: await _channel.invokeMethod<bool>('keyInHardware'),
     );
   }
 

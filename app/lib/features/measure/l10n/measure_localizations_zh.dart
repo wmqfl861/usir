@@ -69,6 +69,15 @@ class MeasureLocalizationsZh extends MeasureLocalizations {
   String get measureKernel => '内核';
 
   @override
+  String get measureKey => '密钥放在';
+
+  @override
+  String get measureKeyInHardware => '安全硬件里';
+
+  @override
+  String get measureKeyInSoftware => '系统的软件里';
+
+  @override
   String get measureServer => '服务器地址';
 
   @override

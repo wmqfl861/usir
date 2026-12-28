@@ -207,6 +207,24 @@ abstract class MeasureLocalizations {
   /// **'内核'**
   String get measureKernel;
 
+  /// Name of the row that says where the phone keeps the key that the app's data on it is encrypted with.
+  ///
+  /// In zh, this message translates to:
+  /// **'密钥放在'**
+  String get measureKey;
+
+  /// In the row about the key: a chip of the phone made for that keeps it.
+  ///
+  /// In zh, this message translates to:
+  /// **'安全硬件里'**
+  String get measureKeyInHardware;
+
+  /// In the row about the key: this phone has no such chip, and the system keeps it.
+  ///
+  /// In zh, this message translates to:
+  /// **'系统的软件里'**
+  String get measureKeyInSoftware;
+
   /// Label of the field for the address of the server to measure.
   ///
   /// In zh, this message translates to:
