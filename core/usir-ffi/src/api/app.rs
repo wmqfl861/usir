@@ -685,6 +685,7 @@ impl UsirApp {
 
 #[cfg(test)]
 mod tests {
+    use usir_types::constants::WEBSITE_DOMAIN;
     use usir_types::server_api::LoginService as Service;
     use usir_types::{ErrorKind, LifecycleState, NetworkState};
 
@@ -734,7 +735,7 @@ mod tests {
         let page = prompt.url.as_deref().unwrap();
         let state = page.split("&state=").nth(1).unwrap();
         let token = world.server.sign_in(Service::Google, ALICE, &prompt.nonce);
-        format!("https://usir.example/oidc#state={state}&id_token={token}&authuser=0")
+        format!("https://{WEBSITE_DOMAIN}/oidc#state={state}&id_token={token}&authuser=0")
     }
 
     #[tokio::test]

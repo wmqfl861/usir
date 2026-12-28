@@ -2,6 +2,7 @@
 
 import 'package:clock/clock.dart';
 
+import '../../generated/usir_constants.g.dart';
 import '../generated/api/communities.dart';
 import '../generated/api/community.dart';
 import '../generated/api/conversation.dart';
@@ -46,7 +47,10 @@ enum DemoCommunity {
   joinUndone('城市骑行', server: 'community.example'),
   dissolved('毕业季');
 
-  const DemoCommunity(this.title, {this.server = 'usir.example'});
+  const DemoCommunity(
+    this.title, {
+    this.server = UsirConstants.officialServerName,
+  });
 
   /// The name.
   final String title;
@@ -66,7 +70,7 @@ String demoHandle(DemoPerson person) => 'demo-member-${person.name}';
 /// ([demoCards]) leads to.
 MockCommunitiesApi demoCommunitiesApi() => MockCommunitiesApi(
   userId: DemoPerson.me.id,
-  serverName: 'usir.example',
+  serverName: UsirConstants.officialServerName,
   communities: demoCommunities(),
   previews: {
     for (final card in demoCards())
@@ -595,7 +599,9 @@ MemberEntry _member(
       : MockCommunity.memberActions(
           viewer,
           role,
-          sameServer: person.id.endsWith(':usir.example'),
+          sameServer: person.id.endsWith(
+            ':${UsirConstants.officialServerName}',
+          ),
           invited: invited,
         ),
 );

@@ -5,6 +5,7 @@ import 'dart:typed_data';
 
 import 'package:clock/clock.dart';
 
+import '../../generated/usir_constants.g.dart';
 import '../../generated/usir_error_codes.g.dart';
 import '../generated/api/app.dart';
 import '../generated/api/auth.dart';
@@ -1275,7 +1276,8 @@ class MockSecurityApi with MockOpaque implements SecurityApi {
         ? ''
         : '/${'mock-current-key-$key'.padRight(43, 'A')}';
     return OwnLink(
-      link: 'https://usir.example/u#$userId/$masterKey$currentKey',
+      link:
+          'https://${UsirConstants.websiteDomain}/u#$userId/$masterKey$currentKey',
       showQrCode:
           state.keyReplacement != KeyReplacement.underWay &&
           !state.alerts.contains(SecurityAlert.keyLeaked) &&

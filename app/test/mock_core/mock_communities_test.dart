@@ -15,6 +15,7 @@ import 'package:usir_app/core_api/generated/api/error.dart';
 import 'package:usir_app/core_api/mock/mock_communities.dart';
 import 'package:usir_app/core_api/mock/mock_community.dart';
 import 'package:usir_app/core_api/mock/throwing_core.dart';
+import 'package:usir_app/generated/usir_constants.g.dart';
 
 Matcher _throwsUsir(String code, ErrorKind kind) => throwsA(
   isA<UsirError>()
@@ -687,7 +688,10 @@ void main() {
     );
     String? link(String id) => api.community(id)!.current.link;
     await api.joinCommunity(communityId: 'open');
-    expect(link('open'), 'https://usir.example/c#hs2.usir.test/open');
+    expect(
+      link('open'),
+      'https://${UsirConstants.websiteDomain}/c#hs2.usir.test/open',
+    );
     await api.applyToCommunity(communityId: 'hike');
     expect(link('hike'), isNull);
     api.receiveInvitation('hike');
@@ -695,11 +699,17 @@ void main() {
     await api.leaveCommunity(communityId: 'open');
     expect(link('open'), isNull);
     await api.joinCommunity(communityId: 'open');
-    expect(link('open'), 'https://usir.example/c#hs2.usir.test/open');
+    expect(
+      link('open'),
+      'https://${UsirConstants.websiteDomain}/c#hs2.usir.test/open',
+    );
     final own = await api.createCommunity(
       community: const NewCommunity(name: '读书', joinMode: JoinMode.invite),
     );
-    expect(link(own), 'https://usir.example/c#usir.test/$own');
+    expect(
+      link(own),
+      'https://${UsirConstants.websiteDomain}/c#usir.test/$own',
+    );
   });
 
   test('leaving withdraws an application', () async {
