@@ -68,6 +68,7 @@ A server has to know your IP address to send data back to you, so you cannot hid
 
 - On the way: the app and the servers use HTTPS, and so do the servers among themselves. What goes directly between two phones is encrypted too.
 - On your phone: your chats are in an encrypted file, and the phone's system keeps the key. They do not go into iCloud or Google backups.
+- Before you send a picture: the app takes out where, when and with which phone it was taken, also when you send the original. It cannot do that for videos, nor for photos that it cannot read, and says so before you send them.
 - On the server: of the email addresses and phone numbers that people signed up with, there are only hashes. What was reported and the backups of the server are stored encrypted. Operators sign in to the console with a link that works once, and every step they take there is recorded.
 
 ### Checks against robots {#robots}
@@ -91,7 +92,8 @@ Even with end-to-end encryption, the operators of the servers can still see:
 - the answers that people give when they apply to join a community. They are not encrypted, and until the application is over the servers of all members can see them, see [The answer in an application](#answers);
 - the reasons that the owner and the admins give when they remove, turn down or ban somebody;
 - whether you are online;
-- when messages are sent and received, and from which IP address.
+- when messages are sent and received, and from which IP address;
+- how large each picture, voice message and file is that goes through a server, who sent it where and when, and who fetched it when. The app does not tell the server what it is called or what kind of file it is.
 
 There are no read receipts and no “typing” notices in the first version, so servers cannot see those either.
 

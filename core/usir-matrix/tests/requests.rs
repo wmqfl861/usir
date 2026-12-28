@@ -871,6 +871,36 @@ fn a_sync_can_be_given_up_until_its_answer_comes() {
     });
 }
 
+/// A server that is not told otherwise shows an account as present to all who
+/// are in a room with it, for as long as it syncs.
+#[test]
+fn no_sync_says_that_the_user_is_there() {
+    usir_testkit::block_on(async {
+        let syncs = Arc::new(Mutex::new(Vec::new()));
+        let syncs_of_server = Arc::clone(&syncs);
+        let answers = move |request: &str| {
+            if !request.contains("/sync?") {
+                return (404, NOT_FOUND);
+            }
+            let line = request.lines().next().unwrap_or_default();
+            syncs_of_server.lock().expect("the syncs").push(line.to_owned());
+            (200, r#"{"next_batch":"s1"}"#)
+        };
+        let server = TestServer::new(Arc::new(answers), "/sync");
+        let dir = tempfile::tempdir().expect("temporary directory");
+        let client = client(&server, &dir).await;
+        for _ in 0..2 {
+            client.sync_once(Duration::ZERO).await.expect("sync");
+        }
+        let syncs = syncs.lock().expect("the syncs");
+        assert_eq!(syncs.len(), 2);
+        assert!(
+            syncs.iter().all(|sync| sync.contains("set_presence=offline")),
+            "{syncs:?}"
+        );
+    });
+}
+
 /// The client compares its rooms with the server's list of the account's
 /// rooms: not in the first sync after a start or a pause, once in an hour,
 /// and again after a sync in which the server gave no list. A room is gone

@@ -17,9 +17,8 @@
 //! with the next [`Places::sweep`]. A secret is made after its directory and
 //! goes before it, so that none is left that nothing leads to.
 //!
-//! The data directory itself is never deleted: on an iPhone that would count
-//! as a new installation, which starts by deleting every secret
-//! (docs/adr/0018).
+//! The data directory itself is never deleted: what reads messages while the
+//! app is not open may look into it at any time (docs/adr/0018).
 
 use std::fs;
 use std::io;

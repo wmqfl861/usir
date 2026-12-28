@@ -35,6 +35,7 @@ Of the 20 GB, the system, Docker and the images take about 6 GB; the rest is for
 | Pictures and files fetched from other servers | Deleted when nobody has opened them for three days. With less than 2 GB of disk left, no more are fetched until there is room again |
 | Files in reported messages, kept with the report | No more than 1 GB for each account that reports, unless you change it in the console |
 | The backups made before upgrades | 2 at most, each with the database and all files, so on a server with many files plan for three times their size |
+| The backups made every day, if you turn them on with `--backup-daily` | 7 by default, each as large as those above, so each one that you keep takes the size of all files once more. Leave room for one more than that: the oldest goes only when the new one is there. If they do not fit, keep fewer with `--backup-keep` |
 
 ## Installing {#install}
 
