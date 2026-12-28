@@ -66,24 +66,23 @@ class UsirPage extends StatelessWidget {
             Expanded(
               child:
                   body ??
-                  ContentWidth(
-                    child: ListView.separated(
-                      padding: EdgeInsets.fromLTRB(
-                        Gaps.l,
-                        Gaps.s,
-                        Gaps.l,
-                        Gaps.xl + MediaQuery.paddingOf(context).bottom,
+                  // The list keeps clear of the phone's buttons for all that
+                  // is in it.
+                  _WithoutButtons(
+                    child: ContentWidth(
+                      child: ListView.separated(
+                        padding: EdgeInsets.fromLTRB(
+                          Gaps.l,
+                          Gaps.s,
+                          Gaps.l,
+                          Gaps.xl + MediaQuery.paddingOf(context).bottom,
+                        ),
+                        itemCount: children!.length,
+                        itemBuilder: (context, index) =>
+                            ReadInOrder(child: children[index]),
+                        separatorBuilder: (context, index) =>
+                            const SizedBox(height: Gaps.xl),
                       ),
-                      itemCount: children!.length,
-                      // The list keeps clear of the phone's buttons for
-                      // all that is in it.
-                      itemBuilder: (context, index) => MediaQuery.removePadding(
-                        context: context,
-                        removeBottom: true,
-                        child: ReadInOrder(child: children[index]),
-                      ),
-                      separatorBuilder: (context, index) =>
-                          const SizedBox(height: Gaps.xl),
                     ),
                   ),
             ),
@@ -92,6 +91,24 @@ class UsirPage extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Tells [child] that no buttons of the phone lie over it.
+///
+/// It goes around a list and not around everything in it. There Flutter 3.50
+/// misses some changes of what the phone says about itself, such as the size of
+/// the texts: those that come in the same frame as new colours of the app.
+class _WithoutButtons extends StatelessWidget {
+  const _WithoutButtons({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => MediaQuery.removePadding(
+    context: context,
+    removeBottom: true,
+    child: child,
+  );
 }
 
 /// The title in the bar of a page. Phones say the one that is there when the
