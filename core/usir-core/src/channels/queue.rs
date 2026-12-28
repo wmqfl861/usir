@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Which own messages the server has not confirmed, in which order they go,
-//! and how far each one is.
+//! and how far each one is, and its files.
 
 use std::collections::{HashMap, VecDeque};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use tokio::sync::{OnceCell, watch};
-use usir_types::archive::Mutation;
+use usir_media::content::role_of;
+use usir_types::archive::{FileRole, Mutation};
 use usir_types::matrix::codes;
 use usir_types::{Archive, ConversationId, DeviceId, ErrorKind, MessageId, Result, RoomId, Timestamp, UsirError};
 
@@ -23,6 +24,10 @@ const SAME_FOR: Duration = Duration::from_secs(23 * 60 * 60);
 /// How many times a message goes that is refused for something of which nobody
 /// knows whether it passes.
 const TRIES: u32 = 5;
+
+/// How many times in a row the files of a message have to fail before those of
+/// later ones go first.
+const PATIENCE: u32 = 3;
 
 /// How old the answer to a sync can be when it is taken in. What the server
 /// got since then is not in it.
@@ -46,6 +51,9 @@ pub(super) struct Out {
     /// Why it did not go. It does not before the user wants it to.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) failed: Option<UsirError>,
+    /// What its file is to it, as its content says; `None` for one without.
+    #[serde(skip)]
+    pub(super) file: Option<FileRole>,
 }
 
 impl Out {
@@ -66,6 +74,13 @@ impl Out {
     /// Whether it goes by itself.
     pub(super) fn waits(&self) -> bool {
         self.failed.is_none()
+    }
+
+    /// Whether its files have to be on the server before it goes. One that the
+    /// server may have says already where they are, and cannot say anything
+    /// else any more.
+    fn needs_files(&self) -> bool {
+        self.waits() && self.file.is_some() && self.tried.is_none()
     }
 
     /// Whether the server, if it has the message, takes it for the same one
@@ -92,12 +107,10 @@ pub(super) type Rows = HashMap<RoomId, Row>;
 pub(super) struct Row {
     /// In the order in which they go.
     outs: Vec<Out>,
-    /// The first one could not go the last time.
-    waits: bool,
-    /// How many times in a row it was refused for something of which nobody
-    /// knows whether it passes, and how many times it had no rule for its key.
-    refusals: u32,
-    without_rule: u32,
+    /// How the last attempts went to send the first one that could go.
+    tries: Tries,
+    /// How far the files are of those that have some.
+    uploads: HashMap<MessageId, Upload>,
     /// The last ones that are not among them any more. Whoever has read a
     /// message from the archive before that may still ask how far it is.
     done: VecDeque<MessageId>,
@@ -106,10 +119,88 @@ pub(super) struct Row {
     went: VecDeque<(MessageId, Timestamp)>,
 }
 
+/// How far the files of a message are.
+#[derive(Default)]
+struct Upload {
+    /// The server has them.
+    is_done: bool,
+    /// How the last attempts went to take them there.
+    tries: Tries,
+}
+
+/// How several attempts in a row have failed.
+#[derive(Default)]
+struct Tries {
+    /// How many there were, but for the first ones without a rule for the keys
+    /// of the channel: after the start of the app that comes in a moment.
+    failures: u32,
+    without_rule: u32,
+    /// How many times it was for something of which nobody knows whether it
+    /// passes.
+    refusals: u32,
+}
+
+impl Tries {
+    /// One more has ended with `error`. Whether that was the last one.
+    fn have_failed(&mut self, error: &UsirError) -> bool {
+        let outlook = Outlook::of(error);
+        self.refusals += u32::from(outlook == Outlook::Unsure);
+        self.without_rule = match error.code == codes::KEY_RULE_MISSING {
+            true => self.without_rule + 1,
+            false => 0,
+        };
+        let is_over = outlook == Outlook::Never || self.refusals >= TRIES;
+        self.failures += u32::from(!is_over && (self.without_rule == 0 || self.without_rule > 2));
+        is_over
+    }
+
+    /// Whether whoever waits for that is to know.
+    fn have_no_luck(&self) -> bool {
+        self.failures > 0
+    }
+}
+
 impl Row {
-    /// Whether there is one that goes by itself.
+    /// Whether there is one that can go now.
     pub(super) fn has_waiting(&self) -> bool {
-        self.outs.iter().any(Out::waits)
+        self.next().is_some()
+    }
+
+    /// The first one that can go now.
+    fn next(&self) -> Option<&Out> {
+        let mut all = self.outs.iter().enumerate();
+        let next = all.find(|(at, out)| out.waits() && !self.waits_for_files(out, &self.outs[..*at]));
+        next.map(|(_, out)| out)
+    }
+
+    /// Whether `out` waits for files, which are its own or those of one of the
+    /// messages `before` it. Pictures go in the order in which the user has
+    /// chosen them, and voice messages in that in which they were spoken, as
+    /// long as those before them get anywhere.
+    fn waits_for_files(&self, out: &Out, before: &[Out]) -> bool {
+        let is_shown = matches!(out.file, Some(FileRole::Picture | FileRole::Voice));
+        let holds_up = |other: &Out| {
+            let gets_on = self
+                .upload_of(other)
+                .is_none_or(|upload| upload.tries.failures < PATIENCE);
+            is_shown && other.file == out.file && self.is_to_upload(other) && gets_on
+        };
+        out.needs_files() && (self.is_to_upload(out) || before.iter().any(holds_up))
+    }
+
+    fn upload_of(&self, out: &Out) -> Option<&Upload> {
+        self.uploads.get(&out.message)
+    }
+
+    /// Whether its files are to go to the server.
+    fn is_to_upload(&self, out: &Out) -> bool {
+        out.needs_files() && !self.upload_of(out).is_some_and(|upload| upload.is_done)
+    }
+
+    /// The messages whose files are to go to the server.
+    pub(super) fn to_upload(&self) -> impl Iterator<Item = &MessageId> {
+        let to_upload = self.outs.iter().filter(|out| self.is_to_upload(out));
+        to_upload.map(|out| &out.message)
     }
 
     /// How far all of them are, for an account that is `suspended` or not.
@@ -125,8 +216,17 @@ impl Row {
         match &out.failed {
             Some(error) => OutgoingState::Failed(error.clone()),
             None if suspended => OutgoingState::Failed(UsirError::suspended()),
-            None if self.waits => OutgoingState::Waiting,
+            None if self.has_no_luck(out) => OutgoingState::Waiting,
             None => OutgoingState::Sending,
+        }
+    }
+
+    /// Whether the last attempt has failed with its files or, when these are
+    /// there, with the first message that can go.
+    fn has_no_luck(&self, out: &Out) -> bool {
+        match self.is_to_upload(out) {
+            true => self.upload_of(out).is_some_and(|upload| upload.tries.have_no_luck()),
+            false => self.tries.have_no_luck(),
         }
     }
 }
@@ -136,9 +236,10 @@ impl Queue {
     pub(super) async fn read(&self, archive: &dyn Archive) -> Result<()> {
         let reads = || async {
             let mut found = Vec::new();
-            for out in read_all::<Out>(archive, Out::ALL).await? {
+            for mut out in read_all::<Out>(archive, Out::ALL).await? {
                 let id = ConversationId::of_channel(&out.room);
                 if let Some(message) = archive.message(&id, &out.message).await? {
+                    out.file = role_of(&message.content);
                     found.push((message.timestamp, out));
                 }
             }
@@ -159,6 +260,12 @@ impl Queue {
         self.read(archive).await?;
         let rows = self.rows.borrow();
         Ok(rows.get(room).map(|row| row.outs.clone()).unwrap_or_default())
+    }
+
+    /// The first one in `room` that can go now.
+    pub(super) fn next(&self, room: &RoomId) -> Option<MessageId> {
+        let rows = self.rows.borrow();
+        rows.get(room)?.next().map(|out| out.message.clone())
     }
 
     /// All of them, now and whenever something about them changes.
@@ -192,6 +299,9 @@ impl Queue {
             for gone in before.into_iter().filter(|out| !is_there(out)) {
                 remember(&mut row.done, gone.message);
             }
+            // One that is sent again begins anew.
+            let still_goes = |id: &MessageId| row.outs.iter().any(|out| out.message == *id && out.waits());
+            row.uploads.retain(|id, _| still_goes(id));
         });
     }
 
@@ -203,30 +313,53 @@ impl Queue {
 
     /// The first one in `room` waits for something.
     pub(super) fn is_held_up(&self, room: &RoomId) {
-        self.change(room, |row| row.waits = true);
+        self.change(room, |row| row.tries.failures += 1);
     }
 
     /// An attempt with the first one in `room` has ended with `error`. Whether
     /// that was the last one.
     pub(super) fn has_failed(&self, room: &RoomId, error: &UsirError) -> bool {
-        let (outlook, mut is_over) = (Outlook::of(error), false);
-        self.change(room, |row| {
-            row.refusals += u32::from(outlook == Outlook::Unsure);
-            is_over = outlook == Outlook::Never || row.refusals >= TRIES;
-            row.without_rule = match error.code == codes::KEY_RULE_MISSING {
-                true => row.without_rule + 1,
-                false => 0,
-            };
-            // After the start of the app the rule comes in a moment.
-            row.waits |= !is_over && (row.without_rule == 0 || row.without_rule > 2);
-        });
+        let mut is_over = false;
+        self.change(room, |row| is_over = row.tries.have_failed(error));
         is_over
     }
 
     /// The first one in `room` is out of the way of the others.
     pub(super) fn goes_on(&self, room: &RoomId) {
+        self.change(room, |row| row.tries = Tries::default());
+    }
+
+    /// Whether the files of `message` in `room` are to go to the server.
+    pub(super) fn is_to_upload(&self, room: &RoomId, message: &MessageId) -> bool {
+        let rows = self.rows.borrow();
+        rows.get(room)
+            .is_some_and(|row| row.to_upload().any(|id| id == message))
+    }
+
+    /// The server has the files of `message`, which can go to `room` with
+    /// that.
+    pub(super) fn has_files(&self, room: &RoomId, message: &MessageId) {
+        self.change_upload(room, message, |upload| upload.is_done = true);
+    }
+
+    /// An attempt to have the files of `message` on the server has ended with
+    /// `error`, or what it has of them is of no use any more. Whether that was
+    /// the last one.
+    pub(super) fn is_without_files(&self, room: &RoomId, message: &MessageId, error: &UsirError) -> bool {
+        let mut is_over = false;
+        self.change_upload(room, message, |upload| {
+            upload.is_done = false;
+            is_over = upload.tries.have_failed(error);
+        });
+        is_over
+    }
+
+    fn change_upload(&self, room: &RoomId, message: &MessageId, change: impl FnOnce(&mut Upload)) {
         self.change(room, |row| {
-            (row.waits, row.refusals, row.without_rule) = (false, 0, 0);
+            // It can have been taken back.
+            if row.outs.iter().any(|out| out.message == *message && out.waits()) {
+                change(row.uploads.entry(message.clone()).or_default());
+            }
         });
     }
 

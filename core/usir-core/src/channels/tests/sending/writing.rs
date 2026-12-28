@@ -429,8 +429,10 @@ async fn nothing_waits_for_a_channel_that_was_left() {
             alice.sync().await;
             community.reopen(alice).await
         };
-        let missing: Vec<_> = alice.sends_out().await.into_iter().map(|error| error.code).collect();
-        assert_eq!(missing, [codes::KEY_RULE_MISSING]);
+        for _ in 0..3 {
+            let missing: Vec<_> = alice.sends_out().await.into_iter().map(|error| error.code).collect();
+            assert_eq!(missing, [codes::KEY_RULE_MISSING]);
+        }
 
         if is_back {
             community.server.force_join(&community.room, &alice.me).unwrap();
@@ -450,6 +452,9 @@ async fn nothing_waits_for_a_channel_that_was_left() {
         if !is_back {
             alice.takes_back(&one).await.unwrap();
             assert_eq!(alice.shows().await, Vec::<String>::new());
+            // The next one begins anew.
+            alice.writes("two").await;
+            assert_eq!(alice.shows().await, ["two (sending)"]);
         }
     }
 }

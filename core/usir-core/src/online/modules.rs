@@ -45,7 +45,7 @@ use crate::channels::{Channels, Parts};
 
 /// How long the direct chats have to say goodbye to the phones that they are
 /// connected to, and before that the server to answer for the messages of the
-/// channels that are under way.
+/// channels that are under way, and to hear which files they show.
 const GOODBYE: Duration = Duration::from_secs(2);
 
 /// How long until the direct chats are read again, when that did not work.
@@ -267,6 +267,7 @@ impl AtWork {
             matrix,
             archive: archive.clone(),
             people: Arc::new(communities.clone()),
+            media: media.clone(),
             clock: clock.clone(),
             rng: rng.clone(),
             server: server_info.clone(),
@@ -494,10 +495,13 @@ impl AtWork {
 
     /// Has no message of a channel go out any more, for as long as the caller
     /// keeps what this gives, and waits a moment for the answers to those that
-    /// have gone.
+    /// have gone, and for the server to hear which files they show: it deletes
+    /// the others in a day, and nobody else may be there to tell it.
     pub(super) async fn stop_sending(&self) -> Option<OwnedRwLockWriteGuard<()>> {
         let stopped = self.modules.channels.stop_sending();
-        timeout(&*self.clock, GOODBYE, stopped).await.ok()
+        let stopped = timeout(&*self.clock, GOODBYE, stopped).await.ok();
+        let _ = timeout(&*self.clock, GOODBYE, self.modules.media.settle_all()).await;
+        stopped
     }
 
     /// Ends all of them. What they are in the middle of goes on with the next
