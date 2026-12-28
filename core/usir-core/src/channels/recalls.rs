@@ -174,7 +174,7 @@ impl Trust {
 enum Step {
     /// The event of which only the server says that it is the message; `None`
     /// when somebody has deleted that.
-    Seen(Option<RoomEvent>),
+    Seen(Option<Box<RoomEvent>>),
     /// The server does not have the message any more. Whether it has deleted
     /// it just now, so that everybody hears of it.
     Deleted(bool),
@@ -303,7 +303,7 @@ impl Inner {
 
     async fn look_at(&self, room: &RoomId, event: &EventId) -> Result<Step> {
         match self.matrix.event(room, event).await {
-            Ok(event) => Ok(Step::Seen(Some(event))),
+            Ok(event) => Ok(Step::Seen(Some(event.into()))),
             Err(e) if e.kind == ErrorKind::NotFound && !self.is_out(room).await => Ok(Step::Seen(None)),
             Err(e) => Err(e),
         }
