@@ -22,7 +22,11 @@ import UIKit
   }
 
   private static func hasLeftTheScreen() {
-    let stay = Stay()
+    // The core library is done after about a quarter of a minute, unless the
+    // phone is so busy that the app hears late what time it is.
+    let stay = Stay { stay in
+      channel?.invokeMethod("restAtOnce", arguments: nil) { _ in stay.end() }
+    }
     channel?.invokeMethod("rest", arguments: nil) { _ in stay.end() }
   }
 }
@@ -31,9 +35,16 @@ import UIKit
 @MainActor private final class Stay {
   private var task = UIBackgroundTaskIdentifier.invalid
 
-  init() {
-    // An app that does not say in time that it is done is ended.
-    task = UIApplication.shared.beginBackgroundTask(withName: "rest") { self.end() }
+  /// `isNearlyOver` is called about four seconds before the time is over. The
+  /// system ends an app that has not said by then that it is done, so this
+  /// says so in any case.
+  init(isNearlyOver: @escaping @MainActor (Stay) -> Void) {
+    task = UIApplication.shared.beginBackgroundTask(withName: "rest") {
+      isNearlyOver(self)
+      // Less than four seconds when even this has come late.
+      let left = UIApplication.shared.backgroundTimeRemaining
+      DispatchQueue.main.asyncAfter(deadline: .now() + min(max(left - 1, 1), 5)) { self.end() }
+    }
   }
 
   func end() {

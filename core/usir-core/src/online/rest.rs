@@ -122,9 +122,23 @@ impl Online {
     /// Answers once the system may suspend the app. When that is in front, or
     /// comes back meanwhile, there is nothing to wait for.
     pub async fn rest_in_background(&self) {
+        self.rest_after(Some(GOES_ON)).await;
+    }
+
+    /// The same without those seconds, for when the system says that the app's
+    /// time is nearly up. On a phone that is very busy the timers of an app
+    /// that is away come many seconds late, and [`Self::rest_in_background`]
+    /// can still be waiting for one by then.
+    pub async fn rest_at_once(&self) {
+        self.rest_after(None).await;
+    }
+
+    async fn rest_after(&self, goes_on: Option<Duration>) {
         let mut lifecycle = self.host.lifecycle();
         let rests = async {
-            self.clock.sleep(GOES_ON).await;
+            if let Some(goes_on) = goes_on {
+                self.clock.sleep(goes_on).await;
+            }
             self.host.suspend();
             let mut at_rest = self.resting.at_rest.clone();
             let _ = at_rest
