@@ -107,7 +107,7 @@ TOOLCHAINS = {
     "`app/` 的两份 `pubspec.yaml`、`README.md` 和 `app/README.md` 一起换，截图测试的图要重新看一遍。",
 }
 
-PIN_RE = re.compile(r"^\s*(?:image:|FROM)\s.*?([a-z0-9][a-z0-9./-]*):([\w.-]+)@sha256:[0-9a-f]{64}\b", re.MULTILINE)
+PIN_RE = re.compile(r"^\s*(?:image:|FROM)\s.*?([a-z0-9][a-z0-9./-]*):([\w.-]+)@(sha256:[0-9a-f]{64})\b", re.MULTILINE)
 MIRROR_RE = re.compile(r"^(?:docker\.io/(?:library/)?|mirror\.gcr\.io/library/)")
 # Versions that have a file of their own.
 IN_A_FILE = {

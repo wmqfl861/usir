@@ -21,5 +21,5 @@
 | R08-15 | 功能：安卓安装包的更新；安排：首版；说明：从官网安装的安卓版在 App 内检查并安装更新 | 首版 | wp9, wp7 | 看签过名的清单、下载、核对安装包：`core/usir-update/src/website/tests.rs`、`contracts/testvectors/android-release/list.json`（官网的构建也读它，`web/site/test/release.test.ts`）；从旧的一版更新到新的一版，换了包名、换了签名的都装不上：`tests/e2e/wp9/android_update.sh`（安卓模拟器）；商店版里没有这段代码和权限：`app/android/check_release.sh`；“检查更新”的页面、有新版本时的提示、版本太旧时先请用户更新：`app/test/features/updates/`、`app/test/features/account/account_banner_test.dart` |
 | R08-16 | 功能：本地消息搜索；安排：后续；说明：搜索手机上的聊天记录 | 后续 | wp3 |  |
 | R08-17 | 功能：链接预览；安排：后续；说明：生成预览会向网站或服务器暴露用户看过的链接，要先设计保护隐私的做法 | 后续 | wp8 |  |
-| R08-18 | 功能：已读回执和输入状态；安排：不做；说明：减少服务器能看到的信息，只显示消息是否送达 | 首版 | wp3, wp5, wp8 | 计划：核心库的测试对发出的请求做断言，没有已读回执和输入状态（Matrix 的 receipt、read_markers 和 typing 三个接口）；`core/clippy.toml` 列出 SDK 里会发它们的方法，一用就报错 |
+| R08-18 | 功能：已读回执和输入状态；安排：不做；说明：减少服务器能看到的信息，只显示消息是否送达 | 首版 | wp3, wp5, wp8 | 核心库的测试和整个 App 的场景在两台真实的服务器上都跑完以后，看服务器记下的几千个请求，没有已读回执和输入状态（Matrix 的 receipt、read_markers 和 typing 三个接口）：`tools/ci/app_requests.py`，integration 流水线的最后一步 |
 | R08-19 | 功能：社群以外的多人群聊；安排：不做；说明：用只有一个频道的社群代替 | 说明 | - |  |
