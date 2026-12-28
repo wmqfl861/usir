@@ -92,11 +92,15 @@ async fn a_community_deleted_before_the_first_sync_shows_as_dissolved() {
         for room in c.rooms.values().chain([&c.space]) {
             c.server.delete_room(room).unwrap();
         }
+        // The app asks for the space when it opens. Its server has none, and
+        // the device never heard of one.
+        let mut state = CommunityState::Member;
         if closed {
             alice = alice.restart(&c).await;
             alice.engine.begin().await.unwrap();
+            state = CommunityState::Left;
         }
-        assert_eq!(alice.view(&c).state, CommunityState::Member);
+        assert_eq!(alice.view(&c).state, state);
         alice.comes_back(&c, ROOM_LIST_INTERVAL).await;
         alice.engine.tick().await.unwrap();
         let state = alice.view(&c).state;
@@ -105,29 +109,33 @@ async fn a_community_deleted_before_the_first_sync_shows_as_dissolved() {
 }
 
 /// On a new phone that has not had a sync yet the user came in and left again,
-/// and the app was closed before it heard back. For all that the phone knows
-/// their server has lost the community: it goes back into an open one, and
-/// shows that the user is out where it cannot.
+/// there or on another device, and the app was closed before it had stored
+/// that. The first sync says nothing of it: the phone asks the server.
 #[tokio::test]
-async fn a_community_left_before_the_first_sync_shows_as_it_is() {
-    for (mode, there, state) in [
-        ("open", Membership::Join, CommunityState::Member),
-        ("approval", Membership::Leave, CommunityState::Left),
-    ] {
+async fn a_community_left_before_the_first_sync_shows_as_left() {
+    for (mode, left_here) in [("open", true), ("open", false), ("approval", true), ("approval", false)] {
         let c = Community::new(mode).await;
         let alice = c.member("alice").await;
         if mode == "approval" {
             c.invites(&alice.id).await;
         }
         alice.engine.join(c.here()).await.unwrap();
-        alice.client.leave(&c.space).await.unwrap();
+        let elsewhere = c.server.logged_in_client("alice").await;
+        let device: &dyn MatrixGateway = if left_here { &*alice.client } else { &elsewhere };
+        device.leave(&c.space).await.unwrap();
         let alice = alice.restart(&c).await;
         alice.engine.begin().await.unwrap();
-        alice.settle().await;
-        alice.settle().await;
-        alice.engine.tick().await.unwrap();
-        let now = membership_in(&c.owner, &c.space, &alice.id).await;
-        assert_eq!((now, alice.view(&c).state), (Some(there), state), "{mode}");
+        for _ in 0..3 {
+            let now = membership_in(&c.owner, &c.space, &alice.id).await;
+            let shown = (now, alice.view(&c).state);
+            assert_eq!(
+                shown,
+                (Some(Membership::Leave), CommunityState::Left),
+                "{mode}, {left_here}"
+            );
+            alice.settle().await;
+            alice.engine.tick().await.unwrap();
+        }
     }
 }
 

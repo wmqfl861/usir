@@ -1005,27 +1005,47 @@ fn deleted_rooms_and_refused_gaps_can_be_played() {
     });
 }
 
-/// The app joined a room and was closed as it left it, before the first sync
-/// of the device. No sync says a word of that room: the comparison does.
+/// The app joined rooms before the first sync of the device, and the account
+/// is out of them by then. No sync says a word of them: the comparison does,
+/// where another device left. What this one left itself it knows.
 #[test]
 fn a_room_left_before_the_first_sync_is_gone() {
     let server = FakeMatrix::new("fake.usir.test");
     block_on(async {
         let alice = server.logged_in_client("alice").await;
-        let bob = server.logged_in_client("bob").await;
-        let request = CreateRoom {
-            invite: vec![UserId::new("@bob:fake.usir.test")],
-            ..Default::default()
+        let (bob, other) = (
+            server.logged_in_client("bob").await,
+            server.logged_in_client("bob").await,
+        );
+        let mut rooms = Vec::new();
+        for _ in 0..2 {
+            let request = CreateRoom {
+                invite: vec![UserId::new("@bob:fake.usir.test")],
+                ..Default::default()
+            };
+            let room = alice.create_room(request).await.unwrap();
+            bob.join(&room).await.unwrap();
+            rooms.push(room);
+        }
+        let [here, elsewhere] = &rooms[..] else {
+            panic!("two rooms");
         };
-        let room = alice.create_room(request).await.unwrap();
-        bob.join(&room).await.unwrap();
-        bob.leave(&room).await.unwrap();
+        bob.leave(here).await.unwrap();
+        other.leave(elsewhere).await.unwrap();
         let session = bob.session().unwrap();
         let bob = server.client();
         bob.restore_session(session).await.unwrap();
         let sync = async || bob.sync_once(Duration::ZERO).await.unwrap();
-        assert_eq!(sync().await, [], "the first sync after a start does not compare");
-        assert_eq!(sync().await, [SyncItem::Gone { room_id: room }]);
+        let first = sync().await;
+        assert_eq!(
+            first,
+            [SyncItem::OwnDevices],
+            "the first after a start does not compare"
+        );
+        let gone = SyncItem::Gone {
+            room_id: elsewhere.clone(),
+        };
+        assert_eq!(sync().await, [gone]);
         assert_eq!(sync().await, []);
     });
 }

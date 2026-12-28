@@ -2289,7 +2289,8 @@ pub async fn knocks_are_seen_by_every_device_of_the_knocker(harness: &dyn Matrix
 
 /// The creator of a room is known from the stripped state of an invite or
 /// a knock before joining, stays known after a refused knock, and is not
-/// known for a room the account has nothing to do with.
+/// known for a room the account has nothing to do with, or was in only
+/// between two syncs.
 pub async fn room_creators_are_known_before_joining(harness: &dyn MatrixHarness) {
     let alice = harness.new_account().await;
     let bob = harness.new_account().await;
@@ -2344,6 +2345,15 @@ pub async fn room_creators_are_known_before_joining(harness: &dyn MatrixHarness)
     assert_eq!(dave.matrix.room_creator(&room).await.expect("creator"), None);
     let unknown = RoomId::new(format!("!nosuchroom:{}", server_of(&dave.user_id)));
     assert_eq!(dave.matrix.room_creator(&unknown).await.expect("creator"), None);
+
+    // Nothing comes along with a join: the account was in and out again before
+    // a sync said a word of the room.
+    let public = StateEvent::new("m.room.join_rules", json!({ "join_rule": "public" }));
+    let open = plain_room(&alice, vec![public]).await;
+    let via = [server_of(&alice.user_id)];
+    dave.matrix.join_via(&open, &via).await.expect("join");
+    dave.matrix.leave(&open).await.expect("leave");
+    assert_eq!(dave.matrix.room_creator(&open).await.expect("creator"), None);
 }
 
 /// Whoever is invited to a room or knocked on it can read what came along:
@@ -2589,7 +2599,8 @@ pub async fn new_devices_learn_of_removals_and_bans(harness: &dyn MatrixHarness)
 }
 
 /// The whole current state of a room comes in one call, with the sender
-/// and event ID of every state event.
+/// and event ID of every state event. Somebody who has left gets it as it was
+/// then.
 pub async fn room_state_lists_every_state_event(harness: &dyn MatrixHarness) {
     let alice = harness.new_account().await;
     let request = CreateRoom {
@@ -2625,6 +2636,21 @@ pub async fn room_state_lists_every_state_event(harness: &dyn MatrixHarness) {
         assert_eq!(event.encryption, EventEncryption::Plain);
         assert!(!event.event_id.as_str().is_empty());
     }
+
+    let bob = harness.new_account().await;
+    invite_and_join(harness, &alice, &bob, &room).await;
+    bob.matrix.leave(&room).await.expect("leave");
+    let name = StateEvent::new("m.room.name", json!({ "name": "later" }));
+    alice.matrix.send_state(&room, name).await.expect("rename");
+    let state = bob.matrix.room_state(&room).await.expect("the state from then");
+    let content = |event_type: &str, state_key: &str| {
+        let is_it =
+            |event: &&RoomEvent| event.event_type == event_type && event.state_key.as_deref() == Some(state_key);
+        state.iter().find(is_it).map(|event| event.content.clone())
+    };
+    assert_eq!(content("m.room.name", ""), Some(json!({ "name": "all of the state" })));
+    let own = content("m.room.member", bob.user_id.as_str()).expect("the own member event");
+    assert_eq!(own["membership"], "leave");
 }
 
 /// A device has the state events of a room itself, as its last sync left

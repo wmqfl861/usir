@@ -157,6 +157,11 @@ impl FakeMatrix {
         self.lock().community(space)
     }
 
+    /// Whether this server has deleted `room` ([`Self::delete_room`]).
+    pub(crate) fn has_deleted(&self, room: &RoomId) -> bool {
+        self.lock().deleted_rooms.contains_key(room)
+    }
+
     /// The communities that `user` is in, and that have not been dissolved.
     pub(crate) fn communities_of(&self, user: &UserId) -> Vec<KnownCommunity> {
         let server = self.lock();
