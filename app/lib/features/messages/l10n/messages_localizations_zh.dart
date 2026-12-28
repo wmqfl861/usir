@@ -79,11 +79,11 @@ class MessagesLocalizationsZh extends MessagesLocalizations {
       '只有服务器能把别的账号加进来。它读不到你们的消息，它发的内容也不会显示。你们可以照常聊天。';
 
   @override
-  String get messagesIdentityChanged => '对方的身份变了，确认之前不能发送';
+  String get messagesIdentityChanged => '对方的身份对不上，确认之前不能发送';
 
   @override
   String get messagesIdentityChangedText =>
-      '对方可能换了手机，或者重置了加密，也可能有人在冒充。最好先当面或者打电话问一问，不要在这个聊天里问。确认之前，什么都不会发给对方。';
+      '服务器给出的身份，和这台手机记着的不是同一个。对方可能换了手机，或者重置了加密，也可能有人在冒充。最好先当面或者打电话问一问，不要在这个聊天里问。确认之前，什么都不会发给对方。';
 
   @override
   String get messagesIdentityUpdating => '对方正在更换密钥，消息会晚一点发出';
@@ -140,7 +140,7 @@ class MessagesLocalizationsZh extends MessagesLocalizations {
   String get messagesNoticeReportUnanswered => '举报没有回音';
 
   @override
-  String get messagesNoticeIdentity => '对方的身份变了';
+  String get messagesNoticeIdentity => '对方的身份对不上';
 
   @override
   String get messagesNoticeAnnouncement => '服务器公告';
@@ -279,7 +279,7 @@ class MessagesLocalizationsZh extends MessagesLocalizations {
 
   @override
   String get messagesErrorUnconfirmed =>
-      '要先确认对方是本人：对方的身份变了，或者你们的私聊是从服务器恢复的。请打开和对方的私聊确认。什么都没有发出去。';
+      '要先确认对方是本人：对方的身份对不上，或者你们的私聊是从服务器恢复的。请打开和对方的私聊确认。什么都没有发出去。';
 
   @override
   String messagesErrorIdentityUpdating(String wait) {
