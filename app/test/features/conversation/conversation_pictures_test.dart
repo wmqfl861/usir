@@ -9,12 +9,14 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:usir_app/core_api/generated/api/app.dart';
 import 'package:usir_app/core_api/generated/api/chats.dart';
 import 'package:usir_app/core_api/generated/api/community.dart';
 import 'package:usir_app/core_api/generated/api/conversation.dart';
 import 'package:usir_app/core_api/generated/api/error.dart';
 import 'package:usir_app/core_api/generated/api/task.dart';
 import 'package:usir_app/core_api/mock/mock_conversation.dart';
+import 'package:usir_app/core_api/mock/mock_support.dart';
 import 'package:usir_app/design/design.dart';
 import 'package:usir_app/features/conversation/anchored_list.dart';
 import 'package:usir_app/features/conversation/conversation_view.dart';
@@ -332,6 +334,7 @@ void main() {
 
   pageGolden(
     'conversation_files',
+    core: appIn,
     page: () {
       final conversation = MockConversation(
         'chat',
@@ -462,6 +465,59 @@ void main() {
         ],
         state: unread(2),
         fetch: () => Completer<void>().future,
+      ),
+    ),
+  );
+
+  // On a phone where nobody is logged in any more: nothing else comes.
+  pageGolden(
+    'conversation_this_phone',
+    core: () => appIn(SessionPhase.readOnly),
+    page: () => conversationPage(
+      channel: true,
+      MockConversation(
+        'channel',
+        items: [
+          item(
+            incoming(
+              'image',
+              '',
+              content: _image(const AttachmentState.remote()),
+              ago: _hour * 9,
+              sender: ben,
+            ),
+          ),
+          item(
+            incoming(
+              'voice',
+              '',
+              content: MessageContent.voice(
+                file: _file(const AttachmentState.remote(), name: null),
+                durationMs: 12_400,
+                waveform: Uint8List.fromList([
+                  for (var i = 0; i < 40; i++) (i * 37) % 80 + 10,
+                ]),
+              ),
+              ago: _hour * 8,
+              sender: ben,
+            ),
+          ),
+          const TimelineItem.gap(id: 'gap', state: GapState.open()),
+          item(
+            incoming(
+              'file',
+              '',
+              content: MessageContent.file(
+                file: _file(const AttachmentState.remote()),
+              ),
+              ago: _hour * 2,
+              sender: cleo,
+            ),
+          ),
+          item(incoming('text', '清单在上面，照着带就行。', ago: _hour, sender: cleo)),
+        ],
+        state: closed(const NoSendReason.accountReadOnly()),
+        fetch: () async => throw MockErrors.noSession,
       ),
     ),
   );

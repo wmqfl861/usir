@@ -165,6 +165,18 @@ abstract class ConversationLocalizations {
   /// **'备份文件里没有更早的消息了'**
   String get conversationArchiveStart;
 
+  /// Above the first message of a channel on a phone that is not logged in any more: nothing comes to it.
+  ///
+  /// In zh, this message translates to:
+  /// **'更早的消息不在这台手机上'**
+  String get conversationPhoneStart;
+
+  /// In place of the messages of a channel on a phone that is not logged in any more, when it has none.
+  ///
+  /// In zh, this message translates to:
+  /// **'这台手机上没有这里的消息'**
+  String get conversationPhoneEmpty;
+
   /// Above the oldest message that is loaded; a tap tries again.
   ///
   /// In zh, this message translates to:
@@ -188,6 +200,18 @@ abstract class ConversationLocalizations {
   /// In zh, this message translates to:
   /// **'这里有一段消息没有取到，点这里再试'**
   String get conversationGapFailed;
+
+  /// A line where messages are missing on a phone that is not logged in any more: nothing comes to it.
+  ///
+  /// In zh, this message translates to:
+  /// **'这里有一段消息不在这台手机上'**
+  String get conversationPhoneGap;
+
+  /// A line where messages are missing in a conversation of a backup file.
+  ///
+  /// In zh, this message translates to:
+  /// **'这里有一段消息，备份文件里没有'**
+  String get conversationArchiveGap;
 
   /// A line in a private chat: the request was accepted.
   ///
@@ -795,6 +819,30 @@ abstract class ConversationLocalizations {
   /// **'备份文件里只有这张小图'**
   String get conversationArchiveOnlySmall;
 
+  /// In place of an image that did not come before the account moved on, or was logged out. Nothing comes to this phone any more.
+  ///
+  /// In zh, this message translates to:
+  /// **'这台手机上没有这张图片'**
+  String get conversationPhoneNoImage;
+
+  /// In place of a voice message, as conversationPhoneNoImage.
+  ///
+  /// In zh, this message translates to:
+  /// **'这台手机上没有这条语音'**
+  String get conversationPhoneNoVoice;
+
+  /// In place of a file, as conversationPhoneNoImage.
+  ///
+  /// In zh, this message translates to:
+  /// **'这台手机上没有这个文件'**
+  String get conversationPhoneNoFile;
+
+  /// Below the small version of an image, on the page that is there to show all of it. Nothing comes to this phone any more.
+  ///
+  /// In zh, this message translates to:
+  /// **'这台手机上只有这张小图'**
+  String get conversationPhoneOnlySmall;
+
   /// Why a file did not go. The limit is none where the app does not know it.
   ///
   /// In zh, this message translates to:
@@ -1340,6 +1388,18 @@ abstract class ConversationLocalizations {
   /// In zh, this message translates to:
   /// **'找不到这条消息了'**
   String get conversationMessageGone;
+
+  /// Shown for a moment after a tap on a quote, on a phone that is not logged in any more: nothing comes to it.
+  ///
+  /// In zh, this message translates to:
+  /// **'这条消息不在这台手机上'**
+  String get conversationPhoneNoMessage;
+
+  /// Shown for a moment after a tap on a quote in a conversation of a backup file.
+  ///
+  /// In zh, this message translates to:
+  /// **'备份文件里没有这条消息'**
+  String get conversationArchiveNoMessage;
 
   /// In place of the field for writing.
   ///

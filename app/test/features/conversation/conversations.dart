@@ -13,6 +13,7 @@ import 'package:usir_app/core_api/generated/api/community.dart';
 import 'package:usir_app/core_api/generated/api/conversation.dart';
 import 'package:usir_app/core_api/generated/api/error.dart';
 import 'package:usir_app/core_api/mock/mock_conversation.dart';
+import 'package:usir_app/core_api/mock/mock_security.dart';
 import 'package:usir_app/core_api/mock/mock_usir_app.dart';
 import 'package:usir_app/design/design.dart';
 import 'package:usir_app/features/conversation/anchored_list.dart';
@@ -179,13 +180,15 @@ List<TimelineItem> chatter(int count, {MessageSender sender = ada}) => [
 ];
 
 /// The state with some messages that the user has not read.
-ConversationState unread(int count, {int mentions = 0}) => ConversationState(
-  unread: count,
-  unreadMentions: mentions,
-  mute: const MuteState(muted: false),
-  mayMentionEveryone: false,
-  otherAccounts: const [],
-);
+ConversationState unread(int count, {int mentions = 0, NoSendReason? noSend}) =>
+    ConversationState(
+      noSend: noSend,
+      unread: count,
+      unreadMentions: mentions,
+      mute: const MuteState(muted: false),
+      mayMentionEveryone: false,
+      otherAccounts: const [],
+    );
 
 /// The state in which the user cannot send.
 ConversationState closed(NoSendReason reason) => ConversationState(
@@ -240,16 +243,20 @@ void _forwardNowhere(
   required FileHost host,
 }) {}
 
+/// The app on a phone with an account that is in [phase] there.
+MockUsirApp appIn([SessionPhase phase = SessionPhase.signedIn]) =>
+    MockUsirApp(phone: MockPhone.regular(phase: phase));
+
 /// Shows [page] of the app in Chinese, on top of another page, at
 /// [pictureTime]. It runs on a [FakeSystem], which the test gets with
-/// [systemOf].
+/// [systemOf]. The phone is logged in, unless [core] is of another one.
 Future<void> pumpPage(WidgetTester tester, Widget page, {UsirApp? core}) =>
     withClock(Clock.fixed(pictureTime), () async {
       await tester.pumpWidget(
         UsirShell(
           // A new state every time.
           key: UniqueKey(),
-          core: core ?? MockUsirApp(),
+          core: core ?? appIn(),
           system: FakeSystem(),
           locale: const Locale('zh'),
           home: Scaffold(

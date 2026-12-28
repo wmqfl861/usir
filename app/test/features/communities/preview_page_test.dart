@@ -339,11 +339,6 @@ void main() {
       (const CommunityState.invited(), '你已经收到这个社群的邀请。', true),
       (const CommunityState.applied(), '你已经申请了，正在等审核。', true),
       (
-        const CommunityState.banned(byOperator: false),
-        '你被这个社群拉黑了，现在不能加入。',
-        false,
-      ),
-      (
         CommunityState.dissolved(atMs: before(Duration.zero)),
         '这个社群已经解散了。',
         false,
@@ -360,7 +355,9 @@ void main() {
     }
   });
 
-  testWidgets('says what only joining shows after a block', (tester) async {
+  testWidgets('says what only joining shows after a block or a ban', (
+    tester,
+  ) async {
     Future<void> show(CommunityState state) async {
       final communities = TestCommunities(
         views: [communityIn(state)],
@@ -385,6 +382,16 @@ void main() {
 
     await show(const CommunityState.left());
     expect(key('preview.blocked'), findsNothing);
+    expect(key('preview.banned'), findsNothing);
+    expect(canTap(tester, key('preview.enter')), isTrue);
+
+    await show(const CommunityState.banned(byOperator: false));
+    expect(key('preview.banned'), findsOneWidget);
+    expect(find.text('你被这个社群拉黑过。现在有没有解除，要加入时才知道。'), findsOneWidget);
+    await tapOn(tester, key('preview.enter'));
+    // Nobody has lifted it. The user can try as often as they like.
+    expect(find.text('还是不能加入。多半还没有解除拉黑，也可能社群的加入方式改了。'), findsOneWidget);
+    expect(key('preview.banned'), findsOneWidget);
     expect(canTap(tester, key('preview.enter')), isTrue);
   });
 

@@ -330,7 +330,8 @@ void main() {
     await settle(tester);
     expect(find.text('你被社群拉黑了'), findsOneWidget);
     expect(find.textContaining('由服务器运营者执行'), findsNothing);
-    expect(key('outside.again'), findsNothing);
+    expect(find.textContaining('现在有没有解除，要试一次才知道'), findsOneWidget);
+    expect(find.text('再试一次'), findsOneWidget);
   });
 
   for (final (block, reason) in [

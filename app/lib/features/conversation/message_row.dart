@@ -77,6 +77,12 @@ class TimelineRowView extends StatelessWidget {
             icon: note is TimelineNote_Encrypted ? Icons.lock_outline : null,
           ),
           TimelineItem_Gap(:final id, :final state) => switch (state) {
+            GapState_Failed(:final error) when host.source.explains(error) =>
+              TimelineLine(
+                text: host.source == ContentSource.archive
+                    ? texts.conversationArchiveGap
+                    : texts.conversationPhoneGap,
+              ),
             GapState_Failed() => TimelineLine(
               key: Key('gap.$id'),
               text: texts.conversationGapFailed,

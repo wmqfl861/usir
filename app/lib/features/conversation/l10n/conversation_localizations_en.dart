@@ -51,6 +51,13 @@ class ConversationLocalizationsEn extends ConversationLocalizations {
   String get conversationArchiveStart => 'The backup file has nothing older';
 
   @override
+  String get conversationPhoneStart => 'Older messages are not on this phone';
+
+  @override
+  String get conversationPhoneEmpty =>
+      'None of these messages are on this phone';
+
+  @override
   String get conversationOlderFailed =>
       'Older messages did not load. Tap to try again';
 
@@ -64,6 +71,14 @@ class ConversationLocalizationsEn extends ConversationLocalizations {
   @override
   String get conversationGapFailed =>
       'Some messages are missing here. Tap to try again';
+
+  @override
+  String get conversationPhoneGap =>
+      'Some messages that belong here are not on this phone';
+
+  @override
+  String get conversationArchiveGap =>
+      'Some messages that belong here are not in the backup file';
 
   @override
   String get conversationChatStarted =>
@@ -444,6 +459,20 @@ class ConversationLocalizationsEn extends ConversationLocalizations {
   @override
   String get conversationArchiveOnlySmall =>
       'The backup file has only this small version';
+
+  @override
+  String get conversationPhoneNoImage => 'This image is not on this phone';
+
+  @override
+  String get conversationPhoneNoVoice =>
+      'This voice message is not on this phone';
+
+  @override
+  String get conversationPhoneNoFile => 'This file is not on this phone';
+
+  @override
+  String get conversationPhoneOnlySmall =>
+      'This phone has only this small version';
 
   @override
   String conversationFileTooLarge(String limit) {
@@ -873,6 +902,13 @@ class ConversationLocalizationsEn extends ConversationLocalizations {
 
   @override
   String get conversationMessageGone => 'The message cannot be found';
+
+  @override
+  String get conversationPhoneNoMessage => 'The message is not on this phone';
+
+  @override
+  String get conversationArchiveNoMessage =>
+      'The message is not in the backup file';
 
   @override
   String get conversationAdminsOnly =>

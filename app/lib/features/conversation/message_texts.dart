@@ -13,6 +13,7 @@ import '../../generated/usir_error_codes.g.dart';
 import '../../shell/core_values.dart';
 import '../../shell/system_services.dart';
 import '../common/common.dart';
+import 'attachments.dart';
 import 'l10n/conversation_localizations.dart';
 
 /// Puts an error into words.
@@ -53,22 +54,53 @@ const _notAsSent = 'USIR_FILE_NOT_AS_SENT';
 const fileEmpty = 'USIR_FILE_EMPTY';
 
 /// What to say in place of the file of a message that says [content] when it
-/// is gone, or when only the archive that the message is in does not have it.
+/// is gone, or when it is only not here and comes from no [source].
 String goneText(
   BuildContext context,
-  MessageContent content, {
-  required bool inArchive,
-}) {
+  MessageContent content,
+  ContentSource source,
+) {
   final texts = ConversationLocalizations.of(context);
-  return switch (content) {
-    MessageContent_Image() when inArchive => texts.conversationArchiveNoImage,
-    MessageContent_Image() => texts.conversationImageGone,
-    MessageContent_Voice() when inArchive => texts.conversationArchiveNoVoice,
-    MessageContent_Voice() => texts.conversationVoiceGone,
-    _ when inArchive => texts.conversationArchiveNoFile,
-    _ => texts.conversationFileGone,
+  return switch ((content, _lacking(content, source))) {
+    (MessageContent_Image(), final place) => switch (place) {
+      ContentSource.outside => texts.conversationImageGone,
+      ContentSource.thisPhone => texts.conversationPhoneNoImage,
+      ContentSource.archive => texts.conversationArchiveNoImage,
+    },
+    (MessageContent_Voice(), final place) => switch (place) {
+      ContentSource.outside => texts.conversationVoiceGone,
+      ContentSource.thisPhone => texts.conversationPhoneNoVoice,
+      ContentSource.archive => texts.conversationArchiveNoVoice,
+    },
+    (_, final place) => switch (place) {
+      ContentSource.outside => texts.conversationFileGone,
+      ContentSource.thisPhone => texts.conversationPhoneNoFile,
+      ContentSource.archive => texts.conversationArchiveNoFile,
+    },
   };
 }
+
+/// The same for an image of which the small version shows.
+String onlySmallText(
+  BuildContext context,
+  MessageContent content,
+  ContentSource source,
+) {
+  final texts = ConversationLocalizations.of(context);
+  return switch (_lacking(content, source)) {
+    ContentSource.outside => texts.conversationImageGone,
+    ContentSource.thisPhone => texts.conversationPhoneOnlySmall,
+    ContentSource.archive => texts.conversationArchiveOnlySmall,
+  };
+}
+
+/// Where the file of a message that says [content] is missing: everywhere
+/// ([ContentSource.outside]), or as far as anybody here knows only in [source].
+ContentSource _lacking(MessageContent content, ContentSource source) =>
+    source == ContentSource.thisPhone &&
+        attachmentOf(content)?.state is AttachmentState_Gone
+    ? ContentSource.outside
+    : source;
 
 /// What the core library does not find on this phone.
 const _notHere = 'USIR_CLIENT_NOT_FOUND';
@@ -91,6 +123,7 @@ bool hasNoPreview(Object error) => switch (error) {
   UsirError(:final kind) => switch (kind) {
     ErrorKind.unsupported ||
     ErrorKind.notFound ||
+    ErrorKind.unauthorized ||
     ErrorKind.forbidden ||
     ErrorKind.invalidInput => true,
     _ => false,
