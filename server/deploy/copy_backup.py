@@ -32,6 +32,7 @@ import http.client
 import io
 import os
 import re
+import secrets
 import signal
 import ssl
 import sys
@@ -78,15 +79,20 @@ REGION = re.compile(r"[A-Za-z0-9-]{1,64}")
 #: What the storage's own words for it mean, for the operator.
 MEANINGS = {
     "InvalidAccessKeyId": "没有这个密钥 ID（--backup-copy-key-id）",
+    "Unauthorized": "密钥不对（--backup-copy-key-id、--backup-copy-secret-file）",
     "SignatureDoesNotMatch": "密钥和它的 ID 对不上（--backup-copy-secret-file），或者区域不对"
     "（--backup-copy-region）",
-    "AccessDenied": "这把密钥不够：它要能在这个桶里列出、写入和删除",
+    "AccessDenied": "密钥不对，或者不够：它至少要能在这个桶里列出和写入",
     "NoSuchBucket": "那里没有这个桶（--backup-copy-url）",
+    "PermanentRedirect": "桶在另一个区域，地址不对（--backup-copy-url）",
+    "PublicEndpointForbidden": "阿里云不让新的账号从公网用这个地址：换成内网的，"
+    "或者绑定在桶上的自己的域名（--backup-copy-url）",
+    "UserDisable": "云存储的账号停用了，比如欠费",
     "RequestTimeTooSkewed": "这台机器的时间不准：timedatectl 看得到",
     "AuthorizationHeaderMalformed": "区域不对（--backup-copy-region）",
 }
 NOT_S3 = "它的回答不是 S3 接口的：看看 --backup-copy-url 是不是桶在 S3 接口上的地址"
-NOT_REMOVED = "这把密钥不能删除，要在云存储那边设成自动删除"
+NOT_REMOVED = "云存储不让从这里删除，要在那边设成自动删除"
 
 
 class StorageError(Exception):
@@ -337,15 +343,14 @@ class Storage:
             if name.startswith(prefix) and number:
                 self._give_up(name, {"uploadId": number})
 
-    def remove(self, name: str) -> bool:
-        """Whether this key may: one that may not is good against whoever gets hold of it."""
+    def remove(self, name: str) -> str:
+        """Why it is still there, if it is. That is no failure: a storage that lets nobody
+        delete from here is good against whoever gets hold of this server."""
         try:
             self._call("DELETE", name)
         except StorageError as e:
-            if e.code != "AccessDenied":
-                raise
-            return False
-        return True
+            return str(e) if e.again else NOT_REMOVED
+        return ""
 
 
 def connect(timeout: float, host: str) -> http.client.HTTPConnection:
@@ -389,30 +394,29 @@ def send(storage: Storage, folder: Path, domain: str, keep: int) -> None:
             raise StorageError(f"{name} 传过去了，在那里却看不到，或者大小不对")
         there[name] = size
         say(f"存好了 {name}")
-    kept = 0
-    for name in backups_of(domain, list(there))[:-keep]:
-        if storage.remove(name):
-            say(f"删掉那里较早的备份 {name}")
-        else:
-            kept += 1
-    if kept:
-        say(f"那里较早的 {kept} 个没有删掉：{NOT_REMOVED}")
+    older = backups_of(domain, list(there))[:-keep]
+    for gone, name in enumerate(older):
+        if why := storage.remove(name):
+            # Nor do the others go then: what is locked for some days is locked by its age.
+            say(f"那里较早的 {len(older) - gone} 个没有删掉：{why}")
+            break
+        say(f"删掉那里较早的备份 {name}")
 
 
 def check(storage: Storage, domain: str) -> None:
     """Says in one line how it went, for bin/selfcheck."""
     # First, which also tells whether that is a bucket at all.
     there = backups_of(domain, list(storage.sizes(f"usir-backup-{domain}-")))
-    name = f"usir-check-{domain}"  # always the same one, which a key that may not delete leaves
+    name = f"usir-check-{domain}-{secrets.token_hex(4)}"  # a locked bucket takes none twice
     text = b"written by bin/backup --copy-check\n"
     storage.put(name, io.BytesIO(text), len(text))
     if storage.sizes(name).get(name) != len(text):
         raise StorageError("写进去了，在那里却看不到")
-    removed = storage.remove(name)
+    why = storage.remove(name)
     said = "还没有，下一次备份时存过去"
     if there:
         said = f"有 {len(there)} 个，最新的是 {day_of(there[-1])}做的"
-    say(said if removed else f"{said}。较早的不会自己删掉：{NOT_REMOVED}")
+    say(f"{said}。较早的不会自己删掉：{why}" if why else said)
 
 
 def stop(*_: object) -> None:

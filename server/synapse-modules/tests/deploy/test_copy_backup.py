@@ -160,7 +160,7 @@ def test_the_newest_are_stored_and_older_ones_go(
     folder: Path,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    others = [name_of(1, "hs2.example.org"), "usir-check-hs1.example.org", "holiday.jpg"]
+    others = [name_of(1, "hs2.example.org"), "usir-check-hs1.example.org-1", "holiday.jpg"]
     cloud.objects = dict.fromkeys([name_of(1), name_of(2), *others], b"")
     cloud.page = 2  # the list comes in pieces
     cb.send(storage(), folder, DOMAIN, 3)
@@ -254,28 +254,52 @@ def test_what_a_run_was_stopped_in_is_given_up_by_the_next(
     assert list(cloud.uploads) == ["left/2"], "another server's are not ours to touch"
 
 
-def test_a_key_that_may_not_delete(
+@pytest.mark.parametrize(
+    "locked",
+    [
+        (403, "AccessDenied"),  # to a key that may not
+        (409, "ObjectLockedByBucketPolicy"),  # to everybody, for some days
+    ],
+)
+def test_a_storage_that_does_not_let_delete(
+    cb: ModuleType,
+    cloud: CloudStorage,
+    storage: Open,
+    folder: Path,
+    capsys: pytest.CaptureFixture[str],
+    locked: tuple[int, str],
+) -> None:
+    """Whoever takes over the server cannot delete the copies either. So it is no error."""
+    cloud.locked = locked
+    cloud.objects = {name_of(1): b"\1", name_of(2): b"\2\2"}
+    cb.send(storage(), folder, DOMAIN, 3)
+    assert stored(cloud) == [name_of(day) for day in (1, 2, 3, 4, 5)]
+    assert capsys.readouterr().out.splitlines()[-1] == (
+        "那里较早的 2 个没有删掉：云存储不让从这里删除，要在那边设成自动删除"
+    )
+    for _ in range(2):  # which leaves something there, under a name of its own
+        cb.check(storage(), DOMAIN)
+        assert capsys.readouterr().out == (
+            "有 5 个，最新的是 2026-12-05 03:30（UTC）做的。较早的不会自己删掉："
+            "云存储不让从这里删除，要在那边设成自动删除\n"
+        )
+
+
+def test_older_ones_that_stay_once_are_no_failure(
     cb: ModuleType,
     cloud: CloudStorage,
     storage: Open,
     folder: Path,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """Whoever takes over the server cannot delete the copies with it. So it is no error."""
-    cloud.may_delete = False
-    cloud.objects = {name_of(1): b"\1"}
-    cb.send(storage(), folder, DOMAIN, 3)
-    assert stored(cloud) == [name_of(day) for day in (1, 3, 4, 5)]
-    assert capsys.readouterr().out.splitlines()[-1] == (
-        "那里较早的 1 个没有删掉：这把密钥不能删除，要在云存储那边设成自动删除"
-    )
-    cb.check(storage(), DOMAIN)
-    cb.check(storage(), DOMAIN)
-    assert capsys.readouterr().out.splitlines()[-1] == (
-        "有 4 个，最新的是 2026-12-05 03:30（UTC）做的。较早的不会自己删掉："
-        "这把密钥不能删除，要在云存储那边设成自动删除"
-    )
-    assert len(cloud.objects) == 5, "of what a check writes, one object at most is left"
+    """The new one is there by then. They go the next time."""
+    cloud.objects = {name_of(day): bytes([day]) * day for day in (1, 2, 3, 4, 5)}
+    bucket = storage()
+    ask = bucket._ask
+    bucket._ask = lambda method, *args: (503, {}, b"") if method == "DELETE" else ask(method, *args)
+    cb.send(bucket, folder, DOMAIN, 3)
+    assert capsys.readouterr().out == "那里较早的 2 个没有删掉：它回答 503\n"
+    assert len(bucket.slept) == cb.TRIES - 1, "not again for each of them"
 
 
 def test_a_check_writes_finds_and_removes(

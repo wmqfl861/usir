@@ -15,6 +15,10 @@
     "zh": "（待定：官方服务器是向哪家公司租的）",
     "en": "(To be decided: the company that the official server is rented from)"
   },
+  "backup_storage": {
+    "zh": "（待定：官方服务器的备份另外存在哪家公司的云存储里）",
+    "en": "(To be decided: the company in whose cloud storage the backups of the official server are kept as well)"
+  },
   "mail": {
     "zh": "（待定：邮箱）",
     "en": "(To be decided: an email address)"

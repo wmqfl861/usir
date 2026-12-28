@@ -19,6 +19,11 @@ curl -fsSLO https://raw.githubusercontent.com/wmqfl861/usir/main/server/deploy/i
 sudo bash install.sh
 ```
 
+## 第 17 版（2026-12-28）
+
+- 备份可以自己再存一份到云存储，服务器坏了它还在。有 S3 接口的都行：建一个桶，要一把只管这个桶的密钥，运行 `sudo usir-admin upgrade --backup-copy-url <桶的地址> --backup-copy-key-id <密钥的 ID> --backup-copy-secret-file <存着密钥的文件>`，自检当场试一次。存过去的是加密的文件，云存储的服务商打不开；那里也只留最新的几个。几天没有存过去，后台的“概况”页和邮件会说。以后升级、换机器都照旧。见[部署说明的“存到云存储”](README.md#存到云存储)，那里也写着怎样防着有人连备份一起删掉。
+- 社群很多的服务器，重启以后逐个检查社群时中间歇一歇，大家的手机重新连上来的时候，消息发得快一些。
+
 ## 第 16 版（2026-12-28）
 
 - 每天自动备份，不用自己写定时任务：`sudo usir-admin upgrade --backup-daily 03:30`，写明几点就行，留最新的 7 个。以后升级、换机器都照旧做；那时机器关着的，开机以后补做；没有做成的隔半小时再试，自检会说。备份仍然只在这台机器上，要另外复制到别处。以前自己写过 `/etc/cron.d/usir-backup` 的，照旧能用，两样只留一样。见[部署说明的“备份”](README.md#备份)。

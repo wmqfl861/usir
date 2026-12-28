@@ -27,6 +27,7 @@ export const FACTS = {
   operator_place: "text",
   server_place: "text",
   server_host: "text",
+  backup_storage: "text",
   mail: "mailbox",
   mail_host: "text",
   mail_sender: "text",

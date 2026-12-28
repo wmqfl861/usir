@@ -4,9 +4,9 @@ server/deploy/copy_backup.py speaks. Like the real ones it believes a request on
 signature fits what has arrived, and says no with an XML that names the reason.
 
 For the tests, and by itself for tests/e2e/wp1/two_servers.sh, where a proxy in front of it
-has the certificate:
+has the certificate, and the objects are the files of a directory:
 
-    python cloud_storage.py PORT BUCKET KEY_ID KEY
+    python cloud_storage.py PORT BUCKET KEY_ID KEY DIRECTORY
 """
 
 from __future__ import annotations
@@ -18,7 +18,7 @@ import itertools
 import re
 import sys
 import threading
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping, MutableMapping
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import ModuleType
@@ -44,6 +44,29 @@ class Refusal(Exception):
         self.status, self.code, self.more = status, code, more
 
 
+class Files(MutableMapping[str, bytes]):
+    def __init__(self, directory: Path) -> None:
+        self.directory = directory
+
+    def __getitem__(self, name: str) -> bytes:
+        try:
+            return (self.directory / name).read_bytes()
+        except FileNotFoundError:
+            raise KeyError(name) from None
+
+    def __setitem__(self, name: str, data: bytes) -> None:
+        (self.directory / name).write_bytes(data)
+
+    def __delitem__(self, name: str) -> None:
+        (self.directory / name).unlink()
+
+    def __iter__(self) -> Iterator[str]:
+        return (file.name for file in self.directory.iterdir())
+
+    def __len__(self) -> int:
+        return sum(1 for _ in self)
+
+
 class CloudStorage(ThreadingHTTPServer):
     daemon_threads = True
 
@@ -52,13 +75,14 @@ class CloudStorage(ThreadingHTTPServer):
         self.bucket, self.key_id, self.key = bucket, key_id, key
         self.region = "us-east-1"
         self.signed = program().signed
-        self.objects: dict[str, bytes] = {}
+        self.objects: MutableMapping[str, bytes] = {}
         #: The parts of what is not complete yet, by the number of the upload.
         self.uploads: dict[str, tuple[str, dict[int, bytes]]] = {}
         self.numbers = itertools.count(1)
         #: Every request that was believed: the method, the object and the query.
         self.asked: list[tuple[str, str, dict[str, str]]] = []
-        self.may_delete = True
+        #: What it answers whoever wants to delete, if that is not possible there.
+        self.locked: tuple[int, str] | None = None
         self.page = 1000
         #: What the next requests are answered instead; None: nothing, and the line is cut.
         self.instead: list[tuple[int, bytes] | None] = []
@@ -148,11 +172,13 @@ class Bucket(BaseHTTPRequestHandler):
         if method == "GET" and not name:
             return (self._uploads(query) if "uploads" in query else self._list(query)), {}
         if method == "PUT" and "uploadId" not in query:
+            if storage.locked and name in storage.objects:
+                raise Refusal(*storage.locked)
             storage.objects[name] = body
             return b"", {}
         if method == "DELETE" and "uploadId" not in query:
-            if not storage.may_delete:
-                raise Refusal(403, "AccessDenied")
+            if storage.locked:
+                raise Refusal(*storage.locked)
             storage.objects.pop(name, None)
             return b"", {}
         if method == "POST" and "uploads" in query:
@@ -204,4 +230,6 @@ class Bucket(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    CloudStorage(int(sys.argv[1]), *sys.argv[2:5]).serve_forever()
+    server = CloudStorage(int(sys.argv[1]), *sys.argv[2:5])
+    server.objects = Files(Path(sys.argv[5]))
+    server.serve_forever()

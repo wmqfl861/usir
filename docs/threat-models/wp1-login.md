@@ -3,7 +3,7 @@
 - 负责方：wp1
 - 范围：注册和登录（邮箱验证码、手机验证码、密钥身份、Google 和 Apple 账号）、登录的放行、单设备接管、二次验证和注销、密钥身份更换密钥时服务器做的事、恢复时只登录、按地址限速、后台的登录链接、登录保护口令、服务器的备份和从备份恢复（一键部署的 `bin/backup` 和 `install.sh --restore`）。密钥身份本身（私钥的保管、身份声明和更换链）、设备验证、恢复、备份文件和迁移见 WP4 的威胁模型，私聊协议见 WP5 的。
 - 依据：C3（`contracts/http/client-auth.yaml`、`contracts/http/admin-auth.yaml`），`server/synapse-modules/README.md`，验证报告 [01 登录架构](../verification/01-login-architecture.md)
-- 日期：2026-12-24
+- 日期：2026-12-28
 
 ## 要保护的资产
 
@@ -31,6 +31,7 @@
                        │              └──HTTPS──> GitHub 上最新版本的编号（每天一次，可以关掉）
                        └─ 只在 /auth/ 和 /_usir/public/ 带上真实客户端地址，不转发 /_synapse/admin
 运营者 ──shell──> 服务器上的 usir-admin ──> 一次性后台链接 ──> 浏览器里的后台
+本机的 root ──> bin/backup ──HTTPS──> 云存储（设了才有，存的是加密的备份）
 其他 Matrix 服务器 ──联邦──> Synapse（不参与登录）
 ```
 
@@ -39,7 +40,7 @@
 - 入口代理：可信，终止 TLS。只有它能给出客户端地址：模块只相信 `trusted_proxies` 里的地址发来的 `X-Usir-Client-Address`，入口代理每次都覆盖这个头。443 端口前面还有一个和中继共用的分流程序，它把客户端的地址交给入口代理（[wp1-relay](wp1-relay.md) 的 T12）。Synapse 自己只看到入口代理的地址。
 - Synapse 和模块：同一个进程，互相完全信任。模块只用模块接口和本机监听上的管理接口。
 - 数据库：在线时和 Synapse 同样可信；数据库的备份另算（攻击者 E）。一键安装的数据库只听 127.0.0.1，经 TCP 要密码，本机的其他程序免密连不上（[wp1-relay](wp1-relay.md) 的 T11）。
-- 备份：`bin/backup` 把数据库的导出和密钥、文件打成一个文件，用 age 加密给 `secrets/backup_recipient`，只有 `secrets/backup_key` 解得开；这把密钥不在备份里，由运营者另外保管。备份存在哪里由运营者决定，那里不可信（攻击者 E）。做备份和恢复的是本机的 root，写到的目录只有 root 写得进去（T46）。
+- 备份：`bin/backup` 把数据库的导出和密钥、文件打成一个文件，用 age 加密给 `secrets/backup_recipient`，只有 `secrets/backup_key` 解得开；这把密钥不在备份里，由运营者另外保管。备份存在哪里由运营者决定，那里不可信（攻击者 E）；设了云存储的，每个备份再往那里存一份，云存储的服务商也不可信。做备份和恢复的是本机的 root，写到的目录只有 root 写得进去（T46）。
 - 邮件服务商和用户的邮箱：看得到验证码。邮箱本身就是凭据。
 - 短信服务商和运营商：看得到号码和验证码，号码本身就是凭据。服务商按条收费，所以发出去的每一条短信都是运营者的钱。
 - GitHub 上的仓库：安装脚本和代码从那里来，拿到它的人能改掉以后安装和升级的每一台服务器。最新版本的编号放在同一个仓库里，没有多信任谁。GitHub 看得到来问的服务器的地址。
@@ -133,6 +134,7 @@
 | T65 | 在路径里写 `..`，绕过入口代理的规则：被屏蔽的服务器照样把请求送进来，从外面访问 Synapse 的管理接口 | A、H | 代理先把路径里的 `%2F` 和 `..` 解开，再和规则比，转给 Synapse 的却是原样的路径；Synapse 不解开，把 `..%2F` 当成一个名字里的字。发送方能自己定的一段（比如事务号）里写上它，代理看到的就是另一个路径。所以路径里有 `..` 的请求一律答 404，不往里转，App 和别的服务器平时都不会这样写。管理接口另外还要管理员的令牌 | `tests/deploy/test_deploy_files.py::test_no_path_gets_past_the_rules_with_dots`；自检；冒烟的入口一项；装好的服务器上从外面试（`tests/e2e/wp1/two_servers.sh`） |
 | T66 | 借恢复以后的重新加入（T48），把这里的用户放进他没有进过的房间，比如绕过私聊请求，让他的手机和陌生人直连、露出地址；或者打听这里的谁在一个房间里；或者让服务器没完没了地去问 | H，有旧密钥时的 E | 从来没有恢复过的服务器什么也不问。加入要算数，得有这台服务器现在的密钥签的名，换掉的旧密钥不算；签名管着房间、内容和时间；时间在备份和恢复之间；账号还在，比这次加入早；这里不知道他后来的变动。先经建房的服务器加入，它的名字由房间 ID 定死。问空间最新的事件要用这里一个用户的名义，只向自己也在那个频道里的服务器说，一次最多五个。只问刚写来的那一台，被屏蔽的不问，问完以前它的下一批事件等着，别的服务器不用等；一次最多看五个房间，一个回答最多 8 MiB，比私聊的长的加起来一分钟最多 32 MiB，读完只留用得上的；问不到的，那个房间隔一分钟再问它，每次加倍，最多隔一天 | `tests/common/test_lost_rooms.py::test_nobody_is_put_into_a_room_that_they_did_not_lose`（十九种情况）、`test_a_server_that_was_never_restored_asks_nobody`、`test_a_blocked_server_is_not_asked`、`test_a_name_that_somebody_made_up_is_not_looked_up`、`test_who_is_in_a_channel_is_told_to_nobody_who_is_not`、`test_so_many_are_named_at_most`、`test_two_servers_that_write_in_a_room_at_once`、`test_an_answer_has_a_limit`、`test_long_answers_have_a_limit_together`、`test_so_many_rooms_are_seen_to_at_a_time`、`test_asked_in_vain_a_server_is_left_alone_for_longer_and_longer` |
 | T67 | 让服务器替自己取很多文件，占满磁盘：一个账号或者几个账号一起，不停地打开别的服务器上的大文件。数据库在同一块磁盘上，满了谁都用不了。或者有几个很慢的文件占住位置，后面的图片要等很久 | G、H | 能取多少、同时取几个都按账号算（一口气 2 GB，之后一天约 7 GB，同时六个），一个人用不掉别人的；取来的三天没人看就删；每取 4 MB 看一次磁盘，剩不到 2 GB 时不再取，正在取的也放弃，已经写下的那一截删掉。一个文件占住位置最多一分钟，没取完的让到一边接着取，这样的每个账号最多六个，一共最多半小时 | `tests/common/test_remote_files.py` 的 `test_each_account_has_an_allowance_of_its_own`、`test_no_file_is_fetched_when_the_disk_has_no_room`、`test_a_file_stops_when_the_room_is_gone`、`test_slow_files_do_not_hold_up_the_others`、`test_a_silent_server_does_not_hold_up_the_others`；`tests/integration/test_remote_files.py`；`tests/deploy/test_deploy_files.py::test_copies_of_other_servers_files_expire_and_this_servers_files_do_not` |
+| T68 | 借云存储里的那一份备份：读它的内容；把它删掉、换掉，等服务器坏了，或者先毁掉服务器，就什么也恢复不了；冒充云存储，骗走密钥，或者借它的回答碰这台服务器上别的东西 | B、E（云存储的服务商，拿到它的账号的人），进了这台服务器的人 | 存过去的是已经加密的文件（T43），备份的密钥不在那里。传备份的程序（`copy_backup.py`）在只读、没有特权的容器里跑，只看得到放备份的目录（只读）和云存储的密钥；密钥只有 root 读得到，不发出去，每个请求用它签名，连同内容的 SHA-256。只连 `https`，证书由系统的 CA 核对。回答只读有限的长度，名字完全是这台服务器的备份的样子才删。存过去以后再问一次，大小不对就算没有存成；没有存成的下一次补上，几天没有存成就告诉运营者。用密钥删掉、盖掉那里的，见 R34 | `tests/deploy/test_copy_backup.py`（`test_a_large_one_goes_in_parts`、`test_the_newest_are_stored_and_older_ones_go`、`test_a_storage_that_does_not_let_delete`、`test_an_address_that_is_no_bucket`）；`tests/deploy/test_backup_copies.py`；`tests/governance/test_condition.py`；装好的服务器上的一套（`tests/e2e/wp1/two_servers.sh`） |
 
 ## 接受的剩余风险
 
@@ -169,6 +171,7 @@
 - R31 证书的私钥泄露以后（备份连同它的密钥落到别人手里，或者服务器被攻破过）换了证书，旧的到期之前还能用：拿着它、又能拦下一些手机的连接的人，能对它们冒充这台服务器，看得到登录令牌、和谁往来、不加密的内容，看不到端到端加密的消息。吊销帮不上忙，App 不查（[ADR 0016](../adr/0016-android-certificate-checks.md) 写了为什么）。Let's Encrypt 的证书现在是 90 天，2027 年 2 月起 64 天，2028 年起 45 天。也可以现在就向它要 45 天的（ACME 的 profile `tlsserver`），没有这样做：只早一年多，而没有人照看的服务器多一种续不了期的可能，因为这个选项在 Caddy 里还是试验性的，Let's Encrypt 也停用过别的 profile。所以跟着它的默认走。
 - R32 拿到 GitHub 仓库的人（偷到能合并的账号）能改掉安装脚本和代码，以后安装和升级的每一台服务器都装上他的；他还能编一个安全更新，催运营者快点来装（T64）。代码和安装脚本都没有签名，运营者能核对的只有仓库的公开历史。固定的组件按摘要下载，换不掉，换了要改仓库。现在的应对是保护好能合并的账号和主干，归集成值守。正式发布以前必须做完的是给每一版签名（安全评审对 #666 的意见）：密钥放在 GitHub 之外，由项目方保管；安装脚本、代码和 `release.json` 一起签，由上一版的安装脚本核对。只签 `release.json` 不够：拿到仓库的人不用骗运营者，等他们下次升级就行。做法见 [ADR 0022](../adr/0022-signed-server-releases.md)，两边都写好了，项目方的公钥放进去以后才生效；签名以后剩下什么风险也写在那里。
 - R33 从备份恢复以后，在备份和恢复之间退出过一个房间的用户，可能又回到里面（T66）：退出的记录这里没有了，别的服务器说他还在，就当他还在，哪怕那台服务器是故意这么说的。只限于他确实进过的房间，再退出一次就行。
+- R34 进了这台服务器的人也拿得到云存储的密钥（T68），能把那里的备份删掉、盖掉。旧的备份由服务器自己去删，所以平常的密钥就能删。挡得住的只有云存储那一边：打开版本控制，或者锁定几天（部署说明写明怎样做，官方服务器一定要做，`docs/launch.md` 第 3 步），这时服务器删不掉也不算出错；自建服务器做不做由运营者决定。云存储的服务商还看得到服务器名、什么时候备份、有多大、这台服务器的地址，这些藏不住。
 
 ## 第二、三阶段补进来的部分
 
