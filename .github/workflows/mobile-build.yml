@@ -474,8 +474,13 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
+      actions: read
+      contents: read
       issues: write
     steps:
+      - uses: actions/checkout@v6
+        # Only for the list of the steps that failed. An issue opens without it, too.
+        continue-on-error: true
       - name: tell the integration on-call
         env:
           GH_TOKEN: ${{ github.token }}
@@ -513,6 +518,9 @@ jobs:
           platform Android "$ANDROID"
           platform iOS "$IOS"
           if [ -n "$failed" ]; then
+            steps=$(tools/ci/failed_steps.py "$GITHUB_RUN_ID" || true)
             gh api "$issues" --silent -f title="手机编译失败：${SHA:0:7}" -f "labels[]=wp0" \
-              -f body="mobile-build 在 main 的 $SHA 上失败（${failed}），请集成值守分诊，交给引入问题的工作包。运行记录：$RUN_URL"
+              -f body="mobile-build 在 main 的 $SHA 上失败（${failed}），请集成值守分诊，交给引入问题的工作包。运行记录：$RUN_URL
+
+          $steps"
           fi
