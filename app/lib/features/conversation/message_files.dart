@@ -45,20 +45,33 @@ class _MessageImageState extends State<MessageImage> {
   /// Counts the times that it was asked for.
   int _attempt = 0;
 
+  /// Whether it is gone.
+  bool _gone = false;
+
   Thumbnail get _thumbnail => Thumbnail(
     conversation: widget.host.conversation,
     conversationId: widget.host.conversationId,
     messageId: widget.message.messageId,
   );
 
+  bool _isGone() =>
+      stateHere(widget.message, widget.content.file, widget.host.source)
+          is AttachmentState_Gone;
+
+  @override
+  void initState() {
+    super.initState();
+    _gone = _isGone();
+  }
+
   @override
   void didUpdateWidget(MessageImage old) {
     super.didUpdateWidget(old);
-    // The same message can come again, with an image that is still there.
-    if (old.content.file.state is AttachmentState_Gone &&
-        widget.content.file.state is! AttachmentState_Gone) {
-      _attempt++;
-    }
+    final gone = _isGone();
+    // The same message can come again, with an image that is still there, and
+    // the user can log in again.
+    if (_gone && !gone) _attempt++;
+    _gone = gone;
   }
 
   @override
@@ -90,7 +103,6 @@ class _MessageImageState extends State<MessageImage> {
     final host = widget.host;
     final colors = UsirColors.of(context);
     final texts = ConversationLocalizations.of(context);
-    final gone = file.state is AttachmentState_Gone;
     return ConstrainedBox(
       constraints: BoxConstraints.loose(_place(width, height)),
       child: AspectRatio(
@@ -116,12 +128,8 @@ class _MessageImageState extends State<MessageImage> {
                           child: child,
                         ),
                   errorBuilder: (context, error, stack) => switch (error) {
-                    _ when gone => _NoImage(
-                      goneText(
-                        context,
-                        widget.content,
-                        inArchive: host.inArchive,
-                      ),
+                    _ when _gone => _NoImage(
+                      goneText(context, widget.content, host.source),
                     ),
                     _ when hasNoPreview(error) => _NoImage(
                       texts.conversationImageNoPreview,
@@ -292,7 +300,7 @@ class MessageVoice extends StatelessWidget {
     final texts = ConversationLocalizations.of(context);
     final colors = UsirColors.of(context);
     final theme = Theme.of(context).textTheme;
-    final state = stateHere(message, content.file);
+    final state = stateHere(message, content.file, host.source);
     final gone = state is AttachmentState_Gone;
     final comes =
         state is AttachmentState_Transferring ||
@@ -307,7 +315,7 @@ class MessageVoice extends StatelessWidget {
         true,
       ),
       AttachmentState_Gone() => (
-        goneText(context, content, inArchive: host.inArchive),
+        goneText(context, content, host.source),
         false,
       ),
       AttachmentState_Paused() => (texts.conversationPaused, false),
@@ -462,7 +470,8 @@ class MessageFile extends StatelessWidget {
     // The user stops one that leaves by recalling it, and the message says
     // why it did not go.
     final leaving = isLeaving(message);
-    final (Widget below, Widget? button) = switch (file.state) {
+    final state = stateOf(message, file, host.source);
+    final (Widget below, Widget? button) = switch (state) {
       AttachmentState_Remote() => (sizeText, _download(texts)),
       AttachmentState_Transferring() => (
         TransferValue(
@@ -487,17 +496,14 @@ class MessageFile extends StatelessWidget {
         _download(texts),
       ),
       AttachmentState_Gone() => (
-        Text(
-          goneText(context, message.content, inArchive: host.inArchive),
-          style: small,
-        ),
+        Text(goneText(context, message.content, host.source), style: small),
         null,
       ),
     };
     final (
       String? hint,
       void Function(MessageView message)? next,
-    ) = switch (file.state) {
+    ) = switch (state) {
       AttachmentState_Local() => (
         mayOpen(message) ? texts.conversationOpen : texts.conversationSave,
         host.openFile,

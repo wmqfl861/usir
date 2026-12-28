@@ -186,10 +186,10 @@ class _CommunityPreviewPageState extends State<CommunityPreviewPage> {
         texts.communitiesIsApplied,
         texts.communitiesOpenApplication,
       ),
-      CommunityState_Banned() => (texts.communitiesIsBanned, null),
       CommunityState_Dissolved() => (texts.communitiesErrorDissolved, null),
       CommunityState_Left() ||
       CommunityState_Removed() ||
+      CommunityState_Banned() ||
       CommunityState_Blocked() ||
       CommunityState_Rejected() ||
       CommunityState_JoinUndone() => (null, null),
@@ -279,6 +279,11 @@ class _CommunityPreviewPageState extends State<CommunityPreviewPage> {
           key: const Key('preview.blocked'),
           text: texts.communitiesBlockedBefore(preview.serverName),
         ),
+      if (community?.state is CommunityState_Banned)
+        NoticeCard(
+          key: const Key('preview.banned'),
+          text: texts.communitiesBannedBefore,
+        ),
       if (full && preview.joinMode != JoinMode.invite)
         NoticeCard(
           key: const Key('preview.full'),
@@ -309,7 +314,14 @@ class _CommunityPreviewPageState extends State<CommunityPreviewPage> {
         spacing: Gaps.m,
         children: [
           if (_enter.error case final error?)
-            ErrorNotice(error: error, text: communityErrorText(context, error)),
+            ErrorNotice(
+              error: error,
+              text: switch (community?.state) {
+                CommunityState_Banned() when error.code == 'M_FORBIDDEN' =>
+                  texts.communitiesErrorStillBanned,
+                _ => communityErrorText(context, error),
+              },
+            ),
           if (preview.joinMode == JoinMode.invite)
             NoticeCard(
               key: const Key('preview.inviteOnly'),

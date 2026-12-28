@@ -9,6 +9,7 @@ import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:usir_app/core_api/generated/api/app.dart';
 import 'package:usir_app/core_api/generated/api/chats.dart';
 import 'package:usir_app/core_api/generated/api/conversation.dart';
 import 'package:usir_app/core_api/generated/api/error.dart';
@@ -17,6 +18,7 @@ import 'package:usir_app/core_api/mock/mock_support.dart';
 import 'package:usir_app/core_api/mock/mock_security.dart';
 import 'package:usir_app/core_api/mock/mock_usir_app.dart';
 import 'package:usir_app/core_api/mock/throwing_core.dart';
+import 'package:usir_app/core_api/session.dart';
 import 'package:usir_app/design/design.dart';
 import 'package:usir_app/features/conversation/anchored_list.dart';
 import 'package:usir_app/features/conversation/conversation_view.dart';
@@ -55,6 +57,48 @@ class _LateConversation extends MockConversation {
     if (windowError case final error?) throw error;
     return super.openWindow(start: start);
   }
+}
+
+/// A conversation of which there is nothing on the phone. What it should
+/// begin with did not come because of [error].
+class _BareConversation extends MockConversation {
+  _BareConversation(this.error) : super('bare');
+
+  final UsirError error;
+
+  @override
+  Future<MessageWindow> openWindow({required WindowStart start}) async =>
+      _BareWindow(error);
+}
+
+class _BareWindow with MockOpaque implements MessageWindow {
+  _BareWindow(this.error);
+
+  final UsirError error;
+
+  @override
+  Stream<List<TimelineDiff>> items() =>
+      Stream.value(const [TimelineDiff.reset(items: [])]);
+
+  @override
+  Stream<WindowEdges> edges() => Stream.value(
+    WindowEdges(
+      older: WindowEdge.failed(error: error),
+      newer: const WindowEdge.end(),
+    ),
+  );
+
+  @override
+  WindowPlace place() => const WindowPlace();
+
+  @override
+  Future<void> loadOlder() async {}
+
+  @override
+  Future<void> loadNewer() async {}
+
+  @override
+  Future<void> fillGap({required String gapId}) async {}
 }
 
 /// The list of messages.
@@ -202,18 +246,28 @@ void main() {
     testWidgets('begins as always when that message is gone, and says so', (
       tester,
     ) async {
-      final conversation = _conversation(chatter(80), state: unread(30));
-      await pumpPage(
-        tester,
-        conversationPage(
-          conversation,
-          start: const WindowStart.message(messageId: 'gone'),
-        ),
-      );
-      expect(find.text('找不到这条消息了'), findsOneWidget);
-      expect(key('timeline.new').hitTestable(), findsOneWidget);
-      expect(bubble('51').hitTestable(), findsOneWidget);
-      expect(_standOut(tester), isEmpty);
+      for (final (phase, noSend, text) in [
+        (SessionPhase.signedIn, null, '找不到这条消息了'),
+        (SessionPhase.readOnly, null, '这条消息不在这台手机上'),
+        (SessionPhase.signedIn, const NoSendReason.archive(), '备份文件里没有这条消息'),
+      ]) {
+        final conversation = _conversation(
+          chatter(80),
+          state: unread(30, noSend: noSend),
+        );
+        await pumpPage(
+          tester,
+          conversationPage(
+            conversation,
+            start: const WindowStart.message(messageId: 'gone'),
+          ),
+          core: appIn(phase),
+        );
+        expect(find.text(text), findsOneWidget);
+        expect(key('timeline.new').hitTestable(), findsOneWidget);
+        expect(bubble('51').hitTestable(), findsOneWidget);
+        expect(_standOut(tester), isEmpty);
+      }
     });
 
     testWidgets('begins there after another try, too', (tester) async {
@@ -1442,6 +1496,187 @@ void main() {
     });
   });
 
+  group('where nobody is logged in any more', () {
+    late MockUsirApp core;
+
+    setUp(() => core = appIn(SessionPhase.readOnly));
+
+    /// What everything that has to come from elsewhere waits for.
+    Future<void> comes() async {
+      if (!core.phone.session.value.isLoggedIn) throw MockErrors.noSession;
+    }
+
+    Future<void> show(WidgetTester tester, MockConversation conversation) =>
+        pumpPage(
+          tester,
+          conversationPage(conversation, channel: true),
+          core: core,
+        );
+
+    Future<void> logIn(WidgetTester tester) async {
+      core.phone.session.value = appIn().phone.session.value;
+      await settle(tester);
+    }
+
+    /// Nothing in the messages can be tapped.
+    void nothingToTap(WidgetTester tester) {
+      final places = find.descendant(of: _list, matching: find.byType(InkWell));
+      for (final place in tester.widgetList<InkWell>(places)) {
+        expect(place.onTap, isNull);
+      }
+    }
+
+    testWidgets('a file that is not here says so, until it can come', (
+      tester,
+    ) async {
+      MessageContent voice(AttachmentState state) => MessageContent.voice(
+        file: AttachmentInfo(state: state),
+        waveform: Uint8List(0),
+      );
+      MessageContent file(AttachmentState state) =>
+          MessageContent.file(file: AttachmentInfo(state: state));
+      for (final (content, way, missing, gone) in [
+        (file, 'message.download', '这台手机上没有这个文件', '文件已经不在了'),
+        (voice, 'message.voice', '这台手机上没有这条语音', '语音已经不在了'),
+      ]) {
+        core = appIn(SessionPhase.readOnly);
+        final conversation = _conversation([
+          item(incoming('1', '', content: content(const .remote()))),
+          item(
+            incoming('2', '', content: content(const .failed(error: offline))),
+          ),
+          item(incoming('3', '', content: content(const .gone()))),
+        ]);
+        await show(tester, conversation);
+        expect(find.text(missing), findsNWidgets(2));
+        // What is gone everywhere, still is.
+        expect(find.text(gone), findsOneWidget);
+        nothingToTap(tester);
+
+        await logIn(tester);
+        expect(find.text(missing), findsNothing);
+        expect(find.text(gone), findsOneWidget);
+        await _tap(
+          tester,
+          find.descendant(of: bubble('1'), matching: key(way)),
+        );
+        expect(
+          conversation.message('1')!.content,
+          content(const AttachmentState.transferring()),
+        );
+      }
+    });
+
+    testWidgets('an image that is not here says so, until it can come', (
+      tester,
+    ) async {
+      MessageContent image(AttachmentState state) => MessageContent.image(
+        file: AttachmentInfo(state: state),
+        width: 400,
+        height: 300,
+      );
+      final conversation = _conversation(
+        [
+          item(incoming('1', '', content: image(const .remote()))),
+          item(incoming('2', '', content: image(const .gone()))),
+        ],
+        id: 'elsewhere',
+        fetch: comes,
+      );
+      conversation.thumbnailBytes.addAll({'1': demoPicture, '2': demoPicture});
+      await show(tester, conversation);
+      expect(find.text('这台手机上没有这张图片'), findsOneWidget);
+      expect(find.text('图片已经不在了'), findsOneWidget);
+      nothingToTap(tester);
+
+      await logIn(tester);
+      await loadImages(tester);
+      expect(find.text('这台手机上没有这张图片'), findsNothing);
+      expect(key('message.image'), findsOneWidget);
+    });
+
+    testWidgets('messages that are not here say so, until they can come', (
+      tester,
+    ) async {
+      final all = chatter(150);
+      final conversation = _conversation(
+        [
+          ...all.take(143),
+          const TimelineItem.gap(id: 'gap', state: GapState.open()),
+          ...all.skip(147),
+        ],
+        gaps: {'gap': all.sublist(143, 147)},
+        fetch: comes,
+      );
+      await show(tester, conversation);
+      expect(find.text('这里有一段消息不在这台手机上'), findsOneWidget);
+      expect(key('gap.gap'), findsNothing);
+      await logIn(tester);
+      await _tap(tester, key('gap.gap'));
+      expect(bubble('144'), findsOneWidget);
+
+      core = appIn(SessionPhase.readOnly);
+      await show(tester, conversation);
+      await _scroll(tester, 10000);
+      await _scroll(tester, 10000);
+      expect(find.text('更早的消息不在这台手机上').hitTestable(), findsOneWidget);
+      expect(key('timeline.older'), findsNothing);
+      await logIn(tester);
+      await _tap(tester, key('timeline.older'));
+      await _scroll(tester, 10000);
+      expect(bubble('1'), findsOneWidget);
+    });
+
+    testWidgets('so does the page when there are none at all', (tester) async {
+      await show(tester, _BareConversation(MockErrors.noSession));
+      expect(find.text('这台手机上没有这里的消息'), findsOneWidget);
+      expect(key('page.retry'), findsNothing);
+      await logIn(tester);
+      expect(key('page.retry'), findsOneWidget);
+
+      // Something else is wrong.
+      core = appIn(SessionPhase.readOnly);
+      await show(tester, _BareConversation(MockErrors.archiveBusy));
+      expect(find.text('这台手机上没有这里的消息'), findsNothing);
+      expect(key('page.retry'), findsOneWidget);
+    });
+
+    testWidgets('a suspended account still gets everything', (tester) async {
+      core = appIn()..phone.suspend(MockPhone.suspension());
+      await show(
+        tester,
+        _conversation([
+          item(
+            incoming(
+              '1',
+              '',
+              content: const MessageContent.file(
+                file: AttachmentInfo(state: AttachmentState.remote()),
+              ),
+            ),
+          ),
+        ]),
+      );
+      expect(key('message.download'), findsOneWidget);
+    });
+  });
+
+  testWidgets('a backup file says what it does not have', (tester) async {
+    final all = chatter(20);
+    final conversation = _conversation(
+      [
+        ...all.take(15),
+        const TimelineItem.gap(id: 'gap', state: GapState.open()),
+        ...all.skip(17),
+      ],
+      state: closed(const NoSendReason.archive()),
+      fetch: () async => throw MockErrors.unsupported,
+    );
+    await pumpPage(tester, conversationPage(conversation));
+    expect(find.text('这里有一段消息，备份文件里没有'), findsOneWidget);
+    expect(key('gap.gap'), findsNothing);
+  });
+
   testWidgets('an image that was gone is asked for when it comes again', (
     tester,
   ) async {
@@ -1485,7 +1720,12 @@ void main() {
   });
 
   testWidgets('an image without a preview can be opened', (tester) async {
-    const refused = [MockErrors.unsupported, MockErrors.notFound, notAsSent];
+    const refused = [
+      MockErrors.unsupported,
+      MockErrors.notFound,
+      MockErrors.noSession,
+      notAsSent,
+    ];
     for (final (index, error) in refused.indexed) {
       final conversation = _conversation(
         [

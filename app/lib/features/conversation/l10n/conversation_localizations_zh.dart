@@ -45,6 +45,12 @@ class ConversationLocalizationsZh extends ConversationLocalizations {
   String get conversationArchiveStart => '备份文件里没有更早的消息了';
 
   @override
+  String get conversationPhoneStart => '更早的消息不在这台手机上';
+
+  @override
+  String get conversationPhoneEmpty => '这台手机上没有这里的消息';
+
+  @override
   String get conversationOlderFailed => '没有取到更早的消息，点这里再试';
 
   @override
@@ -55,6 +61,12 @@ class ConversationLocalizationsZh extends ConversationLocalizations {
 
   @override
   String get conversationGapFailed => '这里有一段消息没有取到，点这里再试';
+
+  @override
+  String get conversationPhoneGap => '这里有一段消息不在这台手机上';
+
+  @override
+  String get conversationArchiveGap => '这里有一段消息，备份文件里没有';
 
   @override
   String get conversationChatStarted => '私聊已经建立，可以互相发消息了';
@@ -408,6 +420,18 @@ class ConversationLocalizationsZh extends ConversationLocalizations {
 
   @override
   String get conversationArchiveOnlySmall => '备份文件里只有这张小图';
+
+  @override
+  String get conversationPhoneNoImage => '这台手机上没有这张图片';
+
+  @override
+  String get conversationPhoneNoVoice => '这台手机上没有这条语音';
+
+  @override
+  String get conversationPhoneNoFile => '这台手机上没有这个文件';
+
+  @override
+  String get conversationPhoneOnlySmall => '这台手机上只有这张小图';
 
   @override
   String conversationFileTooLarge(String limit) {
@@ -796,6 +820,12 @@ class ConversationLocalizationsZh extends ConversationLocalizations {
 
   @override
   String get conversationMessageGone => '找不到这条消息了';
+
+  @override
+  String get conversationPhoneNoMessage => '这条消息不在这台手机上';
+
+  @override
+  String get conversationArchiveNoMessage => '备份文件里没有这条消息';
 
   @override
   String get conversationAdminsOnly => '只有群主和管理员能在这个频道发言';

@@ -145,6 +145,7 @@ void main() {
 
   pageGolden(
     'voice_messages',
+    core: appIn,
     size: const Size(360, 900),
     page: () => conversationPage(
       SendingConversation(

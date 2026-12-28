@@ -11,6 +11,7 @@ import '../../core_api/generated/api/conversation.dart';
 import '../../core_api/generated/api/error.dart';
 import '../../design/design.dart';
 import '../../shell/core_scope.dart';
+import '../../shell/core_values.dart';
 import '../../shell/navigation.dart';
 import '../../shell/system_services.dart';
 import '../../shell/user_action.dart';
@@ -18,6 +19,7 @@ import '../../shell/voice.dart';
 import '../common/common.dart';
 import 'action_problem.dart';
 import 'anchored_list.dart';
+import 'attachments.dart';
 import 'composer.dart';
 import 'conversation_host.dart';
 import 'image_page.dart';
@@ -153,19 +155,28 @@ class ConversationView extends StatelessWidget {
   final MessageChoosing? choosing;
 
   @override
-  Widget build(BuildContext context) => OpenedConversation(
-    open: open,
-    describe: describe,
-    builder: (context, conversation) =>
-        _Opened(conversation: conversation, view: this),
+  Widget build(BuildContext context) => LoggedInValue(
+    builder: (context, loggedIn) => OpenedConversation(
+      open: open,
+      describe: describe,
+      builder: (context, conversation) =>
+          _Opened(conversation: conversation, loggedIn: loggedIn, view: this),
+    ),
   );
 }
 
 /// The view of a conversation that is open.
 class _Opened extends StatefulWidget {
-  const _Opened({required this.conversation, required this.view});
+  const _Opened({
+    required this.conversation,
+    required this.loggedIn,
+    required this.view,
+  });
 
   final Conversation conversation;
+
+  /// Whether this phone is logged in to the account.
+  final bool loggedIn;
   final ConversationView view;
 
   @override
@@ -197,6 +208,7 @@ class _OpenedState extends State<_Opened>
   @override
   late final voices = VoicePlayback(
     conversation,
+    source: () => source,
     find: (messageId) => _window?.message(messageId),
     after: (messageId) => _window?.after(messageId),
     onError: (error) => _do(() => throw error),
@@ -246,7 +258,11 @@ class _OpenedState extends State<_Opened>
   String get conversationId => widget.view.id;
 
   @override
-  bool get inArchive => _state?.noSend is NoSendReason_Archive;
+  ContentSource get source => switch (_state?.noSend) {
+    NoSendReason_Archive() => ContentSource.archive,
+    _ when widget.loggedIn => ContentSource.outside,
+    _ => ContentSource.thisPhone,
+  };
 
   @override
   bool get showsSenders => widget.view.showsSenders;
@@ -397,12 +413,19 @@ class _OpenedState extends State<_Opened>
     if (mark) _mark(window?.place.messageId);
   }
 
-  void _tellNotThere(UsirError error) => toast(
-    context,
-    error.kind == ErrorKind.notFound
-        ? ConversationLocalizations.of(context).conversationMessageGone
-        : describe(context, error),
-  );
+  void _tellNotThere(UsirError error) {
+    final texts = ConversationLocalizations.of(context);
+    toast(
+      context,
+      error.kind != ErrorKind.notFound
+          ? describe(context, error)
+          : switch (source) {
+              ContentSource.outside => texts.conversationMessageGone,
+              ContentSource.thisPhone => texts.conversationPhoneNoMessage,
+              ContentSource.archive => texts.conversationArchiveNoMessage,
+            },
+    );
+  }
 
   void _mark(String? messageId) {
     _highlight?.cancel();
@@ -765,6 +788,11 @@ class _OpenedState extends State<_Opened>
   Widget _nothing(BuildContext context, LoadedWindow window) =>
       switch (window.older) {
         WindowEdge_More() || WindowEdge_Loading() => const PageLoading(),
+        WindowEdge_Failed(:final error) when source.explains(error) =>
+          PagePlaceholder(
+            icon: Icons.chat_bubble_outline,
+            title: ConversationLocalizations.of(context).conversationPhoneEmpty,
+          ),
         WindowEdge_Failed(:final error) => PageError(
           error: error,
           text: describe(context, error),
@@ -782,25 +810,28 @@ class _OpenedState extends State<_Opened>
               ),
       };
 
-  Widget _older(BuildContext context, LoadedWindow window) =>
-      switch (window.older) {
-        WindowEdge_More() || WindowEdge_Loading() => const _MoreComes(),
-        WindowEdge_Failed() => TimelineLine(
-          key: const Key('timeline.older'),
-          text: ConversationLocalizations.of(context).conversationOlderFailed,
-          icon: Icons.refresh,
-          onTap: window.loadOlder,
-        ),
-        WindowEdge_End(:final start) => Padding(
-          padding: const EdgeInsets.only(top: Gaps.m),
-          child: TimelineLine(
-            text: historyStartText(
-              context,
-              start ?? const HistoryStart.beginning(),
-            ),
-          ),
-        ),
-      };
+  Widget _older(BuildContext context, LoadedWindow window) {
+    final texts = ConversationLocalizations.of(context);
+    Widget first(String text) => Padding(
+      padding: const EdgeInsets.only(top: Gaps.m),
+      child: TimelineLine(text: text),
+    );
+    return switch (window.older) {
+      WindowEdge_More() || WindowEdge_Loading() => const _MoreComes(),
+      WindowEdge_Failed(:final error) when source.explains(error) => first(
+        texts.conversationPhoneStart,
+      ),
+      WindowEdge_Failed() => TimelineLine(
+        key: const Key('timeline.older'),
+        text: texts.conversationOlderFailed,
+        icon: Icons.refresh,
+        onTap: window.loadOlder,
+      ),
+      WindowEdge_End(:final start) => first(
+        historyStartText(context, start ?? const HistoryStart.beginning()),
+      ),
+    };
+  }
 
   Widget _newer(BuildContext context, LoadedWindow window) =>
       switch (window.newer) {
