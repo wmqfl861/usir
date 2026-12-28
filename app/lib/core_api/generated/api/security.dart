@@ -299,18 +299,20 @@ abstract class SecurityApi implements RustOpaqueInterface {
   /// ([`Self::prepare_key_replacement`]).
   ///
   /// A regular account gets a new recovery key or password with it,
-  /// `secret` as in [`Self::set_recovery`]: the old one would bring the old
-  /// identity back. For a key identity, whose key opens the new one too,
-  /// it is `None`.
+  /// `secret` as in [`Self::set_recovery`]: one that it has had already
+  /// could bring the old identity back. For a key identity, whose key opens
+  /// the new one too, it is `None`.
   ///
   /// Gives the second verification that the user has to pass first
   /// ([`Reauth`]), after which the core library does the rest; `None` when
   /// it is done already, as with a key identity. Fails with
-  /// `USIR_SECURITY_RECOVERY_SECRET_REUSED` when `secret` is the one the
-  /// account has now, with `USIR_SECURITY_PASSWORD_WEAK`, with
-  /// `USIR_CLIENT_INVALID_INPUT` for a regular account without `secret` and
-  /// for a key identity with one, and with `USIR_CLIENT_UNSUPPORTED` for a
-  /// key identity whose key somebody else has ([`SecurityAlert::KeyLeaked`])
+  /// `USIR_SECURITY_RECOVERY_SECRET_REUSED` when the account has had
+  /// `secret` already, or the user has typed it on this phone and it did not
+  /// bring the keys back (`BackupApi::restore_from_server`), with
+  /// `USIR_SECURITY_PASSWORD_WEAK`, with `USIR_CLIENT_INVALID_INPUT` for a
+  /// regular account without `secret` and for a key identity with one, and
+  /// with `USIR_CLIENT_UNSUPPORTED` for a key identity whose key somebody
+  /// else has ([`SecurityAlert::KeyLeaked`])
   /// or was replaced before. For a key identity whose account is suspended
   /// (`SessionReason::AccountSuspended`) it fails with `M_USER_SUSPENDED`:
   /// the server would not let it tell its contacts that the new identity is
@@ -343,6 +345,8 @@ abstract class SecurityApi implements RustOpaqueInterface {
   ///
   /// Fails with `USIR_SECURITY_PASSWORD_WEAK` for a password that
   /// [`Self::check_new_password`] does not find fine, with
+  /// `USIR_SECURITY_RECOVERY_SECRET_REUSED` for one that may open what the
+  /// account had before the last [`Self::reset_identity`], with
   /// `USIR_SECURITY_CROSS_SIGNING_NOT_HELD` on a phone that does not hold
   /// the encryption identity, and with `USIR_CLIENT_UNSUPPORTED` for a key
   /// identity, which has its own backup.

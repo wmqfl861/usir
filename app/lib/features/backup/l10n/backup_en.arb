@@ -22,7 +22,7 @@
   "backupErrorNoKey": "There is no key of a key identity in this file.",
   "backupErrorWeak": "This password is too easy to guess. Choose another one.",
   "backupErrorUnreadable": "This file cannot be read. If it is in cloud storage, download it to the phone first, then choose it again.",
-  "backupErrorSecretReused": "This is the recovery password you have now. Choose a new one.",
+  "backupErrorSecretReused": "You have used this password before, or tried it to get your account back. Choose a new one.",
   "backupTitle": "Chat backup and transfer",
   "backupFiles": "Backup files",
   "backupFilesText": "A backup file has all the messages on this phone in it, locked with a password. You can import it on a new phone, or open it to read even when the account is gone.",

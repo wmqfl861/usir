@@ -29,8 +29,8 @@ use futures::stream::BoxStream;
 use futures::{FutureExt, StreamExt};
 use serde_json::{Value, json};
 use usir_types::crypto::{
-    CrossSigningReset, KeyRotationPrepared, OwnCrossSigning, PeerCrossSigning, RecoveryKey, RecoveryPassphrase,
-    RecoverySecret, RecoveryState,
+    CrossSigningReset, KeyRotationPrepared, OwnCrossSigning, PeerCrossSigning, RecoveryKey, RecoveryKeyCheck,
+    RecoveryPassphrase, RecoverySecret, RecoveryState,
 };
 use usir_types::error::codes as client_codes;
 use usir_types::identity::{
@@ -611,12 +611,20 @@ impl CryptoGateway for Seen {
         self.home.recovery_state().await
     }
 
-    async fn recovery_takes_passphrase(&self) -> Result<bool> {
-        self.home.recovery_takes_passphrase().await
+    async fn default_recovery_key(&self) -> Result<Option<RecoveryKeyCheck>> {
+        self.home.default_recovery_key().await
     }
 
     async fn default_recovery_key_id(&self) -> Result<Option<String>> {
         self.home.default_recovery_key_id().await
+    }
+
+    async fn opens(&self, secret: &RecoverySecret, check: &RecoveryKeyCheck) -> Result<bool> {
+        self.home.opens(secret, check).await
+    }
+
+    async fn recovery_key_check(&self, secret: &RecoverySecret) -> Result<RecoveryKeyCheck> {
+        self.home.recovery_key_check(secret).await
     }
 
     async fn enable_recovery(&self, secret: &RecoverySecret) -> Result<RecoveryKey> {

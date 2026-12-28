@@ -78,7 +78,7 @@ fn index(reader: &FileReader, file: &[u8]) -> Indexed<Vec<u8>> {
 fn look_into(reader: &FileReader, file: &[u8]) -> Found {
     let indexed = index(reader, file);
     let index = &indexed.index;
-    let mut files = Vec::new();
+    let mut files: Vec<(FileItem, _)> = Vec::new();
     // In parts, as an export asks for them.
     while let described = index.descriptions(files.len() as u32, 3).unwrap()
         && !described.is_empty()
@@ -90,7 +90,10 @@ fn look_into(reader: &FileReader, file: &[u8]) -> Found {
                 (item.role, item.size, item.unproven)
             );
             assert_eq!(index.file(file.number), Some(file));
-            assert!(index.files_of(&item.conversation, &item.message).contains(&file));
+            let is_first = files.iter().all(|(other, _)| !is_as_good(other, &item));
+            let its = index.files_of(&item.conversation, &item.message);
+            assert_eq!(its.contains(&file), is_first);
+            assert!(its.is_sorted_by_key(|file| file.number));
             files.push((item, content(index, file)));
         }
     }
@@ -103,6 +106,13 @@ fn look_into(reader: &FileReader, file: &[u8]) -> Found {
         needs_update: indexed.needs_update,
         damaged: indexed.damaged,
     }
+}
+
+/// Whether a message that may have one of the two may have the other as well,
+/// but gets only the first.
+fn is_as_good(one: &FileItem, other: &FileItem) -> bool {
+    let class = |file: &FileItem| (file.role == FileRole::Small, file.unproven);
+    (&one.conversation, &one.message) == (&other.conversation, &other.message) && class(one) == class(other)
 }
 
 /// All of a file, unless it is damaged.
@@ -242,6 +252,38 @@ fn it_has_the_files_that_are_whole() {
     // Not of this message, nor of this conversation, nor of any whose IDs are
     // the same one after the other.
     assert!(of("dm-1", "5").is_empty() && of("dm-2", "1").is_empty() && of("dm-", "11").is_empty());
+}
+
+/// Somebody can make up any number of files for one message. That makes no
+/// more work of the files that it may get.
+#[test]
+fn a_message_gets_no_more_than_the_first_of_each_kind() {
+    let reader = FileReader::of_a_test();
+    let mut writer = BackupWriter::to_body(&front());
+    let certainties = [Some(Unproven::OldBackup), None, Some(Unproven::Doubt)];
+    let roles = [FileRole::Voice, FileRole::Small, FileRole::Picture, FileRole::Document];
+    let mut files = Vec::new();
+    for _ in 0..20 {
+        for unproven in certainties {
+            files.extend(roles.map(|role| FileItem {
+                unproven,
+                ..item("1", role, 0)
+            }));
+        }
+        files.push(item("2", FileRole::Small, 0));
+    }
+    for file in &files {
+        assert!(writer.file(file));
+    }
+    let file = reader.seal(&writer.finish());
+    let found = look_into(&reader, &file);
+    assert!(found.files.iter().map(|(file, _)| file).eq(&files));
+    let index = index(&reader, &file).index;
+    let of = |message| {
+        let its = index.files_of(&ConversationId::new("dm-1"), &MessageId::new(message));
+        its.into_iter().map(|file| file.number).collect::<Vec<_>>()
+    };
+    assert_eq!((of("1"), of("2")), (vec![0, 1, 4, 5, 8, 9], vec![12]));
 }
 
 /// The same numbers in every run.

@@ -159,8 +159,8 @@ use tokio::sync::Notify;
 use usir_types::canonical_json;
 use usir_types::crypto::{
     CrossSigningReset, KeyRotationChain, KeyRotationPrepared, MessageKey, OldKeyBackups, OwnCrossSigning,
-    PeerCrossSigning, PrivateKeys, ReauthCredential, RecoveryKey, RecoveryOutcome, RecoverySecret, RecoveryState,
-    RoomKeysImported,
+    PeerCrossSigning, PrivateKeys, ReauthCredential, RecoveryKey, RecoveryKeyCheck, RecoveryOutcome, RecoverySecret,
+    RecoveryState, RoomKeysImported,
 };
 use usir_types::error::codes;
 use usir_types::error_codes::USIR_AUTH_LOGIN_NOT_ALLOWED;
@@ -4490,10 +4490,10 @@ impl CryptoGateway for FakeMatrixClient {
         Ok(server.recovery_state(&me, &device))
     }
 
-    async fn recovery_takes_passphrase(&self) -> Result<bool> {
+    async fn default_recovery_key(&self) -> Result<Option<RecoveryKeyCheck>> {
         let server = self.server.lock();
         let (me, _) = self.me(&server)?;
-        Ok(server.recovery_takes_passphrase(&me))
+        Ok(server.default_recovery_key(&me))
     }
 
     async fn default_recovery_key_id(&self) -> Result<Option<String>> {
@@ -4506,6 +4506,14 @@ impl CryptoGateway for FakeMatrixClient {
         let server = self.server.lock();
         let (me, _) = self.me(&server)?;
         server.opens_recovery_key(&me, secret)
+    }
+
+    async fn opens(&self, secret: &RecoverySecret, check: &RecoveryKeyCheck) -> Result<bool> {
+        self.server.lock().opens(secret, check)
+    }
+
+    async fn recovery_key_check(&self, secret: &RecoverySecret) -> Result<RecoveryKeyCheck> {
+        self.server.lock().check_for(secret)
     }
 
     async fn enable_recovery(&self, secret: &RecoverySecret) -> Result<RecoveryKey> {

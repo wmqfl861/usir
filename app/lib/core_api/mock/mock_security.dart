@@ -97,12 +97,12 @@ abstract final class MockSecurityErrors {
     message: 'the password is too short or too simple (mock core)',
   );
 
-  /// Resetting the encryption identity needs another recovery key or
-  /// password than the present one.
+  /// The recovery key or password may open an encryption identity that the
+  /// account had before.
   static const recoverySecretReused = UsirError(
     kind: ErrorKind.invalidInput,
     code: 'USIR_SECURITY_RECOVERY_SECRET_REUSED',
-    message: 'the account has this recovery key or password now (mock core)',
+    message: 'the user has had this recovery key or password (mock core)',
   );
 
   /// This phone does not hold the account's encryption identity.
@@ -488,6 +488,15 @@ class MockPhone {
   /// The recovery key or password of the regular account that is logged in.
   String? recoverySecret;
 
+  /// The recovery keys and passwords that this phone knows again, without
+  /// their spaces, and which encryption identity they recovered: 0 when the
+  /// user has only typed them, and they did not work.
+  final Map<String, int> knownSecrets = {};
+
+  /// A recovery key or password without the spaces the user may have typed.
+  static String plainSecret(String secret) =>
+      secret.replaceAll(RegExp(r'\s'), '');
+
   /// Which encryption identity the account has: another number once it was
   /// reset. The files of an earlier one are nobody's.
   int encryptionIdentity = 1;
@@ -711,6 +720,7 @@ class MockPhone {
     key = null;
     keyWithoutArchive = null;
     recoverySecret = null;
+    knownSecrets.clear();
     loginIdentity = null;
     profile.value = null;
     settings.value = MockSettingsApi.withoutAccount(settings.value);
@@ -1296,16 +1306,15 @@ class MockSecurityApi with MockOpaque implements SecurityApi {
   String generateRecoveryKey() {
     final number = (++_generated).toString().padLeft(4, '0');
     final key = '$recoveryKeyStart $number';
-    _recoveryKeys.add(_plain(key));
+    _recoveryKeys.add(MockPhone.plainSecret(key));
     return key;
   }
 
-  /// A recovery key without the spaces the user may have typed.
-  static String _plain(String secret) => secret.replaceAll(RegExp(r'\s'), '');
-
   /// What setting up [secret] makes of the account's recovery.
   RecoveryState _newRecovery(String secret) {
-    if (_recoveryKeys.contains(_plain(secret))) return RecoveryState.key;
+    if (_recoveryKeys.contains(MockPhone.plainSecret(secret))) {
+      return RecoveryState.key;
+    }
     MockPhone.requireStrong(secret);
     return RecoveryState.password;
   }
@@ -1317,19 +1326,43 @@ class MockSecurityApi with MockOpaque implements SecurityApi {
       throw MockSecurityErrors.crossSigningNotHeld;
     }
     final recovery = _newRecovery(secret);
+    final known = phone.knownSecrets[MockPhone.plainSecret(secret)];
+    // It could bring an identity from before back.
+    if (known != null && known != phone.encryptionIdentity && !_isSet(secret)) {
+      throw MockSecurityErrors.recoverySecretReused;
+    }
     phone
       ..throwServerError()
       ..updateSecurity(recovery: recovery)
       ..settle({SecurityAlert.recoveryMissing});
+    _keepInMind(phone.recoverySecret);
     _remember(secret, recovery);
   }
 
+  /// Whether [secret] is what recovers the account now.
+  bool _isSet(String secret) => switch (phone.recoverySecret) {
+    final now? => MockPhone.plainSecret(now) == MockPhone.plainSecret(secret),
+    null => false,
+  };
+
   /// [secret] opens the copy of the account's keys from now on, on every
   /// phone that logs in to it.
-  void _remember(String secret, RecoveryState recovery) => phone
-    ..recoverySecret = secret
-    ..account?.recoverySecret = secret
-    ..account?.recovery = recovery;
+  void _remember(String secret, RecoveryState recovery) {
+    phone
+      ..recoverySecret = secret
+      ..account?.recoverySecret = secret
+      ..account?.recovery = recovery;
+    _keepInMind(secret);
+  }
+
+  /// The user has had [secret] with the present encryption identity.
+  void _keepInMind(String? secret) {
+    if (secret == null) return;
+    final known = {MockPhone.plainSecret(secret): phone.encryptionIdentity};
+    phone
+      ..knownSecrets.addAll(known)
+      ..account?.knownSecrets.addAll(known);
+  }
 
   @override
   Future<Reauth?> resetIdentity({String? secret}) async {
@@ -1349,15 +1382,16 @@ class MockSecurityApi with MockOpaque implements SecurityApi {
       return null;
     }
     if (secret == null) throw MockErrors.invalidInput;
-    final present = phone.recoverySecret;
-    if (present != null && _plain(present) == _plain(secret)) {
+    if (_isSet(secret) ||
+        phone.knownSecrets.containsKey(MockPhone.plainSecret(secret))) {
       throw MockSecurityErrors.recoverySecretReused;
     }
     final recovery = _newRecovery(secret);
     phone.throwServerError();
     return _reauth(() {
-      _remember(secret, recovery);
+      _keepInMind(phone.recoverySecret);
       _newIdentity(recovery);
+      _remember(secret, recovery);
     });
   }
 

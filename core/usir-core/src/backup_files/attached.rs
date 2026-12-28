@@ -17,6 +17,7 @@ use futures::stream::BoxStream;
 use serde_json::Value;
 use usir_security::backup::body::index::{FileIndex, Indexed, IndexedFile, Indexing};
 use usir_security::backup::file::{ReadAt, is_damage};
+use usir_security::backup::files::FileItem;
 use usir_store::SqlArchive;
 use usir_types::archive::{
     ArchiveChange, ArchiveRow, ConversationRecord, FileOwner, FileReader, FileRecord, FileRole, FileSpace,
@@ -106,6 +107,15 @@ impl WithFiles {
         }
         let message = self.archive.message(conversation, id).await?;
         Ok(message.map_or_else(Vec::new, |message| self.files_of_message(&message)))
+    }
+
+    /// Whether `file` is one of them, which is of the message that `item` says.
+    async fn is_here(&self, file: IndexedFile, item: &FileItem) -> Result<bool> {
+        let (conversation, id) = (&item.conversation, &item.message);
+        // Before the message is read: it can be long, with many that it does
+        // not get.
+        Ok(self.index.files_of(conversation, id).contains(&file)
+            && self.files_here(conversation, id).await?.contains(&file))
     }
 }
 
@@ -214,8 +224,7 @@ impl Archive for WithFiles {
             };
             next = last.number + 1;
             let found = described.iter().map(|(file, item)| async move {
-                let files = self.files_here(&item.conversation, &item.message).await?;
-                let is_here = files.contains(file);
+                let is_here = self.is_here(*file, item).await?;
                 Ok::<_, UsirError>(is_here.then(|| record_of(&item.conversation, &item.message, *file)))
             });
             let found: Vec<_> = try_join_all(found).await?.into_iter().flatten().collect();

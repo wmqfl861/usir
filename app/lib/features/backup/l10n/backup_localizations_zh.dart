@@ -80,7 +80,7 @@ class BackupLocalizationsZh extends BackupLocalizations {
   String get backupErrorUnreadable => '这个文件读不出来。它要是在网盘里，先下载到手机上再选。';
 
   @override
-  String get backupErrorSecretReused => '这是现在用着的恢复密码，要换一个新的。';
+  String get backupErrorSecretReused => '这个密码以前用过，或者恢复时试过，不能再用。换一个新的。';
 
   @override
   String get backupTitle => '聊天记录和换手机';

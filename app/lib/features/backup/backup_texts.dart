@@ -49,7 +49,8 @@ abstract final class BackupErrorCodes {
   /// The password for a new file is too easy to guess.
   static const passwordWeak = 'USIR_SECURITY_PASSWORD_WEAK';
 
-  /// The new recovery password is the one that the account has now.
+  /// The account has or had the new recovery password already, or the user
+  /// has typed it on this phone to get the account back.
   static const secretReused = 'USIR_SECURITY_RECOVERY_SECRET_REUSED';
 }
 
