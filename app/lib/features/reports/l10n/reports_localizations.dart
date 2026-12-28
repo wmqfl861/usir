@@ -339,6 +339,12 @@ abstract class ReportsLocalizations {
   /// **'运营者会看到你选的这几条，和其中的图片、语音、文件。别的消息他们看不到，前后紧挨着的也看不到。'**
   String get reportsReadChosen;
 
+  /// Below reportsChooseMessages in a private chat, some messages of which only the phone may have.
+  ///
+  /// In zh, this message translates to:
+  /// **'运营者会看到你选的这几条，和其中的图片、语音、文件。服务器上没有的，比如两台手机直连的、已经到期的，图片、语音和文件只看得到文件名。别的消息他们看不到，前后紧挨着的也看不到。'**
+  String get reportsReadChat;
+
   /// Below reportsChooseMessages in a community where nothing is encrypted.
   ///
   /// In zh, this message translates to:
@@ -588,7 +594,7 @@ abstract class ReportsLocalizations {
   /// Below reportsUnverified.
   ///
   /// In zh, this message translates to:
-  /// **'只有你的手机上有。运营者看得到内容，也知道没有人能证明。'**
+  /// **'只有你的手机上有。运营者看得到文字，图片、语音和文件只看得到文件名，也知道没有人能证明。'**
   String get reportsUnverifiedText;
 
   /// On the page after a report: how many messages did not match, or were taken back.

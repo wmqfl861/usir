@@ -686,14 +686,15 @@ mod tests {
             ..sent.clone()
         };
         long.content["body"] = json!("好".repeat(MAX_DIRECT_BODY + 1));
-        // The server does not have this one any more.
+        // The server does not have this one any more. It is a picture, of
+        // which only the name goes along.
         let mut old = MessageRecord {
             id: message_id(5),
             event_id: Some(EventId::new("$old")),
             timestamp: Timestamp::from_millis(3),
             ..sent.clone()
         };
-        old.content["body"] = json!("zero");
+        (old.content["msgtype"], old.content["body"]) = (json!("m.image"), json!("image.jpg"));
         for message in [&recalled, &long, &old] {
             chat.keeps(message).await;
         }
@@ -740,7 +741,7 @@ mod tests {
         let events = vec![event_of(&recalled)];
         assert_eq!(third, Evidence::Plain { room_id: room, events });
         assert_eq!(fourth, from_here(&deleted, "two".to_owned()));
-        assert_eq!(last, from_here(&old, "zero".to_owned()));
+        assert_eq!(last, from_here(&old, "image.jpg".to_owned()));
     }
 
     #[tokio::test]

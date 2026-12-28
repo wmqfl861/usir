@@ -592,8 +592,9 @@ components:
         over a direct connection, as the note of a request does that is not answered yet;
         the server has deleted them by now, their retention being over; or the phone has
         no key of theirs to hand over. No server can check them, so they stay unverified,
-        a lead only. What the server still has and the phone has a key for is
-        MegolmEvidence.
+        a lead only. Of a picture, a voice message or a file, body is its name: the file
+        itself is not handed over, and the app says so. What the server still has and the
+        phone has a key for is MegolmEvidence.
       required: [type, messages]
       properties:
         type: {const: direct}
