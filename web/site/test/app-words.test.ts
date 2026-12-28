@@ -50,6 +50,11 @@ describe.each(["zh", "en"] as const)("the names of places in the app (%s)", (lan
     expect(REASON_LABELS.minors).toBe(inApp("reports", "reportsMinors"));
   });
 
+  it("are those of a message that the server refused to take back", () => {
+    const { text } = readText(language, "privacy").body;
+    expect(text).toContain(`“${inApp("conversation", "conversationNotRecalled")}”`);
+  });
+
   it("are those of what is left of a message that an operator deletes", () => {
     const { DELETION_TEXT } = language === "zh" ? consoleZh : consoleEn;
     const left = inApp("conversation", "conversationDeletedByOperator");
