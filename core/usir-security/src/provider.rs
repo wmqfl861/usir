@@ -325,6 +325,7 @@ impl DeviceIdentity {
             contact.accepted = self.stored(&accepted_record(user)).await?;
         }
         contact.in_person = self.stored(&in_person_record(user)).await?;
+        contact.mismatch = self.stored(&mismatch_record(user)).await?;
         contact.last = self.stored(&check_record(user)).await?;
         contact.signer = self.signer().await?;
         Ok(contact)
@@ -355,6 +356,8 @@ impl DeviceIdentity {
             &before.in_person,
             &after.in_person,
         );
+        let mismatch = mismatch_record(user);
+        put_changed(&mut mutations, mismatch, &before.mismatch, &after.mismatch);
         put_changed(&mut mutations, check_record(user), &before.last, &after.last);
         if !mutations.is_empty() {
             self.archive.commit(mutations).await?;
@@ -951,14 +954,10 @@ impl IdentityProvider for DeviceIdentity {
             }
             _ => {}
         }
-        // The check counts, also when the scan does not fit it.
-        self.check_account(user, true, |contact, _| {
-            contact.verify_in_person(scanned).map_or_else(
-                |mismatch| (Err(mismatch), None),
-                |(check, confirmed)| (Ok(check), Some(confirmed)),
-            )
-        })
-        .await?
+        // The check counts, and so does what was scanned, also when they do
+        // not fit.
+        self.check_account(user, true, |contact, _| contact.verify_in_person(scanned))
+            .await?
     }
 
     async fn remember_peer_record(&self, user: &UserId, record: &RecordedIdentity) -> Result<RecordOutcome> {
@@ -1051,6 +1050,10 @@ fn in_person_record(user: &UserId) -> String {
 
 fn accepted_record(user: &UserId) -> String {
     format!("accepted/{user}")
+}
+
+fn mismatch_record(user: &UserId) -> String {
+    format!("mismatch/{user}")
 }
 
 fn check_record(user: &UserId) -> String {

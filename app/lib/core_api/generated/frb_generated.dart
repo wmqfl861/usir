@@ -13303,16 +13303,17 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ContactIdentity dco_decode_contact_identity(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 7)
-      throw Exception('unexpected arr length: expect 7 but see ${arr.length}');
+    if (arr.length != 8)
+      throw Exception('unexpected arr length: expect 8 but see ${arr.length}');
     return ContactIdentity(
       userId: dco_decode_opt_String(arr[0]),
       kind: dco_decode_account_kind(arr[1]),
       state: dco_decode_contact_identity_state(arr[2]),
       verifiedInPerson: dco_decode_bool(arr[3]),
       linkMismatch: dco_decode_bool(arr[4]),
-      shown: dco_decode_opt_String(arr[5]),
-      detail: dco_decode_opt_String(arr[6]),
+      notAsScanned: dco_decode_bool(arr[5]),
+      shown: dco_decode_opt_String(arr[6]),
+      detail: dco_decode_opt_String(arr[7]),
     );
   }
 
@@ -13733,6 +13734,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         return IdentityChange_KeyReplaced();
       case 2:
         return IdentityChange_OtherAccount(rechecked: dco_decode_bool(raw[1]));
+      case 3:
+        return IdentityChange_NotAsScanned();
       default:
         throw Exception("unreachable");
     }
@@ -18736,6 +18739,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_state = sse_decode_contact_identity_state(deserializer);
     var var_verifiedInPerson = sse_decode_bool(deserializer);
     var var_linkMismatch = sse_decode_bool(deserializer);
+    var var_notAsScanned = sse_decode_bool(deserializer);
     var var_shown = sse_decode_opt_String(deserializer);
     var var_detail = sse_decode_opt_String(deserializer);
     return ContactIdentity(
@@ -18744,6 +18748,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       state: var_state,
       verifiedInPerson: var_verifiedInPerson,
       linkMismatch: var_linkMismatch,
+      notAsScanned: var_notAsScanned,
       shown: var_shown,
       detail: var_detail,
     );
@@ -19196,6 +19201,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       case 2:
         var var_rechecked = sse_decode_bool(deserializer);
         return IdentityChange_OtherAccount(rechecked: var_rechecked);
+      case 3:
+        return IdentityChange_NotAsScanned();
       default:
         throw UnimplementedError('');
     }
@@ -25294,6 +25301,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_contact_identity_state(self.state, serializer);
     sse_encode_bool(self.verifiedInPerson, serializer);
     sse_encode_bool(self.linkMismatch, serializer);
+    sse_encode_bool(self.notAsScanned, serializer);
     sse_encode_opt_String(self.shown, serializer);
     sse_encode_opt_String(self.detail, serializer);
   }
@@ -25664,6 +25672,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       case IdentityChange_OtherAccount(rechecked: final rechecked):
         sse_encode_i_32(2, serializer);
         sse_encode_bool(rechecked, serializer);
+      case IdentityChange_NotAsScanned():
+        sse_encode_i_32(3, serializer);
     }
   }
 

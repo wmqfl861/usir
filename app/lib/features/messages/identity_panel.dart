@@ -63,14 +63,6 @@ class _IdentityPanelState extends State<IdentityPanel> {
   Timer? _again;
   bool _asked = false;
 
-  /// The code that the user scanned in person, when it named another identity
-  /// than the servers show. What the page says keeps comparing with it, or
-  /// it would go back to saying that nothing looks wrong.
-  String? _scanned;
-
-  /// What to compare with what the servers show.
-  String? get _link => _scanned ?? widget.link;
-
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
@@ -96,7 +88,7 @@ class _IdentityPanelState extends State<IdentityPanel> {
     await _look.run(
       () async => found = await security.contactIdentity(
         contact: widget.contact,
-        link: _link,
+        link: widget.link,
       ),
     );
     if (!mounted) return;
@@ -134,7 +126,7 @@ class _IdentityPanelState extends State<IdentityPanel> {
       return;
     }
     toast(context, texts.messagesContactConfirmed);
-    if (_link == null) {
+    if (widget.link == null) {
       setState(() => _identity = now);
     } else {
       // The answer does not say whether the link fits.
@@ -149,9 +141,8 @@ class _IdentityPanelState extends State<IdentityPanel> {
   /// page already.
   Future<void> _onVerify(ContactIdentity identity) async {
     var verified = false;
-    void lookUpWith(String? scanned) {
+    void onScanned() {
       if (!mounted) return;
-      _scanned = scanned;
       _confirm.clear();
       _lookUpAnew();
     }
@@ -164,9 +155,9 @@ class _IdentityPanelState extends State<IdentityPanel> {
         userId: identity.userId,
         onVerified: (_) {
           verified = true;
-          lookUpWith(null);
+          onScanned();
         },
-        onMismatch: lookUpWith,
+        onMismatch: onScanned,
       ),
       modal: true,
     );
@@ -204,11 +195,7 @@ class _IdentityPanelState extends State<IdentityPanel> {
           if (_confirm.error case final error?)
             ErrorNotice(error: error, text: contactErrorText(context, error)),
           if (identity != null) ...[
-            for (final remark in identity.remarks(
-              context,
-              scanned: _scanned != null,
-            ))
-              _Remark(remark),
+            for (final remark in identity.remarks(context)) _Remark(remark),
             if (identity.detail case final detail? when !identity.reachable)
               _Detail(detail),
             if (identity.verifiable && _isBestWayOn(identity))

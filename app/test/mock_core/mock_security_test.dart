@@ -527,6 +527,7 @@ void main() {
       ),
       verifiedInPerson: false,
       linkMismatch: false,
+      notAsScanned: false,
       shown: shown,
     );
     final core = MockUsirApp(
@@ -570,6 +571,7 @@ void main() {
             state: ContactIdentityState.fine(),
             verifiedInPerson: false,
             linkMismatch: false,
+            notAsScanned: false,
           ),
         },
       ),
@@ -585,6 +587,67 @@ void main() {
     expect(await mismatch('old link'), isTrue);
   });
 
+  test('a scan that did not fit is remembered', () async {
+    const contact = ContactRef.chat(chatId: 'chat-1');
+    const reset = ContactIdentityState.changed(
+      change: IdentityChange.reset(),
+      wasVerifiedInPerson: false,
+    );
+    const updating = ContactIdentityState.updating();
+    ContactIdentityState notAsScanned({required bool verified}) =>
+        ContactIdentityState.changed(
+          change: const IdentityChange.notAsScanned(),
+          wasVerifiedInPerson: verified,
+        );
+    for (final (before, after, canConfirm) in [
+      (const ContactIdentityState.fine(), notAsScanned(verified: true), true),
+      (
+        const ContactIdentityState.unconfirmed(),
+        notAsScanned(verified: false),
+        true,
+      ),
+      // What else is wrong stays so.
+      (reset, reset, true),
+      (updating, updating, false),
+    ]) {
+      final core = MockUsirApp(
+        phone: MockPhone.regular(),
+        security: MockSecurityApi(
+          contacts: {
+            contact: ContactIdentity(
+              userId: _bob,
+              kind: AccountKind.regular,
+              state: before,
+              verifiedInPerson: before == const ContactIdentityState.fine(),
+              linkMismatch: false,
+              notAsScanned: false,
+              shown: before == reset ? 'now' : null,
+            ),
+          },
+        ),
+      );
+      core.securityApi.impostors.add(_bob);
+      expect(
+        () => core.securityApi.verifyInPerson(_bob),
+        _throwsUsir('USIR_SECURITY_IN_PERSON_MISMATCH', ErrorKind.conflict),
+      );
+      final security = core.security();
+      final seen = await security.contactIdentity(contact: contact);
+      expect(seen.notAsScanned, isTrue);
+      expect(seen.verifiedInPerson, isFalse);
+      expect(seen.state, after);
+      expect(seen.shown != null, canConfirm, reason: '$before');
+      if (seen.shown case final shown?) {
+        final now = await security.confirmContact(
+          contact: contact,
+          shown: shown,
+        );
+        expect(now.notAsScanned, isFalse);
+        expect(now.state, const ContactIdentityState.fine());
+      }
+    }
+  });
+
   test('an app that is too old verifies nobody in person', () async {
     const chat = ContactRef.chat(chatId: 'chat-1');
     ContactIdentity warning(WarningReason reason) => ContactIdentity(
@@ -593,6 +656,7 @@ void main() {
       state: ContactIdentityState.warning(reason: reason),
       verifiedInPerson: false,
       linkMismatch: false,
+      notAsScanned: false,
     );
     final core = MockUsirApp(
       phone: MockPhone.regular(),

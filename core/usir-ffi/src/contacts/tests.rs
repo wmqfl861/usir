@@ -114,6 +114,7 @@ fn fine(user: &str) -> ContactIdentity {
         state: ContactIdentityState::Fine,
         verified_in_person: false,
         link_mismatch: false,
+        not_as_scanned: false,
         shown: None,
         detail: None,
     }
@@ -149,6 +150,7 @@ mod found {
             verified_in_person: false,
             accepted: None,
             accepted_in_person: false,
+            not_as_scanned: false,
             key_identity: None,
         }
     }
@@ -212,6 +214,7 @@ mod found {
     ) -> (ContactIdentityState, bool, Option<String>) {
         let page = page(check, registered, is_overdue);
         assert_eq!(page.verified_in_person, check.verified_in_person);
+        assert_eq!(page.not_as_scanned, check.not_as_scanned);
         (page.state, page.shown.is_some(), page.detail)
     }
 
@@ -354,6 +357,22 @@ mod found {
                 _ => expected,
             };
             assert_eq!(says(&check, registered, true), later, "{check:?} {registered:?}");
+            // That the user scanned another one the page says as well. It is
+            // all that changed where nothing else speaks against the account.
+            let scanned = IdentityCheck {
+                not_as_scanned: true,
+                ..check.clone()
+            };
+            let (state, can_confirm, detail) = says(&check, registered, false);
+            let expected = match check.verdict() {
+                IdentityVerdict::NoObjection => (changed(IdentityChange::NotAsScanned), true, detail),
+                _ => (state, can_confirm, detail),
+            };
+            assert_eq!(
+                says(&scanned, registered, false),
+                expected,
+                "{scanned:?} {registered:?}"
+            );
             // Nothing can be encrypted to who has no identity, whatever else
             // there is to say.
             let without = IdentityCheck {
@@ -691,6 +710,28 @@ async fn a_scan_in_person_says_who_somebody_is() {
     };
     assert_eq!(seen.state, was_met);
 
+    // The page still says so when nobody has the code any more, until she
+    // goes ahead.
+    let seen = alice.looks_at(&by_chat).await;
+    assert!(seen.not_as_scanned && !seen.link_mismatch);
+    assert_eq!(seen.state, was_met);
+    assert_eq!(alice.confirms(&by_chat, &seen).await.unwrap(), fine(&b));
+    // Then the old code is all that speaks against him.
+    let mismatch = alice.scans(None, &bobs_link).await;
+    assert_eq!(code(mismatch), codes::IN_PERSON_MISMATCH);
+    let seen = alice.looks_at(&by_chat).await;
+    let not_as_scanned = ContactIdentity {
+        state: ContactIdentityState::Changed {
+            change: IdentityChange::NotAsScanned,
+            was_verified_in_person: false,
+        },
+        not_as_scanned: true,
+        shown: seen.shown.clone(),
+        ..fine(&b)
+    };
+    assert_eq!(seen, not_as_scanned);
+    assert_eq!(alice.confirms(&by_chat, &seen).await.unwrap(), fine(&b));
+
     world.server.set_reachable(false);
     let unheard = alice.scans(Some(&by_chat), &bobs_link).await;
     assert!(unheard.err().unwrap().is_retryable());
@@ -779,13 +820,17 @@ async fn a_key_identity_proves_who_it_is() {
 
     // It may be making a new identity right now, but not for ever.
     declares(Some(declaration)).await;
-    let updating = says(ContactIdentityState::Updating, Some("master_key_mismatch"));
+    let says = |state| ContactIdentity {
+        not_as_scanned: true,
+        ..says(state, Some("master_key_mismatch"))
+    };
+    let updating = says(ContactIdentityState::Updating);
     assert_eq!(alice.looks_at(&page).await, updating);
     world.clock.advance(Duration::from_secs(59));
     assert_eq!(alice.looks_at(&page).await, updating);
     world.clock.advance(Duration::from_secs(1));
     let reason = WarningReason::NotRight;
-    let warning = says(ContactIdentityState::Warning { reason }, Some("master_key_mismatch"));
+    let warning = says(ContactIdentityState::Warning { reason });
     for _ in 0..2 {
         assert_eq!(alice.looks_at(&page).await, warning);
     }

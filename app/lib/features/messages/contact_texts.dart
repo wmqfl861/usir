@@ -96,22 +96,30 @@ extension ContactIdentityTexts on ContactIdentity {
     };
   }
 
-  /// Everything there is to say, the most important first. [scanned] is
-  /// whether [linkMismatch] is about a code that the user scanned in person,
-  /// and not about a link.
-  List<IdentityRemark> remarks(BuildContext context, {bool scanned = false}) {
+  /// Everything there is to say, the most important first.
+  List<IdentityRemark> remarks(BuildContext context) {
     final texts = MessagesLocalizations.of(context);
     return [
+      if (notAsScanned)
+        IdentityRemark(
+          id: 'scanned',
+          tone: Tone.danger,
+          title: texts.messagesContactScanned,
+          text: texts.messagesContactScannedText,
+          advice: [
+            // Where something else is wrong as well, that has its own.
+            if (state case ContactIdentityState_Changed(
+              change: IdentityChange_NotAsScanned(),
+            ))
+              texts.messagesContactScannedAsk,
+          ],
+        ),
       if (linkMismatch)
         IdentityRemark(
-          id: scanned ? 'scanned' : 'link',
+          id: 'link',
           tone: Tone.danger,
-          title: scanned
-              ? texts.messagesContactScanned
-              : texts.messagesContactLink,
-          text: scanned
-              ? texts.messagesContactScannedText
-              : texts.messagesContactLinkText,
+          title: texts.messagesContactLink,
+          text: texts.messagesContactLinkText,
         ),
       if (reachable && verifiedInPerson)
         IdentityRemark(
@@ -172,12 +180,12 @@ extension ContactIdentityTexts on ContactIdentity {
     ContactIdentityState_Warning(:final reason) => _warning(texts, reason),
   };
 
-  IdentityRemark _changed(
+  IdentityRemark? _changed(
     MessagesLocalizations texts,
     IdentityChange change, {
     required bool wasVerifiedInPerson,
   }) {
-    final (id, title, text) = switch (change) {
+    final what = switch (change) {
       IdentityChange_Reset() => (
         'reset',
         texts.messagesContactReset,
@@ -196,7 +204,10 @@ extension ContactIdentityTexts on ContactIdentity {
         texts.messagesContactOtherAccount,
         texts.messagesContactOtherAccountText,
       ),
+      IdentityChange_NotAsScanned() => null,
     };
+    if (what == null) return null;
+    final (id, title, text) = what;
     return IdentityRemark(
       id: id,
       tone: Tone.warning,

@@ -622,7 +622,11 @@ class MessagesLocalizationsZh extends MessagesLocalizations {
 
   @override
   String get messagesContactScannedText =>
-      '你当面扫到的身份，和服务器给出的不是同一个。核对通过之前，不要相信这个账号。';
+      '你当面扫到的身份，和服务器给出的不是同一个。可能有人在冒充对方。也可能对方刚换过手机或者密钥，或者你扫到的是一个旧的二维码。';
+
+  @override
+  String get messagesContactScannedAsk =>
+      '请对方让手机连上网，重新打开二维码，你再扫一次。见不到面就打电话问清楚，不要在聊天里问。确认之前，什么都不会发给对方。';
 
   @override
   String get messagesVerify => '当面扫码核对';
@@ -703,7 +707,7 @@ class MessagesLocalizationsZh extends MessagesLocalizations {
 
   @override
   String get messagesVerifyMismatchAsk =>
-      '请对方让手机连上网，关掉二维码再打开，你再扫一次。还是对不上，重要的事就当面说，不要发给这个账号。';
+      '请对方让手机连上网，关掉二维码再打开，你再扫一次。还是对不上，重要的事就当面说。手机会记住这次没有对上：你确认之前，什么都不会发给这个账号。';
 
   @override
   String get messagesVerifyUpdateText => '所以这次谁也没有核对。更新以后，请再扫一次。';

@@ -1,19 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! The text with the contacts and communities of the account.
+//! The text with the contacts and communities of the account, and what a scan
+//! in person does to a chat.
 
 use std::fs;
 
 use tempfile::TempDir;
-use usir_dm::engine::{ChatState, StartChat};
+use usir_dm::engine::{ChatAlert, ChatState, StartChat};
 use usir_security::links::Site;
 use usir_security::provider::SetUp;
 use usir_types::archive::{self, ConversationKind, ConversationRecord, Mutation};
 use usir_types::clock::timeout;
 use usir_types::error::codes;
-use usir_types::{Archive, ConversationId, RoomId, Timestamp};
+use usir_types::identity::{self, ScannedIdentity};
+use usir_types::{Archive, ConversationId, IdentityProvider, MasterKey, RoomId, Timestamp};
 
-use super::modules::{Spot, in_time, request_to, start_chat};
+use super::modules::{SECOND, Spot, in_time, request_to, start_chat, time_goes_by, waiting};
 use super::*;
 use crate::SystemClock;
 use crate::test_phone::{BOB, keys_phone};
@@ -210,4 +212,38 @@ async fn nothing_is_written_over() {
     fs::write(&path, "mine").unwrap();
     app.online.write_contacts(path.clone(), words()).await.unwrap_err();
     assert_eq!(fs::read_to_string(&path).unwrap(), "mine");
+}
+
+/// The user meets a contact and scans their code, which is not of the identity
+/// that the server shows. Until the user decides, nothing goes out to that one
+/// any more, also from the next app.
+#[tokio::test]
+async fn a_chat_waits_when_a_scan_did_not_fit() {
+    let world = World::new();
+    let alice = App::set_up(&world, ALICE).await;
+    let bob = App::set_up(&world, BOB).await;
+    let (chat, user) = (start_chat(&alice, &bob).await, bob.user_id());
+    let scanned = ScannedIdentity {
+        master_key: MasterKey::new("another"),
+        current_key: None,
+    };
+    let contacts = alice.modules().await.identity;
+    let mismatch = contacts.verify_in_person(&user, &scanned).await.unwrap_err();
+    assert_eq!(mismatch.code, identity::codes::IN_PERSON_MISMATCH);
+    alice.chats().await.warns(&chat, ChatAlert::IdentityChanged).await;
+    alice.send(&chat, "one").await;
+    drop(contacts);
+
+    let alice = App::open(&world, alice.close().await).await;
+    alice.chats().await.warns(&chat, ChatAlert::IdentityChanged).await;
+    for _ in 0..60 {
+        time_goes_by(&world, SECOND).await;
+    }
+    assert_eq!(waiting(&alice, &chat).await.len(), 1);
+    assert_eq!(bob.says(&chat).await, [""; 0]);
+
+    let contacts = alice.modules().await.identity;
+    let asks = contacts.last_check(&user).await.unwrap().unwrap();
+    contacts.confirm_contact(&user, &asks.shown().unwrap()).await.unwrap();
+    in_time(&world, || async { bob.says(&chat).await == ["one"] }).await;
 }

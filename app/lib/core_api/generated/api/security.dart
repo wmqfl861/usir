@@ -460,6 +460,15 @@ class ContactIdentity {
   /// which gets no link.
   final bool linkMismatch;
 
+  /// The user scanned the code on the contact's phone, and it is of another
+  /// identity than the one that the servers show. The app warns, whatever
+  /// `state` is: a server, or somebody else, may be posing as the contact,
+  /// or it was an old code. This goes along with a backup, and stays until
+  /// a scan fits, the user confirms the contact all the same, or the
+  /// servers show what the user scanned. Never together with
+  /// `verified_in_person`.
+  final bool notAsScanned;
+
   /// What the user was shown, opaque, for
   /// [`SecurityApi::confirm_contact`]; `None` when there is nothing to
   /// confirm.
@@ -475,6 +484,7 @@ class ContactIdentity {
     required this.state,
     required this.verifiedInPerson,
     required this.linkMismatch,
+    required this.notAsScanned,
     this.shown,
     this.detail,
   });
@@ -486,6 +496,7 @@ class ContactIdentity {
       state.hashCode ^
       verifiedInPerson.hashCode ^
       linkMismatch.hashCode ^
+      notAsScanned.hashCode ^
       shown.hashCode ^
       detail.hashCode;
 
@@ -499,6 +510,7 @@ class ContactIdentity {
           state == other.state &&
           verifiedInPerson == other.verifiedInPerson &&
           linkMismatch == other.linkMismatch &&
+          notAsScanned == other.notAsScanned &&
           shown == other.shown &&
           detail == other.detail;
 }
@@ -515,10 +527,11 @@ sealed class ContactIdentityState with _$ContactIdentityState {
   /// contact logs in.
   const factory ContactIdentityState.notSetUp() = ContactIdentityState_NotSetUp;
 
-  /// Another identity than the one this phone knows. The app says what
-  /// changed and advises to ask the contact in person or by phone, not in
-  /// this chat, where the answer comes from whoever has the new identity.
-  /// It calls [`SecurityApi::confirm_contact`] when the user goes ahead.
+  /// Another identity than the one this phone knows, or than the user
+  /// scanned. The app says what changed and advises to ask the contact in
+  /// person or by phone, not in this chat, where the answer comes from
+  /// whoever has the new identity. It calls
+  /// [`SecurityApi::confirm_contact`] when the user goes ahead.
   const factory ContactIdentityState.changed({
     /// What changed.
     required IdentityChange change,
@@ -653,6 +666,11 @@ sealed class IdentityChange with _$IdentityChange {
     /// key there, which would not show here.
     required bool rechecked,
   }) = IdentityChange_OtherAccount;
+
+  /// Nothing: this phone knows the identity, or sees it for the first time.
+  /// But it is not the one that the user scanned
+  /// ([`ContactIdentity::not_as_scanned`]), which says it all.
+  const factory IdentityChange.notAsScanned() = IdentityChange_NotAsScanned;
 }
 
 /// Whose key a backup of a key identity holds.
