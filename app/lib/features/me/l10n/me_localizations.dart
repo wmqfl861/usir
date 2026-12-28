@@ -402,6 +402,12 @@ abstract class MeLocalizations {
   /// **'每个社群的频道'**
   String get meServerChannels;
 
+  /// The largest file that goes through the server
+  ///
+  /// In zh, this message translates to:
+  /// **'经服务器发的文件'**
+  String get meServerFile;
+
   /// The largest file that goes through the relay
   ///
   /// In zh, this message translates to:

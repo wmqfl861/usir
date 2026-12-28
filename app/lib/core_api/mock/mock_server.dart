@@ -252,7 +252,7 @@ class MockServer {
   static const defaultRetention = ServerRetention(
     privateDays: 3,
     communityDaysDefault: 90,
-    communityDaysMin: 1,
+    communityDaysMin: 7,
     communityDaysMax: 365,
   );
 
@@ -262,6 +262,7 @@ class MockServer {
     joinedCommunities: 200,
     members: 5000,
     channels: 30,
+    fileBytes: 100 * 1024 * 1024,
   );
 
   /// The largest file that goes through a relay.

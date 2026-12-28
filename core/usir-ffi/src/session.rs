@@ -240,6 +240,7 @@ impl From<server_api::LoginGuard> for auth::LoginGuard {
 impl From<server_api::ServerInfo> for auth::ServerInfo {
     fn from(info: server_api::ServerInfo) -> Self {
         let methods = |methods: Vec<server_api::LoginMethod>| methods.into_iter().map(Into::into).collect();
+        let bytes = |most: Option<u64>| most.and_then(|bytes| i64::try_from(bytes).ok());
         Self {
             server_name: info.server_name,
             version: info.version,
@@ -257,9 +258,10 @@ impl From<server_api::ServerInfo> for auth::ServerInfo {
                 joined_communities: info.limits.joined_communities,
                 members: info.limits.members,
                 channels: info.limits.channels,
+                file_bytes: bytes(info.limits.file_bytes),
             },
             relay_available: info.relay_available,
-            relay_max_file_bytes: info.relay_max_file_bytes.and_then(|bytes| i64::try_from(bytes).ok()),
+            relay_max_file_bytes: bytes(info.relay_max_file_bytes),
             announcements: info.announcements.into_iter().map(Into::into).collect(),
         }
     }
@@ -789,7 +791,10 @@ pub(crate) mod tests {
             (info.retention.private_days, info.limits.members),
             (Some(3), Some(5000))
         );
-        assert_eq!(info.relay_max_file_bytes, None);
+        assert_eq!(
+            (info.relay_max_file_bytes, info.limits.file_bytes),
+            (None, Some(100 << 20))
+        );
         assert_eq!(
             (info.announcements[0].updated_at_ms, info.announcements[0].unread),
             (7, false)

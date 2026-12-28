@@ -192,21 +192,24 @@ class MeLocalizationsEn extends MeLocalizations {
   String get meServerChannels => 'Channels in a community';
 
   @override
+  String get meServerFile => 'A file through the server';
+
+  @override
   String get meServerRelayFile => 'A file through the relay';
 
   @override
   String meServerCount(int count) {
-    return 'At most $count';
+    return 'Up to $count';
   }
 
   @override
   String meServerPeople(int count) {
-    return 'At most $count';
+    return 'Up to $count';
   }
 
   @override
   String meServerSize(String size) {
-    return 'At most $size';
+    return 'Up to $size';
   }
 
   @override
