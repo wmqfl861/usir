@@ -475,12 +475,13 @@ mod tests {
     fn a_connection_is_measured_round_by_round() {
         let runtime = runtime();
         let _runtime = runtime.enter();
-        // It does not exist, and no name server is asked: a part of a name has at most 63 letters.
-        let server = Server::new(&format!("https://{}.invalid", "a".repeat(64))).unwrap();
+        let server = Server::new("https://nowhere.invalid").unwrap();
         let task = Measurements::default().connection(server, 2, Duration::ZERO).unwrap();
         block_on(task.wait()).unwrap();
         let results = task.results_so_far();
-        assert!(results.iter().all(|result| result.error.as_deref() == Some("dns")));
+        // The computer's name server may take too long to say that there is no such name.
+        let went_nowhere = |result: &Measurement| matches!(result.error.as_deref(), Some("dns" | "timeout"));
+        assert!(results.iter().all(went_nowhere));
         let rounds: Vec<u32> = results.iter().map(|result| result.round).collect();
         assert_eq!(rounds, [1, 1, 1, 1, 2, 2, 2, 2]);
     }
