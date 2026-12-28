@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# The Swift packages of others in the iOS app and their licenses, checked by
+# `tools/ci/app_licenses.py swift`: those that app/ios/Runner.xcodeproj or a
+# plugin names, and what they need in turn. One that is not listed fails the
+# check, and so does a GPL, LGPL or AGPL one. A package goes by the last part
+# of its address in lower case, such as swift-collections. The plugins
+# themselves come from pub.dev, where the check of the Dart packages reads
+# their licenses.
+packages: {}

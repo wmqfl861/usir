@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: AGPL-3.0-only
+import json
 from pathlib import Path
 
 import app_licenses
-from app_licenses import classify, dart_licenses, gradle, pods
+from app_licenses import classify, dart_licenses, gradle, swift
 
 MIT = "Permission is hereby granted, free of charge, to any person obtaining a copy"
 BSD3 = (
@@ -96,33 +97,43 @@ packages:
     ]
 
 
-def test_pods(tmp_path: Path, monkeypatch) -> None:
+def test_swift(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setattr(app_licenses, "REPO_ROOT", tmp_path)
-    lock = tmp_path / "Podfile.lock"
-    write(lock, """
-PODS:
-  - Flutter (1.0.0)
-  - integration_test (0.0.1):
-    - Flutter
-  - Strange/Core (2.0)
-  - usir_rust_builder (0.0.1):
-    - Flutter
-    - UsirCore
-  - UsirCore (0.0.1)
-DEPENDENCIES:
-  - Flutter (from `Flutter`)
-""")
-    listed = tmp_path / "cocoapods.yaml"
-    write(listed, "pods:\n  Flutter: BSD-3-Clause\n  integration_test: BSD-3-Clause\n  usir_rust_builder: AGPL-3.0-only\n")
-    found, errors = pods(lock, listed)
-    # Our own pods are under the project's license; only third-party copyleft fails.
-    assert found == [
-        ("Flutter", "BSD-3-Clause"),
-        ("UsirCore", "AGPL-3.0-only"),
-        ("integration_test", "BSD-3-Clause"),
-        ("usir_rust_builder", "AGPL-3.0-only"),
-    ]
-    assert errors == ["pod Strange is not in cocoapods.yaml; add it with its license"]
+    app, cache = tmp_path / "app", tmp_path / "pub-cache"
+    write(app / "ios/Runner.xcodeproj/project.pbxproj", 'repositoryURL = "https://example.org/a/Swift-Things";\n')
+    plugins = ["integration_test", "pictures", "only_dart", "old"]
+    listing = {"plugins": {"ios": [{"name": name, "path": f"{cache / name}/"} for name in plugins], "android": []}}
+    write(app / ".flutter-plugins-dependencies", json.dumps(listing))
+    write(cache / "integration_test/ios/integration_test/Package.swift", '.package(name: "A", path: "../A")')
+    write(
+        cache / "pictures/darwin/pictures/Package.swift",
+        """
+        .package(url: "https://example.org/b/swift-pictures.git", from: "1.0.0"),
+        .binaryTarget(name: "Closed", url: "https://example.org/Closed.xcframework.zip", checksum: "0"),
+        """,
+    )
+    # Flutter makes both of a plugin that has both.
+    write(cache / "pictures/ios/pictures.podspec", "")
+    write(cache / "old/ios/old.podspec", "")
+    listed = tmp_path / "swift.yaml"
+    write(listed, "packages:\n  swift-things: MIT\n  swift-pictures: Apache-2.0\n")
+    strange = "Swift package closed.xcframework.zip is not in swift.yaml; add it with its license"
+    pod = "plugin old has no Swift package, and Flutter would build it with CocoaPods"
+    assert swift(app, listed) == ([("swift-pictures", "Apache-2.0"), ("swift-things", "MIT")], [pod, strange])
+
+    # What the pictures need in turn is known once Xcode has fetched it.
+    pins = [{"location": f"https://example.org/b/{name}"} for name in ("swift-pictures.git", "swift-colours/")]
+    resolved = app / "ios/Runner.xcworkspace/xcshareddata/swiftpm/Package.resolved"
+    write(resolved, json.dumps({"pins": pins, "version": 3}))
+    write(listed, "packages:\n  swift-things: MIT\n  swift-pictures: Apache-2.0\n  swift-colours: LGPL-3.0-only\n")
+    assert swift(app, listed)[1] == [pod, strange, "Swift package swift-colours: LGPL-3.0-only"]
+
+    # As it is without any.
+    write(listed, "packages: {}\n")
+    write(app / "ios/Runner.xcodeproj/project.pbxproj", "")
+    write(app / ".flutter-plugins-dependencies", json.dumps({"plugins": {"ios": listing["plugins"]["ios"][:1]}}))
+    resolved.unlink()
+    assert swift(app, listed) == ([], [])
 
 
 def test_gradle(tmp_path: Path, monkeypatch) -> None:
@@ -218,6 +229,6 @@ closed:
 def test_the_repository_lists_parse() -> None:
     import yaml
 
-    for name in ("cocoapods.yaml", "gradle.yaml"):
+    for name in ("swift.yaml", "gradle.yaml"):
         data = yaml.safe_load((app_licenses.REPO_ROOT / "app/licenses" / name).read_text(encoding="utf-8"))
         assert data

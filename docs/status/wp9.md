@@ -48,7 +48,7 @@ App 没有打开时，手机也知道推送说的是什么消息了，通知写�
 - `core/usir-notify`：取回消息，对照房间的规则看发的人可不可信，再定通知里写什么。怎样都有答案，读不到时说停在哪一步。
 - 写什么：默认只有会话的名称，私聊是对方的名字，频道下面还有社群的名称。用户在设置里打开以后，才写谁发的和消息的开头。自己发的、看过的、撤回的、拉黑的人发的都不提醒。对方叫你上线时写“叫你上线”，名字用手机上登记的（R07-23）。一段会话一条通知；安卓的锁屏隐藏私密内容时，锁屏上只说有新消息。
 - 会话的名称、规则和用户的设置从存档里读，用 `core/usir-store` 的 `SqlArchive::open_to_read`：在旁边只读地打开一份，看完就关，App 开着、在写也不碍事，也不替 App 建文件、升级表。怎样做的、什么时候答“没有”见 [ADR 0014](../adr/0014-local-archive.md)。
-- iOS：通知扩展在 `app/ios/NotificationService/`。核心库自成一个框架 `UsirCore`，App 和扩展用同一份。
+- iOS：通知扩展在 `app/ios/NotificationService/`。核心库自成一个框架 `UsirCore`（`app/ios/UsirCore/`，App 的 Xcode 工程里的一个目标），App 和扩展用同一份。
 - Android：`app/rust_builder/android/` 的 `Notices.kt`，不经过 Flutter；收推送的代码调用它。
 - 测试：`core/usir-notify/src/notice/tests.rs` 是写什么、不写什么；`tests/e2e/wp9/android_notice.sh` 在模拟器上结束 App，再有消息来，核对系统里通知的每一行字，每次手机编译都跑，登录和会话由调试包里的替身（`stand_in.rs`）写进手机。iOS 的扩展在模拟器上手动试过，在自己的进程里问得到核心库；系统收到推送时叫不叫得起它，要有苹果的开发者账号才能测。
 
@@ -125,6 +125,8 @@ App 的页面要用的手机功能有了，就是和 WP7 商定的 `SystemServic
 两个商店的规定对着现在的 App 看过一遍了（R15-32），写在[验证报告 15](../verification/15-app-store-review.md)。要确认的四种做法里，只有“密钥身份只在 App 里注销”照 Google Play 写的过不了。报告里还有最可能被退回的六处，和提交前要准备什么、由谁准备。真的提交要等两个商店的开发者账号。
 
 苹果收安装包时要核对的隐私清单有了，App、通知扩展和核心库各一份 `PrivacyInfo.xcprivacy`：收集哪些数据，苹果列出的那几类函数用了哪些、为什么用。收集哪些照[两个商店的隐私问卷](../stores/privacy.md)写，那里也有问卷里每一项怎样答。`app/ios/check_privacy.py` 核对编好的 App 调用的函数都写明了；核心库升级以后多用了哪一类，它会说出来。
+
+交给苹果的那一份 App 里有什么，每晚由 `app/ios/check_release.py` 核对：只给 iPhone 用；向用户要的权限不多不少，每一样都用中英文写明做什么用；通知扩展和 App 的版本一样；核心库只有一份，只露出 Dart 和 Swift 要用的函数；没有哪个程序被拿掉了 Swift 的名字，苹果的工具拿掉它们时可能弄坏程序，App 在哪台 iPhone 上都打不开（`app/ios/Flutter/Release.xcconfig` 的 `STRIP_SWIFT_SYMBOLS`）。
 
 安卓的发布流水线有了第一稿（`.github/workflows/app-release.yml`）：编译和签名分成两个任务，签名的密钥在 GitHub 的受保护环境里，编译时跑的代码碰不到；官网版的版本清单由项目方在自己的电脑上签。做法和理由见 [ADR 0035](../adr/0035-releases-of-the-app.md)，每一步谁做什么见[发布 App](../../app/release/README.md)。用临时密钥在 GitHub 上试过；真的发一版，要等项目方的密钥，和 `contracts/constants.yaml` 里正式的名字、签名的公钥、安装包的证书指纹。
 
@@ -231,7 +233,7 @@ App 的页面要用的手机功能，接口是 `app/lib/shell/system_services.da
 ## 没有解决的问题
 
 - 要在真机上才能核对的，等有了测试用的手机一起走查：Android 上那把密钥确实在安全硬件里；各厂商手机的换机工具不带走 App 的数据；用电脑备份一次 iPhone，备份里没有 App 的数据；iPhone 卸载再装，原来的密钥不在了；Android 7 的手机连得上用 Let's Encrypt 证书的服务器。
-- 编 iOS 的 App 时 Flutter 提醒：`usir_rust_builder` 只支持 CocoaPods，不支持 Swift Package Manager，以后的 Flutter 会当作错误。升级 Flutter 之前要改。
+- Android 的编译工具 AGP 10 [去掉了 `applicationVariants`](https://developer.android.com/build/releases/gradle-plugin-roadmap)，什么时候出来还没有定。cargokit 的 Gradle 插件用着它，升级之前要改用 `androidComponents`，再去掉 `app/android/gradle.properties` 里 `android.newDsl` 和 `android.builtInKotlin` 两行。
 
 ## 正在等什么
 
