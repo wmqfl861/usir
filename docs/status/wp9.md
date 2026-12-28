@@ -36,7 +36,7 @@ App 的数据和密钥有了地方放（R11-17、R11-18），做法、理由和�
 - 直连：两台手机各有一个只给测试用的账号，一台等着，另一台连它 20 次，记下直连还是经中继、每一段多久。做法见[验证报告 02](../verification/02-p2p-success-rate.md)。用的是私聊的同一个连接器，所以核心库登录后的那套模块（`Modules`）多给出 `signaling` 和 `connector`。
 - 除了滚动，都由核心库的 `core/usir-measure` 测，用的是 App 自己连服务器、存消息和收推送的代码。结果只留在手机上，由测试者自己分享出来，每行一个 JSON，`tests/e2e/wp1/mainland_probe.py report` 汇总，里面没有消息内容、账号和 IP 地址。
 - Android 上它有自己的名字和应用编号（`org.usir.app.measure`），能和正式的 App 装在同一部手机上。手机编译流水线每晚编出它的安装包（附件 `measuring-app`），签名是临时的，装新的一版要先卸载旧的。iOS 上编号还和正式的 App 一样，等有了苹果的开发者账号再分开。
-- 测试：`app/integration_test/measure_test.dart` 在模拟器上打开它，量一份两千条消息的存档，再连一台不存在的服务器，核对两种测量都走得完。消息提醒：`core/usir-measure/tests/devserver.rs` 对着开发服务器从建账号走到结束，另一条把一小时缩成两秒，真的等消息来；原生代码记没记下时间，由 `tests/e2e/wp9/android_notice.sh` 核对。直连：`core/usir-measure/tests/direct.rs` 用假的，`devserver.rs` 里一条让两台“手机”在两台开发服务器之间连三次。
+- 测试：`app/integration_test/measure_test.dart` 在模拟器上打开它，量一份两千条消息的存档，再连一台不存在的服务器，核对两种测量都走得完。安卓的每次手机编译都跑；iPhone 的手动跑过一遍（2026-12-28，iOS 26.5），发给测试者以前再跑一遍。消息提醒：`core/usir-measure/tests/devserver.rs` 对着开发服务器从建账号走到结束，另一条把一小时缩成两秒，真的等消息来；原生代码记没记下时间，由 `tests/e2e/wp9/android_notice.sh` 核对。直连：`core/usir-measure/tests/direct.rs` 用假的，`devserver.rs` 里一条让两台“手机”在两台开发服务器之间连三次。
 
 通知能读到一条消息了，做法、理由和剩下的风险见 [ADR 0020](../adr/0020-reading-messages-for-notifications.md)。
 
