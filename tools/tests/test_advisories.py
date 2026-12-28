@@ -5,13 +5,16 @@ from __future__ import annotations
 
 import json
 from collections.abc import Iterable
+from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs
 
 import advisories
 import pytest
 import upstreams
+import yaml
 from advisories import PYTHON_IMAGES, Package, Place, UpstreamError, check, spellings
+from app_licenses import SWIFT_LIST
 
 DIGEST = "@sha256:" + "0" * 64
 
@@ -26,7 +29,7 @@ def entry(name: str, severity: str, *about: tuple[str, str, str | None], **other
         "summary": "Hello @everyone [x](https://example.org)",
         "vulnerabilities": [
             {
-                "package": dict(zip(("ecosystem", "name"), package.split(":"), strict=True)),
+                "package": dict(zip(("ecosystem", "name"), package.split(":", 1), strict=True)),
                 "vulnerable_version_range": versions,
                 "first_patched_version": fixed,
             }
@@ -176,12 +179,12 @@ def test_packages_with_malware_in_them() -> None:
 
 
 def test_a_long_lock_file_is_asked_about_in_parts() -> None:
-    packages = [(f"p{n}", "1.0.0") for n in range(250)]
+    packages = [(f"p{n}", "1.0.0") for n in range(125)]
     known = {"p0@1.0.0": [entry("GHSA-aaaa-aaaa-aaaa", "low", ("npm:p0", "<= 1", None))]}
     known["p99@1.0.0"] = [entry("GHSA-bbbb-bbbb-bbbb", "low", ("npm:p99", "<= 1", None))]
     github = Database("npm", **known)
     assert list(check(place("package-lock.json", "npm", *packages), github)) == [("p0", "1.0.0"), ("p99", "1.0.0")]
-    assert [len(asked) for asked in github.questions] == [100, 100, 100, 100, 50, 50, 1, 1, 1, 1]
+    assert [len(asked) for asked in github.questions] == [50, 50, 50, 50, 25, 25, 1, 1, 1, 1]
 
 
 def test_an_image_that_is_pinned_twice() -> None:
@@ -197,6 +200,40 @@ def test_an_image_that_is_pinned_twice() -> None:
     assert advisories.image_place("matrixdotorg/synapse", images["matrixdotorg/synapse"], installed) == place(
         "matrixdotorg/synapse", "pip", ("pillow", "12.3.0"), ("pillow", "13.0.0"), files=("Dockerfile", "compose.yaml")
     )
+
+
+def test_the_libraries_of_the_android_app(tmp_path: Path) -> None:
+    tree = tmp_path / "store.txt"
+    tree.write_text("""
++--- io.flutter:flutter_embedding_release:1.0.0-abc
+|    \\--- androidx.core:core:1.13.0 -> 1.15.0
++--- project :camera_android_camerax
+|    \\--- com.google.guava:guava:31.0.1-android (*)
+\\--- com.google.guava:guava:31.0.1-android
+""")
+    libraries = ("androidx.core:core", "1.15.0"), ("com.google.guava:guava", "31.0.1-android")
+    app = place("app/android", "maven", *libraries, files=("app/android/app/build.gradle.kts",))
+    assert advisories.android_place(tree) == app
+
+    fixed = "32.0.0-android"
+    files = entry("GHSA-7g45-4rm6-3mm3", "medium", ("maven:com.google.guava:guava", f"< {fixed}", fixed))
+    github = Database("maven", **{"com.google.guava:guava@31.0.1-android": [files]})
+    ((title, body, labels),) = Issues().report((app, check(app, github)))
+    assert title == "安全公告：app/android 里的 com.google.guava:guava 31.0.1-android"
+    link = "[GHSA-7g45-4rm6-3mm3](https://github.com/advisories/GHSA-7g45-4rm6-3mm3)"
+    assert f"- `com.google.guava:guava` 31.0.1-android：{link}（中，修好的版本 32.0.0-android）\n" in body
+    assert "- 升级：在 `app/android/app/build.gradle.kts` 里写明要修好的版本，或者升级把它带来的插件。\n" in body
+    assert labels == ["security-update", "wp0", "wp9"]
+
+    # With one that Gradle did not get, nobody knows what is in the app.
+    tree.write_text("+--- androidx.core:core:1.15.0\n\\--- com.google.guava:guava:31.0.1-android FAILED\n")
+    with pytest.raises(UpstreamError, match="Gradle did not get com.google.guava:guava:31.0.1-android"):
+        advisories.android_place(tree)
+
+
+def test_no_swift_package_goes_unnoticed() -> None:
+    # Then this has to ask about them too: GitHub's database has them under "swift".
+    assert yaml.safe_load(SWIFT_LIST.read_text(encoding="utf-8"))["packages"] == {}
 
 
 SYNAPSE = place(
@@ -270,7 +307,7 @@ def test_every_lock_file_gets_an_issue_of_its_own() -> None:
 
 
 def test_what_cannot_be_asked_about_does_not_keep_the_rest_from_it(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
 ) -> None:
     lost = place("web/admin/package-lock.json", "npm", ("vite", "8.3.5"))
     monkeypatch.setattr(advisories, "lock_files", lambda: [lost, APP])
@@ -289,11 +326,13 @@ def test_what_cannot_be_asked_about_does_not_keep_the_rest_from_it(
             raise UpstreamError(f"docker run {reference}: exit status 125")
         return [Package("matrix-synapse", "1.167.1")]
 
-    # On a branch: the issue is printed, not opened.
-    assert advisories.main(["check", "--repo", "wmqfl861/usir"], get, installed) == 1
+    # On a branch: the issue is printed, not opened. And Gradle did not run.
+    tree = str(tmp_path / "store.txt")
+    assert advisories.main(["check", "--repo", "wmqfl861/usir", "--gradle", tree], get, installed) == 1
     out, err = capsys.readouterr()
     assert "--- would open an issue: 安全公告：app/pubspec.lock 里的 http 0.13.2 (security-update, wp0)" in out
     assert "matrixdotorg/synapse: 0 packages of Python\n  no advisory" in out
-    first, second = err.splitlines()
+    first, android, second = err.splitlines()
+    assert android.startswith("error: app/android: FileNotFoundError: ")
     assert first.startswith("error: matrixdotorg/sygnal: UpstreamError: docker run matrixdotorg/sygnal:v")
     assert second == "error: web/admin/package-lock.json: UpstreamError: gh api: HTTP 503"
