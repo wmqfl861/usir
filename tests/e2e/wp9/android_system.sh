@@ -80,6 +80,8 @@ choose() {
   fail 'the dialog is still there'
 }
 
+has_keyboard() { grep -q 'mInputShown=true' <<<"$(shell 'dumpsys input_method')"; }
+
 # Chooses the first two of the pictures that a dialog shows.
 choose_two_pictures() {
   local at=() place finish='(add|done)( \([0-9]+\))?'
@@ -352,6 +354,9 @@ do_step() {
         until_true 30 not_in_front "$package/" || fail 'no dialog'
         tap 'show roots'
         tap 'downloads'
+        # Most of the time the keyboard comes, for the name of the file, and it is in front of
+        # the button.
+        if until_true 10 has_keyboard; then shell 'input keyevent BACK'; fi
       fi
       choose save
       ;;
