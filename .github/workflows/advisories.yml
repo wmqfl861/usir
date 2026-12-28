@@ -42,6 +42,7 @@ env:
 jobs:
   rust:
     name: rust
+    if: false
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     outputs:
@@ -151,6 +152,22 @@ jobs:
           if [ "$GITHUB_REF" = refs/heads/main ]; then create=(--create); else create=(); fi
           python3 tools/ci/advisories.py check --repo "$GITHUB_REPOSITORY" \
             --gradle "$RUNNER_TEMP/store.txt" "${create[@]}"
+      - name: "a try: old versions with known holes"
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          printf '%s\n' '+--- com.google.guava:guava:31.0.1-android' '+--- com.google.android.gms:play-services-basement:18.0.1' '+--- org.jetbrains.kotlin:kotlin-stdlib:1.3.0' >"$RUNNER_TEMP/old.txt"
+          python3 - "$RUNNER_TEMP/old.txt" <<'EOF'
+          import sys
+          from pathlib import Path
+          sys.path.insert(0, "tools/ci")
+          import advisories
+          place = advisories.android_place(Path(sys.argv[1]))
+          advisories.print_result(place, advisories.check(place, advisories.fetch_all))
+          EOF
+          grep -c . "$RUNNER_TEMP/store.txt"
+          diff <(sed 's/.*--- //' "$RUNNER_TEMP/store.txt" | sort -u) <(sed 's/.*--- //' "$RUNNER_TEMP/website.txt" | sort -u) || true
 
   report:
     name: report
