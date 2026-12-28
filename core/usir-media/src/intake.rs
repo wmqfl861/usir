@@ -78,14 +78,7 @@ impl TakenIn {
     /// Gives the files to the message, which has to be there by then: this
     /// belongs into the same commit, after the message.
     pub fn belong_to(&self, conversation: &ConversationId, message: &MessageId) -> Vec<Mutation> {
-        let put = |(file, role): &(FileId, FileRole)| Mutation::PutFile {
-            id: file.clone(),
-            owner: FileOwner::Message {
-                conversation: conversation.clone(),
-                id: message.clone(),
-                role: *role,
-            },
-        };
+        let put = |(file, role): &(FileId, FileRole)| put_file(file, conversation, message, *role);
         self.files.iter().map(put).collect()
     }
 
@@ -104,7 +97,7 @@ impl TakenIn {
 
 /// Where a file comes from that the user sends.
 #[derive(Clone)]
-enum Source {
+pub(crate) enum Source {
     /// The app has put it here.
     Path(PathBuf),
     /// The archive has it, for another message.
@@ -113,7 +106,7 @@ enum Source {
 
 impl Source {
     /// Opens it, unless there is nothing in it.
-    fn open(self) -> Result<Opened> {
+    pub(crate) fn open(self) -> Result<Opened> {
         let file: Box<dyn Readable> = match self {
             Self::Path(path) => Box::new(open(&path)?),
             Self::Kept(file) if file.size() == 0 => return Err(empty()),
@@ -123,9 +116,9 @@ impl Source {
     }
 }
 
-type Opened = BufReader<Box<dyn Readable>>;
+pub(crate) type Opened = BufReader<Box<dyn Readable>>;
 
-trait Readable: Read + Seek + Send {}
+pub(crate) trait Readable: Read + Seek + Send {}
 
 impl<T: Read + Seek + Send> Readable for T {}
 
@@ -226,11 +219,8 @@ impl Media {
     async fn take(&self, source: Source, what: NewFile) -> Result<TakenIn> {
         match what {
             NewFile::Image { original, name } => {
-                let image = {
-                    let _alone = self.places.picture().await;
-                    blocking(move || Image::of(source.open()?, original).map_err(unreadable)).await?
-                };
-                self.take_in_image(image, name).await
+                let image = move || Image::of(source.open()?, original).map_err(unreadable);
+                self.take_in_image(self.places.unpack(image).await?, name).await
             }
             NewFile::Voice { duration_ms, waveform } => {
                 let file = self.copy_all(source).await?;
@@ -332,7 +322,19 @@ impl Media {
     }
 }
 
-fn delete(id: FileId) -> Mutation {
+/// Gives the file `id` to `message`, to which it is this.
+pub(crate) fn put_file(id: &FileId, conversation: &ConversationId, message: &MessageId, role: FileRole) -> Mutation {
+    Mutation::PutFile {
+        id: id.clone(),
+        owner: FileOwner::Message {
+            conversation: conversation.clone(),
+            id: message.clone(),
+            role,
+        },
+    }
+}
+
+pub(crate) fn delete(id: FileId) -> Mutation {
     Mutation::DeleteFile { id }
 }
 

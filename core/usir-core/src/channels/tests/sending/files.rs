@@ -4,18 +4,21 @@
 //! goes, and what the user writes meanwhile does not wait for that.
 
 use std::fs;
+use std::pin::pin;
 
 use futures::future::join;
 use usir_media::content::{file_of, small_of};
-use usir_media::{NewFile, TakenIn};
+use usir_media::{NewFile, State, TakenIn};
 use usir_testkit::matrix::FileRequest::{self, Declare, Release, Upload};
 use usir_types::archive::{ArchiveChange, FileOwner, FileRole};
+use usir_types::clock::timeout;
 use usir_types::error::codes::NOT_FOUND;
 use usir_types::error_codes::{USIR_MEDIA_CLAIM_EXPIRED, USIR_MEDIA_NOT_ALLOWED, USIR_MEDIA_QUOTA_EXCEEDED};
 use usir_types::media::{InCommunity, MediaUse};
 
 use super::super::super::stamp::said;
 use super::*;
+use crate::SystemClock;
 
 /// How large files are that go to the server in one piece, and in several
 /// ([`FakeMatrix::stop_files_after`]).
@@ -120,9 +123,18 @@ impl Phone {
     /// What the file of `message` is when the user opens it.
     pub(super) async fn opens_file(&self, message: &MessageId) -> Vec<u8> {
         let chat = self.conversation();
+        let mut news = self.media.news(&chat);
         self.media.fetch(&chat, message).await.unwrap();
-        let mut bringing = Box::pin(self.media.clone().run());
-        goes_on(&mut bringing, 500).await;
+        let record = self.message(message).await;
+        // An image is unpacked meanwhile, on a thread.
+        let mut comes = pin!(async {
+            while self.media.state(&record) == Some(State::Coming) {
+                news.next().await;
+            }
+        });
+        let bringing = pin!(self.media.clone().run());
+        let ends = timeout(&SystemClock, Duration::from_secs(60), select(bringing, &mut comes)).await;
+        assert!(ends.is_ok(), "the file still comes");
         let files = self
             .archive
             .files_of(&chat, std::slice::from_ref(message))

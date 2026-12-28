@@ -8,14 +8,17 @@ use futures::{FutureExt, StreamExt};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tokio::task::yield_now;
+use usir_media::picture::{Kind, Picture};
 use usir_media::{Progress, State, codes, here};
 use usir_testkit::matrix::FakeMatrix;
 use usir_types::archive::{FileOwner, FileRole, FileWriter, Mutation, RecalledBy, codes as archive_codes};
 use usir_types::media::MediaUri;
 use usir_types::{Archive, ConversationId, ErrorKind, MessageId, NetworkState, Result, RoomId, UsirError};
 
+use crate::images::{is_bare, is_the_photo, photo, picture};
 use crate::phone::{Begun, Phone, all, bytes, encrypt, network};
 
+const MOVING: &[u8] = include_bytes!("pictures/camera-moves.gif");
 const SMALL_JPEG: &[u8] = include_bytes!("pictures/plain.jpg");
 const GREY_PNG: &[u8] = include_bytes!("pictures/grey.png");
 const SECOND: Duration = Duration::from_secs(1);
@@ -45,6 +48,13 @@ impl Phone {
         let (uri, small) = (address(name), self.upload(&format!("{name}-small"), SMALL_JPEG));
         let info = json!({ "w": 1600, "h": 1200, "size": 300_000, "thumbnail_url": small });
         self.hears(json!({ "msgtype": "m.image", "url": uri, "info": info }))
+    }
+
+    /// The same with one that has none, which is on the server. Its message
+    /// says that it has so many bytes.
+    fn hears_of_bare_image(&mut self, file: &[u8], size: usize) -> MessageId {
+        let uri = self.upload("image", file);
+        self.hears(json!({ "msgtype": "m.image", "url": uri, "info": { "size": size } }))
     }
 
     fn try_fetch(&mut self, message: &MessageId) -> Result<()> {
@@ -117,11 +127,12 @@ fn so_far(done: u64, total: Option<u64>) -> Progress {
     }
 }
 
-/// [`SMALL_JPEG`], which says that it is a little too large for a small one.
-fn wide_jpeg() -> Vec<u8> {
+/// [`SMALL_JPEG`], which says that it is as wide and as high as this.
+fn jpeg_that_says(width: u16, height: u16) -> Vec<u8> {
     let mut file = SMALL_JPEG.to_vec();
     let frame = file.windows(2).position(|marker| marker == [0xff, 0xc0]).unwrap();
-    file[frame + 5..frame + 7].copy_from_slice(&4097_u16.to_be_bytes());
+    file[frame + 5..frame + 7].copy_from_slice(&height.to_be_bytes());
+    file[frame + 7..frame + 9].copy_from_slice(&width.to_be_bytes());
     file
 }
 
@@ -541,6 +552,35 @@ fn a_message_can_be_replaced_at_any_moment() {
     assert!(in_between > 2, "{in_between} of {moments}");
 }
 
+/// Neither does a small version stay that was made of the image before.
+#[test]
+fn what_is_made_here_goes_with_what_it_is_made_of() {
+    let mut phone = Phone::new();
+    let first = phone.hears_of_bare_image(MOVING, MOVING.len());
+    let before = phone.small(&first).now().unwrap().unwrap();
+    let second = include_bytes!("pictures/moves.gif");
+    let (uri, info) = (phone.upload("second", second), json!({ "size": second.len() }));
+    let second_says = json!({ "msgtype": "m.image", "url": uri, "info": info });
+
+    let image = phone.hears_of_bare_image(MOVING, MOVING.len());
+    let (archive, mut changes) = (phone.archive.clone(), phone.archive.changes());
+    let replaces = phone.replaces(&image, second_says);
+    archive.take_turns();
+    let replaced = phone.begin(async move {
+        // Both of them have just been put there.
+        changes.next().await;
+        archive.commit(replaces).await
+    });
+    let mut small = phone.small(&image);
+    assert!(replaced.end(&mut phone).is_ok());
+    let small = small.now().unwrap().unwrap();
+    assert_eq!(Picture::of(&small), Some(picture(Kind::Jpeg, 33, 21)));
+    assert_ne!(small, before);
+    assert_eq!(phone.kept(&image), Some((FileRole::Picture, second.to_vec())));
+    assert_eq!(phone.asked(), ["image", "image", "second"]);
+    assert_eq!(phone.left_over(), 0);
+}
+
 #[test]
 fn what_the_user_stops_leaves_nothing() {
     let mut phone = Phone::new();
@@ -939,8 +979,8 @@ fn a_small_image_is_its_own_small_version() {
     let image = phone.hears(content(json!({ "size": size, "w": 33, "h": 21 })));
     assert_eq!(phone.small(&image).now(), Some(Ok(SMALL_JPEG.to_vec())));
     assert_eq!(phone.kept(&image), Some((FileRole::Picture, SMALL_JPEG.to_vec())));
-    // It says as much of the sides as the sender knew.
-    for info in [json!({ "size": size }), json!({ "size": size, "w": 4096 })] {
+    // It says as much of the sides as the sender knew, and has 3 MB at most.
+    for info in [json!({ "size": 3 << 20 }), json!({ "size": size, "w": 4096 })] {
         let image = phone.hears(content(info));
         assert_eq!(phone.small(&image).now(), Some(Ok(SMALL_JPEG.to_vec())));
     }
@@ -951,8 +991,6 @@ fn a_small_image_is_its_own_small_version() {
 
     // Nobody loads a large one for a list.
     for info in [
-        json!({ "size": size, "w": 801, "h": 289 }),
-        json!({ "size": size, "w": 289, "h": 801 }),
         json!({ "size": size, "w": u64::MAX, "h": 21 }),
         json!({ "size": (3 << 20) + 1 }),
         json!({}),
@@ -978,30 +1016,113 @@ fn a_small_image_is_its_own_small_version() {
     let image = phone.hears(content(json!({ "w": 801 })));
     phone.fetch(&image);
     assert_eq!(phone.small(&image).now(), Some(Ok(SMALL_JPEG.to_vec())));
-    // Not so when it is large, or its file is, or when it moves.
-    let moving = include_bytes!("pictures/plain.gif");
-    let uri = phone.upload("moving", moving);
-    let info = json!({ "size": moving.len(), "w": 33, "h": 21 });
-    let image = phone.hears(json!({ "msgtype": "m.image", "url": uri, "info": info }));
-    let before = phone.asked().len();
-    for _ in 0..2 {
-        let refused = phone.small(&image).now().unwrap().unwrap_err();
-        assert_eq!(refused.kind, ErrorKind::Unsupported);
-        assert_eq!(phone.kept(&image), Some((FileRole::Picture, moving.to_vec())));
+}
+
+/// Whoever sent it knew nothing of small versions, or left it to the phones
+/// that get it.
+#[test]
+fn an_image_without_a_small_version_gets_one_here() {
+    let mut phone = Phone::new();
+    let photo = photo(1200, 900, 40);
+    let image = phone.hears_of_bare_image(&photo, photo.len());
+    let small = phone.small(&image).now().unwrap().unwrap();
+    assert_eq!(Picture::of(&small), Some(picture(Kind::Jpeg, 600, 800)));
+    is_the_photo(&small);
+    assert!(is_bare(&small));
+    // The image is here now, as it was sent.
+    assert_eq!(phone.kept(&image), Some((FileRole::Picture, photo)));
+
+    // It stays when the user makes room, and goes with its message.
+    let (conversation, role) = (phone.chat.clone(), FileRole::Picture);
+    phone.commit(Mutation::ClearFiles { conversation, role });
+    assert_eq!(phone.kept(&image), None);
+    assert_eq!(phone.small(&image).now(), Some(Ok(small)));
+    assert_eq!(phone.asked(), ["image"]);
+    phone.commit(Mutation::DeleteMessage {
+        conversation: phone.chat.clone(),
+        id: image.clone(),
+    });
+    let small = here::small(&*phone.archive, &phone.chat, &image);
+    assert_eq!(small.now_or_never(), Some(Ok(None)));
+}
+
+/// A large one comes when the user asks for it.
+#[test]
+fn a_large_image_gets_its_small_version_once_it_is_here() {
+    let mut phone = Phone::new();
+    let photo = photo(1200, 900, 40);
+    let uri = phone.upload("image", &photo);
+    for info in [json!({ "size": (3 << 20) + 1 }), json!({ "w": 900, "h": 1200 })] {
+        let image = phone.hears(json!({ "msgtype": "m.image", "url": uri, "info": info }));
+        let before = phone.asked().len();
+        for _ in 0..2 {
+            let refused = phone.small(&image).now().unwrap().unwrap_err();
+            assert_eq!(refused.kind, ErrorKind::Unsupported);
+        }
+        assert_eq!(phone.asked().len(), before);
+        phone.fetch(&image);
+        is_the_photo(&phone.small(&image).now().unwrap().unwrap());
         assert_eq!(phone.asked().len(), before + 1);
     }
+}
+
+/// In a list nothing moves, and there is none of what a phone cannot unpack.
+#[test]
+fn a_small_version_is_of_what_can_be_seen() {
     let long = [SMALL_JPEG, &vec![0; 3 << 20]].concat();
-    for (name, file) in [("wide", wide_jpeg()), ("long", long)] {
-        let uri = phone.upload(name, &file);
-        let image = phone.hears(json!({ "msgtype": "m.image", "url": uri }));
+    for file in [MOVING, &long] {
+        let mut phone = Phone::new();
+        let image = phone.hears_of_bare_image(file, file.len());
         phone.fetch(&image);
-        assert!(phone.kept(&image).is_some());
-        assert_eq!(
-            phone.small(&image).now().unwrap().unwrap_err().kind,
-            ErrorKind::Unsupported,
-            "{name}"
-        );
+        let small = phone.small(&image).now().unwrap().unwrap();
+        assert_eq!(Picture::of(&small), Some(picture(Kind::Jpeg, 33, 21)));
+        assert_eq!(phone.kept(&image), Some((FileRole::Picture, file.to_vec())));
     }
+    // The first one has more than 110 million pixels, and the second says that
+    // it is wider than it is.
+    let (vast, mut broken) = (jpeg_that_says(2000, 65_500), GREY_PNG.to_vec());
+    broken[18] = 0x20;
+    for file in [&vast[..], &broken, b"<html></html>"] {
+        let mut phone = Phone::new();
+        let image = phone.hears_of_bare_image(file, file.len());
+        for _ in 0..2 {
+            let refused = phone.small(&image).now().unwrap().unwrap_err();
+            assert_eq!(refused.kind, ErrorKind::Unsupported);
+            assert_eq!(phone.kept(&image), Some((FileRole::Picture, file.to_vec())));
+            assert_eq!((phone.asked().len(), phone.left_over()), (1, 0));
+        }
+    }
+}
+
+#[test]
+fn an_image_does_without_a_small_version() {
+    let mut phone = Phone::new();
+    let photo = photo(1200, 900, 40);
+    let image = phone.hears_of_bare_image(&photo, photo.len());
+    // There is room for the image, and none for more.
+    phone.archive.set_space(Some(photo.len() as u64));
+    let refused = phone.small(&image).now().unwrap().unwrap_err();
+    assert_eq!(refused.kind, ErrorKind::Unsupported);
+    assert_eq!(phone.kept(&image), Some((FileRole::Picture, photo)));
+    assert_eq!(phone.left_over(), 0);
+}
+
+/// The one that its sender made is as good, and here already.
+#[test]
+fn an_image_keeps_the_small_version_that_it_has() {
+    let mut phone = Phone::new();
+    let photo = photo(1200, 900, 40);
+    let image = phone.hears_of_image("north");
+    phone.upload("north", &photo);
+    assert_eq!(phone.small(&image).now(), Some(Ok(SMALL_JPEG.to_vec())));
+    phone.fetch(&image);
+    assert_eq!(phone.small(&image).now(), Some(Ok(SMALL_JPEG.to_vec())));
+
+    // Whoever opens the image first needs no other one either.
+    let image = phone.hears_of_image("north");
+    phone.fetch(&image);
+    is_the_photo(&phone.small(&image).now().unwrap().unwrap());
+    assert_eq!(phone.asked(), ["north-small", "north", "north"]);
 }
 
 #[test]
@@ -1022,7 +1143,12 @@ fn the_small_version_comes_before_the_image() {
 
 #[test]
 fn only_a_small_version_is_one() {
-    let others: [&[u8]; 3] = [&wide_jpeg(), include_bytes!("pictures/plain.gif"), b"<html></html>"];
+    // The first one is a little too large.
+    let others: [&[u8]; 3] = [
+        &jpeg_that_says(33, 4097),
+        include_bytes!("pictures/plain.gif"),
+        b"<html></html>",
+    ];
     for (number, other) in others.into_iter().enumerate() {
         let mut phone = Phone::new();
         // The image itself has to do, if it can.
@@ -1070,8 +1196,9 @@ fn a_small_version_is_asked_for_again() {
     phone.server.fail_files(None);
     assert_eq!(phone.small(&image).now(), Some(Ok(SMALL_JPEG.to_vec())));
 
-    // But not when nobody has it, or when the server does not give it.
-    for kind in [ErrorKind::NotFound, ErrorKind::Forbidden] {
+    // But not when nobody has it, and not the image either, or when the server
+    // does not give it.
+    for (kind, asked) in [(ErrorKind::NotFound, 2), (ErrorKind::Forbidden, 1)] {
         let image = phone.hears_of_image("south");
         match kind {
             ErrorKind::NotFound => phone
@@ -1082,9 +1209,22 @@ fn a_small_version_is_asked_for_again() {
         let before = phone.asked().len();
         for _ in 0..2 {
             assert_eq!(phone.small(&image).now().unwrap().unwrap_err().kind, kind);
-            assert_eq!(phone.asked().len(), before + 1);
+            assert_eq!(phone.asked().len(), before + asked);
         }
     }
+
+    // The image itself will do, if there is anything to be seen in it.
+    phone.server.fail_files(None);
+    let mut small = |name: &str, file: &[u8]| {
+        let image = phone.hears_of_image(name);
+        let its_small = MediaUri::parse(&address(&format!("{name}-small")));
+        phone.server.lose_file(&its_small.unwrap());
+        phone.upload(name, file);
+        phone.small(&image).now().unwrap()
+    };
+    is_the_photo(&small("west", &photo(1200, 900, 40)).unwrap());
+    let refused = small("east", b"<html></html>").unwrap_err();
+    assert_eq!(refused.kind, ErrorKind::Unsupported);
 }
 
 /// What went wrong was the phone, and not the image.
