@@ -10,6 +10,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:usir_app/core_api/generated/api/community.dart';
 import 'package:usir_app/core_api/generated/api/reports.dart';
+import 'package:usir_app/design/design.dart';
 import 'package:usir_app/features/communities/community_row.dart';
 import 'package:usir_app/features/communities/deletion_page.dart';
 import 'package:usir_app/features/communities/file_row.dart';
@@ -20,6 +21,9 @@ import 'package:usir_app/features/reports/report_texts.dart';
 
 import '../support/core_harness.dart';
 import '../support/pictures.dart';
+
+/// What stands for a member who has given themselves no name.
+const nameless = '没有名字的成员';
 
 /// Makes a community that people get into by [mode], from the tabs on, and
 /// ends up in it.
@@ -205,6 +209,23 @@ Future<void> takeNickname(
   await _backToChannels(tester);
 }
 
+/// Finds the community [name] in the list, from the tabs on, with this many
+/// messages that the user has not read.
+Future<void> findUnread(
+  WidgetTester tester, {
+  required String name,
+  required int count,
+}) async {
+  await _tap(tester, 'tab.communities');
+  await pumpUntilFound(
+    tester,
+    find.descendant(
+      of: find.widgetWithText(CommunityRow, name),
+      matching: find.widgetWithText(CountBadge, '$count'),
+    ),
+  );
+}
+
 /// Finds [nickname] among the members of the community that is open.
 Future<void> findMember(WidgetTester tester, {required String nickname}) async {
   await _tap(tester, 'channels.profile');
@@ -382,6 +403,8 @@ Future<void> _back(WidgetTester tester) async {
 
 /// Goes back from the pages about a community to its channels.
 Future<void> _backToChannels(WidgetTester tester) async {
+  // While the page on top slides in, the channels show below it.
+  await tester.pumpAndSettle();
   while (find.byKey(const Key('channels.profile')).evaluate().isEmpty) {
     await _back(tester);
   }

@@ -24,11 +24,16 @@ Future<Uint8List> pictureFile(
 }
 
 /// The same with nothing but [color].
-Future<Uint8List> plainPicture(WidgetTester tester, Color color) async {
+Future<Uint8List> plainPicture(
+  WidgetTester tester,
+  Color color, {
+  int width = 600,
+  int height = 400,
+}) async {
   final file = await tester.runAsync(
     () => pictureFile(
-      600,
-      400,
+      width,
+      height,
       (canvas) => canvas.drawColor(color, BlendMode.src),
     ),
   );

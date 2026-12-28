@@ -111,13 +111,13 @@
 
 ## 下一步
 
-- 把这些页面接到真实的核心库上：社群和私聊的页面已经对着两台开发服务器走过一遍，走过的写成了自动的测试（见下面的“已经达到的验收标准”）。频道里发图片、语音和文件也走过一遍，还没有写成自动的测试。还没有接上的是频道里撤回服务器已经有的和删除别人的，私聊里的图片、语音和文件，换头像，接上一处走一处。
+- 把这些页面接到真实的核心库上：社群、频道和私聊的页面已经对着两台开发服务器走过一遍，走过的写成了自动的测试（见下面的“已经达到的验收标准”）。频道里发语音和文件也走过一遍，自动的测试里只有群文件。还没有接上的是频道里撤回服务器已经有的和删除别人的，私聊里的图片、语音和文件，接上一处走一处。
 - 附件整块（手机上怎样存、上传、下载、图片处理、存储空间）由 WP8 写，WP3 审，做法见 [ADR 0038](../adr/0038-files-of-messages.md)；头像怎样缩小、怎样上传由 WP6 写，WP8 审。接口（#1153）、手机上的加密存放（#1183）、和服务器之间的传送（#1213）做完了，从服务器下载、在会话页和群文件里看得到打得开，要发的图片怎样处理（#1296）、怎样收下和上传（#1340）、接到频道的发送队列上（#1357），在 App 里发得出去（#1373），转发得出去（#1384），存储空间的统计和清理（#1405），也做完了。接着是：没有带小图的大图，由自己的手机缩小。
-- 两个人的场景接着走到频道里互相发消息：先是文字，再是图片；私聊里的图片等上传接上。
+- 两个人的场景接着走：频道里撤回，群主删除别人的消息和群文件，等 WP3 接上；私聊里的图片，等 WP5 接上。
 
 ## 已经达到的验收标准
 
-- 用真实的核心库和两台互通的服务器，两个人从注册走到私聊：自由加入的社群上架以后，对方在公开目录里搜到它、加入，要审核的社群从链接申请，仅限邀请的社群由群主凭对方的链接邀请，群内昵称，私聊的请求（用账号 ID 和用链接各一次）、撤回和接受，再到私聊里互相发文字、引用着回复、撤回，直连、经中继、对方关机时经服务器各走一遍，标的都对：`app/integration_test/two_people_test.dart`，CI 在 integration 流水线里跑（`tests/e2e/wp8/app.sh`），每晚还在安卓模拟器上跑，用的是安装包里的核心库（`tests/e2e/wp8/android_app.sh`）。同一份场景（`app/test/scenarios/communities.dart`、`private_chats.dart`、`messages.dart`）也对着 Mock 核心跑：`app/test/features/communities/scenario_test.dart`、`app/test/features/messages/scenario_test.dart`。频道里的消息还没有走。
+- 用真实的核心库和两台互通的服务器，两个人从注册走到私聊：自由加入的社群上架以后，对方在公开目录里搜到它、加入，要审核的社群从链接申请，仅限邀请的社群由群主凭对方的链接邀请，群内昵称；在频道里打招呼、引用着回复、@ 对方，看得到是谁写的、有几条没有读，在端到端加密的频道里发一张图片，对方打开、存进相册、转发到另一个社群、向运营者举报；私聊的请求（用账号 ID 和用链接各一次）、撤回和接受，再到私聊里互相发文字、引用着回复、撤回，直连、经中继、对方关机时经服务器各走一遍，标的都对：`app/integration_test/two_people_test.dart`，CI 在 integration 流水线里跑（`tests/e2e/wp8/app.sh`），每晚还在安卓模拟器上跑，用的是安装包里的核心库（`tests/e2e/wp8/android_app.sh`）。同一份场景（`app/test/scenarios/communities.dart`、`private_chats.dart`、`messages.dart`）也对着 Mock 核心跑：`app/test/features/communities/scenario_test.dart`、`app/test/features/messages/scenario_test.dart`。
 - 消息页和会话页的正常、空、加载、出错和只读状态都有截图比对和交互测试：`app/test/features/messages/`、`app/test/features/conversation/`。
 - 一万条消息的会话里，同时存在的消息组件不超过窗口的大小，内存不随滚动的距离增长：`app/test/features/conversation/scroll_test_page_test.dart` 滚完一万条，窗口里最多 300 条，同时存在的消息组件不到 40 个，页面上的组件总数和图片缓存都不再增加。中端真机上超时的帧不超过 1% 还没有量。
 - 频道里可以 @ 成员，群主和管理员可以提醒全体成员：`app/test/features/conversation/mention_test.dart`、`app/test/features/conversation/mentioning_test.dart`、`app/test/features/communities/mention_page_test.dart`。

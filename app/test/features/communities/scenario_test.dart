@@ -5,6 +5,8 @@
 // an operator who deletes a message in one and closes it
 // (integration_test/suspended_test.dart).
 
+import 'dart:typed_data';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:usir_app/core_api/demo/demo_directory.dart';
@@ -19,6 +21,7 @@ import 'package:usir_app/core_api/mock/mock_conversation.dart';
 import 'package:usir_app/core_api/mock/mock_directory.dart';
 import 'package:usir_app/core_api/mock/mock_security.dart';
 import 'package:usir_app/core_api/mock/mock_usir_app.dart';
+import 'package:usir_app/features/conversation/attachments.dart';
 import 'package:usir_app/shell/system_services.dart';
 import 'package:usir_app/shell/usir_shell.dart';
 
@@ -27,6 +30,7 @@ import '../../scenarios/messages.dart';
 import '../../scenarios/private_chats.dart';
 import '../../support/clipboard.dart';
 import '../../support/pictures.dart';
+import '../conversation/conversations.dart' as talk;
 import '../messages/pages.dart' show knowPeer;
 import 'group_files.dart';
 
@@ -77,20 +81,106 @@ MockUsirApp _guest(
 Future<MockCommunity> _community(MockUsirApp core, String id) async =>
     await core.communitiesApi.openCommunity(communityId: id) as MockCommunity;
 
-/// A channel for files whose server does at once what the user asks for.
-class _QuickFiles extends MockConversation {
-  _QuickFiles() : super('room-files') {
-    onSend = (messageId) {
-      finishTransfer(messageId);
-      setSending(messageId, const SendState.sent());
-    };
+/// A channel whose server does at once what the user asks for.
+class _QuickChannel extends MockConversation {
+  _QuickChannel(super.id, {this.picture}) {
+    onSend = _send;
+  }
+
+  /// What every picture in it shows.
+  final Uint8List? picture;
+
+  /// Gives what the user has sent to the app of somebody else.
+  void Function(MessageView message)? handOn;
+
+  void _send(String messageId) {
+    if (attachmentOf(message(messageId)!.content) != null) _isHere(messageId);
+    setSending(messageId, const SendState.sent());
+    handOn?.call(message(messageId)!);
+  }
+
+  /// What somebody else called [from] has [sent] gets here. Whoever it
+  /// mentions is the user.
+  void hear(MessageView sent, {required String from}) {
+    final MessageView(:messageId, :sentAtMs, :content, :quote) = sent;
+    if (content is MessageContent_Image) thumbnailBytes[messageId] = picture!;
+    receive(
+      talk.incoming(
+        messageId,
+        '',
+        at: DateTime.fromMillisecondsSinceEpoch(sentAtMs),
+        sender: MessageSender(memberId: from, name: from),
+        content: switch (content) {
+          MessageContent_Text(:final text, :final mentions) =>
+            MessageContent.text(
+              text: text,
+              mentions: [
+                for (final Mention(:start, :end) in mentions)
+                  Mention(
+                    start: start,
+                    end: end,
+                    target: const MentionTarget.me(),
+                  ),
+              ],
+            ),
+          MessageContent_Image() => imageOf(
+            '图片.jpg',
+            state: const AttachmentState.remote(),
+          ),
+          _ => content,
+        },
+        quote: quote,
+      ),
+    );
   }
 
   @override
   Future<void> download({required String messageId}) async {
     await super.download(messageId: messageId);
+    _isHere(messageId);
+  }
+
+  void _isHere(String messageId) {
+    if (picture case final picture?) mediaBytes[messageId] = picture;
     finishTransfer(messageId);
   }
+}
+
+/// Has [guest] join the community [made] of [owner], who sees them as [name].
+/// What one of the two sends in its first channel gets to the other at once;
+/// all pictures there show [picture]. Gives the channel in both apps.
+Future<(_QuickChannel, _QuickChannel)> _connect(
+  MockUsirApp owner,
+  MockUsirApp guest,
+  CommunityView made, {
+  String name = nameless,
+  required Uint8List picture,
+}) async {
+  final CommunityView(:communityId) = made;
+  final owners = _QuickChannel('owners', picture: picture);
+  final guests = _QuickChannel('guests', picture: picture);
+  owners.handOn = (sent) => guests.hear(sent, from: nameless);
+  guests.handOn = (sent) => owners.hear(sent, from: name);
+  await guest.communitiesApi.joinCommunity(communityId: communityId);
+  (await _community(guest, communityId)).channels['general'] = guests;
+  (await _community(owner, communityId))
+    ..memberJoined(guest.phone.session.value.userId!, name: name)
+    ..channels['general'] = owners;
+  return (owners, guests);
+}
+
+/// The list of communities counts what the user has not read in [channel] of
+/// the community [made].
+Future<void> _countUnread(
+  MockUsirApp core,
+  CommunityView made,
+  MockConversation channel,
+) async {
+  final community = await _community(core, made.communityId);
+  community.current = MockCommunity.copyView(
+    community.current,
+    unread: channel.current.unread,
+  );
 }
 
 void main() {
@@ -136,7 +226,7 @@ void main() {
       ..pictures[made.avatar!] = picture;
     await guest.communitiesApi.joinCommunity(communityId: id);
     final joined = await _community(guest, id)
-      ..channels['files'] = _QuickFiles();
+      ..channels['files'] = _QuickChannel('room-files');
     joined.current = MockCommunity.copyView(
       joined.current,
       avatar: () => made.avatar,
@@ -147,12 +237,100 @@ void main() {
     await enterCommunity(tester, name: name, mode: JoinMode.open);
     await uploadGroupFile(tester, name: file);
 
-    (await _community(owner, id)).channels['files'] = _QuickFiles()
-      ..receive(fileOf('from-ben', file));
+    (await _community(owner, id)).channels['files'] = _QuickChannel(
+      'room-files',
+    )..receive(fileOf('from-ben', file));
     await _show(tester, owner, system: ownersPhone);
     await enterCommunity(tester, name: name, mode: JoinMode.open);
     await keepGroupFile(tester, name: file);
     expect(ownersPhone.keptTexts, [file]);
+  });
+
+  testWidgets('people talk in a community and send a picture on to another', (
+    tester,
+  ) async {
+    const name = '周末爬山';
+    const family = '家里人';
+    const nickname = '小本';
+    const greeting = '大家好，我是新来的';
+    const reply = '欢迎！';
+    const green = Color(0xff3d7a4f);
+    final picture = await plainPicture(tester, green);
+    final owner = MockUsirApp(phone: MockPhone.regular());
+    final ownersPhone = FakeSystem(owner)..pictures = [FakePicture(picture)];
+    await _show(tester, owner);
+    await makeCommunity(tester, name: name, mode: JoinMode.open);
+    await _show(tester, owner);
+    await makeCommunity(tester, name: family, mode: JoinMode.invite);
+
+    // Somebody else is in both, with a nickname only in the first one.
+    final [hiking, home] = owner.communitiesApi.communities;
+    final guest = _guest(hiking, name: name, mode: JoinMode.open);
+    final guestsPhone = FakeSystem(guest);
+    guest.communitiesApi
+      ..previews[home.communityId] = previewOf(
+        id: home.communityId,
+        name: family,
+        joinMode: JoinMode.invite,
+      )
+      ..receiveInvitation(home.communityId);
+    final (ownersHiking, guestsHiking) = await _connect(
+      owner,
+      guest,
+      hiking,
+      name: nickname,
+      picture: picture,
+    );
+    final (_, guestsHome) = await _connect(
+      owner,
+      guest,
+      home,
+      picture: picture,
+    );
+
+    await _show(tester, guest);
+    await enterCommunity(tester, name: name, mode: JoinMode.open);
+    await writeMessage(tester, greeting);
+    await findMarks(tester, greeting, ['已发出']);
+
+    await _countUnread(owner, hiking, ownersHiking);
+    await _show(tester, owner);
+    await findUnread(tester, name: name, count: 1);
+    await enterCommunity(tester, name: name, mode: JoinMode.open);
+    await findMessage(tester, greeting, from: nickname);
+    await answerMessage(tester, to: greeting, text: reply);
+    final plan = await mentionMember(
+      tester,
+      nickname: nickname,
+      text: '周六去爬山吗？',
+    );
+
+    await _countUnread(guest, hiking, guestsHiking);
+    await _show(tester, guest);
+    await findUnread(tester, name: name, count: 2);
+    await enterCommunity(tester, name: name, mode: JoinMode.open);
+    await findAnswer(tester, to: greeting, text: reply);
+    await findMention(tester, plan, nickname: nickname);
+
+    await _show(tester, owner, system: ownersPhone);
+    await enterCommunity(tester, name: family, mode: JoinMode.invite);
+    await sendPicture(tester);
+
+    await _show(tester, guest, system: guestsPhone);
+    await enterCommunity(tester, name: family, mode: JoinMode.invite);
+    await findPicture(tester, from: nameless, color: green);
+    await keepPicture(tester);
+    expect(guestsPhone.savedPictures, hasLength(1));
+    await forwardPicture(tester, community: name, channel: 'general');
+    final (:messageId, :to) = guestsHome.forwarded.single;
+    final ForwardTarget_Channel(:communityId, :key) =
+        to as ForwardTarget_Channel;
+    expect((communityId, key), (hiking.communityId, 'general'));
+
+    ownersHiking.hear(guestsHome.message(messageId)!, from: nickname);
+    await _show(tester, owner);
+    await enterCommunity(tester, name: name, mode: JoinMode.open);
+    await findPicture(tester, from: nickname, color: green);
   });
 
   testWidgets('somebody reads why their message was deleted', (tester) async {

@@ -2,9 +2,10 @@
 
 // Two people with accounts on two servers of the development environment
 // (tools/dev/env.sh up), each with the app on a real core library of their
-// own, meet in communities, see the picture of one and share a file in
-// another, come to a private chat, write to each other there and report
-// something to the operators: the same scenarios as in
+// own, meet in communities, see the picture of one, write to each other in the
+// channels, share a picture and a file there, come to a private chat, write to
+// each other there, too, and report something to the operators: the same
+// scenarios as in
 // test/features/communities/scenario_test.dart,
 // test/features/messages/scenario_test.dart and
 // test/features/reports/scenario_test.dart. One of them reads the chat in a
@@ -14,8 +15,8 @@
 // tests/e2e/wp8/ runs it, on this machine with the core library built for it
 // and on the Android emulator with the one in the package: both share the
 // phone then, each with a data directory of their own. Afterwards
-// tests/e2e/wp10/app_report.py looks for the two reports, with the same words,
-// where the operators see them.
+// tests/e2e/wp10/app_report.py looks for the three reports, with the same
+// words, where the operators see them.
 
 import 'dart:io';
 
@@ -63,15 +64,24 @@ void main() {
     await makeCommunity(tester, name: hiking, mode: JoinMode.open);
     await listCommunity(tester, interest: '户外', tag: '新手友好');
 
+    const greeting = '大家好，我是新来的';
+    const welcome = '欢迎！';
     final guest = await _signUp(tester, 'guest$now', _otherServer);
     await joinFromDirectory(tester, name: hiking);
     await takeNickname(tester, nickname: '小本');
+    await writeMessage(tester, greeting);
+    await findMarks(tester, greeting, ['已发出']);
 
-    // The owner gives it a picture, which the guest sees further down.
+    // The owner answers, and gives the community a picture. The guest finds
+    // all of that further down.
     const green = Color(0xff3d7a4f);
     ownersFiles.picture = await plainPicture(tester, green);
     await _show(tester, owner, system: ownersFiles);
+    await findUnread(tester, name: hiking, count: 1);
     await enterCommunity(tester, name: hiking, mode: JoinMode.open);
+    await findMessage(tester, greeting, from: '小本');
+    await answerMessage(tester, to: greeting, text: welcome);
+    final plan = await mentionMember(tester, nickname: '小本', text: '周六一起去吗？');
     await findMember(tester, nickname: '小本');
     await changeCommunityPicture(tester);
 
@@ -102,6 +112,11 @@ void main() {
     guestsFiles.keepText(list, books);
     await _show(tester, guest, system: guestsFiles);
     await findCommunityPicture(tester, name: hiking, color: green);
+    await findUnread(tester, name: hiking, count: 2);
+    await enterCommunity(tester, name: hiking, mode: JoinMode.open);
+    await findAnswer(tester, to: greeting, text: welcome);
+    await findMention(tester, plan, nickname: '小本');
+    await _show(tester, guest, system: guestsFiles);
     await enterCommunity(tester, name: reading, mode: JoinMode.approval);
     await uploadGroupFile(tester, name: list);
 
@@ -120,6 +135,44 @@ void main() {
     await inviteByLink(tester, name: family);
     await _show(tester, guest);
     await acceptInvitation(tester, name: family, mode: JoinMode.invite);
+    const arrival = '我进来了';
+    await writeMessage(tester, arrival);
+
+    // What is sent there is encrypted: so is the picture of the owner, which
+    // the guest keeps, sends on to the first community, and reports.
+    const blue = Color(0xff2f5d8a);
+    ownersFiles.picture = await plainPicture(
+      tester,
+      blue,
+      width: 1200,
+      height: 900,
+    );
+    await _show(tester, owner, system: ownersFiles);
+    await enterCommunity(tester, name: family, mode: JoinMode.invite);
+    await findMessage(tester, arrival, from: nameless);
+    await sendPicture(tester);
+
+    await _show(tester, guest, system: guestsFiles);
+    await enterCommunity(tester, name: family, mode: JoinMode.invite);
+    await findPicture(tester, from: nameless, color: blue);
+    await keepPicture(tester);
+    final photo = await tester.runAsync(
+      () => PictureData.of(guestsFiles.photo!),
+    );
+    expect(photo!.size, const Size(1200, 900));
+    expect(photo.at(600, 450), isSameColorAs(blue, threshold: 0.03));
+    await forwardPicture(tester, community: hiking, channel: 'general');
+    await reportCommunity(
+      tester,
+      reason: ReportReason.harassment,
+      comment: '没有问过我就发了',
+      withPicture: true,
+      to: const [OperatorKind.ownServer, OperatorKind.communityServer],
+    );
+
+    await _show(tester, owner);
+    await enterCommunity(tester, name: hiking, mode: JoinMode.open);
+    await findPicture(tester, from: '小本', color: blue);
 
     // The guest asks the owner for a private chat with the account ID, first
     // with a note that was not finished, and then with the link.

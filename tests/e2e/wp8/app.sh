@@ -7,12 +7,14 @@
 #
 # Runs app/integration_test/two_people_test.dart on the device that Flutter
 # has for tests, which needs no screen: they sign up on hs1 and hs2 of the
-# development environment, meet in a community that anybody can join and that
-# gets a picture, one lets the other into a second one, where they share a
-# file, and invites them into a third one, they come to a private chat, and
-# report the chat and the first community. One reads the chat in a backup file,
-# deletes everything on the phone, and brings it back with that file. After
-# that tests/e2e/wp10/app_report.py looks at what the operators have got.
+# development environment, meet and write to each other in a community that
+# anybody can join and that gets a picture, one lets the other into a second
+# one, where they share a file, and invites them into a third one, where they
+# share a picture, which goes on to the first one, they come to a private chat,
+# and report that, the picture and the first community. One reads the chat in a
+# backup file, deletes everything on the phone, and brings it back with that
+# file. After that tests/e2e/wp10/app_report.py looks at what the operators
+# have got.
 #
 # Needs the environment (tools/dev/env.sh up), Flutter and the core library
 # for this machine (`cargo build -p usir-ffi` in core/, or USIR_FFI_LIBRARY).
