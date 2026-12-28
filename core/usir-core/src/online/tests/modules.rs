@@ -766,6 +766,24 @@ async fn everything_rests_before_the_system_suspends_the_app() {
     drop(held);
     bob.shows(Connection::Connected).await;
 
+    // The time that the system gives the app is up before those seconds are:
+    // nobody waits for them any more, also not who comes back.
+    bob.online.rest_at_once().await;
+    write().await.unwrap();
+    goes();
+    let mut rests_later = Box::pin(bob.online.rest_in_background());
+    assert!(rests_later.as_mut().now_or_never().is_none());
+    let ((), waited) = takes(&world, TENTH, bob.online.rest_at_once()).await;
+    assert!(waited < 3 * SECOND, "{waited:?}");
+    let mut written = write();
+    all_rest().await;
+    assert!(written.as_mut().now_or_never().is_none());
+    assert!(rests_later.as_mut().now_or_never().is_none());
+    comes_back();
+    rests_later.await;
+    written.await.unwrap();
+    bob.shows(Connection::Connected).await;
+
     // Without a login there is nothing to stop. One that comes meanwhile
     // waits.
     bob.account.log_out(true).await.unwrap();

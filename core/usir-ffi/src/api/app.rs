@@ -610,6 +610,13 @@ impl UsirApp {
         self.core.online.rest_in_background().await;
     }
 
+    /// The same as [`Self::rest_in_background`] without those seconds, for
+    /// when the system says that the app's time is nearly up and that one has
+    /// not answered yet. What is under way is cut short.
+    pub async fn rest_at_once(&self) {
+        self.core.online.rest_at_once().await;
+    }
+
     /// The device's network changed.
     #[frb(sync)]
     pub fn set_network(&self, network: NetworkKind) {
