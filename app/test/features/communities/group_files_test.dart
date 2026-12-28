@@ -7,6 +7,7 @@ library;
 import 'package:clock/clock.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:usir_app/core_api/generated/api/app.dart';
 import 'package:usir_app/core_api/generated/api/community.dart';
 import 'package:usir_app/core_api/generated/api/conversation.dart';
 import 'package:usir_app/core_api/generated/api/error.dart';
@@ -875,6 +876,48 @@ void main() {
     await settle(tester);
     expect(line('更早的文件'), findsNothing);
     expect(row('map'), findsOneWidget);
+  });
+
+  testWidgets('says what is not here where nobody is logged in any more', (
+    tester,
+  ) async {
+    void moveOn(MockUsirApp core) => core.phone.session.value =
+        const SessionState(phase: SessionPhase.readOnly, userId: me);
+    const elsewhere = OlderFiles.failed(error: MockErrors.noSession);
+    final now = withFiles([
+      fileOf('map', '北线路线图.pdf'),
+      fileOf(
+        'photo',
+        null,
+        content: imageOf('合影.jpg', state: const AttachmentState.remote()),
+      ),
+      fileOf('list', '装备清单.xlsx', state: const AttachmentState.local()),
+    ]);
+    now.communities.inside.olderFiles = elsewhere;
+    moveOn(now.core);
+    await open(tester, now.core);
+    expect(find.text('这台手机上没有这个文件'), findsOneWidget);
+    expect(find.text('这台手机上没有这张图片'), findsOneWidget);
+    expect(button('download'), findsNothing);
+    expect(button('open'), findsOneWidget);
+    final offers = await menuOf(tester, 'photo');
+    expect(offers, isNot(anyOf(contains('下载'), contains('看图片'))));
+    expect(find.text('更早的文件不在这台手机上'), findsOneWidget);
+    expect(key('files.older'), findsNothing);
+
+    final none = withFiles(const []);
+    none.communities.inside.olderFiles = elsewhere;
+    moveOn(none.core);
+    await open(tester, none.core);
+    expect(find.text('这台手机上没有群文件'), findsOneWidget);
+    expect(key('page.retry'), findsNothing);
+    // Something else is wrong.
+    none.communities.inside.olderFiles = const OlderFiles.failed(
+      error: MockErrors.archiveBusy,
+    );
+    await settle(tester);
+    expect(find.text('这台手机上没有群文件'), findsNothing);
+    expect(key('page.retry'), findsOneWidget);
   });
 
   testWidgets('says who can upload when the user cannot', (tester) async {

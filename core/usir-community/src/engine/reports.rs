@@ -12,7 +12,8 @@
 //! they have it, all of them get it again after an hour, after six and then
 //! every day, because one who changed phones in between never saw the copy
 //! for the old one. A week after it was sent this ends: a report that nobody
-//! confirmed is [`SentReportState::Unanswered`] then.
+//! confirmed is [`SentReportState::Unanswered`] then. Nothing goes out to
+//! those who ran a community that is dissolved.
 //!
 //! Before every sending the engine checks who the recipient is, as before an
 //! invitation into an encrypted community ([`Engine::checked_key`]), also in
@@ -52,7 +53,8 @@
 //!
 //! Who runs a community and who is in it may have changed while the app was
 //! off. After a start both kinds wait until the engine has read the
-//! community again.
+//! community again: for one that goes out from the server, which it asks
+//! each minute until it has answered.
 
 use futures::StreamExt;
 use futures::stream;
@@ -179,6 +181,9 @@ pub(super) struct Reports {
     sent: BTreeMap<SentKey, Outgoing>,
     /// Those that came in.
     received: BTreeMap<ReceivedKey, Incoming>,
+    /// Those of which the archive could not take what changed, for the next
+    /// call to write and to tell ([`Engine::finish`]).
+    unsaved: BTreeSet<Key>,
 }
 
 /// The community and the ID of a report that the account sent.
@@ -483,9 +488,12 @@ fn runs(f: &Followed, user: &UserId) -> bool {
 
 /// Whom a report of `reported` in the community of `f` is for: the owner,
 /// then the admins, without the account itself and whoever is reported. The
-/// owner too can be reported.
+/// owner too can be reported. Nobody runs a community that is over.
 fn recipients(f: &Followed, me: &UserId, reported: Option<&UserId>) -> Vec<UserId> {
     let space = &f.space;
+    if space.dissolved.is_some() {
+        return Vec::new();
+    }
     let owner = space.settings.as_ref().map(|settings| &settings.owner);
     let admins = space.admins.iter().filter(|admin| Some(*admin) != owner);
     // Somebody of whom this device has not read whether they are in may be.
@@ -547,6 +555,7 @@ impl Reports {
         Ok(Self {
             sent: sent.collect(),
             received: received.collect(),
+            unsaved: BTreeSet::new(),
         })
     }
 
@@ -617,6 +626,12 @@ impl Reports {
     pub(super) fn forget(&mut self, space: &RoomId) {
         self.sent.retain(|(of, _), _| of != space);
         self.received.retain(|(of, _, _), _| of != space);
+        self.unsaved.retain(|key| key.space() != space);
+    }
+
+    /// Whether the archive has them as they are now.
+    pub(super) fn are_saved(&self) -> bool {
+        self.unsaved.is_empty()
     }
 
     /// The user confirmed who `user` is: what they have not got yet is due.
@@ -792,8 +807,10 @@ impl Engine {
             };
             let mut out = Outgoing::new(report, to.clone(), now.saturating_add(LEASE));
             let to = if waits {
-                // The first time, too, is for whoever runs it by then.
+                // The first time, too, is for whoever runs it by then: the
+                // server is asked once more.
                 out.rounds = 0;
+                Self::retry_later(&mut inner, now);
                 Vec::new()
             } else {
                 to
@@ -828,7 +845,10 @@ impl Engine {
             self.load_from_server(space).await
         };
         // Whoever reports something is waiting for this.
-        let _ = timeout(self.clock.as_ref(), ASKED_WITHIN, read).await;
+        if let Ok(Ok(())) = timeout(self.clock.as_ref(), ASKED_WITHIN, read).await {
+            // The next call stores what is new, and tells of it.
+            self.lock().unsaved.insert(space.clone());
+        }
     }
 
     /// The reports that the account sent in one community, the latest first,
@@ -1140,9 +1160,9 @@ impl Engine {
     }
 
     /// Checks the reports `keys` that `reporter` sent, takes those it can
-    /// and confirms them. Gives the communities that have a new one. Fails
-    /// when the login is over or the archive does.
-    async fn check_reports_of(&self, reporter: &UserId, keys: &[ReceivedKey]) -> Result<Vec<RoomId>> {
+    /// and confirms them. The communities that have a new one go into
+    /// `taken`. Fails when the login is over or the archive does.
+    async fn check_reports_of(&self, reporter: &UserId, keys: &[ReceivedKey], taken: &mut Vec<RoomId>) -> Result<()> {
         let who: Result<_> = async {
             // Nothing for the user to confirm: the reporter's app sends it
             // again, and by then they may know them.
@@ -1152,10 +1172,9 @@ impl Engine {
             Ok((devices, master_key))
         }
         .await;
-        let mut taken = Vec::new();
         for key in keys {
             let settled = match &who {
-                Ok((devices, master_key)) => self.check_report(key, devices, master_key, &mut taken).await,
+                Ok((devices, master_key)) => self.check_report(key, devices, master_key, taken).await,
                 Err(error) => Err(error.clone()),
             };
             let (settled, over) = match settled {
@@ -1169,7 +1188,7 @@ impl Engine {
                 return Err(error);
             }
         }
-        Ok(taken)
+        Ok(())
     }
 
     /// Checks one report, whose reporter has `devices`, of which those that
@@ -1292,8 +1311,9 @@ impl Engine {
 
     // -- both -----------------------------------------------------------------
 
-    /// Does what is due for the reports: see the module.
-    pub(super) async fn see_to_reports(&self, now: Timestamp) -> Result<Vec<Update>> {
+    /// Does what is due for the reports: see the module. What changed goes
+    /// into `updates`, also when something fails.
+    pub(super) async fn see_to_reports(&self, now: Timestamp, updates: &mut Vec<Update>) -> Result<()> {
         let (tidied, due, came_in) = {
             let mut inner = self.lock();
             let inner = &mut *inner;
@@ -1310,17 +1330,21 @@ impl Engine {
             (tidied, due, came_in)
         };
         let mut changed: BTreeSet<RoomId> = tidied.iter().map(|key| key.space().clone()).collect();
-        self.persist_reports(tidied).await?;
         changed.extend(due.values().flatten().map(|(space, _)| space.clone()));
-        let checks = stream::iter(came_in);
-        let checks = checks.map(|(reporter, keys)| async move { self.check_reports_of(&reporter, &keys).await });
-        let checks = checks.buffer_unordered(AT_ONCE).collect::<Vec<Result<Vec<RoomId>>>>();
-        let (checked, sent) = futures::join!(checks, self.send_reports(due));
-        for taken in checked {
-            changed.extend(taken?);
+        let mut done = self.persist_reports(tidied).await;
+        let checks = stream::iter(came_in).map(|(reporter, keys)| async move {
+            let mut taken = Vec::new();
+            let checked = self.check_reports_of(&reporter, &keys, &mut taken).await;
+            (checked, taken)
+        });
+        let checks = checks.buffer_unordered(AT_ONCE).collect::<Vec<_>>();
+        let (checks, sent) = futures::join!(checks, self.send_reports(due));
+        for (checked, taken) in checks {
+            changed.extend(taken);
+            done = done.and(checked);
         }
-        sent?;
-        Ok(changed.into_iter().map(Update::Reports).collect())
+        updates.extend(changed.into_iter().map(Update::Reports));
+        done.and(sent)
     }
 
     /// Reads the reports back from the archive.
@@ -1331,11 +1355,31 @@ impl Engine {
     }
 
     /// Writes these reports into the archive as they are now, or takes them
-    /// out when they are gone. Those whom one names keep their names there:
-    /// they may be out of the community before anybody looks into it.
+    /// out when they are gone.
     async fn persist_reports(&self, keys: impl IntoIterator<Item = Key>) -> Result<()> {
         let keys: Vec<Key> = keys.into_iter().collect();
-        for key in &keys {
+        let written = self.write_reports(&keys).await;
+        if written.is_err() {
+            self.lock().reports.unsaved.extend(keys);
+        }
+        written
+    }
+
+    /// Writes what the archive did not take before, and tells of it.
+    pub(super) async fn write_unsaved_reports(&self, untold: &mut Vec<Update>) -> Result<()> {
+        let unsaved = std::mem::take(&mut self.lock().reports.unsaved);
+        untold.extend(unsaved.iter().map(|key| Update::Reports(key.space().clone())));
+        self.persist_reports(unsaved).await
+    }
+
+    /// See [`Self::persist_reports`]. Those whom a report names keep their
+    /// names in the archive: they may be out of the community before anybody
+    /// looks into it.
+    async fn write_reports(&self, keys: &[Key]) -> Result<()> {
+        if keys.is_empty() {
+            return Ok(());
+        }
+        for key in keys {
             let people = self.lock().reports.named_in(key);
             self.keep_people(key.space(), &people).await?;
         }
@@ -1343,18 +1387,16 @@ impl Engine {
         let _turn = self.report_writes.lock().await;
         let mutations: Vec<Mutation> = {
             let inner = self.lock();
-            let records = keys.into_iter().map(|key| {
+            let records = keys.iter().map(|key| {
                 Ok(Mutation::SetRecord {
                     module: ARCHIVE_MODULE.to_owned(),
                     key: key.record(),
-                    value: inner.reports.bytes(&key)?,
+                    value: inner.reports.bytes(key)?,
                 })
             });
             records.collect::<Result<_>>()?
         };
-        if !mutations.is_empty() {
-            self.archive.commit(mutations).await?;
-        }
+        self.archive.commit(mutations).await?;
         Ok(())
     }
 }

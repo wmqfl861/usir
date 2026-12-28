@@ -14,6 +14,7 @@ import 'conversation_host.dart';
 import 'l10n/conversation_localizations.dart';
 import 'message_files.dart';
 import 'message_menu.dart';
+import 'message_texts.dart';
 import 'outside.dart';
 import 'thumbnail.dart';
 import 'whole_image.dart';
@@ -84,7 +85,7 @@ class _MessageImagePageState extends State<MessageImagePage> {
 
   void _goOn() {
     if (_message.content case MessageContent_Image(:final file)) {
-      switch (stateHere(_message, file)) {
+      switch (stateHere(_message, file, widget.host.source)) {
         case AttachmentState_Remote() || AttachmentState_Failed():
           // Opening the page asks for it, once.
           if (!_asked) _fetch();
@@ -163,7 +164,7 @@ class _MessageImagePageState extends State<MessageImagePage> {
         builder: (context) => switch (_message.content) {
           MessageContent_Image(:final file) => _shown(
             context,
-            stateHere(_message, file),
+            stateHere(_message, file, widget.host.source),
           ),
           _ => PagePlaceholder(
             icon: Icons.hide_image_outlined,
@@ -266,9 +267,7 @@ class _MessageImagePageState extends State<MessageImagePage> {
     }
     return switch (state) {
       AttachmentState_Gone() => NoticeCard(
-        text: widget.host.inArchive
-            ? texts.conversationArchiveOnlySmall
-            : texts.conversationImageGone,
+        text: onlySmallText(context, _message.content, widget.host.source),
       ),
       AttachmentState_Paused() => NoticeCard(text: texts.conversationPaused),
       _ => const SizedBox.shrink(),

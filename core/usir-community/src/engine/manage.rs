@@ -17,12 +17,12 @@
 
 use futures::channel::oneshot;
 use serde_json::{Map, Value, json};
-use usir_types::JoinMode;
 use usir_types::error_codes::{
     USIR_COMMUNITY_INVALID_MUTE_TARGET, USIR_COMMUNITY_INVALID_STATE, USIR_COMMUNITY_LIMIT_EXCEEDED,
     USIR_COMMUNITY_UNSUPPORTED_CHANGE,
 };
 use usir_types::matrix::StateEvent;
+use usir_types::{JoinMode, MediaUri};
 
 use super::pictures::AVATAR;
 use super::*;
@@ -306,6 +306,21 @@ impl Engine {
             self.write(draft).await?;
         }
         Ok(())
+    }
+
+    /// Takes the picture `uri`, whose file is gone, away from the community,
+    /// unless it has another one by now. The server refuses that when the
+    /// account may not do it any more, and then nothing is left to do.
+    pub(super) async fn take_picture_down(&self, space: &RoomId, uri: &MediaUri) -> Result<()> {
+        let shown = self.content(space, AVATAR, "").await?.unwrap_or_default();
+        if shown.get("url") != Some(&json!(uri)) {
+            return Ok(());
+        }
+        let draft = self.draft(space, &Change::Avatar(None)).await?;
+        match self.write(draft).await {
+            Err(e) if e.kind.is_retryable() => Err(e),
+            _ => Ok(()),
+        }
     }
 
     /// The state events that bring `change` about, in order; none if the

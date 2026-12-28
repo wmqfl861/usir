@@ -99,7 +99,8 @@
 //!   contact's phone and what the servers show do not fit together. The app
 //!   warns: a server, or somebody else, may be posing as the contact. It
 //!   also says to try once more with the contact's phone online: where only
-//!   the contact's proof was lost, its app publishes it again then.
+//!   the contact's proof was lost, its app publishes it again then. The phone
+//!   remembers what was scanned ([`ContactIdentity::not_as_scanned`]).
 //! - `USIR_MATRIX_KEY_ROTATION_UNDER_WAY` (`Unavailable`): not while the key
 //!   is being replaced ([`KeyReplacement::UnderWay`]).
 //!
@@ -496,6 +497,14 @@ pub struct ContactIdentity {
     /// settles it. Always `false` from [`SecurityApi::confirm_contact`],
     /// which gets no link.
     pub link_mismatch: bool,
+    /// The user scanned the code on the contact's phone, and it is of another
+    /// identity than the one that the servers show. The app warns, whatever
+    /// `state` is: a server, or somebody else, may be posing as the contact,
+    /// or it was an old code. This goes along with a backup, and stays until
+    /// a scan fits, the user confirms the contact all the same, or the
+    /// servers show what the user scanned. Never together with
+    /// `verified_in_person`.
+    pub not_as_scanned: bool,
     /// What the user was shown, opaque, for
     /// [`SecurityApi::confirm_contact`]; `None` when there is nothing to
     /// confirm.
@@ -517,10 +526,11 @@ pub enum ContactIdentityState {
     /// encrypted to it. There is nothing to confirm; it does so when the
     /// contact logs in.
     NotSetUp,
-    /// Another identity than the one this phone knows. The app says what
-    /// changed and advises to ask the contact in person or by phone, not in
-    /// this chat, where the answer comes from whoever has the new identity.
-    /// It calls [`SecurityApi::confirm_contact`] when the user goes ahead.
+    /// Another identity than the one this phone knows, or than the user
+    /// scanned. The app says what changed and advises to ask the contact in
+    /// person or by phone, not in this chat, where the answer comes from
+    /// whoever has the new identity. It calls
+    /// [`SecurityApi::confirm_contact`] when the user goes ahead.
     Changed {
         /// What changed.
         change: IdentityChange,
@@ -600,6 +610,10 @@ pub enum IdentityChange {
         /// key there, which would not show here.
         rechecked: bool,
     },
+    /// Nothing: this phone knows the identity, or sees it for the first time.
+    /// But it is not the one that the user scanned
+    /// ([`ContactIdentity::not_as_scanned`]), which says it all.
+    NotAsScanned,
 }
 
 /// The new key of a key identity while the user makes a backup of it: for a

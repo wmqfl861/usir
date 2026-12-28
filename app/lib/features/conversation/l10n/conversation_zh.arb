@@ -44,6 +44,14 @@
   "@conversationArchiveStart": {
     "description": "Above the first message of a conversation in a backup file."
   },
+  "conversationPhoneStart": "更早的消息不在这台手机上",
+  "@conversationPhoneStart": {
+    "description": "Above the first message of a channel on a phone that is not logged in any more: nothing comes to it."
+  },
+  "conversationPhoneEmpty": "这台手机上没有这里的消息",
+  "@conversationPhoneEmpty": {
+    "description": "In place of the messages of a channel on a phone that is not logged in any more, when it has none."
+  },
   "conversationOlderFailed": "没有取到更早的消息，点这里再试",
   "@conversationOlderFailed": {
     "description": "Above the oldest message that is loaded; a tap tries again."
@@ -59,6 +67,14 @@
   "conversationGapFailed": "这里有一段消息没有取到，点这里再试",
   "@conversationGapFailed": {
     "description": "A line where messages are missing after fetching them failed; a tap tries again."
+  },
+  "conversationPhoneGap": "这里有一段消息不在这台手机上",
+  "@conversationPhoneGap": {
+    "description": "A line where messages are missing on a phone that is not logged in any more: nothing comes to it."
+  },
+  "conversationArchiveGap": "这里有一段消息，备份文件里没有",
+  "@conversationArchiveGap": {
+    "description": "A line where messages are missing in a conversation of a backup file."
   },
   "conversationChatStarted": "私聊已经建立，可以互相发消息了",
   "@conversationChatStarted": {
@@ -589,6 +605,22 @@
   "conversationArchiveOnlySmall": "备份文件里只有这张小图",
   "@conversationArchiveOnlySmall": {
     "description": "Below the small version of an image, on the page that is there to show all of it."
+  },
+  "conversationPhoneNoImage": "这台手机上没有这张图片",
+  "@conversationPhoneNoImage": {
+    "description": "In place of an image that did not come before the account moved on, or was logged out. Nothing comes to this phone any more."
+  },
+  "conversationPhoneNoVoice": "这台手机上没有这条语音",
+  "@conversationPhoneNoVoice": {
+    "description": "In place of a voice message, as conversationPhoneNoImage."
+  },
+  "conversationPhoneNoFile": "这台手机上没有这个文件",
+  "@conversationPhoneNoFile": {
+    "description": "In place of a file, as conversationPhoneNoImage."
+  },
+  "conversationPhoneOnlySmall": "这台手机上只有这张小图",
+  "@conversationPhoneOnlySmall": {
+    "description": "Below the small version of an image, on the page that is there to show all of it. Nothing comes to this phone any more."
   },
   "conversationFileTooLarge": "{limit, select, none{文件太大了。} other{文件太大了，最大只能 {limit}。}}",
   "@conversationFileTooLarge": {
@@ -1125,6 +1157,14 @@
   "conversationMessageGone": "找不到这条消息了",
   "@conversationMessageGone": {
     "description": "Shown for a moment after a tap on a quote."
+  },
+  "conversationPhoneNoMessage": "这条消息不在这台手机上",
+  "@conversationPhoneNoMessage": {
+    "description": "Shown for a moment after a tap on a quote, on a phone that is not logged in any more: nothing comes to it."
+  },
+  "conversationArchiveNoMessage": "备份文件里没有这条消息",
+  "@conversationArchiveNoMessage": {
+    "description": "Shown for a moment after a tap on a quote in a conversation of a backup file."
   },
   "conversationAdminsOnly": "只有群主和管理员能在这个频道发言",
   "@conversationAdminsOnly": {

@@ -265,7 +265,8 @@ pub(super) async fn private_keys(identity: &DeviceIdentity) -> PrivateKeys {
 
 /// The old phone of a key identity, with everything that a backup can have:
 /// a key backup, a record key, contacts, rows of every module and a room
-/// key.
+/// key. The contacts were verified in person, confirmed, only seen, and
+/// scanned with a code that did not fit.
 pub(super) async fn old_phone<'a>(setup: &Setup<'a, RealIdentityHarness>, seed: u64) -> (Old<'a>, Vec<UserId>) {
     let alice = setup.key_account(seed).await;
     let recovery = alice.identity.recovery_secret().await.unwrap();
@@ -279,9 +280,15 @@ pub(super) async fn old_phone<'a>(setup: &Setup<'a, RealIdentityHarness>, seed: 
     let check = alice.check(&carol.user_id()).await;
     alice.confirm(&check).await;
     alice.check(&dave.user_id()).await;
+    let erin = setup.regular_account("erin", seed + 4).await;
+    let another = ScannedIdentity {
+        master_key: setup.master_key("another"),
+        current_key: None,
+    };
+    does_not_fit(&alice, &erin.user_id(), &another).await;
     fill(&*alice.identity.archive).await;
     send(&alice).await;
-    let contacts = [&bob, &carol, &dave].map(Phone::user_id);
+    let contacts = [&bob, &carol, &dave, &erin].map(Phone::user_id);
     (alice, contacts.to_vec())
 }
 
@@ -350,7 +357,7 @@ fn a_key_identity_moves_to_a_new_phone() {
             let check = new.check_contact(contact).await.unwrap();
             assert_eq!(check, alice.check(contact).await);
         }
-        let [bob, carol, dave] = &contacts[..] else {
+        let [bob, carol, dave, erin] = &contacts[..] else {
             unreachable!()
         };
         assert!(new.check_contact(bob).await.unwrap().verified_in_person);
@@ -359,6 +366,7 @@ fn a_key_identity_moves_to_a_new_phone() {
             new.check_contact(dave).await.unwrap().verdict(),
             IdentityVerdict::NoObjection
         );
+        assert!(new.check_contact(erin).await.unwrap().not_as_scanned);
 
         // Once more, and on the phone that wrote it: nothing changes.
         for phone in [new, Arc::new(restarted(&alice.identity))] {
@@ -892,6 +900,15 @@ fn what_cannot_be_taken_is_counted() {
                 "cannot be read",
             ),
             (record("identity", &format!("in_person/{carol}"), "1"), "cannot be read"),
+            (record("identity", &format!("mismatch/{carol}"), "{}"), "cannot be read"),
+            (
+                record(
+                    "identity",
+                    &format!("mismatch/{carol}"),
+                    r#"{"master_key":"a","from":{"kind":"confirmed"}}"#,
+                ),
+                "not scanned",
+            ),
             (record("identity", "standing", r#"{"leaked":"all"}"#), "cannot be read"),
             (record("identity", &format!("check/{carol}"), "{}"), "not carried"),
             (record("identity", "declaration", "{}"), "not carried"),

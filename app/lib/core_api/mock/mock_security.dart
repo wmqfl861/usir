@@ -1155,6 +1155,10 @@ class MockSecurityApi with MockOpaque implements SecurityApi {
   /// [MockUsirApp] lets the private chats with it go on.
   void Function(String userId)? onTrusted;
 
+  /// Takes every account whose QR code did not fit when the user scanned it
+  /// in person; [MockUsirApp] lets the private chats with it wait.
+  void Function(String userId)? onDoubted;
+
   /// The new key that waits.
   MockNewKey? replacementKey;
 
@@ -1207,7 +1211,6 @@ class MockSecurityApi with MockOpaque implements SecurityApi {
   /// [LinkEntry.inPersonScan].
   void verifyInPerson(String userId) {
     phone.throwServerError();
-    if (impostors.contains(userId)) throw MockSecurityErrors.inPersonMismatch;
     const newer = ContactIdentityState.warning(
       reason: WarningReason.updateNeeded,
     );
@@ -1222,22 +1225,38 @@ class MockSecurityApi with MockOpaque implements SecurityApi {
       userId: userId,
       kind: AccountKind.regular,
       state: const ContactIdentityState.fine(),
-      verifiedInPerson: true,
+      verifiedInPerson: false,
       linkMismatch: false,
+      notAsScanned: false,
     );
+    if (impostors.contains(userId)) {
+      _doubt(userId);
+      throw MockSecurityErrors.inPersonMismatch;
+    }
     _trust(userId, inPerson: true);
   }
 
   /// Nothing is wrong any more with the account [userId], whatever the app
   /// asks for it by.
   void _trust(String userId, {required bool inPerson}) {
-    contacts.updateAll(
-      (contact, known) => userId == (accounts[contact] ?? known.userId)
-          ? _fine(known, inPerson: inPerson)
-          : known,
-    );
+    _updateAccount(userId, (known) => _fine(known, inPerson: inPerson));
     onTrusted?.call(userId);
   }
+
+  /// The phone remembers that the user scanned another identity than the
+  /// servers show of the account [userId].
+  void _doubt(String userId) {
+    _updateAccount(userId, _doubted);
+    onDoubted?.call(userId);
+  }
+
+  void _updateAccount(
+    String userId,
+    ContactIdentity Function(ContactIdentity known) update,
+  ) => contacts.updateAll(
+    (contact, known) =>
+        userId == (accounts[contact] ?? known.userId) ? update(known) : known,
+  );
 
   static ContactIdentity _fine(
     ContactIdentity known, {
@@ -1248,7 +1267,32 @@ class MockSecurityApi with MockOpaque implements SecurityApi {
     state: const ContactIdentityState.fine(),
     verifiedInPerson: inPerson,
     linkMismatch: false,
+    notAsScanned: false,
   );
+
+  static ContactIdentity _doubted(ContactIdentity known) {
+    // Where something else is wrong, the state goes on saying that.
+    final (state, shown) = switch (known.state) {
+      ContactIdentityState_Fine() || ContactIdentityState_Unconfirmed() => (
+        ContactIdentityState.changed(
+          change: const IdentityChange.notAsScanned(),
+          wasVerifiedInPerson: known.verifiedInPerson,
+        ),
+        known.shown ?? 'mock-shown-identity',
+      ),
+      final other => (other, known.shown),
+    };
+    return ContactIdentity(
+      userId: known.userId,
+      kind: known.kind,
+      state: state,
+      verifiedInPerson: false,
+      linkMismatch: false,
+      notAsScanned: true,
+      shown: shown,
+      detail: known.detail,
+    );
+  }
 
   @override
   Stream<SecurityState> securityState() => phone.security.stream();
@@ -1513,6 +1557,7 @@ class MockSecurityApi with MockOpaque implements SecurityApi {
         state: known.state,
         verifiedInPerson: known.verifiedInPerson,
         linkMismatch: mismatchedLinks.contains(link),
+        notAsScanned: known.notAsScanned,
         shown: known.shown,
         detail: known.detail,
       );

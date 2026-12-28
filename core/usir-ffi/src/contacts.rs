@@ -193,6 +193,7 @@ fn describe(contact: &Contact, check: &IdentityCheck, registered: &Registered, i
         state,
         verified_in_person: check.verified_in_person,
         link_mismatch: false,
+        not_as_scanned: check.not_as_scanned,
         shown: shown.map(|shown| Shown::from(shown).to_text()),
         detail: check.key_identity.as_ref().and_then(detail),
     }
@@ -253,6 +254,13 @@ fn warning(check: &IdentityCheck) -> WarningReason {
 }
 
 fn change(check: &IdentityCheck) -> IdentityChange {
+    let but_for_the_scan = IdentityCheck {
+        not_as_scanned: false,
+        ..check.clone()
+    };
+    if but_for_the_scan.verdict() == IdentityVerdict::NoObjection {
+        return IdentityChange::NotAsScanned;
+    }
     let key_identity = check.key_identity.as_ref();
     match key_identity.map(|key| (&key.accounts, &key.declaration)) {
         // Whether it has replaced its key as well, the user asks it anyway.

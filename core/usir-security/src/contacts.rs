@@ -88,16 +88,6 @@ impl Source {
         Self::Record { updated_ts }.counts_for_more_than(self)
     }
 
-    /// What came from here is accepted once more, `from` there: confirming
-    /// takes nothing from what was verified in person.
-    fn accepted_again(self, from: Self) -> Self {
-        match from {
-            _ if !self.is_in_person() => from,
-            Self::Confirmed | Self::InPerson => Self::InPerson,
-            Self::FirstSight | Self::Record { .. } | Self::Backup { .. } => self,
-        }
-    }
-
     fn is_in_person(self) -> bool {
         matches!(self, Self::InPerson | Self::Backup { in_person: true, .. })
     }
@@ -121,7 +111,8 @@ impl Source {
         rank(self) > rank(other)
     }
 
-    /// Where something came from that came from here and from `other` alike.
+    /// Where something came from that came from here and from `other` alike:
+    /// confirming takes nothing from what was verified in person.
     fn and(self, other: Self) -> Self {
         let (more, less) = if other.counts_for_more_than(self) {
             (other, self)
@@ -339,7 +330,7 @@ impl RootMemory {
 
     fn set_account(&mut self, user: &UserId, master_key: &MasterKey, ts: i64, from: Source) {
         let known = self.account(user).filter(|account| account.master_key == *master_key);
-        let from = known.map_or(from, |account| account.from.accepted_again(from));
+        let from = known.map_or(from, |account| account.from.and(from));
         self.accounts.retain(|account| account.user != *user);
         if self.accounts.len() >= MAX_ACCOUNTS {
             self.accounts.remove(0);
@@ -356,7 +347,7 @@ impl RootMemory {
     /// still extends it.
     fn accept(&mut self, chain: &[IdentityPublicKey], from: Source) {
         let chain_from = if self.chain.compare(chain) == ChainComparison::Same {
-            self.chain_from.accepted_again(from)
+            self.chain_from.and(from)
         } else {
             from
         };
@@ -564,6 +555,45 @@ impl Scan {
     }
 }
 
+/// What the user scanned last on the contact's own phone, when that was not
+/// what the account showed: some server puts in another identity, or the code
+/// was not the present one. Kept until a scan fits, the user confirms what the
+/// account shows, or the account shows this.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Mismatch {
+    master_key: MasterKey,
+    /// The current key, of a key identity.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    key: Option<IdentityPublicKey>,
+    /// Scanned here, or on the phone that wrote a backup.
+    from: Source,
+}
+
+impl Mismatch {
+    /// Whether the account shows what was scanned. `None` for a key identity
+    /// that uses the master key scanned while its declaration is missing or
+    /// fails: that speaks for itself, and says nothing about the current key.
+    fn fits(&self, fetched: &Fetched) -> Option<bool> {
+        if fetched.master_key.as_ref() != Some(&self.master_key) {
+            return Some(false);
+        }
+        let Some(key) = &self.key else { return Some(true) };
+        fetched.valid().map(|(chain, _, _)| chain.last() == Some(key))
+    }
+
+    /// The same for the device that takes it over from a backup written at
+    /// `created_ts`, where it was scanned of `user`. `None` when no device
+    /// remembers such a thing.
+    pub(crate) fn taken_over(mut self, user: &UserId, created_ts: i64) -> Option<Self> {
+        let sound = match &self.key {
+            Some(key) => root_id(user).is_some() && key_bytes(key).is_some(),
+            None => root_id(user).is_none(),
+        };
+        self.from = self.from.taken_over(created_ts);
+        (sound && self.from.is_in_person()).then_some(self)
+    }
+}
+
 /// The master key that the user accepted last for an account that is no key
 /// identity.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -591,6 +621,7 @@ pub(crate) struct Memory {
     /// For the account of a contact that is no key identity.
     pub(crate) accepted: BTreeMap<UserId, Accepted>,
     pub(crate) in_person: BTreeMap<UserId, MasterKey>,
+    pub(crate) mismatch: BTreeMap<UserId, Mismatch>,
     /// The last check of each account. A backup has none.
     pub(crate) last: BTreeMap<UserId, Checked>,
 }
@@ -601,6 +632,14 @@ impl Memory {
     /// same backup once more changes nothing.
     pub(crate) fn join(&self, backup: Self, signer: Option<&Signer>) -> (Self, Vec<IdentityEvent>) {
         let mut memory = self.clone();
+        for (user, theirs) in &backup.mismatch {
+            // It asks the user once more than it has to, when they have gone
+            // on elsewhere in spite of it. Nothing tells which was later.
+            let is_later = |mine: &Mismatch| theirs.from.counts_for_more_than(mine.from);
+            if !self.is_decided_here(user) && memory.mismatch.get(user).is_none_or(is_later) {
+                memory.mismatch.insert(user.clone(), theirs.clone());
+            }
+        }
         (memory.root, memory.scan) = match (memory.root, memory.scan, backup.root, backup.scan) {
             (None, None, root, scan) => (root, scan),
             // The user scanned it on this device: that says more.
@@ -626,7 +665,10 @@ impl Memory {
                 .last
                 .get(&user)
                 .is_none_or(|last| last.fetched.master_key.as_ref() == Some(&master_key));
-            if uses_it && memory.accepted_master_key(&user) == Some(&master_key) {
+            // Nor does it without the scan that did not fit there afterwards.
+            let since = backup.mismatch.get(&user);
+            let is_whole = since.is_none() || since == memory.mismatch.get(&user);
+            if uses_it && is_whole && memory.accepted_master_key(&user) == Some(&master_key) {
                 memory.in_person.entry(user).or_insert(master_key);
             }
         }
@@ -642,6 +684,16 @@ impl Memory {
             }
         }
         (memory, events)
+    }
+
+    /// Whether the user confirmed `user` on this device, or verified it in
+    /// person.
+    fn is_decided_here(&self, user: &UserId) -> bool {
+        let from = match &self.root {
+            Some(root) => root.account(user).map(|account| account.from),
+            None => self.accepted.get(user).map(|accepted| accepted.from),
+        };
+        self.scan.is_some() || matches!(from, Some(Source::Confirmed | Source::InPerson))
     }
 
     /// The master key that counts as accepted for `user`.
@@ -660,6 +712,7 @@ impl Memory {
             scan: self.scan.clone(),
             in_person: self.in_person.get(&user).cloned(),
             accepted: self.accepted.get(&user).cloned(),
+            mismatch: self.mismatch.get(&user).cloned(),
             last: self.last.get(&user).cloned(),
             signer: signer.cloned(),
             user,
@@ -789,6 +842,8 @@ pub(crate) struct Contact {
     /// For an account that is no key identity, what the user accepted last,
     /// whatever the account uses now. For a key identity `root` holds it.
     pub(crate) accepted: Option<Accepted>,
+    /// What the user scanned after that and did not fit.
+    pub(crate) mismatch: Option<Mismatch>,
     pub(crate) last: Option<Checked>,
     /// Not remembered but so now: the identity whose user signatures count.
     pub(crate) signer: Option<Signer>,
@@ -803,6 +858,7 @@ impl Contact {
             scan: None,
             in_person: None,
             accepted: None,
+            mismatch: None,
             last: None,
             signer: None,
         }
@@ -894,7 +950,8 @@ impl Contact {
                 accounts,
             }
         });
-        let in_person = fetched.master_key.is_some() && self.in_person == fetched.master_key;
+        let not_as_scanned = self.mismatch.as_ref().and_then(|scanned| scanned.fits(fetched)) == Some(false);
+        let in_person = fetched.master_key.is_some() && self.in_person == fetched.master_key && !not_as_scanned;
         let signed = fetched.verified_by.is_some() && fetched.verified_by == self.signer;
         IdentityCheck {
             user_id: self.user.clone(),
@@ -904,6 +961,7 @@ impl Contact {
             verified_in_person: in_person,
             accepted: self.accepted.as_ref().map(|accepted| accepted.master_key.clone()),
             accepted_in_person: self.accepted_from().is_some_and(Source::is_in_person),
+            not_as_scanned,
             key_identity,
         }
     }
@@ -980,7 +1038,16 @@ impl Contact {
         if let Some(effect) = effect {
             self.apply(effect);
         }
-        let check = self.result(&fetched, declaration);
+        let mut check = self.result(&fetched, declaration.clone());
+        if check.verdict() == IdentityVerdict::NoObjection
+            && let Some(scanned) = self.mismatch.take_if(|scanned| scanned.fits(&fetched) == Some(true))
+        {
+            // What the user scanned is what the account shows now. From here
+            // on that is what they accepted: only to forget the scan would
+            // let a server show this once, and then go on as before.
+            self.accept(&fetched, scanned.from);
+            check = self.result(&fetched, declaration);
+        }
         let updating = fetched.names_another_key().then(|| {
             let before = self.last.as_ref().and_then(|last| last.updating);
             // The clock may have been set back since.
@@ -1076,78 +1143,95 @@ impl Contact {
             }
             IdentityVerdict::Changed | IdentityVerdict::NoObjection => {}
         }
-        if let Some((chain, bound, ts)) = fetched.valid() {
-            let mut memory = self
-                .root
-                .take()
-                .unwrap_or_else(|| RootMemory::new(KnownChain::Keys(chain.to_vec()), Source::Confirmed));
-            memory.accept(chain, Source::Confirmed);
-            memory.set_account(&self.user, bound, ts, Source::Confirmed);
-            self.root = Some(memory);
-            self.scan = None;
-        }
-        self.accept(&master_key, Source::Confirmed);
+        self.accept(&fetched, Source::Confirmed);
+        // To go on in spite of what they scanned is not to have verified it.
+        self.in_person.take_if(|_| check.not_as_scanned);
+        self.mismatch = None;
         Ok(self.confirmed(fetched, master_key, false))
     }
 
     /// The user scanned `scanned` on the contact's own phone. Right after
-    /// [`Contact::check`] with what was fetched for it.
-    pub(crate) fn verify_in_person(&mut self, scanned: &ScannedIdentity) -> Result<(IdentityCheck, IdentityEvent)> {
-        let mismatch = |message: &str| UsirError::new(ErrorKind::Conflict, codes::IN_PERSON_MISMATCH, message);
-        let last = self.last.as_ref().ok_or_else(|| UsirError::internal("no check"))?;
-        let fetched = last.fetched.clone();
-        let master_key = &scanned.master_key;
-        if fetched.master_key.as_ref() != Some(master_key) {
-            return Err(mismatch("the account uses another master key"));
+    /// [`Contact::check`] with what was fetched for it. What does not fit is
+    /// remembered, and the event says so when it speaks against the contact.
+    pub(crate) fn verify_in_person(
+        &mut self,
+        scanned: &ScannedIdentity,
+    ) -> (Result<IdentityCheck>, Option<IdentityEvent>) {
+        let Some(Checked { fetched, updating, .. }) = self.last.clone() else {
+            return (Err(UsirError::internal("no check")), None);
+        };
+        let ScannedIdentity {
+            master_key,
+            current_key,
+        } = scanned.clone();
+        if let Some(why) = self.does_not_fit(scanned, &fetched) {
+            self.mismatch = Some(Mismatch {
+                master_key,
+                key: current_key,
+                from: Source::InPerson,
+            });
+            let check = self.reread(&fetched);
+            let changed = self.keep_check(fetched, updating, &check);
+            let mismatch = UsirError::new(ErrorKind::Conflict, codes::IN_PERSON_MISMATCH, why);
+            return (Err(mismatch), changed);
         }
-        if let Some(current_key) = &scanned.current_key {
-            match (&fetched.declaration, fetched.valid()) {
-                (_, Some((chain, _, ts))) => {
-                    // Only the chain that ends with the key on the contact's
-                    // phone: whoever holds a retired key can sign another
-                    // one.
-                    if chain.last() != Some(current_key) {
-                        return Err(mismatch("the declaration ends with another key than the one scanned"));
-                    }
-                    let mut memory = self
-                        .root
-                        .take()
-                        .unwrap_or_else(|| RootMemory::new(KnownChain::Keys(chain.to_vec()), Source::InPerson));
-                    memory.accept(chain, Source::InPerson);
-                    memory.pending = None;
-                    memory.disputed = false;
-                    memory.set_account(&self.user, master_key, ts, Source::InPerson);
-                    self.root = Some(memory);
-                    self.scan = None;
-                }
-                // Nothing binds the master key and nothing is remembered:
-                // the master key is verified, and the current key is kept
-                // for the first declaration seen later.
-                (Declared::Missing, _) if self.root.is_none() => {
-                    self.scan = Some(Scan {
-                        key: current_key.clone(),
-                        master_key: master_key.clone(),
-                    });
-                }
-                (Declared::Missing, _) => {
-                    return Err(mismatch("the declaration is missing although the root ID is known"));
-                }
-                _ => return Err(mismatch("the declaration fails")),
+        self.accept(&fetched, Source::InPerson);
+        match (fetched.valid(), &mut self.root, current_key) {
+            (Some(_), Some(memory), _) => {
+                memory.pending = None;
+                memory.disputed = false;
             }
+            // Nothing binds the master key and nothing is remembered: the
+            // master key is verified, and the current key is kept for the
+            // first declaration seen later.
+            (None, _, Some(key)) => {
+                let master_key = master_key.clone();
+                self.scan = Some(Scan { key, master_key });
+            }
+            _ => {}
         }
         self.in_person = Some(master_key.clone());
-        self.accept(master_key, Source::InPerson);
-        Ok(self.confirmed(fetched, master_key.clone(), true))
+        self.mismatch = None;
+        let (check, confirmed) = self.confirmed(fetched, master_key, true);
+        (Ok(check), Some(confirmed))
     }
 
-    /// The user accepts `master_key` for an account that is no key identity:
-    /// for one, what is remembered for its root ID says so.
-    fn accept(&mut self, master_key: &MasterKey, from: Source) {
-        if account_kind(&self.user) != AccountKind::Key {
+    /// Why `scanned` is not what the account shows, if it is not.
+    fn does_not_fit(&self, scanned: &ScannedIdentity, fetched: &Fetched) -> Option<&'static str> {
+        if fetched.master_key.as_ref() != Some(&scanned.master_key) {
+            return Some("the account uses another master key");
+        }
+        let current_key = scanned.current_key.as_ref()?;
+        match (&fetched.declaration, fetched.valid()) {
+            // Only the chain that ends with the key on the contact's phone:
+            // whoever holds a retired key can sign another one.
+            (_, Some((chain, _, _))) if chain.last() != Some(current_key) => {
+                Some("the declaration ends with another key than the one scanned")
+            }
+            (_, Some(_)) => None,
+            (Declared::Missing, None) if self.root.is_none() => None,
+            (Declared::Missing, None) => Some("the declaration is missing although the root ID is known"),
+            (_, None) => Some("the declaration fails"),
+        }
+    }
+
+    /// The user accepts what the account shows: the valid declaration of a
+    /// key identity, or the master key of any other account.
+    fn accept(&mut self, fetched: &Fetched, from: Source) {
+        if let Some((chain, bound, ts)) = fetched.valid() {
+            let new = || RootMemory::new(KnownChain::Keys(chain.to_vec()), from);
+            let mut memory = self.root.take().unwrap_or_else(new);
+            memory.accept(chain, from);
+            memory.set_account(&self.user, bound, ts, from);
+            self.root = Some(memory);
+            self.scan = None;
+        } else if account_kind(&self.user) != AccountKind::Key
+            && let Some(master_key) = &fetched.master_key
+        {
             let known = self.accepted.take().filter(|known| known.master_key == *master_key);
             self.accepted = Some(Accepted {
                 master_key: master_key.clone(),
-                from: known.map_or(from, |known| known.from.accepted_again(from)),
+                from: known.map_or(from, |known| known.from.and(from)),
             });
         }
     }
@@ -1245,9 +1329,9 @@ impl Contact {
 
 /// What a check says, to tell whether a later one says something else:
 /// another kind, master key, declaration, verdict, remembered chain or known
-/// accounts. A second look at the same valid declaration (`New`, then
-/// `Same`) and the verified flags do not count. Kept in the archive, so it
-/// names everything itself.
+/// accounts, or that it does not fit what was scanned. A second look at the
+/// same valid declaration (`New`, then `Same`) and the verified flags do not
+/// count. Kept in the archive, so it names everything itself.
 fn substance(check: &IdentityCheck) -> String {
     let verdict = match check.verdict() {
         IdentityVerdict::NoObjection => "no_objection",
@@ -1269,7 +1353,10 @@ fn substance(check: &IdentityCheck) -> String {
         };
         json!([declaration, k.remembered.as_ref().map(end), accounts])
     });
-    json!([check.kind, check.master_key, verdict, key_identity]).to_string()
+    let mut says = vec![json!(check.kind), json!(check.master_key), json!(verdict)];
+    says.push(json!(key_identity));
+    says.extend(check.not_as_scanned.then(|| json!("not_as_scanned")));
+    json!(says).to_string()
 }
 
 #[cfg(test)]

@@ -481,6 +481,38 @@ class MeasureLocalizationsEn extends MeasureLocalizations {
       'The results so far are deleted for good.';
 
   @override
+  String get measureIcon => 'Number on the icon';
+
+  @override
+  String get measureIconAbout =>
+      'Whether the icon on the home screen has a number when notifications come. Have a look, it takes less than a minute';
+
+  @override
+  String measureIconHow(int count) {
+    return 'Tap the button below: the app shows a notification, and asks the home screen for a $count on its icon. Go to the home screen, look at the icon of the app, then come back and choose what you have seen.';
+  }
+
+  @override
+  String get measureIconShow => 'Show a notification';
+
+  @override
+  String get measureIconSeen => 'What is on the icon';
+
+  @override
+  String measureIconNumber(int count) {
+    return 'The number $count';
+  }
+
+  @override
+  String get measureIconOther => 'Another number';
+
+  @override
+  String get measureIconDot => 'Only a dot';
+
+  @override
+  String get measureIconNothing => 'Nothing';
+
+  @override
   String measureMinutes(String min) {
     return '$min min';
   }

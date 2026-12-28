@@ -135,10 +135,18 @@ String? hiddenFileText(BuildContext context, MessageContent content) {
   };
 }
 
-/// What the user can do with [file] now, the next thing first. [people] says
-/// whether they can see who uploaded it.
-List<FileCommand> fileCommands(MessageView file, {required bool people}) {
-  final attachment = attachmentOf(file.content);
+/// What the user can do with [file] now, the next thing first. It comes from
+/// [source] where it is not here yet. [people] says whether they can see who
+/// uploaded it.
+List<FileCommand> fileCommands(
+  MessageView file, {
+  required ContentSource source,
+  required bool people,
+}) {
+  final state = switch (attachmentOf(file.content)) {
+    null => null,
+    final attachment => stateOf(file, attachment, source),
+  };
   final can = file.actions.contains;
   if (file.content is MessageContent_Recalled) return const [FileCommand.why];
   switch (file.sending) {
@@ -158,20 +166,18 @@ List<FileCommand> fileCommands(MessageView file, {required bool people}) {
         null:
   }
   return [
-    if (attachment != null)
-      ...switch (attachment.state) {
-        AttachmentState_Remote() ||
-        AttachmentState_Failed() => const [FileCommand.download],
-        AttachmentState_Transferring() ||
-        AttachmentState_Paused() => const [FileCommand.stopDownload],
-        AttachmentState_Local() => [
-          if (mayOpen(file)) FileCommand.open,
-          FileCommand.save,
-        ],
-        AttachmentState_Gone() => const <FileCommand>[],
-      },
-    if (file.content is MessageContent_Image &&
-        attachment?.state is! AttachmentState_Gone)
+    ...switch (state) {
+      AttachmentState_Remote() ||
+      AttachmentState_Failed() => const [FileCommand.download],
+      AttachmentState_Transferring() ||
+      AttachmentState_Paused() => const [FileCommand.stopDownload],
+      AttachmentState_Local() => [
+        if (mayOpen(file)) FileCommand.open,
+        FileCommand.save,
+      ],
+      AttachmentState_Gone() || null => const <FileCommand>[],
+    },
+    if (file.content is MessageContent_Image && state is! AttachmentState_Gone)
       FileCommand.look,
     if (mayForward(file)) FileCommand.forward,
     if (file.outgoing && file.deletedByOperator) FileCommand.why,
@@ -297,7 +303,7 @@ class FileRow extends StatelessWidget {
                         overflow: TextOverflow.ellipsis,
                         style: _small(context),
                       ),
-                      ?_state(context, attachment?.state),
+                      ?_state(context, attachment),
                     ],
                   ),
                 ),
@@ -327,7 +333,7 @@ class FileRow extends StatelessWidget {
   }
 
   /// How far it is on its way, or what is wrong with it.
-  Widget? _state(BuildContext context, AttachmentState? state) {
+  Widget? _state(BuildContext context, AttachmentInfo? attachment) {
     final texts = ConversationLocalizations.of(context);
     Widget text(String text, [Tone? tone]) =>
         Text(text, style: _small(context, tone));
@@ -340,6 +346,9 @@ class FileRow extends StatelessWidget {
     final sending = file.sending;
     final why = sending?.explanation(context, host.describe, hasFile: true);
     if (why != null) return text(why, sending?.tone);
+    final state = attachment == null
+        ? null
+        : stateOf(file, attachment, host.source);
     return switch (state) {
       AttachmentState_Transferring() => TransferValue(
         conversation: host.conversation,
@@ -356,7 +365,9 @@ class FileRow extends StatelessWidget {
       _ when file.deletedByOperator => text(
         CommunitiesLocalizations.of(context).communitiesFilesDeletedByOperator,
       ),
-      AttachmentState_Gone() => text(texts.conversationFileGone),
+      AttachmentState_Gone() => text(
+        goneText(context, file.content, host.source),
+      ),
       _ when file.unproven == UnprovenReason.oldBackup => text(
         CommunitiesLocalizations.of(context).communitiesFilesOldBackup,
       ),

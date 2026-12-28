@@ -170,6 +170,7 @@ void main() {
         state: ContactIdentityState.warning(reason: WarningReason.notRight),
         verifiedInPerson: false,
         linkMismatch: false,
+        notAsScanned: false,
       );
       // Opening the link does not verify anything.
       await core.openLink(
@@ -193,13 +194,18 @@ void main() {
           ),
         ),
       );
-      expect(contacts[chat]!.verifiedInPerson, isFalse);
+      for (final ref in [contact, chat]) {
+        final identity = await core.security().contactIdentity(contact: ref);
+        expect(identity.verifiedInPerson, isFalse);
+        expect(identity.notAsScanned, isTrue);
+      }
 
       core.securityApi.impostors.clear();
       await scan();
       for (final ref in [contact, chat]) {
         final identity = await core.security().contactIdentity(contact: ref);
         expect(identity.verifiedInPerson, isTrue);
+        expect(identity.notAsScanned, isFalse);
         expect(identity.state, const ContactIdentityState.fine());
       }
     });
@@ -223,6 +229,7 @@ void main() {
         ),
         verifiedInPerson: false,
         linkMismatch: false,
+        notAsScanned: false,
         shown: 'now',
       );
       const alice = '@alice:usir.test';
@@ -255,11 +262,17 @@ void main() {
       final contacts = core.securityApi.contacts;
       expect(contacts[bobHimself]!.state, const ContactIdentityState.fine());
 
-      await core.openLink(
+      Future<LinkTarget> scan() => core.openLink(
         link: 'usir://u#alice',
         entry: const LinkEntry.inPersonScan(),
       );
+      await scan();
       expect(alerts(), [0, 0]);
+
+      // And waits again after a scan that does not fit.
+      core.securityApi.impostors.add(alice);
+      await expectLater(scan(), throwsA(isA<UsirError>()));
+      expect(alerts(), [1, 0]);
     });
 
     test('the code of another account verifies nobody', () async {
@@ -271,6 +284,7 @@ void main() {
         state: const ContactIdentityState.fine(),
         verifiedInPerson: false,
         linkMismatch: false,
+        notAsScanned: false,
       );
       final security = core.securityApi
         ..contacts[chat] = of('@bob:usir.test')

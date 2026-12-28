@@ -465,6 +465,10 @@ struct Device {
     /// store it does not go back when the device is opened again, unlike
     /// [`Stand::followed`].
     joined_rooms: BTreeSet<RoomId>,
+    /// The rooms that it created or joined itself and no sync has spoken of
+    /// yet. Also one that it has left since: the real client notes that when
+    /// the server has answered, and the app can have been closed by then.
+    entered: BTreeSet<RoomId>,
     /// The rooms that its syncs showed its account out of, each with how much
     /// of the timeline the device has: up to the end of the membership. An
     /// invite or a knock takes the place of that. Also those that its server
@@ -1678,6 +1682,11 @@ impl Server {
         let lost = self.lost_rooms.iter().filter(|(of, _)| of == user);
         let unmentioned = lost.map(|(_, room)| room).chain(self.deleted_rooms.keys());
         let unmentioned: BTreeSet<RoomId> = unmentioned.cloned().collect();
+        let is_out = |(_, room): &(&RoomId, &Room)| {
+            let own = room.members.get(user);
+            own.is_none_or(|own| matches!(own, Membership::Leave | Membership::Ban))
+        };
+        let out: BTreeSet<RoomId> = self.rooms.iter().filter(is_out).map(|(id, _)| id.clone()).collect();
         let Some(device) = self.device_mut(me) else {
             return (Vec::new(), Vec::new());
         };
@@ -1833,6 +1842,11 @@ impl Server {
         items.extend(messages_again);
         items.append(&mut inbox);
         if let Some(device) = self.device_mut(me) {
+            // The first sync can leave out a room that the account left before
+            // it ([`Self::go_back`]), and no later one says a word of that.
+            let is_told = |room: &RoomId| left.iter().any(|(left, _)| left == room);
+            let is_silent = |room: &RoomId| unmentioned.contains(room) || out.contains(room) && !is_told(room);
+            device.entered.retain(is_silent);
             device.left_rooms.extend(left);
             device.left_rooms.retain(|room, _| !joined.contains(room));
             for item in &items {
@@ -1977,12 +1991,16 @@ impl Server {
             || asks_for_rooms && self.gone_from(&me.0, device).next().is_some()
     }
 
-    /// The rooms that the server has deleted or lost and `device` of `user`
-    /// still has the account in, with those whose end is told once more
-    /// because nobody stored it.
+    /// The rooms that the server has deleted or lost, or does not speak of
+    /// any more, and `device` of `user` still has the account in, with those
+    /// whose end is told once more because nobody stored it.
     fn gone_from<'a>(&'a self, user: &'a UserId, device: &'a Device) -> impl Iterator<Item = &'a RoomId> {
-        let rooms = device.joined_rooms.union(&device.stand.followed);
-        rooms.filter(|room| self.deleted_rooms.contains_key(room) || self.not_lost(room, user).is_err())
+        let rooms = [&device.joined_rooms, &device.stand.followed, &device.entered];
+        let rooms: BTreeSet<&RoomId> = rooms.into_iter().flatten().collect();
+        rooms.into_iter().filter(|room| {
+            let is_out = || device.entered.contains(*room) && !self.has_membership(room, user, Membership::Join);
+            self.deleted_rooms.contains_key(*room) || self.not_lost(room, user).is_err() || is_out()
+        })
     }
 
     /// Tells `me` of [these rooms](Self::gone_from). From now on it has them as
@@ -2003,6 +2021,7 @@ impl Server {
         if let Some(device) = self.device_mut(me) {
             device.stand.followed.remove(room);
             device.joined_rooms.remove(room);
+            device.entered.remove(room);
         }
     }
 
@@ -2272,6 +2291,15 @@ impl Server {
             .and_then(|a| a.devices.get_mut(&device.1))
         {
             device.known_rooms.insert(room.clone());
+        }
+    }
+
+    /// The account came into `room` on `device`, which has it as joined from
+    /// now on, as the real client does.
+    fn enter_room(&mut self, room: &RoomId, device: &(UserId, DeviceId)) {
+        self.know_room(room, device);
+        if let Some(device) = self.device_mut(device) {
+            device.entered.insert(room.clone());
         }
     }
 
@@ -3591,7 +3619,7 @@ impl MatrixGateway for FakeMatrixClient {
         let mut server = self.server.lock();
         let (user, device) = self.in_good_standing(&server)?;
         let room_id = server.create_room(&user, Some(&device), request)?;
-        server.know_room(&room_id, &(user, device));
+        server.enter_room(&room_id, &(user, device));
         Ok(room_id)
     }
 
@@ -3662,7 +3690,7 @@ impl MatrixGateway for FakeMatrixClient {
                 server.take_key_bundle(room, &joiner)?;
                 server.set_membership(room, &me, &me, Membership::Join)?;
                 server.reload_members(room, &joiner);
-                server.know_room(room, &joiner);
+                server.enter_room(room, &joiner);
                 Ok(())
             }
             _ => Err(forbidden(format!("{me} is not invited to {room}"))),
@@ -3716,7 +3744,7 @@ impl MatrixGateway for FakeMatrixClient {
         }
         server.set_membership(room, &me, &me, Membership::Join)?;
         server.reload_members(room, &joiner);
-        server.know_room(room, &joiner);
+        server.enter_room(room, &joiner);
         Ok(())
     }
 

@@ -222,10 +222,9 @@ class OutsidePage extends StatelessWidget {
         again(texts.communitiesApplyAgain),
         deletes,
       ],
-      CommunityState_JoinUndone() => [
-        again(texts.communitiesTryAgain),
-        deletes,
-      ],
+      // Nobody tells the phone when a ban is lifted.
+      CommunityState_JoinUndone() ||
+      CommunityState_Banned() => [again(texts.communitiesTryAgain), deletes],
       CommunityState_Left() => [
         again(
           community.wasIn ? texts.communitiesJoinAgain : texts.communitiesJoin,
@@ -235,7 +234,7 @@ class OutsidePage extends StatelessWidget {
       // While a server blocks it, the page for joining says which one does.
       CommunityState_Removed() ||
       CommunityState_Blocked() => [again(texts.communitiesJoinAgain), deletes],
-      CommunityState_Banned() || CommunityState_Dissolved() => [deletes],
+      CommunityState_Dissolved() => [deletes],
       CommunityState_Member() => const [],
     };
   }

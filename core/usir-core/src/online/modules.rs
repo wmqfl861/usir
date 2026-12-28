@@ -23,6 +23,7 @@ use usir_p2p::MatrixSignaling;
 use usir_p2p::webrtc::{OwnRelay, WebRtcConnector};
 use usir_security::provider::{DeviceIdentity, SetUp};
 use usir_store::SqlArchive;
+use usir_types::archive::Mutation;
 use usir_types::clock::timeout;
 use usir_types::matrix::{DeviceTarget, SyncItem};
 use usir_types::server_api::ServerInfo;
@@ -134,14 +135,19 @@ impl Modules {
     }
 
     /// Deletes a community that the account is out of from this phone, with
-    /// the messages of its channels: all of it at once or, when that fails,
-    /// nothing. It fails as
+    /// the messages of its channels and the pictures that the phone has got
+    /// there: all of it at once or, when that fails, nothing. It fails as
     /// [`Engine::forget_community`](usir_community::Engine::forget_community)
     /// does.
     pub async fn forget_community(&self, space: &RoomId) -> Result<()> {
         let engine = self.communities.engine().await;
         let community = engine.forget_community(space).await?;
-        let forget = |changes| community.with(changes);
+        let forget = |mut changes: Vec<Mutation>| {
+            // Nobody can tell which of the copies are of pictures from there.
+            // The others come again when they are shown.
+            changes.push(Mutation::TrimCopies { bytes: 0 });
+            community.with(changes)
+        };
         let updates = self.channels.forget(space, forget).await?;
         self.communities.show(updates).await;
         Ok(())

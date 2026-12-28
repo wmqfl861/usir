@@ -237,3 +237,25 @@ async fn nobody_uploads_a_picture_that_they_may_not_show() {
     assert_eq!(refused.code, M_FORBIDDEN);
     assert_eq!(world.matrix.file_requests(), []);
 }
+
+/// Nobody can tell which of them the phone has got there, so all of them go
+/// with it. The app gets the others anew.
+#[tokio::test]
+async fn the_kept_pictures_go_with_a_community_that_the_user_deletes() {
+    let world = World::new();
+    let (alice, bob) = (App::of(&world, "alice").await, App::of(&world, "bob").await);
+    let id = alice.creates("读书会", JoinMode::Open).await;
+    bob.api.join_community(id.clone()).await.unwrap();
+    let (_dir, path) = chosen(PHOTO);
+    alice.opens(&id).await.change(picture(&path)).await.unwrap();
+    let uri = bob.sees(&id, |view| view.avatar.is_some()).await.avatar.unwrap();
+    let archive = bob.modules().await.archive;
+    let is_kept = async || archive.copied_file(&format!("picture/{uri}")).await.unwrap().is_some();
+    bob.gets_picture(&uri).await.unwrap();
+    bob.api.leave_community(id.clone()).await.unwrap();
+    assert!(is_kept().await);
+    bob.api.forget_community(id).await.unwrap();
+    assert!(!is_kept().await);
+    bob.gets_picture(&uri).await.unwrap();
+    assert_eq!(world.matrix.files_asked_for().len(), 2);
+}

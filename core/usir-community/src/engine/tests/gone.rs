@@ -80,6 +80,57 @@ async fn a_community_deleted_while_the_phone_was_off_shows_as_dissolved() {
     }
 }
 
+/// The app was closed right after joining, and what came next is all over by
+/// the time it opens again: no sync ever says a word about the community.
+#[tokio::test]
+async fn a_community_deleted_before_the_first_sync_shows_as_dissolved() {
+    for closed in [false, true] {
+        let c = Community::new("open").await;
+        let mut alice = c.member("alice").await;
+        alice.settle().await;
+        alice.engine.join(c.here()).await.unwrap();
+        for room in c.rooms.values().chain([&c.space]) {
+            c.server.delete_room(room).unwrap();
+        }
+        if closed {
+            alice = alice.restart(&c).await;
+            alice.engine.begin().await.unwrap();
+        }
+        assert_eq!(alice.view(&c).state, CommunityState::Member);
+        alice.comes_back(&c, ROOM_LIST_INTERVAL).await;
+        alice.engine.tick().await.unwrap();
+        let state = alice.view(&c).state;
+        assert_eq!(state, CommunityState::Dissolved { at: None }, "closed: {closed}");
+    }
+}
+
+/// On a new phone that has not had a sync yet the user came in and left again,
+/// and the app was closed before it heard back. For all that the phone knows
+/// their server has lost the community: it goes back into an open one, and
+/// shows that the user is out where it cannot.
+#[tokio::test]
+async fn a_community_left_before_the_first_sync_shows_as_it_is() {
+    for (mode, there, state) in [
+        ("open", Membership::Join, CommunityState::Member),
+        ("approval", Membership::Leave, CommunityState::Left),
+    ] {
+        let c = Community::new(mode).await;
+        let alice = c.member("alice").await;
+        if mode == "approval" {
+            c.invites(&alice.id).await;
+        }
+        alice.engine.join(c.here()).await.unwrap();
+        alice.client.leave(&c.space).await.unwrap();
+        let alice = alice.restart(&c).await;
+        alice.engine.begin().await.unwrap();
+        alice.settle().await;
+        alice.settle().await;
+        alice.engine.tick().await.unwrap();
+        let now = membership_in(&c.owner, &c.space, &alice.id).await;
+        assert_eq!((now, alice.view(&c).state), (Some(there), state), "{mode}");
+    }
+}
+
 /// Nobody was let in when the app tried, and the community goes on all the
 /// same.
 #[tokio::test]

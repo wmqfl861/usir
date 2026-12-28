@@ -513,6 +513,12 @@ abstract class CommunitiesLocalizations {
   /// **'你不在里面了，是因为 {server} 不再和你的服务器来往。现在怎么样，要加入时才知道。'**
   String communitiesBlockedBefore(String server);
 
+  /// On the page for joining, above the button. Nobody tells the phone when the ban is lifted.
+  ///
+  /// In zh, this message translates to:
+  /// **'你被这个社群拉黑过。现在有没有解除，要加入时才知道。'**
+  String get communitiesBannedBefore;
+
   /// On the page of a community that the user is no longer in.
   ///
   /// In zh, this message translates to:
@@ -656,12 +662,6 @@ abstract class CommunitiesLocalizations {
   /// In zh, this message translates to:
   /// **'你已经申请了，正在等审核。'**
   String get communitiesIsApplied;
-
-  /// On the page of a link to a community that banned the user.
-  ///
-  /// In zh, this message translates to:
-  /// **'你被这个社群拉黑了，现在不能加入。'**
-  String get communitiesIsBanned;
 
   /// Button on the page of a link to a community that the user is in.
   ///
@@ -825,10 +825,10 @@ abstract class CommunitiesLocalizations {
   /// **'服务器没有说明原因，过一会儿可以再试。'**
   String get communitiesUndoneUnknown;
 
-  /// On the page of a community that banned the user.
+  /// On the page of a community that banned the user, above the button communitiesTryAgain. Nobody tells the phone when the ban is lifted.
   ///
   /// In zh, this message translates to:
-  /// **'解除拉黑以后才能再加入。'**
+  /// **'解除拉黑以后才能再加入。现在有没有解除，要试一次才知道。'**
   String get communitiesBannedText;
 
   /// Title of the page about a community that the user is in.
@@ -1292,6 +1292,18 @@ abstract class CommunitiesLocalizations {
   /// In zh, this message translates to:
   /// **'没有取到更早的文件，点这里再试'**
   String get communitiesFilesOlderFailed;
+
+  /// In place of the group files on a phone that is not logged in any more, when it has none.
+  ///
+  /// In zh, this message translates to:
+  /// **'这台手机上没有群文件'**
+  String get communitiesPhoneNoFiles;
+
+  /// Below the group files on a phone that is not logged in any more: nothing comes to it.
+  ///
+  /// In zh, this message translates to:
+  /// **'更早的文件不在这台手机上'**
+  String get communitiesPhoneOlderFiles;
 
   /// A line between the group files. The first file below it was handed over by an admin or came with the key backup.
   ///
@@ -1796,6 +1808,12 @@ abstract class CommunitiesLocalizations {
   /// In zh, this message translates to:
   /// **'现在不能这样做。社群的加入方式可能改了，也可能你被拉黑了。'**
   String get communitiesErrorForbidden;
+
+  /// Error when somebody whom the community banned tries to join or applies again, in place of communitiesErrorForbidden.
+  ///
+  /// In zh, this message translates to:
+  /// **'还是不能加入。多半还没有解除拉黑，也可能社群的加入方式改了。'**
+  String get communitiesErrorStillBanned;
 
   /// Error when a member does something in a community.
   ///

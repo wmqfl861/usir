@@ -31,6 +31,9 @@ impl Engine {
     /// other is left to the user: a community then shows it, unless the user
     /// blocked who sent it.
     pub(super) async fn on_invited(&self, room: &RoomId, inviter: Option<&UserId>) -> Result<Vec<Update>> {
+        if self.ended_here(room) {
+            return Ok(Vec::new());
+        }
         enum Target {
             /// The space the member applied to: the approval.
             AppliedSpace,
@@ -106,6 +109,9 @@ impl Engine {
     /// not know of the end ([`Closed::known_here`]), what the community's
     /// server said stays.
     pub(super) async fn on_knocked(&self, space: &RoomId) -> Result<Vec<Update>> {
+        if self.ended_here(space) {
+            return Ok(Vec::new());
+        }
         let turned_down = {
             let inner = self.lock();
             let followed = inner.followed.get(space).filter(|f| f.remote(&self.me));
@@ -126,6 +132,7 @@ impl Engine {
         if self.matrix.leave(space).await.is_err() {
             return Ok(());
         }
+        self.has_left(space);
         if let Some(f) = self.lock().followed.get_mut(space) {
             f.left = true;
             if let Some(closed) = &mut f.closed {
@@ -154,6 +161,22 @@ impl Engine {
             closed.known_here = true;
         }
         entry.sender == self.me
+    }
+
+    /// The account has just left `space` on this device, or has ended what it
+    /// waited for there.
+    pub(super) fn has_left(&self, space: &RoomId) {
+        let now = self.matrix.position();
+        self.lock().left_at.insert(space.clone(), now);
+    }
+
+    /// Whether the invitation or the application to `space` that the engine
+    /// gets to now is from before the account left on this device: no sync has
+    /// brought anything since. It is not enough to wait for the sync that says
+    /// so. The first one of a device leaves out what the account left itself,
+    /// and it comes again after a restart before the device had stored it.
+    fn ended_here(&self, space: &RoomId) -> bool {
+        self.lock().left_at.get(space) == Some(&self.matrix.position())
     }
 
     /// The account waits outside `space`, `by` whose doing: shows it so.

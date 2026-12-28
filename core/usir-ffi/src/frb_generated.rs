@@ -13669,6 +13669,7 @@ impl SseDecode for crate::api::security::ContactIdentity {
         let mut var_state = <crate::api::security::ContactIdentityState>::sse_decode(deserializer);
         let mut var_verifiedInPerson = <bool>::sse_decode(deserializer);
         let mut var_linkMismatch = <bool>::sse_decode(deserializer);
+        let mut var_notAsScanned = <bool>::sse_decode(deserializer);
         let mut var_shown = <Option<String>>::sse_decode(deserializer);
         let mut var_detail = <Option<String>>::sse_decode(deserializer);
         return crate::api::security::ContactIdentity {
@@ -13677,6 +13678,7 @@ impl SseDecode for crate::api::security::ContactIdentity {
             state: var_state,
             verified_in_person: var_verifiedInPerson,
             link_mismatch: var_linkMismatch,
+            not_as_scanned: var_notAsScanned,
             shown: var_shown,
             detail: var_detail,
         };
@@ -14238,6 +14240,9 @@ impl SseDecode for crate::api::security::IdentityChange {
                 return crate::api::security::IdentityChange::OtherAccount {
                     rechecked: var_rechecked,
                 };
+            }
+            3 => {
+                return crate::api::security::IdentityChange::NotAsScanned;
             }
             _ => {
                 unimplemented!("");
@@ -19584,6 +19589,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::security::ContactIdentity {
             self.state.into_into_dart().into_dart(),
             self.verified_in_person.into_into_dart().into_dart(),
             self.link_mismatch.into_into_dart().into_dart(),
+            self.not_as_scanned.into_into_dart().into_dart(),
             self.shown.into_into_dart().into_dart(),
             self.detail.into_into_dart().into_dart(),
         ]
@@ -20185,6 +20191,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::security::IdentityChange {
             crate::api::security::IdentityChange::OtherAccount { rechecked } => {
                 [2.into_dart(), rechecked.into_into_dart().into_dart()].into_dart()
             }
+            crate::api::security::IdentityChange::NotAsScanned => [3.into_dart()].into_dart(),
             _ => {
                 unimplemented!("");
             }
@@ -24512,6 +24519,7 @@ impl SseEncode for crate::api::security::ContactIdentity {
         <crate::api::security::ContactIdentityState>::sse_encode(self.state, serializer);
         <bool>::sse_encode(self.verified_in_person, serializer);
         <bool>::sse_encode(self.link_mismatch, serializer);
+        <bool>::sse_encode(self.not_as_scanned, serializer);
         <Option<String>>::sse_encode(self.shown, serializer);
         <Option<String>>::sse_encode(self.detail, serializer);
     }
@@ -24968,6 +24976,9 @@ impl SseEncode for crate::api::security::IdentityChange {
             crate::api::security::IdentityChange::OtherAccount { rechecked } => {
                 <i32>::sse_encode(2, serializer);
                 <bool>::sse_encode(rechecked, serializer);
+            }
+            crate::api::security::IdentityChange::NotAsScanned => {
+                <i32>::sse_encode(3, serializer);
             }
             _ => {
                 unimplemented!("");

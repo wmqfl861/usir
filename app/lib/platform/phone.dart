@@ -64,4 +64,15 @@ class Phone {
 
   /// The name of the directory for [share], in the cache directory.
   static const sharedDirectory = 'shared';
+
+  /// Lets the user see what the home screen makes of [number] unread messages:
+  /// shows a notice that stands for so many, and puts the number on the app's
+  /// icon, as for real ones. With 0 both are gone. Returns whether the user
+  /// allows notices. Android only; the native half is in PushChannel.kt.
+  Future<bool> tryNumber(int number) async {
+    const push = MethodChannel('org.usir.app/push');
+    if (await push.invokeMethod<bool>('allow') != true) return false;
+    await push.invokeMethod<void>('tryNumber', number);
+    return true;
+  }
 }

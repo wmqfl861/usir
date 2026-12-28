@@ -9,6 +9,7 @@
 
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart' show Key, debugPrint;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
@@ -35,6 +36,7 @@ void main() {
     // An emulator can say either.
     expect(model.keyInHardware, Platform.isAndroid ? isNotNull : isNull);
     debugPrint('the key is in hardware: ${model.keyInHardware}');
+    if (Platform.isAndroid) await _triesNumber();
     final sinceStart = await phone.sinceStart();
     expect(sinceStart, greaterThan(Duration.zero));
     expect(sinceStart, lessThan(const Duration(hours: 1)));
@@ -59,6 +61,27 @@ void main() {
     );
     expect(nowhere.map((result) => result.error), everyElement('dns'));
   });
+}
+
+/// The notice about the number on the icon comes and goes. An emulator shows
+/// no number, and Android 13 and newer no notice before the user allows it.
+Future<void> _triesNumber() async {
+  const system = MethodChannel('org.usir.app/push');
+  Future<int> shown() async =>
+      (await system.invokeMapMethod<String, String>('shown'))!.length;
+  final allowed = (await system.invokeMethod<bool>('allowed'))!;
+  await system.invokeMethod<void>('tryNumber', 3);
+  // The system takes a moment.
+  for (var i = 0; i < 50 && allowed && await shown() == 0; i++) {
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+  }
+  expect(await shown(), allowed ? 1 : 0);
+  debugPrint('the notice for the icon was there: $allowed');
+  await system.invokeMethod<void>('tryNumber', 0);
+  for (var i = 0; i < 50 && await shown() > 0; i++) {
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+  }
+  expect(await shown(), 0);
 }
 
 /// The results of a measurement that runs to its end.
