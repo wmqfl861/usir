@@ -3,15 +3,18 @@
 //! The group files, from what somebody sends to what the page of the files
 //! shows on every phone.
 
+use std::fs;
+
 use tokio::sync::watch;
 use usir_types::MessageId;
 use usir_types::archive::RecalledBy;
 use usir_types::error::codes::{M_LIMIT_EXCEEDED, NETWORK};
+use usir_types::error_codes::USIR_MEDIA_QUOTA_EXCEEDED;
 use usir_types::media::MediaUri;
 
 use super::*;
 use crate::api::community::{FileSpace, GroupFilesState, OlderFiles};
-use crate::api::conversation::{AttachmentInfo, AttachmentState, UnreadableReason};
+use crate::api::conversation::{AttachmentInfo, AttachmentState, NewContent, NewMessage, SendState, UnreadableReason};
 
 /// The page of the group files.
 struct Page {
@@ -128,6 +131,64 @@ async fn the_list_has_what_brings_a_file() {
     let archive = two.bob.modules().await.archive;
     archive.commit(vec![all]).await.unwrap();
     page.lists(&[]).await;
+}
+
+/// From the file that the app has chosen to the one that the app of somebody
+/// else has saved.
+#[tokio::test]
+async fn what_somebody_uploads_gets_to_the_others() {
+    let two = Two::meet_in("files").await;
+    two.world.server.set_file_limits(5000, 2000);
+    let (mut hers, mut his) = (Page::of(&two.alice, &two.id).await, Page::of(&two.bob, &two.id).await);
+    let dir = tempfile::tempdir().unwrap();
+    let path = |name: &str| dir.path().join(name).into_os_string().into_string().unwrap();
+    let open = async |app: &App| app.opens(&two.id).await.open_channel("files".to_owned()).await.unwrap();
+    let upload = async |app: &App, name: &str, bytes: &[u8]| {
+        fs::write(path("chosen"), bytes).unwrap();
+        let content = NewContent::File {
+            path: path("chosen"),
+            name: name.to_owned(),
+        };
+        let reply_to = None;
+        let sent = open(app).await.send(NewMessage { content, reply_to }).await;
+        sent.unwrap()
+    };
+    let bytes = vec![7; 1234];
+    upload(&two.alice, "章程.pdf", &bytes).await;
+    his.lists(&["章程.pdf"]).await;
+    hers.lists(&["章程.pdf"]).await;
+    let id = his.list.now()[0].message_id.clone();
+    let channel = open(&two.bob).await;
+    channel.download(id.clone()).await.unwrap();
+    let is_here = |files: &[MessageView]| match &files[0].content {
+        MessageContent::File { file } => file.state == AttachmentState::Local,
+        other => panic!("{other:?}"),
+    };
+    his.list.until(is_here).await;
+    channel.export_attachment(id, path("saved")).await.unwrap();
+    assert!(fs::read(path("saved")).unwrap() == bytes);
+
+    // Members upload as well, for as long as there is room.
+    let refused = upload(&two.bob, "合同.pdf", &bytes).await;
+    let has_failed = |files: &[MessageView]| matches!(&files[0].sending, Some(SendState::Failed { .. }));
+    let file = his.list.until(has_failed).await[0].clone();
+    let Some(SendState::Failed { error }) = file.sending else {
+        unreachable!();
+    };
+    assert_eq!((file.message_id, &*error.code), (refused, USIR_MEDIA_QUOTA_EXCEEDED));
+    let says = error.params.as_ref().unwrap();
+    assert_eq!(
+        (says.scope.as_deref(), says.limit_bytes),
+        (Some("community"), Some(2000))
+    );
+    upload(&two.bob, "合影.zip", &bytes[..700]).await;
+    hers.lists(&["合影.zip", "章程.pdf"]).await;
+    let is_counted = |state: &GroupFilesState| state.space.as_ref().is_some_and(|space| space.used_bytes == 1934);
+    let counted = hers.is(is_counted);
+    two.world.meanwhile(Duration::from_millis(100), counted).await;
+    let usage = two.alice.opens(&two.id).await.file_usage().await.unwrap();
+    let of_whom: Vec<_> = usage.iter().map(|usage| (&usage.user_id, usage.used_bytes)).collect();
+    assert_eq!(of_whom, [(&two.alice.user, 1234), (&two.bob.user, 700)]);
 }
 
 #[tokio::test]

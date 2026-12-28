@@ -62,7 +62,7 @@ fn corners(file: &[u8]) -> [u8; 4] {
     [(0, 0), (width - 16, 0), (0, height - 16), (width - 16, height - 16)].map(|(x, y)| light(x, y))
 }
 
-fn is_the_photo(file: &[u8]) {
+pub fn is_the_photo(file: &[u8]) {
     let corners = corners(file);
     let is_so = corners.iter().zip(CORNERS).all(|(is, was)| is.abs_diff(was) < 12);
     assert!(is_so, "{corners:?}");
@@ -94,7 +94,7 @@ fn is_smaller<F>(image: &Image<F>) -> bool {
     matches!(image.file, ImageFile::Smaller(_))
 }
 
-fn picture(kind: Kind, width: u32, height: u32) -> Picture {
+pub fn picture(kind: Kind, width: u32, height: u32) -> Picture {
     Picture { kind, width, height }
 }
 
@@ -212,7 +212,7 @@ pub fn noise(count: usize) -> Vec<u8> {
 }
 
 /// `file`, which is a WebP file with several frames, on a larger canvas.
-fn on_a_canvas(file: &[u8], width: u32, height: u32) -> Vec<u8> {
+pub fn on_a_canvas(file: &[u8], width: u32, height: u32) -> Vec<u8> {
     let mut file = file.to_vec();
     file[24..27].copy_from_slice(&(width - 1).to_le_bytes()[..3]);
     file[27..30].copy_from_slice(&(height - 1).to_le_bytes()[..3]);

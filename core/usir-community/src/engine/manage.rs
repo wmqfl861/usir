@@ -267,6 +267,13 @@ impl Engine {
         Some(inner.followed.get(space)?.banned(&self.me))
     }
 
+    /// Fails as a call for `action` would when the account may not do it in
+    /// the community now. For whoever prepares such a call, such as with a
+    /// picture that has to be on the server first.
+    pub fn check_allowed(&self, space: &RoomId, action: Action) -> Result<()> {
+        self.may(space, &Permission::Community(action))
+    }
+
     pub(super) fn may(&self, space: &RoomId, permission: &Permission<'_>) -> Result<()> {
         let now = self.clock.now();
         let inner = self.lock();

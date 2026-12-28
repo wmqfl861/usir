@@ -31,7 +31,7 @@ use usir_types::{Result, Rng, SecretStore};
 
 use super::Reason;
 use super::file::AccountFile;
-use crate::disk::{blocking, replace};
+use crate::disk::{blocking, bytes_in, replace};
 
 /// The file that says which account is here.
 const FILE: &str = "account.json";
@@ -230,6 +230,12 @@ impl Places {
             }
         }
         result
+    }
+
+    /// How many bytes all places of this kind take.
+    pub(super) async fn bytes(&self, kind: Kind) -> Result<u64> {
+        let dir = self.data_dir.join(kind.name());
+        blocking("count the bytes", move || bytes_in(&dir)).await
     }
 
     /// Every place there is.

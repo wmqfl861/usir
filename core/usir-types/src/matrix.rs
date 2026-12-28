@@ -1902,6 +1902,15 @@ pub trait MatrixGateway: Send + Sync {
         Err(UsirError::unsupported("set_global_name"))
     }
 
+    /// The same for the picture there: a file on the account's server, which
+    /// [`Self::profile_field`] reads as `avatar_url`. The server writes it
+    /// into the member events as well, and with it the name of the global
+    /// profile over one that is set in a room only.
+    async fn set_global_avatar(&self, uri: Option<&MediaUri>) -> Result<()> {
+        let _ = uri;
+        Err(UsirError::unsupported("set_global_avatar"))
+    }
+
     /// The value of `field` in the profile of `user`, asked of the server
     /// each time; for an account of another server, the server asks that
     /// one. `None` when the field is not set, and also when there is no such

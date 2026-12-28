@@ -15,22 +15,32 @@ import 'package:usir_app/core_api/generated/api/directory.dart';
 import 'package:usir_app/core_api/generated/api/reports.dart';
 import 'package:usir_app/core_api/mock/mock_communities.dart';
 import 'package:usir_app/core_api/mock/mock_community.dart';
+import 'package:usir_app/core_api/mock/mock_conversation.dart';
 import 'package:usir_app/core_api/mock/mock_directory.dart';
 import 'package:usir_app/core_api/mock/mock_security.dart';
 import 'package:usir_app/core_api/mock/mock_usir_app.dart';
+import 'package:usir_app/shell/system_services.dart';
 import 'package:usir_app/shell/usir_shell.dart';
 
 import '../../scenarios/communities.dart';
 import '../../scenarios/messages.dart';
 import '../../scenarios/private_chats.dart';
 import '../../support/clipboard.dart';
+import '../../support/pictures.dart';
 import '../messages/pages.dart' show knowPeer;
-import 'communities.dart';
+import 'group_files.dart';
 
-/// Starts the app of somebody else than before.
-Future<void> _show(WidgetTester tester, UsirApp core) async {
+/// Starts the app of somebody else than before. The phone does [system] for
+/// it.
+Future<void> _show(
+  WidgetTester tester,
+  UsirApp core, {
+  SystemServices system = const NoSystemServices(),
+}) async {
   await tester.pumpWidget(const SizedBox());
-  await tester.pumpWidget(UsirShell(core: core, locale: const Locale('zh')));
+  await tester.pumpWidget(
+    UsirShell(core: core, system: system, locale: const Locale('zh')),
+  );
 }
 
 /// The app of an account on another server, whose user has just got [link] to
@@ -67,6 +77,22 @@ MockUsirApp _guest(
 Future<MockCommunity> _community(MockUsirApp core, String id) async =>
     await core.communitiesApi.openCommunity(communityId: id) as MockCommunity;
 
+/// A channel for files whose server does at once what the user asks for.
+class _QuickFiles extends MockConversation {
+  _QuickFiles() : super('room-files') {
+    onSend = (messageId) {
+      finishTransfer(messageId);
+      setSending(messageId, const SendState.sent());
+    };
+  }
+
+  @override
+  Future<void> download({required String messageId}) async {
+    await super.download(messageId: messageId);
+    finishTransfer(messageId);
+  }
+}
+
 void main() {
   testWidgets('people meet in a community that anybody can join', (
     tester,
@@ -88,6 +114,45 @@ void main() {
     await joinByLink(tester, name: name, asksFirst: true);
     await takeNickname(tester, nickname: '小本');
     await findMember(tester, nickname: '小本');
+  });
+
+  testWidgets('people see the picture of a community and share a file there', (
+    tester,
+  ) async {
+    const name = '周末爬山';
+    const file = '下山路线.gpx';
+    const green = Color(0xff3d7a4f);
+    final picture = await plainPicture(tester, green);
+    final owner = MockUsirApp(phone: MockPhone.regular());
+    final ownersPhone = FakeSystem(owner)..picture = picture;
+    await _show(tester, owner, system: ownersPhone);
+    await makeCommunity(tester, name: name, mode: JoinMode.open);
+    await changeCommunityPicture(tester);
+
+    // The servers hand the picture on, and then the file.
+    final made = owner.communitiesApi.communities.single;
+    final id = made.communityId;
+    final guest = _guest(made, name: name, mode: JoinMode.open)
+      ..pictures[made.avatar!] = picture;
+    await guest.communitiesApi.joinCommunity(communityId: id);
+    final joined = await _community(guest, id)
+      ..channels['files'] = _QuickFiles();
+    joined.current = MockCommunity.copyView(
+      joined.current,
+      avatar: () => made.avatar,
+    );
+    final guestsPhone = FakeSystem(guest)..kept[file] = anyFile;
+    await _show(tester, guest, system: guestsPhone);
+    await findCommunityPicture(tester, name: name, color: green);
+    await enterCommunity(tester, name: name, mode: JoinMode.open);
+    await uploadGroupFile(tester, name: file);
+
+    (await _community(owner, id)).channels['files'] = _QuickFiles()
+      ..receive(fileOf('from-ben', file));
+    await _show(tester, owner, system: ownersPhone);
+    await enterCommunity(tester, name: name, mode: JoinMode.open);
+    await keepGroupFile(tester, name: file);
+    expect(ownersPhone.keptTexts, [file]);
   });
 
   testWidgets('somebody reads why their message was deleted', (tester) async {

@@ -399,6 +399,12 @@ impl Account {
         &*self.inner.rng
     }
 
+    /// How many bytes the stores of this phone's device take: its keys, and
+    /// what it knows of its rooms. They go with the login.
+    pub(crate) async fn device_bytes(&self) -> Result<u64> {
+        self.inner.places.bytes(Kind::Device).await
+    }
+
     /// Follows the account: the state now, and every later one.
     pub fn states(&self) -> watch::Receiver<State> {
         self.inner.state.subscribe()

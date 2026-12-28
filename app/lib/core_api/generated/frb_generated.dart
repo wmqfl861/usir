@@ -31139,10 +31139,12 @@ class SettingsApiImpl extends RustOpaque implements SettingsApi {
 
   /// Deletes the pictures and videos (`pictures`) and the other files
   /// (`files`) of these conversations from this phone. The messages stay
-  /// and say that the file was cleared. The app asks first and says that
-  /// only what the server still keeps can be fetched again: what went
-  /// from phone to phone is gone. The progress counts files; `stage` is
-  /// `files`.
+  /// and say that the file was cleared. Files that the core library still
+  /// has to do something with stay, such as a picture that is being sent.
+  /// The app asks first and says that only what the server still keeps can
+  /// be fetched again: what went from phone to phone is gone. The progress
+  /// counts files; `stage` is `files`. Cancelled, it stops between two
+  /// conversations, or between the pictures and the files of one.
   Future<TaskHandle> clearFiles({
     required List<String> conversationIds,
     required bool pictures,
@@ -31196,10 +31198,16 @@ class SettingsApiImpl extends RustOpaque implements SettingsApi {
       .crateApiSettingsSettingsApiSetAppLock(that: this, value: value);
 
   /// Sets the account's picture from the image file `path`, which the app
-  /// has cut to a square; `None` takes it away. The core library scales it
+  /// has cut to a square; `None` takes it away. Communities in which the
+  /// user has another picture keep that one. The core library scales it
   /// down and drops everything else that the file says, such as where it
-  /// was taken. `path` as in [`crate::api::backup`]. Fails with
-  /// `USIR_SETTINGS_PICTURE_UNSUPPORTED`.
+  /// was taken. `path` as in [`crate::api::backup`]; the app may delete the
+  /// file after this. Returns once the account's server has the picture,
+  /// and fails when it does not get there; from then on it is as with a
+  /// name ([`Self::set_name`]). Only when the server cannot be reached for a
+  /// day right after that, the picture that others see comes back, too.
+  /// Fails with `USIR_SETTINGS_PICTURE_UNSUPPORTED`, and with
+  /// `USIR_MEDIA_QUOTA_EXCEEDED` when the server has no room for it.
   Future<void> setAvatar({String? path}) => RustLib.instance.api
       .crateApiSettingsSettingsApiSetAvatar(that: this, path: path);
 
@@ -31256,7 +31264,7 @@ class SettingsApiImpl extends RustOpaque implements SettingsApi {
       RustLib.instance.api.crateApiSettingsSettingsApiSettings(that: this);
 
   /// What takes up space on this phone. Can take seconds when there is a
-  /// lot.
+  /// lot. Fails with `USIR_CLIENT_NO_SESSION` when there is no account.
   Future<StorageUse> storageUse() =>
       RustLib.instance.api.crateApiSettingsSettingsApiStorageUse(that: this);
 }
@@ -31486,10 +31494,14 @@ class UsirAppImpl extends RustOpaque implements UsirApp {
 
   /// The picture behind `uri`, an `mxc://` URI such as
   /// `CommunitySummary::avatar` or `OwnProfile::avatar`: the bytes of an
-  /// image file, at least `size` pixels wide and high where the original
-  /// is. From this phone where it is here already, else from the account's
-  /// server. Fails with `USIR_CLIENT_NOT_FOUND` when there is none (any
-  /// more): the app shows what it shows without a picture.
+  /// image file that does not move, at least `size` pixels wide and high
+  /// where the original is, but no side longer than 512. From this phone
+  /// where it is here already, else from the account's server. While that
+  /// cannot be reached this waits. Fails with `USIR_CLIENT_NOT_FOUND` when
+  /// there is none (any more), or none that the app can show: it shows what
+  /// it shows without a picture. Fails with `USIR_CLIENT_CANCELLED` when it
+  /// has asked for many others since, and may ask again when it shows this
+  /// one again.
   Future<Uint8List> picture({required String uri, required int size}) => RustLib
       .instance
       .api

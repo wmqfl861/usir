@@ -54,7 +54,7 @@ impl Phone {
 
     /// How many notes and records there are about files that the server has to
     /// hear about.
-    fn left(&self) -> usize {
+    pub fn left(&self) -> usize {
         let files = now(self.archive.noted_files("media")).unwrap();
         files.len() + now(self.archive.records("media", "")).unwrap().len()
     }

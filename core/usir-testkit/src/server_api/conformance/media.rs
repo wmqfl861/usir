@@ -517,6 +517,14 @@ pub async fn pictures_are_shown_by_their_events<H: ServerHarness>(h: &H) {
     let event = owner.matrix.send_state(space, event).await.unwrap();
     let shown_by = Some((space, &event));
     assert_eq!(refusal(server.confirm_media(&claim.id, shown_by).await), invalid());
+    owner.matrix.set_global_avatar(Some(&uri)).await.unwrap();
+    server.confirm_media(&claim.id, None).await.unwrap();
+    // It stays after that, until the account gives it up.
+    owner.matrix.set_global_avatar(None).await.unwrap();
+    server.confirm_media(&claim.id, None).await.unwrap();
+    assert_eq!(download(&owner, &uri).await.unwrap(), file);
+    server.release_media(&claim.id).await.unwrap();
+    assert_eq!(refusal(download(&owner, &uri).await).0, ErrorKind::NotFound);
 }
 
 pub async fn files_need_a_login<H: ServerHarness>(h: &H) {

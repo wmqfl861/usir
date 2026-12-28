@@ -261,6 +261,40 @@ async fn a_member_shows_a_picture_of_its_own() {
     assert_eq!((c.uploads(), c.asked_about_media()), (vec![known(&picture)], 0));
 }
 
+/// The server writes a new picture of the account into every room, and its
+/// name along with it. What the account shows only here is back soon; what
+/// it shows everywhere stays new.
+#[tokio::test]
+async fn a_new_picture_of_the_account_covers_nothing_for_long() {
+    let c = Community::new("open").await;
+    let (alice, _) = c.named_member("alice").await;
+    alice.set_nickname(&c, Some("书虫")).await.unwrap();
+    alice.does_the_rest(&c).await;
+    let takes = async |picture: &str| {
+        c.server.set_global_avatar(&alice.id, Some(picture)).unwrap();
+        alice.settle().await;
+        let shown = vec![Some(picture.to_owned()); 5];
+        assert_eq!(c.pictures_of(&alice.id).await, shown);
+        assert_ne!(c.names_of(&alice.id).await, [const { "书虫" }; 5]);
+        alice.does_the_rest(&c).await;
+        assert_eq!(c.names_of(&alice.id).await, [const { "书虫" }; 5]);
+        shown
+    };
+    let shown = takes("mxc://usir.test/moon").await;
+    assert_eq!(c.pictures_of(&alice.id).await, shown);
+
+    let own = c.upload(&alice, InCommunity::MemberPicture);
+    alice.set_avatar(&c, Some(&own)).await.unwrap();
+    alice.does_the_rest(&c).await;
+    let shown = takes("mxc://usir.test/worm").await;
+    assert_eq!(c.pictures_of(&alice.id).await, everywhere(Some(&own)));
+    assert_eq!(c.uploads(), [known(&own)]);
+    alice.set_avatar(&c, None).await.unwrap();
+    alice.does_the_rest(&c).await;
+    assert_eq!(c.pictures_of(&alice.id).await, shown);
+    assert_eq!(c.uploads(), []);
+}
+
 /// What another picture takes the place of goes from the server, but not
 /// before every room shows the other one; so does one that is taken away.
 #[tokio::test]

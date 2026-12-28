@@ -149,28 +149,40 @@ async fn the_operator_stops_an_account() {
 
 #[tokio::test]
 async fn a_refusal_makes_the_phone_ask_at_once() {
-    let world = World::new();
-    let app = App::of_alice(&world).await;
-    // The server has just said that there is none.
-    takes(&world, SECOND, world.clock.sleep(10 * SECOND)).await;
-    let suspension = Some(suspended(&world));
-    world.server.set_suspension(&app.user_id(), suspension.clone());
-    let mut begun = app.next_modules();
-    begun.next().await.unwrap();
-    // The clock stands still for all of this.
-    app.online.set_name(Some("爱丽丝")).await.unwrap();
-    app.knows(&suspension).await;
-    // The name that others see is back before everything begins anew. Whoever
-    // keeps what worked until now without reading on holds that up.
-    let own = async { app.online.own_profile().next().await };
-    let (own, again) = tokio::join!(own, begun.next());
-    assert_eq!(own.unwrap().unwrap().name, None);
+    for is_picture in [false, true] {
+        let world = World::new();
+        let app = App::of_alice(&world).await;
+        let before = "mxc://fake.usir.test/before";
+        world
+            .server
+            .matrix()
+            .set_global_avatar(&app.user_id(), Some(before))
+            .unwrap();
+        // The server has just said that there is none.
+        takes(&world, SECOND, world.clock.sleep(10 * SECOND)).await;
+        let suspension = Some(suspended(&world));
+        world.server.set_suspension(&app.user_id(), suspension.clone());
+        let mut begun = app.next_modules();
+        begun.next().await.unwrap();
+        // The clock stands still for all of this.
+        let change = async || match is_picture {
+            false => app.online.set_name(Some("爱丽丝")).await,
+            true => app.online.set_avatar(None).await,
+        };
+        change().await.unwrap();
+        app.knows(&suspension).await;
+        // What others see is back before everything begins anew. Whoever keeps
+        // what worked until now without reading on holds that up.
+        let own = async { app.online.own_profile().next().await };
+        let (own, again) = tokio::join!(own, begun.next());
+        let own = own.unwrap().unwrap();
+        assert_eq!((own.name, own.avatar.as_deref()), (None, Some(before)));
 
-    // From then on it does not ask the server.
-    again.unwrap();
-    let refused = app.online.set_name(Some("爱丽丝")).await.unwrap_err();
-    assert_eq!(refused, UsirError::suspended());
-    app.name().is(Some(None)).await;
+        // From then on it does not ask the server.
+        again.unwrap();
+        assert_eq!(change().await.unwrap_err(), UsirError::suspended());
+        app.name().is(Some(None)).await;
+    }
 }
 
 /// A server that refuses something for a suspension and does not know of any

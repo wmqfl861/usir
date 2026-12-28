@@ -11,6 +11,7 @@ use tempfile::TempDir;
 use usir_community::KeptCommunities;
 use usir_core::SystemClock;
 use usir_core::backup_files::BackupFile;
+use usir_core::online::Connection;
 use usir_testkit::platform::SeededRng;
 use usir_types::archive::{ConversationRecord, FileRole, Mutation, RecalledBy, codes};
 use usir_types::{Clock as _, ErrorKind, EventId, MessageId, Timestamp, UserId};
@@ -390,6 +391,10 @@ async fn a_channel_shows_who_is_who_without_pictures() {
     ];
     has(&alice, &id, ConversationKind::Channel, messages).await;
     alice.auth.log_out(true).await.unwrap();
+    // What worked for the login may still write what it knows of the
+    // community.
+    let mut connection = alice.core.online.connection();
+    connection.wait_for(|now| *now == Connection::Idle).await.unwrap();
     let present = alice.core.online.present().await.unwrap();
     let archive = present.archive().unwrap();
     let key = format!("space/{}", community.space_id);

@@ -378,6 +378,10 @@ impl Side {
         answers.push(format!("{of_messages:?}"));
         let mut space = archive.file_space().await.unwrap();
         space.sort_by_key(|space| (space.conversation.clone(), space.role));
+        // One of them counts what is on the disk already, the other one all.
+        for space in &mut space {
+            space.begun_bytes = 0;
+        }
         answers.push(format!("{space:?}"));
         answers
     }

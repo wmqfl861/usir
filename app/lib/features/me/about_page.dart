@@ -4,10 +4,12 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../design/design.dart';
 import '../../shell/core_scope.dart';
+import '../../shell/website.dart';
 import '../common/common.dart';
 import 'l10n/me_localizations.dart';
 
-/// The version of the app and the licences of what is in it.
+/// The version of the app, where its source code is, and the licences of
+/// what is in it.
 class AboutPage extends StatelessWidget {
   const AboutPage({super.key});
 
@@ -22,6 +24,12 @@ class AboutPage extends StatelessWidget {
           footer: texts.meOpenSource,
           children: [
             SectionRow(key: const Key('about.coreVersion'), title: version),
+            SectionRow(
+              key: const Key('about.source'),
+              title: texts.meSourceCode,
+              subtitle: sourceAddress.replaceFirst('https://', ''),
+              onTap: () => openAddress(context, sourceAddress),
+            ),
             SectionRow(
               key: const Key('about.licences'),
               title: texts.meLicences,

@@ -2,9 +2,23 @@
 
 //! Between C1 and the settings of `usir-core`.
 
+use std::path::Path;
+
 use usir_core::{Language, online};
+use usir_types::UsirError;
 
 use crate::api::settings::{AppLanguage, NotificationContent, OwnProfile, Settings};
+use crate::core::Core;
+use crate::pictures;
+
+/// The file is no picture, or of a kind that the core library does not read.
+const PICTURE_UNSUPPORTED: &str = "USIR_SETTINGS_PICTURE_UNSUPPORTED";
+
+/// Gives the account the picture in the file at `path`, or takes it away.
+pub(crate) async fn set_avatar(core: &Core, path: Option<&str>) -> Result<(), UsirError> {
+    let set = core.online.set_avatar(path.map(Path::new)).await;
+    set.map_err(pictures::unsupported(PICTURE_UNSUPPORTED))
+}
 
 impl From<online::Settings> for Settings {
     fn from(online::Settings { account, phone }: online::Settings) -> Self {

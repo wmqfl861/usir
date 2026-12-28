@@ -57,6 +57,7 @@ use crate::api::auth::ServerInfo;
 use crate::api::task::TaskHandle;
 use crate::core::Core;
 use crate::frb_generated::StreamSink;
+use crate::{settings, storage};
 
 /// The settings of the account and of this phone.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -120,7 +121,9 @@ pub struct OwnProfile {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StorageUse {
     /// The messages and everything that belongs to them except pictures,
-    /// videos and files, in bytes.
+    /// videos and files, in bytes: voice messages, the small versions of
+    /// images, the communities, and the keys. What was deleted can take a
+    /// moment until it is not among them any more.
     pub messages_bytes: i64,
     /// The conversations that have pictures, videos or files here, the one
     /// with the most first.
@@ -130,7 +133,8 @@ pub struct StorageUse {
     pub cache_bytes: i64,
 }
 
-/// What the pictures and files of one conversation take up.
+/// What the pictures and files of one conversation take up, those of which
+/// only a part has come so far included.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ConversationStorage {
     /// Opaque, for [`SettingsApi::clear_files`].
@@ -166,11 +170,6 @@ pub struct SettingsApi {
 impl SettingsApi {
     pub(crate) fn new(core: Arc<Core>) -> Self {
         Self { core }
-    }
-
-    fn not_yet(&self) -> UsirError {
-        let _ = &self.core;
-        UsirError::unsupported("this is not implemented yet")
     }
 
     /// The settings: how they are now first, then every change. Without an
@@ -254,13 +253,18 @@ impl SettingsApi {
     }
 
     /// Sets the account's picture from the image file `path`, which the app
-    /// has cut to a square; `None` takes it away. The core library scales it
+    /// has cut to a square; `None` takes it away. Communities in which the
+    /// user has another picture keep that one. The core library scales it
     /// down and drops everything else that the file says, such as where it
-    /// was taken. `path` as in [`crate::api::backup`]. Fails with
-    /// `USIR_SETTINGS_PICTURE_UNSUPPORTED`.
+    /// was taken. `path` as in [`crate::api::backup`]; the app may delete the
+    /// file after this. Returns once the account's server has the picture,
+    /// and fails when it does not get there; from then on it is as with a
+    /// name ([`Self::set_name`]). Only when the server cannot be reached for a
+    /// day right after that, the picture that others see comes back, too.
+    /// Fails with `USIR_SETTINGS_PICTURE_UNSUPPORTED`, and with
+    /// `USIR_MEDIA_QUOTA_EXCEEDED` when the server has no room for it.
     pub async fn set_avatar(&self, path: Option<String>) -> Result<(), UsirError> {
-        let _ = path;
-        Err(self.not_yet())
+        settings::set_avatar(&self.core, path.as_deref()).await
     }
 
     /// The account's server: what this phone last heard of it first, then
@@ -284,29 +288,30 @@ impl SettingsApi {
     }
 
     /// What takes up space on this phone. Can take seconds when there is a
-    /// lot.
+    /// lot. Fails with `USIR_CLIENT_NO_SESSION` when there is no account.
     pub async fn storage_use(&self) -> Result<StorageUse, UsirError> {
-        Err(self.not_yet())
+        storage::in_use(&self.core).await
     }
 
     /// Deletes the pictures and videos (`pictures`) and the other files
     /// (`files`) of these conversations from this phone. The messages stay
-    /// and say that the file was cleared. The app asks first and says that
-    /// only what the server still keeps can be fetched again: what went
-    /// from phone to phone is gone. The progress counts files; `stage` is
-    /// `files`.
+    /// and say that the file was cleared. Files that the core library still
+    /// has to do something with stay, such as a picture that is being sent.
+    /// The app asks first and says that only what the server still keeps can
+    /// be fetched again: what went from phone to phone is gone. The progress
+    /// counts files; `stage` is `files`. Cancelled, it stops between two
+    /// conversations, or between the pictures and the files of one.
     pub async fn clear_files(
         &self,
         conversation_ids: Vec<String>,
         pictures: bool,
         files: bool,
     ) -> Result<TaskHandle, UsirError> {
-        let _ = (conversation_ids, pictures, files);
-        Err(self.not_yet())
+        Ok(storage::clear_files(&self.core, conversation_ids, pictures, files))
     }
 
     /// Deletes what [`StorageUse::cache_bytes`] counts.
     pub async fn clear_cache(&self) -> Result<(), UsirError> {
-        Err(self.not_yet())
+        self.core.online.making_room().clear_copies().await
     }
 }

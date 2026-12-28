@@ -9,8 +9,9 @@
 //! its sync loop ([`online`]), and signing up and in with a key identity
 //! ([`keys`]), starting over with a new encryption identity ([`reset`]) and
 //! getting the old one back on a new phone ([`restoring`]), with that server,
-//! and whole apps ([`apps`], [`channels`], [`moving`], [`quiet`]) and files
-//! ([`files`]) with both, also when their operators mean harm ([`operator`]).
+//! and whole apps ([`apps`], [`channels`], [`moving`], [`quiet`]), files
+//! ([`files`]) and pictures ([`pictures`]) with both, also when their operators
+//! mean harm ([`operator`]).
 //!
 //! Needs the development environment: `tools/dev/env.sh up`, then
 //! `cargo test --workspace --features usir-matrix/devserver --test devserver`.
@@ -26,6 +27,7 @@ mod keys;
 mod moving;
 mod online;
 mod operator;
+mod pictures;
 mod quiet;
 mod replacing;
 mod reset;

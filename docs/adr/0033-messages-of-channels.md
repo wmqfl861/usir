@@ -130,4 +130,4 @@
 - WP9：通知要认出抄来的消息，用 `usir_core::channels::is_copy(archive, event)`，只读存档，不联网。
 - WP8：一条自己的消息走到哪里，问 `Channels::state_of`，答 `None` 就是服务器已经有了。“重发”是 `send_again`，用户按了才调。
 - WP4：面对面迁移时，私聊里等着发的由新手机接着发，频道的停下来等用户决定，和导入备份文件一样。
-- **升级 matrix-sdk 时核对**：房间密钥的发送人后来变得知道了，SDK 会经 `CryptoStore::save_changes` 或 `save_inbound_group_sessions` 再存一次这把密钥（`identities/manager.rs`、`machine/mod.rs`），`room_keys()` 靠它知道该再看一次。0.21.0 核对过。再核对 `EncryptionInfo::session_id()` 答的还是真正解开这条消息的那把密钥，不是写在密文外面、服务器改得了的 `session_id`：第 12 条凭它认出抄来的消息。
+- **升级 matrix-sdk 时核对**：房间密钥的发送人后来变得知道了，SDK 会经 `CryptoStore::save_changes` 或 `save_inbound_group_sessions` 再存一次这把密钥（`identities/manager.rs`、`machine/mod.rs`），`room_keys()` 靠它知道该再看一次。只有一种情形它不再存：先知道了设备，后来才知道担保它的身份，设备自己没有变。这一种由 `KeyRuleCryptoStore::save_changes`（`core/usir-matrix/src/stores.rs`）在存下身份时说。0.21.0 核对过。再核对 `EncryptionInfo::session_id()` 答的还是真正解开这条消息的那把密钥，不是写在密文外面、服务器改得了的 `session_id`：第 12 条凭它认出抄来的消息。

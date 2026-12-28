@@ -2,8 +2,9 @@
 
 // Two people with accounts on two servers of the development environment
 // (tools/dev/env.sh up), each with the app on a real core library of their
-// own, meet in communities, come to a private chat, write to each other there
-// and report something to the operators: the same scenarios as in
+// own, meet in communities, see the picture of one and share a file in
+// another, come to a private chat, write to each other there and report
+// something to the operators: the same scenarios as in
 // test/features/communities/scenario_test.dart,
 // test/features/messages/scenario_test.dart and
 // test/features/reports/scenario_test.dart. One of them reads the chat in a
@@ -39,6 +40,7 @@ import '../test/scenarios/reports.dart';
 import '../test/support/clipboard.dart';
 import '../test/support/core_harness.dart';
 import '../test/support/dev_server.dart';
+import '../test/support/pictures.dart';
 
 /// The other server of the development environment.
 const _otherServer = 'hs2.usir.test';
@@ -52,6 +54,8 @@ void main() {
   ) async {
     final now = DateTime.now().millisecondsSinceEpoch;
     watchClipboard(tester);
+    final ownersFiles = FilesOnPhone(await _newDirectory());
+    final guestsFiles = FilesOnPhone(await _newDirectory());
 
     // Anybody can join the first one, and find it in the public directory.
     final hiking = '周末爬山 $now';
@@ -63,9 +67,13 @@ void main() {
     await joinFromDirectory(tester, name: hiking);
     await takeNickname(tester, nickname: '小本');
 
-    await _show(tester, owner);
+    // The owner gives it a picture, which the guest sees further down.
+    const green = Color(0xff3d7a4f);
+    ownersFiles.picture = await plainPicture(tester, green);
+    await _show(tester, owner, system: ownersFiles);
     await enterCommunity(tester, name: hiking, mode: JoinMode.open);
     await findMember(tester, nickname: '小本');
+    await changeCommunityPicture(tester);
 
     // The owner lets people into the second one, who get to it with its link.
     final reading = '读书会 $now';
@@ -88,8 +96,19 @@ void main() {
     await _show(tester, owner);
     await approveApplicant(tester, name: reading, answer: answer);
 
-    await _show(tester, guest);
+    // The guest shares a file there, which goes from server to server.
+    const list = '书单.txt';
+    const books = '1. 银河系漫游指南\n2. 莱博维茨的赞歌\n';
+    guestsFiles.keepText(list, books);
+    await _show(tester, guest, system: guestsFiles);
+    await findCommunityPicture(tester, name: hiking, color: green);
     await enterCommunity(tester, name: reading, mode: JoinMode.approval);
+    await uploadGroupFile(tester, name: list);
+
+    await _show(tester, owner, system: ownersFiles);
+    await enterCommunity(tester, name: reading, mode: JoinMode.approval);
+    await keepGroupFile(tester, name: list);
+    expect(ownersFiles.keptText, books);
 
     // Nobody gets into the third one but by invitation, with their own link.
     final family = '家里人 $now';
@@ -183,8 +202,7 @@ void main() {
     // after logging out. They can still write down whom to find again.
     Future<void> read() =>
         readChat(tester, name: '小本', messages: [relayed, kept]);
-    final files = FilesOnPhone(await _newDirectory());
-    await _show(tester, owner, system: files);
+    await _show(tester, owner, system: ownersFiles);
     await backUp(tester, read: read);
     // In between nothing is left on the phone, and the file brings everything
     // back: the chat goes on, and nobody asks the guest whether it is still the
@@ -205,7 +223,7 @@ void main() {
       await _show(tester, guest);
       await enterChat(tester);
       await findMessage(tester, later);
-      await _show(tester, owner, system: files);
+      await _show(tester, owner, system: ownersFiles);
     }
     await backUpAfterLogOut(tester, read: read);
     await writeContacts(tester, contacts: 1, communities: 3);
@@ -215,7 +233,7 @@ void main() {
       for (final name in [hiking, reading, family])
         '$name\n$website/c#$devServer/',
     ]) {
-      expect(files.keptText, contains(found));
+      expect(ownersFiles.keptText, contains(found));
     }
 
     // The guest reports the first community, which the directory has as well.

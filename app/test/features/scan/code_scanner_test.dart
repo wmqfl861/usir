@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:usir_app/design/design.dart';
@@ -241,6 +243,72 @@ void main() {
       await tester.dragFrom(const Offset(160, 160), const Offset(0, -3000));
       await settle(tester);
       expect(key('last').hitTestable(), findsOneWidget, reason: camera.name);
+    }
+  });
+
+  testWidgets('waits until the page before has let go of the camera', (
+    tester,
+  ) async {
+    final (page, system) = await _show(tester);
+    final camera = system.openedCamera;
+    expect(camera, isNotNull);
+
+    final above = GlobalKey<_PageState>();
+    final pages = Navigator.of(page.context);
+    unawaited(
+      pages.push(MaterialPageRoute<void>(builder: (_) => _Page(key: above))),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    // Both are to be seen while one slides over the other.
+    expect(above.currentState, isNotNull);
+    expect(system.openedCamera, same(camera));
+    await settle(tester);
+    system.showCode('one');
+    expect(page.codes, isEmpty);
+    expect(above.currentState!.codes, ['one']);
+
+    pages.pop();
+    await settle(tester);
+    system.showCode('two');
+    expect(page.codes, ['two']);
+  });
+
+  testWidgets('keeps the camera when the user turns the phone', (tester) async {
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearAllTestValues);
+    tester.view
+      ..devicePixelRatio = 1
+      ..physicalSize = phone;
+    // Large on the narrow side, and not on the wide one: the picture goes to
+    // another place.
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    final system = FakeSystem();
+    final codes = <String>[];
+    await tester.pumpWidget(
+      SystemScope(
+        system: system,
+        child: UsirFrame(
+          locale: const Locale('zh'),
+          home: Scaffold(
+            body: ScannerBody(
+              scanner: CodeScanner(onCode: codes.add),
+              below: const Text('below'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await settle(tester);
+    final camera = system.openedCamera;
+    expect(camera, isNotNull);
+
+    for (final (code, size) in [('one', phone.flipped), ('two', phone)]) {
+      tester.view.physicalSize = size;
+      await settle(tester);
+      expect(system.openedCamera, same(camera));
+      system.showCode(code);
+      expect(codes.last, code);
     }
   });
 }

@@ -12,7 +12,7 @@ use usir_community::view::CommunityRef;
 use usir_core::login::ServiceAnswer;
 use usir_security::links::Site;
 use usir_security::links::entry::{Entry, LinkKind as Kind, Step};
-use usir_types::{RoomId, UsirError};
+use usir_types::{MediaUri, RoomId, UsirError};
 
 use crate::api::auth::AuthApi;
 use crate::api::backup::BackupApi;
@@ -27,6 +27,7 @@ use crate::api::settings::SettingsApi;
 use crate::api::updates::{InstalledApp, UpdatesApi};
 use crate::core::Core;
 use crate::frb_generated::StreamSink;
+use crate::pictures::{Small, small};
 use crate::{contacts, session};
 
 /// How the app was built and how it runs.
@@ -492,13 +493,19 @@ impl UsirApp {
 
     /// The picture behind `uri`, an `mxc://` URI such as
     /// `CommunitySummary::avatar` or `OwnProfile::avatar`: the bytes of an
-    /// image file, at least `size` pixels wide and high where the original
-    /// is. From this phone where it is here already, else from the account's
-    /// server. Fails with `USIR_CLIENT_NOT_FOUND` when there is none (any
-    /// more): the app shows what it shows without a picture.
+    /// image file that does not move, at least `size` pixels wide and high
+    /// where the original is, but no side longer than 512. From this phone
+    /// where it is here already, else from the account's server. While that
+    /// cannot be reached this waits. Fails with `USIR_CLIENT_NOT_FOUND` when
+    /// there is none (any more), or none that the app can show: it shows what
+    /// it shows without a picture. Fails with `USIR_CLIENT_CANCELLED` when it
+    /// has asked for many others since, and may ask again when it shows this
+    /// one again.
     pub async fn picture(&self, uri: String, size: u32) -> Result<Vec<u8>, UsirError> {
-        let _ = (uri, size);
-        Err(UsirError::unsupported("pictures are not supported yet"))
+        // What this phone keeps of each is enough for any size.
+        let _ = size;
+        let uri = MediaUri::parse(&uri).ok_or_else(|| UsirError::not_found("not the address of a picture"))?;
+        small(&self.core, Small::Avatar(uri)).await
     }
 
     /// Where a link or QR code points to; the single entry for both. The app

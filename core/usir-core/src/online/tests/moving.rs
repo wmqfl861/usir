@@ -15,6 +15,7 @@ use usir_types::{Archive, ErrorKind, Result, UsirError};
 use super::backups::with_a_key;
 use super::importing::{count, many_messages, pictures, put_pictures};
 use super::modules::{SECOND, TENTH, in_time, start_chat, takes, time_goes_by};
+use super::profile::picture;
 use super::*;
 use crate::test_phone::{BOB, code_for};
 
@@ -413,6 +414,26 @@ async fn pictures_that_came_over_do_not_come_again() {
     let imported = received.unwrap();
     assert_eq!((imported.messages, imported.files, imported.left_out), (49, 5, 0));
     assert_eq!(pictures(&*new.its_archive(), &channel).await.len(), 5);
+}
+
+/// The server keeps the picture of the account until the app gives it up.
+#[tokio::test]
+async fn the_new_phone_gives_up_the_picture_of_the_old_one() {
+    let world = World::new();
+    let dir = tempfile::tempdir().unwrap();
+    let old = App::set_up(&world, ALICE).await;
+    let first = old.takes_picture(&picture(&dir, 1)).await;
+    old.others_see_picture(Some(&first)).await;
+    let new = App::on_a_new_phone(&world, ALICE).await;
+    everything_moves(&world, &nearby(&world), &old, &new).await;
+    new.account.complete_takeover().await.unwrap();
+    new.others_see_picture(Some(&first)).await;
+    let server = world.server.matrix();
+    assert!(server.file_at(&first).is_some());
+
+    let next = new.takes_picture(&picture(&dir, 2)).await;
+    new.others_see_picture(Some(&next)).await;
+    assert_eq!(server.file_at(&first), None);
 }
 
 /// The app on the new phone closes before the user goes on with it. The old

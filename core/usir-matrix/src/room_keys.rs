@@ -34,15 +34,16 @@ const RATCHET: std::ops::Range<usize> = 5..133;
 const PUBLIC_KEY: std::ops::RangeFrom<usize> = 133..;
 
 /// Room keys with their rooms.
-type Keys = Vec<(RoomId, RoomKeyId)>;
+pub(crate) type Keys = Vec<(RoomId, RoomKeyId)>;
 
 /// Who wants to hear of the room keys that this device gets, and of those of
 /// which it has learned whose they are
 /// ([`usir_types::MatrixGateway::room_keys`]).
 ///
-/// [`crate::stores::KeyRuleCryptoStore`] tells them, because matrix-sdk stores
-/// a key in both cases. It has such a stream too, but that one leaves out what
-/// a slow reader has not read in time.
+/// [`crate::stores::KeyRuleCryptoStore`] tells them: matrix-sdk stores a key
+/// in both cases, but for one from a device that it knows already when only the
+/// identity of the account is new. It has such a stream too, but that one
+/// leaves out what a slow reader has not read in time.
 #[derive(Default)]
 pub(crate) struct Arrivals(Mutex<Vec<mpsc::UnboundedSender<Keys>>>);
 

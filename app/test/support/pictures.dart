@@ -8,6 +8,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'core_harness.dart';
 import 'page_goldens.dart';
 
 /// A PNG file with what [paint] draws. Needs `tester.runAsync` in a test.
@@ -20,6 +21,18 @@ Future<Uint8List> pictureFile(
   final file = await picture.toByteData(format: ui.ImageByteFormat.png);
   picture.dispose();
   return Uint8List.sublistView(file!);
+}
+
+/// The same with nothing but [color].
+Future<Uint8List> plainPicture(WidgetTester tester, Color color) async {
+  final file = await tester.runAsync(
+    () => pictureFile(
+      600,
+      400,
+      (canvas) => canvas.drawColor(color, BlendMode.src),
+    ),
+  );
+  return file!;
 }
 
 Future<ui.Image> _draw(
@@ -70,6 +83,26 @@ Future<void> letPicturesLoad(
   await settle(tester);
 }
 
+/// Waits for the picture on [place], which the core library has cut and written
+/// anew, and sees that it is of this [color] in its middle.
+Future<void> seePicture(
+  WidgetTester tester, {
+  required Finder on,
+  required Color color,
+}) async {
+  // Without a picture there is only a letter.
+  final shown = find.descendant(of: on, matching: find.byType(RawImage));
+  await pumpUntilFound(tester, shown);
+  final picture = tester.widget<RawImage>(shown).image!.clone();
+  final data = (await tester.runAsync(() => PictureData.ofImage(picture)))!;
+  final Size(:width, :height) = data.size;
+  expect(
+    data.at(width ~/ 2, height ~/ 2),
+    // It is a JPEG file.
+    isSameColorAs(color, threshold: 0.03),
+  );
+}
+
 /// The size and the colours of a picture.
 class PictureData {
   PictureData._(this.size, this._pixels);
@@ -79,6 +112,11 @@ class PictureData {
     final codec = await ui.instantiateImageCodec(file);
     final picture = (await codec.getNextFrame()).image;
     codec.dispose();
+    return ofImage(picture);
+  }
+
+  /// Reads [picture] and disposes of it. Needs `tester.runAsync` in a test.
+  static Future<PictureData> ofImage(ui.Image picture) async {
     final size = Size(picture.width.toDouble(), picture.height.toDouble());
     final pixels = await picture.toByteData();
     picture.dispose();

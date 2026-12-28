@@ -293,11 +293,15 @@ impl Server {
         room.map(Some).ok_or_else(|| refused(USIR_MEDIA_NOT_ALLOWED, json!({})))
     }
 
-    /// Whether the event of that room shows the file of `claim`.
+    /// Whether the event of that room shows the file of `claim`, or the
+    /// global profile where that is its place.
     fn is_shown(&self, claim: &Claim, by: Option<(&RoomId, &EventId)>) -> bool {
         let uri = claim.uri.as_str();
-        // Nothing here sets the picture of a global profile.
-        let Some((room, event)) = by.filter(|_| claim.used_for != MediaUse::Profile) else {
+        if claim.used_for == MediaUse::Profile {
+            let account = self.accounts.get(&claim.user);
+            return account.and_then(|account| account.avatar.as_deref()) == Some(uri);
+        }
+        let Some((room, event)) = by else {
             return false;
         };
         let found = self.rooms.get(room).and_then(|room| {

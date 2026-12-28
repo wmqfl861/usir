@@ -42,7 +42,7 @@ use matrix_sdk::ruma::presence::PresenceState;
 use matrix_sdk::ruma::profile::{ProfileFieldName, ProfileFieldValue};
 use matrix_sdk::ruma::serde::Raw;
 use matrix_sdk::ruma::{
-    DeviceKeyAlgorithm, DeviceKeyId, MilliSecondsSinceUnixEpoch, OwnedDeviceId, OwnedEventId, OwnedRoomId,
+    DeviceKeyAlgorithm, DeviceKeyId, MilliSecondsSinceUnixEpoch, MxcUri, OwnedDeviceId, OwnedEventId, OwnedRoomId,
     OwnedRoomOrAliasId, OwnedServerName, OwnedTransactionId, OwnedUserId, RoomId as MatrixRoomId, TransactionId,
 };
 use matrix_sdk::sync::SyncResponse;
@@ -2410,6 +2410,13 @@ impl MatrixGateway for MatrixClient {
         self.own_user()?;
         let set = self.client.account().set_display_name(name).await;
         set.map_err(|e| sdk("set the name of the account", e))
+    }
+
+    async fn set_global_avatar(&self, uri: Option<&MediaUri>) -> Result<()> {
+        self.own_user()?;
+        let uri = uri.map(|uri| <&MxcUri>::from(uri.as_str()));
+        let set = self.client.account().set_avatar_url(uri).await;
+        set.map_err(|e| sdk("set the picture of the account", e))
     }
 
     async fn profile_field(&self, user: &UserId, field: &str) -> Result<Option<Value>> {

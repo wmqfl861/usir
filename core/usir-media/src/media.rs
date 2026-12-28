@@ -21,6 +21,7 @@ use usir_types::{
     Clock, Connectivity, ConversationId, ErrorKind, MatrixGateway, MessageId, Result, Rng, ServerApi, UsirError,
 };
 
+use crate::avatar::Avatars;
 use crate::cipher::Decryption;
 use crate::codes::NOT_AS_SENT;
 use crate::content::{RemoteFile, file_of, small_of};
@@ -72,6 +73,7 @@ pub struct Media {
     pub(crate) parts: Parts,
     pub(crate) expected: Expected,
     pub(crate) places: Arc<Places>,
+    pub(crate) avatars: Arc<Avatars>,
 }
 
 /// How much happens at a time of what takes a lot of the network or of the
@@ -116,6 +118,7 @@ impl Media {
             parts,
             expected,
             places,
+            avatars: Arc::default(),
         }
     }
 

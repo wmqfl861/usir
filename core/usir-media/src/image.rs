@@ -139,7 +139,7 @@ impl<F: Read + Seek> Read for ImageFile<F> {
 }
 
 /// The pixels of `file`; `None` when they cannot be unpacked.
-fn unpacked<F: Read + Seek>(file: &mut Bare<F>, most: Most) -> Option<Pixels> {
+pub(crate) fn unpacked<F: Read + Seek>(file: &mut Bare<F>, most: Most) -> Option<Pixels> {
     // The programs that unpack pictures are other people's, and a file can
     // have anything in it: a mistake of theirs must not end the app.
     catch_unwind(AssertUnwindSafe(|| Pixels::of(file, most).ok())).ok()?

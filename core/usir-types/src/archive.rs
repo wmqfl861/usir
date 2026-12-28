@@ -151,10 +151,12 @@ pub const RECORD_KINDS: &[RecordKind] = &[
     record("media", "shown/", false),
     record("media", "unused/", false),
     // The account's server (WP3), what its operator has done to the account
-    // (WP10), and how the account shows there (WP7).
+    // (WP10), how the account shows there (WP7), and which files the server
+    // keeps for that until the app gives them up (WP6).
     record("server", "info", false),
     record("server", "suspension", false),
     record("profile", "own", false),
+    record("profile", "picture/", true),
     // What the user does not want to hear of (WP9). The server has it.
     record("notices", "quiet/", false),
 ];
@@ -980,13 +982,14 @@ pub trait Archive: Send + Sync {
     }
 
     /// How many bytes the archive takes on the phone's storage, without its
-    /// files.
+    /// files. After a conversation was deleted it can take a moment until
+    /// they are fewer.
     async fn bytes(&self) -> Result<u64> {
         Err(UsirError::unsupported("bytes"))
     }
 
-    /// How much space the complete files of messages take: one entry for each
-    /// role that has any in a conversation, in no order.
+    /// How much space the files of messages take: one entry for each role that
+    /// has any in a conversation, in no order.
     async fn file_space(&self) -> Result<Vec<FileSpace>> {
         Err(UsirError::unsupported("file_space"))
     }
