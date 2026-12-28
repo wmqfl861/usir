@@ -36,6 +36,13 @@ void main() {
 
   setUpAll(installThrowingCore);
 
+  testWidgets('a try that fails', (tester) async {
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(seconds: 20)),
+    );
+    fail('as intended');
+  });
+
   testWidgets('signs up, uses the app and logs out', (tester) async {
     Future<String> code() async => MockCodeCheck.code;
     await emailSignUp(
