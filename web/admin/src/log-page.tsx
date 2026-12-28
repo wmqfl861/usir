@@ -18,7 +18,7 @@ import {
   LOG_TEXT as L,
   SUBJECT_TEXT as S,
 } from "./strings.ts";
-import { ToldNote } from "./told.tsx";
+import { type About, ToldNote } from "./told.tsx";
 import { Failure, useFailure } from "./ui.tsx";
 
 export interface LogPageProps {
@@ -162,13 +162,20 @@ function LogEntry({ action, open }: { action: Action; open: (page: PagePath) => 
   );
 }
 
+/** The actions by which somebody is told why, and what it is about. */
+const TELLS: Readonly<Record<string, About>> = {
+  "account.tell": "account",
+  "community.tell": "community",
+  "report.tell_sender": "message",
+};
+
 /** The operator's note, or for the actions that have none of their own what was changed. */
 function LogNote({ action: { action, note } }: { action: Action }) {
   if (note === undefined) {
     return null;
   }
-  if (action === "account.tell" || action === "community.tell") {
-    const about = action === "account.tell" ? "account" : "community";
+  const about = TELLS[action];
+  if (about !== undefined) {
     return <ToldNote about={about} told={JSON.parse(note)} />;
   }
   return <p class="note">{action === "config.set" ? L.newValue(note) : C.note(note)}</p>;

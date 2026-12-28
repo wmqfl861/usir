@@ -552,7 +552,8 @@ class MigrationState_Failed extends MigrationState {
   
 
 /// Why; `ErrorKind::Cancelled` when the user stopped it on either
-/// phone.
+/// phone. When the new phone has no space for everything, only that
+/// one says so; for the old one it is interrupted.
  final  UsirError error;
 
 /// Create a copy of MigrationState

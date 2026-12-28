@@ -1114,6 +1114,7 @@ fn wire__crate__api__backup__BackupApi_export_backup_impl(
                 );
             let api_path = <String>::sse_decode(&mut deserializer);
             let api_password = <String>::sse_decode(&mut deserializer);
+            let api_with_files = <bool>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| async move {
                 transform_result_sse::<_, crate::api::error::UsirError>(
@@ -1129,9 +1130,13 @@ fn wire__crate__api__backup__BackupApi_export_backup_impl(
                             }
                         }
                         let api_that_guard = api_that_guard.unwrap();
-                        let output_ok =
-                            crate::api::backup::BackupApi::export_backup(&*api_that_guard, api_path, api_password)
-                                .await?;
+                        let output_ok = crate::api::backup::BackupApi::export_backup(
+                            &*api_that_guard,
+                            api_path,
+                            api_password,
+                            api_with_files,
+                        )
+                        .await?;
                         std::result::Result::Ok(output_ok)
                     })()
                     .await,
@@ -17280,6 +17285,7 @@ impl SseDecode for crate::api::backup::TransferReport {
         let mut var_conversations = <u32>::sse_decode(deserializer);
         let mut var_messages = <u32>::sse_decode(deserializer);
         let mut var_messageKeys = <u32>::sse_decode(deserializer);
+        let mut var_files = <u32>::sse_decode(deserializer);
         let mut var_leftOut = <u32>::sse_decode(deserializer);
         let mut var_needsUpdate = <bool>::sse_decode(deserializer);
         let mut var_unsent = <u32>::sse_decode(deserializer);
@@ -17288,6 +17294,7 @@ impl SseDecode for crate::api::backup::TransferReport {
             conversations: var_conversations,
             messages: var_messages,
             message_keys: var_messageKeys,
+            files: var_files,
             left_out: var_leftOut,
             needs_update: var_needsUpdate,
             unsent: var_unsent,
@@ -22257,6 +22264,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::backup::TransferReport {
             self.conversations.into_into_dart().into_dart(),
             self.messages.into_into_dart().into_dart(),
             self.message_keys.into_into_dart().into_dart(),
+            self.files.into_into_dart().into_dart(),
             self.left_out.into_into_dart().into_dart(),
             self.needs_update.into_into_dart().into_dart(),
             self.unsent.into_into_dart().into_dart(),
@@ -27562,6 +27570,7 @@ impl SseEncode for crate::api::backup::TransferReport {
         <u32>::sse_encode(self.conversations, serializer);
         <u32>::sse_encode(self.messages, serializer);
         <u32>::sse_encode(self.message_keys, serializer);
+        <u32>::sse_encode(self.files, serializer);
         <u32>::sse_encode(self.left_out, serializer);
         <bool>::sse_encode(self.needs_update, serializer);
         <u32>::sse_encode(self.unsent, serializer);

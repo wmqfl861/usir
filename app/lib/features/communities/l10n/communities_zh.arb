@@ -1334,6 +1334,10 @@
   "@communitiesErrorNotAllowed": {
     "description": "Error when a member does something in a community."
   },
+  "communitiesErrorMayBeSent": "上次发送没有收到服务器的答复，消息可能已经在频道里了。再发一次，别人可能会看到两条。",
+  "@communitiesErrorMayBeSent": {
+    "description": "Why an own message in a channel was not sent again by itself: the user decides that."
+  },
   "communitiesLimitMembers": "社群满员了，要等有人退出才能加入。",
   "@communitiesLimitMembers": {
     "description": "Why the user cannot join a community, or why their joining was undone."

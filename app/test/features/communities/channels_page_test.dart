@@ -9,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:usir_app/core_api/demo/demo_core.dart';
 import 'package:usir_app/core_api/generated/api/community.dart';
 import 'package:usir_app/core_api/generated/api/conversation.dart';
+import 'package:usir_app/core_api/generated/api/error.dart';
 import 'package:usir_app/core_api/generated/api/reports.dart';
 import 'package:usir_app/core_api/mock/mock_community.dart';
 import 'package:usir_app/core_api/mock/mock_conversation.dart';
@@ -532,6 +533,25 @@ void main() {
     // Somebody who left meanwhile.
     await tapOn(tester, key('sender.ben'));
     expect(find.text('已经不在这个社群里'), findsOneWidget);
+  });
+
+  testWidgets('says why a message of the user did not go', (tester) async {
+    final now = communities();
+    const unsure = 'USIR_CHANNEL_MAY_BE_SENT';
+    const refused = ['M_FORBIDDEN', 'USIR_MATRIX_OUTSIDE_COMMUNITY'];
+    for (final code in [unsure, ...refused]) {
+      final error = UsirError(
+        kind: ErrorKind.conflict,
+        code: code,
+        message: 'mock error for tests',
+      );
+      now.inside.channels['general']!.receive(
+        talk.outgoing(code, code, sending: SendState.failed(error: error)),
+      );
+    }
+    await pumpPage(tester, signedIn(now), page);
+    expect(find.textContaining('别人可能会看到两条'), findsOneWidget);
+    expect(find.textContaining('可能已经不在这个社群里'), findsNWidgets(2));
   });
 
   testWidgets('leads from a message to a report about it', (tester) async {

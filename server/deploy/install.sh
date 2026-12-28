@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 #
 # One-click install of a U社 server on a fresh Debian 12/13 or Ubuntu
-# 22.04/24.04 machine, and its upgrade: `usir-admin upgrade` runs the copy of it
+# 22.04/24.04/26.04 machine, and its upgrade: `usir-admin upgrade` runs the copy of it
 # that the installation keeps, <home>/bin/upgrade (with no options it keeps
 # those of the last run). When the version changes it first makes a backup
 # (backup.sh) into <home>/backups/before-upgrade. With --restore it puts a
@@ -87,12 +87,14 @@ usage() {
   --no-smtp               去掉以前设置的邮件服务器
   --operator-email EMAIL  缺安全更新、有新的举报时，服务器给这个地址发邮件，举报的信只写有几条，每天最多一封，
                           “伤害未成年人”的不等到第二天。磁盘快满、几天没有备份、证书没有续上，
-                          或者短信验证码发不出去时也发。要有 --smtp-host；给空的值（""）就去掉
+                          或者短信验证码发不出去时也发。装完先寄一封试试，结尾写明怎样了。
+                          要有 --smtp-host；给空的值（""）就去掉
   --update-check yes|no   每天从 GitHub 读一次最新版本的编号，有新版本就在自检和网页后台里提示，默认 yes。
                           不发送这台服务器的任何信息，也不自动升级
   --delayed-events DUR    打开 Synapse 的定时发送（MSC4140），最长 DUR，比如 2d（数字后面可带 s/m/h/d/w/y）。
                           只给跑“推送到达”测量的测试服务器用，正式服务器不用；给空的值（""）就关掉，默认关
-  --directory-url URL     社群目录的地址。给了才能在 App 里搜索社群、把社群上架
+  --directory-url URL     社群目录的地址。没有目录，就不能在 App 里搜索社群、把社群上架。默认用 U社 官方的，
+                          它随 U社 正式上线，在那以前默认没有；给空的值（""）就不用目录
   --admin-from LIST       网页后台只让这些地址打开，别的地址看不到它：IP 地址或者网段，用逗号分开，比如
                           203.0.113.7,2001:db8:1::/48。默认不限制；给空的值（""）就去掉
   --from DIR|URL          从本机目录或网址取签名的清单和代码包，而不是 GitHub；签名照样核对。连不上
@@ -120,7 +122,7 @@ usage() {
   --sms-token-file F      存着短信网关令牌的文件。令牌不要写在命令行上
   --sms-signature NAME    短信开头【】里的签名，默认 U社
   --directory-domain NAME 社群目录的域名，比如 directory.example.org，也要解析到这台服务器。给了就在这台服务器
-                          上装目录，由它的后台管理，不用再给 --directory-url。别的服务器用 --directory-url 连它
+                          上装目录，由它的后台管理，不用再给 --directory-url
   --directory-admin yes|no  目录不在这台服务器上时，这里的后台也管理 --directory-url 的目录，默认 no
   --site-domain NAME      官网的域名，比如 www.example.org，也要解析到这台服务器；和服务器名同一个也行。
                           给了就在这台服务器上装官网
@@ -852,10 +854,18 @@ load_push_settings() {
   fi
 }
 
-# The community directory: one elsewhere (DIRECTORY_URL), or the one on this server
-# (DIRECTORY_DOMAIN, docs/adr/0024-official-directory.md), whose URL follows from its name
-# and which this server's backend manages. An empty value given now removes what was set
-# before.
+# The project's own directory, once there is a real name for its server (docs/launch.md):
+# always under that name, so that a server which was told nothing knows where it is.
+official_directory() {
+  ! decided OFFICIAL_SERVER_NAME || printf 'https://directory.%s' "$(built_in OFFICIAL_SERVER_NAME)"
+}
+
+# The community directory: the one on this server (DIRECTORY_DOMAIN,
+# docs/adr/0024-official-directory.md), whose URL follows from its name and which this
+# server's backend manages; or one elsewhere, the project's unless told otherwise. Of the
+# latter two DIRECTORY_SETTING is written down: a URL, nothing for the project's, which
+# follows the version, and none after an empty value, which the next run would otherwise
+# take for nothing said.
 load_directory_settings() {
   DIRECTORY_DOMAIN=$(pick --directory-domain USIR_DIRECTORY_DOMAIN)
   DIRECTORY_DOMAIN=${DIRECTORY_DOMAIN,,}
@@ -865,17 +875,27 @@ load_directory_settings() {
       die "--directory-domain 要是一个域名，和服务器名、推送网关的域名都不同，比如 directory.$DOMAIN：$DIRECTORY_DOMAIN" 2
     [ -z "${ARG[--directory-url]:-}${ARG[--directory-admin]:-}" ] ||
       die "目录装在这台服务器上时（--directory-domain $DIRECTORY_DOMAIN），不能再给 --directory-url 和 --directory-admin。改用别处的目录，先给 --directory-domain \"\"" 2
+    DIRECTORY_SETTING=""
     DIRECTORY_URL=https://$DIRECTORY_DOMAIN
     DIRECTORY_ADMIN=yes
     return 0
   fi
-  DIRECTORY_URL=$(pick --directory-url USIR_DIRECTORY_URL)
-  DIRECTORY_URL=${DIRECTORY_URL%/}
+  DIRECTORY_SETTING=$(pick --directory-url USIR_DIRECTORY_URL)
+  DIRECTORY_SETTING=${DIRECTORY_SETTING%/}
+  if [ -n "${ARG[--directory-url]+set}" ]; then DIRECTORY_SETTING=${DIRECTORY_SETTING:-none}; fi
+  case $DIRECTORY_SETTING in
+    "") DIRECTORY_URL=$(official_directory) ;;
+    none) DIRECTORY_URL="" ;;
+    *)
+      https_url "$DIRECTORY_SETTING" ||
+        die "--directory-url 要是目录的 https 网址，比如 https://directory.example.org：$DIRECTORY_SETTING" 2
+      DIRECTORY_URL=$DIRECTORY_SETTING
+      ;;
+  esac
   DIRECTORY_ADMIN=$(pick --directory-admin USIR_DIRECTORY_ADMIN no)
-  [ -z "$DIRECTORY_URL" ] || https_url "$DIRECTORY_URL" ||
-    die "--directory-url 要是目录的 https 网址，比如 https://directory.example.org：$DIRECTORY_URL" 2
   case $DIRECTORY_ADMIN in yes | no) ;; *) die "--directory-admin 只能是 yes 或 no" 2 ;; esac
-  if [ "$DIRECTORY_ADMIN" = yes ] && [ -z "$DIRECTORY_URL" ]; then
+  # Whoever manages a directory from here says which one.
+  if [ "$DIRECTORY_ADMIN" = yes ] && [ "${DIRECTORY_SETTING:-none}" = none ]; then
     [ -z "${ARG[--directory-admin]:-}" ] || die "--directory-admin yes 要有 --directory-url" 2
     DIRECTORY_ADMIN=no
   fi
@@ -918,8 +938,8 @@ check_machine() {
     OS_CODENAME=$(. /etc/os-release && echo "${UBUNTU_CODENAME:-${VERSION_CODENAME:-}}")
   fi
   case "$OS_ID $OS_VERSION" in
-    "debian 12" | "debian 13" | "ubuntu 22.04" | "ubuntu 24.04") ;;
-    *) warn "只在 Debian 12、13 和 Ubuntu 22.04、24.04 上测过，这台是 ${OS_ID:-未知} ${OS_VERSION}" ;;
+    "debian 12" | "debian 13" | "ubuntu 22.04" | "ubuntu 24.04" | "ubuntu 26.04") ;;
+    *) warn "只在 Debian 12、13 和 Ubuntu 22.04、24.04、26.04 上测过，这台是 ${OS_ID:-未知} ${OS_VERSION}" ;;
   esac
   local tool
   for tool in curl tar ip getent base64 od sed awk flock realpath; do
@@ -995,7 +1015,11 @@ EOF
     fi
   fi
   docker compose version >/dev/null 2>&1 || die "缺少 Docker 的 compose 插件（docker-compose-plugin）"
-  docker info >/dev/null 2>&1 || die "Docker 没有运行：systemctl start docker"
+  docker info >/dev/null 2>&1 || die "Docker 没有运行：systemctl enable --now docker"
+  # Some systems leave that to whoever installs it, and all is well until the machine restarts.
+  if [ "$(systemctl is-enabled docker 2>/dev/null)" = disabled ]; then
+    warn "开机时 Docker 不会启动，机器一重启，服务器就停在那里。让它开机就启动：systemctl enable docker"
+  fi
 }
 
 # age encrypts the backups (backup.sh); Debian and Ubuntu have it.
@@ -1945,10 +1969,10 @@ write_stats_config() {
 
 write_env() {
   local file=$HOME_DIR/.env profiles=${PUSH_DOMAIN:+,push}${DIRECTORY_DOMAIN:+,directory}
-  local directory_url=$DIRECTORY_URL directory_admin=$DIRECTORY_ADMIN site_here=no
+  local directory_admin=$DIRECTORY_ADMIN site_here=no
   if [ "$SITE_DOMAIN" = "$DOMAIN" ]; then site_here=yes; elif [ -n "$SITE_DOMAIN" ]; then site_here=elsewhere; fi
-  # With a directory on this server both follow from its name, and go with it.
-  if [ -n "$DIRECTORY_DOMAIN" ]; then directory_url="" directory_admin=no; fi
+  # With a directory on this server that follows from its name, and goes with it.
+  if [ -n "$DIRECTORY_DOMAIN" ]; then directory_admin=no; fi
   {
     echo "# Written by install.sh on every run and read again by the next one;"
     echo "# docker compose reads it too. No secret is in here."
@@ -1971,7 +1995,7 @@ write_env() {
     printf "USIR_APPLE_CLIENT_IDS='%s'\n" "$APPLE_CLIENT_IDS"
     printf "USIR_SMS_URL='%s'\n" "$SMS_URL"
     printf "USIR_SMS_SIGNATURE='%s'\n" "$SMS_SIGNATURE"
-    printf "USIR_DIRECTORY_URL='%s'\n" "$directory_url"
+    printf "USIR_DIRECTORY_URL='%s'\n" "$DIRECTORY_SETTING"
     printf "USIR_DIRECTORY_ADMIN='%s'\n" "$directory_admin"
     printf "USIR_DIRECTORY_DOMAIN='%s'\n" "$DIRECTORY_DOMAIN"
     printf "USIR_DIRECTORY_IMAGE='%s'\n" "$DIRECTORY_IMAGE"
@@ -2242,6 +2266,27 @@ selfcheck() {
   "$HOME_DIR/bin/selfcheck"
 }
 
+MAIL_TRIED=""
+
+# One email to the operator, when an option about mail was given now. Nothing else shows a
+# typo in the address: whatever the server has to say goes to somebody else from then on. The
+# summary tells what came of it. A server from a backup may be one to practise with, while the
+# one it comes from still runs.
+try_operator_email() {
+  local option given=$SMTP_PASSWORD_FILE
+  [ -n "$OPERATOR_EMAIL" ] && [ -z "$RESTORE_FILE" ] || return 0
+  for option in --operator-email --smtp-host --smtp-port --smtp-security --smtp-user --mail-from; do
+    given+=${ARG[$option]+yes}
+  done
+  [ -n "$given" ] || return 0
+  say "给 $OPERATOR_EMAIL 寄一封信试试"
+  # It gives up by itself after 15 seconds without an answer, but not on one that never ends.
+  # `timeout` runs it in the background of the terminal: reading from that would stop it for
+  # good, and `docker compose exec` reads whatever it is given.
+  MAIL_TRIED=$(timeout 60 "$HOME_DIR/bin/usir-admin" test-email </dev/null 2>&1) ||
+    MAIL_TRIED=${MAIL_TRIED:-"给 $OPERATOR_EMAIL 的信没有寄成：邮件服务器一分钟里没有答完。再试一次：usir-admin test-email"}
+}
+
 FIRST_INVITES="" FIRST_LINK=""
 
 # On the first install only: the invite codes, and a login link for the backend.
@@ -2295,6 +2340,31 @@ push_summary() {
   fi
 }
 
+# The other servers look for the project's directory under one name, so that is the one it
+# has to have.
+directory_summary() {
+  local official
+  official=$(official_directory)
+  if [ -n "$DIRECTORY_DOMAIN" ]; then
+    echo "  社群目录：$DIRECTORY_URL，装在这台服务器上，由它的后台管理"
+    if [ "$DIRECTORY_URL" = "$official" ]; then
+      echo "    别的服务器不用设置就连它"
+    else
+      echo "    别的服务器用 --directory-url $DIRECTORY_URL 连它"
+      [ "https://directory.$DOMAIN" != "$official" ] ||
+        echo "    官方的目录要装在 directory.$DOMAIN：没有设置过的服务器连的都是那里"
+    fi
+  elif [ -z "$DIRECTORY_SETTING" ]; then
+    echo "  社群目录：$DIRECTORY_URL，U社 官方的。不用它，就给 --directory-url \"\""
+  else
+    echo "  社群目录：$DIRECTORY_URL"
+    if [ "$DIRECTORY_ADMIN" = yes ]; then
+      echo "  这台服务器的后台管理这个目录。目录的配置里要有："
+      directory_admin_section "$(admin_key_line)" | sed 's/^/    /'
+    fi
+  fi
+}
+
 summary() {
   echo
   echo "U社 服务器装好了：https://$DOMAIN"
@@ -2315,15 +2385,7 @@ summary() {
     if [ -s "$HOME_DIR/secrets/synapse/sms_token" ]; then token=带着令牌; fi
     echo "  手机验证码：经 $SMS_URL 发送，$token"
   fi
-  if [ -n "$DIRECTORY_DOMAIN" ]; then
-    echo "  社群目录：$DIRECTORY_URL，装在这台服务器上，由它的后台管理。别的服务器用 --directory-url $DIRECTORY_URL 连它"
-  elif [ -n "$DIRECTORY_URL" ]; then
-    echo "  社群目录：$DIRECTORY_URL"
-    if [ "$DIRECTORY_ADMIN" = yes ]; then
-      echo "  这台服务器的后台管理这个目录。目录的配置里要有："
-      directory_admin_section "$(admin_key_line)" | sed 's/^/    /'
-    fi
-  fi
+  if [ -n "$DIRECTORY_URL" ]; then directory_summary; fi
   if [ -n "$SITE_DOMAIN" ]; then site_summary; fi
   if [ -n "$PUSH_DOMAIN" ]; then push_summary; fi
   echo "  注册要邀请码。关掉：usir-admin config set auth.invite_code_required=false"
@@ -2336,6 +2398,7 @@ summary() {
     local when="缺安全更新、有新的举报"
     [ "$UPDATE_CHECK" = yes ] || when="有新的举报"
     echo "  给你的邮件：$when，磁盘、备份或者证书要你处理时，发到 $OPERATOR_EMAIL"
+    [ -z "$MAIL_TRIED" ] || sed 's/^usir-admin：//; s/^/    /' <<<"$MAIL_TRIED"
   elif [ -n "$SMTP_HOST" ]; then
     echo "  给你的邮件：不发。缺安全更新、有新的举报、磁盘快满时想收到，加上 --operator-email"
   else
@@ -2475,6 +2538,7 @@ main() {
     # shellcheck disable=SC1111 # Chinese quotation marks in the text
     die "自检没有全部通过，见上面的“没通过”。改好后用同样的命令再运行一次，或者只运行 $HOME_DIR/bin/selfcheck"
   fi
+  try_operator_email
   issue_first_access
   summary
 }

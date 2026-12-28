@@ -440,6 +440,17 @@ class Report:
         server that handed the report over."""
         return self.origin == "local" or result.get("verified_by") != self.from_server
 
+    def real_messages(self) -> dict[str, str]:
+        """The events that this server itself found to be what the report says, by their IDs:
+        the rooms they are in."""
+        return {
+            result["event_id"]: result["room_id"]
+            for result in self.evidence
+            if result.get("status") == "verified"
+            and self._checked_here(result)
+            and {"event_id", "room_id"} <= result.keys()
+        }
+
     def summary(self) -> dict[str, Any]:
         """``ReportSummary`` of admin-governance.yaml."""
         verified = [e for e in self.evidence if e.get("status") == "verified"]
@@ -1079,17 +1090,24 @@ class ReportsApi:
         log: ActionLog,
         clock_ms: Callable[[], int],
         handed_over: Callable[[str], Awaitable[list[dict[str, Any]]]] | None = None,
+        deleted_messages: Callable[[Report], Awaitable[list[dict[str, Any]]]] | None = None,
     ) -> None:
         self._reports = reports
         self._log = log
         self._clock_ms = clock_ms
         self._handed_over = handed_over
+        self._deleted_messages = deleted_messages
 
     async def _body(self, report: Report) -> dict[str, Any]:
-        """``Report`` with ``handed_over`` for this server's own reports."""
+        """``Report`` with ``handed_over`` for this server's own reports, and with the
+        messages of it that an operator deleted."""
         body = report.body()
         if report.origin == "local" and self._handed_over is not None:
             body["handed_over"] = await self._handed_over(report.report_id)
+        if self._deleted_messages is not None:
+            deleted = await self._deleted_messages(report)
+            if deleted:
+                body["deleted_messages"] = deleted
         return body
 
     def register(self, router: Router) -> None:

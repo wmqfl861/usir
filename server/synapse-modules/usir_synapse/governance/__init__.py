@@ -41,8 +41,10 @@ never keeps users' IP addresses. So far:
 - ``communities``: closing a community created on this server through the admin API: it is
   frozen first, which can be taken back, and dissolved some days later. WP2's reconciler
   carries it out (``hooks.freeze_community``, ``unfreeze_community``, ``close_community``).
+- ``messages``: deleting messages that were reported from the channels of a community
+  created on this server, through the admin API, where its owner and admins do not.
 - ``told``: why, as the operator tells the owner of a suspended account or of a community
-  that is being closed, and nobody else.
+  that is being closed, or whose message they deleted, and nobody else.
 - ``known``: which community an ID stands for, its name, owner and size, for an operator
   who is about to do something about it, and which ones an account owns.
 - ``media``: looking at and quarantining files, this server's and its copies of other
@@ -141,6 +143,7 @@ from usir_synapse.governance.letters import WAITING_TIMEOUT_MS as LETTERS_WAITIN
 from usir_synapse.governance.letters import DirectoryQueues, Letters
 from usir_synapse.governance.letters import define_tunables as define_letter_tunables
 from usir_synapse.governance.media import MediaAdmin
+from usir_synapse.governance.messages import MessagesAdmin
 from usir_synapse.governance.removals import Removals
 from usir_synapse.governance.reports import PURGE_INTERVAL_MS as REPORT_PURGE_INTERVAL_MS
 from usir_synapse.governance.reports import PURGE_TASK as REPORT_PURGE_TASK
@@ -429,8 +432,21 @@ class Governance:
             tasks=ctx.tasks,
             clock_ms=ctx.clock_ms,
         )
+        self.messages_admin = MessagesAdmin(
+            ctx.api,
+            ctx.admin,
+            ctx.rooms,
+            self.reports,
+            self.log,
+            ctx.clock_ms,
+            ctx.service.user_id,
+        )
         self.reports_api = ReportsApi(
-            self.reports, self.log, ctx.clock_ms, self.handovers.handed_over
+            self.reports,
+            self.log,
+            ctx.clock_ms,
+            self.handovers.handed_over,
+            self.messages_admin.of_report,
         )
         self.assertions: DirectoryAssertions | None = None
         if assertion_key is None and directory_console_url is not None:
@@ -537,6 +553,7 @@ class Governance:
         self.condition.register(self.ctx.router)
         self.ctx.server_info.provide("announcements", self.announcements.published, owner=OWNER)
         self.reports_api.register(self.ctx.router)
+        self.messages_admin.register(self.ctx.router)
         for route, handler in (
             (REPORT_ANNOUNCE_ROUTE, self.inbound.receive),
             (REPORT_PICKUP_ROUTE, self.handovers.pickup),

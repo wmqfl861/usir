@@ -18,7 +18,7 @@
 - 平时由 `app/test/stores/pictures_test.dart` 看着，这些页面都还打得开。
 - 苹果只要 6.9 英寸的一套，小的由它自己缩；谷歌要手机的 2 到 8 张。
 - **图标**苹果从安装包里取，谷歌另外要一份：[google/icon.png](google/icon.png)，512×512。
-- **宣传图**只有谷歌要：[google/banner.png](google/banner.png)，1024×500，上面没有字，各种语言共用一张。它和图标都是画出来的，改了以后跑一遍 `flutter test --update-goldens`，见 `app/test/stores/banner_test.dart` 和 `app/test/design/app_icon_test.dart`。
+- **宣传图**只有谷歌要：[google/banner.png](google/banner.png)，1024×500，上面没有字，各种语言共用一张。它和图标都是画出来的，改了以后跑一遍 `flutter test --update-goldens`，见 `app/test/stores/banner_test.dart` 和 `app/test/design/app_icon_test.dart`。官网的链接发到聊天里时，预览图用的也是这张宣传图：重画以后把它拷到 `web/site/src/preview.png`，忘了拷，官网的测试会失败。
 
 ## 要项目方定的
 

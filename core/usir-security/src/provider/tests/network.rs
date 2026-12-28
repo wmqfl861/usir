@@ -27,7 +27,10 @@ use usir_testkit::archive::MemoryArchive;
 use usir_testkit::identity::FakeDeclaration;
 use usir_testkit::platform::MemorySecretStore;
 use usir_testkit::server_api::FakeServerApi;
-use usir_types::archive::{ArchiveChange, ArchiveRow, ConversationRecord, Imported, MessageRecord, Mutation, Window};
+use usir_types::archive::{
+    ArchiveChange, ArchiveRow, ConversationRecord, FileReader, FileRecord, FileSpace, FileWriter, Imported,
+    MessageRecord, Mutation, Window,
+};
 use usir_types::crypto::{
     CrossSigningReset, KeyRotationChain, KeyRotationPrepared, OldKeyBackups, OwnCrossSigning, PeerCrossSigning,
     PrivateKeys, ReauthCredential, RecoveryKey, RecoveryOutcome, RecoverySecret, RecoveryState, RoomKeysImported,
@@ -44,8 +47,8 @@ use usir_types::server_api::{
 };
 use usir_types::verification::{DeviceVerification, VerificationRequest};
 use usir_types::{
-    Archive, ConversationId, CryptoGateway, DeviceId, ErrorKind, EventId, MasterKey, MatrixGateway, MessageId, Result,
-    RoomId, SecretAccess, SecretBytes, SecretStore, ServerApi, Timestamp, UserId, UsirError,
+    Archive, ConversationId, CryptoGateway, DeviceId, ErrorKind, EventId, FileId, MasterKey, MatrixGateway, MessageId,
+    Result, RoomId, SecretAccess, SecretBytes, SecretStore, ServerApi, Timestamp, UserId, UsirError,
 };
 
 use super::super::DECLARATION_FIELD;
@@ -1141,13 +1144,44 @@ impl Archive for SlowArchive {
         self.archive.conversation(id).await
     }
 
+    async fn message(&self, conversation: &ConversationId, id: &MessageId) -> Result<Option<MessageRecord>> {
+        turn().await;
+        self.archive.message(conversation, id).await
+    }
+
+    async fn message_of_event(&self, conversation: &ConversationId, event: &EventId) -> Result<Option<MessageRecord>> {
+        turn().await;
+        self.archive.message_of_event(conversation, event).await
+    }
+
+    async fn create_file(&self, size: Option<u64>) -> Result<Box<dyn FileWriter>> {
+        turn().await;
+        self.archive.create_file(size).await
+    }
+
+    async fn open_file(&self, id: &FileId) -> Result<Arc<dyn FileReader>> {
+        turn().await;
+        self.archive.open_file(id).await
+    }
+
+    async fn files_of(&self, conversation: &ConversationId, messages: &[MessageId]) -> Result<Vec<FileRecord>> {
+        turn().await;
+        self.archive.files_of(conversation, messages).await
+    }
+
+    async fn message_files(&self, after: Option<&FileId>, limit: usize) -> Result<Vec<FileRecord>> {
+        turn().await;
+        self.archive.message_files(after, limit).await
+    }
+
+    async fn file_space(&self) -> Result<Vec<FileSpace>> {
+        turn().await;
+        self.archive.file_space().await
+    }
+
     // Neither the provider nor a backup uses anything else.
 
     async fn conversations(&self) -> Result<Vec<ConversationRecord>> {
-        Err(unused())
-    }
-
-    async fn message(&self, _: &ConversationId, _: &MessageId) -> Result<Option<MessageRecord>> {
         Err(unused())
     }
 

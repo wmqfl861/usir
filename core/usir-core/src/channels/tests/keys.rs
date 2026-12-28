@@ -7,11 +7,11 @@ use futures::FutureExt;
 
 use super::*;
 
-type Keys = BoxStream<'static, Vec<(RoomId, RoomKeyId)>>;
+pub(super) type Keys = BoxStream<'static, Vec<(RoomId, RoomKeyId)>>;
 
 impl Phone {
     /// Looks again at the messages for whose keys there was news in `keys`.
-    async fn opens(&self, keys: &mut Keys) {
+    pub(super) async fn opens(&self, keys: &mut Keys) {
         while let Some(Some(news)) = keys.next().now_or_never() {
             for (room, key) in news {
                 self.channels.open(&room, &key).await.unwrap();

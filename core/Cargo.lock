@@ -5018,6 +5018,7 @@ dependencies = [
  "getrandom 0.4.4",
  "httpdate",
  "reqwest",
+ "rustix",
  "rustls",
  "serde",
  "serde_json",

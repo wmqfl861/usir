@@ -33,9 +33,12 @@ class _LoginGuardPageState extends State<LoginGuardPage> {
 
   Future<void> _onSet(LoginGuardState state, {required bool changes}) async {
     final isSet = await setLoginGuard(context, changes: changes);
-    if (!isSet || !mounted) return;
-    toast(context, SecurityLocalizations.of(context).securityGuardIsSet);
-    await state.reload();
+    if (!mounted) return;
+    if (isSet) {
+      toast(context, SecurityLocalizations.of(context).securityGuardIsSet);
+    }
+    // The server may have done it although its answer got lost.
+    await state.reload(quietly: !isSet);
   }
 
   Future<void> _onRemove(LoginGuardState state) async {
@@ -62,7 +65,8 @@ class _LoginGuardPageState extends State<LoginGuardPage> {
           action: texts.securityGuardRemove,
         ),
       );
-      if (!isRemoved || !mounted) return;
+      if (!mounted) return;
+      if (!isRemoved) return state.reload(quietly: true);
     }
     toast(context, texts.securityGuardIsOff);
     await state.reload();

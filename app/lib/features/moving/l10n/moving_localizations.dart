@@ -306,6 +306,18 @@ abstract class MovingLocalizations {
   /// **'服务器到期就删，私聊往往只留几天。'**
   String get movingRestoreOldText;
 
+  /// In that list: proof of who wrote a message
+  ///
+  /// In zh, this message translates to:
+  /// **'每条消息是谁写的'**
+  String get movingRestoreWho;
+
+  /// Below movingRestoreWho. The chats say so with conversationHandedOver
+  ///
+  /// In zh, this message translates to:
+  /// **'服务器给回来的消息，App 核实不了是谁写的，会话里会写明。旧手机直接传的和备份文件里的，才核实得了。'**
+  String get movingRestoreWhoText;
+
   /// In that list: which contacts the user has checked in person
   ///
   /// In zh, this message translates to:
@@ -843,8 +855,8 @@ abstract class MovingLocalizations {
   /// Below movingAllHere
   ///
   /// In zh, this message translates to:
-  /// **'{messages} 条消息，来自 {conversations} 个聊天和频道。'**
-  String movingAllHereText(int messages, int conversations);
+  /// **'{messages} 条消息，来自 {conversations} 个聊天和频道{files, plural, =0{} other{，还有 {files} 个图片、语音和文件}}。'**
+  String movingAllHereText(int messages, int conversations, int files);
 
   /// Heading on the old phone when it is done
   ///
@@ -858,10 +870,16 @@ abstract class MovingLocalizations {
   /// **'接着在新手机上点“{button}”，这台手机就会退出登录。这里的聊天记录还留着，只能看。'**
   String movingAllSentText(String button);
 
+  /// Line at the top of every page of the old phone from then on, until the new one has the account; a tap opens more about it. button is movingStart, as it stands on the new phone
+  ///
+  /// In zh, this message translates to:
+  /// **'都传过去了，去新手机上点“{button}”'**
+  String movingAllSentStrip(String button);
+
   /// Notice when it is done: this many entries could not be read
   ///
   /// In zh, this message translates to:
-  /// **'有 {count} 条读不出来，没有传。别的都在。'**
+  /// **'有 {count} 处读不出来，没有传。别的都在。'**
   String movingLeftOut(int count);
 
   /// Title of a notice on the new phone when it is done
@@ -905,6 +923,18 @@ abstract class MovingLocalizations {
   /// In zh, this message translates to:
   /// **'两台手机上什么都没有丢。再来一次，只传还缺的。'**
   String get movingBrokenText;
+
+  /// Heading on the new phone: it ran out of storage while everything was coming over
+  ///
+  /// In zh, this message translates to:
+  /// **'这台手机放不下了'**
+  String get movingFull;
+
+  /// Below movingFull
+  ///
+  /// In zh, this message translates to:
+  /// **'已经过来的会留着。腾出一些地方再来一次，只传还缺的。'**
+  String get movingFullText;
 
   /// Heading: the two phones do not reach each other
   ///

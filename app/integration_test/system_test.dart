@@ -319,9 +319,23 @@ void main() {
   });
 
   phoneTest('the clipboard', (tester) async {
+    Future<String?> clipboard() async =>
+        (await Clipboard.getData(Clipboard.kTextPlain))?.text;
     await system.copySecret('12 words');
-    final data = await Clipboard.getData(Clipboard.kTextPlain);
-    expect(data?.text, '12 words');
+    expect(await clipboard(), '12 words');
+
+    // The user has been to their password manager. An app may look at the
+    // clipboard only once its window has the keyboard again.
+    await user('leave-app');
+    await wait(1000);
+    expect(await clipboard(), anyOf(isNull, isEmpty));
+
+    // What they have copied since is not to go.
+    await system.copySecret('12 words');
+    await Clipboard.setData(const ClipboardData(text: 'their own'));
+    await user('leave-app');
+    await wait(1000);
+    expect(await clipboard(), 'their own');
   });
 
   phoneTest('pushes', (tester) async {

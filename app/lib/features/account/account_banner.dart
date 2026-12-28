@@ -8,6 +8,7 @@ import '../../core_api/generated/api/updates.dart';
 import '../../core_api/session.dart';
 import '../../design/design.dart';
 import '../../platform/push.dart';
+import '../../shell/all_sent.dart';
 import '../../shell/connection_watch.dart';
 import '../../shell/core_values.dart';
 import '../../shell/navigation.dart';
@@ -89,7 +90,10 @@ class AccountBanner extends StatelessWidget {
       );
     }
     if (isSuspended) return _readOnly(context, session?.reason);
-    return switch (ConnectionWatch.gapOf(context)) {
+    // The account rests once everything is on another phone, and there is
+    // nothing to wait for: the strip above all pages says what to do.
+    final gap = AllSent.of(context) ? null : ConnectionWatch.gapOf(context);
+    return switch (gap) {
       Connection.noNetwork => StatusBanner(
         key: const Key('banner.connection'),
         text: texts.accountNoNetwork,

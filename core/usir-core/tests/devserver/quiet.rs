@@ -76,7 +76,7 @@ fn what_is_muted_brings_no_push() {
         let calls_bob = json!({ "msgtype": "m.text", "body": "Bob?", "m.mentions": { "user_ids": [bob.user()] } });
         let mut sent: Vec<(EventId, bool)> = Vec::new();
         let mut write = async |room, content: &Value, brings_push| {
-            sent.push((alice.writes(room, content.clone()).await, brings_push));
+            sent.push((alice.posts(room, content.clone()).await, brings_push));
         };
         write(&with_bob, &hello, true).await;
         write(&general, &hello, true).await;

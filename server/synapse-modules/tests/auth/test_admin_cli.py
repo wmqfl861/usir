@@ -11,6 +11,8 @@ import json
 import threading
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
+from email import message_from_bytes
+from email.utils import parsedate_to_datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -18,6 +20,7 @@ from typing import Any
 import pytest
 
 from tests.auth.harness import ADMIN_LINK_KEY
+from tests.auth.smtp_sink import SmtpSink
 from usir_synapse.auth.admin import LINK_TTL_MS, AdminLinkKey, read_link_token
 from usir_synapse.auth.admin_cli import (
     DAY_MS,
@@ -528,6 +531,130 @@ def test_call_reaches_any_admin_endpoint(config: Path, monkeypatch: pytest.Monke
         assert stub.seen[-2].headers["content-type"] == "application/json"
     assert run("-c", str(config), "call", "GET", "reports")[0] == 2
     assert run("-c", str(config), "call", "POST", "/x", "{nope")[0] == 2
+
+
+# -- an email to try whether emails arrive ------------------------------------------------
+
+OPERATOR = "operator@example.org"
+SENDER = "U社 <codes@example.org>"
+
+
+@pytest.fixture
+def sink() -> Iterator[SmtpSink]:
+    with SmtpSink() as running:
+        yield running
+
+
+def with_mail(path: Path, port: int, operator: str | None = OPERATOR, **email: Any) -> Path:
+    auth: dict[str, Any] = {
+        "admin_link_key": ADMIN_LINK_KEY,
+        "email": {
+            "smtp_host": "127.0.0.1",
+            "smtp_port": port,
+            "smtp_security": "none",
+            "from": SENDER,
+            **email,
+        },
+    }
+    if operator is not None:
+        auth["operator_email"] = operator
+    return write_config(path / "homeserver.yaml", auth=auth)
+
+
+LOGIN = {"smtp_user": "codes@example.org", "smtp_password": "pass word"}
+
+
+def test_an_email_to_the_operator(tmp_path: Path, sink: SmtpSink) -> None:
+    config = with_mail(tmp_path, sink.port, **LOGIN)
+    with Stub(backend({})) as stub:
+        status, out, err = run("-c", str(config), "test-email", stub=stub)
+    assert (status, err) == (0, "")
+    # The address stands where whoever typed it wrong can see it.
+    assert out.splitlines() == [
+        f"给 {OPERATOR} 寄了一封，邮件服务器收下了。",
+        "几分钟里没有收到的，先看垃圾邮件；也没有，多半是地址写错了。"
+        "换一个：sudo usir-admin upgrade --operator-email <邮箱>",
+    ]
+    # It goes out as every email of the server does, and without a session on it.
+    (envelope,) = sink.received
+    assert (envelope.helo, envelope.mail_from) == (SERVER, "codes@example.org")
+    assert envelope.rcpt_to == [OPERATOR]
+    assert sink.logins == [("codes@example.org", "pass word")]
+    message = message_from_bytes(envelope.data)
+    assert message["Auto-Submitted"] == "auto-generated"
+    assert parsedate_to_datetime(message["Date"]).timestamp() == NOW / 1000
+    assert SERVER in message.get_payload(decode=True).decode(message.get_content_charset())
+    assert stub.seen == []
+
+
+def test_an_email_to_somebody_else(tmp_path: Path, sink: SmtpSink) -> None:
+    for operator in (OPERATOR, None):
+        config = with_mail(tmp_path, sink.port, operator)
+        status, out, _ = run("-c", str(config), "test-email", "someone@example.net")
+        assert status == 0
+        assert "给 someone@example.net 寄了一封" in out
+        assert "--operator-email" not in out
+    assert [envelope.rcpt_to for envelope in sink.received] == [["someone@example.net"]] * 2
+
+
+@pytest.mark.parametrize(
+    ("command", "answer", "says"),
+    [
+        ("EHLO", "", "连不上邮件服务器 127.0.0.1:{port}（SMTPServerDisconnected）"),
+        ("AUTH", "535 5.7.8 no", "邮件服务器 127.0.0.1:{port} 不让这台服务器登录（SMTP 535）"),
+        ("MAIL", "553 no", f"邮件服务器 127.0.0.1:{{port}} 不让它用 {SENDER} 的名义发（SMTP 553）"),
+        (".", "554 5.7.1 spam", "邮件服务器 127.0.0.1:{port} 没有收下（SMTP 554）"),
+    ],
+)
+def test_an_email_that_does_not_go_out_says_at_which_step(
+    tmp_path: Path, sink: SmtpSink, command: str, answer: str, says: str
+) -> None:
+    sink.answers[command] = answer
+    config = with_mail(tmp_path, sink.port, **LOGIN)
+    assert run("-c", str(config), "test-email") == (
+        1,
+        "",
+        f"usir-admin：给 {OPERATOR} 的信没有寄成：{says.format(port=sink.port)}。"
+        "验证码的邮件也一样发不出去，README.md 的“验证码发不出去”写着怎么办\n",
+    )
+
+
+def test_an_address_that_the_mail_server_refuses_is_probably_wrong(
+    tmp_path: Path, sink: SmtpSink
+) -> None:
+    sink.refuse_rcpt = True
+    config = with_mail(tmp_path, sink.port, **LOGIN)
+    status, out, err = run("-c", str(config), "test-email")
+    assert (status, out) == (1, "")
+    assert "不收这个地址，多半是写错了" in err
+    # Codes to other addresses may well go out.
+    assert "验证码" not in err
+
+
+@pytest.mark.parametrize("command", ["MAIL", "RCPT"])
+def test_a_mail_server_that_wants_a_login_first(
+    tmp_path: Path, sink: SmtpSink, command: str
+) -> None:
+    """Whoever leaves out --smtp-user hears of it, wherever the mail server says no."""
+    sink.answers[command] = "530 5.7.0 authentication required"
+    hint = "给 --smtp-user 和 --smtp-password-file"
+    assert hint in run("-c", str(with_mail(tmp_path, sink.port)), "test-email")[2]
+    assert hint not in run("-c", str(with_mail(tmp_path, sink.port, **LOGIN)), "test-email")[2]
+
+
+def test_an_email_needs_a_mail_server_and_an_address(tmp_path: Path, sink: SmtpSink) -> None:
+    status, out, err = run("-c", str(write_config(tmp_path / "homeserver.yaml")), "test-email")
+    assert (status, out) == (2, "") and "--smtp-host" in err
+    config = str(with_mail(tmp_path, sink.port, None))
+    status, out, err = run("-c", config, "test-email")
+    assert (status, out) == (2, "") and "usir-admin test-email <邮箱>" in err
+    config = str(with_mail(tmp_path, sink.port, "operator"))
+    assert run("-c", config, "test-email")[0] == 2
+    for address in ("operator", f"Operator <{OPERATOR}>", ""):
+        with pytest.raises(SystemExit) as stopped:
+            run("-c", config, "test-email", address)
+        assert stopped.value.code == 2
+    assert sink.received == []
 
 
 # -- formatting ---------------------------------------------------------------------------

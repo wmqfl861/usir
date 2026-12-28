@@ -12,12 +12,13 @@ use std::io::{self, Read as _};
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use usir_security::backup::BackupError;
 use usir_security::backup::body::{BackupReader, BackupSecrets, BackupWriter, Entry, Front};
 use usir_security::backup::export::{Export, Exported};
-use usir_security::backup::file::{FileReader, HEADER_BYTES, Header};
+use usir_security::backup::file::{FileReader, HEADER_BYTES, Header, sealed_len};
 use usir_security::backup::import::Check;
+use usir_security::backup::{BackupError, codes};
 use usir_security::password::{KdfParams, Password};
+use usir_types::archive::codes::STORAGE_FULL;
 use usir_types::{Rng, UsirError};
 
 use crate::disk::{self, NewFile};
@@ -39,8 +40,9 @@ pub struct Progress {
     pub stage: Stage,
     /// The bytes of the file that are done.
     pub done: u64,
-    /// All bytes of the file; `None` as long as nobody knows how many there
-    /// will be.
+    /// All bytes of the file, of one that is being written only about how
+    /// many. `None` as long as nobody knows how many there will be: before the
+    /// files of the messages, and when there are none.
     pub total: Option<u64>,
 }
 
@@ -51,8 +53,11 @@ pub enum Stage {
     Check,
     /// The encryption identity and the keys of the messages.
     Keys,
-    /// The messages and everything else.
+    /// The messages and everything else but their files.
     Messages,
+    /// The pictures, voice messages and files of the messages, which come
+    /// last.
+    Files,
 }
 
 /// A backup file or a key file that its password has opened. It has the keys
@@ -153,8 +158,10 @@ pub async fn write_front(path: PathBuf, front: Front, password: &str, rng: Arc<d
 /// yet; `rest` has what comes after that. `step` hears how far it is, each
 /// time some megabytes at most have been written, and stops it with an error.
 ///
-/// Fails with [`PASSWORD_WEAK`](usir_security::backup::codes::PASSWORD_WEAK).
-/// After an error, or when this is dropped, there is no file.
+/// Fails with [`PASSWORD_WEAK`](codes::PASSWORD_WEAK), and with
+/// [`FILES_DO_NOT_FIT`](codes::FILES_DO_NOT_FIT) when the disk has no space for
+/// the pictures, voice messages and files, but for everything else. After an
+/// error, or when this is dropped, there is no file.
 pub async fn write(
     path: PathBuf,
     front: Front,
@@ -182,14 +189,40 @@ pub async fn write(
             file.write(&bytes)?;
             Ok(file)
         });
-        file = written.await?;
-        if export.has_keys() {
+        file = up_to(progress.stage, written.await)?;
+        if export.has_keys() && progress.stage == Stage::Keys {
             progress.stage = Stage::Messages;
         }
+        if export.has_messages() && progress.stage == Stage::Messages {
+            let bytes = sealed_len(export.bytes_of_files().await?);
+            if bytes > 0 {
+                let has_space = on_disk("look for space", move || {
+                    file.has_space(bytes)?;
+                    Ok(file)
+                });
+                progress.stage = Stage::Files;
+                file = up_to(progress.stage, has_space.await)?;
+                progress.total = Some(progress.done.saturating_add(bytes));
+            }
+        }
+        progress.total = progress.total.map(|total| total.max(progress.done));
         step(progress)?;
     }
-    on_disk("end a backup file", move || Ok(file.keep()?)).await?;
+    let kept = on_disk("end a backup file", move || Ok(file.keep()?)).await;
+    up_to(progress.stage, kept)?;
     Ok(export.exported())
+}
+
+/// What was `done` to a backup file at `stage`. The files of the messages come
+/// last, so a disk that is full by then had the space for everything else.
+fn up_to<T>(stage: Stage, done: Result<T, UsirError>) -> Result<T, UsirError> {
+    done.map_err(|error| {
+        if stage != Stage::Files || error.code != STORAGE_FULL {
+            return error;
+        }
+        let text = "the disk has no space for all files of the messages";
+        UsirError::new(error.kind, codes::FILES_DO_NOT_FIT, text)
+    })
 }
 
 /// Writes `text` to a file at `path`, where none is yet, for everybody to

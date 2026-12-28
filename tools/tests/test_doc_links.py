@@ -1,11 +1,13 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""tools/ci/doc_links.py finds the links between documents that lead nowhere."""
+"""tools/ci/doc_links.py finds the links between documents that lead nowhere, and the tests
+that documents name and nobody has."""
 
+import subprocess
 from pathlib import Path
 
 import pytest
 
-from doc_links import check, headings, main, name_of
+from doc_links import check, check_tests, headings, main, name_of
 
 
 def write(root: Path, name: str, text: str) -> str:
@@ -15,7 +17,7 @@ def write(root: Path, name: str, text: str) -> str:
     return name
 
 
-def test_the_links_of_the_repository_lead_somewhere() -> None:
+def test_what_the_documents_of_the_repository_point_to_is_there() -> None:
     assert main([]) == 0
 
 
@@ -76,3 +78,30 @@ def test_the_name_that_github_gives_a_heading(heading: str, name: str) -> None:
 
 def test_the_same_heading_twice() -> None:
     assert headings("# A\n## 测试\n## 测试 ##\n### 测试\n#没有空格\n") == {"a", "测试", "测试-1", "测试-2"}
+
+
+def test_a_test_that_is_not_there(tmp_path: Path) -> None:
+    subprocess.run(["git", "init", "--quiet", str(tmp_path)], check=True)
+    write(tmp_path, "server/tests/auth/test_logins.py", "class TestLogins:\n    def test_a(self): ...\n\ndef test_ab(): ...\n")
+    write(tmp_path, "server/tests/dm/test_logins.py", "async def test_b(): ...\n# test_c came before.\n")
+    write(tmp_path, "core/src/lib.rs", "mod tests {\n    #[test]\n    fn it_works() {}\n}\n")
+    names = [
+        "server/tests/auth/test_logins.py::TestLogins::test_a",
+        "test_logins.py::test_b",  # One of the two has it.
+        "core/src/lib.rs::tests::it_works()",
+        "auth/test_logins.py::test_b",
+        "test_logins.py::test_c",
+        "gins.py::test_a",
+        "core/src/main.rs::it_works",
+    ]
+    text = "".join(f"| R04-01 | `{name}` |\n" for name in names) + "\n```sh\npytest `x.py::test_x`\n```\n"
+    # A type is no test, and neither is an address.
+    text += "`usir_core::App`、`fe80::/10`、x.py::test_x\n"
+    page = write(tmp_path, "docs/trace/04-accounts.md", text)
+    past = write(tmp_path, "docs/status/wp1.md", "`x.py::test_x`\n")
+    assert check_tests([page, past], tmp_path) == [
+        (page, 4, "auth/test_logins.py: the file has no test test_b"),
+        (page, 5, "test_logins.py: the file has no test test_c"),
+        (page, 6, "gins.py: there is no such file"),
+        (page, 7, "core/src/main.rs: there is no such file"),
+    ]

@@ -28,25 +28,15 @@ import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
+import firstPage from "./first-page.json" with { type: "json" };
 import { idle, recordRequests } from "./requests.mjs";
 import { devServer, newLink, openLink } from "./server.mjs";
 
 const ROOT = fileURLToPath(new URL("../../../../", import.meta.url));
 const SERVERS = { hs1: "http://127.0.0.1:8008", hs2: "http://127.0.0.1:8009" };
 const DIRECTORY = "http://127.0.0.1:8092";
-const ASSERTION = "/_usir/admin/v1/directory_assertion";
-const UPDATES = "/_usir/admin/v1/updates";
-/** What the overview, the first page, reads each time it is shown (below /_usir/admin/v1/). */
-const OVERVIEW_READS = [
-  "reports",
-  "accounts",
-  "listed_communities",
-  "blocked_servers",
-  "blocked_communities",
-  "closing_communities",
-  "config",
-  "sessions",
-];
+const API = "/_usir/admin/v1/";
+const ASSERTION = `POST ${API}directory_assertion`;
 const WAIT_MS = 15_000;
 /** The narrowest screen in use, and the width that WCAG 1.4.10 asks every page to fit. */
 const PHONE = { width: 320, height: 640 };
@@ -247,17 +237,16 @@ try {
     toDirectory.every((r) => r.cookie === null && r.referer === null),
   );
   const own = requests.filter((r) => r.origin === SERVERS.hs2 && !r.path.startsWith("/admin/"));
-  // Besides, the overview (the first page) reads its lists and the tunables once, and the
-  // logs read who logged in.
-  const reads = [...OVERVIEW_READS, "actions"].map((path) => `/_usir/admin/v1/${path}`);
+  // The page loads once and shows the overview first; the logs read who logged in.
+  const calls = own.map((r) => `${r.method} ${r.path}`);
+  const expected = [...firstPage.each_load, ...firstPage.overview, "GET actions"].map((call) =>
+    call.replace(" ", ` ${API}`),
+  );
+  const besides = calls.filter((c) => !c.endsWith(`${API}session`) && !expected.includes(c));
+  if (besides.length > 0) console.log(`not expected: ${besides.join(", ")}`);
   check(
     "from hs2 the page asks for the session, the server's version, the overview's reads, its log and one assertion, which lasts the whole run",
-    own.every(
-      (r) =>
-        r.path.endsWith("/session") ||
-        r.path === ASSERTION ||
-        (r.method === "GET" && [UPDATES, ...reads].includes(r.path)),
-    ) && own.filter((r) => r.path === ASSERTION).length === 1,
+    besides.length === 0 && calls.filter((c) => c === ASSERTION).length === 1,
   );
   check(
     "no request to hs2 carries a bearer token",

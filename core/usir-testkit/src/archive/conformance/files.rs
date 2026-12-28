@@ -318,6 +318,92 @@ pub async fn files_go_with_their_message(harness: &dyn ArchiveHarness) {
     assert_eq!(names(&*archive, "d", "m1").await, [stays]);
 }
 
+/// Whoever had an old key can make up a message in a backup, and a file with
+/// it. When the message itself comes, the file goes with what was made up.
+pub async fn made_up_files_do_not_get_to_the_message_itself(harness: &dyn ArchiveHarness) {
+    let archive = with_messages(harness, &["c"]).await;
+    let from_a_backup = |body| {
+        let mut message = message("c", "m1", 1, body);
+        assert!(message.mark_from_old_backup());
+        Mutation::PutMessage(message)
+    };
+    let itself = Mutation::PutMessage(message("c", "m1", 1, "itself"));
+    let (picture, small) = (of("c", "m1", FileRole::Picture), of("c", "m1", FileRole::Small));
+
+    // Only the files may be made up, and the text is that of the message.
+    for text in ["another text", "itself"] {
+        archive.commit(vec![from_a_backup("made up")]).await.unwrap();
+        let made_up = [
+            file_of(&*archive, picture.clone()).await,
+            file_of(&*archive, small.clone()).await,
+        ];
+        // Still nobody vouches for it.
+        archive.commit(vec![from_a_backup(text)]).await.unwrap();
+        assert_eq!(names(&*archive, "c", "m1").await, sorted(&[&made_up[0], &made_up[1]]));
+
+        // One change says it all.
+        let changes = archive.commit(vec![itself.clone()]).await.unwrap();
+        assert_eq!(changes, [updated("c", "m1")]);
+        assert!(names(&*archive, "c", "m1").await.is_empty());
+        for id in &made_up {
+            assert!(is_gone(&*archive, id).await);
+        }
+    }
+    // Its own can come with it.
+    archive.commit(vec![from_a_backup("made up")]).await.unwrap();
+    let (old, new) = (
+        file_of(&*archive, picture.clone()).await,
+        written(&*archive, b"2").await,
+    );
+    archive.commit(vec![itself, put(&new, picture)]).await.unwrap();
+    assert_eq!(names(&*archive, "c", "m1").await, [new]);
+    assert!(is_gone(&*archive, &old).await);
+}
+
+/// Nobody could tell who wrote a message. What the phone fetched for it goes
+/// when it turns out to say something else, and else stays.
+pub async fn files_of_a_message_in_doubt_stay_when_it_is_the_same(harness: &dyn ArchiveHarness) {
+    let archive = with_messages(harness, &["c"]).await;
+    let says = |body, doubt| {
+        let mut message = message("c", "m1", 1, body);
+        assert!(message.set_marks(&Marks {
+            doubt,
+            ..Marks::default()
+        }));
+        Mutation::PutMessage(message)
+    };
+    let in_doubt = |body| says(body, Some(Doubt::HandedOver));
+    let picture = of("c", "m1", FileRole::Picture);
+
+    archive.commit(vec![in_doubt("one")]).await.unwrap();
+    let file = file_of(&*archive, picture.clone()).await;
+    // Nobody vouches for either.
+    archive.commit(vec![in_doubt("another")]).await.unwrap();
+    assert_eq!(names(&*archive, "c", "m1").await, std::slice::from_ref(&file));
+    archive.commit(vec![says("another", None)]).await.unwrap();
+    assert_eq!(names(&*archive, "c", "m1").await, std::slice::from_ref(&file));
+    // It came with one that somebody vouches for: a later doubt changes
+    // nothing about that.
+    archive.commit(vec![in_doubt("another")]).await.unwrap();
+    assert_eq!(names(&*archive, "c", "m1").await, std::slice::from_ref(&file));
+    let changes = archive.commit(vec![says("itself", None)]).await.unwrap();
+    assert_eq!(changes, [updated("c", "m1")]);
+    assert!(is_gone(&*archive, &file).await);
+
+    // A backup of the account brings it in the same way.
+    let itself = |body| {
+        let mut message = message("c", "m1", 1, body);
+        message.event_id = None;
+        ArchiveRow::Message(message)
+    };
+    for (body, stays) in [("one", true), ("itself", false)] {
+        archive.commit(vec![in_doubt("one")]).await.unwrap();
+        let file = file_of(&*archive, picture.clone()).await;
+        archive.import(vec![itself(body)]).await.unwrap();
+        assert_eq!(is_gone(&*archive, &file).await, !stays, "{body}");
+    }
+}
+
 /// Adds the rest of `content` to a file, and says that it is complete.
 async fn add_rest(mut writer: Box<dyn FileWriter>, content: &[u8]) {
     let there = usize::try_from(writer.size()).unwrap();

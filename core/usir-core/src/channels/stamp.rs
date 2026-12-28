@@ -19,7 +19,7 @@ use usir_types::archive::MessageRecord;
 use usir_types::{Archive, Result, RoomKeyId};
 
 /// The field with the number.
-const NUMBER: &str = "org.usir.number";
+pub(super) const NUMBER: &str = "org.usir.number";
 
 /// How many bytes of the hash make a stamp. Two messages with the same one are
 /// still compared.
@@ -76,7 +76,7 @@ impl<'a> Suspect<'a> {
 }
 
 /// What the sender wrote, without the marks of this phone.
-fn said(message: &MessageRecord) -> Value {
+pub(super) fn said(message: &MessageRecord) -> Value {
     let mut message = message.clone();
     message.remove_marks();
     message.content

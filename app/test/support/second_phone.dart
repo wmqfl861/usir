@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import 'package:usir_app/core_api/generated/api/app.dart';
+import 'package:usir_app/core_api/generated/api/backup.dart';
 import 'package:usir_app/core_api/generated/api/security.dart';
+import 'package:usir_app/core_api/mock/mock_backup.dart';
 import 'package:usir_app/core_api/mock/mock_security.dart';
 import 'package:usir_app/core_api/mock/mock_usir_app.dart';
 
@@ -9,7 +11,8 @@ import 'package:usir_app/core_api/mock/mock_usir_app.dart';
 /// the same servers as the phone of [first], with the communities of its
 /// account. An account is on one of the two at a time, as the real servers see
 /// to it: whoever logs in to it on the other one takes it over from there,
-/// unless they give up or are stopped. Meanwhile the two can verify each other.
+/// unless they give up or are stopped. Meanwhile the two can verify each other,
+/// and everything can go from one to the other.
 MockUsirApp secondPhone(MockUsirApp first) {
   final second = MockUsirApp(
     phone: MockPhone(
@@ -21,6 +24,7 @@ MockUsirApp secondPhone(MockUsirApp first) {
   _tell(first, second, 'SECOND');
   _tell(second, first, 'FIRST');
   _verify(first, second);
+  _move(first, second);
   return second;
 }
 
@@ -106,3 +110,30 @@ void _follow(MockDeviceVerification there, MockDeviceVerification here) =>
           there.end(differed: differed);
       }
     });
+
+/// Has the old one of the two phones know the QR code that the new one shows,
+/// and everything go over once the user has typed the digits there.
+void _move(MockUsirApp first, MockUsirApp second) {
+  const digits = '482913';
+  late MockMigration waiting;
+  void connect(MockUsirApp core, MockUsirApp other, String deviceId) =>
+      core.backupApi.onMigration = (migration) {
+        if (migration.state case MigrationState_ShowQrCode(:final code)) {
+          waiting = migration;
+          other.links[code.content] = LinkTarget.migration(deviceId: deviceId);
+          return;
+        }
+        migration.connect(digits: digits);
+        waiting
+          ..connect(digits: digits)
+          ..states().listen((state) {
+            if (state is! MigrationState_Transferring) return;
+            waiting.finish();
+            migration.finish();
+            // The account rests here until it is on the other phone.
+            core.connectionNow.value = Connection.connecting;
+          });
+      };
+  connect(first, second, 'FIRST');
+  connect(second, first, 'SECOND');
+}

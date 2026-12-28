@@ -950,6 +950,10 @@ class CommunitiesLocalizationsZh extends CommunitiesLocalizations {
   String get communitiesErrorNotAllowed => '现在不能这样做。你可能已经不在这个社群里，也可能权限变了。';
 
   @override
+  String get communitiesErrorMayBeSent =>
+      '上次发送没有收到服务器的答复，消息可能已经在频道里了。再发一次，别人可能会看到两条。';
+
+  @override
   String get communitiesLimitMembers => '社群满员了，要等有人退出才能加入。';
 
   @override

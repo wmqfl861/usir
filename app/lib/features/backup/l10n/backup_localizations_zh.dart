@@ -177,6 +177,9 @@ class BackupLocalizationsZh extends BackupLocalizations {
   String get backupStageMessages => '正在处理聊天记录';
 
   @override
+  String get backupStageFiles => '正在处理图片和文件';
+
+  @override
   String backupProgress(String done, String total) {
     return '$done，共 $total';
   }
@@ -215,13 +218,32 @@ class BackupLocalizationsZh extends BackupLocalizations {
   String get backupSaved => '备份文件存好了';
 
   @override
-  String backupSavedCount(int messages, int conversations) {
-    return '里面有 $messages 条消息，来自 $conversations 个聊天和频道。';
+  String backupSavedCount(int messages, int conversations, int files) {
+    String _temp0 = intl.Intl.pluralLogic(
+      files,
+      locale: localeName,
+      other: '，还有 $files 个图片、语音和文件',
+      zero: '',
+    );
+    return '里面有 $messages 条消息，来自 $conversations 个聊天和频道$_temp0。';
   }
 
   @override
+  String get backupNoSpace => '这台手机放不下这份备份文件';
+
+  @override
+  String get backupNoSpaceText =>
+      '图片、语音和文件也要写进去，很占地方。腾出一些地方再导出，或者这一次不带它们。\n\n要换手机的话，把两台手机放在一起直接传，不占这台手机的地方。';
+
+  @override
+  String get backupWithoutFiles => '不带图片和文件导出';
+
+  @override
+  String get backupSavedWithoutFiles => '图片、语音和文件这次没有写进去。腾出地方以后，再导出一份带上它们的。';
+
+  @override
   String backupSavedLeftOut(int count) {
-    return '有 $count 条读不出来，没有写进去。别的都在。';
+    return '有 $count 处读不出来，没有写进去。别的都在。';
   }
 
   @override
@@ -310,13 +332,19 @@ class BackupLocalizationsZh extends BackupLocalizations {
   String get backupImported => '导入好了';
 
   @override
-  String backupImportedCount(int messages, int conversations) {
-    return '文件里的 $messages 条消息都在这台手机上了，来自 $conversations 个聊天和频道。';
+  String backupImportedCount(int messages, int conversations, int files) {
+    String _temp0 = intl.Intl.pluralLogic(
+      files,
+      locale: localeName,
+      other: '，还有 $files 个图片、语音和文件',
+      zero: '',
+    );
+    return '文件里的 $messages 条消息都在这台手机上了，来自 $conversations 个聊天和频道$_temp0。';
   }
 
   @override
   String backupImportedLeftOut(int count) {
-    return '有 $count 条读不出来，没有导入。别的都在。';
+    return '有 $count 处读不出来，没有导入。别的都在。';
   }
 
   @override
@@ -357,7 +385,7 @@ class BackupLocalizationsZh extends BackupLocalizations {
 
   @override
   String backupArchiveLeftOut(int count) {
-    return '有 $count 条读不出来，这里没有。';
+    return '有 $count 处读不出来，这里没有。';
   }
 
   @override
@@ -412,6 +440,50 @@ class BackupLocalizationsZh extends BackupLocalizations {
 
   @override
   String get backupStopped => '停下了。已经导入的会留着，再导入一次就接着补上缺的。';
+
+  @override
+  String get backupErrorImportFull =>
+      '这台手机的存储空间不够了。已经导入的会留着：腾出一些地方，再导入一次，就接着补上缺的。';
+
+  @override
+  String get backupFilesLeft => '消息都在这台手机上了';
+
+  @override
+  String backupFilesLeftIntro(String why) {
+    String _temp0 = intl.Intl.selectLogic(why, {
+      'noSpace': '：这台手机放不下',
+      'interrupted': '：连接断了',
+      'other': '',
+    });
+    return '图片、语音和文件还缺一些$_temp0。';
+  }
+
+  @override
+  String get backupFilesLeftMissing => '还缺';
+
+  @override
+  String backupFilesLeftSize(String size) {
+    return '大约 $size';
+  }
+
+  @override
+  String backupFilesLeftText(String why, String from) {
+    String _temp0 = intl.Intl.selectLogic(why, {
+      'noSpace': '腾出一些地方再试一次',
+      'other': '再试一次',
+    });
+    String _temp1 = intl.Intl.selectLogic(from, {
+      'file': '这个文件里，先不要删掉它',
+      'other': '旧手机上，先不要清空它',
+    });
+    return '$_temp0，只补还缺的。也可以就这样继续：缺的都还在$_temp1。';
+  }
+
+  @override
+  String get backupFilesLeftAgain => '再试一次';
+
+  @override
+  String get backupFilesLeftGo => '就这样继续';
 
   @override
   String backupArchiveFileName(String date) {

@@ -7,7 +7,8 @@ use serde_json::Value;
 use usir_types::archive::FileRole;
 use usir_types::media::MediaUri;
 
-use crate::cipher::Secret;
+use crate::cipher::{Secret, sha256};
+use crate::here::MAX_SMALL_BYTES;
 
 /// How large an image or a voice message is at most, in bytes. The app has all
 /// of it in memory.
@@ -31,6 +32,36 @@ pub struct RemoteFile {
     pub size: Option<u64>,
 }
 
+/// A file that a message has, wherever it is, as its sender says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SaidFile {
+    /// What it is to the message.
+    pub role: FileRole,
+    /// How many bytes it has.
+    pub size: u64,
+    /// Their SHA-256, before they are encrypted for a server.
+    pub sha256: [u8; 32],
+}
+
+/// The files that a message says it has: its own one first, and then the small
+/// version of its image. It need not say where they are, so this is for those
+/// that come from the other phone itself: one of which it does not say how
+/// large it is, or how one knows it, is left out.
+pub fn files_of(content: &Value) -> Vec<SaidFile> {
+    let said = |role, info: &Value| {
+        Some(SaidFile {
+            role,
+            size: info["size"].as_u64()?,
+            sha256: sha256(&info["org.usir.sha256"])?,
+        })
+    };
+    let info = &content["info"];
+    let own = role_of(content).and_then(|role| said(role, info));
+    let small = said(FileRole::Small, &info["thumbnail_info"]);
+    let small = small.filter(|small| is_shown_image(content) && small.size <= MAX_SMALL_BYTES);
+    own.into_iter().chain(small).collect()
+}
+
 /// What the file of a message is to it; `None` for a message without one.
 pub fn role_of(content: &Value) -> Option<FileRole> {
     match content["msgtype"].as_str()? {
@@ -50,9 +81,13 @@ pub fn file_of(content: &Value) -> Option<RemoteFile> {
 /// The small version of the image of a message, if there is one on a server.
 pub fn small_of(content: &Value) -> Option<RemoteFile> {
     let info = &content["info"];
-    let is_shown = content["msgtype"] == "m.image" && is_image(content);
     let size = &info["thumbnail_info"]["size"];
-    is_shown.then(|| remote(info, ["thumbnail_url", "thumbnail_file"], size))?
+    is_shown_image(content).then(|| remote(info, ["thumbnail_url", "thumbnail_file"], size))?
+}
+
+/// Whether the file of a message is an image, and one that the app can show.
+pub(crate) fn is_shown_image(content: &Value) -> bool {
+    content["msgtype"] == "m.image" && is_image(content)
 }
 
 /// The file that `says` has the address of in the first of these fields, or

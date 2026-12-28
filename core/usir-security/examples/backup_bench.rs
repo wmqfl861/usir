@@ -12,7 +12,11 @@
 //! cargo run --release -p usir-security --example backup_bench -- import DIR
 //! ```
 //!
-//! and each phone is one as well. The new one prints the link of its QR code,
+//! With two more numbers `fill` puts pictures to the first messages: how many,
+//! and how many bytes each has. `names DIR` then does what the two phones of a
+//! migration do about them before the first byte moves.
+//!
+//! Each phone is a run of its own as well. The new one prints the link of its QR code,
 //! which the old one gets while the new one is still running:
 //!
 //! ```sh
@@ -27,6 +31,7 @@
 
 #![allow(clippy::disallowed_methods, reason = "it measures real time")]
 
+use std::collections::HashSet;
 use std::fs::File;
 use std::future::pending;
 use std::io::{Read as _, Write as _};
@@ -41,6 +46,7 @@ use usir_p2p::local::{LanConnector, LanTimeouts};
 use usir_security::backup::body::{BackupReader, BackupWriter, Entry};
 use usir_security::backup::export::Export;
 use usir_security::backup::file::{HEADER_BYTES, Header};
+use usir_security::backup::files::{OwnFiles, bytes_in_backup};
 use usir_security::backup::import::{Check, Import};
 use usir_security::links::{Link, Site};
 use usir_security::migration::{Migration, NewPhone, OldPhone, Rest, State};
@@ -52,8 +58,8 @@ use usir_testkit::devlogin::DevClock;
 use usir_testkit::matrix::{FakeMatrix, FakeMatrixClient};
 use usir_testkit::platform::{MemorySecretStore, SeededRng};
 use usir_types::archive::{
-    ArchiveRow, ConversationKind, ConversationRecord, ImportSource, MessageRecord, ModuleImport, ModuleImported,
-    Mutation,
+    ArchiveRow, ConversationKind, ConversationRecord, FileOwner, FileRole, ImportSource, MessageRecord, ModuleImport,
+    ModuleImported, Mutation,
 };
 use usir_types::identity::{IdentityProvider as _, MnemonicLanguage};
 use usir_types::{
@@ -81,11 +87,18 @@ fn main() {
     let number = |text: &str| -> usize { text.parse().expect("a number") };
     match args[..] {
         ["fill", dir, messages, bytes] => block_on(fill(dir.as_ref(), number(messages), number(bytes))),
+        ["fill", dir, messages, bytes, pictures, size] => block_on(async {
+            fill(dir.as_ref(), number(messages), number(bytes)).await;
+            put_pictures(dir.as_ref(), number(messages), number(pictures), number(size)).await;
+        }),
+        ["names", dir] => block_on(names(dir.as_ref())),
         ["export", dir] => block_on(export(dir.as_ref())),
         ["import", dir] => block_on(import(dir.as_ref())),
         ["receive", dir] => block_on(receive(dir.as_ref())),
         ["send", dir, link] => block_on(send(dir.as_ref(), link)),
-        _ => panic!("fill DIR MESSAGES BYTES | export DIR | import DIR | receive DIR | send DIR LINK"),
+        _ => panic!(
+            "fill DIR MESSAGES BYTES [PICTURES BYTES] | names DIR | export DIR | import DIR | receive DIR | send DIR LINK"
+        ),
     }
 }
 
@@ -118,6 +131,10 @@ fn conversation_id(number: usize) -> ConversationId {
     ConversationId::new(format!("!conversation{number:04}abcdefghijklm:usir.test"))
 }
 
+fn message_id(number: usize) -> MessageId {
+    MessageId::new(format!("019b2a4e-7c1d-7a3b-0000-{number:012x}"))
+}
+
 /// A new archive in which every conversation has as many messages, each with
 /// a text of `bytes` bytes.
 async fn fill(dir: &Path, messages: usize, bytes: usize) {
@@ -139,20 +156,20 @@ async fn fill(dir: &Path, messages: usize, bytes: usize) {
         })];
         for number in numbers {
             let at = START + YEARS / messages as i64 * number as i64;
-            let id = format!("019b2a4e-7c1d-7a3b-0000-{number:012x}");
+            let id = message_id(number);
             let text: String = (0..bytes / 3)
                 .map(|_| characters[(rng.next_u64() % characters.len() as u64) as usize])
                 .collect();
             mutations.push(Mutation::InsertMessage(MessageRecord {
                 conversation: conversation_id(conversation),
-                id: MessageId::new(&id),
+                id: id.clone(),
                 sender: UserId::new(format!("@member{:05}:usir.test", rng.next_u64() % 2000)),
                 timestamp: Timestamp::from_millis(at),
                 event_id: Some(EventId::new(format!("$event{number:038}"))),
                 content: json!({
                     "msgtype": "m.text",
                     "body": text,
-                    "org.usir.dm": { "v": 1, "id": id, "seq": number, "epoch": 0, "clock": at },
+                    "org.usir.dm": { "v": 1, "id": id.as_str(), "seq": number, "epoch": 0, "clock": at },
                 }),
             }));
             if mutations.len() >= BATCH {
@@ -164,6 +181,63 @@ async fn fill(dir: &Path, messages: usize, bytes: usize) {
     }
     println!(
         "写入 {messages} 条: {:.0} 秒，{}",
+        begin.elapsed().as_secs_f64(),
+        peak_memory()
+    );
+}
+
+/// Puts a picture of `size` bytes to each of the first messages, of which
+/// there are `messages`.
+async fn put_pictures(dir: &Path, messages: usize, pictures: usize, size: usize) {
+    let archive = open(&dir.join("old")).await;
+    let each = messages.div_ceil(CONVERSATIONS);
+    let mut content = vec![0; size];
+    SeededRng::new(5).fill_bytes(&mut content);
+    let begin = Instant::now();
+    let mut puts = Vec::new();
+    for number in 0..pictures {
+        let mut picture = archive.create_file(Some(size as u64)).await.expect("a new file");
+        picture.write(&content).await.expect("write");
+        picture.finish().await.expect("write");
+        puts.push(Mutation::PutFile {
+            id: picture.id().clone(),
+            owner: FileOwner::Message {
+                conversation: conversation_id(number / each),
+                id: message_id(number),
+                role: FileRole::Picture,
+            },
+        });
+        if puts.len() == 100 || number + 1 == pictures {
+            archive.commit(std::mem::take(&mut puts)).await.expect("add pictures");
+        }
+    }
+    println!(
+        "写入 {pictures} 张图片，每张 {size} 字节: {:.0} 秒，{}",
+        begin.elapsed().as_secs_f64(),
+        peak_memory()
+    );
+}
+
+/// The new phone tells the names of its files, and the old one looks for what
+/// is missing there.
+async fn names(dir: &Path) {
+    let archive: Arc<dyn Archive> = open(&dir.join("old")).await;
+    let begin = Instant::now();
+    let mut files = OwnFiles::of(archive.clone());
+    let mut there = HashSet::new();
+    while let Some(file) = files.next().await.expect("the next file") {
+        there.insert(file.name());
+    }
+    println!(
+        "{} 个文件的名字: {:.1} 秒，{}",
+        there.len(),
+        begin.elapsed().as_secs_f64(),
+        peak_memory()
+    );
+    let begin = Instant::now();
+    assert_eq!(bytes_in_backup(&archive, &there).await.expect("how much"), 0);
+    println!(
+        "和自己的比对一遍: {:.1} 秒，{}",
         begin.elapsed().as_secs_f64(),
         peak_memory()
     );

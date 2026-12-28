@@ -18,21 +18,29 @@ impl Channels {
         F: Future<Output = Result<T>>,
     {
         let _writing = self.inner.writing.lock().await;
-        let mut changes = Vec::new();
+        let (mut rooms, mut changes) = (Vec::new(), Vec::new());
         for conversation in self.inner.archive.conversations().await? {
             let is_channel = conversation.kind == ConversationKind::Channel;
             let is_of_it = is_channel && About::of(&conversation).space.as_ref() == Some(space);
             if let Some(room) = conversation.room_id.filter(|_| is_of_it) {
                 changes.append(&mut self.inner.without(&room).await?);
+                rooms.push(room);
             }
         }
-        delete(changes).await
+        let deleted = delete(changes).await?;
+        for room in &rooms {
+            self.inner.queue.forget(room);
+        }
+        Ok(deleted)
     }
 }
 
 impl Inner {
     /// What takes everything about the channel `room` out of the archive.
+    /// Whoever writes that has the queue forget it as well.
     pub(super) async fn without(&self, room: &RoomId) -> Result<Vec<Mutation>> {
+        // Nobody reads there later what is not in the archive any more.
+        self.queue.read(&*self.archive).await?;
         let mut changes = vec![Mutation::DeleteConversation(ConversationId::of_channel(room))];
         changes.append(&mut kept::without(&*self.archive, room).await?);
         Ok(changes)

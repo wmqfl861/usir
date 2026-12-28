@@ -151,7 +151,8 @@ void main() {
     );
     // One after the other: an error that nobody waits for yet ends the test.
     for (final needsAccount in <Future<Object?> Function()>[
-      () => backup.exportBackup(path: path, password: _password),
+      () =>
+          backup.exportBackup(path: path, password: _password, withFiles: true),
       backup.backupHasKeys,
       () => backup.exportContacts(
         path: path,

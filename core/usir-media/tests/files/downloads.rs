@@ -941,6 +941,33 @@ fn the_app_hears_how_it_goes() {
     assert!(all(&mut others).is_empty());
 }
 
+/// Whoever reads the news only now may have looked at the file in between.
+#[test]
+fn the_app_also_hears_of_what_is_as_it_was() {
+    let mut phone = Phone::new();
+    let file = phone.hears_of_file("notes", 100);
+    let mut news = phone.media.news(&phone.chat);
+    phone.server.stop_files_after(Some(0));
+    phone.fetch(&file);
+    phone.media.cancel(&phone.chat, &file);
+    assert_eq!(phone.state(&file), None);
+    assert_eq!(all(&mut news), std::slice::from_ref(&file));
+
+    phone.fetch(&file);
+    assert_eq!(all(&mut news), std::slice::from_ref(&file));
+    phone.media.cancel(&phone.chat, &file);
+    assert_eq!(all(&mut news), std::slice::from_ref(&file));
+
+    phone.server.stop_files_after(None);
+    phone.server.lose_file(&MediaUri::parse(&address("notes")).unwrap());
+    phone.fetch(&file);
+    assert_eq!(phone.state(&file), Some(State::Gone));
+    assert_eq!(all(&mut news), std::slice::from_ref(&file));
+    phone.fetch(&file);
+    assert_eq!(phone.state(&file), Some(State::Gone));
+    assert_eq!(all(&mut news), [file]);
+}
+
 #[test]
 fn an_image_shows_its_small_version() {
     let mut phone = Phone::new();

@@ -40,9 +40,14 @@ impl Secret {
         is_known.then_some(Self {
             key: bytes(&key["k"], &URL_SAFE)?,
             start: bytes(&file["iv"], &STANDARD)?,
-            sha256: bytes(&file["hashes"]["sha256"], &STANDARD)?,
+            sha256: sha256(&file["hashes"]["sha256"])?,
         })
     }
+}
+
+/// The SHA-256 that a message says.
+pub(crate) fn sha256(value: &Value) -> Option<[u8; 32]> {
+    bytes(value, &STANDARD)
 }
 
 /// So many bytes in base64, however the sender ended it.

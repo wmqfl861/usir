@@ -250,8 +250,17 @@ pub async fn two_gaps_can_be_taken_as_one(harness: &dyn MatrixHarness) {
     }
     let both = bob.matrix.join_gaps(&gaps[0], &gaps[1]).expect("they are gaps");
     let mut events = filled(&bob, &room, both, 7).await;
-    events.extend(latest);
+    events.extend(latest.clone());
     assert_eq!(topics_in(&events), set[2..].iter().collect::<Vec<_>>());
+
+    // Whoever has nothing from before the second one goes back to the
+    // beginning.
+    let whole = TimelineGap::whole_timeline();
+    let all = bob.matrix.join_gaps(&whole, &gaps[1]).expect("they are gaps");
+    let mut events = filled(&bob, &room, all, 40).await;
+    events.extend(latest);
+    assert_eq!(events[0].event_type, "m.room.create", "{events:?}");
+    assert_eq!(topics_in(&events), set.iter().collect::<Vec<_>>());
 
     let text = TimelineGap::new("gap");
     for (earlier, later) in [(&text, &gaps[1]), (&gaps[0], &text)] {

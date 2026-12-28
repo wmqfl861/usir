@@ -1,0 +1,14 @@
+{
+  "each_load": ["POST directory_assertion", "GET updates"],
+  "overview": [
+    "GET reports",
+    "GET accounts",
+    "GET listed_communities",
+    "GET blocked_servers",
+    "GET blocked_communities",
+    "GET closing_communities",
+    "GET condition",
+    "GET config",
+    "GET sessions"
+  ]
+}

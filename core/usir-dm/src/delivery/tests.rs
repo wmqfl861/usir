@@ -76,6 +76,7 @@ fn room_event(content: Value, event_id: &str, device: &str) -> RoomEvent {
             room_key: RoomKeyId::new("session"),
         },
         replaces: None,
+        sent_as: None,
     }
 }
 

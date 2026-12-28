@@ -123,6 +123,13 @@ class MovingLocalizationsZh extends MovingLocalizations {
   String get movingRestoreOldText => '服务器到期就删，私聊往往只留几天。';
 
   @override
+  String get movingRestoreWho => '每条消息是谁写的';
+
+  @override
+  String get movingRestoreWhoText =>
+      '服务器给回来的消息，App 核实不了是谁写的，会话里会写明。旧手机直接传的和备份文件里的，才核实得了。';
+
+  @override
   String get movingRestoreContacts => '当面核对过谁';
 
   @override
@@ -500,8 +507,14 @@ class MovingLocalizationsZh extends MovingLocalizations {
   String get movingAllHere => '都过来了';
 
   @override
-  String movingAllHereText(int messages, int conversations) {
-    return '$messages 条消息，来自 $conversations 个聊天和频道。';
+  String movingAllHereText(int messages, int conversations, int files) {
+    String _temp0 = intl.Intl.pluralLogic(
+      files,
+      locale: localeName,
+      other: '，还有 $files 个图片、语音和文件',
+      zero: '',
+    );
+    return '$messages 条消息，来自 $conversations 个聊天和频道$_temp0。';
   }
 
   @override
@@ -513,8 +526,13 @@ class MovingLocalizationsZh extends MovingLocalizations {
   }
 
   @override
+  String movingAllSentStrip(String button) {
+    return '都传过去了，去新手机上点“$button”';
+  }
+
+  @override
   String movingLeftOut(int count) {
-    return '有 $count 条读不出来，没有传。别的都在。';
+    return '有 $count 处读不出来，没有传。别的都在。';
   }
 
   @override
@@ -537,6 +555,12 @@ class MovingLocalizationsZh extends MovingLocalizations {
 
   @override
   String get movingBrokenText => '两台手机上什么都没有丢。再来一次，只传还缺的。';
+
+  @override
+  String get movingFull => '这台手机放不下了';
+
+  @override
+  String get movingFullText => '已经过来的会留着。腾出一些地方再来一次，只传还缺的。';
 
   @override
   String get movingFar => '两台手机连不上';

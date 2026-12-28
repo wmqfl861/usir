@@ -180,8 +180,9 @@ export function NoteForm({
 
 /**
  * An action that cannot be undone: the warning comes first, and with ``expected`` the
- * operator has to type it again (an account or space ID) before the button works. What else
- * it asks for, ``children``, comes after that.
+ * operator has to type it again (an account or space ID) before the button works, which it
+ * does not either while it is not ``ready``. What else it asks for, ``children``, comes
+ * after that.
  */
 export function ConfirmForm({
   warning,
@@ -191,6 +192,7 @@ export function ConfirmForm({
   initial = "",
   onSubmit,
   onCancel,
+  ready = true,
   children,
 }: {
   warning?: string;
@@ -200,6 +202,7 @@ export function ConfirmForm({
   initial?: string;
   onSubmit: (note: string) => Promise<void>;
   onCancel: () => void;
+  ready?: boolean;
   children?: ComponentChildren;
 }) {
   const [typed, setTyped] = useState("");
@@ -209,7 +212,7 @@ export function ConfirmForm({
       initial={initial}
       onSubmit={onSubmit}
       onCancel={onCancel}
-      ready={expected === undefined || typed.trim() === expected}
+      ready={ready && (expected === undefined || typed.trim() === expected)}
     >
       {warning !== undefined && <p class="confirm">{warning}</p>}
       {expected !== undefined && (

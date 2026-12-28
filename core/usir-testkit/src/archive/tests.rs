@@ -28,11 +28,21 @@ fn a_storage_that_is_full_or_broken_can_be_played() {
 
         let read = async || archive.open_file(&id).await.unwrap().read_at(0, 4).await;
         assert_eq!(read().await.unwrap(), b"plan");
+        archive.damage_file_from(&id, 4);
+        assert_eq!(read().await.unwrap(), b"plan");
         archive.damage_file(&id);
         assert_eq!(read().await.unwrap_err().code, codes::FILE_DAMAGED);
 
+        archive.set_space(Some(3));
+        assert_eq!(
+            archive.create_file(Some(4)).await.err().unwrap().code,
+            codes::STORAGE_FULL
+        );
+        let mut writer = archive.create_file(Some(3)).await.unwrap();
+        writer.write(b"so").await.unwrap();
         archive.fill_up();
-        let mut writer = archive.create_file(None).await.unwrap();
         assert_eq!(writer.write(b"x").await.unwrap_err().code, codes::STORAGE_FULL);
+        archive.make_room();
+        assert!(writer.write(b"x").await.is_err(), "it has ended");
     });
 }

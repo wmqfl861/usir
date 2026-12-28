@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Why an operator suspends an account or closes a community (admin-governance.yaml): what
-// its owner reads in the app about it, which is a rule and a few words, and the note, which
-// only the operators read. The form for both, and how the pages and the governance log show
-// the first.
+// Why an operator suspends an account, closes a community or deletes a message
+// (admin-governance.yaml): what its owner, or whoever wrote it, reads in the app about it,
+// which is a rule and a few words, and the note, which only the operators read. The form
+// for both, and how the pages and the governance log show the first.
 
 import type { ComponentChildren } from "preact";
 import { useState } from "preact/hooks";
@@ -11,10 +11,10 @@ import { REPORT_REASONS } from "./reports.ts";
 import { reasonLabel, TOLD_TEXT } from "./strings.ts";
 import { ConfirmForm, MAX_NOTE } from "./ui.tsx";
 
-/** What it is about: its owner is told. */
-export type About = "account" | "community";
+/** What it is about: its owner is told, or whoever wrote the message. */
+export type About = "account" | "community" | "message";
 
-/** What is written about it, as the body of the request that suspends or closes it. */
+/** What is written about it, as in the body of the request that does it. */
 export interface Written {
   v: 1;
   note?: string;
@@ -22,7 +22,7 @@ export interface Written {
 }
 
 /** Begins with what is ``written`` already. What comes first, such as a ``warning`` and the
- * ID to type again, is as in ConfirmForm. */
+ * ID to type again, and whether it is ``ready``, is as in ConfirmForm. */
 export function ToldForm({
   about,
   label,
@@ -41,6 +41,7 @@ export function ToldForm({
   warning?: string;
   expected?: string;
   prompt?: string;
+  ready?: boolean;
 }) {
   const T = TOLD_TEXT[about];
   const [reason, setReason] = useState(written.told?.reason ?? "");

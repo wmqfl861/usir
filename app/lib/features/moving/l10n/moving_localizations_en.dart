@@ -135,6 +135,13 @@ class MovingLocalizationsEn extends MovingLocalizations {
       'The server deletes messages after some time, private ones often within days.';
 
   @override
+  String get movingRestoreWho => 'Who wrote each message';
+
+  @override
+  String get movingRestoreWhoText =>
+      'The app cannot check that for messages from the server, and says so in the chat. It can for those that come straight from your old phone or from a backup file.';
+
+  @override
   String get movingRestoreContacts => 'Whom you checked in person';
 
   @override
@@ -535,14 +542,20 @@ class MovingLocalizationsEn extends MovingLocalizations {
   String get movingAllHere => 'Everything is here';
 
   @override
-  String movingAllHereText(int messages, int conversations) {
+  String movingAllHereText(int messages, int conversations, int files) {
     String _temp0 = intl.Intl.pluralLogic(
       conversations,
       locale: localeName,
       other: '$conversations chats and channels',
       one: '$conversations chat or channel',
     );
-    return 'Messages: $messages, from $_temp0.';
+    String _temp1 = intl.Intl.pluralLogic(
+      files,
+      locale: localeName,
+      other: ' Pictures, voice messages and files: $files.',
+      zero: '',
+    );
+    return 'Messages: $messages, from $_temp0.$_temp1';
   }
 
   @override
@@ -551,6 +564,11 @@ class MovingLocalizationsEn extends MovingLocalizations {
   @override
   String movingAllSentText(String button) {
     return 'Now tap “$button” there. This phone is logged out then. Its messages stay here, to read only.';
+  }
+
+  @override
+  String movingAllSentStrip(String button) {
+    return 'Everything is on the new phone. Tap “$button” there.';
   }
 
   @override
@@ -581,6 +599,13 @@ class MovingLocalizationsEn extends MovingLocalizations {
   @override
   String get movingBrokenText =>
       'Nothing is lost on either phone. Start once more, and only the rest is sent.';
+
+  @override
+  String get movingFull => 'This phone is out of storage';
+
+  @override
+  String get movingFullText =>
+      'What has come over so far stays. Free up some space and start once more, and only the rest is sent.';
 
   @override
   String get movingFar => 'The phones cannot reach each other';

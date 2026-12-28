@@ -190,6 +190,7 @@ fn the_app_shows_how_far_it_is() {
     for (stage, name) in [
         (migration::Stage::Keys, "keys"),
         (migration::Stage::Messages, "messages"),
+        (migration::Stage::Files, "files"),
     ] {
         let under_way = State::Transferring {
             done: 5,

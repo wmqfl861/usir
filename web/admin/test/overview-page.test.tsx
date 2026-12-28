@@ -601,9 +601,11 @@ describe("the codes by email and SMS", () => {
     expect(root.firstElementChild?.contains(need ?? null)).toBe(true);
     const how = `${since(3)} ${T.mailSteps.login("SMTP 535")}`;
     expect(how).toContain("连着 3 次都没有成。 邮件服务器不让这台服务器登录（SMTP 535）");
-    for (const text of [`${T.mailFailing} ${how}`, T.mailFailingWhy, T.mailCommand, T.mailHint]) {
+    for (const text of [`${T.mailFailing} ${how}`, T.mailFailingWhy, T.mailRun, T.mailTry]) {
       expect(need?.textContent).toContain(text);
     }
+    const commands = [...(need?.querySelectorAll("pre") ?? [])].map((pre) => pre.textContent);
+    expect(commands).toEqual([T.mailCommand, T.mailChangeCommand, T.mailTryCommand]);
     expect(rows()[0]).toBe(T.mail(how));
   });
 

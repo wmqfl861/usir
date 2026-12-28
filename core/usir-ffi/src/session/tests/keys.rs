@@ -359,7 +359,12 @@ async fn a_new_key_gets_in_place_without_the_user() {
     for refused in [
         code(api.prepare_key_replacement(language).await),
         code(api.discard_new_key().await),
-        code(phone.backup().export_backup(phone.file("all.usir"), password()).await),
+        code(
+            phone
+                .backup()
+                .export_backup(phone.file("all.usir"), password(), true)
+                .await,
+        ),
     ] {
         assert_eq!(refused, matrix_codes::KEY_ROTATION_UNDER_WAY);
     }

@@ -239,9 +239,11 @@ pipelines:
     - server/directory/Cargo.lock
     - web/admin/package-lock.json
     - web/site/package-lock.json
-    # ... and that every pinned image has somebody to ask for security updates.
+    # ... and that everything pinned has somebody to ask for security updates.
     - "**/*compose*.yaml"
     - "**/*Dockerfile*"
+    - "**/rust-toolchain.toml"
+    - app/.flutter-version
   release:
     # The page that the project's releases are signed with, and the packages of the
     # server's.

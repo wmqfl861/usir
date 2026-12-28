@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { render } from "preact";
 import { act } from "preact/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -11,6 +13,7 @@ import {
   DIRECTORY_TEXT,
   LOGINS_TEXT,
   NOTICES,
+  OVERVIEW_TEXT,
   REPORT_TEXT,
   TEXT,
   UPDATE_TEXT,
@@ -66,6 +69,31 @@ async function shows(text: string): Promise<void> {
 function signedIn(server: FakeServer, actor = "ak", expiresTs = Date.now() + 8 * HOUR): void {
   server.answer("GET", SESSION, 200, { v: 1, actor, expires_ts: expiresTs });
 }
+
+describe("the first page", () => {
+  it("asks for what the browser checks know of, and for nothing else", async () => {
+    // Those checks fail on any other call, but they run at night only.
+    const known = JSON.parse(
+      readFileSync(
+        resolve(import.meta.dirname, "../../../tests/e2e/wp10/browser/first-page.json"),
+        "utf8",
+      ),
+    ) as { each_load: string[]; overview: string[] };
+    const server = new FakeServer();
+    signedIn(server);
+
+    open("/admin/", server);
+
+    await shows(OVERVIEW_TEXT.unavailable);
+    await vi.waitFor(() => expect(root.textContent).not.toContain(COMMON_TEXT.loading));
+    const calls = server.calls.map(({ method, url }) => `${method} ${url.split("?")[0]}`);
+    expect([...new Set(calls)].sort()).toEqual(
+      ["GET session", ...known.each_load, ...known.overview]
+        .map((call) => call.replace(" ", " /_usir/admin/v1/"))
+        .sort(),
+    );
+  });
+});
 
 describe("logging in with a link", () => {
   it("takes the token out of the address before it sends it, then shows who is logged in", async () => {

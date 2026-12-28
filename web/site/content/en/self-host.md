@@ -6,7 +6,7 @@ The one-step installer sets up a U社 server on a fresh Linux server: Synapse wi
 
 ## What you need {#requirements}
 
-- A server running Debian 12 or 13, or Ubuntu 22.04 or 24.04, on x86_64, with a fixed public IPv4 address and at least 1 CPU core, 2 GB of memory and 20 GB of disk, see [The minimum](#minimum).
+- A server running Debian 12 or 13, or Ubuntu 22.04, 24.04 or 26.04, on x86_64 or arm64, with a fixed public IPv4 address and at least 1 CPU core, 2 GB of memory and 20 GB of disk, see [The minimum](#minimum).
 - A domain name as the server name, such as `chat.example.org`. It is part of every account ID on the server and cannot be changed after installing.
 - DNS: an A record pointing the domain at the server's public IPv4 address. Add an AAAA record only if the server has IPv6; otherwise phones on IPv6 cannot connect.
 - These ports open in the firewall or the cloud provider's security group:
@@ -91,7 +91,7 @@ Only the first installation needs this. When you upgrade later, the release that
 | `--invites N` | How many invite codes the first installation issues, 5 by default |
 | `--smtp-host HOST` | The mail server that sends email codes, with `--smtp-port`, `--smtp-security` (`starttls` or `tls`), `--smtp-user`, `--smtp-password-file` and `--mail-from`. Without it there is no sign-up by email; if Google and Apple below are not turned on either, only with a key identity. Keep the password in a file, not on the command line |
 | `--no-smtp` | Removes the mail server set before |
-| `--operator-email EMAIL` | The server writes to this address when a security update is missing, when there are new reports, and when the disk is filling up, a backup is overdue or a certificate was not renewed, see [Hearing of new versions](#updates), [Hearing of new reports](#report-emails) and [Disk, backups and certificates](#condition). It needs a mail server |
+| `--operator-email EMAIL` | The server writes to this address when a security update is missing, when there are new reports, and when the disk is filling up, a backup is overdue or a certificate was not renewed, see [Hearing of new versions](#updates), [Hearing of new reports](#report-emails) and [Disk, backups and certificates](#condition). At the end of the installation it gets one email to try it. It needs a mail server |
 | `--update-check no` | Do not look for new versions; `yes` by default |
 | `--directory-url URL` | The community directory. Only with it can people search for communities in the app and list their own, see [Not there yet](#not-yet). The console's page Communities says whether the directory took the listed ones |
 | `--google-client-ids app` | People can sign up with a Google account; you need not register anything with Google. The server has to reach Google, which it usually cannot from mainland China |
@@ -216,11 +216,14 @@ This is what you can do:
 | --- | --- | --- |
 | An account on your server | Accounts | Suspend it first: it can still sign in, read, leave communities and delete its own messages, but not write, join or invite, and you can restore it at any time. Only after the appeal period can you deactivate it, which cannot be undone. If it still owns communities, which the page lists below the account, close them first and wait until they are dissolved |
 | A community created on your server | Communities | Close it. First it is frozen for 7 days: nobody can write, join or change its settings any more, but its members still see what is there. During these days you can take that back, and everything is as it was. After them it is dissolved: its channels are deleted with their messages and files, which cannot be undone |
+| A message in a community created on your server | Reports | Delete it, which cannot be undone. This works only for messages that came with the report and are “Confirmed”: look at the content first, then choose “Delete reported messages”. The report keeps its copy |
 | A community created on another server | Communities | Block it: your users leave and cannot join again. You can unblock it, but those who left do not come back by themselves |
 | A file | Files | Quarantine it: your server no longer hands it out, until you release it. What your users uploaded you can also delete, which cannot be undone |
 | A whole server | Blocked servers | See [Blocking servers, and other Matrix servers](#blocking) |
 
 The console's page Overview lists the communities that are being closed and when they will be dissolved. If you see one there that you did not close, take that back at once on the page Communities, then look up on the page Governance log who closed it. When you close a community, you can choose a reason and write a few words to its owner. Nobody else gets to know them, and you can still change them in that list. The number of days is the setting `governance.closure_days`, 3 at least. When nobody must see a file in the community any longer, do not wait for the end: quarantine it on the page Files.
+
+Messages that do not belong in a community are for its owner and admins to delete. When they do not, or wrote them themselves, you can. A message that is not encrypted becomes “The operator of a server deleted a message” on every phone, and the pictures and files in it are deleted too. An end-to-end encrypted one stays on the phones that have it already, and never reaches those that do not. When somebody writes to you to have a message deleted, open the community in your own app, report it together with that message, and then delete it in the console. You cannot see what is said in an encrypted community that you are not in, so ask somebody who can to report it.
 
 While an account is suspended, its app sends nothing in private chats. A modified app can ignore that, though, and go on in the chats it already has: those messages go straight from phone to phone, past your server, so you cannot stop them. Ask the person who is harassed to block the account in the app, which works at once. After you deactivate the account, it cannot send them either.
 
@@ -282,7 +285,13 @@ Run the [self-check](#selfcheck). It tries again at once and says which it is:
 sudo usir-admin upgrade --smtp-password-file /root/smtp-password
 ```
 
-Then sign in with an email address yourself to see that it works.
+Then send an email to an address of your own to see that it works:
+
+```sh
+usir-admin test-email you@example.org
+```
+
+It goes the same way as the codes. When one person says that no codes arrive while others get theirs, try it like this, too: send one to an address of your own with the same email provider, and see whether it ends up among the spam.
 
 ### Blocking servers, and other Matrix servers {#blocking}
 
@@ -374,6 +383,12 @@ You may not open the console every day, so set up a mail server and leave an add
 sudo usir-admin upgrade --operator-email you@example.org
 ```
 
+When you leave an address, or change anything about email, the installer sends one email there at the end to try it. If it has not arrived after a few minutes, look among the spam. If it is there, the codes will end up there, too: add the SPF and DKIM records that your mail service asks for to the DNS of the domain in `--mail-from`. If it is not among the spam either, there is probably a typo in the address. Nothing else shows that: what the server has to tell you would go to somebody else. Run the command above with the right address, and it sends another. To try it again at any other time:
+
+```sh
+usir-admin test-email
+```
+
 **Install security updates the same day.** Once a fix is public, so is the hole it closes, and others will try it on servers that have not been upgraded. What each version changes is at `https://github.com/wmqfl861/usir/blob/main/server/deploy/RELEASES.md`, in Chinese.
 
 If you do not want the server to look, run `sudo usir-admin upgrade --update-check no` and keep an eye on new versions yourself. The same goes when the server cannot reach `raw.githubusercontent.com`: the console and the check of the server say so.
@@ -409,7 +424,7 @@ What you get is the server as it was when the backup was made; everything after 
 
 Afterwards, look at the console's page Overview. For the communities that were being closed when the backup was made, and for the shorter retention times that had not taken effect yet, the days are counted again from the restore. If one of them is something that you had already taken back since the backup, and it is still there after a few minutes, take it back once more. Otherwise the community is dissolved, or the content deleted, when the days are over. A community that you closed after the backup has to be closed again.
 
-Whatever else you did in the console after the backup has to be done again too: accounts that you suspended can write again, servers that you blocked can connect again, and files that you quarantined or deleted can be opened again.
+Whatever else you did in the console after the backup has to be done again too: accounts that you suspended can write again, servers that you blocked can connect again, files that you quarantined or deleted can be opened again, and messages that you deleted can be read again.
 
 On another machine, write the line for the daily backup again: it is not part of the backup.
 
@@ -442,4 +457,4 @@ By default the server software writes no address of anyone connecting into recor
 - Notifications: self-hosted servers send them through the push gateway run by the project team, so you do not need your own; that gateway is still being set up.
 - The community directory: the one run by the project team is not online yet. Until it is, people on a self-hosted server can neither search for communities nor list their own; they invite others with links and QR codes.
 - The relay cannot be reached over TLS yet. Some networks check whether port 443 carries TLS; phones there cannot reach the relay when they get no direct connection. What goes through the relay is end-to-end encrypted all the same.
-- Nobody has tried it on a server in mainland China or on an arm64 server yet.
+- Nobody has tried it on a server in mainland China yet.

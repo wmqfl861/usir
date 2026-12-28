@@ -19,11 +19,13 @@ from wp10_report_fakes import (
     BOB,
     COOKIE,
     HERE,
+    LOCAL_CHAT,
     LOCAL_SPACE,
     SPACE,
     World,
     megolm,
     report_body,
+    room,
 )
 from wp10_report_fakes import community as community_target
 
@@ -103,7 +105,7 @@ class Server(World):
         """All that an operator can change, as it is now."""
         api = self.api
         state = {room_id: sorted(map(repr, api.state[room_id].items())) for room_id in api.state}
-        return self.dump(), repr(api.users), repr(api.media), state, list(self.told)
+        return self.dump(), repr(api.users), repr(api.media), state, api.sent[:], self.told[:]
 
     def names(self) -> list[str]:
         return [action for _actor, action, _target, _note in self.actions()]
@@ -173,6 +175,14 @@ def reopen_report(server: Server) -> Request:
     return "DELETE", path, None
 
 
+def delete_message(server: Server) -> Request:
+    target, evidence = community_target(LOCAL_SPACE, HERE), room(LOCAL_CHAT, "$local")
+    status, answer = server.report(report_body(target, evidence))
+    assert status == 200, answer
+    body = {"v": 1, "event_ids": ["$local"], "note": "ads", "told": TOLD}
+    return "POST", f"/reports/{answer['report_id']}/deletions", body
+
+
 def suspend(_: Server) -> Request:
     return "PUT", f"/accounts/{quote(BOB)}/suspension", {"v": 1, "note": "ads", "told": TOLD}
 
@@ -238,6 +248,7 @@ OPERATIONS: dict[str, tuple[Callable[[Server], Request], list[str]]] = {
     "decryptReportEvidence": (show_evidence, ["report.view_evidence"]),
     "resolveReport": (resolve_report, ["report.resolve"]),
     "reopenReport": (reopen_report, ["report.reopen"]),
+    "deleteReportedMessages": (delete_message, ["report.delete_messages", "report.tell_sender"]),
     "suspendAccount": (suspend, ["account.suspend", "account.tell"]),
     "unsuspendAccount": (restore, ["account.unsuspend"]),
     "deactivateAccountByOperator": (deactivate, ["account.deactivate"]),

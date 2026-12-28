@@ -9,6 +9,7 @@ use std::fmt;
 use usir_types::transport::MAX_FRAME_LEN;
 use zeroize::Zeroizing;
 
+use crate::backup::files::FileName;
 use crate::backup::import::Imported;
 use crate::canonical_json::{self, MAX_SAFE_INTEGER, Object, Value};
 
@@ -20,6 +21,10 @@ pub const MAX_JSON_BYTES: usize = 4096;
 pub const NONCE_BYTES: usize = 32;
 /// The longest reason of a [`Frame::Stop`].
 const MAX_REASON_BYTES: usize = 64;
+/// How many bytes the name of a file has.
+const NAME_BYTES: usize = size_of::<FileName>();
+/// The most names in one [`Frame::Have`].
+pub const MAX_NAMES: usize = MAX_DATA_BYTES / NAME_BYTES;
 
 /// Why a phone stops the migration.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -64,15 +69,20 @@ pub enum Frame {
     Ready,
     /// The old phone begins to send.
     Start {
-        /// About how many bytes, for the progress; 0 when it does not know.
+        /// About how many bytes the files of the messages take, for the
+        /// progress; 0 when it does not know, or there are none.
         about_bytes: u64,
     },
     /// The next bytes of the backup.
     Data(Zeroizing<Vec<u8>>),
     /// The backup has no more bytes.
     End {
-        /// What the old phone could not put into it.
+        /// What the old phone could not put into it, and this phone cannot
+        /// find out by itself.
         left_out: u64,
+        /// The files of [`Self::Have`] that are not in it for that reason,
+        /// without the small ones of pictures.
+        skipped: u64,
     },
     /// How many bytes of the backup the new phone has taken in.
     Taken(u64),
@@ -82,11 +92,14 @@ pub enum Frame {
     Alive,
     /// It ends here.
     Stop(StopReason),
+    /// The new phone has files with these names already.
+    Have(Vec<FileName>),
 }
 
 impl Frame {
-    /// The frame as it is sent. `None` when it is too long, which only a
-    /// [`Frame::Hello`] and a [`Frame::Data`] can be.
+    /// The frame as it is sent. `None` when it is too long, or has nothing
+    /// although it should, which only a [`Frame::Hello`], a [`Frame::Data`]
+    /// and a [`Frame::Have`] can.
     pub fn encode(&self) -> Option<Vec<u8>> {
         let (kind, content): (u8, &[u8]) = match self {
             Self::Hello(text) if text.len() <= MAX_JSON_BYTES => (1, text.as_bytes()),
@@ -94,11 +107,15 @@ impl Frame {
             Self::Ready => (3, &[]),
             Self::Start { about_bytes } => return Some(json(4, vec![("about_bytes", number(*about_bytes))])),
             Self::Data(bytes) if (1..=MAX_DATA_BYTES).contains(&bytes.len()) => (5, bytes),
-            Self::End { left_out } => return Some(json(6, vec![("left_out", number(*left_out))])),
+            Self::End { left_out, skipped } => {
+                let fields = vec![("left_out", number(*left_out)), ("skipped", number(*skipped))];
+                return Some(json(6, fields));
+            }
             Self::Taken(bytes) => (7, &bytes.to_be_bytes()),
             Self::Done(taken) => {
                 let fields = vec![
                     ("conversations", number(taken.conversations)),
+                    ("files", number(taken.files)),
                     ("left_out", number(taken.left_out)),
                     ("messages", number(taken.messages)),
                     ("needs_update", Value::Bool(taken.needs_update)),
@@ -109,7 +126,8 @@ impl Frame {
             }
             Self::Alive => (9, &[]),
             Self::Stop(reason) => (10, reason.as_str().as_bytes()),
-            Self::Hello(_) | Self::Data(_) => return None,
+            Self::Have(names) if (1..=MAX_NAMES).contains(&names.len()) => (11, names.as_flattened()),
+            Self::Hello(_) | Self::Data(_) | Self::Have(_) => return None,
         };
         let mut frame = Vec::with_capacity(1 + content.len());
         frame.push(kind);
@@ -132,9 +150,13 @@ impl Frame {
                 frame.drain(..1);
                 Self::Data(Zeroizing::new(frame))
             }
-            6 => Self::End {
-                left_out: count(&object(content)?, "left_out")?,
-            },
+            6 => {
+                let fields = object(content)?;
+                Self::End {
+                    left_out: count(&fields, "left_out")?,
+                    skipped: count(&fields, "skipped")?,
+                }
+            }
             7 => Self::Taken(u64::from_be_bytes(content.try_into().ok()?)),
             8 => {
                 let fields = object(content)?;
@@ -142,6 +164,7 @@ impl Frame {
                     conversations: count(&fields, "conversations")?,
                     messages: count(&fields, "messages")?,
                     room_keys: count(&fields, "room_keys")?,
+                    files: count(&fields, "files")?,
                     left_out: count(&fields, "left_out")?,
                     needs_update: match fields.get("needs_update")? {
                         Value::Bool(needs_update) => *needs_update,
@@ -156,6 +179,10 @@ impl Frame {
             10 if content.len() <= MAX_REASON_BYTES && content.is_ascii() => {
                 Self::Stop(StopReason::from_bytes(content))
             }
+            11 => match content.as_chunks::<NAME_BYTES>() {
+                (names, []) if !names.is_empty() => Self::Have(names.to_vec()),
+                _ => return None,
+            },
             _ => return None,
         })
     }
@@ -173,6 +200,7 @@ impl Frame {
             Self::Done(_) => "done",
             Self::Alive => "alive",
             Self::Stop(_) => "stop",
+            Self::Have(_) => "have",
         }
     }
 }
@@ -221,6 +249,7 @@ mod tests {
             conversations: 2,
             messages: 700,
             room_keys: 31,
+            files: 5,
             left_out: 4,
             needs_update: true,
             unsent: 1,
@@ -238,7 +267,10 @@ mod tests {
             Frame::Start { about_bytes: 1 << 40 },
             Frame::Data(Zeroizing::new(vec![0])),
             Frame::Data(largest),
-            Frame::End { left_out: 5 },
+            Frame::End {
+                left_out: 5,
+                skipped: 6,
+            },
             Frame::Taken(u64::MAX),
             Frame::Done(imported()),
             Frame::Alive,
@@ -246,6 +278,8 @@ mod tests {
             Frame::Stop(StopReason::NotOwn),
             Frame::Stop(StopReason::WrongDigits),
             Frame::Stop(StopReason::Failed),
+            Frame::Have(vec![[1; 16], [2; 16]]),
+            Frame::Have(vec![[7; 16]; MAX_NAMES]),
         ];
         for frame in frames {
             let sent = frame.encode().unwrap();
@@ -259,6 +293,8 @@ mod tests {
         assert_eq!(Frame::Hello("x".repeat(MAX_JSON_BYTES + 1)).encode(), None);
         assert_eq!(Frame::Data(Zeroizing::new(Vec::new())).encode(), None);
         assert_eq!(Frame::Data(Zeroizing::new(vec![0; MAX_DATA_BYTES + 1])).encode(), None);
+        assert_eq!(Frame::Have(Vec::new()).encode(), None);
+        assert_eq!(Frame::Have(vec![[0; 16]; MAX_NAMES + 1]).encode(), None);
     }
 
     #[test]
@@ -269,10 +305,12 @@ mod tests {
 
     #[test]
     fn other_frames_are_refused() {
-        let refused: [&[u8]; 17] = [
+        let refused: [&[u8]; 19] = [
             b"",
             &[0],
+            &[12],
             &[11],
+            &[11; 32],
             &[2, 1, 2, 3],
             &[3, 0],
             b"\x04",
@@ -298,7 +336,7 @@ mod tests {
 
     #[test]
     fn later_versions_may_say_more() {
-        let start = b"\x04{\"about_bytes\":9,\"files\":3}".to_vec();
+        let start = b"\x04{\"about_bytes\":9,\"model\":3}".to_vec();
         assert!(Frame::decode(start) == Some(Frame::Start { about_bytes: 9 }));
         let stop = b"\x0abattery_low".to_vec();
         assert!(Frame::decode(stop) == Some(Frame::Stop(StopReason::Failed)));

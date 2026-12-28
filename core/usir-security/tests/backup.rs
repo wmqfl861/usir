@@ -13,14 +13,16 @@ use serde_json::{Value as Json, json};
 use sha2::{Digest as _, Sha256};
 use usir_security::backup::body::{BackupReader, BackupSecrets, BackupWriter, Entry, Front, LineKind};
 use usir_security::backup::file::{FileWriter, HEADER_BYTES, Header, NewFileError};
+use usir_security::backup::files::{FileItem, PIECE_BYTES, Unproven};
 use usir_security::backup::import::{Check, Import};
 use usir_security::backup::{BackupError, codes, tar};
 use usir_security::declaration::DeclarationError;
 use usir_security::password::{KdfParams, Password, Weakness};
 use usir_testkit::archive::MemoryArchive;
 use usir_testkit::block_on;
+use usir_types::archive::FileRole;
 use usir_types::time::Timestamp;
-use usir_types::{Rng, UserId};
+use usir_types::{ConversationId, EventId, MessageId, Rng, UserId};
 use zeroize::Zeroizing;
 
 mod common;
@@ -166,6 +168,20 @@ fn outcome(mut reader: BackupReader, data: &[u8], part: usize) -> (Vec<Entry>, J
         panic!("a backup starts with its front");
     };
     let count = |wanted: fn(&Entry) -> bool| entries.iter().filter(|entry| wanted(entry)).count();
+    let files: Vec<_> = files_of(&entries)
+        .into_iter()
+        .map(|(file, content)| {
+            json!({
+                "conversation": file.conversation.as_str(),
+                "message": file.message.as_str(),
+                "event_id": file.event_id.as_ref().map(EventId::as_str),
+                "role": role_name(file.role),
+                "size": file.size,
+                "unproven": file.unproven.map(unproven_name),
+                "sha256": sha256(&content),
+            })
+        })
+        .collect();
     assert_eq!(count(|entry| matches!(entry, Entry::Front(_))), 1);
     assert_eq!(count(|entry| matches!(entry, Entry::End)), 1);
     let mut kinds = BTreeMap::new();
@@ -192,14 +208,58 @@ fn outcome(mut reader: BackupReader, data: &[u8], part: usize) -> (Vec<Entry>, J
         "secrets": if left_out.secrets { Json::Null } else { json!(secrets) },
         "room_keys": count(|entry| matches!(entry, Entry::RoomKey(_))),
         "archive": kinds,
+        "files": files,
         "unknown": {
             "items": left_out.unknown_items,
             "secrets": left_out.unknown_secrets,
             "archive": left_out.unknown_kinds,
+            "files": left_out.unknown_roles,
         },
-        "unreadable": { "room_keys": left_out.room_keys, "archive": left_out.archive },
+        "unreadable": {
+            "room_keys": left_out.room_keys,
+            "archive": left_out.archive,
+            "files": left_out.files,
+        },
     });
     (entries, result)
+}
+
+/// The files that are whole, with their content.
+fn files_of(entries: &[Entry]) -> Vec<(FileItem, Vec<u8>)> {
+    let mut files: Vec<(FileItem, Vec<u8>)> = Vec::new();
+    let is_whole = |(file, content): &(FileItem, Vec<u8>)| content.len() as u64 == file.size;
+    for entry in entries {
+        match entry {
+            Entry::File(file) => {
+                files.pop_if(|last| !is_whole(last));
+                files.push(((**file).clone(), Vec::new()));
+            }
+            Entry::Piece(bytes) => {
+                let (file, content) = files.last_mut().expect("a piece belongs to a file");
+                content.extend_from_slice(bytes);
+                assert!(!bytes.is_empty() && content.len() as u64 <= file.size);
+            }
+            _ => {}
+        }
+    }
+    files.pop_if(|last| !is_whole(last));
+    files
+}
+
+fn unproven_name(why: Unproven) -> &'static str {
+    match why {
+        Unproven::Doubt => "doubt",
+        Unproven::OldBackup => "old_backup",
+    }
+}
+
+fn role_name(role: FileRole) -> &'static str {
+    match role {
+        FileRole::Picture => "picture",
+        FileRole::Document => "document",
+        FileRole::Voice => "voice",
+        FileRole::Small => "small",
+    }
 }
 
 /// What a case expects, without its inputs. Unknown names are compared as a
@@ -208,17 +268,15 @@ fn expected(case: &Json) -> Json {
     let inputs = ["id", "note", "items", "password", "file_base64", "body_sha256"];
     let mut expected = case.as_object().unwrap().clone();
     expected.retain(|field, _| !inputs.contains(&field.as_str()));
-    if let Some(names) = expected
-        .get_mut("unknown")
-        .and_then(|unknown| unknown["items"].as_array_mut())
-    {
-        *names = names
+    let unknown = expected.get_mut("unknown").and_then(Json::as_object_mut);
+    for names in unknown.into_iter().flat_map(|unknown| unknown.values_mut()) {
+        let sorted: BTreeSet<_> = names
+            .as_array()
+            .unwrap()
             .iter()
             .map(|name| name.as_str().unwrap())
-            .collect::<BTreeSet<_>>()
-            .into_iter()
-            .map(Json::from)
             .collect();
+        *names = json!(sorted);
     }
     Json::Object(expected)
 }
@@ -249,6 +307,8 @@ fn backups_are_imported_to_be_read() {
         let body = write_tar(&items(case));
         let (entries, _) = outcome(BackupReader::from_body(), &body, 700);
         let begun = matches!(entries.first(), Some(Entry::Front(_)));
+        // Nobody asks for the files, so the import ends with the first one.
+        let ends_early = entries.iter().any(|entry| matches!(entry, Entry::File(_)));
         let archive = Arc::new(MemoryArchive::new());
         let read = |accept_damaged| {
             let mut import = Import::to_read(BackupReader::from_body(), archive.clone(), accept_damaged);
@@ -265,14 +325,20 @@ fn backups_are_imported_to_be_read() {
         let whole = case["result"] == "valid";
         match read(false) {
             Ok(imported) => {
-                assert!(whole && checked.is_ok() && !imported.damaged, "{}", id(case));
+                assert!(whole == checked.is_ok() && !imported.damaged, "{}", id(case));
+                if !whole {
+                    assert!(ends_early, "{}", id(case));
+                    continue;
+                }
                 let said = json!([
                     case["unknown"]["items"],
                     case["unknown"]["secrets"],
                     case["unknown"]["archive"]
                 ]);
                 let later = said != json!([[], [], []]) || case["identity"] == "unsupported_version";
-                assert_eq!(imported.needs_update, later, "{}", id(case));
+                let is_said = imported.needs_update == later;
+                assert!(is_said || (ends_early && !imported.needs_update), "{}", id(case));
+                assert_eq!(imported.files, 0, "{}", id(case));
                 let messages = case["archive"]["message"].as_u64().unwrap_or(0);
                 assert!(imported.messages <= messages, "{}", id(case));
                 let unreadable = &case["unreadable"];
@@ -419,6 +485,8 @@ fn write_again(mut writer: BackupWriter, entries: &[Entry]) -> Vec<u8> {
         match entry {
             Entry::RoomKey(key) => assert!(writer.room_key(key)),
             Entry::Archive(kind, value) => assert!(writer.archive(*kind, value)),
+            Entry::File(file) => assert!(writer.file(file)),
+            Entry::Piece(bytes) => writer.piece(bytes),
             Entry::Front(_) | Entry::End => {}
         }
         out.extend_from_slice(&writer.take());
@@ -491,7 +559,7 @@ fn a_line_that_cannot_be_read_back_is_not_written() {
     assert!(writer.archive(LineKind::Unread, &object(json!({ "conversation": "dm-1", "count": 1 }))));
     let (_, got) = read_back(&writer.finish());
     assert_eq!(got["archive"], json!({ "conversation": 1, "message": 2, "unread": 1 }));
-    assert_eq!(got["unreadable"], json!({ "room_keys": 0, "archive": 0 }));
+    assert_eq!(got["unreadable"], json!({ "room_keys": 0, "archive": 0, "files": 0 }));
 }
 
 #[test]
@@ -537,6 +605,108 @@ fn many_lines_go_into_several_items() {
         _ => None,
     });
     assert!(ids.eq((0..3000).map(|number| number.to_string())), "in their order");
+}
+
+fn picture(message: &str, size: u64) -> FileItem {
+    FileItem {
+        conversation: ConversationId::new("dm-1"),
+        message: MessageId::new(message),
+        event_id: None,
+        role: FileRole::Picture,
+        size,
+        unproven: None,
+    }
+}
+
+/// Each file is a description and pieces of the same length, the last one of
+/// what is left. An empty one has none.
+#[test]
+fn files_go_in_pieces() {
+    let content: Vec<u8> = (0..2 * PIECE_BYTES + 3).map(|at| (at % 251) as u8).collect();
+    let mut writer = BackupWriter::to_body(&front(USER));
+    assert!(writer.archive(LineKind::Conversation, &conversation("dm-1")));
+    for (message, len) in [("1", content.len()), ("2", 0), ("3", PIECE_BYTES)] {
+        assert!(writer.file(&picture(message, len as u64)));
+        content[..len].chunks(PIECE_BYTES).for_each(|piece| writer.piece(piece));
+    }
+    let body = writer.finish();
+    let items = read_tar(&body, 65_536).unwrap();
+    let names: Vec<_> = items
+        .iter()
+        .map(|(name, content)| (name.as_str(), content.len()))
+        .collect();
+    let description = |message, size| picture(message, size).bytes_in_backup();
+    assert_eq!(
+        names[2..],
+        [
+            ("attachments/000000001.json", names[2].1),
+            ("attachments/000000001/000001", PIECE_BYTES),
+            ("attachments/000000001/000002", PIECE_BYTES),
+            ("attachments/000000001/000003", 3),
+            ("attachments/000000002.json", names[6].1),
+            ("attachments/000000003.json", names[7].1),
+            ("attachments/000000003/000001", PIECE_BYTES),
+        ]
+    );
+    // What the progress of an export counts for each: headers and padding too.
+    let before = write_tar(&items[..2]).len();
+    let files = [("1", content.len()), ("2", 0), ("3", PIECE_BYTES)];
+    let counted: u64 = files
+        .map(|(message, len)| description(message, len as u64))
+        .iter()
+        .sum();
+    assert_eq!(before as u64 + counted, body.len() as u64);
+    let (entries, _) = read_back(&body);
+    let read: Vec<_> = files_of(&entries)
+        .into_iter()
+        .map(|(file, content)| (file.message, content))
+        .collect();
+    let expected = files.map(|(message, len)| (MessageId::new(message), content[..len].to_vec()));
+    assert!(read == expected);
+}
+
+/// Whoever finds out halfway that a file is damaged goes on with the next
+/// one, and a reader loses only the damaged one.
+#[test]
+fn a_file_that_is_not_whole_costs_only_itself() {
+    let mut writer = BackupWriter::to_body(&front(USER));
+    assert!(writer.file(&picture("1", PIECE_BYTES as u64 + 1)));
+    writer.piece(&[1; PIECE_BYTES]);
+    assert!(writer.file(&picture("2", 2)));
+    writer.piece(&[2; 2]);
+    assert!(writer.file(&picture("3", 3)));
+    let (entries, got) = read_back(&writer.finish());
+    let whole: Vec<_> = files_of(&entries).into_iter().map(|(file, _)| file).collect();
+    assert_eq!(whole, [picture("2", 2)]);
+    assert_eq!(got["unreadable"], json!({ "room_keys": 0, "archive": 0, "files": 2 }));
+}
+
+/// Six digits tell the pieces apart, so a file has less than a TiB.
+#[test]
+fn a_file_with_too_many_pieces_is_not_written() {
+    let mut writer = BackupWriter::to_body(&front(USER));
+    let most = 999_999 * PIECE_BYTES as u64;
+    assert!(!writer.file(&picture("1", most + 1)));
+    assert!(writer.file(&picture("2", most)));
+    let names: Vec<_> = read_tar(&writer.finish(), 65_536).unwrap();
+    assert_eq!(names.len(), 2);
+    assert_eq!(names[1].0, "attachments/000000001.json");
+}
+
+#[test]
+#[should_panic(expected = "the archive comes before the files")]
+fn messages_after_a_file_are_a_mistake() {
+    let mut writer = BackupWriter::to_body(&front(USER));
+    writer.file(&picture("1", 0));
+    writer.archive(LineKind::Setting, &object(json!({ "key": "k", "value": 1 })));
+}
+
+#[test]
+#[should_panic(expected = "not the next piece of the file")]
+fn a_piece_of_another_length_is_a_mistake() {
+    let mut writer = BackupWriter::to_body(&front(USER));
+    writer.file(&picture("1", PIECE_BYTES as u64 + 1));
+    writer.piece(&[0; PIECE_BYTES - 1]);
 }
 
 #[test]

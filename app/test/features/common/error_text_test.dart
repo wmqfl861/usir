@@ -21,6 +21,7 @@ UsirError _error(
 
 /// What says more than its kind.
 const _codes = [
+  CoreErrorCodes.closed,
   CoreErrorCodes.suspended,
   CoreErrorCodes.archiveKeyMissing,
   CoreErrorCodes.archiveUnreadable,

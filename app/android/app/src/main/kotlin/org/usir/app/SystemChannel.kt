@@ -3,13 +3,9 @@
 package org.usir.app
 
 import android.app.Activity
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
-import android.os.PersistableBundle
 import android.provider.Settings
 import android.view.Choreographer
 import android.view.WindowManager
@@ -27,6 +23,7 @@ internal class SystemChannel(private val activity: Activity, messenger: BinaryMe
     private val owner = OwnerDialog(activity)
     private val files = FileDialogs(activity)
     private val photos = Photos(activity)
+    private val secret = SecretClip(activity)
 
     /** What Dart wants out of screenshots, and out of the list of recent apps. */
     private var screenHidden = false
@@ -48,6 +45,10 @@ internal class SystemChannel(private val activity: Activity, messenger: BinaryMe
 
     fun onRequestPermissionsResult(requestCode: Int) = photos.onRequestPermissionsResult(requestCode)
 
+    fun onStop() = secret.onStop()
+
+    fun onWindowFocusChanged(hasFocus: Boolean) = secret.onWindowFocusChanged(hasFocus)
+
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
         when (call.method) {
             "openInBrowser" -> result.success(openInBrowser(call.arguments as String))
@@ -65,7 +66,7 @@ internal class SystemChannel(private val activity: Activity, messenger: BinaryMe
             }
             "confirmOwner" -> owner.show(call.arguments as String, result::success)
             "copySecret" -> {
-                copySecret(call.arguments as String)
+                secret.put(call.arguments as String)
                 result.success(null)
             }
             "pickFile" -> files.pick(call.argument<String>("to")!!, call.argument<Number>("limit")?.toLong(), result)
@@ -115,14 +116,5 @@ internal class SystemChannel(private val activity: Activity, messenger: BinaryMe
         // The window takes it on with its next frame; a frame later that is done.
         val frames = Choreographer.getInstance()
         frames.postFrameCallback { frames.postFrameCallback { done() } }
-    }
-
-    private fun copySecret(text: String) {
-        val clip = ClipData.newPlainText("", text)
-        // ClipDescription.EXTRA_IS_SENSITIVE of Android 13, which the keyboards and the systems
-        // of some makers knew before.
-        clip.description.extras =
-            PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) }
-        (activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(clip)
     }
 }

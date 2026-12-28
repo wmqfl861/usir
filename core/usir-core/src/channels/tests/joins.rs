@@ -150,6 +150,82 @@ async fn what_was_before_goes_when_it_is_not_for_the_account() {
     }
 }
 
+/// As soon as the phone knows the channel the user can write there, also while
+/// the sync that brings it is not in the archive yet. The own server shows a
+/// small channel from its beginning on.
+#[tokio::test]
+async fn the_user_can_be_faster_than_the_first_sync() {
+    let beginning = Some(Start::Beginning);
+    for (encrypted, has_gap, start) in [
+        (false, false, beginning),
+        (false, true, None),
+        (true, false, NO_KEYS),
+        (true, true, NO_KEYS),
+    ] {
+        for is_first in [false, true] {
+            let community = Community::new(encrypted).await;
+            community.let_in("alice");
+            let alice = community.phone("alice").await;
+            let came = alice.matrix.sync_once(Duration::ZERO).await.unwrap();
+            if !is_first {
+                alice.channels.has_begun().await.unwrap();
+            }
+            let creation = RoomEvent {
+                state_key: Some(String::new()),
+                ..community.event("creation", "usir-service", "m.room.create", json!({}))
+            };
+            let before = arrived(community.text("before", "bob"), encrypted, None);
+            let join = RoomEvent {
+                state_key: Some(alice.me.to_string()),
+                ..community.event("join", "alice", "m.room.member", json!({ "membership": "join" }))
+            };
+            alice.channels.send(&alice.room, text("one")).await.unwrap();
+            assert_eq!(alice.stands().await, stand(&["…", "one"], 0, None));
+            let after = arrived(community.text("after", "bob"), encrypted, Some("BOB"));
+
+            let is_its_gap = |item: &SyncItem| matches!(item, SyncItem::Gap { room_id, .. } if *room_id == alice.room);
+            let begins = match has_gap {
+                true => came.into_iter().find(is_its_gap).unwrap(),
+                false => SyncItem::Timeline(creation),
+            };
+            let events = [before, join, after].map(SyncItem::Timeline);
+            alice.hear(&[&[begins], &events[..]].concat()).await;
+            let shown: &[&str] = match (encrypted, has_gap) {
+                (true, _) => &["after", "one"],
+                (false, true) => &["…", "before", "after", "one"],
+                (false, false) => &["before", "after", "one"],
+            };
+            assert_eq!(alice.stands().await, stand(shown, u32::from(!is_first), start));
+        }
+    }
+}
+
+/// What the phone lacks of the time before the account left is still for the
+/// account, unlike what the others said while it was away.
+#[tokio::test]
+async fn what_was_missing_stays_so_when_the_account_comes_back() {
+    let community = Community::new(true).await;
+    let (alice, bob) = (community.member("alice").await, community.member("bob").await);
+    bob.says("one").await;
+    alice.sync().await;
+    bob.says("two").await;
+    for _ in 0..12 {
+        community.let_in("carol");
+    }
+    alice.sync().await;
+    assert_eq!(alice.stands().await, stand(&["one", "…"], 1, NO_KEYS));
+
+    alice.matrix.leave(&alice.room).await.unwrap();
+    alice.sync().await;
+    bob.says("away").await;
+    community.let_in("alice");
+    bob.says("three").await;
+    alice.sync().await;
+    assert_eq!(alice.stands().await, stand(&["one", "…", "three"], 1, NO_KEYS));
+    alice.fills(&alice.gap_after("one").await).await;
+    assert_eq!(alice.stands().await, stand(&["one", "two", "three"], 2, NO_KEYS));
+}
+
 /// For a while after the account came into a channel its server may take it
 /// for new there once more, and gives it the last events again: also how the
 /// account was out of the channel before.

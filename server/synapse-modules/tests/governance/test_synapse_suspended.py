@@ -175,6 +175,7 @@ OPEN = {
         GET /_usir/client/v1/account/standing
         GET /_usir/client/v1/media/list
         GET /_usir/client/v1/media/usage
+        GET /_usir/client/v1/messages/{room_id}/{event_id}/deletion
         GET /_usir/client/v1/servers/{server_name}/reachability
     """,
     "Leaving": """
@@ -366,6 +367,9 @@ def test_what_goes_on_and_what_works_again_afterwards(world: World) -> None:
     world.tokens[ME] = dev_login(world.server, "me")
     assert world.ask(ME, "GET /rooms/{room_id}/event/{event_id}")[0] == 200
     assert world.ask(ME, "POST /rooms/{room_id}/redact/{own_event_id}", {})[0] == 200
+    # It may ask why the operator deleted a message of its own; here nobody did.
+    why = "GET /_usir/client/v1/messages/{room_id}/{own_event_id}/deletion"
+    assert world.ask(ME, why)[0] == 404
     world.suspend(False)
     assert world.ask(ME, "POST /rooms/{room_id}/unban", {"user_id": BANNED})[0] == 200
     world.suspend(True)

@@ -93,7 +93,10 @@ impl Inner {
             limit: OLD_ENOUGH,
         };
         let behind = messages(&*self.archive, &id, behind).await?;
-        if is_too_old(behind.iter().map(MessageRecord::sent_at), kept_from) {
+        // One that the server does not have yet stays behind everything, for
+        // however long.
+        let behind = behind.iter().filter(|message| message.event_id.is_some());
+        if is_too_old(behind.map(MessageRecord::sent_at), kept_from) {
             self.give_up(room, gap).await?;
             return Ok(Page::Done);
         }
@@ -323,6 +326,6 @@ fn is_too_old(times: impl Iterator<Item = Timestamp>, kept_from: Option<Timestam
     times.peek().is_some() && times.all(|time| time < kept_from)
 }
 
-fn not_there() -> UsirError {
+pub(super) fn not_there() -> UsirError {
     UsirError::not_found("the account is not in this channel")
 }

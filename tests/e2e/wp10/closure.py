@@ -416,7 +416,11 @@ check("and so can hana, who owns it", st == 200, got(st, res))
 st, res = writes(HS1, hana, alone_general, 403)
 seen = membership(HS1, hana, alone, hana_id)
 check("the other one is frozen, and not dissolved", (st, seen) == (403, "join"), (st, seen))
-st, res = preview(HS1, hana, alone, "hs1.usir.test")
+for _ in range(60):  # hs1 goes through the two in no order that this script knows
+    st, res = preview(HS1, hana, alone, "hs1.usir.test")
+    if res.get("dissolves_ts") == again.get("dissolves_ts"):
+        break
+    time.sleep(1)
 check(
     "it says when it will be dissolved",
     st == 200 and res.get("dissolves_ts") == again.get("dissolves_ts"),

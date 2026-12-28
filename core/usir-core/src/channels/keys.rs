@@ -76,12 +76,20 @@ fn sealed(message: &MessageRecord, room: &RoomId, key: &RoomKeyId) -> Option<Roo
         content,
         encryption,
         replaces: None,
+        sent_as: None,
     })
 }
 
 impl Work<'_> {
     /// `message` is `seen` as something else by now.
     async fn see_again(&mut self, message: &MessageRecord, seen: &RoomEvent, waiting: &Waiting) -> Result<()> {
+        if let Some(own) = self.sent_as(seen, false).await? {
+            // One of the user, of which nobody knew whether it had gone.
+            self.drop_message(message);
+            self.change(waiting.ends()?);
+            self.put_at(own, seen, message.timestamp);
+            return Ok(());
+        }
         let record = Some(seen).filter(|seen| is_message(seen));
         let Some((mut record, waits_for)) = record.and_then(|seen| self.record(seen, message.timestamp)) else {
             // It never was a message.

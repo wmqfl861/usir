@@ -28,6 +28,7 @@
   "commonErrorUnsupported": "This version of the app cannot do that yet. Update the app and try again.",
   "commonErrorCancelled": "Cancelled.",
   "commonErrorTimeout": "This took too long. Try again.",
+  "commonErrorResting": "This phone is not sending or receiving at the moment, so it cannot do this now. If your messages are on a new phone already, do it there. Otherwise try again in a moment.",
   "commonErrorInternal": "Something went wrong in the app. Try again. Error code: {code}",
   "commonErrorStorageFull": "Your phone is out of storage, and nothing was saved. Free up some space first.",
   "commonErrorArchiveKeyMissing": "There is a message history on this phone, but the key that opens it is gone, most often because the files were copied from another phone. Nothing was changed or deleted. You can get your messages back from a backup file or with your recovery key.",

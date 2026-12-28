@@ -47,6 +47,7 @@ impl Community {
             content,
             encryption: EventEncryption::Plain,
             replaces: before.map(replaced),
+            sent_as: None,
         })
     }
 }

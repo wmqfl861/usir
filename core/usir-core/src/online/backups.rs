@@ -30,6 +30,8 @@ pub struct ForBackup {
     /// `None` when nobody is logged in: they went with the login.
     room_keys: Option<BoxStream<'static, Json>>,
     archive: Arc<SqlArchive>,
+    /// Whether the files of the messages go along.
+    with_files: bool,
     account: watch::Receiver<State>,
 }
 
@@ -52,6 +54,7 @@ impl Online {
                     front: kept_front(&user_id, &*secrets, &*archive, self.clock.now()).await?,
                     room_keys: None,
                     archive,
+                    with_files: true,
                     account,
                 })
             }
@@ -68,6 +71,7 @@ impl Online {
                         front: identity.backup_front(&user_id).await?,
                         room_keys: Some(login.device.crypto.export_room_keys().await?),
                         archive,
+                        with_files: true,
                         account,
                     })
                 })
@@ -108,6 +112,16 @@ impl Online {
 }
 
 impl ForBackup {
+    /// Leaves out the pictures, voice messages and files, for a phone that has
+    /// no space for them all once more.
+    #[must_use]
+    pub fn without_files(self) -> Self {
+        Self {
+            with_files: false,
+            ..self
+        }
+    }
+
     /// Writes it to a file, as [`backup_files::write`] does. Ends with
     /// `USIR_CLIENT_CLOSED` when the user removes the account from this phone,
     /// or the app closes.
@@ -122,6 +136,7 @@ impl ForBackup {
             front,
             room_keys,
             archive,
+            with_files,
             account,
         } = self;
         let ours = Arc::clone(&archive);
@@ -133,7 +148,10 @@ impl ForBackup {
             true => step(progress),
             false => Err(UsirError::closed("the account is not here any more")),
         };
-        let rest = |writer| Export::new(writer, room_keys, archive);
+        let rest = |writer| match Export::new(writer, room_keys, archive) {
+            export if with_files => export,
+            export => export.without_files(),
+        };
         backup_files::write(path, front, password, rng, rest, step).await
     }
 }

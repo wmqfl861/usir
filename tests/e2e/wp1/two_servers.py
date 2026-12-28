@@ -6,7 +6,9 @@ servers what their operators and users do: their names, and the invite codes and
 links that install.sh printed at the end (``/out/<machine>.txt``). Its steps:
 
 ``first``  the login links open each server's backend, once, and it lists the printed
-    invite codes; a code registers one account, and without one there is none. Alice on
+    invite codes; a code registers one account, and without one there is none. The second
+    server has a mail server: install.sh has sent its operator a letter to try it, and Bob
+    signs up with his address and the code of another one. Alice on
     the first server and Bob on the second then write to each other in a direct chat,
     device to device and in a community of the first server, which Bob looks at and
     joins from his; he gets a file of hers, and what one sends through the relay of her
@@ -25,7 +27,7 @@ links that install.sh printed at the end (``/out/<machine>.txt``). Its steps:
 ``away``   the second server is gone, and Alice writes to Bob;
 ``moved``  the second server is back on another machine and address, from its backup:
     Bob's device is still logged in, he gets what Alice wrote meanwhile, and they go on
-    writing in both rooms;
+    writing in both rooms; then he takes a new phone and logs in with his address;
 ``listed``  the first server is back from its backup, or has its directory again: the
     directory knows what it knew, what the backend noted included;
 ``unlisted``  the first server has no directory any more: its name answers nothing, and
@@ -37,7 +39,7 @@ links that install.sh printed at the end (``/out/<machine>.txt``). Its steps:
     goes on with ``listed``, and this is another one: neither the back end is there nor what
     it asks the directory, however the path is written, and everything else is.
 
-Usage: ``two_servers.py STEP --ca ROOT_CERTIFICATE HS1 HS2 DIRECTORY WEBSITE <state
+Usage: ``two_servers.py STEP --ca ROOT_CERTIFICATE HS1 HS2 DIRECTORY WEBSITE MAIL <state
 >next-state``; the state holds access tokens. What passed goes to standard error, without
 tokens, codes or addresses.
 """
@@ -79,6 +81,7 @@ from mainland_probe import (
     encode,
     parse_turn_uri,
     register,
+    solve,
     tls_context,
 )
 
@@ -123,6 +126,9 @@ INSIDE = ("127.0.0.1", "172.17.0.1", "10.0.0.1", "192.168.0.1", "169.254.169.254
 # TURN (RFC 8656): what two allocations need to exchange something.
 CREATE_PERMISSION, SEND, DATA_INDICATION = 0x0008, 0x0016, 0x0017
 XOR_PEER_ADDRESS, DATA = 0x0012, 0x0013
+#: Where the operator of the second server (two_servers.sh) and Bob get their letters: the
+#: mail server keeps all of them, whatever the address.
+OPERATOR, BOB = "operator@example.test", "bob@example.test"
 #: The addresses of a relay, in the order that a phone tries them.
 WAYS = ("turn:{}:3478?transport=udp", "turn:{}:3478?transport=tcp", "turn:{}:443?transport=tcp")
 #: What the operator writes to a community in the directory.
@@ -283,6 +289,8 @@ SERVERS: dict[str, Server] = {}
 DIRECTORY: list[Server] = []
 #: And the website, likewise; for a while it has the name of the server.
 SITE: list[Server] = []
+#: The mail server of the second server (Mailpit), by the address of its API.
+MAIL: list[str] = []
 
 
 def secret_text(text: str) -> dict[str, Any]:
@@ -345,6 +353,40 @@ def newcomer(server: Server, code: str) -> Phone:
         "GET", "/_matrix/client/v3/account/whoami", Authorization=f"Bearer {token}"
     ).json
     return Phone(server.name, me["user_id"], me["device_id"], token)
+
+
+def by_email(server: Server, code: str | None = None) -> Phone:
+    """Logs in on a new phone with Bob's address; an invite code is for a new account."""
+    auth = "/_usir/client/v1/auth"
+    puzzle = server.ask("POST", f"{auth}/challenge", {"v": 1, "method": "email"}).json
+    solved = {"challenge_id": puzzle["challenge_id"], "solution": solve(puzzle["params"])}
+    body = {"v": 1, "address": BOB, "challenge": solved}
+    if code:
+        body["invite_code"] = code
+    sent = server.ask("POST", f"{auth}/email/start", body)
+    check(sent.status == 200, f"{server.name} 没有把验证码寄出去：{sent.status}")
+    codes = set(re.findall(r"\b[0-9]{6}\b", letter(server, BOB)))
+    check(len(codes) == 1, f"信里应该有 1 个 6 位的验证码，有 {len(codes)} 个")
+    body = {"v": 1, "session_id": sent.json["session_id"], "code": codes.pop()}
+    login = server.ask("POST", f"{auth}/email/verify", body)
+    check(login.status == 200, f"{server.name} 不认自己寄出去的验证码：{login.status}")
+    device = login.json["device_id"]
+    body = {"type": "m.login.token", "token": login.json["login_token"], "device_id": device}
+    me = server.ask("POST", "/_matrix/client/v3/login", body)
+    check(me.status == 200, f"凭邮箱的验证码在 {server.name} 上登录不了：{me.status}")
+    return Phone(server.name, me.json["user_id"], me.json["device_id"], me.json["access_token"])
+
+
+def letter(server: Server, to: str) -> str:
+    """The text of the one letter that there is, which is thrown away then. The server says
+    that it has sent one only when the mail server has it."""
+    letters = server.ask("GET", f"{MAIL[0]}/messages").json["messages"]
+    check(len(letters) == 1, f"应该有 1 封信，有 {len(letters)} 封")
+    found = server.ask("GET", f"{MAIL[0]}/message/{letters[0]['ID']}").json
+    where = (found["From"]["Address"], [receiver["Address"] for receiver in found["To"]])
+    check(where == (f"usir@{server.name}", [to]), "信的发件人或者收件人不对")
+    check(server.ask("DELETE", f"{MAIL[0]}/messages").status == 200, "信没有删掉")
+    return str(found["Text"])
 
 
 def refused_registration(server: Server, code: str | None) -> bool:
@@ -611,20 +653,24 @@ def harmless(server: Server) -> None:
 
 def step_first(state: dict[str, Any]) -> None:
     hs1, hs2 = SERVERS.values()
+    check(hs2.name in letter(hs2, OPERATOR), "寄给运营者试试的信里没有服务器的名字")
     phones, cookies = [], []
     for server, machine in ((hs1, "m1"), (hs2, "m2")):
         codes, link = printed(machine)
         cookie = backend(server, codes, link)
         cookies.append(cookie)
         check(refused_registration(server, None), f"{server.name} 没有邀请码也能注册")
-        phones.append(newcomer(server, codes[0]))
+        phones.append((newcomer if server is hs1 else by_email)(server, codes[0]))
         check(refused_registration(server, codes[0]), f"{server.name} 用过的邀请码又能注册")
         check(
             uses(server, cookie) == {code: int(code == codes[0]) for code in codes},
             f"{server.name} 的后台记的邀请码用了几次不对",
         )
     alice, bob = phones
-    passed("打印的登录链接打得开后台，只能用一次；打印的邀请码每个注册一个账号，没有就注册不了")
+    passed(
+        "打印的登录链接打得开后台，只能用一次；打印的邀请码每个注册一个账号，没有就注册不了；"
+        "第二台经加密的邮件服务器寄到了两封信，一封是给运营者试试的，一封是注册用的验证码"
+    )
 
     initial = [
         {"type": "m.room.encryption", "state_key": "", "content": {"algorithm": MEGOLM}},
@@ -762,8 +808,14 @@ def step_moved(state: dict[str, Any]) -> None:
     bob.reads(state["dm"], "while away", "搬家的时候对方发的消息", AWAY_WAIT_S)
     exchange(alice, bob, state["dm"], "私聊", "after")
     exchange(alice, bob, state["channel"], "社群", "after")
-    state.update(alice=asdict(alice), bob=asdict(bob))
     passed("搬家以后设备还登录着，这段时间里对方发的消息收得到，私聊和社群里照常收发")
+
+    old, bob = bob, by_email(SERVERS[bob.server])
+    check(bob.user_id == old.user_id, "搬家以后用原来的邮箱登录，得到的是另一个账号")
+    exchange(alice, bob, state["dm"], "私聊", "new phone")
+    exchange(alice, bob, state["channel"], "社群", "new phone")
+    state.update(alice=asdict(alice), bob=asdict(bob))
+    passed("搬家以后照样寄得出验证码，在新手机上凭它登录，还是原来的账号，两边照常收发")
 
 
 def step_listed(state: dict[str, Any]) -> None:
@@ -871,10 +923,12 @@ def main() -> None:
     parser.add_argument("servers", nargs=2)
     parser.add_argument("directory")
     parser.add_argument("website")
+    parser.add_argument("mail")
     args = parser.parse_args()
     SERVERS.update({name: Server(name, args.ca) for name in args.servers})
     DIRECTORY.append(Server(args.directory, args.ca))
     SITE.append(Server(args.website, args.ca))
+    MAIL.append(f"http://{args.mail}:8025/api/v1")
     state = json.loads(sys.stdin.read() or "{}")
     steps[args.step](state)
     print(json.dumps(state))
