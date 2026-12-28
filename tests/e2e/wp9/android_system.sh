@@ -123,7 +123,7 @@ is_unlocked() { ! is_locked; }
 
 # Whether the app has heard that nobody sees it any more. The system says so once the home
 # screen has settled, which takes some seconds on a slow machine.
-is_stopped() { grep -q 'mStopped=true' <<<"$(shell "dumpsys activity $package/.MainActivity")"; }
+is_stopped() { grep -q 'mStopped=true' <<<"$(shell "dumpsys activity $activity")"; }
 
 # From the home screen: opened from the app, the list shows the app itself, still
 # running, and not the picture that the system keeps of it.
@@ -188,7 +188,7 @@ do_step() {
       # The system opens a website's links in the app only once the website has
       # said so. Here nobody asks it: there is none.
       if [ "$api" -ge 31 ]; then
-        shell "pm set-app-links --package $package 1 usir.example"
+        shell "pm set-app-links --package $package 1 $website_domain"
       else
         shell "pm set-app-link $package always"
       fi
@@ -197,7 +197,7 @@ do_step() {
       sleep 2
       open_link 'usir://oidc' "--es fragment 'state=a&id_token=b%2Bc'"
       sleep 2
-      open_link 'https://usir.example/c#two'
+      open_link "https://$website_domain/c#two"
       sleep 2
       ;;
     see-browser)
@@ -348,7 +348,7 @@ do_step() {
       # Coming back to the app is not reading.
       shell 'input keyevent HOME'
       until_true 20 not_in_front "$package/" || fail 'the home screen does not open'
-      shell "am start -n $package/.MainActivity" >/dev/null
+      shell "am start -n $activity" >/dev/null
       until_true 20 in_front "$package/" || fail 'the app does not open'
       sleep 5
       has_notice || fail 'the notification is gone before the user has read the message'

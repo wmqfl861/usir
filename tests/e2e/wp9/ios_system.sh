@@ -20,7 +20,9 @@ fi
 simulator="$1"
 log="$(cd "$(dirname "$2")" && pwd)/$(basename "$2")"
 root="$(cd "$(dirname "$0")/../../.." && pwd)"
-app=org.usir.app
+# shellcheck source=tests/e2e/wp9/names.sh
+. "$root/tests/e2e/wp9/names.sh"
+app="$app_id"
 screen="$(mktemp)"
 test=
 

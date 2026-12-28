@@ -6,7 +6,11 @@
 # shellcheck disable=SC2034,SC2154
 
 adb="${ANDROID_HOME:+$ANDROID_HOME/platform-tools/}adb"
-package=org.usir.app
+# shellcheck source=tests/e2e/wp9/names.sh
+. "$(dirname "${BASH_SOURCE[0]}")/names.sh"
+package="$app_id"
+# What the icon opens. The names of the classes stay when the app gets another id.
+activity="$package/org.usir.app.MainActivity"
 
 # Runs one line of shell on the emulator.
 shell() { timeout 60 "$adb" -s "$serial" shell "$1" </dev/null | tr -d '\r'; }

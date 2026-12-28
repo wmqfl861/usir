@@ -103,7 +103,7 @@ leave() {
 # With every permission that a user could give it: to show notifications.
 timeout 120 "$adb" -s "$serial" install -r -t -g "$root/app/build/app/outputs/flutter-apk/app-debug.apk" \
   </dev/null >/dev/null || fail 'the app is not installed'
-shell "am start -W -n $package/.MainActivity" >/dev/null
+shell "am start -W -n $activity" >/dev/null
 leave
 until_true 20 has_ended || fail 'the app does not end'
 
@@ -179,7 +179,7 @@ finds_phone_at second
 gets_registered 30 second 'at a new address'
 
 # Only the distributor knows the token.
-shell "am broadcast -a org.unifiedpush.android.connector.NEW_ENDPOINT -n $package/.push.UnifiedPushReceiver \
+shell "am broadcast -a org.unifiedpush.android.connector.NEW_ENDPOINT -n $package/org.usir.app.push.UnifiedPushReceiver \
   --es token no-token --es endpoint https://ntfy.sh/strangers" >/dev/null
 to_homeserver -X POST "http://127.0.0.1:$port/test/forget" >/dev/null
 [ "$(registered)" = '[]' ] || fail 'the homeserver has not forgotten the phone'

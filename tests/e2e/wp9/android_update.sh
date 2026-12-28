@@ -75,7 +75,7 @@ offer() {
   # Only what the app says after this counts. Android 8 often cannot empty its log.
   offer="$1 by $$"
   shell "log -t USIR_OFFER '$offer'"
-  shell "am start -n $package/.MainActivity" >/dev/null
+  shell "am start -n $activity" >/dev/null
 }
 
 # says <what>: waits until the app says this in the phone's log.
