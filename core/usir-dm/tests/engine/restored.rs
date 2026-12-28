@@ -232,6 +232,51 @@ fn an_identity_that_the_record_does_not_name_gets_nothing() {
     }
 }
 
+/// The new phone looked for a phone of the identity in the record before it
+/// heard that the account has another one. There was none, so the next look was
+/// far off when the user confirmed the other one.
+#[test]
+fn a_message_goes_to_a_confirmed_identity_at_once() {
+    let (mut world, alice, bob, chat) = talking();
+    world.reset_identity(&bob.client());
+    let alice = world.blank_phone(alice, &[&bob]);
+    let check = alice.network.hold(Call::CheckContact);
+    world.sync(&alice);
+    check.open();
+    world.run();
+    assert_eq!(alerts(&alice, &chat), [ChatAlert::IdentityChanged]);
+    world.send(&alice, &chat, "Are you there?").unwrap();
+    assert_eq!(world.progress(&alice, &chat), [Progress::Waits(WaitsFor::PeerIdentity)]);
+    world.confirm(&alice, &bob.user);
+    world.sync_all(&[&alice, &bob]);
+    assert_eq!(world.messages(&bob, &chat), said(&[("alice", "Are you there?")]));
+}
+
+#[test]
+fn what_waited_for_the_confirmation_shows_at_once() {
+    for has_left in [false, true] {
+        let (mut world, alice, bob, chat) = talking();
+        let impostor = Arc::new(world.server.replace_identity(&bob.user).unwrap());
+        world.log_out(&bob.client());
+        let alice = world.blank_phone(alice, &[]);
+        let check = alice.network.hold(Call::CheckContact);
+        world.sync(&alice);
+        world.write(&impostor, &chat, &alice.user, MSG, message("I am Bob", 1));
+        if has_left {
+            let (impostor, room) = (impostor.clone(), room_of(&chat));
+            world.call(async move { impostor.leave(&room).await.unwrap() });
+        }
+        world.sync(&alice);
+        check.open();
+        world.run();
+        assert_eq!(alerts(&alice, &chat), [ChatAlert::IdentityChanged]);
+        assert_eq!(world.messages(&alice, &chat), []);
+        world.confirm(&alice, &bob.user);
+        let shown = world.messages(&alice, &chat);
+        assert_eq!(shown, said(&[("bob", "I am Bob")]), "{has_left}");
+    }
+}
+
 #[test]
 fn without_its_record_a_chat_does_nothing_before_the_user_confirmed_the_peer() {
     for (harm, has_asked) in Harm::ALL.into_iter().flat_map(|harm| [(harm, true), (harm, false)]) {

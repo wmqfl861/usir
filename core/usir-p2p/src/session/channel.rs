@@ -3,6 +3,7 @@
 //! The handshake over a channel, and the channel that encrypts each frame.
 
 use std::fmt;
+use std::ops::Range;
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -13,9 +14,15 @@ use usir_types::{ConnectionKind, Result, Rng, Transport, UsirError};
 use super::Binding;
 use super::noise::{Handshake, MAX_MESSAGE_LEN, Role, SessionKeys, StaticKeypair, handshake_failed};
 
+/// The nonces of the messages on the channel itself, in one direction, and
+/// of those on the channel for files. The same keys encrypt both, so no nonce
+/// may serve twice. The last one of all is reserved by Noise.
+const CONTROL_NONCES: Range<u64> = 0..1 << 63;
+const FILE_NONCES: Range<u64> = 1 << 63..u64::MAX;
+
 /// Runs the handshake of C5 over `raw` and returns the channel that
-/// encrypts every frame with the session keys. `listening` is as for
-/// [`Handshake::new`].
+/// encrypts every frame with the session keys, together with that for files
+/// if `raw` has one. `listening` is as for [`Handshake::new`].
 ///
 /// `raw` carries whole messages in order and must take messages of
 /// [`MAX_MESSAGE_LEN`] bytes. Fails with `USIR_P2P_CONNECT_FAILED` if the
@@ -38,12 +45,14 @@ pub async fn secure(
         Err(err) => Err(err),
     };
     match result {
-        Ok(keys) => Ok(SecureTransport {
-            raw,
-            keys,
-            sending: Mutex::new(0),
-            receiving: Mutex::new(0),
-        }),
+        Ok(keys) => {
+            let keys = Arc::new(keys);
+            let files = raw.files().map(|files| {
+                let files = SecureTransport::new(files, keys.clone(), FILE_NONCES, None);
+                Arc::new(files)
+            });
+            Ok(SecureTransport::new(raw, keys, CONTROL_NONCES, files))
+        }
         Err(err) => {
             raw.close().await;
             Err(err)
@@ -69,12 +78,13 @@ async fn run(raw: &dyn Transport, mut handshake: Handshake) -> Result<SessionKey
 /// replayed, reordered or from someone else) closes the channel.
 pub struct SecureTransport {
     raw: Arc<dyn Transport>,
-    keys: SessionKeys,
-    /// The nonce of the next message sent. Held while it is sent, so that
+    keys: Arc<SessionKeys>,
+    /// The nonces left for the messages sent. Held while one is sent, so that
     /// messages leave in the order of their nonces.
-    sending: Mutex<u64>,
-    /// The nonce of the next message received.
-    receiving: Mutex<u64>,
+    sending: Mutex<Range<u64>>,
+    /// Those of the messages received.
+    receiving: Mutex<Range<u64>>,
+    files: Option<Arc<SecureTransport>>,
 }
 
 impl fmt::Debug for SecureTransport {
@@ -86,6 +96,16 @@ impl fmt::Debug for SecureTransport {
 }
 
 impl SecureTransport {
+    fn new(raw: Arc<dyn Transport>, keys: Arc<SessionKeys>, nonces: Range<u64>, files: Option<Arc<Self>>) -> Self {
+        Self {
+            raw,
+            keys,
+            sending: Mutex::new(nonces.clone()),
+            receiving: Mutex::new(nonces),
+            files,
+        }
+    }
+
     /// The handshake hash: the same on both sides, unique to the session.
     pub fn handshake_hash(&self) -> &[u8; 32] {
         self.keys.handshake_hash()
@@ -98,28 +118,28 @@ impl Transport for SecureTransport {
         if frame.len() > MAX_FRAME_LEN {
             return Err(UsirError::invalid_input("the frame is too large"));
         }
-        let mut nonce = self.sending.lock().await;
+        let mut nonces = self.sending.lock().await;
         if !self.raw.is_open() {
             return Err(UsirError::closed("the channel is closed"));
         }
-        if *nonce == u64::MAX {
-            // Noise reserves the last nonce; no session gets near it.
+        if nonces.is_empty() {
+            // No session gets near that.
             self.raw.close().await;
             return Err(UsirError::closed("the channel used up its nonces"));
         }
-        let message = self.keys.encrypt(*nonce, &frame)?;
-        *nonce += 1;
+        let message = self.keys.encrypt(nonces.start, &frame)?;
+        nonces.start += 1;
         self.raw.send(message).await
     }
 
     async fn recv(&self) -> Result<Option<Vec<u8>>> {
-        let mut nonce = self.receiving.lock().await;
+        let mut nonces = self.receiving.lock().await;
         let Some(message) = self.raw.recv().await? else {
             return Ok(None);
         };
-        match self.keys.decrypt(*nonce, &message) {
-            Some(frame) if *nonce < u64::MAX => {
-                *nonce += 1;
+        match self.keys.decrypt(nonces.start, &message) {
+            Some(frame) if !nonces.is_empty() => {
+                nonces.start += 1;
                 Ok(Some(frame))
             }
             _ => {
@@ -143,5 +163,10 @@ impl Transport for SecureTransport {
 
     fn max_frame_len(&self) -> usize {
         MAX_FRAME_LEN
+    }
+
+    fn files(&self) -> Option<Arc<dyn Transport>> {
+        let files = self.files.clone()?;
+        Some(files)
     }
 }

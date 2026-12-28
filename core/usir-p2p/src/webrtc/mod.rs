@@ -13,13 +13,15 @@
 //! side asked for relays only ("hide IP"); in that case both gather and
 //! send relay candidates only.
 //!
-//! Each attempt is one peer connection with one data channel, negotiated
-//! out of band as stream 0: ordered and reliable, messages of up to 65535
-//! bytes. Once it is open, the side that offered starts the `Noise_NNpsk0`
-//! handshake, bound to the room, the session, both devices, both DTLS
-//! fingerprints from the descriptions and both nonces
-//! ([`crate::session`]). The channel the attempt hands out is the
-//! encrypted one. The rules for other implementations are in
+//! Each attempt is one peer connection with two data channels, negotiated
+//! out of band: stream 0 is the channel of C5, stream 1 the one for the
+//! contents of files beside it ([`usir_types::Transport::files`]). Both are
+//! ordered and reliable, with messages of up to 65535 bytes, and take turns
+//! when both have something to send. Once they are open, the side that
+//! offered starts the `Noise_NNpsk0` handshake on stream 0, bound to the
+//! room, the session, both devices, both DTLS fingerprints from the
+//! descriptions and both nonces ([`crate::session`]). The channel the attempt
+//! hands out is the encrypted one. The rules for other implementations are in
 //! `docs/protocol/wp5-session.md`, section 2.1.
 //!
 //! What a peer can make this phone do is limited: only UDP candidates with
