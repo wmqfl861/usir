@@ -213,15 +213,26 @@ impl Media {
             progress,
             ..
         } = job;
-        let Ok(outcome) = Abortable::new(self.bring(&which, &progress), stopped).await else {
+        let tries = async {
+            // As the message is now: it can have come again since somebody
+            // asked, and tell of another place.
+            let content = match self.message(&which.conversation, &which.message).await {
+                Ok(Some(record)) => record.content,
+                Ok(None) => return (Value::Null, Outcome::Done),
+                Err(error) => return (Value::Null, Outcome::Failed(error)),
+            };
+            let outcome = self.bring(&which, &content, &progress).await;
+            (content, outcome.unwrap_or_else(Outcome::Failed))
+        };
+        let Ok((content, outcome)) = Abortable::new(tries, stopped).await else {
             return;
         };
-        let outcome = outcome.unwrap_or_else(Outcome::Failed);
         let now = self.parts.clock.now();
-        self.expected.change(|files| files.settle(&which, number, outcome, now));
+        self.expected
+            .change(|files| files.settle(&which, number, &content, outcome, now));
     }
 
-    async fn bring(&self, which: &Which, progress: &watch::Sender<Progress>) -> Result<Outcome> {
+    async fn bring(&self, which: &Which, content: &Value, progress: &watch::Sender<Progress>) -> Result<Outcome> {
         let Parts {
             matrix, archive, clock, ..
         } = &self.parts;
@@ -230,16 +241,13 @@ impl Media {
             message,
             is_small,
         } = which;
-        let Some(record) = self.message(conversation, message).await? else {
-            return Ok(Outcome::Done);
-        };
         if here::find(&**archive, conversation, message, *is_small)
             .await?
             .is_some()
         {
             return Ok(Outcome::Done);
         }
-        let Some(wanted) = Wanted::of(&record.content, *is_small) else {
+        let Some(wanted) = Wanted::of(content, *is_small) else {
             return Ok(Outcome::Gone);
         };
 
@@ -333,16 +341,19 @@ impl Media {
         self.expected.change(|files| files.give_up(&which));
     }
 
-    /// How the file of a message is that is not here, or that is just leaving;
-    /// `None` when nobody has asked for it.
-    pub fn state(&self, conversation: &ConversationId, message: &MessageId) -> Option<State> {
-        let which = Which::of(conversation, message, false);
-        self.expected.now(|files| files.state(&which))
+    /// How the file of `message` is that is not here, or that is just leaving;
+    /// `None` when nobody has asked for it. The same message can come again and
+    /// tell of another place on a server: what is wrong with the one before
+    /// does not count there.
+    pub fn state(&self, message: &MessageRecord) -> Option<State> {
+        let which = Which::of(&message.conversation, &message.id, false);
+        self.expected.now(|files| files.state(&which, &message.content))
     }
 
     /// The messages in a conversation whose [`Self::state`] changes from now
-    /// on. Also one that has its old state again by the time that this is
-    /// read: the app may have shown it as it was in between.
+    /// on, unless that is because the message itself does. Also one that has
+    /// its old state again by the time that this is read: the app may have
+    /// shown it as it was in between.
     pub fn news(&self, conversation: &ConversationId) -> BoxStream<'static, MessageId> {
         let conversation = conversation.clone();
         let mut files = self.expected.follow();
@@ -403,7 +414,7 @@ impl Media {
                 continue;
             };
             let which = Which::of(conversation, message, is_small);
-            match self.wait_for(which, wanted.lane).await {
+            match self.wait_for(which, &content, wanted.lane).await {
                 Some(State::Failed(why)) if why.is_retryable() => return Err(why),
                 Some(State::Failed(why)) => error = why,
                 Some(State::Gone) => error = UsirError::not_found("the image is not there any more"),
@@ -421,16 +432,17 @@ impl Media {
         Err(error)
     }
 
-    /// Waits until `which` has come. Says what became of it when it has not.
-    async fn wait_for(&self, which: Which, lane: Lane) -> Option<State> {
-        let state = self.expected.now(|files| files.state(&which));
+    /// Waits until `which` has come, whose message says `content`. Says what
+    /// became of it when it has not.
+    async fn wait_for(&self, which: Which, content: &Value, lane: Lane) -> Option<State> {
+        let state = self.expected.now(|files| files.state(&which, content));
         if state.as_ref().is_some_and(State::is_final) {
             return state;
         }
         let mut news = self.expected.follow();
         self.expected.change(|files| files.ask(which.clone(), lane, Asks::List));
         let files = news.wait_for(|files| !files.is_coming(&which)).await.ok()?;
-        files.state(&which)
+        files.state(&which, content)
     }
 
     /// The message, unless it went or was taken back.

@@ -1442,6 +1442,48 @@ void main() {
     });
   });
 
+  testWidgets('an image that was gone is asked for when it comes again', (
+    tester,
+  ) async {
+    MessageContent image(AttachmentState state) => MessageContent.image(
+      file: AttachmentInfo(state: state),
+      width: 400,
+      height: 300,
+    );
+    var asked = 0;
+    final conversation = _conversation(
+      [
+        item(
+          incoming('image', '', content: image(const AttachmentState.gone())),
+        ),
+      ],
+      id: 'again',
+      fetch: () async => asked++,
+    );
+    void becomes(AttachmentState state) => conversation.changeMessage(
+      'image',
+      (message) => message.copy(content: image(state)),
+    );
+    await pumpPage(tester, conversationPage(conversation));
+    expect(find.text('图片已经不在了'), findsOneWidget);
+    expect(asked, 1);
+
+    conversation.thumbnailBytes['image'] = demoPicture;
+    becomes(const AttachmentState.remote());
+    await tester.pump();
+    await loadImages(tester);
+    expect(key('message.image'), findsOneWidget);
+    expect(asked, 2);
+
+    // Not when it only comes or goes.
+    becomes(const AttachmentState.transferring());
+    await tester.pump();
+    becomes(const AttachmentState.gone());
+    await settle(tester);
+    expect(key('message.image'), findsOneWidget);
+    expect(asked, 2);
+  });
+
   testWidgets('an image without a preview can be opened', (tester) async {
     const refused = [MockErrors.unsupported, MockErrors.notFound, notAsSent];
     for (final (index, error) in refused.indexed) {
