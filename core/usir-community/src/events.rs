@@ -11,7 +11,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use usir_types::error_codes::{
     USIR_COMMUNITY_LIMIT_EXCEEDED, USIR_GOVERNANCE_COMMUNITY_BLOCKED, USIR_GOVERNANCE_SERVER_BLOCKED,
 };
@@ -76,6 +76,8 @@ pub const MAX_DESCRIPTION: usize = 1000;
 pub const MAX_JOIN_QUESTION: usize = 500;
 /// The longest ID of a media claim, in characters.
 pub const MAX_CLAIM_ID: usize = 64;
+/// As many changes back [`former_profiles`] goes.
+pub const MAX_FORMER: usize = 10;
 /// The longest comment of a report, in characters.
 pub const MAX_COMMENT: usize = 1000;
 /// The most tags of a listing.
@@ -545,6 +547,9 @@ pub fn parse_origin(creation: &Value) -> Option<Origin> {
     })
 }
 
+/// The field of `org.usir.community.profile` for [`former_profiles`].
+const FORMER: &str = "former";
+
 /// A picture that the account has put on its server, which nobody else needs
 /// to know more of than the address.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -592,16 +597,23 @@ pub enum ProfileChange<'a> {
 }
 
 /// `org.usir.community.profile` as it is now, `None` if there is none, with
-/// `change`. The rest stays, also what this version does not know.
+/// `change`. What it said before goes to the front of [`former_profiles`].
+/// The rest stays, also what this version does not know.
 pub fn with_change(content: Option<Value>, change: ProfileChange<'_>) -> Value {
-    let mut content = content.filter(version_ok).unwrap_or_else(|| json!({ "v": 1 }));
+    let mut content = match content.filter(version_ok) {
+        Some(Value::Object(fields)) => fields,
+        _ => Map::from_iter([("v".to_owned(), json!(1))]),
+    };
+    let mut before = Map::new();
     let mut set = |field: &str, value: Option<&str>| {
-        if let Some(fields) = content.as_object_mut() {
-            match value {
-                Some(value) => fields.insert(field.to_owned(), json!(value)),
-                None => fields.remove(field),
-            };
-        }
+        let old = match value {
+            Some(value) => content.insert(field.to_owned(), json!(value)),
+            None => content.remove(field),
+        };
+        before.extend(
+            old.filter(|old| old.as_str() != value)
+                .map(|old| (field.to_owned(), old)),
+        );
     };
     match change {
         ProfileChange::Nickname(name) => set("displayname", name),
@@ -610,7 +622,35 @@ pub fn with_change(content: Option<Value>, change: ProfileChange<'_>) -> Value {
             set("avatar_claim_id", picture.map(|picture| picture.claim_id.as_str()));
         }
     }
-    content
+    if !before.is_empty() {
+        let before = Value::Object(before);
+        let mut former = match content.remove(FORMER) {
+            Some(Value::Array(former)) => former,
+            _ => Vec::new(),
+        };
+        former.retain(|other| *other != before);
+        former.insert(0, before);
+        former.truncate(MAX_FORMER);
+        content.insert(FORMER.to_owned(), former.into());
+    }
+    Value::Object(content)
+}
+
+/// What `org.usir.community.profile` said before its last changes, the
+/// latest first: of each what it took away or replaced, in the same form.
+pub fn former_profiles(content: &Value) -> Vec<Value> {
+    let former = content.get(FORMER).and_then(Value::as_array);
+    let in_full = |former: &Value| {
+        let mut fields = former.as_object()?.clone();
+        fields.insert("v".to_owned(), content.get("v")?.clone());
+        Some(Value::Object(fields))
+    };
+    former
+        .into_iter()
+        .flatten()
+        .take(MAX_FORMER)
+        .filter_map(in_full)
+        .collect()
 }
 
 /// Parses `org.usir.community.application_closed`. A reason longer than
@@ -887,9 +927,11 @@ mod tests {
             uri: MediaUri::parse("mxc://hs1.usir.test/GCmhgzMPRjqgpODLsNQzVuHZ").unwrap(),
             claim_id: "mc_8Jt2vQx0RkPz".to_owned(),
         };
+        let (now, ended) = examples.split_at(3);
+        let nickname = with_change(None, ProfileChange::Nickname(Some("书虫")));
+        assert_eq!([with_change(Some(nickname), ProfileChange::Nickname(None))], ended);
         let expected = [(Some("书虫"), None), (Some("书虫"), Some(picture)), (None, None)];
-        assert_eq!(examples.len(), expected.len());
-        for (example, (name, picture)) in examples.iter().zip(expected) {
+        for (example, (name, picture)) in now.iter().zip(expected) {
             let read = parse_profile(example);
             assert_eq!(read.displayname.as_deref(), name);
             let uri = picture.as_ref().map(|picture| picture.uri.as_str());
@@ -917,13 +959,16 @@ mod tests {
         });
         let without = |fields: &[&str]| {
             let mut content = later.clone();
+            let mut taken = json!({});
             for field in fields {
-                content.as_object_mut().unwrap().remove(*field);
+                taken[field] = content.as_object_mut().unwrap().remove(*field).unwrap();
             }
+            content["former"] = json!([taken]);
             content
         };
         let mut expected = later.clone();
         expected["displayname"] = json!("书生");
+        expected["former"] = json!([{ "displayname": "书虫" }]);
         assert_eq!(with_change(Some(later.clone()), Nickname(Some("书生"))), expected);
         let nobody = with_change(Some(later.clone()), Nickname(None));
         assert_eq!(nobody, without(&["displayname"]));
@@ -935,6 +980,7 @@ mod tests {
         let mut expected = later.clone();
         expected["avatar_url"] = json!("mxc://usir.test/moth");
         expected["avatar_claim_id"] = json!("mc_2");
+        expected["former"] = json!([{ "avatar_url": "mxc://usir.test/worm", "avatar_claim_id": "mc_1" }]);
         assert_eq!(with_change(Some(later.clone()), Shown(Some(&other))), expected);
         assert_eq!(parse_own_picture(&expected), Some(other));
         let none = with_change(Some(later.clone()), Shown(None));
@@ -943,6 +989,53 @@ mod tests {
         // What nobody can read is not worth keeping.
         let broken = json!({ "displayname": "书虫", "avatar_url": "mxc://usir.test/worm" });
         assert_eq!(with_change(Some(broken), Nickname(Some("书生"))), v1("书生"));
+    }
+
+    #[test]
+    fn a_profile_says_what_was_there_before() {
+        use ProfileChange::{Nickname, Picture as Shown};
+        let picture = Picture {
+            uri: MediaUri::parse("mxc://usir.test/worm").unwrap(),
+            claim_id: "mc_1".to_owned(),
+        };
+        let former = |content: &Value| {
+            let former = former_profiles(content);
+            let read = |former| (parse_profile(former).displayname, parse_own_picture(former));
+            former.iter().map(read).collect::<Vec<_>>()
+        };
+        let name = |name: &str| (Some(name.to_owned()), None);
+
+        // The latest first, and each once. There was nothing at first, and
+        // one change changes nothing.
+        let mut content = with_change(None, Nickname(Some("书虫")));
+        for change in [
+            Shown(Some(&picture)),
+            Nickname(Some("书生")),
+            Shown(None),
+            Nickname(Some("书虫")),
+            Nickname(Some("书虫")),
+        ] {
+            content = with_change(Some(content), change);
+        }
+        let shown = (None, Some(picture));
+        assert_eq!(former(&content), [name("书生"), shown.clone(), name("书虫")]);
+        content = with_change(Some(content), Nickname(None));
+        assert_eq!(former(&content), [name("书虫"), name("书生"), shown]);
+
+        for number in 0..MAX_FORMER {
+            content = with_change(Some(content), Nickname(Some(&number.to_string())));
+        }
+        content = with_change(Some(content), Nickname(None));
+        let numbers = (0..MAX_FORMER).rev().map(|number| name(&number.to_string()));
+        assert_eq!(former(&content), numbers.collect::<Vec<_>>());
+        assert_eq!(content["former"].as_array().map(Vec::len), Some(MAX_FORMER));
+
+        let too_many = vec![json!({ "displayname": "书虫" }); MAX_FORMER + 1];
+        assert_eq!(former(&json!({ "v": 1, "former": too_many })).len(), MAX_FORMER);
+        assert_eq!(former(&json!({ "v": 1, "former": ["书虫", {}] })), [(None, None)]);
+        for none in [json!({ "v": 1 }), json!({ "v": 1, "former": "书虫" }), Value::Null] {
+            assert_eq!(former(&none), []);
+        }
     }
 
     #[test]

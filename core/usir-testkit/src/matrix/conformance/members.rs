@@ -180,6 +180,49 @@ pub async fn who_left_meanwhile_is_not_there(harness: &dyn MatrixHarness) {
     assert_eq!(listed(&bob, &room, &alice).await, Some(Membership::Join));
 }
 
+/// The app ends before it has stored the sync that brought a room, and the
+/// next one brings the room as new once more, when it has read who is there
+/// already. Who came in between, that sync does not say. The device asks for
+/// the whole list again, for whoever goes by the one before. Whom the sync
+/// does tell of is known at once.
+pub async fn the_list_of_a_room_that_comes_as_new_again_does_too(harness: &dyn MatrixHarness) {
+    let [alice, bob, carol, dave] = [
+        harness.new_account().await,
+        harness.new_account().await,
+        harness.new_account().await,
+        harness.new_account().await,
+    ];
+    let (join, ban) = (Some(Membership::Join), Some(Membership::Ban));
+    bob.matrix.sync_once(harness.sync_timeout()).await.expect("sync");
+    let bob = harness.restart(bob).await;
+    let room = named_room(&alice, false).await;
+    comes_to(harness, &dave, &room, &alice).await;
+    comes_to(harness, &bob, &room, &alice).await;
+    assert_eq!(by_event(&bob, &room, &dave).await, join);
+
+    let bob = harness.reopen(bob).await;
+    assert_eq!(by_event(&bob, &room, &dave).await, join);
+    comes_to(harness, &carol, &room, &alice).await;
+    much_goes_on(&alice, &room, "meanwhile").await;
+    alice.matrix.ban(&room, &dave.user_id, None).await.expect("ban");
+    // For two minutes Synapse gives the answer from before to who asks just
+    // the same. The app was closed for longer than that.
+    let otherwise = harness.sync_timeout() + Duration::from_millis(1);
+    let items = bob.matrix.sync_once(otherwise).await.expect("sync");
+    let mut state = state_section(&items, &room).into_iter();
+    assert!(state.any(|event| event.event_type == "m.room.create"), "{items:?}");
+    let tells_of = |user: &TestAccount, membership: &str| {
+        let mut items = items.iter();
+        items.any(|item| membership_event(item, &room, &user.user_id, membership).is_some())
+    };
+    assert!(tells_of(&dave, "ban") && !tells_of(&carol, "join"), "{items:?}");
+    assert_eq!(alone(&bob, &room, &dave).await, ban);
+    let news = SyncItem::Members { room_id: room.clone() };
+    sync_until(harness, &bob, "the list", |item| (*item == news).then_some(())).await;
+    assert_eq!(by_event(&bob, &room, &carol).await, join);
+    assert_eq!(by_event(&bob, &room, &dave).await, ban);
+}
+
 /// A new device sees in the list of a direct chat that the peer has left, or
 /// turned the invite down, however much has happened there since: the list of
 /// a room without a name has the last ones who left when nobody else is there.

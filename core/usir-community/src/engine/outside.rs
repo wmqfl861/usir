@@ -39,6 +39,7 @@ impl Engine {
             Channel(Vec<RoomId>),
             Other,
         }
+        let mut updates = Vec::new();
         let (before, target) = {
             let mut inner = self.lock();
             let before = inner.invitations.insert(room.clone(), inviter.cloned());
@@ -47,8 +48,9 @@ impl Engine {
             // However they were out of the channel, now they are invited.
             for space in &listed {
                 let state = inner.followed.get_mut(space).and_then(|f| f.channels.get_mut(room));
-                if let Some(state) = state.filter(|state| state.membership != Some(Membership::Join)) {
+                if let Some(state) = state.filter(|state| state.membership.is_some() && !is_in(state.membership)) {
                     *state = UNKNOWN_CHANNEL;
+                    updates.push(Update::Changed(space.clone()));
                 }
             }
             let target = match inner.followed.get(room) {
@@ -67,7 +69,6 @@ impl Engine {
         match target {
             Target::AppliedSpace => self.accept_space(room).await,
             Target::Channel(of) => {
-                let mut updates = Vec::new();
                 for space in of {
                     self.persist(&space).await?;
                     updates.extend(self.follow_up(&space).await?);
@@ -178,12 +179,12 @@ impl Engine {
             if membership == Membership::Knock {
                 inner.invitations.remove(space);
             }
-            if let Some((server_name, state)) = came_along {
+            if let Some((server_name, creator, state)) = came_along {
                 let space_id = space.clone();
                 let community = CommunityRef { server_name, space_id };
                 let new = || Followed::new(community);
                 let f = inner.followed.entry(space.clone()).or_insert_with(new);
-                f.space.show(state);
+                f.space.show(creator, state);
             }
             let Some(f) = inner.followed.get_mut(space) else {
                 return Ok(Vec::new());
@@ -223,13 +224,17 @@ impl Engine {
     }
 
     /// What came with the invitation to `room` or the application to it, if
-    /// that is a community's space: the server of the account that created
-    /// it, which is the community's, and what the community shows.
+    /// that is a community's space: the community's server, the account there
+    /// that created the space, and what the community shows.
     ///
     /// An invitation gives no picture: anybody can send one, and the server
     /// that has the picture would learn that somebody looks at it. Who
     /// applied saw it before.
-    async fn came_along(&self, room: &RoomId, membership: Membership) -> Result<Option<(String, Vec<StateEntry>)>> {
+    async fn came_along(
+        &self,
+        room: &RoomId,
+        membership: Membership,
+    ) -> Result<Option<(String, UserId, Vec<StateEntry>)>> {
         if at_hand(self.is_space(room).await)? != Some(true) {
             return Ok(None);
         }
@@ -245,7 +250,7 @@ impl Engine {
             shown.push("m.room.avatar");
         }
         let state = at_hand(self.state_here(room, &creator, &shown).await)?;
-        Ok(state.map(|state| (server_name, state)))
+        Ok(state.map(|state| (server_name, creator, state)))
     }
 
     /// What this device has of the state of `room` of these types since the

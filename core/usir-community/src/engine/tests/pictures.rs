@@ -176,7 +176,7 @@ impl Member {
     }
 
     /// Lets the engine do what it wants to do soon, until there is nothing.
-    async fn does_the_rest(&self, c: &Community) {
+    pub(super) async fn does_the_rest(&self, c: &Community) {
         for _ in 0..10 {
             self.settle().await;
             let soon = c.clock.now().saturating_add(Duration::from_secs(10));
@@ -203,6 +203,11 @@ impl Member {
 
 fn everywhere(picture: Option<&Picture>) -> Vec<Option<String>> {
     vec![picture.map(|picture| picture.uri.as_str().to_owned()); 5]
+}
+
+/// How the account data names `picture`.
+fn in_the_profile(picture: &Picture) -> Value {
+    json!({ "avatar_url": picture.uri.as_str(), "avatar_claim_id": picture.claim_id })
 }
 
 fn known(picture: &Picture) -> (String, bool) {
@@ -282,7 +287,10 @@ async fn a_picture_that_shows_no_more_goes() {
     assert_eq!(alice.view(&c).own_avatar, None);
     alice.does_the_rest(&c).await;
     assert_eq!(c.pictures_of(&alice.id).await, everywhere(None));
-    assert_eq!(alice.kept(&c).await, json!({ "v": 1 }));
+    assert_eq!(
+        alice.kept(&c).await,
+        json!({ "v": 1, "former": [in_the_profile(&second), in_the_profile(&first)] })
+    );
     assert_eq!(c.uploads(), []);
     c.asked_about_media();
     let restarted = alice.restart(&c).await;
@@ -322,6 +330,39 @@ async fn the_next_phone_sees_to_the_picture() {
     phone.set_avatar(&c, Some(&third)).await.unwrap();
     phone.does_the_rest(&c).await;
     assert_eq!(c.uploads(), [known(&third)]);
+}
+
+/// Nor does a picture stay that was taken away when the next phone had not
+/// heard of it yet, by that one or by the last one, which did not get to the
+/// rest.
+#[tokio::test]
+async fn the_next_phone_gives_up_a_picture_it_never_knew() {
+    for by_the_last in [true, false] {
+        let c = Community::new("open").await;
+        let (alice, knobs) = c.named_member("alice").await;
+        let backup = alice.backup().await;
+        let first = c.upload(&alice, InCommunity::MemberPicture);
+        alice.set_avatar(&c, Some(&first)).await.unwrap();
+        alice.does_the_rest(&c).await;
+        assert_eq!(c.uploads(), [known(&first)]);
+        if by_the_last {
+            // Two rooms show the next one.
+            let second = c.upload(&alice, InCommunity::MemberPicture);
+            knobs.names_until_offline.store(2, Ordering::SeqCst);
+            alice.set_avatar(&c, Some(&second)).await.unwrap();
+            alice.does_the_rest(&c).await;
+            assert_eq!(c.uploads(), [known(&first), unknown(&second)]);
+            alice.set_avatar(&c, None).await.unwrap();
+        }
+        let phone = alice.new_phone(&c, backup).await;
+        if !by_the_last {
+            phone.set_avatar(&c, None).await.unwrap();
+        }
+        phone.does_the_rest(&c).await;
+        assert_eq!(phone.view(&c).own_avatar, None);
+        assert_eq!(c.pictures_of(&alice.id).await, everywhere(None), "{by_the_last}");
+        assert_eq!(c.uploads(), [], "{by_the_last}");
+    }
 }
 
 /// In a large community the device may have to wait for the members, and with
@@ -454,8 +495,8 @@ async fn a_bad_network_leaves_no_picture_behind() {
 }
 
 /// When nobody told the server for a day which event shows a picture, it is
-/// gone. The account then shows as in its global profile, and does not keep
-/// an address with nothing behind it.
+/// gone. The account then shows as in its global profile, and not with an
+/// address with nothing behind it.
 #[tokio::test]
 async fn a_picture_that_the_server_dropped_is_taken_away() {
     let c = Community::new("open").await;
@@ -477,7 +518,8 @@ async fn a_picture_that_the_server_dropped_is_taken_away() {
     restarted.does_the_rest(&c).await;
     let view = restarted.view(&c);
     assert_eq!((view.own_avatar, view.nickname.as_deref()), (None, Some("书虫")));
-    assert_eq!(restarted.kept(&c).await, json!({ "v": 1, "displayname": "书虫" }));
+    let kept = json!({ "v": 1, "displayname": "书虫", "former": [in_the_profile(&picture)] });
+    assert_eq!(restarted.kept(&c).await, kept);
     assert_eq!(c.pictures_of(&alice.id).await, everywhere(None));
     assert_eq!(c.uploads(), []);
 
