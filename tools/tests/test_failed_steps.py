@@ -205,3 +205,46 @@ def test_what_flutter_says_of_a_test_on_a_phone(github, capsys) -> None:
     assert shown.split("=== app: Flutter, 1 of 1\n")[1].splitlines() == [
         f"22:51:35 {line}" for line in (*block[:4], block[5], block[7])
     ]
+
+
+def test_what_the_phone_logged_before_a_test_failed(github, capsys) -> None:
+    github["jobs"] = [
+        job(
+            3,
+            "android",
+            "failure",
+            step("notices", "failure", "23:57:00", "23:58:10"),
+            step("the phone", "failure", "23:58:10", "00:02:00"),
+            step("emulator log", "success", "00:02:00", "00:02:05"),
+        ),
+        job(4, "server", "failure", step("tests", "failure", "23:00:00", "23:01:00")),
+    ]
+
+    def phone(when: str, text: str) -> str:
+        return f"{when}.123  7663  9312 I usir-camera: {text}"
+
+    lines = [
+        phone("12-27 23:57:20", "of the notices, 50 seconds before"),
+        phone("12-27 23:58:11", "too long before the camera"),
+        phone("12-27 23:59:30", "opened"),
+        phone("12-28 00:00:31", "closed"),
+        phone("12-28 00:00:59", "after the test"),
+    ]
+    github["logs"][3] = "\n".join(
+        [
+            "2026-12-27T23:58:10.0Z ##[error]Process completed with exit code 1.",
+            "2026-12-27T23:59:28.0Z step 1: allow-camera",
+            "2026-12-28T00:00:32.0Z 04:51 +11 -1: a code in front of the camera [E]",
+            "2026-12-28T00:02:00.0Z ##[error]Process completed with exit code 1.",
+            *(f"2026-12-28T00:02:01.0Z {line}" for line in lines),
+        ]
+    )
+    github["logs"][4] = "2026-12-27T23:01:00.0Z ##[error]Process completed with exit code 1."
+    shown = said(capsys, "7", "--phone").split("\n=== ")
+    assert shown[1:] == [
+        f"android: the phone before notices, 1 lines\n{lines[0]}\n",
+        "android: the phone before 04:51 +11 -1: a code in front of the camera [E], 2 lines\n"
+        f"{lines[2]}\n{lines[3]}\n",
+        "server: 没有手机的日志\n",
+    ]
+    assert "too long before" in said(capsys, "7", "--phone", "150")

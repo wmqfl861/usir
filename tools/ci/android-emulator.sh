@@ -4,6 +4,8 @@
 # A headless Android emulator on a GitHub Linux runner (x86_64 with KVM):
 #
 #   tools/ci/android-emulator.sh start   install the system image, create the AVD, boot it
+#   tools/ci/android-emulator.sh log     when a test has failed: what the emulator said last, and
+#                                        what the phone logged about our apps (phone_log.py)
 #   tools/ci/android-emulator.sh stop
 #
 # The emulator is emulator-5554. Its log goes to $EMULATOR_LOG (default
@@ -151,9 +153,19 @@ start() {
   # looks at: the system UI itself hangs at times when it has just started.
   # Android 7 does not know this setting.
   on_device 60 settings put global hide_error_dialogs 1
-  # Holds what stop prints at the end of a long run.
+  # Holds what log and stop print at the end of a long run.
+  on_device 60 logcat -G 16M || true
   on_device 60 logcat -b events -G 8M || true
   echo "$SERIAL booted in about ${waited}s: Android $(on_device 60 getprop ro.build.version.release) (API $API)"
+}
+
+# Only members of the repository can download the files that a run keeps. Its log anybody reads.
+log() {
+  local here app
+  here="$(cd "$(dirname "$0")" && pwd)"
+  app="$(sed -n "s/.* appId = '\(.*\)';/\1/p" "$here/../../app/lib/generated/usir_constants.g.dart")"
+  tail -n 200 "$LOG" || true
+  on_device 120 logcat -d -v threadtime | "$here/phone_log.py" "$app" || true
 }
 
 # Prints which apps hung or crashed since the start, a line each.
@@ -165,9 +177,10 @@ stop() {
 
 case "${1:-}" in
   start) start ;;
+  log) log ;;
   stop) stop ;;
   *)
-    echo "usage: $0 start|stop" >&2
+    echo "usage: $0 start|log|stop" >&2
     exit 2
     ;;
 esac

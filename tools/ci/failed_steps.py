@@ -2,8 +2,10 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Which steps of a workflow run failed, and why.
 
-    failed_steps.py RUN                 a line for each job that did not pass
-    failed_steps.py RUN --log [LINES]   and what those steps printed last, 40 lines unless told
+    failed_steps.py RUN                   a line for each job that did not pass
+    failed_steps.py RUN --log [LINES]     and what those steps printed last, 40 lines unless told
+    failed_steps.py RUN --phone [SECONDS] and what the Android phone logged about the app in the
+                                          75 seconds, unless told, until a test on it failed
 
 RUN is the number of the run or the address of its page. GitHub is asked with `gh api`.
 
@@ -12,6 +14,10 @@ and then the servers' logs follow, 100,000 lines of them at times. Of each step 
 shows the lines that look like a failure and the last ones, without the tests that passed. What
 Flutter says of a test can also be in a later step, if the test ran on a phone: it is looked for
 in all that follows.
+
+The phone's lines come from tools/ci/android-emulator.sh log, which these jobs run after a test
+has failed. When that was tools/ci/device-test.sh prints; without that, it was at the end of the
+step.
 
 The reports of e2e-nightly.yml and mobile-build.yml put the lines about the jobs into their
 issues.
@@ -25,6 +31,7 @@ import os
 import re
 import subprocess
 import sys
+from datetime import datetime, timedelta
 from typing import Any
 
 REPOSITORY = os.environ.get("GITHUB_REPOSITORY", "wmqfl861/usir")
@@ -55,6 +62,12 @@ FLUTTER_END_RE = re.compile(r"═+")
 # The parts of its stack that are not in our code.
 FLUTTER_REST_RE = re.compile(r"<asynchronous suspension>|#\d+ .*\((?:package|dart):.*\)")
 FLUTTER_BLOCKS = 5
+# How Flutter's reporter says that a test has failed, and how a phone's own log looks, without
+# the year.
+FLUTTER_FAILED_RE = re.compile(r"\d+:\d\d \+\d+(?: ~\d+)? -\d+: .* \[E\]$")
+PHONE_RE = re.compile(r"(\d\d-\d\d) (\d\d:\d\d:\d\d)\.\d{3} +\d+ +\d+ [VDIWEF] ")
+# A test on a phone gives up after a minute.
+PHONE_SECONDS = 75
 
 Json = dict[str, Any]
 Line = tuple[str, str]  # its time, such as 2026-12-27T22:51:35, and its text
@@ -142,7 +155,7 @@ def flutter(log: list[Line]) -> list[list[Line]]:
 def show(title: str, lines: list[Line]) -> None:
     print(f"\n=== {title}")
     for when, text in lines:
-        print(when[11:], text[:WIDTH])
+        print(f"{when[11:]} {text[:WIDTH]}".lstrip())
 
 
 def show_log(job: Json, log: list[Line], last: int) -> None:
@@ -160,10 +173,29 @@ def show_log(job: Json, log: list[Line], last: int) -> None:
         show(f"{job['name']}: Flutter, {number} of {len(blocks)}", block)
 
 
+def show_phone(job: Json, log: list[Line], seconds: int) -> None:
+    """What the phone logged before each test that failed on it."""
+    phone = [(f"{found[1]}T{found[2]}", text) for _, text in log if (found := PHONE_RE.match(text))]
+    if not phone:
+        print(f"\n=== {job['name']}: 没有手机的日志")
+        return
+    after = 0
+    for step in failed(job):
+        begin, after = printed(log, step, after)
+        tests = [line for line in log[begin:after] if FLUTTER_FAILED_RE.match(line[1])]
+        for when, what in tests or [(step["completed_at"][:19], step["name"])]:
+            over = datetime.fromisoformat(when)
+            since, until = (f"{over - timedelta(seconds=before):%m-%dT%H:%M:%S}" for before in (seconds, 0))
+            # With the time that the phone writes itself.
+            lines = [("", text) for at, text in phone if since <= at <= until]
+            show(f"{job['name']}: the phone before {what}, {len(lines)} lines", lines)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("run")
     parser.add_argument("--log", nargs="?", type=int, const=LINES, metavar="LINES")
+    parser.add_argument("--phone", nargs="?", type=int, const=PHONE_SECONDS, metavar="SECONDS")
     args = parser.parse_args(argv)
     if not (run := RUN_RE.fullmatch(args.run)):
         parser.error(f"not a run: {args.run}")
@@ -172,12 +204,16 @@ def main(argv: list[str] | None = None) -> int:
     jobs = json.loads(ask(f"{actions}/runs/{run[2]}/jobs?per_page=100"))["jobs"]
     jobs = [job for job in jobs if job["name"] != SUMMARY and about(job)]
     print("\n".join(line for job in jobs if (line := about(job))) or "没有失败的步骤")
-    if args.log:
+    if args.log or args.phone:
         for job in jobs:
             if job["conclusion"] is None:
                 print(f"\n=== {job['name']}: 还没有结束，GitHub 要等它结束才给日志")
             elif failed(job):
-                show_log(job, lines_of(ask(f"{actions}/jobs/{job['id']}/logs")), args.log)
+                log = lines_of(ask(f"{actions}/jobs/{job['id']}/logs"))
+                if args.log:
+                    show_log(job, log, args.log)
+                if args.phone:
+                    show_phone(job, log, args.phone)
     return 0
 
 
