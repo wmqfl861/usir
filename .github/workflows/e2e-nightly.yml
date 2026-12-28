@@ -588,8 +588,9 @@ jobs:
           if [ "$VERSION" = 7 ]; then
             printf '%s\n' ANDROID_EMULATOR_API=24 ANDROID_EMULATOR_IMAGE=default EMULATOR_MEMORY=2048
           else
+            # Another one each night, and the same one when this job runs again.
             others=(26 28 29 30 31 33 34 35)
-            echo "ANDROID_EMULATOR_API=${others[$(date -u +%s) / 86400 % ${#others[@]}]}"
+            echo "ANDROID_EMULATOR_API=${others[GITHUB_RUN_NUMBER % ${#others[@]}]}"
           fi | tee -a "$GITHUB_ENV" "$GITHUB_STEP_SUMMARY"
       - name: start the emulator
         # Its camera looks at a QR code.
