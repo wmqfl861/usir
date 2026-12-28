@@ -240,7 +240,7 @@ G0 的六条要等 0A 和 0B 都完成。骨架这一段的交付物都有测试
 ## 没有解决的问题
 
 - Docker Hub 对匿名拉取限流，开发容器和别人共用出口地址，拉新镜像时可能要等。`env.sh up` 会重试，镜像拉过一次就不用再拉。
-- 每天的安全检查还缺没有锁文件的库（App 由 Gradle 和 Xcode 下载的）。镜像里的系统包要等作者重做镜像才换得到，Synapse 的从发布起就没有重做过，要等它的下一个版本。
+- 镜像里的系统包要等作者重做镜像才换得到，Synapse 的从发布起就没有重做过，要等它的下一个版本。
 - macOS 运行器偶尔因为 GitHub 的容量不足排不上（“not acquired by Runner”）。mobile-build 会自己再排一次，还排不上时建 issue；等不及就在主干上手动触发，平台选 ios。
 - flutter 工具在 iOS 模拟器上偶尔一直等不到 App 的 VM Service 地址（flutter/flutter#181771），`tools/ci/device-test.sh` 等 3 分钟后重来，最多三次；三次都卡住时任务失败，重新触发即可。上游修好以后去掉重试。
 
