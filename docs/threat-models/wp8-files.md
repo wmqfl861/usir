@@ -66,7 +66,7 @@
 | T15 | 从手机的存储里读出文件，或者看出是什么 | D | 每个文件一把密钥，内容分块加密，名字是随机的，密钥在存档的数据库里，数据库的密钥在手机的安全硬件里；没有写完的、没人要的，打开时清掉。大小看得出来 | `core/usir-store/tests/files.rs::nothing_on_the_storage_says_what_is_there` |
 | T16 | 改掉手机上存着的文件 | D | 每一块都验过才交出去，坏了就当没有，再向服务器要一次 | `core/usir-store/tests/files.rs::a_damaged_file_is_reported`、`a_damaged_file_comes_again` |
 | T17 | 交给别的 App 的副本留在手机上 | D | 副本写在 App 自己的缓存目录里，写完整了才有，用完或者没有交成马上删 | `core/usir-core/src/files.rs::a_file_is_written_whole_or_not_at_all`；`app/test/features/conversation/outside_test.dart` |
-| T18 | 撤回以后文件还在 | A、D | 消息撤回、删除，存档在同一次提交里删掉它的文件，正在来的也停下。服务器上的跟着事件走：确认时说过是哪个事件，那个事件撤回了，服务器就删；没有发出去过的，发送人的手机请服务器放掉 | `a_message_that_goes_takes_its_file_along`、`a_message_that_goes_stops_its_file`、`a_message_that_never_went_out_takes_its_files_along`、`a_file_stays_once_its_message_is_out` |
+| T18 | 撤回以后文件还在 | A、D | 消息撤回、删除，存档在同一次提交里删掉它的文件，正在来的也停下。服务器上的跟着事件走：确认时说过是哪个事件，那个事件撤回了，服务器就删；没有发出去过的，和还没有说是哪个事件就撤回了的，发送人的手机请服务器放掉 | `a_message_that_goes_takes_its_file_along`、`a_message_that_goes_stops_its_file`、`a_message_that_never_went_out_takes_its_files_along`、`the_files_of_a_deleted_event_go`、`a_file_stays_once_its_message_is_out`；频道的队列里 `core/usir-core/src/channels/tests/sending/files.rs::what_is_taken_back_does_not_go` |
 | T19 | 日志里出现地址、名字和密钥 | D | 装密钥的类型印不出内容，错误里只有原因 | `a_secret_stays_out_of_the_logs` |
 
 ## 接受的剩余风险

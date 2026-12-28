@@ -472,6 +472,29 @@ fn where_the_server_waits_for_less_so_does_the_phone() {
     assert_eq!(phone.requests().len(), 2 * 3);
 }
 
+/// A file can be there so late that nobody would send it any more. But where
+/// that is because the network is slow, another upload takes as long.
+#[test]
+fn what_took_long_can_go_for_a_while() {
+    let mut phone = Phone::new();
+    let file = phone.sends_file(SIZES[0]);
+    phone.server.set_files_wait(100 * SECOND);
+    phone.server.stop_files_after(Some(1));
+    let mut upload = phone.begin_upload(&file, true);
+    phone.wait(40 * SECOND);
+    phone.server.stop_files_after(Some(2));
+    phone.wait(40 * SECOND);
+    phone.server.stop_files_after(None);
+    phone.settle();
+    let says = upload.now().unwrap().unwrap();
+    // For half of the time that the server still waits.
+    let instant = Duration::from_millis(1);
+    phone.wait(10 * SECOND - instant);
+    assert_eq!(phone.uploaded(&file, true), Ok(Some(says)));
+    phone.wait(instant);
+    assert_eq!(phone.uploaded(&file, true), Ok(None));
+}
+
 /// The server may have the message, with nobody knowing it here.
 #[test]
 fn a_file_that_a_message_may_show_stays_for_as_long_as_it_can() {

@@ -8,7 +8,7 @@
 use usir_community::Role;
 use usir_core::channels::{Start, is_copy, start};
 use usir_testkit::block_on;
-use usir_types::archive::{MessageRecord, Window};
+use usir_types::archive::{MessageRecord, Mutation, Window};
 use usir_types::clock::timeout;
 use usir_types::matrix::codes::KEY_RULE_MISSING;
 use usir_types::{Archive, ConversationId, ErrorKind, EventId, MatrixGateway, MessageId, RoomId};
@@ -69,12 +69,22 @@ impl App {
     /// Writes a message, once this phone knows the channel. It goes out by
     /// itself.
     async fn submits(&self, room: &RoomId, content: Value) -> MessageId {
+        self.submits_with(room, content, |_| Vec::new()).await
+    }
+
+    /// The same with the `files` that belong to it.
+    pub(super) async fn submits_with(
+        &self,
+        room: &RoomId,
+        content: Value,
+        files: impl Fn(&MessageId) -> Vec<Mutation> + Sync,
+    ) -> MessageId {
         let says = async {
             loop {
-                let content = content.clone();
+                let (content, files) = (content.clone(), &files);
                 let says = self
                     .online
-                    .with(|modules| async move { modules.channels.send(room, content).await });
+                    .with(|modules| async move { modules.channels.send_with(room, content, files).await });
                 match says.await {
                     Err(e) if e.kind == ErrorKind::NotFound => SystemClock.sleep(Duration::from_millis(100)).await,
                     said => return said.expect("this phone takes the message"),
@@ -86,7 +96,7 @@ impl App {
     }
 
     /// Waits until the server has the message, and gives its event.
-    async fn has_sent(&self, room: &RoomId, message: &MessageId) -> EventId {
+    pub(super) async fn has_sent(&self, room: &RoomId, message: &MessageId) -> EventId {
         let (archive, conversation) = (self.archive(), ConversationId::of_channel(room));
         let sent = async {
             loop {

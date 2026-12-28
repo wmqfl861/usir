@@ -357,8 +357,8 @@ impl FakeMatrix {
     }
 
     /// Test control: from now on whoever asks for a file, or waits for more of
-    /// one, gets `error`, and so does who uploads one. With `None` the files
-    /// come and go again.
+    /// one, gets `error`, and so does who uploads one or says what shows one.
+    /// With `None` the files come and go again.
     pub fn fail_files(&self, error: Option<UsirError>) {
         self.lock().files.fail = error;
     }
@@ -564,6 +564,9 @@ impl FakeMatrix {
         shown_by: Option<(&RoomId, &EventId)>,
     ) -> Result<()> {
         let mut server = self.lock();
+        if let Some(error) = &server.files.fail {
+            return Err(error.clone());
+        }
         let now = server.clock.now();
         let unknown = || refused(USIR_MEDIA_CLAIM_NOT_FOUND, json!({}));
         let claim = server.files.claims.get(claim_id);

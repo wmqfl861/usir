@@ -4,6 +4,7 @@
 //! the network, the server and the app: none gets lost, and none is there
 //! twice.
 
+mod files;
 mod places;
 mod random;
 mod writing;

@@ -2,10 +2,15 @@
 
 //! The messages of a channel on the phones of its members.
 
+use std::fs;
+
 use usir_community::{KeptCommunities, Update};
+use usir_media::NewFile;
+use usir_testkit::matrix::FileRequest;
 use usir_types::archive::Window;
+use usir_types::error::codes::M_UNKNOWN;
 use usir_types::matrix::{KeyRule, RoomEvent};
-use usir_types::{Archive, ConversationId, ErrorKind, JoinMode, RoomId, UsirError};
+use usir_types::{Archive, ConversationId, ErrorKind, JoinMode, MessageId, RoomId, UsirError};
 
 use super::modules::{SECOND, TENTH, in_time, takes};
 use super::standing::suspended;
@@ -39,6 +44,20 @@ impl App {
         let channels = self.modules().await.channels;
         let content = json!({ "msgtype": "m.text", "body": body });
         in_time(world, async || channels.send(room, content.clone()).await.is_ok()).await;
+    }
+
+    /// Sends a small file with this name there.
+    async fn sends_file(&self, world: &World, room: &RoomId, name: &str) {
+        let Modules { media, channels, .. } = self.modules().await;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("chosen");
+        fs::write(&path, name).unwrap();
+        let what = NewFile::Other { name: name.to_owned() };
+        let taken = media.take_in(&path, what).await.unwrap();
+        let chat = ConversationId::of_channel(room);
+        let files = |id: &MessageId| [taken.belong_to(&chat, id), taken.to_upload()].concat();
+        let sends = async || channels.send_with(room, taken.content.clone(), files).await.is_ok();
+        in_time(world, sends).await;
     }
 
     /// How far the messages of the user are that the server has not confirmed.
@@ -480,6 +499,39 @@ async fn the_next_login_knows_what_became_of_a_message() {
     world.log_in(&alice.account, ALICE).await.unwrap();
     alice.are_so_far(&world, &room, &[]).await;
     bob.has(&world, &room, &["…", "one", "two"], 2).await;
+}
+
+/// Everything comes to rest before the server has heard that a message shows
+/// a file. It keeps that only for a day then, and it may be that nobody else
+/// can tell it.
+#[tokio::test]
+async fn the_file_of_the_last_message_stays() {
+    let world = World::new();
+    let alice = App::set_up(&world, ALICE).await;
+    let bob = App::set_up(&world, BOB).await;
+    let room = both_in_a_channel(&world, &alice, &bob, JoinMode::Open).await;
+    let server = world.server.matrix();
+    let unwell = || Some(UsirError::new(ErrorKind::Unavailable, M_UNKNOWN, "502"));
+    let file = || {
+        let uploaded = server.file_requests().into_iter().find_map(|request| match request {
+            FileRequest::Upload(uri) => Some(uri),
+            _ => None,
+        });
+        uploaded.filter(|uri| server.file_at(uri).is_some())
+    };
+    server.refuse_messages(unwell());
+    alice.sends_file(&world, &room, "plan.pdf").await;
+    in_time(&world, async || file().is_some()).await;
+    server.fail_files(unwell());
+    server.refuse_messages(None);
+    alice.are_so_far(&world, &room, &[]).await;
+    bob.has(&world, &room, &["…", "plan.pdf"], 1).await;
+
+    server.fail_files(None);
+    let rests = takes(&world, SECOND / 100, alice.online.resting.rest()).await;
+    world.clock.advance(SECOND * 60 * 60 * 24 * 2);
+    assert!(file().is_some(), "the server has not heard of it");
+    drop(rests);
 }
 
 /// The server went back to a backup and does not know any more that the
