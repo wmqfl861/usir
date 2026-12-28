@@ -5,6 +5,8 @@
 
 ## 做到哪一步
 
+别的服务器的人刚发来的消息，不再一直标着“认不出是谁的设备”（PR #1404）。刚遇到别的服务器上的一个账号时，Synapse 会先给出他的设备，过一会儿才给出担保这台设备的加密身份；以前身份到了，我们不知道该再看一次，要重开 App 才好。现在存下身份时就说一声，频道和私聊都再看一次。测试：`core/usir-matrix/src/stores.rs` 的 `a_new_identity_says_whose_the_keys_from_its_devices_are`；两台真的开发服务器上，加密频道的场景以前 12 次里错 3 次，改好以后 30 次都对。
+
 每次同步都写明“不在线”（PR #1354）。`/sync` 不写 `set_presence` 时，Matrix 当作用户在线，没有关掉在线状态的服务器会告诉同一个房间里的人；以前靠的是我们的服务器配置关掉了它。测试：`core/usir-matrix/tests/requests.rs` 的 `no_sync_says_that_the_user_is_there`。
 
 频道里能发消息了，不丢也不重（PR #1284）：先存进手机再发，断网、关掉 App、重新登录以后都接着来，服务器上每条只有一份。做法和理由见 [ADR 0033](../adr/0033-messages-of-channels.md) 第 17 到 23 条。
