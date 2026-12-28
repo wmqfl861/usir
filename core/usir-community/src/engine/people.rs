@@ -116,6 +116,20 @@ impl Followed {
         let person = Person::new(member);
         (kept != Some(&person)).then_some(person)
     }
+
+    /// Whether the archive is to have `user`, for their messages or for the
+    /// list of the banned, which only the owner and the admins have.
+    fn keeps(&self, me: &UserId, user: &UserId) -> bool {
+        let member = self.space.members.get(user);
+        let banned = member.is_some_and(|member| member.membership == Membership::Ban && member.display_name.is_some());
+        self.people.contains_key(user) || banned && self.space.role_of(me).is_admin()
+    }
+
+    /// Everybody whom the archive is to have.
+    pub(super) fn people_to_keep(&self, me: &UserId) -> BTreeSet<UserId> {
+        let known = self.people.keys().chain(self.space.members.keys());
+        known.filter(|user| self.keeps(me, user)).cloned().collect()
+    }
 }
 
 impl Engine {
@@ -158,19 +172,10 @@ impl Engine {
         written.map(|_| ())
     }
 
-    /// Whether the archive is to have `user` of `space`, for their messages or
-    /// for the list of the banned.
+    /// Whether the archive is to have `user` of `space`.
     pub(super) fn is_kept(&self, space: &RoomId, user: &UserId) -> bool {
         let inner = self.lock();
-        let Some(f) = inner.followed.get(space) else {
-            return false;
-        };
-        let member = f
-            .space
-            .members
-            .get(user)
-            .filter(|_| f.space.role_of(&self.me).is_admin());
-        let banned = member.is_some_and(|member| member.membership == Membership::Ban && member.display_name.is_some());
-        banned || f.people.contains_key(user)
+        let followed = inner.followed.get(space);
+        followed.is_some_and(|f| f.keeps(&self.me, user))
     }
 }

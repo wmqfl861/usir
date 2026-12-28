@@ -29238,9 +29238,12 @@ class CommunitiesApiImpl extends RustOpaque implements CommunitiesApi {
 
   /// Deletes a community that the account is out of from this phone: the
   /// messages of its channels and everything else that the phone has of
-  /// it, and its place in the list. There is no way back, so the app asks
-  /// first. It works without a network; the servers and the other members
-  /// keep what they have, and hear nothing of it. If the account joins the
+  /// it, and its place in the list. The copies of all pictures of
+  /// [`UsirApp::picture`](crate::api::app::UsirApp::picture) go as well,
+  /// because nobody can tell which are from there; the app gets the others
+  /// anew when it shows them. There is no way back, so the app asks first.
+  /// It works without a network; the servers and the other members keep
+  /// what they have, and hear nothing of it. If the account joins the
   /// community again one day, that begins anew here.
   ///
   /// Fails with `M_FORBIDDEN` while the account is a member, is invited or

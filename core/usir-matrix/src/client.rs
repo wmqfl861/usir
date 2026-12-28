@@ -639,9 +639,11 @@ impl MatrixClient {
     }
 
     /// The rooms that the account is in here, but not in the server's list;
-    /// `None` when it gives no list.
+    /// `None` when it gives no list. Also those that this device has joined
+    /// and no sync has brought yet: if they are deleted first, none will.
     async fn unlisted_rooms(&self) -> Option<BTreeSet<OwnedRoomId>> {
-        let here = self.rooms_here();
+        let rooms = self.client.joined_rooms().into_iter();
+        let here: BTreeSet<OwnedRoomId> = rooms.map(|room| room.room_id().to_owned()).collect();
         let response = self.client.send(joined_rooms::v3::Request::new()).await.ok()?;
         let listed: BTreeSet<OwnedRoomId> = response.joined_rooms.into_iter().collect();
         Some(here.difference(&listed).cloned().collect())
