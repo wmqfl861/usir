@@ -658,8 +658,8 @@ fn a_file_of_a_later_version_asks_for_an_update() {
     });
 }
 
-/// A backup that is only read stays without its files: the import ends with
-/// the first one, and that is no loss.
+/// A backup that is only read keeps its files: the import ends with the first
+/// one, and that is no loss.
 #[test]
 fn a_backup_that_is_only_read_leaves_the_files_out() {
     let harness = RealIdentityHarness::new();
@@ -688,12 +688,15 @@ fn a_backup_that_is_only_read_leaves_the_files_out() {
         assert!(contents(&*archive).await.is_empty());
         assert_eq!(archive.files_of_nobody(), 0);
 
-        // Written once more, there is no trace of any.
+        // Written once more, those that the archive tells of go along, unless
+        // the user does without them.
         let front = front_of(&body);
         put(&*archive, "c-chat", "000001", FileRole::Picture, b"whatever").await;
-        let mut export = Export::again(BackupWriter::to_body(&front), archive);
-        while export.next().await.unwrap().is_some() {}
-        assert_eq!((export.exported().files, export.exported().left_out), (0, 0));
+        let again = || Export::again(BackupWriter::to_body(&front), archive.clone());
+        for (mut export, files) in [(again(), 1), (again().without_files(), 0)] {
+            while export.next().await.unwrap().is_some() {}
+            assert_eq!((export.exported().files, export.exported().left_out), (files, 0));
+        }
     });
 }
 

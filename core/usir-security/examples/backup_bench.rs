@@ -10,7 +10,11 @@
 //! cargo run --release -p usir-security --example backup_bench -- fill DIR 1000000 4000
 //! cargo run --release -p usir-security --example backup_bench -- export DIR
 //! cargo run --release -p usir-security --example backup_bench -- import DIR
+//! cargo run --release -p usir-security --example backup_bench -- look DIR
 //! ```
+//!
+//! `look` opens the file only to read it: the messages go to an archive of
+//! their own, and the pictures stay in the file.
 //!
 //! With two more numbers `fill` puts pictures to the first messages: how many,
 //! and how many bytes each has. `names DIR` then does what the two phones of a
@@ -34,7 +38,8 @@
 use std::collections::HashSet;
 use std::fs::File;
 use std::future::pending;
-use std::io::{Read as _, Write as _};
+use std::io::{self, Read as _, Write as _};
+use std::os::unix::fs::FileExt as _;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Instant;
@@ -43,9 +48,10 @@ use async_trait::async_trait;
 use futures::StreamExt as _;
 use serde_json::json;
 use usir_p2p::local::{LanConnector, LanTimeouts};
+use usir_security::backup::body::index::Indexing;
 use usir_security::backup::body::{BackupReader, BackupWriter, Entry};
 use usir_security::backup::export::Export;
-use usir_security::backup::file::{HEADER_BYTES, Header};
+use usir_security::backup::file::{FileReader, HEADER_BYTES, Header, ReadAt};
 use usir_security::backup::files::{OwnFiles, bytes_in_backup};
 use usir_security::backup::import::{Check, Import};
 use usir_security::links::{Link, Site};
@@ -94,10 +100,12 @@ fn main() {
         ["names", dir] => block_on(names(dir.as_ref())),
         ["export", dir] => block_on(export(dir.as_ref())),
         ["import", dir] => block_on(import(dir.as_ref())),
+        ["look", dir] => block_on(look(dir.as_ref())),
         ["receive", dir] => block_on(receive(dir.as_ref())),
         ["send", dir, link] => block_on(send(dir.as_ref(), link)),
         _ => panic!(
-            "fill DIR MESSAGES BYTES [PICTURES BYTES] | names DIR | export DIR | import DIR | receive DIR | send DIR LINK"
+            "fill DIR MESSAGES BYTES [PICTURES BYTES] | names DIR | export DIR | import DIR | look DIR | receive DIR | \
+             send DIR LINK"
         ),
     }
 }
@@ -311,11 +319,8 @@ impl ModuleImport for NoChats {
     }
 }
 
-async fn import(dir: &Path) {
-    let archive = open(&dir.join("new")).await;
-    let (server, client, identity) = phone(&archive);
-    println!("打开存档: {}", peak_memory());
-
+/// What the password opens in the file.
+fn unlock(dir: &Path) -> FileReader {
     let mut file = File::open(dir.join(FILE)).expect("the file");
     let mut header = [0; HEADER_BYTES];
     file.read_exact(&mut header).expect("the header");
@@ -329,8 +334,17 @@ async fn import(dir: &Path) {
         begin.elapsed().as_secs_f64(),
         peak_memory()
     );
+    opened
+}
+
+async fn import(dir: &Path) {
+    let archive = open(&dir.join("new")).await;
+    let (server, client, identity) = phone(&archive);
+    println!("打开存档: {}", peak_memory());
+    let opened = unlock(dir);
 
     // Whose it is: that comes first.
+    let mut file = after_header(dir);
     let mut reader = BackupReader::from_file(opened.again());
     let front = loop {
         reader.push(&read(&mut file).expect("the file ends too early"));
@@ -372,6 +386,63 @@ async fn import(dir: &Path) {
     let imported = import.end().await.expect("what is in it");
     println!("导入: {:.0} 秒，{}", begin.elapsed().as_secs_f64(), peak_memory());
     println!("{imported:?}");
+}
+
+/// The file on the disk, from anywhere on.
+struct OnDisk(File);
+
+impl ReadAt for OnDisk {
+    fn read_exact_at(&self, buffer: &mut [u8], at: u64) -> io::Result<()> {
+        self.0.read_exact_at(buffer, at)
+    }
+}
+
+async fn look(dir: &Path) {
+    let archive = open(&dir.join("looked-at")).await;
+    let opened = unlock(dir);
+
+    let begin = Instant::now();
+    let mut file = after_header(dir);
+    let mut import = Import::to_read(BackupReader::from_file(opened.again()), archive, false);
+    while let Some(bytes) = read(&mut file) {
+        if !import.push(&bytes).await.expect("what is in it") {
+            break;
+        }
+    }
+    let imported = import.end().await.expect("what is in it");
+    println!(
+        "只读打开，消息: {:.1} 秒，{}",
+        begin.elapsed().as_secs_f64(),
+        peak_memory()
+    );
+    println!("{imported:?}");
+
+    let begin = Instant::now();
+    let size = file.metadata().expect("the file").len();
+    let mut indexing = Indexing::new(opened.body(OnDisk(file), size));
+    while indexing.step().expect("read") {}
+    let found = indexing.finish();
+    println!(
+        "找到 {} 个文件: {:.1} 秒，{}",
+        found.files,
+        begin.elapsed().as_secs_f64(),
+        peak_memory()
+    );
+
+    let begin = Instant::now();
+    let mut bytes = 0;
+    for number in 0..found.index.count() {
+        let file = found.index.file(number).expect("one of them");
+        let content = found.index.read(file, 0, file.size as usize);
+        bytes += content.expect("a sound file").len();
+    }
+    let seconds = begin.elapsed().as_secs_f64();
+    println!(
+        "每个都看一遍，{:.2} GB: {seconds:.1} 秒，每个 {:.1} 毫秒，{}",
+        bytes as f64 / 1e9,
+        seconds * 1e3 / found.files as f64,
+        peak_memory()
+    );
 }
 
 /// A phone of the account `MNEMONIC`, with the `archive` that it opened.

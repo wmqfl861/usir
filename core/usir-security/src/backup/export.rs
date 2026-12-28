@@ -111,13 +111,13 @@ impl Export {
 
     /// The backup that `writer` has begun, of what
     /// [`Import::to_read`](super::import::Import::to_read) put into `archive`,
-    /// whatever else is there. `writer` began with the account and the time of
-    /// the first backup and without any keys (contracts/formats/backup.md,
-    /// "只读存档").
+    /// whatever else is there, and of the files of the messages. `writer` began
+    /// with the account and the time of the first backup and without any keys
+    /// (contracts/formats/backup.md, "只读存档").
     pub fn again(writer: BackupWriter, archive: Arc<dyn Archive>) -> Self {
         Self {
             only_to_read: true,
-            ..Self::new(writer, None, archive).without_files()
+            ..Self::new(writer, None, archive)
         }
     }
 
