@@ -15,10 +15,11 @@ use usir_types::error::codes::CLOSED;
 use usir_types::media::MediaUri;
 
 use super::*;
-use crate::api::conversation::{AttachmentState, Conversation};
+use crate::api::conversation::{AttachmentState, Conversation, ForwardTarget};
 use crate::api::task::TaskProgress;
 use crate::backup::tests::PASSWORD;
 use crate::conversation::files::Files;
+use crate::conversation::forward;
 use crate::conversation::tests::png;
 
 /// Somebody with a channel open, and somewhere for the files that they save.
@@ -74,17 +75,11 @@ impl Reader {
 
     /// Waits until the file of the message `$n` is there.
     async fn finds(&mut self, n: i64, state: AttachmentState) {
-        self.finds_so(n, |now| *now == state).await;
+        self.pane.shows(&id(n), is(state)).await;
     }
 
     async fn finds_so(&mut self, n: i64, so: impl Fn(&AttachmentState) -> bool) {
-        let is_so = |view: &MessageView| match &view.content {
-            MessageContent::Image { file, .. } | MessageContent::Voice { file, .. } | MessageContent::File { file } => {
-                so(&file.state)
-            }
-            _ => false,
-        };
-        self.pane.shows(&id(n), is_so).await;
+        self.pane.shows(&id(n), has_file(so)).await;
     }
 
     /// Fetches the file of the message `$n`.
@@ -105,8 +100,73 @@ fn id(n: i64) -> String {
     format!("${n}")
 }
 
+/// Whether the file of a message is `so`.
+fn has_file(so: impl Fn(&AttachmentState) -> bool) -> impl Fn(&MessageView) -> bool {
+    move |view| match &view.content {
+        MessageContent::Image { file, .. } | MessageContent::Voice { file, .. } | MessageContent::File { file } => {
+            so(&file.state)
+        }
+        _ => false,
+    }
+}
+
+fn is(state: AttachmentState) -> impl Fn(&MessageView) -> bool {
+    has_file(move |now| *now == state)
+}
+
 fn code<T>(result: Result<T, UsirError>) -> String {
     result.err().expect("an error").code
+}
+
+/// Whoever sends on what has a file needs that first, and hears why it does
+/// not go when it does not come.
+#[tokio::test]
+async fn a_file_comes_before_it_goes_on() {
+    let mut reader = Reader::new().await;
+    let server = reader.world.matrix.clone();
+    let uri = reader.upload("plan", &[7; 2 * FakeMatrix::PIECE]);
+    reader.hears(1, "m.file", &uri, json!({})).await;
+    let community_id = reader.channel.place.community.id();
+    let core = reader.alice.phone.core.clone();
+    let there = reader.alice.channel(&community_id, "announcements").await;
+    let mut there = Pane::of(&there, WindowStart::Latest).await;
+    let goes = async || {
+        let to = ForwardTarget::Channel {
+            community_id: community_id.clone(),
+            key: "announcements".to_owned(),
+        };
+        let goes = forward(&core, &reader.channel, "$1", to);
+        reader.world.meanwhile(Duration::from_millis(50), goes).await
+    };
+
+    let refused = UsirError::new(ErrorKind::Forbidden, "M_FORBIDDEN", "not for you");
+    server.fail_files(Some(refused.clone()));
+    assert_eq!(goes().await, Err(refused));
+    server.fail_files(None);
+
+    // It does not come any more once the user has stopped it.
+    server.stop_files_after(Some(1));
+    let stops = async {
+        reader.pane.shows("$1", is(AttachmentState::Transferring)).await;
+        let cancel = Files {
+            core: &core,
+            conversation: reader.channel.conversation(),
+            backup: None,
+        };
+        cancel.cancel(id(1)).await.unwrap();
+    };
+    let (gone, ()) = tokio::join!(goes(), stops);
+    assert_eq!(code(gone), NOT_FOUND);
+    server.stop_files_after(None);
+    assert!(there.items.shows(|_| true).await.is_empty());
+
+    goes().await.unwrap();
+    let is_there = |items: &Vec<TimelineItem>| match &items[..] {
+        [TimelineItem::Message { message }] => is(AttachmentState::Local)(message),
+        _ => false,
+    };
+    there.items.shows(is_there).await;
+    reader.finds(1, AttachmentState::Local).await;
 }
 
 /// The operator of the server deletes messages that the phone keeps. Their

@@ -1089,8 +1089,12 @@ void main() {
         item(outgoing('file', '', content: file, sending: failed)),
       ]);
       await pumpPage(tester, conversationPage(conversation));
-      expect(find.text('它的文件不在这台手机上，所以发不出去。'), findsOneWidget);
-      expect(find.text('没有找到，可能已经被删除。'), findsOneWidget);
+      double height(Finder found) => tester.getCenter(found).dy;
+      final between = height(bubble('hers'));
+      final ofText = height(find.text('没有找到，可能已经被删除。'));
+      final ofFile = height(find.text('它的文件不在这台手机上，所以发不出去。'));
+      expect(ofText, lessThan(between));
+      expect(ofFile, greaterThan(between));
     });
 
     testWidgets('says how far it is', (tester) async {

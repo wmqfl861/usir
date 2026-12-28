@@ -94,6 +94,27 @@ impl Files<'_> {
         Ok(bytes)
     }
 
+    /// The file of `message` in the archive. If it is not on this phone, it
+    /// comes first.
+    pub(super) async fn here(&self, message: String) -> Result<FileRecord, UsirError> {
+        let archive = self.archive().await?;
+        let (conversation, id) = self.of(message.clone());
+        if let Some(file) = here::file(&*archive, &conversation, &id).await? {
+            return Ok(file);
+        }
+        self.download(message.clone()).await?;
+        // This ends when it is here, and when it does not come.
+        self.progress(message).for_each(|_| ready(())).await;
+        if let Some(file) = here::file(&*archive, &conversation, &id).await? {
+            return Ok(file);
+        }
+        let state = |modules: Modules| async move { Ok(modules.media.state(&conversation, &id)) };
+        match self.core.online.with(state).await? {
+            Some(State::Failed(error)) => Err(error),
+            _ => Err(not_here()),
+        }
+    }
+
     pub(crate) async fn download(&self, message: String) -> Result<(), UsirError> {
         let (conversation, message) = self.of(message);
         if let Some(backup) = self.backup {
@@ -188,7 +209,8 @@ async fn small(
 }
 
 /// What the user sends.
-pub(super) enum ToSend {
+#[derive(Debug, PartialEq)]
+pub(crate) enum ToSend {
     Text { text: String, mentions: Vec<Mention> },
     File(Chosen),
 }
@@ -205,29 +227,49 @@ impl From<NewContent> for ToSend {
             } => (path, NewFile::Voice { duration_ms, waveform }),
             NewContent::File { path, name } => (path, NewFile::Other { name }),
         };
-        let copy = path.into();
-        Self::File(Chosen { copy, what })
+        Self::File(Chosen {
+            from: Source::Copy(path.into()),
+            what,
+        })
     }
 }
 
-/// A file that the user sends, of which the app has made a copy for that.
-pub(super) struct Chosen {
-    copy: PathBuf,
+/// A file that the user sends.
+#[derive(Debug, PartialEq)]
+pub(crate) struct Chosen {
+    from: Source,
     what: NewFile,
 }
 
+#[derive(Debug, PartialEq)]
+enum Source {
+    /// A copy, which the app has made for that.
+    Copy(PathBuf),
+    /// Another message, which keeps it.
+    Message(FileRecord),
+}
+
 impl Chosen {
+    /// The `file` of a message, which the user sends on as `what`.
+    pub(super) fn sent_on(file: FileRecord, what: NewFile) -> Self {
+        let from = Source::Message(file);
+        Self { from, what }
+    }
+
     /// Puts it into the archive.
     pub(super) async fn take_in(self, media: &Media) -> Result<Attached, UsirError> {
-        let Self { copy, what } = self;
-        let taken = media.take_in(&copy, what).await?;
+        let Self { from, what } = self;
+        let (taken, copy) = match from {
+            Source::Copy(copy) => (media.take_in(&copy, what).await?, Some(copy)),
+            Source::Message(file) => (media.take_again(&file, what).await?, None),
+        };
         Ok(Attached { copy, taken })
     }
 }
 
 /// The same once it is in the archive, where it belongs to nobody yet.
 pub(super) struct Attached {
-    copy: PathBuf,
+    copy: Option<PathBuf>,
     taken: TakenIn,
 }
 
@@ -248,10 +290,10 @@ impl Attached {
         let Self { copy, taken } = self;
         // When that fails, the app clears its cache, and the archive what
         // belongs to nobody, when they are opened next.
-        if sent.is_ok() {
-            let _ = spawn_blocking(move || fs::remove_file(copy)).await;
-        } else {
-            let _ = archive.commit(taken.throw_away()).await;
+        match copy {
+            _ if sent.is_err() => drop(archive.commit(taken.throw_away()).await),
+            Some(copy) => drop(spawn_blocking(move || fs::remove_file(copy)).await),
+            None => {}
         }
         sent
     }

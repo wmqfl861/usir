@@ -14,6 +14,7 @@ import 'package:usir_app/core_api/generated/api/reports.dart';
 import 'package:usir_app/core_api/generated/api/task.dart';
 import 'package:usir_app/core_api/mock/mock_community.dart';
 import 'package:usir_app/core_api/mock/mock_conversation.dart';
+import 'package:usir_app/core_api/mock/mock_support.dart';
 import 'package:usir_app/core_api/mock/mock_usir_app.dart';
 import 'package:usir_app/features/communities/community_page.dart';
 import 'package:usir_app/features/communities/deletion_page.dart';
@@ -563,6 +564,13 @@ void main() {
     // Nobody had it yet: nothing to ask.
     expect(find.text('下山路线.gpx'), findsNothing);
     expect(now.files.items, isEmpty);
+  });
+
+  testWidgets('says when an upload is not on this phone', (tester) async {
+    const sending = SendState.failed(error: MockErrors.notFound);
+    final now = withFiles([ownFile('failed', '保险单.pdf', sending: sending)]);
+    await open(tester, now.core);
+    expect(find.textContaining('它的文件不在这台手机上，所以发不出去。'), findsOneWidget);
   });
 
   testWidgets('says beside an upload whose space is used up', (tester) async {

@@ -709,13 +709,30 @@ void main() {
       expect(conversation.sent, hasLength(1));
     });
 
+    testWidgets('that is taken in goes even when the user leaves', (
+      tester,
+    ) async {
+      final conversation = await _open(tester)
+        ..taking = Completer();
+      await _chooseFile(tester, '全部照片.zip');
+      await tapOn(tester, agree);
+      await goBack(tester);
+      expect(belowPage, findsOneWidget);
+      conversation.taking!.complete();
+      await settle(tester);
+      expect(conversation.sent, hasLength(1));
+    });
+
     testWidgets('that did not go says why', (tester) async {
       final conversation = await _open(tester)
         ..refusal = MockErrors.storageFull;
-      await _chooseFile(tester, '装备清单.xlsx');
-      await tapOn(tester, agree);
-      expect(find.textContaining('手机的存储空间不够了'), findsOneWidget);
-      expect(systemOf(tester).files, isEmpty);
+      for (final name in ['装备清单.xlsx', '路线图.jpg']) {
+        await _chooseFile(tester, name);
+        await tapOn(tester, agree);
+        expect(find.textContaining('手机的存储空间不够了'), findsOneWidget);
+        expect(agree, findsNothing);
+        expect(systemOf(tester).files, isEmpty);
+      }
 
       // The next one starts afresh.
       conversation.refusal = null;

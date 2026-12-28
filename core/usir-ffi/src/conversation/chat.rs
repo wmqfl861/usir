@@ -26,7 +26,7 @@ use usir_types::error::codes;
 use usir_types::{Clock, ConversationId, MessageId, UserId, UsirError};
 
 use super::content::{content, quoted, text_to_send, unproven};
-use super::files::locate;
+use super::files::{ToSend, locate};
 use super::on_screen::Page;
 use super::timeline::{Anew, Shown, Timeline};
 use super::window::Window;
@@ -34,8 +34,7 @@ use super::{Backend, draft, not_here};
 use crate::api::chats::ChatAlert;
 use crate::api::conversation::{
     ConversationState, Draft, HistoryStart, MessageAction, MessageContent, MessageSender, MessageView, MuteState,
-    NewContent, NewMessage, NoSendReason, Quote, RoomAccount, SendState, TimelineItem, TimelineNote, WaitReason,
-    WindowStart,
+    NoSendReason, Quote, RoomAccount, SendState, TimelineItem, TimelineNote, WaitReason, WindowStart,
 };
 use crate::chats::{is_muted, mark};
 use crate::core::{Core, Working};
@@ -179,9 +178,9 @@ impl Backend for Chat {
         }
     }
 
-    async fn send(&self, message: NewMessage) -> Result<String, UsirError> {
-        let content = content_to_send(message.content)?;
-        let reply_to = message.reply_to.map(MessageId::new);
+    async fn post(&self, what: ToSend, reply_to: Option<String>) -> Result<String, UsirError> {
+        let content = content_to_send(what)?;
+        let reply_to = reply_to.map(MessageId::new);
         let sent = self.call(async |engine, chat| engine.send(&chat, content, reply_to).await);
         Ok(sent.await?.to_string())
     }
@@ -216,8 +215,8 @@ impl Backend for Chat {
 }
 
 /// What the engine sends for `content`.
-fn content_to_send(content: NewContent) -> Result<Map<String, Value>, UsirError> {
-    let NewContent::Text { text, mentions } = content else {
+fn content_to_send(what: ToSend) -> Result<Map<String, Value>, UsirError> {
+    let ToSend::Text { text, mentions } = what else {
         return Err(not_here());
     };
     if !mentions.is_empty() {

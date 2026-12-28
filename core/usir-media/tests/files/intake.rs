@@ -8,13 +8,13 @@ use base64::engine::general_purpose::STANDARD_NO_PAD;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use usir_media::picture::{Kind, Picture};
-use usir_media::{NewFile, TakenIn, codes};
-use usir_types::archive::{FileRole, Mutation, codes as archive_codes};
+use usir_media::{NewFile, TakenIn, codes, here};
+use usir_types::archive::{FileOwner, FileRecord, FileRole, Mutation, codes as archive_codes};
 use usir_types::error::codes::{INTERNAL, INVALID_INPUT};
-use usir_types::{ErrorKind, MessageId, Result, UsirError};
+use usir_types::{Archive, ErrorKind, MessageId, Result, UsirError};
 
 use crate::images::{bare, is_bare, noise, photo};
-use crate::phone::{Phone, bytes};
+use crate::phone::{Phone, bytes, now};
 use crate::pixels::png;
 
 impl Phone {
@@ -34,28 +34,57 @@ impl Phone {
 
     /// Commits the message that shows what was taken in.
     fn commits(&mut self, taken_in: &TakenIn) -> MessageId {
+        let id = self.has(taken_in);
+        self.commit_all(taken_in.to_upload());
+        id
+    }
+
+    /// The same, but nothing of it is to go to the server: somebody else has
+    /// sent it.
+    fn has(&mut self, taken_in: &TakenIn) -> MessageId {
         let id = self.next();
         let message = self.record(&id, taken_in.content.clone());
         let mut mutations = vec![Mutation::InsertMessage(message)];
         mutations.extend(taken_in.belong_to(&self.chat, &id));
-        mutations.extend(taken_in.to_upload());
         self.commit_all(mutations);
         id
+    }
+
+    /// Somebody else has sent a file with these bytes, and it is here.
+    fn has_file(&mut self, file: &[u8]) -> MessageId {
+        let taken_in = self.try_take_in(file, other("file")).unwrap();
+        self.has(&taken_in)
+    }
+
+    fn file_of(&self, message: &MessageId) -> Option<FileRecord> {
+        now(here::file(&*self.archive, &self.chat, message)).unwrap()
+    }
+
+    /// The user sends on what `message` has.
+    fn try_take_again(&mut self, message: &MessageId, what: NewFile) -> Result<TakenIn> {
+        let file = self.file_of(message).unwrap();
+        let threads = tokio::runtime::Builder::new_current_thread().build().unwrap();
+        let _inside = threads.enter();
+        self.pool.run_until(self.media.take_again(&file, what))
     }
 
     /// Takes a file in for a message: what that says then, and which files
     /// it has, its own one first.
     fn takes_in(&mut self, file: &[u8], what: NewFile) -> (Value, Vec<(FileRole, Vec<u8>)>) {
         let taken_in = self.try_take_in(file, what).unwrap();
+        self.shows(&taken_in)
+    }
+
+    fn shows(&mut self, taken_in: &TakenIn) -> (Value, Vec<(FileRole, Vec<u8>)>) {
         assert_eq!(self.left_over(), taken_in.to_upload().len());
-        let message = self.commits(&taken_in);
+        let message = self.commits(taken_in);
         assert_eq!(self.left_over(), 0);
         let mut files = vec![self.kept(&message).unwrap()];
         if files.len() < taken_in.to_upload().len() {
             let small = self.small(&message).now().unwrap().unwrap();
             files.push((FileRole::Small, small));
         }
-        (taken_in.content, files)
+        (taken_in.content.clone(), files)
     }
 }
 
@@ -210,6 +239,68 @@ fn what_cannot_be_sent_leaves_nothing() {
     let error = error.err().unwrap();
     assert_eq!(error.code, INTERNAL);
     assert!(!error.to_string().contains("private"));
+}
+
+/// Whoever sends on what they have got sends what they would if they had
+/// chosen the file on the phone, and the message keeps its own.
+#[test]
+fn what_a_message_has_goes_on_with_another_one() {
+    let mut phone = Phone::new();
+    // More than is read at a time. The photo still tells where it was taken.
+    let (photo, notes) = (photo(2000, 1500, 95), bytes(600_000));
+    let [his_photo, his_notes] = [&photo, &notes].map(|file| phone.has_file(file));
+    let lake = || an_image(true, Some("Lake.JPEG"));
+    let voice = || NewFile::Voice {
+        duration_ms: 1_500,
+        waveform: vec![1, 2, 3],
+    };
+    for (message, file, what, expected) in [
+        (&his_photo, &photo, lake(), lake()),
+        (&his_photo, &photo, other("Lake.JPEG"), lake()),
+        // Nothing says that this is a picture.
+        (&his_photo, &photo, other("Lake"), other("Lake")),
+        // Nor is everything one that says so.
+        (&his_notes, &notes, an_image(true, Some("a.png")), other("a.png")),
+        (&his_notes, &notes, an_image(true, None), other("")),
+        (&his_notes, &notes, other("a.png"), other("a.png")),
+        (&his_notes, &notes, other("a.pdf"), other("a.pdf")),
+        (&his_notes, &notes, voice(), voice()),
+    ] {
+        let expected = phone.takes_in(file, expected);
+        let taken_in = phone.try_take_again(message, what).unwrap();
+        assert!(phone.shows(&taken_in) == expected, "{}", expected.0);
+        assert!(phone.kept(message) == Some((FileRole::Document, file.clone())));
+    }
+}
+
+#[test]
+fn what_cannot_be_read_does_not_go_on() {
+    let mut phone = Phone::new();
+    for what in [an_image(true, None), other("a.jpg"), other("a.pdf")] {
+        let message = phone.has_file(&photo(400, 300, 80));
+        phone.archive.damage_file(&phone.file_of(&message).unwrap().id);
+        let error = phone.try_take_again(&message, what).err().unwrap();
+        assert_eq!(error.code, archive_codes::FILE_DAMAGED);
+        // It can come once more, from wherever it came.
+        assert!(phone.file_of(&message).is_none());
+    }
+
+    // There is nothing in it.
+    let mut empty = now(phone.archive.create_file(None)).unwrap();
+    now(empty.finish()).unwrap();
+    let message = phone.hears(json!({ "msgtype": "m.file", "body": "a" }));
+    let owner = FileOwner::Message {
+        conversation: phone.chat.clone(),
+        id: message.clone(),
+        role: FileRole::Document,
+    };
+    let id = empty.id().clone();
+    phone.commit(Mutation::PutFile { id, owner });
+    for what in [an_image(true, None), other("a.pdf")] {
+        let error = phone.try_take_again(&message, what).err().unwrap();
+        assert_eq!(error.code, codes::EMPTY);
+    }
+    assert_eq!(phone.left_over(), 0);
 }
 
 /// Whoever makes room on the phone does not lose what nobody else has yet.

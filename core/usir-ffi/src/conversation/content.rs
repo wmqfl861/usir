@@ -7,12 +7,13 @@
 use std::collections::BTreeSet;
 
 use serde_json::Value;
+use usir_media::{NewFile, VOICE_TYPE};
 use usir_types::UsirError;
 use usir_types::archive::{Doubt, MessageRecord, RecalledBy, Unreadable};
 
 use crate::api::conversation::{
-    self as c1, AttachmentInfo, AttachmentState, Mention, MentionTarget, MessageContent, NewContent, QuotedMessage,
-    UnprovenReason, UnreadableReason, UnvouchedReason,
+    self as c1, AttachmentInfo, AttachmentState, Mention, MentionTarget, MessageContent, QuotedMessage, UnprovenReason,
+    UnreadableReason, UnvouchedReason,
 };
 use crate::content::{file_name, is_image, is_voice, preview};
 
@@ -109,14 +110,34 @@ fn said(content: &Value) -> MessageContent {
     }
 }
 
+/// What somebody sends on of a message.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum Forwarded {
+    Text(String),
+    /// Its file, as this.
+    File(NewFile),
+}
+
 /// What `message` says, for another conversation: without whom it mentions
 /// and what it answers, which nobody knows there.
-pub(crate) fn to_forward(message: &MessageRecord) -> Result<NewContent, UsirError> {
-    let mentions = Vec::new();
+pub(super) fn to_forward(message: &MessageRecord) -> Result<Forwarded, UsirError> {
     match content(message) {
-        MessageContent::Text { text, .. } => Ok(NewContent::Text { text, mentions }),
-        MessageContent::Image { .. } | MessageContent::Voice { .. } | MessageContent::File { .. } => {
-            Err(UsirError::unsupported("files are not sent on yet"))
+        MessageContent::Text { text, .. } => Ok(Forwarded::Text(text)),
+        MessageContent::Image { file, .. } => {
+            let (original, name) = (true, file.name);
+            Ok(Forwarded::File(NewFile::Image { original, name }))
+        }
+        // Other phones may not play one of another kind.
+        MessageContent::Voice {
+            file,
+            duration_ms: Some(duration_ms),
+            waveform,
+        } if file.media_type.as_deref() == Some(VOICE_TYPE) => {
+            Ok(Forwarded::File(NewFile::Voice { duration_ms, waveform }))
+        }
+        MessageContent::Voice { file, .. } | MessageContent::File { file } => {
+            let name = file.name.unwrap_or_default();
+            Ok(Forwarded::File(NewFile::Other { name }))
         }
         MessageContent::Recalled { .. } => Err(UsirError::not_found("the message was taken back")),
         MessageContent::Unreadable { .. } | MessageContent::Unvouched { .. } | MessageContent::Unknown => {
@@ -326,17 +347,9 @@ mod tests {
             "org.usir.mentions": { "v": 1, "places": [{ "start": 0, "end": 4, "user_id": "@ada:s" }] },
             "m.relates_to": { "m.in_reply_to": { "event_id": "$1" } },
         })));
-        let expected = NewContent::Text {
-            text: "@Ada Hi".to_owned(),
-            mentions: Vec::new(),
-        };
-        assert_eq!(text.unwrap(), expected);
+        assert_eq!(text.unwrap(), Forwarded::Text("@Ada Hi".to_owned()));
 
         let refusal = |message: &MessageRecord| to_forward(message).unwrap_err().code;
-        for kind in ["m.image", "m.audio", "m.file"] {
-            let file = message(json!({ "msgtype": kind, "body": "a", "url": "mxc://s/a" }));
-            assert_eq!(refusal(&file), codes::UNSUPPORTED, "{kind}");
-        }
         let mut recalled = message(json!({ "msgtype": "m.text", "body": "Hi" }));
         recalled.recall(RecalledBy::Sender);
         assert_eq!(refusal(&recalled), codes::NOT_FOUND);
@@ -347,6 +360,54 @@ mod tests {
         }));
         for odd in [unvouched, message(json!({ "msgtype": "m.text" })), message(json!({}))] {
             assert_eq!(refusal(&odd), codes::INVALID_INPUT);
+        }
+    }
+
+    #[test]
+    fn a_file_goes_on_as_what_it_is() {
+        let other = |name: &str| NewFile::Other { name: name.to_owned() };
+        let voice = |kind: &str, info: Value| {
+            let audio = json!({ "waveform": [0, 1024, 512] });
+            let content = json!({
+                "msgtype": "m.audio",
+                "body": format!("voice.{kind}"),
+                "url": "mxc://s/a",
+                "info": info,
+                "org.matrix.msc1767.audio": audio,
+                "org.matrix.msc3245.voice": {},
+            });
+            message(content)
+        };
+        for (message, expected) in [
+            (
+                message(json!({ "msgtype": "m.image", "body": "camp.jpg", "url": "mxc://s/a" })),
+                NewFile::Image {
+                    original: true,
+                    name: Some("camp.jpg".to_owned()),
+                },
+            ),
+            (
+                voice("m4a", json!({ "mimetype": "audio/mp4", "duration": 1500 })),
+                NewFile::Voice {
+                    duration_ms: 1500,
+                    waveform: vec![0, 100, 50],
+                },
+            ),
+            // Nobody knows whether every phone plays these.
+            (
+                voice("ogg", json!({ "mimetype": "audio/ogg", "duration": 1500 })),
+                other("voice.ogg"),
+            ),
+            (voice("m4a", json!({ "mimetype": "audio/mp4" })), other("voice.m4a")),
+            (
+                message(
+                    json!({ "msgtype": "m.file", "body": "Read this", "filename": "plan.pdf", "url": "mxc://s/a" }),
+                ),
+                other("plan.pdf"),
+            ),
+            (message(json!({ "msgtype": "m.file", "url": "mxc://s/a" })), other("")),
+        ] {
+            assert_eq!(to_forward(&message).unwrap(), Forwarded::File(expected));
         }
     }
 
