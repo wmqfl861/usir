@@ -39,6 +39,9 @@ class FilesOnPhone extends NoSystemServices {
   /// the picker.
   Uint8List? picture;
 
+  /// The picture that the user has added to their photos last.
+  Uint8List? photo;
+
   /// Has the user keep a file [name] with [text] in it that comes from
   /// elsewhere.
   void keepText(String name, String text) =>
@@ -67,6 +70,27 @@ class FilesOnPhone extends NoSystemServices {
 
   @override
   Future<Uint8List?> pickPicture({required int limit}) async => picture;
+
+  @override
+  Future<ChosenPictures> pickPictures({required int most}) async =>
+      switch (picture) {
+        null => const ChosenPictures(),
+        final bytes => ChosenPictures(
+          pictures: [
+            ChosenPicture(
+              path: await writeFile(bytes),
+              bytes: bytes.length,
+              image: MemoryImage(bytes),
+            ),
+          ],
+        ),
+      };
+
+  @override
+  Future<bool> savePicture(String path, {required String name}) async {
+    photo = File(path).readAsBytesSync();
+    return true;
+  }
 
   @override
   Future<String> writeFile(Uint8List bytes) async {

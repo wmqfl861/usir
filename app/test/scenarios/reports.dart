@@ -38,18 +38,26 @@ Future<void> reportMessages(
 }
 
 /// Reports the community that is open to the operators [to], and ends up on
-/// the page about it.
+/// the page about it. [withPicture] has them get the only picture in its first
+/// channel, too, which the servers have as well.
 Future<void> reportCommunity(
   WidgetTester tester, {
   required ReportReason reason,
   required String comment,
   required List<OperatorKind> to,
+  bool withPicture = false,
 }) async {
   await _tap(tester, 'channels.profile');
   await pumpUntilFound(tester, _key('profile.members'));
   await _tapFurtherDown(tester, 'report.community');
   await _choose(tester, reason, to);
+  if (withPicture) {
+    await _tapFurtherDown(tester, 'report.messages');
+    await pickPicture(tester);
+    await _tap(tester, 'choose.done');
+  }
   await _send(tester, comment, to);
+  if (withPicture) await scrollTo(tester, find.text('1 条核对过了'));
   await _tapFurtherDown(tester, 'receipt.done');
   await pumpUntilFound(tester, _key('report.community'));
 }
