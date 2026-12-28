@@ -77,6 +77,7 @@ sudo bash install.sh --domain hs1.example.org
 | `--operator-email EMAIL` | 缺安全更新、有新的举报，磁盘快满、备份没有做成、证书没有续上，或者短信验证码发不出去时，服务器给这个地址发邮件，见“怎样知道有新版本”、“怎样知道有新的举报”、“磁盘、备份和证书”和“验证码发不出去”。装完先往那里寄一封试试。要有 `--smtp-host`。给空的值（`""`）就去掉 |
 | `--backup-daily HH:MM` | 每天这个钟点自动备份一次，按这台机器的时区，写到 `/opt/usir/backups`，见“备份”。默认不做。给空的值（`""`）就关掉 |
 | `--backup-keep N` | 自动备份留最新的几个，默认 7 |
+| `--backup-copy-url URL` 等 | 备份做好以后再存一份到云存储：`--backup-copy-key-id`、`--backup-copy-secret-file`，要改的话还有 `--backup-copy-keep`、`--backup-copy-region`，见“存到云存储”。默认不存。给空的值（`""`）就关掉 |
 | `--update-check no` | 不查有没有新版本。默认 `yes` |
 | `--directory-url URL` | 社群目录的地址。没有目录，就不能在 App 里搜索社群、把社群上架。不用给：默认就用 U社 官方的，它随 U社 正式上线，在那以前默认没有。要用别的才给，比如 `https://directory.example.org`；给空的值（`""`）就不用目录，以后升级也不会自己加回来。目录看到的只有这台服务器和搜索的字，不知道是谁在搜索；它有没有收下上架的社群、为什么没有收，在后台的“社群”页看 |
 | `--admin-from LIST` | 网页后台只让这些地址打开：IP 地址或者网段，用逗号分开，比如 `203.0.113.7,2001:db8:1::/48`，见“网页后台”。默认不限制。给空的值（`""`）就去掉 |
@@ -235,6 +236,7 @@ usir-admin login-guard remove @someone:example.org --note "当面核实"
 - 不保留 IP：先经入口代理发一批请求，每个转发用的头里都写着编造的客户端地址（`203.0.113.7`、`2001:db8::7`，文档专用的地址段）；然后看数据库和各容器的日志：Synapse 记下的客户端地址（`user_ips`、`devices`、`ui_auth_sessions_ips`）只有本机的，Synapse 自己的邮箱和手机号表是空的，登录、中继和私聊的表里没有地址、明文邮箱和手机号，日志里没有本机以外的地址、邮箱和手机号，编造的地址哪里都没有。找到的只报数目和位置，不打印内容。
 - 有没有新版本：和 GitHub 上最新的编号比（见“怎样知道有新版本”）。有新版本、查不到或者关掉了，都只提示一行“注意”。
 - 磁盘还剩多少，每个域名的证书哪天到期。磁盘快满了，或者证书该续的时候没有续上，都只提示“注意”，因为服务器现在还能用；没有续上的，再写出 Let's Encrypt 的回答和要看什么（见“磁盘、备份和证书”）。
+- 备份再存一份到云存储的：往那个桶里写一个很小的文件，看得到就再删掉，说出那里有几个备份、最新的是什么时候的。存不进去的只提示“注意”，写出原因（见“存到云存储”）。
 - 设置过的外部服务：Google 和 Apple 的签名公钥、社群目录、推送网关要发往的谷歌、苹果和各个推送服务，各问一次；邮件服务器登录一次，不发信，登录不了时写明是连不上还是密码不对；Synapse 经域名能不能连到自己的推送网关。不成的只提示一行“注意”，不算没通过：多半不是这台服务器的问题，对方恢复以后就好，和刚做的升级也没有关系。短信网关不查，因为要真的发一条短信才查得出，请用自己的号码注册一次试试。推送的密钥对不对也查不出，要真的往手机发一条才知道。
 
 还没有证书时先等它，最多一分四十秒。Let's Encrypt 没有签发的，说出它的回答和要看什么（见“装不上时怎么办”）。
@@ -249,7 +251,7 @@ usir-admin login-guard remove @someone:example.org --note "当面核实"
 | `/opt/usir/signed-release.json` | 装上的这一版核对过签名的发布清单（见“安装”）。从仓库直接装、没有清单时没有这个文件，升级会删掉上一版留下的。公开，本机用户都读得到 |
 | `/opt/usir/compose.yaml` | 六个容器的编排（`db`、`synapse`、`ingress`、`port443`、`turn`、`turn-stats`，装了推送网关的还有 `push`，装了社群目录的还有 `directory` 和 `directory-db`），在 `/opt/usir` 里可以直接用 `docker compose ps`、`logs`、`restart` |
 | `/opt/usir/config/` | 配置：配置基线、正式部署的共用配置、这台服务器自己的 `server.yaml`、日志、入口代理、443 端口的分流（`haproxy.cfg`、`haproxy.sh`）和数据库登录规则（`pg_hba.conf`）的配置。每次运行都会重写，要改请改安装选项 |
-| `/opt/usir/secrets/` | 密钥：数据库口令、模块的身份密钥、后台链接密钥和举报内容的密钥、中继的共享密钥、中继的统计和命令行的密码、Synapse 的两个密钥，设置过的话还有邮件服务器的密码、短信网关的令牌和给目录签断言的密钥，以及带密钥的中继和统计的配置（`turnserver.conf`、`turn-stats.conf`）；`secrets/push/` 是推送网关的密钥。每个文件只有用它的容器读得到。备份的密钥 `backup_key` 和它的公钥 `backup_recipient` 只有 root 读得到（见“备份的密钥”）。用 `--new-secrets` 换过密钥的，还有以前的签名公钥 `old_signing_keys` 和旧的备份密钥 `backup_key.old-<时间>` |
+| `/opt/usir/secrets/` | 密钥：数据库口令、模块的身份密钥、后台链接密钥和举报内容的密钥、中继的共享密钥、中继的统计和命令行的密码、Synapse 的两个密钥，设置过的话还有邮件服务器的密码、短信网关的令牌和给目录签断言的密钥，以及带密钥的中继和统计的配置（`turnserver.conf`、`turn-stats.conf`）；`secrets/push/` 是推送网关的密钥。每个文件只有用它的容器读得到。备份的密钥 `backup_key`、它的公钥 `backup_recipient`（见“备份的密钥”）和云存储的密钥 `backup_copy_secret`（见“存到云存储”）只有 root 读得到。用 `--new-secrets` 换过密钥的，还有以前的签名公钥 `old_signing_keys` 和旧的备份密钥 `backup_key.old-<时间>` |
 | `/opt/usir/data/` | 数据：数据库、Synapse 的文件和签名密钥、证书，装过社群目录的还有它的数据库（`directory-db/`），装过官网的还有它的页面（`site/www/`）和给过它的东西（`site/given/`） |
 | `/opt/usir/backups/` | `bin/backup` 默认把备份写在这里；`before-upgrade/` 里是升级前自动做的备份。只有 root 读得到 |
 | `/opt/usir/bin/` | `usir-admin`、`selfcheck`、`backup`、`logout-all`，官网用的 `publish-site`，以及装这台服务器用的那份 `install.sh`（存成 `upgrade`，`sudo usir-admin upgrade` 运行它，见“升级”）。`/usr/local/bin/usir-admin` 指向这里 |
@@ -339,12 +341,13 @@ usir-admin config set governance.report_emails=false
 | --- | --- |
 | 磁盘快满了：只剩不到 15%，而且不到 20 GB。只剩不到 5%、而且不到 5 GB 时，写的是“马上就满” | 看看是什么占了地方：`sudo du -xh --max-depth=2 /opt/usir \| sort -h \| tail`。`backups` 里是备份，复制到别的机器上以后，旧的可以删掉。`data/synapse` 里是上传的文件，`data/postgres` 里是消息：这两样多的，加大磁盘，或者在后台把存储额度改小、把保存期改短。剩不到 2 GB 时，用户已经打不开别的服务器上还没取过的图片和文件 |
 | 3 天没有用 `bin/backup` 做成备份。装好以后一次也没有做过的也算 | 运行一次 `sudo /opt/usir/bin/backup`，看它说什么。还没有每天自动做的，运行 `sudo usir-admin upgrade --backup-daily 03:30`，见下面的“备份” |
+| 备份照常在做，可是 3 天没有一个存到云存储。只看设过 `--backup-copy-url` 的，从设好那天算起 | 运行 `sudo /opt/usir/bin/backup --copy-check`，它会说出为什么存不进去，多半是密钥过期了，或者云存储欠费了。改好以后，下一次备份时把这几天的一起存过去，见“存到云存储” |
 | 证书没有续上：只剩不到六分之一的时间，Let's Encrypt 的 90 天里就是最后 15 天。平时还剩三分之一就续了。推送网关、社群目录和官网各有域名的，每一个都看 | 运行自检，它会说出 Let's Encrypt 为什么没有签发。多半是域名的 A 记录改了，或者防火墙没有放行 TCP 80 和 443。改好以后在 `/opt/usir` 里运行 `docker compose restart ingress`，入口代理马上再申请一次，断开不到一秒；不运行的话，它最久隔六小时才再试 |
 
-同一件事没有处理好的，每周再说一次。又出了别的，或者磁盘从“快满了”变成“马上就满”，不等一周，马上就说。邮件不加密，所以只写服务器名、磁盘还剩多少、上一次备份是哪天、哪个域名的证书哪天到期，也没有要你点开的链接。
+同一件事没有处理好的，每周再说一次。又出了别的，或者磁盘从“快满了”变成“马上就满”，不等一周，马上就说。邮件不加密，所以只写服务器名、磁盘还剩多少、上一次备份和上一次存到云存储是哪天、哪个域名的证书哪天到期，也没有要你点开的链接。
 
 ```sh
-usir-admin config set governance.backup_days=8           # 每周才做一次备份的
+usir-admin config set governance.backup_days=8           # 每周才做一次备份的，存到云存储也照这个天数
 usir-admin config set governance.backup_days=0           # 用别的办法备份的，比如云服务商的快照：不再提醒备份
 usir-admin config set governance.condition_emails=false  # 都不想收，概况页照样写着
 ```
@@ -429,16 +432,63 @@ sudo usir-admin upgrade --backup-daily 03:30
 
 - 钟点按这台机器的时区，`timedatectl` 看得到，`sudo timedatectl set-timezone Asia/Shanghai` 换成北京时间。备份写到 `/opt/usir/backups`，留最新的 7 个，`--backup-keep` 改成别的；自己运行 `bin/backup` 做的也在里面，一起算。`--backup-daily ""` 关掉。以后升级，或者从备份恢复到另一台机器上，都照旧做，不用再设。
 - 到了钟点由 systemd 去做（`usir-backup.timer`）。那时机器关着的，开机以后补做；没有做成的，隔半小时再试，一共试三次。上一次没有做成时自检会说，原因在 `sudo journalctl -u usir-backup` 里。
-- 每个备份的文件名和 SHA-256 记进 `/var/log/usir-backup.log`：日志留在服务器上，备份复制到别处之后用它对照（威胁模型 wp1-login 的 R17）。
+- 每个备份的文件名和 SHA-256 记进 `/var/log/usir-backup.log`：日志留在服务器上，备份存到别处之后用它对照（威胁模型 wp1-login 的 R17）。
 - 备份做成了，它在数据库里记下这一次的时间；几天没有新的，服务器就提醒你（见“磁盘、备份和证书”）。
 
-**备份留在这台服务器上，服务器坏了就和它一起没了**：请复制到另一台机器上，或者离线保存，用自己习惯的办法（`rsync`、`scp`、对象存储的命令行）。要每天直接写到别的磁盘上的（`--to`），不用 `--backup-daily`，自己写一个 `/etc/cron.d/usir-backup`，出错的原因由 cron 发给 root：
+**备份留在这台服务器上，服务器坏了就和它一起没了。** 最省事的是让它每次自己再存一份到云存储，见下面的“存到云存储”；也可以用自己习惯的办法（`rsync`、`scp`）复制到另一台机器上，或者离线保存。要每天直接写到别的磁盘上的（`--to`），不用 `--backup-daily`，自己写一个 `/etc/cron.d/usir-backup`，出错的原因由 cron 发给 root：
 
 ```sh
 30 3 * * * root /opt/usir/bin/backup --to /mnt/backup --keep 7 >>/var/log/usir-backup.log
 ```
 
 几个密钥丢了的后果，也是备份要包含它们的原因：`secrets/synapse/identity_key` 最重要，邮箱和手机号只以用它算出的散列保存，丢了它，用邮箱和手机号注册的账号就再也登录不了。`secrets/synapse/evidence_key` 加密保存核对过的举报内容（WP10 的治理部分，模块配置 `governance.evidence_key_path`），丢了它，以前的举报内容就打不开：脚本发现它不见了会停下，确实找不回来时从 `.env` 删掉 `USIR_EVIDENCE_KEY` 一行再运行，生成一个新的。这个密钥是后来加的，之前装的服务器升级时自动生成。中继的统计和命令行的三个密码（`secrets/turn_stats_coturn_password`、`secrets/synapse/turn_stats_password`、`secrets/synapse/turn_cli_password`）丢了没关系，下次运行时重新生成。
+
+#### 存到云存储
+
+写到 `/opt/usir/backups` 的备份，不管是每天自动做的还是自己运行的，做好以后可以自己再存一份到云存储里。先在一家云存储的服务商那里准备三样：
+
+1. **一个桶**（bucket），私有的，只放这些备份。最好不是出租这台服务器的那一家，至少换一个机房：账号或者机房出了事，备份还在。
+2. **桶的地址**，照 S3 接口的写法。这是亚马逊定的接口，各家多半都有，见下面的表；别家的在它的说明里找“兼容 S3”和 endpoint，把桶的名字加上去。
+3. **一把只管这个桶的密钥**：密钥的 ID（Access Key ID）和密钥本身（Secret Access Key），要能在桶里列出、写入和删除。
+
+`BUCKET` 换成桶的名字，`REGION` 换成桶所在的区域，比如 `eu-central-1`、`cn-hangzhou`，`ACCOUNT` 换成账号的 ID：
+
+| 服务商 | 桶的地址 |
+| --- | --- |
+| 亚马逊 S3 | `https://BUCKET.s3.REGION.amazonaws.com` |
+| Cloudflare R2 | `https://ACCOUNT.r2.cloudflarestorage.com/BUCKET` |
+| Backblaze B2 | `https://BUCKET.s3.REGION.backblazeb2.com` |
+| Hetzner | `https://BUCKET.REGION.your-objectstorage.com` |
+| 阿里云 OSS | `https://BUCKET.s3.oss-REGION.aliyuncs.com`。中国内地的桶，2025 年 3 月 20 日起新开通的账号从公网用不了这个地址（[阿里云的说明](https://www.alibabacloud.com/help/zh/oss/user-guide/access-buckets-via-custom-domain-names)）：服务器也在那里、又在同一个区域的，区域后面加上 `-internal`；别的绑定一个自己的域名，再加上 `--backup-copy-region <区域>` |
+| 腾讯云 COS | `https://BUCKET.cos.REGION.myqcloud.com`，桶的名字连后面的那串数字 |
+
+表照各家 2026 年 12 月的说明写，没有用真的账号试过。传备份的程序对着三种能自己架设的 S3 服务器试过：Garage、SeaweedFS、rclone。
+
+把密钥本身存成服务器上的一个文件，不写在命令行上，然后运行下面这条。第一次安装时也可以给这几个选项：
+
+```sh
+sudo usir-admin upgrade --backup-copy-url https://my-backups.s3.eu-central-1.amazonaws.com \
+  --backup-copy-key-id <密钥的 ID> --backup-copy-secret-file <存着密钥的文件>
+```
+
+自检当场往桶里写一个小文件，再删掉，存不进去会说出原因。改好以后用 `sudo /opt/usir/bin/backup --copy-check` 再试。
+
+- 存过去的就是那个加密的文件，备份的密钥不在里面，照旧要你另外存。云存储的服务商打不开它，看得到的是文件名（里面有服务器名和时间）、大小，和这台服务器的 IP 地址。
+- 那里只留最新的几个，和本机一样多，`--backup-copy-keep` 改成别的，更早的删掉。每一个都是整个备份：一个 50 GB、留 7 个的，那里占 350 GB。
+- 没有存成的，本机的备份照样算做好了，下一次备份时把缺的一起存过去。这时 `bin/backup` 的退出码是 3，不是 0。几天都没有存成，服务器会提醒你（见“磁盘、备份和证书”）。
+- 换密钥、换地址，再运行一次 `upgrade`，只给要改的；换了密钥的 ID，密钥也要一起给。`--backup-copy-url ""` 关掉，已经存过去的还在那里，不要了自己去删。
+- 从备份恢复以后，新的机器接着往那里存，不用再设。
+
+**进了这台服务器的人也拿得到这把密钥。** 要让他删不掉、也改不了那里的备份，在云存储那边打开下面两样中的一样：
+
+- 版本控制（versioning），并且这把密钥没有删除旧版本和改桶的设置的权限。从服务器这边删掉、盖掉的，还找得回来。Cloudflare R2 没有版本控制，Hetzner 的密钥默认连旧的版本也删得掉，这两家用下面一样。
+- 锁定（object lock、bucket lock、保留策略）14 天：这些天里谁也删不掉、改不了。分“合规”（compliance）和“治理”（governance）两种的，选合规：治理的，有权限就能提前解开。Hetzner 要在建桶的时候打开。
+
+只要桶里留着旧的版本，就再加一条规则，让它们过 14 天自动删掉。`bin/backup` 去删较早的备份，在那里只是盖上一个删除标记，原来的那个版本还在，也一直收费。打开了版本控制就是这样，亚马逊和 Hetzner 的锁定也是，Backblaze B2 的桶本来就是。Cloudflare R2 的锁定没有旧的版本：锁着的删不掉，`bin/backup` 过了这些天再删。多留的这几天，都要算在你答应用户的“备份最多留几天”里。
+
+不给密钥删除的权限也行，那样要在云存储那边设一条规则，把几天以前的自动删掉。版本控制还是要打开，因为能写入的密钥就能盖掉以前的。
+
+要用那里的备份时，见下面的“从备份恢复”。
 
 #### 备份的密钥
 
@@ -452,7 +502,7 @@ sudo usir-admin upgrade --backup-daily 03:30
 
 ### 从备份恢复
 
-在一台新机器上（服务器坏了、换机器），或者在原来的机器上回到某个备份。要准备：备份文件、备份的密钥，域名的 A 记录指向这台机器（见“需要准备的”），装了推送网关、社群目录或者官网的，它们的域名也一样。先照“安装”一节下载 `install.sh`，然后：
+在一台新机器上（服务器坏了、换机器），或者在原来的机器上回到某个备份。要准备：备份文件、备份的密钥，域名的 A 记录指向这台机器（见“需要准备的”），装了推送网关、社群目录或者官网的，它们的域名也一样。备份在云存储里的，从它的网页上下载；太大的，在那里生成一个临时的下载链接，在新机器上运行 `curl -fo <备份的文件名> '<链接>'`。先照“安装”一节下载 `install.sh`，然后：
 
 ```sh
 sudo bash install.sh --restore usir-backup-hs1.example.org-20261219T033000Z.tar.age --backup-key backup_key
@@ -495,7 +545,7 @@ sudo bash install.sh --restore usir-backup-hs1.example.org-20261219T033000Z.tar.
 
 备份之后在后台做过的别的事也都没有了，治理日志里也看不到，要再做一次：暂停的账号又能发言，屏蔽的服务器又连得上，隔离和删除的文件又打得开，撤下的公告又出现，改过的数值又是原来的。
 
-设过每天自动备份的（`--backup-daily`），恢复以后接着每天做，在另一台机器上也一样。自己写的 `/etc/cron.d/usir-backup` 不在备份里，要在新机器上再写一次。三天没有做新的备份，服务器会提醒（见“磁盘、备份和证书”）。
+设过每天自动备份的（`--backup-daily`），恢复以后接着每天做，在另一台机器上也一样；再存一份到云存储的（`--backup-copy-url`），也接着存。自己写的 `/etc/cron.d/usir-backup` 不在备份里，要在新机器上再写一次。原来的服务器还在用，只是在别处试一试恢复的，在恢复的命令后面加上 `--backup-daily "" --backup-copy-url ""`：两台往同一个桶里存，会把对方的当成旧的删掉。三天没有做新的备份，服务器会提醒（见“磁盘、备份和证书”）。
 
 用虚拟机的快照让整台机器回到从前，上面六件事都没有做，这些问题就都会有。请用备份恢复。
 
@@ -550,7 +600,7 @@ Synapse 自己的 `macaroon_secret_key` 和 `form_secret` 也一起换掉，这�
 | --- | --- | --- |
 | `identity_key` | 邮箱和手机号只存着用它算出的散列，换了它，用邮箱和手机号注册的人谁也登录不了 | 同时拿到它和数据库的人，能很快试出每个账号的手机号，试出猜得到的邮箱，也能慢慢试登录保护口令。请设了口令的人换一个，别处用了同一个口令的也要换 |
 | `evidence_key` | 换了它，以前的举报内容就打不开了 | 同时拿到它和数据库的人读得到这些内容 |
-| 邮件服务器的密码、短信网关的令牌、苹果推送的密钥 | 是别家发的 | 在那家作废，再用 `--smtp-password-file`、`--sms-token-file`、`--push-apns-key-file` 给新的 |
+| 邮件服务器的密码、短信网关的令牌、苹果推送的密钥、云存储的密钥 | 是别家发的 | 在那家作废，再用 `--smtp-password-file`、`--sms-token-file`、`--push-apns-key-file`、`--backup-copy-secret-file`（连同 `--backup-copy-key-id`）给新的 |
 | 数据库口令 | 数据库只在本机开放，在别处用不上 | 不用管 |
 | 推送网关自己的密钥（`vapid_private_key.pem`） | 换了它，用 UnifiedPush 的手机要等 App 更新才收得到推送 | 不用管，只能用来发没有内容的提醒 |
 
@@ -752,4 +802,3 @@ sudo usir-admin upgrade --push-domain push.example.org \
 - 推送网关的真实测试。脚本能装它（见“推送网关”），用编造的苹果密钥和一个假的推送服务测过；苹果的通道要等苹果开发者账号到位，用真机再测；谷歌那一路是网页推送（ADR 0027），也要用真机测。
 - 经 TLS 连中继。中继的 443 端口不带 TLS，内容本来就是端到端加密的；有的防火墙会查 443 端口上是不是 TLS，过不去的话要加上，等“从中国大陆连接”那项验证的结果。
 - 没有试过的环境：中国大陆的服务器。
-- 把备份复制到别处：`bin/backup` 只写到这台机器上的目录，复制到另一台机器由运营者安排（见“备份”）。
