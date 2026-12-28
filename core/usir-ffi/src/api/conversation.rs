@@ -1092,6 +1092,12 @@ impl Conversation {
     /// [`AttachmentInfo::state`] says about the image itself. While nobody
     /// can be reached this waits; it fails when the image does not come even
     /// so.
+    ///
+    /// If an image came without one, this phone makes it as soon as the image
+    /// itself is here. One of 3 MB at most comes for that by itself. For a
+    /// larger one, and for one that does not say how large it is, this fails
+    /// with `USIR_CLIENT_UNSUPPORTED` until then, and for good when the phone
+    /// cannot unpack it.
     pub async fn thumbnail(&self, message_id: String) -> Result<Vec<u8>, UsirError> {
         self.files().thumbnail(message_id).await
     }

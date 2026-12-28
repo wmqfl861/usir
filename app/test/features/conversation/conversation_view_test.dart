@@ -24,6 +24,7 @@ import 'package:usir_app/features/conversation/anchored_list.dart';
 import 'package:usir_app/features/conversation/conversation_view.dart';
 import 'package:usir_app/features/conversation/image_page.dart';
 import 'package:usir_app/features/conversation/l10n/conversation_localizations.dart';
+import 'package:usir_app/features/conversation/message_files.dart';
 import 'package:usir_app/features/conversation/message_row.dart';
 import 'package:usir_app/shell/navigation.dart';
 
@@ -1814,6 +1815,46 @@ void main() {
     });
     await tester.pump();
     expect(key('message.imageOpen'), findsOneWidget);
+  });
+
+  testWidgets('an image has a preview once all of it is here', (tester) async {
+    MessageContent image(AttachmentState state) => MessageContent.image(
+      file: AttachmentInfo(state: state),
+      width: 400,
+      height: 300,
+    );
+    var asked = 0;
+    final conversation = _conversation(
+      [
+        item(
+          incoming('image', '', content: image(const AttachmentState.remote())),
+        ),
+      ],
+      id: 'bare',
+      fetch: () async {
+        if (++asked == 1) throw MockErrors.unsupported;
+      },
+    )..thumbnailBytes['image'] = demoPicture;
+    void becomes(AttachmentState state) => conversation.changeMessage(
+      'image',
+      (message) => message.copy(content: image(state)),
+    );
+    await pumpPage(tester, conversationPage(conversation));
+    expect(key('message.imageOpen'), findsOneWidget);
+    expect(find.textContaining('没有预览'), findsOneWidget);
+    // While the wheel turns, nothing stands behind it.
+    becomes(const AttachmentState.transferring());
+    await settle(tester);
+    expect(find.byType(TransferWheel), findsOneWidget);
+    expect(find.textContaining('没有预览'), findsNothing);
+    expect(key('message.image'), findsOneWidget);
+    expect(asked, 1);
+
+    becomes(const AttachmentState.local());
+    await tester.pump();
+    await loadImages(tester);
+    expect(key('message.image'), findsOneWidget);
+    expect(asked, 2);
   });
 
   testWidgets('an image that the user is back at is asked for again', (
