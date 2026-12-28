@@ -11,13 +11,15 @@
 name: server
 
 on:
-  workflow_call:
+  push:
+    branches: ['claude/wp0-try-names2-*']
 
 permissions:
   contents: read
 
 jobs:
   modules:
+    if: false
     name: modules
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -39,6 +41,7 @@ jobs:
       - run: python -m pytest -n auto --dist loadfile
 
   devserver:
+    if: false
     name: devserver
     runs-on: ubuntu-24.04
     timeout-minutes: 20

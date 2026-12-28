@@ -745,7 +745,7 @@ sudo usir-admin upgrade --push-domain push.example.org \
 | 选项 | 说明 |
 | --- | --- |
 | `--push-domain NAME` | 推送网关的域名，和服务器名不同。每个 App 里都写着它，定了就不要再改。给空的值（`""`）就去掉推送网关，苹果的密钥一起删掉 |
-| `--push-app-id ID` | App 的标识（Android 的 application ID，也是 iOS 的 bundle ID），默认 `org.usir.app`。谷歌那一路（`.android`）和 UnifiedPush 一样用网关的 VAPID 密钥发网页推送，不要 Firebase（ADR 0027），没有单独的选项 |
+| `--push-app-id ID` | App 的标识（Android 的 application ID，也是 iOS 的 bundle ID），默认 `example.official.app`。谷歌那一路（`.android`）和 UnifiedPush 一样用网关的 VAPID 密钥发网页推送，不要 Firebase（ADR 0027），没有单独的选项 |
 | `--push-apns-key-file F`、`--push-apns-key-id ID`、`--push-apns-team-id ID` | 苹果推送的密钥：在苹果开发者网站“Certificates, Identifiers & Profiles → Keys”里建一个开了 APNs 的密钥，下载 `.p8` 文件（只能下载一次），连同 Key ID 和 Team ID 一起给。给空的文件名就去掉 |
 | `--push-endpoints LIST` | UnifiedPush 只往这些推送服务发：主机名，用逗号分开，可以带端口，`*.example.org` 是它的子域名。默认是四家公开的：`updates.push.services.mozilla.com`、`fcm.googleapis.com`、`ntfy.sh`、`up.conversations.im`。这个名单不能是空的：收到的请求里写着往哪里发，不限制的话谁都能让网关去连任何地方 |
 | `--push-contact EMAIL` | 推送服务找网关的运营者用的邮箱，会随每条 UnifiedPush 推送发给它们，默认 `postmaster@<服务器名>` |
