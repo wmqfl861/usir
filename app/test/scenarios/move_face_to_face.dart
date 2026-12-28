@@ -68,7 +68,7 @@ Future<void> moveFaceToFace(WidgetTester tester, TwoPhones phones) async {
 
   await phones.useFirst();
   await pumpUntilFound(tester, find.byKey(const Key('banner.readOnly')));
-  expect(find.byKey(const Key('newPhone.strip')), findsNothing);
+  await pumpUntilGone(tester, find.byKey(const Key('newPhone.strip')));
 
   await phones.useOther();
   expect(await seeOwnCode(tester), ownCode);
