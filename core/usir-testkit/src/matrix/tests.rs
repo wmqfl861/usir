@@ -1235,6 +1235,7 @@ fn a_suspended_account_reads_and_leaves() {
         block_on(alice.matrix.ban(&room, &bob.user_id, None)),
         block_on(alice.matrix.unban(&room, &bob.user_id, None)),
         block_on(alice.matrix.set_global_name(Some("a"))),
+        block_on(alice.matrix.set_global_avatar(None)),
         block_on(alice.matrix.set_profile_field("org.usir.test", Some(json!("a")))),
         block_on(alice.matrix.nudge(&room)),
     ];

@@ -13,7 +13,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 import 'task.dart';
 
-// These functions are ignored because they are not marked as `pub`: `new`, `not_yet`
+// These functions are ignored because they are not marked as `pub`: `new`
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<SettingsApi>>
 abstract class SettingsApi implements RustOpaqueInterface {
@@ -68,10 +68,16 @@ abstract class SettingsApi implements RustOpaqueInterface {
   Future<void> setAppLock({required bool value});
 
   /// Sets the account's picture from the image file `path`, which the app
-  /// has cut to a square; `None` takes it away. The core library scales it
+  /// has cut to a square; `None` takes it away. Communities in which the
+  /// user has another picture keep that one. The core library scales it
   /// down and drops everything else that the file says, such as where it
-  /// was taken. `path` as in [`crate::api::backup`]. Fails with
-  /// `USIR_SETTINGS_PICTURE_UNSUPPORTED`.
+  /// was taken. `path` as in [`crate::api::backup`]; the app may delete the
+  /// file after this. Returns once the account's server has the picture,
+  /// and fails when it does not get there; from then on it is as with a
+  /// name ([`Self::set_name`]). Only when the server cannot be reached for a
+  /// day right after that, the picture that others see comes back, too.
+  /// Fails with `USIR_SETTINGS_PICTURE_UNSUPPORTED`, and with
+  /// `USIR_MEDIA_QUOTA_EXCEEDED` when the server has no room for it.
   Future<void> setAvatar({String? path});
 
   /// Sets [`Settings::hide_ip`]. The app says next to it what it means: a

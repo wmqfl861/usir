@@ -74,8 +74,8 @@ use usir_types::matrix::{
 };
 use usir_types::push::PushRuleKind;
 use usir_types::{
-    CryptoGateway, DeviceId, ErrorKind, EventId, MasterKey, MatrixGateway, PushRules, Pushers, RoomId, RoomKeyId,
-    SecretBytes, Timestamp, UserId, UsirError,
+    CryptoGateway, DeviceId, ErrorKind, EventId, MasterKey, MatrixGateway, MediaUri, PushRules, Pushers, RoomId,
+    RoomKeyId, SecretBytes, Timestamp, UserId, UsirError,
 };
 
 mod backup_file;
@@ -400,8 +400,10 @@ macro_rules! matrix_conformance_tests {
             room_state_lists_every_state_event,
             devices_keep_the_state_events_of_their_rooms,
             everybody_reads_the_name_of_an_account,
+            everybody_reads_the_picture_of_an_account,
             accounts_show_as_they_like_in_each_room,
             a_new_global_name_covers_the_ones_set_in_rooms,
+            a_new_global_picture_covers_what_is_set_in_rooms,
             accounts_outside_a_room_set_nothing_there,
             profile_fields_are_public,
             profile_fields_have_limits,
@@ -2757,6 +2759,29 @@ pub async fn everybody_reads_the_name_of_an_account(harness: &dyn MatrixHarness)
     again.expect("without a name already");
 }
 
+/// The same with a picture, wherever that is.
+pub async fn everybody_reads_the_picture_of_an_account(harness: &dyn MatrixHarness) {
+    let alice = harness.new_account().await;
+    let bob = harness.new_account().await;
+    let picture = async || {
+        let picture = bob.matrix.profile_field(&alice.user_id, "avatar_url").await;
+        picture.expect("read the picture")
+    };
+
+    assert_eq!(picture().await, None);
+    for taken in ["mxc://usir.test/worm", "mxc://usir.test/moon"] {
+        let uri = MediaUri::parse(taken).expect("an address");
+        let set = alice.matrix.set_global_avatar(Some(&uri)).await;
+        set.expect("take another picture");
+        assert_eq!(picture().await, Some(json!(taken)));
+    }
+    for _ in 0..2 {
+        let put_down = alice.matrix.set_global_avatar(None).await;
+        put_down.expect("put the picture down");
+        assert_eq!(picture().await, None);
+    }
+}
+
 /// An account shows in each room as it likes, also in one that it came into
 /// by a restricted join rule. What it does not set there is what its global
 /// profile says, and the same again makes no new event.
@@ -2861,6 +2886,40 @@ pub async fn a_new_global_name_covers_the_ones_set_in_rooms(harness: &dyn Matrix
         let shown = own_look(&alice, room, &alice.user_id).await;
         assert_eq!(shown.content["displayname"], name);
     }
+}
+
+/// The same with another picture, which covers the name set in a room, too:
+/// the server writes the whole profile there.
+pub async fn a_new_global_picture_covers_what_is_set_in_rooms(harness: &dyn MatrixHarness) {
+    let alice = harness.new_account().await;
+    take_name(&alice, "爱丽丝").await;
+    let room = plain_room(&alice, Vec::new()).await;
+    let until_shown = async |name: &str, picture: Option<&str>| {
+        let content = match picture {
+            Some(picture) => json!({ "membership": "join", "displayname": name, "avatar_url": picture }),
+            None => json!({ "membership": "join", "displayname": name }),
+        };
+        sync_until(harness, &alice, "how the account shows", |item| {
+            member_event(item, &room, &alice.user_id, "join").filter(|event| event.content == content)
+        })
+        .await;
+    };
+    until_shown("爱丽丝", None).await;
+    let there = RoomProfile {
+        displayname: Some("书虫".to_owned()),
+        avatar_url: Some("mxc://usir.test/worm".to_owned()),
+    };
+    let set = alice.matrix.set_own_room_profile(&room, &there).await;
+    set.expect("another name and picture in the room");
+    until_shown("书虫", Some("mxc://usir.test/worm")).await;
+
+    let picture = MediaUri::parse("mxc://usir.test/moon").expect("an address");
+    let set = alice.matrix.set_global_avatar(Some(&picture)).await;
+    set.expect("take a picture");
+    until_shown("爱丽丝", Some("mxc://usir.test/moon")).await;
+    let set = alice.matrix.set_global_avatar(None).await;
+    set.expect("put the picture down");
+    until_shown("爱丽丝", None).await;
 }
 
 /// Setting a name in a room lets nobody in, though the member event with it

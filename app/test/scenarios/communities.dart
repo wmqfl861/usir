@@ -2,21 +2,24 @@
 
 // How people meet in a community, one step of one of them at a time: make it,
 // hand on its link or put it into the public directory, join or apply from
-// there, let somebody in, invite somebody, find out why the operator deletes a
-// message there or closes it. Run against the mock core (test/) and on real
-// servers (integration_test/).
+// there, let somebody in, invite somebody, give it a picture, share a file in
+// it, find out why the operator deletes a message there or closes it. Run
+// against the mock core (test/) and on real servers (integration_test/).
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:usir_app/core_api/generated/api/community.dart';
 import 'package:usir_app/core_api/generated/api/reports.dart';
+import 'package:usir_app/features/communities/community_row.dart';
 import 'package:usir_app/features/communities/deletion_page.dart';
+import 'package:usir_app/features/communities/file_row.dart';
 import 'package:usir_app/features/community_admin/closing_page.dart';
 import 'package:usir_app/features/directory/card_row.dart';
 import 'package:usir_app/features/directory/categories.dart';
 import 'package:usir_app/features/reports/report_texts.dart';
 
 import '../support/core_harness.dart';
+import '../support/pictures.dart';
 
 /// Makes a community that people get into by [mode], from the tabs on, and
 /// ends up in it.
@@ -209,6 +212,59 @@ Future<void> findMember(WidgetTester tester, {required String nickname}) async {
   await pumpUntilFound(tester, find.text(nickname));
   await _backToChannels(tester);
 }
+
+/// Has the community that is open, whose owner is the user, show the picture
+/// that they choose on their phone.
+Future<void> changeCommunityPicture(WidgetTester tester) async {
+  await _tap(tester, 'channels.profile');
+  await _tap(tester, 'profile.manage');
+  await _tapFurtherDown(tester, 'manage.profile', on: '收到的举报');
+  await _tap(tester, 'picture.change');
+  await _tap(tester, 'picture.use');
+  await pumpUntilFound(tester, find.text('头像换好了'));
+  await _backToChannels(tester);
+}
+
+/// Finds the community [name] in the list, from the tabs on, with a picture
+/// that has this [color] in its middle.
+Future<void> findCommunityPicture(
+  WidgetTester tester, {
+  required String name,
+  required Color color,
+}) async {
+  await _tap(tester, 'tab.communities');
+  final row = find.widgetWithText(CommunityRow, name);
+  await seePicture(tester, on: row, color: color);
+}
+
+/// Uploads the file [name], which the user chooses on their phone, to the
+/// group files of the community that is open, and waits until it is there.
+Future<void> uploadGroupFile(
+  WidgetTester tester, {
+  required String name,
+}) async {
+  await _tap(tester, 'channel.files');
+  await _tap(tester, 'files.upload');
+  // What is still on its way can only be stopped.
+  await pumpUntilFound(tester, _ofGroupFile(name, 'file.open'));
+}
+
+/// Downloads [name] from the group files of the community that is open, and
+/// keeps a copy of it on the phone.
+Future<void> keepGroupFile(WidgetTester tester, {required String name}) async {
+  await _tap(tester, 'channel.files');
+  await tapWhenFound(tester, _ofGroupFile(name, 'file.download'));
+  await pumpUntilFound(tester, _ofGroupFile(name, 'file.open'));
+  await tapWhenFound(tester, find.text(name));
+  await tapWhenFound(tester, find.text('另存到手机'));
+  await pumpUntilFound(tester, find.text('已经另存到手机'));
+}
+
+/// The button [key] beside the group file [name].
+Finder _ofGroupFile(String name, String key) => find.descendant(
+  of: find.widgetWithText(FileRow, name),
+  matching: find.byKey(Key(key)),
+);
 
 /// Reads why the operator of its server deleted the only message of the user in
 /// the channel that is open: for [reason], with the words [message]. Goes back

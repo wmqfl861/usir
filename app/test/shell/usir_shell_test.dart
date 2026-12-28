@@ -36,6 +36,7 @@ import '../support/core_harness.dart';
 import '../support/fake_system.dart';
 import '../support/mock_browser.dart';
 import '../support/phone_screen.dart';
+import '../support/pictures.dart';
 import '../support/second_phone.dart';
 
 /// Runs [scenario] as on the emulators, where it runs as well: with the ways of
@@ -65,14 +66,22 @@ void main() {
   });
 
   _onPhones('signs up, uses the app and logs out', (tester) async {
+    final core = MockUsirApp();
+    final system = FakeSystem(core);
     Future<String> code() async => MockCodeCheck.code;
     await emailSignUp(
       tester,
-      MockUsirApp(),
+      core,
       address: 'me@example.org',
       code: code,
+      system: system,
     );
     await seeOwnAccount(tester);
+    const green = Color(0xff3d7a4f);
+    final picture = await plainPicture(tester, green);
+    system.picture = picture;
+    core.pictures['mxc://usir.test/avatar1'] = picture;
+    await takePicture(tester, color: green);
     await changeSettings(tester);
     await changeLoginPassphrase(tester, code: code);
     await logOutAndDelete(tester);

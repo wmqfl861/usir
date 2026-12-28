@@ -151,10 +151,12 @@ pub const RECORD_KINDS: &[RecordKind] = &[
     record("media", "shown/", false),
     record("media", "unused/", false),
     // The account's server (WP3), what its operator has done to the account
-    // (WP10), and how the account shows there (WP7).
+    // (WP10), how the account shows there (WP7), and which files the server
+    // keeps for that until the app gives them up (WP6).
     record("server", "info", false),
     record("server", "suspension", false),
     record("profile", "own", false),
+    record("profile", "picture/", true),
     // What the user does not want to hear of (WP9). The server has it.
     record("notices", "quiet/", false),
 ];

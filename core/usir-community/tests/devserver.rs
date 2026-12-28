@@ -1112,15 +1112,8 @@ impl Device {
     /// The account takes another name in its global profile. Its server
     /// writes it into every room the account is in.
     async fn takes_global_name(&self, name: &str) {
-        self.takes_global(NAME, name).await;
-    }
-
-    /// The same with any `field` of the profile.
-    async fn takes_global(&self, field: &str, value: &str) {
-        let token = self.matrix.session().expect("logged in").access_token;
-        let path = format!("/_matrix/client/v3/profile/{}/{field}", encode(self.id.as_str()));
-        let set = self.server.put_json(&path, &token, &json!({ field: value })).await;
-        set.expect("set the global profile");
+        let set = self.matrix.set_global_name(Some(name)).await;
+        set.expect("set the global name");
     }
 
     /// The `field` of `user` in `room` on this device's server, and what that
@@ -1354,7 +1347,8 @@ fn a_picture_is_kept_for_as_long_as_it_shows() {
             assert_eq!(owner.loads(&first).await.expect("the picture"), b"first");
 
             let global = far.uploads(MediaUse::Profile, b"global").await;
-            far.takes_global(PICTURE, global.uri.as_str()).await;
+            let set = far.matrix.set_global_avatar(Some(&global.uri)).await;
+            set.expect("set the global picture");
             shows(&far, &first, Some(&global)).await;
 
             let second = upload(b"second").await;

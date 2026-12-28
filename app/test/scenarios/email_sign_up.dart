@@ -7,6 +7,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:usir_app/core_api/generated/api/app.dart';
+import 'package:usir_app/shell/system_services.dart';
 
 import '../support/core_harness.dart';
 import 'first_start.dart';
@@ -14,15 +15,17 @@ import 'new_account.dart';
 
 /// Signs up with [address] on [server], or on the official one, with
 /// [core], which has no account yet; [code] gets the code from the message.
-/// Then starts using the account ([startUsing]).
+/// Then starts using the account ([startUsing]). The phone does [system] for
+/// the app.
 Future<void> emailSignUp(
   WidgetTester tester,
   UsirApp core, {
   String? server,
   required String address,
   required Future<String> Function() code,
+  SystemServices system = const NoSystemServices(),
 }) async {
-  await firstStart(tester, core);
+  await firstStart(tester, core, system: system);
   if (server != null) await chooseServer(tester, server);
   await goOnWithEmail(tester, address: address, code: code);
   await startUsing(tester);

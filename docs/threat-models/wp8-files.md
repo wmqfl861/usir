@@ -54,7 +54,7 @@
 | T3 | 用颜色描述（ICC）带出文字，例如校准屏幕的人和时间 | A、C | 没有它颜色就不对，所以留着；只认像样的，截到它自己写的长度。剩下的见 R1 | `a_jpeg_says_what_its_colors_mean`、`a_picture_keeps_what_its_colors_mean` |
 | T4 | 透明的地方留着原来的颜色：看上去擦掉了，其实还在 | C | 压缩的，全透明的地方没有颜色。没有压缩的见 R9 | `what_is_clear_leaves_no_trace` |
 | T5 | 读不懂的图片和别的文件（视频、文档）带着位置出去，用户以为去掉了 | A、C | 核心库读不懂就不发，答 `USIR_CLIENT_INVALID_INPUT`；App 写明去不掉，用户同意才照原样发。剩下的见 R2 | `what_is_no_picture_is_refused`；`app/test/features/conversation/attachments_test.dart`（“says when nobody can take out where it was taken”、“that is no picture after all asks once more”） |
-| T6 | 做坏的图片，让解码的库越界、崩溃 | B | 要发的图片由核心库解开：五个库都是纯 Rust 写的，自己没有 `unsafe`，崩溃也只当成这张解不开。收到的核心库不解开，只看开头写的宽和高，再交给 Flutter。剩下的见 R3 | `what_cannot_be_unpacked_goes_as_it_is`、`a_broken_picture_is_not_unpacked`、`a_broken_file_gives_nothing_or_a_picture`、`a_broken_file_is_no_trap` |
+| T6 | 做坏的图片，让解码的库越界、崩溃 | B | 要发的图片由核心库解开：五个库都是纯 Rust 写的，自己没有 `unsafe`，崩溃也只当成这张解不开。收到的核心库不解开，只看开头写的宽和高，再交给 Flutter；头像例外，见 T20。剩下的见 R3 | `what_cannot_be_unpacked_goes_as_it_is`、`a_broken_picture_is_not_unpacked`、`a_broken_file_gives_nothing_or_a_picture`、`a_broken_file_is_no_trap` |
 | T7 | 很小的文件，解开以后占满内存，或者半天解不完 | B | 解开之前先看文件自己写的宽和高，不看消息里写的：收到的超过 1.1 亿像素的不解；要发的，解开要用的内存最多 256 MB，最多 2.2 亿像素，每条边最多一百万像素。会动的算所有画面合起来的大小；JPEG 最多 100 遍，一张图最多十几万段 | `a_picture_that_is_too_large_is_not_unpacked`、`the_app_shows_only_so_much`、`the_app_shows_what_fits_into_the_memory`、`frames_count_beyond_the_picture`、`a_jpeg_has_one_picture_that_programs_can_read`、`a_picture_has_only_so_many_parts` |
 | T8 | 服务器看加密的文件 | A | 每个文件一把随机的 AES-256 密钥，只写在加密的消息里。密钥和起始值在上传之前就和地址一起记进存档，同一对只用来加密同一份内容、放在同一个地址；存档里写完的文件不能再改 | `only_those_who_get_the_message_read_its_files`、`what_broke_off_goes_again_to_the_same_place`、`a_file_that_has_waited_for_long_goes_anew`、`core/usir-matrix/tests/files.rs::the_sdk_can_read_what_this_app_encrypts` |
 | T9 | 换掉、改动、截短一个加密的文件 | A | 消息里有密文的 SHA-256，全部收完、对过才算这条消息的文件，在那之前谁也看不到；多出来的一个字节也不收 | `an_encrypted_file_is_kept_only_as_it_was_sent`、`another_file_is_not_the_right_one`、`nobody_gets_more_than_the_message_says` |
@@ -68,6 +68,7 @@
 | T17 | 交给别的 App 的副本留在手机上 | D | 副本写在 App 自己的缓存目录里，写完整了才有，用完或者没有交成马上删 | `core/usir-core/src/files.rs::a_file_is_written_whole_or_not_at_all`；`app/test/features/conversation/outside_test.dart` |
 | T18 | 撤回以后文件还在 | A、D | 消息撤回、删除，存档在同一次提交里删掉它的文件，正在来的也停下。服务器上的跟着事件走：确认时说过是哪个事件，那个事件撤回了，服务器就删；没有发出去过的，和还没有说是哪个事件就撤回了的，发送人的手机请服务器放掉 | `a_message_that_goes_takes_its_file_along`、`a_message_that_goes_stops_its_file`、`a_message_that_never_went_out_takes_its_files_along`、`the_files_of_a_deleted_event_go`、`a_file_stays_once_its_message_is_out`；频道的队列里 `core/usir-core/src/channels/tests/sending/files.rs::what_is_taken_back_does_not_go` |
 | T19 | 日志里出现地址、名字和密钥 | D | 装密钥的类型印不出内容，错误里只有原因 | `a_secret_stays_out_of_the_logs` |
+| T20 | 用头像拖垮别人的手机：几十 MB 的、会动的、解开要占满内存的、让解码的库崩溃的。头像不用谁点，一翻成员列表就自己来 | B | 每张最多收 10 MB，同时最多四张，等着的最多 60 张。大的和会动的由核心库解开、缩小，一次一张，内存和崩溃照 T6、T7 管；交给 Flutter 和留在手机上的，只有长边不超过 512 像素、不会动的一张。留着的合起来最多 50 MB。用不了的，五分钟里不再取 | `any_other_picture_is_made_smaller`、`what_is_no_picture_is_not_there`、`what_the_user_looks_at_now_is_first`、`the_oldest_copies_make_way`（`core/usir-media/tests/files/copies.rs`） |
 
 ## 接受的剩余风险
 

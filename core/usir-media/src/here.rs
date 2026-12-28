@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! The files of messages that are on this phone, whole.
+//! The files of messages and the copies of pictures that are on this phone,
+//! whole.
 
 use std::collections::HashSet;
 
 use usir_types::archive::{Archive, FileOwner, FileRecord, FileRole, Mutation, codes};
 use usir_types::content::MAX_SMALL_BYTES;
+use usir_types::media::MediaUri;
 use usir_types::{ConversationId, ErrorKind, MessageId, Result, UsirError};
 
 use crate::picture::Picture;
@@ -91,6 +93,29 @@ pub async fn unless_damaged<T>(archive: &dyn Archive, file: &FileRecord, read: R
 
 fn is_damaged(error: &UsirError) -> bool {
     error.code == codes::FILE_DAMAGED
+}
+
+/// The copy of the picture of an account or of a community at `uri`; `None`
+/// when there is none here, or the storage has damaged it.
+///
+/// # Errors
+///
+/// When the archive cannot be read.
+pub async fn avatar(archive: &dyn Archive, uri: &MediaUri) -> Result<Option<Vec<u8>>> {
+    let Some(file) = archive.copied_file(&name_of_avatar(uri)).await? else {
+        return Ok(None);
+    };
+    match read(archive, &file, MAX_SMALL_BYTES).await {
+        // It went meanwhile.
+        Err(error) if is_damaged(&error) || error.kind == ErrorKind::NotFound => Ok(None),
+        bytes => bytes.map(Some),
+    }
+}
+
+/// What the archive calls the copy of the picture at `uri`
+/// ([`FileOwner::Copy`]).
+pub(crate) fn name_of_avatar(uri: &MediaUri) -> String {
+    format!("picture/{}", uri.as_str())
 }
 
 /// The small version of the image of a message: its own one, or the image

@@ -9,13 +9,12 @@ use std::future::ready;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use futures::StreamExt;
 use futures::stream::{BoxStream, empty, once, pending};
-use futures::{FutureExt, StreamExt};
 use serde_json::{Map, Value};
-use tokio::sync::watch;
 use tokio::task::spawn_blocking;
 use usir_core::files::export;
-use usir_core::online::{Connection, Modules, Present};
+use usir_core::online::{Modules, Present};
 use usir_media::content::{self as said, MAX_SHOWN_BYTES};
 use usir_media::picture::Picture;
 use usir_media::{Media, NewFile, Progress, State, TakenIn, here};
@@ -26,6 +25,7 @@ use super::content::{content, file_of};
 use crate::api::conversation::{AttachmentState, Mention, MessageContent, NewContent};
 use crate::api::task::TaskProgress;
 use crate::core::Core;
+use crate::pictures::{Small, small};
 
 /// What the progress of a file is at that comes to this phone.
 const DOWNLOAD: &str = "download";
@@ -50,29 +50,7 @@ impl Files<'_> {
             let small = here::small(&**backup, &conversation, &message).await?;
             return small.ok_or_else(not_here);
         }
-        let account = self.core.account.states();
-        let connection = self.core.online.connection();
-        let mut answers = self.core.online.follow(move |present| {
-            let (conversation, message) = (conversation.clone(), message.clone());
-            let connection = connection.clone();
-            let is_logged_in = account.borrow().login.is_some();
-            let answer = async move {
-                let archive = match present {
-                    Present::AtWork(Modules { media, .. }) => {
-                        return Some(small(&media, connection, &conversation, &message).await);
-                    }
-                    Present::Kept(kept) => kept.archive,
-                    Present::Nothing => return Some(Err(UsirError::no_session())),
-                };
-                match here::small(&*archive, &conversation, &message).await {
-                    // Everything only rests: it comes once that is over.
-                    Ok(None) if is_logged_in => None,
-                    small => Some(small.and_then(|small| small.ok_or_else(UsirError::no_session))),
-                }
-            };
-            answer.into_stream().filter_map(ready)
-        });
-        answers.next().await.unwrap_or_else(|| Err(closes()))
+        small(self.core, Small::Image(conversation, message)).await
     }
 
     pub(crate) async fn media(&self, message: String) -> Result<Vec<u8>, UsirError> {
@@ -188,26 +166,6 @@ impl From<Progress> for TaskProgress {
     }
 }
 
-/// The small version of an image. When the server cannot be reached this waits
-/// until it can: the app says so, and nobody can do anything about the image
-/// until then.
-async fn small(
-    media: &Media,
-    mut connection: watch::Receiver<Connection>,
-    conversation: &ConversationId,
-    message: &MessageId,
-) -> Result<Vec<u8>, UsirError> {
-    let is_there = |connection: &Connection| *connection == Connection::Connected;
-    loop {
-        match media.small(conversation, message).await {
-            Err(error) if error.is_retryable() && !is_there(&connection.borrow()) => {
-                connection.wait_for(is_there).await.map_err(|_| closes())?;
-            }
-            answer => return answer,
-        }
-    }
-}
-
 /// What the user sends.
 #[derive(Debug, PartialEq)]
 pub(crate) enum ToSend {
@@ -297,10 +255,6 @@ impl Attached {
         }
         sent
     }
-}
-
-fn closes() -> UsirError {
-    UsirError::closed("the app is closing")
 }
 
 /// The file of `message`, which is on this phone.

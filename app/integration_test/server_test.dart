@@ -3,16 +3,17 @@
 // The app on the real core library and a real server, one of the
 // development environment (tools/dev/env.sh up): signs up in three ways, keeps
 // a recovery key, goes through the three tabs, looks at the account, checks
-// its backup, changes settings, sets up the encryption anew, comes back with a
-// backup file, changes phones, with the keys from the server, or with these or
-// everything from the phone before, replaces a key, logs out and deletes
-// accounts, the same scenarios as on the mock core in test/shell/.
+// its backup, takes a picture, changes settings, sets up the encryption anew,
+// comes back with a backup file, changes phones, with the keys from the server,
+// or with these or everything from the phone before, replaces a key, logs out
+// and deletes accounts, the same scenarios as on the mock core in test/shell/.
 //
 // tests/e2e/wp7/ runs it, on this machine with the core library built for it
 // and on the Android emulator with the one in the package: the device must
 // find the server by its name and trust its certificate.
 
 import 'dart:io';
+import 'dart:ui' show Color;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
@@ -38,6 +39,7 @@ import '../test/scenarios/start_over.dart';
 import '../test/scenarios/two_phones.dart';
 import '../test/support/core_harness.dart';
 import '../test/support/dev_server.dart';
+import '../test/support/pictures.dart';
 
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
@@ -54,6 +56,7 @@ void main() {
   testWidgets('signs up with an email address, uses the app and logs out', (
     tester,
   ) async {
+    final files = FilesOnPhone(await _newDirectory());
     final address = 'me${DateTime.now().millisecondsSinceEpoch}@example.org';
     var mails = 0;
     Future<String> code() => codeFromMail(address, number: ++mails);
@@ -63,8 +66,12 @@ void main() {
       server: devServer,
       address: address,
       code: code,
+      system: files,
     );
     await seeOwnAccount(tester);
+    const green = Color(0xff3d7a4f);
+    files.picture = await plainPicture(tester, green);
+    await takePicture(tester, color: green);
     await changeSettings(tester);
     await changeLoginPassphrase(tester, code: code);
     await logOutAndDelete(tester);
