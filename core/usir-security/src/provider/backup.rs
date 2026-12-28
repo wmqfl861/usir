@@ -360,7 +360,8 @@ impl DeviceIdentity {
             {
                 self.note(|notes| notes.join(theirs)).await?;
             } else if key == STORAGE_KEYS_RECORD
-                && let Ok(theirs) = serde_json::from_slice::<StorageKeys>(value)
+                && let Ok(theirs) = serde_json::from_slice(value)
+                && let Some(theirs) = StorageKeys::of_account(&theirs)
             {
                 self.remember_keys(|keys| keys.join(theirs)).await?;
             } else if read_contact(&mut contacts, key, value, created.as_millis()).is_none() {

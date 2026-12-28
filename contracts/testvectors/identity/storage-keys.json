@@ -327,6 +327,12 @@
       "result": "malformed"
     },
     {
+      "id": "typed",
+      "note": "What the user has only typed stays on the phone where that was.",
+      "text": "{\"keys\":[{\"from\":\"typed\",\"iv\":\"AAECAwQFBgcICQoLDA0ODw\",\"mac\":\"AJHFKucisA3jFprKd0j5oyBUY/So1x1si9RFJRjJQwo\",\"passphrase\":{\"iterations\":500000,\"salt\":\"a salt of Matrix has 32 letters.\"}}],\"v\":1}",
+      "result": "malformed"
+    },
+    {
       "id": "salt-not-text",
       "text": "{\"keys\":[{\"from\":\"used\",\"identity\":\"/wg3ohbk/D4qUffqaJXCzjkB8QSRSPJxBcq9AtVO6cc\",\"iv\":\"AAECAwQFBgcICQoLDA0ODw\",\"mac\":\"AJHFKucisA3jFprKd0j5oyBUY/So1x1si9RFJRjJQwo\",\"passphrase\":{\"iterations\":1,\"salt\":1}}],\"v\":1}",
       "result": "malformed"

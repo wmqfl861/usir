@@ -223,11 +223,12 @@ impl DeviceIdentity {
         }
     }
 
-    /// Takes one item of the sync loop: a record key that another device of
-    /// the account hands over, the notice of a contact that it has replaced
-    /// its key, or that the devices of an account changed
+    /// Takes one item of the sync loop: the record key that another device of
+    /// the account hands over, with what that one remembers of recovery keys
+    /// and passwords, the notice of a contact that it has replaced its key, or
+    /// that the devices of an account changed
     /// ([`IdentityEvent::DevicesChanged`]). With any item this device also
-    /// looks whether a record key that came too early can be used by now: call
+    /// looks whether what was handed over too early can be used by now: call
     /// this with every one.
     ///
     /// Fails when the device's storage cannot be read or written; the item

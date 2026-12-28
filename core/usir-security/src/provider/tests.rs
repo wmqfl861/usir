@@ -31,6 +31,7 @@ use crate::{key_reauth, own_chain, signing};
 
 mod checking;
 mod files;
+mod handing_over;
 mod migrating;
 mod moving;
 mod network;

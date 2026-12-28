@@ -76,7 +76,7 @@
 | T21 | 恢复的手机少了一样，过了很久才发现：身份回来了，备份或者记录密钥没有 | —、A | 几种做法各在真的 Synapse 上走完，旧手机验证也在里面：别人认得它是账号的设备，服务器上还有的消息读得出来，旧手机写的登记读得出来。账号本来就少一样的（没有密钥备份，或者口令下面没有它的密钥、没有记录密钥，或者记录密钥的密文坏了），用户输入的口令打得开的时候当场补上，以后凭同一个口令取得回全部；房间密钥取不回来的，恢复完了就说出来。断在哪里，再输一次就接得上 | `core/usir-security/tests/devserver/from_server.rs`；`core/usir-security/src/provider/tests/restoring.rs::what_the_account_lacks_is_made_anew`、`core/usir-security/src/provider/tests/restoring.rs::it_goes_on_wherever_the_connection_broke`；整个 App：`core/usir-core/src/online/tests/restoring.rs::what_the_user_typed_brings_everything_back`、`core/usir-core/src/online/tests/restoring.rs::an_account_without_a_key_backup_says_so`、`core/usir-core/src/online/tests/restoring.rs::what_did_not_come_is_fetched_later` |
 | T23 | 用户在新手机上恢复了，又反悔接着用旧手机，新手机却已经动过账号的东西：新建了密钥备份，旧手机没有它的密钥，从此新消息的密钥哪里也没有传，过了很久丢了手机才发现 | —、A | 接管之前，新手机只给自己的设备签名；密钥身份的别的什么也不写，常规账号的缺了才补（[identity.md](../../contracts/formats/identity.md)“接管之前”）。手机有账号的身份、却没有现在这份备份的密钥时，C2 答 `WithoutKeyBackup`，App 提醒用户再设一次恢复密钥；服务器自己把备份换掉、删掉的也一样看得出来 | `core/usir-security/src/provider/tests/restoring.rs::it_changes_nothing_that_works`、`core/usir-security/src/provider/tests/restoring.rs::a_key_identity_has_nothing_to_type`、`core/usir-security/src/provider/tests/restoring.rs::what_the_account_lacks_is_made_anew`；`core/usir-testkit/src/matrix/conformance.rs::key_backups_are_recovered` |
 
-记录密钥只发给谁、只收谁给的，见 wp4-identity.md 的 T31、T33；没有核对过的手机拿不到它，见 `core/usir-security/src/provider/tests/verifying.rs::a_phone_that_was_not_verified_gets_no_record_key`。
+记录密钥只发给谁、只收谁给的，见 wp4-identity.md 的 T31、T33。旧手机记着的，账号用过的恢复口令靠什么认出来，也在同一条消息里（wp4-identity.md 的 T44）；没有核对过的手机拿不到它，见 `core/usir-security/src/provider/tests/verifying.rs::a_phone_that_was_not_verified_gets_no_record_key`。
 
 ## 接受的剩余风险
 

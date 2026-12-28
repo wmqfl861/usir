@@ -23,7 +23,7 @@ use crate::storage_keys::{STORAGE_KEYS_SECRET, StorageKeys};
 const NEXT: &str = "what Alice takes after that";
 
 /// What `phone` remembers, as another phone gets it.
-async fn remembered(phone: &DeviceIdentity) -> Json {
+pub(super) async fn remembered(phone: &DeviceIdentity) -> Json {
     let kept = phone.archive.record(MODULE, "storage_keys").await.unwrap();
     let kept = kept.map(|kept| serde_json::from_slice::<StorageKeys>(&kept).unwrap());
     serde_json::from_str(&kept.unwrap_or_default().to_secret()).unwrap()
@@ -224,8 +224,9 @@ fn a_server_that_hides_its_storage_changes_nothing() {
     });
 }
 
-/// What the user sets on one phone another one learns only from the server:
-/// it knows it again after a reset, and does not mind it before.
+/// What the user sets on one phone another one learns also when no message
+/// reaches it, from the server: it knows it again after a reset, and does not
+/// mind it before.
 #[test]
 fn what_another_phone_has_set_is_known_as_well() {
     let harness = RealIdentityHarness::new();
@@ -369,7 +370,7 @@ fn what_the_user_typed_in_vain_will_not_do() {
     });
 }
 
-async fn private_keys_of(phone: &Real<'_>) -> usir_types::crypto::PrivateKeys {
+pub(super) async fn private_keys_of(phone: &Real<'_>) -> usir_types::crypto::PrivateKeys {
     phone.client.export_private_keys().await.unwrap()
 }
 
