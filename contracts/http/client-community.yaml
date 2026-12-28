@@ -214,8 +214,11 @@ paths:
         are, this server deletes the file and the quota is free again a moment later. One
         event can confirm several claims, such as those of a picture and its thumbnail.
         Nobody can delete the event of a community avatar or of kind member: releaseMedia is
-        for them. Once an account is deleted, the picture of its profile and all those of
-        kind member go within a day; the files that it sent stay with their messages.
+        for them. A profile picture that nobody released goes within a day once the profile
+        shows none, one of another server, or another confirmed one. While the one it shows
+        is not confirmed, or has expired, it stays: the app can show it again. Once an
+        account is deleted, the picture of its profile and all those of kind member go within
+        a day; the files that it sent stay with their messages.
       requestBody:
         required: true
         content:
@@ -263,8 +266,8 @@ paths:
         A file that was sent needs no release: deleting its message is enough, on any
         server (confirmMedia). This is for files without a message: an upload the user gave
         up, a community avatar, a profile picture or one of kind member that was replaced or
-        taken away. After its message was deleted a release can answer 404: the file is gone
-        already.
+        taken away. After its message was deleted, or a profile stopped showing it, a release
+        can answer 404: the file is gone already.
       requestBody:
         required: true
         content:

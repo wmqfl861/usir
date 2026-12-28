@@ -989,6 +989,53 @@ def test_the_pictures_of_a_deleted_account_go_within_a_day(
     assert resolve(media(c.server).store.usage(BOB, c.space)) == Usage(100, 100, 200)
 
 
+def test_a_picture_that_its_profile_no_longer_shows_goes_within_a_day(
+    community: Community, tmp_path: Path
+) -> None:
+    """Also when the phone that knew its claim is gone."""
+    c = community
+    api = c.server.api
+    pictures = {user: c.profile_picture(user, tmp_path) for user in (ANN, BOB)}
+    kept = c.post_file(BOB, tmp_path).media_id
+
+    def after_a_day() -> set[str]:
+        api.clock.advance(DAY)
+        run(c.server)
+        return {media_id for _, media_id in api.media}
+
+    assert after_a_day() == {*pictures.values(), kept}
+    messages = resolve(media(c.server).store.checked_before(api.clock.now_ms, 10))
+    assert [claim.media_id for claim in messages] == [kept]  # those have no event to look at
+    first, pictures[BOB] = pictures[BOB], c.profile_picture(BOB, tmp_path)
+    assert run(c.server).replaced == 0  # looked at once a day
+    assert after_a_day() == {*pictures.values(), kept}
+    assert claim_of(c.server, first) is None
+    api.profiles[BOB] = {"avatar_url": None}
+    assert after_a_day() == {pictures[ANN], kept}
+    api.profiles[ANN] = {"avatar_url": f"mxc://{HS2}/{pictures[ANN]}"}
+    assert after_a_day() == {kept}
+
+
+def test_a_picture_stays_until_the_one_that_replaces_it_is_confirmed(
+    community: Community, tmp_path: Path
+) -> None:
+    """The phone that is offline for a day after the upload has to go back to it."""
+    c = community
+    api = c.server.api
+    before, late = c.profile_picture(BOB, tmp_path), c.reserve(BOB)
+    c.declare(BOB, late, 100, kind="profile")
+    assert upload(c.server, BOB, late, 100, tmp_path) is NOT_SPAM
+    api.profiles[BOB] = {"avatar_url": f"mxc://{HS1}/{late}"}
+    api.clock.advance(DAY)
+    assert run(c.server) == ExpiryStats()
+    api.clock.advance(60_000)  # nobody has confirmed it: what the profile shows is gone
+    assert run(c.server) == ExpiryStats(unconfirmed=1)
+    api.profiles[BOB] = {"avatar_url": f"mxc://{HS1}/{before}"}
+    api.clock.advance(DAY)
+    assert run(c.server) == ExpiryStats()
+    assert {media_id for _, media_id in api.media} == {before}
+
+
 def test_the_files_of_a_channel_go_when_the_channel_is_deleted(
     community: Community, tmp_path: Path
 ) -> None:
