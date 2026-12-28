@@ -86,7 +86,8 @@ impl Files<'_> {
         if let Some(file) = here::file(&*archive, &conversation, &id).await? {
             return Ok(file);
         }
-        let state = |modules: Modules| async move { Ok(modules.media.state(&conversation, &id)) };
+        let record = archive.message(&conversation, &id).await?.ok_or_else(not_here)?;
+        let state = |modules: Modules| async move { Ok(modules.media.state(&record)) };
         match self.core.online.with(state).await? {
             Some(State::Failed(error)) => Err(error),
             _ => Err(not_here()),
@@ -287,7 +288,7 @@ pub(super) async fn locate(
         };
         // Before the look into the archive, which has a file before that is
         // not coming any more.
-        let state = media.and_then(|media| media.state(conversation, &record.id));
+        let state = media.and_then(|media| media.state(record));
         // One that leaves is here as well, which goes without saying.
         let is_leaving = state == Some(State::Leaving);
         file.state = match state {

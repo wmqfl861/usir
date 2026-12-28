@@ -42,7 +42,7 @@ class MessageImage extends StatefulWidget {
 }
 
 class _MessageImageState extends State<MessageImage> {
-  /// Counts the times that the user tried.
+  /// Counts the times that it was asked for.
   int _attempt = 0;
 
   Thumbnail get _thumbnail => Thumbnail(
@@ -50,6 +50,16 @@ class _MessageImageState extends State<MessageImage> {
     conversationId: widget.host.conversationId,
     messageId: widget.message.messageId,
   );
+
+  @override
+  void didUpdateWidget(MessageImage old) {
+    super.didUpdateWidget(old);
+    // The same message can come again, with an image that is still there.
+    if (old.content.file.state is AttachmentState_Gone &&
+        widget.content.file.state is! AttachmentState_Gone) {
+      _attempt++;
+    }
+  }
 
   @override
   void dispose() {

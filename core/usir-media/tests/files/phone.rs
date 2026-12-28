@@ -190,8 +190,12 @@ impl Phone {
         all[seen..].to_vec()
     }
 
+    /// How the file of `message` is, also when that has gone.
     pub fn state(&self, message: &MessageId) -> Option<State> {
-        self.media.state(&self.chat, message)
+        let record = self.archive.message(&self.chat, message).now_or_never();
+        let record = record.unwrap().unwrap();
+        self.media
+            .state(&record.unwrap_or_else(|| self.record(message, Value::Null)))
     }
 
     /// Why the file of `message` did not come.

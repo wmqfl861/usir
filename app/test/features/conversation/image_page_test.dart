@@ -16,14 +16,17 @@ import 'package:usir_app/features/conversation/image_page.dart';
 
 import 'conversations.dart';
 
+/// What a message says that has an image, which is as far as [state].
+MessageContent _image(AttachmentState state) => MessageContent.image(
+  file: AttachmentInfo(state: state),
+  width: 480,
+  height: 360,
+);
+
 /// A conversation with one image that is as far as [state]. The user sends
 /// it when it has an own state, [sending].
 MockConversation _conversation(AttachmentState state, {SendState? sending}) {
-  final content = MessageContent.image(
-    file: AttachmentInfo(state: state),
-    width: 480,
-    height: 360,
-  );
+  final content = _image(state);
   return MockConversation(
       'images',
       items: [
@@ -163,6 +166,34 @@ void main() {
     // The wheel does not stand still.
     await tester.pump();
     expect(find.text('连不上服务器。请检查网络，再试一次。'), findsNothing);
+    conversation.finishTransfer('image');
+    await settle(tester);
+    await loadImages(tester);
+    expect(_whole, findsOneWidget);
+  });
+
+  testWidgets('one that was gone comes when its message comes again', (
+    tester,
+  ) async {
+    final conversation = _conversation(const AttachmentState.remote());
+    await pumpPage(tester, conversationPage(conversation));
+    await _open(tester);
+    void becomes(AttachmentState state) => conversation.changeMessage(
+      'image',
+      (message) => message.copy(content: _image(state)),
+    );
+    for (var times = 0; times < 2; times++) {
+      becomes(const AttachmentState.gone());
+      await settle(tester);
+      expect(find.text('图片已经不在了'), findsOneWidget);
+      becomes(const AttachmentState.remote());
+      await settle(tester);
+      expect(find.text('图片已经不在了'), findsNothing);
+      // It is on its way.
+      final comes = _image(const AttachmentState.transferring());
+      expect(conversation.message('image')!.content, comes);
+    }
+
     conversation.finishTransfer('image');
     await settle(tester);
     await loadImages(tester);

@@ -90,10 +90,11 @@ class _MessageImagePageState extends State<MessageImagePage> {
           if (!_asked) _fetch();
         case AttachmentState_Local():
           if (_image == null && !_opening) _open();
-        case AttachmentState_Transferring() ||
-            AttachmentState_Paused() ||
-            AttachmentState_Gone():
+        case AttachmentState_Transferring() || AttachmentState_Paused():
           break;
+        case AttachmentState_Gone():
+          // The same message can come again, with an image that is there.
+          _asked = false;
       }
     }
   }

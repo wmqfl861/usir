@@ -422,6 +422,50 @@ fn what_no_server_has_is_gone() {
     assert!(phone.kept(&file).is_some());
 }
 
+/// The same message can come twice in a direct chat, each time with files of
+/// its own. What the server does not have of the one says nothing about the
+/// other.
+#[test]
+fn a_message_that_comes_again_has_its_files_elsewhere() {
+    let mut phone = Phone::new();
+    let small = |name: &str| format!("{name}-small");
+    let says = |name: &str| {
+        let info = json!({ "w": 1600, "h": 1200, "size": 100, "thumbnail_url": address(&small(name)) });
+        json!({ "msgtype": "m.image", "url": address(name), "info": info })
+    };
+    let image = phone.hears(says("first"));
+    phone.fetch(&image);
+    assert_eq!(phone.state(&image), Some(State::Gone));
+    let refused = |phone: &mut Phone| phone.small(&image).now().unwrap().unwrap_err().kind;
+    assert_eq!(refused(&mut phone), ErrorKind::NotFound);
+    assert_eq!(phone.asked(), ["first", "first-small"]);
+
+    // It is the same place when only something else about it changes.
+    let mut now = phone.record(&image, says("first"));
+    now.content["body"] = json!("north.jpg");
+    phone.commit(Mutation::PutMessage(now));
+    assert_eq!(phone.state(&image), Some(State::Gone));
+    assert_eq!(refused(&mut phone), ErrorKind::NotFound);
+    assert_eq!(phone.asked().len(), 2);
+
+    // Also by the time that the server has said so.
+    phone.commit(Mutation::PutMessage(phone.record(&image, says("second"))));
+    assert_eq!(phone.state(&image), None);
+    phone.server.stop_files_after(Some(0));
+    phone.fetch(&image);
+    phone.commit(Mutation::PutMessage(phone.record(&image, says("third"))));
+    phone.server.stop_files_after(None);
+    phone.settle();
+    assert_eq!(phone.state(&image), None);
+    assert_eq!(phone.asked().last().unwrap(), "second");
+
+    phone.upload("third", &bytes(100));
+    phone.upload(&small("third"), SMALL_JPEG);
+    assert_eq!(phone.small(&image).now(), Some(Ok(SMALL_JPEG.to_vec())));
+    phone.fetch(&image);
+    assert_eq!(phone.kept(&image), Some((FileRole::Picture, bytes(100))));
+}
+
 #[test]
 fn what_the_user_stops_leaves_nothing() {
     let mut phone = Phone::new();
