@@ -253,7 +253,10 @@ fn waits_for_the_rooms_that_bring_notices() {
 
         let asked = server.asked();
         let lines: Vec<&str> = asked.iter().map(|asked| asked.line.as_str()).collect();
-        let path = "POST /_matrix/client/unstable/org.matrix.simplified_msc3575/sync?timeout=270000";
+        let path = concat!(
+            "POST /_matrix/client/unstable/org.matrix.simplified_msc3575/sync",
+            "?timeout=270000&set_presence=offline"
+        );
         let next = |position: u8| format!("{path}&pos={position}");
         assert_eq!(lines, [path, &next(1), &next(2), &next(3), &next(4)]);
         for question in &asked {
