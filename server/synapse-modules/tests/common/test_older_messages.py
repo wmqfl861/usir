@@ -1,240 +1,106 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Paging back while older messages are being written (``common/older_messages.py``, issue
-#1423). Synapse's own ``get_messages`` runs here, over a room of which this server has the
-latest messages and another one all. A test has the messages written one by one."""
+#1423). ``history`` says what of this is Synapse's own; a test has the messages written one by
+one."""
 
 from __future__ import annotations
 
 import inspect
-from collections.abc import Awaitable, Collection
+import random
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
 import synapse.server  # before its handlers, which import one another in a circle
-from synapse.api.constants import Direction
 from synapse.handlers.federation import FederationHandler
 from synapse.handlers.federation_event import FederationEventHandler
 from synapse.handlers.pagination import PaginationHandler
-from synapse.logging.context import make_deferred_yieldable
 from synapse.storage.databases.main.stream import StreamWorkerStore
-from synapse.streams.config import PaginationConfig
-from synapse.types import RoomStreamToken, StreamKeyType, StreamToken, create_requester
-from synapse.util.async_helpers import Linearizer
-from synapse.util.clock import Clock
-from twisted.internet import defer, task
+from synapse.types import RoomStreamToken
+from twisted.internet import defer
 
+from tests.common.history import LAST, OTHER, ROOM, Server, done, down, names
+from tests.common.test_missed_messages import a_room, before
 from usir_synapse.common.older_messages import PATIENCE_S, OlderMessages
 
-ROOM, OTHER = "!channel:hs1.usir.test", "!other:hs1.usir.test"
-#: What this server has at first, and what it gets when somebody scrolls back.
-HERE, OLDER = range(21, 31), range(1, 21)
+#: How many messages this server lacks of the room.
+OLDER = 20
 
 
-def message(depth: int, room_id: str = ROOM) -> Any:
-    return SimpleNamespace(event_id=f"${depth}", depth=depth, room_id=room_id)
+def a_server(*, repaired: bool = True) -> Server:
+    """It has the ten latest messages of a room, and another server the twenty before them."""
+    server = Server(repaired=repaired)
+    server.talk("m", 20, here=False)
+    server.talk("m", 30, "m20", first=21)
+    server.step_by_step = True
+    return server
 
 
-class Server:
-    """The parts of a server that the paging goes through, as ``hs``."""
-
-    def __init__(self, *, repaired: bool = True) -> None:
-        self.reactor = task.Clock()
-        self.clock = Clock(self.reactor, server_name="hs2.usir.test")  # type: ignore[arg-type]
-        self.here = {ROOM: set(HERE), OTHER: set(HERE)}
-        self.elsewhere = {ROOM: set(OLDER), OTHER: set()}
-        #: The message that is about to be written, and what lets it go on.
-        self.writing: tuple[int, defer.Deferred[None]] | None = None
-        #: What takes time if a test says so: asking the other server for the state of the room
-        #: before the first message, and reading a page.
-        self.state: defer.Deferred[None] | None = None
-        self.database: defer.Deferred[None] | None = None
-        self.reads = 0
-        self.federation = SimpleNamespace(maybe_backfill=self._maybe_backfill)
-        self.events = SimpleNamespace(
-            _process_pulled_events=self._process_pulled_events,
-            _run_push_actions_and_persist_event=self._run_push_actions_and_persist_event,
-        )
-        self.store = SimpleNamespace(paginate_room_events_by_topological_ordering=self._paginate)
-        self._one_at_a_time = Linearizer(name="rounds", clock=self.clock)
-        self.paging = SimpleNamespace(
-            hs=self,
-            store=self.store,
-            auth=SimpleNamespace(is_server_admin=self._yes),
-            _relations_handler=SimpleNamespace(get_bundled_aggregations=self._nothing),
-        )
-        self.older_messages = OlderMessages(SimpleNamespace(api=SimpleNamespace(_hs=self)))  # type: ignore[arg-type]
-        if repaired:
-            self.older_messages.install()
-
-    def get_clock(self) -> Clock:
-        return self.clock
-
-    def get_datastores(self) -> Any:
-        return SimpleNamespace(main=self.store)
-
-    def get_federation_handler(self) -> Any:
-        return self.federation
-
-    def get_federation_event_handler(self) -> Any:
-        return self.events
-
-    def run_as_background_process(self, _name: str, func: Any, *args: Any, **kwargs: Any) -> None:
-        defer.ensureDeferred(func(*args, **kwargs))
-
-    async def _yes(self, _requester: Any) -> bool:
-        return True
-
-    async def _nothing(self, _events: Any, _user_id: str) -> dict[str, Any]:
-        return {}
-
-    # -- as Synapse does it ------------------------------------------------------
-
-    async def _maybe_backfill(
-        self, room_id: str, current_depth: int, limit: int, record_time: bool = True
-    ) -> bool:
-        async with self._one_at_a_time.queue(room_id):
-            missing = self.elsewhere[room_id] - self.here[room_id]
-            if not missing or current_depth - 2 * limit > max(missing):
-                return False
-            events = [message(depth, room_id) for depth in missing]
-            await self.events._process_pulled_events("hs1.usir.test", events, backfilled=True)
-            return True
-
-    async def _process_pulled_events(
-        self, _origin: str, events: Collection[Any], backfilled: bool
-    ) -> None:
-        if self.state is not None:
-            await make_deferred_yieldable(self.state)
-        for event in sorted(events, key=lambda event: event.depth):
-            await self.events._run_push_actions_and_persist_event(event, None, backfilled)
-
-    async def _run_push_actions_and_persist_event(
-        self, event: Any, _context: Any, backfilled: bool = False
-    ) -> None:
-        assert self.writing is None
-        self.writing = (event.depth, defer.Deferred())
-        await make_deferred_yieldable(self.writing[1])
-        self.here[event.room_id].add(event.depth)
-
-    async def _paginate(
-        self,
-        *,
-        room_id: str,
-        from_key: RoomStreamToken,
-        to_key: RoomStreamToken | None = None,
-        direction: Direction = Direction.BACKWARDS,
-        limit: int = 0,
-        event_filter: Any = None,
-    ) -> tuple[list[Any], RoomStreamToken, bool]:
-        assert from_key.topological is not None
-        self.reads += 1
-        found = sorted((d for d in self.here[room_id] if d <= from_key.topological), reverse=True)
-        if self.database is not None:
-            await make_deferred_yieldable(self.database)
-        page = found[:limit]
-        end = RoomStreamToken(topological=page[-1] - 1, stream=0) if page else from_key
-        return [message(depth, room_id) for depth in page], end, len(found) > limit
-
-    # -- what a test does --------------------------------------------------------
-
-    def write(self, messages: int = 1) -> None:
-        """Lets the next messages of a round be written."""
-        for _ in range(messages):
-            assert self.writing is not None
-            (_, written), self.writing = self.writing, None
-            written.callback(None)
-            self.reactor.advance(0)
-
-    def go(self, awaitable: Awaitable[Any]) -> defer.Deferred[Any]:
-        return defer.ensureDeferred(awaitable)  # type: ignore[arg-type]
-
-    def page(self, start: int, limit: int, room_id: str = ROOM) -> defer.Deferred[Any]:
-        """A phone asks for the page that ends with the message ``start``."""
-        token = StreamToken.START.copy_and_replace(
-            StreamKeyType.ROOM, RoomStreamToken(topological=start, stream=0)
-        )
-        asked = PaginationConfig(token, None, Direction.BACKWARDS, limit)
-        who = create_requester("@ben:hs2.usir.test")
-        return self.go(
-            PaginationHandler.get_messages(
-                self.paging,  # type: ignore[arg-type]
-                who,
-                room_id,
-                asked,
-                use_admin_priviledge=True,
-            )
-        )
+def page(server: Server, start: int, limit: int) -> defer.Deferred[Any]:
+    """A phone asks for the page that ends with the message ``start``."""
+    return server.ask(RoomStreamToken(topological=start, stream=LAST), limit)
 
 
-def depths(answer: defer.Deferred[Any]) -> list[int] | None:
+def got(answer: defer.Deferred[Any]) -> list[str] | None:
     """The messages of a page that has come; None as long as it has not."""
-    if not answer.called:
-        return None
-    result = answer.result
-    return [filtered.event.depth for filtered in result.messages_chunk]
-
-
-def down(start: int, end: int) -> list[int]:
-    return list(range(start, end - 1, -1))
+    return names(done(answer)) if answer.called else None
 
 
 def test_two_that_ask_at_once_both_get_everything() -> None:
-    server = Server()
+    server = a_server()
     server.state = defer.Deferred()
-    first, second = server.page(30, 100), server.page(30, 100)
+    first, second = page(server, 30, 100), page(server, 30, 100)
     server.state.callback(None)
-    server.write(len(OLDER))
-    assert depths(first) == depths(second) == down(30, 1)
+    server.write(OLDER)
+    assert got(first) == got(second) == down("m", 30)
 
 
 def test_without_the_repair_the_second_goes_without() -> None:
     """If this fails after an upgrade, Synapse does it by itself: take the repair out."""
-    server = Server(repaired=False)
-    first, second = server.page(30, 100), server.page(30, 100)
-    server.write(len(OLDER))
-    assert depths(first) == down(30, 1)
-    assert depths(second) == down(30, 21)
+    server = a_server(repaired=False)
+    first, second = page(server, 30, 100), page(server, 30, 100)
+    server.write(OLDER)
+    assert got(first) == down("m", 30)
+    assert got(second) == down("m", 30, 21)
     # And who asks in the middle for a page that is full gets what is there: Synapse does not
     # see the gap between the page before and this one.
-    server = Server(repaired=False)
-    server.page(30, 100)
+    server = a_server(repaired=False)
+    page(server, 30, 100)
     server.write(7)
-    assert depths(server.page(20, 5)) == down(7, 3)
+    assert got(page(server, 20, 5)) == down("m", 7, 3)
 
 
-@pytest.mark.parametrize("written", range(len(OLDER)))
+@pytest.mark.parametrize("written", range(OLDER))
 @pytest.mark.parametrize(("start", "limit"), [(20, 5), (22, 5), (30, 100)])
 def test_a_page_never_has_half_of_a_round(written: int, start: int, limit: int) -> None:
-    server = Server()
-    first = server.page(30, 100)
+    server = a_server()
+    first = page(server, 30, 100)
     server.write(written)
-    second = server.page(start, limit)
+    second = page(server, start, limit)
     if (start, written) != (20, 0):
-        assert depths(second) is None  # it waits
-    server.write(len(OLDER) - written)
-    assert depths(first) == down(30, 1)
-    assert depths(second) == down(start, max(1, start - limit + 1))
+        assert got(second) is None  # it waits
+    server.write(OLDER - written)
+    assert got(first) == down("m", 30)
+    assert got(second) == down("m", start, max(1, start - limit + 1))
 
 
 def test_an_empty_page_is_not_the_beginning_of_the_room() -> None:
     """The phone has everything that was here; its next page has nothing at first."""
-    server = Server()
-    server.state = defer.Deferred()
-    server.page(30, 100)
-    second = server.page(20, 5)
-    server.state.callback(None)
-    server.write(len(OLDER))
-    assert depths(second) == down(20, 16)
-    assert second.result.end_token is not None
+    server = a_server()
+    first = done(page(server, 30, 10))
+    assert names(first) == down("m", 30, 21)
+    second = server.ask(first.end_token.room_key, 5)
+    server.write(OLDER)
+    assert got(second) == down("m", 20, 16)
+    assert done(second).end_token is not None
 
 
 def test_a_page_that_was_being_read_when_a_round_began_is_read_again() -> None:
-    server = Server()
+    server = a_server()
     server.database = defer.Deferred()
     reading = server.go(
         server.store.paginate_room_events_by_topological_ordering(
-            room_id=ROOM, from_key=RoomStreamToken(topological=30, stream=0), limit=100
+            room_id=ROOM, from_key=RoomStreamToken(topological=30, stream=LAST), limit=100
         )
     )
     server.go(server.federation.maybe_backfill(ROOM, 30, 100))
@@ -242,81 +108,138 @@ def test_a_page_that_was_being_read_when_a_round_began_is_read_again() -> None:
     database, server.database = server.database, None
     database.callback(None)
     assert not reading.called
-    server.write(len(OLDER) - 1)
-    page, _, _ = reading.result
-    assert [event.depth for event in page] == down(30, 1)
+    server.write(OLDER - 1)
+    events, _, _ = done(reading)
+    assert [event.event_id for event in events] == down("m", 30)
     assert server.reads == 2
 
 
 def test_nobody_waits_before_the_first_message_is_written() -> None:
     """The other server may take long to say what the state of the room was there."""
-    server = Server()
+    server = a_server()
     server.state = defer.Deferred()
-    first = server.page(30, 100)
-    assert depths(server.page(30, 5)) == down(30, 26)
+    first = page(server, 30, 100)
+    assert got(page(server, 30, 5)) == down("m", 30, 26)
     server.state.callback(None)
-    assert depths(server.page(30, 5)) is None
-    server.write(len(OLDER))
-    assert depths(first) == down(30, 1)
+    assert got(page(server, 30, 5)) is None
+    server.write(OLDER)
+    assert got(first) == down("m", 30)
 
 
 def test_pages_of_other_rooms_do_not_wait() -> None:
     server = Server()
-    server.page(30, 100)
+    server.say("other", room_id=OTHER)
+    server.talk("m", 20, here=False)
+    server.talk("m", 30, "m20", first=21)
+    server.step_by_step = True
+    page(server, 30, 100)
     server.write(3)
-    assert depths(server.page(30, 5)) is None
-    assert depths(server.page(30, 5, OTHER)) == down(30, 26)
+    assert got(page(server, 30, 5)) is None
+    other = server.ask(RoomStreamToken(stream=server.now()), 5, room_id=OTHER)
+    assert got(other) == ["other"]
 
 
 def test_a_round_that_takes_too_long_holds_nobody_up_forever() -> None:
-    server = Server()
-    server.page(30, 100)
+    server = a_server()
+    page(server, 30, 100)
     server.write(3)
-    second = server.page(30, 5)
+    second = page(server, 30, 5)
     server.reactor.advance(PATIENCE_S - 0.1)
-    assert depths(second) is None
+    assert got(second) is None
     server.reactor.advance(0.2)
-    assert depths(second) == down(30, 26)
+    assert got(second) == down("m", 30, 26)
 
 
 def test_a_round_that_breaks_off_lets_the_others_go_on() -> None:
-    server = Server()
-    first = server.page(30, 100)
+    server = a_server()
+    first = page(server, 30, 100)
     server.write(3)
-    second = server.page(30, 5)
+    second = page(server, 30, 5)
     assert server.writing is not None
     (_, broken), server.writing = server.writing, None
     broken.errback(RuntimeError("the database went away"))
     assert first.result.check(RuntimeError)
     first.addErrback(lambda _: None)
-    assert depths(second) == down(30, 26)
+    assert got(second) == down("m", 30, 26)
     assert server.older_messages._rooms == {}
 
 
 def test_one_message_that_comes_by_itself_counts_as_well() -> None:
     """Synapse tries again in the background to write those that it could not write before."""
-    server = Server()
-    server.elsewhere[ROOM] = set()
+    server = a_server()
+    server.reachable = False
     waiting = server.go(server.federation.maybe_backfill(ROOM, 30, 100))
-    assert waiting.result is False  # there is nothing to get
-    server.go(server.events._run_push_actions_and_persist_event(message(20), None, True))
-    page = server.page(30, 100)
-    assert depths(page) is None
+    assert done(waiting) is False
+    late = server.all["m20"]
+    server.go(server.events._run_push_actions_and_persist_event(late, None, True))
+    second = page(server, 30, 100)
+    assert got(second) is None
     server.write()
-    assert depths(page) == down(30, 20)
+    assert got(second) == down("m", 30, 20)
 
 
 def test_new_messages_hold_nobody_up() -> None:
-    server = Server()
-    new = [message(31), message(32)]
+    server = a_server()
+    server.talk("m", 33, "m30", first=31, here=False)
+    new = [server.all["m31"], server.all["m32"]]
     server.go(server.events._process_pulled_events("hs1.usir.test", new, backfilled=False))
+    assert server.older_messages._rooms == {}
     server.write()
-    assert depths(server.page(31, 5)) == down(31, 27)
+    assert got(page(server, 31, 5)) == down("m", 31, 27)
     server.write()
-    server.go(server.events._run_push_actions_and_persist_event(message(33), None))
-    assert depths(server.page(32, 5)) == down(32, 28)
+    server.go(server.events._run_push_actions_and_persist_event(server.all["m33"], None))
+    assert got(page(server, 32, 5)) == down("m", 32, 28)
     server.go(server.events._process_pulled_events("hs1.usir.test", [], backfilled=True))
     assert server.older_messages._rooms == {}
+
+
+@pytest.mark.parametrize("seed", range(30))
+def test_all_get_everything_whoever_asks_and_when(seed: int) -> None:
+    """Several phones page back at once, while the messages are written one by one, and other
+    things take their time."""
+    two, everything = a_room(seed)
+    server, chance = two.server, two.chance
+    server.step_by_step = True
+    phones = [Phone(server, everything, *chance.choice(two.syncs), chance) for _ in range(3)]
+    for _ in range(100_000):
+        if not any(phone.asks for phone in phones):
+            break
+        ready: list[Any] = [phone.go_on for phone in phones if phone.asks]
+        if server.writing:
+            ready += [server.write] * 3
+        if chance.random() < 0.1:
+            server.database = server.database or defer.Deferred()
+            server.state = server.state or defer.Deferred()
+        if chance.random() < 0.3:
+            ready += [lambda: server.goes_on("database"), lambda: server.goes_on("state")]
+        chance.choice(ready)()
+        server.reactor.advance(0)
+    for phone in phones:
+        assert sorted(phone.got) == sorted(phone.wants)
+
+
+class Phone:
+    def __init__(
+        self, server: Server, everything: set[str], to: int, had: set[str], chance: random.Random
+    ) -> None:
+        self.server, self.to = server, to
+        self.wants = everything - before(server, had)
+        self.got: list[str] = []
+        self.limit = chance.choice([1, 2, 5, 20, 100] if len(everything) < 100 else [20, 100])
+        self.start = RoomStreamToken(stream=server.now())
+        self.answer: defer.Deferred[Any] | None = None
+        self.asks = True
+
+    def go_on(self) -> None:
+        if self.answer is None:
+            self.answer = self.server.ask(self.start, self.limit, to=self.to)
+        elif self.answer.called:
+            answer, self.answer = done(self.answer), None
+            self.got += names(answer)
+            if answer.end_token is None or answer.end_token.room_key == self.start:
+                self.asks = False
+            else:
+                self.start = answer.end_token.room_key
 
 
 def test_install_is_a_safe_no_op_without_a_real_homeserver() -> None:
@@ -337,12 +260,20 @@ def test_synapse_still_has_what_the_repair_reaches_into() -> None:
     write = FederationEventHandler._run_push_actions_and_persist_event
     assert parameters(take_all) == ["origin", "events", "backfilled"]
     assert parameters(write) == ["event", "context", "backfilled"]
-    assert parameters(FederationHandler.maybe_backfill)[0] == "room_id"
+    assert parameters(FederationHandler.maybe_backfill)[:2] == ["room_id", "current_depth"]
     read = inspect.signature(StreamWorkerStore.paginate_room_events_by_topological_ordering)
-    assert read.parameters["room_id"].kind is inspect.Parameter.KEYWORD_ONLY
-    for method in ("get_clock", "get_datastores"):
+    assert all(
+        parameter.kind is inspect.Parameter.KEYWORD_ONLY
+        for name, parameter in read.parameters.items()
+        if name != "self"
+    )
+    for method in ("get_clock", "get_datastores", "get_pagination_handler"):
         assert hasattr(synapse.server.HomeServer, method), method
     # Where a round begins, and where each of its messages is written.
     assert "self._process_pulled_events(" in inspect.getsource(FederationEventHandler.backfill)
     wrote = "self._run_push_actions_and_persist_event(event, context, backfilled)"
     assert wrote in inspect.getsource(FederationEventHandler._process_received_pdu)
+    # What asks for a page: it reads, asks others, and reads again.
+    answer = inspect.getsource(PaginationHandler.get_messages)
+    assert answer.count("self.store.paginate_room_events_by_topological_ordering(") == 2
+    assert "did_backfill = await self.hs.get_federation_handler().maybe_backfill(" in answer
