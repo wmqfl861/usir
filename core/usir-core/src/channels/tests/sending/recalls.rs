@@ -985,6 +985,58 @@ async fn what_is_still_to_do_is_in_a_backup() {
     }
 }
 
+/// The phone that takes the backup in can have that message already, by the ID
+/// of its event. It hears of it like the others.
+#[tokio::test]
+async fn a_backup_takes_back_what_is_here_already() {
+    let how_far = [
+        (false, false, false),
+        (true, true, false),
+        (true, false, false),
+        (true, false, true),
+    ];
+    for (encrypted, is_unsure, is_deleted) in how_far {
+        let community = Community::new(encrypted).await;
+        let (old, bob) = (community.member("alice").await, community.member("bob").await);
+        let secret = RecoverySecret::Key(old.matrix.generate_recovery_key().unwrap());
+        old.matrix.enable_recovery(&secret).await.unwrap();
+        let alice = community.phone("alice").await;
+        alice.matrix.recover(&secret).await.unwrap();
+        alice.sync().await;
+        community.server.lose_answers_to_messages(is_unsure);
+        let one = old.writes("one").await;
+        assert_eq!(old.sends_out().await.len(), usize::from(is_unsure));
+        community.server.lose_answers_to_messages(false);
+        assert_eq!(old.sends_out().await, []);
+        for phone in [&alice, &bob] {
+            phone.sync().await;
+        }
+        old.takes_back(&one).await.unwrap();
+        if is_deleted {
+            old.sync().await;
+            let event = old.event_of(&one).await;
+            old.matrix.redact(&community.room, &event).await.unwrap();
+            old.sync().await;
+        }
+        let rows = old.archive.export(None, 1000).await.unwrap();
+        drop(old);
+
+        alice.archive.import(rows).await.unwrap();
+        let alice = community.reopen(alice).await;
+        assert_eq!(alice.still_to_do().await, ["back"]);
+        alice.sync().await;
+        assert_eq!(alice.sends_out().await, []);
+        assert_eq!(alice.still_to_do().await, NOTHING);
+        assert_eq!(community.has(&bob).await, NOTHING);
+        for phone in [&alice, &bob] {
+            phone.sync().await;
+            let mut shown = phone.shows().await;
+            shown.retain(|what| what != "…");
+            assert_eq!(shown, ["recalled by Sender"], "{is_unsure}, {is_deleted}");
+        }
+    }
+}
+
 /// The user sees that everybody still has it, and can try once more.
 #[tokio::test]
 async fn a_message_that_the_server_does_not_delete_stands_again() {

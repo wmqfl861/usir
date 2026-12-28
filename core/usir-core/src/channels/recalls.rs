@@ -414,29 +414,38 @@ impl Work<'_> {
             Step::Seen(None) => drop(self.backs.remove(at)),
             Step::Seen(Some(event)) => {
                 let id = self.backs[at].message.clone();
-                let Some(mut message) = self.inner.archive.message(&self.id, &id).await? else {
-                    self.backs.remove(at);
-                    return Ok(Ok(()));
-                };
+                let message = self.inner.archive.message(&self.id, &id).await?;
                 if is_recall(&event) {
                     // The message never got there, and cannot any more.
-                    self.vanish(&message);
-                } else if self.backs[at].says.as_ref() == Some(&digest(&event.content)) {
-                    let marks = Marks {
-                        stamp: match &event.encryption {
-                            EventEncryption::Decrypted { room_key, .. } => stamp(room_key, &event.content),
-                            _ => None,
-                        },
-                        ..message.marks()
-                    };
-                    let marked = message.set_marks(&marks);
-                    debug_assert!(marked, "what was taken back has room for them");
-                    self.replace(message.clone());
-                    self.want_back(&message, Some(&event.content), None)?;
-                } else {
+                    match message {
+                        Some(message) => self.vanish(&message),
+                        None => drop(self.backs.remove(at)),
+                    }
+                    return Ok(Ok(()));
+                }
+                if self.backs[at].says.as_ref() != Some(&digest(&event.content)) {
                     let text = "the server has another event for what the user took back";
                     return Ok(Err(UsirError::internal(text)));
                 }
+                let its_stamp = match &event.encryption {
+                    EventEncryption::Decrypted { room_key, .. } => stamp(room_key, &event.content),
+                    _ => None,
+                };
+                let Some(mut message) = message else {
+                    // It came with a backup, and this phone knows the message
+                    // by the ID of its event: it hears of it like the others.
+                    let back = &mut self.backs[at];
+                    (back.says, back.stamp) = (None, its_stamp);
+                    return Ok(Ok(()));
+                };
+                let marks = Marks {
+                    stamp: its_stamp,
+                    ..message.marks()
+                };
+                let marked = message.set_marks(&marks);
+                debug_assert!(marked, "what was taken back has room for them");
+                self.replace(message.clone());
+                self.want_back(&message, Some(&event.content), None)?;
             }
         }
         Ok(Ok(()))
