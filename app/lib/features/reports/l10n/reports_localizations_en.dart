@@ -147,6 +147,10 @@ class ReportsLocalizationsEn extends ReportsLocalizations {
       'The operators can read the messages that you choose, with the pictures, voice messages and files in them. They cannot read any others, not even those sent right before or after.';
 
   @override
+  String get reportsReadChat =>
+      'The operators can read the messages that you choose, with the pictures, voice messages and files in them. Of those that the server does not have, such as ones sent directly or expired, they only see the file names. They cannot read any others, not even those sent right before or after.';
+
+  @override
   String get reportsReadOpen =>
       'Nothing in this community is encrypted, so the operators of its servers can read it anyway. Choose a few messages to show them which ones you mean.';
 
@@ -319,7 +323,7 @@ class ReportsLocalizationsEn extends ReportsLocalizations {
 
   @override
   String get reportsUnverifiedText =>
-      'Only your phone has it. The operators can read the content, and they know that nobody else can confirm it.';
+      'Only your phone has it. The operators can read the text, but they only see the names of pictures, voice messages and files. They know that nobody else can confirm it.';
 
   @override
   String reportsFailed(int count) {

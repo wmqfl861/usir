@@ -115,6 +115,7 @@ function Evidence({ item, deleted, ...props }: EvidenceProps & { item: EvidenceI
         </p>
       )}
       {body !== null && <blockquote>{body}</blockquote>}
+      {item.type === "direct" && body !== null && <p class="hint">{C.directHint}</p>}
       {files.length > 0 && (
         <div class="attachments">
           <p>{F.inMessage(files.length)}</p>
