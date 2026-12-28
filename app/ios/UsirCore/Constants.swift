@@ -3,6 +3,6 @@
 
 /// Global constants of U社 (placeholders until the official values are decided).
 enum UsirConstants {
-  /// Android application id and iOS bundle identifier of the app. A placeholder.
-  static let appId = "org.usir.app"
+  /// Android application id and iOS bundle identifier of the app.
+  static let appId = "example.official.app"
 }
