@@ -313,6 +313,9 @@ class ConversationLocalizationsEn extends ConversationLocalizations {
   }
 
   @override
+  String get conversationRecallAgain => 'Try to recall it again';
+
+  @override
   String get conversationWaitsForNetwork =>
       'The server cannot be reached. The message goes by itself once it can.';
 
@@ -910,6 +913,10 @@ class ConversationLocalizationsEn extends ConversationLocalizations {
 
   @override
   String get conversationMessageGone => 'The message cannot be found';
+
+  @override
+  String get conversationGoneMeanwhile =>
+      'The message has been recalled or deleted';
 
   @override
   String get conversationPhoneNoMessage => 'The message is not on this phone';

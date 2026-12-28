@@ -653,6 +653,13 @@ class _Next extends StatelessWidget {
               : texts.conversationSendNow,
           onPressed: () => host.sendNow(message),
         ),
+      if (sending is SendState_NotRecalled &&
+          actions.contains(MessageAction.recall))
+        _button(
+          key: 'message.recallAgain',
+          label: texts.conversationRecallAgain,
+          onPressed: () => host.recallAgain(message),
+        ),
     ];
     return Column(
       mainAxisSize: MainAxisSize.min,

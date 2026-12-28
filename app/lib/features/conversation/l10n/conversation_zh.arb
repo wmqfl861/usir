@@ -400,13 +400,17 @@
   },
   "conversationNotRecalledText": "没有撤回，大家还看得到。{reason}",
   "@conversationNotRecalledText": {
-    "description": "Below a message, or a group file, that the user wanted to recall. The reason is a whole sentence of its own.",
+    "description": "Below a message that the user wanted to recall. The reason is a whole sentence of its own.",
     "placeholders": {
       "reason": {
         "type": "String",
         "example": "现在不能这样做。你可能已经不在这个社群里，也可能权限变了。"
       }
     }
+  },
+  "conversationRecallAgain": "再撤回一次",
+  "@conversationRecallAgain": {
+    "description": "Button below a message that says conversationNotRecalledText. It does not ask again whether the user is sure."
   },
   "conversationWaitsForNetwork": "连不上服务器，连上以后自动发出。",
   "@conversationWaitsForNetwork": {
@@ -1157,6 +1161,10 @@
   "conversationMessageGone": "找不到这条消息了",
   "@conversationMessageGone": {
     "description": "Shown for a moment after a tap on a quote."
+  },
+  "conversationGoneMeanwhile": "这条消息已经被撤回或者删除了",
+  "@conversationGoneMeanwhile": {
+    "description": "Shown for a moment when the user chooses something from the menu of a message that went while the menu was open, and on the page with all of a long one that went."
   },
   "conversationPhoneNoMessage": "这条消息不在这台手机上",
   "@conversationPhoneNoMessage": {

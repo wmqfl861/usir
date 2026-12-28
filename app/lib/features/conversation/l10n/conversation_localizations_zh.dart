@@ -286,6 +286,9 @@ class ConversationLocalizationsZh extends ConversationLocalizations {
   }
 
   @override
+  String get conversationRecallAgain => '再撤回一次';
+
+  @override
   String get conversationWaitsForNetwork => '连不上服务器，连上以后自动发出。';
 
   @override
@@ -828,6 +831,9 @@ class ConversationLocalizationsZh extends ConversationLocalizations {
 
   @override
   String get conversationMessageGone => '找不到这条消息了';
+
+  @override
+  String get conversationGoneMeanwhile => '这条消息已经被撤回或者删除了';
 
   @override
   String get conversationPhoneNoMessage => '这条消息不在这台手机上';
