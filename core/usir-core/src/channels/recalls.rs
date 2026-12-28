@@ -221,7 +221,7 @@ impl Inner {
         let id = ConversationId::of_channel(room);
         let not_there = || UsirError::not_found("no such message on the server");
         let found = self.archive.message(&id, message).await?.ok_or_else(not_there)?;
-        if found.sender == self.me && !is_line(&found) {
+        if found.sender == self.me {
             return self.recall(room, message).await;
         }
         let event = found.event_id.clone().ok_or_else(not_there)?;
@@ -564,8 +564,7 @@ impl Work<'_> {
         };
         let mut meant = self.named(notice.event, notice.stamp).await?;
         meant.retain(|message| {
-            let stands = message.recalled_by().is_none() && !is_line(message);
-            stands && message.sender == notice.of && self.is_meant(message, notice)
+            message.recalled_by().is_none() && message.sender == notice.of && self.is_meant(message, notice)
         });
         if meant.is_empty() || by == RecalledBy::Admin && !self.may_delete(notice.sender).await? {
             return Ok(true);
@@ -634,11 +633,6 @@ impl Work<'_> {
         let named = newest.filter(|message| !self.is_dropped(&message.id) && is_named(message));
         Ok(named.cloned().collect())
     }
-}
-
-/// Whether `message` is a line between the messages, or a gap.
-fn is_line(message: &MessageRecord) -> bool {
-    message.is_note() || message.marks().gap.is_some()
 }
 
 #[cfg(test)]

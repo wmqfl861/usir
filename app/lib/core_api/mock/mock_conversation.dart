@@ -1094,8 +1094,14 @@ List<MessageAction> mockActions(SendState sending) => switch (sending) {
     MessageAction.recall,
   ],
   SendState_Waiting() => const [MessageAction.recall],
-  SendState_Sent() || SendState_Delivered() || SendState_NotReceived() =>
-    const [MessageAction.quote, MessageAction.forward, MessageAction.recall],
+  SendState_Sent() ||
+  SendState_Delivered() ||
+  SendState_NotReceived() ||
+  SendState_NotRecalled() => const [
+    MessageAction.quote,
+    MessageAction.forward,
+    MessageAction.recall,
+  ],
 };
 
 /// What an answer to [message] shows of it; `null` for one that nobody

@@ -555,6 +555,28 @@ void main() {
     expect(find.textContaining('可能已经不在这个社群里'), findsNWidgets(2));
   });
 
+  testWidgets('says that a message of the user is still there', (tester) async {
+    final now = communities();
+    const error = UsirError(
+      kind: ErrorKind.forbidden,
+      code: 'M_FORBIDDEN',
+      message: 'mock error for tests',
+    );
+    now.inside.channels['general']!.receive(
+      talk.outgoing(
+        'stays',
+        'stays',
+        sending: const SendState.notRecalled(error: error),
+      ),
+    );
+    await pumpPage(tester, signedIn(now), page);
+    expect(find.textContaining('没有撤回，大家还看得到。现在不能这样做'), findsOneWidget);
+    // The user can try it once more.
+    await tester.longPress(talk.bubble('stays'));
+    await settle(tester);
+    expect(find.byIcon(Icons.undo), findsOneWidget);
+  });
+
   testWidgets('leads from a message to a report about it', (tester) async {
     final now = communities();
     await pumpPage(tester, signedIn(now), page);

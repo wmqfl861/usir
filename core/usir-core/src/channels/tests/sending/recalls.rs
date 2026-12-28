@@ -326,6 +326,45 @@ async fn the_server_cannot_have_the_user_delete_another_message() {
     }
 }
 
+/// The same when the server has said that before the user takes the message
+/// back. When it was right, the others still have to hear which one it was,
+/// and with which key it was encrypted only the event says.
+#[tokio::test]
+async fn the_phone_looks_first_at_what_only_the_server_says() {
+    for is_right in [true, false] {
+        let community = Community::new(true).await;
+        let (alice, bob) = (community.member("alice").await, community.member("bob").await);
+        let tablet = community.phone("alice").await;
+        tablet.sync().await;
+        let other = tablet.says("other").await;
+
+        community.server.lose_answers_to_messages(true);
+        let one = alice.writes("one").await;
+        assert_eq!(alice.sends_out().await.len(), 1);
+        community.server.lose_answers_to_messages(false);
+        if !is_right {
+            community.server.name_in_answers(Some(other));
+        }
+        assert_eq!(alice.sends_out().await, []);
+        assert_eq!(alice.message(&one).await.marks().stamp, None);
+        bob.sync().await;
+        assert_eq!(bob.shows().await, ["other, UnknownDevice", "one"]);
+
+        alice.takes_back(&one).await.unwrap();
+        let errors = alice.insists().await;
+        assert_eq!(errors.is_empty(), is_right, "{errors:?}");
+        assert!(errors.iter().all(|error| error.kind == ErrorKind::Internal));
+        let (there, left, own): (&[&str], _, _) = match is_right {
+            true => (&["other"], "recalled by Sender", "recalled by Sender"),
+            false => (&["other", "one"], "one", "one (not recalled)"),
+        };
+        assert_eq!(community.has(&bob).await, there);
+        bob.sync().await;
+        assert_eq!(bob.shows().await, ["other, UnknownDevice", left]);
+        assert_eq!(alice.shows().await, [own]);
+    }
+}
+
 /// The server says which event a message is. If a notice went by that, the
 /// server could choose which one it takes back.
 #[tokio::test]
@@ -806,7 +845,9 @@ async fn a_message_that_the_server_does_not_delete_stands_again() {
             alice.sync().await;
         }
         let before = alice.message(&one).await;
-        alice.takes_back(&one).await.unwrap();
+        for _ in 0..2 {
+            alice.takes_back(&one).await.unwrap();
+        }
         community.server.refuse_messages(Some(forbidden()));
         assert_eq!(alice.sends_out().await, []);
         assert_eq!(alice.message(&one).await, before);

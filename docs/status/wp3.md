@@ -5,6 +5,15 @@
 
 ## 做到哪一步
 
+频道里能撤回自己的消息，群主和管理员能删除别人的（PR #PRNUM）。做法和理由见 [ADR 0033](../adr/0033-messages-of-channels.md) 第 27 到 33 条，别的客户端照 [社群的协议](../protocol/wp6-communities.md) 第 5.3 节写。
+
+- 自己手机上马上没有了。服务器和别人的手机，断网、关掉 App、重新登录都不要紧，以后接着做完，备份里也带着。从来没有发出去的，直接没有了；说不准发出去没有的，先占住它的位置，再看服务器收下的是哪一条。
+- 加密的频道里，别人的手机不听服务器一句话，只听撤回的人发来的加密通知（`org.usir.community.recall`），通知至少要和那条消息一样可信，删别人的还要有权限。通知不显示、不算未读，服务器默认也不为它推送。
+- 服务器不肯删（例如他被禁言了），那条消息又照原来的样子显示，写着“没有撤回，大家还看得到”和为什么。
+- 账号被暂停时，仍然可以撤回自己的，不能删别人的。
+- 代码在 `core/usir-core/src/channels/recalls.rs`，还要做什么记在 `queue.rs`。还差什么写在 ADR 0033 的“剩下的缺口”。
+- 测试：`core/usir-core/src/channels/tests/sending/recalls.rs`（假服务器：断网、关掉 App、重新登录，以及服务器答错的各种情形），`sending/random.rs` 随机地撤回和删除；整个 App 在 `core/usir-core/src/online/tests/channels.rs`；两台真的开发服务器上，`core/usir-core/tests/devserver/channels.rs` 的 `what_was_taken_back_goes_from_all_phones`。
+
 别的服务器的人刚发来的消息，不再一直标着“认不出是谁的设备”（PR #1404）。刚遇到别的服务器上的一个账号时，Synapse 会先给出他的设备，过一会儿才给出担保这台设备的加密身份；以前身份到了，我们不知道该再看一次，要重开 App 才好。现在存下身份时就说一声，频道和私聊都再看一次。测试：`core/usir-matrix/src/stores.rs` 的 `a_new_identity_says_whose_the_keys_from_its_devices_are`；两台真的开发服务器上，加密频道的场景以前 12 次里错 3 次，改好以后 30 次都对。
 
 每次同步都写明“不在线”（PR #1354）。`/sync` 不写 `set_presence` 时，Matrix 当作用户在线，没有关掉在线状态的服务器会告诉同一个房间里的人；以前靠的是我们的服务器配置关掉了它。测试：`core/usir-matrix/tests/requests.rs` 的 `no_sync_says_that_the_user_is_there`。
@@ -15,7 +24,6 @@
 - 同一条用同一个 ID 再发，服务器只收一次（C2 `send_message_as`）。过了一天，或者换了设备，服务器就认不出了：那时先看同步有没有把它带回来，还是不知道，才停下来让用户决定（`USIR_CHANNEL_MAY_BE_SENT`）。
 - 会话页说得出每条走到哪一步：正在发、等着发、没有发成（为什么、要不要再发）、从备份里来的还没有发。
 - 从手机上删掉社群时，没有发出去的也一起删。
-- 还不能：撤回服务器可能已经有的、管理员删除别人的，答 `USIR_CLIENT_UNSUPPORTED`，见“下一步”；发图片和文件等 WP8 的上传。
 - 测试：`core/usir-core/src/channels/tests/sending.rs` 和 `sending/`（假服务器；回答丢了、每一步都关一次 App、过了一天、换了设备，`random.rs` 再把这些随机编在一起）；`core/usir-core/src/online/tests/channels.rs`（整个 App）；`core/usir-ffi/src/conversation/channel/tests/flows.rs`（从 C1 看，两台手机）；`core/usir-core/tests/devserver/channels.rs` 的 `what_was_written_goes_once_although_the_app_is_closed`（两台真的开发服务器，每写一条就关一次 App）；C2 的新函数，假的和真的跑同一套（`core/usir-testkit/src/matrix/conformance/sending.rs`）。
 
 对方换了手机，私聊马上知道；对方的服务器连不上，不再说成“没有加密身份”（PR #1169）。
@@ -263,12 +271,11 @@ matrix-sdk 升到 0.20.1（安全修复）。
 
 ## 下一步
 
-1. 频道里撤回自己的消息、管理员删除别人的。加密的频道里，撤回的人在加密的消息里再说一遍，别的手机才照做。
-2. 登录已经结束的手机上，频道也能标成看过（私聊在 PR #1203 里做了）。
-3. “整理存档”：坏了以后把读得出的抄进新文件（ADR 0014 第 6 条）。
-4. `export_room_keys` 按房间分段读，用不着一次装下全部房间密钥。
-5. C2 的其余部分：身份变化的事件（WP4 要用；停下时不核对，写进新的私钥之前取消进行中的核对，见 ADR 0015），忽略名单。
-6. `DiagnosticsApi`（WP9 写第一版，WP3 审签名）。
+1. 登录已经结束的手机上，频道也能标成看过（私聊在 PR #1203 里做了）。
+2. “整理存档”：坏了以后把读得出的抄进新文件（ADR 0014 第 6 条）。
+3. `export_room_keys` 按房间分段读，用不着一次装下全部房间密钥。
+4. C2 的其余部分：身份变化的事件（WP4 要用；停下时不核对，写进新的私钥之前取消进行中的核对，见 ADR 0015），忽略名单。
+5. `DiagnosticsApi`（WP9 写第一版，WP3 审签名）。
 
 2026-12-24 商定由 WP7 写、WP3 审的：二次验证、登录口令、注销账号、Google 和 Apple 登录，`SettingsApi` 的其余部分。
 
