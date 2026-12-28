@@ -16,6 +16,7 @@
 | `fonts/golden_font.py` | App 截图测试用的字体：从固定版本和校验值的 Ubuntu 软件包 fonts-noto-cjk 取出 Noto Sans CJK SC，做出子集（`app/test/fonts/`），检查提交的字体与之一致、文案里的字都在字体里 |
 | `ci/owners.py` | `OWNERS.yaml` 的校验（`validate`）、查归属（`who <路径>`）和 PR 的归属检查（`check`） |
 | `ci/changes.py` | 按 `ci/pipelines.yaml` 决定一次改动要跑哪几条流水线；`--paths` 读路径清单，`--list` 逐行输出，给 `check.sh` 用 |
+| `ci/failed_steps.py` | GitHub 上的一次运行里哪几步没过：给运行的编号或网址。加 `--log` 还说为什么：每一步看着像出错的几行和最后几行，Flutter 的测试连同它说的原因，不用自己翻十万行的日志。每晚的测试和手机编译没过时，issue 里的清单也是它写的 |
 | `ci/spdx.py` | 检查源文件开头的 SPDX 许可标识 |
 | `ci/doc_links.py` | 文档之间的链接指到的文件和标题都要在，用“文件::测试名”写的测试也要在（只讲过去的进度页和验证报告不查测试名）；别的网站的链接不查，官网的页面（`web/site/content/`）由官网自己的测试查 |
 | `ci/doc_tables.py` | 文档里的表格在 GitHub 上看得全：每一行都在表格里（空行会把表格断开），格子不比表头多（多出来的不显示，多半是文字里的竖线没有写成 `\|`） |

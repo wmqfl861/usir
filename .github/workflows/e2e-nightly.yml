@@ -614,15 +614,22 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
+      actions: read
+      contents: read
       issues: write
     steps:
+      - uses: actions/checkout@v6
+        # Only for the list of the steps that failed. An issue opens without it, too.
+        continue-on-error: true
       - name: open an issue for the integration on-call
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          RESULTS: 端到端套件 ${{ needs.devserver.result }}，5000 人的模拟 ${{ needs.resources.result }}，一键安装的后台 ${{ needs.installed.result }}，两台全新的机器 ${{ needs.two-servers.result }}，安卓模拟器上的 App ${{ needs.app.result }}，安卓 7 上的 App ${{ needs.android-7.result }}
         run: |
+          steps=$(tools/ci/failed_steps.py "$GITHUB_RUN_ID" || true)
           gh api "repos/$GITHUB_REPOSITORY/issues" \
             -f title="每晚端到端测试失败：$(date -u +%Y-%m-%d)" \
-            -f body="每晚的端到端测试在 main 上失败（$RESULTS），请集成值守分诊，交给引入问题的工作包。运行记录：$RUN_URL" \
+            -f body="每晚的端到端测试在 main 上失败，请集成值守分诊，交给引入问题的工作包。运行记录：$RUN_URL
+
+          $steps" \
             -f "labels[]=wp0"
