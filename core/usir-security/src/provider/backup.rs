@@ -20,12 +20,12 @@ use super::standing::STANDING_RECORD;
 use super::storage_keys::STORAGE_KEYS_RECORD;
 use super::{
     DECLARED_TS_RECORD, DeviceIdentity, MODULE, accepted_record, check_record, in_person_record, last_signed,
-    master_key_bytes, no_key_identity, put_changed, read_stored, root_record, scan_record,
+    master_key_bytes, mismatch_record, no_key_identity, put_changed, read_stored, root_record, scan_record,
 };
 use crate::backup::body::{BackupIdentity, BackupSecrets, Front};
 use crate::backup::origin::{LoggedIn, Origin, origin};
 use crate::canonical_json::Value;
-use crate::contacts::{self, Accepted, ContactKey, Memory, RootMemory, Scan};
+use crate::contacts::{self, Accepted, ContactKey, Memory, Mismatch, RootMemory, Scan};
 use crate::declaration;
 use crate::own::{Own, OwnKey};
 use crate::record_key::{BoundRecordKey, RecordKeyError};
@@ -394,8 +394,10 @@ impl DeviceIdentity {
                 memory.root = self.stored(&root_record(root_id)).await?;
                 memory.scan = self.stored(&scan_record(root_id)).await?;
                 // Every account of a key identity starts with its root ID.
-                memory.in_person = self.stored_by_user("in_person/", &format!("@k{root_id}:")).await?;
-                memory.last = self.stored_by_user("check/", &format!("@k{root_id}:")).await?;
+                let start = format!("@k{root_id}:");
+                memory.in_person = self.stored_by_user("in_person/", &start).await?;
+                memory.mismatch = self.stored_by_user("mismatch/", &start).await?;
+                memory.last = self.stored_by_user("check/", &start).await?;
             }
             ContactKey::Account(user) => {
                 let accepted = self.stored(&accepted_record(user)).await?;
@@ -406,6 +408,10 @@ impl DeviceIdentity {
                 memory
                     .in_person
                     .extend(in_person.map(|master_key| (user.clone(), master_key)));
+                let mismatch = self.stored(&mismatch_record(user)).await?;
+                memory
+                    .mismatch
+                    .extend(mismatch.map(|mismatch| (user.clone(), mismatch)));
                 let last = self.stored(&check_record(user)).await?;
                 memory.last.extend(last.map(|last| (user.clone(), last)));
             }
@@ -496,6 +502,12 @@ fn read_contact(contacts: &mut BTreeMap<ContactKey, Memory>, key: &str, value: &
             let memory = contacts.entry(ContactKey::of(&user)).or_default();
             memory.in_person.insert(user, master_key);
         }
+        "mismatch" => {
+            let mismatch: Mismatch = serde_json::from_slice(value).ok()?;
+            let mismatch = mismatch.taken_over(&user, created_ts)?;
+            let memory = contacts.entry(ContactKey::of(&user)).or_default();
+            memory.mismatch.insert(user, mismatch);
+        }
         _ => return None,
     }
     Some(())
@@ -515,6 +527,10 @@ fn put_memory(mutations: &mut Vec<Mutation>, contact: &ContactKey, before: &Memo
     for (user, master_key) in &after.in_person {
         let before = before.in_person.get(user).cloned();
         put_changed(mutations, in_person_record(user), &before, &Some(master_key.clone()));
+    }
+    for (user, mismatch) in &after.mismatch {
+        let before = before.mismatch.get(user).cloned();
+        put_changed(mutations, mismatch_record(user), &before, &Some(mismatch.clone()));
     }
     for (user, last) in &after.last {
         let before = before.last.get(user).cloned();

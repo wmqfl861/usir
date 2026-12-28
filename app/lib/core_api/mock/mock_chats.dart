@@ -518,16 +518,30 @@ class MockChatsApi with MockOpaque implements ChatsApi {
   /// its identity are over.
   void trustPeer(String userId) {
     for (final chat in _chats) {
-      if (chat.peer == userId) {
-        _dropAlerts(chat, const {
-          ChatAlert.identityChanged,
-          ChatAlert.identityUpdating,
-          ChatAlert.identityRefused,
-          ChatAlert.peerUnconfirmed,
-        });
-      }
+      if (chat.peer == userId) _dropAlerts(chat, _aboutIdentity);
     }
   }
+
+  /// The user scanned another identity in person than the servers show of the
+  /// account [userId] ([MockSecurityApi.onDoubted]): its chats wait for the
+  /// user, unless something about its identity stops them already.
+  void doubtPeer(String userId) {
+    for (final chat in _chats) {
+      final alerts = chat.summary.alerts;
+      if (chat.peer != userId || alerts.any(_aboutIdentity.contains)) continue;
+      _update(
+        chat,
+        _copy(chat.summary, alerts: [...alerts, ChatAlert.identityChanged]),
+      );
+    }
+  }
+
+  static const _aboutIdentity = {
+    ChatAlert.identityChanged,
+    ChatAlert.identityUpdating,
+    ChatAlert.identityRefused,
+    ChatAlert.peerUnconfirmed,
+  };
 
   void _dropAlerts(_MockChat chat, Set<ChatAlert> over) {
     final alerts = chat.summary.alerts;

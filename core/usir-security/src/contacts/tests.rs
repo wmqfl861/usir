@@ -68,6 +68,28 @@ fn uses(master_key: &str) -> Fetched {
     shows(Declared::Missing, master_key)
 }
 
+/// The code of a phone of `user` with `master_key` and, for a key identity,
+/// the current key `current`.
+fn code(user: &UserId, (master_key, current): (&str, u8)) -> ScannedIdentity {
+    ScannedIdentity {
+        master_key: master(master_key),
+        current_key: root_id(user).map(|_| key(current)),
+    }
+}
+
+/// The code of the phone that has the keys which `fetched` shows of `user`,
+/// or `current` when that shows none.
+fn code_of(user: &UserId, fetched: &Fetched, current: u8) -> ScannedIdentity {
+    let shown = match &fetched.declaration {
+        Declared::Valid { chain, .. } => chain.last().cloned(),
+        _ => Some(key(current)),
+    };
+    ScannedIdentity {
+        master_key: fetched.master_key.clone().expect("a master key"),
+        current_key: shown.filter(|_| root_id(user).is_some()),
+    }
+}
+
 impl Memory {
     /// Changes what is remembered as the provider does.
     fn change<T>(&mut self, user: &UserId, change: impl FnOnce(&mut Contact) -> T) -> T {
@@ -82,6 +104,7 @@ impl Memory {
         (self.root, self.scan) = (contact.root, contact.scan);
         put(&mut self.in_person, user, contact.in_person);
         put(&mut self.accepted, user, contact.accepted);
+        put(&mut self.mismatch, user, contact.mismatch);
         put(&mut self.last, user, contact.last);
         answer
     }
@@ -102,20 +125,30 @@ impl Memory {
         self.change(user, |contact| Ok(contact.confirm(&shown)?.0))
     }
 
-    /// Checks, and scans the phone of the contact, which has the keys that
-    /// `fetched` shows, or `current` when that shows none.
+    /// Checks, and scans the phone of the contact as [`code_of`] has it.
     fn scan(&mut self, user: &UserId, fetched: &Fetched, current: u8) -> Result<IdentityCheck> {
+        self.scan_code(user, fetched, &code_of(user, fetched, current)).0
+    }
+
+    /// Checks, and scans a code. What that answers, and what the last check
+    /// says then.
+    fn scan_code(
+        &mut self,
+        user: &UserId,
+        fetched: &Fetched,
+        scanned: &ScannedIdentity,
+    ) -> (Result<IdentityCheck>, IdentityCheck) {
         self.check(user, fetched);
-        let current_key = match &fetched.declaration {
-            _ if root_id(user).is_none() => None,
-            Declared::Valid { chain, .. } => chain.last().cloned(),
-            _ => Some(key(current)),
-        };
-        let scanned = ScannedIdentity {
-            master_key: fetched.master_key.clone().expect("a master key"),
-            current_key,
-        };
-        self.change(user, |contact| Ok(contact.verify_in_person(&scanned)?.0))
+        let answer = self.change(user, |contact| contact.verify_in_person(scanned).0);
+        let last = self.contact(user.clone(), None).last_check().expect("a check");
+        (answer, last)
+    }
+
+    /// The same with a [`code`] that does not fit.
+    fn mismatch(&mut self, user: &UserId, fetched: &Fetched, scanned: (&str, u8)) -> IdentityCheck {
+        let (answer, last) = self.scan_code(user, fetched, &code(user, scanned));
+        assert_eq!(answer.unwrap_err().code, codes::IN_PERSON_MISMATCH);
+        last
     }
 
     /// Reads the peer record that was written at `updated_ts` when `numbers`
@@ -162,6 +195,14 @@ impl Memory {
                 .map(|scan| again(scan).taken_over(&root()).expect("sound")),
             accepted: self.accepted.iter().map(accepted).collect(),
             in_person: self.in_person.clone(),
+            mismatch: self
+                .mismatch
+                .iter()
+                .map(|(user, scanned)| {
+                    let taken = again(scanned).taken_over(user, created_ts);
+                    (user.clone(), taken.expect("sound"))
+                })
+                .collect(),
             last: BTreeMap::new(),
         }
     }
@@ -221,6 +262,12 @@ fn a_contact_gets_a_minute_for_the_declaration_with_the_new_identity() {
     // What the user decided somewhere else says nothing about it.
     assert!(is_overdue_at(not_yet(), 9 * MINUTE));
     memory.record(&user, &[1], "other", 10 * MINUTE);
+    assert!(memory.contact(user.clone(), None).is_overdue());
+    // Nor does a scan that does not fit, which looks at the same check again.
+    let wrong = code(&user, ("z", 2));
+    memory
+        .change(&user, |contact| contact.verify_in_person(&wrong).0)
+        .unwrap_err();
     assert!(memory.contact(user, None).is_overdue());
 }
 
@@ -486,6 +533,70 @@ fn the_memory_of_a_root_id_stays_readable() {
     ] {
         assert_eq!(serde_json::to_string(&memory).unwrap(), text);
         assert_eq!(serde_json::from_str::<RootMemory>(text).unwrap(), memory);
+    }
+}
+
+/// What was scanned and did not fit, as this version writes it.
+#[test]
+fn a_scan_that_did_not_fit_stays_readable() {
+    let of_a_key_identity = Mismatch {
+        master_key: master("a"),
+        key: Some(IdentityPublicKey::new("first")),
+        from: Source::InPerson,
+    };
+    let of_another_account = Mismatch {
+        master_key: master("a"),
+        key: None,
+        from: Source::Backup {
+            created_ts: 3,
+            in_person: true,
+        },
+    };
+    for (scanned, text) in [
+        (
+            of_a_key_identity,
+            r#"{"master_key":"a","key":"first","from":{"kind":"in_person"}}"#,
+        ),
+        (
+            of_another_account,
+            r#"{"master_key":"a","from":{"kind":"backup","created_ts":3,"in_person":true}}"#,
+        ),
+    ] {
+        assert_eq!(serde_json::to_string(&scanned).unwrap(), text);
+        assert_eq!(serde_json::from_str::<Mismatch>(text).unwrap(), scanned);
+    }
+}
+
+/// A scan speaks against another master key, and against a declaration that
+/// ends with another key. Where nothing binds the master key scanned, or what
+/// does fails, it says nothing.
+#[test]
+fn what_a_scan_speaks_against() {
+    for (fetched, not_as_scanned) in [
+        (declares(&[1, 2], "a", 5), false),
+        (declares(&[1, 2], "b", 5), true),
+        (declares(&[1], "a", 5), true),
+        (declares(&[1, 2, 3], "a", 5), true),
+        (declares(&[1, 9], "a", 5), true),
+        (uses("a"), false),
+        (uses("b"), true),
+        (shows(fails("bad_signature"), "a"), false),
+        (shows(fails("bad_signature"), "b"), true),
+    ] {
+        let mut memory = Memory::default();
+        memory.mismatch(&home(), &declares(&[1], "z", 5), ("a", 2));
+        let check = memory.reads(&home(), &fetched);
+        assert_eq!(check.not_as_scanned, not_as_scanned, "{fetched:?}");
+    }
+    let mut memory = Memory::default();
+    memory.mismatch(&regular(), &uses("z"), ("a", 0));
+    let nothing = Fetched {
+        master_key: None,
+        ..uses("")
+    };
+    for (fetched, not_as_scanned) in [(uses("a"), false), (uses("b"), true), (nothing, true)] {
+        let check = memory.reads(&regular(), &fetched);
+        assert_eq!(check.not_as_scanned, not_as_scanned, "{fetched:?}");
     }
 }
 
@@ -771,6 +882,152 @@ fn verified_in_person_comes_along_while_it_is_used() {
     assert_eq!(Vec::from_iter(new.in_person.keys()), [&account_on("hs2")]);
 }
 
+/// A scan that did not fit comes along as well, unless the user has decided
+/// about the account on this phone.
+#[test]
+fn a_scan_that_did_not_fit_comes_along() {
+    for user in [home(), regular()] {
+        let shown = |master_key: &str| match root_id(&user) {
+            Some(_) => declares(&[1], master_key, 5),
+            None => uses(master_key),
+        };
+        let asks = |memory: &Memory| memory.reads(&user, &shown("a")).not_as_scanned;
+        let confirms = |memory: &mut Memory| drop(memory.confirm(&user, &shown("a")).unwrap());
+        let scans_another = |memory: &mut Memory| drop(memory.mismatch(&user, &shown("a"), ("z", 2)));
+        // The user had confirmed it before, verified it, or only seen it.
+        let old = device(|old| {
+            confirms(old);
+            scans_another(old);
+        });
+        let verified = device(|old| {
+            old.scan(&user, &shown("a"), 1).unwrap();
+            scans_another(old);
+        });
+        let only_seen = device(scans_another);
+        for backup in [&old, &verified, &only_seen].map(|memory| memory.backup(CREATED)) {
+            assert!(asks(&backup));
+            let (new, events) = Memory::default().with(&backup);
+            assert!(asks(&new) && events.is_empty());
+            // The new phone has looked already, and learns it from the backup.
+            let (new, events) = device(|new| drop(new.check(&user, &shown("a")))).with(&backup);
+            assert!(asks(&new));
+            let last = new.contact(user.clone(), None).last_check().unwrap();
+            assert_eq!(last.verdict(), IdentityVerdict::Changed);
+            assert_eq!(events, [IdentityEvent::ContactChanged(last)]);
+
+            // The user decided here. What they had verified on the other phone
+            // before it did not fit there is not verified here either.
+            let check = device(confirms).with(&backup).0.reads(&user, &shown("a"));
+            assert_eq!(check.verdict(), IdentityVerdict::NoObjection);
+            assert!(!check.verified_in_person);
+            let verified = device(|new| drop(new.scan(&user, &shown("a"), 1).unwrap()));
+            let (new, _) = verified.with(&backup);
+            assert!(!asks(&new) && new.reads(&user, &shown("a")).verified_in_person);
+            // They scanned here, and it did not fit what is accepted: that
+            // stays, whatever the backup says.
+            let mut scanned = device(scans_another);
+            scanned.mismatch(&user, &shown("a"), ("y", 3));
+            let (new, _) = scanned.with(&backup);
+            assert_eq!(new.mismatch, scanned.mismatch);
+            assert!(asks(&scanned.with(&device(confirms).backup(CREATED)).0));
+        }
+
+        // What another phone knows settles nothing, whichever backup is the
+        // later one. Of two scans the later one is remembered.
+        let backups = |first: &Memory, second: &Memory| {
+            let [first, second] = [first.backup(CREATED), second.backup(CREATED + 1)];
+            [(&first, &second), (&second, &first)].map(|(one, other)| Memory::default().with(one).0.with(other).0)
+        };
+        let new = backups(&old, &device(confirms)).into_iter();
+        for new in new.chain(backups(&device(confirms), &old)) {
+            assert!(asks(&new));
+        }
+        let other = device(|other| drop(other.mismatch(&user, &shown("a"), ("y", 3))));
+        for new in backups(&other, &old) {
+            assert_eq!(new.mismatch[&user].master_key, master("z"));
+        }
+    }
+}
+
+/// A phone writes a peer record anew without asking the user.
+#[test]
+fn no_peer_record_settles_a_scan_that_did_not_fit() {
+    let user = home();
+    let shown = declares(&[1], "a", 5);
+    let old = device(|old| {
+        old.scan(&user, &shown, 1).unwrap();
+        old.mismatch(&user, &shown, ("z", 2));
+    });
+    let backup = old.backup(CREATED);
+    let recorded = device(|new| new.record(&user, &[1], "a", CREATED + 1));
+    let mut restored = Memory::default().with(&backup).0;
+    restored.record(&user, &[1], "a", CREATED + 1);
+    for new in [recorded.with(&backup).0, restored] {
+        let check = new.reads(&user, &shown);
+        assert!(check.not_as_scanned && !check.verified_in_person);
+        assert_eq!(check.verdict(), IdentityVerdict::Changed);
+    }
+}
+
+/// On this phone the user has verified the contact in person, before it had a
+/// declaration. That says more than a scan on another one.
+#[test]
+fn an_unbound_key_identity_stays_verified_here() {
+    let old = device(|old| drop(old.mismatch(&home(), &uses("a"), ("z", 2))));
+    let here = device(|new| drop(new.scan(&home(), &uses("a"), 1).unwrap()));
+    assert!(
+        here.with(&old.backup(CREATED))
+            .0
+            .reads(&home(), &uses("a"))
+            .verified_in_person
+    );
+    // On the other one it did not fit after that.
+    let old = device(|old| {
+        old.scan(&home(), &uses("a"), 1).unwrap();
+        old.mismatch(&home(), &uses("a"), ("z", 2));
+    });
+    let (new, _) = Memory::default().with(&old.backup(CREATED));
+    assert_eq!((&new.scan, &new.mismatch), (&old.scan, &old.backup(CREATED).mismatch));
+    assert!(!new.reads(&home(), &uses("a")).verified_in_person);
+}
+
+/// A declaration without the key that was scanned before there was any is a
+/// warning. Once the user has scanned the one it ends with, only that counts.
+#[test]
+fn the_next_scan_takes_the_place_of_the_first() {
+    let mut memory = device(|memory| drop(memory.scan(&home(), &uses("a"), 3).unwrap()));
+    let declaration = declares(&[1, 2], "a", 5);
+    assert_eq!(memory.check(&home(), &declaration).verdict(), IdentityVerdict::Warning);
+    assert!(memory.scan.is_some() && memory.root.is_none());
+    let verified = memory.scan(&home(), &declaration, 2).unwrap();
+    assert!(verified.verified_in_person);
+    assert_eq!(
+        declaration_of(&verified),
+        (ChainComparison::Same, MasterKeyBinding::Accepted)
+    );
+    assert!(memory.scan.is_none() && memory.root.is_some());
+}
+
+/// What came along and fits now is what the user accepted elsewhere, so a
+/// later backup counts for more.
+#[test]
+fn what_was_scanned_elsewhere_is_accepted_like_that() {
+    let old = device(|old| drop(old.mismatch(&regular(), &uses("a"), ("z", 0))));
+    let mut new = Memory::default().with(&old.backup(CREATED)).0;
+    assert!(new.check(&regular(), &uses("z")).accepted_in_person);
+    assert!(new.mismatch.is_empty());
+    let from = Source::Backup {
+        created_ts: CREATED,
+        in_person: true,
+    };
+    assert_eq!(new.accepted[&regular()].from, from);
+    let accepting = |master_key: &str| device(|memory| drop(memory.confirm(&regular(), &uses(master_key)).unwrap()));
+    for (created_ts, accepted) in [(CREATED - 1, "z"), (CREATED + 1, "c")] {
+        let (new, _) = new.with(&accepting("c").backup(created_ts));
+        assert_eq!(new.accepted[&regular()].master_key, master(accepted));
+    }
+}
+
 /// What no device writes is not taken.
 #[test]
 fn a_memory_that_cannot_be_one_is_left_out() {
@@ -835,8 +1092,34 @@ fn a_memory_that_cannot_be_one_is_left_out() {
     };
     assert!(scan.clone().taken_over(&root()).is_some());
     assert_eq!(scan.clone().taken_over("a:b"), None);
-    let scan = Scan { key: not_a_key, ..scan };
+    let scan = Scan {
+        key: not_a_key.clone(),
+        ..scan
+    };
     assert_eq!(scan.taken_over(&root()), None);
+
+    let scanned = |key: Option<IdentityPublicKey>, from: Source| Mismatch {
+        master_key: master("a"),
+        key,
+        from,
+    };
+    let sound = [(home(), Some(key(2))), (regular(), None)];
+    for (user, key) in sound {
+        assert!(scanned(key, Source::InPerson).taken_over(&user, CREATED).is_some());
+    }
+    for (what, user, key, from) in [
+        ("no key", home(), None, Source::InPerson),
+        ("not a key", home(), Some(not_a_key), Source::InPerson),
+        (
+            "a key of an account that has none",
+            regular(),
+            Some(key(2)),
+            Source::InPerson,
+        ),
+        ("not scanned", regular(), None, Source::Confirmed),
+    ] {
+        assert_eq!(scanned(key, from).taken_over(&user, CREATED), None, "{what}");
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -848,6 +1131,9 @@ struct Walk {
     rng: SeededRng,
     now: i64,
     devices: [Memory; 3],
+    /// What the user scanned last on each of them and did not fit, unless they
+    /// have decided about the account there since.
+    scanned: [BTreeMap<UserId, ScannedIdentity>; 3],
     backups: Vec<Memory>,
 }
 
@@ -888,13 +1174,35 @@ impl Walk {
         let current = self.any(&[1u8, 2, 3]);
         let numbers: &[u8] = self.any(&[&[1u8][..], &[1, 2], &[1, 2, 3], &[1, 9]]);
         let master_key = self.any(&["a", "b", "c"]);
-        let what = self.below(11);
+        let what = self.below(12);
         let memory = &mut self.devices[device];
+        let scanned = &mut self.scanned[device];
+        // What the user decides about an account is about its root ID as well.
+        // For another account of that, only the scan itself still counts.
+        let decided = |memory: &Memory, scanned: &mut BTreeMap<UserId, _>| {
+            scanned.retain(|other, _| *other != user && memory.mismatch.contains_key(other));
+        };
         match what {
             0..=2 => drop(memory.check_at(&user, &fetched, now * 1_000)),
             // Nothing that can be accepted, or not in this way.
-            3 | 4 => drop(memory.confirm(&user, &fetched)),
-            5 => drop(memory.scan(&user, &fetched, current)),
+            3 | 4 => {
+                if memory.confirm(&user, &fetched).is_ok() {
+                    decided(memory, scanned);
+                }
+            }
+            5 | 11 => {
+                let code = match what {
+                    5 => code_of(&user, &fetched, current),
+                    _ => code(&user, (master_key, current)),
+                };
+                let (answer, last) = memory.scan_code(&user, &fetched, &code);
+                if answer.is_ok() {
+                    decided(memory, scanned);
+                } else {
+                    assert_ne!(last.verdict(), IdentityVerdict::NoObjection);
+                    scanned.insert(user.clone(), code);
+                }
+            }
             6 if root_id(&user).is_some() => memory.record(&user, numbers, master_key, now),
             6 | 7 => {
                 let backup = memory.backup(now);
@@ -904,6 +1212,28 @@ impl Walk {
             }
             8 => self.hear(device, &user, numbers),
             _ => self.join(device, users),
+        }
+        self.scans_stay(device);
+    }
+
+    /// Once something did not fit, only an account that shows what was scanned
+    /// gets by, whatever happens and however often it shows that, until the
+    /// user decides.
+    fn scans_stay(&self, device: usize) {
+        let memory = &self.devices[device];
+        for (user, scanned) in &self.scanned[device] {
+            for _ in 0..4 {
+                let fetched = self.fetched(user);
+                let check = memory.reads(user, &fetched);
+                let current = fetched.valid().and_then(|(chain, _, _)| chain.last());
+                let fits = fetched.master_key.as_ref() == Some(&scanned.master_key)
+                    && (root_id(user).is_none() || current == scanned.current_key.as_ref());
+                assert!(
+                    fits || check.verdict() != IdentityVerdict::NoObjection,
+                    "{user} {scanned:?} {fetched:?}\n{memory:#?}"
+                );
+                assert!(!(check.not_as_scanned && check.verified_in_person));
+            }
         }
     }
 
@@ -950,18 +1280,30 @@ impl Walk {
         assert_eq!(updating(&after), updating(before));
         decisions_stay(before, &after);
         disputes_stay(before, &backup, &after);
+        for user in before.mismatch.keys() {
+            assert!(after.mismatch.contains_key(user), "nothing settles it but the user");
+        }
+        for user in backup.mismatch.keys() {
+            assert!(after.mismatch.contains_key(user) || before.is_decided_here(user));
+        }
         for user in users {
             for _ in 0..4 {
                 let fetched = self.fetched(user);
                 let [was, there, is] = [before, &backup, &after].map(|memory| memory.reads(user, &fetched));
+                let shows = |scanned: &Mismatch| fetched.master_key.as_ref() == Some(&scanned.master_key);
                 if is.verdict() == IdentityVerdict::NoObjection {
-                    let (chain, account): (Vec<bool>, Vec<bool>) = [&was, &there].map(lets_through).into_iter().unzip();
+                    let [here, there] = [&was, &there].map(lets_through);
                     assert!(
-                        chain.contains(&true) && account.contains(&true),
+                        here.into_iter().zip(there).all(|(here, there)| here || there),
                         "{user} {fetched:?}\n{before:#?}\n{backup:#?}\n{after:#?}"
                     );
                 }
-                assert!(was.verified_in_person || there.verified_in_person || !is.verified_in_person);
+                // Or the user has scanned another one since, and this again.
+                let again = after.mismatch.get(user).is_some_and(shows);
+                assert!(
+                    was.verified_in_person || there.verified_in_person || again || !is.verified_in_person,
+                    "{user} {fetched:?}\n{before:#?}\n{backup:#?}\n{after:#?}"
+                );
                 // Of an account that is not known yet, the chain counts.
                 let chain = [before, &backup].map(|memory| &memory.root);
                 let chain = chain.into_iter().flatten().any(|root| root.chain_from.is_in_person());
@@ -973,21 +1315,26 @@ impl Walk {
 }
 
 /// Whether what is remembered lets the chain that `check` was shown
-/// through, and whether it does so with the master key of this account. One
-/// device can know the one and the other device the other.
-fn lets_through(check: &IdentityCheck) -> (bool, bool) {
+/// through, the master key of this account, and both of them after what was
+/// scanned. One device can know the one and the other device the other.
+fn lets_through(check: &IdentityCheck) -> [bool; 3] {
+    let scanned = !check.not_as_scanned;
     let Some(key_identity) = &check.key_identity else {
-        let through = check.verdict() == IdentityVerdict::NoObjection;
-        return (through, through);
+        let check = IdentityCheck {
+            not_as_scanned: false,
+            ..check.clone()
+        };
+        return [true, check.verdict() == IdentityVerdict::NoObjection, scanned];
     };
     let DeclarationStatus::Valid { chain, master_key, .. } = &key_identity.declaration else {
-        return (false, false);
+        return [false, false, scanned];
     };
     let known = !matches!(key_identity.accounts, KnownAccounts::Others { .. });
-    (
+    [
         chain.is_trusted() && *chain != ChainComparison::Extended,
         known && matches!(master_key, MasterKeyBinding::New | MasterKeyBinding::Accepted),
-    )
+        scanned,
+    ]
 }
 
 /// Two rotations that one key signed are not forgotten, here or there, until
@@ -1035,8 +1382,8 @@ fn decisions_stay(before: &Memory, after: &Memory) {
 
 /// However the devices came to remember what they do: a backup of the same
 /// device adds nothing, the second time nothing changes, what the user
-/// decided on a device stays, and nothing gets through that neither the
-/// device nor the backup lets through.
+/// decided on a device or scanned there in vain stays, and nothing gets
+/// through that neither the device nor the backup lets through.
 #[test]
 fn joining_keeps_its_promises_on_every_way() {
     for users in [vec![home(), account_on("hs2")], vec![regular()]] {
@@ -1045,6 +1392,7 @@ fn joining_keeps_its_promises_on_every_way() {
                 rng: SeededRng::new(seed),
                 now: 0,
                 devices: Default::default(),
+                scanned: Default::default(),
                 backups: Vec::new(),
             };
             for _ in 0..30 {

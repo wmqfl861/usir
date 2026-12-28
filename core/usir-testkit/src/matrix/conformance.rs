@@ -3826,8 +3826,15 @@ pub async fn a_recovery_secret_is_known_again(harness: &dyn MatrixHarness) {
         }
     }
     let no_key = RecoverySecret::Key(RecoveryKey::new("not a recovery key".to_owned()));
-    let refused = phone.crypto.recovery_key_check(&no_key).await;
     let code = codes::RECOVERY_KEY_MALFORMED;
+    let refused = phone.crypto.recovery_key_check(&no_key).await;
+    assert_refused(
+        refused,
+        ErrorKind::InvalidInput,
+        code,
+        "what to know no recovery key by",
+    );
+    let refused = phone.crypto.opens(&no_key, &first).await;
     assert_refused(refused, ErrorKind::InvalidInput, code, "text that is no recovery key");
 }
 

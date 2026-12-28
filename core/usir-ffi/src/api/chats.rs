@@ -250,8 +250,9 @@ pub enum ChatAlert {
     /// can bring in. It gets no room keys, and its events stay out of the
     /// conversation.
     ExtraAccount,
-    /// The peer's identity changed. Nothing is sent until the user confirms
-    /// the new one.
+    /// The peer's identity changed, or it is not the one that the user
+    /// scanned on the peer's phone (`ContactIdentity::not_as_scanned`).
+    /// Nothing is sent until the user confirms it.
     IdentityChanged,
     /// The peer is changing its identity key, and what its server shows does
     /// not fit together yet, which usually takes seconds. The app says that

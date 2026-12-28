@@ -1200,8 +1200,14 @@ abstract class MessagesLocalizations {
   /// Explains messagesContactScanned.
   ///
   /// In zh, this message translates to:
-  /// **'你当面扫到的身份，和服务器给出的不是同一个。核对通过之前，不要相信这个账号。'**
+  /// **'你当面扫到的身份，和服务器给出的不是同一个。可能有人在冒充对方。也可能对方刚换过手机或者密钥，或者你扫到的是一个旧的二维码。'**
   String get messagesContactScannedText;
+
+  /// Advice below messagesContactScannedText: scan again, or confirm after a phone call.
+  ///
+  /// In zh, this message translates to:
+  /// **'请对方让手机连上网，重新打开二维码，你再扫一次。见不到面就打电话问清楚，不要在聊天里问。确认之前，什么都不会发给对方。'**
+  String get messagesContactScannedAsk;
 
   /// Button that opens the page for scanning the QR code on the phone of a contact.
   ///
@@ -1338,7 +1344,7 @@ abstract class MessagesLocalizations {
   /// What to do about messagesVerifyMismatch.
   ///
   /// In zh, this message translates to:
-  /// **'请对方让手机连上网，关掉二维码再打开，你再扫一次。还是对不上，重要的事就当面说，不要发给这个账号。'**
+  /// **'请对方让手机连上网，关掉二维码再打开，你再扫一次。还是对不上，重要的事就当面说。手机会记住这次没有对上：你确认之前，什么都不会发给这个账号。'**
   String get messagesVerifyMismatchAsk;
 
   /// On the page of messagesVerifyTitle, below messagesContactUpdateNeededText.

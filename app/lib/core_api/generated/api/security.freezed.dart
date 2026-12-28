@@ -936,13 +936,14 @@ extension IdentityChangePatterns on IdentityChange {
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( IdentityChange_Reset value)?  reset,TResult Function( IdentityChange_KeyReplaced value)?  keyReplaced,TResult Function( IdentityChange_OtherAccount value)?  otherAccount,required TResult orElse(),}){
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( IdentityChange_Reset value)?  reset,TResult Function( IdentityChange_KeyReplaced value)?  keyReplaced,TResult Function( IdentityChange_OtherAccount value)?  otherAccount,TResult Function( IdentityChange_NotAsScanned value)?  notAsScanned,required TResult orElse(),}){
 final _that = this;
 switch (_that) {
 case IdentityChange_Reset() when reset != null:
 return reset(_that);case IdentityChange_KeyReplaced() when keyReplaced != null:
 return keyReplaced(_that);case IdentityChange_OtherAccount() when otherAccount != null:
-return otherAccount(_that);case _:
+return otherAccount(_that);case IdentityChange_NotAsScanned() when notAsScanned != null:
+return notAsScanned(_that);case _:
   return orElse();
 
 }
@@ -960,13 +961,14 @@ return otherAccount(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( IdentityChange_Reset value)  reset,required TResult Function( IdentityChange_KeyReplaced value)  keyReplaced,required TResult Function( IdentityChange_OtherAccount value)  otherAccount,}){
+@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( IdentityChange_Reset value)  reset,required TResult Function( IdentityChange_KeyReplaced value)  keyReplaced,required TResult Function( IdentityChange_OtherAccount value)  otherAccount,required TResult Function( IdentityChange_NotAsScanned value)  notAsScanned,}){
 final _that = this;
 switch (_that) {
 case IdentityChange_Reset():
 return reset(_that);case IdentityChange_KeyReplaced():
 return keyReplaced(_that);case IdentityChange_OtherAccount():
-return otherAccount(_that);}
+return otherAccount(_that);case IdentityChange_NotAsScanned():
+return notAsScanned(_that);}
 }
 /// A variant of `map` that fallback to returning `null`.
 ///
@@ -980,13 +982,14 @@ return otherAccount(_that);}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( IdentityChange_Reset value)?  reset,TResult? Function( IdentityChange_KeyReplaced value)?  keyReplaced,TResult? Function( IdentityChange_OtherAccount value)?  otherAccount,}){
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( IdentityChange_Reset value)?  reset,TResult? Function( IdentityChange_KeyReplaced value)?  keyReplaced,TResult? Function( IdentityChange_OtherAccount value)?  otherAccount,TResult? Function( IdentityChange_NotAsScanned value)?  notAsScanned,}){
 final _that = this;
 switch (_that) {
 case IdentityChange_Reset() when reset != null:
 return reset(_that);case IdentityChange_KeyReplaced() when keyReplaced != null:
 return keyReplaced(_that);case IdentityChange_OtherAccount() when otherAccount != null:
-return otherAccount(_that);case _:
+return otherAccount(_that);case IdentityChange_NotAsScanned() when notAsScanned != null:
+return notAsScanned(_that);case _:
   return null;
 
 }
@@ -1003,12 +1006,13 @@ return otherAccount(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function()?  reset,TResult Function()?  keyReplaced,TResult Function( bool rechecked)?  otherAccount,required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function()?  reset,TResult Function()?  keyReplaced,TResult Function( bool rechecked)?  otherAccount,TResult Function()?  notAsScanned,required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case IdentityChange_Reset() when reset != null:
 return reset();case IdentityChange_KeyReplaced() when keyReplaced != null:
 return keyReplaced();case IdentityChange_OtherAccount() when otherAccount != null:
-return otherAccount(_that.rechecked);case _:
+return otherAccount(_that.rechecked);case IdentityChange_NotAsScanned() when notAsScanned != null:
+return notAsScanned();case _:
   return orElse();
 
 }
@@ -1026,12 +1030,13 @@ return otherAccount(_that.rechecked);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function()  reset,required TResult Function()  keyReplaced,required TResult Function( bool rechecked)  otherAccount,}) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function()  reset,required TResult Function()  keyReplaced,required TResult Function( bool rechecked)  otherAccount,required TResult Function()  notAsScanned,}) {final _that = this;
 switch (_that) {
 case IdentityChange_Reset():
 return reset();case IdentityChange_KeyReplaced():
 return keyReplaced();case IdentityChange_OtherAccount():
-return otherAccount(_that.rechecked);}
+return otherAccount(_that.rechecked);case IdentityChange_NotAsScanned():
+return notAsScanned();}
 }
 /// A variant of `when` that fallback to returning `null`
 ///
@@ -1045,12 +1050,13 @@ return otherAccount(_that.rechecked);}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function()?  reset,TResult? Function()?  keyReplaced,TResult? Function( bool rechecked)?  otherAccount,}) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function()?  reset,TResult? Function()?  keyReplaced,TResult? Function( bool rechecked)?  otherAccount,TResult? Function()?  notAsScanned,}) {final _that = this;
 switch (_that) {
 case IdentityChange_Reset() when reset != null:
 return reset();case IdentityChange_KeyReplaced() when keyReplaced != null:
 return keyReplaced();case IdentityChange_OtherAccount() when otherAccount != null:
-return otherAccount(_that.rechecked);case _:
+return otherAccount(_that.rechecked);case IdentityChange_NotAsScanned() when notAsScanned != null:
+return notAsScanned();case _:
   return null;
 
 }
@@ -1192,6 +1198,38 @@ as bool,
 
 
 }
+
+/// @nodoc
+
+
+class IdentityChange_NotAsScanned extends IdentityChange {
+  const IdentityChange_NotAsScanned(): super._();
+  
+
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is IdentityChange_NotAsScanned);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+    return 'IdentityChange.notAsScanned()';
+}
+
+
+}
+
+
+
 
 /// @nodoc
 mixin _$VerificationState {

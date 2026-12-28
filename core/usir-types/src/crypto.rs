@@ -733,8 +733,9 @@ pub trait CryptoGateway: Send + Sync {
 
     /// Whether `secret` opens the key that `check` is of, wherever that key is
     /// by now. `false` for one with parameters that the app does not open.
-    /// Makes no request; as slow as opening a key for a passphrase that has not
-    /// been tried on this one before.
+    /// Fails with `InvalidInput` [`codes::RECOVERY_KEY_MALFORMED`] for text
+    /// that is not a recovery key. Makes no request; as slow as opening a key
+    /// for a passphrase that has not been tried on this one before.
     async fn opens(&self, secret: &RecoverySecret, check: &RecoveryKeyCheck) -> Result<bool> {
         let _ = (secret, check);
         Err(UsirError::unsupported("opens"))

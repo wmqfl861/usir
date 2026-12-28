@@ -681,7 +681,11 @@ class MessagesLocalizationsEn extends MessagesLocalizations {
 
   @override
   String get messagesContactScannedText =>
-      'The identity that you scanned in person is not the one that the servers show. Do not trust this account until it passes.';
+      'The identity that you scanned in person is not the one that the servers show. Somebody may be posing as them. Or they have just changed phones or keys, or the code that you scanned was an old one.';
+
+  @override
+  String get messagesContactScannedAsk =>
+      'Ask them to go online and open their code again, and scan it once more. If you cannot meet, ask them by phone and not in a chat. Until you confirm, nothing is sent to them.';
 
   @override
   String get messagesVerify => 'Verify in person';
@@ -767,7 +771,7 @@ class MessagesLocalizationsEn extends MessagesLocalizations {
 
   @override
   String get messagesVerifyMismatchAsk =>
-      'Ask them to go online, close the code and open it again, and scan it once more. If it still does not match, tell them in person what matters and send nothing to this account.';
+      'Ask them to go online, close the code and open it again, and scan it once more. If it still does not match, tell them in person what matters. This phone remembers that it did not match: until you confirm, nothing is sent to this account.';
 
   @override
   String get messagesVerifyUpdateText =>

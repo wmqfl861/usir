@@ -47,12 +47,13 @@ MockUsirApp signedIn(
 );
 
 /// What the phone knows about who [user] is. What can be confirmed goes by
-/// the name [shown].
+/// the name [shown], and [scanned] says that the user scanned another one.
 ContactIdentity identityOf(
   ContactIdentityState state, {
   String? user = ada,
   AccountKind kind = AccountKind.regular,
   bool verified = false,
+  bool scanned = false,
   String shown = 'now',
   String? detail,
 }) => ContactIdentity(
@@ -61,6 +62,7 @@ ContactIdentity identityOf(
   state: state,
   verifiedInPerson: verified,
   linkMismatch: false,
+  notAsScanned: scanned,
   shown: switch (state) {
     ContactIdentityState_Changed() ||
     ContactIdentityState_Unconfirmed() => shown,
@@ -72,6 +74,12 @@ ContactIdentity identityOf(
 /// Another encryption identity than the phone knew.
 const wasReset = ContactIdentityState.changed(
   change: IdentityChange.reset(),
+  wasVerifiedInPerson: false,
+);
+
+/// Nothing is wrong with it but that the user scanned another one.
+const notScanned = ContactIdentityState.changed(
+  change: IdentityChange.notAsScanned(),
   wasVerifiedInPerson: false,
 );
 

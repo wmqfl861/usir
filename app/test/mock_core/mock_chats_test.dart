@@ -1195,6 +1195,28 @@ void main() {
     expect(api.conversations['a']!.current.noSend, isNull);
   });
 
+  test('a peer who is not as scanned stops its chats', () async {
+    final api = MockChatsApi(
+      chats: [
+        _active('a', _alice, alerts: [ChatAlert.extraAccount]),
+        // Something about it stops this one already.
+        _active('b', _bob, alerts: [ChatAlert.identityRefused]),
+      ],
+    );
+    await api.openConversation(chatId: 'a');
+    api
+      ..doubtPeer(_alice)
+      ..doubtPeer(_bob);
+    expect(api.chats.map((chat) => chat.alerts), [
+      [ChatAlert.extraAccount, ChatAlert.identityChanged],
+      [ChatAlert.identityRefused],
+    ]);
+    expect(
+      api.conversations['a']!.current.noSend,
+      const NoSendReason.chatAlert(alert: ChatAlert.identityChanged),
+    );
+  });
+
   test('the chat goes on with the peer that the user chose', () async {
     final api = MockChatsApi(
       chats: [
