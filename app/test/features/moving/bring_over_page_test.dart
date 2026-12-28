@@ -103,6 +103,40 @@ void main() {
       expect(core.session.value.phase, SessionPhase.signedIn);
     });
 
+    testWidgets('has everything, whichever way the user comes back', (
+      tester,
+    ) async {
+      final core = await open(tester);
+      systemOf(tester).kept['backup.usir'] = backupOf(
+        '@umockaccountaaaa:usir.test',
+      );
+      await tapOn(tester, key('moving.file'));
+      await openFile(tester);
+      await tapOn(tester, key('backup.import'));
+      expect(find.text('导入好了'), findsOneWidget);
+      // With the arrow, and not with the button.
+      await goBack(tester);
+      expect(find.textContaining('带过来了'), findsOneWidget);
+      await tapOn(tester, find.text('开始使用'));
+      expect(core.session.value.phase, SessionPhase.signedIn);
+    });
+
+    testWidgets('can do without the pictures that do not fit', (tester) async {
+      final core = await open(tester);
+      core.backupApi.lacksSpaceForFiles = true;
+      systemOf(tester).kept['backup.usir'] = backupOf(
+        '@umockaccountaaaa:usir.test',
+      );
+      await tapOn(tester, key('moving.file'));
+      await openFile(tester);
+      await tapOn(tester, key('backup.import'));
+      await tapOn(tester, key('filesLeft.go'));
+      expect(find.textContaining('带过来了'), findsOneWidget);
+      // Nobody asks whether to go without the messages.
+      await tapOn(tester, find.text('开始使用'));
+      expect(core.session.value.phase, SessionPhase.signedIn);
+    });
+
     testWidgets('takes more than one way', (tester) async {
       await open(tester);
       systemOf(tester).kept['backup.usir'] = backupOf(

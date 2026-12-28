@@ -7,7 +7,7 @@ use usir_types::archive::Window;
 use usir_types::matrix::{KeyRule, RoomEvent};
 use usir_types::{Archive, ConversationId, ErrorKind, JoinMode, RoomId, UsirError};
 
-use super::modules::{SECOND, in_time, takes};
+use super::modules::{SECOND, TENTH, in_time, takes};
 use super::standing::suspended;
 use super::*;
 use crate::SystemClock;
@@ -295,6 +295,22 @@ async fn both_in_a_channel(world: &World, one: &App, other: &App, join_mode: Joi
     other.general(world, &space).await
 }
 
+/// Waits for `call`, for which hardly any time goes by: the clock moves on by
+/// a second for each one that this really takes. It must not stand still,
+/// because no message goes sooner than a second after the last attempt.
+async fn at_once<T>(world: &World, call: impl Future<Output = T>) -> T {
+    let time = async {
+        for _ in 0..15 {
+            SystemClock.sleep(SECOND).await;
+            world.clock.advance(SECOND);
+        }
+    };
+    tokio::select! {
+        done = call => done,
+        () = time => panic!("it waits for its turn"),
+    }
+}
+
 /// Whatever happens to the network and to the app before they are at the
 /// server.
 #[tokio::test]
@@ -311,14 +327,14 @@ async fn what_the_user_writes_goes_once_and_in_order() {
     world.server.set_reachable(false);
     alice.writes(&world, &room, "two").await;
     alice.are_so_far(&world, &room, &[WAITS]).await;
-    takes(&world, SECOND, world.clock.sleep(600 * SECOND)).await;
+    takes(&world, SECOND, world.clock.sleep(620 * SECOND)).await;
     alice.writes(&world, &room, "three").await;
     alice.are_so_far(&world, &room, &[WAITS; 2]).await;
     // As soon as the server is there again, and not only when it is their
-    // turn: the clock stands still, and a sync waits for news.
+    // turn: that takes up to a minute, and a sync waits for news.
     world.server.set_reachable(true);
     alice.host.set_network(NetworkState::Cellular);
-    alice.has_sent_all(&room).await;
+    at_once(&world, alice.has_sent_all(&room)).await;
     bob.has(&world, &room, &["one", "two", "three"], 3).await;
 
     // The app is closed right after the user has written something.
@@ -332,6 +348,29 @@ async fn what_the_user_writes_goes_once_and_in_order() {
     alice.are_so_far(&world, &room, &[]).await;
     bob.has(&world, &room, &all, 5).await;
     alice.has(&world, &room, &all, 0).await;
+}
+
+/// The server was there again before the phone heard that it had not been.
+#[tokio::test]
+async fn a_message_goes_again_at_once_when_its_last_attempt_was_too_early() {
+    let world = World::new();
+    let alice = App::set_up(&world, ALICE).await;
+    let space = alice.create_community_for(JoinMode::Approval).await.space_id;
+    let room = alice.general(&world, &space).await;
+    let server = world.server.matrix();
+    server.refuse_messages(Some(UsirError::network("the connection broke")));
+    alice.writes(&world, &room, "one").await;
+    alice.are_so_far(&world, &room, &[WAITS]).await;
+    takes(&world, SECOND, world.clock.sleep(300 * SECOND)).await;
+
+    // The next attempt is made in here, and hears of its failure only later.
+    server.hold_answers_to_messages(true);
+    takes(&world, SECOND, world.clock.sleep(120 * SECOND)).await;
+    server.refuse_messages(None);
+    alice.host.set_network(NetworkState::Cellular);
+    takes(&world, TENTH, world.clock.sleep(3 * SECOND)).await;
+    server.hold_answers_to_messages(false);
+    at_once(&world, alice.has_sent_all(&room)).await;
 }
 
 /// The user goes somewhere else right after writing something.

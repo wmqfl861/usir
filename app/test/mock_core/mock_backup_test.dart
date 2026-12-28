@@ -95,13 +95,33 @@ void main() {
       return task.wait();
     }
 
-    await expectLater(export(withFiles: true), throwsA(MockErrors.storageFull));
+    final full = throwsA(MockBackupErrors.filesDoNotFit);
+    await expectLater(export(withFiles: true), full);
     expect(core.phone.files, isEmpty);
     expect((await export(withFiles: false)).files, 0);
     final file = await _open(core);
     final import = await file.importIntoAccount(acceptDamaged: false);
     final report = await import.wait();
     expect((report.messages, report.files), (mockTransferReport.messages, 0));
+  });
+
+  test('everything else is there when the pictures do not fit', () async {
+    final core = MockUsirApp(
+      phone: MockPhone.regular(encryption: EncryptionState.notHeld),
+    );
+    core.phone.files[_path] = MockBackup(
+      userId: core.phone.session.value.userId!,
+      password: _password,
+    );
+    core.backupApi.lacksSpaceForFiles = true;
+    final file = await _open(core);
+    Future<TransferReport> import() async =>
+        (await file.importIntoAccount(acceptDamaged: false)).wait();
+    await expectLater(import(), throwsA(MockBackupErrors.filesDoNotFit));
+    expect(core.phone.security.value.encryption, EncryptionState.ready);
+
+    core.backupApi.lacksSpaceForFiles = false;
+    expect((await import()).files, mockTransferReport.files);
   });
 
   test('there has to be an account to write', () async {

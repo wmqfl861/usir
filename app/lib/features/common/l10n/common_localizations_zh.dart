@@ -110,6 +110,10 @@ class CommonLocalizationsZh extends CommonLocalizations {
   String get commonErrorTimeout => '等了太久没有结果。请再试一次。';
 
   @override
+  String get commonErrorResting =>
+      '这台手机暂时不收发消息，所以现在做不了。要是聊天记录已经传到新手机，请去那边做；不然就过一会儿再试。';
+
+  @override
   String commonErrorInternal(String code) {
     return 'App 出错了，请再试一次。错误代码：$code';
   }

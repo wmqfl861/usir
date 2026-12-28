@@ -222,7 +222,7 @@ void main() {
     expect(copy.password, 'another long password');
     expect((copy.key, copy.encryptionIdentity), (null, null));
     expect(find.textContaining('里面有 4821 条消息'), findsOneWidget);
-    expect(find.textContaining('有 3 条读不出来'), findsOneWidget);
+    expect(find.textContaining('有 3 处读不出来'), findsOneWidget);
     expect(find.text('原来的文件不要删'), findsOneWidget);
     await tapOn(tester, key('export.done'));
     expect(find.byType(ExportBackupPage), findsNothing);
@@ -271,7 +271,7 @@ void main() {
   testWidgets('says what of the file is not there', (tester) async {
     await showOn(tester, MockPhone(), const OpenBackupPage());
     await _read(tester);
-    expect(find.text('有 3 条读不出来，这里没有。'), findsOneWidget);
+    expect(find.text('有 3 处读不出来，这里没有。'), findsOneWidget);
     expect(find.textContaining('文件坏了'), findsNothing);
     expect(find.textContaining('更新 App'), findsNothing);
     await goBack(tester);

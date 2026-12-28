@@ -63,7 +63,8 @@
 //!   all pictures, voice messages and files that come with an import or from
 //!   the old phone. Everything else is here, and some of them. The user makes
 //!   some space and starts once more, which brings only what is missing, or
-//!   leaves it at that. When there is no space for the messages either, it is
+//!   leaves it at that. It is also the error of an export that would fit
+//!   without them. When there is no space for the messages either, it is
 //!   `USIR_ARCHIVE_STORAGE_FULL`.
 //! - `USIR_BACKUP_MIGRATION_OTHER_PHONE` (`Conflict`): the QR code is not
 //!   of the phone that is taking this account over right now. The app shows
@@ -680,9 +681,9 @@ impl BackupApi {
     ///
     /// Fails with `USIR_SECURITY_PASSWORD_WEAK`, and with
     /// `USIR_MATRIX_KEY_ROTATION_UNDER_WAY` until the key is replaced. The task
-    /// ends with `USIR_ARCHIVE_STORAGE_FULL` (`Conflict`) when the phone has no
-    /// space for the file, which takes about as much as all the files in it. The
-    /// app then offers to export without them.
+    /// ends with `USIR_BACKUP_FILES_DO_NOT_FIT` when the phone has no space for
+    /// the pictures, voice messages and files, which take about as much again:
+    /// the app then offers to export without them.
     pub async fn export_backup(
         &self,
         path: String,

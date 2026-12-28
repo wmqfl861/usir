@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core_api/generated/api/app.dart';
 import '../../core_api/generated/api/error.dart';
 import '../../design/design.dart';
+import '../../shell/all_sent.dart';
 import '../../shell/app_lock.dart';
 import '../../shell/core_scope.dart';
 import '../../shell/core_values.dart';
@@ -136,7 +137,9 @@ class _SendToPhonePageState extends State<SendToPhonePage> {
       context,
       reason: MovingLocalizations.of(context).movingSendReason,
     );
-    if (isOwner && mounted) setState(() => _isAgreed = true);
+    if (!isOwner || !mounted) return;
+    AllSent.note(context, null);
+    setState(() => _isAgreed = true);
   }
 
   @override
@@ -146,6 +149,7 @@ class _SendToPhonePageState extends State<SendToPhonePage> {
       return MigrationPage(
         isNewPhone: false,
         start: () => backup.sendToNewPhone(link: widget.link),
+        onMoved: () => AllSent.note(context, widget.deviceId),
       );
     }
     return CoreValue(

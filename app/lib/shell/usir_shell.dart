@@ -25,6 +25,7 @@ import '../features/updates/l10n/updates_localizations.dart';
 import '../features/updates/update_first.dart';
 import '../platform/push.dart';
 import '../platform/updates.dart';
+import 'all_sent.dart';
 import 'app_lock.dart';
 import 'connection_watch.dart';
 import 'core_scope.dart';
@@ -121,9 +122,11 @@ class _UsirShellState extends State<UsirShell> {
                     themeMode: widget.themeMode,
                     navigator: _navigator,
                     builder: (context, child) => AppLockCover(
-                      child: NewPhoneStrip(
-                        navigator: _navigator,
-                        child: child!,
+                      child: AllSent(
+                        child: NewPhoneStrip(
+                          navigator: _navigator,
+                          child: child!,
+                        ),
                       ),
                     ),
                     home: UpdateFirst(child: widget.home),

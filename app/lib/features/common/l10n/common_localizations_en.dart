@@ -141,6 +141,10 @@ class CommonLocalizationsEn extends CommonLocalizations {
   String get commonErrorTimeout => 'This took too long. Try again.';
 
   @override
+  String get commonErrorResting =>
+      'This phone is not sending or receiving at the moment, so it cannot do this now. If your messages are on a new phone already, do it there. Otherwise try again in a moment.';
+
+  @override
   String commonErrorInternal(String code) {
     return 'Something went wrong in the app. Try again. Error code: $code';
   }

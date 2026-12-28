@@ -135,6 +135,13 @@ class MovingLocalizationsEn extends MovingLocalizations {
       'The server deletes messages after some time, private ones often within days.';
 
   @override
+  String get movingRestoreWho => 'Who wrote each message';
+
+  @override
+  String get movingRestoreWhoText =>
+      'The app cannot check that for messages from the server, and says so in the chat. It can for those that come straight from your old phone or from a backup file.';
+
+  @override
   String get movingRestoreContacts => 'Whom you checked in person';
 
   @override
@@ -557,6 +564,11 @@ class MovingLocalizationsEn extends MovingLocalizations {
   @override
   String movingAllSentText(String button) {
     return 'Now tap “$button” there. This phone is logged out then. Its messages stay here, to read only.';
+  }
+
+  @override
+  String movingAllSentStrip(String button) {
+    return 'Everything is on the new phone. Tap “$button” there.';
   }
 
   @override

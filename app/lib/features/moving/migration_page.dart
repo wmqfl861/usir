@@ -7,12 +7,14 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core_api/generated/api/backup.dart';
 import '../../core_api/generated/api/error.dart';
+import '../../core_api/generated/api/task.dart';
 import '../../design/design.dart';
 import '../../shell/navigation.dart';
 import '../../shell/phone_settings.dart';
 import '../../shell/system_services.dart';
 import '../../shell/user_action.dart';
 import '../backup/backup_texts.dart';
+import '../backup/files_left_page.dart';
 import '../backup/l10n/backup_localizations.dart';
 import '../backup/transfer_page.dart';
 import '../common/common.dart';
@@ -27,14 +29,15 @@ import 'migration_errors.dart';
 /// old one shows: so the new phone knows that nobody else has connected in
 /// its place.
 ///
-/// Closes with true once everything has moved. On the old phone it closes
-/// with false when the user wants to scan again. Whoever leaves it earlier
-/// ends it on both.
+/// Closes with true once everything has moved, and on the new phone when at
+/// least every message has. On the old phone it closes with false when the
+/// user wants to scan again. Whoever leaves it earlier ends it on both.
 class MigrationPage extends StatefulWidget {
   const MigrationPage({
     super.key,
     required this.isNewPhone,
     required this.start,
+    this.onMoved,
   });
 
   /// Whether this is the new phone, to which everything goes.
@@ -42,6 +45,9 @@ class MigrationPage extends StatefulWidget {
 
   /// Starts it: waits for the old phone, or connects to the new one.
   final Future<Migration> Function() start;
+
+  /// Hears that everything has moved while the user still reads about it.
+  final VoidCallback? onMoved;
 
   @override
   State<MigrationPage> createState() => _MigrationPageState();
@@ -66,8 +72,9 @@ class _MigrationPageState extends State<MigrationPage> {
   /// Whether the user has said that the old phone shows no digits.
   bool _isStranger = false;
 
-  /// Whether the new phone may have got something.
-  bool _hasMoved = false;
+  /// How far it was when that was last heard of; null as long as the new phone
+  /// has got nothing.
+  TaskProgress? _last;
 
   @override
   void initState() {
@@ -95,7 +102,12 @@ class _MigrationPageState extends State<MigrationPage> {
     _states = migration.states().listen(_take);
   }
 
-  void _take(MigrationState state) => setState(() {
+  void _take(MigrationState state) {
+    setState(() => _note(state));
+    if (state is MigrationState_Done) widget.onMoved?.call();
+  }
+
+  void _note(MigrationState state) {
     switch (state) {
       case MigrationState_ShowQrCode():
         _hasFailed |=
@@ -105,8 +117,8 @@ class _MigrationPageState extends State<MigrationPage> {
           when _state is! MigrationState_EnterNumbers:
         _digits.clear();
         _isWrong = false;
-      case MigrationState_Transferring():
-        _hasMoved = true;
+      case MigrationState_Transferring(:final progress):
+        _last = progress;
       case MigrationState_EnterNumbers() ||
           MigrationState_Connecting() ||
           MigrationState_ShowNumbers() ||
@@ -115,7 +127,7 @@ class _MigrationPageState extends State<MigrationPage> {
         break;
     }
     _state = state;
-  });
+  }
 
   /// Ends it on both phones, unless it is over. A QR code is of no use from
   /// then on.
@@ -137,7 +149,8 @@ class _MigrationPageState extends State<MigrationPage> {
     unawaited(_end());
     setState(() {
       _state = null;
-      _hasFailed = _isStranger = _hasMoved = false;
+      _last = null;
+      _hasFailed = _isStranger = false;
     });
     await _begin();
   }
@@ -184,7 +197,7 @@ class _MigrationPageState extends State<MigrationPage> {
         heading: texts.movingDigits,
         intro: texts.movingDigitsText,
         children: [
-          _Digits(digits: digits),
+          DigitsToType(digits: digits),
           ProgressLine(label: texts.movingWaitingNew),
         ],
       ),
@@ -292,46 +305,59 @@ class _MigrationPageState extends State<MigrationPage> {
     final texts = MovingLocalizations.of(context);
     final backupTexts = BackupLocalizations.of(context);
     final isNewPhone = widget.isNewPhone;
-    return StepPage(
-      heading: isNewPhone ? texts.movingAllHere : texts.movingAllSent,
-      intro: isNewPhone
-          ? texts.movingAllHereText(
-              report.messages,
-              report.conversations,
-              report.files,
-            )
-          : texts.movingAllSentText(texts.movingStart),
-      actions: [
-        UsirButton(
-          key: const Key('migration.done'),
-          label: CommonLocalizations.of(context).commonDone,
-          onPressed: () => closePage(context, true),
-        ),
-      ],
-      children: [
-        if (report.leftOut > 0)
-          NoticeCard(
-            tone: Tone.warning,
-            text: texts.movingLeftOut(report.leftOut),
+    return PageResult(
+      result: true,
+      child: StepPage(
+        heading: isNewPhone ? texts.movingAllHere : texts.movingAllSent,
+        intro: isNewPhone
+            ? texts.movingAllHereText(
+                report.messages,
+                report.conversations,
+                report.files,
+              )
+            : texts.movingAllSentText(texts.movingStart),
+        actions: [
+          UsirButton(
+            key: const Key('migration.done'),
+            label: CommonLocalizations.of(context).commonDone,
+            onPressed: () => closePage(context, true),
           ),
-        if (isNewPhone && report.needsUpdate)
-          NoticeCard(
-            tone: Tone.warning,
-            title: texts.movingUpdate,
-            text: texts.movingUpdateText,
-          ),
-        if (isNewPhone && report.unsent > 0)
-          NoticeCard(
-            title: backupTexts.backupImportedUnsent(report.unsent),
-            text: backupTexts.backupImportedUnsentText,
-          ),
-      ],
+        ],
+        children: [
+          if (report.leftOut > 0)
+            NoticeCard(
+              tone: Tone.warning,
+              text: texts.movingLeftOut(report.leftOut),
+            ),
+          if (isNewPhone && report.needsUpdate)
+            NoticeCard(
+              tone: Tone.warning,
+              title: texts.movingUpdate,
+              text: texts.movingUpdateText,
+            ),
+          if (isNewPhone && report.unsent > 0)
+            NoticeCard(
+              title: backupTexts.backupImportedUnsent(report.unsent),
+              text: backupTexts.backupImportedUnsentText,
+            ),
+        ],
+      ),
     );
   }
 
   Widget _failed(BuildContext context, UsirError error) {
     final texts = MovingLocalizations.of(context);
     final isNewPhone = widget.isNewPhone;
+    if (isNewPhone &&
+        (error.code == BackupErrorCodes.filesDoNotFit ||
+            (_last?.hasMessages ?? false))) {
+      return FilesLeftPage(
+        isFromFile: false,
+        error: error,
+        missing: _last?.missing,
+        onAgain: _again,
+      );
+    }
     final isRefused = _isStranger || error.code == MigrationErrorCodes.refused;
     final (heading, intro) = switch (error) {
       _ when isRefused => (
@@ -350,13 +376,13 @@ class _MigrationPageState extends State<MigrationPage> {
         texts.movingOtherPhone,
         texts.movingOtherPhoneText,
       ),
-      UsirError(code: CoreErrorCodes.archiveStorageFull) ||
-      UsirError(
-        code: BackupErrorCodes.filesDoNotFit,
-      ) when isNewPhone => (texts.movingFull, texts.movingFullText),
+      UsirError(code: CoreErrorCodes.archiveStorageFull) when isNewPhone => (
+        texts.movingFull,
+        texts.movingFullText,
+      ),
       UsirError(kind: ErrorKind.cancelled) => (
         texts.movingStopped,
-        _hasMoved ? texts.movingStoppedPart : texts.movingStoppedText,
+        _last == null ? texts.movingStoppedText : texts.movingStoppedPart,
       ),
       _ => (texts.movingFailed, null),
     };
@@ -408,8 +434,8 @@ class _MigrationPageState extends State<MigrationPage> {
 }
 
 /// The digits that the user types on the other phone, in two groups.
-class _Digits extends StatelessWidget {
-  const _Digits({required this.digits});
+class DigitsToType extends StatelessWidget {
+  const DigitsToType({super.key, required this.digits});
 
   final String digits;
 

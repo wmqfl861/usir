@@ -258,7 +258,7 @@ class BackupLocalizationsEn extends BackupLocalizations {
 
   @override
   String get backupNoSpaceText =>
-      'The pictures, voice messages and files go into it, too, and take up a lot of space. Free up some and export again, or leave them out this time.';
+      'The pictures, voice messages and files go into it, too, and take up a lot of space. Free up some and export again, or leave them out this time.\n\nIf you are changing phones, put both side by side instead: sending everything straight across takes no space here.';
 
   @override
   String get backupWithoutFiles => 'Export without pictures and files';
@@ -498,6 +498,46 @@ class BackupLocalizationsEn extends BackupLocalizations {
   @override
   String get backupErrorImportFull =>
       'This phone is out of storage. What was imported so far stays: free up some space and import the file again, and only the rest is added.';
+
+  @override
+  String get backupFilesLeft => 'All messages are on this phone';
+
+  @override
+  String backupFilesLeftIntro(String why) {
+    String _temp0 = intl.Intl.selectLogic(why, {
+      'noSpace': ': this phone has no space for them',
+      'interrupted': ': the connection broke off',
+      'other': '',
+    });
+    return 'Some pictures, voice messages and files are missing$_temp0.';
+  }
+
+  @override
+  String get backupFilesLeftMissing => 'Still missing';
+
+  @override
+  String backupFilesLeftSize(String size) {
+    return 'About $size';
+  }
+
+  @override
+  String backupFilesLeftText(String why, String from) {
+    String _temp0 = intl.Intl.selectLogic(why, {
+      'noSpace': 'Free up some space and try again',
+      'other': 'Try again',
+    });
+    String _temp1 = intl.Intl.selectLogic(from, {
+      'file': 'in the file, so do not delete that yet',
+      'other': 'on the old phone, so do not erase that yet',
+    });
+    return '$_temp0: only the missing ones are added. You can also go on without them. They are still $_temp1.';
+  }
+
+  @override
+  String get backupFilesLeftAgain => 'Try again';
+
+  @override
+  String get backupFilesLeftGo => 'Go on without them';
 
   @override
   String backupArchiveFileName(String date) {

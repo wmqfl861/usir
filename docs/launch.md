@@ -14,7 +14,7 @@
 | 服务器名 | 每个账号的 ID、每个社群的链接：常量 `official_server_name`，安装时的 `--domain` | 不能 |
 | 推送网关的域名，不能和服务器名相同 | 每个 App：常量 `push_gateway_url`，安装时的 `--push-domain` | 不能，改了以后旧的 App 收不到推送 |
 | 官网的域名 | 每个发出去的链接和二维码，App 也从这里查新版本：常量 `website_domain`，安装时的 `--site-domain` | 名字不能，机器可以换 |
-| 社群目录的域名 | 每台自建服务器的设置，安装时的 `--directory-domain` | 能，但是每台自建服务器都要跟着改 |
+| 社群目录的域名，不用另外定：`directory.` 加上服务器名 | 自建服务器默认就到这个名字下找它，安装时的 `--directory-domain` | 不能，跟着服务器名 |
 | App 的标识 | 两个应用商店、推送、官网的关联文件：常量 `app_id`，现在是 `org.usir.app` | 上架以后不能 |
 | 自定义事件的前缀 | 社群的每一条设置：常量 `namespace`，现在是 `org.usir`，已经写在三百多个文件里 | 有了真实的用户以后不能 |
 
@@ -143,7 +143,7 @@ WP9、WP1、WP10 和集成值守改，项目方签名、升级。**在任何人�
 
 - 先做安卓的三把密钥，照[发布 App](../app/release/README.md#第一次项目方要做的)：签安装包的和上传到 Google Play 用的，放进 GitHub 的受保护环境，只有发布的流水线用得到；签版本清单的留在项目方自己的电脑上。都另存一份（见最后的表）。
 - 常量：`push_vapid_public_key`（安装脚本打印的），`android_release_key`（给安卓的版本清单签名的公钥），`android_cert_sha256`（安装包的证书指纹，商店和官网的签名不同就两个都写），`apple_team_id`，还有 App 登录时报给两家的 `google_web_client_id`（网页的 OAuth 客户端的 ID，谷歌的登录窗口和网页都用它）和 `apple_services_id`（Services ID，苹果的网页用它）。
-- 安装脚本的 `--directory-url` 以官方目录为默认值（WP1；要记住谁去掉了它，见 [wp1.md](status/wp1.md) 的“下一步”第 5 条），官网的自建说明里“还没有的功能”改掉推送网关和社群目录两条（WP10）。
+- 官网的自建说明里“还没有的功能”改掉推送网关和社群目录两条，社群目录的选项写明默认就用官方的（WP10）。安装脚本不用改：第 1 步填好服务器名以后，自建服务器就默认连官方的目录。
 - `python3 tools/gen_constants.py --release` 通过，再加一版服务器，照第 2 步签名，在官方服务器上运行 `sudo usir-admin upgrade`。
 
 做完的样子：`https://www.example.org/.well-known/assetlinks.json` 和 `https://www.example.org/.well-known/apple-app-site-association` 打得开，升级结束时不再有“App 里写的……”的提示。

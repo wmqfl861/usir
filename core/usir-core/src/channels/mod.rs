@@ -355,13 +355,13 @@ impl Channels {
 
     /// Sends the messages that wait, for as long as somebody polls this, unless
     /// the account is suspended. After an attempt that failed, the next one in
-    /// that channel waits for what `pause` gives for the error and for how many
-    /// failed in a row.
-    pub(crate) async fn keep_sending<F>(&self, pause: impl Fn(UsirError, u32) -> F)
+    /// that channel waits for what `pause` gives for what `look` saw when the
+    /// attempt began, for the error, and for how many failed in a row.
+    pub(crate) async fn keep_sending<T, F>(&self, look: impl Fn() -> T, pause: impl Fn(T, UsirError, u32) -> F)
     where
         F: Future<Output = ()>,
     {
-        self.inner.keep_sending(pause).await;
+        self.inner.keep_sending(look, pause).await;
     }
 
     /// Lets no other message go, for as long as the caller keeps what this
