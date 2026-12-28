@@ -68,7 +68,7 @@ A server has to know your IP address to send data back to you, so you cannot hid
 
 - On the way: the app and the servers use HTTPS, and so do the servers among themselves. What goes directly between two phones is encrypted too.
 - On your phone: your chats are in an encrypted file, and the phone's system keeps the key. They do not go into iCloud or Google backups.
-- Before you send a picture: the app takes out where, when and with which phone it was taken, also when you send the original. It cannot do that for videos, nor for photos that it cannot read, and says so before you send them.
+- Before you send a picture, or choose one to go by: the app takes out where, when and with which phone it was taken, also when you send the original. It cannot do that for videos, nor for photos that it cannot read, and says so before you send them.
 - On the server: of the email addresses and phone numbers that people signed up with, there are only hashes. What was reported and the backups of the server are stored encrypted. Operators sign in to the console with a link that works once, and every step they take there is recorded.
 
 ### Checks against robots {#robots}
@@ -93,11 +93,12 @@ Even with end-to-end encryption, the operators of the servers can still see:
 - the reasons that the owner and the admins give when they remove, turn down or ban somebody;
 - whether you are online;
 - when messages are sent and received, and from which IP address;
+- whose picture you looked at, and that of which community. If it is not on your phone yet, the app gets it from your server when it is to show, and then keeps it there. If the picture is on another server, that one only sees which server asks for it. The app does not get the picture of a community that you are invited to before you accept;
 - how large each picture, voice message and file is that goes through a server, who sent it where and when, and who fetched it when. The app does not tell the server what it is called or what kind of file it is.
 
 There are no read receipts and no “typing” notices in the first version, so servers cannot see those either.
 
-The app's settings are only on your phone. Just these are kept unencrypted on the server of your account, the first three because it has to act on them, the last so that it comes with you to a new phone:
+The app's settings are only on your phone. Just these are kept unencrypted on the server of your account, the first two because it has to act on them, the last so that it comes with you to a new phone:
 
 - which chats and communities you muted, and whether you turned off the reminders of “Ask them to come online”;
 - which phone gets your notifications;
@@ -269,7 +270,7 @@ Who had the chat with whom, and from when until when, your server keeps for 90 m
 
 ### Deleting a community from your phone {#deleted-communities}
 
-Once you are out of a community, open its page and tap “Delete from this phone”. The messages, the members and the reports are then gone from this phone, and are in no backup file that you make later. What the phone keeps for its connection to the server still has the names of the channels, their members and their keys, encrypted and without any message; the same goes for private chats that you deleted. Nothing changes for the other members or on the servers. If you went by another name and picture in that community, your server still has those.
+Once you are out of a community, open its page and tap “Delete from this phone”. The messages, the members and the reports are then gone from this phone, and are in no backup file that you make later. Of the pictures that you saw there, the phone still has small copies, encrypted, until newer ones take their place; they are in no backup file. What the phone keeps for its connection to the server still has the names of the channels, their members and their keys, encrypted and without any message; the same goes for private chats that you deleted. Nothing changes for the other members or on the servers. If you went by another name and picture in that community, your server still has those.
 
 ### Deleting your account {#delete-account}
 
