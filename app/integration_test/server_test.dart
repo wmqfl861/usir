@@ -121,7 +121,6 @@ void main() {
         phones,
         password: password,
         server: devServer,
-        messages: false,
       );
       await moveFaceToFace(tester, phones);
     }
