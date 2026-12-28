@@ -326,14 +326,14 @@ impl FakeServerApi {
             let not_found = || refused(USIR_COMMUNITY_NOT_FOUND, json!({}));
             let dissolved = || refused(USIR_COMMUNITY_DISSOLVED, json!({}));
             if community.server_name == self.server_name() {
-                let known = self
-                    .server
-                    .matrix
-                    .community(&community.space_id)
-                    .ok_or_else(not_found)?;
-                return match known.dissolved {
-                    true => Err(dissolved()),
-                    false => Ok(preview_of(known, state.info.limits.members)),
+                let matrix = &self.server.matrix;
+                return match matrix.community(&community.space_id) {
+                    Some(known) if !known.dissolved => Ok(preview_of(known, state.info.limits.members)),
+                    Some(_) => Err(dissolved()),
+                    // It deletes the rooms of a dissolved community and still
+                    // knows what that was.
+                    None if matrix.has_deleted(&community.space_id) => Err(dissolved()),
+                    None => Err(not_found()),
                 };
             }
             let communities = &state.communities;

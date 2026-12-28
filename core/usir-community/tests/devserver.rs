@@ -1104,6 +1104,40 @@ fn a_phone_that_was_off_learns_that_the_community_was_dissolved() {
     });
 }
 
+/// Somebody came into a community on a new phone that had no sync yet and left
+/// it again, and the app was closed before it had stored that. No sync says a
+/// word about it: the phone asks its server, also when that has no more of the
+/// community by then.
+#[test]
+fn a_community_left_before_the_first_sync_shows_as_left() {
+    usir_testkit::block_on(async {
+        let world = World::new();
+        let owner = world.device(&world.first).await;
+        let community = owner.creates("来了又走的社群", JoinMode::Open).await;
+        let space = &community.space_id;
+        owner.until(space, "the default channels", settled(&owner)).await;
+        for (server, is_deleted) in [(&world.first, false), (&world.second, false), (&world.second, true)] {
+            let guest = world.device(server).await;
+            guest.engine.join(community.clone()).await.expect("join");
+            assert_eq!(guest.view(space).state, CommunityState::Member);
+            guest.matrix.leave(space).await.expect("leave");
+            if is_deleted {
+                guest.server_deletes(std::slice::from_ref(space)).await;
+            }
+            let guest = guest.restart().await;
+            guest.begins().await;
+            let has_left = |view: &CommunityView| view.state == CommunityState::Left;
+            let view = guest.until(space, "the phone to know that", has_left).await;
+            assert_eq!(view.name, "来了又走的社群", "deleted: {is_deleted}");
+            for _ in 0..3 {
+                guest.step().await;
+            }
+            assert_eq!(guest.view(space).state, CommunityState::Left);
+            assert!(!guest.joined_rooms().await.contains(space));
+        }
+    });
+}
+
 /// The fields of a profile, which a membership has as well.
 const NAME: &str = "displayname";
 const PICTURE: &str = "avatar_url";

@@ -193,6 +193,14 @@ void main() {
     await enterCommunity(tester, name: hiking, mode: JoinMode.open);
     await findPicture(tester, from: '小本', color: blue);
 
+    // The owner deletes the file of the guest, who has it on the phone.
+    await _show(tester, owner);
+    await enterCommunity(tester, name: reading, mode: JoinMode.approval);
+    await deleteGroupFile(tester, name: list);
+    await _show(tester, guest);
+    await enterCommunity(tester, name: reading, mode: JoinMode.approval);
+    await findNoGroupFile(tester);
+
     // The guest asks the owner for a private chat with the account ID, first
     // with a note that was not finished, and then with the link.
     const unfinished = '你好，我是';

@@ -365,8 +365,9 @@ async fn that_a_server_does_not_answer_holds_for_two_minutes() {
 }
 
 /// `bob` was in a community on another server, and his app has no idea what
-/// became of that: his server has it no longer, or the phone is new and its
-/// backup old. The knobs are those of his device.
+/// became of that: his server has it no longer. The phone is the one that saw
+/// him there, or a new one with an old backup. The knobs are those of his
+/// device.
 async fn bob_in_the_dark(c: &Community, new_phone: bool) -> (Member, Knobs) {
     let (bob, knobs) = c.flaky_member("bob").await;
     if !new_phone {
@@ -376,6 +377,7 @@ async fn bob_in_the_dark(c: &Community, new_phone: bool) -> (Member, Knobs) {
     bob.join_uninvited(c).await;
     let backup = bob.backup().await;
     bob.engine.leave(&c.space).await.unwrap();
+    c.server.lose_room(&c.space, &bob.id).unwrap();
     let phone = bob.new_flaky_phone(c, backup, &knobs).await;
     phone.settle().await;
     assert_eq!(phone.view(c).state, CommunityState::Left);
@@ -517,12 +519,15 @@ async fn a_login_that_is_over_says_nothing_about_a_community() {
 }
 
 /// A new phone with an old backup: the community may have been dissolved
-/// since, or its user may have left it. The first sync says neither.
+/// since, or its user may have left it. The first sync says neither. Its server
+/// tells how the community was when the user left, as long as it has that.
 #[tokio::test]
 async fn a_new_phone_asks_what_became_of_a_community_of_the_backup() {
-    for (dissolved, state) in [
-        (true, CommunityState::Dissolved { at: None }),
-        (false, CommunityState::Left),
+    for (dissolved, has_it, state) in [
+        (false, true, CommunityState::Left),
+        (false, false, CommunityState::Left),
+        (true, true, CommunityState::Left),
+        (true, false, CommunityState::Dissolved { at: None }),
     ] {
         let c = Community::new("approval").await;
         let dave = c.insider("dave").await;
@@ -532,12 +537,16 @@ async fn a_new_phone_asks_what_became_of_a_community_of_the_backup() {
             let marker = StateEvent::new(events::DISSOLVED, json!({ "v": 1, "dissolved_ts": 5 }));
             c.service.send_state(&c.space, marker).await.unwrap();
         }
+        if !has_it {
+            c.server.lose_room(&c.space, &dave.id).unwrap();
+        }
         let phone = dave.new_phone(&c, backup).await;
         phone.settle().await;
         assert_eq!(phone.view(&c).state, CommunityState::Left);
         phone.engine.tick().await.unwrap();
         assert_eq!(phone.view(&c).state, state);
-        assert_eq!((phone.engine.next_deadline(), c.script.questions()), (None, 1));
+        let asks = (phone.engine.next_deadline(), c.script.questions());
+        assert_eq!(asks, (None, u32::from(!has_it)), "dissolved: {dissolved}");
     }
 }
 
@@ -597,13 +606,20 @@ async fn what_a_sync_says_of_the_end_counts_for_more() {
         while c.script.questions() == 0 {
             assert!(futures::poll!(tick.as_mut()).is_pending());
         }
-        c.owner.ban(&c.space, &bob.id, Some("发广告")).await.unwrap();
+        // Of a room that his server has no longer, it hears of an invitation.
+        let state = if new_phone {
+            c.owner.invite(&c.space, &bob.id).await.unwrap();
+            CommunityState::Invited
+        } else {
+            c.owner.ban(&c.space, &bob.id, Some("发广告")).await.unwrap();
+            CommunityState::Banned { by_operator: false }
+        };
         bob.settle().await;
-        let banned = bob.view(&c);
-        assert_eq!(banned.state, CommunityState::Banned { by_operator: false });
+        let heard = bob.view(&c);
+        assert_eq!(heard.state, state);
         c.script.stuck.store(false, Ordering::SeqCst);
         tick.await.unwrap();
-        assert_eq!(bob.view(&c), banned);
+        assert_eq!(bob.view(&c), heard);
         assert_eq!(bob.engine.next_deadline(), None);
     }
 }

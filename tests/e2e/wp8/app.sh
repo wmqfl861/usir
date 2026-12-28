@@ -11,9 +11,10 @@
 # anybody can join and that gets a picture, one lets the other into a second
 # one, where they share a file, and invites them into a third one, where they
 # share a picture, which goes on to the first one, one makes room on the phone
-# and gets both from the servers again, they come to a private chat, and report
-# that, the picture and the first community. One reads the chat in a backup
-# file, deletes everything on the phone, and brings it back with that file.
+# and gets both from the servers again, the other deletes the file, they come to
+# a private chat, and report that, the picture and the first community. One
+# reads the chat in a backup file, deletes everything on the phone, and brings
+# it back with that file.
 # After that tests/e2e/wp10/app_report.py looks at what the operators have got.
 #
 # Needs the environment (tools/dev/env.sh up), Flutter and the core library
