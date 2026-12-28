@@ -601,7 +601,7 @@ export const TUNABLE_LABELS: Readonly<Record<string, string>> = {
   "governance.appeal_period_days":
     "How long the appeal period is after an account is suspended; only then can it be deactivated. It is fixed at the time, so a change is only for accounts suspended later",
   "governance.backup_days":
-    "After how many days without a new backup from bin/backup the operator is told; 0, for those who back up in another way: never",
+    "After how many days without a new backup from bin/backup, or without a new one in the cloud storage where that is set up, the operator is told; 0, for those who back up in another way: never",
   "governance.closure_days":
     "How many days after an operator closes a community it is dissolved. In between nobody can do anything in it, but you can take that back. It is fixed at the time, so a change is only for communities closed later",
   "governance.condition_emails":
@@ -753,7 +753,7 @@ export const OVERVIEW_TEXT = {
 export const CONDITION_TEXT = {
   needs: "This server needs you",
   title: "Disk, backups and certificates",
-  hint: "When the disk is filling up, no backup was made for days, or a certificate was not renewed in time, the top of this page says so. If the installation has your email address and a mail server, you get an email, too.",
+  hint: "When the disk is filling up, no backup was made for days or none went to the cloud storage, or a certificate was not renewed in time, the top of this page says so. If the installation has your email address and a mail server, you get an email, too.",
   how: "What to do",
   disk: (free: string, total: string) => `The disk has ${free} left of ${total}.`,
   diskFull: "The disk is almost full.",
@@ -789,7 +789,21 @@ export const CONDITION_TEXT = {
     "To make one every day, run this with the time that suits you, in the server's time zone:",
   backupDailyCommand: "sudo usir-admin upgrade --backup-daily 03:30",
   backupHint:
-    "The backups are in /opt/usir/backups on the server itself, so copy them to another machine, too. If you back up in another way, such as with snapshots of your provider, set governance.backup_days to 0 on the “Settings” page to hear no more about backups.",
+    "The backups are in /opt/usir/backups on the server itself, and are lost if it breaks: copy them to another machine, too, or have the server store each one in cloud storage (see “Storing them in the cloud” in “Run your own U社 server” on the U社 website). If you back up in another way, such as with snapshots of your provider, set governance.backup_days to 0 on the “Settings” page to hear no more about backups.",
+  copy: (time: string) => `The last one in the cloud storage was made ${time}.`,
+  copyNever: "None has gone to the cloud storage yet.",
+  copyLate: "No backup went to the cloud storage for days.",
+  copyWhy:
+    "The backups are made, but they are only on the server itself. If it breaks, only what is in the cloud storage can be brought back.",
+  copyRun: "Run this on the server, and it says why:",
+  copyCommand: "sudo /opt/usir/bin/backup --copy-check",
+  copyChange:
+    "Often the key has expired, or there is a bill to pay. To change the key, write the new one to a file and run:",
+  copyChangeCommand:
+    "sudo usir-admin upgrade --backup-copy-key-id <key ID> --backup-copy-secret-file <file>",
+  copyAgain:
+    "Once that is put right, the next backup takes those of the last days along. To have that now, make one:",
+  copyAgainCommand: "sudo /opt/usir/bin/backup",
 } as const;
 
 /**

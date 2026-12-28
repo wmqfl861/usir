@@ -4,7 +4,7 @@
   "license": "AGPL-3.0-only",
   "name": "p2p/frames",
   "spec": "docs/protocol/wp5-session.md",
-  "description": "The frames of the control channel (contracts/proto/usir/p2p/v1/frame.proto), each the plaintext of one transport message. frames: a frame in the proto3 JSON mapping (field names as in the .proto, 64-bit numbers as strings, bytes in standard base64, enums by name, default values left out) and its bytes; encoding the frame must give the bytes, with fields in field-number order, and decoding the bytes must give the frame. decode: bytes to read. Unknown fields are skipped; a frame with no body this version knows is skipped by the receiver (result no-body), and so is one it cannot read (result malformed).",
+  "description": "The frames of the two channels (contracts/proto/usir/p2p/v1/frame.proto), each the plaintext of one transport message. frames: a frame in the proto3 JSON mapping (field names as in the .proto, 64-bit numbers as strings, bytes in standard base64, enums by name, default values left out) and its bytes; encoding the frame must give the bytes, with fields in field-number order, and decoding the bytes must give the frame. decode: bytes to read. Unknown fields are skipped; a frame with no body this version knows is skipped by the receiver (result no-body), and so is one it cannot read (result malformed).",
   "proto": "contracts/proto/usir/p2p/v1/frame.proto",
   "frames": [
     {
@@ -55,6 +55,23 @@
         }
       },
       "bytes_hex": "0a3a0801122430313962326134652d376331642d376133622d396632652d3564346333623261316630651880e0b18aa834220032070880e0b18aa834"
+    },
+    {
+      "id": "hello-messages-only",
+      "note": "The sender's relay takes no files. Without a relay the limit would be left out.",
+      "frame": {
+        "hello": {
+          "protocol_version": 1,
+          "session_id": "019b2a4e-7c1d-7a3b-9f2e-5d4c3b2a1f0e",
+          "epoch": "1797465600000",
+          "policy": {},
+          "relay_file_limit": "0",
+          "summary": {
+            "epoch": "1797465600000"
+          }
+        }
+      },
+      "bytes_hex": "0a3c0801122430313962326134652d376331642d376133622d396632652d3564346333623261316630651880e0b18aa8342200280032070880e0b18aa834"
     },
     {
       "id": "msg-text-reply",
@@ -183,48 +200,72 @@
       "bytes_hex": "3209080118e0b4b58aa834"
     },
     {
-      "id": "file-offer",
+      "id": "file-get",
+      "note": "The whole file of the message, from its beginning: offset is left out.",
       "frame": {
-        "file_offer": {
-          "file_id": "019b2a4e-7c1d-7a3b-9f2e-5d4c3b2a1f03",
+        "file_get": {
           "message_id": "019b2a4e-7c1d-7a3b-9f2e-5d4c3b2a1f02",
-          "name": "照片.jpg",
-          "size": "3221225472",
-          "media_type": "image/jpeg",
-          "sha256": "X4h2cFvmuoywPThhsdCNkhvGetS42nAZokrOv828oAk=",
-          "thumbnail": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0+Pw=="
+          "part": "FILE_PART_WHOLE"
         }
       },
-      "bytes_hex": "3ace010a2430313962326134652d376331642d376133622d396632652d356434633362326131663033122430313962326134652d376331642d376133622d396632652d3564346333623261316630321a0ae785a7e789872e6a706720808080800c2a0a696d6167652f6a70656732205f8876705be6ba8cb03d3861b1d08d921bc67ad4b8da7019a24acebfcdbca0093a40000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f"
+      "bytes_hex": "3a280a2430313962326134652d376331642d376133622d396632652d3564346333623261316630321001"
     },
     {
-      "id": "file-accept-resume",
+      "id": "file-get-resume",
+      "note": "A channel broke: the file goes on from byte 3 GiB.",
       "frame": {
-        "file_accept": {
-          "file_id": "019b2a4e-7c1d-7a3b-9f2e-5d4c3b2a1f03",
-          "offset": "1048576"
+        "file_get": {
+          "message_id": "019b2a4e-7c1d-7a3b-9f2e-5d4c3b2a1f02",
+          "part": "FILE_PART_WHOLE",
+          "offset": "3221225472"
         }
       },
-      "bytes_hex": "422a0a2430313962326134652d376331642d376133622d396632652d35643463336232613166303310808040"
+      "bytes_hex": "3a2e0a2430313962326134652d376331642d376133622d396632652d356434633362326131663032100118808080800c"
     },
     {
-      "id": "file-done",
+      "id": "file-chunk",
+      "note": "On the channel for files. Its last piece can be as short as this one.",
       "frame": {
-        "file_done": {
-          "file_id": "019b2a4e-7c1d-7a3b-9f2e-5d4c3b2a1f03"
+        "file_chunk": {
+          "message_id": "019b2a4e-7c1d-7a3b-9f2e-5d4c3b2a1f02",
+          "part": "FILE_PART_SMALL",
+          "offset": "16384",
+          "data": "X4h2cFvmuoywPThhsdCNkhvGetS42nAZokrOv828oAk="
         }
       },
-      "bytes_hex": "4a260a2430313962326134652d376331642d376133622d396632652d356434633362326131663033"
+      "bytes_hex": "424e0a2430313962326134652d376331642d376133622d396632652d35643463336232613166303210021880800122205f8876705be6ba8cb03d3861b1d08d921bc67ad4b8da7019a24acebfcdbca009"
     },
     {
-      "id": "file-cancel",
+      "id": "file-stop",
+      "note": "The one who asked does not want it now.",
       "frame": {
-        "file_cancel": {
-          "file_id": "019b2a4e-7c1d-7a3b-9f2e-5d4c3b2a1f03",
-          "reason": "cancelled"
+        "file_stop": {
+          "message_id": "019b2a4e-7c1d-7a3b-9f2e-5d4c3b2a1f02",
+          "part": "FILE_PART_WHOLE"
         }
       },
-      "bytes_hex": "52310a2430313962326134652d376331642d376133622d396632652d356434633362326131663033120963616e63656c6c6564"
+      "bytes_hex": "4a280a2430313962326134652d376331642d376133622d396632652d3564346333623261316630321001"
+    },
+    {
+      "id": "file-stop-gone",
+      "note": "The one who has the message has the file no more.",
+      "frame": {
+        "file_stop": {
+          "message_id": "019b2a4e-7c1d-7a3b-9f2e-5d4c3b2a1f02",
+          "part": "FILE_PART_WHOLE",
+          "gone": true
+        }
+      },
+      "bytes_hex": "4a2a0a2430313962326134652d376331642d376133622d396632652d35643463336232613166303210011801"
+    },
+    {
+      "id": "files-taken",
+      "frame": {
+        "files_taken": {
+          "frames": "32"
+        }
+      },
+      "bytes_hex": "52020820"
     },
     {
       "id": "ping-largest-nonce",

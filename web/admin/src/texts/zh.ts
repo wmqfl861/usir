@@ -637,7 +637,7 @@ export const OVERVIEW_TEXT = {
 export const CONDITION_TEXT = {
   needs: "这台服务器有事要你处理",
   title: "磁盘、备份和证书",
-  hint: "磁盘快满了、几天没有做成备份、证书该续的时候没有续上，都会写在这一页的最上面；安装时留了邮箱、设了邮件服务器的，也会收到邮件。",
+  hint: "磁盘快满了、几天没有做成备份或者没有存到云存储、证书该续的时候没有续上，都会写在这一页的最上面；安装时留了邮箱、设了邮件服务器的，也会收到邮件。",
   how: "怎样处理",
   disk: (free: string, total: string) => `磁盘还剩 ${free}，一共 ${total}。`,
   diskFull: "磁盘马上就满。",
@@ -667,7 +667,18 @@ export const CONDITION_TEXT = {
   backupDaily: "要每天自动做，运行下面这条，写明几点，按服务器的时区：",
   backupDailyCommand: "sudo usir-admin upgrade --backup-daily 03:30",
   backupHint:
-    "做好的备份在这台服务器的 /opt/usir/backups 里，还要复制到别的机器上。用别的办法备份的，比如云服务商的快照，在“可调数值”页把 governance.backup_days 改成 0，就不再提醒。",
+    "做好的备份在这台服务器的 /opt/usir/backups 里，服务器坏了就和它一起没了：还要复制到别的机器上，或者让服务器每次再存一份到云存储（做法在 U社 官网的“自建 U社 服务器”里，见“存到云存储”）。用别的办法备份的，比如云服务商的快照，在“可调数值”页把 governance.backup_days 改成 0，就不再提醒。",
+  copy: (time: string) => `存在云存储那边的，最新的是 ${time} 做的。`,
+  copyNever: "云存储那边还没有存过。",
+  copyLate: "备份好几天没有存到云存储。",
+  copyWhy: "备份照常在做，可是只在这台服务器上：它要是坏了，只有存在那边的找得回来。",
+  copyRun: "在服务器上运行下面这条，它会说出为什么存不过去：",
+  copyCommand: "sudo /opt/usir/bin/backup --copy-check",
+  copyChange: "多半是密钥过期了，或者云存储欠费了。换密钥的话，把新的写进一个文件，再运行：",
+  copyChangeCommand:
+    "sudo usir-admin upgrade --backup-copy-key-id <密钥的 ID> --backup-copy-secret-file <文件>",
+  copyAgain: "改好以后，下一次备份时会把这几天的一起存过去。不想等，就马上备份一次：",
+  copyAgainCommand: "sudo /opt/usir/bin/backup",
 } as const;
 
 /**

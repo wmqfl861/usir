@@ -9,7 +9,8 @@
 //!   "never through the server" on, neither server gets another event in the
 //!   room (acceptance item 5), and what waited goes as soon as the peer opens
 //!   its app (item 9). A message that the user makes an exception for is the
-//!   only new event of the room on both.
+//!   only new event of the room on both. A file goes the same ways, and goes
+//!   on where it was when the other app is closed meanwhile (item 12).
 //! - What one side takes back is gone from both servers, and the other phone
 //!   shows that it was taken back, also when it never went through a server
 //!   and the phone was away then (item 15).
@@ -30,8 +31,11 @@ use std::collections::BTreeSet;
 use std::pin::pin;
 use std::sync::Arc;
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD_NO_PAD;
 use futures::StreamExt;
 use futures::future::{Either, select};
+use sha2::{Digest, Sha256};
 use tokio::sync::OwnedMutexGuard;
 use tokio::task::JoinHandle;
 use usir_core::HttpServers;
@@ -47,7 +51,8 @@ use usir_security::provider::DeviceIdentity;
 use usir_testkit::archive::MemoryArchive;
 use usir_testkit::platform::{ManualConnectivity, ManualLifecycle, MemorySecretStore};
 use usir_types::archive::{
-    ArchiveRow, ImportSource, MessageRecord, ModuleImport, ModuleImported, Mutation, TimelineNote, Window,
+    ArchiveRow, FileOwner, FileRecord, FileRole, ImportSource, MessageRecord, ModuleImport, ModuleImported, Mutation,
+    TimelineNote, Window,
 };
 use usir_types::crypto::RecoverySecret;
 use usir_types::identity::IdentityProvider;
@@ -55,7 +60,7 @@ use usir_types::matrix::{DeviceTarget, NUDGE};
 use usir_types::push::PushRuleKind;
 use usir_types::server_api::ServerAddress;
 use usir_types::signaling::SignalingConfig;
-use usir_types::{Archive, LifecycleState, PushRules, Servers};
+use usir_types::{Archive, FileId, LifecycleState, PushRules, Servers};
 
 use super::*;
 
@@ -116,8 +121,25 @@ async fn talk_past_both_servers(path: Path) {
     let answer = bob.send(&chat, "4").await;
     assert_eq!(bob.delivered(&chat, &answer).await, BTreeSet::from([path]));
 
+    // Bob closes his app while a file is on its way to him.
+    let bytes: Vec<u8> = (0..4u32 << 20).flat_map(u32::to_be_bytes).collect();
+    let file = alice.send_file(&chat, "5", &bytes).await;
+    let begun = bob.has_begun(&chat, &file).await;
+    bob.lifecycle.set(LifecycleState::Background);
+    DevClock.sleep(Duration::from_secs(1)).await;
+    let part = bob.file_of(&chat, &file).await.expect("the part that came");
+    assert_eq!((&part.id, part.size), (&begun, None), "all of it was there before");
+    assert_eq!(alice.outgoing(&chat, &file).await.state, OutgoingState::Pending);
+    bob.lifecycle.set(LifecycleState::Foreground);
+    assert_eq!(alice.delivered(&chat, &file).await, BTreeSet::from([path]));
+    let whole = bob.file_of(&chat, &file).await.expect("the file");
+    assert_eq!(whole.id, begun, "it began anew");
+    let whole = bob.archive.open_file(&whole.id).await.expect("the file");
+    let whole = whole.read_at(0, usize::MAX).await.expect("what is in it");
+    assert!(whole == bytes, "something else came");
+
     for app in [&alice, &bob] {
-        assert_eq!(app.texts(&chat).await, [NOTE, "1", "2", "3", "4"]);
+        assert_eq!(app.texts(&chat).await, [NOTE, "1", "2", "3", "4", "5"]);
     }
     assert_eq!(alice.events(&chat).await, before);
     bob.has_events(&chat, &before).await;
@@ -507,7 +529,7 @@ impl App {
             lifecycle: lifecycle.clone(),
             signaling,
             connector: Arc::new(connector),
-            has_relay: Arc::new(|| true),
+            relay_file_limit: Arc::new(|| Some(200 << 20)),
             delivery: DeliveryConfig::default(),
             link: LinkConfig::default(),
             suspended: false,
@@ -664,6 +686,58 @@ impl App {
     async fn send(&self, chat: &ConversationId, body: &str) -> MessageId {
         let sent = self.engine.send(chat, text(body), None).await;
         sent.expect("the engine takes the message")
+    }
+
+    /// Sends a document of the given bytes.
+    async fn send_file(&self, chat: &ConversationId, name: &str, bytes: &[u8]) -> MessageId {
+        let content = json!({
+            "msgtype": "m.file",
+            "body": name,
+            "info": {
+                "size": bytes.len(),
+                "org.usir.sha256": STANDARD_NO_PAD.encode(Sha256::digest(bytes)),
+            },
+        });
+        let mut writer = self
+            .archive
+            .create_file(Some(bytes.len() as u64))
+            .await
+            .expect("a file");
+        writer.write(bytes).await.expect("the archive takes it");
+        writer.finish().await.expect("the archive has it");
+        let id = writer.id().clone();
+        let belongs = |conversation: &ConversationId, message: &MessageId| {
+            let owner = FileOwner::Message {
+                conversation: conversation.clone(),
+                id: message.clone(),
+                role: FileRole::Document,
+            };
+            vec![Mutation::PutFile { id, owner }]
+        };
+        let content = content.as_object().expect("an object").clone();
+        let sent = self.engine.send_files(chat, content, None, belongs).await;
+        sent.expect("the engine takes the file")
+    }
+
+    /// The file of a message, also when only a part of it is there.
+    async fn file_of(&self, chat: &ConversationId, id: &MessageId) -> Option<FileRecord> {
+        let files = self.archive.files_of(chat, std::slice::from_ref(id)).await;
+        files.expect("the archive").pop()
+    }
+
+    /// Waits until a part of the file of a message is there.
+    async fn has_begun(&self, chat: &ConversationId, id: &MessageId) -> FileId {
+        let deadline = DevClock.now().saturating_add(STEP);
+        loop {
+            if let Some(file) = self.file_of(chat, id).await {
+                let part = self.archive.open_file(&file.id).await.expect("the file");
+                if part.size() > 0 {
+                    return file.id;
+                }
+            }
+            assert!(DevClock.now() < deadline, "{} waited {STEP:?}", self.phone.id);
+            DevClock.sleep(Duration::from_millis(5)).await;
+        }
     }
 
     async fn takes_back(&self, chat: &ConversationId, id: &MessageId) {

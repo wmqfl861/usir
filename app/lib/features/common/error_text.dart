@@ -32,6 +32,10 @@ abstract final class CoreErrorCodes {
   /// The phone has no space left; nothing was written.
   static const archiveStorageFull = 'USIR_ARCHIVE_STORAGE_FULL';
 
+  /// The file of a message is damaged, on this phone or in the backup file
+  /// that the user reads.
+  static const archiveFileDamaged = 'USIR_ARCHIVE_FILE_DAMAGED';
+
   /// Another process kept the archive locked; nothing was written.
   static const archiveBusy = 'USIR_ARCHIVE_BUSY';
 

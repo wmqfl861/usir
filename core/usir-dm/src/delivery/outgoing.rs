@@ -7,9 +7,10 @@ use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
+use usir_types::content::files_of;
 use usir_types::{EventId, MessageId, Timestamp};
 
-use super::{OutgoingState, OutgoingStatus, Path, ServerUse};
+use super::{Channel, OutgoingState, OutgoingStatus, Path, ServerUse};
 
 /// How many copies of one message on the server this phone remembers. There
 /// is another one when the peer did not fetch the last one for days or has
@@ -55,6 +56,9 @@ pub(super) struct Message {
     /// Another phone of this account had it before this one, and may have
     /// sent it since.
     pub had_elsewhere: bool,
+    /// [`super::Unconfirmed::largest_file`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub largest_file: Option<u64>,
 }
 
 /// Where a message or a recall is.
@@ -105,12 +109,27 @@ impl Outgoing {
         matches!(self.slot, Slot::Posting { .. } | Slot::OnChannel(_) | Slot::OnServer)
     }
 
-    /// Whether the server may take it.
+    /// Whether the server may take it. It takes no files yet.
     pub fn is_for(&self, server: ServerUse) -> bool {
         match &self.what {
-            What::Message(message) => server.takes(message.exception == Some(true)),
+            What::Message(message) => !self.has_files() && server.takes(message.exception == Some(true)),
             What::Recall { .. } => server >= ServerUse::Recalls,
         }
+    }
+
+    /// Whether it is a message with files.
+    pub fn has_files(&self) -> bool {
+        self.largest_file().is_some()
+    }
+
+    fn largest_file(&self) -> Option<u64> {
+        self.message()?.largest_file
+    }
+
+    /// Whether `channel` takes it, with its files.
+    pub fn goes_on(&self, channel: &Channel) -> bool {
+        self.largest_file()
+            .is_none_or(|size| channel.file_limit.is_some_and(|limit| size <= limit))
     }
 
     /// Whether it is the recall of a message, and neither the server nor a
@@ -162,6 +181,7 @@ impl Outgoing {
         Some(OutgoingStatus {
             state: match self.slot {
                 Slot::Pending | Slot::Posting { .. } => OutgoingState::Pending,
+                Slot::OnChannel(_) if self.has_files() => OutgoingState::Transferring,
                 Slot::OnChannel(_) | Slot::OnServer => OutgoingState::Sent,
                 Slot::NotReceived => OutgoingState::NotReceived,
                 Slot::FromBackup => OutgoingState::FromBackup,
@@ -182,6 +202,12 @@ impl Outgoing {
         self.posted = None;
         Some(status)
     }
+}
+
+/// How large the largest file of a message with this content is, if it has
+/// any.
+pub(super) fn largest_file(content: &Value) -> Option<u64> {
+    files_of(content).iter().map(|file| file.size).max()
 }
 
 /// Notes that the server has the copy `event` of a message. `false` when that

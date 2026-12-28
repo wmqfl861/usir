@@ -108,8 +108,8 @@ export interface Action {
 export interface ServerCondition {
   v: 1;
   /**
-   * disk_full, mail_failing, sms_failing, sms_spent, disk_low, certificate_late, backup_late;
-   * new values may come.
+   * disk_full, mail_failing, sms_failing, sms_spent, disk_low, certificate_late, backup_late,
+   * copy_late; new values may come.
    */
   needs: string[];
   /** Absent without a mail server. */
@@ -117,8 +117,9 @@ export interface ServerCondition {
   /** Absent without an SMS gateway. `daily_budget` 0: none are sent. */
   sms?: Sending & { used_today: number; daily_budget: number };
   disk?: { free_bytes: number; total_bytes: number };
-  /** `days`: after how many without a new one the server says so; 0: never. */
-  backup?: { made_ts?: number; days: number };
+  /** `days`: after how many without a new one the server says so; 0: never. `copy`: where they
+   * are stored in the cloud too, the newest there. */
+  backup?: { made_ts?: number; days: number; copy?: { made_ts?: number } };
   certificates?: { name: string; expires_ts: number; late: boolean }[];
 }
 

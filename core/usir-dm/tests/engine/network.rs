@@ -18,7 +18,10 @@ use usir_dm::delivery::MSG;
 use usir_testkit::archive::MemoryArchive;
 use usir_testkit::identity::FakeIdentity;
 use usir_testkit::matrix::FakeMatrixClient;
-use usir_types::archive::{ArchiveChange, ArchiveRow, ConversationRecord, Imported, MessageRecord, Mutation, Window};
+use usir_types::archive::{
+    ArchiveChange, ArchiveRow, ConversationRecord, FileReader, FileRecord, FileWriter, Imported, MessageRecord,
+    Mutation, Window,
+};
 use usir_types::crypto::RecoverySecret;
 use usir_types::identity::{
     IdentityCheck, IdentityEvent, MnemonicLanguage, NewKeyIdentity, OwnDeclaration, OwnKeyIdentity, ReauthPurpose,
@@ -30,7 +33,7 @@ use usir_types::matrix::{
 };
 use usir_types::push::{PushRule, PushRuleKind};
 use usir_types::{
-    Archive, BoxStream, ConversationId, DeviceId, DeviceKey, ErrorKind, EventId, IdentityProvider, MasterKey,
+    Archive, BoxStream, ConversationId, DeviceId, DeviceKey, ErrorKind, EventId, FileId, IdentityProvider, MasterKey,
     MatrixGateway, MessageId, PushRules, Result, RoomCreation, RoomId, RoomKeyId, UserId, UsirError,
 };
 
@@ -900,9 +903,11 @@ fn unused<T>() -> Result<T> {
 /// The archive of one phone, on a disk that may be full, or slow.
 #[derive(Default)]
 pub struct Disk {
-    archive: MemoryArchive,
+    pub archive: MemoryArchive,
     full: AtomicBool,
     slow: Mutex<Option<Gate>>,
+    /// The files are on something slow.
+    files_slow: Mutex<Option<Gate>>,
     /// The settings cannot be read.
     settings_lost: AtomicBool,
     /// The chats cannot be read.
@@ -922,13 +927,26 @@ enum Written {
 }
 
 impl Disk {
-    /// A backup of the archive as it is now, on another disk.
+    /// A backup of the archive as it is now, without the files, on another
+    /// disk.
     pub fn copy(&self) -> Self {
+        let is_about_files = |mutation: &Mutation| {
+            matches!(
+                mutation,
+                Mutation::PutFile { .. }
+                    | Mutation::SetFileNote { .. }
+                    | Mutation::DeleteFile { .. }
+                    | Mutation::ClearFiles { .. }
+            )
+        };
         let copy = Self::default();
         for written in lock(&self.written).iter().cloned() {
             let again = async {
                 match written {
-                    Written::Commit(mutations) => copy.commit(mutations).await.map(drop),
+                    Written::Commit(mut mutations) => {
+                        mutations.retain(|mutation| !is_about_files(mutation));
+                        copy.commit(mutations).await.map(drop)
+                    }
                     Written::Import(rows) => copy.import(rows).await.map(drop),
                 }
             };
@@ -957,6 +975,14 @@ impl Disk {
     pub fn hold(&self) -> Gate {
         let gate = Gate::default();
         *lock(&self.slow) = Some(gate.clone());
+        gate
+    }
+
+    /// Files that somebody opens to read from now on take until the gate
+    /// opens.
+    pub fn hold_files(&self) -> Gate {
+        let gate = Gate::default();
+        *lock(&self.files_slow) = Some(gate.clone());
         gate
     }
 
@@ -1050,6 +1076,31 @@ impl Archive for Disk {
 
     fn changes(&self) -> BoxStream<'static, Vec<ArchiveChange>> {
         self.archive.changes()
+    }
+
+    async fn create_file(&self, size: Option<u64>) -> Result<Box<dyn FileWriter>> {
+        self.archive.create_file(size).await
+    }
+
+    async fn resume_file(&self, id: &FileId) -> Result<Box<dyn FileWriter>> {
+        self.archive.resume_file(id).await
+    }
+
+    async fn open_file(&self, id: &FileId) -> Result<Arc<dyn FileReader>> {
+        let gate = lock(&self.files_slow).clone();
+        if let Some(gate) = gate {
+            gate.pass().await;
+        }
+        self.archive.open_file(id).await
+    }
+
+    async fn files_of(&self, conversation: &ConversationId, messages: &[MessageId]) -> Result<Vec<FileRecord>> {
+        self.check_readable()?;
+        self.archive.files_of(conversation, messages).await
+    }
+
+    async fn noted_files(&self, module: &str) -> Result<Vec<FileRecord>> {
+        self.archive.noted_files(module).await
     }
 
     async fn export(&self, after: Option<&ArchiveRow>, limit: usize) -> Result<Vec<ArchiveRow>> {

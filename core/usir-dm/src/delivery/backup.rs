@@ -24,7 +24,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use usir_types::archive::{ImportSource, MessageRecord};
 use usir_types::{DeviceId, EventId, MessageId, Timestamp};
 
-use super::outgoing::{Message, Outgoing, Slot, What, note_copy};
+use super::outgoing::{Message, Outgoing, Slot, What, largest_file, note_copy};
 use super::wire::split_fields;
 use super::{Chat, Delivery, DeliveryConfig, OutgoingState, OutgoingStatus, Path, State, Step, timestamp};
 
@@ -295,6 +295,7 @@ impl Delivery {
                 paths,
                 events,
                 had_elsewhere: true,
+                largest_file: largest_file(&message.content),
             }),
         });
     }

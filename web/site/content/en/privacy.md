@@ -301,6 +301,7 @@ You choose whether the messages on your phone stay or go. If you signed up with 
 | Who | When | What |
 | --- | --- | --- |
 | The company whose machine we rent: {{server_host}} | Always | All that the official server keeps is on its machine. Of what is end-to-end encrypted, only ciphertext |
+| The company that stores our backups: {{backup_storage}} | Every day | The encrypted backups of the official server. It cannot open them; it sees their names, sizes and times |
 | The company that sends emails: {{mail_sender}} | You ask for a code by email | Your email address and the code |
 | The company that sends text messages: {{sms_sender}} | You ask for a code by text message | Your phone number and the code |
 | Our mailbox: {{mail_host}} | You write to us | Your email address and what you wrote |
@@ -309,7 +310,7 @@ You choose whether the messages on your phone stay or go. If you signed up with 
 | Other U社 servers and their operators | You chat with people there, join communities there, or have a report passed on | See above. Such a server may be in another country or region |
 
 - There are no third-party analytics, ads or crash reports.
-- The companies that rent us the machine and send emails and text messages for us may use these data only for what is written above, and have to protect them no less than this policy says. We do not use a company that does not agree to that.
+- The companies that rent us the machine, store our backups, and send emails and text messages for us may use these data only for what is written above, and have to protect them no less than this policy says. We do not use a company that does not agree to that.
 - Every server asks GitHub once a day whether there is a newer version. The request says nothing about any user. GitHub sees the IP address of the server, not yours. The operator can turn this off.
 
 ### When an authority asks for data {#authorities}

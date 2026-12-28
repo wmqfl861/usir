@@ -400,6 +400,16 @@ describe("the self-hosting guide", () => {
     }
   });
 
+  it("writes the addresses of cloud storage the way the deployment's README does", () => {
+    const addresses = (text: string) =>
+      [...text.matchAll(/https:\/\/[\w./-]*BUCKET[\w./-]*/g)].map((m) => m[0]);
+    const readme = addresses(read("server/deploy/README.md"));
+    expect(readme.length).toBeGreaterThan(4);
+    for (const page of pages) {
+      expect(addresses(page.body.text)).toEqual(readme);
+    }
+  });
+
   it("runs only commands, options and settings that usir-admin has", () => {
     for (const page of pages) {
       const runs = code(page)

@@ -17,6 +17,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use usir_types::archive::{ConversationRecord, MessageRecord, Mutation, Window};
+use usir_types::content::files_of;
 use usir_types::matrix::{DeviceTarget, EventEncryption, RoomEvent, ToDeviceEvent, check_encryptable};
 use usir_types::signaling::IncomingSignal;
 use usir_types::{
@@ -24,6 +25,7 @@ use usir_types::{
 };
 
 use super::calls::peer_blocked;
+use super::files::{Files, with_notes};
 use super::incoming::surplus;
 use super::recalls::no_such_message;
 use super::state::{Core, Kept, keys_where};
@@ -317,7 +319,7 @@ impl Core {
     }
 
     /// Notes `mutations` for the next time that something is saved.
-    fn write(&mut self, id: &ConversationId, mutations: impl IntoIterator<Item = Mutation>) {
+    pub fn write(&mut self, id: &ConversationId, mutations: impl IntoIterator<Item = Mutation>) {
         self.writes.entry(id.clone()).or_default().extend(mutations);
     }
 
@@ -489,14 +491,15 @@ impl Core {
         }
     }
 
-    /// The phone that has to say when the app of the peer opens: messages
-    /// wait for that, and no channel is on its way. Once there is one,
+    /// The phone that has to say when the app of the peer opens: messages or
+    /// files wait for that, and no channel is on its way. Once there is one,
     /// nothing waits.
     pub fn sends_watch(&self, id: &ConversationId) -> Option<(&DeviceKey, &DeviceTarget)> {
         let chat = self.chats.get(id)?;
         // With the settings, messages may turn out to go through the server.
         let may = self.is_live(chat) && !self.settings_due && !self.deps.suspended;
-        let waits = self.lines.get(id).is_some_and(Delivery::waits_for_peer);
+        let line = self.lines.get(id)?;
+        let waits = line.waits_for_peer() || (line.channel().is_none() && self.waits_for_giver(id));
         self.phone(id).filter(|_| may && waits && !self.waits_for_channel(id))
     }
 
@@ -680,16 +683,19 @@ impl Core {
         id: &ConversationId,
         content: Map<String, Value>,
         reply_to: Option<MessageId>,
+        files: Files,
     ) -> Result<MessageId> {
         self.may_send(id)?;
         let content = Value::Object(content);
         check_encryptable(MSG, &content)?;
+        let said = files_of(&content);
         let Value::Object(content) = content else {
             unreachable!("it was made from an object");
         };
         // Before the delivery gives the message to the server: whether it
         // waits for a channel.
         self.align_ways(id, true);
+        self.check_file_sizes(id, &said)?;
         // What still waits to be saved is older and must not come later.
         self.save().await?;
         let (mut chat, mut line) = (self.chats[id].clone(), self.lines[id].clone());
@@ -697,6 +703,7 @@ impl Core {
         let (message, step) = line.send(content, reply_to, now, self.deps.rng.as_ref())?;
         chat.last_activity = now;
         let mut mutations = step.mutations;
+        mutations.extend(with_notes(files(id, &message), &said)?);
         mutations.push(Mutation::PutConversation(chat.to_record()));
         self.deps.archive.commit(mutations).await?;
         self.chats.insert(id.clone(), chat);
@@ -928,8 +935,10 @@ impl Core {
     pub async fn receive(&mut self, id: &ConversationId, msg: IncomingMsg, path: Path) {
         let known = self.message(id, &msg.id).await.ok().flatten();
         let stands = known.as_ref().filter(|known| known.recalled_by().is_none());
-        if stands.is_some_and(MessageRecord::is_unproven) {
-            // Nobody vouches for that one. This one takes its place.
+        // Nobody vouches for that one. This one takes its place.
+        let is_replaced = stands.is_some_and(MessageRecord::is_unproven);
+        if is_replaced {
+            self.forget_want(id, &msg.id);
             let (conversation, message) = (id.clone(), msg.id.clone());
             self.write(
                 id,
@@ -940,7 +949,14 @@ impl Core {
             );
         }
         let (is_news, message) = (self.is_news(id, &msg, known.as_ref()), msg.id.clone());
-        self.deliver(id, |line, now| line.on_msg(msg, path, now));
+        let known = known.filter(|_| !is_replaced);
+        let files = self.comes_without(id, &msg, path, known.as_ref()).await;
+        if files.is_empty() {
+            self.deliver(id, |line, now| line.on_msg(msg, path, now));
+        } else {
+            self.deliver(id, |line, now| line.on_msg_without_files(msg, path, now));
+            self.want(id, &message, files);
+        }
         if !is_news {
             return;
         }
@@ -1328,7 +1344,7 @@ impl Core {
     /// show the address.
     pub fn set_hide_ip(&mut self, id: &ConversationId, choice: Option<bool>) -> Result<()> {
         let peer = self.chat(id)?.peer.clone();
-        if choice == Some(true) && !(self.deps.has_relay)() {
+        if choice == Some(true) && (self.deps.relay_file_limit)().is_none() {
             return Err(UsirError::new(
                 ErrorKind::Forbidden,
                 codes::NO_RELAY,

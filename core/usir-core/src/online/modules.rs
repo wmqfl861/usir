@@ -55,6 +55,10 @@ const READ_AGAIN: Duration = Duration::from_secs(60);
 /// The longest of these waits. Everything is made anew for that.
 const LONGEST_READ_AGAIN: Duration = Duration::from_secs(60 * 60);
 
+/// How large the files are that a relay takes, as long as its server does not
+/// say: what the plan gives, 200 MiB.
+const RELAY_FILE_LIMIT: u64 = 200 << 20;
+
 /// What works for one login of this phone. A clone is the same.
 ///
 /// Once the login is over, or while everything rests, as while a backup comes
@@ -215,9 +219,8 @@ impl AtWork {
 
         let (server_says, server_info) = watch::channel(own_server::last_known(&archive).await);
         let delivery = delivery(server_info.borrow().as_ref());
-        // As long as nobody knows, the server is asked for one.
         let info = server_info.clone();
-        let has_relay = move || info.borrow().as_ref().is_none_or(|info| info.relay_available);
+        let relay_file_limit = move || relay_file_limit(info.borrow().as_ref());
         let (account, device) = (work.account.clone(), login.device_id.clone());
         let on_suspended = move || account.is_in_doubt(&device);
         let (chats, runner) = Engine::new(Deps {
@@ -231,7 +234,7 @@ impl AtWork {
             lifecycle: host.clone(),
             signaling: signaling.clone(),
             connector: connector.clone(),
-            has_relay: Arc::new(has_relay),
+            relay_file_limit: Arc::new(relay_file_limit),
             delivery,
             link: LinkConfig::default(),
             suspended,
@@ -533,6 +536,16 @@ fn delivery(server: Option<&ServerInfo>) -> DeliveryConfig {
         config.server_retention = Duration::from_secs(u64::from(days) * 24 * 60 * 60);
     }
     config
+}
+
+/// How large a file can be that goes through the relay of `server`; `None`
+/// when that has none. As long as nobody knows, it is asked for one.
+fn relay_file_limit(server: Option<&ServerInfo>) -> Option<u64> {
+    if server.is_some_and(|server| !server.relay_available) {
+        return None;
+    }
+    let says = server.and_then(|server| server.relay_max_file_bytes);
+    Some(says.unwrap_or(RELAY_FILE_LIMIT))
 }
 
 /// When a login has the account, for whatever acts in its name.
