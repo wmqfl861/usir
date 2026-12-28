@@ -3,8 +3,9 @@
 // How people meet in a community, one step of one of them at a time: make it,
 // hand on its link or put it into the public directory, join or apply from
 // there, let somebody in, invite somebody, give it a picture, share a file in
-// it, find out why the operator deletes a message there or closes it. Run
-// against the mock core (test/) and on real servers (integration_test/).
+// it and delete it, find out why the operator deletes a message there or closes
+// it. Run against the mock core (test/) and on real servers
+// (integration_test/).
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -280,6 +281,27 @@ Future<void> keepGroupFile(WidgetTester tester, {required String name}) async {
   await tapWhenFound(tester, find.text('另存到手机'));
   await pumpUntilFound(tester, find.text('已经另存到手机'));
 }
+
+/// Deletes [name], the only one of the group files of the community that is
+/// open, for everybody.
+Future<void> deleteGroupFile(
+  WidgetTester tester, {
+  required String name,
+}) async {
+  await _tap(tester, 'channel.files');
+  await tapWhenFound(tester, find.text(name));
+  await tapWhenFound(tester, find.text('删除'));
+  await _tap(tester, 'dialog.confirm');
+  await pumpUntilFound(tester, _noGroupFile);
+}
+
+/// Waits until there is no group file any more in the community that is open.
+Future<void> findNoGroupFile(WidgetTester tester) async {
+  await _tap(tester, 'channel.files');
+  await pumpUntilFound(tester, _noGroupFile);
+}
+
+final _noGroupFile = find.text('还没有群文件');
 
 /// The button [key] beside the group file [name].
 Finder _ofGroupFile(String name, String key) => find.descendant(

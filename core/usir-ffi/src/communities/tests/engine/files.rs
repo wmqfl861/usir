@@ -5,7 +5,9 @@
 
 use std::fs;
 
+use tempfile::TempDir;
 use tokio::sync::watch;
+use usir_testkit::matrix::FileRequest;
 use usir_types::MessageId;
 use usir_types::archive::RecalledBy;
 use usir_types::error::codes::{M_LIMIT_EXCEEDED, NETWORK};
@@ -14,7 +16,9 @@ use usir_types::media::MediaUri;
 
 use super::*;
 use crate::api::community::{FileSpace, GroupFilesState, OlderFiles};
-use crate::api::conversation::{AttachmentInfo, AttachmentState, NewContent, NewMessage, SendState, UnreadableReason};
+use crate::api::conversation::{
+    AttachmentInfo, AttachmentState, Conversation, MessageAction, NewContent, NewMessage, SendState, UnreadableReason,
+};
 
 /// The page of the group files.
 struct Page {
@@ -48,6 +52,14 @@ impl Page {
         self.is(|state| state.older == OlderFiles::Complete).await;
     }
 
+    /// Waits until the page shows that the files of the community take this
+    /// much space.
+    async fn has_used(&mut self, two: &Two, bytes: u64) {
+        let is_counted = |state: &GroupFilesState| matches!(&state.space, Some(space) if space.used_bytes == bytes);
+        let counted = self.is(is_counted);
+        two.world.meanwhile(Duration::from_millis(100), counted).await;
+    }
+
     /// Waits until it did not get the older ones for want of a network.
     async fn fails(&mut self) {
         let has_failed = |state: &GroupFilesState| match &state.older {
@@ -55,6 +67,15 @@ impl Page {
             _ => false,
         };
         self.is(has_failed).await;
+    }
+}
+
+impl Two {
+    /// How much space the files of whom take, as the owner sees it.
+    async fn usage(&self) -> Vec<(String, u64)> {
+        let community = self.alice.opens(&self.id).await;
+        let usage = community.file_usage().await.unwrap().into_iter();
+        usage.map(|usage| (usage.user_id, usage.used_bytes)).collect()
     }
 }
 
@@ -83,6 +104,57 @@ fn file(name: &str) -> Value {
 
 fn text() -> Value {
     json!({ "msgtype": "m.text", "body": "看一下" })
+}
+
+/// The files channel as the app of somebody has it open, and a folder with
+/// what the user chooses from and saves to.
+struct Channel {
+    conversation: Conversation,
+    dir: TempDir,
+}
+
+impl Channel {
+    async fn of(app: &App, id: &str) -> Self {
+        let community = app.opens(id).await;
+        Self {
+            conversation: community.open_channel("files".to_owned()).await.unwrap(),
+            dir: tempfile::tempdir().unwrap(),
+        }
+    }
+
+    fn path(&self, name: &str) -> String {
+        self.dir.path().join(name).into_os_string().into_string().unwrap()
+    }
+
+    /// Sends a file. Gives the ID of the message.
+    async fn uploads(&self, name: &str, bytes: &[u8]) -> String {
+        fs::write(self.path("chosen"), bytes).unwrap();
+        let content = NewContent::File {
+            path: self.path("chosen"),
+            name: name.to_owned(),
+        };
+        let reply_to = None;
+        self.conversation.send(NewMessage { content, reply_to }).await.unwrap()
+    }
+
+    /// What the file of a message has that the user saves.
+    async fn saves(&self, message_id: &str) -> Result<Vec<u8>, UsirError> {
+        let path = self.path("saved");
+        let saved = self.conversation.export_attachment(message_id.to_owned(), path.clone());
+        saved.await.map(|()| fs::read(path).unwrap())
+    }
+}
+
+fn is_here(message: &MessageView) -> bool {
+    matches!(&message.content, MessageContent::File { file } if file.state == AttachmentState::Local)
+}
+
+/// Why a message did not go out.
+fn failure(message: &MessageView) -> Option<&UsirError> {
+    match &message.sending {
+        Some(SendState::Failed { error }) => Some(error),
+        _ => None,
+    }
 }
 
 #[tokio::test]
@@ -140,55 +212,90 @@ async fn what_somebody_uploads_gets_to_the_others() {
     let two = Two::meet_in("files").await;
     two.world.server.set_file_limits(5000, 2000);
     let (mut hers, mut his) = (Page::of(&two.alice, &two.id).await, Page::of(&two.bob, &two.id).await);
-    let dir = tempfile::tempdir().unwrap();
-    let path = |name: &str| dir.path().join(name).into_os_string().into_string().unwrap();
-    let open = async |app: &App| app.opens(&two.id).await.open_channel("files".to_owned()).await.unwrap();
-    let upload = async |app: &App, name: &str, bytes: &[u8]| {
-        fs::write(path("chosen"), bytes).unwrap();
-        let content = NewContent::File {
-            path: path("chosen"),
-            name: name.to_owned(),
-        };
-        let reply_to = None;
-        let sent = open(app).await.send(NewMessage { content, reply_to }).await;
-        sent.unwrap()
-    };
+    let (alice, bob) = (
+        Channel::of(&two.alice, &two.id).await,
+        Channel::of(&two.bob, &two.id).await,
+    );
     let bytes = vec![7; 1234];
-    upload(&two.alice, "章程.pdf", &bytes).await;
+    alice.uploads("章程.pdf", &bytes).await;
     his.lists(&["章程.pdf"]).await;
     hers.lists(&["章程.pdf"]).await;
     let id = his.list.now()[0].message_id.clone();
-    let channel = open(&two.bob).await;
-    channel.download(id.clone()).await.unwrap();
-    let is_here = |files: &[MessageView]| match &files[0].content {
-        MessageContent::File { file } => file.state == AttachmentState::Local,
-        other => panic!("{other:?}"),
-    };
-    his.list.until(is_here).await;
-    channel.export_attachment(id, path("saved")).await.unwrap();
-    assert!(fs::read(path("saved")).unwrap() == bytes);
+    bob.conversation.download(id.clone()).await.unwrap();
+    his.list.until(|files| is_here(&files[0])).await;
+    assert!(bob.saves(&id).await.unwrap() == bytes);
 
     // Members upload as well, for as long as there is room.
-    let refused = upload(&two.bob, "合同.pdf", &bytes).await;
-    let has_failed = |files: &[MessageView]| matches!(&files[0].sending, Some(SendState::Failed { .. }));
-    let file = his.list.until(has_failed).await[0].clone();
-    let Some(SendState::Failed { error }) = file.sending else {
-        unreachable!();
-    };
-    assert_eq!((file.message_id, &*error.code), (refused, USIR_MEDIA_QUOTA_EXCEEDED));
+    let refused = bob.uploads("合同.pdf", &bytes).await;
+    let file = his.list.until(|files| failure(&files[0]).is_some()).await[0].clone();
+    let error = failure(&file).unwrap();
+    assert_eq!((&file.message_id, &*error.code), (&refused, USIR_MEDIA_QUOTA_EXCEEDED));
     let says = error.params.as_ref().unwrap();
     assert_eq!(
         (says.scope.as_deref(), says.limit_bytes),
         (Some("community"), Some(2000))
     );
-    upload(&two.bob, "合影.zip", &bytes[..700]).await;
+    bob.uploads("合影.zip", &bytes[..700]).await;
     hers.lists(&["合影.zip", "章程.pdf"]).await;
-    let is_counted = |state: &GroupFilesState| state.space.as_ref().is_some_and(|space| space.used_bytes == 1934);
-    let counted = hers.is(is_counted);
-    two.world.meanwhile(Duration::from_millis(100), counted).await;
-    let usage = two.alice.opens(&two.id).await.file_usage().await.unwrap();
-    let of_whom: Vec<_> = usage.iter().map(|usage| (&usage.user_id, usage.used_bytes)).collect();
-    assert_eq!(of_whom, [(&two.alice.user, 1234), (&two.bob.user, 700)]);
+    hers.has_used(&two, 1934).await;
+    assert_eq!(
+        two.usage().await,
+        [(two.alice.user.clone(), 1234), (two.bob.user.clone(), 700)]
+    );
+}
+
+/// The owner deletes what somebody else has uploaded: it is gone from every
+/// phone and from the server, and there is room for others again.
+#[tokio::test]
+async fn what_the_owner_deletes_makes_room() {
+    let two = Two::meet_in("files").await;
+    two.world.server.set_file_limits(5000, 2000);
+    let (mut hers, mut his) = (Page::of(&two.alice, &two.id).await, Page::of(&two.bob, &two.id).await);
+    let (alice, bob) = (
+        Channel::of(&two.alice, &two.id).await,
+        Channel::of(&two.bob, &two.id).await,
+    );
+    bob.uploads("合影.zip", &[7; 1234]).await;
+    hers.lists(&["合影.zip"]).await;
+    let photos = hers.list.now()[0].clone();
+    alice.conversation.download(photos.message_id.clone()).await.unwrap();
+    hers.list.until(|files| is_here(&files[0])).await;
+    let refused = alice.uploads("章程.pdf", &[8; 1000]).await;
+    let has_failed = |files: &[MessageView]| failure(&files[0]).is_some_and(|e| e.code == USIR_MEDIA_QUOTA_EXCEEDED);
+    hers.list.until(has_failed).await;
+
+    let uploaded = two
+        .world
+        .matrix
+        .file_requests()
+        .into_iter()
+        .find_map(|request| match request {
+            FileRequest::Upload(uri) => Some(uri),
+            _ => None,
+        });
+    let uri = uploaded.unwrap();
+    assert!(two.world.matrix.file_at(&uri).is_some());
+    assert!(photos.actions.contains(&MessageAction::Delete));
+    alice.conversation.delete(photos.message_id.clone()).await.unwrap();
+    hers.lists(&["章程.pdf"]).await;
+    his.lists(&[]).await;
+    assert_eq!(two.world.matrix.file_at(&uri), None);
+    for channel in [&alice, &bob] {
+        let gone = channel.saves(&photos.message_id).await.unwrap_err();
+        assert_eq!(gone.kind, ErrorKind::NotFound);
+    }
+    hers.has_used(&two, 0).await;
+    assert_eq!(two.usage().await, []);
+
+    alice.conversation.send_now(refused).await.unwrap();
+    his.lists(&["章程.pdf"]).await;
+    hers.has_used(&two, 1000).await;
+    assert_eq!(two.usage().await, [(two.alice.user.clone(), 1000)]);
+    // Nobody but the owner and the admins can delete those of others.
+    let contract = his.list.now()[0].clone();
+    assert!(!contract.actions.contains(&MessageAction::Delete));
+    let refused = bob.conversation.delete(contract.message_id).await.unwrap_err();
+    assert_eq!(refused.kind, ErrorKind::Forbidden);
 }
 
 #[tokio::test]

@@ -60,12 +60,16 @@ impl App {
 
     /// The channel of `community` in which everybody writes.
     pub(super) async fn general(&self, community: &CommunityRef) -> RoomId {
+        self.channel(community, "general").await
+    }
+
+    pub(super) async fn channel(&self, community: &CommunityRef, key: &str) -> RoomId {
         let space = &community.space_id;
         let find = self.online.with(|modules| async move {
             let view = modules.communities.engine().await.view(space);
             let channels = view.into_iter().flat_map(|view| view.channels);
             let room = channels
-                .filter(|channel| channel.key == "general")
+                .filter(|channel| channel.key == key)
                 .find_map(|channel| channel.room);
             Ok(room)
         });
@@ -179,7 +183,7 @@ impl App {
     }
 
     /// The user takes back the message, or deletes it as an admin.
-    async fn deletes(&self, room: &RoomId, message: &MessageId) {
+    pub(super) async fn deletes(&self, room: &RoomId, message: &MessageId) {
         let deleted = self
             .online
             .with(|modules| async move { modules.channels.delete(room, message).await });

@@ -161,7 +161,7 @@
   - 账号自己的头像（第三阶段，和 WP8 说好由 WP6 写）：`SettingsApi::set_avatar` 不再答“不支持”（`core/usir-core/src/online/profile.rs`）。图片和社群里的一样缩小、上传；放进账号的资料、请服务器留着、放掉旧的，都在后面做，没有网就等有网，换了手机也接得上。C2 多了 `set_global_avatar`，两种客户端跑同一套测试。完整的 App 连着真的服务器换一张、在“我的”页上看到它：`app/integration_test/server_test.dart`。做法见 [ADR 0038](../adr/0038-files-of-messages.md) 的第 18 条。用户在一个社群里单独的昵称和头像，被新头像盖掉以后照样写回来：`engine/tests/pictures.rs` 的 `a_new_picture_of_the_account_covers_nothing_for_long`。
   - Mock 在 `app/lib/core_api/mock/` 的 `mock_communities.dart`、`mock_community.dart`、`mock_directory.dart`，用内存里的数据实现每个函数：普通成员看到的成员列表不带账号 ID，之后的改动也不带；批准按引擎的顺序邀请（先群公告和群文件），测试可以让一批邀请停在某个频道，剩下的进等待名单、由这台手机接着发；也可以让任务一个邀请一个邀请地发，看进度和取消（`MockInviteTask`）；别的设备批准的成员只在调用 `completeInvites` 时补交，批准和拒绝别人时都不会顺带补交。测试可以扮演服务器：发来和收回邀请，撤销一次加入，成员加入、改动和退出，申请到达和撤回，对账器的等待名单多出一人；目录可以答 `M_LIMIT_EXCEEDED`，也可以让本服务器从一页里拿掉卡片（一页变短甚至为空，`next_cursor` 照样有）。测试是 `app/test/mock_core/` 的 `mock_communities_test.dart`（26 个）、`mock_community_test.dart`（29 个）、`mock_community_manage_test.dart`（管理操作，16 个）、`mock_community_invite_test.dart`（邀请和核对，16 个）和 `mock_directory_test.dart`（7 个）；故意改坏三个 Mock 的 53 处，加上审核找到的和后来补的 25 处，再加上管理操作的 87 处、邀请和核对的 43 处，都能被测出来。
   - `Community` 的群文件和置顶的公告（第三阶段，形状由 WP8 提出）：两样都是各自频道里的消息，C1 只把它们挑出来，发文件、下载、撤回、删除和提醒全体照旧用那个频道的 `Conversation`。群文件的列表新的在前（`group_files`），另有列表齐不齐、用了多少空间（`group_files_state`）和每名成员占多少（`file_usage`，只给群主和管理员）；用量也算聊天频道里的文件，只算账号在用户自己那台服务器上的成员。置顶的最多 10 条（`pinned_announcements`、`pin_announcement`、`unpin_announcement`）。Mock 从两个频道的模拟会话里算出列表，发、撤回和删除一条消息，列表跟着变；测试是 `mock_community_files_test.dart`（11 个），故意改坏的 45 处都能被测出来。
-- 需求追踪表里 WP6 牵头的行都有测试或者验收记录（2026-12-28 又对了一遍：R06-15 提醒全体成员，WP3、WP8 和 WP9 的测试已经在跑）。还有一行留着“计划”，等别的工作包：R06-18 在 App 里删群文件（WP8 的附件、WP3 的频道发送）。
+- 需求追踪表里 WP6 牵头的行都有测试或者验收记录（2026-12-28 又对了一遍：R06-15 提醒全体成员，WP3、WP8 和 WP9 的测试已经在跑；最后一行“计划”是 R06-18 在 App 里删群文件，也有测试了）。
 - 接口约定变更的 issue：
   - #23（社群状态事件的等待名单、被拒的禁言、`server_info` 的限额和保留期）：`events.rs` 按新格式解析，`events::tests::status_reads_the_waiting_list` 覆盖，随 #184 关闭。
   - #143（举报的提交和证据）：社群本身和私聊的举报走 `submitReport`，成员和消息的举报走本包的 `org.usir.report`，分界写进了举报消息的说明，随 #203 关闭。加密消息的密钥用 WP3 的 `message_keys`（#603）：每条被举报的消息一把，交出之前先比对服务器那份是不是界面上显示的那条。
@@ -184,7 +184,10 @@
 
 ## 下一步
 
-- 群文件由管理员删除、额度跟着恢复：等 WP3 的管理员删除，之后整个走一遍。
+计划里 WP6 的验收标准都达到了（见下面），追踪表里 WP6 牵头的行都有测试。
+
+- 管理员删了别人的消息，马上又不再是管理员：那时没有连着的手机上，那条消息现在还在（审 WP3 的 #1450 时发现，WP3 请 WP6 写）。
+- 之后是照看：处理指向本包的 issue，别的工作包改了约定时跟着改，以及真机上测出来的问题。
 
 ## 已经达到的验收标准
 
@@ -199,7 +202,7 @@
 | 管理操作都经过发起、对账确认和视图更新，失败时看得到原因；没有权限的在客户端不可用，绕过客户端时服务器拒绝；管理员对群主和别的管理员没有移出、拉黑和禁言 | 真实的服务器：`the_owner_and_the_admins_manage_a_community`。权限表：`roles.rs` 的 `admins_cannot_touch_the_owner_or_each_other`；界面：`app/test/features/community_admin/member_actions_test.dart` |
 | 被移出或拉黑后不再收到新消息，手机上已有的内容保留 | 真实的服务器：`who_is_out_gets_no_later_message`，同步不到之后的消息，按编号去要也要不到，自由加入的和要审核的社群都一样。之后的房间密钥：一致性测试 `leaving_the_space_ends_the_room_keys`；手机上已有的：WP8 的 `a_channel_stays_to_be_read` |
 | 空间没有列出的房间，App 不会自动加入 | `engine/tests.rs` 的 `invitations_to_rooms_the_space_does_not_list_are_left_to_the_user`、`channel_invitations_need_the_space` |
-| 群文件的上传、列表、下载、管理员删除和额度恢复整个走通 | 从一个 App 选的文件到另一个 App 另存的那一份，占用的空间，空间不够时的说法：`core/usir-ffi/src/communities/tests/engine/files.rs` 的 `what_somebody_uploads_gets_to_the_others`；文件在两台真实的服务器之间的传送：`core/usir-core/tests/devserver/files.rs`；两个人各用一个完整的 App 连着这两台服务器，一个上传，另一个下载、另存：`two_people_test.dart`。管理员删除和额度恢复等 WP3 的管理员删除 |
+| 群文件的上传、列表、下载、管理员删除和额度恢复整个走通 | 从一个 App 选的文件到另一个 App 另存的那一份，占用的空间，空间不够时的说法：`core/usir-ffi/src/communities/tests/engine/files.rs` 的 `what_somebody_uploads_gets_to_the_others`；文件在两台真实的服务器之间的传送：`core/usir-core/tests/devserver/files.rs`；两个人各用一个完整的 App 连着这两台服务器，一个上传，另一个下载、另存、删掉：`two_people_test.dart`。群主删别人的，手机上和存着它的那台服务器上都没有了，空间空出来：`what_the_owner_deletes_makes_room`，真实的服务器：`what_the_owner_deletes_is_gone_from_the_server_that_had_it`（都在上面两个文件里） |
 | 目录搜索经过自己的服务器，搜到的可以加入；没有上架的搜不到，但能从链接看预览；仅限邀请的只能看资料；申请之前看得到入群问题，社群在另一台服务器上也一样 | `two_people_test.dart`：在目录里搜到以后加入；没有上架的从链接看到资料和入群问题，再申请。仅限邀请的：`app/test/features/communities/preview_page_test.dart`；下架以后搜不到：`server/directory/tests/directory_loop.rs` |
 | 举报成员或消息时全部管理员都收到，端到端加密；管理员在确认之前换了手机，重发以后仍然送到；有一位确认之后不再重发 | 真实的服务器：`a_report_reaches_an_admin_who_changed_phones`。App 看到的一面：`core/usir-ffi/src/communities/tests/engine/reports.rs` |
 | 举报社群时提交的密钥只解得开被举报的那条消息；选了不转交，别的服务器收不到 | 真的和假的服务器都跑的 `usir-testkit` 的 `server_api/conformance/reports.rs`：`a_community_is_reported_with_its_messages`、`a_message_of_a_chat_opens_with_its_own_key`、`other_operators_get_a_report_only_if_the_user_wants` |
@@ -228,7 +231,7 @@
 
 ## 正在等什么
 
-- WP3 的频道发送的最后一步：撤回和管理员删除。文字、图片、语音和文件已经发得出去，在频道里发言、发公告、提醒全体成员、上传群文件都走它。
+没有。
 
 ## 需要的真实凭据
 
