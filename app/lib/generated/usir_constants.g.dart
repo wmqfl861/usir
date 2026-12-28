@@ -3,7 +3,7 @@
 
 /// Global constants of U社 (placeholders until the official values are decided).
 abstract final class UsirConstants {
-  /// Namespace prefix of custom Matrix event types, auth types and profile fields, used as "<namespace>.<name>". A placeholder.
+  /// Namespace prefix of custom Matrix event types, auth types and profile fields, used as "<namespace>.<name>".
   static const String namespace = 'org.usir';
 
   /// Root path of every U社 HTTP API served by the server modules.
@@ -18,21 +18,21 @@ abstract final class UsirConstants {
   /// Path prefix of the v1 public API (no auth, rate limited by source address).
   static const String httpPublicV1 = '/_usir/public/v1';
 
-  /// Domain of the official website, used in user and community links. A placeholder.
-  static const String websiteDomain = 'usir.example';
+  /// Domain of the official website, used in user and community links.
+  static const String websiteDomain = 'www.official.example';
 
-  /// Matrix server name of the official homeserver (immutable after launch). A placeholder.
-  static const String officialServerName = 'usir.example';
+  /// Matrix server name of the official homeserver (immutable after launch).
+  static const String officialServerName = 'official.example';
 
   /// Custom URL scheme registered by the app for in-app links, as in "usir://".
   static const String linkScheme = 'usir';
 
-  /// Android application id and iOS bundle identifier of the app. A placeholder.
-  static const String appId = 'org.usir.app';
+  /// Android application id and iOS bundle identifier of the app.
+  static const String appId = 'example.official.app';
 
-  /// Where homeservers send the push signals for the app: the project's push gateway, for self-hosted servers too (ADR 0012). A placeholder.
+  /// Where homeservers send the push signals for the app: the project's push gateway, for self-hosted servers too (ADR 0012).
   static const String pushGatewayUrl =
-      'https://push.usir.example/_matrix/push/v1/notify';
+      'https://push.official.example/_matrix/push/v1/notify';
 
   /// VAPID public key of the push gateway, to which the web push addresses of Android phones are bound; install.sh prints it. A placeholder.
   static const String pushVapidPublicKey =

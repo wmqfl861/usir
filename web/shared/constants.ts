@@ -3,7 +3,7 @@
 
 /** Global constants of U社 (placeholders until the official values are decided). */
 
-/** Namespace prefix of custom Matrix event types, auth types and profile fields, used as "<namespace>.<name>". A placeholder. */
+/** Namespace prefix of custom Matrix event types, auth types and profile fields, used as "<namespace>.<name>". */
 export const NAMESPACE = "org.usir";
 
 /** Root path of every U社 HTTP API served by the server modules. */
@@ -18,20 +18,20 @@ export const HTTP_ADMIN_V1 = "/_usir/admin/v1";
 /** Path prefix of the v1 public API (no auth, rate limited by source address). */
 export const HTTP_PUBLIC_V1 = "/_usir/public/v1";
 
-/** Domain of the official website, used in user and community links. A placeholder. */
-export const WEBSITE_DOMAIN = "usir.example";
+/** Domain of the official website, used in user and community links. */
+export const WEBSITE_DOMAIN = "www.official.example";
 
-/** Matrix server name of the official homeserver (immutable after launch). A placeholder. */
-export const OFFICIAL_SERVER_NAME = "usir.example";
+/** Matrix server name of the official homeserver (immutable after launch). */
+export const OFFICIAL_SERVER_NAME = "official.example";
 
 /** Custom URL scheme registered by the app for in-app links, as in "usir://". */
 export const LINK_SCHEME = "usir";
 
-/** Android application id and iOS bundle identifier of the app. A placeholder. */
-export const APP_ID = "org.usir.app";
+/** Android application id and iOS bundle identifier of the app. */
+export const APP_ID = "example.official.app";
 
-/** Where homeservers send the push signals for the app: the project's push gateway, for self-hosted servers too (ADR 0012). A placeholder. */
-export const PUSH_GATEWAY_URL = "https://push.usir.example/_matrix/push/v1/notify";
+/** Where homeservers send the push signals for the app: the project's push gateway, for self-hosted servers too (ADR 0012). */
+export const PUSH_GATEWAY_URL = "https://push.official.example/_matrix/push/v1/notify";
 
 /** VAPID public key of the push gateway, to which the web push addresses of Android phones are bound; install.sh prints it. A placeholder. */
 export const PUSH_VAPID_PUBLIC_KEY = "BPLACEHOLDER-not-the-key-of-the-gateway-0000agjfZwMV8bAhFtzAIZyhwqtcdUkwcmN1rN4LUKTgrSY";

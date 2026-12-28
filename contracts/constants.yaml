@@ -28,7 +28,6 @@ version: 1
 constants:
   - name: namespace
     value: org.usir
-    placeholder: true
     doc: >-
       Namespace prefix of custom Matrix event types, auth types and profile
       fields, used as "<namespace>.<name>".
@@ -50,13 +49,11 @@ constants:
     doc: Path prefix of the v1 public API (no auth, rate limited by source address).
 
   - name: website_domain
-    value: usir.example
-    placeholder: true
+    value: www.official.example
     doc: Domain of the official website, used in user and community links.
 
   - name: official_server_name
-    value: usir.example
-    placeholder: true
+    value: official.example
     doc: Matrix server name of the official homeserver (immutable after launch).
 
   - name: link_scheme
@@ -64,13 +61,11 @@ constants:
     doc: Custom URL scheme registered by the app for in-app links, as in "usir://".
 
   - name: app_id
-    value: org.usir.app
-    placeholder: true
+    value: example.official.app
     doc: Android application id and iOS bundle identifier of the app.
 
   - name: push_gateway_url
-    value: https://push.usir.example/_matrix/push/v1/notify
-    placeholder: true
+    value: https://push.official.example/_matrix/push/v1/notify
     doc: >-
       Where homeservers send the push signals for the app: the project's push
       gateway, for self-hosted servers too (ADR 0012).

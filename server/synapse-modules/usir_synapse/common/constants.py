@@ -4,7 +4,7 @@
 
 from typing import Final
 
-#: Namespace prefix of custom Matrix event types, auth types and profile fields, used as "<namespace>.<name>". A placeholder.
+#: Namespace prefix of custom Matrix event types, auth types and profile fields, used as "<namespace>.<name>".
 NAMESPACE: Final = "org.usir"
 
 #: Root path of every U社 HTTP API served by the server modules.
@@ -19,20 +19,20 @@ HTTP_ADMIN_V1: Final = "/_usir/admin/v1"
 #: Path prefix of the v1 public API (no auth, rate limited by source address).
 HTTP_PUBLIC_V1: Final = "/_usir/public/v1"
 
-#: Domain of the official website, used in user and community links. A placeholder.
-WEBSITE_DOMAIN: Final = "usir.example"
+#: Domain of the official website, used in user and community links.
+WEBSITE_DOMAIN: Final = "www.official.example"
 
-#: Matrix server name of the official homeserver (immutable after launch). A placeholder.
-OFFICIAL_SERVER_NAME: Final = "usir.example"
+#: Matrix server name of the official homeserver (immutable after launch).
+OFFICIAL_SERVER_NAME: Final = "official.example"
 
 #: Custom URL scheme registered by the app for in-app links, as in "usir://".
 LINK_SCHEME: Final = "usir"
 
-#: Android application id and iOS bundle identifier of the app. A placeholder.
-APP_ID: Final = "org.usir.app"
+#: Android application id and iOS bundle identifier of the app.
+APP_ID: Final = "example.official.app"
 
-#: Where homeservers send the push signals for the app: the project's push gateway, for self-hosted servers too (ADR 0012). A placeholder.
-PUSH_GATEWAY_URL: Final = "https://push.usir.example/_matrix/push/v1/notify"
+#: Where homeservers send the push signals for the app: the project's push gateway, for self-hosted servers too (ADR 0012).
+PUSH_GATEWAY_URL: Final = "https://push.official.example/_matrix/push/v1/notify"
 
 #: VAPID public key of the push gateway, to which the web push addresses of Android phones are bound; install.sh prints it. A placeholder.
 PUSH_VAPID_PUBLIC_KEY: Final = "BPLACEHOLDER-not-the-key-of-the-gateway-0000agjfZwMV8bAhFtzAIZyhwqtcdUkwcmN1rN4LUKTgrSY"
