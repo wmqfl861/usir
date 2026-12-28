@@ -39,6 +39,8 @@ RUN_RE = re.compile(r"(?:https://github\.com/([\w.-]+/[\w.-]+)/actions/runs/)?(\
 PASSED = (None, "success", "skipped", "neutral")  # None: not over yet
 # The job of ci.yml that fails whenever another one does.
 SUMMARY = "summary"
+# How mobile-build.yml names the job that starts when another one got no machine.
+AGAIN = " (second try)"
 
 LINES = 40
 WIDTH = 400
@@ -204,6 +206,9 @@ def main(argv: list[str] | None = None) -> int:
     actions = f"repos/{run[1] or REPOSITORY}/actions"
 
     jobs = json.loads(ask(f"{actions}/runs/{run[2]}/jobs?per_page=100"))["jobs"]
+    # How that one went is all that counts, once it has a machine.
+    again = {job["name"].removesuffix(AGAIN) for job in jobs if job["name"].endswith(AGAIN) and job["runner_id"]}
+    jobs = [job for job in jobs if job["runner_id"] or job["name"] not in again]
     jobs = [job for job in jobs if job["name"] != SUMMARY and about(job)]
     print("\n".join(line for job in jobs if (line := about(job))) or "没有失败的步骤")
     if args.log or args.phone:
