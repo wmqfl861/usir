@@ -13,7 +13,7 @@ use usir_types::archive::{Marks, MessageRecord, Window};
 use usir_types::matrix::{EventEncryption, RoomEvent};
 use usir_types::{MessageId, Result, Timestamp};
 
-use super::stamp::{NUMBER, is_proven, said, stamp};
+use super::stamp::{NUMBER, digest, is_proven, said, stamp};
 use super::work::{Work, is_message};
 use super::{messages, places};
 
@@ -82,7 +82,11 @@ impl Work<'_> {
                 continue;
             }
             let message = self.inner.archive.message(&self.id, &out.message).await?;
-            let says_the_same = |message: &MessageRecord| by_id || said(message) == event.content;
+            let says_the_same = |message: &MessageRecord| match &out.taken_back {
+                // Nobody but the server says here which one it is to delete.
+                Some(says) => *says == digest(&event.content),
+                None => by_id || said(message) == event.content,
+            };
             if let Some(message) = message.filter(says_the_same) {
                 return Ok(Some(message));
             }
@@ -91,14 +95,22 @@ impl Work<'_> {
     }
 
     /// The own `message` is `event`, which is at `place`.
-    pub(super) fn put_at(&mut self, mut message: MessageRecord, event: &RoomEvent, place: Timestamp) {
+    pub(super) fn put_at(&mut self, mut message: MessageRecord, event: &RoomEvent, place: Timestamp) -> Result<()> {
         let sent_at = event.origin_server_ts;
+        let out = self.outs.iter().find(|out| out.message == message.id);
+        let is_taken_back = out.is_some_and(|out| out.taken_back.is_some());
+        // Then this says what the archive does not know any more.
+        let says = match is_taken_back {
+            true => &event.content,
+            false => &message.content,
+        };
+        let by_its_key = match &event.encryption {
+            EventEncryption::Decrypted { room_key, .. } => stamp(room_key, says),
+            _ => None,
+        };
         let marks = Marks {
             sent_at: (sent_at != place).then_some(sent_at),
-            stamp: match &event.encryption {
-                EventEncryption::Decrypted { room_key, .. } => stamp(room_key, &message.content),
-                _ => message.marks().stamp,
-            },
+            stamp: by_its_key.or(message.marks().stamp),
             ..Marks::default()
         };
         message.timestamp = place;
@@ -107,7 +119,11 @@ impl Work<'_> {
         debug_assert!(marked, "what has a msgtype is an object");
         self.outs.retain(|out| out.message != message.id);
         self.was_active_at(sent_at);
-        self.replace(message);
+        self.replace(message.clone());
+        match is_taken_back {
+            true => self.want_back(&message, Some(&event.content), None),
+            false => Ok(()),
+        }
     }
 
     /// The last message that stays in front of what comes now, and the own

@@ -51,14 +51,6 @@ impl Phone {
         id
     }
 
-    async fn takes_back(&self, id: &MessageId) -> Result<()> {
-        self.channels.recall(&self.room, id).await
-    }
-
-    async fn sends_again(&self, id: &MessageId) -> Result<()> {
-        self.channels.send_again(&self.room, id).await
-    }
-
     /// How far the own messages in `room` are.
     async fn on_their_way(&self, room: &RoomId) -> Vec<OutgoingState> {
         let all = self.channels.outgoing(room).next().await.unwrap();
@@ -110,7 +102,7 @@ async fn a_message_that_never_left_goes_away_when_it_is_taken_back() {
     let two = alice.writes("two").await;
     assert_eq!(alice.sends_out().await.len(), 1);
     let three = alice.writes("three").await;
-    let four = alice.writes("four").await;
+    alice.writes("four").await;
     let left = [
         "one (M_FORBIDDEN)",
         "two (waiting)",
@@ -139,19 +131,10 @@ async fn a_message_that_never_left_goes_away_when_it_is_taken_back() {
     assert_eq!(alice.shows().await, ["four"]);
     assert_eq!(community.has(&bob).await, ["four"]);
 
-    // One that the server has or may have is something else.
-    community.server.lose_answers_to_messages(true);
-    let five = alice.writes("five").await;
-    assert_eq!(alice.sends_out().await.len(), 1);
-    for id in [&four, &five] {
-        let not_yet = alice.takes_back(id).await.unwrap_err();
-        assert_eq!(not_yet.kind, ErrorKind::Unsupported);
-    }
-    community.server.lose_answers_to_messages(false);
-    let of_bob = MessageId::of_event(&bob.says("six").await);
+    let of_bob = MessageId::of_event(&bob.says("five").await);
     alice.sync().await;
     assert_eq!(alice.takes_back(&of_bob).await.unwrap_err().kind, ErrorKind::NotFound);
-    assert_eq!(alice.shows().await, ["four", "five", "six"]);
+    assert_eq!(alice.shows().await, ["four", "five"]);
 }
 
 /// Whether the server has it, and whether the user still wants to say it,

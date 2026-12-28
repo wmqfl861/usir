@@ -16984,6 +16984,10 @@ impl SseDecode for crate::api::conversation::SendState {
                 let mut var_error = <crate::api::error::UsirError>::sse_decode(deserializer);
                 return crate::api::conversation::SendState::Failed { error: var_error };
             }
+            7 => {
+                let mut var_error = <crate::api::error::UsirError>::sse_decode(deserializer);
+                return crate::api::conversation::SendState::NotRecalled { error: var_error };
+            }
             _ => {
                 unimplemented!("");
             }
@@ -21947,6 +21951,9 @@ impl flutter_rust_bridge::IntoDart for crate::api::conversation::SendState {
             crate::api::conversation::SendState::NotReceived => [5.into_dart()].into_dart(),
             crate::api::conversation::SendState::Failed { error } => {
                 [6.into_dart(), error.into_into_dart().into_dart()].into_dart()
+            }
+            crate::api::conversation::SendState::NotRecalled { error } => {
+                [7.into_dart(), error.into_into_dart().into_dart()].into_dart()
             }
             _ => {
                 unimplemented!("");
@@ -27372,6 +27379,10 @@ impl SseEncode for crate::api::conversation::SendState {
             }
             crate::api::conversation::SendState::Failed { error } => {
                 <i32>::sse_encode(6, serializer);
+                <crate::api::error::UsirError>::sse_encode(error, serializer);
+            }
+            crate::api::conversation::SendState::NotRecalled { error } => {
+                <i32>::sse_encode(7, serializer);
                 <crate::api::error::UsirError>::sse_encode(error, serializer);
             }
             _ => {

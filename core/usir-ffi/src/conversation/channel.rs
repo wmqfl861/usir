@@ -288,8 +288,8 @@ pub(crate) struct Messages {
     known: Arc<Known>,
     /// As of the last look.
     may: Arc<Mutex<May>>,
-    /// How far the own messages are that the server has not confirmed, as far
-    /// as the page has heard of it.
+    /// How far the own messages are that the server has not confirmed, or
+    /// would not delete, as far as the page has heard of it.
     outgoing: Arc<Mutex<HashMap<MessageId, OutgoingState>>>,
     quoted: Arc<Mutex<Elsewhere>>,
     phone: Phone,
@@ -641,17 +641,20 @@ impl Messages {
 
     /// How far a message of this account is.
     fn sending(&self, record: &MessageRecord) -> SendState {
-        if record.event_id.is_some() {
+        if record.recalled_by().is_some() {
             return SendState::Sent;
         }
+        let is_there = record.event_id.is_some();
         let Ok(channels) = self.channels() else {
             // The next login goes on with it.
-            return send_state(Some(OutgoingState::Waiting));
+            return send_state((!is_there).then_some(OutgoingState::Waiting));
         };
         // As the page has heard: only of what is new after that it hears
         // again. What it has not heard of has just come, or has gone.
         let heard = lock(&self.outgoing).get(&record.id).cloned();
-        send_state(heard.or_else(|| channels.state_of(&self.place.room, record)))
+        let state = heard.or_else(|| channels.state_of(&self.place.room, record));
+        // Once the server has it, nothing from before that counts.
+        send_state(state.filter(|state| !is_there || matches!(state, OutgoingState::NotRecalled(_))))
     }
 
     /// How messages show, but for what they quote.
@@ -1044,6 +1047,7 @@ fn send_state(state: Option<OutgoingState>) -> SendState {
         Some(OutgoingState::Waiting) => waits(WaitReason::Network),
         Some(OutgoingState::FromBackup) => waits(WaitReason::FromBackup),
         Some(OutgoingState::Failed(error)) => SendState::Failed { error },
+        Some(OutgoingState::NotRecalled(error)) => SendState::NotRecalled { error },
     }
 }
 

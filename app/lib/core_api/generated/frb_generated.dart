@@ -15461,6 +15461,10 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         return SendState_Failed(
           error: dco_decode_box_autoadd_usir_error(raw[1]),
         );
+      case 7:
+        return SendState_NotRecalled(
+          error: dco_decode_box_autoadd_usir_error(raw[1]),
+        );
       default:
         throw Exception("unreachable");
     }
@@ -21669,6 +21673,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       case 6:
         var var_error = sse_decode_box_autoadd_usir_error(deserializer);
         return SendState_Failed(error: var_error);
+      case 7:
+        var var_error = sse_decode_box_autoadd_usir_error(deserializer);
+        return SendState_NotRecalled(error: var_error);
       default:
         throw UnimplementedError('');
     }
@@ -27851,6 +27858,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       case SendState_Failed(error: final error):
         sse_encode_i_32(6, serializer);
         sse_encode_box_autoadd_usir_error(error, serializer);
+      case SendState_NotRecalled(error: final error):
+        sse_encode_i_32(7, serializer);
+        sse_encode_box_autoadd_usir_error(error, serializer);
     }
   }
 
@@ -29828,9 +29838,10 @@ class ConversationImpl extends RustOpaque implements Conversation {
   /// Takes a message of this account back. One that never left this phone
   /// goes away without a trace. Any other shows as
   /// [`MessageContent::Recalled`] from now on, and the other phones and the
-  /// servers are told as soon as they can be reached. The app says that this
-  /// binds only the official app: who has seen or kept the message still
-  /// has it.
+  /// servers are told as soon as they can be reached. The server of a
+  /// channel can refuse that ([`SendState::NotRecalled`]). The app says that
+  /// this binds only the official app: who has seen or kept the message
+  /// still has it.
   Future<void> recall({required String messageId}) => RustLib.instance.api
       .crateApiConversationConversationRecall(that: this, messageId: messageId);
 

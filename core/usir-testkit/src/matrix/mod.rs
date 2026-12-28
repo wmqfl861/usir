@@ -791,11 +791,12 @@ impl Room {
                         },
                     )
                 } else {
-                    (
-                        "m.room.encrypted".to_owned(),
-                        json!({ "algorithm": MEGOLM, "session_id": session.id() }),
-                        EventEncryption::UnableToDecrypt,
-                    )
+                    let mut content = json!({ "algorithm": MEGOLM, "session_id": session.id() });
+                    // Never encrypted, because the servers go by it.
+                    if let Some(relation) = stored.content.get("m.relates_to") {
+                        content["m.relates_to"] = relation.clone();
+                    }
+                    ("m.room.encrypted".to_owned(), content, EventEncryption::UnableToDecrypt)
                 }
             }
         };

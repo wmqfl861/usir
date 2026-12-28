@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Which own messages the server has not confirmed, in which order they go,
-//! and how far each one is, and its files.
+//! how far each one is, and its files; and which messages were taken back
+//! without everybody knowing yet.
 
 use std::collections::{HashMap, VecDeque};
 use std::time::Duration;
@@ -9,11 +10,13 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use tokio::sync::{OnceCell, watch};
 use usir_media::content::role_of;
-use usir_types::archive::{FileRole, Mutation};
+use usir_types::archive::{FileRole, MessageRecord};
 use usir_types::matrix::codes;
-use usir_types::{Archive, ConversationId, DeviceId, ErrorKind, MessageId, Result, RoomId, Timestamp, UsirError};
+use usir_types::{
+    Archive, ConversationId, DeviceId, ErrorKind, EventId, MessageId, Result, RoomId, Timestamp, UserId, UsirError,
+};
 
-use super::kept::{read_all, write};
+use super::kept::{ToDo, read_all};
 use super::{Outgoing, OutgoingState};
 
 /// How long after a message went first it can go again under its ID. The
@@ -21,7 +24,7 @@ use super::{Outgoing, OutgoingState};
 /// phone.
 const SAME_FOR: Duration = Duration::from_secs(23 * 60 * 60);
 
-/// How many times a message goes that is refused for something of which nobody
+/// How many times something goes that is refused for a reason of which nobody
 /// knows whether it passes.
 const TRIES: u32 = 5;
 
@@ -54,23 +57,22 @@ pub(super) struct Out {
     /// What its file is to it, as its content says; `None` for one without.
     #[serde(skip)]
     pub(super) file: Option<FileRole>,
+    /// The [`digest`](super::stamp::digest) of what it said, if the user has
+    /// taken it back while the server may have it. Then what is still to come
+    /// out is whether it does, and as which event.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) taken_back: Option<String>,
+}
+
+impl ToDo for Out {
+    const ALL: &'static str = "out/";
+
+    fn of(&self) -> (&RoomId, &MessageId) {
+        (&self.room, &self.message)
+    }
 }
 
 impl Out {
-    pub(super) const ALL: &str = "out/";
-
-    fn key(&self) -> String {
-        format!("{}{}/{}", Self::ALL, self.room, self.message)
-    }
-
-    pub(super) fn write(&self) -> Result<Mutation> {
-        write(self.key(), Some(self))
-    }
-
-    pub(super) fn remove(&self) -> Result<Mutation> {
-        write(self.key(), None::<&Self>)
-    }
-
     /// Whether it goes by itself.
     pub(super) fn waits(&self) -> bool {
         self.failed.is_none()
@@ -88,6 +90,52 @@ impl Out {
     pub(super) fn is_same_for(&self, device: &DeviceId, now: Timestamp) -> bool {
         let is_known = |tried| self.device == *device && now.saturating_duration_since(tried) < SAME_FOR;
         self.tried.is_none_or(is_known)
+    }
+}
+
+/// A message that the user has taken back, or deleted as the owner or an
+/// admin, before the server has deleted it and the others know. It is in
+/// backup files.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(super) struct Back {
+    pub(super) room: RoomId,
+    pub(super) message: MessageId,
+    /// As which event the server has it.
+    pub(super) event: EventId,
+    /// The [`digest`](super::stamp::digest) of what it said, as long as only
+    /// the server says that the event is this message. Another one of the
+    /// user is not to go for it, and it can also be what went out in its place
+    /// ([`Out::taken_back`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) says: Option<String>,
+    /// Which message of its sender's phone it is, if this phone knows that.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) stamp: Option<String>,
+    /// Who wrote it, if that was somebody else.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) sender: Option<UserId>,
+    /// The server does not have it any more. The phones of the others are
+    /// still to hear of that.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) is_deleted: bool,
+    /// Why the server did not delete it. The message stands again then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) failed: Option<UsirError>,
+}
+
+impl ToDo for Back {
+    const ALL: &'static str = "back/";
+
+    fn of(&self) -> (&RoomId, &MessageId) {
+        (&self.room, &self.message)
+    }
+}
+
+impl Back {
+    /// Whether something is to be done now for an account that is `suspended`
+    /// or not. One that is can still delete its messages, and say nothing.
+    pub(super) fn waits(&self, suspended: bool) -> bool {
+        self.failed.is_none() && !(self.is_deleted && suspended)
     }
 }
 
@@ -111,6 +159,8 @@ pub(super) struct Row {
     tries: Tries,
     /// How far the files are of those that have some.
     uploads: HashMap<MessageId, Upload>,
+    /// Those that were taken back, in no order.
+    backs: Vec<Back>,
     /// The last ones that are not among them any more. Whoever has read a
     /// message from the archive before that may still ask how far it is.
     done: VecDeque<MessageId>,
@@ -130,7 +180,7 @@ struct Upload {
 
 /// How several attempts in a row have failed.
 #[derive(Default)]
-struct Tries {
+pub(super) struct Tries {
     /// How many there were, but for the first ones without a rule for the keys
     /// of the channel: after the start of the app that comes in a moment.
     failures: u32,
@@ -142,7 +192,7 @@ struct Tries {
 
 impl Tries {
     /// One more has ended with `error`. Whether that was the last one.
-    fn have_failed(&mut self, error: &UsirError) -> bool {
+    pub(super) fn have_failed(&mut self, error: &UsirError) -> bool {
         let outlook = Outlook::of(error);
         self.refusals += u32::from(outlook == Outlook::Unsure);
         self.without_rule = match error.code == codes::KEY_RULE_MISSING {
@@ -203,22 +253,36 @@ impl Row {
         to_upload.map(|out| &out.message)
     }
 
-    /// How far all of them are, for an account that is `suspended` or not.
-    pub(super) fn all(&self, suspended: bool) -> Vec<Outgoing> {
-        let outgoing = |out: &Out| Outgoing {
-            id: out.message.clone(),
-            state: self.state_of(out, suspended),
-        };
-        self.outs.iter().map(outgoing).collect()
+    /// What is to be taken back next, for an account that is `suspended` or
+    /// not. That everybody hears of one can wait until no server has any.
+    pub(super) fn next_back(&self, suspended: bool) -> Option<&Back> {
+        let waiting = self.backs.iter().filter(|back| back.waits(suspended));
+        waiting.min_by_key(|back| back.is_deleted)
     }
 
-    fn state_of(&self, out: &Out, suspended: bool) -> OutgoingState {
-        match &out.failed {
+    /// How far all of them are, for an account that is `suspended` or not.
+    pub(super) fn all(&self, suspended: bool) -> Vec<Outgoing> {
+        let states = self
+            .outs
+            .iter()
+            .map(|out| (&out.message, self.state_of(out, suspended)));
+        let of_backs = self.backs.iter().map(|back| (&back.message, not_recalled(back)));
+        let outgoing = |(id, state): (&MessageId, Option<OutgoingState>)| {
+            let id = id.clone();
+            state.map(|state| Outgoing { id, state })
+        };
+        states.chain(of_backs).filter_map(outgoing).collect()
+    }
+
+    /// `None` when the user has taken it back.
+    fn state_of(&self, out: &Out, suspended: bool) -> Option<OutgoingState> {
+        let state = match &out.failed {
             Some(error) => OutgoingState::Failed(error.clone()),
             None if suspended => OutgoingState::Failed(UsirError::suspended()),
             None if self.has_no_luck(out) => OutgoingState::Waiting,
             None => OutgoingState::Sending,
-        }
+        };
+        out.taken_back.is_none().then_some(state)
     }
 
     /// Whether the last attempt has failed with its files or, when these are
@@ -229,6 +293,11 @@ impl Row {
             false => self.tries.have_no_luck(),
         }
     }
+}
+
+/// `None` as long as the server may still delete it.
+fn not_recalled(back: &Back) -> Option<OutgoingState> {
+    back.failed.clone().map(OutgoingState::NotRecalled)
 }
 
 impl Queue {
@@ -245,9 +314,13 @@ impl Queue {
             }
             // They go in the order in which they are there.
             found.sort_by_key(|(place, _)| *place);
+            let backs = read_all::<Back>(archive, Back::ALL).await?;
             self.rows.send_modify(|rows| {
                 for (_, out) in found {
                     rows.entry(out.room.clone()).or_default().outs.push(out);
+                }
+                for back in backs {
+                    rows.entry(back.room.clone()).or_default().backs.push(back);
                 }
             });
             Ok(())
@@ -256,10 +329,11 @@ impl Queue {
     }
 
     /// Those in `room`, as the archive has them.
-    pub(super) async fn of(&self, archive: &dyn Archive, room: &RoomId) -> Result<Vec<Out>> {
+    pub(super) async fn of(&self, archive: &dyn Archive, room: &RoomId) -> Result<(Vec<Out>, Vec<Back>)> {
         self.read(archive).await?;
         let rows = self.rows.borrow();
-        Ok(rows.get(room).map(|row| row.outs.clone()).unwrap_or_default())
+        let those = rows.get(room).map(|row| (row.outs.clone(), row.backs.clone()));
+        Ok(those.unwrap_or_default())
     }
 
     /// The first one in `room` that can go now.
@@ -273,27 +347,41 @@ impl Queue {
         self.rows.subscribe()
     }
 
-    /// How far the own `message` in `room` is, of which the archive has no
-    /// event, for an account that is `suspended` or not; `None` when it went
-    /// just now.
-    pub(super) fn state_of(&self, room: &RoomId, message: &MessageId, suspended: bool) -> Option<OutgoingState> {
+    /// How far the own `message` in `room` is, for an account that is
+    /// `suspended` or not; `None` when that is all there is to say of it: the
+    /// server has it, or the user has taken it back.
+    pub(super) fn state_of(&self, room: &RoomId, message: &MessageRecord, suspended: bool) -> Option<OutgoingState> {
+        if message.recalled_by().is_some() {
+            return None;
+        }
+        let rows = self.rows.borrow();
+        let row = rows.get(room);
+        if message.event_id.is_some() {
+            return not_recalled(row?.backs.iter().find(|back| back.message == message.id)?);
+        }
         if !self.is_read.initialized() {
             return Some(OutgoingState::Waiting);
         }
-        let rows = self.rows.borrow();
-        let Some(row) = rows.get(room) else {
+        let Some(row) = row else {
             return Some(OutgoingState::FromBackup);
         };
-        match row.outs.iter().find(|out| out.message == *message) {
-            Some(out) => Some(row.state_of(out, suspended)),
-            None if row.done.contains(message) => None,
+        match row.outs.iter().find(|out| out.message == message.id) {
+            Some(out) => row.state_of(out, suspended),
+            None if row.done.contains(&message.id) => None,
             None => Some(OutgoingState::FromBackup),
         }
     }
 
-    /// Those in `room` are `outs` from now on.
-    pub(super) fn put(&self, room: &RoomId, outs: Vec<Out>) {
+    /// See [`Row::next_back`].
+    pub(super) fn next_back(&self, room: &RoomId, suspended: bool) -> Option<Back> {
+        let rows = self.rows.borrow();
+        rows.get(room)?.next_back(suspended).cloned()
+    }
+
+    /// Those in `room` are `outs` and `backs` from now on.
+    pub(super) fn put(&self, room: &RoomId, outs: Vec<Out>, backs: Vec<Back>) {
         self.change(room, |row| {
+            row.backs = backs;
             let before = std::mem::replace(&mut row.outs, outs);
             let is_there = |out: &Out| row.outs.iter().any(|now| now.message == out.message);
             for gone in before.into_iter().filter(|out| !is_there(out)) {

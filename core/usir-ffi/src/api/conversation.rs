@@ -728,8 +728,8 @@ pub enum SendState {
     /// goes without the server when the peer comes first.
     AsksForServer,
     /// It left this phone, all of its file too. In a channel it is on the
-    /// server, and this is the last state; in a private chat the peer's phone
-    /// has not confirmed it yet.
+    /// server, and nothing else comes unless the user takes it back; in a
+    /// private chat the peer's phone has not confirmed it yet.
     Sent,
     /// Private chats: the peer's phone has it. Whether the peer has read it
     /// nobody learns.
@@ -745,6 +745,14 @@ pub enum SendState {
     /// refused is tried again every hour. What waits while the account is
     /// suspended (`M_USER_SUSPENDED`) goes by itself after that, in either.
     Failed {
+        /// Why.
+        error: UsirError,
+    },
+    /// Channels: the user took it back, and the server refused to delete it.
+    /// So it stands again, on this phone as with everybody else, and nothing
+    /// more happens by itself. The user can try it again
+    /// ([`MessageAction::Recall`]) if that can help at all.
+    NotRecalled {
         /// Why.
         error: UsirError,
     },
@@ -998,9 +1006,10 @@ impl Conversation {
     /// Takes a message of this account back. One that never left this phone
     /// goes away without a trace. Any other shows as
     /// [`MessageContent::Recalled`] from now on, and the other phones and the
-    /// servers are told as soon as they can be reached. The app says that this
-    /// binds only the official app: who has seen or kept the message still
-    /// has it.
+    /// servers are told as soon as they can be reached. The server of a
+    /// channel can refuse that ([`SendState::NotRecalled`]). The app says that
+    /// this binds only the official app: who has seen or kept the message
+    /// still has it.
     pub async fn recall(&self, message_id: String) -> Result<(), UsirError> {
         self.backend.recall(message_id).await
     }

@@ -378,6 +378,20 @@
   "@conversationFailed": {
     "description": "How far a message is."
   },
+  "conversationNotRecalled": "没有撤回",
+  "@conversationNotRecalled": {
+    "description": "How far a message is: the user wanted to recall it, and the server refused. Everybody can still see it."
+  },
+  "conversationNotRecalledText": "没有撤回，大家还看得到。{reason}",
+  "@conversationNotRecalledText": {
+    "description": "Below a message, or a group file, that the user wanted to recall. The reason is a whole sentence of its own.",
+    "placeholders": {
+      "reason": {
+        "type": "String",
+        "example": "现在不能这样做。你可能已经不在这个社群里，也可能权限变了。"
+      }
+    }
+  },
   "conversationWaitsForNetwork": "连不上服务器，连上以后自动发出。",
   "@conversationWaitsForNetwork": {
     "description": "Below a message that waits."

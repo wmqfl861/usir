@@ -25,13 +25,13 @@ impl Phone {
 }
 
 /// `body` as the message number `seq` of its sender's phone.
-fn numbered(body: &str, seq: u64) -> Value {
+pub(super) fn numbered(body: &str, seq: u64) -> Value {
     json!({ "msgtype": "m.text", "body": body, "org.usir.number": { "v": 1, "epoch": 1, "seq": seq } })
 }
 
 /// `event` as this phone opened it: from `device`, if its key came from there,
 /// of the identity with `master_key`, if that is known.
-fn opened(event: RoomEvent, device: Option<&str>, master_key: Option<&str>) -> RoomEvent {
+pub(super) fn opened(event: RoomEvent, device: Option<&str>, master_key: Option<&str>) -> RoomEvent {
     let encryption = EventEncryption::Decrypted {
         sender_device: device.map(Into::into),
         sender_master_key: master_key.map(MasterKey::new),

@@ -367,6 +367,7 @@ class MockConversation with MockOpaque implements Conversation {
         case SendState_Sent() ||
             SendState_Delivered() ||
             SendState_NotReceived() ||
+            SendState_NotRecalled() ||
             null:
           _blank(index, RecalledBy.sender);
       }
@@ -442,7 +443,10 @@ class MockConversation with MockOpaque implements Conversation {
         _attachment(messageId).state is AttachmentState_Local ||
         // The user sends it, and it has not left yet.
         switch (message(messageId)!.sending) {
-          null || SendState_Sent() || SendState_Delivered() => false,
+          null ||
+          SendState_Sent() ||
+          SendState_Delivered() ||
+          SendState_NotRecalled() => false,
           _ => true,
         };
     if (!isHere) throw MockErrors.notFound;

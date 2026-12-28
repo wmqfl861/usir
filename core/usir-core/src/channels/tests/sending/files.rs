@@ -91,7 +91,7 @@ impl Phone {
     }
 
     /// The user sends a file with this name, and so many bytes.
-    async fn sends_file(&self, name: &str, size: usize) -> MessageId {
+    pub(super) async fn sends_file(&self, name: &str, size: usize) -> MessageId {
         let name = name.to_owned();
         let taken = self.takes_in(NewFile::Other { name }, &bytes(size)).await;
         self.sends_files(taken).await
@@ -140,7 +140,7 @@ impl Phone {
 
     /// Whether the server keeps the files that `message` shows for good. It
     /// has heard everything by now that this phone has to say about files.
-    async fn has_its_files_kept(&self, community: &Community, message: &MessageId) -> bool {
+    pub(super) async fn has_its_files_kept(&self, community: &Community, message: &MessageId) -> bool {
         self.media.settle_all().await.unwrap();
         community.clock.advance(DAY * 3);
         let content = self.message(message).await.content;

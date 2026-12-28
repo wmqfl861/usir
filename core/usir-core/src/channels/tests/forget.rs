@@ -91,6 +91,7 @@ async fn nothing_of_its_channels_stays() {
         room: elsewhere.clone(),
         key: key.clone(),
         message: MessageId::new("$one"),
+        notice: None,
     };
     let goes = |room: &RoomId| Out {
         room: room.clone(),
@@ -99,16 +100,18 @@ async fn nothing_of_its_channels_stays() {
         tried: None,
         failed: None,
         file: None,
+        taken_back: None,
     };
+    let goes = |room: &RoomId| kept::changes(&[], &[goes(room)]).unwrap().remove(0);
     let more = vec![
         Mutation::PutConversation(conversation(&other, &community.space)),
         here.write(&other).unwrap(),
-        goes(&other).write().unwrap(),
+        goes(&other),
         kept::write(Number::key(&other), Some(&1)).unwrap(),
         Mutation::PutConversation(conversation(&elsewhere, &another)),
         here.write(&elsewhere).unwrap(),
         waits.begins().unwrap(),
-        goes(&elsewhere).write().unwrap(),
+        goes(&elsewhere),
         kept::write(Number::key(&elsewhere), Some(&1)).unwrap(),
         Mutation::PutConversation(chat),
     ];

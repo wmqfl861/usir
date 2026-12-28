@@ -3575,7 +3575,7 @@ extension SendStatePatterns on SendState {
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( SendState_Sending value)?  sending,TResult Function( SendState_Waiting value)?  waiting,TResult Function( SendState_AsksForServer value)?  asksForServer,TResult Function( SendState_Sent value)?  sent,TResult Function( SendState_Delivered value)?  delivered,TResult Function( SendState_NotReceived value)?  notReceived,TResult Function( SendState_Failed value)?  failed,required TResult orElse(),}){
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( SendState_Sending value)?  sending,TResult Function( SendState_Waiting value)?  waiting,TResult Function( SendState_AsksForServer value)?  asksForServer,TResult Function( SendState_Sent value)?  sent,TResult Function( SendState_Delivered value)?  delivered,TResult Function( SendState_NotReceived value)?  notReceived,TResult Function( SendState_Failed value)?  failed,TResult Function( SendState_NotRecalled value)?  notRecalled,required TResult orElse(),}){
 final _that = this;
 switch (_that) {
 case SendState_Sending() when sending != null:
@@ -3585,7 +3585,8 @@ return asksForServer(_that);case SendState_Sent() when sent != null:
 return sent(_that);case SendState_Delivered() when delivered != null:
 return delivered(_that);case SendState_NotReceived() when notReceived != null:
 return notReceived(_that);case SendState_Failed() when failed != null:
-return failed(_that);case _:
+return failed(_that);case SendState_NotRecalled() when notRecalled != null:
+return notRecalled(_that);case _:
   return orElse();
 
 }
@@ -3603,7 +3604,7 @@ return failed(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( SendState_Sending value)  sending,required TResult Function( SendState_Waiting value)  waiting,required TResult Function( SendState_AsksForServer value)  asksForServer,required TResult Function( SendState_Sent value)  sent,required TResult Function( SendState_Delivered value)  delivered,required TResult Function( SendState_NotReceived value)  notReceived,required TResult Function( SendState_Failed value)  failed,}){
+@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( SendState_Sending value)  sending,required TResult Function( SendState_Waiting value)  waiting,required TResult Function( SendState_AsksForServer value)  asksForServer,required TResult Function( SendState_Sent value)  sent,required TResult Function( SendState_Delivered value)  delivered,required TResult Function( SendState_NotReceived value)  notReceived,required TResult Function( SendState_Failed value)  failed,required TResult Function( SendState_NotRecalled value)  notRecalled,}){
 final _that = this;
 switch (_that) {
 case SendState_Sending():
@@ -3613,7 +3614,8 @@ return asksForServer(_that);case SendState_Sent():
 return sent(_that);case SendState_Delivered():
 return delivered(_that);case SendState_NotReceived():
 return notReceived(_that);case SendState_Failed():
-return failed(_that);}
+return failed(_that);case SendState_NotRecalled():
+return notRecalled(_that);}
 }
 /// A variant of `map` that fallback to returning `null`.
 ///
@@ -3627,7 +3629,7 @@ return failed(_that);}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( SendState_Sending value)?  sending,TResult? Function( SendState_Waiting value)?  waiting,TResult? Function( SendState_AsksForServer value)?  asksForServer,TResult? Function( SendState_Sent value)?  sent,TResult? Function( SendState_Delivered value)?  delivered,TResult? Function( SendState_NotReceived value)?  notReceived,TResult? Function( SendState_Failed value)?  failed,}){
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( SendState_Sending value)?  sending,TResult? Function( SendState_Waiting value)?  waiting,TResult? Function( SendState_AsksForServer value)?  asksForServer,TResult? Function( SendState_Sent value)?  sent,TResult? Function( SendState_Delivered value)?  delivered,TResult? Function( SendState_NotReceived value)?  notReceived,TResult? Function( SendState_Failed value)?  failed,TResult? Function( SendState_NotRecalled value)?  notRecalled,}){
 final _that = this;
 switch (_that) {
 case SendState_Sending() when sending != null:
@@ -3637,7 +3639,8 @@ return asksForServer(_that);case SendState_Sent() when sent != null:
 return sent(_that);case SendState_Delivered() when delivered != null:
 return delivered(_that);case SendState_NotReceived() when notReceived != null:
 return notReceived(_that);case SendState_Failed() when failed != null:
-return failed(_that);case _:
+return failed(_that);case SendState_NotRecalled() when notRecalled != null:
+return notRecalled(_that);case _:
   return null;
 
 }
@@ -3654,7 +3657,7 @@ return failed(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function()?  sending,TResult Function( WaitReason reason)?  waiting,TResult Function()?  asksForServer,TResult Function()?  sent,TResult Function()?  delivered,TResult Function()?  notReceived,TResult Function( UsirError error)?  failed,required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function()?  sending,TResult Function( WaitReason reason)?  waiting,TResult Function()?  asksForServer,TResult Function()?  sent,TResult Function()?  delivered,TResult Function()?  notReceived,TResult Function( UsirError error)?  failed,TResult Function( UsirError error)?  notRecalled,required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case SendState_Sending() when sending != null:
 return sending();case SendState_Waiting() when waiting != null:
@@ -3663,7 +3666,8 @@ return asksForServer();case SendState_Sent() when sent != null:
 return sent();case SendState_Delivered() when delivered != null:
 return delivered();case SendState_NotReceived() when notReceived != null:
 return notReceived();case SendState_Failed() when failed != null:
-return failed(_that.error);case _:
+return failed(_that.error);case SendState_NotRecalled() when notRecalled != null:
+return notRecalled(_that.error);case _:
   return orElse();
 
 }
@@ -3681,7 +3685,7 @@ return failed(_that.error);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function()  sending,required TResult Function( WaitReason reason)  waiting,required TResult Function()  asksForServer,required TResult Function()  sent,required TResult Function()  delivered,required TResult Function()  notReceived,required TResult Function( UsirError error)  failed,}) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function()  sending,required TResult Function( WaitReason reason)  waiting,required TResult Function()  asksForServer,required TResult Function()  sent,required TResult Function()  delivered,required TResult Function()  notReceived,required TResult Function( UsirError error)  failed,required TResult Function( UsirError error)  notRecalled,}) {final _that = this;
 switch (_that) {
 case SendState_Sending():
 return sending();case SendState_Waiting():
@@ -3690,7 +3694,8 @@ return asksForServer();case SendState_Sent():
 return sent();case SendState_Delivered():
 return delivered();case SendState_NotReceived():
 return notReceived();case SendState_Failed():
-return failed(_that.error);}
+return failed(_that.error);case SendState_NotRecalled():
+return notRecalled(_that.error);}
 }
 /// A variant of `when` that fallback to returning `null`
 ///
@@ -3704,7 +3709,7 @@ return failed(_that.error);}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function()?  sending,TResult? Function( WaitReason reason)?  waiting,TResult? Function()?  asksForServer,TResult? Function()?  sent,TResult? Function()?  delivered,TResult? Function()?  notReceived,TResult? Function( UsirError error)?  failed,}) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function()?  sending,TResult? Function( WaitReason reason)?  waiting,TResult? Function()?  asksForServer,TResult? Function()?  sent,TResult? Function()?  delivered,TResult? Function()?  notReceived,TResult? Function( UsirError error)?  failed,TResult? Function( UsirError error)?  notRecalled,}) {final _that = this;
 switch (_that) {
 case SendState_Sending() when sending != null:
 return sending();case SendState_Waiting() when waiting != null:
@@ -3713,7 +3718,8 @@ return asksForServer();case SendState_Sent() when sent != null:
 return sent();case SendState_Delivered() when delivered != null:
 return delivered();case SendState_NotReceived() when notReceived != null:
 return notReceived();case SendState_Failed() when failed != null:
-return failed(_that.error);case _:
+return failed(_that.error);case SendState_NotRecalled() when notRecalled != null:
+return notRecalled(_that.error);case _:
   return null;
 
 }
@@ -4011,6 +4017,75 @@ class _$SendState_FailedCopyWithImpl<$Res>
 /// with the given fields replaced by the non-null parameter values.
 @pragma('vm:prefer-inline') $Res call({Object? error = null,}) {
   return _then(SendState_Failed(
+error: null == error ? _self.error : error // ignore: cast_nullable_to_non_nullable
+as UsirError,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class SendState_NotRecalled extends SendState {
+  const SendState_NotRecalled({required this.error}): super._();
+  
+
+/// Why.
+ final  UsirError error;
+
+/// Create a copy of SendState
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$SendState_NotRecalledCopyWith<SendState_NotRecalled> get copyWith => _$SendState_NotRecalledCopyWithImpl<SendState_NotRecalled>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is SendState_NotRecalled&&(identical(other.error, error) || other.error == error));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,error);
+}
+
+@override
+String toString() {
+    return 'SendState.notRecalled(error: $error)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $SendState_NotRecalledCopyWith<$Res> implements $SendStateCopyWith<$Res> {
+  factory $SendState_NotRecalledCopyWith(SendState_NotRecalled value, $Res Function(SendState_NotRecalled) _then) = _$SendState_NotRecalledCopyWithImpl;
+@useResult
+$Res call({
+ UsirError error
+});
+
+
+
+
+}
+/// @nodoc
+class _$SendState_NotRecalledCopyWithImpl<$Res>
+    implements $SendState_NotRecalledCopyWith<$Res> {
+  _$SendState_NotRecalledCopyWithImpl(this._self, this._then);
+
+  final SendState_NotRecalled _self;
+  final $Res Function(SendState_NotRecalled) _then;
+
+/// Create a copy of SendState
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? error = null,}) {
+  return _then(SendState_NotRecalled(
 error: null == error ? _self.error : error // ignore: cast_nullable_to_non_nullable
 as UsirError,
   ));

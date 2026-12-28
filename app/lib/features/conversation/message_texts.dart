@@ -131,6 +131,7 @@ extension SendStateTexts on SendState {
       SendState_Delivered() => texts.conversationDelivered,
       SendState_NotReceived() => texts.conversationNotReceived,
       SendState_Failed() => texts.conversationFailed,
+      SendState_NotRecalled() => texts.conversationNotRecalled,
     };
   }
 
@@ -142,18 +143,18 @@ extension SendStateTexts on SendState {
     SendState_Sent() => Icons.check,
     SendState_Delivered() => Icons.done_all,
     SendState_NotReceived() => Icons.undo,
-    SendState_Failed() => Icons.error_outline,
+    SendState_Failed() || SendState_NotRecalled() => Icons.error_outline,
   };
 
-  /// What stands out: it needs the user, or did not arrive.
+  /// What stands out: it needs the user, did not arrive, or is still there.
   Tone? get tone => switch (this) {
     SendState_AsksForServer() || SendState_NotReceived() => Tone.warning,
-    SendState_Failed() => Tone.danger,
+    SendState_Failed() || SendState_NotRecalled() => Tone.danger,
     _ => null,
   };
 
-  /// Why it has not arrived, and what comes next; `null` when there is
-  /// nothing to say. [describe] puts an error into words.
+  /// Why it has not arrived or is still there, and what comes next; `null`
+  /// when there is nothing to say. [describe] puts an error into words.
   String? explanation(BuildContext context, DescribeError describe) {
     final texts = ConversationLocalizations.of(context);
     return switch (this) {
@@ -169,6 +170,8 @@ extension SendStateTexts on SendState {
       SendState_AsksForServer() => texts.conversationAsksText,
       SendState_NotReceived() => texts.conversationNotReceivedText,
       SendState_Failed(:final error) => describe(context, error),
+      SendState_NotRecalled(:final error) =>
+        texts.conversationNotRecalledText(describe(context, error)),
       SendState_Sending() || SendState_Sent() || SendState_Delivered() => null,
     };
   }

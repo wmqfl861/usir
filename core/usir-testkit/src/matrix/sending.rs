@@ -32,6 +32,8 @@ pub(super) struct Mishaps {
     answers_get_lost: bool,
     /// See [`FakeMatrix::hold_answers_to_messages`].
     answers_wait: bool,
+    /// See [`FakeMatrix::name_in_answers`].
+    named: Option<EventId>,
 }
 
 impl FakeMatrix {
@@ -52,6 +54,13 @@ impl FakeMatrix {
     /// until this is over. The server has looked at the message by then.
     pub fn hold_answers_to_messages(&self, held: bool) {
         self.lock().mishaps.answers_wait = held;
+    }
+
+    /// Test control: from now on the server answers that each message is
+    /// `event`, whatever it has made of it, as a dishonest one could. With
+    /// `None` it tells the truth again.
+    pub fn name_in_answers(&self, event: Option<EventId>) {
+        self.lock().mishaps.named = event;
     }
 
     async fn lets_answers_go(&self) {
@@ -216,6 +225,7 @@ impl FakeMatrixClient {
         };
         server.answers_message()?;
         let room_key = server.room(room)?.room_key_of(&event_id);
+        let event_id = server.mishaps.named.clone().unwrap_or(event_id);
         Ok(SentMessage { event_id, room_key })
     }
 }

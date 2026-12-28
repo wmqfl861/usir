@@ -154,6 +154,7 @@ List<FileCommand> fileCommands(MessageView file, {required bool people}) {
     case SendState_Sent() ||
         SendState_Delivered() ||
         SendState_NotReceived() ||
+        SendState_NotRecalled() ||
         null:
   }
   return [

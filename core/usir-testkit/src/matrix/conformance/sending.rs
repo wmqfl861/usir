@@ -123,7 +123,8 @@ pub async fn a_device_knows_its_messages_again(harness: &dyn MatrixHarness) {
 
 /// A message can only relate to an event that the server has, and everybody in
 /// a room has the event that created it. What replaces that one comes as what
-/// it says, and not as a change of it.
+/// it says, and not as a change of it. A device that cannot read it learns
+/// what it replaces.
 pub async fn a_message_can_relate_to_the_creation_of_its_room(harness: &dyn MatrixHarness) {
     let (alice, bob, room) = shared_encrypted_room(harness).await;
     let creation = creation_event(&room).expect("the ID of the room is a hash");
@@ -152,6 +153,15 @@ pub async fn a_message_can_relate_to_the_creation_of_its_room(harness: &dyn Matr
     }
     let created = bob.matrix.room_creation(&room).await.expect("the creation");
     assert!(created.is_some());
+
+    let tablet = harness.new_device(&bob).await;
+    first_items_of(harness, &tablet, &room).await;
+    let found = tablet.matrix.event(&room, &sent).await.expect("the event");
+    assert_eq!(found.encryption, EventEncryption::UnableToDecrypt);
+    assert_eq!(
+        (found.event_type.as_str(), &found.content["m.relates_to"]),
+        ("m.room.encrypted", &replacing(&creation)["m.relates_to"])
+    );
 }
 
 /// A room that the account has left takes nothing from it: the same whether
