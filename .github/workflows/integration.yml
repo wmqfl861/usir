@@ -122,6 +122,11 @@ jobs:
       - name: the members of a community without the server of its owner (WP6)
         if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
         run: tests/e2e/wp6/owner_server_away.sh
+      # Requirements R08-18 and R07-18, in what all the tests above have asked for.
+      - name: what the app never tells a server
+        run: |
+          docker compose -f server/deploy/dev/compose.yaml logs --no-color hs1 hs2 |
+            python3 tools/ci/app_requests.py
       - name: server logs
         if: failure()
         run: docker compose -f server/deploy/dev/compose.yaml --profile check logs --no-color
