@@ -34,6 +34,11 @@ const MAX_SCANS: usize = 100;
 /// that take photos of 200 million.
 const MAX_PIXELS: u64 = 220_000_000;
 
+/// How long a side of it is at most. What the pixels of a smaller one are made
+/// of takes some bytes for each that is there in a row, before the first of
+/// them is read. The longest screenshots have some ten thousand.
+const MAX_SIDE: u32 = 1_000_000;
+
 /// How much memory it may take to unpack a picture. The usual ones take far
 /// less: a photo in a JPEG file comes at a fraction of its size, a PNG file
 /// line by line.
@@ -150,7 +155,9 @@ impl<F: Read + Seek> Bare<F> {
     /// Whether a phone can unpack it, soon and in its memory, whatever the
     /// file says.
     pub fn can_be_unpacked(&self) -> bool {
-        self.found.picture.pixels() <= MAX_PIXELS && self.found.memory <= MAX_MEMORY
+        let Picture { width, height, .. } = self.found.picture;
+        let is_too_long = width.max(height) > MAX_SIDE;
+        !is_too_long && self.found.picture.pixels() <= MAX_PIXELS && self.found.memory <= MAX_MEMORY
     }
 }
 

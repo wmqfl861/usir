@@ -9,7 +9,7 @@
 //! later. Not simulated: how much of a community one member may fill, and
 //! what else ends a file but the message that shows it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -42,27 +42,55 @@ pub(crate) struct FileLimits {
     pub(crate) community: u64,
 }
 
+/// What a phone has asked its server about files, whether or not that got
+/// there.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FileRequest {
+    /// An address for one.
+    Reserve,
+    /// To know what will be at an address.
+    Declare(MediaDeclaration),
+    /// To take the one for this address.
+    Upload(MediaUri),
+    /// The one at this address.
+    Download(MediaUri),
+    /// To keep the one with this claim for as long as an event shows it.
+    Confirm(String, Option<EventId>),
+    /// To delete the one with this claim.
+    Release(String),
+}
+
 #[derive(Default)]
 pub(super) struct Files {
     addresses: BTreeMap<MediaUri, Address>,
     /// By their names, in the order in which the server lists them.
     claims: BTreeMap<String, Claim>,
-    /// Those that somebody has asked for, in order.
-    asked_for: Vec<MediaUri>,
+    /// What somebody has asked for, in order.
+    requests: Vec<FileRequest>,
     /// Test control: see [`FakeMatrix::stop_files_after`].
     stop_after: Option<usize>,
+    /// Test control: see [`FakeMatrix::refuse_uploads`].
+    refusals: VecDeque<UsirError>,
+    /// Test control: see [`FakeMatrix::cut_off_uploads`].
+    cuts_off: bool,
+    /// What has come since then, without the server saying that it is there.
+    unfinished: BTreeMap<MediaUri, File>,
     /// Test control: see [`FakeMatrix::fail_files`].
     fail: Option<UsirError>,
     /// Test control: see [`FakeMatrix::hide_file_sizes`].
     hides_sizes: bool,
+    /// Test control: see [`FakeMatrix::set_files_wait`].
+    wait: Option<Duration>,
 }
+
+/// What is at an address, and its media type.
+type File = (Arc<[u8]>, String);
 
 struct Address {
     /// `None` when it is one of another server.
     owner: Option<UserId>,
     reserved: Timestamp,
-    /// What is there, and its media type.
-    file: Option<(Arc<[u8]>, String)>,
+    file: Option<File>,
 }
 
 /// What an account said about a file of its own.
@@ -74,6 +102,8 @@ struct Claim {
     room: Option<RoomId>,
     size: u64,
     declared: Timestamp,
+    /// How long it waits for its confirmation.
+    wait: Duration,
     confirmed: bool,
     /// The event that shows it, unless it is the picture of a global profile.
     event: Option<EventId>,
@@ -88,7 +118,7 @@ impl Address {
 impl Claim {
     /// How long it still counts unless it is confirmed.
     fn valid_for(&self, now: Timestamp) -> Duration {
-        FILES_WAIT.saturating_sub(now.saturating_duration_since(self.declared))
+        self.wait.saturating_sub(now.saturating_duration_since(self.declared))
     }
 
     fn is_over(&self, now: Timestamp) -> bool {
@@ -195,17 +225,21 @@ impl Server {
         if address.owner.as_ref() != Some(user) {
             return Err(forbidden("the address of another account"));
         }
-        if address.file.is_some() {
+        if address.file.is_some() || self.files.unfinished.contains_key(uri) {
             return Err(answer(409, "M_CANNOT_OVERWRITE_MEDIA", json!({})));
         }
         match declared {
-            None => Err(answer(413, "M_TOO_LARGE", json!({}))),
-            Some(size) if size != file.len() as u64 => Err(answer(400, M_UNKNOWN, json!({}))),
-            Some(_) => {
-                address.file = Some((file.into(), media_type.to_owned()));
-                Ok(())
-            }
+            None => return Err(answer(413, "M_TOO_LARGE", json!({}))),
+            Some(size) if size != file.len() as u64 => return Err(answer(400, M_UNKNOWN, json!({}))),
+            Some(_) => {}
         }
+        let file = (file.into(), media_type.to_owned());
+        if self.files.cuts_off {
+            self.files.unfinished.insert(uri.clone(), file);
+            return Err(UsirError::network("the way broke off"));
+        }
+        address.file = Some(file);
+        Ok(())
     }
 
     fn give_file(&self, uri: &MediaUri) -> Result<Arc<[u8]>> {
@@ -315,15 +349,47 @@ impl FakeMatrix {
 
     /// Test control: from now on every file comes to a stop after so many of
     /// its pieces ([`FakeMatrix::PIECE`]); with 0 not even its beginning
-    /// comes. With `None` all of them go on.
+    /// comes. One that a phone uploads does so as well, in the pieces that it
+    /// gives, and after the last one its answer takes one more. With `None`
+    /// all of them go on.
     pub fn stop_files_after(&self, pieces: Option<usize>) {
         self.lock().files.stop_after = pieces;
     }
 
     /// Test control: from now on whoever asks for a file, or waits for more of
-    /// one, gets `error`. With `None` the files come again.
+    /// one, gets `error`, and so does who uploads one. With `None` the files
+    /// come and go again.
     pub fn fail_files(&self, error: Option<UsirError>) {
         self.lock().files.fail = error;
+    }
+
+    /// Test control: the server answers the next uploads with `errors`, each
+    /// once it has got all of the file, and keeps nothing of them.
+    pub fn refuse_uploads(&self, errors: impl IntoIterator<Item = UsirError>) {
+        self.lock().files.refusals.extend(errors);
+    }
+
+    /// Test control: while this is so, uploads break off for the phone when the
+    /// server has got everything, and it does not come to an end with them:
+    /// their addresses take no other file, and have none yet. Afterwards the
+    /// files are there.
+    pub fn cut_off_uploads(&self, cuts_off: bool) {
+        let mut server = self.lock();
+        let files = &mut server.files;
+        files.cuts_off = cuts_off;
+        if !cuts_off {
+            for (uri, file) in std::mem::take(&mut files.unfinished) {
+                if let Some(address) = files.addresses.get_mut(&uri) {
+                    address.file = Some(file);
+                }
+            }
+        }
+    }
+
+    /// Test control: from now on the server keeps a new file only for so long
+    /// when nobody confirms it (`media.claim_ttl_s`).
+    pub fn set_files_wait(&self, wait: Duration) {
+        self.lock().files.wait = Some(wait);
     }
 
     /// Test control: from now on the server does not say how large a file is
@@ -335,7 +401,22 @@ impl FakeMatrix {
     /// Test control: the files that somebody has asked the server for so far,
     /// in order.
     pub fn files_asked_for(&self) -> Vec<MediaUri> {
-        self.lock().files.asked_for.clone()
+        let of = |request: FileRequest| match request {
+            FileRequest::Download(uri) => Some(uri),
+            _ => None,
+        };
+        self.file_requests().into_iter().filter_map(of).collect()
+    }
+
+    /// Test control: everything about files that somebody has asked the server
+    /// for so far, in order.
+    pub fn file_requests(&self) -> Vec<FileRequest> {
+        self.lock().files.requests.clone()
+    }
+
+    /// Somebody asks for something.
+    pub(crate) fn note_file_request(&self, request: FileRequest) {
+        self.lock().files.requests.push(request);
     }
 
     /// Waits until this piece of a file comes, the first one being 0.
@@ -382,6 +463,7 @@ impl FakeMatrix {
             room: None,
             size: file.size,
             declared: file.uploaded,
+            wait: FILES_WAIT,
             confirmed: true,
             event: file.event_id,
         };
@@ -449,6 +531,7 @@ impl FakeMatrix {
             room,
             size: *size,
             declared: now,
+            wait: server.files.wait.unwrap_or(FILES_WAIT),
             confirmed: false,
             event: None,
         };
@@ -468,7 +551,7 @@ impl FakeMatrix {
         }
         let made = MediaClaim {
             id: format!("mc_{:08}", server.next()),
-            valid_for: FILES_WAIT,
+            valid_for: claim.wait,
         };
         server.files.claims.insert(made.id.clone(), claim);
         Ok(made)
@@ -520,6 +603,7 @@ impl FakeMatrix {
 
 impl FakeMatrixClient {
     pub(super) fn reserve(&self) -> Result<MediaUri> {
+        self.server.note_file_request(FileRequest::Reserve);
         self.server.over_network(|| {
             let mut server = self.server.lock();
             let (user, _) = self.me(&server)?;
@@ -538,10 +622,16 @@ impl FakeMatrixClient {
         if !media_type.bytes().all(|b| (b' '..=b'~').contains(&b)) {
             return Err(UsirError::invalid_input("not a media type"));
         }
-        let mut file = Vec::new();
-        while let Some(piece) = bytes.try_next().await? {
-            self.server.lock().network.reach()?;
+        self.server.note_file_request(FileRequest::Upload(to.clone()));
+        let (mut file, mut pieces) = (Vec::new(), 0);
+        self.server.piece_comes(pieces).await?;
+        // As with HTTP, nobody asks for more than there is said to be.
+        while (file.len() as u64) < size
+            && let Some(piece) = bytes.try_next().await?
+        {
             file.extend(piece);
+            pieces += 1;
+            self.server.piece_comes(pieces).await?;
         }
         if file.len() as u64 != size {
             return Err(UsirError::invalid_input("the file has another size"));
@@ -549,13 +639,16 @@ impl FakeMatrixClient {
         self.server.over_network(|| {
             let mut server = self.server.lock();
             let (user, _) = self.me(&server)?;
-            server.take_file(&user, to, media_type, file)
+            match server.files.refusals.pop_front() {
+                Some(error) => Err(error),
+                None => server.take_file(&user, to, media_type, file),
+            }
         })
     }
 
     pub(super) async fn download(&self, from: &MediaUri) -> Result<MediaDownload> {
         self.me(&self.server.lock())?;
-        self.server.lock().files.asked_for.push(from.clone());
+        self.server.note_file_request(FileRequest::Download(from.clone()));
         self.server.piece_comes(0).await?;
         let file = self.server.over_network(|| self.server.lock().give_file(from))?;
         let (server, size) = (self.server.clone(), file.len());

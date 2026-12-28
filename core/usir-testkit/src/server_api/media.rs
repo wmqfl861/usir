@@ -9,7 +9,7 @@ use usir_types::{CommunityRef, EventId, RoomId};
 
 use super::communities::is_room;
 use super::*;
-use crate::matrix::FileLimits;
+use crate::matrix::{FileLimits, FileRequest};
 
 /// How many files the server gives in one page.
 const MEDIA_PAGE: usize = 100;
@@ -39,6 +39,8 @@ impl FakeServer {
 
 impl FakeServerApi {
     pub(super) fn declare(&self, declaration: &MediaDeclaration) -> Result<MediaClaim> {
+        let request = FileRequest::Declare(declaration.clone());
+        self.server.matrix.note_file_request(request);
         self.as_account(|state, _, user, _| {
             let is_a_community = match &declaration.used_for {
                 MediaUse::Community(community, _) => is_room(&community.space_id),
@@ -53,10 +55,15 @@ impl FakeServerApi {
     }
 
     pub(super) fn confirm(&self, claim_id: &str, shown_by: Option<(&RoomId, &EventId)>) -> Result<()> {
+        let event = shown_by.map(|(_, event)| event.clone());
+        let request = FileRequest::Confirm(claim_id.to_owned(), event);
+        self.server.matrix.note_file_request(request);
         self.as_account(|_, _, user, _| self.server.matrix.confirm_file(user, claim_id, shown_by))
     }
 
     pub(super) fn release(&self, claim_id: &str) -> Result<()> {
+        let request = FileRequest::Release(claim_id.to_owned());
+        self.server.matrix.note_file_request(request);
         self.as_account(|_, _, user, _| self.server.matrix.release_file(user, claim_id))
     }
 
