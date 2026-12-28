@@ -536,10 +536,6 @@
   "@conversationStopDownload": {
     "description": "Button that stops fetching a file."
   },
-  "conversationPreparing": "正在处理",
-  "@conversationPreparing": {
-    "description": "A file that the user sends is stored and made smaller."
-  },
   "conversationProgress": "{done}，共 {total}",
   "@conversationProgress": {
     "description": "How much of a file has come or gone.",
@@ -578,6 +574,22 @@
   "@conversationFileGone": {
     "description": "Below the name of a file that nobody has any more."
   },
+  "conversationArchiveNoImage": "备份文件里没有这张图片",
+  "@conversationArchiveNoImage": {
+    "description": "In place of an image that a backup file does not have."
+  },
+  "conversationArchiveNoVoice": "备份文件里没有这条语音",
+  "@conversationArchiveNoVoice": {
+    "description": "On a voice message that a backup file does not have."
+  },
+  "conversationArchiveNoFile": "备份文件里没有这个文件",
+  "@conversationArchiveNoFile": {
+    "description": "Below the name of a file that a backup file does not have."
+  },
+  "conversationArchiveOnlySmall": "备份文件里只有这张小图",
+  "@conversationArchiveOnlySmall": {
+    "description": "Below the small version of an image, on the page that is there to show all of it."
+  },
   "conversationFileTooLarge": "{limit, select, none{文件太大了。} other{文件太大了，最大只能 {limit}。}}",
   "@conversationFileTooLarge": {
     "description": "Why a file did not go. The limit is none where the app does not know it.",
@@ -591,6 +603,18 @@
   "conversationFileUnreadable": "读不了这个文件。它可能只存在网盘里，先下载到手机上再试。",
   "@conversationFileUnreadable": {
     "description": "Why the file that the user chose in the dialog of the phone did not go."
+  },
+  "conversationFileEmpty": "这个文件是空的，没有内容可以发。",
+  "@conversationFileEmpty": {
+    "description": "Why a file that the user chose did not go."
+  },
+  "conversationFileExpired": "这条消息几天都没有发出去，服务器不再留着它的文件。再发一次会重新上传。",
+  "@conversationFileExpired": {
+    "description": "Below an own message that waited for so long that the server has deleted its picture, voice message or file. A button beside it sends it again."
+  },
+  "conversationFileNotHere": "它的文件不在这台手机上，所以发不出去。",
+  "@conversationFileNotHere": {
+    "description": "Below an own message with a picture, voice message or file that came with a backup which did not have the file."
   },
   "conversationSpaceCommunity": "社群的文件空间{limit, select, none{} other{（{limit}）}}用完了。群主或管理员删掉一些群文件以后，可以再上传。",
   "@conversationSpaceCommunity": {

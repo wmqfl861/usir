@@ -24,7 +24,7 @@ use usir_community::{
 use usir_core::channels::{self, Channels, Outgoing, OutgoingState, Start};
 use usir_core::content::{names, names_everyone};
 use usir_core::online::{Communities, Connection, InUse, Kept, Modules, Present, QuietRooms, changes_only};
-use usir_media::Media;
+use usir_media::{Media, State};
 use usir_store::SqlArchive;
 use usir_types::archive::{self, Archive, ArchiveChange, MessageRecord, Window as Part};
 use usir_types::error::codes;
@@ -34,7 +34,7 @@ use usir_types::{
 };
 
 use super::content::{content, quoted, text_to_send, unproven, unvouched};
-use super::files::locate;
+use super::files::{Chosen, ToSend, locate};
 use super::mentions::{self, Target};
 use super::on_screen::Page;
 use super::timeline::{Anew, Shown, Timeline, each_unread, none_if_gone};
@@ -42,9 +42,9 @@ use super::window::Window;
 use super::{Backend, draft};
 use crate::api::community::CommunityRole;
 use crate::api::conversation::{
-    ConversationState, Draft, GapState, HistoryStart, MemberChange, Mention, MentionTarget, MessageAction,
-    MessageContent, MessageDeletion, MessageSender, MessageView, MuteState, NewContent, NewMessage, NoSendReason,
-    Quote, RecalledBy, SendState, TimelineItem, TimelineNote, WaitReason, WindowStart,
+    ConversationState, Draft, FileRoute, GapState, HistoryStart, MemberChange, Mention, MentionTarget, MessageAction,
+    MessageContent, MessageDeletion, MessageSender, MessageView, MuteState, NewMessage, NoSendReason, Quote,
+    RecalledBy, SendState, TimelineItem, TimelineNote, WaitReason, WindowStart,
 };
 use crate::communities;
 use crate::core::Core;
@@ -220,11 +220,29 @@ impl Backend for Channel {
 
     async fn send(&self, message: NewMessage) -> Result<String, UsirError> {
         let sends = |messages: Messages, channels: Channels| async move {
-            let content = messages.to_send(message).await?;
-            let id = channels.send(&messages.place.room, content).await?;
-            Ok(id.to_string())
+            let Place { room, id, .. } = &messages.place;
+            let (mut content, file) = messages.to_send(message).await?;
+            let Some(file) = file else {
+                return Ok(channels.send(room, content.into()).await?.to_string());
+            };
+            let file = file
+                .take_in(messages.media().ok_or_else(UsirError::no_session)?)
+                .await?;
+            content.extend(file.says());
+            let files = |message: &MessageId| file.belongs_to(id, message);
+            let sent = channels.send_with(room, content.into(), files).await;
+            Ok(file.settle(messages.archive(), sent).await?.to_string())
         };
         self.at_work(sends).await
+    }
+
+    async fn file_route(&self) -> Result<FileRoute, UsirError> {
+        let asks = |modules: Modules| async move {
+            let server = modules.server_info.borrow();
+            let max_bytes = server.as_ref().and_then(|server| server.limits.file_bytes);
+            Ok(FileRoute { path: None, max_bytes })
+        };
+        self.core.online.with(asks).await
     }
 
     async fn send_now(&self, message_id: String) -> Result<(), UsirError> {
@@ -654,7 +672,14 @@ impl Messages {
         let heard = lock(&self.outgoing).get(&record.id).cloned();
         let state = heard.or_else(|| channels.state_of(&self.place.room, record));
         // Once the server has it, nothing from before that counts.
-        send_state(state.filter(|state| !is_there || matches!(state, OutgoingState::NotRecalled(_))))
+        let state = state.filter(|state| !is_there || matches!(state, OutgoingState::NotRecalled(_)));
+        let file = self.media().and_then(|media| media.state(&self.place.id, &record.id));
+        match (state, file) {
+            // It waited after the last attempt, but its file is on its way
+            // again, which can take a while.
+            (Some(OutgoingState::Waiting), Some(State::Leaving)) => SendState::Sending,
+            (state, _) => send_state(state),
+        }
     }
 
     /// How messages show, but for what they quote.
@@ -764,30 +789,34 @@ impl Messages {
         .collect()
     }
 
-    /// The content of a new message, as it goes out.
-    async fn to_send(&self, message: NewMessage) -> Result<Value, UsirError> {
+    /// The content of a new message as it goes out, and the file that belongs
+    /// to it, about which the content does not say anything yet.
+    async fn to_send(&self, message: NewMessage) -> Result<(Map<String, Value>, Option<Chosen>), UsirError> {
         let may = self.may();
         if !may.send {
             return Err(self.refusal());
         }
-        let NewContent::Text { text, mentions } = message.content else {
-            return Err(UsirError::unsupported("files are not sent yet"));
-        };
-        let (text, mentions) = text_to_send(&text, mentions)?;
-        let names_everyone = mentions.iter().any(|mention| mention.target == MentionTarget::Everyone);
-        if names_everyone && !may.delete {
-            return Err(not_allowed());
-        }
         let mut content = Map::new();
-        content.insert("msgtype".to_owned(), "m.text".into());
-        content.insert("body".to_owned(), text.into());
-        mentions::write(&mut content, mentions, |handle| self.account(handle))?;
+        let file = match message.content.into() {
+            ToSend::Text { text, mentions } => {
+                let (text, mentions) = text_to_send(&text, mentions)?;
+                let names_everyone = mentions.iter().any(|mention| mention.target == MentionTarget::Everyone);
+                if names_everyone && !may.delete {
+                    return Err(not_allowed());
+                }
+                content.insert("msgtype".to_owned(), "m.text".into());
+                content.insert("body".to_owned(), text.into());
+                mentions::write(&mut content, mentions, |handle| self.account(handle))?;
+                None
+            }
+            ToSend::File(file) => Some(file),
+        };
         if let Some(id) = message.reply_to {
             let event = self.find(&id).await?.and_then(|message| message.event_id);
             let event = event.ok_or_else(no_such_message)?;
             content.insert(RELATES.to_owned(), json!({ "m.in_reply_to": { "event_id": event } }));
         }
-        Ok(content.into())
+        Ok((content, file))
     }
 
     /// The message `id` to be taken back in this way; `None` when it was

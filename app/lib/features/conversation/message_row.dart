@@ -8,6 +8,7 @@ import '../../core_api/generated/api/conversation.dart';
 import '../../design/design.dart';
 import '../../shell/core_picture.dart';
 import '../common/common.dart';
+import 'attachments.dart';
 import 'bubble_layout.dart';
 import 'conversation_host.dart';
 import 'l10n/conversation_localizations.dart';
@@ -619,7 +620,11 @@ class _Next extends StatelessWidget {
     final asks = sending is SendState_AsksForServer;
     final actions = message.actions;
     final text = row.explains
-        ? sending.explanation(context, host.describe)
+        ? sending.explanation(
+            context,
+            host.describe,
+            hasFile: attachmentOf(message.content) != null,
+          )
         : null;
     final buttons = [
       if (actions.contains(MessageAction.allowServer))

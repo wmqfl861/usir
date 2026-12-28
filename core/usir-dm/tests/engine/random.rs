@@ -1904,7 +1904,7 @@ impl Run {
                         Progress::Failed(error) => match &*error.code {
                             codes::PEER_BLOCKED => chat.blocked,
                             codes::WRONG_STATE => chat.state != ChatState::Active,
-                            codes::FILE_TOO_LARGE => self.known.is_too_large(&message.id),
+                            codes::FILE_TOO_LARGE => self.has_too_large_a_file(i, &chat, &message.id),
                             _ => false,
                         },
                     };

@@ -142,11 +142,13 @@ abstract class Conversation implements RustOpaqueInterface {
 
   /// Sends a message and gives its ID; see "Sending" above. When the window
   /// does not reach the latest message, the app opens one that does. Fails,
-  /// with nothing stored or sent, with `USIR_CLIENT_INVALID_INPUT` for
-  /// anything that is not as [`NewContent`] says and for a file that cannot
-  /// be read, and with one of the codes above while
-  /// [`ConversationState::no_send`] has a reason other than
-  /// [`NoSendReason::ChatAlert`].
+  /// with nothing stored or sent,
+  ///
+  /// - with `USIR_CLIENT_INVALID_INPUT` for anything that is not as
+  ///   [`NewContent`] says, such as an image of another kind;
+  /// - with `USIR_FILE_EMPTY` for a file with nothing in it;
+  /// - with one of the codes above while [`ConversationState::no_send`] has a
+  ///   reason other than [`NoSendReason::ChatAlert`].
   Future<String> send({required NewMessage message});
 
   /// Sends a message of [`SendState::Failed`] or [`WaitReason::FromBackup`]
@@ -178,11 +180,8 @@ abstract class Conversation implements RustOpaqueInterface {
   /// How far an attachment is on its way to or from this phone: the current
   /// progress first, then every update, about ten times a second at most.
   /// Ends when nothing is on its way (any more), at once if nothing is.
-  /// `done` and `total` count bytes. `stage` is
-  ///
-  /// - `prepare`: storing the user's file and making images smaller;
-  /// - `upload`: leaving this phone;
-  /// - `download`: coming to it.
+  /// `done` and `total` count bytes. `stage` is `upload` for one that leaves
+  /// this phone, and `download` for one that comes to it.
   Stream<TaskProgress> transferProgress({required String messageId});
 }
 
@@ -282,9 +281,9 @@ sealed class AttachmentState with _$AttachmentState {
   }) = AttachmentState_Failed;
 
   /// Neither on this phone nor anywhere it could come from: the server
-  /// deleted it, it went from phone to phone and the user removed it here,
-  /// or the message is in an archive ([`NoSendReason::Archive`]) that does
-  /// not have it.
+  /// deleted it, as it does with [`MessageView::deleted_by_operator`], it
+  /// went from phone to phone and the user removed it here, or the message is
+  /// in an archive ([`NoSendReason::Archive`]) that does not have it.
   const factory AttachmentState.gone() = AttachmentState_Gone;
 }
 
@@ -381,7 +380,8 @@ class FileRoute {
   /// server.
   final MessagePath? path;
 
-  /// The largest file that this way takes, in bytes; `None` for no limit.
+  /// The largest file that this way takes, in bytes; `None` for no limit,
+  /// and while the phone has not heard of one.
   final BigInt? maxBytes;
 
   const FileRoute({this.path, this.maxBytes});

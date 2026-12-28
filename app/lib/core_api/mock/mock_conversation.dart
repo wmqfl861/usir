@@ -211,9 +211,9 @@ class MockConversation with MockOpaque implements Conversation {
 
   /// The operator of the community's server deletes a message there, just
   /// now, and tells whoever wrote it the [reason] and a [message], see
-  /// [deletion]. One that is [encrypted] stays on this phone. The server of
-  /// the account does not know that when it is not [told], such as when the
-  /// community is on another one.
+  /// [deletion]. One that is [encrypted] stays on this phone, and its file
+  /// does when that is here. The server of the account does not know that when
+  /// it is not [told], such as when the community is on another one.
   void deleteByOperator(
     String messageId, {
     bool encrypted = false,
@@ -226,6 +226,13 @@ class MockConversation with MockOpaque implements Conversation {
         messageId,
         (message) => message.copy(deletedByOperator: true),
       );
+      final content = _messageAt(_indexOf(messageId))!.content;
+      if (_attachmentOf(content)?.state
+          case AttachmentState_Remote() ||
+              AttachmentState_Paused() ||
+              AttachmentState_Failed()) {
+        _setAttachment(messageId, const AttachmentState.gone());
+      }
     } else {
       recallByOther(messageId, by: RecalledBy.operator_);
     }

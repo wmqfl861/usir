@@ -186,10 +186,13 @@ async fn what_comes_late_goes_with_the_last_of_it() {
     alice.matrix.leave(&community.room).await.unwrap();
     let items = alice.matrix.sync_once(Duration::ZERO).await.unwrap();
     community.is_deleted_from(&alice).await.unwrap();
+    let mut changes = alice.archive.changes();
     for _ in 0..2 {
         alice.hear(&items).await;
         assert!(alice.has_nothing().await);
     }
+    // Nor was there anything in between.
+    assert_eq!(changes.next().now_or_never(), None);
 
     let gone = SyncItem::Gone {
         room_id: community.room.clone(),

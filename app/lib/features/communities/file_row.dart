@@ -338,9 +338,8 @@ class FileRow extends StatelessWidget {
       );
     }
     final sending = file.sending;
-    if (sending?.explanation(context, host.describe) case final why?) {
-      return text(why, sending?.tone);
-    }
+    final why = sending?.explanation(context, host.describe, hasFile: true);
+    if (why != null) return text(why, sending?.tone);
     return switch (state) {
       AttachmentState_Transferring() => TransferValue(
         conversation: host.conversation,

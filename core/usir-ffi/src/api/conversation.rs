@@ -43,6 +43,12 @@
 //! it came in: a batch then has a `Remove` and an `Insert` with the same ID,
 //! and the app moves the message.
 //!
+//! A file is stored first, encrypted, with images cleaned and made smaller, so
+//! [`Conversation::send`] takes a moment longer for a large one. In a channel
+//! it then goes to the server before the message does, and what the user
+//! writes meanwhile does not wait for that. Only pictures and voice messages
+//! arrive in the order in which they were sent.
+//!
 //! # Messages that the operator of a server deletes
 //!
 //! The operator of a community's server can delete a message of a channel that
@@ -86,9 +92,14 @@
 //! What goes wrong with a message that was stored is in its
 //! [`SendState::Failed`], and with an attachment in its
 //! [`AttachmentState::Failed`]; there the server's codes pass through, such
-//! as `USIR_MEDIA_TOO_LARGE` and `USIR_MEDIA_QUOTA_EXCEEDED`. One of the
-//! first is about channels only:
+//! as `USIR_MEDIA_TOO_LARGE` and `USIR_MEDIA_QUOTA_EXCEEDED`. In the first
+//! `USIR_CLIENT_NOT_FOUND` means that the message has a file that is not on
+//! this phone: it came with a backup without files. Two of them are about
+//! channels only:
 //!
+//! - `USIR_MEDIA_CLAIM_EXPIRED`: the file was on the server, but the message
+//!   could not go for days, and the server does not keep the one without the
+//!   other. [`MessageAction::SendNow`] uploads it again;
 //! - `USIR_CHANNEL_MAY_BE_SENT`: the server's answer to an earlier attempt got
 //!   lost, and since then the user has logged in again or most of a day has
 //!   gone by. The message may be in the channel, so the phone does not send
@@ -820,9 +831,9 @@ pub enum AttachmentState {
         error: UsirError,
     },
     /// Neither on this phone nor anywhere it could come from: the server
-    /// deleted it, it went from phone to phone and the user removed it here,
-    /// or the message is in an archive ([`NoSendReason::Archive`]) that does
-    /// not have it.
+    /// deleted it, as it does with [`MessageView::deleted_by_operator`], it
+    /// went from phone to phone and the user removed it here, or the message is
+    /// in an archive ([`NoSendReason::Archive`]) that does not have it.
     Gone,
 }
 
@@ -916,7 +927,8 @@ pub struct FileRoute {
     /// the peer's phone. `None` in a channel, whose files all go through the
     /// server.
     pub path: Option<MessagePath>,
-    /// The largest file that this way takes, in bytes; `None` for no limit.
+    /// The largest file that this way takes, in bytes; `None` for no limit,
+    /// and while the phone has not heard of one.
     pub max_bytes: Option<u64>,
 }
 
@@ -989,11 +1001,13 @@ impl Conversation {
 
     /// Sends a message and gives its ID; see "Sending" above. When the window
     /// does not reach the latest message, the app opens one that does. Fails,
-    /// with nothing stored or sent, with `USIR_CLIENT_INVALID_INPUT` for
-    /// anything that is not as [`NewContent`] says and for a file that cannot
-    /// be read, and with one of the codes above while
-    /// [`ConversationState::no_send`] has a reason other than
-    /// [`NoSendReason::ChatAlert`].
+    /// with nothing stored or sent,
+    ///
+    /// - with `USIR_CLIENT_INVALID_INPUT` for anything that is not as
+    ///   [`NewContent`] says, such as an image of another kind;
+    /// - with `USIR_FILE_EMPTY` for a file with nothing in it;
+    /// - with one of the codes above while [`ConversationState::no_send`] has a
+    ///   reason other than [`NoSendReason::ChatAlert`].
     pub async fn send(&self, message: NewMessage) -> Result<String, UsirError> {
         self.backend.send(message).await
     }
@@ -1104,11 +1118,8 @@ impl Conversation {
     /// How far an attachment is on its way to or from this phone: the current
     /// progress first, then every update, about ten times a second at most.
     /// Ends when nothing is on its way (any more), at once if nothing is.
-    /// `done` and `total` count bytes. `stage` is
-    ///
-    /// - `prepare`: storing the user's file and making images smaller;
-    /// - `upload`: leaving this phone;
-    /// - `download`: coming to it.
+    /// `done` and `total` count bytes. `stage` is `upload` for one that leaves
+    /// this phone, and `download` for one that comes to it.
     pub fn transfer_progress(&self, message_id: String, sink: StreamSink<TaskProgress>) -> Result<(), UsirError> {
         self.core.forward(self.files().progress(message_id), sink);
         Ok(())

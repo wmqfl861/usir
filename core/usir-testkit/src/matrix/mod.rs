@@ -1652,6 +1652,17 @@ impl Server {
         let Some(device) = self.device_mut(me) else {
             return (Vec::new(), Vec::new());
         };
+        // A room that the account left and joined again in the meantime is
+        // as new to the device as the others that it joined.
+        let left_meanwhile = device.again.iter().chain(&device.inbox).filter_map(|item| match item {
+            SyncItem::Timeline(event) => {
+                let is_out = is_membership_of(event, user) && event.content["membership"] != "join";
+                is_out.then_some(&event.room_id)
+            }
+            _ => None,
+        });
+        let came_back: Vec<RoomId> = left_meanwhile.filter(|room| joined.contains(*room)).cloned().collect();
+        device.stand.followed.retain(|room| !came_back.contains(room));
         let strangers = std::mem::take(&mut device.strangers);
         let new: Vec<RoomId> = joined.difference(&device.stand.followed).cloned().collect();
         for stranger in strangers {
@@ -1682,20 +1693,29 @@ impl Server {
         // The timeline events of each room by position. The rooms that are
         // new to the device: joined since the last sync, some left again, and
         // for a new device those that the account was removed from.
+        let mut entered: BTreeSet<RoomId> = joined.difference(&followed).cloned().collect();
+        for item in &inbox {
+            if let SyncItem::Timeline(event) = item
+                && is_membership_of(event, user)
+                && (first || event.content["membership"] == "join")
+                && !followed.contains(&event.room_id)
+            {
+                entered.insert(event.room_id.clone());
+            }
+        }
+        for room_id in &entered {
+            self.fill_in(me, room_id, &mut inbox);
+        }
         let mut timelines: BTreeMap<&RoomId, Vec<usize>> = BTreeMap::new();
-        let mut entered: BTreeSet<&RoomId> = joined.difference(&followed).collect();
         for item in &inbox {
             if let SyncItem::Timeline(event) = item {
                 let position = self.rooms[&event.room_id].positions[&event.event_id];
                 timelines.entry(&event.room_id).or_default().push(position);
-                if is_membership_of(event, user) && (first || event.content["membership"] == "join") {
-                    entered.extend((!followed.contains(&event.room_id)).then_some(&event.room_id));
-                }
             }
         }
         let mut items = Vec::new();
         let mut left_out: BTreeMap<RoomId, Vec<EventId>> = BTreeMap::new();
-        let rooms: BTreeSet<&RoomId> = timelines.keys().chain(&entered).copied().collect();
+        let rooms: BTreeSet<&RoomId> = timelines.keys().copied().chain(&entered).collect();
         for room_id in rooms {
             let timeline = timelines.get(room_id).map_or(&[][..], Vec::as_slice);
             let entered = entered.contains(room_id).then_some(user);
@@ -1730,7 +1750,7 @@ impl Server {
             left_out.insert(room_id.clone(), ids.collect());
         }
 
-        let left = followed.iter().chain(entered);
+        let left = followed.iter().chain(&entered);
         let left = left.filter(|room| !joined.contains(*room) && !unmentioned.contains(*room));
         let left: Vec<(RoomId, usize)> = left
             .filter_map(|room_id| {
@@ -1799,6 +1819,29 @@ impl Server {
         (items, taken)
     }
 
+    /// Adds to `inbox`, which has what happened in a room while the account of
+    /// `me` was in there, what the account may see of the time in between: the
+    /// timeline that a sync gives of a room new to a device has no holes.
+    fn fill_in(&self, me: &(UserId, DeviceId), room_id: &RoomId, inbox: &mut Vec<SyncItem>) {
+        let room = &self.rooms[room_id];
+        let mut end = 0;
+        for index in (0..inbox.len()).rev() {
+            let at = match &inbox[index] {
+                SyncItem::Timeline(event) if event.room_id == *room_id => room.positions[&event.event_id],
+                _ => continue,
+            };
+            let missed = (at + 1..end).filter(|&position| {
+                let is_visible = room.visible_to(&me.0, position) && room.is_known_to(&me.0, position);
+                is_visible && !room.is_deleted(position)
+            });
+            let missed: Vec<SyncItem> = missed
+                .map(|position| SyncItem::Timeline(room.event_for(room_id, position, me)))
+                .collect();
+            inbox.splice(index + 1..index + 1, missed);
+            end = at;
+        }
+    }
+
     /// The sync that `me` has just made gives out `items`, for which it took
     /// `inbox`: the next restart brings that again, unless its app has said
     /// by then that it has stored what came up to `position`.
@@ -1845,6 +1888,7 @@ impl Server {
             return;
         };
         device.stand = device.taken.clone();
+        device.lists.values_mut().for_each(lists::MemberList::is_put_down);
         let is_first = !device.stand.synced;
         for given in std::mem::take(&mut device.given) {
             device.again.extend(given.inbox);
@@ -2385,9 +2429,9 @@ impl Server {
         // room, also when it ends an invite or a knock.
         let removed = matches!(membership, Membership::Leave | Membership::Ban);
         let untold = match was {
-            Some(Membership::Knock) => true,
-            Some(Membership::Invite) => membership == Membership::Ban,
-            _ => false,
+            Some(Membership::Knock | Membership::Ban) => true,
+            Some(Membership::Join) => false,
+            Some(Membership::Invite | Membership::Leave) | None => membership == Membership::Ban,
         };
         let unseen = untold && sender != user && self.remote_applicants.contains(user);
         let also = (removed && !unseen).then_some(user);
@@ -2688,10 +2732,10 @@ impl FakeMatrix {
     }
 
     /// Test control: `user` is like an account of another server that has
-    /// nobody in the rooms `user` knocks on or is invited to: that server
-    /// does not see the answer to a knock, so no sync tells `user` when one
-    /// is refused. It hears when an invitation is taken back, but not when
-    /// somebody invited is banned.
+    /// nobody else in the rooms of `user`. While `user` is not in a room, that
+    /// server does not see what happens there, so no sync tells `user` when a
+    /// knock is refused, or of a ban and when it is lifted. It hears when an
+    /// invitation is taken back.
     pub fn make_remote_applicant(&self, user: &UserId) {
         self.lock().remote_applicants.insert(user.clone());
     }
@@ -3816,6 +3860,9 @@ impl MatrixGateway for FakeMatrixClient {
             return Err(not_found(format!("{room} is not known to {}", me.0)));
         }
         let is_in = server.has_membership(room, &me.0, Membership::Join);
+        if event_type == "m.room.member" {
+            server.note_reader(&me, room);
+        }
         if event_type == "m.room.member" && is_in && !server.is_brought(&me, room) {
             server.miss_list(&me, room);
         } else if event_type == "m.room.member" && is_in && !server.knows_everybody(&me, room) {
@@ -3919,6 +3966,7 @@ impl MatrixGateway for FakeMatrixClient {
     async fn members(&self, room: &RoomId) -> Result<Vec<Member>> {
         let mut server = self.server.lock();
         let me = self.me(&server)?;
+        server.note_reader(&me, room);
         match server.membership(room, &me.0)? {
             None => return Err(not_found(format!("{room} is not known to {}", me.0))),
             Some(_) if server.is_brought(&me, room) && !server.knows_who_is_there(&me, room) => {

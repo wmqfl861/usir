@@ -93,18 +93,30 @@ impl Inner {
     /// Takes in what a sync brings of a room, if that is a channel. `is_first`
     /// says that it is the first sync of this device.
     pub(super) async fn take(&self, news: &News<'_>, is_first: bool) -> Result<()> {
+        let is_over = news.is_over_for(&self.me);
         if let Some(channel) = self.channel(news.room).await? {
             for stretch in &news.stretches {
                 let _writing = self.writing.lock().await;
+                if is_over && self.has_nothing_of(news.room, &channel.space).await? {
+                    // It would come back only until `leave` deletes it.
+                    break;
+                }
                 let mut work = Work::on(self, news.room, Some(channel.clone())).await?;
                 work.arrive(stretch, is_first).await?;
                 work.finish().await?;
             }
         }
-        if news.is_over_for(&self.me) {
+        if is_over {
             self.leave(news.room).await?;
         }
         Ok(())
+    }
+
+    /// Whether the archive has neither the channel `room` nor its community,
+    /// the one of `space`: the user has deleted both.
+    async fn has_nothing_of(&self, room: &RoomId, space: &RoomId) -> Result<bool> {
+        let conversation = self.archive.conversation(&ConversationId::of_channel(room)).await?;
+        Ok(conversation.is_none() && !KeptCommunity::is_there(&*self.archive, space).await?)
     }
 
     /// The account is not in `room` any more. What it had of it stays, but

@@ -110,6 +110,10 @@ def test_a_declared_file_goes_up_with_its_size_only(synapse: Synapse) -> None:
     status, claim = declare(owner, space_id, mxc, 11)
     assert status == 200, claim
     assert declare(owner, space_id, mxc, 12)[1]["errcode"] == "USIR_MEDIA_ADDRESS_INVALID"
+    # The default of media.max_file_bytes is twice what this Synapse takes.
+    status, refusal = declare(owner, space_id, reserve(owner), (50 << 20) + 1)
+    assert (status, refusal["errcode"]) == (413, "USIR_MEDIA_TOO_LARGE")
+    assert refusal["max_bytes"] == 50 << 20
     assert upload(owner, mxc, b"0123456789") == 400  # one byte short: refused, deleted
     assert upload(owner, mxc, b"0123456789a") == 200
     assert download(owner, mxc) == 200

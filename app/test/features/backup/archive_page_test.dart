@@ -5,6 +5,8 @@
 @TestOn('linux')
 library;
 
+import 'dart:typed_data';
+
 import 'package:clock/clock.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -308,6 +310,39 @@ void main() {
     await tapOn(tester, key('message.image'));
     expect(find.byType(MessageImagePage), findsOneWidget);
     expect(find.text('备份文件在这一处坏了，读不出来。'), findsOneWidget);
+  });
+
+  // They can still be on the phone that it comes from, so nobody shall think
+  // that they are gone.
+  testWidgets('says which pictures and files are not in the file', (
+    tester,
+  ) async {
+    await showOn(tester, MockPhone(), const OpenBackupPage());
+    final archive = await _read(tester);
+    await tapOn(tester, key('archive.channel-general'));
+    final channel = archive.opened['channel-general']!;
+    const file = AttachmentInfo(state: AttachmentState.gone());
+    for (final (id, content) in [
+      ('1', const MessageContent.image(file: file, width: 480, height: 360)),
+      (
+        '2',
+        MessageContent.voice(
+          file: file,
+          durationMs: 4000,
+          waveform: Uint8List(0),
+        ),
+      ),
+      ('3', const MessageContent.file(file: file)),
+    ]) {
+      channel.receive(
+        _message(id, '', DateTime(2026, 6, 19, 21, 12), content: content),
+      );
+    }
+    await settle(tester);
+    expect(find.text('备份文件里没有这张图片'), findsOneWidget);
+    expect(find.text('备份文件里没有这条语音'), findsOneWidget);
+    expect(find.text('备份文件里没有这个文件'), findsOneWidget);
+    expect(find.textContaining('不在了'), findsNothing);
   });
 
   // Whoever wrote the file chose the IDs in it, and can have taken those of
