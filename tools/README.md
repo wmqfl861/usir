@@ -27,7 +27,7 @@
 | `ci/pathmatch.py` | 上面几个脚本共用的路径模式 |
 | `ci/install-flutter.sh` | CI 装 `app/.flutter-version` 的 Flutter，按写死的 SHA-256 核对下载的包 |
 | `ci/cargo_test.py` | 和 `cargo test` 一样，但是几个测试程序同时跑；连开发服务器的测试用它，`cd core && ../tools/ci/cargo_test.py 2 --workspace --features usir-matrix/devserver --test devserver` |
-| `ci/app_requests.py` | App 有没有告诉服务器用户读到哪里、正在输入、是不是在线（R08-18、R07-18）：看开发环境里两台服务器的日志，核心库和整个 App 的测试跑完以后，里面有它们发过的几千个请求。看的是真的发出去了什么，Matrix SDK 自己发的也算 |
+| `ci/app_requests.py` | App 有没有告诉服务器用户读到哪里、正在输入、是不是在线（R08-18、R07-18），每次同步有没有写明“不在线”：看开发环境里两台服务器的日志，核心库和整个 App 的测试跑完以后，里面有它们发过的几千个请求。看的是真的发出去了什么，Matrix SDK 自己发的也算 |
 | `ci/prune_cargo_target.py` | CI 存 Rust 的编译结果之前，清掉以后用不上的：我们自己的代码，锁文件里已经没有的旧版本；再说出这次有没有编了缓存里没有的库，有才存 |
 | `ci/android-emulator.sh` | CI 在 Linux 运行器上开 KVM，启动和关闭无界面的 Android 模拟器 |
 | `ci/maven-mirror.init.gradle` | CI 里的 Gradle 先向谷歌的镜像要 Maven Central 上的库；工作流把它放进 `~/.gradle/init.d/` |

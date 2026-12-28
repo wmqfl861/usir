@@ -10,8 +10,12 @@ this looks at what really went out: Synapse logs each request of a client, and
 the tests of the core library and of the whole app have made some thousands of
 them on the development servers when this runs.
 
+To a server that keeps track of who is there, a sync says it too, unless it
+says otherwise. That goes for the syncs of the app: some tests ask for one of
+their own.
+
 Prints how many requests there were. Exit status 1 when one of them should not
-be there, and when there is none at all: the log looks different then.
+be there, and when there is none at all or no sync: the log looks different then.
 """
 
 from __future__ import annotations
@@ -20,8 +24,13 @@ import re
 import sys
 from collections import Counter
 from collections.abc import Iterable
+from typing import NamedTuple
 
-REQUEST = re.compile(r'Processed request: .* "([A-Z]+ /_matrix/client/[^ "]*)')
+REQUEST = re.compile(r'Processed request: .* "([A-Z]+ /_matrix/client/[^ "]*)[^"]*" "([^"]*)"')
+#: What the app calls itself (core/usir-matrix/src/http.rs).
+APP = "usir"
+SYNC = re.compile(r"[A-Z]+ [^?]*/sync(\?|$)")
+OFFLINE = re.compile(r"[?&]set_presence=offline(&|$)")
 
 #: What the app never asks for: the requirement, what it is, and the request.
 NEVER = [
@@ -32,31 +41,45 @@ NEVER = [
 ]
 
 
-def requests(log: Iterable[str]) -> list[str]:
-    """The method and path of each request of a client in the log."""
-    return [found[1] for line in log if (found := REQUEST.search(line))]
+class Request(NamedTuple):
+    #: Its method and path.
+    what: str
+    agent: str
 
 
-def never(asked: Iterable[str]) -> Counter[str]:
+def requests(log: Iterable[str]) -> list[Request]:
+    """The requests of clients in the log."""
+    return [Request(*found.groups()) for line in log if (found := REQUEST.search(line))]
+
+
+def syncs(asked: Iterable[Request]) -> list[str]:
+    """Those of the app itself."""
+    return [request.what for request in asked if request.agent == APP and SYNC.match(request.what)]
+
+
+def never(asked: list[Request]) -> Counter[str]:
     """What should not have been asked for, and how often it was."""
     found: Counter[str] = Counter()
     for request in asked:
         for requirement, what, pattern in NEVER:
-            if pattern.match(request):
+            if pattern.match(request.what):
                 found[f"{what}（{requirement}）"] += 1
+    if without := sum(not OFFLINE.search(sync) for sync in syncs(asked)):
+        found["没有写明“不在线”的同步（R07-18）"] = without
     return found
 
 
 def main() -> int:
     asked = requests(sys.stdin)
-    if not asked:
-        print("error: 服务器的日志里没有 App 的请求，格式变了？", file=sys.stderr)
+    if not syncs(asked):
+        print(f"error: 服务器日志的 {len(asked)} 个请求里没有 App 的同步，格式变了？", file=sys.stderr)
         return 1
     wrong = never(asked)
     for what, times in wrong.items():
         print(f"error: App 向服务器发了{what}，{times} 次", file=sys.stderr)
     if not wrong:
-        print(f"App 的 {len(asked)} 个请求里没有{'、'.join(what for _, what, _ in NEVER)}。")
+        print(f"App 的 {len(asked)} 个请求里没有{'、'.join(what for _, what, _ in NEVER)}，")
+        print(f"{len(syncs(asked))} 次同步都写明了“不在线”。")
     return 1 if wrong else 0
 
 
