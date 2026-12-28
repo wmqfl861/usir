@@ -112,6 +112,9 @@ struct Channel {
     creator: UserId,
     /// Everything in it is encrypted from the beginning.
     encrypted: bool,
+    /// Whoever asks the server for what is missing there holds this until the
+    /// archive has it.
+    asking: tokio::sync::Mutex<()>,
 }
 
 /// What [`Channels`] works with.
@@ -304,15 +307,21 @@ impl Channels {
 
     /// The message that is `event`, for whoever goes there: when the archive
     /// does not have it, asks the server for everything from there on up to
-    /// what the archive has next. `None` when the server does not have it, or
+    /// what the archive has next. `None` when it was deleted, or the server
     /// does not show it to this account.
+    ///
+    /// The server may not have it yet: what is from before it had anybody in
+    /// the channel, or from a time when it could not be reached, it gets from
+    /// the others only when somebody asks for what is missing. So this does,
+    /// from the latest gap on, and gives up after some requests.
     pub async fn fetch(&self, room: &RoomId, event: &EventId) -> Result<Option<MessageRecord>> {
         self.inner.fetch(room, event).await
     }
 
     /// The message that is `event`, for whoever only quotes it: from the
     /// archive, or else from the server, and then it does not go into the
-    /// archive. `None` as for [`Self::fetch`].
+    /// archive. `None` as for [`Self::fetch`], and when the server does not have
+    /// it yet.
     pub async fn message(&self, room: &RoomId, event: &EventId) -> Result<Option<MessageRecord>> {
         self.inner.message(room, event).await
     }
@@ -448,9 +457,9 @@ impl Inner {
             });
             channel = channel.filter(|_| is_its_space);
         }
+        // Whoever finds that out at the same time gets the same one.
         let channel = channel.map(Arc::new);
-        self.rooms().insert(room.clone(), channel.clone());
-        Ok(channel)
+        Ok(self.rooms().entry(room.clone()).or_insert(channel).clone())
     }
 
     /// How `room` was created: `Some(None)` when nothing proves that, `None`
@@ -500,6 +509,7 @@ fn created_as(creation: RoomCreation) -> Option<Channel> {
         kind: marker.kind,
         creator: creation.creator,
         encrypted: origin.encrypted,
+        asking: tokio::sync::Mutex::default(),
     })
 }
 
