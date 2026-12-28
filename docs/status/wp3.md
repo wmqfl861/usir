@@ -1,9 +1,11 @@
 # WP3 客户端核心底座
 
 - 阶段：第一阶段（到 G1）
-- 更新时间：2026-12-25
+- 更新时间：2026-12-28
 
 ## 做到哪一步
+
+每次同步都写明“不在线”（PR #PRNUM）。`/sync` 不写 `set_presence` 时，Matrix 当作用户在线，没有关掉在线状态的服务器会告诉同一个房间里的人；以前靠的是我们的服务器配置关掉了它。测试：`core/usir-matrix/tests/requests.rs` 的 `no_sync_says_that_the_user_is_there`。
 
 频道里能发消息了，不丢也不重（PR #1284）：先存进手机再发，断网、关掉 App、重新登录以后都接着来，服务器上每条只有一份。做法和理由见 [ADR 0033](../adr/0033-messages-of-channels.md) 第 17 到 23 条。
 

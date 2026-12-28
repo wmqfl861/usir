@@ -38,6 +38,7 @@ use matrix_sdk::ruma::events::{
     AnyInitialStateEvent, AnyTimelineEvent, AnyToDeviceEventContent, InitialStateEvent, RoomAccountDataEventType,
     StateEventType,
 };
+use matrix_sdk::ruma::presence::PresenceState;
 use matrix_sdk::ruma::profile::{ProfileFieldName, ProfileFieldValue};
 use matrix_sdk::ruma::serde::Raw;
 use matrix_sdk::ruma::{
@@ -666,7 +667,9 @@ impl MatrixClient {
                 Some(_) => (timeout, limit),
             };
             let sync = |timeout| -> BoxFuture<'_, _> {
-                let settings = SyncSettings::default().timeout(timeout).filter(what_syncs_bring(limit));
+                // Without a word about it this would say that the user is there.
+                let settings = SyncSettings::default().set_presence(PresenceState::Offline);
+                let settings = settings.timeout(timeout).filter(what_syncs_bring(limit));
                 // Its type is too deep for the compiler.
                 Box::pin(self.client.sync_once(settings))
             };
