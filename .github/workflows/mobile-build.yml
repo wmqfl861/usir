@@ -63,6 +63,7 @@ on:
       - .github/workflows/mobile-build.yml
       - tools/ci/install-flutter.sh
       - tools/ci/android-emulator.sh
+      - tools/ci/phone_log.py
       - tools/ci/ios_simulator.py
       - tools/ci/device-test.sh
       - tools/ci/device-test-log.sh
@@ -192,7 +193,7 @@ jobs:
         run: tools/ci/device-test-log.sh "${{ job.status }}" "$RUNNER_TEMP/selfcheck.log" "$RUNNER_TEMP/smoke.log" "$RUNNER_TEMP/measure.log" "$RUNNER_TEMP/system.log" "$RUNNER_TEMP/https.log"
       - name: emulator log
         if: failure() || cancelled()
-        run: tail -n 200 "$RUNNER_TEMP/emulator.log" || true
+        run: tools/ci/android-emulator.sh log
       - uses: actions/upload-artifact@v6
         if: failure() || cancelled()
         with:
@@ -267,7 +268,8 @@ jobs:
           path: ${{ runner.temp }}/usir-measure-arm64-v8a.apk
           if-no-files-found: error
           retention-days: 14
-      - name: the packages on the emulator
+      - id: opened
+        name: the packages on the emulator
         if: ${{ !cancelled() && steps.measuring.outcome == 'success' }}
         # All the tests above open debug builds. The builds in between need the
         # memory, so the emulator starts anew. Android translates the packages
@@ -280,6 +282,9 @@ jobs:
             "$RUNNER_TEMP"/packages/*.apk "$RUNNER_TEMP/usir-measure-arm64-v8a.apk"
           tools/ci/android-emulator.sh stop
           echo "- the packages on the emulator: $(( $(date +%s) - start )) s" >> "$GITHUB_STEP_SUMMARY"
+      - name: emulator log with the packages
+        if: ${{ !cancelled() && steps.opened.outcome == 'failure' }}
+        run: tools/ci/android-emulator.sh log
       - id: prune
         name: prune target
         if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
@@ -391,11 +396,12 @@ jobs:
         if: (failure() || cancelled()) && env.SIMULATOR != ''
         run: |
           # The app's own log lines (the VM service's address among them,
-          # when the app printed it) and its crash reports, if any.
+          # when the app printed it) and its crash reports, if any. Only
+          # members of the repository can download the file.
           xcrun simctl spawn "$SIMULATOR" log show --last 60m --style compact --predicate 'process == "Runner"' \
             >"$RUNNER_TEMP/simulator.log" || true
           grep -i -E 'vm service|dart vm|flutter:' "$RUNNER_TEMP/simulator.log" | tail -n 40 || true
-          tail -n 80 "$RUNNER_TEMP/simulator.log" || true
+          tail -n 8000 "$RUNNER_TEMP/simulator.log" | cut -c 1-300 || true
           reports=~/Library/Logs/DiagnosticReports
           find "$reports" -maxdepth 1 -type f -mmin -60 -print 2>/dev/null || true
           crash=$(find "$reports" -maxdepth 1 -name 'Runner*' -mmin -60 2>/dev/null | head -n 1 || true)
