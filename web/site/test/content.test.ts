@@ -356,6 +356,7 @@ describe("the self-hosting guide", () => {
     for (const page of [...pages, ...signedPages]) {
       const named = code(page)
         .filter((line) => !line.includes("usir-admin") || line.includes("usir-admin upgrade"))
+        .filter((line) => !line.includes("systemctl")) // the machine's, not one of ours
         .flatMap((line) =>
           [...line.matchAll(/(?<![\w-])--[a-z][a-z-]*/g)].map((m) => ({ line, option: m[0] })),
         );
@@ -388,7 +389,8 @@ describe("the self-hosting guide", () => {
   });
 
   it("backs up every day the way the deployment's README does", () => {
-    const daily = (lines: readonly string[]) => lines.filter((line) => /^\d+ \d+ \* /.test(line));
+    const daily = (lines: readonly string[]) =>
+      lines.filter((line) => / --backup-daily \d/.test(line));
     const readme = daily(
       codeOf(read("server/deploy/README.md")).flatMap((block) => block.split("\n")),
     );

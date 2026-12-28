@@ -9,12 +9,13 @@
 # (docs/adr/0025-official-website.md), whose operator then puts something on it. The
 # second has a mail server, so that people sign up there with an address. The machine of
 # the first restarts, and all of it is back without anyone's doing. Then the second
-# server moves to a third fresh machine from its backup, and the first comes back from
-# one on its own machine, goes on without its directory and with the website under its
-# own name, and at last with the directory again, without a website and with its back end
-# for one address only (docs/adr/0007-admin-console.md). All of this is installed from a
-# release with the project's signature (docs/adr/0022-signed-server-releases.md), and
-# when the next one is out, the first server upgrades to it.
+# server moves to a third fresh machine from its backup, where one is made every day as
+# before, and the first comes back from one on its own machine, goes on without its
+# directory and with the website under its own name, and at last with the directory again,
+# without a website and with its back end for one address only
+# (docs/adr/0007-admin-console.md). All of this is installed from a release with the
+# project's signature (docs/adr/0022-signed-server-releases.md), and when the next one is
+# out, the first server upgrades to it.
 #
 #   tests/e2e/wp1/two_servers.sh [--systems "ubuntu:24.04 ubuntu:24.04"] [--keep]
 #
@@ -372,6 +373,16 @@ outside() {
   mv "$work/state.new" "$work/state.json"
 }
 
+# daily_backup MACHINE: the one that systemd is to make every day at 03:30, made now.
+daily_backup() {
+  docker exec "$name-$1" sh -ec '
+    systemctl show -p NextElapseUSecRealtime usir-backup.timer | grep -q " 03:30:00 "
+    systemctl start usir-backup.service
+    made=$(sha256sum /opt/usir/backups/usir-backup-*.tar.age | cut -d" " -f1)
+    grep -qxF "  SHA-256 $made" /var/log/usir-backup.log' ||
+    fail "$1 每天的自动备份没有做成，或者没有记进 /var/log/usir-backup.log"
+}
+
 # check_again MACHINE...: the self-check once more, now that people have used the servers,
 # what the database logs of an error, and whether the memory was enough.
 check_again() {
@@ -486,7 +497,8 @@ docker exec -i "$name-m2" sh -c 'umask 077 && cat >/root/smtp-password' <"$work/
 run_install m1 --domain "$hs1" --directory-domain "$directory" --site-domain "$site" &
 first=$!
 run_install m2 --domain "$hs2" --smtp-host "$mail" --smtp-user usir \
-  --smtp-password-file smtp-password --mail-from "usir@$hs2" --operator-email operator@example.test &
+  --smtp-password-file smtp-password --mail-from "usir@$hs2" --operator-email operator@example.test \
+  --backup-daily 03:30 &
 second=$!
 wait "$first" || fail "$hs1 没有装好"
 wait "$second" || fail "$hs2 没有装好"
@@ -524,7 +536,9 @@ docker cp -q "$work/${backup##*/}" "$name-m3:/root/"
 docker cp -q "$work/backup_key" "$name-m3:/root/"
 run_install m3 --restore "${backup##*/}" --backup-key backup_key || fail "$hs2 没有恢复"
 outside moved
+daily_backup m3
 check_again m1 m3
+grep -qx '通过  每天 03:30 自动备份' "$work/out/m3-again.txt" || fail "$hs2 的自检没有说它每天自动备份"
 
 say "在原来的机器上从备份恢复 $hs1 和它的社群目录、官网；去掉目录，官网换到服务器的域名，这一次装没有签名的 main；再从签好的那一版装，装回目录，去掉官网，后台只让一个地址打开"
 typed m1 backup sh -c '

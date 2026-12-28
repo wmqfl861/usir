@@ -74,6 +74,8 @@ sudo bash install.sh --domain hs1.example.org
 | `--smtp-host HOST` 等 | 发邮箱验证码用的邮件服务器：`--smtp-security`（`starttls` 或 `tls`，不支持不加密的发信）、`--smtp-port`（不给就用平常的那个，`starttls` 是 587，`tls` 是 465）、`--smtp-user`、`--smtp-password-file`、`--mail-from`。不给就不开放邮箱注册，下面的 Google 和 Apple 也没有开的话，只能用密钥身份注册。密码放在文件里，不要写在命令行上 |
 | `--no-smtp` | 去掉以前设置的邮件服务器 |
 | `--operator-email EMAIL` | 缺安全更新、有新的举报，磁盘快满、备份没有做成、证书没有续上，或者短信验证码发不出去时，服务器给这个地址发邮件，见“怎样知道有新版本”、“怎样知道有新的举报”、“磁盘、备份和证书”和“验证码发不出去”。装完先往那里寄一封试试。要有 `--smtp-host`。给空的值（`""`）就去掉 |
+| `--backup-daily HH:MM` | 每天这个钟点自动备份一次，按这台机器的时区，写到 `/opt/usir/backups`，见“备份”。默认不做。给空的值（`""`）就关掉 |
+| `--backup-keep N` | 自动备份留最新的几个，默认 7 |
 | `--update-check no` | 不查有没有新版本。默认 `yes` |
 | `--directory-url URL` | 社群目录的地址。没有目录，就不能在 App 里搜索社群、把社群上架。不用给：默认就用 U社 官方的，它随 U社 正式上线，在那以前默认没有。要用别的才给，比如 `https://directory.example.org`；给空的值（`""`）就不用目录，以后升级也不会自己加回来。目录看到的只有这台服务器和搜索的字，不知道是谁在搜索；它有没有收下上架的社群、为什么没有收，在后台的“社群”页看 |
 | `--admin-from LIST` | 网页后台只让这些地址打开：IP 地址或者网段，用逗号分开，比如 `203.0.113.7,2001:db8:1::/48`，见“网页后台”。默认不限制。给空的值（`""`）就去掉 |
@@ -335,7 +337,7 @@ usir-admin config set governance.report_emails=false
 | 什么时候 | 怎么办 |
 | --- | --- |
 | 磁盘快满了：只剩不到 15%，而且不到 20 GB。只剩不到 5%、而且不到 5 GB 时，写的是“马上就满” | 看看是什么占了地方：`sudo du -xh --max-depth=2 /opt/usir \| sort -h \| tail`。`backups` 里是备份，复制到别的机器上以后，旧的可以删掉。`data/synapse` 里是上传的文件，`data/postgres` 里是消息：这两样多的，加大磁盘，或者在后台把存储额度改小、把保存期改短。剩不到 2 GB 时，用户已经打不开别的服务器上还没取过的图片和文件 |
-| 3 天没有用 `bin/backup` 做成备份。装好以后一次也没有做过的也算 | 运行一次 `sudo /opt/usir/bin/backup`，看它说什么。还没有定时的，照下面“备份”里写的设一个 |
+| 3 天没有用 `bin/backup` 做成备份。装好以后一次也没有做过的也算 | 运行一次 `sudo /opt/usir/bin/backup`，看它说什么。还没有每天自动做的，运行 `sudo usir-admin upgrade --backup-daily 03:30`，见下面的“备份” |
 | 证书没有续上：只剩不到六分之一的时间，Let's Encrypt 的 90 天里就是最后 15 天。平时还剩三分之一就续了。推送网关、社群目录和官网各有域名的，每一个都看 | 运行自检，它会说出 Let's Encrypt 为什么没有签发。多半是域名的 A 记录改了，或者防火墙没有放行 TCP 80 和 443。改好以后在 `/opt/usir` 里运行 `docker compose restart ingress`，入口代理马上再申请一次，断开不到一秒；不运行的话，它最久隔六小时才再试 |
 
 同一件事没有处理好的，每周再说一次。又出了别的，或者磁盘从“快满了”变成“马上就满”，不等一周，马上就说。邮件不加密，所以只写服务器名、磁盘还剩多少、上一次备份是哪天、哪个域名的证书哪天到期，也没有要你点开的链接。
@@ -418,13 +420,22 @@ PostgreSQL 自己的数据文件（导出代替了它们）和 `config/`（每�
 - `--verify FILE`：不做备份，只检查一个备份文件：用备份的密钥解得开，没有链接、特殊文件和不该有的路径，恢复要用的文件都在（包括这台服务器的签名密钥），`MANIFEST` 和设置里是同一台服务器，最后给出服务器名、备份的时间、文件数和文件的 SHA-256。恢复时会被拒绝的备份，`--verify` 也不放过，只有两次读到的内容不一样这一种要解开才看得出来。默认用 `/opt/usir/secrets/backup_key`；`--key KEYFILE` 给出密钥时不需要装好的服务器（要有 age：`apt-get install age`）。密钥要比备份保管得更严（见“备份的密钥”），所以只在和存密钥的地方一样可信的机器上用它，比如这台服务器，或者存着密钥的那台电脑，不要把密钥拿到存放备份的机器上。在存放备份的机器上不用密钥：用 `sha256sum` 算出文件的 SHA-256，和做备份时打印的对照，就知道文件没有被换掉。
 - `--home DIR`：安装目录，默认是 `bin/backup` 所在目录的上一级；`install.sh` 升级前备份和恢复时就用它给出。
 
-备份留在这台服务器上，服务器坏了就和它一起没了：请复制到另一台机器上，或者离线保存，用自己习惯的办法（`rsync`、`scp`、对象存储的命令行）。可以每天定时做一次，比如写一个 `/etc/cron.d/usir-backup`：
+每天自动做一次，写明几点就行，第一次安装时也可以给这个选项：
 
 ```sh
-30 3 * * * root /opt/usir/bin/backup --keep 7 >>/var/log/usir-backup.log
+sudo usir-admin upgrade --backup-daily 03:30
 ```
 
-标准输出记进这个日志，里面有每个备份的文件名和 SHA-256：日志留在服务器上，备份复制到别处之后用它对照（威胁模型 wp1-login 的 R17）。出错时 `bin/backup` 以非 0 退出，原因写在标准错误里，cron 照常把它发给 root。备份做成了，它在数据库里记下这一次的时间；几天没有新的，服务器就提醒你（见“磁盘、备份和证书”）。
+- 钟点按这台机器的时区，`timedatectl` 看得到，`sudo timedatectl set-timezone Asia/Shanghai` 换成北京时间。备份写到 `/opt/usir/backups`，留最新的 7 个，`--backup-keep` 改成别的；自己运行 `bin/backup` 做的也在里面，一起算。`--backup-daily ""` 关掉。以后升级，或者从备份恢复到另一台机器上，都照旧做，不用再设。
+- 到了钟点由 systemd 去做（`usir-backup.timer`）。那时机器关着的，开机以后补做；没有做成的，隔半小时再试，一共试三次。上一次没有做成时自检会说，原因在 `sudo journalctl -u usir-backup` 里。
+- 每个备份的文件名和 SHA-256 记进 `/var/log/usir-backup.log`：日志留在服务器上，备份复制到别处之后用它对照（威胁模型 wp1-login 的 R17）。
+- 备份做成了，它在数据库里记下这一次的时间；几天没有新的，服务器就提醒你（见“磁盘、备份和证书”）。
+
+**备份留在这台服务器上，服务器坏了就和它一起没了**：请复制到另一台机器上，或者离线保存，用自己习惯的办法（`rsync`、`scp`、对象存储的命令行）。要每天直接写到别的磁盘上的（`--to`），不用 `--backup-daily`，自己写一个 `/etc/cron.d/usir-backup`，出错的原因由 cron 发给 root：
+
+```sh
+30 3 * * * root /opt/usir/bin/backup --to /mnt/backup --keep 7 >>/var/log/usir-backup.log
+```
 
 几个密钥丢了的后果，也是备份要包含它们的原因：`secrets/synapse/identity_key` 最重要，邮箱和手机号只以用它算出的散列保存，丢了它，用邮箱和手机号注册的账号就再也登录不了。`secrets/synapse/evidence_key` 加密保存核对过的举报内容（WP10 的治理部分，模块配置 `governance.evidence_key_path`），丢了它，以前的举报内容就打不开：脚本发现它不见了会停下，确实找不回来时从 `.env` 删掉 `USIR_EVIDENCE_KEY` 一行再运行，生成一个新的。这个密钥是后来加的，之前装的服务器升级时自动生成。中继的统计和命令行的三个密码（`secrets/turn_stats_coturn_password`、`secrets/synapse/turn_stats_password`、`secrets/synapse/turn_cli_password`）丢了没关系，下次运行时重新生成。
 
@@ -483,7 +494,7 @@ sudo bash install.sh --restore usir-backup-hs1.example.org-20261219T033000Z.tar.
 
 备份之后在后台做过的别的事也都没有了，治理日志里也看不到，要再做一次：暂停的账号又能发言，屏蔽的服务器又连得上，隔离和删除的文件又打得开，撤下的公告又出现，改过的数值又是原来的。
 
-恢复到另一台机器上的，每天自动备份的那一条（`/etc/cron.d/usir-backup`）不在备份里，要在新机器上再设一次，见“备份”。三天没有做新的备份，服务器会提醒（见“磁盘、备份和证书”）。
+设过每天自动备份的（`--backup-daily`），恢复以后接着每天做，在另一台机器上也一样。自己写的 `/etc/cron.d/usir-backup` 不在备份里，要在新机器上再写一次。三天没有做新的备份，服务器会提醒（见“磁盘、备份和证书”）。
 
 用虚拟机的快照让整台机器回到从前，上面六件事都没有做，这些问题就都会有。请用备份恢复。
 
@@ -558,7 +569,7 @@ Synapse 自己的 `macaroon_secret_key` 和 `form_secret` 也一起换掉，这�
 cd /opt/usir && docker compose down -v
 ```
 
-再删除 `/opt/usir` 和 `/usr/local/bin/usir-admin`。镜像还占着约 2 GB，这台机器上没有别的东西用 Docker 的话，用 `docker system prune -a` 清掉。删除前先用 `/opt/usir/bin/backup` 备份，把备份和备份的密钥存到别处；没有备份，删除后账号和社群都无法恢复。
+设过每天自动备份的，去掉它的定时器：`sudo systemctl disable --now usir-backup.timer && sudo rm /etc/systemd/system/usir-backup.*`。再删除 `/opt/usir` 和 `/usr/local/bin/usir-admin`。镜像还占着约 2 GB，这台机器上没有别的东西用 Docker 的话，用 `docker system prune -a` 清掉。删除前先用 `/opt/usir/bin/backup` 备份，把备份和备份的密钥存到别处；没有备份，删除后账号和社群都无法恢复。
 
 ## 官方服务器
 
@@ -740,4 +751,4 @@ sudo usir-admin upgrade --push-domain push.example.org \
 - 推送网关的真实测试。脚本能装它（见“推送网关”），用编造的苹果密钥和一个假的推送服务测过；苹果的通道要等苹果开发者账号到位，用真机再测；谷歌那一路是网页推送（ADR 0027），也要用真机测。
 - 经 TLS 连中继。中继的 443 端口不带 TLS，内容本来就是端到端加密的；有的防火墙会查 443 端口上是不是 TLS，过不去的话要加上，等“从中国大陆连接”那项验证的结果。
 - 没有试过的环境：中国大陆的服务器。
-- 定时备份和把备份复制到别处：`bin/backup` 不自己定时，也不往别处复制，由运营者安排（见“备份”）。
+- 把备份复制到别处：`bin/backup` 只写到这台机器上的目录，复制到另一台机器由运营者安排（见“备份”）。

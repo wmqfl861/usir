@@ -14,12 +14,14 @@ MODULES = Path(__file__).resolve().parents[2]
 DEPLOY = MODULES.parent / "deploy"
 ROOT = MODULES.parents[1]
 BASH = shutil.which("bash")
-#: What load_update_settings, load_admin_from, load_official_settings, load_push_settings,
-#: load_directory_settings and load_site_settings of install.sh leave when none of their
-#: options is given.
+#: What load_update_settings, load_backup_settings, load_admin_from, load_official_settings,
+#: load_push_settings, load_directory_settings and load_site_settings of install.sh leave when
+#: none of their options is given.
 NO_OFFICIAL_SETTINGS = {
     "OPERATOR_EMAIL": "",
     "UPDATE_CHECK": "yes",
+    "BACKUP_DAILY": "",
+    "BACKUP_KEEP": "",
     "DELAYED_EVENTS": "",
     "ADMIN_FROM": "",
     "GOOGLE_CLIENT_IDS": "",
@@ -89,6 +91,8 @@ CONSTANTS = {
         "DEFAULT_PUSH_APP_ID",
         "DEFAULT_PUSH_ENDPOINTS",
         "DIRECTORY_BUILD_MB",
+        "UNITS",
+        "BACKUP_CRON",
         "DEFAULT_HOME",
         "RELEASE_KEYS",
         "RELEASE_CTX",
@@ -175,6 +179,7 @@ SETTINGS = (
     "plain",
     "email_address",
     "load_update_settings",
+    "load_backup_settings",
     "valid_ipv4",
     "ip_range",
     "load_admin_from",
@@ -262,10 +267,10 @@ def configure(
         "install.sh",
         SETTINGS,
         f"{_OTHER_SETTINGS}\nSMTP_HOST='{smtp_host}' root='{source}'\nparse_args {quoted}\n"
-        "load_update_settings\nload_admin_from\nload_official_settings\nload_push_settings\n"
-        "load_directory_settings\nload_site_settings\nensure_secrets\nbuild_directory_image\n"
-        "build_site_image\nwrite_server_yaml\nwrite_push_config\nwrite_directory_config\n"
-        "write_site_config\nwrite_env\n"
+        "load_update_settings\nload_backup_settings\nload_admin_from\nload_official_settings\n"
+        "load_push_settings\nload_directory_settings\nload_site_settings\nensure_secrets\n"
+        "build_directory_image\nbuild_site_image\nwrite_server_yaml\nwrite_push_config\n"
+        "write_directory_config\nwrite_site_config\nwrite_env\n"
         'if [ -n "$PUSH_DOMAIN" ]; then push_summary; fi',
         env={"HOME_DIR": str(home), "ROOT_CERTIFICATES": roots},
     )
