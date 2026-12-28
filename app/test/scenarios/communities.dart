@@ -233,20 +233,8 @@ Future<void> findCommunityPicture(
   required Color color,
 }) async {
   await _tap(tester, 'tab.communities');
-  // Without a picture there is only a letter.
-  final shown = find.descendant(
-    of: find.widgetWithText(CommunityRow, name),
-    matching: find.byType(RawImage),
-  );
-  await pumpUntilFound(tester, shown);
-  final picture = tester.widget<RawImage>(shown).image!.clone();
-  final data = (await tester.runAsync(() => PictureData.ofImage(picture)))!;
-  final Size(:width, :height) = data.size;
-  expect(
-    data.at(width ~/ 2, height ~/ 2),
-    // The core library writes the picture anew, as a JPEG file.
-    isSameColorAs(color, threshold: 0.03),
-  );
+  final row = find.widgetWithText(CommunityRow, name);
+  await seePicture(tester, on: row, color: color);
 }
 
 /// Uploads the file [name], which the user chooses on their phone, to the

@@ -199,6 +199,7 @@ void main() {
       ),
       () => settings.markAnnouncementRead(announcementId: 'x', updatedAtMs: 1),
       () => settings.setName(name: 'x'),
+      () => settings.setAvatar(path: 'x'),
       () => core.picture(uri: 'mxc://$_server/a', size: 64),
     ]) {
       await expectLater(
@@ -226,7 +227,6 @@ void main() {
   test('the other functions fail as the caller can catch', () async {
     final settings = core.settings();
     for (final call in <Future<Object?> Function()>[
-      () async => settings.setAvatar(path: 'x'),
       settings.storageUse,
       () => settings.clearFiles(
         conversationIds: ['x'],

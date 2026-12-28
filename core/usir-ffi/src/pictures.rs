@@ -1,17 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! The small pictures that the app shows in its pages and lists. Those that
-//! are not on this phone [`Media`] brings.
+//! are not on this phone [`Media`] brings. Also what is wrong with those that
+//! the user gives an account or a community.
 
 use std::future::ready;
 
 use futures::{FutureExt, StreamExt};
 use tokio::sync::watch;
 use usir_core::online::{Connection, Modules, Present};
+use usir_media::codes::EMPTY;
 use usir_media::{Media, here};
 use usir_types::archive::Archive;
+use usir_types::error::codes::INVALID_INPUT;
 use usir_types::media::MediaUri;
-use usir_types::{ConversationId, MessageId, UsirError};
+use usir_types::{ConversationId, ErrorKind, MessageId, UsirError};
 
 use crate::core::Core;
 
@@ -83,6 +86,15 @@ async fn brought(
             }
             answer => return answer,
         }
+    }
+}
+
+/// Gives what [`Media::upload_avatar`] fails with for a file that it cannot
+/// read as a picture the `code` that the app knows for that.
+pub(crate) fn unsupported(code: &'static str) -> impl FnOnce(UsirError) -> UsirError {
+    move |error| match &*error.code {
+        INVALID_INPUT | EMPTY => UsirError::new(ErrorKind::InvalidInput, code, error.message),
+        _ => error,
     }
 }
 

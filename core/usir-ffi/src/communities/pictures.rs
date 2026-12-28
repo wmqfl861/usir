@@ -6,12 +6,11 @@
 use std::path::Path;
 
 use usir_community::{Action, Picture};
-use usir_media::codes::EMPTY;
-use usir_types::error::codes::INVALID_INPUT;
 use usir_types::media::{InCommunity, MediaUse};
-use usir_types::{CommunityRef, ErrorKind, UsirError};
+use usir_types::{CommunityRef, UsirError};
 
 use crate::core::Core;
+use crate::pictures;
 
 /// The file is no picture, or of a kind that the core library does not read.
 const UNSUPPORTED: &str = "USIR_COMMUNITY_PICTURE_UNSUPPORTED";
@@ -35,10 +34,7 @@ pub(crate) async fn upload(
         engine.await.check_allowed(&community.space_id, action)?;
         modules.media.upload_avatar(Path::new(path), &used_for).await
     });
-    let avatar = upload.await.map_err(|error| match &*error.code {
-        INVALID_INPUT | EMPTY => UsirError::new(ErrorKind::InvalidInput, UNSUPPORTED, error.message),
-        _ => error,
-    })?;
+    let avatar = upload.await.map_err(pictures::unsupported(UNSUPPORTED))?;
     Ok(Picture {
         uri: avatar.uri,
         claim_id: avatar.claim_id,

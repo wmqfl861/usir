@@ -122,13 +122,7 @@ void main() {
     const name = '周末爬山';
     const file = '下山路线.gpx';
     const green = Color(0xff3d7a4f);
-    final picture = (await tester.runAsync(
-      () => pictureFile(
-        60,
-        40,
-        (canvas) => canvas.drawColor(green, BlendMode.src),
-      ),
-    ))!;
+    final picture = await plainPicture(tester, green);
     final owner = MockUsirApp(phone: MockPhone.regular());
     final ownersPhone = FakeSystem(owner)..picture = picture;
     await _show(tester, owner, system: ownersPhone);

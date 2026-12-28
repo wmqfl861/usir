@@ -328,6 +328,16 @@ impl UsirError {
         self.code == codes::M_USER_SUSPENDED
     }
 
+    /// The server has deleted the file of a claim, or has given it up
+    /// (`USIR_MEDIA_CLAIM_EXPIRED`, `USIR_MEDIA_CLAIM_NOT_FOUND`).
+    pub fn is_file_gone(&self) -> bool {
+        let codes = [
+            error_codes::USIR_MEDIA_CLAIM_EXPIRED,
+            error_codes::USIR_MEDIA_CLAIM_NOT_FOUND,
+        ];
+        codes.contains(&&*self.code)
+    }
+
     /// Whether retrying the same request later can succeed.
     pub fn is_retryable(&self) -> bool {
         self.kind.is_retryable()

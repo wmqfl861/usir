@@ -57,6 +57,7 @@ use crate::api::auth::ServerInfo;
 use crate::api::task::TaskHandle;
 use crate::core::Core;
 use crate::frb_generated::StreamSink;
+use crate::settings;
 
 /// The settings of the account and of this phone.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -254,13 +255,18 @@ impl SettingsApi {
     }
 
     /// Sets the account's picture from the image file `path`, which the app
-    /// has cut to a square; `None` takes it away. The core library scales it
+    /// has cut to a square; `None` takes it away. Communities in which the
+    /// user has another picture keep that one. The core library scales it
     /// down and drops everything else that the file says, such as where it
-    /// was taken. `path` as in [`crate::api::backup`]. Fails with
-    /// `USIR_SETTINGS_PICTURE_UNSUPPORTED`.
+    /// was taken. `path` as in [`crate::api::backup`]; the app may delete the
+    /// file after this. Returns once the account's server has the picture,
+    /// and fails when it does not get there; from then on it is as with a
+    /// name ([`Self::set_name`]). Only when the server cannot be reached for a
+    /// day right after that, the picture that others see comes back, too.
+    /// Fails with `USIR_SETTINGS_PICTURE_UNSUPPORTED`, and with
+    /// `USIR_MEDIA_QUOTA_EXCEEDED` when the server has no room for it.
     pub async fn set_avatar(&self, path: Option<String>) -> Result<(), UsirError> {
-        let _ = path;
-        Err(self.not_yet())
+        settings::set_avatar(&self.core, path.as_deref()).await
     }
 
     /// The account's server: what this phone last heard of it first, then

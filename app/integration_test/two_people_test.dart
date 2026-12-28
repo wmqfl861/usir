@@ -69,13 +69,7 @@ void main() {
 
     // The owner gives it a picture, which the guest sees further down.
     const green = Color(0xff3d7a4f);
-    ownersFiles.picture = await tester.runAsync(
-      () => pictureFile(
-        600,
-        400,
-        (canvas) => canvas.drawColor(green, BlendMode.src),
-      ),
-    );
+    ownersFiles.picture = await plainPicture(tester, green);
     await _show(tester, owner, system: ownersFiles);
     await enterCommunity(tester, name: hiking, mode: JoinMode.open);
     await findMember(tester, nickname: '小本');

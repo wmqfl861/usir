@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! The picture of a community and that of a member in it, from a file on one
-//! phone to the phones on both servers. How long a server keeps them is
-//! tested where the community engine is.
+//! The picture of a community, that of a member in it and that of an account,
+//! from a file on one phone to the phones on both servers. How long a server
+//! keeps the first two is tested where the community engine is.
 
 use std::path::Path;
 
+use futures::StreamExt;
 use usir_community::{Change, Effect, Role};
 use usir_media::here;
 use usir_media::picture::{Kind, Picture};
@@ -122,5 +123,52 @@ fn pictures_get_to_the_other_server() {
             file.uri == ours.uri && file.event_id.is_some()
         };
         eventually("the server does not keep the picture", are_kept).await;
+    });
+}
+
+/// Everybody sees the picture of an account wherever they meet it. The server
+/// keeps its file until the account shows another one, or none.
+#[test]
+fn the_picture_of_an_account_gets_to_the_other_server() {
+    usir_testkit::block_on(async {
+        let first = Arc::new(SynapseHarness::new().await);
+        let second = Arc::new(SynapseHarness::with(DevServer::second_from_env()).await);
+        let (alices, bobs) = (Phone::new(&first), Phone::new(&second));
+        let (alice, bob) = tokio::join!(
+            App::of_new_account(&alices, &first),
+            App::of_new_account(&bobs, &second)
+        );
+        let community = &alice.create_community(JoinMode::Open).await;
+        alice.has_community(community, Role::Owner).await;
+        bob.join(community).await;
+        bob.has_community(community, Role::Member).await;
+
+        let dir = tempfile::tempdir().unwrap();
+        let chosen = dir.path().join("chosen");
+        let login = alice.account.state().login.unwrap();
+        for (width, height) in [(1200, 900), (900, 900)] {
+            std::fs::write(&chosen, noise(width, height)).unwrap();
+            alice.online.set_avatar(Some(&chosen)).await.unwrap();
+            let own = alice.online.own_profile().next().await.unwrap().unwrap();
+            let uri = MediaUri::parse(&own.avatar.unwrap()).unwrap();
+            for app in [&alice, &bob] {
+                let shows = async || app.pictures(community).await == [uri.as_str()];
+                eventually("a phone does not show the picture", shows).await;
+                let expected = Picture {
+                    kind: Kind::Jpeg,
+                    width: 512,
+                    height: 512 * height / width,
+                };
+                assert_eq!(Picture::of(&app.gets(&uri).await), Some(expected));
+            }
+            let size = alice.gets(&uri).await.len() as u64;
+            let keeps_it_alone = async || login.server.media_usage(None).await.unwrap().account.used == size;
+            eventually("the server does not keep this one alone", keeps_it_alone).await;
+        }
+        alice.online.set_avatar(None).await.unwrap();
+        let shows_none = async || bob.pictures(community).await.is_empty();
+        eventually("the picture stays", shows_none).await;
+        let keeps_none = async || login.server.media_usage(None).await.unwrap().account.used == 0;
+        eventually("the server keeps the file", keeps_none).await;
     });
 }
