@@ -12,7 +12,8 @@ servers held, which hs1 and hs2 each check against their own copy and find to be
 one that went through a relay, for which there is only the word of the owner's phone. The
 guest reports two communities of the owner. hs2 has those reports first, and hs1 gets them
 from there. One is encrypted, and a picture in it goes with the report, which both servers
-find to be as it was sent. The other is in the directory, which gets the report as well.
+find to be as it was sent: either operator opens it and gets the very files that the owner's
+phone encrypted. The other is in the directory, which gets the report as well.
 None of those who get a report from another server is told who reported.
 
 Looks only at reports that came in since the app's test began, in seconds since 1970.
@@ -20,11 +21,24 @@ Uses only the standard library and restarts nothing. The admin sessions come fro
 login links; neither is printed, nor is what the messages say.
 """
 
+import base64
+import hashlib
 import json
 import sys
 from functools import partial
 
-from devenv import ADMIN, HS1, HS2, Results, admin_session, handed_to, in_directory_queue, need, req
+from devenv import (
+    ADMIN,
+    HS1,
+    HS2,
+    Results,
+    admin_session,
+    handed_to,
+    in_directory_queue,
+    look_kept,
+    need,
+    req,
+)
 
 ONE, TWO = "hs1.usir.test", "hs2.usir.test"
 # What the two write and choose in app/integration_test/two_people_test.dart.
@@ -84,6 +98,31 @@ def read(base, report):
     return {item["type"]: item.get("content", {}).get("body") for item in res["evidence"]}
 
 
+def picture_in(base, report):
+    """What the operator gets on opening the one message of a report, which has a picture:
+    for the picture and the small version of it whether the server hands out what the
+    message names, a file with this hash, and that it kept a copy for this report. The page
+    of the console opens the file with the key that the message has for it."""
+    number = report["report_id"]
+    _, res = admin(base, "POST", f"/reports/{number}/decrypt")
+    content = next((item.get("content", {}) for item in res.get("evidence", [])), {})
+    got = {}
+    for name, file in (
+        ("picture", content.get("file")),
+        ("small", content.get("info", {}).get("thumbnail_file")),
+    ):
+        if file is not None:
+            answer, kept_for = look_kept(base, cookies[base], file["url"], report_id=number)
+            got[name] = isinstance(answer, bytes) and hash_of(answer) == file["hashes"]["sha256"]
+            got[f"{name} kept"] = kept_for == number
+    return got
+
+
+def hash_of(content):
+    """As messages write it: Base64 without the padding."""
+    return base64.b64encode(hashlib.sha256(content).digest()).decode().rstrip("=")
+
+
 def names_nobody(report, copy):
     """Whether a copy is there and leaves out who reported: the name of the account, also
     where it stands without the server."""
@@ -124,7 +163,7 @@ check("hs2's operator can read both", read(HS2, copy) == {"megolm": HELD, "direc
 
 # The picture in the encrypted community.
 check(
-    "hs2's operator has the report of the guest, about a community of hs1 that is nowhere",
+    "hs2's operator has the report of the guest, about a community that is not in the directory",
     picture["reporter"].endswith(f":{TWO}")
     and picture["target"]["community"]["server_name"] == ONE
     and picture["listed"] is False,
@@ -135,6 +174,9 @@ check(
     checks_of(picture) == [("megolm", "verified", TWO)],
     checks_of(picture),
 )
+both_files = {"picture": True, "picture kept": True, "small": True, "small kept": True}
+got = picture_in(HS2, picture)
+check("hs2's operator gets the picture and its small version", got == both_files, got)
 copy = handed_to(HS1, cookies[HS1], picture["report_id"]) or {}
 check(
     "hs1's operator has it too, and is not told who reported",
@@ -142,10 +184,12 @@ check(
     copy.get("reason"),
 )
 check(
-    "hs1 looked at its own copy of the picture",
+    "hs1 looked at its own copy of the message",
     checks_of(copy) == [("megolm", "verified", ONE)],
     checks_of(copy),
 )
+got = picture_in(HS1, copy) if copy else {}
+check("hs1's operator gets the picture and its small version", got == both_files, got)
 
 # The community in the directory.
 check(

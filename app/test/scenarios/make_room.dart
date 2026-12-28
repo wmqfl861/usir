@@ -10,9 +10,12 @@ import 'package:usir_app/design/design.dart';
 import '../support/core_harness.dart';
 
 /// Clears the pictures of people and communities that the phone keeps, and the
-/// files of [community], the only one that has any here: from the tabs on, to
-/// which it goes back.
-Future<void> makeRoom(WidgetTester tester, {required String community}) async {
+/// pictures and files of [communities], each in one of its channels. Nowhere
+/// else are there any. Begins and ends on the tabs.
+Future<void> makeRoom(
+  WidgetTester tester, {
+  required List<String> communities,
+}) async {
   Future<void> tap(String key) => tapWhenFound(tester, find.byKey(Key(key)));
 
   await tap('tab.me');
@@ -21,9 +24,11 @@ Future<void> makeRoom(WidgetTester tester, {required String community}) async {
   await tap('storage.clearCache');
   await pumpUntilFound(tester, find.text('缓存清掉了'));
 
-  await tapWhenFound(tester, find.widgetWithText(SectionRow, community));
-  await tap('clear.go');
-  await tap('dialog.confirm');
+  for (final community in communities) {
+    await tapWhenFound(tester, find.widgetWithText(SectionRow, community));
+    await tap('clear.go');
+    await tap('dialog.confirm');
+  }
   // The page counts again.
   await pumpUntilFound(tester, find.text('哪个聊天里都没有图片、视频和文件。'));
   await tapWhenFound(tester, find.byType(BackButton));

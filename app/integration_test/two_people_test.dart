@@ -3,14 +3,15 @@
 // Two people with accounts on two servers of the development environment
 // (tools/dev/env.sh up), each with the app on a real core library of their
 // own, meet in communities, see the picture of one, write to each other in the
-// channels, share a picture and a file there, come to a private chat, write to
-// each other there, too, and report something to the operators: the same
-// scenarios as in
+// channels, share a picture and a file there, make room on the phone, come to a
+// private chat, write to each other there, too, and report something to the
+// operators: the same scenarios as in
 // test/features/communities/scenario_test.dart,
 // test/features/messages/scenario_test.dart and
 // test/features/reports/scenario_test.dart. One of them reads the chat in a
 // backup file, brings everything back with it, and writes down the contacts
-// and communities, as in test/shell/usir_shell_test.dart.
+// and communities, as in test/shell/usir_shell_test.dart, which also makes
+// room.
 //
 // tests/e2e/wp8/ runs it, on this machine with the core library built for it
 // and on the Android emulator with the one in the package: both share the
@@ -35,6 +36,7 @@ import 'package:usir_app/shell/usir_shell.dart';
 import '../test/scenarios/back_up.dart';
 import '../test/scenarios/communities.dart';
 import '../test/scenarios/email_sign_up.dart';
+import '../test/scenarios/make_room.dart';
 import '../test/scenarios/messages.dart';
 import '../test/scenarios/private_chats.dart';
 import '../test/scenarios/reports.dart';
@@ -156,11 +158,28 @@ void main() {
     await enterCommunity(tester, name: family, mode: JoinMode.invite);
     await findPicture(tester, from: nameless, color: blue);
     await keepPicture(tester);
-    final photo = await tester.runAsync(
-      () => PictureData.of(guestsFiles.photo!),
-    );
+    final original = guestsFiles.photo!;
+    final photo = await tester.runAsync(() => PictureData.of(original));
     expect(photo!.size, const Size(1200, 900));
     expect(photo.at(600, 450), isSameColorAs(blue, threshold: 0.03));
+
+    // All of that takes up space on the guest's phone. Once cleared there, it
+    // comes from the servers again.
+    guestsFiles
+      ..photo = null
+      ..keepText('空的.txt', '');
+    await _show(tester, guest, system: guestsFiles);
+    await makeRoom(tester, communities: [reading, family]);
+    await findCommunityPicture(tester, name: hiking, color: green);
+    await enterCommunity(tester, name: reading, mode: JoinMode.approval);
+    await keepGroupFile(tester, name: list);
+    expect(guestsFiles.keptText, books);
+    await _show(tester, guest, system: guestsFiles);
+    await enterCommunity(tester, name: family, mode: JoinMode.invite);
+    await findPicture(tester, from: nameless, color: blue);
+    await keepPicture(tester);
+    expect(guestsFiles.photo, original);
+
     await forwardPicture(tester, community: hiking, channel: 'general');
     await reportCommunity(
       tester,
