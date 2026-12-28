@@ -206,6 +206,7 @@ def test_gradle_asks_the_mirror_of_maven_central_first() -> None:
                 assert "cp tools/ci/maven-mirror.init.gradle ~/.gradle/init.d/" in steps[i + 1]["run"]
                 found.append((path.name, name))
     assert found == [
+        ("advisories.yml", "packages"),
         ("e2e-nightly.yml", "app"),
         ("e2e-nightly.yml", "android-7"),
         ("licenses.yml", "app"),
@@ -437,10 +438,14 @@ def test_the_daily_advisory_check_covers_every_cargo_deny_configuration() -> Non
 
 
 @pytest.mark.parametrize(
-    ("job", "tool"),
-    [("servers", "upstreams.py check"), ("servers", "rebuilt_images.py"), ("packages", "advisories.py check")],
+    ("job", "tool", "more"),
+    [
+        ("servers", "upstreams.py check", ""),
+        ("servers", "rebuilt_images.py", ""),
+        ("packages", "advisories.py check", " --gradle /tmp/runner/store.txt"),
+    ],
 )
-def test_the_daily_checks_open_issues_only_on_main(job: str, tool: str, tmp_path: Path) -> None:
+def test_the_daily_checks_open_issues_only_on_main(job: str, tool: str, more: str, tmp_path: Path) -> None:
     jobs = yaml.safe_load((WORKFLOWS / "advisories.yml").read_text(encoding="utf-8"))["jobs"]
     step = next(step for step in jobs[job]["steps"] if f"tools/ci/{tool} " in step.get("run", ""))
     python = tmp_path / "python3"
@@ -449,11 +454,12 @@ def test_the_daily_checks_open_issues_only_on_main(job: str, tool: str, tmp_path
 
     def run(ref: str) -> str:
         env = {"PATH": f"{tmp_path}:/usr/bin:/bin", "GITHUB_REPOSITORY": "o/r", "GITHUB_REF": ref}
+        env["RUNNER_TEMP"] = "/tmp/runner"
         command = ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", step["run"]]
         return subprocess.run(command, env=env, check=True, capture_output=True, text=True).stdout.strip()
 
-    assert run("refs/heads/main") == f"tools/ci/{tool} --repo o/r --create"
-    assert run("refs/heads/claude/wp0-trial") == f"tools/ci/{tool} --repo o/r"
+    assert run("refs/heads/main") == f"tools/ci/{tool} --repo o/r{more} --create"
+    assert run("refs/heads/claude/wp0-trial") == f"tools/ci/{tool} --repo o/r{more}"
     assert jobs[job]["permissions"] == {"contents": "read", "issues": "write"}
     assert set(jobs["report"]["needs"]) == set(jobs) - {"report"}
     assert f"needs.{job}.result != 'success'" in jobs["report"]["if"]

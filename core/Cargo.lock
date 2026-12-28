@@ -4985,9 +4985,6 @@ dependencies = [
 [[package]]
 name = "usir-cli"
 version = "0.0.0"
-dependencies = [
- "usir-types",
-]
 
 [[package]]
 name = "usir-community"
