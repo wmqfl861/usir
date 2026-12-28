@@ -378,8 +378,16 @@ impl Core {
             _ => None,
         };
         let Some(ours) = chat.registration.clone() else {
+            let (peer, room) = (chat.peer.clone(), chat.room_id.clone());
+            // Once the user has confirmed the peer, this phone writes one.
+            if chat.record_unread
+                && let Some(chat) = self.chats.get_mut(id)
+            {
+                chat.record_unread = false;
+                self.unsaved.insert(Kept::Chat(id.clone()));
+            }
             if let Some(record) = record
-                && (*record.peer() == chat.peer || self.is_own_room(&chat.room_id).await)
+                && (*record.peer() == peer || self.is_own_room(&room).await)
             {
                 let registration = Some(record.registration());
                 self.take_peer(id, record.peer().clone(), registration).await;
