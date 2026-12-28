@@ -955,6 +955,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   MemberEntry dco_decode_box_autoadd_member_entry(dynamic raw);
 
   @protected
+  MessageDeletion dco_decode_box_autoadd_message_deletion(dynamic raw);
+
+  @protected
   MessagePath dco_decode_box_autoadd_message_path(dynamic raw);
 
   @protected
@@ -1511,6 +1514,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   MessageContent dco_decode_message_content(dynamic raw);
 
   @protected
+  MessageDeletion dco_decode_message_deletion(dynamic raw);
+
+  @protected
   MessagePath dco_decode_message_path(dynamic raw);
 
   @protected
@@ -1683,6 +1689,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   LoginIdentity? dco_decode_opt_box_autoadd_login_identity(dynamic raw);
+
+  @protected
+  MessageDeletion? dco_decode_opt_box_autoadd_message_deletion(dynamic raw);
 
   @protected
   MessagePath? dco_decode_opt_box_autoadd_message_path(dynamic raw);
@@ -2823,6 +2832,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   MemberEntry sse_decode_box_autoadd_member_entry(SseDeserializer deserializer);
 
   @protected
+  MessageDeletion sse_decode_box_autoadd_message_deletion(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   MessagePath sse_decode_box_autoadd_message_path(SseDeserializer deserializer);
 
   @protected
@@ -3495,6 +3509,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   MessageContent sse_decode_message_content(SseDeserializer deserializer);
 
   @protected
+  MessageDeletion sse_decode_message_deletion(SseDeserializer deserializer);
+
+  @protected
   MessagePath sse_decode_message_path(SseDeserializer deserializer);
 
   @protected
@@ -3703,6 +3720,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   LoginIdentity? sse_decode_opt_box_autoadd_login_identity(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  MessageDeletion? sse_decode_opt_box_autoadd_message_deletion(
     SseDeserializer deserializer,
   );
 
@@ -5089,6 +5111,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_message_deletion(
+    MessageDeletion self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_message_path(
     MessagePath self,
     SseSerializer serializer,
@@ -5977,6 +6005,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_message_deletion(
+    MessageDeletion self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_message_path(MessagePath self, SseSerializer serializer);
 
   @protected
@@ -6239,6 +6273,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_box_autoadd_login_identity(
     LoginIdentity? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_message_deletion(
+    MessageDeletion? self,
     SseSerializer serializer,
   );
 

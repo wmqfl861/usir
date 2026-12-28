@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! What the server says of the account itself, and of its communities that
-//! are being closed.
+//! What the server says of the account itself, of its communities that are
+//! being closed, and of its messages that the operator deleted.
 
 use usir_types::server_api::standing::MAX_OPERATOR_MESSAGE;
-use usir_types::server_api::{Closing, Suspension};
-use usir_types::{ReportReason, RoomId};
+use usir_types::server_api::{Closing, Deletion, Suspension};
+use usir_types::{EventId, ReportReason, RoomId};
 
 use super::*;
 
@@ -202,6 +202,87 @@ async fn a_server_may_have_nothing_to_say_about_a_closing() {
     for id in ["", "!", "..", "books", "!a b", "!a?b", "!a#b"] {
         let refused = server.api(Some("s3cret")).closing(&RoomId::new(id)).await;
         assert_eq!(refused.unwrap_err().kind, ErrorKind::InvalidInput, "{id:?}");
+    }
+    assert_eq!(server.received().len(), 0);
+}
+
+/// Asks why the operator deleted a message of the account.
+async fn why_deleted(reply: Reply) -> Result<Option<Deletion>> {
+    let server = TestServer::always(reply).await;
+    let (room, event) = (RoomId::new("!a/../b:example.org"), EventId::new("$c/../d"));
+    let deletion = server.api(Some("s3cret")).deletion(&room, &event).await;
+    assert_eq!(
+        server.lines(),
+        ["GET /_usir/client/v1/messages/!a%2F..%2Fb:example.org/$c%2F..%2Fd/deletion"]
+    );
+    assert_eq!(server.received()[0].authorization.as_deref(), Some("Bearer s3cret"));
+    deletion
+}
+
+#[tokio::test]
+async fn the_server_says_why_a_message_was_deleted() {
+    let answer = |deletion: Value| reply(200, json!({ "v": 1, "deletion": deletion }));
+    let said = json!({
+        "deleted_ts": SINCE,
+        "reason": "spam",
+        "message": "同一条广告\r\n发了三遍\u{202e}",
+        "of_a_later_version": true,
+    });
+    let full = Deletion {
+        at: Timestamp::from_millis(SINCE),
+        reason: Some(ReportReason::Spam),
+        message: Some("同一条广告\n发了三遍".to_owned()),
+    };
+    assert_eq!(why_deleted(answer(said)).await, Ok(Some(full.clone())));
+
+    let nothing_told = Deletion {
+        reason: None,
+        message: None,
+        ..full.clone()
+    };
+    let bare = json!({ "deleted_ts": SINCE });
+    assert_eq!(why_deleted(answer(bare)).await, Ok(Some(nothing_told)));
+
+    let newer = json!({ "deleted_ts": SINCE, "reason": "gambling", "message": " \n" });
+    let other = Deletion {
+        reason: Some(ReportReason::Other),
+        message: None,
+        ..full
+    };
+    assert_eq!(why_deleted(answer(newer)).await, Ok(Some(other)));
+
+    for odd in [json!({}), json!({ "reason": "spam" }), json!(true), json!(null)] {
+        assert_eq!(failure(why_deleted(answer(odd.clone())).await), unwell(), "{odd}");
+    }
+}
+
+/// That the operator deleted it, the app has from the channel.
+#[tokio::test]
+async fn a_server_may_have_nothing_to_say_about_a_deletion() {
+    for nothing in ["M_NOT_FOUND", "M_UNRECOGNIZED"] {
+        assert_eq!(why_deleted(refusal(404, nothing)).await, Ok(None));
+    }
+    assert_eq!(
+        failure(why_deleted(reply(404, "words of the server")).await),
+        (ErrorKind::NotFound, M_UNKNOWN.to_owned())
+    );
+    assert_eq!(failure(why_deleted(reply(502, "")).await), unwell());
+
+    let server = TestServer::always(reply(200, json!({}))).await;
+    let (room, event) = (RoomId::new("!a:example.org"), EventId::new("$b"));
+    let nobody = server.api(None).deletion(&room, &event).await;
+    assert_eq!(nobody, Err(UsirError::no_session()));
+    let api = server.api(Some("s3cret"));
+    for (room, event) in [
+        ("a", "$b"),
+        ("!a?b", "$b"),
+        ("!a", ""),
+        ("!a", "$"),
+        ("!a", ".."),
+        ("!a", "$b#c"),
+    ] {
+        let refused = api.deletion(&RoomId::new(room), &EventId::new(event)).await;
+        assert_eq!(refused.unwrap_err().kind, ErrorKind::InvalidInput, "{room:?} {event:?}");
     }
     assert_eq!(server.received().len(), 0);
 }

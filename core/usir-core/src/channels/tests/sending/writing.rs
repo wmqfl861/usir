@@ -374,6 +374,27 @@ async fn a_message_can_be_deleted_before_its_sender_hears_of_it() {
     assert_eq!(community.has(&bob).await, ["really?"; 2]);
 }
 
+/// The phone keeps an encrypted one, where it was before it was deleted.
+#[tokio::test]
+async fn an_encrypted_message_can_be_deleted_before_its_sender_hears_of_it() {
+    let community = Community::new(true).await;
+    let (alice, bob) = (community.member("alice").await, community.member("bob").await);
+    let one = alice.writes("one").await;
+    assert_eq!(alice.sends_out().await, []);
+    let before = alice.message(&one).await;
+    let event = before.event_id.clone().unwrap();
+    community.clock.advance(SECOND);
+    community.service.redact(&community.room, &event).await.unwrap();
+    bob.says("really?").await;
+    for _ in 0..2 {
+        alice.sync().await;
+        assert_eq!(alice.shows().await, ["one, deleted", "really?"]);
+    }
+    let now = alice.message(&one).await;
+    assert!(!now.marks().unplaced);
+    assert_eq!(now.sent_at(), before.sent_at());
+}
+
 #[tokio::test]
 async fn nobody_writes_into_a_channel_they_have_left() {
     for leaves_community in [false, true] {

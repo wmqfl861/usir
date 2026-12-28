@@ -709,6 +709,78 @@
   "@communitiesClosingOutside": {
     "description": "After communitiesClosingText, for somebody who wants to join."
   },
+  "communitiesDeletionTitle": "为什么被删除",
+  "@communitiesDeletionTitle": {
+    "description": "Title of the page that says why the operator of a community's server deleted what the user sent there, a message or a group file."
+  },
+  "communitiesDeletionBy": "服务器的运营者删除了你发的内容",
+  "@communitiesDeletionBy": {
+    "description": "On that page, title of the note at its beginning."
+  },
+  "communitiesDeletionGone": "你 {time} 在这个社群里发的那一条，被 {server} 的运营者删除了，恢复不了。",
+  "@communitiesDeletionGone": {
+    "description": "Below communitiesDeletionBy: when the user sent it, a date and a time, and the community's server.",
+    "placeholders": {
+      "time": {
+        "type": "String",
+        "example": "2026年7月2日 14:30"
+      },
+      "server": {
+        "type": "String",
+        "example": "usir.example"
+      }
+    }
+  },
+  "communitiesDeletionKept": "你 {time} 发的这一条，被 {server} 的运营者从服务器上删除了，恢复不了。已经收到它的手机上还留着。",
+  "@communitiesDeletionKept": {
+    "description": "In place of communitiesDeletionGone when it was encrypted.",
+    "placeholders": {
+      "time": {
+        "type": "String",
+        "example": "2026年7月2日 14:30"
+      },
+      "server": {
+        "type": "String",
+        "example": "usir.example"
+      }
+    }
+  },
+  "communitiesDeletionAt": "删除的时间",
+  "@communitiesDeletionAt": {
+    "description": "On that page, the title of when the operator deleted it."
+  },
+  "communitiesDeletionUnknown": "问不到理由。可以去问 {server} 的运营者。",
+  "@communitiesDeletionUnknown": {
+    "description": "On that page, in place of the reason: the server of the user's account does not know it, for example because the community is on another server, whose name this gives.",
+    "placeholders": {
+      "server": {
+        "type": "String",
+        "example": "usir.example"
+      }
+    }
+  },
+  "communitiesDeletionAppeal": "可以申诉",
+  "@communitiesDeletionAppeal": {
+    "description": "On that page, title of the note about appealing."
+  },
+  "communitiesDeletionAppealOfficial": "觉得删错了，可以写信来申诉。删掉的恢复不了；申诉成立的，你可以再发一次。地址和要写的内容都在官网上。",
+  "@communitiesDeletionAppealOfficial": {
+    "description": "How the user appeals when the community is on the official server."
+  },
+  "communitiesDeletionAppealOwn": "觉得删错了，可以去找 {server} 的运营者，那台服务器不是我们运营的。删掉的恢复不了；运营者同意的，你可以再发一次。",
+  "@communitiesDeletionAppealOwn": {
+    "description": "How the user appeals when the community is on a self-hosted server.",
+    "placeholders": {
+      "server": {
+        "type": "String",
+        "example": "usir.example"
+      }
+    }
+  },
+  "communitiesDeletionAppealHow": "看理由和申诉的办法",
+  "@communitiesDeletionAppealHow": {
+    "description": "Button below communitiesDeletionAppealOfficial: opens the page about reasons and appeals on the website."
+  },
   "communitiesServerDownText": "别的服务器上的成员之间还能聊天。加入、邀请和改设置，要等它恢复。",
   "@communitiesServerDownText": {
     "description": "Explains communitiesServerDown."
@@ -914,6 +986,18 @@
   "communitiesFilesOldBackup": "来自更换密钥之前的备份，核实不了是谁上传的",
   "@communitiesFilesOldBackup": {
     "description": "On a group file that came with an old backup file."
+  },
+  "communitiesFilesDeletedByOperator": "服务器的运营者已经把它从服务器上删除了",
+  "@communitiesFilesDeletedByOperator": {
+    "description": "Below an encrypted group file that the operator of the community's server deleted there. Phones that have it keep it."
+  },
+  "communitiesFilesDeletedOwn": "服务器的运营者删除了你的一个文件",
+  "@communitiesFilesDeletedOwn": {
+    "description": "In place of the name of a group file of the user that the operator of the community's server deleted."
+  },
+  "communitiesFilesWhy": "看为什么",
+  "@communitiesFilesWhy": {
+    "description": "What the user can do with such a file: open the page that says why the operator deleted it."
   },
   "communitiesFilesKeyMissing": "这个文件的密钥还没有到，到了会自动显示",
   "@communitiesFilesKeyMissing": {

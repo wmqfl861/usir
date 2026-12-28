@@ -212,6 +212,18 @@
   "@conversationDeletedByOperator": {
     "description": "A line in place of a message."
   },
+  "conversationDeletedOwnByOperator": "服务器运营者删除了你的一条消息，点这里看为什么",
+  "@conversationDeletedOwnByOperator": {
+    "description": "In place of a message of the user in a channel that the operator of the community's server deleted. A tap opens the page that says why."
+  },
+  "conversationDeletedStillHere": "服务器运营者删除了这条消息，这部手机上还留着",
+  "@conversationDeletedStillHere": {
+    "description": "Below an encrypted message that the operator of the community's server deleted there. Phones that have it keep it."
+  },
+  "conversationWhyDeleted": "看为什么",
+  "@conversationWhyDeleted": {
+    "description": "Button below conversationDeletedStillHere, for a message of the user: opens the page that says why the operator deleted it."
+  },
   "conversationKeyMissing": "这条消息的密钥还没有到，到了会自动显示",
   "@conversationKeyMissing": {
     "description": "In place of a message that this phone cannot read yet."

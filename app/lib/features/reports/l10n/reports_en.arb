@@ -153,5 +153,8 @@
   "reportsMarkOpen": "Mark as not dealt with",
   "reportsMarkText": "The owner and every admin get a copy of their own. The mark is only on this phone; nobody else sees it.",
   "reportsGone": "This report is no longer here",
-  "reportsGoneText": "Reports stay on this phone for 30 days."
+  "reportsGoneText": "Reports stay on this phone for 30 days.",
+  "reportsWhyAsking": "Asking the server why",
+  "reportsWhyReason": "Reason",
+  "reportsWhyNone": "The operator gave none. You can ask them."
 }

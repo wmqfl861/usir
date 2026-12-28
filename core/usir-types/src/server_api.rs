@@ -9,8 +9,9 @@
 //! verification, and the relay; those about communities, how much their
 //! files take, the directory and other servers ([`communities`]); the
 //! reports to the operators ([`reports`]); and why the operator has
-//! suspended the account or is closing one of its communities
-//! ([`standing`]). Declaring files follows with the module that needs it.
+//! suspended the account, is closing one of its communities or deleted one of
+//! its messages ([`standing`]). Declaring files follows with the module that
+//! needs it.
 //! The real implementation is `usir_core::server`, the fake
 //! `usir_testkit::server_api`.
 //!
@@ -67,7 +68,7 @@ pub use communities::{
 pub use reports::{
     DirectMessage, Evidence, EvidenceResult, NewReport, OperatorKind, ReportOperator, ReportReceipt, ReportTarget,
 };
-pub use standing::{Closing, Suspension};
+pub use standing::{Closing, Deletion, Suspension};
 
 /// Client codes of [`Servers`], never sent by a server.
 pub mod codes {
@@ -570,6 +571,17 @@ pub trait ServerApi: Send + Sync {
     async fn closing(&self, space_id: &RoomId) -> Result<Option<Closing>> {
         let _ = space_id;
         Err(UsirError::unsupported("closing"))
+    }
+
+    /// What the operator of this server tells the account about deleting its
+    /// message `event_id` in the channel `room_id`. `None` when no operator
+    /// deleted it, when somebody else sent it, and from a server that is too
+    /// old to tell. Only the server of the community knows: about a channel
+    /// of another one this one says nothing. Never says who reported the
+    /// message. A suspended account may ask as well. Needs a login.
+    async fn deletion(&self, room_id: &RoomId, event_id: &EventId) -> Result<Option<Deletion>> {
+        let _ = (room_id, event_id);
+        Err(UsirError::unsupported("deletion"))
     }
 }
 

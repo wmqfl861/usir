@@ -2,14 +2,15 @@
 
 // How people meet in a community, one step of one of them at a time: make it,
 // hand on its link or put it into the public directory, join or apply from
-// there, let somebody in, invite somebody, find out why the operator closes
-// it. Run against the mock core (test/) and on real servers
-// (integration_test/).
+// there, let somebody in, invite somebody, find out why the operator deletes a
+// message there or closes it. Run against the mock core (test/) and on real
+// servers (integration_test/).
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:usir_app/core_api/generated/api/community.dart';
 import 'package:usir_app/core_api/generated/api/reports.dart';
+import 'package:usir_app/features/communities/deletion_page.dart';
 import 'package:usir_app/features/community_admin/closing_page.dart';
 import 'package:usir_app/features/directory/card_row.dart';
 import 'package:usir_app/features/directory/categories.dart';
@@ -207,6 +208,22 @@ Future<void> findMember(WidgetTester tester, {required String nickname}) async {
   await _tap(tester, 'profile.members');
   await pumpUntilFound(tester, find.text(nickname));
   await _backToChannels(tester);
+}
+
+/// Reads why the operator of its server deleted the only message of the user in
+/// the channel that is open: for [reason], with the words [message]. Goes back
+/// to the channel.
+Future<void> readWhyDeleted(
+  WidgetTester tester, {
+  required ReportReason reason,
+  required String message,
+}) async {
+  await tapWhenFound(tester, find.text('服务器运营者删除了你的一条消息，点这里看为什么'));
+  await pumpUntilFound(tester, find.text(message));
+  final page = tester.element(find.byType(DeletionPage));
+  expect(find.text(reason.label(page)), findsOneWidget);
+  expect(find.text('可以申诉'), findsOneWidget);
+  await _back(tester);
 }
 
 /// Reads why the operator of its server is closing the community that is open,

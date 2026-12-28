@@ -597,4 +597,13 @@ class ReportsLocalizationsEn extends ReportsLocalizations {
 
   @override
   String get reportsGoneText => 'Reports stay on this phone for 30 days.';
+
+  @override
+  String get reportsWhyAsking => 'Asking the server why';
+
+  @override
+  String get reportsWhyReason => 'Reason';
+
+  @override
+  String get reportsWhyNone => 'The operator gave none. You can ask them.';
 }
