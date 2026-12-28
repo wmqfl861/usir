@@ -256,8 +256,14 @@ class MockUsirApp with MockOpaque implements UsirApp {
   /// Until this is done nothing rests.
   Future<void> Function() rest = () async {};
 
+  /// The same when the system does not wait any longer.
+  Future<void> Function() restNow = () async {};
+
   @override
   Future<void> restInBackground() => rest();
+
+  @override
+  Future<void> restAtOnce() => restNow();
 
   @override
   void setNetwork({required NetworkKind network}) => this.network = network;

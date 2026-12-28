@@ -316,7 +316,7 @@ async fn a_channel_can_turn_to_encryption_before_a_message_goes() {
         let missing: Vec<_> = errors.iter().map(|error| error.code.as_str()).collect();
         assert_eq!(missing, [codes::KEY_RULE_MISSING]);
     }
-    assert_eq!(alice.shows().await, ["one (waiting)"]);
+    assert_eq!(alice.shows().await, ["Encrypted", "one (waiting)"]);
 
     let space = community.space.clone();
     alice.rule = KeyRule::Community { space };
@@ -325,7 +325,7 @@ async fn a_channel_can_turn_to_encryption_before_a_message_goes() {
     assert_eq!(alice.sends_out().await, []);
     for phone in [&alice, &bob] {
         phone.sync().await;
-        assert_eq!(phone.shows().await, ["one"]);
+        assert_eq!(phone.shows().await, ["Encrypted", "one"]);
     }
     assert!(alice.number(&one).await.is_some(), "it went encrypted");
 }

@@ -60,6 +60,13 @@ process() {
     awk -v job="UIKitApplication:$app" 'index($3, job) == 1 && $1 > 0 { print $1 }'
 }
 
+# What the system has written of late about how long the app may live.
+fate() {
+  xcrun simctl spawn "$simulator" log show --last 2m --style compact \
+    --predicate "process == 'runningboardd' AND eventMessage CONTAINS '$app'" |
+    grep -i -E 'terminat|timeout|timed-out|permitted|expir' | tail -n 20 || true
+}
+
 # As if the user had allowed the app what it asks for.
 allow() {
   xcrun simctl privacy "$simulator" grant microphone "$app"
@@ -77,14 +84,14 @@ do_step() {
       ;;
     stay-away)
       xcrun simctl launch "$simulator" com.apple.Preferences
-      sleep 45
+      # Longer than the half minute that the system gives the app. An app that is still not done
+      # is ended about 50 seconds after it has left the screen. So one that was given no time on a
+      # busy computer is back before that, and the test sends it away again.
+      sleep 33
       if [ -z "$(process)" ]; then
         [ -z "$(find ~/Library/Logs/DiagnosticReports -name 'Runner-*' -mmin -3)" ] || fail 'the app has crashed'
-        ended=yes
-        echo 'the system has ended the app:'
-        xcrun simctl spawn "$simulator" log show --last 2m --style compact \
-          --predicate "process == 'runningboardd' AND eventMessage CONTAINS '$app'" |
-          grep -i -E 'terminat|timeout|permitted|expir' | tail -n 20 || true
+        ended="$(fate)"
+        echo "the system has ended the app: ${ended:=it does not say why}"
         return
       fi
       xcrun simctl launch "$simulator" "$app"
@@ -108,14 +115,15 @@ do_step() {
 # As if the user had answered "Open in U社?" for links from simctl before.
 xcrun simctl spawn "$simulator" defaults write com.apple.launchservices.schemeapproval \
   'com.apple.CoreSimulator.CoreSimulatorBridge-->usir' "$app"
-photos="$(photos)"
 # Also the simulator ends an app that has the system wait and does not say within
 # half a minute that it is done. When the computer is too busy for the app to do
 # anything, that is not the app's fault: then all of it once more.
 for _ in 1 2; do
   ended=
-  # No steps from an earlier run.
+  # No steps from an earlier run, neither in the log nor among the app's files.
   : >"$log"
+  xcrun simctl uninstall "$simulator" "$app" 2>/dev/null || true
+  photos="$(photos)"
   (cd "$root/app" && exec ../tools/ci/device-test.sh "$simulator" integration_test/system_ios_test.dart "$log") &
   test=$!
   done=0
@@ -142,6 +150,11 @@ for _ in 1 2; do
   status=0
   wait "$test" || status=$?
   test=
+  # The system can also end the app just when it comes back.
+  if [ "$status" -ne 0 ] && [ -z "$ended" ]; then
+    ended="$(fate | grep -i 'timed-out' || true)"
+    [ -z "$ended" ] || echo "the system has ended the app: $ended"
+  fi
   [ -n "$ended" ] || break
 done
 if [ "$status" -ne 0 ]; then

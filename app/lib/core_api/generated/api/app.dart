@@ -116,6 +116,11 @@ abstract class UsirApp implements RustOpaqueInterface {
   /// Reports to the operators of servers.
   ReportsApi reports();
 
+  /// The same as [`Self::rest_in_background`] without those seconds, for
+  /// when the system says that the app's time is nearly up and that one has
+  /// not answered yet. What is under way is cut short.
+  Future<void> restAtOnce();
+
   /// The app is in the background, and the system is going to suspend it
   /// soon. What is under way goes on for some seconds, and then everything
   /// rests and nothing is written until the app is in the foreground again.

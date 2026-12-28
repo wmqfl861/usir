@@ -23,8 +23,9 @@ const MAX_REFUSALS: u32 = 5;
 const PASSING: u32 = 2;
 /// How many tasks run at the same time.
 const MAX_RUNNING: usize = 4;
-/// How many of them get something from before, such as messages: there may be
-/// hundreds, and what the user sends does not wait for them.
+/// How many of them get something from before, such as messages, or tell every
+/// peer the same: there may be hundreds, and what the user sends does not wait
+/// for them.
 const MAX_FETCHES: usize = 2;
 
 /// A step the engine owes.
@@ -66,6 +67,8 @@ pub(super) enum Task {
     SendWatch(ConversationId),
     /// Tell the peer's phone, which asked for it, that this app is open.
     SendOnline(ConversationId),
+    /// Tell the phones of a peer that this account has replaced its key.
+    SendRotation(UserId),
     /// Get a message of the peer again that was no use when it came.
     Fetch(ConversationId, EventId),
     /// Get the messages of a chat that a sync left out.
@@ -78,7 +81,7 @@ impl Task {
     fn is_fetch(&self) -> bool {
         matches!(
             self,
-            Self::Fetch(..) | Self::FillGap(..) | Self::ReadRecord(_) | Self::LookInto(_)
+            Self::Fetch(..) | Self::FillGap(..) | Self::ReadRecord(_) | Self::LookInto(_) | Self::SendRotation(_)
         )
     }
 

@@ -53,7 +53,7 @@ pub(super) struct Work<'a> {
     /// The messages that are new, those of the archive that say something else
     /// by now, those that do not count as unread any more, and those that are
     /// not to be there.
-    added: Vec<MessageRecord>,
+    pub(super) added: Vec<MessageRecord>,
     opened: Vec<MessageRecord>,
     counted_out: HashSet<MessageId>,
     dropped: HashSet<MessageId>,
@@ -297,7 +297,7 @@ impl<'a> Work<'a> {
                     let event = self.as_seen_now(event).await;
                     self.hear_of_recall(&event, *place).await?;
                 }
-                _ => {}
+                _ => self.say(event, *place),
             }
         }
         Ok(self.added.len() > before)
@@ -534,7 +534,7 @@ impl<'a> Work<'a> {
             self.inner.people.keep(&channel.space, &self.senders).await?;
         }
         // Whoever writes something has seen what is before it.
-        let own = self.added.iter().filter(|message| message.sender == self.inner.me);
+        let own = self.added.iter().filter(|message| self.is_own(message));
         if let Some(place) = own.map(|message| message.timestamp).max() {
             self.read_up_to(place).await?;
         }

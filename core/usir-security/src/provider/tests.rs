@@ -14,7 +14,7 @@ use usir_testkit::block_on;
 use usir_testkit::clock::ManualClock;
 use usir_testkit::identity::FakeDeclaration;
 use usir_testkit::identity::conformance::{
-    CTX, IdentityHarness, OTHER_SERVER, Phone, SERVER, START, Setup, code, drain, passphrase, regular,
+    CTX, IdentityHarness, OTHER_SERVER, Phone, SERVER, START, Setup, code, drain, passphrase, reason, regular, valid,
 };
 use usir_testkit::matrix::{FakeMatrix, FakeMatrixClient};
 use usir_testkit::platform::SeededRng;
@@ -33,6 +33,7 @@ mod files;
 mod migrating;
 mod moving;
 mod network;
+mod notices;
 mod recovering;
 mod replacing;
 mod resetting;
@@ -160,6 +161,15 @@ impl IdentityHarness for RealIdentityHarness {
 
     fn keep_declarations(&self, user: &UserId, keep: bool) {
         self.network.keep_declarations(user, keep);
+    }
+
+    fn notice(&self, user: &UserId, declaration: &FakeDeclaration) -> Json {
+        json!({ "v": 1, "user_id": user, "declaration": self.network.signed(user, declaration) })
+    }
+
+    async fn receive(&self, provider: &DeviceIdentity, message: &ToDeviceEvent) {
+        let message = SyncItem::ToDevice(message.clone());
+        provider.handle(&message).await.unwrap();
     }
 
     fn set_reachable(&self, server_name: &str, reachable: bool) {

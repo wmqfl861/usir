@@ -5,7 +5,7 @@
 //! has synced; it gets what the syncs bring, does by itself what is due, and
 //! everybody who listens hears what changes.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Deref;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -16,15 +16,15 @@ use async_trait::async_trait;
 use futures::channel::mpsc;
 use futures::{Stream, StreamExt};
 use tokio::sync::{Notify, watch};
-use usir_community::{Engine, Update};
+use usir_community::{ByOperator, Engine, Update};
 use usir_types::clock::timeout;
 use usir_types::matrix::SyncItem;
 use usir_types::{AppLifecycle, Clock, Connectivity, LifecycleState, Result, RoomId, Timestamp, UserId, UsirError};
 
 use super::Work;
-use super::unstored::{Inbox, insist};
+use super::unstored::{Inbox, Progress, insist};
 use crate::account::{Account, Login};
-use crate::channels::People;
+use crate::channels::{Channels, People};
 use crate::host::Host;
 
 /// How long until the archive is read again, when that did not work.
@@ -238,6 +238,7 @@ impl Drop for InUse {
 /// What keeps them going.
 pub(super) struct Driver {
     communities: Communities,
+    channels: Channels,
     login: Login,
     account: Account,
     host: Host,
@@ -245,9 +246,10 @@ pub(super) struct Driver {
 }
 
 impl Driver {
-    pub(super) fn new(communities: Communities, login: &Login, work: &Work) -> Self {
+    pub(super) fn new(communities: Communities, channels: Channels, login: &Login, work: &Work) -> Self {
         Self {
             communities,
+            channels,
             login: login.clone(),
             account: work.account.clone(),
             host: work.host.clone(),
@@ -255,14 +257,15 @@ impl Driver {
         }
     }
 
-    pub(super) async fn run(self, items: Inbox<Arc<[SyncItem]>>) {
+    /// `channels` is how far the messages of the channels are.
+    pub(super) async fn run(self, items: Inbox<Arc<[SyncItem]>>, channels: Progress) {
         while let Err(e) = self.begin().await {
             self.refused(&e).await;
             self.clock.sleep(READ_AGAIN).await;
         }
         // The engine can do all of it at a time. A turn of what is due may
         // take minutes.
-        tokio::join!(self.recall(), self.hear(items), self.keep_up());
+        tokio::join!(self.recall(), self.hear(items, channels), self.keep_up());
     }
 
     async fn begin(&self) -> Result<()> {
@@ -284,17 +287,32 @@ impl Driver {
         }
     }
 
-    /// Gives it what the syncs bring.
-    async fn hear(&self, mut items: Inbox<Arc<[SyncItem]>>) {
-        while let Some(items) = items.next().await {
-            for item in &*items {
+    /// Gives it what the syncs bring. What it says of the operator goes into
+    /// the channels, each time after the messages of the same sync.
+    async fn hear(&self, mut items: Inbox<Arc<[SyncItem]>>, mut channels: Progress) {
+        while let Some(batch) = items.next().await {
+            let mut by_operator = BTreeMap::<RoomId, Vec<ByOperator>>::new();
+            for item in &*batch {
                 match insist(&*self.clock, || self.engine().handle(item)).await {
-                    Ok(updates) => self.communities.tell(updates),
+                    Ok(updates) => {
+                        for done in updates.iter().filter_map(by_operator_in) {
+                            by_operator.entry(done.channel.clone()).or_default().push(done.clone());
+                        }
+                        self.communities.tell(updates);
+                    }
                     // It asks again for some of it when it is due.
                     Err(e) => self.refused(&e).await,
                 }
             }
             self.communities.inner.touched.notify_one();
+            if !by_operator.is_empty() {
+                items.comes_after(&mut channels).await;
+            }
+            for (channel, done) in by_operator {
+                if let Err(e) = insist(&*self.clock, || self.channels.note(&channel, &done)).await {
+                    self.refused(&e).await;
+                }
+            }
         }
     }
 
@@ -337,5 +355,12 @@ impl Driver {
 
     async fn refused(&self, refusal: &UsirError) {
         self.account.refused(&self.login.device_id, refusal).await;
+    }
+}
+
+fn by_operator_in(update: &Update) -> Option<&ByOperator> {
+    match update {
+        Update::ByOperator(done) => Some(done),
+        _ => None,
     }
 }

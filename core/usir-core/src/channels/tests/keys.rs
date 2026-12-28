@@ -321,15 +321,18 @@ async fn messages_from_before_the_channel_was_encrypted_are_fine() {
     bob.sync().await;
     bob.says("closed").await;
     alice.sync().await;
-    assert_eq!(alice.stands().await, stand(&["…", "open", "closed"], 2, None));
+    assert_eq!(
+        alice.stands().await,
+        stand(&["…", "open", "Encrypted", "closed"], 2, None)
+    );
     alice.hear_of(&[&community.text("late", "bob")]).await;
-    let shown = ["…", "open", "closed", "late, NotEncrypted"];
+    let shown = ["…", "open", "Encrypted", "closed", "late, NotEncrypted"];
     assert_eq!(alice.stands().await, stand(&shown, 3, None));
 
     // A new phone, which has none of the keys.
     let tablet = community.phone("alice").await;
     tablet.sync().await;
     tablet.channels.fetch_older(&community.room).await.unwrap();
-    let shown = stand(&["open", "KeyMissing"], 0, Some(Start::Beginning));
+    let shown = stand(&["open", "Encrypted", "KeyMissing"], 0, Some(Start::Beginning));
     assert_eq!(tablet.stands().await, shown);
 }

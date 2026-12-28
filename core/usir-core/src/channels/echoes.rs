@@ -33,7 +33,7 @@ impl Work<'_> {
         for event in events {
             let known = match is_message(event) {
                 true => self.inner.archive.message_of_event(&self.id, &event.event_id).await?,
-                false => None,
+                false => self.line_of(event).await?,
             };
             // What an old backup says of it gives way to the message itself.
             let is_unplaced = |message: &MessageRecord| message.marks().unplaced && is_proven(message);

@@ -172,7 +172,7 @@ impl Unstored {
 /// The way of what each sync brings to `keeper`.
 pub(super) fn queue<T>(unstored: &Arc<Unstored>, keeper: Keeper) -> (Outbox<T>, Inbox<T>) {
     let (to, batches) = mpsc::unbounded_channel();
-    let (stored, is_stored) = watch::channel(SyncPosition::default());
+    let (stored, is_stored) = watch::channel(unstored.state().stored[keeper as usize]);
     let outbox = Outbox {
         to,
         last: SyncPosition::default(),
@@ -207,7 +207,15 @@ impl<T> Outbox<T> {
         let last = self.last;
         let _ = self.is_stored.wait_for(|stored| *stored >= last).await;
     }
+
+    /// How far the module is, for another one ([`Inbox::comes_after`]).
+    pub(super) fn progress(&self) -> Progress {
+        Progress(self.is_stored.clone())
+    }
 }
+
+/// How far a module has stored what the syncs bring.
+pub(super) struct Progress(watch::Receiver<SyncPosition>);
 
 pub(super) struct Inbox<T> {
     batches: mpsc::UnboundedReceiver<(SyncPosition, T)>,
@@ -229,6 +237,12 @@ impl<T> Inbox<T> {
         let (position, what) = self.batches.recv().await?;
         self.at = Some(position);
         Some(what)
+    }
+
+    /// Waits until the module of `other` has stored its part of what this one
+    /// is at, or has ended.
+    pub(super) async fn comes_after(&self, other: &mut Progress) {
+        let _ = other.0.wait_for(|stored| Some(*stored) >= self.at).await;
     }
 }
 
@@ -261,6 +275,7 @@ mod tests {
     use std::cell::Cell;
     use std::future::ready;
 
+    use futures::FutureExt;
     use serde_json::json;
     use tempfile::TempDir;
     use usir_testkit::clock::ManualClock;
@@ -429,6 +444,43 @@ mod tests {
         device.send();
         device = device.restart().await;
         assert_eq!(device.sync().await, [4]);
+    }
+
+    /// What a module writes about a sync can go behind what another one has
+    /// written about the same.
+    #[tokio::test]
+    async fn a_module_can_come_after_another() {
+        let mut device = Device::new().await;
+        let next = async |device: &mut Device| {
+            device.send();
+            device.sync().await;
+            device.unstored.by(Keeper::Communities).pop().unwrap().position
+        };
+        let one = next(&mut device).await;
+        let (mut to_channels, mut channels) = queue(&device.unstored, Keeper::Channels);
+        let (mut to_communities, mut communities) = queue(&device.unstored, Keeper::Communities);
+        let mut progress = to_channels.progress();
+        to_communities.send(one, "one");
+        assert_eq!(communities.next().await, Some("one"));
+        assert_eq!(communities.comes_after(&mut progress).now_or_never(), None);
+        to_channels.send(one, "one");
+        assert_eq!(channels.next().await, Some("one"));
+        assert_eq!(communities.comes_after(&mut progress).now_or_never(), None);
+        // Whoever asks for the next has stored that.
+        assert_eq!(channels.next().now_or_never(), None);
+        assert_eq!(communities.comes_after(&mut progress).now_or_never(), Some(()));
+
+        // The next channels do not get what these have stored.
+        let (to_channels, channels) = queue::<&str>(&device.unstored, Keeper::Channels);
+        let mut progress = to_channels.progress();
+        assert_eq!(communities.comes_after(&mut progress).now_or_never(), Some(()));
+        // Nobody waits for those that have ended.
+        let two = next(&mut device).await;
+        to_communities.send(two, "two");
+        assert_eq!(communities.next().await, Some("two"));
+        assert_eq!(communities.comes_after(&mut progress).now_or_never(), None);
+        drop(channels);
+        assert_eq!(communities.comes_after(&mut progress).now_or_never(), Some(()));
     }
 
     /// The archive has a message once everybody has stored what came with it.

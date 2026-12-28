@@ -451,8 +451,18 @@ fn declare(world: &mut World, phone: &Phone) {
 
 /// The user of `phone` rotates the key, all steps of it.
 pub fn rotate(world: &mut World, phone: &Phone) {
+    begin_rotation(world, phone);
+    finish_rotation(world, phone);
+}
+
+/// The server has the new key, and nobody else knows of it yet.
+pub fn begin_rotation(world: &mut World, phone: &Phone) {
     let identity = phone.identity.clone();
     world.call(async move { identity.rotate_key(MnemonicLanguage::English).await.unwrap() });
+}
+
+/// The steps that come after that.
+pub fn finish_rotation(world: &mut World, phone: &Phone) {
     world.reset_identity(&phone.client());
     let (identity, made) = (phone.identity.clone(), world.master_key(&phone.user));
     world.call(async move { identity.store_cross_signing_keys(&made).await.unwrap() });

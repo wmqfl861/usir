@@ -306,6 +306,8 @@ impl Import<'_> {
             (Some(Some(ours)), None) if is_bare(&theirs) => Some(ours),
             (None, Some(mut theirs)) => {
                 theirs.past = None;
+                // This phone tells the peer itself.
+                theirs.rotations_told = 0;
                 self.catch_up(&mut theirs).await?;
                 theirs.record_unread = theirs.state != ChatState::Incoming;
                 Some(theirs)
