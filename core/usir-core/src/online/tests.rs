@@ -18,6 +18,7 @@ mod restoring;
 mod security;
 mod settings;
 mod standing;
+mod storage;
 mod verifying;
 
 use std::sync::{Arc, Mutex};

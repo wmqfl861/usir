@@ -382,22 +382,39 @@ pub(super) fn after(tx: &Connection, id: &str, limit: usize) -> rusqlite::Result
     found(tx, &files_where(AFTER), [id], limit)
 }
 
-pub(super) fn space(tx: &Connection) -> rusqlite::Result<Vec<FileSpace>> {
-    tx.prepare_cached(
-        "SELECT conversation.id, file.role, count(*), sum(file.size)
+/// `begun` says how many bytes there are of a file that is not complete.
+pub(super) fn space(tx: &Connection, begun: impl Fn(&FileId) -> u64) -> rusqlite::Result<Vec<FileSpace>> {
+    let mut select = tx.prepare_cached(
+        "SELECT conversation.id, file.role, count(file.size), coalesce(sum(file.size), 0),
+             CASE WHEN file.size IS NULL THEN file.id END
          FROM archive_file AS file JOIN archive_conversation AS conversation ON conversation.key = file.conversation
-         WHERE file.size IS NOT NULL GROUP BY file.conversation, file.role",
-    )?
-    .query_map([], |row| {
-        Ok(FileSpace {
+         GROUP BY 1, 2, 5 ORDER BY 1, 2",
+    )?;
+    let rows = select.query_map([], |row| {
+        let space = FileSpace {
             conversation: ConversationId::new(row.get::<_, String>(0)?),
             role: role_from(row, 1)?,
             files: row.get(2)?,
             bytes: row.get(3)?,
-        })
-    })?
-    .filter_map(readable)
-    .collect()
+            begun_bytes: 0,
+        };
+        Ok((space, row.get::<_, Option<String>>(4)?.map(FileId::new)))
+    })?;
+    let mut spaces: Vec<FileSpace> = Vec::new();
+    for row in rows.filter_map(readable) {
+        let (mut space, incomplete) = row?;
+        space.begun_bytes = incomplete.as_ref().map_or(0, &begun);
+        // Those of the same role stand together.
+        match spaces.last_mut() {
+            Some(last) if (&last.conversation, last.role) == (&space.conversation, space.role) => {
+                last.files += space.files;
+                last.bytes += space.bytes;
+                last.begun_bytes += space.begun_bytes;
+            }
+            _ => spaces.push(space),
+        }
+    }
+    Ok(spaces)
 }
 
 pub(super) fn copied_bytes(tx: &Connection) -> rusqlite::Result<u64> {
