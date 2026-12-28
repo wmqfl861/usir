@@ -9,7 +9,7 @@ use futures::{FutureExt as _, StreamExt as _, TryStreamExt as _, stream};
 use serde_json::{Value, json};
 use usir_types::error::codes::M_NOT_FOUND;
 use usir_types::identity::{IdentityProvider as _, IdentityPublicKey, MnemonicLanguage, ReauthPurpose};
-use usir_types::matrix::{Device, Session, StateEvent};
+use usir_types::matrix::{CreateRoom, Device, KeyRule, RoomEvent, Session, StateEvent, TimelineGap};
 use usir_types::media::{InCommunity, MediaDeclaration, MediaUri, MediaUse};
 use usir_types::server_api::{
     CommunityCard, CommunityPreview, DirectoryCategory, DirectoryQuery, ListingRefusal, ListingState, NewCommunity,
@@ -356,6 +356,60 @@ fn the_owner_of_a_community_that_is_being_closed_learns_why() {
 
         h.server.close_community(&space, None).unwrap();
         assert_eq!(owner.closing(&space).await, Ok(None));
+    });
+}
+
+#[test]
+fn whoever_sent_a_message_learns_why_the_operator_deleted_it() {
+    block_on(async {
+        let h = FakeHarness::new();
+        let client = h.server.matrix().logged_in_client("sender").await;
+        let sender = h.server.api(Some(&client.session().unwrap().access_token));
+        let (_, other) = somebody(&h).await;
+        let new = CreateRoom {
+            encrypted: false,
+            ..Default::default()
+        };
+        let room = client.create_room(new).await.unwrap();
+        client.set_key_rule(&room, KeyRule::Unencrypted).await.unwrap();
+        let send = async |body: &str| {
+            let content = json!({ "msgtype": "m.text", "body": body });
+            client.send_message(&room, "m.room.message", content).await.unwrap()
+        };
+        let (one, two) = (send("one").await, send("two").await);
+        assert_eq!(sender.deletion(&room, &one).await, Ok(None));
+
+        let at = h.clock.now();
+        let words = Some("words of the operator");
+        h.server
+            .delete_message(&room, &one, Some(ReportReason::Scam), words)
+            .unwrap();
+        let told = Deletion {
+            at,
+            reason: Some(ReportReason::Scam),
+            message: words.map(str::to_owned),
+        };
+        assert_eq!(sender.deletion(&room, &one).await, Ok(Some(told.clone())));
+        assert_eq!(sender.deletion(&room, &two).await, Ok(None));
+        assert_eq!(other.deletion(&room, &one).await, Ok(None));
+
+        // Again, it changes what they are told, and nothing else.
+        let deletions = async || {
+            let all = TimelineGap::whole_timeline();
+            let page = client.fill_gap(&room, &all, 100).await.unwrap();
+            let is_deletion = |event: &&RoomEvent| event.event_type == "m.room.redaction";
+            page.events.iter().filter(is_deletion).count()
+        };
+        assert_eq!(deletions().await, 1);
+        h.clock.advance(MINUTE);
+        h.server.delete_message(&room, &one, None, None).unwrap();
+        let bare = Deletion {
+            reason: None,
+            message: None,
+            ..told
+        };
+        assert_eq!(sender.deletion(&room, &one).await, Ok(Some(bare)));
+        assert_eq!(deletions().await, 1);
     });
 }
 

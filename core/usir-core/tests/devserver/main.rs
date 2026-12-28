@@ -50,10 +50,10 @@ use usir_types::matrix::{Device, Session};
 use usir_types::media::{MediaClaim, MediaDeclaration};
 use usir_types::server_api::{
     Challenge, ChallengeAnswer, Closing, CodeAddress, CodeSent, CodeSession, CommunityMedia, CommunityPreview,
-    DirectoryCategory, DirectoryPage, DirectoryQuery, KeyChallenge, KeyLogin, ListingStatus, LoginGuard, LoginMethod,
-    LoginResult, LoginService, MediaUsage, NewCommunity, NewReport, Reachability, ReauthProof, ReauthScope,
-    ReauthSigner, ReauthStarted, Reauthenticated, RelayCredentials, ReportOperator, ReportReceipt, ReportTarget,
-    ServerAddress, ServerInfo, ServiceLogin, ServiceNonce, Suspension, Takeover,
+    Deletion, DirectoryCategory, DirectoryPage, DirectoryQuery, KeyChallenge, KeyLogin, ListingStatus, LoginGuard,
+    LoginMethod, LoginResult, LoginService, MediaUsage, NewCommunity, NewReport, Reachability, ReauthProof,
+    ReauthScope, ReauthSigner, ReauthStarted, Reauthenticated, RelayCredentials, ReportOperator, ReportReceipt,
+    ReportTarget, ServerAddress, ServerInfo, ServiceLogin, ServiceNonce, Suspension, Takeover,
 };
 use usir_types::{Clock, CommunityRef, EventId, JoinMode, Result, Rng, RoomId, ServerApi, Servers, Timestamp, UserId};
 
@@ -135,6 +135,7 @@ patient! {
     async fn submit_report(&self, report: &NewReport) -> ReportReceipt;
     async fn suspension(&self) -> Option<Suspension>;
     async fn closing(&self, space_id: &RoomId) -> Option<Closing>;
+    async fn deletion(&self, room_id: &RoomId, event_id: &EventId) -> Option<Deletion>;
 }
 
 struct SynapseHarness {

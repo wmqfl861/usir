@@ -16,6 +16,7 @@ import 'package:usir_app/core_api/mock/mock_community.dart';
 import 'package:usir_app/core_api/mock/mock_conversation.dart';
 import 'package:usir_app/core_api/mock/mock_usir_app.dart';
 import 'package:usir_app/features/communities/community_page.dart';
+import 'package:usir_app/features/communities/deletion_page.dart';
 import 'package:usir_app/features/communities/member_page.dart';
 import 'package:usir_app/features/community_admin/file_usage_page.dart';
 import 'package:usir_app/features/conversation/image_page.dart';
@@ -147,6 +148,27 @@ void main() {
         ),
       );
     },
+  );
+
+  // The operator of the server deleted all but one. Those that are encrypted
+  // stay on this phone.
+  pageGolden(
+    'files_deleted',
+    core: () {
+      final now = withFiles([
+        fileOf('map', '北线路线图.pdf', ago: const Duration(days: 2)),
+        fileOf('offer', '付款方式.pdf', ago: const Duration(days: 1)),
+        ownFile('code', '收款码.pdf', ago: const Duration(hours: 3)),
+        ownFile('prices', '装备报价.xlsx'),
+      ]);
+      now.files
+        ..deleteByOperator('offer', encrypted: true)
+        ..deleteByOperator('code')
+        ..deleteByOperator('prices', encrypted: true);
+      return now.core;
+    },
+    page: () => page,
+    act: settle,
   );
 
   pageGolden(
@@ -703,6 +725,43 @@ void main() {
       ),
     );
     expect(find.text('举报这个文件'), findsOneWidget);
+  });
+
+  testWidgets('says what the operator deleted, and leads to why', (
+    tester,
+  ) async {
+    final now = withFiles([
+      fileOf('theirs', '付款方式.pdf'),
+      fileOf('offer', '低价装备.pdf'),
+      ownFile('code', '收款码.pdf'),
+      ownFile('prices', '装备报价.xlsx'),
+    ]);
+    now.files
+      ..deleteByOperator('theirs')
+      ..deleteByOperator('offer', encrypted: true)
+      ..deleteByOperator('code', reason: ReportReason.scam)
+      ..deleteByOperator('prices', encrypted: true, reason: ReportReason.spam);
+    await open(tester, now.core);
+    // Only whoever uploaded a file that is gone hears of it.
+    expect(row('theirs'), findsNothing);
+    expect(find.text('服务器的运营者删除了你的一个文件'), findsOneWidget);
+    expect(find.text('服务器的运营者已经把它从服务器上删除了'), findsNWidgets(2));
+    expect(await menuOf(tester, 'offer'), ['下载', '转发', '小本 的资料', '举报']);
+    expect(await menuOf(tester, 'code'), ['看为什么']);
+    expect(await menuOf(tester, 'prices'), [
+      '用别的 App 打开',
+      '另存到手机',
+      '转发',
+      '看为什么',
+      '删除',
+    ]);
+    for (final (id, reason) in [('code', '诈骗'), ('prices', '垃圾广告、刷屏')]) {
+      await tapOn(tester, row(id));
+      await tapOn(tester, find.text('看为什么'));
+      expect(find.byType(DeletionPage), findsOneWidget);
+      expect(find.text(reason), findsOneWidget);
+      await goBack(tester);
+    }
   });
 
   testWidgets('opens nothing that nobody vouches for', (tester) async {

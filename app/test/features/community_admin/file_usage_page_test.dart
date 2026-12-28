@@ -110,14 +110,18 @@ void main() {
         moderator: true,
       ),
       ownFile('list', '装备清单.xlsx', size: 2 * _megabyte),
+      fileOf('deleted', '收款码.pdf', moderator: true),
     ], role: CommunityRole.admin);
+    now.files.deleteByOperator('deleted', encrypted: true);
     await pumpPage(tester, now.core, _page);
     await settle(tester);
     await tapOn(tester, key('usage.ben'));
     await settle(tester);
     expect(find.text('小本 的群文件'), findsOneWidget);
     expect(key('file.map'), findsOneWidget);
+    // Nor what takes no space any more.
     expect(key('file.other'), findsNothing);
+    expect(key('file.deleted'), findsNothing);
     expect(key('file.list'), findsNothing);
     // It is a list to look through, not the place to upload.
     expect(key('files.upload'), findsNothing);

@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // The operator of a server of the development environment (tools/dev/env.sh
-// up) closes a community, takes that back, and suspends the account of its
-// owner, who finds out why in the app: the same scenarios as in
-// test/features/communities/scenario_test.dart and
+// up) deletes a message in a community, closes it, takes that back, and
+// suspends the account of its owner, who finds out why in the app: the same
+// scenarios as in test/features/communities/scenario_test.dart and
 // test/features/account/scenario_test.dart, on a real core library. That the
-// community is being closed the phone hears from the server, and asks why once
-// the owner wants to know. Of the suspension nothing tells it; it asks once the
-// server has refused something.
+// message is gone and that the community is being closed the phone hears from
+// the server, and asks why once the owner wants to know. Of the suspension
+// nothing tells it; it asks once the server has refused something.
 //
 // tests/e2e/wp10/app_suspended.py runs it on this machine, with a session of
 // the operator (USIR_DEV_OPERATOR).
@@ -24,6 +24,7 @@ import 'package:usir_app/core_api/generated/api/reports.dart';
 
 import '../test/scenarios/communities.dart';
 import '../test/scenarios/email_sign_up.dart';
+import '../test/scenarios/messages.dart';
 import '../test/scenarios/suspension.dart';
 import '../test/support/core_harness.dart';
 import '../test/support/dev_server.dart';
@@ -48,6 +49,16 @@ void main() {
 
     await makeCommunity(tester, name: '周末爬山', mode: JoinMode.open);
     final communityId = (await tester.runAsync(() => _onlyCommunity(core)))!;
+    const advert = '扫码付定金';
+    const deleted = '这个二维码收了押金就不见了。\n要申诉就写信到 appeals@example.org。';
+    await writeMessage(tester, advert);
+    await tester.runAsync(
+      () =>
+          deleteMessage(communityId, advert, reason: 'scam', message: deleted),
+    );
+    await readWhyDeleted(tester, reason: ReportReason.scam, message: deleted);
+    expect(find.text(advert), findsNothing);
+
     const closed = '说好免费的，去了要交钱。\n要申诉就写信到 appeals@example.org。';
     await tester.runAsync(
       () => closeCommunity(communityId, reason: 'scam', message: closed),

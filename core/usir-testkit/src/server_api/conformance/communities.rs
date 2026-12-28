@@ -4,7 +4,7 @@
 
 use usir_types::matrix::StateEvent;
 use usir_types::server_api::{CommunityPreview, DirectoryQuery, ListingState, ListingStatus, NewCommunity};
-use usir_types::{CommunityRef, JoinMode, RoomId};
+use usir_types::{CommunityRef, EventId, JoinMode, RoomId};
 
 use super::*;
 
@@ -190,6 +190,13 @@ pub async fn a_community_shows_itself_to_strangers<H: ServerHarness>(h: &H) {
     }
     let no_room = server.closing(&RoomId::new("nowhere")).await.unwrap_err();
     assert_eq!(no_room.kind, ErrorKind::InvalidInput);
+    // It is the same with a message: this one deleted none.
+    let (nowhere, nothing) = (RoomId::new("!nowhere"), EventId::new("$nothing"));
+    assert_eq!(server.deletion(&nowhere, &nothing).await, Ok(None));
+    for (room, event) in [("nowhere", "$nothing"), ("!nowhere", "nothing")] {
+        let refused = server.deletion(&RoomId::new(room), &EventId::new(event)).await;
+        assert_eq!(refused.unwrap_err().kind, ErrorKind::InvalidInput);
+    }
 
     let question = "你最近在读什么？\n为什么？";
     let asks = json!({ "v": 1, "question": question });
@@ -378,6 +385,7 @@ pub async fn communities_need_a_login<H: ServerHarness>(h: &H) {
         code(server.search_directory(&query).await),
         code(server.listing_status(&community.space_id).await),
         code(server.closing(&community.space_id).await),
+        code(server.deletion(&community.space_id, &EventId::new("$event")).await),
         code(server.media_usage(None).await),
         code(server.community_media(&community, None).await),
         code(server.server_reachability(NOWHERE).await),

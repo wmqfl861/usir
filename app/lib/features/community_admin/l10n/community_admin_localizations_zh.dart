@@ -859,16 +859,7 @@ class CommunityAdminLocalizationsZh extends CommunityAdminLocalizations {
   String get adminClosingTitle => '为什么被关闭';
 
   @override
-  String get adminClosingAsking => '正在问服务器为什么';
-
-  @override
   String get adminClosingSince => '开始关闭的时间';
-
-  @override
-  String get adminClosingReason => '理由';
-
-  @override
-  String get adminClosingNoReason => '运营者没有写明，可以去问。';
 
   @override
   String get adminClosingAppeal => '可以申诉';

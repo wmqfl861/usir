@@ -5,6 +5,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core_api/generated/api/community.dart';
+import '../../core_api/generated/api/conversation.dart';
 import '../../core_api/generated/api/error.dart';
 import '../../design/design.dart';
 import '../../shell/core_values.dart';
@@ -268,7 +269,10 @@ class MemberFilesPage extends StatelessWidget {
                 community: community,
                 channel: channel!,
                 only: (file) =>
-                    file.outgoing ? mine : file.sender?.memberId == handle,
+                    // What the operator deleted takes no space any more.
+                    !file.deletedByOperator &&
+                    file.content is! MessageContent_Recalled &&
+                    (file.outgoing ? mine : file.sender?.memberId == handle),
                 none: none,
               ),
       );

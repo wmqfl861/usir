@@ -31,8 +31,8 @@ use usir_types::error::codes::{M_NOT_FOUND, M_UNRECOGNIZED};
 use usir_types::media::{MediaClaim, MediaDeclaration};
 use usir_types::server_api::{
     Challenge, ChallengeAnswer, Closing, CodeAddress, CodeSent, CodeSession, CommunityMedia, CommunityPreview,
-    DirectoryCategory, DirectoryPage, DirectoryQuery, FoundServer, KeyChallenge, KeyLogin, ListingStatus, LoginGuard,
-    LoginMethod, LoginResult, LoginService, MediaUsage, NewCommunity, NewReport, Reachability, ReauthProof,
+    Deletion, DirectoryCategory, DirectoryPage, DirectoryQuery, FoundServer, KeyChallenge, KeyLogin, ListingStatus,
+    LoginGuard, LoginMethod, LoginResult, LoginService, MediaUsage, NewCommunity, NewReport, Reachability, ReauthProof,
     ReauthScope, ReauthSigner, ReauthStarted, Reauthenticated, RelayCredentials, ReportOperator, ReportReceipt,
     ReportTarget, ServerAddress, ServerInfo, ServiceLogin, ServiceNonce, Suspension, Takeover, codes,
 };
@@ -506,7 +506,7 @@ impl ServerApi for HttpServer {
     }
 
     async fn listing_status(&self, space_id: &RoomId) -> Result<ListingStatus> {
-        if !communities::is_space(space_id) {
+        if !communities::is_room(space_id) {
             return Err(UsirError::invalid_input("not the ID of a space"));
         }
         let step = "directory/communities";
@@ -617,7 +617,7 @@ impl ServerApi for HttpServer {
     }
 
     async fn closing(&self, space_id: &RoomId) -> Result<Option<Closing>> {
-        if !communities::is_space(space_id) {
+        if !communities::is_room(space_id) {
             return Err(UsirError::invalid_input("not the ID of a space"));
         }
         let mut url = self.url("communities")?;
@@ -630,6 +630,23 @@ impl ServerApi for HttpServer {
             // is older than this interface.
             Err(error) if [M_NOT_FOUND, M_UNRECOGNIZED].contains(&error.code.as_str()) => Ok(None),
             closing => closing.map(Some),
+        }
+    }
+
+    async fn deletion(&self, room_id: &RoomId, event_id: &EventId) -> Result<Option<Deletion>> {
+        if !communities::is_room(room_id) || !communities::is_event(event_id) {
+            return Err(UsirError::invalid_input("not the ID of a message"));
+        }
+        let mut url = self.url("messages")?;
+        if let Ok(mut path) = url.path_segments_mut() {
+            path.push(room_id.as_str()).push(event_id.as_str()).push("deletion");
+        }
+        let deletion = self.look_up::<standing::Deleted, _>("messages/deletion", url, MAX_ANSWER_BYTES);
+        match deletion.await {
+            // No operator deleted it, or it is not the account's; or the
+            // server is older than this interface.
+            Err(error) if [M_NOT_FOUND, M_UNRECOGNIZED].contains(&error.code.as_str()) => Ok(None),
+            deletion => deletion.map(Some),
         }
     }
 }
