@@ -528,11 +528,11 @@ jobs:
         if: always()
         run: tools/ci/android-emulator.sh stop
 
-  # The oldest Android that the app is for, 7.0 (WP9): the app starts, the core library
-  # checks itself and keeps its secrets in the keystore of that time, notices come while the
-  # app is closed, and HTTPS works with the certificates and the kernel of that time
-  # (docs/adr/0016-android-certificate-checks.md). mobile-build.yml has the same tests on
-  # Android 16.
+  # The versions of Android before that of mobile-build.yml, 16, which has the same tests
+  # (WP9): the oldest that the app is for, 7.0, with the keystore, the certificates and the
+  # kernel of that time (docs/adr/0016-android-certificate-checks.md), and one of those since
+  # then, each night another one. Much of what the app asks the phone for has changed in
+  # between, and each version has mistakes of its own.
   older-android:
     name: the app on Android ${{ matrix.version }}
     runs-on: ubuntu-24.04
@@ -540,7 +540,6 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # mobile-build.yml has Android 16.
         version: ["7", "8 to 15"]
     env:
       CARGO_TERM_COLOR: always
