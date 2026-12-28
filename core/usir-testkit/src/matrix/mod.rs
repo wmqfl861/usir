@@ -172,7 +172,7 @@ use usir_types::matrix::{
 };
 use usir_types::media::{MediaDownload, MediaStream, MediaUri};
 use usir_types::push::{PushRule, PushRuleKind, Pusher};
-use usir_types::room_creation::{PROVABLE_VERSION, created_room_id};
+use usir_types::room_creation::{PROVABLE_VERSION, created_room_id, creation_event};
 use usir_types::verification::{DeviceVerification, VerificationRequest};
 use usir_types::{
     Clock, CryptoGateway, DeviceId, DeviceKey, ErrorKind, EventId, MasterKey, MatrixGateway, MessageId, Pushers,
@@ -1569,14 +1569,13 @@ impl Server {
     ) -> Result<EventId> {
         let has_room = |(user, _): &&(UserId, DeviceId)| self.not_lost(room_id, user).is_ok();
         let devices: Vec<&(UserId, DeviceId)> = devices.iter().filter(has_room).collect();
-        let event_id = EventId::new(format!("$fake{}", self.next()));
+        let made_up = EventId::new(format!("$fake{}", self.next()));
         let now = self.clock.now();
         let room = self.room_mut(room_id)?;
-        let origin_server_ts = if event.event_type == "m.room.create" {
-            room.created
-        } else {
-            now
-        };
+        let is_creation = event.event_type == "m.room.create";
+        let origin_server_ts = if is_creation { room.created } else { now };
+        let of_creation = creation_event(room_id).filter(|_| is_creation);
+        let event_id = of_creation.unwrap_or(made_up);
         let position = room.timeline.len();
         room.positions.insert(event_id.clone(), position);
         let replaces = event.state_key.and_then(|state_key| {

@@ -8,6 +8,7 @@
 use std::time::Duration;
 
 use serde_json::Value;
+use usir_types::error::codes::M_UNKNOWN;
 use usir_types::matrix::{KeyRule, Membership, SentMessage, check_encryptable, codes as matrix_codes};
 use usir_types::{
     DeviceId, ErrorKind, EventId, MatrixGateway, MessageId, Result, RoomId, RoomKeyId, Timestamp, UserId, UsirError,
@@ -102,6 +103,20 @@ impl Server {
             false => Ok(()),
         }
     }
+
+    /// Refuses a message that relates to an event which this server does not
+    /// have in the room, as Synapse does.
+    fn has_what_it_relates_to(&self, room: &RoomId, content: &Value) -> Result<()> {
+        let relation = &content["m.relates_to"];
+        let (Some(_), Some(event)) = (relation["rel_type"].as_str(), relation["event_id"].as_str()) else {
+            return Ok(());
+        };
+        if self.room(room)?.positions.contains_key(&EventId::new(event)) {
+            return Ok(());
+        }
+        let text = "it relates to an event that the server does not have";
+        Err(UsirError::new(ErrorKind::InvalidInput, M_UNKNOWN, text))
+    }
 }
 
 /// The error of a message that did not get to the server.
@@ -184,6 +199,7 @@ impl FakeMatrixClient {
             Some(event) => event,
             None => {
                 server.require_good_standing(me)?;
+                server.has_what_it_relates_to(room, &content)?;
                 server.require_joined(room, me)?;
                 // Without an ID of the caller the client makes one up, which
                 // the server gives back all the same.

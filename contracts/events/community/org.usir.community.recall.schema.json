@@ -30,15 +30,20 @@
     "m.relates_to": {
       "type": "object",
       "required": [
-        "rel_type"
+        "rel_type",
+        "event_id"
       ],
       "properties": {
         "rel_type": {
           "const": "m.replace"
+        },
+        "event_id": {
+          "$ref": "../defs.schema.json#/$defs/event_id",
+          "description": "The event that created the channel, its m.room.create. In a channel, whose room version is 12, that is the ID of the room with $ in place of the !."
         }
       },
       "additionalProperties": false,
-      "description": "Always the same. Matrix leaves this field outside of the ciphertext, and by their default push rules servers notify nobody of what replaces a message (.m.rule.suppress_edits). Without it every phone would hear of each recall as of a new message, and iOS shows something for every push. It does not say which message: a server refuses a relation to an event that it does not have."
+      "description": "The same for every recall in a channel. Matrix leaves this field outside of the ciphertext, and by their default push rules servers notify nobody of what replaces another event (.m.rule.suppress_edits). Without it every phone would hear of each recall as of a new message, and iOS shows something for every push. It does not say which message is taken back; that is in the ciphertext. A relation has to name an event, or matrix-sdk does not read it, and one that the server has, or it refuses it: every server in the channel has its creation. This changes nothing about that event, because only an event of the same type and sender can."
     }
   },
   "examples": [
@@ -47,20 +52,23 @@
       "event_id": "$Rqnc-F-dvnEYJTyHq_iKxU2bZ1CI92-kuZq3a5lr5Zg",
       "stamp": "eVydikxfoSc",
       "m.relates_to": {
-        "rel_type": "m.replace"
+        "rel_type": "m.replace",
+        "event_id": "$WseWns9kMFq1CoeDP0BylFn_9eF0BArZor7qWoFGUuM"
       }
     },
     {
       "v": 1,
       "event_id": "$Rqnc-F-dvnEYJTyHq_iKxU2bZ1CI92-kuZq3a5lr5Zg",
       "m.relates_to": {
-        "rel_type": "m.replace"
+        "rel_type": "m.replace",
+        "event_id": "$WseWns9kMFq1CoeDP0BylFn_9eF0BArZor7qWoFGUuM"
       }
     },
     {
       "v": 1,
       "m.relates_to": {
-        "rel_type": "m.replace"
+        "rel_type": "m.replace",
+        "event_id": "$WseWns9kMFq1CoeDP0BylFn_9eF0BArZor7qWoFGUuM"
       }
     }
   ]

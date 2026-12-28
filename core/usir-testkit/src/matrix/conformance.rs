@@ -377,6 +377,7 @@ macro_rules! matrix_conformance_tests {
             deleted_messages_are_gone,
             who_may_delete_a_message,
             a_message_sent_again_is_the_same,
+            a_message_can_relate_to_the_creation_of_its_room,
             a_device_knows_its_messages_again,
             nothing_goes_to_a_room_that_was_left,
             messages_need_a_key_rule,
