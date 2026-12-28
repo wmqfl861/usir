@@ -7,6 +7,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:usir_app/design/design.dart';
+import 'package:usir_app/shell/usir_shell.dart';
 
 import '../support/page_goldens.dart';
 
@@ -188,6 +189,28 @@ void main() {
       tester.getTopLeft(text).dy,
       greaterThan(tester.getBottomLeft(icon).dy),
     );
+  });
+
+  testWidgets('a page follows the size also while its colours change', (
+    tester,
+  ) async {
+    addTearDown(tester.platformDispatcher.clearAllTestValues);
+    await tester.pumpWidget(
+      const UsirFrame(
+        locale: Locale('en'),
+        home: UsirPage(title: 'Chats', children: [Text('Page')]),
+      ),
+    );
+    final text = find.text('Page');
+    final before = tester.getSize(text).height;
+
+    // The colours take several frames, and the size comes in one of them.
+    tester.platformDispatcher.platformBrightnessTestValue = Brightness.dark;
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(tester.getSize(text).height, 2 * before);
   });
 
   testWidgets('a banner leaves most of the page free', (tester) async {
