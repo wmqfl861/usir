@@ -383,11 +383,27 @@ void main() {
       _throwsUsir('USIR_CLIENT_NOT_FOUND', ErrorKind.notFound),
     );
 
-    // The copy holds the messages only, so nobody can import it.
-    await (await archive.exportAgain(
-      path: '/tmp/copy',
-      password: _password,
-    )).wait();
+    // The copy holds no keys, so nobody can import it.
+    Future<TransferReport> export({required bool withFiles}) async {
+      final task = await archive.exportAgain(
+        path: '/tmp/copy',
+        password: _password,
+        withFiles: withFiles,
+      );
+      return task.wait();
+    }
+
+    core.backupApi.lacksSpaceForFiles = true;
+    await expectLater(
+      export(withFiles: true),
+      throwsA(MockBackupErrors.filesDoNotFit),
+    );
+    expect(files, isNot(contains('/tmp/copy')));
+    final part = await export(withFiles: false);
+    core.backupApi.lacksSpaceForFiles = false;
+    final all = await export(withFiles: true);
+    expect((part.files, part.messageKeys), (0, 0));
+    expect((all.files, all.messageKeys), (mockTransferReport.files, 0));
     final own = MockUsirApp(phone: MockPhone.regular(files: files));
     expect((await _open(own)).info().origin, BackupOrigin.own);
     final copy = await _open(own, path: '/tmp/copy');

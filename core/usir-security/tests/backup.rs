@@ -6,13 +6,15 @@
 //! read back.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::io;
 use std::sync::Arc;
 
 use common::{bytes_of, cases, hex, id, load, text, to_hex};
 use serde_json::{Value as Json, json};
 use sha2::{Digest as _, Sha256};
+use usir_security::backup::body::index::Indexing;
 use usir_security::backup::body::{BackupReader, BackupSecrets, BackupWriter, Entry, Front, LineKind};
-use usir_security::backup::file::{FileWriter, HEADER_BYTES, Header, NewFileError};
+use usir_security::backup::file::{FileWriter, HEADER_BYTES, Header, NewFileError, ReadAt};
 use usir_security::backup::files::{FileItem, PIECE_BYTES, Unproven};
 use usir_security::backup::import::{Check, Import};
 use usir_security::backup::{BackupError, codes, tar};
@@ -357,6 +359,69 @@ fn backups_are_imported_to_be_read() {
         }
     }
     assert!(taken > 10);
+}
+
+/// A file that is all in the memory.
+struct InMemory(Vec<u8>);
+
+impl ReadAt for InMemory {
+    fn read_exact_at(&self, buffer: &mut [u8], at: u64) -> io::Result<()> {
+        let there = self.0[at as usize..].get(..buffer.len());
+        buffer.copy_from_slice(there.ok_or(io::ErrorKind::UnexpectedEof)?);
+        Ok(())
+    }
+}
+
+/// Whoever only looks where the files are finds the same ones as whoever reads
+/// all of a backup.
+#[test]
+fn the_files_are_found_without_the_rest() {
+    let data = load("backup/body.json");
+    let params = KdfParams::new(19_456, 2).unwrap();
+    let password = Password::new(PASSWORD);
+    let (mut unlocked, mut found, mut spoiled) = (None, 0, 0);
+    for case in cases(&data, "cases") {
+        let items = items(case);
+        if !items.iter().any(|(name, _)| name.starts_with("attachments/")) {
+            continue;
+        }
+        let body = write_tar(&items);
+        if body.len() > 4 << 20 {
+            // An item that is too large, which takes long to encrypt. Both
+            // readers leave it to the same code to refuse it.
+            continue;
+        }
+        let mut file = Vec::new();
+        // The salt is always the same, and so is the key.
+        let mut writer = FileWriter::new(&password, params, &Salt([7; 16]), &mut file).unwrap();
+        writer.write(&body, &mut file);
+        writer.finish(&mut file);
+        let unlocked = unlocked.get_or_insert_with(|| Header::parse(&file).unwrap().unlock(&password).unwrap());
+        let len = file.len() as u64;
+        let mut indexing = Indexing::new(unlocked.body(InMemory(file), len));
+        while indexing.step().unwrap() {}
+        let indexed = indexing.finish();
+        let index = &indexed.index;
+
+        let (entries, got) = outcome(BackupReader::from_body(), &body, 700);
+        let is_whole = got["result"] == "valid";
+        assert_eq!(indexed.damaged, !is_whole, "{}", id(case));
+        let files = files_of(&entries);
+        let described = index.descriptions(0, usize::MAX).unwrap();
+        assert_eq!(described.len(), files.len(), "{}", id(case));
+        for ((file, item), (expected, content)) in described.iter().zip(&files) {
+            assert_eq!(item, expected, "{}", id(case));
+            assert!(index.read(*file, 0, usize::MAX).unwrap() == *content, "{}", id(case));
+        }
+        if is_whole {
+            assert_eq!(json!(indexed.left_out), got["unreadable"]["files"], "{}", id(case));
+            let later = [&got["unknown"]["items"], &got["unknown"]["files"]];
+            assert_eq!(indexed.needs_update, later != [&json!([]); 2], "{}", id(case));
+        }
+        found += files.len();
+        spoiled += usize::from(!is_whole);
+    }
+    assert!(found > 20 && spoiled > 5, "{found} files, {spoiled} spoiled");
 }
 
 /// What is too large is refused before any of it has been kept in memory.

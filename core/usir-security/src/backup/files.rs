@@ -93,6 +93,13 @@ impl Unproven {
     }
 }
 
+/// Whether `message`, as this phone has it, may have a file that was with it on
+/// the phone that wrote the backup, where it was `unproven`. Such a file may be
+/// made up, and nothing here would say so.
+pub(super) fn may_have(message: &MessageRecord, unproven: Option<Unproven>) -> bool {
+    message.recalled_by().is_none() && Unproven::of(message) >= unproven
+}
+
 /// What the two phones of a migration call a file of a message, so that the
 /// old one leaves out what the new one has (docs/protocol/wp4-migration.md,
 /// section 5).

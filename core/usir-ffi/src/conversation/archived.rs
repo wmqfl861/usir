@@ -2,8 +2,9 @@
 
 //! What a backup file holds of a conversation, for the user to read. It shows
 //! as on a phone that is not logged in to the account any more, except that
-//! nothing leads out of the archive: neither a file nor the picture of a
-//! member, whose addresses the writer of the file chose.
+//! nothing leads out of the archive. The pictures and files that the backup
+//! has are there. The others are gone, and so are the pictures of the members:
+//! the writer of the file chose their addresses.
 
 use std::future::ready;
 use std::sync::Arc;
@@ -13,6 +14,7 @@ use futures::StreamExt;
 use futures::stream::{BoxStream, once};
 use usir_core::backup_files::FileArchive;
 use usir_core::online::{Kept, Present};
+use usir_media::here;
 use usir_types::archive::{Archive, ConversationKind, MessageRecord};
 use usir_types::{CommunityRef, ConversationId, RoomId, UsirError};
 
@@ -91,7 +93,7 @@ impl<T: Timeline + Clone + 'static> Archived<T> {
             core: Arc::clone(core),
             timeline: ReadOnly {
                 messages,
-                _contents: Arc::clone(contents),
+                contents: Arc::clone(contents),
             },
         }))
     }
@@ -125,14 +127,23 @@ impl<T: Timeline + Clone + 'static> Backend for Archived<T> {
     async fn draft(&self) -> Result<Option<Draft>, UsirError> {
         Ok(None)
     }
+
+    fn conversation(&self) -> &ConversationId {
+        self.timeline.conversation()
+    }
+
+    fn backup(&self) -> Option<&Arc<dyn Archive>> {
+        Some(self.timeline.contents.with_files())
+    }
 }
 
 /// The messages of an archive that stays as it is.
 #[derive(Clone)]
 struct ReadOnly<T> {
     messages: T,
-    /// Goes after them: the archive that they read goes with it.
-    _contents: Arc<FileArchive>,
+    /// Has their files, and goes after them: the archive that they read goes
+    /// with it.
+    contents: Arc<FileArchive>,
 }
 
 impl<T: Timeline> Timeline for ReadOnly<T> {
@@ -158,7 +169,11 @@ impl<T: Timeline> Timeline for ReadOnly<T> {
                 sender.avatar = None;
             }
             if let Some(file) = file_of(&mut message.content) {
-                file.state = AttachmentState::Gone;
+                let here = here::file(&**self.contents.with_files(), &record.conversation, &record.id);
+                file.state = match here.await? {
+                    Some(_) => AttachmentState::Local,
+                    None => AttachmentState::Gone,
+                };
             }
         }
         Ok(shown)
