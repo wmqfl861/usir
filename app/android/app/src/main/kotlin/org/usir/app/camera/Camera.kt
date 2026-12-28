@@ -66,7 +66,7 @@ internal class Camera(
 
     init {
         displays.registerDisplayListener(this, cameraThread)
-        cameraThread.post(::open)
+        cameraThread.post { open(ATTEMPTS) }
     }
 
     /** Turns it off. Nothing is told after this. On the main thread. */
@@ -81,16 +81,26 @@ internal class Camera(
 
     // The user has let the app use it.
     @SuppressLint("MissingPermission")
-    private fun open() {
+    private fun open(attempts: Int) {
         if (isClosed) return
         val cameras = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
         attempt {
-            val id = onTheBack(cameras) ?: return fail("missing")
-            val about = cameras.getCameraCharacteristics(id)
-            size = sizeFor(about)
-            sensorTurns = (about[CameraCharacteristics.SENSOR_ORIENTATION] ?: 0) / 90
-            isOpening = true
-            cameras.openCamera(id, this, cameraThread)
+            try {
+                val id = onTheBack(cameras) ?: return fail("missing")
+                val about = cameras.getCameraCharacteristics(id)
+                size = sizeFor(about)
+                sensorTurns = (about[CameraCharacteristics.SENSOR_ORIENTATION] ?: 0) / 90
+                isOpening = true
+                cameras.openCamera(id, this, cameraThread)
+            } catch (e: IllegalArgumentException) {
+                // For each of these calls Android 16 goes through the tasks of the app, and gives
+                // up when one of them has just ended: that of the link which brought the user back
+                // to the page (LinkActivity). The next time that task is not in the list any more.
+                if (attempts == 1) throw e
+                Log.i(TAG, "the camera is asked again", e)
+                isOpening = false
+                cameraThread.postDelayed({ open(attempts - 1) }, PAUSE)
+            }
         }
     }
 
@@ -255,6 +265,12 @@ internal class Camera(
         val main = Handler(Looper.getMainLooper())
 
         const val MOST_POINTS = 1920 * 1080
+
+        /** How often it is opened before the page hears that this does not work. */
+        const val ATTEMPTS = 5
+
+        /** Between two of them, in milliseconds. */
+        const val PAUSE = 100L
 
         fun onTheBack(cameras: CameraManager): String? =
             cameras.cameraIdList.firstOrNull {
