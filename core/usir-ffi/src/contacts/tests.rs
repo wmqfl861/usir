@@ -8,6 +8,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 use usir_security::declaration::DECLARATION_CTX;
 use usir_security::provider::SetUp;
+use usir_types::constants::WEBSITE_DOMAIN;
 use usir_types::identity::IdentityPublicKey;
 use usir_types::matrix::RoomProfile;
 use usir_types::{CommunityRef, CryptoGateway, MatrixGateway};
@@ -438,7 +439,8 @@ async fn a_link_names_the_identity_that_the_servers_show_or_not() {
     assert_eq!(alice.looks_at(&bobs_page).await, fine(&b));
 
     let bobs_link = bob.link().await;
-    let app_link = bobs_link.replace("https://usir.example/u#", "usir://u#");
+    let app_link = bobs_link.replace(&format!("https://{WEBSITE_DOMAIN}/u#"), "usir://u#");
+    assert_ne!(app_link, bobs_link);
     let mismatch = ContactIdentity {
         link_mismatch: true,
         ..fine(&b)

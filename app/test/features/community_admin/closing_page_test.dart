@@ -138,7 +138,9 @@ void main() {
     expect(card.text, contains('请在 2026年7月8日 14:30 以前写信来申诉'));
     expect(card.text, contains('不要自己解散社群'));
     await tapOn(tester, key('closing.how'));
-    expect(systemOf(tester).opened, ['https://usir.example/appeals']);
+    expect(systemOf(tester).opened, [
+      'https://${UsirConstants.websiteDomain}/appeals',
+    ]);
   });
 
   testWidgets('sends the owner to the operator of another server', (

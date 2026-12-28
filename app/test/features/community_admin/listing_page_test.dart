@@ -463,7 +463,9 @@ void main() {
       final appeal = key('listing.appeal');
       await _open(tester, _answered(removed, server: _official));
       await tapOn(tester, appeal);
-      expect(systemOf(tester).opened, ['https://usir.example/appeals']);
+      expect(systemOf(tester).opened, [
+        'https://${UsirConstants.websiteDomain}/appeals',
+      ]);
       // Whoever runs another server knows which directory it goes to.
       await _open(tester, _answered(removed, server: elsewhere));
       expect(_answer(tester)?.text, contains('请找服务器的运营者'));

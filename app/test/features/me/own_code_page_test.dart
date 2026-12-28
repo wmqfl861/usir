@@ -10,6 +10,7 @@ import 'package:usir_app/core_api/mock/mock_security.dart';
 import 'package:usir_app/core_api/mock/mock_usir_app.dart';
 import 'package:usir_app/design/design.dart';
 import 'package:usir_app/features/me/own_code_page.dart';
+import 'package:usir_app/generated/usir_constants.g.dart';
 
 import '../../support/page_goldens.dart';
 import '../../support/taps.dart';
@@ -43,7 +44,12 @@ void main() {
     final phone = demoPhone();
     await showOn(tester, phone, const OwnCodePage());
     final code = _shownCode(tester);
-    expect(code, startsWith('https://usir.example/u#${DemoPerson.me.id}/'));
+    expect(
+      code,
+      startsWith(
+        'https://${UsirConstants.websiteDomain}/u#${DemoPerson.me.id}/',
+      ),
+    );
     await tapOn(tester, key('code.copy'));
     expect(copied, [code]);
   });

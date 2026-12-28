@@ -99,7 +99,7 @@ def test_a_gateway_without_an_apple_key(tmp_path: Path) -> None:
     assert done.returncode == 0, done.stderr
     # Both Android app IDs are web push through the same pushkin; no Apple key, no ios.
     assert apps(tmp_path) == {
-        "org.usir.app.unifiedpush": {
+        f"{APP_ID}.unifiedpush": {
             "type": WEBPUSH,
             "vapid_private_key": "/run/usir/vapid_private_key.pem",
             "vapid_contact_email": "postmaster@hs1.example.org",
@@ -111,7 +111,7 @@ def test_a_gateway_without_an_apple_key(tmp_path: Path) -> None:
             ],
             "ttl": 3 * 24 * 3600,
         },
-        "org.usir.app.android": {
+        f"{APP_ID}.android": {
             "type": WEBPUSH,
             "vapid_private_key": "/run/usir/vapid_private_key.pem",
             "vapid_contact_email": "postmaster@hs1.example.org",
@@ -147,8 +147,8 @@ def test_a_gateway_without_an_apple_key(tmp_path: Path) -> None:
     before = (tmp_path / VAPID).read_bytes()
     assert configure(tmp_path).returncode == 0
     assert (tmp_path / VAPID).read_bytes() == before and set(apps(tmp_path)) == {
-        "org.usir.app.unifiedpush",
-        "org.usir.app.android",
+        f"{APP_ID}.unifiedpush",
+        f"{APP_ID}.android",
     }
     (tmp_path / VAPID).unlink()
     lost = configure(tmp_path)
@@ -263,18 +263,18 @@ def test_the_android_apps_are_web_push_and_apple_needs_a_key(
     assert not (home / "config/push.yaml").exists() and env(home)["COMPOSE_PROFILES"] == ""
     assert configure(home, "--push-domain", PUSH).returncode == 0
     assert (home / VAPID).read_bytes() == vapid
-    assert set(apps(home)) == {"org.usir.app.unifiedpush", "org.usir.app.android"}
+    assert set(apps(home)) == {f"{APP_ID}.unifiedpush", f"{APP_ID}.android"}
 
 
 def test_the_push_services_can_be_chosen_but_never_be_all(tmp_path: Path) -> None:
     chosen = "*.push.example.org,push.example.net:8443"
     done = configure(tmp_path, "--push-domain", PUSH, "--push-endpoints", chosen)
     assert done.returncode == 0, done.stderr
-    assert apps(tmp_path)["org.usir.app.unifiedpush"]["allowed_endpoints"] == chosen.split(",")
+    assert apps(tmp_path)[f"{APP_ID}.unifiedpush"]["allowed_endpoints"] == chosen.split(",")
     # Sygnal takes an empty list for "everywhere": an empty value means the default ones.
     assert configure(tmp_path, "--push-endpoints", "").returncode == 0
     default = constants("install.sh", "DEFAULT_PUSH_ENDPOINTS").partition("=")[2].split(",")
-    assert apps(tmp_path)["org.usir.app.unifiedpush"]["allowed_endpoints"] == default
+    assert apps(tmp_path)[f"{APP_ID}.unifiedpush"]["allowed_endpoints"] == default
     # The app compares a phone's push service with the same list before it registers.
     assert default == list(PUSH_SERVICES)
 
@@ -341,6 +341,12 @@ def test_wrong_values_stop_before_anything_is_written(
 
 def test_the_default_app_is_the_one_of_the_contract() -> None:
     assert constants("install.sh", "DEFAULT_PUSH_APP_ID") == f"DEFAULT_PUSH_APP_ID={APP_ID}"
+    # What install.sh --help and the README say about the option.
+    help_text = (DEPLOY / "install.sh").read_text(encoding="utf-8")
+    assert f"推送网关给哪个 App 推送，默认 {APP_ID}\n" in help_text
+    readme = (DEPLOY / "README.md").read_text(encoding="utf-8").splitlines()
+    [row] = [line for line in readme if line.startswith("| `--push-app-id ID` |")]
+    assert f"默认 `{APP_ID}`。" in row
 
 
 def test_the_gateway_runs_apart_from_the_other_services() -> None:

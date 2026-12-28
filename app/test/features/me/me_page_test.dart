@@ -27,6 +27,7 @@ import 'package:usir_app/features/security/delete_account_page.dart';
 import 'package:usir_app/features/security/devices_page.dart';
 import 'package:usir_app/features/security/log_out_page.dart';
 import 'package:usir_app/features/updates/update_page.dart';
+import 'package:usir_app/generated/usir_constants.g.dart';
 import 'package:usir_app/platform/push.dart';
 
 import '../../support/fake_push.dart';
@@ -76,9 +77,9 @@ void main() {
     await tapOn(tester, key('me.rules'));
     await tapOn(tester, key('me.privacyNotice'));
     expect(systemOf(tester).opened, [
-      'https://usir.example/help',
-      'https://usir.example/rules',
-      'https://usir.example/privacy',
+      'https://${UsirConstants.websiteDomain}/help',
+      'https://${UsirConstants.websiteDomain}/rules',
+      'https://${UsirConstants.websiteDomain}/privacy',
     ]);
   });
 
