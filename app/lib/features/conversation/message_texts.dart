@@ -203,8 +203,9 @@ extension SendStateTexts on SendState {
       SendState_Failed(error: UsirError(code: _notHere)) when hasFile =>
         texts.conversationFileNotHere,
       SendState_Failed(:final error) => describe(context, error),
-      SendState_NotRecalled(:final error) =>
-        texts.conversationNotRecalledText(describe(context, error)),
+      SendState_NotRecalled(:final error) => texts.conversationNotRecalledText(
+        describe(context, error),
+      ),
       SendState_Sending() || SendState_Sent() || SendState_Delivered() => null,
     };
   }
