@@ -1201,6 +1201,7 @@ def identity_storage_keys() -> dict[str, Any]:
         ("missing-from", one(**{"from": None}), None),
         ("used-without-an-identity", one(identity=None), None),
         ("from-something-else", one(**{"from": "seen"}), "A new way to know a key needs a new version."),
+        ("typed", one(**{"from": "typed"}, identity=None), "What the user has only typed stays on the phone where that was."),
         ("salt-not-text", one(passphrase={"salt": 1, "iterations": 1}), None),
         ("missing-iterations", one(passphrase={"salt": salt}), None),
         ("iterations-negative", one(passphrase={"salt": salt, "iterations": -1}), None),
@@ -2061,6 +2062,13 @@ def sealed_record_key() -> dict[str, Any]:
             case.update(keys_of(got))
         secrets.append(case)
 
+    recovery_key, iv = hashlib.sha256(b"usir test vector: alice recovery key").digest(), bytes(range(16, 32))
+    check = [base64.b64encode(data).decode().rstrip("=") for data in (iv, stref.check_value(recovery_key, iv))]
+    used = {"iv": check[0], "mac": check[1], "from": "used", "identity": master_text}
+
+    def remembers(**changes: Any) -> dict[str, Any]:
+        return {**fields, "storage_keys": {"v": 1, "keys": [used], **changes}}
+
     # (id, content, note)
     contents: list[tuple[str, Any, str | None]] = [
         ("handed-over", fields, None),
@@ -2081,6 +2089,12 @@ def sealed_record_key() -> dict[str, Any]:
         ("record-key-standard-base64", {**fields, "record_key": second_text.replace("-", "+").replace("_", "/")}, None),
         ("empty", {}, None),
         ("not-an-object", [fields], None),
+        ("with-what-is-remembered", remembers(),
+         "From a phone of a regular account, on which a recovery key was used."),
+        ("remembered-by-a-later-version", remembers(v=2, keys="in another way"), "The record key is good all the same."),
+        ("remembered-in-an-unknown-way", remembers(keys=[{**used, "from": "heard"}]), "The same."),
+        ("remembered-null", {**fields, "storage_keys": None}, "The same."),
+        ("remembered-without-the-record-key", {"v": 1, "master_key": master_text, "storage_keys": remembers()["storage_keys"]}, None),
     ]
     messages = []
     for case_id, content, note in contents:
@@ -2089,6 +2103,9 @@ def sealed_record_key() -> dict[str, Any]:
         case.update({"content": content, "result": "ignored" if got_keys is None else "valid"})
         if got_keys is not None:
             case.update(keys_of(got_keys))
+        if got_keys is not None and "storage_keys" in content:
+            known = stref.read_storage_keys(content["storage_keys"])
+            case["remembered"] = {"result": known} if isinstance(known, str) else {"result": "valid", "keys": known}
         messages.append(case)
 
     return vector_file(
@@ -2098,7 +2115,9 @@ def sealed_record_key() -> dict[str, Any]:
         "org.usir.record_key and the content of the message org.usir.device.record_key for a pair of keys. secrets: "
         "JSON text of the secret, already decrypted, with the reason code of the first check that fails or, when "
         "valid, the two keys. Any result but valid means there is no such secret, but one with unsupported_version is "
-        "not rewritten. messages: contents of the message, valid or ignored. Whether the master key is the one that "
+        "not rewritten. messages: contents of the message, valid or ignored. One that has storage_keys, what the "
+        "device remembers of recovery keys and passwords, says in remembered how that reads, as in "
+        "identity/storage-keys.json: the record key does not depend on it. Whether the master key is the one that "
         "the device holds comes afterwards and is not part of these cases. Public test values only.",
         write=write,
         secrets=secrets,

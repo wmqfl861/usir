@@ -11,6 +11,9 @@ use usir_types::matrix::ToDeviceReport;
 use usir_types::verification::{DeviceVerification, Emoji, VerificationState};
 
 use super::super::verification::{TIME_TO_HAND_OVER, TIME_TO_TRY_AGAIN};
+use super::recovering::{OTHER_PASSWORD, PASSWORD, TYPED};
+use super::resetting::reused;
+use super::storage_keys::used;
 use super::*;
 
 /// How often both phones sync until one that has not come to its end by then
@@ -220,6 +223,52 @@ fn a_verified_phone_reads_the_records_of_the_account() {
         let restored = phones.new.identity.restore_keys(None).await.unwrap();
         assert_eq!(restored, RecoveryOutcome::Complete);
         assert_eq!(phones.new.identity.restore_room_keys().await.unwrap(), None);
+    });
+}
+
+/// The new phone knows the passwords that the account has had as the old one
+/// does, as soon as it says that it is done, and refuses them for the next
+/// identity. The server has only the last one by then. What the user has typed
+/// in vain on the old one stays there.
+#[test]
+fn a_verified_phone_knows_what_was_used_before() {
+    const WRONG: &str = "never a password of Alice";
+    let harness = RealIdentityHarness::new();
+    let setup = Setup::new(&harness);
+    block_on(async {
+        let phones = Phones::of_a_regular_account(&setup, "alice", 1360, true).await;
+        let (old, new) = (&phones.old.identity, &phones.new.identity);
+        for secret in [PASSWORD, OTHER_PASSWORD] {
+            old.set_recovery(secret).await.unwrap();
+        }
+        old.restore_keys(Some(WRONG)).await.unwrap_err();
+        let known = used(old).await;
+        assert_eq!(known.len(), 2);
+
+        let (mut on_new, mut on_old) = phones.compare().await;
+        for page in [&on_new, &on_old] {
+            page.verification.confirm(true).await.unwrap();
+        }
+        for _ in 0..SYNCS {
+            if on_new.is_done() {
+                break;
+            }
+            phones.sync().await;
+            for page in [&mut on_new, &mut on_old] {
+                page.look().await;
+            }
+        }
+        assert!(on_new.is_done());
+        assert_eq!(used(new).await, known);
+        for phone in [old, new] {
+            for secret in [PASSWORD, TYPED, OTHER_PASSWORD] {
+                let refused = phone.start_reset(Some(secret)).await.unwrap_err();
+                assert_eq!(code(refused), reused(), "{secret}");
+            }
+        }
+        let refused = old.start_reset(Some(WRONG)).await.unwrap_err();
+        assert_eq!(code(refused), reused());
+        new.start_reset(Some(WRONG)).await.unwrap();
     });
 }
 

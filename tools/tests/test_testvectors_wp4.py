@@ -992,21 +992,25 @@ def test_what_opens_a_key_agrees_with_the_matrix_specification() -> None:
     assert {case["opens"] for case in cases} == {True, False}
 
 
-def test_storage_keys_secrets_agree_with_their_schema() -> None:
+def _read_storage_keys(known: Any) -> dict[str, Any]:
+    """How the schema reads them: the result and, when valid, the keys, as a case has them."""
     schema = _load_schema("formats/storage-keys-secret.schema.json")
     validator = _schema_validator("formats/storage-keys-secret.schema.json")
+    version = known.get("v") if isinstance(known, dict) else None
+    if type(version) is int and version > 1:
+        return {"result": "unsupported_version"}
+    if known is NOT_JSON or not validator.is_valid(known):
+        return {"result": "malformed"}
+    fields = schema["properties"]["keys"]["items"]["properties"].keys()
+    return {"result": "valid", "keys": [{name: key[name] for name in key.keys() & fields} for key in known["keys"]]}
+
+
+def test_storage_keys_secrets_agree_with_their_schema() -> None:
     cases = _load("identity/storage-keys.json")["secret"]
     for case in cases:
-        secret = _strict_json(case["text"])
-        version = secret.get("v") if isinstance(secret, dict) else None
-        if type(version) is int and version > 1:
-            result = "unsupported_version"
-        else:
-            result = "valid" if secret is not NOT_JSON and validator.is_valid(secret) else "malformed"
-        assert result == case["result"], case["id"]
-        if result == "valid":
-            known = schema["properties"]["keys"]["items"]["properties"].keys()
-            assert [{name: key[name] for name in key.keys() & known} for key in secret["keys"]] == case["keys"], case["id"]
+        read = _read_storage_keys(_strict_json(case["text"]))
+        assert read == {name: case[name] for name in ("result", "keys") if name in case}, case["id"]
+    schema = _load_schema("formats/storage-keys-secret.schema.json")
     assert schema["examples"] == [json.loads(cases[0]["text"])]
     assert {case["result"] for case in cases} == {"valid", "malformed", "unsupported_version"}
 
@@ -1637,7 +1641,11 @@ def test_record_key_messages_agree_with_a_second_reader() -> None:
             got = _record_and_master_key(content)
         assert (case["result"], _keys_in(case)) == ("ignored" if got is None else "valid", got or {}), case["id"]
         results.add(case["result"])
-    assert results == {"valid", "ignored"}
+        # What the device remembers of recovery keys reads for itself.
+        has_more = got is not None and "storage_keys" in content
+        assert case.get("remembered") == (_read_storage_keys(content["storage_keys"]) if has_more else None), case["id"]
+        results.add(case.get("remembered", {}).get("result"))
+    assert results == {"valid", "ignored", "malformed", "unsupported_version", None}
 
 
 def test_record_keys_are_written_canonically() -> None:
@@ -1660,10 +1668,14 @@ def test_the_record_key_schemas_agree_with_the_readers() -> None:
     for case in data["messages"]:
         # The schemas of events let later versions through; this reader ignores them.
         expected = case["result"] == "valid" or case["id"] == "version-2"
+        # A reader takes the record key from more than what a device writes.
+        expected = expected and case.get("remembered", {"result": "valid"})["result"] == "valid"
         assert message.is_valid(case["content"]) == expected, case["id"]
     first = data["write"][0]
     assert _load_schema("formats/record-key-secret.schema.json")["examples"] == [json.loads(first["secret"])]
-    assert _load_schema("events/identity/org.usir.device.record_key.schema.json")["examples"] == [first["message"]]
+    [remembers] = [case["content"] for case in data["messages"] if case["id"] == "with-what-is-remembered"]
+    examples = _load_schema("events/identity/org.usir.device.record_key.schema.json")["examples"]
+    assert examples == [first["message"], remembers]
 
 
 # ---------------------------------------------------------------------------
