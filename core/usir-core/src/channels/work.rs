@@ -29,7 +29,7 @@ const CAUSE: &str = "org.usir.cause";
 pub(super) struct Work<'a> {
     pub(super) inner: &'a Inner,
     pub(super) room: &'a RoomId,
-    channel: Option<Arc<Channel>>,
+    pub(super) channel: Option<Arc<Channel>>,
     pub(super) id: ConversationId,
     pub(super) about: About,
     /// The archive has the conversation.
@@ -48,7 +48,7 @@ pub(super) struct Work<'a> {
     mutations: Vec<Mutation>,
     /// The messages that are new, those that can be read by now, and those
     /// that are taken back.
-    added: Vec<MessageRecord>,
+    pub(super) added: Vec<MessageRecord>,
     opened: Vec<MessageRecord>,
     recalled: HashSet<MessageId>,
     /// Who wrote the messages that came, also those that the archive has.
@@ -283,7 +283,7 @@ impl<'a> Work<'a> {
                 Some(message) if is_proven(&message) || message.recalled_by().is_some() => {}
                 instead if is_message(event) => self.add(event, *place, instead).await?,
                 _ if is_redaction(event) => self.redact(event, *place).await?,
-                _ => {}
+                _ => self.say(event, *place),
             }
         }
         Ok(self.added.len() > before)
@@ -547,7 +547,7 @@ impl<'a> Work<'a> {
             self.inner.people.keep(&channel.space, &self.senders).await?;
         }
         // Whoever writes something has seen what is before it.
-        let own = self.added.iter().filter(|message| message.sender == self.inner.me);
+        let own = self.added.iter().filter(|message| self.is_own(message));
         if let Some(place) = own.map(|message| message.timestamp).max() {
             self.read_up_to(place).await?;
         }

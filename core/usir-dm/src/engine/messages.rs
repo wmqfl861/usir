@@ -448,6 +448,9 @@ impl Core {
         }
         self.schedule_recalls(id);
         let chat = &self.chats[id];
+        if self.owes_rotation(chat) {
+            self.tasks.ensure(Task::SendRotation(chat.peer.clone()), now);
+        }
         let tells = self.tells_settings(id);
         if !self.talks_in(chat) || !(tells || chat.state == ChatState::Active) {
             return;

@@ -63,6 +63,7 @@ App 要知道的事几乎都来自账号所在服务器的 `/sync`：新消息�
 14. **离开屏幕 15 秒以后全部停下，写完了才让系统冻住 App**（`Online::rest_in_background`，C1 `UsirApp.restInBackground`，C2 `LifecycleState::Suspending`）。iOS 几秒以后就把后台的 App 冻住；要是正好写到一半，占着共享容器里的文件锁，[系统会结束它](https://developer.apple.com/documentation/xcode/sigkill)。所以 App 一离开屏幕就向系统要一段后台时间，约有半分钟：
     - 前 15 秒里，正在发的接着发；这时回来的，什么都还是原样；
     - 然后各模块收尾，存档的日志搬进文件。再有谁要写存档，都等着，直到 App 回到前台。没有登录、正在迁移时也一样。
+    - 系统说时间快到了还没有停好的，剩下的几秒里马上停，手上的事中断（`Online::rest_at_once`，C1 `UsirApp.restAtOnce`）。最晚在时间用完前一秒告诉系统，不然[系统会结束 App](https://developer.apple.com/documentation/uikit/uiapplication/beginbackgroundtask(withname:expirationhandler:))。机器太忙时会这样：后台的 App 排不上处理器，计时器也到得晚。在 GitHub 的苹果机器上量过，三个处理器前面排着一百多个任务：15 秒的计时器晚 0 到 12 秒，叫大家停下又多花 0.4 到 16 秒，九次里有四次过了系统给的时间。
     - 正在导入备份文件的，手上那一批写完了才停，下一批等到回到前台再写。房间密钥直接写进 SDK 的数据库，那里不跟着存档等，所以它每写一批之前先拿一把锁；停下的时候，这把锁在同步循环手里（`online/rest.rs` 的 `may_write`）。第一批要先问服务器文件里是不是账号的密钥，问的时候也拿着这把锁：服务器答得很慢，时间到了还没有停好，系统就在这时冻住 App。那时没有占着文件锁，不会因此被结束。
     - 正在面对面迁移的，时间一到就断开，不等回到前台：对方的手机不等一台停着的。新手机从停下别的事到搬完，一直拿着上面说的那把锁，断开以后才放开。手上那一批（最多 256 把）已经交给 SDK 在写的房间密钥停不下来，写完约 0.05 秒（开发环境里量的），停好以后还要等 0.2 秒才告诉系统。两台手机照常继续用，再来一次只补缺的。
     - 安卓也会冻住后台的 App，但不为这个结束它，所以不用这样做。
@@ -114,7 +115,7 @@ App 要知道的事几乎都来自账号所在服务器的 `/sync`：新消息�
 - 成员名单：`core/usir-testkit/src/matrix/conformance/members.rs`，假的和真的都跑；`core/usir-matrix/tests/requests.rs` 里的小服务器让名单晚到、答错、不答，走了的人不会回来，账号走了又回来时也不会。
 - 新房间的缺口：两台开发服务器上，`core/usir-matrix/tests/devserver.rs` 的 `nothing_is_left_out_that_the_server_fetched_from_another_one`，一台服务器上的第二、第三个人也拿得到全部消息；`core/usir-matrix/tests/requests.rs` 核对问的是哪一段。
 - 第一次同步要多久，用 `core/usir-community/tests/devserver.rs` 的 `what_a_large_community_costs_a_phone` 再量。
-- 系统冻住 App 之前停下：`core/usir-core/src/online/tests/modules.rs` 的 `everything_rests_before_the_system_suspends_the_app`；`tests/e2e/wp9/ios_system.sh` 在 iOS 模拟器上离开 App 45 秒，它要在第 15 到 22 秒之间停下、被冻住。没有这一段时只有两秒左右；没有人告诉系统停好了，系统要等到第 27 秒左右。
+- 系统冻住 App 之前停下：`core/usir-core/src/online/tests/modules.rs` 的 `everything_rests_before_the_system_suspends_the_app`；`tests/e2e/wp9/ios_system.sh` 在 iOS 模拟器上离开 App 两次，每次半分钟多：一次它要自己停好，在系统催以前告诉系统；一次它什么也不做，等系统催了再马上停好。没有向系统要这段时间的话，App 两秒左右就被冻住；要了而没有人说停好了，系统在第 27 秒左右催，约 50 秒时结束 App。
 - 导入备份文件到一半，系统要冻住 App：正在写的写完了才停下，下一批等 App 回到前台，`core/usir-core/src/online/tests/importing.rs` 的 `an_import_pauses_while_the_system_suspends_the_app`、`the_system_waits_for_a_write` 和 `the_system_waits_for_the_end_of_an_import`。
 - 登录做到一半、存档还开着时又打开一次 App：`core/usir-core/src/account/tests.rs` 的 `an_app_that_opens_waits_for_a_login`、`an_app_that_opens_waits_for_the_one_before_it`。把锁拿掉，前一个测试失败。
 

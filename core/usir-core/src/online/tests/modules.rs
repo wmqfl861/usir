@@ -11,8 +11,8 @@ use serde_json::Value;
 use usir_community::Role;
 use usir_dm::codes::FILE_TOO_LARGE;
 use usir_dm::delivery::Path;
-use usir_dm::engine::{ChatState, MessageProgress, StartChat};
-use usir_dm::view::{self, ChatRow};
+use usir_dm::engine::{ChatAlert, ChatState, MessageProgress, StartChat};
+use usir_dm::view::{self, ChatRow, ChatView};
 use usir_security::provider::SetUp;
 use usir_types::archive::{Mutation, Window};
 use usir_types::clock::timeout;
@@ -117,8 +117,19 @@ pub(super) struct Chats {
 impl Chats {
     #[track_caller]
     pub(super) fn is(&self, chat: &ConversationId, state: ChatState) -> impl Future<Output = ()> {
+        self.show(chat, move |view| view.state == state)
+    }
+
+    /// Waits until `alert` is all that is wrong with `chat`.
+    #[track_caller]
+    pub(super) fn warns(&self, chat: &ConversationId, alert: ChatAlert) -> impl Future<Output = ()> {
+        self.show(chat, move |view| view.alerts == [alert])
+    }
+
+    #[track_caller]
+    fn show(&self, chat: &ConversationId, so: impl Fn(&ChatView) -> bool) -> impl Future<Output = ()> {
         let (shown, chat) = (Arc::clone(&self.shown), chat.clone());
-        let is_so = move |row: &ChatRow| row.chat.id == chat && row.chat.state == state;
+        let is_so = move |row: &ChatRow| row.chat.id == chat && so(&row.chat);
         eventually(move || shown.lock().unwrap().iter().any(&is_so))
     }
 }
@@ -181,11 +192,17 @@ impl App {
 
 /// Waits until a sync has brought `items` a request for a chat.
 async fn a_request_comes(items: &mut BoxStream<'static, SyncItem>) {
-    let is_request = |item: &SyncItem| match item {
-        SyncItem::ToDevice(message) => message.event_type == usir_dm::events::REQUEST,
+    a_message_comes(items, usir_dm::events::REQUEST).await;
+}
+
+/// Waits until a sync has brought `items` a message of that type for this
+/// device.
+pub(super) async fn a_message_comes(items: &mut BoxStream<'static, SyncItem>, event_type: &str) {
+    let is_it = |item: &SyncItem| match item {
+        SyncItem::ToDevice(message) => message.event_type == event_type,
         _ => false,
     };
-    while !is_request(&items.next().await.unwrap()) {}
+    while !is_it(&items.next().await.unwrap()) {}
 }
 
 pub(super) fn request_to(peer: &App) -> StartChat {
@@ -764,6 +781,24 @@ async fn everything_rests_before_the_system_suspends_the_app() {
     written.await.unwrap();
     assert!(!bob.is_at_work().await);
     drop(held);
+    bob.shows(Connection::Connected).await;
+
+    // The time that the system gives the app is up before those seconds are:
+    // nobody waits for them any more, also not who comes back.
+    bob.online.rest_at_once().await;
+    write().await.unwrap();
+    goes();
+    let mut rests_later = Box::pin(bob.online.rest_in_background());
+    assert!(rests_later.as_mut().now_or_never().is_none());
+    let ((), waited) = takes(&world, TENTH, bob.online.rest_at_once()).await;
+    assert!(waited < 3 * SECOND, "{waited:?}");
+    let mut written = write();
+    all_rest().await;
+    assert!(written.as_mut().now_or_never().is_none());
+    assert!(rests_later.as_mut().now_or_never().is_none());
+    comes_back();
+    rests_later.await;
+    written.await.unwrap();
     bob.shows(Connection::Connected).await;
 
     // Without a login there is nothing to stop. One that comes meanwhile

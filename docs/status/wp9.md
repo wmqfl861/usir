@@ -137,8 +137,8 @@ App 的页面要用的手机功能有了，就是和 WP7 商定的 `SystemServic
 
 App 离开屏幕以后，iOS 冻住它之前，核心库先写完、停下，不然系统会结束 App。做法和理由见 [ADR 0028](../adr/0028-sync-loop.md) 第 14 条。
 
-- iOS 的 `BackgroundChannel.swift` 在 App 离开屏幕时向系统要后台时间，Dart 的 `app/lib/platform/background.dart` 叫核心库停下（`UsirApp.restInBackground`），停好了再告诉系统。`openCore()` 里已经接上，页面不用管。
-- 测试：`tests/e2e/wp9/ios_system.sh` 在 iOS 模拟器上离开 App 45 秒，看它是不是停好了才被冻住。
+- iOS 的 `BackgroundChannel.swift` 在 App 离开屏幕时向系统要后台时间，Dart 的 `app/lib/platform/background.dart` 叫核心库停下（`UsirApp.restInBackground`），停好了再告诉系统。系统说时间快到了还没有停好的，再叫它马上停（`UsirApp.restAtOnce`）。`openCore()` 里已经接上，页面不用管。
+- 测试：`tests/e2e/wp9/ios_system.sh` 在 iOS 模拟器上离开 App 两次，每次半分钟多。一次看它自己停好了、告诉了系统；一次 App 装作什么也没做，看系统说时间快到了以后，它是不是马上停好。看的是先后，不是用了多少秒：GitHub 的苹果机器有时很忙，后台的 App 的计时器能晚半分钟，原来的测试就在那时失败（#1324）。忙到 App 一直轮不到处理器的那一次看不出来，再离开一次；系统约在第 50 秒结束没有说停好的 App，所以在那以前就把它叫回来。
 - 模拟器从来不为这个结束 App。有了真的 iPhone，要看“设置”里“分析与改进”的崩溃报告有没有 `0xdead10cc`。
 
 任何人都能照着文档从源码编出自己的 App 了（R15-15），步骤在 [docs/building.md](../building.md)：装什么、怎样编、怎样签名装到手机上、怎样改成自己的 App、自己编的 App 少了什么。

@@ -1,20 +1,24 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! A new key takes the place of the one of a key identity, with the real
-//! parts: a chat goes on once the other has confirmed the new identity, and
-//! only the new key logs in. What can go wrong in between is tested with fakes
-//! (`src/online/tests/replacing.rs`).
+//! parts: the other side of a chat hears of it, the chat goes on once they
+//! have confirmed the new identity, and only the new key logs in. What can go
+//! wrong in between is tested with fakes (`src/online/tests/replacing.rs`).
 
+use std::future::ready;
 use std::path::PathBuf;
 
+use futures::StreamExt;
 use usir_core::account::Phase;
 use usir_core::backup_files::BackupFile;
 use usir_security::stored_key::StoredKey;
+use usir_types::clock::timeout;
 use usir_types::error_codes::USIR_AUTH_KEY_SUPERSEDED;
-use usir_types::identity::MnemonicLanguage;
+use usir_types::identity::{MnemonicLanguage, ROTATION_NOTICE};
+use usir_types::matrix::SyncItem;
 
 use super::account::{Phone, stands};
-use super::apps::{eventually, run};
+use super::apps::{STEP, eventually, run};
 use super::keys::{PASSWORD, back_up, logins, new_key};
 use super::online::App;
 use super::*;
@@ -39,6 +43,12 @@ fn a_new_key_takes_the_place_of_the_old_one() {
         let (user, before) = (app.user(), app.holds().await);
         let chat = app.start_chat(&other).await;
         app.send(&chat, "one").await;
+        let mut notices = other.matrix().subscribe().filter_map(|item| {
+            ready(match item {
+                SyncItem::ToDevice(event) if event.event_type == ROTATION_NOTICE => Some(event.sender),
+                _ => None,
+            })
+        });
 
         let key = app
             .online
@@ -49,6 +59,8 @@ fn a_new_key_takes_the_place_of_the_old_one() {
         app.online.replace_key().await.unwrap().run(&|_| {}).await.unwrap();
         let held = app.holds().await;
         assert_ne!(held, before);
+        let told = timeout(&SystemClock, STEP, notices.next()).await;
+        assert_eq!(told.expect("nobody tells the other of it"), Some(user.clone()));
 
         // What they write now waits until the other has confirmed that.
         app.send(&chat, "two").await;

@@ -153,11 +153,11 @@ async fn a_pinned_one_shows_as_it_is_by_now() {
     let two = Two::meet_in("announcements").await;
     let page = two.alice.opens(&two.id).await;
     let mut his = two.bob.pinned(&two.id);
-    let [one, other] = two.alice.announces(&two.room, ["one", "two"]).await;
-    for event in [&one, &other] {
+    let [one, other, reported] = two.alice.announces(&two.room, ["one", "two", "three"]).await;
+    for event in [&one, &other, &reported] {
         page.pin_announcement(event.to_string()).await.unwrap();
     }
-    his.until(|list| texts(list) == ["two", "one"]).await;
+    his.until(|list| texts(list) == ["three", "two", "one"]).await;
 
     let nickname = Some("爱丽丝".to_owned());
     page.set_nickname(nickname.clone()).await.unwrap();
@@ -166,7 +166,12 @@ async fn a_pinned_one_shows_as_it_is_by_now() {
     let mut recalled = two.bob.gets(&two.room, &other).await;
     recalled.recall(RecalledBy::Sender);
     two.bob.keeps(&recalled).await;
+    his.until(|list| texts(list) == ["three", "one"]).await;
+    // The phones keep the text of this one.
+    let delete = two.world.server.delete_message(&two.room, &reported, None, None);
+    delete.unwrap();
     his.until(|list| texts(list) == ["one"]).await;
+    assert!(two.bob.gets(&two.room, &reported).await.marks().deleted_by_operator);
 }
 
 /// The archive has what the phone got one after the other. An announcement

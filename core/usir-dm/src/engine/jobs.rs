@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use serde_json::{Value, json};
-use usir_types::identity::{self, IdentityCheck, Unsealed, codes as identity_codes};
+use usir_types::identity::{self, IdentityCheck, ROTATION_NOTICE, Unsealed, codes as identity_codes};
 use usir_types::matrix::{
     DeviceInfo, DeviceTarget, GapPage, KeyRule, MatrixGateway, Member, Membership, RoomEvent, TimelineGap,
     ToDeviceReport, codes as matrix_codes,
@@ -106,6 +106,9 @@ pub(super) enum Finding {
     Watched(DeviceKey),
     /// `Task::SendOnline`: this watch is answered.
     Online(Watcher),
+    /// `Task::SendRotation`: the peer has the notice of so many replacements
+    /// of this account's key.
+    Rotation(u32),
     /// `Task::Fetch`: the event as this phone can read it now.
     Message(Box<RoomEvent>),
     /// `Task::FillGap`: a part of what was missing.
@@ -214,11 +217,7 @@ impl Remote {
             devices.retain(|_, target| !report.failed.contains(target));
             let sent: BTreeSet<_> = devices.into_keys().collect();
             if sent.is_empty() {
-                return Err(UsirError::new(
-                    ErrorKind::NotFound,
-                    codes::PEER_UNAVAILABLE,
-                    "no device of the peer took the request",
-                ));
+                return Err(untaken("no device of the peer took the request"));
             }
             Ok(to(sent))
         })
@@ -532,6 +531,30 @@ impl Remote {
         .await
     }
 
+    /// Tells the phones of `peer` that this account has replaced its key. One
+    /// that has it is enough: while the peer moves to another phone, the one
+    /// before may not take anything any more.
+    pub async fn send_rotation(self, peer: UserId, registered: MasterKey) -> Outcome<Finding> {
+        unchecked(async {
+            let notice = self.identity.rotation_notice().await?;
+            // While the key is replaced once more there is none.
+            let notice = notice.ok_or_else(|| UsirError::not_found("there is no notice now"))?;
+            let mut phones: Vec<_> = self.devices_of(&peer, &registered).await?.into_values().collect();
+            if !phones.is_empty() {
+                let sent = self
+                    .matrix
+                    .send_to_device(ROTATION_NOTICE, &phones, &registered, notice.content);
+                let report = sent.await?;
+                phones.retain(|phone| !report.failed.contains(phone));
+            }
+            if phones.is_empty() {
+                return Err(untaken("no phone of the peer took the notice"));
+            }
+            Ok(Finding::Rotation(notice.rotations))
+        })
+        .await
+    }
+
     /// Gets the latest part of what a sync left out of a chat.
     pub async fn fill_gap(self, room: RoomId, gap: TimelineGap) -> Outcome<Finding> {
         unchecked(async { Ok(Finding::Page(self.matrix.fill_gap(&room, &gap, PAGE).await?)) }).await
@@ -610,11 +633,12 @@ fn arrived(report: &ToDeviceReport) -> Result<()> {
     if report.failed.is_empty() {
         return Ok(());
     }
-    Err(UsirError::new(
-        ErrorKind::NotFound,
-        codes::PEER_UNAVAILABLE,
-        "the peer has another phone now",
-    ))
+    Err(untaken("the peer has another phone now"))
+}
+
+/// The peer has no phone that takes something.
+fn untaken(message: &str) -> UsirError {
+    UsirError::new(ErrorKind::NotFound, codes::PEER_UNAVAILABLE, message)
 }
 
 /// A step that needs no check of the peer.
@@ -657,11 +681,7 @@ pub(super) fn in_good_standing(standing: Standing) -> Result<()> {
 }
 
 pub(super) fn unavailable() -> UsirError {
-    UsirError::new(
-        ErrorKind::NotFound,
-        codes::PEER_UNAVAILABLE,
-        "the account does not exist or has no encryption identity",
-    )
+    untaken("the account does not exist or has no encryption identity")
 }
 
 /// Whether the server may have a message all the same that did not go to it
