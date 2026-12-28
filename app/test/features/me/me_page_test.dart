@@ -212,6 +212,19 @@ void main() {
     expect(key('me.remove'), findsNothing);
   });
 
+  testWidgets('leads to the source code of the app', (tester) async {
+    await showOn(tester, demoPhone(), const AboutPage());
+    await tapOn(tester, key('about.source'));
+    const address = 'https://github.com/wmqfl861/usir';
+    expect(systemOf(tester).opened, [address]);
+    expect(find.text(address), findsNothing);
+
+    // Whoever has no browser can read it from here.
+    systemOf(tester).hasBrowser = false;
+    await tapOn(tester, key('about.source'));
+    expect(find.text(address), findsOneWidget);
+  });
+
   testWidgets('shows the licences of what is in the app', (tester) async {
     await showOn(tester, demoPhone(), const AboutPage());
     expect(find.text('核心库 mock'), findsOneWidget);

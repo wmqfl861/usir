@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core_api/generated/api/settings.dart';
 import '../../design/design.dart';
 import '../../shell/core_scope.dart';
+import '../../shell/core_values.dart';
 import '../../shell/navigation.dart';
 import '../../shell/user_action.dart';
 import '../common/common.dart';
@@ -99,11 +100,20 @@ class _StoragePageState extends State<StoragePage> {
           },
         );
       }
-      return UsirPage(title: title, children: _sections(context, use));
+      return LoggedInValue(
+        builder: (context, loggedIn) => UsirPage(
+          title: title,
+          children: _sections(context, use, loggedIn: loggedIn),
+        ),
+      );
     },
   );
 
-  List<Widget> _sections(BuildContext context, StorageUse use) {
+  List<Widget> _sections(
+    BuildContext context,
+    StorageUse use, {
+    required bool loggedIn,
+  }) {
     final texts = MeLocalizations.of(context);
     final conversations = use.conversations;
     return [
@@ -123,7 +133,9 @@ class _StoragePageState extends State<StoragePage> {
           ),
           SectionRow(
             title: texts.meStorageCache,
-            subtitle: texts.meStorageCacheText,
+            subtitle: loggedIn
+                ? texts.meStorageCacheText
+                : texts.meStorageCacheLoggedOut,
             value: byteSize(context, use.cacheBytes),
             trailing: use.cacheBytes == 0
                 ? null

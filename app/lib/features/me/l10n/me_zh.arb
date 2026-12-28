@@ -276,6 +276,10 @@
   "@meOpenSource": {
     "description": "On the page about the app"
   },
+  "meSourceCode": "源代码",
+  "@meSourceCode": {
+    "description": "On the page about the app: opens the web page with the source code. The address is below it"
+  },
   "meLicences": "用到的开源软件",
   "@meLicences": {
     "description": "Opens the licences of the packages in the app"
@@ -320,6 +324,10 @@
   "meStorageCacheText": "头像、社群的图片这些，要用时会再取。",
   "@meStorageCacheText": {
     "description": "Below that"
+  },
+  "meStorageCacheLoggedOut": "头像、社群的图片这些，登录以后才会再取。",
+  "@meStorageCacheLoggedOut": {
+    "description": "The same on a phone that is not logged in to the account any more"
   },
   "meStorageClearCache": "清掉",
   "@meStorageClearCache": {
@@ -384,9 +392,17 @@
       }
     }
   },
-  "meClearSureText": "服务器上还留着的，以后点开可以再取。两台手机直接传的，和服务器已经删掉的，清理以后就没有了。要留的，先存到别的地方。",
+  "meClearSureText": "服务器上还留着的，以后点开可以再取。两台手机直接传的，和服务器已经删掉的，清理以后就没有了，要留的先存到别的地方。还没有发出去的会留着。",
   "@meClearSureText": {
     "description": "Text of that question"
+  },
+  "meClearSureLoggedOut": "账号在这台手机上没有登录。清理掉的，要重新登录才能再取，而且只有服务器上还留着的取得回来。别的就没有了，要留的先存到别的地方。",
+  "@meClearSureLoggedOut": {
+    "description": "The same on a phone that is not logged in to the account any more, when the user can log in again"
+  },
+  "meClearSureGone": "账号已经没有了，清理掉的再也取不回来。要留的，先存到别的地方。",
+  "@meClearSureGone": {
+    "description": "The same when nobody can log in to the account any more: it is deleted, or closed by the operator of the server"
   },
   "meClearConfirm": "清理",
   "@meClearConfirm": {

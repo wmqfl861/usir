@@ -9,8 +9,10 @@ import 'package:clock/clock.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:usir_app/core_api/demo/demo_core.dart';
+import 'package:usir_app/core_api/generated/api/app.dart';
 import 'package:usir_app/core_api/generated/api/settings.dart';
 import 'package:usir_app/core_api/generated/api/task.dart';
+import 'package:usir_app/core_api/mock/mock_security.dart';
 import 'package:usir_app/core_api/mock/mock_settings.dart';
 import 'package:usir_app/core_api/mock/mock_support.dart';
 import 'package:usir_app/core_api/mock/mock_usir_app.dart';
@@ -84,7 +86,11 @@ void main() {
 
   pageGolden('storage', core: demoCore, page: () => const StoragePage());
 
-  pageGolden('storage_none', page: () => const StoragePage());
+  pageGolden(
+    'storage_none',
+    core: () => MockUsirApp(phone: MockPhone.regular()),
+    page: () => const StoragePage(),
+  );
 
   pageGolden(
     'clear_files',
@@ -97,6 +103,14 @@ void main() {
   pageGolden(
     'clear_files_sure',
     core: demoCore,
+    page: () =>
+        ClearFilesPage(conversations: demoSettingsApi().storage.conversations),
+    act: (tester) => tapOn(tester, _go),
+  );
+
+  pageGolden(
+    'clear_files_logged_out',
+    core: () => demoCore()..phone.endSession(SessionReason.loggedOut),
     page: () =>
         ClearFilesPage(conversations: demoSettingsApi().storage.conversations),
     act: (tester) => tapOn(tester, _go),
@@ -147,6 +161,45 @@ void main() {
     expect(_left(core), hasLength(3));
     expect(key('storage.$_yuan'), findsNothing);
     expect(core.settingsApi.storage.messagesBytes, 86 * _mib);
+  });
+
+  testWidgets('says what a phone cannot fetch again', (tester) async {
+    const server = '以后点开可以再取';
+    const login = '要重新登录才能再取';
+    const nothing = '再也取不回来';
+    for (final (reason, expected) in [
+      (null, server),
+      // Its login goes on.
+      (SessionReason.accountSuspended, server),
+      (SessionReason.loggedOut, login),
+      (SessionReason.logInAgain, login),
+      (SessionReason.deviceGone, login),
+      (SessionReason.accountStopped, login),
+      (SessionReason.takeoverEnded, login),
+      (SessionReason.accountGone, nothing),
+      (SessionReason.accountDeleted, nothing),
+    ]) {
+      final core = demoCore();
+      if (reason != null) core.phone.endSession(reason);
+      await _start(tester, core);
+      final isLoggedIn = expected == server;
+      expect(
+        find.textContaining(isLoggedIn ? '要用时会再取' : '登录以后才会再取'),
+        findsOneWidget,
+        reason: '$reason',
+      );
+      await tapOn(tester, key('storage.$_yuan'));
+      await tapOn(tester, _go);
+      for (final text in [server, login, nothing]) {
+        expect(
+          find.textContaining(text),
+          text == expected ? findsOneWidget : findsNothing,
+          reason: '$reason',
+        );
+      }
+      await tapOn(tester, agree);
+      expect(_left(core), isNot(contains(_yuan)), reason: '$reason');
+    }
   });
 
   testWidgets('only the kind that the user picks goes', (tester) async {

@@ -230,6 +230,9 @@ class MeLocalizationsEn extends MeLocalizations {
       'U社 is open source. Its code is available under the AGPL-3.0 licence.';
 
   @override
+  String get meSourceCode => 'Source code';
+
+  @override
   String get meLicences => 'Open-source software in this app';
 
   @override
@@ -262,6 +265,10 @@ class MeLocalizationsEn extends MeLocalizations {
   @override
   String get meStorageCacheText =>
       'Such as the pictures of people and communities. They come back when needed.';
+
+  @override
+  String get meStorageCacheLoggedOut =>
+      'Such as the pictures of people and communities. They come back only after you log in.';
 
   @override
   String get meStorageClearCache => 'Clear';
@@ -308,7 +315,15 @@ class MeLocalizationsEn extends MeLocalizations {
 
   @override
   String get meClearSureText =>
-      'What the server still keeps can be fetched again later. What went from phone to phone, or is gone from the server, is lost for good. First save what you want to keep somewhere else.';
+      'What the server still keeps can be fetched again later. What went from phone to phone, or is gone from the server, is lost for good. First save what you want to keep somewhere else. What has not been sent yet stays.';
+
+  @override
+  String get meClearSureLoggedOut =>
+      'The account is not logged in on this phone. What you clear can be fetched again only after you log in again, and only if the server still keeps it. Everything else is lost for good. First save what you want to keep somewhere else.';
+
+  @override
+  String get meClearSureGone =>
+      'The account is gone, so what you clear cannot be fetched again. First save what you want to keep somewhere else.';
 
   @override
   String get meClearConfirm => 'Clear';
