@@ -8,8 +8,9 @@ const _channel = MethodChannel('org.usir.core');
 
 /// The directory of the core library's data, which exists on return.
 ///
-/// The native side of the plugin in app/rust_builder/ chooses it, because
-/// native code that uses the library without Flutter, such as the notification
-/// extension, needs the same one. The phone's own backups leave it out.
+/// The native side chooses it (the plugin in app/rust_builder/ on Android,
+/// app/ios/Runner/CoreChannel.swift on iOS), because native code that uses the
+/// library without Flutter, such as the notification extension, needs the same
+/// one. The phone's own backups leave it out.
 Future<String> coreDataDirectory() async =>
     (await _channel.invokeMethod<String>('dataDirectory'))!;
