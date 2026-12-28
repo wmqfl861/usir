@@ -257,6 +257,17 @@ impl Network {
         self.lock().write_fails = Some((written, is_done));
     }
 
+    /// Nothing is to break or fail any more. Answers whether anything did
+    /// since that was asked for.
+    pub(super) fn mend(&self) -> bool {
+        let mut inner = self.lock();
+        let left = [
+            inner.breaks.take().is_some(),
+            inner.write_fails.take().is_some(),
+        ];
+        left == [false; 2]
+    }
+
     /// Whether writing something down still is to fail.
     pub(super) fn can_write(&self) -> bool {
         self.lock().write_fails.is_some()

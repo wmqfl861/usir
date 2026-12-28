@@ -45,6 +45,7 @@ mod setting_up;
 mod standing;
 mod storage_keys;
 mod verifying;
+mod walking;
 mod whose_key;
 
 use network::{Keys, Network, Profiles, SeenSecretStore, SlowArchive};

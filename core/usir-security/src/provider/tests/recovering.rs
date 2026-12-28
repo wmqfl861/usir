@@ -67,7 +67,7 @@ pub(super) async fn brings_back(
 /// `secret` brings back on a new phone, which this gives, the identity that
 /// contacts of `phone` know, the records of chats, a message that it writes
 /// now, and `earlier` ones.
-async fn brings_back_the_keys<'a>(
+pub(super) async fn brings_back_the_keys<'a>(
     setup: &Setup<'a, RealIdentityHarness>,
     phone: &Real<'_>,
     secret: &str,
