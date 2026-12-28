@@ -86,7 +86,7 @@ void main() {
         return isSlow ? Completer<void>().future : rest(core.restInBackground);
       };
       app.restNow = () {
-        hurried = away.elapsed;
+        hurried ??= away.elapsed;
         return rest(core.restAtOnce);
       };
       restBeforeSuspension(app);
