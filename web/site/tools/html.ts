@@ -24,6 +24,12 @@ export function escapeHtml(text: string): string {
   return text.replace(/[&<>"']/g, (c) => ESCAPES[c] ?? c);
 }
 
+/** What a reader sees of HTML that was made here: no tags, and every character itself. */
+export function textOf(written: string): string {
+  const characters = new Map(Object.entries(ESCAPES).map(([c, escaped]) => [escaped, c]));
+  return written.replace(/<[^>]*>/g, "").replace(/&#?\w+;/g, (e) => characters.get(e) ?? e);
+}
+
 /** Text that is HTML already; only for strings this repository writes. */
 export function raw(text: string): Html {
   return new Html(text);

@@ -17,3 +17,19 @@ dependencies:
   "com.google.guava:*": Apache-2.0
   "com.google.zxing:core": Apache-2.0
   "com.getkeepsafe.relinker:relinker": Apache-2.0
+
+# What only the app of the stores may have, because it is closed source
+# (docs/adr/0034): Google's dialog for logging in, and what that brings along.
+# One by one, with their full names. LicenseRef-Android-SDK is
+# https://developer.android.com/studio/terms; googleid states no license.
+closed:
+  "com.google.android.gms:play-services-auth": LicenseRef-Android-SDK
+  "com.google.android.gms:play-services-auth-api-phone": LicenseRef-Android-SDK
+  "com.google.android.gms:play-services-auth-base": LicenseRef-Android-SDK
+  "com.google.android.gms:play-services-auth-blockstore": LicenseRef-Android-SDK
+  "com.google.android.gms:play-services-base": LicenseRef-Android-SDK
+  "com.google.android.gms:play-services-basement": LicenseRef-Android-SDK
+  "com.google.android.gms:play-services-fido": LicenseRef-Android-SDK
+  "com.google.android.gms:play-services-identity-credentials": LicenseRef-Android-SDK
+  "com.google.android.gms:play-services-tasks": LicenseRef-Android-SDK
+  "com.google.android.libraries.identity.googleid:googleid": LicenseRef-not-stated

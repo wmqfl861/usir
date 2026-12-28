@@ -7,6 +7,9 @@
 //! Both wrappers pass every call through unchanged except these:
 //! - [`KeyRuleStateStore`] narrows `get_user_ids`, the list of accounts a
 //!   room key is shared with, to the recipients of the room's rule;
+//! - [`KeyRuleStateStore`] stores the list of all members of a room, which
+//!   the SDK asks the server for, without those of whom a sync has told in
+//!   the meantime ([`crate::lists::Told`]);
 //! - [`KeyRuleCryptoStore`] checks `save_changes` before it stores an
 //!   outbound room key with to-device messages waiting to carry it, and
 //!   refuses the save when one of those devices is not allowed, for which it
@@ -32,7 +35,8 @@
 //!   out of `get_unsent_secret_requests`, what the SDK is about to send, until
 //!   the other device can answer them ([`crate::verification`]);
 //! - [`KeyRuleCryptoStore`] tells of every room key that it has stored
-//!   ([`Arrivals`]).
+//!   ([`Arrivals`]), and notes the peers of direct chats whose devices it has
+//!   stored anew or deleted ([`KeyRules::take_changed_peers`]).
 //!
 //! The SDK upgrade checklists in `docs/adr/0008-key-recipient-rules.md`,
 //! `docs/adr/0009-history-key-bundles.md` and `docs/adr/0015-key-rotation.md`
@@ -64,7 +68,7 @@ use matrix_sdk_base::crypto::olm::{
     PrivateCrossSigningIdentity, SenderDataType,
 };
 use matrix_sdk_base::crypto::store::types::{
-    BackupKeys, Changes, DehydratedDeviceKey, PendingChanges, RoomKeyCounts, RoomKeyWithheldEntry,
+    BackupKeys, Changes, DehydratedDeviceKey, DeviceChanges, PendingChanges, RoomKeyCounts, RoomKeyWithheldEntry,
     RoomPendingKeyBundleDetails, RoomSettings, StoredRoomKeyBundleData, TrackedUser,
 };
 use matrix_sdk_base::crypto::store::{CryptoStore, CryptoStoreError, DynCryptoStore};
@@ -80,20 +84,17 @@ use zeroize::Zeroizing;
 
 use crate::history::{self, History};
 use crate::key_rules::KeyRules;
+use crate::lists::Told;
 use crate::pause::RotationPause;
 use crate::room_keys::{self, Arrivals};
 use crate::verification::SecretRequests;
 
-/// The SDK's state store with `get_user_ids` narrowed by the key rules.
+/// The SDK's state store with `get_user_ids` narrowed by the key rules, and
+/// with whole lists of members that are no older than the last sync.
 pub(crate) struct KeyRuleStateStore {
-    inner: Arc<DynStateStore>,
-    rules: Arc<KeyRules>,
-}
-
-impl KeyRuleStateStore {
-    pub(crate) fn new(inner: Arc<DynStateStore>, rules: Arc<KeyRules>) -> Self {
-        Self { inner, rules }
-    }
+    pub(crate) inner: Arc<DynStateStore>,
+    pub(crate) rules: Arc<KeyRules>,
+    pub(crate) told: Arc<Told>,
 }
 
 impl fmt::Debug for KeyRuleStateStore {
@@ -131,7 +132,9 @@ impl StateStore for KeyRuleStateStore {
     }
 
     async fn save_changes(&self, changes: &StateChanges) -> Result<(), Self::Error> {
-        self.inner.save_changes(changes).await
+        self.told
+            .save(&self.inner, changes, self.rules.own_user().as_deref())
+            .await
     }
 
     async fn get_presence_event(&self, user_id: &UserId) -> Result<Option<Raw<PresenceEvent>>, Self::Error> {
@@ -497,6 +500,33 @@ impl KeyRuleCryptoStore {
         }
         Ok(())
     }
+
+    /// The peers of direct chats who have other devices once `devices` is
+    /// saved, or devices that show something else: also that their identity
+    /// vouches for one now.
+    async fn changed_peers(&self, devices: &DeviceChanges) -> Result<BTreeSet<OwnedUserId>, CryptoStoreError> {
+        let DeviceChanges { new, changed, deleted } = devices;
+        let mut others = BTreeSet::new();
+        if new.is_empty() && changed.is_empty() && deleted.is_empty() {
+            return Ok(others);
+        }
+        let peers = self.rules.peers();
+        let came_or_went = new.iter().chain(deleted).map(DeviceData::user_id);
+        others.extend(came_or_went.filter(|user| peers.contains(*user)).map(ToOwned::to_owned));
+        for device in changed {
+            let user = device.user_id();
+            if !peers.contains(user) || others.contains(user) {
+                continue;
+            }
+            // matrix-sdk also saves one when only its own notes on it changed,
+            // such as how often a session with it broke.
+            let before = self.inner.get_device(user, device.device_id()).await?;
+            if before.is_none_or(|before| before.as_device_keys() != device.as_device_keys()) {
+                others.insert(user.to_owned());
+            }
+        }
+        Ok(others)
+    }
 }
 
 /// Those of `sessions` that are under their own ID.
@@ -566,10 +596,12 @@ impl CryptoStore for KeyRuleCryptoStore {
                 .retain(|secret| secret.secret_name != SecretName::RecoveryKey);
         }
         let stored = room_keys::names(&changes.inbound_group_sessions);
+        let peers = self.changed_peers(&changes.devices).await?;
         let saving = self.handed_out.saving(&changes.inbound_group_sessions).await;
         self.inner.save_changes(changes).await?;
         drop(saving);
         self.arrivals.tell(&stored);
+        self.rules.note_changed_peers(peers);
         self.note_used_now(&used_now).await
     }
 

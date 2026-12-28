@@ -32,6 +32,7 @@
 			~^/(\.well-known/(?:assetlinks\.json|apple-app-site-association))(?:\?|$) ${1} application/json
 			~^/(android/release\.json)(?:\?|$) ${1} application/json
 			~^/(android/usir-[0-9A-Za-z][0-9A-Za-z.-]*\.apk)(?:\?|$) ${1} application/vnd.android.package-archive
+			~^/(preview\.png)(?:\?|$) ${1} image/png
 			default "" ""
 		}
 		root * /srv/site/current

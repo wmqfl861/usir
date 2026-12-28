@@ -153,10 +153,10 @@ abstract class AccountLocalizations {
   /// **'{ways}：只能登录已有账号，不能注册新的。'**
   String accountOnlyLogInWith(String ways);
 
-  /// At the bottom of the first page, above the links to the two texts.
+  /// At the bottom of the first page, above the links to the two texts. The age is the one in the rules of use.
   ///
   /// In zh, this message translates to:
-  /// **'继续即表示你同意使用规则，并且看过隐私说明。'**
+  /// **'继续即表示你已满 16 岁，同意使用规则，看过隐私说明。'**
   String get accountTerms;
 
   /// Link to the rules of use on the website.
@@ -165,11 +165,17 @@ abstract class AccountLocalizations {
   /// **'使用规则'**
   String get accountRules;
 
-  /// Link to the privacy notice on the website.
+  /// Link to the privacy policy on the website.
   ///
   /// In zh, this message translates to:
   /// **'隐私说明'**
   String get accountPrivacy;
+
+  /// Link to the page on the website that answers the usual questions and says how to write to the makers of the app.
+  ///
+  /// In zh, this message translates to:
+  /// **'帮助和联系'**
+  String get accountHelp;
 
   /// Notice on the first page after a takeover from another phone ended early.
   ///
@@ -609,10 +615,10 @@ abstract class AccountLocalizations {
   /// **'口令不对，而且错得太多了，请 {wait}后再试。在那之前输对了也不行。'**
   String accountErrorGuardWait(String wait);
 
-  /// The account was deleted.
+  /// The account was deleted, or the operator closed it: the server does not say which.
   ///
   /// In zh, this message translates to:
-  /// **'这个账号已经注销，不能再登录。'**
+  /// **'这个账号已经注销，或者被服务器的运营者停用了，不能再登录。'**
   String get accountErrorDeleted;
 
   /// The login was for another account than the one on this phone.
@@ -885,6 +891,18 @@ abstract class AccountLocalizations {
   /// **'账号不在这台手机上登录了，现在只能看'**
   String get accountNoticeDeviceGone;
 
+  /// Banner on every tab: the server does not know this phone any more, and most likely the operator closed the account
+  ///
+  /// In zh, this message translates to:
+  /// **'账号多半被运营者停用了，现在只能看'**
+  String get accountNoticeStopped;
+
+  /// Banner on every tab: the server says that the account was deleted or closed
+  ///
+  /// In zh, this message translates to:
+  /// **'服务器上没有这个账号了，留下的记录只能看'**
+  String get accountNoticeGone;
+
   /// Banner on every tab: the account was deleted
   ///
   /// In zh, this message translates to:
@@ -960,7 +978,7 @@ abstract class AccountLocalizations {
   /// The same in full: all the possible reasons, the usual one first
   ///
   /// In zh, this message translates to:
-  /// **'多半是你在另一台手机上登录了：一个账号同一时间只在一台手机上用。也可能是有人移除了这台手机、更换了密钥，或者注销了账号。这台手机上的聊天记录还在，只能看。'**
+  /// **'多半是你在另一台手机上登录了：一个账号同一时间只在一台手机上用。也可能是有人移除了这台手机、更换了密钥、注销了账号，或者服务器的运营者停用了它。这台手机上的聊天记录还在，只能看。'**
   String get accountDeviceGoneText;
 
   /// Title of the note for somebody who did none of that
@@ -972,10 +990,46 @@ abstract class AccountLocalizations {
   /// What to do then; by the kind of account
   ///
   /// In zh, this message translates to:
-  /// **'那就有人进了你的账号。马上在这里重新登录，让那台手机退出。{kind, select, key{对方手里有你的 12 个词或者密钥文件，登录以后要更换密钥。} other{登录以后，换掉邮箱、Google 或者 Apple 账号的密码。用验证码登录的，还要设一个登录保护口令。}}'**
+  /// **'那多半是有人进了你的账号。马上在这里重新登录，让那台手机退出。{kind, select, key{对方手里有你的 12 个词或者密钥文件，登录以后要更换密钥。} other{登录以后，换掉邮箱、Google 或者 Apple 账号的密码。用验证码登录的，还要设一个登录保护口令。}}'**
   String accountDeviceGoneNotYouText(String kind);
 
-  /// Page about an account that was deleted
+  /// Page about an account that the operator has most likely closed
+  ///
+  /// In zh, this message translates to:
+  /// **'账号多半被停用了'**
+  String get accountStoppedHeading;
+
+  /// The same in full: why that is likely, what else it can be, and how to find out
+  ///
+  /// In zh, this message translates to:
+  /// **'服务器的运营者暂停过这个账号。现在申诉的时间过了，服务器也不认得这台手机了：多半是运营者停用了它，那就恢复不了了；也可能是账号在另一台手机上登录了。重新登录一次就知道。这台手机上的聊天记录还能看，也能导出。'**
+  String get accountStoppedText;
+
+  /// Title of the note about an account that turns out not to be closed; it is read before logging in again, because the page is gone afterwards
+  ///
+  /// In zh, this message translates to:
+  /// **'要是还登录得了'**
+  String get accountStoppedStillIn;
+
+  /// What that means and what to do then; by the kind of account
+  ///
+  /// In zh, this message translates to:
+  /// **'那账号没有被停用，是在另一台手机上登录过。如果那不是你，就是有人进了你的账号。{kind, select, key{对方手里有你的 12 个词或者密钥文件，登录以后马上更换密钥。} other{登录以后，马上换掉邮箱、Google 或者 Apple 账号的密码。用验证码登录的，还要设一个登录保护口令。}}'**
+  String accountStoppedStillInText(String kind);
+
+  /// Page about an account that the server says was deleted or closed
+  ///
+  /// In zh, this message translates to:
+  /// **'服务器上没有这个账号了'**
+  String get accountGoneHeading;
+
+  /// The same in full
+  ///
+  /// In zh, this message translates to:
+  /// **'它已经注销，或者被服务器的运营者停用了，不能再登录，也不能再注册。留在这台手机上的聊天记录只能看。不想留了，或者要用别的账号，先把它从这台手机上删掉。'**
+  String get accountGoneText;
+
+  /// Page about an account that the user deleted on this phone
   ///
   /// In zh, this message translates to:
   /// **'账号已经注销'**
@@ -999,35 +1053,83 @@ abstract class AccountLocalizations {
   /// **'服务器的运营者暂停了这个账号。它还能收到消息，但是不能发消息，也不能加入社群。重新登录没有用。'**
   String get accountSuspendedText;
 
+  /// Row: when the operator suspended the account
+  ///
+  /// In zh, this message translates to:
+  /// **'暂停的时间'**
+  String get accountSuspendedSince;
+
+  /// Row: which rule the account broke, as the operator says. Below it stands one of the reasons that people report something for (reportsSpam and the others)
+  ///
+  /// In zh, this message translates to:
+  /// **'理由'**
+  String get accountSuspendedReason;
+
+  /// Below accountSuspendedReason when the operator gave no reason and wrote nothing
+  ///
+  /// In zh, this message translates to:
+  /// **'运营者没有写明，可以去问。'**
+  String get accountSuspendedNoReason;
+
   /// Title of the note about appealing against a suspension
   ///
   /// In zh, this message translates to:
   /// **'可以申诉'**
   String get accountAppeal;
 
-  /// How to appeal on the official server
+  /// How to appeal on the official server, and until when: a date and a time
   ///
   /// In zh, this message translates to:
-  /// **'从暂停的时候算起有 30 天，这段时间里账号不会被停用。申诉用邮件，地址和可能的理由都在官网上。'**
-  String get accountAppealOfficial;
+  /// **'{until} 以前都可以申诉，账号在这之前不会被停用。申诉用邮件，地址和可能的理由都在官网上。'**
+  String accountAppealOfficial(String until);
 
-  /// How to appeal on a self-hosted server
+  /// How to appeal on a self-hosted server, and until when: a date and a time
   ///
   /// In zh, this message translates to:
-  /// **'这台服务器不是我们运营的，请直接找它的运营者。申诉的时间一般有 30 天，从暂停的时候算起。'**
-  String get accountAppealOwn;
+  /// **'这台服务器不是我们运营的，请直接找它的运营者。{until} 以前都可以申诉。'**
+  String accountAppealOwn(String until);
 
-  /// What not to do meanwhile
+  /// What not to do while the user can still appeal. Also on the page where they delete the account
   ///
   /// In zh, this message translates to:
   /// **'这段时间里不要自己注销账号：注销以后，申诉成功也恢复不了。'**
   String get accountAppealKeep;
+
+  /// Title of the note in place of accountAppeal once that time is over
+  ///
+  /// In zh, this message translates to:
+  /// **'申诉的时间过了'**
+  String get accountAppealOver;
+
+  /// Below accountAppealOver: until when it was, a date and a time, and what can come now
+  ///
+  /// In zh, this message translates to:
+  /// **'期限是 {until}。现在运营者可以停用这个账号，停用了就恢复不了。聊天记录在这台手机上，停用以后照样能看、能导出。'**
+  String accountAppealOverText(String until);
 
   /// Button: opens the page about suspensions and appeals on the website
   ///
   /// In zh, this message translates to:
   /// **'看理由和申诉的办法'**
   String get accountAppealHow;
+
+  /// Short message when the operator ends the suspension while the page about it is open, which closes
+  ///
+  /// In zh, this message translates to:
+  /// **'暂停解除了，账号照常可以用'**
+  String get accountSuspensionOver;
+
+  /// In place of setting up the encryption of a key identity again, while the account is suspended: why that does not work now. The heading is the name of the step
+  ///
+  /// In zh, this message translates to:
+  /// **'这一步要改你在服务器上的公开资料，联系人才认得新的密钥。账号暂停的时候，服务器不让改。等暂停解除以后再来。'**
+  String get accountSuspendedNotNow;
+
+  /// Button below accountSuspendedNotNow: opens the page about the suspension
+  ///
+  /// In zh, this message translates to:
+  /// **'看账号为什么被暂停'**
+  String get accountSuspendedWhy;
 
   /// Page about a phone with messages where the last login was not completed
   ///
@@ -1089,10 +1191,10 @@ abstract class AccountLocalizations {
   /// **'这台服务器不再接受{method, select, email{用邮箱} phone{用手机号} google{用 Google 账号} apple{用 Apple 账号} other{这样}}登录，这个账号又没有别的登录方式。请联系服务器的运营者。'**
   String accountErrorWayClosed(String method);
 
-  /// At the top of the tabs: replacing the key of the account has stopped half way. A tap goes on
+  /// At the top of the tabs: this phone is replacing the key of the account and goes on with that by itself. A tap shows how far it is
   ///
   /// In zh, this message translates to:
-  /// **'密钥换到一半，发不了加密的消息'**
+  /// **'正在换密钥，加密的消息换完再发'**
   String get accountNoticeKeyReplacement;
 
   /// At the top of the tabs: this phone has not got the encryption keys of the account; a tap leads to the ways to bring them over

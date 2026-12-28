@@ -214,12 +214,17 @@ class KeysLocalizationsEn extends KeysLocalizations {
       'This account has replaced its key, and this backup is void. Use the one you made when you replaced it. If you never did, somebody else has taken the account over, and nobody can bring it back.';
 
   @override
+  String keysErrorHistoryMissing(String server) {
+    return 'These 12 words are correct. Their account has replaced its key, but $server has no record of that, so this phone cannot check which account it is, and has not logged in. Log in with a key file or backup file that you saved after replacing the key.';
+  }
+
+  @override
   String get keysErrorClock =>
       'The time on this phone is too far off for the server. Let the phone set its time automatically in its settings, then try again.';
 
   @override
   String get keysErrorDeleted =>
-      'This account was deleted. Its key can never be registered again.';
+      'This account was deleted, or the operator of the server closed it. Its key can never be registered again.';
 
   @override
   String get keysErrorNoNew =>
@@ -476,6 +481,11 @@ class KeysLocalizationsEn extends KeysLocalizations {
   String get keysReplaceDropped => 'Nothing was replaced. The old key stays';
 
   @override
+  String keysReplaceLost(String drop) {
+    return 'The new key is damaged on this phone and cannot be used. Tap “$drop”, then make another one.';
+  }
+
+  @override
   String get keysReplaceReady => 'Put the new key in place';
 
   @override
@@ -487,7 +497,7 @@ class KeysLocalizationsEn extends KeysLocalizations {
 
   @override
   String get keysReplaceKeepOldText =>
-      'While it is half done, nobody can say which of the two logs in. Destroy the old one when this page says that it is done.';
+      'Until the key is replaced, nobody can say which of the two logs in. Destroy the old one when this phone says that it is done.';
 
   @override
   String get keysReplaceGo => 'Put it in place now';
@@ -497,7 +507,7 @@ class KeysLocalizationsEn extends KeysLocalizations {
 
   @override
   String get keysReplacingText =>
-      'It can take a few minutes. Stay online and keep the app open. Until it is done, this phone cannot send encrypted messages.';
+      'It can take a few minutes. Stay online. You can leave this page: the phone goes on by itself and tells you when it is done. Until then, encrypted messages wait, and you need both the new backup and the old one.';
 
   @override
   String get keysReplacingSubmit => 'Telling the server';
@@ -509,17 +519,11 @@ class KeysLocalizationsEn extends KeysLocalizations {
   String get keysReplacingMessages => 'Moving earlier messages to the new key';
 
   @override
-  String get keysReplacePause => 'Pause';
+  String get keysReplacingLost =>
+      'The new key is damaged on this phone, which therefore cannot finish replacing the key. Log out, then log in with the new backup. If that does not work, use the one from before.';
 
   @override
-  String get keysReplaceHalf => 'The key is half replaced';
-
-  @override
-  String get keysReplaceHalfText =>
-      'The server may have got it already, so there is no way back, only on. Until it is done, this phone cannot send encrypted messages. Keep both the new backup and the old one.';
-
-  @override
-  String get keysReplaceGoOn => 'Go on';
+  String get keysReplaceGoOn => 'See how far it is';
 
   @override
   String get keysReplaced => 'The new key is in place';
@@ -577,7 +581,7 @@ class KeysLocalizationsEn extends KeysLocalizations {
   String get keysReplaceRowWaiting => 'Not in place yet';
 
   @override
-  String get keysReplaceRowHalf => 'Half done';
+  String get keysReplaceRowHalf => 'Under way';
 
   @override
   String get keysBackupSaveAnother =>

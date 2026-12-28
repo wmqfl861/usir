@@ -584,6 +584,10 @@
   "@measurePhoneSettingsHelper": {
     "description": "What to type into the field for the settings of the phone."
   },
+  "measurePhoneSettingsOpen": "去手机的设置里改",
+  "@measurePhoneSettingsOpen": {
+    "description": "Button under the field for the settings of the phone: opens the page that the maker of the phone has for them."
+  },
   "measureNoticesOn": "第一条消息一分钟后就来，先等它一下。然后关掉 App，照常用手机。到 {time} 就测完了，那以后再回到这一页。",
   "@measureNoticesOn": {
     "description": "Shown while the messages come.",

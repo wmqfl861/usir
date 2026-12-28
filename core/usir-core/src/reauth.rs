@@ -18,7 +18,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use tokio::sync::Mutex;
 use usir_security::oidc_nonce;
-use usir_security::stored_key::StoredKey;
+use usir_security::stored_key::{StoredKey, why_refused};
 use usir_types::crypto::ReauthCredential;
 use usir_types::error_codes::USIR_AUTH_REAUTH_INVALID;
 use usir_types::matrix::codes as matrix_codes;
@@ -26,9 +26,7 @@ use usir_types::server_api::{CodeAddress, LoginService, ReauthProof, ReauthScope
 use usir_types::{Result, ServerApi, Timestamp, UserId, UsirError};
 
 use crate::account::{LoginIdentity, State};
-use crate::login::{
-    CodeSent, Logins, SentCodes, ServicePrompt, Visit, expired, is_deleted, no_key, over, read_code, why_refused,
-};
+use crate::login::{CodeSent, Logins, SentCodes, ServicePrompt, Visit, expired, is_deleted, no_key, over, read_code};
 
 #[cfg(test)]
 mod tests;

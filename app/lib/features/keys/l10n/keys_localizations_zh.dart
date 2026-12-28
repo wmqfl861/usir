@@ -198,10 +198,15 @@ class KeysLocalizationsZh extends KeysLocalizations {
       '这个账号换过密钥，这份备份已经作废，要用换密钥时做的新备份。要是你没有换过，那就是别人换的：账号已经被人接管，谁也收不回来。';
 
   @override
+  String keysErrorHistoryMissing(String server) {
+    return '这 12 个词没有错。它们的账号换过密钥，$server 上却没有更换的记录，这台手机核对不了是哪个账号，所以没有登录。请用换密钥以后存的密钥文件或者备份文件登录。';
+  }
+
+  @override
   String get keysErrorClock => '手机的时间差得太多，服务器不接受。请在系统设置里打开自动设置时间，然后再试一次。';
 
   @override
-  String get keysErrorDeleted => '这个账号已经注销。它的密钥以后也不能再注册。';
+  String get keysErrorDeleted => '这个账号已经注销，或者被服务器的运营者停用了。它的密钥以后也不能再注册。';
 
   @override
   String get keysErrorNoNew => '这台服务器现在不接受新的密钥身份。密钥还在这台手机里，可以以后再来注册。';
@@ -435,6 +440,11 @@ class KeysLocalizationsZh extends KeysLocalizations {
   String get keysReplaceDropped => '没有换，还是原来的密钥';
 
   @override
+  String keysReplaceLost(String drop) {
+    return '这台手机上，新的那把密钥坏了，用不了。点“$drop”，再重新生成一把。';
+  }
+
+  @override
   String get keysReplaceReady => '换上新的密钥';
 
   @override
@@ -444,7 +454,7 @@ class KeysLocalizationsZh extends KeysLocalizations {
   String get keysReplaceKeepOld => '原来的备份再留一会儿';
 
   @override
-  String get keysReplaceKeepOldText => '换到一半的时候，说不准哪一份能登录。等这里说换好了，再把原来的销毁。';
+  String get keysReplaceKeepOldText => '换完以前，说不准哪一份能登录。等手机说换好了，再把原来的销毁。';
 
   @override
   String get keysReplaceGo => '现在换上';
@@ -453,7 +463,8 @@ class KeysLocalizationsZh extends KeysLocalizations {
   String get keysReplacing => '正在换密钥';
 
   @override
-  String get keysReplacingText => '可能要几分钟。请连着网，不要关掉 App。换完以前，这台手机发不了加密的消息。';
+  String get keysReplacingText =>
+      '可能要几分钟，请连着网。可以离开这一页，手机会自己接着换，换好了告诉你。换完以前，加密的消息先等着，新的和原来的备份都要留着。';
 
   @override
   String get keysReplacingSubmit => '正在告诉服务器';
@@ -465,17 +476,11 @@ class KeysLocalizationsZh extends KeysLocalizations {
   String get keysReplacingMessages => '正在把以前的消息转到新的密钥下';
 
   @override
-  String get keysReplacePause => '先停下';
+  String get keysReplacingLost =>
+      '这台手机上，新的那把密钥坏了，没法接着换。请退出登录，再用新的备份登录。登录不了的话，用原来的那一份。';
 
   @override
-  String get keysReplaceHalf => '密钥换到一半';
-
-  @override
-  String get keysReplaceHalfText =>
-      '服务器可能已经收到了，所以不能撤回，只能接着换完。换完以前，这台手机发不了加密的消息；新的和原来的备份都要留着。';
-
-  @override
-  String get keysReplaceGoOn => '接着换';
+  String get keysReplaceGoOn => '看看换到哪里了';
 
   @override
   String get keysReplaced => '新的密钥换好了';
@@ -527,7 +532,7 @@ class KeysLocalizationsZh extends KeysLocalizations {
   String get keysReplaceRowWaiting => '还没换上';
 
   @override
-  String get keysReplaceRowHalf => '换到一半';
+  String get keysReplaceRowHalf => '正在换';
 
   @override
   String get keysBackupSaveAnother => '对的那一份找不到了，就在这台手机上再存一份密钥文件。';

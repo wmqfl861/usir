@@ -541,6 +541,19 @@ void main() {
     },
   );
 
+  testWidgets('a suspended account can see to its request, and withdraw it', (
+    tester,
+  ) async {
+    final core = _core(
+      chatWith(state: ChatState.requested, alerts: [ChatAlert.identityChanged]),
+    )..phone.suspend(MockPhone.suspension());
+    await pumpPage(tester, core, _page);
+    expect(key('alert.identityChanged.open'), findsOneWidget);
+    await tapOn(tester, key('chat.withdraw'));
+    await tapOn(tester, agree);
+    expect(core.chatsApi.chats, isEmpty);
+  });
+
   testWidgets('a request of somebody else shows with its answers', (
     tester,
   ) async {

@@ -6,6 +6,7 @@ selected and then never run, and the PR would still pass.
 """
 
 import itertools
+import json
 import re
 import subprocess
 from pathlib import Path
@@ -71,7 +72,7 @@ def test_a_report_hears_of_a_job_that_ran_out_of_time() -> None:
         assert set(needs) == set(jobs) - {"report"}, path.name
         if report["if"].startswith("always() && "):
             # Its script goes by the results (test_what_a_phone_build_on_main_reports).
-            told = str(report["steps"][0]["env"])
+            told = str(report["steps"][-1]["env"])
         else:
             told = report["if"]
             assert told.count(" != 'success'") == len(needs), path.name
@@ -204,7 +205,14 @@ def test_gradle_asks_the_mirror_of_maven_central_first() -> None:
             for i in reads:
                 assert "cp tools/ci/maven-mirror.init.gradle ~/.gradle/init.d/" in steps[i + 1]["run"]
                 found.append((path.name, name))
-    assert found == [("e2e-nightly.yml", "app"), ("licenses.yml", "app"), ("mobile-build.yml", "android")]
+    assert found == [
+        ("advisories.yml", "packages"),
+        ("e2e-nightly.yml", "app"),
+        ("e2e-nightly.yml", "older-android"),
+        ("licenses.yml", "app"),
+        ("mobile-build.yml", "android"),
+        ("store-pictures.yml", "android"),
+    ]
 
 
 def _own_network(tmp_path: Path, **env: str) -> tuple[subprocess.CompletedProcess, str]:
@@ -293,12 +301,14 @@ def test_what_gradle_downloads_is_cached_when_it_is_new() -> None:
     assert _condition(steps[save]) == f"steps.{before['id']}.outputs.new == 'true'"
 
 
-def test_a_test_that_fails_on_a_phone_costs_no_cache() -> None:
-    """Otherwise the runs after it compile and download the same things again until one passes.
-    That can take a day, and an hour of a machine that is hard to get each time."""
-    for job in ("android", "ios"):
+def test_a_test_that_fails_on_a_phone_costs_no_package_and_no_cache() -> None:
+    """Otherwise nobody hears that night whether the packages can be built, and the runs after it
+    compile and download the same things again until one passes. That can take a day, and an hour
+    of a machine that is hard to get each time."""
+    for job, package in (("android", "packages"), ("ios", "package")):
         steps = _mobile_build()[job]["steps"]
-        first = next(i for i, step in enumerate(steps) if step.get("id") == "prune")
+        first = next(i for i, step in enumerate(steps) if step.get("id") == package)
+        assert "prune" in [step.get("id") for step in steps[first:]]
         assert all(step["if"].startswith("${{ !cancelled() && ") for step in steps[first:])
 
 
@@ -310,6 +320,51 @@ def _told(args: list[str]) -> str:
         assert fields["labels[]"] == "wp0"
         return f"open {fields['title']}"
     return f"close {path[-1]}" if fields.get("state") == "closed" else f"comment {path[-2]}"
+
+
+STEP_THAT_FAILED = "- [app](https://job)：build（01:02–01:03 UTC）"
+
+
+def _calls_of_gh(report: dict, tmp_path: Path, open_issues: str | None, **env: str) -> list[str]:
+    """What a job that reports has gh do, one argument a line. `open_issues`: None when GitHub
+    lists nothing."""
+    checkout, step = report["steps"]
+    # The issue has to open when this fails, without the steps.
+    assert checkout["continue-on-error"] is True
+    assert report["permissions"] == {"actions": "read", "contents": "read", "issues": "write"}
+    gh = tmp_path / "gh"
+    gh.write_text(
+        """#!/bin/sh
+case "$*" in
+  *state=open*) printf '%s\\n' "${OPEN_ISSUES?}"; exit ;;
+  *actions/runs/7/jobs*) printf '%s\\n' "${JOBS?}"; exit ;;
+esac
+printf '%s\\n' "$@" --- >>"$CALLS"
+""",
+        encoding="utf-8",
+    )
+    gh.chmod(0o755)
+    times = {"started_at": "2026-12-28T01:02:03Z", "completed_at": "2026-12-28T01:03:04Z"}
+    steps = [{"name": "build", "conclusion": "failure", **times}]
+    job = {"id": 1, "name": "app", "conclusion": "failure", "html_url": "https://job", "steps": steps}
+    lists = {} if open_issues is None else {"OPEN_ISSUES": open_issues, "JOBS": json.dumps({"jobs": [job]})}
+    written = tmp_path / "calls"
+    subprocess.run(
+        ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", step["run"]],
+        cwd=ROOT,
+        env={
+            "PATH": f"{tmp_path}:/usr/bin:/bin",
+            "PYTHONDONTWRITEBYTECODE": "1",
+            "CALLS": str(written),
+            "GITHUB_REPOSITORY": "o/r",
+            "GITHUB_RUN_ID": "7",
+            "RUN_URL": "https://run",
+            **lists,
+            **env,
+        },
+        check=True,
+    )
+    return written.read_text(encoding="utf-8").split("---\n")[:-1] if written.exists() else []
 
 
 NO_MACHINE = "手机编译没有等到机器："
@@ -338,42 +393,27 @@ FAILED = "open 手机编译失败：0123456"
         ("failure", "abandoned", [], [f"open {NO_MACHINE}iOS", FAILED]),
         # A result nobody has seen yet is not passed over in silence.
         ("success", "", [], [FAILED]),
-        # Nor does a report go missing when GitHub cannot list the open issues.
+        # Nor does a report go missing when GitHub lists nothing, neither issues nor jobs.
         ("success", "abandoned", None, [f"open {NO_MACHINE}iOS"]),
         ("success", "success", None, []),
+        ("failure", "success", None, [FAILED]),
     ],
 )
 def test_what_a_phone_build_on_main_reports(
     tmp_path: Path, android: str, ios: str, open_issues: list[str] | None, calls: list[str]
 ) -> None:
-    (step,) = _mobile_build()["report"]["steps"]
-    # Lists the open issues; writes every other call down, one argument a line.
-    gh = tmp_path / "gh"
-    gh.write_text(
-        """#!/bin/sh
-case "$*" in *state=open*) printf '%s\\n' "${OPEN_ISSUES?}"; exit ;; esac
-printf '%s\\n' "$@" --- >>"$CALLS"
-""",
-        encoding="utf-8",
-    )
-    gh.chmod(0o755)
-    written = tmp_path / "calls"
-    subprocess.run(
-        ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", step["run"]],
-        env={
-            "PATH": f"{tmp_path}:/usr/bin:/bin",
-            "CALLS": str(written),
-            **({} if open_issues is None else {"OPEN_ISSUES": "\n".join(open_issues)}),
-            "GITHUB_REPOSITORY": "o/r",
-            "RUN_URL": "https://run",
-            "SHA": "0123456789abcdef",
-            "ANDROID": android,
-            "IOS": ios,
-        },
-        check=True,
-    )
-    made = written.read_text(encoding="utf-8") if written.exists() else ""
-    assert [_told(call.splitlines()) for call in made.split("---\n")[:-1]] == calls
+    names = None if open_issues is None else "\n".join(open_issues)
+    made = _calls_of_gh(_mobile_build()["report"], tmp_path, names, SHA="0123456789abcdef", ANDROID=android, IOS=ios)
+    assert [_told(call.splitlines()) for call in made] == calls
+    if calls[-1:] == [FAILED] and open_issues is not None:
+        assert STEP_THAT_FAILED in made[-1]
+
+
+def test_the_report_of_a_night_names_the_steps(tmp_path: Path) -> None:
+    report = yaml.safe_load((WORKFLOWS / "e2e-nightly.yml").read_text(encoding="utf-8"))["jobs"]["report"]
+    (call,) = _calls_of_gh(report, tmp_path, "")
+    assert _told(call.splitlines()).startswith("open 每晚端到端测试失败：")
+    assert STEP_THAT_FAILED in call
 
 
 def _tracked(*pathspecs: str) -> list[str]:
@@ -399,21 +439,29 @@ def test_the_daily_advisory_check_covers_every_cargo_deny_configuration() -> Non
     assert len(set(versions.values())) == 1, versions
 
 
-@pytest.mark.parametrize(("job", "tool"), [("servers", "upstreams"), ("packages", "advisories")])
-def test_the_daily_checks_open_issues_only_on_main(job: str, tool: str, tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("job", "tool", "more"),
+    [
+        ("servers", "upstreams.py check", ""),
+        ("servers", "rebuilt_images.py", ""),
+        ("packages", "advisories.py check", " --gradle /tmp/runner/store.txt"),
+    ],
+)
+def test_the_daily_checks_open_issues_only_on_main(job: str, tool: str, more: str, tmp_path: Path) -> None:
     jobs = yaml.safe_load((WORKFLOWS / "advisories.yml").read_text(encoding="utf-8"))["jobs"]
-    step = jobs[job]["steps"][-1]
+    step = next(step for step in jobs[job]["steps"] if f"tools/ci/{tool} " in step.get("run", ""))
     python = tmp_path / "python3"
     python.write_text('#!/bin/sh\necho "$@"\n', encoding="utf-8")
     python.chmod(0o755)
 
     def run(ref: str) -> str:
         env = {"PATH": f"{tmp_path}:/usr/bin:/bin", "GITHUB_REPOSITORY": "o/r", "GITHUB_REF": ref}
+        env["RUNNER_TEMP"] = "/tmp/runner"
         command = ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", step["run"]]
         return subprocess.run(command, env=env, check=True, capture_output=True, text=True).stdout.strip()
 
-    assert run("refs/heads/main") == f"tools/ci/{tool}.py check --repo o/r --create"
-    assert run("refs/heads/claude/wp0-trial") == f"tools/ci/{tool}.py check --repo o/r"
+    assert run("refs/heads/main") == f"tools/ci/{tool} --repo o/r{more} --create"
+    assert run("refs/heads/claude/wp0-trial") == f"tools/ci/{tool} --repo o/r{more}"
     assert jobs[job]["permissions"] == {"contents": "read", "issues": "write"}
     assert set(jobs["report"]["needs"]) == set(jobs) - {"report"}
     assert f"needs.{job}.result != 'success'" in jobs["report"]["if"]

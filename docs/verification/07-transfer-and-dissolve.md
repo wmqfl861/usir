@@ -159,4 +159,4 @@ python3 -m pytest -q -s -p no:cacheprovider test_retention.py -k "transfer or di
 
 ## 留到 G1 之后补的部分
 
-- 两台服务器的测试接进每晚的流水线（流水线归 WP0）。
+没有了。两台服务器的测试每晚都跑（`.github/workflows/e2e-nightly.yml`）。

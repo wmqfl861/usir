@@ -44,10 +44,10 @@
 //! [`rotation`], those of the keys in a backup file in [`backup_file`],
 //! those of the rooms of a community in [`community`], those of the
 //! registrations and the rules for push in [`push`], those of nudges in
-//! [`nudges`], those of verifying a new device with an old one in
-//! [`verification`], and those of a server that shows an identity from before
-//! a reset in [`replaced_identity`]. The
-//! last ones and [`false_creations_are_found_out`] need a server that answers
+//! [`nudges`], those of messages that are sent once more in [`sending`], those
+//! of verifying a new device with an old one in [`verification`], and those of
+//! a server that shows an identity from before a reset in
+//! [`replaced_identity`]. The last ones and [`false_creations_are_found_out`] need a server that answers
 //! what the test wants ([`MatrixHarness::new_deceivable_account`]): the real
 //! client has one in front of Synapse, which neither takes earlier public
 //! keys again nor lies about a room.
@@ -69,12 +69,13 @@ use usir_types::error::codes::{
 };
 use usir_types::matrix::{
     CreateRoom, DeviceTarget, EventEncryption, KeyRule, KeyRuleAlert, Member, Membership, NEVER_ENCRYPTED_TYPES,
-    PLAIN_TO_DEVICE_TYPES, RoomEvent, RoomProfile, StateEvent, SyncItem, TimelineGap, ToDeviceEvent, codes,
+    PLAIN_TO_DEVICE_TYPES, RoomEvent, RoomProfile, SentMessage, StateEvent, SyncItem, TimelineGap, ToDeviceEvent,
+    codes,
 };
 use usir_types::push::PushRuleKind;
 use usir_types::{
-    CryptoGateway, DeviceId, ErrorKind, EventId, MasterKey, MatrixGateway, PushRules, Pushers, RoomId, RoomKeyId,
-    SecretBytes, Timestamp, UserId, UsirError,
+    CryptoGateway, DeviceId, ErrorKind, EventId, MasterKey, MatrixGateway, MediaUri, PushRules, Pushers, RoomId,
+    RoomKeyId, SecretBytes, Timestamp, UserId, UsirError,
 };
 
 mod backup_file;
@@ -82,10 +83,12 @@ mod community;
 mod deletion;
 mod device_removal;
 mod gaps;
+mod members;
 mod nudges;
 mod push;
 mod replaced_identity;
 mod rotation;
+mod sending;
 mod syncs;
 mod verification;
 
@@ -94,10 +97,12 @@ pub use community::*;
 pub use deletion::*;
 pub use device_removal::*;
 pub use gaps::*;
+pub use members::*;
 pub use nudges::*;
 pub use push::*;
 pub use replaced_identity::*;
 pub use rotation::*;
+pub use sending::*;
 pub use syncs::*;
 pub use verification::*;
 
@@ -332,6 +337,7 @@ macro_rules! matrix_conformance_tests {
             logged_in_devices_are_listed_until_they_log_out,
             another_device_is_logged_out_after_a_second_verification,
             other_devices_of_the_account_are_noticed,
+            new_phones_of_the_peer_are_noticed,
             waiting_syncs_can_be_given_up,
             what_was_not_stored_comes_again,
             unstored_changes_of_the_rooms_come_again,
@@ -341,6 +347,7 @@ macro_rules! matrix_conformance_tests {
             cross_signing_is_set_up_once,
             devices_sign_with_their_own_keys,
             peers_see_the_master_key,
+            an_account_whose_server_does_not_answer_is_unknown,
             encrypted_room_messages_both_ways,
             encrypted_to_device_messages_both_ways,
             to_device_to_unknown_devices_fails,
@@ -354,10 +361,12 @@ macro_rules! matrix_conformance_tests {
             state_events_and_room_account_data,
             leaving_is_seen_by_members,
             the_end_of_an_invite_is_seen_by_the_invited,
+            nobody_joins_a_room_that_everybody_left,
             leaving_and_a_new_invite_come_in_order,
             state_changes_left_out_of_the_timeline_come_as_state,
             a_state_that_is_there_already_makes_no_new_event,
             new_rooms_bring_their_state_without_the_members,
+            a_room_joined_again_comes_as_it_is_now,
             messages_left_out_of_a_sync_can_be_fetched,
             the_whole_timeline_can_be_fetched,
             new_rooms_have_a_gap_back_to_their_beginning,
@@ -368,6 +377,9 @@ macro_rules! matrix_conformance_tests {
             deleted_rooms_are_gone,
             deleted_messages_are_gone,
             who_may_delete_a_message,
+            a_message_sent_again_is_the_same,
+            a_device_knows_its_messages_again,
+            nothing_goes_to_a_room_that_was_left,
             messages_need_a_key_rule,
             community_creators_never_get_room_keys,
             direct_chats_keep_third_accounts_out,
@@ -388,8 +400,10 @@ macro_rules! matrix_conformance_tests {
             room_state_lists_every_state_event,
             devices_keep_the_state_events_of_their_rooms,
             everybody_reads_the_name_of_an_account,
+            everybody_reads_the_picture_of_an_account,
             accounts_show_as_they_like_in_each_room,
             a_new_global_name_covers_the_ones_set_in_rooms,
+            a_new_global_picture_covers_what_is_set_in_rooms,
             accounts_outside_a_room_set_nothing_there,
             profile_fields_are_public,
             profile_fields_have_limits,
@@ -448,6 +462,12 @@ macro_rules! matrix_conformance_tests {
             accounts_outside_the_community_are_reported,
             member_lists_can_be_completed,
             whole_member_lists_are_told,
+            members_come_when_somebody_needs_them,
+            a_whole_list_is_news,
+            who_left_meanwhile_is_not_there,
+            the_list_of_a_room_that_comes_as_new_again_does_too,
+            new_devices_know_who_left_a_direct_chat,
+            senders_in_a_gap_are_known_after_the_next_sync,
             state_events_say_what_they_replaced,
             cross_signing_resets_after_a_second_verification,
             first_cross_signing_keys_need_no_verification,
@@ -472,6 +492,7 @@ macro_rules! matrix_conformance_tests {
             push_rules_hold_for_the_whole_account,
             push_rules_that_are_switched_off_count_as_none,
             push_rules_need_a_name_of_the_app,
+            push_rules_come_with_the_syncs,
             nudges_go_in_the_clear_into_direct_chats,
             nudges_go_nowhere_else,
             nudges_have_a_limit,
@@ -981,6 +1002,55 @@ pub async fn peers_see_the_master_key(harness: &dyn MatrixHarness) {
         .await
         .expect("carol fetched");
     assert_eq!(unset.master_key, None);
+}
+
+/// The server of an account does not answer the one that asks: nothing is
+/// known of it then, which is no account without an identity and devices.
+pub async fn an_account_whose_server_does_not_answer_is_unknown(harness: &dyn MatrixHarness) {
+    let alice = cross_signed_account(harness).await;
+    let bob = UserId::new("@bob:nobody.invalid");
+    let key = MasterKey::new("the key that Bob had");
+    let unknown = |error: UsirError| {
+        assert_eq!(
+            (error.kind, error.code.as_str()),
+            (ErrorKind::Unavailable, codes::OTHER_SERVER_UNREACHABLE)
+        );
+        assert!(error.is_retryable());
+    };
+    unknown(alice.crypto.fetch_peer_cross_signing(&bob).await.expect_err("fetched"));
+    unknown(alice.crypto.peer_cross_signing(&bob).await.expect_err("an identity"));
+    unknown(alice.matrix.devices(&bob).await.expect_err("devices"));
+    let phone = [DeviceTarget {
+        user_id: bob.clone(),
+        device_id: DeviceId::new("PHONE"),
+    }];
+    let sent = alice
+        .matrix
+        .send_to_device("org.usir.test.note", &phone, &key, json!({}));
+    unknown(sent.await.expect_err("sent to a phone"));
+
+    let chat = encrypted_room(harness, &alice, &[]).await;
+    let direct = KeyRule::Direct {
+        peer: bob.clone(),
+        master_key: key.clone(),
+    };
+    set_rule(harness, &alice, &chat, direct).await;
+    let text = json!({ "msgtype": "m.text", "body": "hello" });
+    let sent = alice.matrix.send_message(&chat, "m.room.message", text).await;
+    unknown(sent.expect_err("sent to the room"));
+
+    let community = encrypted_room(harness, &alice, &[]).await;
+    set_rule(harness, &alice, &community, its_own_space(&community)).await;
+    let since = Timestamp::UNIX_EPOCH;
+    let invited = alice.matrix.invite_with_history(&community, &bob, since, Some(&key));
+    unknown(invited.await.expect_err("invited"));
+
+    // This server answers, and there is no such account on it.
+    let server = alice.user_id.server_name().expect("a server");
+    let nobody = UserId::new(format!("@nobody-of-that-name:{server}"));
+    let fetched = alice.crypto.fetch_peer_cross_signing(&nobody).await;
+    assert_eq!(fetched.expect("an answer").master_key, None);
+    assert_eq!(alice.matrix.devices(&nobody).await.expect("an answer"), []);
 }
 
 /// G0 item 4, room part: an encrypted message each way, decrypted on the
@@ -1557,6 +1627,20 @@ pub async fn the_end_of_an_invite_is_seen_by_the_invited(harness: &dyn MatrixHar
     }
 }
 
+/// An invite to a room that everybody has left leads nowhere, and the invited
+/// can only decline it.
+pub async fn nobody_joins_a_room_that_everybody_left(harness: &dyn MatrixHarness) {
+    let alice = harness.new_account().await;
+    let bob = harness.new_account().await;
+    let room = plain_room(&alice, Vec::new()).await;
+    alice.matrix.invite(&room, &bob.user_id).await.expect("invite");
+    sync_until(harness, &bob, "the invite", |item| invited(item, &room)).await;
+    alice.matrix.leave(&room).await.expect("alice leaves");
+    let refused = bob.matrix.join(&room).await.expect_err("nobody is in there");
+    assert_eq!(refused.kind, ErrorKind::NotFound);
+    bob.matrix.leave(&room).await.expect("decline");
+}
+
 /// An account that left a room and was invited again between two syncs sees
 /// both, the end first, so the invite is what counts.
 pub async fn leaving_and_a_new_invite_come_in_order(harness: &dyn MatrixHarness) {
@@ -1699,6 +1783,47 @@ pub async fn new_rooms_bring_their_state_without_the_members(harness: &dyn Matri
         };
         assert!([&alice, &bob, &carol].iter().all(|a| joined(&a.user_id)), "{listed:?}");
     }
+}
+
+/// The account leaves a room and is back in it before this device syncs. That
+/// sync brings what changed while the account was out, and the member list
+/// is as it is by then.
+pub async fn a_room_joined_again_comes_as_it_is_now(harness: &dyn MatrixHarness) {
+    let alice = harness.new_account().await;
+    let bob = harness.new_account().await;
+    let carol = harness.new_account().await;
+    let room = plain_room(&alice, Vec::new()).await;
+    alice.matrix.invite(&room, &carol.user_id).await.expect("invite");
+    let set_name = async |name: &str| {
+        let event = StateEvent::new("m.room.name", json!({ "name": name }));
+        alice.matrix.send_state(&room, event).await.expect("send state")
+    };
+    let before = set_name("before").await;
+    invite_and_join(harness, &alice, &bob, &room).await;
+    let is_name = |item: &SyncItem, name: &EventId| match item {
+        SyncItem::State(event) | SyncItem::Timeline(event) => event.event_id == *name,
+        _ => false,
+    };
+    items_until(harness, &bob, "the name", |item| is_name(item, &before)).await;
+    let carols = async || {
+        let members = bob.matrix.members(&room).await.expect("members");
+        let mut carols = members.iter().filter(|member| member.user_id == carol.user_id);
+        carols.next().map(|member| member.membership)
+    };
+    assert_eq!(carols().await, Some(Membership::Invite));
+
+    bob.matrix.leave(&room).await.expect("leave");
+    alice.matrix.kick(&room, &carol.user_id, None).await.expect("kick");
+    let after = set_name("after").await;
+    alice.matrix.invite(&room, &bob.user_id).await.expect("invite");
+    let via = [server_of(&alice.user_id)];
+    bob.matrix.join_via(&room, &via).await.expect("join");
+    let items = items_until(harness, &bob, "the room", |item| is_name(item, &after)).await;
+    let mut names = items
+        .iter()
+        .filter(|item| is_name(item, &before) || is_name(item, &after));
+    assert!(names.next_back().is_some_and(|last| is_name(last, &after)), "{items:?}");
+    assert_ne!(carols().await, Some(Membership::Invite));
 }
 
 /// A room takes messages only once it has a key rule, encrypted or not: a
@@ -2287,7 +2412,8 @@ pub async fn invites_and_knocks_come_with_some_of_the_state(harness: &dyn Matrix
         }
         account.matrix.room_state(&room).await.expect_err("not in the room");
     }
-    dave.matrix.state(&room, "m.room.name", "").await.expect_err("unknown");
+    let unknown = dave.matrix.state(&room, "m.room.name", "").await;
+    assert_refused(unknown, ErrorKind::NotFound, M_NOT_FOUND, "an unknown room");
 
     // Another member may invite the account once more.
     erin.matrix.invite(&room, &bob.user_id).await.expect("invite again");
@@ -2366,12 +2492,12 @@ pub async fn kicks_and_bans(harness: &dyn MatrixHarness) {
         membership_event(item, &room, &carol.user_id, "ban")
     })
     .await;
-    let members = alice.matrix.members(&room).await.expect("members");
+    let members = alice.matrix.complete_members(&room).await.expect("members");
     assert!(
         members
             .iter()
             .any(|m| m.user_id == carol.user_id && m.membership == Membership::Ban),
-        "the ban is in the member list"
+        "the ban is in the whole list"
     );
     let refused = alice
         .matrix
@@ -2633,6 +2759,29 @@ pub async fn everybody_reads_the_name_of_an_account(harness: &dyn MatrixHarness)
     again.expect("without a name already");
 }
 
+/// The same with a picture, wherever that is.
+pub async fn everybody_reads_the_picture_of_an_account(harness: &dyn MatrixHarness) {
+    let alice = harness.new_account().await;
+    let bob = harness.new_account().await;
+    let picture = async || {
+        let picture = bob.matrix.profile_field(&alice.user_id, "avatar_url").await;
+        picture.expect("read the picture")
+    };
+
+    assert_eq!(picture().await, None);
+    for taken in ["mxc://usir.test/worm", "mxc://usir.test/moon"] {
+        let uri = MediaUri::parse(taken).expect("an address");
+        let set = alice.matrix.set_global_avatar(Some(&uri)).await;
+        set.expect("take another picture");
+        assert_eq!(picture().await, Some(json!(taken)));
+    }
+    for _ in 0..2 {
+        let put_down = alice.matrix.set_global_avatar(None).await;
+        put_down.expect("put the picture down");
+        assert_eq!(picture().await, None);
+    }
+}
+
 /// An account shows in each room as it likes, also in one that it came into
 /// by a restricted join rule. What it does not set there is what its global
 /// profile says, and the same again makes no new event.
@@ -2737,6 +2886,40 @@ pub async fn a_new_global_name_covers_the_ones_set_in_rooms(harness: &dyn Matrix
         let shown = own_look(&alice, room, &alice.user_id).await;
         assert_eq!(shown.content["displayname"], name);
     }
+}
+
+/// The same with another picture, which covers the name set in a room, too:
+/// the server writes the whole profile there.
+pub async fn a_new_global_picture_covers_what_is_set_in_rooms(harness: &dyn MatrixHarness) {
+    let alice = harness.new_account().await;
+    take_name(&alice, "爱丽丝").await;
+    let room = plain_room(&alice, Vec::new()).await;
+    let until_shown = async |name: &str, picture: Option<&str>| {
+        let content = match picture {
+            Some(picture) => json!({ "membership": "join", "displayname": name, "avatar_url": picture }),
+            None => json!({ "membership": "join", "displayname": name }),
+        };
+        sync_until(harness, &alice, "how the account shows", |item| {
+            member_event(item, &room, &alice.user_id, "join").filter(|event| event.content == content)
+        })
+        .await;
+    };
+    until_shown("爱丽丝", None).await;
+    let there = RoomProfile {
+        displayname: Some("书虫".to_owned()),
+        avatar_url: Some("mxc://usir.test/worm".to_owned()),
+    };
+    let set = alice.matrix.set_own_room_profile(&room, &there).await;
+    set.expect("another name and picture in the room");
+    until_shown("书虫", Some("mxc://usir.test/worm")).await;
+
+    let picture = MediaUri::parse("mxc://usir.test/moon").expect("an address");
+    let set = alice.matrix.set_global_avatar(Some(&picture)).await;
+    set.expect("take a picture");
+    until_shown("爱丽丝", Some("mxc://usir.test/moon")).await;
+    let set = alice.matrix.set_global_avatar(None).await;
+    set.expect("put the picture down");
+    until_shown("爱丽丝", None).await;
 }
 
 /// Setting a name in a room lets nobody in, though the member event with it
@@ -3418,8 +3601,12 @@ pub async fn recovery_restores_cross_signing_on_a_new_device(harness: &dyn Matri
     assert_eq!(recovery_state(&alice).await, RecoveryState::Disabled);
     assert!(!takes_passphrase(&alice).await, "nothing recovers it yet");
     let secret = passphrase("correct horse battery staple");
-    alice.crypto.enable_recovery(&secret).await.expect("enable recovery");
-    assert_eq!(recovery_state(&alice).await, RecoveryState::Enabled);
+    let key = alice.crypto.enable_recovery(&secret).await.expect("enable recovery");
+    assert_eq!(
+        recovery_state(&alice).await,
+        RecoveryState::WithoutKeyBackup,
+        "no key backup"
+    );
     assert!(takes_passphrase(&alice).await);
     let master_key = alice.crypto.own_cross_signing().await.expect("own state").master_key;
     assert_eq!(held_master_key(&alice).await, master_key);
@@ -3450,6 +3637,15 @@ pub async fn recovery_restores_cross_signing_on_a_new_device(harness: &dyn Matri
     assert!(after.has_private_keys);
     assert!(after.device_signed);
     assert_eq!(held_master_key(&second).await, master_key);
+
+    // So does the key that the passphrase was made into.
+    let third = harness.new_device(&alice).await;
+    let outcome = third.crypto.recover(&RecoverySecret::Key(key)).await;
+    assert_eq!(
+        outcome.expect("recover with the key"),
+        RecoveryOutcome::WithoutKeyBackup
+    );
+    assert_eq!(held_master_key(&third).await, master_key);
 }
 
 /// A generated recovery key, in Matrix's format, opens secret storage with
@@ -3561,7 +3757,11 @@ pub async fn secret_storage_needs_the_app_parameters(harness: &dyn MatrixHarness
         let mut changed = description.clone();
         changed["passphrase"] = json!({ "algorithm": "m.pbkdf2", "salt": "salt", "iterations": iterations });
         harness.put_account_data(&alice, &event_type, changed).await;
-        assert_eq!(recovery_state(&second).await, RecoveryState::Enabled, "{iterations}");
+        assert_eq!(
+            recovery_state(&second).await,
+            RecoveryState::WithoutKeyBackup,
+            "{iterations}"
+        );
         assert!(takes_passphrase(&second).await, "{iterations}");
     }
 
@@ -3608,7 +3808,7 @@ pub async fn secret_storage_needs_the_app_parameters(harness: &dyn MatrixHarness
         "an emptied description",
     );
     harness.put_account_data(&alice, &event_type, description).await;
-    assert_eq!(recovery_state(&second).await, RecoveryState::Enabled);
+    assert_eq!(recovery_state(&second).await, RecoveryState::WithoutKeyBackup);
 
     harness.put_account_data(&alice, &event_type, tampered[1].clone()).await;
     alice.crypto.enable_recovery(&key).await.expect("enable recovery again");
@@ -3753,7 +3953,7 @@ pub async fn changing_the_recovery_secret_moves_every_secret(harness: &dyn Matri
         harness.account_data(&alice, &description_type(&old_id)).await,
         Some(json!({}))
     );
-    assert_eq!(recovery_state(&alice).await, RecoveryState::Enabled);
+    assert_eq!(recovery_state(&alice).await, RecoveryState::WithoutKeyBackup);
     let read = alice
         .crypto
         .secret(&new, RECORD_KEY)
@@ -3883,8 +4083,9 @@ pub async fn interrupted_changes_can_be_run_again(harness: &dyn MatrixHarness) {
 
 /// A new key backup version: its key goes into secret storage, from which a
 /// new device restores it along with the cross-signing keys. Without it
-/// there, secret storage is incomplete and a recovery leaves the backup
-/// out; without a cross-signing key, recovery fails.
+/// there, or without a key backup, a recovery leaves the backup out; without
+/// a cross-signing key, secret storage is incomplete and recovery fails. A
+/// device whose key backup was replaced hears of that.
 pub async fn key_backups_are_recovered(harness: &dyn MatrixHarness) {
     let alice = cross_signed_account(harness).await;
     let key = new_recovery_key(&alice);
@@ -3895,6 +4096,7 @@ pub async fn key_backups_are_recovered(harness: &dyn MatrixHarness) {
         "a key backup without secret storage",
     );
     alice.crypto.enable_recovery(&key).await.expect("enable recovery");
+    assert_eq!(recovery_state(&alice).await, RecoveryState::WithoutKeyBackup);
     alice.crypto.reset_key_backup(&key).await.expect("a new key backup");
     assert_eq!(recovery_state(&alice).await, RecoveryState::Enabled);
     let key_id = default_key_id(harness, &alice).await;
@@ -3909,8 +4111,9 @@ pub async fn key_backups_are_recovered(harness: &dyn MatrixHarness) {
     harness
         .put_account_data(&alice, BACKUP_SECRET, json!({ "encrypted": {} }))
         .await;
-    assert_eq!(recovery_state(&alice).await, RecoveryState::Incomplete);
+    assert_eq!(recovery_state(&alice).await, RecoveryState::WithoutKeyBackup);
     let third = harness.new_device(&alice).await;
+    assert_eq!(recovery_state(&third).await, RecoveryState::WithoutKeyBackup);
     assert_eq!(
         third
             .crypto
@@ -3926,6 +4129,21 @@ pub async fn key_backups_are_recovered(harness: &dyn MatrixHarness) {
         .await
         .expect("enable on the second device");
     assert_eq!(recovery_state(&alice).await, RecoveryState::Enabled);
+
+    // Its key stays in secret storage.
+    let current = harness.key_backup(&alice, None).await.expect("the key backup");
+    harness.delete_key_backup(&alice, &current.version).await;
+    assert_eq!(recovery_state(&alice).await, RecoveryState::WithoutKeyBackup);
+    alice.crypto.reset_key_backup(&key).await.expect("another key backup");
+    assert_eq!(recovery_state(&alice).await, RecoveryState::Enabled);
+    // The second device backs up nowhere now, and a new one says nothing of
+    // the kind before it has the keys.
+    assert_eq!(recovery_state(&second).await, RecoveryState::WithoutKeyBackup);
+    let next = harness.new_device(&alice).await;
+    assert_eq!(recovery_state(&next).await, RecoveryState::Enabled);
+    let recovered = second.crypto.recover(&key).await.expect("the key of the new backup");
+    assert_eq!(recovered, RecoveryOutcome::Complete);
+    assert_eq!(recovery_state(&second).await, RecoveryState::Enabled);
 
     harness
         .put_account_data(&alice, CROSS_SIGNING_SECRETS[2], json!({ "encrypted": {} }))
@@ -3970,7 +4188,28 @@ pub async fn app_secrets_in_secret_storage(harness: &dyn MatrixHarness) {
         .expect("the stored value");
     assert_eq!(read.expose(), replaced.expose());
     let key_id = default_key_id(harness, &alice).await;
-    assert_eq!(copy_key_ids(harness, &alice, RECORD_KEY).await, [key_id]);
+    assert_eq!(
+        copy_key_ids(harness, &alice, RECORD_KEY).await,
+        std::slice::from_ref(&key_id)
+    );
+
+    // A copy that nobody can read is not the same as none. It is replaced as
+    // any other one is.
+    for (part, spoiled) in [("mac", json!("A".repeat(43))), ("iv", json!(1))] {
+        let mut content = harness.account_data(&alice, RECORD_KEY).await.expect("the copy");
+        content["encrypted"][&key_id][part] = spoiled;
+        harness.put_account_data(&alice, RECORD_KEY, content).await;
+        assert_refused(
+            alice.crypto.secret(&key, RECORD_KEY).await,
+            ErrorKind::Conflict,
+            codes::RECOVERY_INCOMPLETE,
+            part,
+        );
+        alice.crypto.set_secret(&key, RECORD_KEY, &replaced).await.expect(part);
+        let read = other.crypto.secret(&key, RECORD_KEY).await.expect(part);
+        assert_eq!(read.expect(part).expose(), replaced.expose());
+    }
+
     let largest = SecretBytes::new(vec![b'x'; 64 * 1024]);
     alice
         .crypto
@@ -4017,11 +4256,17 @@ pub async fn recovery_refuses_keys_of_another_identity(harness: &dyn MatrixHarne
     let alice = cross_signed_account(harness).await;
     let key = new_recovery_key(&alice);
     alice.crypto.enable_recovery(&key).await.expect("enable recovery");
+    alice.crypto.reset_key_backup(&key).await.expect("a key backup");
     let bob = cross_signed_account(harness).await;
+    harness.add_key_backup(&bob).await;
     let key_id = default_key_id(harness, &alice).await;
-    let copied = [DEFAULT_KEY.to_owned(), description_type(&key_id)]
-        .into_iter()
-        .chain(CROSS_SIGNING_SECRETS.map(str::to_owned));
+    let copied = [
+        DEFAULT_KEY.to_owned(),
+        description_type(&key_id),
+        BACKUP_SECRET.to_owned(),
+    ]
+    .into_iter()
+    .chain(CROSS_SIGNING_SECRETS.map(str::to_owned));
     for event_type in copied {
         let content = harness
             .account_data(&alice, &event_type)
@@ -4029,10 +4274,12 @@ pub async fn recovery_refuses_keys_of_another_identity(harness: &dyn MatrixHarne
             .expect("alice's secret storage");
         harness.put_account_data(&bob, &event_type, content).await;
     }
-    // The state comes from what is stored where, without decrypting it.
-    assert_eq!(recovery_state(&bob).await, RecoveryState::Enabled);
-
+    // The state comes from what is stored where, without decrypting it. The
+    // first device knows that it does not back up there.
+    assert_eq!(recovery_state(&bob).await, RecoveryState::WithoutKeyBackup);
     let second = harness.new_device(&bob).await;
+    assert_eq!(recovery_state(&second).await, RecoveryState::Enabled);
+
     assert_refused(
         second.crypto.recover(&key).await,
         ErrorKind::Conflict,
@@ -4043,6 +4290,9 @@ pub async fn recovery_refuses_keys_of_another_identity(harness: &dyn MatrixHarne
     assert!(!own.has_private_keys);
     assert!(!own.device_signed);
 
+    // Bob's device does not hold the key of that backup, so its copy would
+    // stay, and alice's key with it.
+    harness.put_account_data(&bob, BACKUP_SECRET, json!({})).await;
     let bobs_key = new_recovery_key(&bob);
     bob.crypto
         .enable_recovery(&bobs_key)

@@ -36,10 +36,10 @@ use usir_types::error::codes as client_codes;
 use usir_types::identity::{
     AccountKind, ChainComparison, ChainEnd, ContactAction, DeclarationStatus, IdentityCheck, IdentityEvent,
     IdentityProvider, IdentityPublicKey, IdentityVerdict, KeyIdentityCheck, KnownAccounts, MAX_ROTATIONS,
-    MasterKeyBinding, MnemonicLanguage, OwnDeclaration, OwnKeyIdentity, ReauthPurpose, RecordOutcome, RecordedIdentity,
-    Registration, ScannedIdentity, ShownIdentity, Unsealed, codes,
+    MasterKeyBinding, MnemonicLanguage, OwnDeclaration, OwnKeyIdentity, ROTATION_NOTICE, ReauthPurpose, RecordOutcome,
+    RecordedIdentity, Registration, RotationNotice, ScannedIdentity, ShownIdentity, Unsealed, codes,
 };
-use usir_types::matrix::codes as matrix_codes;
+use usir_types::matrix::{ToDeviceEvent, codes as matrix_codes};
 use usir_types::secret_store::codes as store_codes;
 use usir_types::{
     CryptoGateway, ErrorKind, MasterKey, MatrixGateway, Result, RoomId, SecretBytes, Timestamp, UserId, UsirError,
@@ -95,6 +95,15 @@ pub trait IdentityHarness: Send + Sync {
     /// Whether the server of `user` keeps what is written to its profile; it
     /// does by default. One that does not answers the write all the same.
     fn keep_declarations(&self, user: &UserId, keep: bool);
+
+    /// What tells a contact that `user` replaced its key, and that this is its
+    /// declaration now: `declaration`, signed as in
+    /// [`Self::set_declaration`].
+    fn notice(&self, user: &UserId, declaration: &FakeDeclaration) -> Value;
+
+    /// `message` comes to the device of `provider`, encrypted, from another
+    /// device.
+    async fn receive(&self, provider: &Self::Provider, message: &ToDeviceEvent);
 
     /// Whether the profiles of the accounts on `server_name` can be fetched;
     /// they can by default.
@@ -209,6 +218,7 @@ macro_rules! identity_conformance_tests {
             no_user_signature_counts_halfway_through_a_rotation,
             a_retired_key_on_another_account_warns_whoever_saw_the_rotation,
             a_profile_that_cannot_be_fetched_is_not_a_missing_declaration,
+            an_account_whose_server_is_silent_is_not_one_without_an_identity,
             verifying_in_person_is_the_way_past_a_wrong_memory,
             a_rotation_is_declared_only_after_cross_signing_is_reset,
             a_chain_secret_of_a_newer_app_is_left_alone,
@@ -226,6 +236,11 @@ macro_rules! identity_conformance_tests {
             a_record_key_of_a_newer_app_is_left_alone,
             another_record_key_is_an_event,
             sealed_records_open_only_for_the_same_account_room_and_purpose,
+            a_new_key_has_a_notice_once_it_is_declared,
+            a_contact_is_looked_at_again_when_its_notice_comes,
+            a_notice_finds_out_a_server_that_hides_the_new_key,
+            a_notice_counts_only_from_the_account_that_it_is_of,
+            another_replacement_of_the_same_key_is_a_warning_at_once,
         );
     };
     (@cases $harness:expr; $($case:ident),* $(,)?) => {
@@ -604,7 +619,7 @@ impl CryptoGateway for Seen {
         self.home.default_recovery_key_id().await
     }
 
-    async fn enable_recovery(&self, secret: &RecoverySecret) -> Result<()> {
+    async fn enable_recovery(&self, secret: &RecoverySecret) -> Result<RecoveryKey> {
         self.home.enable_recovery(secret).await
     }
 
@@ -723,6 +738,18 @@ pub fn confirmation(
         chain_end,
         declaration_ts,
         in_person,
+    }
+}
+
+/// `content` as the notice of `sender` that its key was replaced.
+pub fn notice_of(sender: &UserId, content: Value) -> ToDeviceEvent {
+    ToDeviceEvent {
+        sender: sender.clone(),
+        sender_device: None,
+        sender_key: None,
+        sender_master_key: None,
+        event_type: ROTATION_NOTICE.to_owned(),
+        content,
     }
 }
 
@@ -3072,15 +3099,36 @@ pub async fn a_profile_that_cannot_be_fetched_is_not_a_missing_declaration<H: Id
     }
     // Regular accounts have no declaration to fetch.
     assert_eq!(bob.check(&carol.user_id()).await.kind, AccountKind::Regular);
-    // Nobody can say yet that this one has no master key.
-    let dave = setup.server.logged_in_client(&regular("dave")).await;
-    let dave = dave.session().unwrap().user_id;
-    let error = bob.identity.check_contact(&dave).await.unwrap_err();
-    assert_eq!(code(error), (ErrorKind::Network, client_codes::NETWORK.into()));
-    assert_eq!(bob.identity.last_check(&dave).await, Ok(None));
 
     setup.harness.set_reachable(SERVER, true);
     assert_eq!(bob.check(&alice_id).await.verdict(), IdentityVerdict::NoObjection);
+    assert!(drain(&mut events).is_empty());
+}
+
+/// Nobody can say whether an account has an identity whose server does not
+/// answer.
+pub async fn an_account_whose_server_is_silent_is_not_one_without_an_identity<H: IdentityHarness>(harness: &H) {
+    let setup = Setup::new(harness);
+    let bob = setup.regular_account("bob", 135).await;
+    let carol = setup.regular_account("carol", 136).await.user_id();
+    let dave = setup.server.logged_in_client(&regular("dave")).await;
+    let dave = dave.session().unwrap().user_id;
+    let first = bob.check(&carol).await;
+    let mut events = bob.identity.subscribe();
+
+    for user in [&carol, &dave] {
+        setup.server.set_server_answers(user, false);
+        let error = bob.identity.check_contact(user).await.unwrap_err();
+        let silent = (ErrorKind::Unavailable, matrix_codes::OTHER_SERVER_UNREACHABLE.into());
+        assert_eq!(code(error), silent);
+    }
+    assert_eq!(bob.identity.last_check(&carol).await, Ok(Some(first.clone())));
+    assert_eq!(bob.identity.last_check(&dave).await, Ok(None));
+
+    for user in [&carol, &dave] {
+        setup.server.set_server_answers(user, true);
+    }
+    assert_eq!(bob.check(&carol).await, first);
     assert_eq!(bob.check(&dave).await.master_key, None);
     assert!(drain(&mut events).is_empty());
 }
@@ -4157,6 +4205,7 @@ pub async fn another_record_key_is_an_event<H: IdentityHarness>(harness: &H) {
     alice.identity.unseal(CTX, &room, &sealed).await.unwrap();
     assert_eq!(drain(&mut events), changed);
     setup.rotate(&alice).await;
+    assert_eq!(drain(&mut events), [IdentityEvent::RotationDeclared]);
     alice.identity.set_up_record_key(None).await.unwrap();
     assert_eq!(drain(&mut events), changed);
 
@@ -4266,4 +4315,257 @@ pub async fn sealed_records_open_only_for_the_same_account_room_and_purpose<H: I
 /// `levels` arrays, one inside the other.
 fn nested(levels: usize) -> Value {
     (1..levels).fold(json!([]), |inner, _| json!([inner]))
+}
+
+/// There is a notice for the contacts exactly while the profile shows the
+/// declaration of a key that replaced another one: they look there as soon as
+/// they hear. Each replacement is said once.
+pub async fn a_new_key_has_a_notice_once_it_is_declared<H: IdentityHarness>(harness: &H) {
+    let setup = Setup::new(harness);
+    let alice = setup.key_account(170).await;
+    let alice_id = alice.user_id();
+    let bob = setup.regular_account("bob", 171).await;
+    let mut events = alice.identity.subscribe();
+    let notice = async || alice.identity.rotation_notice().await.unwrap();
+
+    alice.identity.check_own_declaration().await.unwrap();
+    assert_eq!(notice().await, None, "the first key");
+    assert_eq!(bob.identity.rotation_notice().await.unwrap(), None, "no key");
+    for rotations in 1..=2 {
+        setup.harness.clock().advance(MINUTE);
+        setup.harness.rotate_key(&setup.server, &alice.identity).await;
+        assert_eq!(notice().await, None, "the new identity is still to come");
+        let made = setup.reset_cross_signing(&alice).await;
+        setup.harness.store_cross_signing_keys(&alice.identity, &made).await;
+        setup.harness.keep_declarations(&alice_id, false);
+        alice.identity.publish_declaration().await.unwrap_err();
+        assert_eq!(notice().await, None, "the profile shows an earlier one");
+        assert_eq!(drain(&mut events), []);
+
+        setup.harness.keep_declarations(&alice_id, true);
+        alice.identity.publish_declaration().await.unwrap();
+        assert_eq!(drain(&mut events), [IdentityEvent::RotationDeclared]);
+        let shown = setup.harness.declaration(&alice_id).unwrap();
+        let content = setup.harness.notice(&alice_id, &shown);
+        let expected = Some(RotationNotice { rotations, content });
+        assert_eq!(notice().await, expected);
+        alice.identity.check_own_declaration().await.unwrap();
+        alice.identity.publish_declaration().await.unwrap();
+        setup.harness.set_phone_locked(&alice.identity, true);
+        assert_eq!(notice().await, expected, "also on a locked phone");
+        setup.harness.set_phone_locked(&alice.identity, false);
+        assert_eq!(drain(&mut events), []);
+    }
+
+    let published = setup.harness.declaration(&alice_id);
+    let k0 = alice.chain().await[0].clone();
+    let x = setup.stranger_key(172).await;
+    let other = declared(&alice_id, &[k0, x], &setup.master_key("x"), START + 1);
+    for instead in [None, other] {
+        setup.harness.set_declaration(&alice_id, instead);
+        alice.identity.check_own_declaration().await.unwrap();
+        assert_eq!(notice().await, None, "the profile does not show it");
+        setup.harness.set_declaration(&alice_id, published.clone());
+        alice.identity.check_own_declaration().await.unwrap();
+        assert!(notice().await.is_some());
+        assert_eq!(drain(&mut events), [IdentityEvent::RotationDeclared]);
+    }
+}
+
+/// From the notice on, the last check of a contact reads as that of one who
+/// is making a new identity, and the next one finds what the user is asked.
+/// The same notice says nothing the second time.
+pub async fn a_contact_is_looked_at_again_when_its_notice_comes<H: IdentityHarness>(harness: &H) {
+    let setup = Setup::new(harness);
+    let alice = setup.key_account(173).await;
+    let alice_id = alice.user_id();
+    let bob = setup.regular_account("bob", 174).await;
+    let before = bob.check(&alice_id).await;
+    setup.harness.clock().advance(MINUTE);
+    setup.rotate(&alice).await;
+    let notice = alice.identity.rotation_notice().await.unwrap().unwrap();
+    let notice = notice_of(&alice_id, notice.content);
+    let mut events = bob.identity.subscribe();
+    let last = async || bob.identity.last_check(&alice_id).await.unwrap().unwrap();
+
+    setup.harness.receive(&bob.identity, &notice).await;
+    let updating = last().await;
+    assert_eq!(reason(&updating), "master_key_mismatch");
+    assert_eq!(updating.master_key, before.master_key);
+    assert_eq!(remembered(&updating), remembered(&before));
+    let look_again = IdentityEvent::DevicesChanged {
+        user_id: alice_id.clone(),
+    };
+    assert_eq!(
+        drain(&mut events),
+        [IdentityEvent::ContactChanged(updating.clone()), look_again]
+    );
+    setup.harness.receive(&bob.identity, &notice).await;
+    assert_eq!(last().await, updating);
+    assert_eq!(drain(&mut events), []);
+
+    let rotated = bob.check(&alice_id).await;
+    assert_eq!(valid(&rotated), (ChainComparison::Extended, MasterKeyBinding::Changed));
+    assert_eq!(rotated.verdict(), IdentityVerdict::Changed);
+    setup.harness.receive(&bob.identity, &notice).await;
+    assert_eq!(last().await, rotated);
+    let confirmed = bob.confirm(&rotated).await;
+    assert_eq!(confirmed.verdict(), IdentityVerdict::NoObjection);
+    drain(&mut events);
+    setup.harness.receive(&bob.identity, &notice).await;
+    assert_eq!(last().await, confirmed);
+    assert_eq!(drain(&mut events), []);
+}
+
+/// The server of a contact's contact shows the former identity as if nothing
+/// had happened. Nobody can tell until the notice comes.
+pub async fn a_notice_finds_out_a_server_that_hides_the_new_key<H: IdentityHarness>(harness: &H) {
+    let setup = Setup::new(harness);
+    let alice = setup.key_account(175).await;
+    let alice_id = alice.user_id();
+    let (bob, bobs_server) = setup.misled_account("bob", 176).await;
+    let former = declared(&alice_id, &alice.chain().await, &setup.master_key("a"), START);
+    bobs_server.show(&alice_id, Some("a"));
+    setup.harness.set_declaration(&alice_id, former.clone());
+    bob.check(&alice_id).await;
+    let before = bob.check(&alice_id).await;
+    assert_eq!(before.verdict(), IdentityVerdict::NoObjection);
+
+    setup.rotate(&alice).await;
+    let notice = alice.identity.rotation_notice().await.unwrap().unwrap();
+    setup.harness.set_declaration(&alice_id, former);
+    assert_eq!(bob.check(&alice_id).await, before);
+    let notice = notice_of(&alice_id, notice.content);
+    setup.harness.receive(&bob.identity, &notice).await;
+    for _ in 0..2 {
+        let hidden = bob.check(&alice_id).await;
+        assert_eq!(valid(&hidden), (ChainComparison::Shorter, MasterKeyBinding::Accepted));
+        assert_eq!(hidden.verdict(), IdentityVerdict::Warning);
+        setup.harness.receive(&bob.identity, &notice).await;
+    }
+}
+
+/// A notice of somebody else, one that does not check out and one of an
+/// account that is not known change nothing. What a later version adds does
+/// not matter.
+pub async fn a_notice_counts_only_from_the_account_that_it_is_of<H: IdentityHarness>(harness: &H) {
+    let setup = Setup::new(harness);
+    let hs2 = FakeMatrix::new(OTHER_SERVER);
+    let alice = setup.key_account(177).await;
+    let alice_id = alice.user_id();
+    let moved_id = setup.key_account_on(&hs2, OTHER_SERVER, 177).await.user_id();
+    let mallory = setup.key_account(178).await;
+    let bob = setup.regular_account("bob", 179).await;
+    bob.check(&alice_id).await;
+    let known = bob.identity.last_check(&alice_id).await.unwrap();
+    let mut events = bob.identity.subscribe();
+
+    setup.rotate(&alice).await;
+    setup.rotate(&mallory).await;
+    let (chain, master_key) = (alice.chain().await, alice.master_key().await);
+    let shown = setup.harness.declaration(&alice_id).unwrap();
+    let notice = setup.harness.notice(&alice_id, &shown);
+    let with = |field: &str, value: Value| {
+        let mut changed = notice.clone();
+        changed[field] = value;
+        changed
+    };
+    // Whoever has the key that was replaced takes the account ID on another
+    // server and says there that it was replaced by theirs.
+    let x = setup.stranger_key(180).await;
+    let elsewhere = declared(&moved_id, &[chain[0].clone(), x], &setup.master_key("x"), START + 1);
+    let elsewhere = setup.harness.notice(&moved_id, &elsewhere.unwrap());
+    let mallorys = mallory.identity.rotation_notice().await.unwrap().unwrap().content;
+    let forged = forged(&alice_id, &chain, &master_key, START + 1);
+    let invalid = FakeDeclaration::Invalid {
+        reason: "bad_signature".to_owned(),
+    };
+    let mut no_version = notice.clone();
+    no_version.as_object_mut().unwrap().remove("v");
+    let mallory_id = mallory.user_id();
+    let nothing = [
+        // Accounts that Bob's phone does not know.
+        (&moved_id, elsewhere.clone()),
+        (&mallory_id, mallorys.clone()),
+        // Not of whoever sent it.
+        (&mallory_id, notice.clone()),
+        (&moved_id, notice.clone()),
+        (&alice_id, elsewhere.clone()),
+        (&alice_id, with("user_id", json!(moved_id))),
+        (&alice_id, with("declaration", elsewhere["declaration"].clone())),
+        (&alice_id, with("declaration", mallorys["declaration"].clone())),
+        // Not signed with both keys.
+        (&alice_id, setup.harness.notice(&alice_id, &forged.unwrap())),
+        (&alice_id, setup.harness.notice(&alice_id, &invalid)),
+        // No notice.
+        (&alice_id, with("declaration", Value::Null)),
+        (&alice_id, with("v", json!(0))),
+        (&alice_id, with("v", json!("1"))),
+        (&alice_id, no_version),
+        (&alice_id, json!([])),
+        (&alice_id, Value::Null),
+    ];
+    for (sender, content) in nothing {
+        let message = notice_of(sender, content);
+        setup.harness.receive(&bob.identity, &message).await;
+        for (user, last) in [(&alice_id, &known), (&moved_id, &None), (&mallory_id, &None)] {
+            assert_eq!(bob.identity.last_check(user).await.unwrap(), *last, "{message:?}");
+        }
+        assert_eq!(drain(&mut events), []);
+    }
+    let other_type = ToDeviceEvent {
+        event_type: "org.usir.identity.other".to_owned(),
+        ..notice_of(&alice_id, notice.clone())
+    };
+    setup.harness.receive(&bob.identity, &other_type).await;
+    assert_eq!(drain(&mut events), []);
+    assert_eq!(bob.remembered(&alice_id).await, Some(end(0, &chain[0])));
+    assert_eq!(bob.remembered(&mallory_id).await, None);
+
+    let mut later = with("v", json!(2));
+    later["reason"] = json!("the phone was lost");
+    setup.harness.receive(&bob.identity, &notice_of(&alice_id, later)).await;
+    assert_eq!(drain(&mut events).len(), 2);
+    // None of the others was noted for this check to find.
+    let rotated = bob.check(&alice_id).await;
+    assert_eq!(valid(&rotated), (ChainComparison::Extended, MasterKeyBinding::Changed));
+}
+
+/// Two replacements that one key signed: somebody else holds it too. That is
+/// a warning from the moment the second one is heard of, whatever the profile
+/// shows, until the user has met the contact.
+pub async fn another_replacement_of_the_same_key_is_a_warning_at_once<H: IdentityHarness>(harness: &H) {
+    let setup = Setup::new(harness);
+    let alice = setup.key_account(181).await;
+    let alice_id = alice.user_id();
+    let bob = setup.regular_account("bob", 182).await;
+    bob.check(&alice_id).await;
+    setup.rotate(&alice).await;
+    assert_eq!(bob.check(&alice_id).await.verdict(), IdentityVerdict::Changed);
+
+    let k0 = alice.chain().await[0].clone();
+    let x = setup.stranger_key(183).await;
+    let other = declared(&alice_id, &[k0, x], &setup.master_key("x"), START + 1);
+    let other = notice_of(&alice_id, setup.harness.notice(&alice_id, &other.unwrap()));
+    let mut events = bob.identity.subscribe();
+    setup.harness.receive(&bob.identity, &other).await;
+    let last = bob.identity.last_check(&alice_id).await.unwrap().unwrap();
+    assert_eq!(valid(&last).0, ChainComparison::Forked);
+    assert_eq!(last.verdict(), IdentityVerdict::Warning);
+    let look_again = IdentityEvent::DevicesChanged {
+        user_id: alice_id.clone(),
+    };
+    assert_eq!(
+        drain(&mut events),
+        [IdentityEvent::ContactChanged(last.clone()), look_again]
+    );
+    assert_eq!(bob.check(&alice_id).await, last);
+
+    let scanned = alice.scan().await;
+    let verified = bob.identity.verify_in_person(&alice_id, &scanned).await.unwrap();
+    assert_eq!(verified.verdict(), IdentityVerdict::NoObjection);
+    drain(&mut events);
+    setup.harness.receive(&bob.identity, &other).await;
+    assert_eq!(bob.check(&alice_id).await, verified);
+    assert_eq!(drain(&mut events), []);
 }

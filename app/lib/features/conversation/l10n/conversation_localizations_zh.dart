@@ -21,6 +21,12 @@ class ConversationLocalizationsZh extends ConversationLocalizations {
   String get conversationHandedOver => '以上是这台手机来到这里之前的消息，App 核实不了是谁写的。';
 
   @override
+  String get conversationHandedOverFrom => '从这里开始，App 核实不了消息是谁写的，因为那时这台手机不在这里。';
+
+  @override
+  String get conversationHandedOverTo => '从这里开始，App 又能核实消息是谁写的了。';
+
+  @override
   String get conversationBeginning => '会话从这里开始';
 
   @override
@@ -63,6 +69,11 @@ class ConversationLocalizationsZh extends ConversationLocalizations {
   String get conversationPeerConfirmed => '你确认了对方的新身份，之后的消息都发给新的身份';
 
   @override
+  String conversationMemberInvited(String who) {
+    return '$who被邀请进社群';
+  }
+
+  @override
   String conversationMemberJoined(String name) {
     return '$name 加入了社群';
   }
@@ -73,18 +84,40 @@ class ConversationLocalizationsZh extends ConversationLocalizations {
   }
 
   @override
-  String conversationMemberRemoved(String name) {
-    return '$name 被移出社群';
+  String conversationMemberRemoved(String who) {
+    return '$who被移出社群';
   }
 
   @override
-  String conversationMemberBanned(String name) {
-    return '$name 被移出社群并拉黑';
+  String conversationMemberBanned(String who) {
+    return '$who被移出社群并拉黑';
   }
 
   @override
   String conversationByOperator(String what) {
     return '$what，由服务器运营者执行';
+  }
+
+  @override
+  String conversationMembers(String name, int others, int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      others,
+      locale: localeName,
+      other: '$name 等 $count 人',
+      zero: '$name ',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String conversationMembersUnnamed(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count 名成员',
+      one: '一名成员',
+    );
+    return '$_temp0';
   }
 
   @override
@@ -117,6 +150,15 @@ class ConversationLocalizationsZh extends ConversationLocalizations {
 
   @override
   String get conversationDeletedByOperator => '服务器运营者删除了一条消息';
+
+  @override
+  String get conversationDeletedOwnByOperator => '服务器运营者删除了你的一条消息，点这里看为什么';
+
+  @override
+  String get conversationDeletedStillHere => '服务器运营者删除了这条消息，这台手机上还留着';
+
+  @override
+  String get conversationWhyDeleted => '看为什么';
 
   @override
   String get conversationKeyMissing => '这条消息的密钥还没有到，到了会自动显示';
@@ -298,6 +340,9 @@ class ConversationLocalizationsZh extends ConversationLocalizations {
   String get conversationImageFailed => '没有取到图片，点这里再试';
 
   @override
+  String get conversationImageNoPreview => '没有预览，点这里打开图片';
+
+  @override
   String get conversationImageBroken => '这张图片打不开';
 
   @override
@@ -330,9 +375,6 @@ class ConversationLocalizationsZh extends ConversationLocalizations {
   String get conversationStopDownload => '停止下载';
 
   @override
-  String get conversationPreparing => '正在处理';
-
-  @override
   String conversationProgress(String done, String total) {
     return '$done，共 $total';
   }
@@ -344,7 +386,28 @@ class ConversationLocalizationsZh extends ConversationLocalizations {
   String get conversationDownloadFailed => '没有下载成功';
 
   @override
+  String get conversationDownloadNoSpace => '没有下载成功，手机的空间不够了';
+
+  @override
+  String get conversationDownloadNotAsSent => '没有下载成功，服务器给的和发送者发的不一样';
+
+  @override
+  String get conversationFileNotAsSent => '服务器给的文件和发送者发的不一样，没有收下。可以请对方再发一次。';
+
+  @override
   String get conversationFileGone => '文件已经不在了';
+
+  @override
+  String get conversationArchiveNoImage => '备份文件里没有这张图片';
+
+  @override
+  String get conversationArchiveNoVoice => '备份文件里没有这条语音';
+
+  @override
+  String get conversationArchiveNoFile => '备份文件里没有这个文件';
+
+  @override
+  String get conversationArchiveOnlySmall => '备份文件里只有这张小图';
 
   @override
   String conversationFileTooLarge(String limit) {
@@ -357,6 +420,15 @@ class ConversationLocalizationsZh extends ConversationLocalizations {
 
   @override
   String get conversationFileUnreadable => '读不了这个文件。它可能只存在网盘里，先下载到手机上再试。';
+
+  @override
+  String get conversationFileEmpty => '这个文件是空的，没有内容可以发。';
+
+  @override
+  String get conversationFileExpired => '这条消息几天都没有发出去，服务器不再留着它的文件。再发一次会重新上传。';
+
+  @override
+  String get conversationFileNotHere => '它的文件不在这台手机上，所以发不出去。';
 
   @override
   String conversationSpaceCommunity(String limit) {
@@ -744,6 +816,9 @@ class ConversationLocalizationsZh extends ConversationLocalizations {
 
   @override
   String get conversationReadOnly => '这台手机现在只能查看，不能发送。';
+
+  @override
+  String get conversationSuspended => '服务器的运营者暂停了你的账号，现在不能发送。';
 
   @override
   String get conversationArchive => '这是备份文件里的会话，只能查看。';

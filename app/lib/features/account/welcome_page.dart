@@ -479,6 +479,7 @@ class _Terms extends StatelessWidget {
           children: [
             link(WebsitePage.rules, texts.accountRules),
             link(WebsitePage.privacy, texts.accountPrivacy),
+            link(WebsitePage.help, texts.accountHelp),
           ],
         ),
       ],

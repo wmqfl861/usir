@@ -24,8 +24,9 @@ use usir_types::error_codes::{
 };
 use usir_types::matrix::StateEvent;
 
+use super::pictures::AVATAR;
 use super::*;
-use crate::events::{FileUploaders, RejectReason};
+use crate::events::{FileUploaders, Picture, RejectReason};
 use crate::ops::Outcome;
 use crate::roles::{MemberAction, Role};
 
@@ -33,9 +34,6 @@ use crate::roles::{MemberAction, Role};
 /// a change. The reconciler reports once it has applied it to every
 /// channel, which takes seconds with 30 of them.
 pub const CONFIRM_WITHIN: Duration = Duration::from_secs(20);
-
-/// The longest `mxc://` URI, as when a community is created (C3).
-const MAX_AVATAR: usize = 255;
 
 /// The content of a state event.
 type Content = Map<String, Value>;
@@ -47,8 +45,10 @@ pub enum Change {
     Name(String),
     /// The description, at most 1,000 characters; `None` takes it away.
     Description(Option<String>),
-    /// The picture, an `mxc://` URI; `None` takes it away.
-    Avatar(Option<String>),
+    /// The picture; `None` takes it away. The engine sees to its claim from
+    /// here on, and to that of the one that it takes the place of
+    /// ([`super::pictures`]).
+    Avatar(Option<Picture>),
     /// How people join. From [`JoinMode::Open`] to another, the reconciler
     /// encrypts every channel, and there is no way back. A community that
     /// only invited people join is not in the directory: that change also
@@ -189,6 +189,7 @@ impl Engine {
         let waiters = {
             let _op = self.ops.lock().await;
             self.may(space, &change.permission())?;
+            self.note_picture(space, &change).await?;
             let draft = self.draft(space, &change).await?;
             let waiters = self.write(draft).await?;
             self.remember(space, &change).await?;
@@ -211,7 +212,7 @@ impl Engine {
         let reason = reason_given(reason)?;
         self.take_admin_role(space, user).await?;
         with_retries(self.clock.as_ref(), &RetryPolicy::INVITATIONS, || {
-            self.matrix.kick(space, user, reason)
+            self.in_room(space, || self.matrix.kick(space, user, reason))
         })
         .await?;
         Ok(())
@@ -229,7 +230,7 @@ impl Engine {
         // back, but not of a ban: the invitation would stay there.
         if self.membership_in(space, user) == Some(Membership::Invite) {
             let taken_back = with_retries(self.clock.as_ref(), &RetryPolicy::INVITATIONS, || {
-                self.matrix.kick(space, user, reason)
+                self.in_room(space, || self.matrix.kick(space, user, reason))
             });
             match taken_back.await {
                 // They declined it just now.
@@ -238,7 +239,7 @@ impl Engine {
             }
         }
         with_retries(self.clock.as_ref(), &RetryPolicy::INVITATIONS, || {
-            self.matrix.ban(space, user, reason)
+            self.in_room(space, || self.matrix.ban(space, user, reason))
         })
         .await?;
         Ok(())
@@ -253,7 +254,7 @@ impl Engine {
             return Err(UsirError::not_found("the account is not banned"));
         }
         with_retries(self.clock.as_ref(), &RetryPolicy::INVITATIONS, || {
-            self.matrix.unban(space, user, None)
+            self.in_room(space, || self.matrix.unban(space, user, None))
         })
         .await?;
         Ok(())
@@ -264,6 +265,13 @@ impl Engine {
     pub fn banned(&self, space: &RoomId) -> Option<Vec<BannedAccount>> {
         let inner = self.lock();
         Some(inner.followed.get(space)?.banned(&self.me))
+    }
+
+    /// Fails as a call for `action` would when the account may not do it in
+    /// the community now. For whoever prepares such a call, such as with a
+    /// picture that has to be on the server first.
+    pub fn check_allowed(&self, space: &RoomId, action: Action) -> Result<()> {
+        self.may(space, &Permission::Community(action))
     }
 
     pub(super) fn may(&self, space: &RoomId, permission: &Permission<'_>) -> Result<()> {
@@ -284,7 +292,8 @@ impl Engine {
         if allowed { Ok(()) } else { Err(not_allowed()) }
     }
 
-    fn membership_in(&self, space: &RoomId, user: &UserId) -> Option<Membership> {
+    /// The membership of `user` in `space`, if this device has it.
+    pub(super) fn membership_in(&self, space: &RoomId, user: &UserId) -> Option<Membership> {
         self.lock().followed.get(space)?.space.membership_of(user)
     }
 
@@ -317,13 +326,9 @@ impl Engine {
                 let topic = json!({ "topic": description(new.as_deref())? });
                 draft.put("m.room.topic", "", topic).await?;
             }
-            Change::Avatar(avatar) => {
-                let content = match avatar {
-                    Some(uri) if uri.starts_with("mxc://") && uri.len() <= MAX_AVATAR => json!({ "url": uri }),
-                    Some(_) => return Err(UsirError::invalid_input("the picture is not an mxc:// URI")),
-                    None => json!({}),
-                };
-                draft.put("m.room.avatar", "", content).await?;
+            Change::Avatar(picture) => {
+                let shown = picture.as_ref().map(|picture| json!({ "url": picture.uri }));
+                draft.put(AVATAR, "", shown.unwrap_or_else(|| json!({}))).await?;
             }
             Change::JoinMode(mode) => {
                 let encrypted = self.lock().followed.get(space).is_some_and(|f| f.space.encrypted());
@@ -456,16 +461,20 @@ impl Engine {
         let (space, mut waiters) = (draft.space, draft.earlier);
         for event in draft.events {
             let (id, _) = with_retries(self.clock.as_ref(), &RetryPolicy::INVITATIONS, || {
-                self.matrix.send_state(space, event.clone())
+                self.in_room(space, || self.matrix.send_state(space, event.clone()))
             })
             .await?;
             let now = self.clock.now();
-            if let Some(f) = self.lock().followed.get_mut(space) {
-                f.refused.remove(&event.event_type);
+            let had_refused = self.lock().followed.get_mut(space).is_some_and(|f| {
+                let had_refused = f.refused.remove(&event.event_type).is_some();
                 let waiter = f
                     .changes
                     .wrote(id, &event.event_type, &event.state_key, event.content, now);
                 waiters.push(waiter);
+                had_refused
+            });
+            if had_refused {
+                self.tell_later(Update::Changed(space.clone()));
             }
         }
         Ok(waiters)
@@ -489,6 +498,7 @@ impl Engine {
             f.space.seen_encrypted |= encrypted;
             f.space.dissolved = f.space.dissolved.or(dissolved);
         }
+        self.tell_later(Update::Changed(space.clone()));
         self.persist(space).await?;
         self.ensure_all_key_rules(space).await;
         Ok(())

@@ -129,9 +129,11 @@ final class ReportedChat extends OperatorSubject {
 
   /// Whether the peer has done something in [chat] that can be reported: a
   /// request of the user's that has no answer or was declined has nothing
-  /// of theirs.
+  /// of theirs. And whether the phone knows who the peer is.
   static bool offers(ChatSummary chat) => switch (chat.state) {
-    ChatState.incoming || ChatState.active || ChatState.peerLeft => true,
+    ChatState.incoming ||
+    ChatState.active ||
+    ChatState.peerLeft => !chat.isUnchosen,
     ChatState.requested || ChatState.declined => false,
   };
 

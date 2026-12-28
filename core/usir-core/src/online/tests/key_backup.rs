@@ -10,7 +10,7 @@ use usir_security::provider::KeyInBackup;
 use usir_security::seed::IdentitySeed;
 use usir_types::Result;
 use usir_types::error::codes as error_codes;
-use usir_types::identity::codes;
+use usir_types::identity::{MnemonicLanguage, codes};
 use usir_types::secret_store::codes as store_codes;
 
 use super::*;
@@ -70,11 +70,13 @@ async fn a_file_with_the_key_is_read_to_its_end() {
     phone.close(account).await;
     let app = App::open(&world, phone).await;
     let dir = tempfile::tempdir().unwrap();
-    for (seed, whole, cut) in [
-        (KEY, KeyInBackup::Current, Err(backup_codes::DAMAGED)),
-        ([8; 16], KeyInBackup::Other, Ok(KeyInBackup::Other)),
+    let next = app.online.prepare_key_replacement(MnemonicLanguage::English).await;
+    for (key, whole, cut) in [
+        (from_words(KEY), KeyInBackup::Current, Err(backup_codes::DAMAGED)),
+        (next.unwrap(), KeyInBackup::Next, Err(backup_codes::DAMAGED)),
+        (from_words([8; 16]), KeyInBackup::Other, Ok(KeyInBackup::Other)),
     ] {
-        let path = write(&dir, &from_words(seed).key_file(world.clock.now()), 300);
+        let path = write(&dir, &key.key_file(world.clock.now()), 300);
         let check = async || app.online.check_key_file(path.clone(), PASSWORD).await;
         assert_eq!(check().await, Ok(whole));
         let bytes = fs::read(&path).unwrap();

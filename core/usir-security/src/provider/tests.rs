@@ -14,7 +14,7 @@ use usir_testkit::block_on;
 use usir_testkit::clock::ManualClock;
 use usir_testkit::identity::FakeDeclaration;
 use usir_testkit::identity::conformance::{
-    CTX, IdentityHarness, OTHER_SERVER, Phone, SERVER, START, Setup, code, drain, passphrase, regular,
+    CTX, IdentityHarness, OTHER_SERVER, Phone, SERVER, START, Setup, code, drain, passphrase, reason, regular, valid,
 };
 use usir_testkit::matrix::{FakeMatrix, FakeMatrixClient};
 use usir_testkit::platform::SeededRng;
@@ -29,14 +29,19 @@ use crate::sealed::RecordKey;
 use crate::{key_reauth, own_chain, signing};
 
 mod checking;
+mod files;
 mod migrating;
 mod moving;
 mod network;
+mod notices;
 mod recovering;
+mod replacing;
 mod resetting;
+mod restoring;
 mod setting_up;
 mod standing;
 mod verifying;
+mod whose_key;
 
 use network::{Keys, Network, Profiles, SeenSecretStore, SlowArchive};
 
@@ -53,6 +58,8 @@ struct RealIdentityHarness {
     devices: Mutex<Vec<Arc<Keys>>>,
     /// The secure storage of every provider made.
     stores: Mutex<Vec<Arc<SeenSecretStore>>>,
+    /// The archive of every provider made.
+    archives: Mutex<Vec<Arc<SlowArchive>>>,
 }
 
 impl RealIdentityHarness {
@@ -62,6 +69,7 @@ impl RealIdentityHarness {
             clock: Arc::new(ManualClock::new(Timestamp::from_millis(START))),
             devices: Mutex::default(),
             stores: Mutex::default(),
+            archives: Mutex::default(),
         }
     }
 
@@ -81,6 +89,15 @@ impl RealIdentityHarness {
             .iter()
             .find(|store| std::ptr::addr_eq(Arc::as_ptr(store), Arc::as_ptr(&provider.secrets)));
         store.expect("a provider of this harness").clone()
+    }
+
+    /// The archive of `provider`.
+    fn archive(&self, provider: &DeviceIdentity) -> Arc<SlowArchive> {
+        let archives = lock(&self.archives);
+        let archive = archives
+            .iter()
+            .find(|archive| std::ptr::addr_eq(Arc::as_ptr(archive), Arc::as_ptr(&provider.archive)));
+        archive.expect("a provider of this harness").clone()
     }
 
     /// Steps 2 and 4 of a rotation from `old` to `key` for the logged-in
@@ -112,6 +129,11 @@ impl IdentityHarness for RealIdentityHarness {
             ..SeenSecretStore::default()
         });
         lock(&self.stores).push(secrets.clone());
+        let archive = Arc::new(SlowArchive {
+            network: self.network.clone(),
+            ..SlowArchive::default()
+        });
+        lock(&self.archives).push(archive.clone());
         DeviceIdentity::new(
             Arc::new(Profiles {
                 device: matrix,
@@ -119,7 +141,7 @@ impl IdentityHarness for RealIdentityHarness {
             }),
             keys,
             secrets,
-            Arc::new(SlowArchive::default()),
+            archive,
             self.clock.clone(),
             Arc::new(SeededRng::new(seed)),
         )
@@ -139,6 +161,15 @@ impl IdentityHarness for RealIdentityHarness {
 
     fn keep_declarations(&self, user: &UserId, keep: bool) {
         self.network.keep_declarations(user, keep);
+    }
+
+    fn notice(&self, user: &UserId, declaration: &FakeDeclaration) -> Json {
+        json!({ "v": 1, "user_id": user, "declaration": self.network.signed(user, declaration) })
+    }
+
+    async fn receive(&self, provider: &DeviceIdentity, message: &ToDeviceEvent) {
+        let message = SyncItem::ToDevice(message.clone());
+        provider.handle(&message).await.unwrap();
     }
 
     fn set_reachable(&self, server_name: &str, reachable: bool) {
@@ -205,7 +236,10 @@ impl IdentityHarness for RealIdentityHarness {
     }
 
     fn lose_seed(&self, provider: &DeviceIdentity) {
-        self.secrets(provider).store.lose(own::SEED_NAME);
+        let secrets = &self.secrets(provider).store;
+        for name in [own::SEED_NAME, own::SECOND_SEED_NAME] {
+            secrets.lose(name);
+        }
     }
 
     fn set_phone_locked(&self, provider: &DeviceIdentity, locked: bool) {
@@ -931,6 +965,24 @@ fn a_key_identitys_phone_looks_again_when_it_is_told() {
     });
 }
 
+/// Whoever keeps something for the phones of an account hears that they
+/// changed: those of a contact, and those of the account itself.
+#[test]
+fn changed_devices_are_passed_on() {
+    let harness = RealIdentityHarness::new();
+    let setup = Setup::new(&harness);
+    block_on(async {
+        let alice = setup.regular_account("alice", 465).await;
+        let bob = setup.regular_account("bob", 466).await.user_id();
+        let mut events = alice.identity.subscribe();
+        let news = SyncItem::PeerDevices { user_id: bob.clone() };
+        alice.identity.handle(&news).await.unwrap();
+        alice.identity.handle(&SyncItem::OwnDevices).await.unwrap();
+        let changed = [bob, alice.user_id()].map(|user_id| IdentityEvent::DevicesChanged { user_id });
+        assert_eq!(drain(&mut events), changed);
+    });
+}
+
 /// A record key that the server did not store. The phone of a regular account
 /// stores the same one the next time: what it sealed with it stays readable.
 /// The phone of a key identity, whose seed reads secret storage any time,
@@ -1159,6 +1211,50 @@ fn what_the_user_accepted_is_kept_by_these_names() {
     });
 }
 
+/// The link to a contact is the one that they would hand on themselves, as
+/// long as what the user accepted of them goes with the chat's key.
+#[test]
+fn a_kept_link_names_what_the_user_accepted() {
+    let harness = RealIdentityHarness::new();
+    let setup = Setup::new(&harness);
+    block_on(async {
+        let alice = setup.key_account(487).await;
+        let carol = setup.regular_account("carol", 488).await;
+        let bob = setup.regular_account("bob", 489).await;
+        let (alice_id, carol_id) = (alice.user_id(), carol.user_id());
+        let own = async |phone: &Phone<'_, RealIdentityHarness>| phone.identity.own_link().await.unwrap().unwrap();
+        let link = async |user: &UserId, key: &MasterKey| kept_link(&*bob.identity.archive, user, key).await.unwrap();
+
+        let first = alice.master_key().await;
+        assert_eq!(link(&alice_id, &first).await, None, "nothing seen yet");
+        assert_eq!(
+            link(&carol_id, &carol.master_key().await).await,
+            Some(own(&carol).await)
+        );
+        assert_eq!(link(&carol_id, &MasterKey::new("no key")).await, None);
+
+        bob.check(&alice_id).await;
+        let first_link = Some(own(&alice).await);
+        assert_eq!(link(&alice_id, &first).await, first_link);
+
+        setup.rotate(&alice).await;
+        let second = alice.master_key().await;
+        let rotated = bob.check(&alice_id).await;
+        assert_eq!(link(&alice_id, &first).await, first_link, "seen, not accepted");
+        assert_eq!(link(&alice_id, &second).await, None, "seen, not accepted");
+        bob.confirm(&rotated).await;
+        assert_eq!(link(&alice_id, &first).await, None, "accepted");
+        assert_eq!(link(&alice_id, &second).await, Some(own(&alice).await), "accepted");
+
+        // Asks nobody, and what cannot be read has no key.
+        harness.network.requests();
+        let memory = root_record(contacts::root_id(&alice_id).unwrap());
+        bob.identity.write_record(memory, Some(b"{}".to_vec())).await.unwrap();
+        assert_eq!(link(&alice_id, &second).await, None, "cannot be read");
+        assert_eq!(harness.network.requests(), [""; 0]);
+    });
+}
+
 /// Forgetting the key identity leaves none of its secrets on the device.
 #[test]
 fn a_forgotten_key_identity_leaves_nothing_behind() {
@@ -1175,6 +1271,14 @@ fn a_forgotten_key_identity_leaves_nothing_behind() {
             .write_record(offered_record(&user), Some(waiting))
             .await
             .unwrap();
+        // Another key is about to take the place of this one.
+        let next = alice.identity.prepare_replacement(MnemonicLanguage::English);
+        drop(next.await.unwrap());
+        let of_a_replacement = [renew::RENEWAL_RECORD, renew::NEWS_RECORD];
+        for record in of_a_replacement {
+            let kept = alice.identity.write_record(record.to_owned(), Some(b"{}".to_vec()));
+            kept.await.unwrap();
+        }
         let logged_out = setup.phone(491).identity;
         let phone = DeviceIdentity {
             secrets: alice.identity.secrets.clone(),
@@ -1183,7 +1287,7 @@ fn a_forgotten_key_identity_leaves_nothing_behind() {
         };
         assert_eq!(
             harness.secrets(&phone).store.names(),
-            [own::SECRET_NAME, own::SEED_NAME]
+            [own::SECRET_NAME, own::SEED_NAME, own::SECOND_SEED_NAME]
         );
         phone.forget_key_identity().await.unwrap();
         assert_eq!(phone.own_key_identity().await.unwrap(), None);
@@ -1192,7 +1296,10 @@ fn a_forgotten_key_identity_leaves_nothing_behind() {
             DECLARATION_RECORD.to_owned(),
             record_key_record(&user),
             offered_record(&user),
-        ] {
+        ]
+        .into_iter()
+        .chain(of_a_replacement.map(str::to_owned))
+        {
             assert_eq!(phone.archive.record(MODULE, &key).await.unwrap(), None, "{key}");
         }
     });

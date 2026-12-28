@@ -5,6 +5,7 @@
 
 mod communities;
 mod reports;
+mod standing;
 
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
@@ -660,7 +661,9 @@ async fn what_a_server_says_about_itself() {
         "challenge": {},
     });
     about["retention"] = json!({ "community_days_default": 90, "community_days_min": -1, "dm_days": "ten" });
-    about["limits"] = json!({ "members": 5000, "channels": 1.5, "of_a_newer_server": 1 });
+    about["limits"] = json!({
+        "members": 5000, "channels": 1.5, "max_file_bytes": 10_737_418_240_u64, "of_a_newer_server": 1,
+    });
     about["relay"] = json!({ "available": true, "max_file_bytes": 209_715_200 });
     let id = |n: usize| format!("{n:022}");
     let mut announcements = vec![
@@ -695,6 +698,7 @@ async fn what_a_server_says_about_itself() {
         (Some(90), None, None)
     );
     assert_eq!((info.limits.members, info.limits.channels), (Some(5000), None));
+    assert_eq!(info.limits.file_bytes, Some(10 << 30));
     let ids: Vec<_> = info.announcements.iter().map(|a| a.id.clone()).collect();
     assert_eq!(ids, [1, 3, 4, 5, 6, 7, 8, 9, 10, 11].map(id));
     let [plain, long, untitled, ..] = &info.announcements[..] else {

@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use futures::FutureExt;
-use futures::channel::oneshot;
+use futures::channel::{mpsc, oneshot};
 use futures::future::BoxFuture;
 use serde::{Deserialize, Serialize};
 use usir_types::archive::Mutation;
@@ -18,18 +18,22 @@ use usir_types::identity::IdentityCheck;
 use usir_types::lifecycle::LifecycleState;
 use usir_types::matrix::{Session, codes as matrix_codes};
 use usir_types::{
-    Clock, ConversationId, DeviceId, ErrorKind, EventId, NetworkState, Result, RoomId, Timestamp, UserId, UsirError,
+    Clock, ConversationId, DeviceId, ErrorKind, EventId, MessageId, NetworkState, Result, RoomId, Timestamp, UserId,
+    UsirError,
 };
 
 use super::channels::{Connection, Happened};
+use super::files::{FileState, Turn, Want};
+use super::found::{FoundRoom, RecordKey, ThisDevice};
 use super::incoming::{Declined, Invite, Waiting};
 use super::jobs::{Done, Finding, Outcome, Remote, may_have_arrived};
 use super::messages::{Later, Phones, Settings, Stranger};
 use super::peers::Known;
-use super::progress::Follower;
+use super::progress::{Follower, MessageProgress};
 use super::rooms::Leaving;
+use super::taking::News;
 use super::tasks::{Failed, Run, Task, Tasks};
-use super::{Block, Deps, Job, Reply};
+use super::{Block, Deps, Job, Registered, Reply};
 use crate::chat::{Chat, ChatState, Watch};
 use crate::codes;
 use crate::delivery::{Delivery, RECORD_MODULE, ServerUse};
@@ -40,9 +44,8 @@ const SAVE_AGAIN: Duration = Duration::from_secs(5);
 /// How often a waiting request looks for a new phone of the peer. This phone
 /// shares no room with the peer yet, so nothing tells it.
 const LOOK_AGAIN: Duration = Duration::from_secs(24 * 60 * 60);
-/// How often a task that was given up is tried once more, such as writing a
-/// peer record, for which the account's record key may not have come to this
-/// phone yet.
+/// How often a task that was given up is tried once more, such as finding out
+/// the account's record key, which may not have come to this phone yet.
 const ONCE_MORE: Duration = Duration::from_secs(60 * 60);
 
 /// Something that the archive keeps as a record of the module.
@@ -131,6 +134,13 @@ pub(super) enum Kept {
     Declined(UserId),
     Known(UserId),
     Later(ConversationId, EventId),
+    Want(ConversationId, MessageId),
+    /// The peer has the files of this message, which were noted until then.
+    Given(ConversationId, MessageId),
+    Found(RoomId),
+    /// [`ThisDevice`].
+    Device,
+    RecordKey,
 }
 
 /// The answer to a call, given once what it did is saved.
@@ -223,7 +233,15 @@ pub(super) struct Core {
     /// Steps of calls, which no task stands for.
     pub jobs: Steps<Done>,
     /// Who follows the messages of which chat.
-    pub followers: Vec<Follower>,
+    pub followers: Vec<Follower<Vec<MessageProgress>>>,
+    /// And who the files that are to come.
+    pub file_followers: Vec<Follower<BTreeMap<MessageId, FileState>>>,
+    /// The messages of the peers of which something is not here.
+    pub wants: BTreeMap<(ConversationId, MessageId), Want>,
+    /// Where what gets the files says what became of them.
+    pub news: mpsc::UnboundedSender<News>,
+    /// Which channel writes the files of a chat.
+    pub turns: BTreeMap<ConversationId, Turn>,
     pub connections: BTreeMap<ConversationId, Connection>,
     /// How many attempts to set up a channel there were.
     pub attempts: u64,
@@ -234,12 +252,23 @@ pub(super) struct Core {
     /// The app is open.
     pub foreground: bool,
     pub network: NetworkState,
-    /// How often the account got another record key while the engine runs.
-    pub record_keys: u64,
+    /// Rooms that may be chats of the user which this phone does not have.
+    pub found: BTreeMap<RoomId, FoundRoom>,
+    /// The first sync of this device is not over, so this phone does not know
+    /// yet which rooms the account is in.
+    pub awaits_first_sync: bool,
+    /// The record key that the peer records are sealed with, as far as this
+    /// phone knows.
+    pub record_key: Option<RecordKey>,
+    /// This phone has the account's record key, or found that there is none.
+    pub reads_records: bool,
+    /// How often this account has replaced its key, as far as there is a
+    /// notice of that for the peers.
+    pub rotations: u32,
 }
 
 impl Core {
-    pub fn new(deps: Deps, session: Session) -> Self {
+    pub fn new(deps: Deps, session: Session, news: mpsc::UnboundedSender<News>) -> Self {
         Self {
             connections: BTreeMap::new(),
             attempts: 0,
@@ -277,7 +306,15 @@ impl Core {
             answers: Vec::new(),
             jobs: Steps::new(),
             followers: Vec::new(),
-            record_keys: 0,
+            file_followers: Vec::new(),
+            wants: BTreeMap::new(),
+            news,
+            turns: BTreeMap::new(),
+            found: BTreeMap::new(),
+            awaits_first_sync: true,
+            record_key: None,
+            reads_records: false,
+            rotations: 0,
         }
     }
 
@@ -328,11 +365,16 @@ impl Core {
             self.later.insert(later.key(), later);
         }
         self.read_settings().await?;
+        self.load_found(&conversations).await?;
+        self.count_rotations().await;
         // Another phone or a backup may have left it otherwise.
         self.tasks.schedule(Task::KeepNudgeRule, self.now());
 
         self.load_lines(&conversations).await?;
+        self.load_files().await?;
         for id in self.chats.keys().cloned().collect::<Vec<_>>() {
+            // Keys may have come while nobody listened.
+            self.look_back(&id);
             self.take_up_later(&id);
             self.rules_due.insert(id.clone());
             self.refresh(&id).await;
@@ -340,8 +382,7 @@ impl Core {
             self.resume(&id);
         }
         // The app may have ended before the engine heard of a check.
-        let peers: BTreeSet<_> = self.chats.values().map(|chat| chat.peer.clone()).collect();
-        for peer in peers {
+        for peer in self.peers() {
             self.recall(&peer).await;
         }
         self.drop_old_later();
@@ -357,7 +398,7 @@ impl Core {
         Ok(())
     }
 
-    async fn read<T: Entry>(&self) -> Result<Vec<T>> {
+    pub async fn read<T: Entry>(&self) -> Result<Vec<T>> {
         let records = self.deps.archive.records(RECORD_MODULE, T::PREFIX).await?;
         // What a later version of the app wrote is left for that version.
         Ok(records
@@ -402,6 +443,21 @@ impl Core {
                     let name = format!("{id}/{event}");
                     mutations.push(record(&name, self.later.get(&key)));
                 }
+                Kept::Want(id, message) => {
+                    let key = (id.clone(), message.clone());
+                    let name = format!("{id}/{message}");
+                    mutations.push(record(&name, self.wants.get(&key).filter(|want| want.is_open())));
+                }
+                Kept::Given(id, message) => mutations.extend(self.unnote(id, message).await?),
+                Kept::Found(room) => mutations.push(record(room, self.found.get(room))),
+                Kept::Device => {
+                    let this = ThisDevice {
+                        device: self.device.clone(),
+                        has_synced: !self.awaits_first_sync,
+                    };
+                    mutations.push(record("", Some(&this)));
+                }
+                Kept::RecordKey => mutations.push(record("", self.record_key.as_ref())),
             }
         }
         // A chat has to be there before its messages.
@@ -547,10 +603,14 @@ impl Core {
         let remote = self.remote();
         Some(match task {
             Task::SendRequest(id) => {
-                let chat = self.chats.get(id).filter(|chat| chat.state == ChatState::Requested)?;
+                // What a request said that this phone only found on the
+                // server, nobody can say again.
+                let is_known = |chat: &&Chat| chat.state == ChatState::Requested && !chat.is_found;
+                let chat = self.chats.get(id).filter(is_known)?;
                 // The user may have withdrawn it on another phone: the first
                 // sync says so.
-                if self.blocks.contains_key(&chat.peer) || self.unknown_rooms.contains(&chat.room_id) {
+                let is_unknown = self.unknown_rooms.contains(&chat.room_id);
+                if self.deps.suspended || self.blocks.contains_key(&chat.peer) || is_unknown {
                     return None;
                 }
                 let sent = chat.request.as_ref()?;
@@ -560,18 +620,24 @@ impl Core {
                     source: sent.source.clone(),
                     policy: Some(chat.policy.clone()),
                 };
-                let registered = chat.registration.master_key.clone();
+                let registered = chat.master_key()?.clone();
                 remote
                     .send_request(request, chat.peer.clone(), registered, chat.requested.clone())
                     .boxed()
             }
             Task::CheckRequest(room, sender) => {
+                // The rest of the first sync may show that the user knew the
+                // sender. Its end has the request checked.
+                if self.awaits_first_sync {
+                    return None;
+                }
                 let waiting = self.requests.get(&(room.clone(), sender.clone()))?;
                 remote.check_requester(waiting.clone(), self.me.clone()).boxed()
             }
             Task::Accept(id) => {
-                let chat = self.chats.get(id).filter(|chat| chat.accepted)?;
-                let registered = chat.registration.master_key.clone();
+                let may = !self.deps.suspended;
+                let chat = self.chats.get(id).filter(|chat| may && chat.accepted)?;
+                let registered = chat.master_key().cloned().map_or(Registered::Lost, Registered::Key);
                 let overdue = self.is_overdue(&chat.peer);
                 remote
                     .accept(chat.room_id.clone(), chat.peer.clone(), registered, overdue)
@@ -585,23 +651,31 @@ impl Core {
                 remote.check_peer(peer.clone()).boxed()
             }
             Task::WriteRecord(id) => {
-                let chat = self.chats.get(id).filter(|chat| chat.record_due)?;
-                let record = chat.peer_record().to_value();
+                let is_due = |chat: &&Chat| chat.record_due && !chat.record_unread;
+                let chat = self.chats.get(id).filter(is_due)?;
+                let (registration, record) = (chat.registration.clone()?, chat.peer_record()?);
                 remote
-                    .write_record(
-                        chat.room_id.clone(),
-                        chat.registration.clone(),
-                        record,
-                        self.record_keys,
-                    )
+                    .write_record(chat.room_id.clone(), registration, record, chat.reseal)
                     .boxed()
+            }
+            Task::ReadRecord(id) => {
+                let chat = self.chats.get(id).filter(|chat| chat.waits_for_record())?;
+                remote.read_record(chat.room_id.clone()).boxed()
+            }
+            Task::FindRecordKey => remote.find_record_key().boxed(),
+            Task::LookInto(room) => {
+                self.found.get(room)?;
+                remote.look_into(room.clone(), self.me.clone()).boxed()
             }
             Task::Leave(room) => {
                 // Before the first sync of a device its gateway takes every
                 // room for one that the account is not in.
                 let known = !self.unknown_rooms.contains(room);
                 let leaving = self.leaving.get(room).filter(|_| known)?;
-                if leaving.unanswered.is_some() {
+                // The server lets nobody take an invitation back whose account
+                // is suspended. Without this one the peer would be left with it.
+                let waits = self.deps.suspended && leaving.invited.is_some();
+                if waits || leaving.unanswered.is_some() {
                     return None;
                 }
                 let first = leaving.taken_back.as_ref();
@@ -629,7 +703,7 @@ impl Core {
                 let may = self.server_use(id) >= ServerUse::Recalls;
                 let chat = self.chats.get(id).filter(|_| may)?;
                 let (_, phone) = self.phone(id)?;
-                let registered = chat.registration.master_key.clone();
+                let registered = chat.master_key()?.clone();
                 remote.send_recall(phone.clone(), registered, recall.content).boxed()
             }
             Task::Redact(id) => {
@@ -646,7 +720,7 @@ impl Core {
                 let receipt = self.due_receipt(id)?;
                 let chat = self.chats.get(id)?;
                 let (_, phone) = self.phone(id)?;
-                let registered = chat.registration.master_key.clone();
+                let registered = chat.master_key()?.clone();
                 remote.send_receipt(phone.clone(), registered, receipt).boxed()
             }
             Task::SendPolicy(id) => {
@@ -661,14 +735,14 @@ impl Core {
                     policy: chat.policy.clone(),
                     have: chat.peer_policy.as_ref().map(|policy| policy.clock),
                 };
-                let registered = chat.registration.master_key.clone();
+                let registered = chat.master_key()?.clone();
                 let phone = (key.clone(), phone.clone());
                 remote.send_policy(phone, registered, message).boxed()
             }
             Task::SendWatch(id) => {
                 let (key, phone) = self.sends_watch(id)?;
                 let chat = &self.chats[id];
-                let (registered, room) = (chat.registration.master_key.clone(), chat.room_id.clone());
+                let (registered, room) = (chat.master_key()?.clone(), chat.room_id.clone());
                 remote
                     .send_watch((key.clone(), phone.clone()), registered, room)
                     .boxed()
@@ -676,10 +750,15 @@ impl Core {
             Task::SendOnline(id) => {
                 let (watcher, phone) = self.answers_watch(id)?;
                 let chat = &self.chats[id];
-                let (registered, room) = (chat.registration.master_key.clone(), chat.room_id.clone());
+                let (registered, room) = (chat.master_key()?.clone(), chat.room_id.clone());
                 remote
                     .send_online(watcher.clone(), phone.clone(), registered, room)
                     .boxed()
+            }
+            Task::SendRotation(peer) => {
+                let mut chats = self.with_peer(peer).into_iter().map(|id| &self.chats[&id]);
+                let registered = chats.find(|chat| self.owes_rotation(chat))?.master_key()?.clone();
+                remote.send_rotation(peer.clone(), registered).boxed()
             }
             Task::FillGap(id, gap) => {
                 let gap = self.next_gap(id).filter(|next| *next == gap)?;
@@ -697,7 +776,7 @@ impl Core {
     pub async fn on_done(&mut self, done: Done) {
         let check = match &done {
             Done::Opened(_, outcome) => &outcome.check,
-            Done::Task(_, outcome) => &outcome.check,
+            Done::Task(_, outcome) | Done::Chosen(_, _, outcome, _) => &outcome.check,
             Done::Nudged(..) => &None,
         };
         if let Some(check) = check {
@@ -706,6 +785,7 @@ impl Core {
         match done {
             Done::Opened(start, outcome) => self.opened(start, outcome).await,
             Done::Nudged(nudge, result) => self.nudged(nudge, result),
+            Done::Chosen(id, peer, outcome, reply) => self.chosen(id, peer, outcome, reply).await,
             Done::Task(run, Outcome { check, result }) => match result {
                 Ok(Finding::Page(page)) => self.on_page(&run, page).await,
                 Ok(Finding::Message(event)) if self.is_sealed(&event).await => {
@@ -739,15 +819,13 @@ impl Core {
             (Task::Accept(id), Finding::Joined(_)) => self.joined(id),
             // What the check found is all it was for.
             (Task::CheckPeer(_), Finding::Peer) => {}
-            (Task::WriteRecord(id), Finding::Record(registration, record_keys)) => {
-                if let Some(chat) = self.chats.get_mut(id) {
-                    if chat.registration == registration && self.record_keys == record_keys {
-                        chat.record_due = false;
-                        self.unsaved.insert(Kept::Chat(id.clone()));
-                    } else {
-                        self.tasks.schedule(Task::WriteRecord(id.clone()), self.now());
-                    }
-                }
+            (Task::WriteRecord(id), Finding::Record(registration, kid)) => {
+                self.record_written(id, &registration, &kid);
+            }
+            (Task::ReadRecord(id), Finding::OnServer(record)) => self.on_record(id, record).await,
+            (Task::FindRecordKey, Finding::RecordKey(kid)) => self.on_record_key(kid),
+            (Task::LookInto(room), Finding::Chat(chat)) => {
+                self.looked_into(room, chat.map(|chat| *chat)).await;
             }
             (Task::Leave(room), Finding::Left) => {
                 self.leaving.remove(room);
@@ -784,6 +862,7 @@ impl Core {
                     waiting.answered = true;
                 }
             }
+            (Task::SendRotation(peer), Finding::Rotation(rotations)) => self.told_rotation(peer, rotations),
             (Task::Fetch(..), Finding::Message(event)) => self.on_message(&event).await,
             (Task::KeepNudgeRule, Finding::NudgeRule) => {}
             _ => debug_assert!(false, "every task has its own finding"),
@@ -802,6 +881,9 @@ impl Core {
     }
 
     async fn on_failure(&mut self, run: &Run, error: &UsirError) {
+        if error.is_suspended() && !self.deps.suspended {
+            (self.deps.on_suspended)();
+        }
         let now = self.now();
         let failed = self.tasks.failed(run, error, now);
         // Without a network nobody noticed that it was tried.
@@ -836,8 +918,10 @@ impl Core {
             }
             // None of the peer's devices took it; maybe tomorrow.
             (Task::SendRequest(id), Failed::GivenUp) => self.looked(id),
-            // It does not keep this account in the room.
-            (Task::Leave(room), Failed::GivenUp) => self.go_on_leaving(room),
+            // It does not keep this account in the room. An invitation that
+            // the server does not let a suspended account take back stays to
+            // be taken back.
+            (Task::Leave(room), Failed::GivenUp) if !error.is_suspended() => self.go_on_leaving(room),
             (Task::SendRecall(id), Failed::GivenUp) if self.is_blocked(id) => {
                 self.deliver(id, |line, _| line.give_up_recalls());
             }
@@ -926,7 +1010,15 @@ fn record<T: Entry>(suffix: impl Display, value: Option<&T>) -> Mutation {
 fn stays_owed(task: &Task) -> bool {
     let others = matches!(
         task,
-        Task::Redact(_) | Task::WriteRecord(_) | Task::FindPhones(_) | Task::KeepNudgeRule
+        Task::Leave(_)
+            | Task::Redact(_)
+            | Task::WriteRecord(_)
+            | Task::ReadRecord(_)
+            | Task::FindRecordKey
+            | Task::LookInto(_)
+            | Task::FindPhones(_)
+            | Task::SendRotation(_)
+            | Task::KeepNudgeRule
     );
     others || task.sends_in().is_some()
 }

@@ -141,6 +141,10 @@ class BackupLocalizationsEn extends BackupLocalizations {
       'This phone does not have the encryption keys of the account yet. Better bring them over first, from the old phone, another backup file or the server.';
 
   @override
+  String get backupOnlyReadNotReady =>
+      'The encryption of the account is still being set up, which needs the server. Better wait until that is done, then export.';
+
+  @override
   String get backupOnlyReadLoggedOut =>
       'The account is no longer logged in on this phone, and its encryption keys went with the login. If you can log in again, better do that first, then export.';
 
@@ -191,6 +195,9 @@ class BackupLocalizationsEn extends BackupLocalizations {
   String get backupStageMessages => 'Working on the messages';
 
   @override
+  String get backupStageFiles => 'Working on the pictures and files';
+
+  @override
   String backupProgress(String done, String total) {
     return '$done of $total';
   }
@@ -230,15 +237,39 @@ class BackupLocalizationsEn extends BackupLocalizations {
   String get backupSaved => 'The backup file is saved';
 
   @override
-  String backupSavedCount(int messages, int conversations) {
+  String backupSavedCount(int messages, int conversations, int files) {
     String _temp0 = intl.Intl.pluralLogic(
       conversations,
       locale: localeName,
       other: '$conversations chats and channels',
       one: '$conversations chat or channel',
     );
-    return 'Messages in it: $messages, from $_temp0.';
+    String _temp1 = intl.Intl.pluralLogic(
+      files,
+      locale: localeName,
+      other: ' Pictures, voice messages and files: $files.',
+      zero: '',
+    );
+    return 'Messages in it: $messages, from $_temp0.$_temp1';
   }
+
+  @override
+  String get backupNoSpace => 'This backup file does not fit on the phone';
+
+  @override
+  String get backupNoSpaceText =>
+      'The pictures, voice messages and files go into it, too, and take up a lot of space. Free up some and export again, or leave them out this time.';
+
+  @override
+  String get backupNoSpaceMove =>
+      'If you are changing phones, put both side by side instead: sending everything straight across takes no space here.';
+
+  @override
+  String get backupWithoutFiles => 'Export without pictures and files';
+
+  @override
+  String get backupSavedWithoutFiles =>
+      'The pictures, voice messages and files are not in it this time. Once you have freed up some space, export another one that has them.';
 
   @override
   String backupSavedLeftOut(int count) {
@@ -341,14 +372,20 @@ class BackupLocalizationsEn extends BackupLocalizations {
   String get backupImported => 'Import finished';
 
   @override
-  String backupImportedCount(int messages, int conversations) {
+  String backupImportedCount(int messages, int conversations, int files) {
     String _temp0 = intl.Intl.pluralLogic(
       conversations,
       locale: localeName,
       other: '$conversations chats and channels',
       one: '$conversations chat or channel',
     );
-    return 'Messages of the file that are on this phone now: $messages, from $_temp0.';
+    String _temp1 = intl.Intl.pluralLogic(
+      files,
+      locale: localeName,
+      other: ' Pictures, voice messages and files: $files.',
+      zero: '',
+    );
+    return 'Messages of the file that are on this phone now: $messages, from $_temp0.$_temp1';
   }
 
   @override
@@ -371,7 +408,7 @@ class BackupLocalizationsEn extends BackupLocalizations {
 
   @override
   String get backupImportedUnsentText =>
-      'They wait in their chats. Look at each one before you send it: it may be out of date, or the old phone may have sent it since.';
+      'They wait in their chats and channels. Look at each one before you send it: it may be out of date, or the old phone may have sent it since.';
 
   @override
   String get backupReading => 'Opening';
@@ -394,6 +431,10 @@ class BackupLocalizationsEn extends BackupLocalizations {
   @override
   String get backupArchivePart =>
       'The file is damaged: nothing after the damaged part is here.';
+
+  @override
+  String get backupArchiveFileDamaged =>
+      'The backup file is damaged here, so this cannot be read.';
 
   @override
   String backupArchiveLeftOut(int count) {
@@ -449,7 +490,7 @@ class BackupLocalizationsEn extends BackupLocalizations {
 
   @override
   String get backupErrorHalfReplaced =>
-      'Your key is only half replaced. Finish that first, then export.';
+      'Your key is being replaced. You can export once that is done.';
 
   @override
   String get backupLogIn => 'Log in with it';
@@ -459,19 +500,52 @@ class BackupLocalizationsEn extends BackupLocalizations {
       'It is a key file of this account. It opens, and it is a good one. Use it when you change phones or log in again.';
 
   @override
-  String get backupImportedHistory =>
-      'The record of how your key was replaced is complete again.';
-
-  @override
-  String get backupImportedHistoryOld =>
-      'This file does not say how your key was replaced last. Try one that you saved after that.';
-
-  @override
   String get backupStopped =>
       'Stopped. What was imported stays. Import the file again to add the rest.';
 
   @override
-  String get backupAnotherFile => 'Choose another file';
+  String get backupErrorImportFull =>
+      'This phone is out of storage. What was imported so far stays: free up some space and import the file again, and only the rest is added.';
+
+  @override
+  String get backupFilesLeft => 'All messages are on this phone';
+
+  @override
+  String backupFilesLeftIntro(String why) {
+    String _temp0 = intl.Intl.selectLogic(why, {
+      'noSpace': ': this phone has no space for them',
+      'interrupted': ': the connection broke off',
+      'other': '',
+    });
+    return 'Some pictures, voice messages and files are missing$_temp0.';
+  }
+
+  @override
+  String get backupFilesLeftMissing => 'Still missing';
+
+  @override
+  String backupFilesLeftSize(String size) {
+    return 'About $size';
+  }
+
+  @override
+  String backupFilesLeftText(String why, String from) {
+    String _temp0 = intl.Intl.selectLogic(why, {
+      'noSpace': 'Free up some space and try again',
+      'other': 'Try again',
+    });
+    String _temp1 = intl.Intl.selectLogic(from, {
+      'file': 'in the file, so do not delete that yet',
+      'other': 'on the old phone, so do not erase that yet',
+    });
+    return '$_temp0: only the missing ones are added. You can also go on without them. They are still $_temp1.';
+  }
+
+  @override
+  String get backupFilesLeftAgain => 'Try again';
+
+  @override
+  String get backupFilesLeftGo => 'Go on without them';
 
   @override
   String backupArchiveFileName(String date) {
@@ -506,17 +580,36 @@ class BackupLocalizationsEn extends BackupLocalizations {
   String get backupOpenWelcome => 'Open a backup file (no login needed)';
 
   @override
-  String get backupKeyFileHistory =>
-      'It is a key file of this account. Import it to complete the record of how your key was replaced.';
-
-  @override
   String get backupImportedPart =>
       'The file is damaged: nothing after the damaged part was imported.';
 
   @override
   String get backupUnknownDeleted =>
-      'This account was deleted, so there is nowhere to import its messages.';
+      'The server no longer has this account, so there is nowhere to import its messages.';
 
   @override
   String get backupBringOver => 'From a backup file or from the server';
+
+  @override
+  String get backupNotChecked =>
+      'It is not known yet whether it can be imported';
+
+  @override
+  String get backupNotCheckedText =>
+      'The server has to say first whether the keys in it are those that the account uses now.';
+
+  @override
+  String backupContactsTitle(String time) {
+    return 'Contacts and communities from U社, written down on $time.\nOpen a link on a phone with U社 to find them again.';
+  }
+
+  @override
+  String get backupContactsPeople => 'Contacts';
+
+  @override
+  String get backupContactsCommunities => 'Communities';
+
+  @override
+  String get backupContactsNobody =>
+      'You have no contacts yet and are in no community, so there is nothing to write down.';
 }

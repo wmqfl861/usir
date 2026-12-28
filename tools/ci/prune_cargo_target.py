@@ -39,9 +39,7 @@ from pathlib import Path
 # In the target directory: the units that its cache holds, one a line.
 CACHED = ".cached-units"
 
-OWN = re.compile(r"(lib)?usir([_.-]|$)")
-# What cargo appends to the name of everything that belongs to one compiled unit.
-UNIT = re.compile(r"-([0-9a-f]{16})(?:\.|$)")
+OWN = re.compile(r"usir(-|$)")
 # In a .d file, the sources of a crate from a registry: .../registry/src/<index>/<name>-<version>/
 SOURCE = re.compile(r"[/\\]registry[/\\]src[/\\][^/\\]+[/\\]([^/\\]+)[/\\]")
 LOCKED = re.compile(r'^name = "([^"]+)"\nversion = "([^"]+)"$', re.MULTILINE)
@@ -53,14 +51,30 @@ def size(path: Path) -> int:
     return sum(size(Path(entry.path)) for entry in os.scandir(path))
 
 
+def packages(target: Path) -> list[Path]:
+    """The directory of each package, <profile>/build/<package>. The profile is debug, release,
+    <target triple>/debug and so on. In it is one for each compiled unit, and in that one
+
+        fingerprint/  what cargo compares to find out whether the unit is up to date
+        out/          what the compiler or a build script made
+        run/          what a build script said, if the unit is the run of one
+
+    Cargo has them like this since 1.100, and may change them again."""
+    units = [
+        path.parent for profile in ("*", "*/*") for path in target.glob(f"{profile}/build/*/*/fingerprint")
+    ]
+    return sorted({unit.parent for unit in units})
+
+
 def units(target: Path) -> set[str]:
     """Every compiled unit, with cargo's fingerprint of all that went into it."""
     found = set()
-    for path in target.glob("**/.fingerprint/*/*"):
-        # <kind>-<name of the target> has the fingerprint, and the files around it what cargo
-        # makes it of.
-        if "." not in path.name and not path.name.startswith(("dep-", "output-")):
-            found.add(f"{path.relative_to(target)} {path.read_text(encoding='utf-8')}")
+    for package in packages(target):
+        for path in package.glob("*/fingerprint/*"):
+            # <kind>-<name of the target> has the fingerprint, and the files around it what
+            # cargo makes it of.
+            if "." not in path.name and not path.name.startswith(("dep-", "output-")):
+                found.add(f"{path.relative_to(target)} {path.read_text(encoding='utf-8')}")
     return found
 
 
@@ -76,64 +90,49 @@ class Pruner:
         else:
             path.unlink()
 
-    def outdated(self, dep_info: Path) -> bool:
-        """Whether the unit that wrote this .d file is a crate of a registry in a version
-        that the lock file does not name."""
-        source = SOURCE.search(dep_info.read_text(encoding="utf-8", errors="replace"))
-        return source is not None and source.group(1) not in self.locked
+    def outdated(self, unit: Path) -> bool:
+        """Whether this is a crate of a registry, or the build script of one, in a version that
+        the lock file does not name."""
+        for dep_info in (unit / "out").glob("*.d"):
+            if source := SOURCE.search(dep_info.read_text(encoding="utf-8", errors="replace")):
+                return source.group(1) not in self.locked
+        return False
 
     def target(self, target: Path) -> None:
-        """Each directory of a profile: debug, release, <target triple>/debug and so on."""
-        profiles = [fingerprints.parent for fingerprints in sorted(target.glob("**/.fingerprint"))]
-        old_build_scripts = self.old_build_scripts(profiles)
-        for profile in profiles:
-            self.profile(profile, old_build_scripts)
-
-    def profile(self, profile: Path, old_build_scripts: set[str]) -> None:
-        for path in sorted(profile.glob("[!.]*")):
-            if path.name in ("incremental", "examples") or path.is_file():
-                self.drop(path, "our own")
-
-        units = {unit: "outdated" for unit in old_build_scripts}
-        for path in (profile / "deps").glob("*"):
-            if not (unit := UNIT.search(path.name)):
-                continue
-            if "." not in path.name:  # Libraries have an ending. What has none is a program.
-                units[unit.group(1)] = "our own"
-            elif path.suffix == ".d" and self.outdated(path):
-                units[unit.group(1)] = "outdated"
-
-        for directory in (profile / ".fingerprint", profile / "build", profile / "deps"):
-            for path in sorted(directory.glob("*")):
-                unit = UNIT.search(path.name)
-                if OWN.match(path.name):
+        found = packages(target)
+        for profile in sorted({package.parents[1] for package in found}):
+            for path in sorted(profile.glob("[!.]*")):
+                if path.name in ("incremental", "examples") or path.is_file():
                     self.drop(path, "our own")
-                elif unit and unit.group(1) in units:
-                    self.drop(path, units[unit.group(1)])
 
-    def old_build_scripts(self, profiles: list[Path]) -> set[str]:
-        """build/ has a directory for each compiled build script, and one for each run of
-        it, <package>-<unit> both. In a build for a phone these are in two profiles: the
-        script is a program for this machine, and what it made is for the phone. A run does
-        not say of which version it is. It is an old one's when it is older than each script
-        of the package that is still in use."""
-        scripts: dict[str, list[float]] = {}
-        runs: list[tuple[str, str, float]] = []
-        old: set[str] = set()
-        for path in sorted(path for profile in profiles for path in profile.glob("build/*")):
-            package, _, unit = path.name.rpartition("-")
-            dep_infos = list(path.glob("build_script_*.d"))
-            if not dep_infos:
-                output = path / "output"
-                runs.append((package, unit, (output if output.exists() else path).stat().st_mtime))
-            elif self.outdated(dep_infos[0]):
-                old.add(unit)
-            else:
-                scripts.setdefault(package, []).append(dep_infos[0].stat().st_mtime)
-        for package, unit, made in runs:
-            if all(made < compiled for compiled in scripts.get(package, [])):
-                old.add(unit)
-        return old
+        scripts: dict[str, list[float]] = {}  # By package, when each that is in use was made.
+        runs: list[Path] = []
+        for package in found:
+            if OWN.match(package.name):
+                self.drop(package, "our own")
+                continue
+            for unit in sorted(package.iterdir()):
+                if (unit / "run").is_dir():
+                    runs.append(unit)
+                elif self.outdated(unit):
+                    self.drop(unit, "outdated")
+                else:
+                    made = [path.stat().st_mtime for path in (unit / "out").glob("build_script_*.d")]
+                    scripts.setdefault(package.name, []).extend(made)
+        # The run of a build script does not say of which version it is. In a build for a phone
+        # it is in another profile, too: the script is a program for this machine, and what it
+        # made is for the phone. It is an old one's when it is older than each script of the
+        # package that is still in use.
+        for run in runs:
+            # Cargo makes the directory first: after a build that failed, some never ran.
+            timestamp = run / "run" / "invoked.timestamp"
+            ran = timestamp.stat().st_mtime if timestamp.exists() else 0
+            if all(ran < made for made in scripts.get(run.parent.name, [])):
+                self.drop(run, "outdated")
+
+        for package in found:
+            if package.exists() and not any(package.iterdir()):
+                package.rmdir()
 
     def downloads(self, registry: Path) -> None:
         for crate in sorted(registry.glob("cache/*/*.crate")):

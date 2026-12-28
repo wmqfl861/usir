@@ -19,7 +19,9 @@ import 'package:usir_app/features/account/code_reauth_page.dart';
 import 'package:usir_app/features/account/read_only_page.dart';
 import 'package:usir_app/features/account/service_reauth_page.dart';
 import 'package:usir_app/features/keys/replace_key_page.dart';
+import 'package:usir_app/features/security/new_phone_page.dart';
 import 'package:usir_app/features/security/set_login_guard_page.dart';
+import 'package:usir_app/shell/all_sent.dart';
 import 'package:usir_app/shell/system_services.dart';
 import 'package:usir_app/shell/usir_shell.dart';
 
@@ -134,6 +136,18 @@ void main() {
   );
 
   _picture('new_phone_key', () => _core(isKeyIdentity: true));
+
+  pageGolden(
+    'new_phone_sent',
+    opened: false,
+    core: _core,
+    page: () => const SizedBox.shrink(),
+    act: (tester) async {
+      await _open(tester);
+      AllSent.note(tester.element(find.byType(NewPhonePage)), _other.deviceId);
+      await settle(tester);
+    },
+  );
 
   _picture(
     'new_phone_over',
@@ -301,6 +315,18 @@ void main() {
     await settle(tester);
     expect(_over, findsNothing);
     expect(find.text('没有名字的设备'), findsOneWidget);
+  });
+
+  testWidgets('says the same of a suspended account', (tester) async {
+    final core = _core();
+    core.phone.suspend(MockPhone.suspension());
+    await _start(tester, core);
+    expect(find.text('Galaxy S26'), findsOneWidget);
+    expect(_remove, findsOneWidget);
+    expect(find.byType(ReadOnlyPage), findsNothing);
+    core.phone.showNewPhone(null);
+    await settle(tester);
+    expect(_over, findsOneWidget);
   });
 
   testWidgets('says what to do once the other phone has the account', (

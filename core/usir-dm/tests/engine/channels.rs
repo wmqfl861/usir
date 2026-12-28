@@ -1106,7 +1106,7 @@ fn a_greeting_comes_first_and_what_makes_no_sense_is_skipped() {
     assert_eq!(hello.session_id, session.as_str());
     let policy = hello.policy.unwrap();
     assert!(policy.never_server && !policy.hide_ip);
-    assert_eq!(hello.relay_file_limit, 0);
+    assert_eq!(hello.relay_file_limit, Some(200 << 20));
     assert!(hello.summary.is_some());
 
     for frame in [Vec::new(), b"nonsense".to_vec(), vec![0xFF; 40]] {

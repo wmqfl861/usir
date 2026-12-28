@@ -150,6 +150,8 @@ class Api(FakeModuleApi):
         self.memberships: list[Event] = []
         #: Event ID of a membership event -> the state of its room after it.
         self.state_after: dict[str, dict[tuple[str, str], Event]] = {}
+        #: What was sent into rooms, which this package only does to delete a message.
+        self.sent: list[dict[str, Any]] = []
         self._orderings = itertools.count(1)
         self._hs = HomeServer(self)
 
@@ -228,6 +230,18 @@ class Api(FakeModuleApi):
             "unsigned": extra.pop("unsigned", {}),
             **extra,
         }
+
+    def redact(self, event_id: str, sender: str) -> None:
+        event = self.events[event_id]
+        event["content"] = {}
+        event["unsigned"] = {"redacted_because": {"type": "m.room.redaction", "sender": sender}}
+
+    async def create_and_send_event_into_room(self, event_dict: dict[str, Any]) -> None:
+        self.sent.append(event_dict)
+        assert event_dict["type"] == "m.room.redaction"
+        event_id = event_dict["content"]["redacts"]
+        assert self.events[event_id]["room_id"] == event_dict["room_id"]
+        self.redact(event_id, event_dict["sender"])
 
 
 def marker(space_id: str, key: str = "general", kind: str = "chat") -> dict[str, Any]:

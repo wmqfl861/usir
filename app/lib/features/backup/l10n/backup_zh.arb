@@ -153,6 +153,10 @@
   "@backupOnlyReadNotHeld": {
     "description": "Below backupOnlyRead: a new phone that does not have the encryption keys of the account yet"
   },
+  "backupOnlyReadNotReady": "还在为这个账号准备加密，连上服务器就好。最好等好了再导出。",
+  "@backupOnlyReadNotReady": {
+    "description": "Below backupOnlyRead: the core library is still making the encryption keys of a new account"
+  },
   "backupOnlyReadLoggedOut": "账号在这台手机上已经没有登录，它的加密密钥跟着登录一起没有了。能重新登录的话，最好先登录再导出。",
   "@backupOnlyReadLoggedOut": {
     "description": "Below backupOnlyRead: the login of an account without a key of its own is over, and only its messages are still on this phone"
@@ -206,6 +210,10 @@
   "backupStageMessages": "正在处理聊天记录",
   "@backupStageMessages": {
     "description": "What is going on: the messages are written or read"
+  },
+  "backupStageFiles": "正在处理图片和文件",
+  "@backupStageFiles": {
+    "description": "What is going on: the pictures, voice messages and files of the messages are written or read"
   },
   "backupProgress": "{done}，共 {total}",
   "@backupProgress": {
@@ -264,7 +272,7 @@
   "@backupSaved": {
     "description": "Heading: the backup file is where the user wants it"
   },
-  "backupSavedCount": "里面有 {messages} 条消息，来自 {conversations} 个聊天和频道。",
+  "backupSavedCount": "里面有 {messages} 条消息，来自 {conversations} 个聊天和频道{files, plural, =0{} other{，还有 {files} 个图片、语音和文件}}。",
   "@backupSavedCount": {
     "description": "Below backupSaved: what is in the file",
     "placeholders": {
@@ -273,10 +281,33 @@
       },
       "conversations": {
         "type": "int"
+      },
+      "files": {
+        "type": "int"
       }
     }
   },
-  "backupSavedLeftOut": "有 {count} 条读不出来，没有写进去。别的都在。",
+  "backupNoSpace": "这台手机放不下这份备份文件",
+  "@backupNoSpace": {
+    "description": "Title of the notice on the page that exports: the pictures and files of the messages would go into the file, too, and there is no space for them"
+  },
+  "backupNoSpaceText": "图片、语音和文件也要写进去，很占地方。腾出一些地方再导出，或者这一次不带它们。",
+  "@backupNoSpaceText": {
+    "description": "Below backupNoSpace"
+  },
+  "backupNoSpaceMove": "要换手机的话，把两台手机放在一起直接传，不占这台手机的地方。",
+  "@backupNoSpaceMove": {
+    "description": "Below backupNoSpaceText, when the file is one of the account and not another one of an archive"
+  },
+  "backupWithoutFiles": "不带图片和文件导出",
+  "@backupWithoutFiles": {
+    "description": "Button below backupNoSpaceText: writes the file with everything but the pictures, voice messages and files"
+  },
+  "backupSavedWithoutFiles": "图片、语音和文件这次没有写进去。腾出地方以后，再导出一份带上它们的。",
+  "@backupSavedWithoutFiles": {
+    "description": "Notice after the user has exported without the pictures and files (backupWithoutFiles)"
+  },
+  "backupSavedLeftOut": "有 {count} 处读不出来，没有写进去。别的都在。",
   "@backupSavedLeftOut": {
     "description": "Notice: some messages could not be written to the file",
     "placeholders": {
@@ -397,19 +428,22 @@
   "@backupImported": {
     "description": "Heading: the file is imported"
   },
-  "backupImportedCount": "文件里的 {messages} 条消息都在这台手机上了，来自 {conversations} 个聊天和频道。",
+  "backupImportedCount": "文件里的 {messages} 条消息都在这台手机上了，来自 {conversations} 个聊天和频道{files, plural, =0{} other{，还有 {files} 个图片、语音和文件}}。",
   "@backupImportedCount": {
-    "description": "Below backupImported: the messages of the file that are on this phone now",
+    "description": "Below backupImported: the messages of the file that are on this phone now, and their pictures, voice messages and files",
     "placeholders": {
       "messages": {
         "type": "int"
       },
       "conversations": {
         "type": "int"
+      },
+      "files": {
+        "type": "int"
       }
     }
   },
-  "backupImportedLeftOut": "有 {count} 条读不出来，没有导入。别的都在。",
+  "backupImportedLeftOut": "有 {count} 处读不出来，没有导入。别的都在。",
   "@backupImportedLeftOut": {
     "description": "Notice: some of the file could not be read",
     "placeholders": {
@@ -435,7 +469,7 @@
       }
     }
   },
-  "backupImportedUnsentText": "它们在各自的聊天里等着。看一眼再发：可能已经过时，也可能旧手机后来已经发出去了。",
+  "backupImportedUnsentText": "它们在各自的聊天和频道里等着。看一眼再发：可能已经过时，也可能旧手机后来已经发出去了。",
   "@backupImportedUnsentText": {
     "description": "Below backupImportedUnsent"
   },
@@ -471,7 +505,11 @@
   "@backupArchivePart": {
     "description": "Notice above the list of an archive: only the good part of a damaged file is in it"
   },
-  "backupArchiveLeftOut": "有 {count} 条读不出来，这里没有。",
+  "backupArchiveFileDamaged": "备份文件在这一处坏了，读不出来。",
+  "@backupArchiveFileDamaged": {
+    "description": "Error: a picture, voice message or file in an archive cannot be shown or saved, because the backup file is damaged where it is"
+  },
+  "backupArchiveLeftOut": "有 {count} 处读不出来，这里没有。",
   "@backupArchiveLeftOut": {
     "description": "Notice above the list of an archive: some of the file could not be read",
     "placeholders": {
@@ -541,9 +579,9 @@
   "@backupErrorNotOwn": {
     "description": "This file cannot be imported into the account on this phone"
   },
-  "backupErrorHalfReplaced": "更换密钥做到一半了。先把它做完，再导出。",
+  "backupErrorHalfReplaced": "正在更换密钥，换完才能导出。",
   "@backupErrorHalfReplaced": {
-    "description": "Nothing can be exported while the key of the account is only half replaced"
+    "description": "Nothing can be exported while this phone replaces the key of the account"
   },
   "backupLogIn": "用它登录",
   "@backupLogIn": {
@@ -553,21 +591,59 @@
   "@backupKeyFileGood": {
     "description": "Notice about a key file that belongs to the account on this phone"
   },
-  "backupImportedHistory": "更换密钥的记录补上了。",
-  "@backupImportedHistory": {
-    "description": "Below backupImported, after a file has brought the record of how the key of the account was replaced"
-  },
-  "backupImportedHistoryOld": "这个文件里没有最后一次更换密钥的记录。请换一个那以后存的文件。",
-  "@backupImportedHistoryOld": {
-    "description": "Notice: the file does not have the record of how the key of the account was replaced last"
-  },
   "backupStopped": "停下了。已经导入的会留着，再导入一次就接着补上缺的。",
   "@backupStopped": {
     "description": "Notice after the user has stopped importing a file"
   },
-  "backupAnotherFile": "换一个文件",
-  "@backupAnotherFile": {
-    "description": "Button that goes back to choose another file"
+  "backupErrorImportFull": "这台手机的存储空间不够了。已经导入的会留着：腾出一些地方，再导入一次，就接着补上缺的。",
+  "@backupErrorImportFull": {
+    "description": "Error: the phone ran out of storage while a file was being imported"
+  },
+  "backupFilesLeft": "消息都在这台手机上了",
+  "@backupFilesLeft": {
+    "description": "Heading at the end of an import, from a file or from the old phone, that brought all messages but not all of their pictures, voice messages and files"
+  },
+  "backupFilesLeftIntro": "图片、语音和文件还缺一些{why, select, noSpace{：这台手机放不下} interrupted{：连接断了} other{}}。",
+  "@backupFilesLeftIntro": {
+    "description": "Below backupFilesLeft; why is \"noSpace\", \"interrupted\" or something else, when the user stopped it",
+    "placeholders": {
+      "why": {
+        "type": "String"
+      }
+    }
+  },
+  "backupFilesLeftMissing": "还缺",
+  "@backupFilesLeftMissing": {
+    "description": "Name of the row that says how much is missing, above backupFilesLeftSize"
+  },
+  "backupFilesLeftSize": "大约 {size}",
+  "@backupFilesLeftSize": {
+    "description": "How much is missing, such as \"3.2 GB\"",
+    "placeholders": {
+      "size": {
+        "type": "String"
+      }
+    }
+  },
+  "backupFilesLeftText": "{why, select, noSpace{腾出一些地方再试一次} other{再试一次}}，只补还缺的。也可以就这样继续：缺的都还在{from, select, file{这个文件里，先不要删掉它} other{旧手机上，先不要清空它}}。",
+  "@backupFilesLeftText": {
+    "description": "Notice below backupFilesLeftIntro: what the user can do, and where the rest is; why is as in backupFilesLeftIntro, and from is \"file\" or \"phone\"",
+    "placeholders": {
+      "why": {
+        "type": "String"
+      },
+      "from": {
+        "type": "String"
+      }
+    }
+  },
+  "backupFilesLeftAgain": "再试一次",
+  "@backupFilesLeftAgain": {
+    "description": "Button that brings what is missing"
+  },
+  "backupFilesLeftGo": "就这样继续",
+  "@backupFilesLeftGo": {
+    "description": "Button that leaves it at that: the user goes on without the missing files"
   },
   "backupArchiveFileName": "U社存档 {date}.usir",
   "@backupArchiveFileName": {
@@ -610,20 +686,45 @@
   "@backupOpenWelcome": {
     "description": "Small button on the first page of the app, for whoever has no account on this phone"
   },
-  "backupKeyFileHistory": "它是这个账号的密钥文件。导入它，就能补上更换密钥的记录。",
-  "@backupKeyFileHistory": {
-    "description": "Notice about a key file of the account on this phone, which misses the record of how its key was replaced"
-  },
   "backupImportedPart": "文件坏了：坏掉的地方往后的都没有导入。",
   "@backupImportedPart": {
     "description": "Notice after the good part of a damaged file was imported"
   },
-  "backupUnknownDeleted": "这个账号已经注销了，聊天记录没有地方可以导入。",
+  "backupUnknownDeleted": "服务器上没有这个账号了，聊天记录没有地方可以导入。",
   "@backupUnknownDeleted": {
-    "description": "Below backupUnknown: the account of the file is on this phone, and has been deleted on its server"
+    "description": "Below backupUnknown: the account of the file is on this phone, and was deleted on its server or closed by the operator"
   },
   "backupBringOver": "用备份文件，或者从服务器恢复",
   "@backupBringOver": {
     "description": "Subtitle of the row that leads to the page about bringing messages over: the ways that are there."
+  },
+  "backupNotChecked": "还不知道能不能导入",
+  "@backupNotChecked": {
+    "description": "Notice: the file is of the account on this phone, and nobody has told yet whether it holds its keys"
+  },
+  "backupNotCheckedText": "文件里的密钥是不是这个账号现在用的，要问过服务器才知道。",
+  "@backupNotCheckedText": {
+    "description": "Below backupNotChecked, above a button that asks again"
+  },
+  "backupContactsTitle": "{time} 从 U社 导出的联系人和社群。\n在装了 U社 的手机上点开链接，就能重新找到他们。",
+  "@backupContactsTitle": {
+    "description": "First lines of the text file with the contacts and communities, below the heading of which each has a name and a link",
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "backupContactsPeople": "联系人",
+  "@backupContactsPeople": {
+    "description": "Heading above the contacts in the text file"
+  },
+  "backupContactsCommunities": "社群",
+  "@backupContactsCommunities": {
+    "description": "Heading above the communities in the text file"
+  },
+  "backupContactsNobody": "你还没有联系人，也没有加入社群，没有可以写下来的。",
+  "@backupContactsNobody": {
+    "description": "In place of the text file, when it would be empty"
   }
 }

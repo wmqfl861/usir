@@ -31,6 +31,11 @@ code, ``config.set`` with the key of each tunable and its new value,
 around leaves a trace as well: ``session.start`` for each login, before the cookie is given,
 and ``session.end`` for each logout, both with the session's ID, which tells two logins of
 one name apart. A session that runs out by itself has no entry for that.
+
+A change is logged first and then made, so none is missing in the log: when it cannot be
+logged the operator gets an error, nothing has changed, and doing it again is safe. Ending
+sessions is the other way round. Whoever is not to be in the back end has to go, also while
+the database takes no row.
 """
 
 from __future__ import annotations
@@ -44,13 +49,13 @@ import secrets
 import struct
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from synapse.module_api.errors import Codes, SynapseError
 
 from usir_synapse.auth import payload
 from usir_synapse.auth.identities import SecretKey
-from usir_synapse.auth.invites import InviteCodes, display, normalize
+from usir_synapse.auth.invites import InviteCode, InviteCodes, display
 from usir_synapse.auth.nonces import Nonces
 from usir_synapse.common.error_codes import USIR_ADMIN_SESSION_INVALID
 from usir_synapse.common.errors import UsirError
@@ -66,6 +71,9 @@ from usir_synapse.common.router import (
 )
 from usir_synapse.common.signing import b64url, b64url_decode
 from usir_synapse.common.tunables import LOWER_WAIT_DAYS, TunableError, Tunables
+
+if TYPE_CHECKING:
+    from usir_synapse.auth.login_guard import Guards
 
 logger = logging.getLogger(__name__)
 
@@ -244,7 +252,7 @@ class AdminApi:
         clock_ms: Callable[[], int],
         limit: Callable[[str, str, Limit], Any],
         record: Callable[[str, str, str, str | None], Awaitable[None]],
-        drop_login_guard: Callable[[str], Awaitable[bool]],
+        login_guards: Guards,
     ) -> None:
         self._router = router
         self._sessions = sessions
@@ -256,7 +264,7 @@ class AdminApi:
         self._clock_ms = clock_ms
         self._limit = limit
         self._record = record
-        self._drop_login_guard = drop_login_guard
+        self._login_guards = login_guards
 
     def setup(self) -> None:
         self._router.install_admin_sessions(self._sessions, owner=OWNER)
@@ -365,17 +373,19 @@ class AdminApi:
         payload.version(body)
         max_uses = _optional_int(body, "max_uses", 1, MAX_INVITE_USES)
         expires_ts = _optional_int(body, "expires_ts", self._clock_ms() + 1, 2**53)
-        invite = await self._invites.create(max_uses=max_uses, expires_ts=expires_ts)
+        invite = self._invites.new(max_uses=max_uses, expires_ts=expires_ts)
+        await self._record(_actor(call), "invite.create", _first_group(invite), None)
+        await self._invites.add(invite)
         logger.info("admin %s issued an invite code", _actor(call))
-        await self._record(_actor(call), "invite.create", _first_group(invite.code), None)
         return 200, invite.body()
 
     async def revoke_invite(self, call: Call) -> tuple[int, dict[str, Any]]:
-        code = call.params["code"]
-        if not await self._invites.revoke(code):
+        invite = await self._invites.get(call.params["code"])
+        if invite is None:
             raise SynapseError(404, "no such invite code", Codes.NOT_FOUND)
+        await self._record(_actor(call), "invite.revoke", _first_group(invite), None)
+        await self._invites.revoke(invite.code)
         logger.info("admin %s revoked an invite code", _actor(call))
-        await self._record(_actor(call), "invite.revoke", _first_group(code), None)
         return 200, {"v": 1}
 
     # -- tunables --------------------------------------------------------------------
@@ -390,12 +400,13 @@ class AdminApi:
         if not isinstance(values, dict):
             raise payload.missing("values") if values is None else payload.invalid("values")
         try:
-            changed = await self._tunables.update(values)
+            changes = self._tunables.check(values)
         except TunableError as e:
             raise SynapseError(400, str(e), Codes.INVALID_PARAM) from None
-        logger.info("admin %s changed %s", _actor(call), ", ".join(sorted(changed)) or "nothing")
-        for key, value in sorted(changed.items()):
+        for key, value in sorted(changes.items()):
             await self._record(_actor(call), "config.set", key, json.dumps(value))
+        await self._tunables.update(changes)
+        logger.info("admin %s changed %s", _actor(call), ", ".join(sorted(changes)) or "nothing")
         return 200, self._config()
 
     def _config(self) -> dict[str, Any]:
@@ -414,10 +425,11 @@ class AdminApi:
         ):
             raise payload.invalid("note")
         user_id = call.params["user_id"]
-        if not await self._drop_login_guard(user_id):
+        if await self._login_guards.get(user_id) is None:
             raise SynapseError(404, "no such account with a login passphrase", Codes.NOT_FOUND)
-        logger.info("admin %s removed a login passphrase", _actor(call))
         await self._record(_actor(call), "account.remove_login_guard", user_id, note or None)
+        await self._login_guards.drop(user_id)
+        logger.info("admin %s removed a login passphrase", _actor(call))
         return 200, {"v": 1}
 
 
@@ -472,9 +484,9 @@ def _actor(call: Call) -> str:
     return call.admin.actor if call.admin is not None else "?"
 
 
-def _first_group(code: str) -> str:
+def _first_group(invite: InviteCode) -> str:
     """Names an invite code in the governance log without giving it away."""
-    return display(normalize(code) or "").split("-")[0]
+    return display(invite.code).split("-")[0]
 
 
 def _optional_int(body: dict[str, Any], name: str, minimum: int, maximum: int) -> int | None:

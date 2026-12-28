@@ -1,7 +1,3 @@
----
-draft: true
----
-
 # Child safety standards
 
 U社 does not allow any sexual abuse or exploitation of children (CSAE). This page says what is not allowed, how to report it, and what happens to a report. It covers the U社 app, the official server and the community directory. Each self-hosted server is the responsibility of its operator, who acts under the law that applies there.
@@ -29,18 +25,21 @@ Both go to the operators of the servers: yours, and that of the other person or 
 
 A report about a member of a community, or about a message in it, goes to the owner and the admins of that community, not to an operator. When it is about a child, please report the whole community too: once the report is sent, the app offers to do that.
 
-If you do not have the app, write to the [contact](#contact) below.
+If you do not have the app, write to the [contact](#contact) below and say where you saw it. **Do not send the pictures or videos to us, and do not pass them on to anybody:** in many places, keeping them and passing them on is a crime in itself.
+
+You can also report it yourself: to the National Center for Missing & Exploited Children (NCMEC) in the United States, at `report.cybertip.org`, or to the hotline for the place where you live, which you find at `inhope.org`.
 
 ## What happens to a report {#enforcement}
 
-When the operators of the official server have confirmed it, they do what the case calls for:
+The operators of the official server look at these reports first and deal with them within 24 hours. When they have confirmed one, they do what the case calls for:
 
 - they quarantine the file, which the official server then no longer gives out;
-- they suspend the account, and deactivate it once the appeal period is over, see [Suspensions and appeals](/en/appeals);
+- they suspend the account at once, and deactivate it once the appeal period is over, see [Suspensions and appeals](/en/appeals);
 - they close a community that was created on the official server: it is frozen at once, dissolved some days later, and taken out of the community directory;
-- an account or a community on another server is up to the operator of that server. The official server blocks that community or the whole server, and the community directory no longer lists it.
+- an account or a community on another server is up to the operator of that server. The official server blocks that community or the whole server, and the community directory no longer lists it;
+- they report it to NCMEC, which passes it on to the police of the countries concerned. If the law where we are names another authority, they report it there too.
 
-(To be decided: how fast this happens, and which authority a confirmed case is reported to.)
+A report contains what was reported and the data of the account. Both are kept as evidence for as long as the law requires, and nobody but those who deal with the case can see them.
 
 ## What operators can see {#visible}
 
@@ -48,4 +47,4 @@ Private chats, and communities that people join by approval or by invitation, ar
 
 ## Contact {#contact}
 
-(To be decided: who is responsible for child safety, and their email address.)
+Responsible for child safety is the operator of the official server of U社: {{operator}}. Write to {{mail}}, with “Child safety” in the subject. Somebody reads it within 24 hours.

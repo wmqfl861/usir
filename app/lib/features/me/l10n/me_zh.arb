@@ -216,6 +216,10 @@
   "@meServerChannels": {
     "description": "How many channels a community can have"
   },
+  "meServerFile": "经服务器发的文件",
+  "@meServerFile": {
+    "description": "The largest file that goes through the server"
+  },
   "meServerRelayFile": "经中继发的文件",
   "@meServerRelayFile": {
     "description": "The largest file that goes through the relay"

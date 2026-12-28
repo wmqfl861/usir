@@ -140,6 +140,33 @@ export const REPORT_TEXT = {
   hasSent: (n: number) => `sent ${count(n, "message")} in the evidence`,
 } as const;
 
+/** Deleting the messages of a report (message-deletion.tsx). */
+export const DELETION_TEXT = {
+  open: "Delete reported messages",
+  which: "Which ones to delete",
+  all: "Select all",
+  submit: "Delete",
+  forGood: "This cannot be undone. The copy that is kept with the report stays.",
+  /** In the words of the app, conversationDeletedByOperator. */
+  plain:
+    "A message that is not encrypted becomes “The operator of a server deleted a message” on every phone, and the pictures and files in it are deleted too.",
+  encrypted:
+    "Of an end-to-end encrypted message, what the servers have is deleted, with the pictures and files in it: a phone that has not received it yet never will, but one that has it keeps it.",
+  gone: (n: number) =>
+    `${count(n, "message was", "messages were")} gone already: taken back by whoever wrote it, deleted by the owner or an admin, or past the retention.`,
+  /** In the evidence, beside who sent the message and when. */
+  deleted: "deleted by an operator",
+  title: "Messages that an operator deleted",
+  deletedAt: (time: string) => `deleted ${time}`,
+  edit: "Edit the reason and the note",
+  dissolved:
+    "This community is dissolved: its channels go in about ten minutes, with all their messages.",
+  refused:
+    "The server did not delete anything: one of these cannot be deleted this way, which is only for messages in the channels of this community.",
+  brokeOff:
+    "Not all of it was done. What is deleted already is listed above; delete once more to go on with the rest.",
+} as const;
+
 /** What an operator sees of a community or an account before they decide (subject.tsx). */
 export const SUBJECT_TEXT = {
   unnamed: "(no name)",
@@ -193,16 +220,8 @@ export const ACCOUNT_TEXT = {
   deactivate: "Deactivate",
   suspendHints: [
     "A suspended account can still sign in, read, leave rooms and delete its own messages, but not write, join, invite, start private chats or upload files. The appeal period starts now. Until it is over, you can leave the account suspended or restore it, but not deactivate it.",
-    "Suspending an account does not stop it in the private chats it already has: those messages go straight from phone to phone, past the server, and a modified app can go on sending them. Ask whoever it harasses to block it in the app, which works at once. Once it is deactivated, it cannot send them either.",
+    "While an account is suspended, its app sends nothing in private chats. A modified app can go on in the chats it already has, though: those messages go straight from phone to phone, past the server. Ask whoever it harasses to block it in the app, which works at once. Once it is deactivated, it cannot send them either.",
   ],
-  tellReason: "Tell the owner which rule the account broke",
-  tellNoReason: "Do not say",
-  tellMessage: "To the owner, who reads it in the app (up to 1000 characters)",
-  tellHint:
-    "The owner sees in the app that the account is suspended, how long they can appeal, and these two. Say which content it is about and how to reach you for an appeal. Do not say who reported it, or anything that gives them away.",
-  toldReason: (rule: string) => `The owner is told why: ${rule}`,
-  toldMessage: (words: string) => `To the owner: ${words}`,
-  toldNothing: "The owner is not told why the account is suspended.",
   deactivateHint:
     "Deactivating an account cannot be undone. Nobody can register this account ID again, nor a new account with the email address, the phone number or the Google or Apple account that it used. If it still owns communities, close them first on the page Communities; it can be deactivated once they are dissolved, a few days later.",
   confirmUserId: (userId: string) => `To confirm, enter the account ID ${userId} once more`,
@@ -238,6 +257,36 @@ export const ACCOUNT_STATES = {
 export const ACCOUNT_TIERS = {
   low: "low tier",
   standard: "normal tier",
+} as const;
+
+/** What the owner of an account or of a community, or whoever wrote a message, is told about
+ * why (told.tsx). */
+export const TOLD_TEXT = {
+  noReason: "Do not say",
+  account: {
+    reason: "Tell the owner which rule the account broke",
+    message: "To the owner, who reads it in the app (up to 1000 characters)",
+    hint: "The owner sees in the app that the account is suspended, how long they can appeal, and these two. Say which content it is about and how to reach you for an appeal. Do not say who reported it, or anything that gives them away.",
+    why: (rule: string) => `The owner is told why: ${rule}`,
+    words: (words: string) => `To the owner: ${words}`,
+    nothing: "The owner is not told why the account is suspended.",
+  },
+  community: {
+    reason: "Tell the owner which rule the community broke",
+    message: "To the owner, who reads it in the app (up to 1000 characters)",
+    hint: "Everybody in the community sees that it is being closed and when it will be dissolved. These two are for its owner alone, who reads them in the app. Say which content it is about and how to reach you for an appeal. Do not say who reported it, or anything that gives them away.",
+    why: (rule: string) => `The owner is told why: ${rule}`,
+    words: (words: string) => `To the owner: ${words}`,
+    nothing: "The owner is not told why the community is being closed.",
+  },
+  message: {
+    reason: "Tell whoever wrote it which rule the message broke",
+    message: "To whoever wrote it, who reads it in the app (up to 1000 characters)",
+    hint: "Everybody in the channel sees that the operator of a server deleted the message. These two are only for whoever wrote it, who reads them in the app if the account is on this server; one on another server does not get them. Say which content it is about and how to reach you for an appeal. Do not say who reported it, or anything that gives them away.",
+    why: (rule: string) => `Whoever wrote it is told why: ${rule}`,
+    words: (words: string) => `To whoever wrote it: ${words}`,
+    nothing: "Whoever wrote it is not told why it was deleted.",
+  },
 } as const;
 
 export const COMMUNITY_TEXT = {
@@ -283,6 +332,7 @@ export const CLOSING_TEXT = {
   hint: "They are frozen and not dissolved yet; the next one to be dissolved comes first. After that nothing brings them back. If you take it back before, the members, the messages and the settings are all still there.",
   closedAt: (time: string) => `closed ${time}`,
   dissolvesAt: (time: string) => `will be dissolved ${time}`,
+  editNote: "Edit the reason and the note",
   reopenHint:
     "The community is at once as it was: its members can write, its owner and admins can manage it, and if it was listed, it goes back to the directory.",
   notClosing:
@@ -550,8 +600,12 @@ export const TUNABLE_LABELS: Readonly<Record<string, string>> = {
     "The shortest retention that owners can set for their chat channels",
   "governance.appeal_period_days":
     "How long the appeal period is after an account is suspended; only then can it be deactivated. It is fixed at the time, so a change is only for accounts suspended later",
+  "governance.backup_days":
+    "After how many days without a new backup from bin/backup, or without a new one in the cloud storage where that is set up, the operator is told; 0, for those who back up in another way: never",
   "governance.closure_days":
     "How many days after an operator closes a community it is dissolved. In between nobody can do anything in it, but you can take that back. It is fixed at the time, so a change is only for communities closed later",
+  "governance.condition_emails":
+    "When the disk is filling up, codes do not go out as text messages, no backup was made for days or a certificate was not renewed, send an email to the operator (the address given to the installer as --operator-email), and again every week until it is dealt with",
   "governance.dm_requests_per_day": "How many private chat requests an account can send in a day",
   "governance.interoperate_with_all_servers":
     "Deal with every Matrix server; when it is off, only with those that run the U社 modules (a matter of compatibility, not a security boundary)",
@@ -562,7 +616,7 @@ export const TUNABLE_LABELS: Readonly<Record<string, string>> = {
   "governance.nudges_per_hour":
     "How many times in an hour an account can call the same person to come online",
   "governance.report_emails":
-    "When there are new reports, send an email to the operator (the address given to the installer as --operator-email): once a day at most, and only how many there are",
+    "When there are new reports, send an email to the operator (the address given to the installer as --operator-email) that only says how many there are; once a day at most, but one about harm to minors does not wait for the next day",
   "governance.report_files_bytes":
     "The files kept for reports: how much they can take for each reporter, and for each server that hands reports over; 0: none are kept",
   "governance.report_retention_days":
@@ -692,6 +746,123 @@ export const OVERVIEW_TEXT = {
   waitingOpen: "See them, or take one back",
 } as const;
 
+/**
+ * The disk, the backups and the certificates (condition.tsx). What to do about them is also
+ * in the letter to the operator (usir_synapse/governance/texts/condition_email.en.txt).
+ */
+export const CONDITION_TEXT = {
+  needs: "This server needs you",
+  title: "Disk, backups and certificates",
+  hint: "When the disk is filling up, no backup was made for days or none went to the cloud storage, or a certificate was not renewed in time, the top of this page says so. If the installation has your email address and a mail server, you get an email, too.",
+  how: "What to do",
+  disk: (free: string, total: string) => `The disk has ${free} left of ${total}.`,
+  diskFull: "The disk is almost full.",
+  diskFullWhy:
+    "Once it is full, the database stops and nobody can use the server any more. Deal with it today.",
+  diskLow: "The disk is filling up.",
+  diskLowWhy:
+    "Once it is full, the database stops and nobody can use the server any more. Deal with it before that.",
+  diskRun: "To see what takes up the space, run this on the server:",
+  diskCommand: "sudo du -xh --max-depth=2 /opt/usir | sort -h | tail",
+  diskHint:
+    "The backups are in backups: once they are copied to another machine, you can delete the old ones. The files that users uploaded are in data/synapse, and the messages in data/postgres. If these are what takes up the space, give the server a larger disk; you can also lower the limits on the “Storage limits” page and shorten how long things are kept on the “Retention” page.",
+  certificate: (name: string, time: string) =>
+    `The certificate of ${name} expires ${time}; it renews itself before that.`,
+  notRenewed: (name: string, time: string) =>
+    `The certificate of ${name} expires ${time}; it was not renewed when it should have been.`,
+  certificateLate: "A certificate was not renewed.",
+  certificateWhy:
+    "The ingress proxy should have renewed these long ago, and has not. Once a certificate has expired, neither apps nor other servers can connect to its name:",
+  expires: (name: string, time: string) => `${name}: expires ${time}`,
+  certificateRun:
+    "Often the A record of the domain has changed, or the firewall does not let TCP 80 and 443 through. Run the self-check on the server: it says why it failed this time, and how to try again at once when you have fixed it:",
+  certificateCommand: "sudo /opt/usir/bin/selfcheck",
+  backup: (time: string) => `The last backup was made ${time}.`,
+  backupNever: "No backup was ever made.",
+  backupUnwatched:
+    "The setting governance.backup_days is 0, so nothing is said when one is missing.",
+  backupLate: "No backup was made for days.",
+  backupWhy: "If the server breaks or data is deleted by mistake, only a backup brings it back.",
+  backupRun: "Run this on the server to make one. If it cannot, it says why:",
+  backupCommand: "sudo /opt/usir/bin/backup --keep 7",
+  backupDaily:
+    "To make one every day, run this with the time that suits you, in the server's time zone:",
+  backupDailyCommand: "sudo usir-admin upgrade --backup-daily 03:30",
+  backupHint:
+    "The backups are in /opt/usir/backups on the server itself, and are lost if it breaks: copy them to another machine, too, or have the server store each one in cloud storage (see “Storing them in the cloud” in “Run your own U社 server” on the U社 website). If you back up in another way, such as with snapshots of your provider, set governance.backup_days to 0 on the “Settings” page to hear no more about backups.",
+  copy: (time: string) => `The last one in the cloud storage was made ${time}.`,
+  copyNever: "None has gone to the cloud storage yet.",
+  copyLate: "No backup went to the cloud storage for days.",
+  copyWhy:
+    "The backups are made, but they are only on the server itself. If it breaks, only what is in the cloud storage can be brought back.",
+  copyRun: "Run this on the server, and it says why:",
+  copyCommand: "sudo /opt/usir/bin/backup --copy-check",
+  copyChange:
+    "Often the key has expired, or there is a bill to pay. To change the key, write the new one to a file and run:",
+  copyChangeCommand:
+    "sudo usir-admin upgrade --backup-copy-key-id <key ID> --backup-copy-secret-file <file>",
+  copyAgain:
+    "Once that is put right, the next backup takes those of the last days along. To have that now, make one:",
+  copyAgainCommand: "sudo /opt/usir/bin/backup",
+} as const;
+
+/**
+ * The codes by email and SMS (condition.tsx). What to do when none go out by SMS is also in the
+ * letter to the operator (condition_email.en.txt). That no email goes out is only here.
+ */
+export const CODES_TEXT = {
+  title: "Codes",
+  hint: "When three in a row do not go out, the top of this page says so. About text messages, the server also writes to the email address given at the installation. It counts from when the server last started.",
+  mail: (how: string) => `Email: ${how}`,
+  sms: (how: string) => `Text messages: ${how}`,
+  mailWorks: (time: string) =>
+    `the server tries once an hour. At ${time} it could connect and sign in to the mail server.`,
+  mailUntried: "not tried since the server started. It tries within the hour.",
+  smsWorks: (time: string) => `the last one went out ${time}.`,
+  smsUntried: "none sent since the server started.",
+  smsDay: (used: number, budget: number) =>
+    `${used} used today (UTC), of at most ${budget} in a day.`,
+  smsOff: "the setting auth.sms_daily_budget is 0, so none are sent.",
+  failure: (since: string, count: number) =>
+    count === 1 ? `one failed ${since}.` : `${count} in a row have failed since ${since}.`,
+  refused: (count: number) =>
+    `The last ${count} recipients were all refused; most often these are mistyped. If others say that they get none either, check how the server is set up to send.`,
+  mailSteps: {
+    connect: (detail: string) => `The mail server cannot be reached (${detail}).`,
+    login: (detail: string) =>
+      `The mail server does not let this server sign in (${detail}). Often the password is wrong or has expired.`,
+    sender: (detail: string) =>
+      `The mail server does not let it send in the name of this sender (${detail}).`,
+    message: (detail: string) => `The mail server did not take the email (${detail}).`,
+  },
+  smsSteps: {
+    connect: (detail: string) => `The SMS gateway cannot be reached (${detail}).`,
+    message: (detail: string) => `The SMS gateway did not take it and answered ${detail}.`,
+  },
+  mailFailing: "No codes go out by email.",
+  mailFailingWhy:
+    "Nobody can sign in or register with an email address now. And if something else needs you, the server cannot write to you about it.",
+  mailRun:
+    "If you used the installer, run the self-check on the server. It tries again at once and says which step fails:",
+  mailCommand: "sudo /opt/usir/bin/selfcheck",
+  mailChange: "If there is a new password, write it to a file and run:",
+  mailChangeCommand: "sudo usir-admin upgrade --smtp-password-file <file>",
+  mailTry: "Then send an email to an address of your own to see that it works:",
+  mailTryCommand: "usir-admin test-email <address>",
+  smsFailing: "No codes go out as text messages.",
+  smsFailingWhy: "Nobody can sign in or register with a phone number now.",
+  smsRun:
+    "First see whether you have run out of credit with the SMS provider, and then whether the address and the token of the gateway are right. To change them, write the token to a file and run this on the server:",
+  smsCommand: "sudo usir-admin upgrade --sms-url <URL> --sms-token-file <file>",
+  smsHint:
+    "Then try to sign in with a phone number yourself. Once codes go out again, this notice goes away.",
+  smsSpent: "The codes by text message are used up.",
+  smsSpentWhy: (budget: number) =>
+    `At most ${budget} go out in a day. Nobody can sign in or register with a phone number until the count starts again at 0:00 UTC.`,
+  smsSpentHow:
+    "If you do not usually have so many sign-ins, somebody is probably making your server send text messages, and you pay for each one: raise auth.pow_difficulty_phone by 2 on the “Settings” page, and a phone has to work 4 times as long for a code, which slows them down. If it really was that many people, raise auth.sms_daily_budget.",
+} as const;
+
 /** Who is logged in to the backend, and the end of every login (logins.tsx). */
 export const LOGINS_TEXT = {
   title: "Signed in to the console",
@@ -800,6 +971,9 @@ export const ACTION_LABELS: Readonly<Record<string, string>> = {
   "report.view_evidence": "Looked at the evidence of a report",
   "report.resolve": "Resolved a report",
   "report.reopen": "Reopened a report",
+  "report.delete_messages": "Deleted messages of a report",
+  "report.note_deletion": "Changed the note on a deleted message",
+  "report.tell_sender": "Told whoever wrote a message why it was deleted",
   "account.suspend": "Suspended an account",
   "account.note": "Changed the note on a suspended account",
   "account.tell": "Told an owner why the account is suspended",
@@ -807,6 +981,7 @@ export const ACTION_LABELS: Readonly<Record<string, string>> = {
   "account.deactivate": "Deactivated an account",
   "account.remove_login_guard": "Removed the login passphrase of an account",
   "community.close": "Closed a community",
+  "community.tell": "Told an owner why the community is being closed",
   "community.reopen": "Took the closing of a community back",
   "community.block": "Blocked a community",
   "community.note": "Changed the note on a community that is blocked or being closed",
@@ -873,7 +1048,7 @@ export const COMMON_TEXT = {
   resolve: "Resolve",
   reopen: "Reopen",
   note: (note: string) => `Note: ${note}`,
-  comment: (text: string) => `The reporter wrote: ${text}`,
+  comment: "The reporter wrote: ",
   evidence: (n: number) => `${count(n, "piece")} of evidence`,
   checkedHere: "checked by this server",
   said: (server: string, result: string) => `${server} says: ${result}`,
@@ -882,6 +1057,7 @@ export const COMMON_TEXT = {
   noEvidence: "There is no evidence with it.",
   fromReported: "from the reported account",
   fromReporter: "from the reporter",
+  directHint: "Of a picture, a voice message or a file, the report has only the name.",
   /** The ID of the edited message follows. */
   editOf: "This is an edit; what stands below is the text after it. It changes ",
   wholeContent: "Whole content",
@@ -920,11 +1096,12 @@ export const DIRECTORY_TEXT = {
   delete: "Delete",
   save: "Save",
   saved: "Saved.",
-  serverPlaceholder: "spam.example or *.spam.example",
+  serverPlaceholder: "spam.example or *.spam.example, each on a line of its own",
   keywordPlaceholder:
-    "Keyword: a community that has it in its name, description or tags goes to review",
+    "Keyword: a community that has it in its name, description or tags goes to review. Several go on a line each",
   badServer: "This is not a server name. Leave the port out: spam.example or *.spam.example.",
   badKeyword: "A keyword cannot be empty, and has at most 255 characters.",
+  badLine: "Nothing was added, as one of the lines is wrong:",
   duplicate: "It is there already.",
   categoriesVersion: (v: number) => `Version ${v} now`,
   categoryKey:

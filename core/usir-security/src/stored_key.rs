@@ -9,10 +9,11 @@
 //! called, and made after [`StoredKey::store`].
 
 use serde_json::Value as Json;
+use usir_types::error_codes::{USIR_AUTH_KEY_ROTATION_INVALID, USIR_AUTH_KEY_SIGNATURE_INVALID};
 use usir_types::identity::{IdentityPublicKey, MnemonicLanguage, ReauthPurpose, codes as identity_codes};
 #[cfg(any(doc, test))]
 use usir_types::secret_store::codes as store_codes;
-use usir_types::{ErrorKind, Result, Rng, SecretStore, Timestamp, UserId, UsirError};
+use usir_types::{ErrorKind, Result, Rng, SecretStore, ServerApi, Timestamp, UserId, UsirError};
 use zeroize::Zeroizing;
 
 use crate::backup::body::{BackupIdentity, BackupSecrets, Front};
@@ -31,9 +32,14 @@ pub mod codes {
     /// The clock of this phone is more than ten minutes away from the
     /// server's, which does not take what the key signs then (`Conflict`).
     pub const CLOCK_WRONG: &str = "USIR_SECURITY_CLOCK_WRONG";
+    /// The words are right, but their key has replaced another one, and the
+    /// server shows nothing that this phone could tell the account by
+    /// (`NotFound`). A key file or a backup from after the replacement says
+    /// it.
+    pub const KEY_HISTORY_MISSING: &str = "USIR_SECURITY_KEY_HISTORY_MISSING";
 
     /// Every code of this module.
-    pub const ALL: &[&str] = &[BACKUP_UNCHECKED, CLOCK_WRONG];
+    pub const ALL: &[&str] = &[BACKUP_UNCHECKED, CLOCK_WRONG, KEY_HISTORY_MISSING];
 }
 
 /// A key identity with its key, as the secure storage of this phone has it or
@@ -63,7 +69,7 @@ impl StoredKey {
     /// The key identity on the server called `server_name` whose mnemonic
     /// this is, as the user typed it. Whether the server has it, only a login
     /// shows. One that has replaced its key is another account than this
-    /// says: the words do not tell which.
+    /// says: the words do not tell which, but [`Self::of_account`] does.
     ///
     /// Fails with `InvalidInput`: one of the `USIR_SECURITY_MNEMONIC_*`
     /// codes when it is no mnemonic, and as [`Self::generate`] does.
@@ -100,6 +106,41 @@ impl StoredKey {
         }))
     }
 
+    /// The same key as the one of the account that this phone knows by it,
+    /// which the 12 words do not tell of a key that replaced another: the
+    /// present key of the account here, or the one that is about to replace
+    /// that, once the server may have it. Stays as it is when this phone does
+    /// not know it. Fails as [`account`] does.
+    pub async fn as_known_here(self, secrets: &dyn SecretStore) -> Result<Self> {
+        let Some(here) = Public::read(secrets).await? else {
+            return Ok(self);
+        };
+        let key = self.0.own.chain.current_key();
+        let next = here.next.filter(|next| next.submitted).map(|next| next.chain);
+        let chain = [Some(here.own.chain), next].into_iter().flatten();
+        let known = chain.rev().find(|chain| chain.current_key() == key);
+        Ok(match known {
+            Some(chain) if here.own.user_id.server_name() == Some(self.server_name()) => {
+                let user_id = here.own.user_id;
+                let own = Own { user_id, chain };
+                Self(OwnKey { own, ..self.0 })
+            }
+            _ => self,
+        })
+    }
+
+    /// The key that is about to replace the one on this phone, once the server
+    /// may have it; `None` when none is. If the server lets the user in with
+    /// it, it is the present one, and [`Self::store`] puts it in its place.
+    /// Fails as [`Self::read`] does.
+    pub async fn read_submitted(secrets: &dyn SecretStore) -> Result<Option<Self>> {
+        let next = Public::read(secrets).await?.and_then(|here| here.next);
+        match next.is_some_and(|next| next.submitted) {
+            true => Ok(OwnKey::read_next(secrets).await?.map(Self)),
+            false => Ok(None),
+        }
+    }
+
     /// The one on this phone; `None` when there is none. Fails as [`account`]
     /// does, also when that knows whose key it is but nobody can read the key
     /// itself any more; and with [`LOCKED`](store_codes::LOCKED) while the
@@ -108,19 +149,24 @@ impl StoredKey {
         Ok(OwnKey::read(secrets).await?.map(Self))
     }
 
-    /// Whether this phone has it already, be it that nobody can read it any
-    /// more. Fails with `KEY_IDENTITY_EXISTS` when it has another one, and as
-    /// [`account`] does.
+    /// Whether this phone has a key of the account already which this one may
+    /// take the place of: it is the present key, be it that nobody can read it
+    /// any more, or the one of [`Self::read_submitted`], or it has replaced
+    /// the present one elsewhere. Fails with `KEY_IDENTITY_EXISTS` when the
+    /// phone has another one, and as [`account`] does.
     pub async fn is_here(&self, secrets: &dyn SecretStore) -> Result<bool> {
         match Public::read(secrets).await? {
-            Some(here) if here.own != self.0.own => Err(key_identity_exists()),
+            Some(here) if !here.gives_way_to(&self.0.own) => Err(key_identity_exists()),
             here => Ok(here.is_some()),
         }
     }
 
     /// Puts it into the secure storage, where it can be read only while the
-    /// phone is unlocked. Of the same key, this takes the place of what was
-    /// known.
+    /// phone is unlocked, as the present key of its account. Of the same key,
+    /// this takes the place of what was known, and that of
+    /// [`Self::read_submitted`] that of the key which it replaces. So does one
+    /// that has replaced the key here on another phone: the server must have
+    /// let the user in with it.
     ///
     /// Never writes over another key, which could be the only one there is of
     /// somebody's account: fails as [`Self::is_here`] does. Fails with
@@ -242,6 +288,25 @@ impl StoredKey {
     }
 }
 
+/// Why `server` did not take a signature that a key made when the clock of
+/// this phone was at `now`: `error`, or [`CLOCK_WRONG`](codes::CLOCK_WRONG)
+/// when that is the reason.
+pub fn why_refused(error: UsirError, server: &dyn ServerApi, now: Timestamp) -> UsirError {
+    let is_off = |there| !key_login::is_in_time(now, there);
+    match error.code.as_str() {
+        USIR_AUTH_KEY_SIGNATURE_INVALID | USIR_AUTH_KEY_ROTATION_INVALID
+            if server.server_time().is_some_and(is_off) =>
+        {
+            UsirError::new(
+                ErrorKind::Conflict,
+                codes::CLOCK_WRONG,
+                "the clock of this phone is too far from the server's",
+            )
+        }
+        _ => error,
+    }
+}
+
 /// The key identity of `seed` on `server_name`, which never replaced its key.
 fn unrotated(seed: IdentitySeed, server_name: &str) -> Result<OwnKey> {
     OwnKey::unrotated(seed, server_name)
@@ -300,8 +365,8 @@ mod tests {
     use super::*;
     use crate::b64;
     use crate::canonical_json::Value;
-    use crate::own::tests::{phone_with, rotated};
-    use crate::own::{SECRET_NAME, SEED_NAME};
+    use crate::own::tests::{phone_with, rotated, successor};
+    use crate::own::{SECOND_SEED_NAME, SECRET_NAME, SEED_NAME};
 
     const ALICE: &str = "@uaaaaaaaaaaaaaaaa:hs1.usir.test";
 
@@ -429,6 +494,106 @@ mod tests {
                 }
                 assert_eq!(public(&secrets).await, written);
                 assert_eq!(secrets.get(SEED_NAME).await.unwrap(), seed);
+            }
+        });
+    }
+
+    /// The words of a key that replaced another do not say whose it is, but
+    /// this phone does when the account is here. The one that is about to
+    /// replace that comes to its place with them, with a key file or from this
+    /// phone itself, but not before the server may have it.
+    #[test]
+    fn a_key_that_was_submitted_takes_its_place() {
+        block_on(async {
+            let words = |key: &StoredKey| mnemonic::words(&key.0.seed, Language::English).join(" ");
+            let current = StoredKey(rotated());
+            let next = StoredKey(successor(&current.0, 5));
+            let file = next.key_file(Timestamp::from_millis(1));
+            let next_key = next.0.own.chain.current_key();
+            for (is_lost, brings) in [
+                (false, "nothing"),
+                (false, "words"),
+                (true, "words"),
+                (false, "file"),
+                (true, "file"),
+            ] {
+                let secrets = phone_with(&current.0).await;
+                let known = StoredKey::from_mnemonic(&words(&current), SERVER).unwrap();
+                assert!(!known.is_same_as(&current));
+                let known = known.as_known_here(&secrets).await.unwrap();
+                assert!(known.is_same_as(&current) && known.is_here(&secrets).await.unwrap());
+                let elsewhere = StoredKey::from_mnemonic(&words(&current), "hs2.usir.test").unwrap();
+                let elsewhere = elsewhere.as_known_here(&secrets).await.unwrap();
+                assert!(elsewhere.is_here(&secrets).await.is_err());
+
+                next.0.store_as_next(&secrets).await.unwrap();
+                assert!(StoredKey::read_submitted(&secrets).await.unwrap().is_none());
+                let brought = || async {
+                    let key = match brings {
+                        "words" => StoredKey::from_mnemonic(&words(&next), SERVER).unwrap(),
+                        "file" => StoredKey::from_backup(&file).unwrap(),
+                        _ => return StoredKey::read_submitted(&secrets).await.unwrap(),
+                    };
+                    Some(key.as_known_here(&secrets).await.unwrap())
+                };
+                if let ("words", Some(key)) = (brings, brought().await) {
+                    let error = key.store(&secrets).await.unwrap_err();
+                    assert_eq!(error.code, identity_codes::KEY_IDENTITY_EXISTS);
+                }
+
+                let is_submitted = own::change_next(&secrets, &next_key, |next| next.submitted = true).await;
+                assert!(is_submitted.unwrap());
+                if is_lost {
+                    secrets.lose(SECOND_SEED_NAME);
+                    let error = StoredKey::read_submitted(&secrets).await.unwrap_err();
+                    assert_eq!(error.code, identity_codes::KEY_IDENTITY_UNREADABLE);
+                }
+                let mut key = brought().await.unwrap();
+                assert!(key.is_same_as(&next) && key.is_here(&secrets).await.unwrap());
+                assert!(stored(&secrets).await.is_same_as(&current));
+                key.set_registered();
+                key.store(&secrets).await.unwrap();
+                let key = stored(&secrets).await;
+                assert!(key.is_same_as(&next) && !key.is_new());
+                assert!(StoredKey::read_submitted(&secrets).await.unwrap().is_none());
+                // What the other opened is still there.
+                assert!(Public::read(&secrets).await.unwrap().unwrap().unfinished);
+                assert_eq!(secrets.names(), [SECRET_NAME, SECOND_SEED_NAME]);
+            }
+        });
+    }
+
+    /// The user has replaced the key on another phone since, and has the
+    /// present one along. An earlier one does not take its place, nor does one
+    /// that somebody else made with an earlier one, nor that of another
+    /// account.
+    #[test]
+    fn a_later_key_of_the_account_takes_its_place() {
+        block_on(async {
+            let first = OwnKey::unrotated(IdentitySeed::from_bytes([1; 16]), SERVER).unwrap();
+            let [second, fork] = [5, 6].map(|byte| StoredKey(successor(&first, byte)));
+            let third = StoredKey(successor(&second.0, 7));
+            let first = StoredKey(first);
+            for (here, brought, gives_way) in [
+                (&first, &second, true),
+                (&first, &third, true),
+                (&second, &third, true),
+                (&second, &second, true),
+                (&second, &first, false),
+                (&third, &first, false),
+                (&second, &fork, false),
+                (&fork, &third, false),
+            ] {
+                let secrets = phone_with(&here.0).await;
+                let stored = brought.store(&secrets).await;
+                match gives_way {
+                    true => stored.unwrap(),
+                    false => assert_eq!(stored.unwrap_err().code, identity_codes::KEY_IDENTITY_EXISTS),
+                }
+                assert_eq!(brought.is_here(&secrets).await.is_ok(), gives_way);
+                let there = if gives_way { brought } else { here };
+                assert!(self::stored(&secrets).await.is_same_as(there));
+                assert_eq!(secrets.names().len(), 2);
             }
         });
     }
@@ -593,14 +758,6 @@ mod tests {
         assert_eq!(now.user_id(), before.user_id());
         assert!(now.is_rotated() && !before.is_rotated());
         assert!(!now.is_same_as(&before) && !before.is_same_as(&now));
-        block_on(async {
-            for (here, other) in [(&now, &before), (&before, &now)] {
-                let secrets = phone_with(&here.0).await;
-                let error = other.store(&secrets).await.unwrap_err();
-                assert_eq!(error.code, identity_codes::KEY_IDENTITY_EXISTS);
-                assert!(stored(&secrets).await.is_same_as(here));
-            }
-        });
 
         let file = |key: &StoredKey| key.key_file(Timestamp::from_millis(7));
         assert!(now.is_in(&file(&now)) && before.is_in(&file(&before)));

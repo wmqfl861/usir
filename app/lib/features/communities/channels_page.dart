@@ -10,6 +10,7 @@ import '../../design/design.dart';
 import '../../shell/core_values.dart';
 import '../../shell/navigation.dart';
 import '../common/common.dart';
+import '../community_admin/closing_page.dart';
 import '../conversation/conversation_host.dart';
 import '../conversation/conversation_view.dart';
 import '../conversation/mentioning.dart';
@@ -20,6 +21,7 @@ import 'channel_tabs.dart';
 import 'community_parts.dart';
 import 'community_texts.dart';
 import 'community_value.dart';
+import 'deletion_page.dart';
 import 'group_files_view.dart';
 import 'l10n/communities_localizations.dart';
 import 'member_page.dart';
@@ -189,27 +191,29 @@ class _Warnings extends StatelessWidget {
           ClosingBanner(
             key: const Key('channels.closing'),
             dissolvesAtMs: dissolvesAtMs,
+            onWhy: whyClosing(context, community),
           ),
-        for (final (name, shows, title, text) in [
-          (
-            'serverDown',
-            community.hints.any((h) => h is CommunityHint_ServerUnreachable),
-            texts.communitiesServerDown,
-            texts.communitiesServerDownText,
-          ),
-          (
-            'serviceDevice',
-            community.hints.any((h) => h is CommunityHint_ServiceDevice),
-            texts.communitiesServiceDevice,
-            texts.communitiesServiceDeviceText,
-          ),
-        ])
-          if (shows)
-            StatusBanner(
-              key: Key('channels.$name'),
-              text: title,
-              onTap: () => tell(context, title: title, text: text),
+        for (final (name, title, text) in [
+          if (community.hints.any((h) => h is CommunityHint_ServerUnreachable))
+            (
+              'serverDown',
+              texts.communitiesServerDown,
+              texts.communitiesServerDownText,
             ),
+          if (community.hints.any((h) => h is CommunityHint_ServiceDevice))
+            (
+              'serviceDevice',
+              texts.communitiesServiceDevice,
+              texts.communitiesServiceDeviceText,
+            ),
+          if (outsidersWarning(context, community) case final warning?)
+            ('outsiders', warning.title, warning.text),
+        ])
+          StatusBanner(
+            key: Key('channels.$name'),
+            text: title,
+            onTap: () => tell(context, title: title, text: text),
+          ),
       ],
     );
   }
@@ -340,6 +344,13 @@ class _Channel extends StatelessWidget {
         channel: channel,
         message: message,
       ),
+      onWhyDeleted: (context, {required conversation, required message}) =>
+          openWhyDeleted(
+            context,
+            community: community,
+            conversation: conversation,
+            message: message,
+          ),
       // A phone that was in the channel before still has its messages.
       empty: wait == null
           ? null

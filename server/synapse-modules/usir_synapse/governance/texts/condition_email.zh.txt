@@ -1,0 +1,123 @@
+[subject]
+U社 服务器要你处理：${about}
+
+[subject_more]
+${about}、${more}
+
+[subject_disk_full]
+磁盘马上就满
+
+[subject_disk_low]
+磁盘快满了
+
+[subject_sms_failing]
+短信验证码发不出去
+
+[subject_sms_spent]
+短信验证码的条数用完了
+
+[subject_certificate_late]
+证书没有续上
+
+[subject_backup_late]
+好几天没有做成备份
+
+[subject_copy_late]
+备份好几天没有存到云存储
+
+[disk_full]
+${server_name} 的磁盘只剩 ${free}，一共 ${total}，马上就满。满了以后数据库会停下来，谁也用不了这台服务器，请今天就处理。
+
+[disk_low]
+${server_name} 的磁盘只剩 ${free}，一共 ${total}。满了以后数据库会停下来，谁也用不了这台服务器，请在那以前处理。
+
+[disk_help]
+在服务器上运行下面这条，看看是什么占了地方：
+
+sudo du -xh --max-depth=2 /opt/usir | sort -h | tail
+
+backups 里是备份，复制到别的机器上以后，旧的可以删掉。data/synapse 里是用户上传的文件，data/postgres 里是消息：这两样多的，请把服务器的磁盘加大，也可以在后台的“存储额度”页把额度改小，在“保留期”页把保存期改短。
+
+[sms_failing]
+${server_name} 的短信验证码发不出去：从 ${sms_since}（UTC）起，连着 ${sms_tries} 条都没有成。${sms_why}用手机号的人现在登录不了，也注册不了。
+
+[sms_unreachable]
+连不上短信网关（${detail}）。
+
+[sms_refused]
+短信网关没有收下，回答的是 ${detail}。
+
+[sms_failing_help]
+先看短信服务商那里的余额用完了没有，再看网关的地址和令牌对不对。要换的话，把令牌写进一个文件，在服务器上运行：
+
+sudo usir-admin upgrade --sms-url <网址> --sms-token-file <文件>
+
+改好以后，自己用手机号登录一次试试。发得出去了，就不再提醒。
+
+[sms_spent]
+${server_name} 每天最多发 ${sms_budget} 条短信验证码，已经用完了。用手机号的人登录不了，也注册不了，到 0 点（UTC）才重新算起。
+
+[sms_spent_help]
+平时没有这么多人登录的，多半是有人在刷短信，每一条都要你付钱。运行下面这条，要一条短信就得先多算 4 倍的题，刷的人就慢下来：
+
+usir-admin config set auth.pow_difficulty_phone=7
+
+真的是来的人多，就把每天的条数改大：
+
+usir-admin config set auth.sms_daily_budget=400
+
+[certificate_late]
+下面的证书早就该续了，入口代理到现在还没有续上。到期以后，App 和别的服务器都连不上那个域名：
+
+${certificates}
+
+[certificate]
+${name}：${expires}（UTC）到期
+
+[certificate_help]
+平时证书不用管，会自己续。多半是域名的 A 记录改了，或者防火墙没有放行 TCP 80 和 443。在服务器上运行自检，它会说出这次为什么不成，改好以后怎样马上再试一次：
+
+sudo /opt/usir/bin/selfcheck
+
+[backup_late]
+${server_name} 已经 ${days} 天没有做成备份，最近一次是 ${made}（UTC）。服务器坏了、数据被误删了，要靠备份才找得回来。
+
+[backup_never]
+${server_name} 还没有做过备份。服务器坏了、数据被误删了，要靠备份才找得回来。
+
+[backup_help]
+在服务器上运行下面这条做一次，做不成时它会说出原因：
+
+sudo /opt/usir/bin/backup --keep 7
+
+要每天自动做，运行下面这条，写明几点，按服务器的时区：
+
+sudo usir-admin upgrade --backup-daily 03:30
+
+做好的备份在这台服务器的 /opt/usir/backups 里，服务器坏了就和它一起没了：还要复制到别的机器上，或者让服务器每次再存一份到云存储（做法在 U社 官网的“自建 U社 服务器”里，见“存到云存储”）。用别的办法备份的，比如云服务商的快照，运行下面这条，就不再提醒备份：
+
+usir-admin config set governance.backup_days=0
+
+[copy_late]
+${server_name} 照常在做备份，可是 ${copy_days} 天没有存到云存储去了，那里最新的一个是 ${copied}（UTC）做的。这台服务器要是坏了，只有存在那里的找得回来。
+
+[copy_never]
+${server_name} 照常在做备份，可是云存储那边一个也没有存过去。这台服务器要是坏了，只有存在那里的找得回来。
+
+[copy_help]
+在服务器上运行下面这条，它会说出为什么存不过去：
+
+sudo /opt/usir/bin/backup --copy-check
+
+多半是密钥过期了，或者云存储欠费了。换密钥的话，把新的写进一个文件，再运行：
+
+sudo usir-admin upgrade --backup-copy-key-id <密钥的 ID> --backup-copy-secret-file <文件>
+
+改好以后，下一次备份时会把这几天的一起存过去。不想等，就马上备份一次：
+
+sudo /opt/usir/bin/backup
+
+[closing]
+这封邮件是这台服务器自己发的，后台的“概况”页也写着这些。还没有处理好的，每周再提醒一次。都不想收，就在服务器上运行：
+
+usir-admin config set governance.condition_emails=false

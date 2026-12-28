@@ -1334,16 +1334,17 @@ def letters_to_the_operator(smtp: SmtpSink, subject: str) -> list[str]:
 
 
 def test_the_operator_hears_of_new_reports(server: Server, smtp: SmtpSink) -> None:
-    def letters() -> list[str]:
-        return letters_to_the_operator(smtp, "New reports on your U社 server")
+    def letters(subject: str) -> list[str]:
+        return letters_to_the_operator(smtp, f"{subject} on your U社 server")
 
-    def report(number: int) -> None:
-        """Through the app's API, and the letter it brings."""
+    def letter_after(reason: str, subject: str) -> str:
+        """What comes after a report through the app's API."""
+        before = len(letters(subject))
         target = {"server_name": "elsewhere.usir.test", "space_id": "!" + "s" * 43}
         body = {
             "v": 1,
             "target": {"kind": "community", "community": target},
-            "reason": "harassment",
+            "reason": reason,
             "comment": "integration comment",
             "forward": False,
         }
@@ -1351,17 +1352,18 @@ def test_the_operator_hears_of_new_reports(server: Server, smtp: SmtpSink) -> No
             "POST", "/_usir/client/v1/reports", body, token=dev_login(server, "letters.reporter")
         )
         assert status == 200, answer
-        wait_until("a letter", lambda: len(letters()) == number, 15)
+        wait_until("a letter", lambda: len(letters(subject)) > before, 15)
+        return letters(subject)[-1]
 
-    assert letters() == []
-    report(1)
-    (text,) = letters()
+    assert letters("New reports") == []
+    text = letter_after("harassment", "New reports")
     today = datetime.datetime.now(datetime.UTC).date().isoformat()
     assert f"hs1.usir.test 上有 1 条举报等着处理，最早的一条是 {today}（UTC）收到的。" in text
     for said in ("letters.reporter", "elsewhere", "harassment", "integration comment"):
         assert said not in text
-    report(2)
-    assert "上有 2 条举报" in letters()[1]
+    text = letter_after("minors", "Urgent reports")
+    assert "上有 2 条举报" in text
+    assert "其中 1 条的理由是“伤害未成年人”" in text
     assert OPERATOR not in server.log.read_text()
 
 

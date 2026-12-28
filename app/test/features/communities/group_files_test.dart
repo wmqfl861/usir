@@ -14,8 +14,10 @@ import 'package:usir_app/core_api/generated/api/reports.dart';
 import 'package:usir_app/core_api/generated/api/task.dart';
 import 'package:usir_app/core_api/mock/mock_community.dart';
 import 'package:usir_app/core_api/mock/mock_conversation.dart';
+import 'package:usir_app/core_api/mock/mock_support.dart';
 import 'package:usir_app/core_api/mock/mock_usir_app.dart';
 import 'package:usir_app/features/communities/community_page.dart';
+import 'package:usir_app/features/communities/deletion_page.dart';
 import 'package:usir_app/features/communities/member_page.dart';
 import 'package:usir_app/features/community_admin/file_usage_page.dart';
 import 'package:usir_app/features/conversation/image_page.dart';
@@ -147,6 +149,27 @@ void main() {
         ),
       );
     },
+  );
+
+  // The operator of the server deleted all but one. Those that are encrypted
+  // stay on this phone.
+  pageGolden(
+    'files_deleted',
+    core: () {
+      final now = withFiles([
+        fileOf('map', '北线路线图.pdf', ago: const Duration(days: 2)),
+        fileOf('offer', '付款方式.pdf', ago: const Duration(days: 1)),
+        ownFile('code', '收款码.pdf', ago: const Duration(hours: 3)),
+        ownFile('prices', '装备报价.xlsx'),
+      ]);
+      now.files
+        ..deleteByOperator('offer', encrypted: true)
+        ..deleteByOperator('code')
+        ..deleteByOperator('prices', encrypted: true);
+      return now.core;
+    },
+    page: () => page,
+    act: settle,
   );
 
   pageGolden(
@@ -543,6 +566,13 @@ void main() {
     expect(now.files.items, isEmpty);
   });
 
+  testWidgets('says when an upload is not on this phone', (tester) async {
+    const sending = SendState.failed(error: MockErrors.notFound);
+    final now = withFiles([ownFile('failed', '保险单.pdf', sending: sending)]);
+    await open(tester, now.core);
+    expect(find.textContaining('它的文件不在这台手机上，所以发不出去。'), findsOneWidget);
+  });
+
   testWidgets('says beside an upload whose space is used up', (tester) async {
     final now = withFiles([
       for (final (index, scope) in ['community', 'member', 'account'].indexed)
@@ -705,6 +735,44 @@ void main() {
     expect(find.text('举报这个文件'), findsOneWidget);
   });
 
+  testWidgets('says what the operator deleted, and leads to why', (
+    tester,
+  ) async {
+    final now = withFiles([
+      fileOf('theirs', '付款方式.pdf'),
+      fileOf('offer', '低价装备.pdf'),
+      ownFile('code', '收款码.pdf'),
+      ownFile('prices', '装备报价.xlsx'),
+    ]);
+    now.files
+      ..deleteByOperator('theirs')
+      ..deleteByOperator('offer', encrypted: true)
+      ..deleteByOperator('code', reason: ReportReason.scam)
+      ..deleteByOperator('prices', encrypted: true, reason: ReportReason.spam);
+    await open(tester, now.core);
+    // Only whoever uploaded a file that is gone hears of it.
+    expect(row('theirs'), findsNothing);
+    expect(find.text('服务器的运营者删除了你的一个文件'), findsOneWidget);
+    expect(find.text('服务器的运营者已经把它从服务器上删除了'), findsNWidgets(2));
+    // The server has it no more, and it was not on this phone.
+    expect(await menuOf(tester, 'offer'), ['小本 的资料', '举报']);
+    expect(await menuOf(tester, 'code'), ['看为什么']);
+    expect(await menuOf(tester, 'prices'), [
+      '用别的 App 打开',
+      '另存到手机',
+      '转发',
+      '看为什么',
+      '删除',
+    ]);
+    for (final (id, reason) in [('code', '诈骗'), ('prices', '垃圾广告、刷屏')]) {
+      await tapOn(tester, row(id));
+      await tapOn(tester, find.text('看为什么'));
+      expect(find.byType(DeletionPage), findsOneWidget);
+      expect(find.text(reason), findsOneWidget);
+      await goBack(tester);
+    }
+  });
+
   testWidgets('opens nothing that nobody vouches for', (tester) async {
     final now = withFiles([
       fileOf(
@@ -753,6 +821,30 @@ void main() {
     final at = tester.getCenter(line).dy;
     expect(tester.getCenter(row('c')).dy, lessThan(at));
     expect(tester.getCenter(row('b')).dy, greaterThan(at));
+  });
+
+  testWidgets('says where the files begin again that it can check', (
+    tester,
+  ) async {
+    final now = withFiles([
+      // From a backup.
+      fileOf('a', 'a.pdf'),
+      fileOf('b', 'b.pdf', unproven: UnprovenReason.handedOver),
+      fileOf('c', 'c.pdf'),
+    ]);
+    await open(tester, now.core);
+    final before = tester.getCenter(find.textContaining('来到这里之前就有了')).dy;
+    final after = tester.getCenter(find.textContaining('又能核实是谁上传的了')).dy;
+    final [a, b, c] = [
+      for (final id in ['a', 'b', 'c']) tester.getCenter(row(id)).dy,
+    ];
+    expect([
+      c,
+      before,
+      b,
+      after,
+      a,
+    ], orderedEquals([c, before, b, after, a]..sort()));
   });
 
   testWidgets('says that older files are on their way, or did not come', (

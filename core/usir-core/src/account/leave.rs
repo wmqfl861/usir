@@ -10,9 +10,11 @@ use usir_security::stored_key;
 use usir_types::clock::timeout;
 use usir_types::crypto::ReauthCredential;
 use usir_types::error_codes::USIR_AUTH_REAUTH_INVALID;
+use usir_types::server_api::Suspension;
 use usir_types::{DeviceId, ErrorKind, Result, Timestamp, UserId, UsirError};
 
 use super::file::{AccountFile, KeyToForget, PendingDeletion};
+use super::standing::last_known;
 use super::{Inner, Known, Login, Phase, Reason, State};
 
 /// How long the server has for taking note that this phone has logged out.
@@ -74,7 +76,7 @@ impl Inner {
         let ended = match (taking_over, keep) {
             (true, _) => Some(Reason::TakeoverEnded),
             // Logging out does not bring it back.
-            (false, true) if now.reason == Some(Reason::AccountDeleted) => now.reason,
+            (false, true) if now.reason.is_some_and(|r| r.is_gone() || r.may_be_the_operator()) => now.reason,
             (false, true) => Some(Reason::LoggedOut),
             (false, false) => None,
         };
@@ -91,8 +93,9 @@ impl Inner {
         // answers, and whoever hears of that has to wait.
         let mut held = self.file.lock().await;
         let now = self.state.borrow().clone();
-        if now.reason == Some(Reason::AccountDeleted) {
-            // An earlier request has done it, which this phone has heard since.
+        if now.reason.is_some_and(Reason::is_gone) {
+            // An earlier request has done it, which this phone has heard since,
+            // or somebody else has.
             return self.log_out_now(&mut held, keep_messages).await;
         }
         let login = now.login.clone().filter(|_| now.phase == Phase::SignedIn);
@@ -124,7 +127,7 @@ impl Inner {
     pub(super) async fn was_deleted(self: Arc<Self>, keep_messages: bool) -> Result<bool> {
         let mut held = self.file.lock().await;
         let now = self.state.borrow().clone();
-        if now.reason == Some(Reason::AccountDeleted) {
+        if now.reason.is_some_and(Reason::is_gone) {
             self.log_out_now(&mut held, keep_messages).await?;
             return Ok(true);
         }
@@ -304,6 +307,8 @@ impl Inner {
         }
         let reason = if stays_listed {
             Reason::LogInAgain
+        } else if self.is_stopped(&now) {
+            Reason::AccountStopped
         } else {
             Reason::DeviceGone
         };
@@ -318,18 +323,39 @@ impl Inner {
         self.state.send_replace(now.read_only(reason));
     }
 
+    /// Whether the operator of the server has most likely stopped the account
+    /// that `now` was logged in to: they had suspended it, and the time to
+    /// appeal, before which they cannot, is over. While another phone was
+    /// taking the account over, that is the likelier reason.
+    fn is_stopped(&self, now: &State) -> bool {
+        let is_open = |said: &Suspension| self.clock.now() < said.appeal_until;
+        now.new_phone.is_none() && now.suspension.as_ref().is_some_and(|said| !is_open(said))
+    }
+
     /// See [`super::Account::deleted_at_server`].
     pub(super) async fn account_is_deleted(self: Arc<Self>, user_id: UserId) -> Result<()> {
         let mut held = self.file.lock().await;
         let now = self.state.borrow().clone();
         let is_here = now.account.as_ref().is_some_and(|known| known.user_id == user_id);
         if let (true, Phase::SignedIn | Phase::ReadOnly, Some(mut file)) = (is_here, now.phase, held.clone()) {
-            file.ended = Some(Reason::AccountDeleted);
+            // The answer to that may never have come.
+            let from_here = now.reason == Some(Reason::AccountDeleted) || file.deletion().is_some();
+            let reason = if from_here {
+                Reason::AccountDeleted
+            } else {
+                Reason::AccountGone
+            };
+            file.ended = Some(reason);
             if let Some(login) = &now.login {
                 file.forget(&login.device_id);
             }
             self.commit(&mut held, file).await?;
-            self.state.send_replace(now.read_only(Reason::AccountDeleted));
+            // The login may have been over for long.
+            let suspension = match &now.archive {
+                Some(archive) => last_known(archive).await,
+                None => None,
+            };
+            self.state.send_replace(State { suspension, ..now }.read_only(reason));
         }
         Ok(())
     }

@@ -12,6 +12,7 @@ import '../../shell/core_scope.dart';
 import '../../shell/navigation.dart';
 import '../../shell/user_action.dart';
 import '../common/common.dart';
+import '../conversation/opened_conversation.dart';
 import 'chat_texts.dart';
 import 'l10n/messages_localizations.dart';
 import 'verify_in_person_page.dart';
@@ -48,7 +49,7 @@ class _ChoosePeerPageState extends State<ChoosePeerPage> {
   @override
   void dispose() {
     _states?.cancel();
-    _conversation?.dispose();
+    _conversation?.letGo();
     _open.dispose();
     _choose.dispose();
     super.dispose();
@@ -58,7 +59,7 @@ class _ChoosePeerPageState extends State<ChoosePeerPage> {
     final chats = CoreScope.of(context).chats();
     return _open.run(() async {
       final conversation = await chats.openConversation(chatId: widget.chatId);
-      if (!mounted) return conversation.dispose();
+      if (!mounted) return conversation.letGo();
       _conversation = conversation;
       _states = conversation.state().listen(
         (state) => setState(() => _state = state),

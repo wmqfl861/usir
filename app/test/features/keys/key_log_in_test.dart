@@ -9,10 +9,12 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:usir_app/core_api/generated/api/app.dart';
 import 'package:usir_app/core_api/generated/api/auth.dart';
+import 'package:usir_app/core_api/mock/mock_auth.dart';
 import 'package:usir_app/core_api/mock/mock_security.dart';
 import 'package:usir_app/core_api/mock/mock_server.dart';
 import 'package:usir_app/core_api/mock/mock_usir_app.dart';
 import 'package:usir_app/features/account/login_draft.dart';
+import 'package:usir_app/features/keys/key_file_log_in_page.dart';
 import 'package:usir_app/features/keys/key_log_in_page.dart';
 import 'package:usir_app/features/moving/bring_over_page.dart';
 import 'package:usir_app/shell/home_tabs.dart';
@@ -85,6 +87,17 @@ void main() {
     page: _page,
     act: (tester) async {
       await _type(tester, MockMnemonics.text(9));
+      await tapOn(tester, key('keys.logInWithWords'));
+    },
+  );
+
+  pageGolden(
+    'log_in_no_record',
+    core: () =>
+        _core()..phone.serverError = MockKeyIdentityErrors.historyMissing,
+    page: _page,
+    act: (tester) async {
+      await _type(tester, MockMnemonics.text(_key));
       await tapOn(tester, key('keys.logInWithWords'));
     },
   );
@@ -192,6 +205,22 @@ void main() {
     expect(find.textContaining('上没有这些词的账号'), findsNothing);
     await tapOn(tester, key('keys.logInWithWords'));
     expect(find.textContaining('这个账号换过密钥'), findsOneWidget);
+  });
+
+  testWidgets('leads to a file when nothing shows whose words they are', (
+    tester,
+  ) async {
+    final core = _core();
+    await _open(tester, core);
+    core.phone.serverError = MockKeyIdentityErrors.historyMissing;
+    await _type(tester, MockMnemonics.text(_key));
+    await tapOn(tester, key('keys.logInWithWords'));
+    expect(find.textContaining('这 12 个词没有错'), findsOneWidget);
+    expect(find.textContaining('$official 上却没有更换的记录'), findsOneWidget);
+    expect(core.session.value.phase, SessionPhase.signedOut);
+    core.phone.serverError = null;
+    await tapOn(tester, key('keys.logInWithFile'));
+    expect(find.byType(KeyFileLogInPage), findsOneWidget);
   });
 
   testWidgets('takes the account over from another phone', (tester) async {

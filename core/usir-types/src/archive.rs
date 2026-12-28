@@ -8,9 +8,9 @@
 //! the conformance suite in `usir_testkit::archive::conformance`.
 //!
 //! It has conversations, messages kept once per message ID, windows of a
-//! timeline, unread counts, settings and module-private records. Writes are
-//! grouped into one transaction with [`Archive::commit`]; after a commit
-//! every subscriber gets its changes.
+//! timeline, unread counts, settings, module-private records and the files of
+//! messages. Writes are grouped into one transaction with
+//! [`Archive::commit`]; after a commit every subscriber gets its changes.
 //!
 //! [`RECORD_KINDS`] and [`SETTING_KINDS`] name everything that modules may
 //! keep as a record or a setting, and whether a backup file (C7 `backup.md`)
@@ -18,18 +18,22 @@
 //! [`Archive::import`] takes them, except those that say whom messages go to:
 //! a module that has such rows takes them in itself ([`ModuleImport`]).
 //!
-//! Still to add by WP3: attachments and their keys, caches of communities
-//! and members, opening an archive read-only, and the size statistics.
+//! Still to add by WP3: caches of communities and members, and opening an
+//! archive read-only.
+
+use std::sync::Arc;
 
 use async_trait::async_trait;
 use futures::stream::BoxStream;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::{ConversationId, ErrorKind, EventId, MessageId, Result, RoomId, Timestamp, UserId, UsirError};
+use crate::{ConversationId, ErrorKind, EventId, FileId, MessageId, Result, RoomId, Timestamp, UserId, UsirError};
 
+mod files;
 mod marks;
 
+pub use files::{FileOwner, FileReader, FileRecord, FileRole, FileSpace, FileWriter};
 pub use marks::{Doubt, Marks, Unreadable};
 
 /// Error codes of the SQLCipher archive. Client codes, never sent by a
@@ -54,9 +58,21 @@ pub mod codes {
     /// nested too deeply; nothing was written. Whoever takes in a message
     /// from somebody else keeps in its place that it cannot be shown.
     pub const NOT_STORABLE: &str = "USIR_ARCHIVE_NOT_STORABLE";
+    /// A file of the archive ([`super::FileRecord`]) is not on the phone's
+    /// storage as it was written there. The rest of the archive is not
+    /// concerned.
+    pub const FILE_DAMAGED: &str = "USIR_ARCHIVE_FILE_DAMAGED";
 
     /// Every code of this module.
-    pub const ALL: &[&str] = &[KEY_MISSING, UNREADABLE, TOO_NEW, STORAGE_FULL, BUSY, NOT_STORABLE];
+    pub const ALL: &[&str] = &[
+        KEY_MISSING,
+        UNREADABLE,
+        TOO_NEW,
+        STORAGE_FULL,
+        BUSY,
+        NOT_STORABLE,
+        FILE_DAMAGED,
+    ];
 }
 
 /// A kind of records that a module keeps with [`Mutation::SetRecord`].
@@ -95,6 +111,7 @@ pub const RECORD_KINDS: &[RecordKind] = &[
     record("identity", "in_person/", true),
     record("identity", "record_key/", false),
     record("identity", "recovery", false),
+    record("identity", "renewal/", false),
     record("identity", "reset", false),
     record("identity", "root/", true),
     record("identity", "scan/", true),
@@ -104,12 +121,16 @@ pub const RECORD_KINDS: &[RecordKind] = &[
     record("dm", "block/", true),
     record("dm", "declined/", false),
     record("dm", "delivery/", true),
+    record("dm", "device", false),
+    record("dm", "files/", false),
+    record("dm", "found/", false),
     record("dm", "in/", true),
     record("dm", "invite/", true),
     record("dm", "known/", true),
     record("dm", "later/", true),
     record("dm", "leaving/", true),
     record("dm", "out/", true),
+    record("dm", "record_key", false),
     record("dm", "request/", true),
     // The communities (WP6).
     record("community", "device/", false),
@@ -117,15 +138,27 @@ pub const RECORD_KINDS: &[RecordKind] = &[
     record("community", "report/", true),
     record("community", "space/", true),
     // The messages of the channels (WP3): since when this phone is in them,
-    // and which ones wait for a key.
+    // how it numbers its own ones and which of those have not gone yet, and
+    // which ones wait for a key.
     record("channel", "device", false),
     record("channel", "here/", false),
+    record("channel", "number/", false),
+    record("channel", "out/", false),
     record("channel", "waits/", true),
-    // What the user has begun to write in a conversation (WP8).
+    // What the user has begun to write in a conversation, and what the
+    // account's server still has to hear about files of messages (WP8).
     record("conversation", "draft/", false),
-    // The account's server (WP3), and how the account shows there (WP7).
+    record("media", "shown/", false),
+    record("media", "unused/", false),
+    // The account's server (WP3), what its operator has done to the account
+    // (WP10), how the account shows there (WP7), and which files the server
+    // keeps for that until the app gives them up (WP6).
     record("server", "info", false),
+    record("server", "suspension", false),
     record("profile", "own", false),
+    record("profile", "picture/", true),
+    // What the user does not want to hear of (WP9). The server has it.
+    record("notices", "quiet/", false),
 ];
 
 /// The module and the key of the record with what the user has begun to write
@@ -259,7 +292,7 @@ impl RecalledBy {
 /// between the messages, and the archive has it as one of them
 /// ([`MessageRecord::of_note`]): so it has a place in the timeline, and goes
 /// into the backups.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "type")]
 pub enum TimelineNote {
     /// A direct chat: its request was accepted.
@@ -271,6 +304,39 @@ pub enum TimelineNote {
     ServerBlocked,
     /// A direct chat: the user confirmed a new identity of the peer.
     PeerConfirmed,
+    /// A channel: some were taken into its community or out of it, one right
+    /// after the other.
+    Members {
+        /// Who, in the order in which this phone heard of it: at least one.
+        users: Vec<UserId>,
+        /// What happened to them.
+        change: MemberChange,
+        /// The operator of the community's server did it, and neither the
+        /// owner nor an admin.
+        by_operator: bool,
+    },
+    /// A channel: it got another name.
+    Renamed {
+        /// The new one.
+        name: String,
+    },
+    /// A channel: its messages are end-to-end encrypted from here on, and
+    /// were not before.
+    Encrypted,
+}
+
+/// What happened to the membership of somebody in a community
+/// ([`TimelineNote::Members`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MemberChange {
+    /// They were invited to it. The keys of the messages go to them from then
+    /// on.
+    Invited,
+    /// They were removed from it.
+    Removed,
+    /// They were banned from it.
+    Banned,
 }
 
 impl MessageRecord {
@@ -382,6 +448,28 @@ impl MessageRecord {
     pub fn is_from_old_backup(&self) -> bool {
         self.content.get(UNPROVEN).and_then(Value::as_str) == Some(OLD_BACKUP)
     }
+
+    /// Whether it keeps the files of `before` when it takes its place
+    /// ([`Mutation::PutMessage`]). Not when it is taken back now, and not when
+    /// nobody vouched for who wrote `before` and somebody does for this one:
+    /// nothing would say any more that somebody may have made up those files.
+    /// They stay where it is certain that they are those of this message:
+    /// when `before` said the same, and is not from an old backup, whose
+    /// files are whatever its writer put there.
+    pub fn keeps_files_of(&self, before: &Self) -> bool {
+        if self.recalled_by().is_some() {
+            return false;
+        }
+        if before.is_from_old_backup() {
+            return self.is_from_old_backup();
+        }
+        let says = |message: &Self| {
+            let mut message = message.clone();
+            message.remove_marks();
+            message.content
+        };
+        !before.is_unproven() || self.is_unproven() || says(self) == says(before)
+    }
 }
 
 /// A part of the timeline of one conversation. Results are always oldest
@@ -423,15 +511,16 @@ pub enum Window {
 pub enum Mutation {
     /// Adds a conversation or replaces it.
     PutConversation(ConversationRecord),
-    /// Deletes a conversation with its messages, its unread count and what
-    /// the user has begun to write there ([`draft_record`]).
+    /// Deletes a conversation with its messages and their files, its unread
+    /// count and what the user has begun to write there ([`draft_record`]).
     DeleteConversation(ConversationId),
     /// Adds a message unless its conversation already has one with this ID;
     /// a message that arrives on two paths is kept once.
     InsertMessage(MessageRecord),
-    /// Adds a message or replaces the one with this ID.
+    /// Adds a message or replaces the one with this ID, whose files it keeps
+    /// unless [`MessageRecord::keeps_files_of`] says that they go.
     PutMessage(MessageRecord),
-    /// Deletes a message; does nothing if there is none.
+    /// Deletes a message with its files; does nothing if there is none.
     DeleteMessage {
         /// The conversation.
         conversation: ConversationId,
@@ -461,6 +550,49 @@ pub enum Mutation {
         /// The new value.
         value: Option<Vec<u8>>,
     },
+    /// Says what a file belongs to ([`Archive::create_file`]). When the owner
+    /// has another file in this place, that one goes: a message has one file
+    /// that is [`FileRole::Small`] and one that is not.
+    PutFile {
+        /// The file.
+        id: FileId,
+        /// What it belongs to.
+        owner: FileOwner,
+    },
+    /// Notes with a file what a module still has to do with it; `None` removes
+    /// the note. Whoever has one there needs the file: [`Self::ClearFiles`]
+    /// leaves it alone.
+    ///
+    /// Does nothing when the file is gone. It has to belong to something
+    /// already, by a [`Self::PutFile`] of the same commit at the latest.
+    SetFileNote {
+        /// The file.
+        id: FileId,
+        /// The module that owns the note, for example `media`.
+        module: String,
+        /// The note, for [`FileRecord::notes`].
+        value: Option<Value>,
+    },
+    /// Deletes a file, also one that belongs to nothing; does nothing if there
+    /// is none.
+    DeleteFile {
+        /// The file.
+        id: FileId,
+    },
+    /// Deletes the files of this role in a conversation, but for those that a
+    /// module still needs ([`Self::SetFileNote`]).
+    ClearFiles {
+        /// The conversation.
+        conversation: ConversationId,
+        /// The role.
+        role: FileRole,
+    },
+    /// Deletes copies ([`FileOwner::Copy`]), the oldest first, until those
+    /// that are left have at most this many bytes together.
+    TrimCopies {
+        /// How many bytes may be left.
+        bytes: u64,
+    },
 }
 
 impl Mutation {
@@ -488,7 +620,14 @@ impl Mutation {
                 }
                 None
             }
-            Self::DeleteConversation(_) | Self::DeleteMessage { .. } | Self::SetUnread { .. } => None,
+            Self::SetFileNote { value, .. } => value.as_ref(),
+            Self::DeleteConversation(_)
+            | Self::DeleteMessage { .. }
+            | Self::SetUnread { .. }
+            | Self::PutFile { .. }
+            | Self::DeleteFile { .. }
+            | Self::ClearFiles { .. }
+            | Self::TrimCopies { .. } => None,
         };
         if value.is_some_and(|value| !comes_back(value)) {
             return Err(UsirError::new(
@@ -552,7 +691,7 @@ impl ArchiveRow {
 /// already.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Imported {
-    /// The rows that the archive did not have.
+    /// The rows that the archive did not have, or not as good.
     pub added: u64,
     /// The rows that it does not take: not [`ArchiveRow::is_carried`], or of
     /// a conversation that it does not have.
@@ -628,7 +767,8 @@ pub enum ArchiveChange {
         /// The message.
         id: MessageId,
     },
-    /// A message was replaced.
+    /// A message was replaced, or one of its files came, was completed or
+    /// went.
     MessageUpdated {
         /// The conversation.
         conversation: ConversationId,
@@ -663,14 +803,34 @@ pub enum ArchiveChange {
     },
 }
 
+impl ArchiveChange {
+    /// Adds to the `changes` of a commit, for the archive that makes it, that
+    /// a file of this message came, was completed or went. Not when the last
+    /// one says already that the message is new or another one: a message and
+    /// its files that come in one commit are one change.
+    pub fn files_changed(changes: &mut Vec<Self>, conversation: ConversationId, id: MessageId) {
+        let is_known = matches!(
+            changes.last(),
+            Some(Self::MessageAdded { conversation: c, id: i } | Self::MessageUpdated { conversation: c, id: i })
+                if (c, i) == (&conversation, &id)
+        );
+        if !is_known {
+            changes.push(Self::MessageUpdated { conversation, id });
+        }
+    }
+}
+
 /// The local archive.
 #[async_trait]
 pub trait Archive: Send + Sync {
     /// Applies all `mutations` in order as one transaction: all of them or
     /// none. Fails with `NotFound` when a message, a deletion of a message
     /// or an unread count refers to a conversation that does not exist at
-    /// that point, and as [`Mutation::check`] says. Returns the changes, in
-    /// order, without no-ops; every subscriber then gets the same list.
+    /// that point, or a file is not there or is to belong to a message that
+    /// is not there or was taken back, with `InvalidInput` for a note with a
+    /// file that belongs to nothing, and as [`Mutation::check`] says.
+    /// Returns the changes, in order, without no-ops; every subscriber then
+    /// gets the same list.
     async fn commit(&self, mutations: Vec<Mutation>) -> Result<Vec<ArchiveChange>>;
 
     /// One conversation.
@@ -747,11 +907,96 @@ pub trait Archive: Send + Sync {
     /// server, which says what the events are, could make the messages of a
     /// backup disappear with that.
     ///
+    /// One message does not stay as it is: that of which this phone does not
+    /// know who wrote it, or what it says, and the backup does
+    /// ([`MessageRecord::better_copy`]). It got that from the server, before
+    /// the backup came.
+    ///
     /// The caller has found out who wrote the backup, and leaves out what is
     /// for the modules to take in (C7 `backup.md`, "导入").
     async fn import(&self, rows: Vec<ArchiveRow>) -> Result<Imported> {
         let _ = rows;
         Err(UsirError::unsupported("import"))
+    }
+
+    /// Begins a new file. It belongs to nothing until [`Mutation::PutFile`]
+    /// says so. `size` is how many bytes it is going to have, where that is
+    /// known: only to see whether they fit.
+    ///
+    /// Fails with [`codes::STORAGE_FULL`] when there is no space for it, or
+    /// too little would be left for all else.
+    async fn create_file(&self, size: Option<u64>) -> Result<Box<dyn FileWriter>> {
+        let _ = size;
+        Err(UsirError::unsupported("create_file"))
+    }
+
+    /// Goes on with a file that belongs to something and is not complete.
+    /// [`FileWriter::size`] says from where: a little of what was written last
+    /// can be gone.
+    ///
+    /// Waits for a writer that was just dropped. Fails with [`codes::BUSY`]
+    /// while there is another one, and with `NotFound` when there is no such
+    /// file.
+    async fn resume_file(&self, id: &FileId) -> Result<Box<dyn FileWriter>> {
+        let _ = id;
+        Err(UsirError::unsupported("resume_file"))
+    }
+
+    /// Opens a file to read it, whether or not it belongs to something; of one
+    /// that is not complete, what [`Self::resume_file`] would go on from. That
+    /// can be read while somebody goes on writing: it stays as it is. Fails
+    /// with `NotFound` when there is none.
+    async fn open_file(&self, id: &FileId) -> Result<Arc<dyn FileReader>> {
+        let _ = id;
+        Err(UsirError::unsupported("open_file"))
+    }
+
+    /// The files of these messages, in no order.
+    async fn files_of(&self, conversation: &ConversationId, messages: &[MessageId]) -> Result<Vec<FileRecord>> {
+        let _ = (conversation, messages);
+        Err(UsirError::unsupported("files_of"))
+    }
+
+    /// The copy with this name ([`FileOwner::Copy`]).
+    async fn copied_file(&self, name: &str) -> Result<Option<FileRecord>> {
+        let _ = name;
+        Err(UsirError::unsupported("copied_file"))
+    }
+
+    /// The files with a note of this module ([`Mutation::SetFileNote`]), the
+    /// first one to come first.
+    async fn noted_files(&self, module: &str) -> Result<Vec<FileRecord>> {
+        let _ = module;
+        Err(UsirError::unsupported("noted_files"))
+    }
+
+    /// The complete files of messages, for a backup file, also those with
+    /// notes: a message that waits to be sent takes its file along. At most
+    /// `limit` of those that come after `after`, by their names. None: that
+    /// was all.
+    /// `after` need not be there any more, and what comes in between two
+    /// calls can be missing, as with [`Self::export`].
+    async fn message_files(&self, after: Option<&FileId>, limit: usize) -> Result<Vec<FileRecord>> {
+        let _ = (after, limit);
+        Err(UsirError::unsupported("message_files"))
+    }
+
+    /// How many bytes the archive takes on the phone's storage, without its
+    /// files. After a conversation was deleted it can take a moment until
+    /// they are fewer.
+    async fn bytes(&self) -> Result<u64> {
+        Err(UsirError::unsupported("bytes"))
+    }
+
+    /// How much space the files of messages take: one entry for each role that
+    /// has any in a conversation, in no order.
+    async fn file_space(&self) -> Result<Vec<FileSpace>> {
+        Err(UsirError::unsupported("file_space"))
+    }
+
+    /// How many bytes all copies have together ([`FileOwner::Copy`]).
+    async fn copied_bytes(&self) -> Result<u64> {
+        Err(UsirError::unsupported("copied_bytes"))
     }
 }
 
@@ -837,17 +1082,31 @@ mod tests {
             event_id: None,
             content,
         };
-        for (note, name) in [
-            (TimelineNote::ChatStarted, "chat_started"),
-            (TimelineNote::PeerLeft, "peer_left"),
-            (TimelineNote::ServerBlocked, "server_blocked"),
-            (TimelineNote::PeerConfirmed, "peer_confirmed"),
+        let members = |change| TimelineNote::Members {
+            users: vec![UserId::new("@b:s"), UserId::new("@c:s")],
+            change,
+            by_operator: true,
+        };
+        let of_members =
+            |change| json!({ "type": "members", "users": ["@b:s", "@c:s"], "change": change, "by_operator": true });
+        let renamed = TimelineNote::Renamed { name: "闲聊".into() };
+        for (note, written) in [
+            (TimelineNote::ChatStarted, json!({ "type": "chat_started" })),
+            (TimelineNote::PeerLeft, json!({ "type": "peer_left" })),
+            (TimelineNote::ServerBlocked, json!({ "type": "server_blocked" })),
+            (TimelineNote::PeerConfirmed, json!({ "type": "peer_confirmed" })),
+            (members(MemberChange::Invited), of_members("invited")),
+            (members(MemberChange::Removed), of_members("removed")),
+            (members(MemberChange::Banned), of_members("banned")),
+            (renamed, json!({ "type": "renamed", "name": "闲聊" })),
+            (TimelineNote::Encrypted, json!({ "type": "encrypted" })),
         ] {
             let plain = line(json!({}));
-            let mut noted = MessageRecord::of_note(plain.conversation, plain.id, plain.sender, plain.timestamp, note);
-            assert_eq!(noted, line(json!({ "org.usir.note": { "type": name } })));
+            let said = note.clone();
+            let mut noted = MessageRecord::of_note(plain.conversation, plain.id, plain.sender, plain.timestamp, said);
+            assert_eq!(noted, line(json!({ "org.usir.note": written })));
             assert!(noted.is_note() && noted.recalled_by().is_none());
-            assert_eq!(noted.note(), Some(note));
+            assert_eq!(noted.note(), Some(note.clone()));
             let sent_at = Some(Timestamp::from_millis(4));
             assert!(noted.set_marks(&Marks {
                 sent_at,

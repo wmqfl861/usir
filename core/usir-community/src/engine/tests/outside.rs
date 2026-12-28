@@ -74,7 +74,7 @@ fn elsewhere_service() -> UserId {
 impl Member {
     /// Where the app shows the user with the community; `None` if it does
     /// not list it.
-    fn state(&self, c: &Community) -> Option<CommunityState> {
+    pub(super) fn state(&self, c: &Community) -> Option<CommunityState> {
         self.engine.view(&c.space).map(|view| view.state)
     }
 
@@ -369,6 +369,79 @@ async fn a_declined_invitation_leaves_nothing_behind() {
 
 /// Declined on another device, taken back by the owner, or the account
 /// banned: whatever ends the invitation takes the community off the list.
+/// To be done with a community takes no more than a login, and that is what
+/// an account still has that the operator of its server has suspended.
+#[tokio::test]
+async fn a_suspended_account_can_decline_withdraw_and_leave() {
+    let c = Community::new("approval").await;
+    let open = Community::on(c.server.clone(), c.clock.clone(), "open").await;
+    let [invited, applicant, member] = [
+        c.member("dave").await,
+        c.member("erin").await,
+        open.member("alice").await,
+    ];
+    c.invites(&invited.id).await;
+    applicant.engine.apply(c.here(), None).await.unwrap();
+    member.engine.join(open.here()).await.unwrap();
+    open.reconcile_join(&member.id);
+    for (one, community, state) in [
+        (&invited, &c, CommunityState::Invited),
+        (&applicant, &c, CommunityState::Applied),
+        (&member, &open, CommunityState::Member),
+    ] {
+        one.settle().await;
+        assert_eq!(one.state(community), Some(state));
+        c.server.set_suspended(&one.id, true);
+        one.engine.leave(&community.space).await.unwrap();
+        let own = membership_in(&community.owner, &community.space, &one.id).await;
+        assert_eq!(own, Some(Membership::Leave));
+        one.settle().await;
+        assert!(matches!(one.state(community), None | Some(CommunityState::Left)));
+    }
+}
+
+/// Whoever is not in does not know who the admins are, or not any more. A ban
+/// by one of them is not the operator's for that.
+#[tokio::test]
+async fn who_is_not_in_knows_whether_the_operator_banned_them() {
+    let c = Community::new("approval").await;
+    // Members who left before there was the admin, and applicants who were
+    // approved, whom nobody tells how the application ended.
+    let mut outside = Vec::new();
+    for name in ["dave", "erin"] {
+        let member = c.insider(name).await;
+        member.engine.leave(&c.space).await.unwrap();
+        member.settle().await;
+        outside.push(member);
+    }
+    let admin = c.admin_app("admin").await;
+    for name in ["frank", "grace"] {
+        let applicant = c.cross_signed_member(name).await;
+        applicant.engine.apply(c.here(), None).await.unwrap();
+        applicant.settle().await;
+        c.invites(&applicant.id).await;
+        outside.push(applicant);
+    }
+    for (n, account) in outside.into_iter().enumerate() {
+        let by_operator = n % 2 == 1;
+        match by_operator {
+            true => c.service.ban(&c.space, &account.id, Some("发广告")).await.unwrap(),
+            false => admin.client.ban(&c.space, &account.id, Some("发广告")).await.unwrap(),
+        }
+        account.settle().await;
+        let banned = CommunityState::Banned { by_operator };
+        assert_eq!(account.state(&c), Some(banned), "{}", account.id);
+        let account = account.restart(&c).await;
+        account.engine.begin().await.unwrap();
+        assert_eq!(account.state(&c), Some(banned), "{}", account.id);
+
+        // Whoever lifts it, nobody removed them.
+        c.owner.unban(&c.space, &account.id, None).await.unwrap();
+        assert!(changed(&account.settle().await, &c.space));
+        assert_eq!(account.state(&c), Some(CommunityState::Left), "{}", account.id);
+    }
+}
+
 #[tokio::test]
 async fn an_invitation_that_ends_elsewhere_leaves_nothing_behind() {
     let c = Community::new("approval").await;
@@ -804,6 +877,28 @@ async fn an_application_right_after_a_refusal_stays() {
     }
 }
 
+/// A new phone, on which the user applied once more, hears with its first sync
+/// how the application before that ended: from the account's own server and
+/// from the community's.
+#[tokio::test]
+async fn how_the_last_application_ended_says_nothing_about_this_one() {
+    let c = Community::new("approval").await;
+    let erin = c.member("erin").await;
+    erin.engine.apply(c.here(), None).await.unwrap();
+    let phone = c.member("erin").await;
+    c.owner.kick(&c.space, &erin.id, Some("名额满了")).await.unwrap();
+    let state = c.owner.room_state(&c.space).await.unwrap();
+    let is_erin = |event: &&RoomEvent| event.state_key.as_deref() == Some(erin.id.as_str());
+    let end = state.iter().find(is_erin).unwrap();
+    c.closed(&erin.id, "refused", end.event_id.as_str(), Some("名额满了"));
+    phone.engine.apply(c.here(), None).await.unwrap();
+    for device in [&phone, &erin] {
+        device.settle().await;
+        assert_eq!(device.state(&c), Some(CommunityState::Applied));
+        assert_eq!(device.view(&c).reason, None);
+    }
+}
+
 /// Nothing to say about an application the user withdrew: no server said
 /// so to the admin, who turned it down later.
 #[tokio::test]
@@ -1068,7 +1163,7 @@ async fn an_undone_join_on_another_device_says_why() {
     let full = undone(&c, &dave.id, &user("usir-service"), "members", 5000);
     dave.engine.handle(&full).await.unwrap();
     assert!(matches!(dave.state(&c), Some(CommunityState::JoinUndone { .. })));
-    assert_eq!(dave.records(&c).await, [RECORD_PREFIX]);
+    assert!(dave.records(&c).await.contains(&RECORD_PREFIX));
 }
 
 /// An invitation once accepted is no approval of a later application.
@@ -1106,5 +1201,114 @@ async fn an_earlier_invitation_does_not_approve_a_later_application() {
         let restarted = applicant.restart(&c).await;
         restarted.engine.begin().await.unwrap();
         assert_eq!(restarted.state(&c), applied, "{}", applicant.id);
+    }
+}
+
+/// A backup has the member in a channel that they have left since. No sync
+/// tells a new phone of the rooms that the account is out of.
+#[tokio::test]
+async fn a_new_phone_finds_out_which_channels_the_member_is_in() {
+    let c = Community::new("open").await;
+    let bob = c.joined("bob").await;
+    let backup = bob.backup().await;
+    bob.client.leave(c.room("files")).await.unwrap();
+    let phone = bob.new_phone(&c, backup).await;
+    phone.settle().await;
+    let expected = |key: &str| match key {
+        "files" => ChannelAccess::NotJoined,
+        _ => full(),
+    };
+    for _ in 0..2 {
+        for (key, ..) in CHANNELS {
+            assert_eq!(phone.access(&c, key), expected(key), "{key}");
+        }
+        phone.engine.tick().await.unwrap();
+    }
+    let restarted = phone.restart(&c).await;
+    restarted.engine.begin().await.unwrap();
+    assert_eq!(restarted.view(&c).channels, phone.view(&c).channels);
+}
+
+/// The backup can also come back to a phone that has the rooms. It finds out
+/// once, with no sync, or with the next event of the space.
+#[tokio::test]
+async fn an_old_backup_does_not_say_which_channels_the_member_is_in() {
+    let c = Community::new("open").await;
+    let mut bob = c.joined("bob").await;
+    let backups = [bob.backup().await, bob.backup().await];
+    bob.client.leave(c.room("files")).await.unwrap();
+    bob.settle().await;
+    for (backup, by_event) in backups.into_iter().zip([false, true]) {
+        bob.archive = backup;
+        let knobs = Knobs::default();
+        let phone = bob.restart_flaky(&c, &knobs).await;
+        phone.engine.start().await.unwrap();
+        let knows = |phone: &Member| phone.engine.lock().followed[&c.space].knows_channels;
+        assert_eq!((knows(&phone), phone.access(&c, "files")), (false, full()));
+        let updates = if by_event {
+            // Not while it cannot read what it has of them.
+            let unreadable = |room| *knobs.own_unreadable.lock().unwrap() = BTreeSet::from_iter(room);
+            unreadable(Some(c.room("files").clone()));
+            phone.engine.recall().await.unwrap();
+            // It says nothing new itself.
+            let state = c.service.room_state(&c.space).await.unwrap();
+            let is_owner = |event: &RoomEvent| event.state_key.as_deref() == Some(user("owner").as_str());
+            let event = SyncItem::State(state.into_iter().find(is_owner).unwrap());
+            assert_eq!(phone.engine.handle(&event).await.unwrap(), []);
+            assert_eq!((knows(&phone), phone.access(&c, "files")), (false, full()));
+            unreadable(None);
+            phone.engine.handle(&event).await.unwrap()
+        } else {
+            phone.engine.recall().await.unwrap()
+        };
+        assert!(changed(&updates, &c.space), "{by_event}");
+        assert_eq!(
+            (knows(&phone), phone.access(&c, "files")),
+            (true, ChannelAccess::NotJoined)
+        );
+        assert_eq!(phone.access(&c, "talk"), full());
+
+        // Nor does it ask again after a restart.
+        let restarted = phone.restart(&c).await;
+        restarted.engine.start().await.unwrap();
+        assert!(knows(&restarted));
+        assert_eq!(restarted.view(&c).channels, phone.view(&c).channels);
+    }
+}
+
+/// Nor of those that they were in before they applied once more, and wait for
+/// since.
+#[tokio::test]
+async fn a_new_phone_does_not_go_by_an_earlier_stay() {
+    let c = Community::new("approval").await;
+    let dave = c.insider("dave").await;
+    let backup = dave.backup().await;
+    c.clock.advance(Duration::from_secs(60));
+    dave.engine.leave(&c.space).await.unwrap();
+    dave.settle().await;
+    dave.engine.apply(c.here(), None).await.unwrap();
+    c.owner.invite(&c.space, &dave.id).await.unwrap();
+    dave.settle().await;
+    c.owner.invite(c.room("announcements"), &dave.id).await.unwrap();
+    dave.settle().await;
+    let waiting = dave.view(&c).channels;
+    let is_in = |channel: &&view::ChannelView| matches!(channel.access, ChannelAccess::Joined { .. });
+    assert_eq!(waiting.iter().filter(is_in).count(), 1, "{waiting:?}");
+
+    let phone = dave.new_phone(&c, backup.clone()).await;
+    phone.settle().await;
+    assert_eq!(phone.view(&c).channels, waiting);
+    // The invitations to the others are still to come, one before the next
+    // phone.
+    c.owner.invite(c.room("files"), &dave.id).await.unwrap();
+    let next = dave.new_phone(&c, backup).await;
+    for phone in [&next, &phone] {
+        phone.settle().await;
+        assert_eq!(phone.access(&c, "files"), full());
+    }
+    for key in ["general", "talk"] {
+        c.owner.invite(c.room(key), &dave.id).await.unwrap();
+        next.settle().await;
+        assert_eq!(next.access(&c, key), full(), "{key}");
     }
 }

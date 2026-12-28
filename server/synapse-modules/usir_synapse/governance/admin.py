@@ -108,8 +108,14 @@ class BlockedServersAdmin:
         if matches(entry, self._server_name):
             raise SynapseError(400, "this server cannot block itself", Codes.INVALID_PARAM)
         note = note_of(call)
-        server, added = await self._blocked.put(entry, note, self._clock_ms())
-        await self._log.record(who, "server.block" if added else "server.note", entry, note)
+        server, added = await self._blocked.put(
+            entry,
+            note,
+            self._clock_ms(),
+            along=self._log.along(
+                who, lambda done: [("server.block" if done[1] else "server.note", entry, note)]
+            ),
+        )
         if added and self._on_blocked is not None:
             self._on_blocked(entry)
         return 200, {"v": 1, "server": server.body()}
@@ -117,9 +123,9 @@ class BlockedServersAdmin:
     async def delete(self, call: Call) -> tuple[int, dict[str, Any]]:
         who = actor(call)
         entry = self._entry(call)
-        if not await self._blocked.delete(entry):
+        log = self._log.along(who, lambda gone: [("server.unblock", entry, None)] if gone else [])
+        if not await self._blocked.delete(entry, along=log):
             raise SynapseError(404, "not on the block list", Codes.NOT_FOUND)
-        await self._log.record(who, "server.unblock", entry, None)
         if self._on_unblocked is not None:
             self._on_unblocked(entry)
         return 200, {"v": 1}

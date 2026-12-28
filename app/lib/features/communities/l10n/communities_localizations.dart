@@ -147,6 +147,12 @@ abstract class CommunitiesLocalizations {
   /// **'还没有加入'**
   String get communitiesPending;
 
+  /// Heading of the communities that the user is out of since a few days without having left them: they were removed or banned, a server blocked the community, or it was dissolved. After some days these are in communitiesPast.
+  ///
+  /// In zh, this message translates to:
+  /// **'不再是成员'**
+  String get communitiesEnded;
+
   /// Row below the communities that opens those the user is no longer in, and the title of that page.
   ///
   /// In zh, this message translates to:
@@ -171,7 +177,7 @@ abstract class CommunitiesLocalizations {
   /// **'没有名字的社群'**
   String get communitiesNameless;
 
-  /// What screen readers say for the number of unread messages of a community.
+  /// What screen readers say for the number of unread messages of a community, and at the Communities tab for how much waits there.
   ///
   /// In zh, this message translates to:
   /// **'{count} 条未读'**
@@ -495,11 +501,17 @@ abstract class CommunitiesLocalizations {
   /// **'这个社群在 {server} 上，那台服务器不再和你的服务器来往。'**
   String communitiesBlockedServerThere(String server);
 
-  /// Follows the reason why the user is out of a community that a server blocked.
+  /// Follows the reason why the user is out of a community that a server blocked. The phone does not hear of the block being lifted. The placeholder is communitiesJoinAgain, the button below.
   ///
   /// In zh, this message translates to:
-  /// **'社群里没有人移出你。取消屏蔽以后，才能再加入。'**
-  String get communitiesBlockedText;
+  /// **'社群里没有人移出你。屏蔽取消以后就能再加入，可以点“{again}”试试。'**
+  String communitiesBlockedText(String again);
+
+  /// On the page for joining, above the button. That server shows the community to anybody, also while it does not deal with the user's server.
+  ///
+  /// In zh, this message translates to:
+  /// **'你不在里面了，是因为 {server} 不再和你的服务器来往。现在怎么样，要加入时才知道。'**
+  String communitiesBlockedBefore(String server);
 
   /// On the page of a community that the user is no longer in.
   ///
@@ -546,7 +558,7 @@ abstract class CommunitiesLocalizations {
   /// Below the field for the answer to the question.
   ///
   /// In zh, this message translates to:
-  /// **'回答不加密，审核的人看得到，经手的服务器也看得到。'**
+  /// **'回答不加密，除了审核的人，社群里别的人和经手的服务器也可能看到。申请处理完或者撤回以后就删掉。'**
   String get communitiesAnswerSeen;
 
   /// Below the button that joins a community.
@@ -558,7 +570,7 @@ abstract class CommunitiesLocalizations {
   /// Below the button that applies to a community.
   ///
   /// In zh, this message translates to:
-  /// **'审核的人会看到你的名字和账号 ID。'**
+  /// **'审核的人会看到你的名字和账号 ID，社群里别的人也查得到。'**
   String get communitiesApplySeen;
 
   /// For a user whose account has no name, above the button that joins, accepts or makes a community. The name is what the app shows for a member without a name.
@@ -921,6 +933,24 @@ abstract class CommunitiesLocalizations {
   /// **'建立这个社群的服务账号不该有自己的设备，现在却多了一台：可能有人用它登录了，也可能是服务器编出来的。App 不给它密钥，加密的消息它读不到。'**
   String get communitiesServiceDeviceText;
 
+  /// The title of a warning: accounts are in channels of the community, but not in the community itself.
+  ///
+  /// In zh, this message translates to:
+  /// **'频道里有不在社群里的账号'**
+  String get communitiesOutsiders;
+
+  /// Explains communitiesOutsiders. Listed is yes when the accounts are below it, which only the owner and admins see.
+  ///
+  /// In zh, this message translates to:
+  /// **'成员列表里没有它们。App 不给它们密钥，加密的消息它们读不到。可能是服务器还没有把退出的人移出频道，也可能是服务器把它们放进来的。一直这样的话，{listed, select, yes{请问问服务器的运营者} other{请告诉群主或管理员，他们看得到是哪些账号}}。'**
+  String communitiesOutsidersText(String listed);
+
+  /// Below the first account IDs of communitiesOutsiders, which only the owner and admins see: how many more there are.
+  ///
+  /// In zh, this message translates to:
+  /// **'{count, plural, other{还有 {count} 个账号}}'**
+  String communitiesOutsidersMore(int count);
+
   /// For a community that the operator of its server is closing: title of what the pages about it say, and a line in the list of communities.
   ///
   /// In zh, this message translates to:
@@ -945,11 +975,77 @@ abstract class CommunitiesLocalizations {
   /// **'现在谁也不能发言和改设置，以前的内容还能看。'**
   String get communitiesClosingInside;
 
+  /// Button below communitiesClosingInside, for the owner alone: opens the page that says why the operator is closing the community.
+  ///
+  /// In zh, this message translates to:
+  /// **'看原因和怎样申诉'**
+  String get communitiesClosingWhy;
+
   /// After communitiesClosingText, for somebody who wants to join.
   ///
   /// In zh, this message translates to:
   /// **'现在不能加入，也不能申请。'**
   String get communitiesClosingOutside;
+
+  /// Title of the page that says why the operator of a community's server deleted what the user sent there, a message or a group file.
+  ///
+  /// In zh, this message translates to:
+  /// **'为什么被删除'**
+  String get communitiesDeletionTitle;
+
+  /// On that page, title of the note at its beginning.
+  ///
+  /// In zh, this message translates to:
+  /// **'服务器的运营者删除了你发的内容'**
+  String get communitiesDeletionBy;
+
+  /// Below communitiesDeletionBy: when the user sent it, a date and a time, and the community's server.
+  ///
+  /// In zh, this message translates to:
+  /// **'你 {time} 在这个社群里发的那一条，被 {server} 的运营者删除了，恢复不了。'**
+  String communitiesDeletionGone(String time, String server);
+
+  /// In place of communitiesDeletionGone when it was encrypted.
+  ///
+  /// In zh, this message translates to:
+  /// **'你 {time} 发的这一条，被 {server} 的运营者从服务器上删除了，恢复不了。已经收到它的手机上还留着。'**
+  String communitiesDeletionKept(String time, String server);
+
+  /// On that page, the title of when the operator deleted it.
+  ///
+  /// In zh, this message translates to:
+  /// **'删除的时间'**
+  String get communitiesDeletionAt;
+
+  /// On that page, in place of the reason: the server of the user's account does not know it, for example because the community is on another server, whose name this gives.
+  ///
+  /// In zh, this message translates to:
+  /// **'问不到理由。可以去问 {server} 的运营者。'**
+  String communitiesDeletionUnknown(String server);
+
+  /// On that page, title of the note about appealing.
+  ///
+  /// In zh, this message translates to:
+  /// **'可以申诉'**
+  String get communitiesDeletionAppeal;
+
+  /// How the user appeals when the community is on the official server.
+  ///
+  /// In zh, this message translates to:
+  /// **'觉得删错了，可以写信来申诉。删掉的恢复不了；申诉成立的，你可以再发一次。地址和要写的内容都在官网上。'**
+  String get communitiesDeletionAppealOfficial;
+
+  /// How the user appeals when the community is on a self-hosted server.
+  ///
+  /// In zh, this message translates to:
+  /// **'觉得删错了，可以去找 {server} 的运营者，那台服务器不是我们运营的。删掉的恢复不了；运营者同意的，你可以再发一次。'**
+  String communitiesDeletionAppealOwn(String server);
+
+  /// Button below communitiesDeletionAppealOfficial: opens the page about reasons and appeals on the website.
+  ///
+  /// In zh, this message translates to:
+  /// **'看理由和申诉的办法'**
+  String get communitiesDeletionAppealHow;
 
   /// Explains communitiesServerDown.
   ///
@@ -1119,6 +1215,42 @@ abstract class CommunitiesLocalizations {
   /// **'看留在手机上的内容'**
   String get communitiesKeptOpen;
 
+  /// Button on the page of a community that the user is out of: deletes everything that the phone has of it, and takes it off the list. Nothing changes for anybody else.
+  ///
+  /// In zh, this message translates to:
+  /// **'从手机上删除'**
+  String get communitiesDelete;
+
+  /// Title of the question before that.
+  ///
+  /// In zh, this message translates to:
+  /// **'从手机上删除“{name}”？'**
+  String communitiesDeleteTitle(String name);
+
+  /// Explains communitiesDeleteTitle for a community that the user was in.
+  ///
+  /// In zh, this message translates to:
+  /// **'聊天记录会从这台手机上删掉，找不回来。别的成员不受影响。'**
+  String get communitiesDeleteText;
+
+  /// Explains communitiesDeleteTitle for a community that the user never got into, for example because the application was turned down.
+  ///
+  /// In zh, this message translates to:
+  /// **'它会从你的社群列表里去掉。这台手机上没有它的聊天记录。'**
+  String get communitiesDeleteRowText;
+
+  /// Button that deletes the community from the phone.
+  ///
+  /// In zh, this message translates to:
+  /// **'删除'**
+  String get communitiesDeleteNow;
+
+  /// Shown for a moment after the user deleted a community from the phone.
+  ///
+  /// In zh, this message translates to:
+  /// **'已删除'**
+  String get communitiesDeleted;
+
   /// In place of the field for writing in the channels of a community that the user was in.
   ///
   /// In zh, this message translates to:
@@ -1167,11 +1299,35 @@ abstract class CommunitiesLocalizations {
   /// **'下面的文件在这台手机来到这里之前就有了，App 核实不了是谁上传的。'**
   String get communitiesFilesHandedOver;
 
+  /// A line in the list of files, the newest of which come first: below the last of those that the line before this one is about.
+  ///
+  /// In zh, this message translates to:
+  /// **'从这里往下的文件，App 又能核实是谁上传的了。'**
+  String get communitiesFilesHandedOverTo;
+
   /// On a group file that came with an old backup file.
   ///
   /// In zh, this message translates to:
   /// **'来自更换密钥之前的备份，核实不了是谁上传的'**
   String get communitiesFilesOldBackup;
+
+  /// Below an encrypted group file that the operator of the community's server deleted there. Phones that have it keep it.
+  ///
+  /// In zh, this message translates to:
+  /// **'服务器的运营者已经把它从服务器上删除了'**
+  String get communitiesFilesDeletedByOperator;
+
+  /// In place of the name of a group file of the user that the operator of the community's server deleted.
+  ///
+  /// In zh, this message translates to:
+  /// **'服务器的运营者删除了你的一个文件'**
+  String get communitiesFilesDeletedOwn;
+
+  /// What the user can do with such a file: open the page that says why the operator deleted it.
+  ///
+  /// In zh, this message translates to:
+  /// **'看为什么'**
+  String get communitiesFilesWhy;
 
   /// In place of a group file that this phone cannot decrypt yet.
   ///
@@ -1646,6 +1802,12 @@ abstract class CommunitiesLocalizations {
   /// In zh, this message translates to:
   /// **'现在不能这样做。你可能已经不在这个社群里，也可能权限变了。'**
   String get communitiesErrorNotAllowed;
+
+  /// Why an own message in a channel was not sent again by itself: the user decides that.
+  ///
+  /// In zh, this message translates to:
+  /// **'上次发送没有收到服务器的答复，消息可能已经在频道里了。再发一次，别人可能会看到两条。'**
+  String get communitiesErrorMayBeSent;
 
   /// Why the user cannot join a community, or why their joining was undone.
   ///

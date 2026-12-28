@@ -105,7 +105,10 @@ pub trait SecretStore: Send + Sync {
     }
 
     /// Stores `secret` under `name`, replacing any earlier one, whatever the
-    /// access to that was. While the phone is locked, this fails with
+    /// access to that was. That is one step: whether this fails or the app
+    /// ends meanwhile, there is the whole earlier secret or the whole new one
+    /// afterwards, and nothing else. An error does not say which of them: read
+    /// it to know. While the phone is locked, this fails with
     /// [`codes::LOCKED`] for [`SecretAccess::WhileUnlocked`], and can do so
     /// when the earlier one had that.
     async fn put_with_access(&self, name: &str, secret: SecretBytes, access: SecretAccess) -> Result<()>;

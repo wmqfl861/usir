@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! What the engine makes of rooms that the server deleted while the phone
-//! was off, as it does with those of a dissolved community.
+//! was off, as it does with those of a dissolved community. For those that
+//! it lost see [`super::comeback`].
 
 use usir_types::matrix::ROOM_LIST_INTERVAL;
 
@@ -10,7 +11,7 @@ use super::*;
 impl Member {
     /// The phone was off for `away`; now it goes through the news, and
     /// compares its rooms with the server's list.
-    async fn comes_back(&self, community: &Community, away: Duration) -> Vec<Update> {
+    pub(super) async fn comes_back(&self, community: &Community, away: Duration) -> Vec<Update> {
         community.clock.advance(away);
         let mut updates = self.settle().await;
         updates.extend(self.settle().await);
@@ -51,9 +52,16 @@ async fn a_community_deleted_while_the_phone_was_off_shows_as_dissolved() {
             // All the server says is that the account is not in it.
             assert_eq!(alice.view(&c).state, CommunityState::Member);
         }
-        let updates = alice.comes_back(&c, ROOM_LIST_INTERVAL).await;
-        assert!(changed(&updates, &c.space), "the app was closed: {closed}");
-        assert!(updates.iter().all(|u| *u == Update::Changed(c.space.clone())));
+        // Nobody can tell that from a loss before the community's server says
+        // that the account is not in there.
+        assert_eq!(alice.comes_back(&c, ROOM_LIST_INTERVAL).await, []);
+        assert_eq!(alice.view(&c).state, CommunityState::Member);
+        let updates = alice.engine.tick().await.unwrap();
+        assert_eq!(
+            updates,
+            [Update::Changed(c.space.clone())],
+            "the app was closed: {closed}"
+        );
         let gone = alice.view(&c);
         assert_eq!(gone.state, CommunityState::Dissolved { at: None });
         assert_eq!((gone.since, gone.actions.len()), (None, 0));
@@ -72,17 +80,24 @@ async fn a_community_deleted_while_the_phone_was_off_shows_as_dissolved() {
     }
 }
 
-/// Its operator deleted the copy of a server that the community is not on,
-/// or went back to an older backup.
+/// Nobody was let in when the app tried, and the community goes on all the
+/// same.
 #[tokio::test]
 async fn a_community_that_is_still_there_can_be_joined_again() {
     for anew_here in [true, false] {
         let c = Community::new("open").await;
-        let alice = alice_in(&c).await;
+        let (alice, knobs) = c.flaky_member("alice").await;
+        alice.engine.join(c.here()).await.unwrap();
+        c.reconcile_join(&alice.id);
+        alice.settle().await;
         let member = alice.view(&c);
+        assert_eq!(member.state, CommunityState::Member);
+        knobs.refuse([&c.space]);
         alice.hears_gone(&c.space).await;
-        assert_eq!(alice.view(&c).state, CommunityState::Dissolved { at: None });
+        alice.engine.tick().await.unwrap();
+        assert_eq!(alice.view(&c).state, CommunityState::Left);
 
+        knobs.refuse([]);
         c.clock.advance(Duration::from_secs(60));
         alice.client.leave(&c.space).await.unwrap();
         if anew_here {
@@ -130,7 +145,8 @@ async fn a_deleted_channel_leaves_the_rest_of_the_community() {
     let c = Community::new("open").await;
     let alice = alice_in(&c).await;
     c.server.delete_room(c.room("talk")).unwrap();
-    let updates = alice.comes_back(&c, ROOM_LIST_INTERVAL).await;
+    assert_eq!(alice.comes_back(&c, ROOM_LIST_INTERVAL).await, []);
+    let updates = alice.engine.tick().await.unwrap();
     assert_eq!(updates, [Update::Changed(c.space.clone())]);
     let view = alice.view(&c);
     assert_eq!(view.state, CommunityState::Member);

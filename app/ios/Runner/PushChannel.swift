@@ -43,11 +43,6 @@ final class PushChannel: NSObject {
     tell("none")
   }
 
-  /// The app shows what is new itself.
-  func didBecomeActive() {
-    UNUserNotificationCenter.current().removeAllDeliveredNotifications()
-  }
-
   private func answer(_ call: FlutterMethodCall, _ result: @escaping FlutterResult) {
     switch call.method {
     case "allowed":
@@ -73,11 +68,32 @@ final class PushChannel: NSObject {
       let values = call.arguments as? [String: Any] ?? [:]
       decide(values["room"] as? String, values["event"] as? String, show: values["show"] as? Bool ?? true)
       result(nil)
+    case "badge":
+      setBadge(call.arguments as? Int ?? 0)
+      result(nil)
+    case "shown":
+      UNUserNotificationCenter.current().getDeliveredNotifications { shown in
+        let rooms = Dictionary(shown.map { ($0.request.identifier, $0.request.room) }) { $1 }
+        DispatchQueue.main.async { result(rooms) }
+      }
+    case "remove":
+      UNUserNotificationCenter.current().removeDeliveredNotifications(
+        withIdentifiers: call.arguments as? [String] ?? [])
+      result(nil)
     case "openSettings":
       openSettings()
       result(nil)
     default:
       result(FlutterMethodNotImplemented)
+    }
+  }
+
+  /// The number on the app's icon.
+  private func setBadge(_ number: Int) {
+    if #available(iOS 16, *) {
+      UNUserNotificationCenter.current().setBadgeCount(number)
+    } else {
+      UIApplication.shared.applicationIconBadgeNumber = number
     }
   }
 
@@ -136,6 +152,11 @@ final class PushChannel: NSObject {
   }()
 }
 
+extension UNNotificationRequest {
+  /// The room that it is about: every push names one.
+  fileprivate var room: String { content.userInfo["room_id"] as? String ?? "" }
+}
+
 extension PushChannel: @preconcurrency FlutterStreamHandler {
   func onListen(withArguments arguments: Any?, eventSink events: @escaping FlutterEventSink) -> FlutterError? {
     self.events = events
@@ -154,8 +175,11 @@ extension PushChannel: UNUserNotificationCenterDelegate {
     _ center: UNUserNotificationCenter, willPresent notification: UNNotification,
     withCompletionHandler done: @escaping (UNNotificationPresentationOptions) -> Void
   ) {
+    // The app itself says what number is on its icon.
     let shown: UNNotificationPresentationOptions = [.banner, .list, .sound]
     let push = notification.request.content.userInfo
+    // NotificationService has looked at it before.
+    if push["is_news"] as? Bool == false { return done([]) }
     guard let room = push["room_id"] as? String, let event = push["event_id"] as? String else { return done(shown) }
     DispatchQueue.main.async { [self] in
       ask(about: event, in: room) { done($0 ? shown : []) }

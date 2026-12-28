@@ -24,6 +24,7 @@ import '../conversation/file_names.dart';
 import '../conversation/l10n/conversation_localizations.dart';
 import '../conversation/message_files.dart';
 import '../conversation/message_texts.dart';
+import '../conversation/opened_conversation.dart';
 import '../conversation/thumbnail.dart';
 import 'alert_card.dart';
 import 'chat_texts.dart';
@@ -152,7 +153,7 @@ class _ForwardToPageState extends State<ForwardToPage> {
   void dispose() {
     widget.what.messages.removeListener(_onChange);
     unawaited(_states?.cancel());
-    _there?.dispose();
+    _there?.letGo();
     _open.dispose();
     _fetch.dispose();
     _send.dispose();
@@ -175,7 +176,7 @@ class _ForwardToPageState extends State<ForwardToPage> {
     final core = CoreScope.of(context);
     return _open.run(() async {
       final there = await widget.place.open(core);
-      if (!mounted) return there.dispose();
+      if (!mounted) return there.letGo();
       _there = there;
       _states = there.state().listen((state) => setState(() => _state = state));
       if (_file != null) unawaited(_askRoute());
@@ -292,7 +293,9 @@ class _ForwardToPageState extends State<ForwardToPage> {
             Section(
               footer: [
                 texts.messagesForwardNote,
-                if (_message.content case MessageContent_File(:final file)
+                if (_message.content
+                    case MessageContent_File(:final file) ||
+                        MessageContent_Image(:final file)
                     when mayTellWhere(file.name ?? ''))
                   ConversationLocalizations.of(context).conversationFileAsItIs,
                 ?_way(context),
@@ -353,20 +356,17 @@ class _ForwardToPageState extends State<ForwardToPage> {
       return switch ((reason, widget.place)) {
         (NoSendReason_ChatAlert(:final alert), ChatPlace(:final chat)) =>
           ChatAlertCard(chat: chat, alert: alert),
-        _ => NoticeCard(
-          key: const Key('forward.closed'),
-          text: noSendText(context, reason),
+        _ => WhyNoSending(
+          reason: reason,
+          builder: (context, text) =>
+              NoticeCard(key: const Key('forward.closed'), text: text),
         ),
       };
     }
     final here = _here;
     if (here is AttachmentState_Gone) {
       return NoticeCard(
-        text: switch (_message.content) {
-          MessageContent_Image() => texts.conversationImageGone,
-          MessageContent_Voice() => texts.conversationVoiceGone,
-          _ => texts.conversationFileGone,
-        },
+        text: goneText(context, _message.content, inArchive: _host.inArchive),
       );
     }
     final failed = here is AttachmentState_Failed && !_fetch.running;

@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use futures::channel::mpsc;
-use futures::future::BoxFuture;
+use futures::future::{BoxFuture, try_join};
 use futures::stream::{BoxStream, iter, once, select, select_all};
 use futures::{FutureExt, StreamExt};
 use serde_json::{Map, Value, json};
@@ -22,24 +22,29 @@ use usir_community::{
     Update,
 };
 use usir_core::channels::{self, Channels, Outgoing, OutgoingState, Start};
-use usir_core::online::{Communities, Connection, InUse, Kept, Modules, Present, changes_only};
+use usir_core::content::{names, names_everyone};
+use usir_core::online::{Communities, Connection, InUse, Kept, Modules, Present, QuietRooms, changes_only};
+use usir_media::{Media, State};
 use usir_store::SqlArchive;
-use usir_types::archive::{Archive, ArchiveChange, Doubt, MessageRecord, Window as Part};
+use usir_types::archive::{self, Archive, ArchiveChange, MessageRecord, Window as Part};
 use usir_types::error::codes;
+use usir_types::server_api::Deletion;
 use usir_types::{
-    Clock, CommunityRef, ConversationId, ErrorKind, EventId, MessageId, RoomId, Timestamp, UserId, UsirError,
+    Clock, CommunityRef, ConversationId, ErrorKind, EventId, MessageId, RoomId, ServerApi, Timestamp, UserId, UsirError,
 };
 
-use super::content::{content, quoted, text_to_send, unvouched};
+use super::content::{content, quoted, text_to_send, unproven, unvouched};
+use super::files::{Chosen, ToSend, locate};
 use super::mentions::{self, Target};
+use super::on_screen::Page;
 use super::timeline::{Anew, Shown, Timeline, each_unread, none_if_gone};
 use super::window::Window;
 use super::{Backend, draft};
 use crate::api::community::CommunityRole;
 use crate::api::conversation::{
-    ConversationState, Draft, GapState, HistoryStart, Mention, MentionTarget, MessageAction, MessageContent,
-    MessageSender, MessageView, MuteState, NewContent, NewMessage, NoSendReason, Quote, SendState, TimelineItem,
-    UnprovenReason, WaitReason, WindowStart,
+    ConversationState, Draft, FileRoute, GapState, HistoryStart, MemberChange, Mention, MentionTarget, MessageAction,
+    MessageContent, MessageDeletion, MessageSender, MessageView, MuteState, NoSendReason, Quote, RecalledBy, SendState,
+    TimelineItem, TimelineNote, WaitReason, WindowStart,
 };
 use crate::communities;
 use crate::core::Core;
@@ -61,6 +66,10 @@ const ASKED_AT_ONCE: usize = 4;
 
 /// How long until the server is asked again for one that it did not give.
 const ASK_AGAIN: Duration = Duration::from_secs(10);
+
+/// How many of those in a line between the messages are looked at to find one
+/// whose name is known.
+const NAMES_TRIED: usize = 10;
 
 /// Where a channel is.
 #[derive(Clone, Debug, PartialEq)]
@@ -100,15 +109,18 @@ impl Phone {
     }
 }
 
-/// A channel that the app has open.
+/// A channel of a community.
 pub(crate) struct Channel {
     core: Arc<Core>,
     place: Place,
+    /// For as long as the app shows it.
+    page: Mutex<Option<Page>>,
 }
 
 impl Channel {
-    /// The channel `key` of `community`, once it has a room.
-    pub(crate) async fn open(core: Arc<Core>, community: CommunityRef, key: String) -> Result<Self, UsirError> {
+    /// The channel `key` of `community`, once it has a room, for whoever does
+    /// something there that the app does not show.
+    pub(crate) async fn find(core: Arc<Core>, community: CommunityRef, key: String) -> Result<Self, UsirError> {
         let view = communities::known(&core, &community).await;
         let mut channels = view.map(|view| view.channels).unwrap_or_default().into_iter();
         let room = channels
@@ -116,7 +128,16 @@ impl Channel {
             .and_then(|channel| channel.room_id);
         let room = RoomId::new(room.ok_or_else(|| UsirError::not_found("no such channel"))?);
         let place = Place::new(community, key, room);
-        Ok(Self { core, place })
+        let page = Mutex::default();
+        Ok(Self { core, place, page })
+    }
+
+    /// The channel `key` of `community`, once it has a room, for the page that
+    /// shows it.
+    pub(crate) async fn open(core: Arc<Core>, community: CommunityRef, key: String) -> Result<Self, UsirError> {
+        let channel = Self::find(core, community, key).await?;
+        *lock(&channel.page) = Some(channel.core.on_screen.open(&channel.place.id));
+        Ok(channel)
     }
 
     /// The messages by what there is of the account right now.
@@ -152,7 +173,10 @@ impl Backend for Channel {
         let states = self.core.online.follow(move |present| {
             once(messages(present)).flat_map(|messages| match messages {
                 Some(messages) => messages.states(),
-                None => once(ready(state(None, Some(NoSendReason::NotInChannel), (0, 0)))).boxed(),
+                None => {
+                    let nobody = state(None, Some(NoSendReason::NotInChannel), (0, 0), &QuietRooms::default());
+                    once(ready(nobody)).boxed()
+                }
             })
         });
         changes_only(states)
@@ -172,6 +196,14 @@ impl Backend for Channel {
         draft::read(now.archive(), &self.place.id, |user| now.handle(user)).await
     }
 
+    fn close(&self) {
+        lock(&self.page).take();
+    }
+
+    fn conversation(&self) -> &ConversationId {
+        &self.place.id
+    }
+
     async fn save_draft(&self, draft: Option<Draft>) -> Result<(), UsirError> {
         let saves = |messages: Messages, _| async move {
             let account = |handle: &str| messages.account(handle);
@@ -186,13 +218,31 @@ impl Backend for Channel {
         self.core.online.with(marks).await
     }
 
-    async fn send(&self, message: NewMessage) -> Result<String, UsirError> {
+    async fn post(&self, what: ToSend, reply_to: Option<String>) -> Result<String, UsirError> {
         let sends = |messages: Messages, channels: Channels| async move {
-            let content = messages.to_send(message).await?;
-            let id = channels.send(&messages.place.room, content).await?;
-            Ok(id.to_string())
+            let Place { room, id, .. } = &messages.place;
+            let (mut content, file) = messages.to_send(what, reply_to).await?;
+            let Some(file) = file else {
+                return Ok(channels.send(room, content.into()).await?.to_string());
+            };
+            let file = file
+                .take_in(messages.media().ok_or_else(UsirError::no_session)?)
+                .await?;
+            content.extend(file.says());
+            let files = |message: &MessageId| file.belongs_to(id, message);
+            let sent = channels.send_with(room, content.into(), files).await;
+            Ok(file.settle(messages.archive(), sent).await?.to_string())
         };
         self.at_work(sends).await
+    }
+
+    async fn file_route(&self) -> Result<FileRoute, UsirError> {
+        let asks = |modules: Modules| async move {
+            let server = modules.server_info.borrow();
+            let max_bytes = server.as_ref().and_then(|server| server.limits.file_bytes);
+            Ok(FileRoute { path: None, max_bytes })
+        };
+        self.core.online.with(asks).await
     }
 
     async fn send_now(&self, message_id: String) -> Result<(), UsirError> {
@@ -220,6 +270,30 @@ impl Backend for Channel {
         };
         self.at_work(deletes).await
     }
+
+    async fn deletion(&self, message_id: String) -> Result<Option<MessageDeletion>, UsirError> {
+        let now = self.now().await?;
+        let message = now.find(&message_id).await?.ok_or_else(no_such_message)?;
+        let view = now.view(&message);
+        let by = RecalledBy::Operator;
+        let is_deleted = view.deleted_by_operator || view.content == MessageContent::Recalled { by };
+        let Some(event) = message.event_id.filter(|_| view.outgoing && is_deleted) else {
+            return Ok(None);
+        };
+        let room = self.place.room.clone();
+        let request = |server: Arc<dyn ServerApi>| async move { server.deletion(&room, &event).await };
+        Ok(self.core.ask_server(request).await?.map(Into::into))
+    }
+
+    async fn set_muted(&self, muted: bool) -> Result<(), UsirError> {
+        let space = &self.place.community.space_id;
+        self.core.online.mute_community(space, muted).await
+    }
+
+    async fn set_mention_alerts(&self, enabled: bool) -> Result<(), UsirError> {
+        let space = &self.place.community.space_id;
+        self.core.online.hear_of_mentions(space, enabled).await
+    }
 }
 
 /// The messages of a channel, by whatever there is of the account.
@@ -232,7 +306,8 @@ pub(crate) struct Messages {
     known: Arc<Known>,
     /// As of the last look.
     may: Arc<Mutex<May>>,
-    /// How far the own messages are that the server has not confirmed.
+    /// How far the own messages are that the server has not confirmed, as far
+    /// as the page has heard of it.
     outgoing: Arc<Mutex<HashMap<MessageId, OutgoingState>>>,
     quoted: Arc<Mutex<Elsewhere>>,
     phone: Phone,
@@ -245,6 +320,9 @@ enum Known {
         communities: Communities,
         engine: InUse,
         channels: Channels,
+        media: Media,
+        /// The operator of the server has suspended the account.
+        suspended: bool,
     },
     /// What the phone has kept; `None` when that cannot be read.
     Kept(Option<KeptCommunities>),
@@ -292,6 +370,8 @@ impl Messages {
             archive,
             communities,
             channels,
+            media,
+            suspended,
             ..
         } = modules;
         let engine = communities.engine().await;
@@ -300,6 +380,8 @@ impl Messages {
             communities,
             engine,
             channels,
+            media,
+            suspended,
         };
         let messages = Self::new(place, archive, user_id, known, phone);
         messages.are_on_their_way(outgoing.unwrap_or_default());
@@ -335,6 +417,20 @@ impl Messages {
         }
     }
 
+    /// What brings the files of the messages.
+    fn media(&self) -> Option<&Media> {
+        match &*self.known {
+            Known::AtWork { media, .. } => Some(media),
+            Known::Kept(_) => None,
+        }
+    }
+
+    /// Whether the operator of the server has suspended the account, which
+    /// then can still take back what it said.
+    fn is_suspended(&self) -> bool {
+        matches!(&*self.known, Known::AtWork { suspended: true, .. })
+    }
+
     /// The community as it is now, if it is in the list.
     fn community(&self) -> Option<CommunityView> {
         let space = &self.place.community.space_id;
@@ -347,10 +443,9 @@ impl Messages {
     /// Looks what the user may do now.
     fn look(&self) {
         let community = self.community();
-        let no_send = self.no_send(community.as_ref());
         let may = May {
-            send: no_send.is_none(),
-            recall: match no_send {
+            send: self.no_send(community.as_ref()).is_none(),
+            recall: match self.no_send_there(community.as_ref()) {
                 None => true,
                 Some(NoSendReason::CommunityClosing { .. }) => !community.as_ref().is_some_and(is_muted),
                 Some(_) => false,
@@ -385,7 +480,16 @@ impl Messages {
         all.into_iter().filter(is_new).cloned().map(Anew::Message).collect()
     }
 
+    /// Why the user cannot send there.
     fn no_send(&self, community: Option<&CommunityView>) -> Option<NoSendReason> {
+        match self.is_suspended() {
+            true => Some(NoSendReason::AccountReadOnly),
+            false => self.no_send_there(community),
+        }
+    }
+
+    /// The same, whether or not the account is suspended.
+    fn no_send_there(&self, community: Option<&CommunityView>) -> Option<NoSendReason> {
         match (&*self.known, community) {
             (Known::Kept(_), _) => Some(NoSendReason::AccountReadOnly),
             (Known::AtWork { .. }, Some(community)) => no_send(community, &self.place.key),
@@ -405,9 +509,10 @@ impl Messages {
     fn states(self) -> BoxStream<'static, ConversationState> {
         // From before the first look, which so misses nothing.
         let (in_archive, in_community) = (self.clone(), self.clone());
-        let counts = self.archive.changes().filter_map(move |changes| {
+        let kept = self.archive.changes().filter_map(move |changes| {
             let ours = &in_archive.place.id;
-            ready(changes.iter().any(|change| may_count_anew(change, ours)).then_some(()))
+            let is_news = |change: &ArchiveChange| may_count_anew(change, ours) || QuietRooms::are_in(change);
+            ready(changes.iter().any(is_news).then_some(()))
         });
         let views = match &*self.known {
             Known::AtWork { communities, .. } => {
@@ -417,7 +522,7 @@ impl Messages {
             }
             Known::Kept(_) => pending().into_stream().boxed(),
         };
-        let news = select(counts, views).ready_chunks(AT_ONCE).map(drop);
+        let news = select(kept, views).ready_chunks(AT_ONCE).map(drop);
         let looks = once(ready(())).chain(news);
         looks
             .then(move |()| {
@@ -428,14 +533,14 @@ impl Messages {
     }
 
     async fn state(&self) -> ConversationState {
-        let counts = loop {
-            match self.unread().await {
-                Ok(counts) => break counts,
+        let (counts, quiet) = loop {
+            match try_join(self.unread(), QuietRooms::read(&*self.archive)).await {
+                Ok(kept) => break kept,
                 Err(_) => self.phone.clock.sleep(READ_AGAIN).await,
             }
         };
         let community = self.community();
-        state(community.as_ref(), self.no_send(community.as_ref()), counts)
+        state(community.as_ref(), self.no_send(community.as_ref()), counts, &quiet)
     }
 
     /// How many messages the user has not read, and how many of them mention
@@ -554,23 +659,37 @@ impl Messages {
 
     /// How far a message of this account is.
     fn sending(&self, record: &MessageRecord) -> SendState {
-        let waits = |reason| SendState::Waiting { reason };
         if record.event_id.is_some() {
             return SendState::Sent;
         }
-        match lock(&self.outgoing).get(&record.id) {
-            Some(OutgoingState::Sending) => SendState::Sending,
-            Some(OutgoingState::Waiting) => waits(WaitReason::Network),
-            Some(OutgoingState::FromBackup) => waits(WaitReason::FromBackup),
-            Some(OutgoingState::Failed(error)) => SendState::Failed { error: error.clone() },
-            // The archive says so in a moment.
-            None if self.channels().is_ok() => SendState::Sent,
-            None => waits(WaitReason::Network),
+        let Ok(channels) = self.channels() else {
+            // The next login goes on with it.
+            return send_state(Some(OutgoingState::Waiting));
+        };
+        // As the page has heard: only of what is new after that it hears
+        // again. What it has not heard of has just come, or has gone.
+        let heard = lock(&self.outgoing).get(&record.id).cloned();
+        let state = heard.or_else(|| channels.state_of(&self.place.room, record));
+        let file = self.media().and_then(|media| media.state(&self.place.id, &record.id));
+        match (state, file) {
+            // It waited after the last attempt, but its file is on its way
+            // again, which can take a while.
+            (Some(OutgoingState::Waiting), Some(State::Leaving)) => SendState::Sending,
+            (state, _) => send_state(state),
         }
     }
 
-    /// How a message shows, but for what it quotes.
-    pub(crate) fn view(&self, record: &MessageRecord) -> MessageView {
+    /// How messages show, but for what they quote.
+    pub(crate) async fn views(&self, records: &[&MessageRecord]) -> Result<Vec<MessageView>, UsirError> {
+        let mut views: Vec<_> = records.iter().map(|record| self.view(record)).collect();
+        let contents = views.iter_mut().map(|view| &mut view.content);
+        let shown = records.iter().copied().zip(contents).collect();
+        locate(&*self.archive, self.media(), &self.place.id, shown).await?;
+        Ok(views)
+    }
+
+    /// How a message shows, but for what it quotes and where its file is.
+    fn view(&self, record: &MessageRecord) -> MessageView {
         let is_vouched = unvouched(record).is_none();
         let outgoing = is_vouched && record.sender == self.me;
         let mut content = content(record);
@@ -578,11 +697,6 @@ impl Messages {
             *mentions = self.mentions(record, text);
         }
         let sending = outgoing.then(|| self.sending(record));
-        let unproven = match record.marks().doubt {
-            _ if record.is_from_old_backup() => Some(UnprovenReason::OldBackup),
-            Some(Doubt::HandedOver) => Some(UnprovenReason::HandedOver),
-            _ => None,
-        };
         MessageView {
             message_id: record.id.to_string(),
             sender: is_vouched.then(|| self.sender(&record.sender)),
@@ -592,9 +706,37 @@ impl Messages {
             content,
             quote: None,
             mentions_me: self.mentions_me(record),
-            unproven,
+            unproven: unproven(record),
+            deleted_by_operator: record.marks().deleted_by_operator,
             sending,
             path: None,
+        }
+    }
+
+    /// A line between the messages; `None` for one that only private chats
+    /// have.
+    fn line(&self, note: archive::TimelineNote) -> Option<TimelineNote> {
+        match note {
+            archive::TimelineNote::Members {
+                users,
+                change,
+                by_operator,
+            } => {
+                let others = users.len().checked_sub(1)?;
+                let name = users.iter().take(NAMES_TRIED).find_map(|user| self.sender(user).name);
+                Some(TimelineNote::Member {
+                    name,
+                    others: u32::try_from(others).unwrap_or(u32::MAX),
+                    change: change.into(),
+                    by_operator,
+                })
+            }
+            archive::TimelineNote::Renamed { name } => Some(TimelineNote::ChannelRenamed { name }),
+            archive::TimelineNote::Encrypted => Some(TimelineNote::Encrypted),
+            archive::TimelineNote::ChatStarted
+            | archive::TimelineNote::PeerLeft
+            | archive::TimelineNote::ServerBlocked
+            | archive::TimelineNote::PeerConfirmed => None,
         }
     }
 
@@ -638,34 +780,44 @@ impl Messages {
             (MessageAction::Report, is_known && !outgoing && may.report),
         ]
         .into_iter()
+        // The others would say something to somebody.
+        .filter(|(action, _)| !self.is_suspended() || *action == MessageAction::Recall)
         .filter_map(|(action, may)| may.then_some(action))
         .collect()
     }
 
-    /// The content of a new message, as it goes out.
-    async fn to_send(&self, message: NewMessage) -> Result<Value, UsirError> {
+    /// The content of a new message as it goes out, and the file that belongs
+    /// to it, about which the content does not say anything yet.
+    async fn to_send(
+        &self,
+        what: ToSend,
+        reply_to: Option<String>,
+    ) -> Result<(Map<String, Value>, Option<Chosen>), UsirError> {
         let may = self.may();
         if !may.send {
-            return Err(not_allowed());
-        }
-        let NewContent::Text { text, mentions } = message.content else {
-            return Err(UsirError::unsupported("files are not sent yet"));
-        };
-        let (text, mentions) = text_to_send(&text, mentions)?;
-        let names_everyone = mentions.iter().any(|mention| mention.target == MentionTarget::Everyone);
-        if names_everyone && !may.delete {
-            return Err(not_allowed());
+            return Err(self.refusal());
         }
         let mut content = Map::new();
-        content.insert("msgtype".to_owned(), "m.text".into());
-        content.insert("body".to_owned(), text.into());
+        let (mentions, file) = match what {
+            ToSend::Text { text, mentions } => {
+                let (text, mentions) = text_to_send(&text, mentions)?;
+                let names_everyone = mentions.iter().any(|mention| mention.target == MentionTarget::Everyone);
+                if names_everyone && !may.delete {
+                    return Err(not_allowed());
+                }
+                content.insert("msgtype".to_owned(), "m.text".into());
+                content.insert("body".to_owned(), text.into());
+                (mentions, None)
+            }
+            ToSend::File(file) => (Vec::new(), Some(file)),
+        };
         mentions::write(&mut content, mentions, |handle| self.account(handle))?;
-        if let Some(id) = message.reply_to {
+        if let Some(id) = reply_to {
             let event = self.find(&id).await?.and_then(|message| message.event_id);
             let event = event.ok_or_else(no_such_message)?;
             content.insert(RELATES.to_owned(), json!({ "m.in_reply_to": { "event_id": event } }));
         }
-        Ok(content.into())
+        Ok((content, file))
     }
 
     /// The message `id` to be taken back in this way; `None` when it was
@@ -679,7 +831,15 @@ impl Messages {
         }
         match view.actions.contains(&way) {
             true => Ok(Some(message.id)),
-            false => Err(not_allowed()),
+            false => Err(self.refusal()),
+        }
+    }
+
+    /// What a call for something fails with that the user may not do now.
+    fn refusal(&self) -> UsirError {
+        match self.is_suspended() {
+            true => UsirError::suspended(),
+            false => not_allowed(),
         }
     }
 }
@@ -695,8 +855,12 @@ impl Timeline for Messages {
 
     async fn show(&self, record: &MessageRecord) -> Result<Option<Shown>, UsirError> {
         if record.is_note() {
-            // This version does not know any of a channel.
-            return Ok(None);
+            let (id, at_ms) = (record.id.to_string(), record.sent_at().as_millis());
+            // A later version may have written one that this one does not
+            // know.
+            let note = record.note().and_then(|note| self.line(note));
+            let item = note.map(|note| TimelineItem::Note { id, at_ms, note });
+            return Ok(item.map(|item| Shown { item, quotes: None }));
         }
         if self.is_gap(record) {
             // One before all messages stands for all that is older, which the
@@ -710,7 +874,9 @@ impl Timeline for Messages {
             let is_between = !none_if_gone(before.await)?.is_empty();
             return Ok(is_between.then_some(Shown { item, quotes: None }));
         }
-        let mut message = self.view(record);
+        let Some(mut message) = self.views(&[record]).await?.pop() else {
+            return Ok(None);
+        };
         let answered = answered(&record.content).filter(|_| message.sender.is_some());
         let mut quotes = None;
         if let Some(event) = answered {
@@ -738,12 +904,15 @@ impl Timeline for Messages {
         let content = &record.content;
         record.sender != self.me
             && unvouched(record).is_none()
-            && (mentions::names(content, &self.me) || (mentions::names_everyone(content) && self.is_from_admin(record)))
+            && (names(content, &self.me) || (names_everyone(content) && self.is_from_admin(record)))
     }
 
     fn news(&self) -> BoxStream<'static, Anew> {
         let Known::AtWork {
-            communities, channels, ..
+            communities,
+            channels,
+            media,
+            ..
         } = &*self.known
         else {
             return pending().into_stream().boxed();
@@ -770,7 +939,14 @@ impl Timeline for Messages {
             async move { messages.ask_for(event).await }
         });
         let of_quotes = of_quotes.buffer_unordered(ASKED_AT_ONCE).filter_map(ready);
-        select_all([of_community.boxed(), of_sending.boxed(), of_quotes.boxed()]).boxed()
+        let of_files = media.news(&self.place.id).map(Anew::Message);
+        let news = [
+            of_community.boxed(),
+            of_sending.boxed(),
+            of_quotes.boxed(),
+            of_files.boxed(),
+        ];
+        select_all(news).boxed()
     }
 
     async fn find(&self, message_id: &str) -> Result<Option<MessageRecord>, UsirError> {
@@ -818,6 +994,26 @@ impl From<Start> for HistoryStart {
     }
 }
 
+impl From<Deletion> for MessageDeletion {
+    fn from(deletion: Deletion) -> Self {
+        Self {
+            at_ms: deletion.at.as_millis(),
+            reason: deletion.reason.map(Into::into),
+            message: deletion.message,
+        }
+    }
+}
+
+impl From<archive::MemberChange> for MemberChange {
+    fn from(change: archive::MemberChange) -> Self {
+        match change {
+            archive::MemberChange::Invited => Self::Invited,
+            archive::MemberChange::Removed => Self::Removed,
+            archive::MemberChange::Banned => Self::Banned,
+        }
+    }
+}
+
 fn lock<T>(one: &Mutex<T>) -> MutexGuard<'_, T> {
     one.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -850,23 +1046,37 @@ fn not_allowed() -> UsirError {
 }
 
 /// How a channel of `community` is, with so many messages that the user has
-/// not read and that mention the user.
+/// not read and that mention the user, and with what they have muted.
 fn state(
     community: Option<&CommunityView>,
     no_send: Option<NoSendReason>,
     (unread, unread_mentions): (u32, u32),
+    quiet: &QuietRooms,
 ) -> ConversationState {
+    let mute = community.and_then(|community| communities::mute_of(community, quiet));
     ConversationState {
         may_mention_everyone: no_send.is_none() && community.is_some_and(manages),
         no_send,
         unread,
         unread_mentions,
-        // Nothing mutes a community yet.
-        mute: MuteState {
+        // Nobody can mute one that they are not a member of.
+        mute: mute.unwrap_or(MuteState {
             muted: false,
             mentions: None,
-        },
+        }),
         other_accounts: Vec::new(),
+    }
+}
+
+/// How the page says how far an own message is; `None` when the server has it.
+fn send_state(state: Option<OutgoingState>) -> SendState {
+    let waits = |reason| SendState::Waiting { reason };
+    match state {
+        None => SendState::Sent,
+        Some(OutgoingState::Sending) => SendState::Sending,
+        Some(OutgoingState::Waiting) => waits(WaitReason::Network),
+        Some(OutgoingState::FromBackup) => waits(WaitReason::FromBackup),
+        Some(OutgoingState::Failed(error)) => SendState::Failed { error },
     }
 }
 

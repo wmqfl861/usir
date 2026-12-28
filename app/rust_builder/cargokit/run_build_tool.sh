@@ -21,27 +21,18 @@ else
   DART="$FLUTTER_ROOT/bin/cache/dart-sdk/bin/dart"
 fi
 
-cat << EOF > "pubspec.yaml"
-name: build_tool_runner
-version: 1.0.0
-publish_to: none
-
-environment:
-  sdk: '>=3.0.0 <4.0.0'
-
-dependencies:
-  build_tool:
-    path: "$BUILD_TOOL_PKG_DIR"
-EOF
+# U社: the package is in `runner`, with a pubspec.lock. It was written here
+# before, without one, and took the newest packages that its own ones allow.
+# Only the place of build_tool is not the same on every computer.
+RUNNER_DIR="$BASEDIR/runner"
+PLACE=$(printf '%s' "$BUILD_TOOL_PKG_DIR" | sed 's/[&|\]/\\&/g')
+for file in pubspec.yaml pubspec.lock; do
+  sed -e "s|\.\./build_tool|$PLACE|" -e 's|relative: true|relative: false|' "$RUNNER_DIR/$file" > "$file"
+done
 
 mkdir -p "bin"
 
-cat << EOF > "bin/build_tool_runner.dart"
-import 'package:build_tool/build_tool.dart' as build_tool;
-void main(List<String> args) {
-  build_tool.runMain(args);
-}
-EOF
+cp "$RUNNER_DIR/bin/build_tool_runner.dart" "bin/build_tool_runner.dart"
 
 # Create alias for `shasum` if it does not exist and `sha1sum` exists
 if ! [ -x "$(command -v shasum)" ] && [ -x "$(command -v sha1sum)" ]; then
@@ -54,12 +45,12 @@ fi
 # ourselves.
 # To invalidate the cached kernel we use the hash of ls -LR of the build_tool
 # package directory. This should be good enough, as the build_tool package
-# itself is not meant to have any path dependencies.
+# itself is not meant to have any path dependencies. (U社: and of `runner`.)
 
 if [[ "$OSTYPE" == "darwin"* ]]; then
-  PACKAGE_HASH=$(ls -lTR "$BUILD_TOOL_PKG_DIR" | shasum)
+  PACKAGE_HASH=$(ls -lTR "$BUILD_TOOL_PKG_DIR" "$RUNNER_DIR" | shasum)
 else
-  PACKAGE_HASH=$(ls -lR --full-time "$BUILD_TOOL_PKG_DIR" | shasum)
+  PACKAGE_HASH=$(ls -lR --full-time "$BUILD_TOOL_PKG_DIR" "$RUNNER_DIR" | shasum)
 fi
 
 PACKAGE_HASH_FILE=".package_hash"
@@ -73,7 +64,7 @@ fi
 
 # Run pub get if needed.
 if [ ! -f "$PACKAGE_HASH_FILE" ]; then
-    "$DART" pub get --no-precompile
+    "$DART" pub get --enforce-lockfile --no-precompile
     "$DART" compile kernel bin/build_tool_runner.dart
     echo "$PACKAGE_HASH" > "$PACKAGE_HASH_FILE"
 fi
@@ -91,7 +82,7 @@ exit_code=$?
 
 # 253 means invalid snapshot version.
 if [ $exit_code == 253 ]; then
-  "$DART" pub get --no-precompile
+  "$DART" pub get --enforce-lockfile --no-precompile
   "$DART" compile kernel bin/build_tool_runner.dart
   "$DART" bin/build_tool_runner.dill "$@"
   exit_code=$?

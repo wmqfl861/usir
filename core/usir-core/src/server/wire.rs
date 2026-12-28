@@ -6,6 +6,7 @@
 
 pub(super) mod communities;
 pub(super) mod reports;
+pub(super) mod standing;
 
 use std::time::Duration;
 
@@ -121,6 +122,7 @@ impl Wire<ServerInfo> for Info {
                 joined_communities: limit("joined_communities"),
                 members: limit("members"),
                 channels: limit("channels"),
+                file_bytes: self.limits.get("max_file_bytes").and_then(Value::as_u64),
             },
             relay_available: self.relay.available,
             relay_max_file_bytes: self.relay.max_file_bytes,

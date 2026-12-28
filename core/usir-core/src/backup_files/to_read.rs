@@ -3,45 +3,45 @@
 //! What a backup file holds, for the user to read: whosever it is, and with or
 //! without an account on this phone (contracts/formats/backup.md, "只读存档").
 //!
-//! It goes into an archive like the account's, in a directory of its own in
-//! the app's cache directory. The one with the data will not do: on an iPhone
-//! the app shares it with its extensions, and the system ends an app that has
-//! a file locked in there when it puts it to sleep. The account's archive
-//! stops writing before that, and this one does not. Nor is the cache part of
-//! the phone's own backups.
+//! The messages go into an archive like the account's, in a directory of its
+//! own in the app's cache directory. The one with the data will not do: on an
+//! iPhone the app shares it with its extensions, and the system ends an app
+//! that has a file locked in there when it puts it to sleep. The account's
+//! archive stops writing before that, and this one does not. Nor is the cache
+//! part of the phone's own backups.
+//!
+//! The pictures, voice messages and files stay in the backup file, which is
+//! open for as long as somebody reads it ([`super::attached`]).
 //!
 //! The key of the archive is nowhere but in the memory of the app, so nobody
 //! else can open it, and it goes with the page that shows it. What is left of
 //! one when the app is stopped in between goes when the app starts the next
 //! time ([`clear`]).
 
-use std::fs::{self, File};
-use std::io::{self, Read as _, Seek as _, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::{mem, thread};
+use std::{fs, io, mem};
 
 use async_trait::async_trait;
-use usir_security::backup::body::{BackupReader, BackupSecrets, BackupWriter, Front};
+use tokio::runtime::Handle;
+use usir_security::backup::body::{BackupSecrets, BackupWriter, Front};
 use usir_security::backup::export::Export;
-use usir_security::backup::file::HEADER_BYTES;
 use usir_security::backup::import::{Import, Imported};
 use usir_store::{ArchiveConfig, SqlArchive};
-use usir_types::{Result, Rng, SecretAccess, SecretBytes, SecretStore, Timestamp, UserId};
+use usir_types::{Archive, Result, Rng, SecretAccess, SecretBytes, SecretStore, Timestamp, UserId};
 
-use super::{BackupFile, Progress, Stage, on_disk};
+use super::attached::WithFiles;
+use super::{BackupFile, Progress, Stage};
 use crate::disk;
 
 /// Where these archives are in the app's cache directory.
 const DIRECTORY: &str = "reading";
 
-/// How much of a file is read at once.
-const PIECE_BYTES: u64 = 1 << 20;
-
 /// An archive with what a backup file holds. It is gone when nobody has this
 /// any more.
 pub struct FileArchive {
     archive: Arc<SqlArchive>,
+    with_files: Arc<dyn Archive>,
     user_id: UserId,
     created: Timestamp,
     imported: Imported,
@@ -57,12 +57,13 @@ impl BackupFile {
     pub async fn read(
         &self,
         cache_dir: &Path,
-        rng: &dyn Rng,
+        rng: Arc<dyn Rng>,
         step: impl Fn(Progress) -> Result<()>,
     ) -> Result<FileArchive> {
         let mut passing = Passing {
             archive: None,
             directory: cache_dir.join(DIRECTORY).join(format!("{:016x}", rng.next_u64())),
+            runtime: Handle::current(),
         };
         let config = ArchiveConfig {
             dir: passing.directory.clone(),
@@ -70,24 +71,36 @@ impl BackupFile {
         };
         let archive = Arc::new(SqlArchive::open(&config, &KeepsNothing, rng).await?);
         passing.archive = Some(archive.clone());
-        let mut import = Import::to_read(BackupReader::from_file(self.unlocked.again()), archive.clone(), true);
-        let mut rest = Rest::of(self.path.clone()).await?;
-        let mut progress = Progress {
-            stage: Stage::Messages,
-            done: HEADER_BYTES as u64,
-            total: Some(rest.size),
-        };
-        loop {
-            step(progress)?;
-            let (now, piece) = rest.next().await?;
-            rest = now;
-            if piece.is_empty() || !import.push(&piece).await? {
+        let mut import = Import::to_read(self.reader(), archive.clone(), true);
+        let mut pieces = self.pieces().await?;
+        step(pieces.progress(Stage::Messages))?;
+        while let Some(piece) = pieces.next().await? {
+            if !import.push(&piece).await? {
                 break;
             }
-            progress.done += piece.len() as u64;
+            step(pieces.progress(Stage::Messages))?;
         }
-        let imported = import.end().await?;
+        let mut imported = import.end().await?;
+        let messages = pieces.progress(Stage::Messages);
+        let found = self.find_files(|done| {
+            // The way there goes past the messages once more.
+            if done > messages.done {
+                step(Progress {
+                    stage: Stage::Files,
+                    done,
+                    ..messages
+                })
+            } else {
+                step(messages)
+            }
+        });
+        let found = found.await?;
+        imported.files = found.files;
+        imported.left_out += found.left_out;
+        imported.needs_update |= found.needs_update;
+        imported.damaged |= found.damaged;
         Ok(FileArchive {
+            with_files: Arc::new(WithFiles::new(Arc::clone(&archive), found.index)),
             archive,
             user_id: self.front.user_id.clone(),
             created: self.front.created,
@@ -98,9 +111,16 @@ impl BackupFile {
 }
 
 impl FileArchive {
-    /// The archive. Whoever keeps it keeps this as well.
+    /// The archive, without the files of the messages. Whoever keeps it keeps
+    /// this as well.
     pub fn archive(&self) -> &Arc<SqlArchive> {
         &self.archive
+    }
+
+    /// The same with the files of the messages, which are read from the backup
+    /// file. That stays open meanwhile, whatever becomes of its name.
+    pub fn with_files(&self) -> &Arc<dyn Archive> {
+        &self.with_files
     }
 
     /// Whose messages they are, as the file says.
@@ -126,7 +146,7 @@ impl FileArchive {
 
     /// What comes after that in the other file.
     pub fn export(&self, writer: BackupWriter) -> Export {
-        Export::again(writer, self.archive.clone())
+        Export::again(writer, Arc::clone(&self.with_files))
     }
 }
 
@@ -141,49 +161,22 @@ pub async fn clear(cache_dir: &Path) -> Result<()> {
     disk::blocking("remove the archives of files", clear).await
 }
 
-/// The file after its header.
-struct Rest {
-    file: File,
-    /// Of the whole file.
-    size: u64,
-}
-
-impl Rest {
-    async fn of(path: PathBuf) -> Result<Self> {
-        on_disk("open a backup file", move || {
-            let mut file = File::open(path)?;
-            let size = file.metadata()?.len();
-            file.seek(SeekFrom::Start(HEADER_BYTES as u64))?;
-            Ok(Self { file, size })
-        })
-        .await
-    }
-
-    /// The next piece of it; empty at the end.
-    async fn next(mut self) -> Result<(Self, Vec<u8>)> {
-        on_disk("read a backup file", move || {
-            let mut piece = Vec::new();
-            (&mut self.file).take(PIECE_BYTES).read_to_end(&mut piece)?;
-            Ok((self, piece))
-        })
-        .await
-    }
-}
-
 /// An archive that goes with this, once it is there, and the directory that it
 /// is in.
 struct Passing {
     archive: Option<Arc<SqlArchive>>,
     directory: PathBuf,
+    runtime: Handle,
 }
 
 impl Drop for Passing {
     fn drop(&mut self) {
         let (archive, directory) = (self.archive.take(), mem::take(&mut self.directory));
         // Closing it and removing it can take a moment each, and whoever drops
-        // this may be drawing the app. What stays goes with the next start.
-        let remover = thread::Builder::new().name("remove-archive".to_owned());
-        let _ = remover.spawn(move || {
+        // this may be drawing the app. The runtime ends after that: a program
+        // that ends while SQLCipher closes a database crashes. What stays goes
+        // with the next start.
+        self.runtime.spawn_blocking(move || {
             drop(archive);
             fs::remove_dir_all(directory)
         });

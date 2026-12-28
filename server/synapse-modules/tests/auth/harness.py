@@ -26,6 +26,7 @@ from tests.auth.oidc_provider import FakeProvider, JwksSender
 from usir_synapse import UsirModule
 from usir_synapse.auth import oidc
 from usir_synapse.auth.identities import normalize_email
+from usir_synapse.auth.invites import InviteCode
 from usir_synapse.auth.mail import DeliveryFailedError, Mail
 from usir_synapse.auth.pow import PowParams, solve
 from usir_synapse.auth.service import AuthService
@@ -87,16 +88,27 @@ def fake_providers() -> dict[str, FakeProvider]:
 
 @dataclass
 class RecordingMailer:
-    """Keeps the emails instead of sending them; ``fail`` makes the next sends fail."""
+    """Keeps the emails instead of sending them; ``fail`` makes the next sends and checks fail,
+    ``how`` says in which way."""
 
     sent: list[Mail] = field(default_factory=list)
     fail: int = 0
+    how: DeliveryFailedError = field(default_factory=DeliveryFailedError)
+    #: How often it was asked whether the mail server lets this server log in.
+    checks: int = 0
 
     async def send(self, mail: Mail) -> None:
+        self._fail()
+        self.sent.append(mail)
+
+    async def check(self) -> None:
+        self.checks += 1
+        self._fail()
+
+    def _fail(self) -> None:
         if self.fail:
             self.fail -= 1
-            raise DeliveryFailedError()
-        self.sent.append(mail)
+            raise self.how
 
     def to(self, address: str) -> list[Mail]:
         """The emails sent to ``address``, written in any form."""
@@ -114,15 +126,17 @@ class RecordingMailer:
 
 @dataclass
 class RecordingSms:
-    """Keeps the SMS instead of sending them; ``fail`` makes the next sends fail."""
+    """Keeps the SMS instead of sending them; ``fail`` makes the next sends fail, ``how`` says
+    in which way."""
 
     sent: list[Sms] = field(default_factory=list)
     fail: int = 0
+    how: DeliveryFailedError = field(default_factory=DeliveryFailedError)
 
     async def send(self, sms: Sms) -> None:
         if self.fail:
             self.fail -= 1
-            raise DeliveryFailedError()
+            raise self.how
         self.sent.append(sms)
 
     def to(self, number: str) -> list[Sms]:
@@ -257,6 +271,12 @@ class Server:
             answer["errcode"] = errcode(e)
             return e.code, answer, request
         return status, answer, request
+
+    def invite(self, **limits: int | None) -> InviteCode:
+        """An invite code that can be used, as the operators issue them."""
+        invite = self.auth.invites.new(**limits)
+        resolve(self.auth.invites.add(invite))
+        return invite
 
     def admin_login(self, actor: str = "ak") -> str:
         """A session cookie value, from a fresh login link."""

@@ -4,7 +4,7 @@
 //! good one ([`DeviceIdentity::whose_mnemonic`],
 //! [`DeviceIdentity::whose_backup`]).
 
-use super::KeyInBackup::{Current, Earlier, Other};
+use super::KeyInBackup::{Current, Earlier, Next, Other};
 use super::*;
 use crate::backup::body::Front;
 use crate::backup::codes as backup_codes;
@@ -62,8 +62,44 @@ fn a_backup_is_good_while_it_has_the_present_key() {
     });
 }
 
-/// A phone that nobody can read any key on, and that never signed a
-/// declaration either: the one on the server was good when the account came.
+/// The backup of a new key is a good one as well, from the moment that the key
+/// waits: the user keeps both until it is in place.
+#[test]
+fn a_backup_of_the_next_key_is_good_as_well() {
+    let harness = RealIdentityHarness::new();
+    let setup = Setup::new(&harness);
+    block_on(async {
+        let alice = setup.key_account(1630).await;
+        let identity = &alice.identity;
+        let kept = |key: &StoredKey| Kept {
+            words: key.words().unwrap().join(" "),
+            file: key.key_file(harness.clock.now()),
+        };
+        let present = Kept::of(&harness, identity).await;
+        let dropped = identity.prepare_replacement(MnemonicLanguage::English).await;
+        let dropped = kept(&dropped.unwrap());
+        assert_eq!(dropped.is_whose(identity).await, Ok(Next));
+        identity.discard_next_key().await.unwrap();
+        assert_eq!(dropped.is_whose(identity).await, Ok(Other));
+
+        let next = identity.prepare_replacement(MnemonicLanguage::English).await.unwrap();
+        let (key, next) = (next.public_key(), kept(&next));
+        let look = async |state: &str| {
+            assert_eq!(present.is_whose(identity).await, Ok(Current), "{state}");
+            assert_eq!(next.is_whose(identity).await, Ok(Next), "{state}");
+            assert_eq!(dropped.is_whose(identity).await, Ok(Other), "{state}");
+        };
+        look("it waits").await;
+        harness.set_phone_locked(identity, true);
+        look("the phone is locked").await;
+        harness.set_phone_locked(identity, false);
+        identity.next_key_is_backed_up(&key).await.unwrap();
+        look("the user has shown a backup").await;
+    });
+}
+
+/// A phone that nobody can read any key on, before it ever looked at the
+/// account's declaration: it was offline since the account came.
 #[test]
 fn a_phone_that_knows_no_key_asks_the_server() {
     let harness = RealIdentityHarness::new();
@@ -77,9 +113,6 @@ fn a_phone_that_knows_no_key_asks_the_server() {
         let new = setup.phone(1612);
         new.log_in(&setup.server, &alice.user_id()).await;
         new.identity.restore_from_backup(&second.file).await.unwrap();
-        setup.recover_from(&alice, &new).await;
-        new.client.sync_once(Duration::ZERO).await.unwrap();
-        assert_eq!(new.identity.set_up().await, Ok(SetUp::Ready));
         assert_eq!(new.identity.last_signed().await, Ok(None));
 
         harness.make_key_identity_unreadable(&new.identity, false).await;

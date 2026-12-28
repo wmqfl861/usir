@@ -21,7 +21,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use futures::future::{Either, select};
 use tokio::sync::Notify;
-use usir_types::transport::MAX_FRAME_LEN;
+use usir_types::transport::{FILE_WINDOW, MAX_FRAME_LEN};
 use usir_types::{Clock, ConnectionKind, Result, Rng, Timestamp, Transport, UsirError};
 
 /// How the link between the two ends behaves.
@@ -44,7 +44,7 @@ impl Default for LinkConditions {
     }
 }
 
-/// Counters of one direction of the link.
+/// Counters of one direction of the link, for both channels together.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct LinkStats {
     /// Frames accepted by `send`.
@@ -57,7 +57,8 @@ pub struct LinkStats {
 
 /// Creates two connected ends and the test's handle on the link between
 /// them. Delays run on `clock` (use `ManualClock`); losses draw from `rng`
-/// (use `SeededRng` to replay them).
+/// (use `SeededRng` to replay them). Each end has a channel for files, and
+/// panics when more than [`FILE_WINDOW`] frames wait there.
 pub fn loopback_pair(clock: Arc<dyn Clock>, rng: Arc<dyn Rng>) -> (LoopbackTransport, LoopbackTransport, LoopbackLink) {
     let shared = Arc::new(Shared {
         state: Mutex::new(State {
@@ -65,30 +66,36 @@ pub fn loopback_pair(clock: Arc<dyn Clock>, rng: Arc<dyn Rng>) -> (LoopbackTrans
             conditions: LinkConditions::default(),
             kind: ConnectionKind::Direct,
             max_frame_len: MAX_FRAME_LEN,
-            queues: [VecDeque::new(), VecDeque::new()],
+            queues: Default::default(),
             stats: [LinkStats::default(); 2],
         }),
-        notify: [Notify::new(), Notify::new()],
+        notify: Default::default(),
         clock,
         rng,
     });
-    (
-        LoopbackTransport {
+    let end = |side| {
+        let of = |channel, files| LoopbackTransport {
             shared: shared.clone(),
-            side: 0,
-        },
-        LoopbackTransport {
-            shared: shared.clone(),
-            side: 1,
-        },
-        LoopbackLink { shared },
-    )
+            side,
+            channel,
+            files,
+        };
+        of(MESSAGES, Some(Arc::new(of(FILES, None))))
+    };
+    (end(0), end(1), LoopbackLink { shared: shared.clone() })
 }
+
+/// The channels of a link.
+const MESSAGES: usize = 0;
+const FILES: usize = 1;
+
+/// Frames, with the time they arrive.
+type Queue = VecDeque<(Timestamp, Vec<u8>)>;
 
 struct Shared {
     state: Mutex<State>,
-    /// Wakes the receiver of each side.
-    notify: [Notify; 2],
+    /// Wakes the receiver of each side, by channel.
+    notify: [[Notify; 2]; 2],
     clock: Arc<dyn Clock>,
     rng: Arc<dyn Rng>,
 }
@@ -98,8 +105,8 @@ struct State {
     conditions: LinkConditions,
     kind: ConnectionKind,
     max_frame_len: usize,
-    /// Frames on the way to each side, with the time they arrive.
-    queues: [VecDeque<(Timestamp, Vec<u8>)>; 2],
+    /// Frames on the way to each side, by channel.
+    queues: [[Queue; 2]; 2],
     /// Counters by sending side.
     stats: [LinkStats; 2],
 }
@@ -113,14 +120,14 @@ impl Shared {
         {
             let mut state = self.lock();
             state.open = false;
-            for side in 0..2 {
+            for (channel, side) in [(MESSAGES, 0), (MESSAGES, 1), (FILES, 0), (FILES, 1)] {
                 // Frames in the queue of a side were sent by the other side.
-                let lost = state.queues[side].len() as u64;
+                let lost = state.queues[channel][side].len() as u64;
                 state.stats[1 - side].dropped_on_close += lost;
-                state.queues[side].clear();
+                state.queues[channel][side].clear();
             }
         }
-        for notify in &self.notify {
+        for notify in self.notify.iter().flatten() {
             notify.notify_waiters();
         }
     }
@@ -171,10 +178,9 @@ impl LoopbackLink {
         self.shared.close();
     }
 
-    /// Frames sent but not yet received, both directions.
+    /// Frames sent but not yet received, both directions and channels.
     pub fn in_flight(&self) -> usize {
-        let state = self.shared.lock();
-        state.queues[0].len() + state.queues[1].len()
+        self.shared.lock().queues.iter().flatten().map(VecDeque::len).sum()
     }
 
     /// The counters of frames sent by end `side` (0 or 1, in the order
@@ -184,10 +190,12 @@ impl LoopbackLink {
     }
 }
 
-/// One end of a [`loopback_pair`].
+/// One end of a [`loopback_pair`], or the channel for files beside it.
 pub struct LoopbackTransport {
     shared: Arc<Shared>,
     side: usize,
+    channel: usize,
+    files: Option<Arc<LoopbackTransport>>,
 }
 
 #[async_trait]
@@ -211,16 +219,22 @@ impl Transport for LoopbackTransport {
             return Ok(());
         }
         let due = self.shared.clock.now().saturating_add(state.conditions.delay);
-        state.queues[1 - self.side].push_back((due, frame));
+        let queue = &mut state.queues[self.channel][1 - self.side];
+        queue.push_back((due, frame));
+        let waiting = queue.len();
+        assert!(
+            self.channel != FILES || waiting <= FILE_WINDOW,
+            "{waiting} frames wait on the channel for files"
+        );
         drop(state);
-        self.shared.notify[1 - self.side].notify_waiters();
+        self.shared.notify[self.channel][1 - self.side].notify_waiters();
         Ok(())
     }
 
     async fn recv(&self) -> Result<Option<Vec<u8>>> {
         loop {
             // Register for wake-ups before looking, so none is missed.
-            let mut notified = pin!(self.shared.notify[self.side].notified());
+            let mut notified = pin!(self.shared.notify[self.channel][self.side].notified());
             notified.as_mut().enable();
             let wait = {
                 let mut state = self.shared.lock();
@@ -228,9 +242,10 @@ impl Transport for LoopbackTransport {
                     return Ok(None);
                 }
                 let now = self.shared.clock.now();
-                match state.queues[self.side].front() {
+                let queue = &mut state.queues[self.channel][self.side];
+                match queue.front() {
                     Some((due, _)) if *due <= now => {
-                        return Ok(state.queues[self.side].pop_front().map(|(_, frame)| frame));
+                        return Ok(queue.pop_front().map(|(_, frame)| frame));
                     }
                     Some((due, _)) => Some(due.saturating_duration_since(now)),
                     None => None,
@@ -262,6 +277,11 @@ impl Transport for LoopbackTransport {
 
     fn max_frame_len(&self) -> usize {
         self.shared.lock().max_frame_len
+    }
+
+    fn files(&self) -> Option<Arc<dyn Transport>> {
+        let files = self.files.clone()?;
+        Some(files)
     }
 }
 
@@ -371,6 +391,51 @@ mod tests {
         assert!(b.send(vec![0; 5]).await.is_err());
         assert_eq!(link.stats(0).sent, 1, "refused frames are not counted");
         assert!(link.is_open());
+    }
+
+    #[tokio::test]
+    async fn what_waits_on_the_channel_for_files_holds_up_nothing() {
+        let (a, b, link, clock) = pair();
+        let (a_files, b_files) = (a.files().unwrap(), b.files().unwrap());
+        assert!(a_files.files().is_none());
+        a_files.send(b"file".to_vec()).await.unwrap();
+        a.send(b"message".to_vec()).await.unwrap();
+        assert_eq!(b.recv().await.unwrap(), Some(b"message".to_vec()));
+        assert_eq!(link.in_flight(), 1);
+        assert!(b.recv().now_or_never().is_none());
+        assert_eq!(b_files.recv().await.unwrap(), Some(b"file".to_vec()));
+
+        // The conditions are those of the link.
+        link.set_conditions(LinkConditions {
+            delay: Duration::from_secs(1),
+            loss: 0.0,
+        });
+        b_files.send(b"back".to_vec()).await.unwrap();
+        assert!(a_files.recv().now_or_never().is_none());
+        clock.advance(Duration::from_secs(1));
+        assert_eq!(a_files.recv().await.unwrap(), Some(b"back".to_vec()));
+        assert_eq!((link.stats(0).sent, link.stats(1).sent), (2, 1));
+    }
+
+    #[tokio::test]
+    async fn the_two_channels_close_together() {
+        let (a, b, _, _) = pair();
+        let files = a.files().unwrap();
+        files.send(vec![1]).await.unwrap();
+        files.close().await;
+        assert!(!a.is_open() && !b.is_open());
+        assert_eq!(b.recv().await.unwrap(), None);
+        assert_eq!(b.files().unwrap().recv().await.unwrap(), None);
+    }
+
+    #[tokio::test]
+    #[should_panic(expected = "wait on the channel for files")]
+    async fn no_more_than_the_window_waits_on_the_channel_for_files() {
+        let (a, _b, _, _) = pair();
+        let files = a.files().unwrap();
+        for _ in 0..=FILE_WINDOW {
+            files.send(vec![0]).await.unwrap();
+        }
     }
 
     #[tokio::test]

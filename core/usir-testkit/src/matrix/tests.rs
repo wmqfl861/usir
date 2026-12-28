@@ -237,9 +237,45 @@ fn senders_are_named_late() {
     assert_eq!(block_on(bob.matrix.event(&room, &sent)), Ok(now));
 }
 
+/// The server of an account does not answer the one here, which has the keys
+/// all the same of whoever is in a room with one of its own accounts
+/// (`FakeMatrix::set_server_answers`).
+#[test]
+fn a_server_that_does_not_answer_can_be_played() {
+    block_on(async {
+        let harness = FakeMatrixHarness::new();
+        let [alice, bob] = [harness.new_account().await, harness.new_account().await];
+        for account in [&alice, &bob] {
+            account.crypto.bootstrap_cross_signing().await.unwrap();
+        }
+        let theirs = bob.crypto.own_cross_signing().await.unwrap().master_key;
+        assert!(theirs.is_some());
+        let looks = async || {
+            let fetched = alice.crypto.fetch_peer_cross_signing(&bob.user_id).await;
+            let devices = alice.matrix.devices(&bob.user_id).await.map(|devices| devices.len());
+            (fetched.map(|identity| identity.master_key), devices)
+        };
+        let server = harness.server();
+        server.set_server_answers(&bob.user_id, false);
+        let (fetched, devices) = looks().await;
+        for refused in [fetched.map(drop), devices.map(drop)] {
+            assert_eq!(refused.unwrap_err().code, matrix_codes::OTHER_SERVER_UNREACHABLE);
+        }
+
+        let room = alice.matrix.create_room(CreateRoom::default()).await.unwrap();
+        server.force_join(&room, &bob.user_id).unwrap();
+        assert_eq!(looks().await, (Ok(theirs.clone()), Ok(1)));
+        bob.matrix.leave(&room).await.unwrap();
+        assert!(looks().await.0.is_err());
+        server.set_server_answers(&bob.user_id, true);
+        assert_eq!(looks().await, (Ok(theirs), Ok(1)));
+    });
+}
+
 /// Nobody hears that the hidden member is there until a device asks for the
-/// whole list, as it does before a message, and then they read along. The
-/// device has them from then on, also when a later list leaves them out.
+/// whole list, as it does before a message or for whoever wants to know who
+/// has left, and then they read along. The device has them from then on, also
+/// when a later list leaves them out.
 #[test]
 fn hidden_members_come_with_the_whole_list() {
     let harness = FakeMatrixHarness::new();
@@ -258,11 +294,8 @@ fn hidden_members_come_with_the_whole_list() {
 
     let named = |events: Vec<RoomEvent>| events.into_iter().filter_map(|event| event.state_key);
     let has = |account: &TestAccount| {
-        let events = block_on(account.matrix.state_events(&room, "m.room.member")).unwrap();
-        let listed = block_on(account.matrix.members(&room)).unwrap().into_iter();
-        let listed: Vec<_> = listed.map(|member| member.user_id.to_string()).collect();
-        assert_eq!(named(events).collect::<BTreeSet<_>>(), listed.iter().cloned().collect());
-        listed.contains(&mallory.user_id.to_string())
+        let listed = block_on(account.matrix.members(&room)).unwrap();
+        listed.iter().any(|member| member.user_id == mallory.user_id)
     };
     let shown = sync(&alice).into_iter().filter_map(|item| match item {
         SyncItem::State(event) | SyncItem::Timeline(event) => event.state_key,
@@ -296,6 +329,9 @@ fn hidden_members_come_with_the_whole_list() {
     sync(&alice);
     assert!(has(&alice) && !has(&bob));
     assert_eq!(read(&send(&alice, &room, "for bob again")), "for bob again");
+    let events = block_on(alice.matrix.state_events(&room, "m.room.member")).unwrap();
+    let everybody = [&alice, &bob, &carol, &dave, &mallory].map(|account| account.user_id.to_string());
+    assert_eq!(named(events).collect::<BTreeSet<_>>(), everybody.into());
 }
 
 /// A device that does not hear that a member went still has them until it asks
@@ -535,7 +571,7 @@ fn sessions_and_errors() {
     assert_eq!(block_on(stranger.join(&room)).unwrap_err().kind, ErrorKind::Forbidden);
     assert_eq!(
         block_on(stranger.state(&room, "m.room.create", "")).unwrap_err().kind,
-        ErrorKind::Forbidden
+        ErrorKind::NotFound
     );
     let missing = RoomId::new("!missing:fake.usir.test");
     assert_eq!(
@@ -954,5 +990,315 @@ fn deleted_rooms_and_refused_gaps_can_be_played() {
         );
         let later = gap().await.expect("messages are missing");
         assert_eq!(bob.fill_gap(kept, &later, 100).await.unwrap().events.len(), 5);
+    });
+}
+
+/// The server of an account that loses a room refuses what the account does
+/// there and says nothing about it, while everybody else goes on as if the
+/// account were in there; joining by way of another server brings the room
+/// back with what was missed (`FakeMatrix::lose_room`).
+#[test]
+fn a_server_that_lost_a_room_can_be_played() {
+    let clock = Arc::new(ManualClock::default());
+    let server = FakeMatrix::with_clock("fake.usir.test", clock.clone());
+    block_on(async {
+        let alice = server.logged_in_client("alice").await;
+        let bob = server.logged_in_client("bob").await;
+        let me = UserId::new("@bob:fake.usir.test");
+        let sync = async || bob.sync_once(Duration::ZERO).await.unwrap();
+        let request = CreateRoom {
+            encrypted: false,
+            invite: vec![me.clone()],
+            ..Default::default()
+        };
+        let room = alice.create_room(request).await.unwrap();
+        for client in [&alice, &bob] {
+            client.set_key_rule(&room, KeyRule::Unencrypted).await.unwrap();
+        }
+        bob.join(&room).await.unwrap();
+        bob.set_room_account_data(&room, "org.usir.test", json!({ "kept": true }))
+            .await
+            .unwrap();
+        sync().await;
+        assert_eq!(sync().await, [], "compared, and all is there");
+        let write = async |client: &FakeMatrixClient, body: &str| {
+            let content = json!({ "body": body });
+            client.send_message(&room, "m.room.message", content).await
+        };
+        let seen = write(&alice, "seen").await.unwrap();
+        sync().await;
+        let own_join = async || {
+            let members = bob.state_events(&room, "m.room.member").await.unwrap();
+            let own = members
+                .into_iter()
+                .find(|event| event.state_key.as_deref() == Some(me.as_str()));
+            own.map(|event| event.event_id)
+        };
+        let joined = own_join().await.expect("a sync brought it");
+        // For that the device asked for the whole list of the members.
+        let list_came = [SyncItem::Members { room_id: room.clone() }];
+        assert_eq!(sync().await, list_came);
+        let membership = async |client: &FakeMatrixClient| {
+            let content = client.state(&room, "m.room.member", me.as_str()).await.unwrap();
+            content.unwrap()["membership"].as_str().unwrap().to_owned()
+        };
+
+        server.lose_room(&room, &me).unwrap();
+        let missed = write(&alice, "missed").await.unwrap();
+        assert_eq!(sync().await, [], "no sync says a word");
+        assert_eq!(write(&bob, "refused").await.unwrap_err().kind, ErrorKind::Forbidden);
+        for event in [&joined, &seen] {
+            assert_eq!(bob.event(&room, event).await.unwrap_err().kind, ErrorKind::NotFound);
+        }
+        assert_eq!(bob.room_account_data(&room, "org.usir.test").await.unwrap(), None);
+        let renamed = bob.set_own_room_profile(&room, &RoomProfile::default()).await;
+        assert_eq!(renamed.unwrap_err().kind, ErrorKind::NotFound);
+        let kicked = bob.kick(&room, &UserId::new("@alice:fake.usir.test"), None).await;
+        assert_eq!(kicked.unwrap_err().kind, ErrorKind::InvalidInput);
+        for refused in [bob.join(&room).await, bob.join_via(&room, &[]).await] {
+            assert_eq!(refused.unwrap_err().kind, ErrorKind::NotFound, "nobody says who has it");
+        }
+        assert_eq!(membership(&bob).await, "join", "what the device kept");
+        assert_eq!(own_join().await, Some(joined.clone()));
+
+        clock.advance(Duration::from_secs(60 * 60));
+        assert_eq!(sync().await, [], "the first sync after an hour does not compare");
+        let gone = SyncItem::Gone { room_id: room.clone() };
+        assert_eq!(sync().await, [gone]);
+        assert_eq!(sync().await, []);
+        assert_eq!(write(&bob, "refused").await.unwrap_err().kind, ErrorKind::Forbidden);
+        bob.leave(&room).await.unwrap();
+        assert_eq!(membership(&alice).await, "join", "the others hear of nothing");
+
+        bob.join_via(&room, &["elsewhere.test".to_owned()]).await.unwrap();
+        let back = sync().await;
+        let gap = back.iter().find_map(|item| match item {
+            SyncItem::Gap { gap, .. } => Some(gap),
+            _ => None,
+        });
+        let before = bob
+            .fill_gap(&room, gap.expect("a room that is new"), 100)
+            .await
+            .unwrap();
+        let messages = before
+            .events
+            .iter()
+            .filter(|event| event.event_type == "m.room.message");
+        let messages: Vec<&EventId> = messages.map(|event| &event.event_id).collect();
+        assert_eq!(messages, [&seen, &missed]);
+        assert_ne!(own_join().await, Some(joined), "a join of its own");
+        assert_eq!(sync().await, list_came);
+        write(&bob, "back").await.unwrap();
+    });
+}
+
+/// A message does not get to the server, the server refuses it, or takes it and
+/// its answer does not come back. For a day the server knows the last one again
+/// by its ID.
+#[test]
+fn messages_can_get_lost_on_their_way() {
+    let clock = Arc::new(ManualClock::default());
+    let server = FakeMatrix::with_clock("fake.usir.test", clock.clone());
+    block_on(async {
+        let alice = server.logged_in_client("alice").await;
+        let plain = CreateRoom {
+            encrypted: false,
+            ..CreateRoom::default()
+        };
+        let room = alice.create_room(plain).await.unwrap();
+        alice.set_key_rule(&room, KeyRule::Unencrypted).await.unwrap();
+        let send = async || {
+            let id = MessageId::new("m1");
+            let content = json!({ "msgtype": "m.text", "body": "hello" });
+            let sent = alice.send_message_as(&room, &id, "m.room.message", content).await?;
+            assert_eq!(sent.room_key, None);
+            Ok(sent.event_id)
+        };
+        let taken = async || {
+            let whole = TimelineGap::whole_timeline();
+            let events = alice.fill_gap(&room, &whole, 100).await.unwrap().events;
+            let messages = events.into_iter().filter(|event| event.event_type == "m.room.message");
+            messages.map(|message| message.event_id).collect::<Vec<_>>()
+        };
+        let failed = |error: UsirError| (error.kind, error.code);
+
+        server.set_reachable(false);
+        let not_sent = (ErrorKind::Network, matrix_codes::NOT_SENT.to_owned());
+        assert_eq!(failed(send().await.unwrap_err()), not_sent);
+        server.set_reachable(true);
+        let busy = UsirError::new(ErrorKind::Unavailable, "M_UNKNOWN", "busy");
+        server.refuse_messages(Some(busy.clone()));
+        assert_eq!(send().await, Err(busy.clone()));
+        server.refuse_messages(None);
+        assert_eq!(taken().await, []);
+
+        server.lose_answers_to_messages(true);
+        let no_answer = (ErrorKind::Network, codes::NETWORK.to_owned());
+        assert_eq!(failed(send().await.unwrap_err()), no_answer);
+        let sent = taken().await;
+        assert_eq!(sent.len(), 1);
+        let deleted = alice.redact(&room, &sent[0]).await;
+        assert_eq!(failed(deleted.unwrap_err()), no_answer);
+        assert_eq!(taken().await, []);
+        server.lose_answers_to_messages(false);
+        server.refuse_messages(Some(busy.clone()));
+        assert_eq!(alice.redact(&room, &sent[0]).await, Err(busy));
+        server.refuse_messages(None);
+
+        clock.advance(MESSAGE_IDS_KEPT - Duration::from_secs(1));
+        assert_eq!(send().await.as_ref(), Ok(&sent[0]));
+        clock.advance(Duration::from_secs(1));
+        assert_ne!(send().await.unwrap(), sent[0]);
+    });
+}
+
+/// The sync that brings a lost room back names only those who write there. What
+/// the device had of the others may be over.
+#[test]
+fn who_left_a_lost_room_is_not_taken_for_a_member() {
+    let server = FakeMatrix::with_clock("fake.usir.test", Arc::new(ManualClock::default()));
+    block_on(async {
+        let alice = server.logged_in_client("alice").await;
+        let bob = server.logged_in_client("bob").await;
+        let carol = server.logged_in_client("carol").await;
+        let [me, of_carol] = ["bob", "carol"].map(|name| UserId::new(format!("@{name}:fake.usir.test")));
+        let room = alice.create_room(CreateRoom::default()).await.unwrap();
+        for user in [&me, &of_carol] {
+            server.force_join(&room, user).unwrap();
+        }
+        let sync = async || bob.sync_once(Duration::ZERO).await.unwrap();
+        let is_there = async || {
+            let mut members = bob.state_events(&room, "m.room.member").await.unwrap().into_iter();
+            let carol = members.find(|event| event.state_key.as_deref() == Some(of_carol.as_str()));
+            carol.expect("the device has the whole list").content["membership"] == "join"
+        };
+        sync().await;
+        assert!(is_there().await);
+
+        server.lose_room(&room, &me).unwrap();
+        carol.leave(&room).await.unwrap();
+        bob.join_via(&room, &["elsewhere.test".to_owned()]).await.unwrap();
+        sync().await;
+        assert!(!is_there().await);
+    });
+}
+
+/// By way of another server, a room that is gone everywhere looks like servers
+/// that do not answer (`FakeMatrix::delete_room`).
+#[test]
+fn nobody_finds_a_deleted_room_elsewhere() {
+    let server = FakeMatrix::with_clock("fake.usir.test", Arc::new(ManualClock::default()));
+    block_on(async {
+        let alice = server.logged_in_client("alice").await;
+        let bob = server.logged_in_client("bob").await;
+        let room = alice.create_room(CreateRoom::default()).await.unwrap();
+        server.delete_room(&room).unwrap();
+        for (via, kind) in [
+            (vec![], ErrorKind::NotFound),
+            (vec!["fake.usir.test".to_owned()], ErrorKind::NotFound),
+            (vec!["elsewhere.test".to_owned()], ErrorKind::Unavailable),
+        ] {
+            assert_eq!(bob.join_via(&room, &via).await.unwrap_err().kind, kind, "{via:?}");
+            assert_eq!(bob.knock(&room, &via, None).await.unwrap_err().kind, kind, "{via:?}");
+        }
+    });
+}
+
+/// What the server refuses an account that its operator suspended
+/// (`FakeMatrix::set_suspended`), and what it still does for it.
+#[test]
+fn a_suspended_account_reads_and_leaves() {
+    let (harness, alice, bob, room) = room_with_two();
+    let hello = || json!({ "body": "hello" });
+    let send = |from: &TestAccount| block_on(from.matrix.send_message(&room, "m.room.message", hello()));
+    let (own, theirs) = (send(&alice).unwrap(), send(&bob).unwrap());
+    harness.server().set_suspended(&alice.user_id, true);
+
+    let created = block_on(alice.matrix.create_room(CreateRoom::default())).map(drop);
+    let state = StateEvent::new("m.room.name", json!({ "name": "a" }));
+    let elsewhere = block_on(bob.matrix.create_room(CreateRoom {
+        invite: vec![alice.user_id.clone()],
+        ..Default::default()
+    }))
+    .unwrap();
+    let stranger = UserId::new("@stranger:fake.usir.test");
+    let refused = [
+        created,
+        send(&alice).map(drop),
+        block_on(alice.matrix.send_state(&room, state)).map(drop),
+        block_on(alice.matrix.redact(&room, &theirs)),
+        block_on(alice.matrix.join(&elsewhere)),
+        block_on(alice.matrix.join_via(&elsewhere, &[])),
+        block_on(alice.matrix.knock(&elsewhere, &[], None)),
+        block_on(alice.matrix.invite(&room, &stranger)),
+        block_on(alice.matrix.kick(&room, &bob.user_id, None)),
+        block_on(alice.matrix.ban(&room, &bob.user_id, None)),
+        block_on(alice.matrix.unban(&room, &bob.user_id, None)),
+        block_on(alice.matrix.set_global_name(Some("a"))),
+        block_on(alice.matrix.set_global_avatar(None)),
+        block_on(alice.matrix.set_profile_field("org.usir.test", Some(json!("a")))),
+        block_on(alice.matrix.nudge(&room)),
+    ];
+    for (index, refused) in refused.into_iter().enumerate() {
+        let refused = refused.expect_err("a refusal");
+        assert!(
+            refused.is_suspended() && refused.kind == ErrorKind::Forbidden,
+            "{index}: {refused}"
+        );
+    }
+
+    // It reads, takes back what it said, writes to devices, and leaves.
+    let said = send(&bob).unwrap();
+    assert!(timeline(&alice).iter().any(|event| event.event_id == said));
+    block_on(alice.matrix.redact(&room, &own)).unwrap();
+    block_on(alice.matrix.leave(&elsewhere)).unwrap();
+    // Nobody else is refused anything for it.
+    send(&bob).unwrap();
+
+    harness.server().set_suspended(&alice.user_id, false);
+    send(&alice).unwrap();
+}
+
+/// The server of the first account from there has the state of a room, and the
+/// messages from before as far back as somebody has asked for them
+/// (`FakeMatrix::forget_messages`).
+#[test]
+fn a_server_gets_the_messages_from_before_when_somebody_asks() {
+    let server = FakeMatrix::with_clock("fake.usir.test", Arc::new(ManualClock::default()));
+    block_on(async {
+        let alice = server.logged_in_client("alice").await;
+        let bob = server.logged_in_client("bob").await;
+        let user = UserId::new("@bob:fake.usir.test");
+        let request = CreateRoom {
+            encrypted: false,
+            invite: vec![user.clone()],
+            ..Default::default()
+        };
+        let room = alice.create_room(request).await.unwrap();
+        alice.set_key_rule(&room, KeyRule::Unencrypted).await.unwrap();
+        let send = async |body: &str| {
+            let content = json!({ "body": body });
+            alice.send_message(&room, "m.room.message", content).await.unwrap()
+        };
+        let (one, two) = (send("one").await, send("two").await);
+        bob.join(&room).await.unwrap();
+        server.forget_messages(&room, &user).unwrap();
+        let three = send("three").await;
+
+        let has = async |client: &FakeMatrixClient, event: &EventId| match client.event(&room, event).await {
+            Ok(_) => true,
+            Err(e) if e.code == codes::M_NOT_FOUND => false,
+            Err(e) => panic!("{e:?}"),
+        };
+        let state = bob.room_state(&room).await.unwrap();
+        assert!(has(&bob, &state[0].event_id).await);
+        assert_eq!([has(&bob, &one).await, has(&bob, &two).await], [false, false]);
+        assert_eq!([has(&bob, &three).await, has(&alice, &one).await], [true, true]);
+
+        // The second message, the join and the third.
+        let page = bob.fill_gap(&room, &TimelineGap::whole_timeline(), 3).await.unwrap();
+        assert_eq!([has(&bob, &one).await, has(&bob, &two).await], [false, true]);
+        bob.fill_gap(&room, &page.left.unwrap(), 100).await.unwrap();
+        assert!(has(&bob, &one).await);
     });
 }

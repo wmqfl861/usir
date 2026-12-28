@@ -19,7 +19,7 @@ U社的手机 App（Flutter）。Flutter 和 Dart 的版本写在 `.flutter-vers
 | `lib/core_api/demo/` | 场景数据：每种状态的私聊和社群、通知、目录，全是编造的 |
 | `test/` | 对着 Mock 核心的测试和截图比对，截图在各个测试旁边的 `goldens/`；`scenarios/` 里的场景再对着本机版的核心库跑一遍（`host_core/`）；`support/` 是各个测试共用的，如 `page_goldens.dart` 和点按、输入用的 `taps.dart`；`checks/` 检查源码 |
 | `integration_test/` | 手机上的核心库自检，接 Mock 核心的冒烟测试，对着真实的服务器注册（`server_test.dart`），连 HTTPS 服务器的测试，测量 App 的测试 |
-| `licenses/` | CocoaPods 和 Gradle 依赖的许可证名单 |
+| `licenses/` | Swift 和 Gradle 依赖的许可证名单 |
 
 ## 写一个页面
 
@@ -28,12 +28,12 @@ U社的手机 App（Flutter）。Flutter 和 Dart 的版本写在 `.flutter-vers
 - **页面**：`UsirPage` 是标题栏加一列内容，内容用 `Section` 和 `SectionRow`、`SwitchRow`、`ChoiceRow` 拼；一步一页的流程用 `StepPage`。
 - **数据**：一个值用 `CoreValue`，一个列表用 `CoreList`，参数变了会重新订阅，所以流用到的参数要写进 `arguments`。还没有值时显示 `PageLoading`，空列表和读不出来时用 `PagePlaceholder`、`PageError`。
 - **账号的状态**：三个底部页面，和下面跟账号有关的页面，把 `AccountBanner`（`lib/features/account/account_banner.dart`）放进 `banner`：账号只能看时按原因说明，点进去可以重新登录；密钥换到一半时，点进去接着换；账号的安全出了事（`SecurityState.alerts`），点进去看怎么办；手机上还没有账号的加密密钥时，点进去把它带过来；没有网络、连不上服务器时也由它提示，平时什么都不显示。App 有新版本的，和没有打开时收不到提醒的，只在第一个页面上说（`onFirstTab: true`）。只读时要收起的按钮和选项用 `ReadOnlyValue`。
-- **操作**：每个按钮一个 `UserAction`，运行时按钮的 `busy` 转圈，出错时在页面上放 `ActionError`。要花一阵子的，如导出和清理，用 `UserTask`：它跟着核心库的任务对象，给出进度（画成 `ProgressLine`），可以停下。做完之前不能离开的页面用 `PopScope` 挡住返回键，`StepPage` 加上 `canLeave: false`，不画返回的箭头；导出和导入备份、从服务器恢复、面对面迁移共用 `TransferPage`（`lib/features/backup/transfer_page.dart`），它让屏幕一直亮着：手机锁屏以后系统会停掉 App，也就断了。别的页面要这样，包一层 `KeepScreenOn`；核心库先要看用户输入的内容、可能马上拒绝的，等任务的 `isUnderWay` 变成真再换上它，输错了还在原处改。弹窗用 `confirm`、`tell`、`choose`，成功的提示用 `toast`。
+- **操作**：每个按钮一个 `UserAction`，运行时按钮的 `busy` 转圈，出错时在页面上放 `ActionError`。要花一阵子的，如导出和清理，用 `UserTask`：它跟着核心库的任务对象，给出进度（画成 `ProgressLine`），可以停下。做完之前不能离开的页面用 `PopScope` 挡住返回键，`StepPage` 加上 `canLeave: false`，不画返回的箭头；导出和导入备份、从服务器恢复、面对面迁移共用 `TransferPage`（`lib/features/backup/transfer_page.dart`），它让屏幕一直亮着：手机锁屏以后系统会停掉 App，也就断了。别的页面要这样，包一层 `KeepScreenOn`；核心库先要看用户输入的内容、可能马上拒绝的，等任务的 `isUnderWay` 变成真再换上它，输错了还在原处改。弹窗用 `confirm`、`tell`、`choose`，成功的提示用 `toast`。操作做完以后的事，如关掉这一页、打开另一页、弹提示，由页面的 State 来做，不由列表里的一行来做：真实的核心库先把改变告诉页面，再答复这次操作，答复到的时候，那一行可能已经不在列表里了（#1090）。
 - **设置**：核心库记着的开关和选项用 `SettingSwitch`、`SettingChoices`（`lib/features/me/setting_rows.dart`）：点了马上变，没有成功就变回去，在原处说明原因。选项是 `SettingChoice`，这台手机上用不了的写 `isPossible: false`，再在 `subtitle` 里写明原因。
 - **头像**：`Avatar(image: CorePicture.maybe(context, 地址, width: 宽))`，取到之前和取不到时显示名字的第一个字。让用户给账号或者社群选一张用 `chooseSquarePicture`（`lib/features/pictures/square_picture.dart`）：手机自己的图片选择器只交出那一张，用户移动、放大，选好要显示的方形部分；交给 `onUse` 的是新画的 PNG，不带拍摄的时间和地点。`onUse` 失败时页面留着，用户可以直接再试。
 - **二维码**：`QrCodeImage(data: 链接)`，深色主题里也是白底黑码。扫码用 `CodeScanner(onCode: …)`（`lib/features/scan/code_scanner.dart`），它填满给它的地方，相机不能用时自己说明；要用户去手机的设置里给权限的，用 `PhoneSettingsButton`（`lib/shell/phone_settings.dart`）；扫到的文字原样交给核心库的 `openLink`，带上这一页的入口。测试里用 `systemOf(tester).showCode('…')` 让相机看到一个码。
 - **链接**：扫到的、点开的、粘贴的链接都用 `followLink(context, link: …, entry: …)`（`lib/shell/follow_link.dart`）：打开人或社群的页面，网页地址先给用户看清楚再交给浏览器，打不开的说明原因。当面核对和迁移的页面有自己的入口，自己处理结果。
-- **跳转**：`openPage(context, 页面(参数))`，关掉用 `closePage`，回到三个底部页面用 `backToTabs`，关掉自己上面的几页、回到自己用 `backToPage`。等核心库答复的页面用 `closePageOf` 关掉自己：等的时候会话可能已经变了，App 已经换了第一个页面、关掉了上面的。那之后还要告诉用户一句话的，用 `openOverFirstPage(…, stays: true)`，它不会跟着关掉。
+- **跳转**：`openPage(context, 页面(参数))`，关掉用 `closePage`，回到三个底部页面用 `backToTabs`，关掉自己上面的几页、回到自己用 `backToPage`。等核心库答复的页面用 `closePageOf` 关掉自己：等的时候会话可能已经变了，App 已经换了第一个页面、关掉了上面的。那之后还要告诉用户一句话的，用 `openOverFirstPage(…, stays: true)`，它不会跟着关掉。做完了的一页，怎样离开都算数的（导入好了，都传过来了），把做完以后的内容包在 `PageResult(result: true)` 里：点按钮、点箭头和系统的返回，`openPage` 得到的都是它。
 - **不能外泄的内容**：显示或者输入助记词、密码、恢复密钥的页面包一层 `SecretScreen`，密码用 `SecretField` 输入；不写日志，不自动放进剪贴板。App 生成的密码和密钥用 `MadeUpSecret` 显示，它的复制按钮走 `SystemServices.copySecret`；再用 `TypeBackField` 让用户把结尾输回来，记下了才能继续。
 - **提醒**：App 没有打开时，新消息怎样到这台手机，由 WP9 的 `PhonePush`（`lib/platform/push.dart`）负责。页面用 `PhoneNotices.pushOf(context)` 取得它，App 在那种手机上还不会提醒时是 null，相关的行就不显示。现在用的是哪一条、登记好了没有，看核心库的 `push().state()`。测试里用 `FakePush`（`test/support/fake_push.dart`），`tapNotice('房间编号')` 就是用户点了那条通知。
 - **App 的更新**：只有从官网安装的安卓 App 自己更新，由 WP9 的 `AppUpdates`（`lib/platform/updates.dart`）负责。页面用 `UpdatesScope.of(context)` 取得它，应用商店版和 iPhone 上是 null，相关的行和提示就不显示。版本太旧的，`UpdateFirst` 每次启动以后先打开更新的那一页，用户总能选“以后再说”。测试里用 `FakeUpdates`（`test/support/fake_updates.dart`）。

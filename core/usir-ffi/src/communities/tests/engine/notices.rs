@@ -6,7 +6,7 @@ use super::reports::{Club, in_time};
 use super::*;
 use crate::api::app::{NetworkKind, Notice, NoticeKind};
 use crate::api::reports::{ReportReason, ReportTarget};
-use crate::communities::notices::notices;
+use crate::notices::notices;
 
 /// What the app hears of the notices, of which there are none so far.
 async fn heard(phone: &Phone) -> Heard<Vec<Notice>> {

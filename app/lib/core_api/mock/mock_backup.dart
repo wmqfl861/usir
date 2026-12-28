@@ -8,6 +8,7 @@ import '../generated/api/conversation.dart';
 import '../generated/api/error.dart';
 import '../generated/api/security.dart';
 import '../generated/api/task.dart';
+import '../session.dart';
 import 'mock_conversation.dart';
 import 'mock_security.dart';
 import 'mock_support.dart';
@@ -73,6 +74,15 @@ abstract final class MockBackupErrors {
     kind: ErrorKind.notFound,
     code: 'USIR_BACKUP_NO_KEY',
     message: 'the file holds no key identity (mock core)',
+  );
+
+  /// The phone has no space for all pictures, voice messages and files of the
+  /// backup, or of the old phone. Everything else is there. An export would
+  /// fit without them.
+  static const filesDoNotFit = UsirError(
+    kind: ErrorKind.conflict,
+    code: 'USIR_BACKUP_FILES_DO_NOT_FIT',
+    message: 'the phone has no space for all files (mock core)',
   );
 
   /// The QR code is not of the phone that is taking this account over.
@@ -152,10 +162,28 @@ const mockTransferReport = TransferReport(
   conversations: 2,
   messages: 40,
   messageKeys: 3,
+  files: 12,
   leftOut: 0,
   needsUpdate: false,
   unsent: 0,
   noMessageKeys: false,
+);
+
+/// [report] when the keys, or the pictures, voice messages and files, stay out
+/// of it.
+TransferReport _less(
+  TransferReport report, {
+  bool withKeys = true,
+  required bool withFiles,
+}) => TransferReport(
+  conversations: report.conversations,
+  messages: report.messages,
+  messageKeys: withKeys ? report.messageKeys : 0,
+  files: withFiles ? report.files : 0,
+  leftOut: report.leftOut,
+  needsUpdate: report.needsUpdate,
+  unsent: report.unsent,
+  noMessageKeys: report.noMessageKeys,
 );
 
 /// A backup file or key file as the mocks know it, by its path in
@@ -304,34 +332,48 @@ class MockBackupFile with MockOpaque implements BackupFile {
   /// The file.
   final MockBackup file;
 
+  /// The login that knows whose keys are in it.
+  Object? _checkedBy;
+
   @override
   BackupInfo info() {
     final phone = _api.phone;
+    final session = phone.session.value;
+    final isOfAccount = session.isLoggedIn && session.userId == file.userId;
     return BackupInfo(
       userId: file.userId,
       createdAtMs: file.createdAtMs,
       keyFile: file.keyFile,
-      origin: phone.originOf(file),
+      origin: isOfAccount && _checkedBy != phone.login
+          ? BackupOrigin.notChecked
+          : phone.originOf(file),
       canLogIn: file.key != null && phone.canSignIn(file.userId),
     );
   }
+
+  @override
+  Future<void> checkOrigin() async => _checkedBy = _api.phone.checkOrigin();
 
   @override
   Future<void> logIn() async {
     final key = file.key;
     if (key == null) throw MockBackupErrors.noKey;
     _api.phone.signInWithBackup(key, MockPhone.serverOf(file.userId));
+    _checkedBy = _api.phone.login;
   }
 
   @override
   Future<TransferTask> importIntoAccount({required bool acceptDamaged}) async {
-    if (info().origin == BackupOrigin.unknown) throw MockBackupErrors.notOwn;
+    if (info().origin case BackupOrigin.unknown || BackupOrigin.notChecked) {
+      throw MockBackupErrors.notOwn;
+    }
     return _api._transfer(() {
       if (file.damaged && !acceptDamaged) throw MockBackupErrors.damaged;
       if (info().origin == BackupOrigin.own) {
-        _api.phone
-          ..updateSecurity(encryption: EncryptionState.ready)
-          ..settle({SecurityAlert.keyHistoryMissing});
+        _api.phone.updateSecurity(encryption: EncryptionState.ready);
+      }
+      if (_api.lacksSpaceForFiles && file.report.files > 0) {
+        throw MockBackupErrors.filesDoNotFit;
       }
       return file.report;
     });
@@ -358,8 +400,19 @@ class MockReadOnlyArchive with MockOpaque implements ReadOnlyArchive {
   /// The file.
   final MockBackup file;
 
-  /// The conversations opened so far, by ID.
+  /// The conversations opened so far, by ID. Those that the test puts there
+  /// before are in it, such as one with pictures.
   final Map<String, MockConversation> opened = {};
+
+  /// Every conversation: the user can only read it, and has read everything.
+  static const _readable = ConversationState(
+    noSend: NoSendReason.archive(),
+    unread: 0,
+    unreadMentions: 0,
+    mute: MuteState(muted: false),
+    mayMentionEveryone: false,
+    otherAccounts: [],
+  );
 
   @override
   BackupInfo info() => _info;
@@ -385,7 +438,11 @@ class MockReadOnlyArchive with MockOpaque implements ReadOnlyArchive {
     if (!known) throw MockErrors.notFound;
     return opened.putIfAbsent(
       conversationId,
-      () => MockConversation(conversationId),
+      () => MockConversation(
+        conversationId,
+        state: _readable,
+        start: const HistoryStart.archive(),
+      ),
     );
   }
 
@@ -393,19 +450,24 @@ class MockReadOnlyArchive with MockOpaque implements ReadOnlyArchive {
   Future<TransferTask> exportAgain({
     required String path,
     required String password,
+    required bool withFiles,
   }) async {
     MockPhone.requireStrong(password);
+    final report = _less(file.report, withKeys: false, withFiles: withFiles);
     return _api._transfer(() {
-      // It holds the messages only, so nobody can import it.
+      if (report.files > 0 && _api.lacksSpaceForFiles) {
+        throw MockBackupErrors.filesDoNotFit;
+      }
+      // It holds no keys, so nobody can import it.
       _api.phone.files[path] = MockBackup(
         userId: file.userId,
         password: password,
         encryptionIdentity: null,
         createdAtMs: file.createdAtMs,
-        report: file.report,
+        report: report,
         conversations: file.conversations,
       );
-      return file.report;
+      return report;
     });
   }
 }
@@ -527,10 +589,19 @@ class MockBackupApi with MockOpaque implements BackupApi {
   /// The moves from phone to phone started so far, the latest last.
   final List<MockMigration> migrations = [];
 
+  /// Takes each of them as it begins, for a test with two phones.
+  void Function(MockMigration migration)? onMigration;
+
   /// The QR codes of the phone that is taking the account over;
   /// [MockUsirApp.openLink] adds those that it takes with
   /// [LinkEntry.migrationScan].
   final Set<String> migrationLinks = {};
+
+  /// Whether the phone has no space for the pictures and files: an export
+  /// with them, also of an archive, ends with
+  /// [MockBackupErrors.filesDoNotFit], and an import once everything else is
+  /// here.
+  bool lacksSpaceForFiles = false;
 
   /// Whether the server has no backup of the message keys that this phone
   /// can open.
@@ -543,6 +614,9 @@ class MockBackupApi with MockOpaque implements BackupApi {
   /// What [exportContacts] writes.
   ContactsReport contacts = const ContactsReport(contacts: 5, communities: 2);
 
+  /// What the app gave it to write around them, the last time.
+  ContactsWords? contactsWords;
+
   MockTransferTask _transfer(TransferReport Function() result) {
     final task = MockTransferTask._(result, held: holdTasks);
     transfers.add(task);
@@ -553,37 +627,67 @@ class MockBackupApi with MockOpaque implements BackupApi {
   Future<TransferTask> exportBackup({
     required String path,
     required String password,
+    required bool withFiles,
   }) async {
     MockPhone.requireStrong(password);
-    final security = phone.security.value;
-    if (security.keyReplacement == KeyReplacement.underWay) {
+    final report = _less(mockTransferReport, withFiles: withFiles);
+    final backup = _backup(password, report);
+    return _transfer(() {
+      if (withFiles && lacksSpaceForFiles) {
+        throw MockBackupErrors.filesDoNotFit;
+      }
+      phone.files[path] = backup;
+      return report;
+    });
+  }
+
+  @override
+  Future<bool> backupHasKeys() async {
+    final backup = _backup('');
+    return phone.security.value.keyIdentity
+        ? backup.key != null
+        : backup.encryptionIdentity != null;
+  }
+
+  /// A backup of the account as it is now, which gives [report].
+  MockBackup _backup(
+    String password, [
+    TransferReport report = mockTransferReport,
+  ]) {
+    final session = phone.session.value;
+    final userId = session.userId;
+    if (userId == null) throw MockErrors.noSession;
+    final SecurityState(:keyReplacement, :encryption, :alerts) =
+        phone.security.value;
+    if (keyReplacement == KeyReplacement.underWay) {
       throw MockSecurityErrors.keyRotationUnderWay;
     }
-    // The encryption keys go with the login. A suspended account still has
-    // that.
-    final session = phone.session.value;
-    final isLoggedIn =
-        session.phase != SessionPhase.readOnly ||
-        session.reason == SessionReason.accountSuspended;
-    return _transfer(() {
-      phone.files[path] = MockBackup(
-        userId: phone.session.value.userId!,
-        password: password,
-        key: phone.key,
-        encryptionIdentity:
-            isLoggedIn && security.encryption == EncryptionState.ready
-            ? phone.encryptionIdentity
-            : null,
-      );
-      return mockTransferReport;
-    });
+    return MockBackup(
+      userId: userId,
+      password: password,
+      report: report,
+      key: alerts.contains(SecurityAlert.keyUnreadable) ? null : phone.key,
+      // These go with the login.
+      encryptionIdentity:
+          session.isLoggedIn && encryption == EncryptionState.ready
+          ? phone.encryptionIdentity
+          : null,
+    );
   }
 
   @override
   Future<BackupFile> openBackup({
     required String path,
     required String password,
-  }) async => MockBackupFile._(this, phone.openFile(path, password));
+  }) async {
+    final file = MockBackupFile._(this, phone.openFile(path, password));
+    try {
+      await file.checkOrigin();
+    } on UsirError {
+      // It opens all the same.
+    }
+    return file;
+  }
 
   MockMigration _migration({
     required bool isNewPhone,
@@ -599,6 +703,7 @@ class MockBackupApi with MockOpaque implements BackupApi {
       },
     );
     migrations.add(migration);
+    onMigration?.call(migration);
     return migration;
   }
 
@@ -607,6 +712,7 @@ class MockBackupApi with MockOpaque implements BackupApi {
     if (phone.session.value.phase != SessionPhase.takeoverPending) {
       throw MockErrors.invalidInput;
     }
+    phone.throwServerError();
     return _migration(isNewPhone: true, first: MockMigration._qrCode(1));
   }
 
@@ -631,10 +737,11 @@ class MockBackupApi with MockOpaque implements BackupApi {
     return _transfer(() {
       phone.updateSecurity(encryption: EncryptionState.ready);
       return TransferReport(
-        conversations: mockTransferReport.conversations,
-        // They come as the app opens the conversations.
+        // The messages come as the app opens the conversations.
+        conversations: 0,
         messages: 0,
         messageKeys: noMessageKeys ? 0 : mockTransferReport.messageKeys,
+        files: 0,
         leftOut: 0,
         needsUpdate: false,
         unsent: 0,
@@ -667,6 +774,12 @@ class MockBackupApi with MockOpaque implements BackupApi {
   }
 
   @override
-  Future<ContactsReport> exportContacts({required String path}) async =>
-      contacts;
+  Future<ContactsReport> exportContacts({
+    required String path,
+    required ContactsWords words,
+  }) async {
+    if (phone.session.value.userId == null) throw MockErrors.noSession;
+    contactsWords = words;
+    return contacts;
+  }
 }

@@ -9,8 +9,10 @@ import 'package:clock/clock.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:usir_app/core_api/generated/api/app.dart';
+import 'package:usir_app/core_api/generated/api/backup.dart';
 import 'package:usir_app/core_api/generated/api/error.dart';
 import 'package:usir_app/core_api/generated/api/security.dart';
+import 'package:usir_app/core_api/mock/mock_backup.dart';
 import 'package:usir_app/core_api/mock/mock_security.dart';
 import 'package:usir_app/core_api/mock/mock_support.dart';
 import 'package:usir_app/core_api/mock/mock_usir_app.dart';
@@ -56,7 +58,9 @@ void main() {
     'backup_export_no_key',
     size: tall,
     core: () => MockUsirApp(
-      phone: MockPhone.keyIdentity()..endSession(SessionReason.loggedOut),
+      phone: MockPhone.keyIdentity()
+        ..key = null
+        ..endSession(SessionReason.loggedOut),
     ),
     page: () => const ExportBackupPage(),
   );
@@ -97,6 +101,19 @@ void main() {
   );
 
   pageGolden(
+    'backup_export_no_space',
+    size: tall,
+    core: () =>
+        MockUsirApp(phone: MockPhone.regular())
+          ..backupApi.lacksSpaceForFiles = true,
+    page: () => const ExportBackupPage(),
+    act: (tester) async {
+      await typeNewPassword(tester, password);
+      await tapOn(tester, key('export.go'));
+    },
+  );
+
+  pageGolden(
     'backup_export_done',
     core: () => MockUsirApp(phone: MockPhone.regular()),
     page: () => const ExportBackupPage(),
@@ -133,13 +150,59 @@ void main() {
     expect(name, 'U社备份 2026-07-01.usir');
     expect((file.password, file.key), (password, 3));
     expect(find.textContaining('里面有 40 条消息'), findsOneWidget);
+    expect(find.textContaining('还有 12 个图片、语音和文件'), findsOneWidget);
     expect(find.textContaining('读不出来'), findsNothing);
+    expect(find.textContaining('没有写进去'), findsNothing);
 
     await tapOn(tester, key('export.done'));
     expect(find.byType(ExportBackupPage), findsNothing);
     // Nothing stays in the app.
     expect(system.files, isEmpty);
     expect(core.backupApi.transfers, hasLength(1));
+  });
+
+  testWidgets('leaves the pictures out when there is no space for them', (
+    tester,
+  ) async {
+    final (core, system) = await start(tester, MockPhone.regular());
+    core.backupApi.lacksSpaceForFiles = true;
+    await typeNewPassword(tester, password);
+    await tapOn(tester, key('export.go'));
+    expect(find.text('这台手机放不下这份备份文件'), findsOneWidget);
+    expect(find.textContaining('什么也没有保存'), findsNothing);
+    expect(system.files, isEmpty);
+
+    // The password is still there, and nothing goes without the owner.
+    system.owner = OwnerCheck.closed;
+    await tapOn(tester, key('export.withoutFiles'));
+    expect(core.backupApi.transfers, hasLength(1));
+    system.owner = OwnerCheck.confirmed;
+    await tapOn(tester, key('export.withoutFiles'));
+    await _keep(tester);
+    expect(system.kept.values.single.password, password);
+    expect(find.text('里面有 40 条消息，来自 2 个聊天和频道。'), findsOneWidget);
+    expect(find.textContaining('图片、语音和文件这次没有写进去'), findsOneWidget);
+  });
+
+  testWidgets('has no space for the messages either', (tester) async {
+    final (core, _) = await start(tester, MockPhone.regular());
+    core.backupApi.holdTasks = true;
+    await typeNewPassword(tester, password);
+    await tapOn(tester, key('export.go'));
+    core.backupApi.transfers.single.finish(MockBackupErrors.filesDoNotFit);
+    await settle(tester);
+    await tapOn(tester, key('export.withoutFiles'));
+    core.backupApi.transfers.last.finish(MockErrors.storageFull);
+    await settle(tester);
+    expect(key('export.withoutFiles'), findsNothing);
+    expect(find.textContaining('存储空间不够'), findsOneWidget);
+
+    // The user has made some, and exports everything again.
+    core.backupApi.holdTasks = false;
+    await tapOn(tester, key('export.go'));
+    await _keep(tester);
+    expect(find.textContaining('还有 12 个图片、语音和文件'), findsOneWidget);
+    expect(find.textContaining('没有写进去'), findsNothing);
   });
 
   testWidgets('nobody else can export the account', (tester) async {
@@ -168,71 +231,124 @@ void main() {
   });
 
   group('a file that can only be read', () {
-    const only = '这份文件以后只能看，不能导入';
+    /// Whether the page says that the file can be imported again. [phone]
+    /// is the next one of the same user, and must find it so.
+    Future<bool> isWhole(
+      WidgetTester tester,
+      MockUsirApp core,
+      MockPhone phone,
+    ) async {
+      final says = find.text('这份文件以后只能看，不能导入').evaluate().isEmpty;
+      const path = 'backup.usir';
+      final task = await core.backup().exportBackup(
+        path: path,
+        password: password,
+        withFiles: true,
+      );
+      await tester.runAsync(task.wait);
+      final origin = phone.originOf(core.phone.files.remove(path)!);
+      expect(says, origin == BackupOrigin.own);
+      return says;
+    }
 
     testWidgets('comes of an account without its encryption keys', (
       tester,
     ) async {
       final (core, _) = await start(tester, MockPhone.regular());
-      expect(find.text(only), findsNothing);
+      expect(await isWhole(tester, core, MockPhone.regular()), isTrue);
       core.phone.updateSecurity(encryption: EncryptionState.notHeld);
       await settle(tester);
-      expect(find.text(only), findsOneWidget);
+      expect(await isWhole(tester, core, MockPhone.regular()), isFalse);
       expect(find.textContaining('还没有账号的加密密钥'), findsOneWidget);
       // A password that gets out opens nothing but the messages.
       expect(find.textContaining('冒充你'), findsNothing);
       expect(find.textContaining('重新设置加密'), findsNothing);
+
+      // Those of a new account come on their own.
+      core.phone.updateSecurity(encryption: EncryptionState.settingUp);
+      await settle(tester);
+      expect(await isWhole(tester, core, MockPhone.regular()), isFalse);
+      expect(find.textContaining('等好了再导出'), findsOneWidget);
+      core.phone.updateSecurity(encryption: EncryptionState.ready);
+      await settle(tester);
+      expect(await isWhole(tester, core, MockPhone.regular()), isTrue);
     });
 
     testWidgets('comes of an account whose keys went with its login', (
       tester,
     ) async {
-      for (final (reason, hasKeys) in [
+      for (final (reason, stays) in [
         (SessionReason.loggedOut, false),
         (SessionReason.deviceGone, false),
+        (SessionReason.accountStopped, false),
+        (SessionReason.accountGone, false),
         (SessionReason.accountDeleted, false),
         (SessionReason.logInAgain, false),
         (SessionReason.accountSuspended, true),
       ]) {
-        final (core, _) = await start(
-          tester,
-          MockPhone.regular()..endSession(reason),
+        final (core, _) = await start(tester, MockPhone.regular());
+        expect(await isWhole(tester, core, MockPhone.regular()), isTrue);
+        // The page may well be open when that happens.
+        core.phone.endSession(reason);
+        await settle(tester);
+        expect(
+          await isWhole(tester, core, MockPhone.regular()),
+          stays,
+          reason: reason.name,
         );
-        final says = hasKeys ? findsNothing : findsOneWidget;
-        expect(find.text(only), says, reason: reason.name);
-        expect(find.textContaining('先登录再导出'), says, reason: reason.name);
-        final path = '${reason.name}.usir';
-        final task = await core.backup().exportBackup(
-          path: path,
-          password: password,
+        expect(
+          find.textContaining('先登录再导出'),
+          stays ? findsNothing : findsOneWidget,
+          reason: reason.name,
         );
-        await tester.runAsync(task.wait);
-        final file = core.phone.files[path]!;
-        expect(file.encryptionIdentity != null, hasKeys, reason: reason.name);
       }
     });
 
     testWidgets('comes of a phone that has no key any more', (tester) async {
-      for (final (reason, hasKey) in [
-        (SessionReason.loggedOut, false),
-        (SessionReason.accountDeleted, false),
-        (SessionReason.deviceGone, true),
-        (SessionReason.logInAgain, true),
-        (SessionReason.accountSuspended, true),
+      Future<void> logOut(MockUsirApp core) =>
+          core.auth().logOut(keepMessages: true);
+      Future<void> Function(MockUsirApp) end(SessionReason reason) =>
+          (core) async => core.phone.endSession(reason);
+      for (final (what, takesOver, ends, stays) in [
+        ('logged out', false, logOut, false),
+        ('replaced', false, end(SessionReason.deviceGone), true),
+        ('deleted elsewhere', false, end(SessionReason.accountGone), true),
+        ('closed', false, end(SessionReason.accountStopped), true),
+        ('suspended', false, end(SessionReason.accountSuspended), true),
+        ('took too long', true, end(SessionReason.takeoverEnded), true),
+        ('given up', true, logOut, false),
+        (
+          'unreadable',
+          false,
+          (MockUsirApp core) async =>
+              core.phone.updateSecurity(alerts: [SecurityAlert.keyUnreadable]),
+          false,
+        ),
       ]) {
-        await start(tester, MockPhone.keyIdentity()..endSession(reason));
+        final phone = MockPhone.keyIdentity();
+        if (takesOver) {
+          final userId = phone.session.value.userId!;
+          phone
+            ..inUseElsewhere.add(userId)
+            ..endSession(SessionReason.deviceGone)
+            ..signIn(userId, key: phone.key);
+          expect(phone.session.value.phase, SessionPhase.takeoverPending);
+        }
+        final (core, _) = await start(tester, phone);
+        expect(await isWhole(tester, core, MockPhone.keyIdentity()), isTrue);
+        await ends(core);
+        await settle(tester);
         expect(
-          find.text(only),
-          hasKey ? findsNothing : findsOneWidget,
-          reason: reason.name,
+          await isWhole(tester, core, MockPhone.keyIdentity()),
+          stays,
+          reason: what,
+        );
+        expect(
+          find.textContaining('没有账号的密钥，或者读不出来'),
+          stays ? findsNothing : findsOneWidget,
+          reason: what,
         );
       }
-      await start(
-        tester,
-        MockPhone.keyIdentity()
-          ..updateSecurity(alerts: [SecurityAlert.keyUnreadable]),
-      );
-      expect(find.text(only), findsOneWidget);
     });
   });
 
@@ -306,9 +422,10 @@ void main() {
     core.backupApi.holdTasks = true;
     await typeNewPassword(tester, password);
     await tapOn(tester, key('export.go'));
-    core.backupApi.transfers.single.finish(_storageFull);
+    core.backupApi.transfers.single.finish(MockBackupErrors.noMemory);
     await settle(tester);
-    expect(find.textContaining('存储空间不够'), findsOneWidget);
+    expect(find.textContaining('手机的内存不够用'), findsOneWidget);
+    expect(key('export.withoutFiles'), findsNothing);
     expect(system.files, isEmpty);
     // The password is still there.
     await tapOn(tester, key('export.go'));

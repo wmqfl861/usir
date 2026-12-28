@@ -17,8 +17,7 @@ import 'reports.dart';
 import 'task.dart';
 part 'community.freezed.dart';
 
-// These functions are ignored because they are not marked as `pub`: `files`, `not_yet`, `open`, `shown`, `space`, `start`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These functions are ignored because they are not marked as `pub`: `files`, `open`, `shown`, `space`, `start`
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<Community>>
 abstract class Community implements RustOpaqueInterface {
@@ -67,6 +66,16 @@ abstract class Community implements RustOpaqueInterface {
   /// Changes nothing twice: for what is so already, it gives
   /// [`ChangeEffect::Applied`] at once.
   Future<ChangeEffect> change({required CommunityChange change});
+
+  /// Why the operator of its server is closing the community, for its
+  /// owner; see "While a community is being closed" above. The app asks
+  /// when the owner wants to know, also while the operator has suspended
+  /// their account; nothing is pushed. When it will be dissolved the app
+  /// has from [`CommunityView::dissolves_at_ms`].
+  ///
+  /// `None` when nobody is closing it (any more), for everybody but the
+  /// owner, and from a server that is too old to tell.
+  Future<CommunityClosing?> closing();
 
   /// Sends the channel invitations that the members `user_ids` of the
   /// waiting list still wait for, with the earlier messages as
@@ -123,6 +132,11 @@ abstract class Community implements RustOpaqueInterface {
   /// The group files: the whole list first, then every change. Never
   /// fails. What is known of it besides the files is in
   /// [`Self::group_files_state`].
+  ///
+  /// What is left of a file of this account stays in the list when the
+  /// operator of the community's server deleted it
+  /// (`RecalledBy::Operator`), so that the user can ask why
+  /// (`Conversation::deletion`).
   Stream<List<GroupFileListDiff>> groupFiles();
 
   /// Whether the list of group files is complete, and how much space is
@@ -182,13 +196,19 @@ abstract class Community implements RustOpaqueInterface {
   /// anyone else gets `M_FORBIDDEN`. Fails with `USIR_CLIENT_NOT_FOUND` for
   /// a message that is not in the announcements channel (any more) or has
   /// not left this phone, and with `USIR_COMMUNITY_TOO_MANY_PINNED`
-  /// (`Conflict`) when 10 are pinned: one of them has to go first.
+  /// (`Conflict`) when 10 are pinned, also some that the list does not show
+  /// yet: one of them has to go first.
   Future<void> pinAnnouncement({required String messageId});
 
   /// The pinned announcements, the one pinned last first: those there are
   /// now, then all of them again after every change. Never fails. At most
   /// 10. One that was taken back or deleted is not among them, and one that
   /// this phone does not have comes a moment later, from the server.
+  ///
+  /// The server does not have it either when nobody from there was in the
+  /// community yet at the time. Then the phone fetches older announcements
+  /// until it comes: up to ten times 100 of them whenever this is called,
+  /// and the next time it goes on from there.
   ///
   /// None once the login is over: the phone keeps the messages, but not
   /// which of them are pinned.
@@ -203,6 +223,11 @@ abstract class Community implements RustOpaqueInterface {
   /// Turns an application down, with `reason` for the applicant, who
   /// may apply again. For the owner and admins; an application that is
   /// not there (any more) fails with `USIR_CLIENT_NOT_FOUND`.
+  ///
+  /// The reason is not encrypted, here and for [`Self::remove_member`] and
+  /// [`Self::ban`], and nobody erases it: the phones of all members and the
+  /// servers involved get it, although the app shows it to that account
+  /// only, and the one of a ban to the owner and the admins.
   Future<void> rejectApplication({required String userId, String? reason});
 
   /// Removes a member from the community, with `reason` for them, at most
@@ -262,8 +287,8 @@ abstract class Community implements RustOpaqueInterface {
 
   /// Turns the notifications of the community off or on. It is one setting
   /// for all its channels, the same that [`Conversation::set_muted`] of any
-  /// of them changes. Fails with `M_FORBIDDEN` for somebody who is not a
-  /// member.
+  /// of them changes, and goes without a network as that does. Fails with
+  /// `M_FORBIDDEN` for somebody who is not a member.
   Future<void> setMuted({required bool muted});
 
   /// Gives the user a nickname in this community, 1 to 64 characters, or
@@ -820,6 +845,35 @@ sealed class CommunityChange with _$CommunityChange {
   const factory CommunityChange.dissolve() = CommunityChange_Dissolve;
 }
 
+/// What the operator of its server tells the owner of a community that they
+/// are closing ([`Community::closing`]).
+class CommunityClosing {
+  /// Since when, milliseconds since the Unix epoch.
+  final PlatformInt64 sinceMs;
+
+  /// Which rule the community broke, as the operator says; `None` when
+  /// they named none.
+  final ReportReason? reason;
+
+  /// What the operator wrote to the owner; `None` when they wrote nothing.
+  /// To be shown like `AccountSuspension::message`.
+  final String? message;
+
+  const CommunityClosing({required this.sinceMs, this.reason, this.message});
+
+  @override
+  int get hashCode => sinceMs.hashCode ^ reason.hashCode ^ message.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is CommunityClosing &&
+          runtimeType == other.runtimeType &&
+          sinceMs == other.sinceMs &&
+          reason == other.reason &&
+          message == other.message;
+}
+
 @freezed
 sealed class CommunityHint with _$CommunityHint {
   const CommunityHint._();
@@ -882,6 +936,18 @@ sealed class CommunityHint with _$CommunityHint {
   /// app closes; at every start the app sets the channels' key rules
   /// anew, and the warning comes again while the device is there.
   const factory CommunityHint.serviceDevice() = CommunityHint_ServiceDevice;
+
+  /// Somebody is in an encrypted channel without being in the community,
+  /// since ten minutes or more: the server has not taken them out of it
+  /// after they left, or let them in there. The list of members does not
+  /// have them, and they get no keys, so they cannot read what the members
+  /// write. It is about the channels that the user is in, and goes when
+  /// nobody like that is there any more.
+  const factory CommunityHint.outsiders({
+    /// Their accounts, for the owner and admins; empty for the others,
+    /// who see no account IDs.
+    required List<String> userIds,
+  }) = CommunityHint_Outsiders;
 }
 
 /// Who invited the current user to a community.
@@ -1461,7 +1527,8 @@ class JoinApplication {
   final String? displayName;
 
   /// The answer to the join question. It went with the application
-  /// unencrypted: the reviewers and the servers involved see it.
+  /// unencrypted: who sees it is with
+  /// [`crate::api::communities::CommunitiesApi::apply_to_community`].
   final String? answer;
 
   /// When the applicant applied, milliseconds since the Unix epoch.

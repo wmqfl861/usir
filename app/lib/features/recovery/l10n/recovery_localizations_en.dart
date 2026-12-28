@@ -16,7 +16,7 @@ class RecoveryLocalizationsEn extends RecoveryLocalizations {
 
   @override
   String get recoveryIntro =>
-      'Your messages are encrypted, and only this phone can open them. After you change phones or lose this one, the recovery key lets you carry on with the new one and get back the messages that are still on the server.';
+      'Your messages are encrypted, and only this phone can open them. After you change phones or lose this one, the recovery key lets you carry on with the new one and get back the messages that are still on the server, without confirming each of your contacts again.';
 
   @override
   String get recoveryWarningTitle => 'There is no other way';

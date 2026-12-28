@@ -97,7 +97,7 @@ describe("the sign-in answer", () => {
   it("goes to the app by its package name on Android", () => {
     const fragment = `state=${STATE}&id_token=${TOKEN}&authuser=0&prompt=none`;
     const link =
-      `intent://oidc#Intent;scheme=usir;package=org.usir.app;S.fragment=state%3D${STATE}` +
+      `intent://oidc#Intent;scheme=usir;package=${APP_ID};S.fragment=state%3D${STATE}` +
       `%26id_token%3D${TOKEN}%26authuser%3D0%26prompt%3Dnone;end`;
     const target = handBack(
       document,

@@ -19,9 +19,10 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
-import 'package:usir_app/core_api/generated/api/app.dart';
+import 'package:usir_app/core_api/generated/api/app.dart' show NetworkKind;
 import 'package:usir_app/core_api/mock/mock_usir_app.dart';
 import 'package:usir_app/main.dart' show openCore;
+import 'package:usir_app/platform/background.dart';
 import 'package:usir_app/platform/network.dart';
 import 'package:usir_app/platform/phone_services.dart';
 import 'package:usir_app/platform/push.dart';
@@ -58,46 +59,61 @@ void main() {
   // used the sound, also when that has given it back.
   //
   // The system ends an app that it suspends while that writes into its
-  // databases. The simulator suspends it too, but ends none.
+  // databases, and one that has not said after half a minute that it is done.
+  // The simulator does only the latter.
   phoneTest('the core library rests before the system suspends the app', (
     tester,
   ) async {
-    await openCore();
+    final core = await openCore();
+    addTearDown(() => restBeforeSuspension(core));
 
-    /// For how many seconds the app goes on once nobody sees it any more.
-    Future<int?> stayAway() async {
-      DateTime? left;
-      Duration? wentOn;
-      final lifecycle = AppLifecycleListener(
-        onPause: () => left ??= DateTime.now(),
-      );
-      var last = DateTime.now();
-      final timer = Timer.periodic(const Duration(seconds: 1), (_) {
-        final now = DateTime.now();
-        if (left case final left?
-            when now.difference(last) > const Duration(seconds: 5)) {
-          wentOn ??= last.difference(left);
-        }
-        last = now;
-      });
+    /// How long after the app had left the screen the core library rested, and
+    /// how long after it the system said that the time was nearly up. When
+    /// [isSlow], the app does nothing until then.
+    Future<(Duration?, Duration?)> stayAway({required bool isSlow}) async {
+      final away = Stopwatch();
+      Duration? rested;
+      Duration? hurried;
+      Future<void> rest(Future<void> Function() rests) async {
+        core.setForeground(foreground: false);
+        await rests();
+        if (!isInFront()) rested ??= away.elapsed;
+      }
+
+      final app = MockUsirApp();
+      app.rest = () {
+        away.start();
+        return isSlow ? Completer<void>().future : rest(core.restInBackground);
+      };
+      app.restNow = () {
+        hurried ??= away.elapsed;
+        return rest(core.restAtOnce);
+      };
+      restBeforeSuspension(app);
       await outside('stay-away');
-      timer.cancel();
-      lifecycle.dispose();
-      return wentOn?.inSeconds;
+      core.setForeground(foreground: true);
+      app.dispose();
+      debugPrint('rested after $rested, hurried after $hurried');
+      return (rested, hurried);
     }
 
-    // Without BackgroundChannel.swift it is about two seconds. When nobody says
-    // that the app is done, the system waits for about 30.
-    bool isRight(int? seconds) =>
-        seconds != null && seconds >= 15 && seconds <= 22;
-    // Just after the simulator has started, the computer can be too busy for
-    // the app to do anything in time.
-    final wentOn = <int?>[];
-    while (wentOn.length < 3 && !wentOn.any(isRight)) {
-      wentOn.add(await stayAway());
+    for (final isSlow in [false, true]) {
+      final stays = <(Duration?, Duration?)>[];
+      bool isRight() => switch (stays.lastOrNull) {
+        // The system has heard that the app is done, or it would hurry.
+        (final rested?, null) =>
+          !isSlow && rested >= const Duration(seconds: 14),
+        (final rested?, final hurried?) =>
+          isSlow && rested - hurried < const Duration(seconds: 3),
+        _ => false,
+      };
+      // The computer can be too busy for the app to do anything in time: a
+      // timer of an app that is away comes up to half a minute late then.
+      while (stays.length < 4 && !isRight()) {
+        stays.add(await stayAway(isSlow: isSlow));
+      }
+      expect(isRight(), isTrue, reason: 'slow: $isSlow, stays: $stays');
     }
-    debugPrint('went on for $wentOn seconds');
-    expect(isRight(wentOn.last), isTrue, reason: '$wentOn');
   });
 
   phoneTest('voice messages', (tester) async {
@@ -105,9 +121,11 @@ void main() {
     await recordAndPlay(system);
 
     final path = await system.newFile();
-    await recordUntil(system, path, () => outside('leave-app'));
+    // A slow machine takes its time to leave the app and to come back.
+    final length = await recordUntil(system, path, () => outside('leave-app'));
     final player = system.openVoice(File(path).readAsBytesSync());
-    await until(player.state, (state) => state == VoicePlayerState.ended);
+    bool isOver(VoicePlayerState state) => state == VoicePlayerState.ended;
+    await until(player.state, isOver, longer: length);
     player.close();
   });
 

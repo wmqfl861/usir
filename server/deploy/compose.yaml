@@ -250,6 +250,9 @@ services:
       - ./config/push.yaml:/config/push.yaml:ro
       - ./config/usir_push_log.py:/config/usir_push_log.py:ro
       - ./config/usir_push_urgency.py:/config/usir_push_urgency.py:ro
+      # The root certificates of the Synapse image in place of this image's own, which are
+      # as old as it is (install.sh).
+      - ./config/push-certs:/etc/ssl/certs:ro
       - ./secrets/push:/run/usir:ro
     restart: unless-stopped
     logging: *logging

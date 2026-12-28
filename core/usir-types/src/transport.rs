@@ -4,7 +4,9 @@
 //!
 //! Defined by WP5. A [`Transport`] is the control channel of C5 between two
 //! devices: whole frames, in order, encrypted and authenticated by the
-//! handshake. A [`Connector`] sets channels up through [`crate::Signaling`]:
+//! handshake. The contents of files go over a second channel beside it
+//! ([`Transport::files`]), so that they do not hold up the messages.
+//! A [`Connector`] sets channels up through [`crate::Signaling`]:
 //! [`Connector::connect`] sends an offer, [`Connector::accept`] answers
 //! one that the direct-chat engine decided to answer.
 //!
@@ -22,8 +24,7 @@
 //! The invite carries the new phone's public key and a one-time key, and
 //! the handshake proves both ends hold what the QR code promises.
 //!
-//! Still to add by WP5: the file channels of C5 (one per file in transfer),
-//! and the byte counters for `DiagnosticsApi`.
+//! Still to add by WP5: the byte counters for `DiagnosticsApi`.
 
 use std::fmt;
 use std::net::SocketAddr;
@@ -37,9 +38,14 @@ use crate::matrix::DeviceTarget;
 use crate::signaling::{ByeReason, IncomingSignal, SessionId};
 use crate::{MasterKey, Result, Rng, RoomId, Timestamp};
 
-/// The largest frame of the control channel, in bytes: a Noise transport
-/// message is at most 65535 bytes, 16 of them the authentication tag.
+/// The largest frame of a channel, in bytes: a Noise transport message is at
+/// most 65535 bytes, 16 of them the authentication tag.
 pub const MAX_FRAME_LEN: usize = 65_535 - 16;
+
+/// How many frames may be on the way over the channel for files that the other
+/// side has not taken yet ([`Transport::files`]). webrtc-rs keeps twice as many
+/// for a side that is slow to take them, and then reads neither channel.
+pub const FILE_WINDOW: usize = 128;
 
 /// Error codes of setting up channels, besides those of
 /// [`crate::error::codes`] (`USIR_CLIENT_TIMEOUT` when the offer expired
@@ -101,6 +107,21 @@ pub trait Transport: Send + Sync {
     /// The largest frame [`Transport::send`] accepts, in bytes;
     /// [`MAX_FRAME_LEN`] for the channels of C5.
     fn max_frame_len(&self) -> usize;
+
+    /// The channel for the contents of files beside this one; `None` if it
+    /// has none, as the channels of a face-to-face migration.
+    ///
+    /// It carries whole frames in order as this one does, and is as secure.
+    /// Between the two there is no order: a frame here does not wait for
+    /// those that were sent there before. It opens and closes with this one,
+    /// whichever of the two is closed.
+    ///
+    /// The other side says what it has taken there. Whoever sends keeps at
+    /// most [`FILE_WINDOW`] frames on the way that it has not, or the frames
+    /// of this channel may wait for those as well.
+    fn files(&self) -> Option<Arc<dyn Transport>> {
+        None
+    }
 }
 
 /// Where to connect to.

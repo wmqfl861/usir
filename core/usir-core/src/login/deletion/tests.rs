@@ -130,6 +130,20 @@ async fn an_answer_that_gets_lost_makes_no_difference() {
     assert_eq!(stands(&account), DELETED);
 }
 
+/// The server says at the next occasion that there is no such account.
+#[tokio::test]
+async fn it_was_the_user_who_did_it() {
+    let world = World::new();
+    let (_phone, account, _) = alices_phone(&world).await;
+    let user_id = account.state().account.unwrap().user_id;
+    ask_in_vain(&world, &account, true).await;
+    account.deleted_at_server(&user_id).await.unwrap();
+    assert_eq!(stands(&account), DELETED);
+    account.log_out(true).await.unwrap();
+    account.deleted_at_server(&user_id).await.unwrap();
+    assert_eq!(stands(&account), DELETED);
+}
+
 #[tokio::test]
 async fn nothing_changes_as_long_as_the_server_has_not_done_it() {
     let world = World::new();
@@ -401,6 +415,6 @@ async fn a_power_cut_while_it_goes_leaves_nothing_behind() {
             }
             steps.push(step);
         }
-        assert_eq!(steps.len(), if keep { 6 } else { 8 }, "{steps:?}");
+        assert_eq!(steps.len(), if keep { 8 } else { 10 }, "{steps:?}");
     }
 }

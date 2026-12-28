@@ -4,8 +4,9 @@
 // documents: the list starts with the whole list, members' communities
 // first; creating, previewing, joining, applying and leaving, with the
 // server's codes and repeated calls that do nothing; a join that the server
-// undid; and invitations, which leave nothing behind of a community that the
-// account was never in.
+// undid; invitations, which leave nothing behind of a community that the
+// account was never in; and deleting one from the phone that the account is
+// out of.
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:usir_app/core_api/generated/api/communities.dart';
@@ -14,6 +15,7 @@ import 'package:usir_app/core_api/generated/api/error.dart';
 import 'package:usir_app/core_api/mock/mock_communities.dart';
 import 'package:usir_app/core_api/mock/mock_community.dart';
 import 'package:usir_app/core_api/mock/throwing_core.dart';
+import 'package:usir_app/generated/usir_constants.g.dart';
 
 Matcher _throwsUsir(String code, ErrorKind kind) => throwsA(
   isA<UsirError>()
@@ -663,6 +665,13 @@ void main() {
       }
 
       final refused = _throwsUsir(code, ErrorKind.forbidden);
+      final preview = api.previewCommunity(communityId: 'open');
+      if (block == CommunityBlock.serverThere) {
+        // That server does not know who asks.
+        expect((await preview).name, '摄影');
+      } else {
+        await expectLater(preview, refused);
+      }
       await expectLater(api.joinCommunity(communityId: 'open'), refused);
       await expectLater(api.applyToCommunity(communityId: 'open'), refused);
       await api.leaveCommunity(communityId: 'open');
@@ -679,7 +688,10 @@ void main() {
     );
     String? link(String id) => api.community(id)!.current.link;
     await api.joinCommunity(communityId: 'open');
-    expect(link('open'), 'https://usir.example/c#hs2.usir.test/open');
+    expect(
+      link('open'),
+      'https://${UsirConstants.websiteDomain}/c#hs2.usir.test/open',
+    );
     await api.applyToCommunity(communityId: 'hike');
     expect(link('hike'), isNull);
     api.receiveInvitation('hike');
@@ -687,11 +699,17 @@ void main() {
     await api.leaveCommunity(communityId: 'open');
     expect(link('open'), isNull);
     await api.joinCommunity(communityId: 'open');
-    expect(link('open'), 'https://usir.example/c#hs2.usir.test/open');
+    expect(
+      link('open'),
+      'https://${UsirConstants.websiteDomain}/c#hs2.usir.test/open',
+    );
     final own = await api.createCommunity(
       community: const NewCommunity(name: '读书', joinMode: JoinMode.invite),
     );
-    expect(link(own), 'https://usir.example/c#usir.test/$own');
+    expect(
+      link(own),
+      'https://${UsirConstants.websiteDomain}/c#usir.test/$own',
+    );
   });
 
   test('leaving withdraws an application', () async {
@@ -745,6 +763,106 @@ void main() {
     expect(() => api.endInvitation('hike'), throwsStateError);
     expect(() => api.receiveInvitation('nope'), throwsStateError);
     await subscription.cancel();
+  });
+
+  test('the user deletes a community from the phone', () async {
+    final api = MockCommunitiesApi(
+      previews: {
+        for (final (id, mode) in [
+          ('open', JoinMode.open),
+          ('hike', JoinMode.approval),
+          ('club', JoinMode.invite),
+        ])
+          id: _preview(id, id, mode),
+      },
+    );
+    final local = <CommunityView>[];
+    final subscription = api.communityList().listen((b) => _apply(local, b));
+    Future<void> forget(String id) => api.forgetCommunity(communityId: id);
+    final isGone = _throwsUsir('USIR_CLIENT_NOT_FOUND', ErrorKind.notFound);
+    await expectLater(forget('open'), isGone);
+
+    // Whoever is in it or waits for something there leaves first.
+    await api.joinCommunity(communityId: 'open');
+    await api.applyToCommunity(communityId: 'hike');
+    api.receiveInvitation('club');
+    for (final id in ['open', 'hike', 'club']) {
+      await expectLater(
+        forget(id),
+        _throwsUsir('M_FORBIDDEN', ErrorKind.forbidden),
+      );
+    }
+    await pumpEventQueue();
+    expect(_ids(local), ['open', 'club', 'hike']);
+
+    final opened = await api.openCommunity(communityId: 'open');
+    final states = <CommunityState>[];
+    final views = opened.view().listen((view) => states.add(view.state));
+    api.block('open', CommunityBlock.serverHere);
+    await pumpEventQueue();
+    await forget('open');
+    await pumpEventQueue();
+    expect(_ids(local), ['club', 'hike']);
+    expect(states.last, const CommunityState.left());
+    await expectLater(api.openCommunity(communityId: 'open'), isGone);
+    await expectLater(forget('open'), isGone);
+    await views.cancel();
+
+    // The account can come back, to a community that is new to the phone.
+    await api.leaveCommunity(communityId: 'hike');
+    await forget('hike');
+    expect((await api.previewCommunity(communityId: 'hike')).name, 'hike');
+    await api.applyToCommunity(communityId: 'hike');
+    api.receiveInvitation('hike');
+    await api.joinCommunity(communityId: 'hike');
+    await pumpEventQueue();
+    expect(_ids(local), ['hike', 'club']);
+    final before = api.community('hike');
+    await api.leaveCommunity(communityId: 'hike');
+    await forget('hike');
+    api.receiveInvitation('hike');
+    await pumpEventQueue();
+    expect(_ids(local), ['club', 'hike']);
+    expect(local.last.state, const CommunityState.invited());
+    expect(local.last.channels, isEmpty);
+    expect(api.community('hike'), isNot(same(before)));
+    await subscription.cancel();
+  });
+
+  test('a deleted community takes nobody in whom it did not before', () async {
+    for (final (state, refused) in [
+      (
+        const CommunityState.banned(byOperator: false),
+        _throwsUsir('M_FORBIDDEN', ErrorKind.forbidden),
+      ),
+      (
+        const CommunityState.blocked(block: CommunityBlock.serverThere),
+        _throwsUsir('USIR_GOVERNANCE_SERVER_BLOCKED', ErrorKind.forbidden),
+      ),
+      (const CommunityState.dissolved(atMs: 1000), _isDissolved),
+    ]) {
+      final api = MockCommunitiesApi(
+        communities: [MockCommunity(_view('a', 'A 登山', state))],
+      );
+      await api.forgetCommunity(communityId: 'a');
+      await expectLater(api.joinCommunity(communityId: 'a'), refused);
+      expect(api.communities, isEmpty);
+    }
+    for (final state in const [
+      CommunityState.left(),
+      CommunityState.removed(byOperator: false),
+      CommunityState.rejected(),
+      CommunityState.joinUndone(),
+    ]) {
+      final api = MockCommunitiesApi(
+        communities: [MockCommunity(_view('a', 'A 登山', state))],
+      );
+      await api.forgetCommunity(communityId: 'a');
+      expect(api.communities, isEmpty);
+      await api.joinCommunity(communityId: 'a');
+      expect(api.communities.single.state, const CommunityState.member());
+      expect(api.communities.single.channels, hasLength(3));
+    }
   });
 
   test('an invitation says who sent it, as long as it stands', () async {

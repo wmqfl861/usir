@@ -69,10 +69,18 @@ main,
 }
 
 .brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
   color: var(--fg);
   font-weight: 700;
   font-size: 1.25rem;
   text-decoration: none;
+}
+
+.mark {
+  width: 1.75rem;
+  height: 1.75rem;
 }
 
 .bar nav {
@@ -250,6 +258,67 @@ td:first-child code {
 
 .contents ol {
   margin: 0.25rem 0 0.75rem;
+}
+
+/* The home page. */
+
+.wide {
+  max-width: 68rem;
+}
+
+.hero {
+  display: grid;
+  gap: 1rem 3rem;
+  align-items: center;
+  margin: 1rem 0 2rem;
+}
+
+.hero h1 {
+  font-size: 2.25rem;
+  margin-top: 0.5rem;
+}
+
+.hero p {
+  font-size: 1.1rem;
+}
+
+.banner {
+  display: block;
+  width: 100%;
+  border-radius: 1rem;
+}
+
+.panels {
+  display: grid;
+  gap: 1rem;
+}
+
+.panels section {
+  padding: 1.25rem 1.5rem 0.75rem;
+  border-radius: 1rem;
+  background: var(--panel);
+}
+
+.panels h2 {
+  margin-top: 0.5rem;
+}
+
+.sign {
+  width: 2rem;
+  height: 2rem;
+  color: var(--accent);
+}
+
+@media (min-width: 56rem) {
+  .hero {
+    grid-template-columns: 1fr 1.2fr;
+    margin: 2rem 0 3rem;
+  }
+
+  .panels {
+    grid-template-columns: 1fr 1fr;
+    gap: 1.25rem;
+  }
 }
 
 /* The account deletion page. */

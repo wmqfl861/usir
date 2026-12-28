@@ -3,34 +3,44 @@
 #
 # Android hears of new messages while the app is not running:
 #
-#   tests/e2e/wp9/android_notice.sh <device> <debug apk>
+#   tests/e2e/wp9/android_notice.sh <device>
 #
-# Installs the app, opens it once and ends it. Then:
+# Builds the app and installs it, opens it once and ends it. Then:
 #
 #   1. A push arrives for this phone, encrypted like those of the push gateway
 #      (PushStandIn.kt, in debug builds). It starts the app's process anew,
 #      without its window and without Flutter: the core library reads the push
 #      and then the message, and a notification comes up, which opens the app.
-#   2. The app keeps a connection of its own to a homeserver on this computer
-#      (homeserver.py). Messages come while the phone is awake and while it
-#      sleeps, after it was without a network, after the system has ended the
-#      app, and after the phone was started anew. When the homeserver ends the
-#      login, so does the app the connection.
+#   2. The phone tells a homeserver on this computer (homeserver.py) where
+#      pushes find it, and that they find it elsewhere, while the app is
+#      closed. Once a day it sees to it that the homeserver still knows.
+#   3. The app keeps a connection of its own to that homeserver, also after one
+#      that was over before it had begun. Messages come while the phone is
+#      awake and while it sleeps, after it was without a network, after the
+#      system has ended the app, and after the phone was started anew.
+#   4. Each conversation has one notification with its name, and another one
+#      when somebody mentions the user. They say for how many messages they
+#      stand. Who wrote what is there only if the user wants that. A lock
+#      screen that hides what is private says no more than that there is a
+#      message. The words are in the language of the app.
+#   5. When the homeserver ends the login, so does the app the connection. All
+#      notifications go when the app opens: without a login nothing is unread.
 #
+# The app may not crash on the way, which nobody would see in the background.
 # At the end the app is gone again.
 
 set -euo pipefail
 
-if [ $# -ne 2 ]; then
-  echo "usage: $0 <device> <debug apk>" >&2
+if [ $# -ne 1 ]; then
+  echo "usage: $0 <device>" >&2
   exit 2
 fi
 serial="$1"
-apk="$2"
-here="$(dirname "$0")"
+here="$(cd "$(dirname "$0")" && pwd)"
+root="$(cd "$here/../../.." && pwd)"
 # shellcheck source=tests/e2e/wp9/emulator.sh
 . "$here/emulator.sh"
-# Nobody is logged in, as far as reading a message goes.
+# Nobody is logged in.
 expected='a message: not_set_up'
 
 port=18008
@@ -39,23 +49,60 @@ python3 "$here/homeserver.py" "$port" a-token >"$homeserver_log" 2>&1 &
 homeserver=$!
 cleanup() {
   kill "$homeserver" || true
-  shell 'dumpsys deviceidle unforce; dumpsys battery reset; input keyevent WAKEUP' >/dev/null || true
+  wake_up || true
   timeout 10 "$adb" -s "$serial" uninstall "$package" </dev/null >/dev/null || true
 }
 trap cleanup EXIT
 
+wake_up() {
+  shell 'dumpsys deviceidle unforce; dumpsys battery reset; input keyevent WAKEUP' >/dev/null
+  stay_awake_no_more
+}
 outcome() { shell 'logcat -d -v raw -s usir-push:I' | grep -v '^-' || true; }
+# All but the list of crashes, which the end of this test looks at.
+forget_log() { shell 'logcat -b main -c' || true; }
 has_outcome() { [ -n "$(outcome)" ]; }
 is_running() { [ -n "$(shell "pidof $package")" ]; }
 # Ends the app like a system that is short of memory.
 has_ended() { shell "am kill --user 0 $package" && ! is_running; }
+# notices <private|public>: what the notifications of messages say, one line for each: the
+# conversation, its community, what came and for how many messages it stands, with | in between.
+# The public version is for a lock screen that hides what is private.
+notices() {
+  shell 'dumpsys notification --noredact' | python3 -c '
+import re, sys
+
+# For each notification what it says, then what its public version says.
+notices, versions, number = {}, [], ""
+for line in sys.stdin:
+    if "NotificationRecord(" in line:
+        notice = re.search(r"pkg=org\.usir\.app .*\bid=([13] tag=\S+)", line)
+        versions = notices.setdefault(notice[1], []) if notice else []
+    elif found := re.fullmatch(r"\s*number=(\d+)\s*", line):
+        number = found[1]
+    elif line.strip().startswith("extras="):
+        versions.append({"number": number})
+        number = ""
+    elif versions and (text := re.fullmatch(r"\s*android\.(\w+)=\w+ \((.*)\)\s*", line)):
+        versions[-1][text[1]] = text[2]
+for versions in notices.values():
+    for version in versions[1:] if sys.argv[1] == "public" else versions[:1]:
+        print("|".join(version.get(name, "") for name in ["title", "subText", "text", "number"]))
+' "$1" | LC_ALL=C sort
+}
+# number <number>: how `notices` has it. Android 9 and older do not tell.
+number() { [ "$api" -lt 29 ] || echo "$1"; }
+# say <private|public> <line>...: whether they say just this.
+say() { [ "$(notices "$1")" = "$(printf '%s\n' "${@:2}" | LC_ALL=C sort)" ]; }
 leave() {
   shell 'input keyevent HOME'
   until_true 20 not_in_front "$package/" || fail 'the home screen does not open'
 }
 
+(cd "$root/app" && flutter build apk --debug --target-platform "$platform")
 # With every permission that a user could give it: to show notifications.
-timeout 120 "$adb" -s "$serial" install -r -t -g "$apk" </dev/null >/dev/null || fail 'the app is not installed'
+timeout 120 "$adb" -s "$serial" install -r -t -g "$root/app/build/app/outputs/flutter-apk/app-debug.apk" \
+  </dev/null >/dev/null || fail 'the app is not installed'
 shell "am start -W -n $package/.MainActivity" >/dev/null
 leave
 until_true 20 has_ended || fail 'the app does not end'
@@ -67,8 +114,9 @@ shell "run-as $package sh -c 'mkdir -p ${arrived%/*} && : >$arrived'"
 # is_noted <event without its $>
 is_noted() { grep -qE "^[$]$1 [0-9]{13}$" <<<"$(shell "run-as $package cat $arrived")"; }
 
+crashed_before="$(crashes)"
 echo '== a push'
-shell 'logcat -c' || true
+forget_log
 push '!room:a.usir.test' event
 until_true 20 has_outcome || fail 'nothing has read the push'
 echo "the outcome: $(outcome)"
@@ -76,33 +124,101 @@ echo "the outcome: $(outcome)"
 until_true 20 has_notice || fail 'no notification'
 is_noted event || fail 'its time is not written down'
 
-tap_notice
+tap_notice 'New message'
 until_true 30 in_front "$package/" || fail 'the notification does not open the app'
 until_true 20 has_no_notice || fail 'the notification is still there'
 echo 'the notification opened the app'
 
-echo "== the app's own connection"
 its_network() { grep -m 1 'Active default network' <<<"$(shell 'dumpsys connectivity')"; }
 has_network() { [[ "$(its_network)" =~ [0-9] ]]; }
-leave
-until_true 20 has_ended || fail 'the app does not end'
-until_true 60 has_network || fail 'the phone has no network'
-shell 'logcat -c' || true
-
 to_homeserver() { curl -sSf --noproxy '*' --max-time 10 "$@"; }
-asked() { to_homeserver "http://127.0.0.1:$port/test/asked"; }
-asks_again() { [ "$(asked)" -gt "$asked" ]; }
-has_told() { [ "$(outcome | grep -cxF "$expected")" -ge "$messages" ]; }
 connection_fails() {
   {
+    shell 'dumpsys notification --noredact' | grep -A 70 "NotificationRecord(.*pkg=$package .*id=[13] "
     cat "$homeserver_log"
-    shell 'logcat -d -v time' | grep -E 'usir|ActivityManager|ForegroundService' | tail -n 60
+    shell 'logcat -d -v time' | grep -E 'usir|flutter|ActivityManager|ForegroundService' | tail -n 60
+    shell 'dumpsys jobscheduler' | grep -A 25 "JOB .*$package" | head -n 80
     its_network
     shell "toybox nc -w 5 10.0.2.2 $port </dev/null" && echo 'the phone itself reaches the homeserver'
   } >&2 || true
   fail "$1"
 }
+# stand_in <extras>: PushStandIn.kt says what it does with which.
+stand_in() { shell "am broadcast -n $package/.PushStandIn $1" >/dev/null; }
+# log_in <whether the notifications may say who wrote what> [<a login that the homeserver has ended>]
+log_in() { stand_in "--es server http://10.0.2.2:$port --es token ${2:-a-token} --ez shows_all $1"; }
 
+echo '== where pushes find the phone'
+leave
+# While it runs without a login, the app takes away what belongs to one.
+until_true 20 has_ended || fail 'the app does not end'
+until_true 60 has_network || fail 'the phone has no network'
+forget_log
+
+registered() { to_homeserver "http://127.0.0.1:$port/test/registered"; }
+is_registered_at() { [ "$(registered)" = "[\"https://ntfy.sh/$1\"]" ]; }
+# gets_registered <seconds> <where> <when>: within this time the homeserver knows.
+gets_registered() {
+  local start
+  start="$(date +%s%3N)"
+  until_true "$1" is_registered_at "$2" || connection_fails "not registered $3, but: $(registered)"
+  echo "registered $3: after $(($(date +%s%3N) - start)) ms"
+}
+# A distributor of UnifiedPush says where pushes find the phone.
+finds_phone_at() {
+  until_true 20 has_ended || fail 'the app does not end'
+  stand_in "--es address https://ntfy.sh/$1"
+}
+# runs_job <its number in Registrar.kt>: has the system do it now, if it is there. Now and
+# then `cmd` ends at once on Android 7, without a word.
+runs_job() { grep -q 'Running job' <<<"$(run_job "$1")"; }
+has_no_job() { grep -q 'Could not find job' <<<"$(run_job "$1")"; }
+run_job() { shell "cmd jobscheduler run -f $package $1" 2>&1; }
+
+log_in false
+finds_phone_at first
+gets_registered 30 first 'while the app is closed'
+finds_phone_at second
+gets_registered 30 second 'at a new address'
+
+# Only the distributor knows the token.
+shell "am broadcast -a org.unifiedpush.android.connector.NEW_ENDPOINT -n $package/.push.UnifiedPushReceiver \
+  --es token no-token --es endpoint https://ntfy.sh/strangers" >/dev/null
+to_homeserver -X POST "http://127.0.0.1:$port/test/forget" >/dev/null
+[ "$(registered)" = '[]' ] || fail 'the homeserver has not forgotten the phone'
+until_true 20 has_ended || fail 'the app does not end'
+until_true 10 runs_job 1 || connection_fails 'nothing looks after the registration'
+gets_registered 30 second 'after the homeserver had forgotten it'
+
+to_homeserver -X POST "http://127.0.0.1:$port/test/fail?times=1" >/dev/null
+finds_phone_at third
+# The system tries again when it likes to: after 30 seconds at the earliest, and only after
+# some minutes while the phone is short of memory. Here it does so at once.
+tries_again() { runs_job 2 && until_true 5 is_registered_at third; }
+until_true 60 tries_again || connection_fails "not registered although the homeserver failed at first, but: $(registered)"
+echo 'registered although the homeserver failed at first'
+grep -q strangers "$homeserver_log" && fail 'any app can say where pushes find the phone'
+
+stand_in '--ez withdraw true'
+until_true 20 has_no_job 1 || connection_fails 'something still looks after the registration'
+
+# The account may be on another phone by now, and this one with somebody else.
+finds_phone_at first
+gets_registered 30 first 'once more'
+log_in false ended
+until_true 60 has_no_job 1 || connection_fails 'the homeserver still hears of a login that is over'
+echo 'nothing looks after a login that is over'
+log_in false
+
+echo "== the app's own connection"
+expected='a message: read'
+until_true 20 has_ended || fail 'the app does not end'
+forget_log
+
+asked() { to_homeserver "http://127.0.0.1:$port/test/asked"; }
+asks_again() { [ "$(asked)" -gt "$asked" ]; }
+asks_twice() { [ "$(asked)" -gt $((asked + 1)) ]; }
+has_told() { [ "$(outcome | grep -cxF "$expected")" -ge "$messages" ]; }
 messages=0
 # message <when>: one comes, and the phone tells the user.
 message() {
@@ -125,22 +241,39 @@ reconnects() {
   echo "after $why the phone asks again within $(($(date +%s%3N) - start)) ms"
 }
 
-# As the app asks the user to: the phone lets it work while it sleeps.
-turn_on() {
-  shell "dumpsys deviceidle whitelist +$package" >/dev/null
-  shell "am broadcast -n $package/.PushStandIn --es server http://10.0.2.2:$port --es token a-token" >/dev/null
+# As the app asks the user to: the phone lets it work while it sleeps, and begin while nobody
+# looks at it.
+shell "dumpsys deviceidle whitelist +$package" >/dev/null
+
+# Over before it has begun: the user changes their mind, or the login is over. The service has
+# to come all the same and to go by itself, or Android ends the app.
+is_over() { grep -q '^the connection has ended' <<<"$(outcome)"; }
+stand_in '--ez connect_not true'
+until_true 20 is_over || {
+  crash_log | tail -n 30 >&2
+  fail 'the connection does not come and go'
 }
-reconnects 'turning it on' turn_on
+until_true 20 has_ended || fail 'the app does not end'
+
+reconnects 'turning it on' stand_in '--ez connect true'
 until_true 20 has_connection_notice || connection_fails 'no notification of the connection'
+# The first answer only says where to begin: what is there by then is nothing new.
+until_true 20 asks_twice || connection_fails 'the phone does not go on asking'
 message 'while the phone is awake'
-has_notice || connection_fails 'no notification of the message'
+until_true 20 say private "Garden|Birds|New message|$(number 1)" ||
+  connection_fails 'no notification of the message'
+push '!channel:a.usir.test' mention-1
+until_true 20 say private "Garden|Birds|New message|$(number 1)" "Garden|Birds|Somebody mentioned you|$(number 1)" ||
+  connection_fails 'no notification of its own for the mention'
 
 falls_asleep() { grep -q 'orced in to deep idle' <<<"$(shell 'dumpsys deviceidle force-idle')"; }
-shell 'dumpsys battery unplug; input keyevent SLEEP' >/dev/null
+stay_awake
+# Android without Google's part does not fall asleep like that by itself.
+shell 'dumpsys deviceidle enable deep; dumpsys battery unplug; input keyevent SLEEP' >/dev/null
 until_true 30 falls_asleep || fail 'the phone does not fall asleep'
 sleep 10
 message 'while the phone sleeps'
-shell 'dumpsys deviceidle unforce; dumpsys battery reset; input keyevent WAKEUP' >/dev/null
+wake_up
 
 network() { shell "su 0 svc wifi $1; su 0 svc data $1"; }
 lose_network() {
@@ -159,17 +292,46 @@ message 'after that'
 
 start_phone() {
   shell "am force-stop $package"
-  is_running && fail 'the app does not end'
+  # Android 9 still lists the process for a moment.
+  until_true 20 eval '! is_running' || fail 'the app does not end'
   # To this app only, with the flag that it takes for one that was stopped by force.
   shell "su 0 am broadcast -f 0x20 -a android.intent.action.BOOT_COMPLETED -p $package" >/dev/null
 }
 reconnects 'a start of the phone' start_phone
 message 'after that'
 
+echo '== what a notification says'
+log_in true
+push '!channel:a.usir.test' event-2
+push '!channel:a.usir.test' mention-2
+garden=("Garden|Birds|Carol: hello|$(number $((messages + 1)))" "Garden|Birds|Carol mentioned you: hello|$(number 2)")
+until_true 20 say private "${garden[@]}" || connection_fails 'not who wrote what'
+push '!chat:a.usir.test' event-3
+until_true 20 say private "Bob||Asks you to come online|$(number 0)" "${garden[@]}" ||
+  connection_fails 'not a notification for each conversation'
+shell "run-as $package sh -c 'echo {\\\"language\\\":\\\"zh-Hans\\\"} >no_backup/core/phone.json'"
+push '!chat:a.usir.test' event-4
+until_true 20 say private "Bob||叫你上线|$(number 0)" "${garden[@]}" ||
+  connection_fails 'not in the language of the app'
+# Android 11 and older ones do not tell.
+[ "$api" -lt 31 ] || say public 'New message|||0' 'New message|||0' '有新消息|||0' ||
+  connection_fails 'the lock screen says too much'
+notices private
+
 to_homeserver -X POST "http://127.0.0.1:$port/test/end" >/dev/null
 until_true 20 has_no_connection_notice || connection_fails 'the connection does not end with the login'
+until_true 20 has_no_job 1 || connection_fails 'something starts the connection again'
 echo 'the connection ended with the login'
+tap_notice 叫你上线
+until_true 30 in_front "$package/" || fail 'the notification does not open the app'
+until_true 60 has_no_notice || connection_fails 'a notification is still there'
+echo 'the notifications are gone'
 
 for number in $(seq "$messages"); do
   is_noted "message-$number" || fail "the time of message $number is not written down"
 done
+
+[ "$(crashes)" = "$crashed_before" ] || {
+  crash_log | tail -n 60 >&2
+  fail 'the app has crashed, and nobody saw it'
+}

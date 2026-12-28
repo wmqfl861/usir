@@ -3,14 +3,17 @@
 // The app on the real core library and a real server, one of the
 // development environment (tools/dev/env.sh up): signs up in three ways, keeps
 // a recovery key, goes through the three tabs, looks at the account, checks
-// its backup, changes settings, sets up the encryption anew, logs out and
-// deletes accounts, the same scenarios as in smoke_test.dart.
+// its backup, takes a picture, changes settings, sets up the encryption anew,
+// comes back with a backup file, changes phones, with the keys from the server,
+// or with these or everything from the phone before, replaces a key, logs out
+// and deletes accounts, the same scenarios as on the mock core in test/shell/.
 //
 // tests/e2e/wp7/ runs it, on this machine with the core library built for it
 // and on the Android emulator with the one in the package: the device must
 // find the server by its name and trust its certificate.
 
 import 'dart:io';
+import 'dart:ui' show Color;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
@@ -18,6 +21,9 @@ import 'package:usir_app/core_api/generated/api/app.dart';
 import 'package:usir_app/core_api/generated/api/error.dart';
 import 'package:usir_app/main.dart' show openCore;
 
+import '../test/scenarios/back_up.dart';
+import '../test/scenarios/bring_keys_over.dart';
+import '../test/scenarios/change_phones.dart';
 import '../test/scenarios/change_settings.dart';
 import '../test/scenarios/check_backup.dart';
 import '../test/scenarios/delete_account.dart';
@@ -26,10 +32,14 @@ import '../test/scenarios/google_sign_up.dart';
 import '../test/scenarios/key_sign_up.dart';
 import '../test/scenarios/log_out.dart';
 import '../test/scenarios/login_passphrase.dart';
+import '../test/scenarios/move_face_to_face.dart';
+import '../test/scenarios/replace_key.dart';
 import '../test/scenarios/see_own_account.dart';
 import '../test/scenarios/start_over.dart';
+import '../test/scenarios/two_phones.dart';
 import '../test/support/core_harness.dart';
 import '../test/support/dev_server.dart';
+import '../test/support/pictures.dart';
 
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
@@ -46,6 +56,7 @@ void main() {
   testWidgets('signs up with an email address, uses the app and logs out', (
     tester,
   ) async {
+    final files = FilesOnPhone(await _newDirectory());
     final address = 'me${DateTime.now().millisecondsSinceEpoch}@example.org';
     var mails = 0;
     Future<String> code() => codeFromMail(address, number: ++mails);
@@ -55,17 +66,43 @@ void main() {
       server: devServer,
       address: address,
       code: code,
+      system: files,
     );
     await seeOwnAccount(tester);
+    const green = Color(0xff3d7a4f);
+    files.picture = await plainPicture(tester, green);
+    await takePicture(tester, color: green);
     await changeSettings(tester);
     await changeLoginPassphrase(tester, code: code);
     await logOutAndDelete(tester);
   });
 
   testWidgets('signs up with a key identity and deletes it', (tester) async {
-    final words = await keySignUp(tester, core, server: devServer);
+    final files = FilesOnPhone(await _newDirectory());
+    final words = await keySignUp(
+      tester,
+      core,
+      server: devServer,
+      system: files,
+    );
     await seeOwnCode(tester);
     await checkWords(tester, words);
+    await backUp(tester);
+    await logOutAndDelete(tester);
+    await logInWithBackup(tester);
+    // The app keeps the key of the account where the phone has only one place
+    // for it. A computer has one for each app.
+    if (!Platform.isAndroid) {
+      await changePhones(
+        tester,
+        core: core,
+        other: (await tester.runAsync(_open))!,
+        words: words,
+        server: devServer,
+        system: files,
+      );
+    }
+    await replaceKey(tester, words: words, server: devServer);
     await deleteKeyIdentity(tester);
   });
 
@@ -73,22 +110,40 @@ void main() {
     tester,
   ) async {
     final person = 'me${DateTime.now().millisecondsSinceEpoch}';
-    await googleSignUp(
-      tester,
-      core,
-      browser: LoginInBrowser((page) => linkFromGoogle(page, person: person)),
-      server: devServer,
-    );
-    await startOver(tester);
+    LoginInBrowser browser() =>
+        LoginInBrowser((page) => linkFromGoogle(page, person: person));
+    await googleSignUp(tester, core, browser: browser(), server: devServer);
+    final password = await startOver(tester);
+    // Left out on the emulator, which takes long enough without it.
+    if (!Platform.isAndroid) {
+      final phones = TwoPhones(
+        tester,
+        first: core,
+        firstSystem: browser(),
+        other: (await tester.runAsync(_open))!,
+        otherSystem: browser(),
+      );
+      await bringKeysOver(
+        tester,
+        phones,
+        password: password,
+        server: devServer,
+      );
+      await moveFaceToFace(tester, phones);
+    }
     await deleteGoogleAccount(tester);
   });
 }
 
-/// Opens the core library built for this machine, on a directory of its own.
+/// Loads the core library built for this machine and opens it.
 Future<UsirApp> _openHere() async {
   await loadHostCore();
-  final dir = await Directory.systemTemp.createTemp('usir-server-test-');
-  addTearDown(() => dir.delete(recursive: true));
+  return _open();
+}
+
+/// Opens the core library on a directory of its own, as on a phone of its own.
+Future<UsirApp> _open() async {
+  final dir = await _newDirectory();
   return UsirApp.open(
     config: const AppConfig(appVersion: '0.0.0', locale: 'zh'),
     host: HostServices(
@@ -98,4 +153,11 @@ Future<UsirApp> _openHere() async {
       network: NetworkKind.unknown,
     ),
   );
+}
+
+/// A directory that goes away with the test.
+Future<Directory> _newDirectory() async {
+  final dir = await Directory.systemTemp.createTemp('usir-server-test-');
+  addTearDown(() => dir.delete(recursive: true));
+  return dir;
 }

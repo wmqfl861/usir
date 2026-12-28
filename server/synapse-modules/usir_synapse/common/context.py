@@ -28,6 +28,7 @@ from urllib.parse import urlsplit
 from synapse.module_api import ModuleApi
 
 from usir_synapse.common import room_state
+from usir_synapse.common.deliveries import Deliveries
 from usir_synapse.common.hooks import Hooks
 from usir_synapse.common.messages import MessageLimiter
 from usir_synapse.common.policy import Policy
@@ -197,6 +198,8 @@ class ModuleContext:
     server_info: ServerInfo
     #: The message rate limit; registered with Synapse by ``build_context``.
     messages: MessageLimiter
+    #: Whether the codes by email and SMS get out (``auth``), for ``governance`` to tell.
+    deliveries: Deliveries
 
     @property
     def is_main_process(self) -> bool:
@@ -270,4 +273,5 @@ def build_context(
         tasks=Tasks(api),
         server_info=server_info,
         messages=messages,
+        deliveries=Deliveries(),
     )

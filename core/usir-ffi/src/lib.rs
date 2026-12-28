@@ -19,7 +19,9 @@
 //! between the private chats and C1, `conversation` between the messages in
 //! the archive and C1, `reports` between C1 and what the operators get,
 //! `content` with what a message says, `lists` with the changes of lists,
-//! `task` with the inside of a task handle, `measure` behind the diagnostics.
+//! `task` with the inside of a task handle, `notices` with what waits for the
+//! user, `pictures` with the small ones that the app shows, `measure` behind
+//! the diagnostics.
 //! Owned by WP3.
 
 pub mod api;
@@ -34,12 +36,16 @@ mod core;
 mod frb_generated;
 mod lists;
 mod measure;
+mod notices;
+mod pictures;
 mod reports;
 mod security;
 pub mod selfcheck;
 mod session;
 mod settings;
+mod storage;
 mod task;
+mod verification;
 
 // Puts the functions into the library that Swift and Kotlin call without
 // Flutter.

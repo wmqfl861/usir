@@ -21,6 +21,7 @@ import ssl
 import struct
 import sys
 import threading
+import time
 from collections.abc import Iterator
 from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -30,9 +31,11 @@ from typing import Any, ClassVar
 
 import pytest
 
+from tests.auth.smtp_sink import SmtpSink
 from tests.relay.fakes import CLI_PASSWORD, STATS_PASSWORD, FakeCli, FakeValkey, wait_until
 from usir_synapse.auth import updates
 from usir_synapse.auth.oidc import DEFAULTS
+from usir_synapse.governance import condition
 from usir_synapse.governance.assertions import AssertionKey
 from usir_synapse.relay.traffic import Endpoint
 
@@ -1092,6 +1095,72 @@ def test_a_server_that_uses_no_other_service_asks_nobody(
     assert capsys.readouterr().out == ""
 
 
+def mail_settings(port: int, **more: Any) -> dict[str, Any]:
+    here = {"smtp_host": "127.0.0.1", "smtp_port": port, "smtp_security": "none"}
+    return {"auth": {"email": {**here, "from": "codes@example.org", **more}}}
+
+
+NO_MAIL = "：验证码的邮件发不出去，README.md 的“验证码发不出去”写着怎么办"
+USER = {"smtp_user": "codes@example.org", "smtp_password": "made up"}
+
+
+@pytest.mark.parametrize(
+    ("answers", "user", "says"),
+    [
+        ({}, USER, "通过  邮件服务器让它登录"),
+        ({}, {}, "通过  连得上邮件服务器"),
+        (
+            {"AUTH": "535 5.7.8 codes@example.org: no"},
+            USER,
+            "注意  邮件服务器不让这台服务器登录（SMTP 535），多半是用户名或者密码不对" + NO_MAIL,
+        ),
+        (
+            {"EHLO": ""},
+            USER,
+            "注意  现在连不上邮件服务器（SMTPServerDisconnected）" + NO_MAIL,
+        ),
+    ],
+)
+def test_whether_the_mail_server_lets_this_one_in(
+    sc: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    failures: list[str],
+    capsys: pytest.CaptureFixture[str],
+    answers: dict[str, str],
+    user: dict[str, str],
+    says: str,
+) -> None:
+    monkeypatch.setattr(sc, "DOMAIN", HERE)
+    with SmtpSink() as sink:
+        sink.answers.update(answers)
+        sc.mail_check(mail_settings(sink.port, **user))
+    # Not in the words of the mail server, which has addresses in them.
+    assert capsys.readouterr().out == says + "\n"
+    assert not {"MAIL", "RCPT", "DATA"} & set(sink.commands)
+    # A failed check would have install.sh advise the operator to go back to the old version.
+    assert failures == []
+
+
+def test_a_mail_server_that_is_down_is_a_note(
+    sc: ModuleType, failures: list[str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    with socket.socket() as unused:
+        unused.bind(("127.0.0.1", 0))
+        sc.mail_check(mail_settings(unused.getsockname()[1], **USER))
+    said = "注意  现在连不上邮件服务器（ConnectionRefusedError）" + NO_MAIL
+    assert capsys.readouterr().out == said + "\n"
+    assert failures == []
+    readme = (SELFCHECK.parent / "README.md").read_text(encoding="utf-8")
+    assert "\n### 验证码发不出去\n" in readme
+
+
+def test_a_server_without_a_mail_server_has_none_to_ask(
+    sc: ModuleType, capsys: pytest.CaptureFixture[str]
+) -> None:
+    sc.mail_check({"auth": {"sms": {"provider": "webhook"}}})
+    assert capsys.readouterr().out == ""
+
+
 @pytest.mark.parametrize(
     ("path", "says"),
     [
@@ -1172,6 +1241,149 @@ def test_a_server_that_does_not_look_for_newer_versions(
     assert capsys.readouterr().out == (
         "注意  这台是第 4 版（2027-01-04）。每天查新版本是关着的，请自己留意安全更新\n"
     )
+
+
+# -- the disk and the certificates --------------------------------------------------------
+
+
+@pytest.fixture
+def watched(sc: ModuleType, monkeypatch: pytest.MonkeyPatch) -> dict[str, condition.Certificate]:
+    """A server with a website of its own name, a roomy disk and the certificates that the
+    test puts in."""
+    certificates: dict[str, condition.Certificate] = {}
+    roomy = condition.Disk(60 * condition.GB, 100 * condition.GB)
+    monkeypatch.setattr(sc, "DOMAIN", HERE)
+    monkeypatch.setattr(sc, "SITE_DOMAIN", HERE)
+    monkeypatch.setattr(sc, "DIRECTORY_DOMAIN", "directory.example.org")
+    monkeypatch.setattr(condition, "read_disk", lambda paths: roomy if "/data" in paths else None)
+
+    def shown(names: list[str]) -> dict[str, condition.Certificate]:
+        assert names == [HERE, "directory.example.org"]
+        return certificates
+
+    monkeypatch.setattr(condition, "read_certificates", shown)
+    return certificates
+
+
+def certificate(left_days: int) -> condition.Certificate:
+    """One for 90 days."""
+    now = int(time.time() * 1000)
+    day = condition.DAY_MS
+    return condition.Certificate(now - (90 - left_days) * day, now + left_days * day)
+
+
+@pytest.mark.parametrize(
+    ("timer", "result", "says", "does"),
+    [
+        ("active", "success", "通过  每天 03:30 自动备份\n", ""),
+        ("inactive", "success", "注意  每天 03:30 的自动备份停着\n", "systemctl enable --now"),
+        ("", "", "注意  每天 03:30 的自动备份停着\n", "systemctl enable --now"),
+        ("active", "exit-code", "注意  每天 03:30 自动备份，上一次没有做成\n", "journalctl -u"),
+    ],
+)
+def test_a_daily_backup_that_stopped_or_failed_is_a_note(
+    sc: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    failures: list[str],
+    capsys: pytest.CaptureFixture[str],
+    timer: str,
+    result: str,
+    says: str,
+    does: str,
+) -> None:
+    sc.backup_check()
+    assert capsys.readouterr().out == ""  # nobody asked for one
+    monkeypatch.setattr(sc, "BACKUP_DAILY", "03:30")
+    monkeypatch.setattr(sc, "BACKUP_TIMER", timer)
+    monkeypatch.setattr(sc, "BACKUP_RESULT", result)
+    sc.backup_check()
+    out = capsys.readouterr().out
+    assert out.startswith(says) and does in out and out.count("\n") == (2 if does else 1)
+    assert failures == []
+
+
+@pytest.mark.parametrize(
+    ("works", "says", "lines"),
+    [
+        (True, "有 7 个，最新的是 2026-12-28 03:30（UTC）做的", []),
+        (False, "", ["没有等到回答"]),
+        (False, "它的证书不对", ["它的证书不对"]),
+        # What Docker says goes over several lines.
+        (False, "docker: Error\n\nRun 'docker run --help'", ["docker: Error", "Run 'docker"]),
+    ],
+)
+def test_cloud_storage_that_takes_no_backups_is_a_note(
+    sc: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    failures: list[str],
+    capsys: pytest.CaptureFixture[str],
+    works: bool,
+    says: str,
+    lines: list[str],
+) -> None:
+    sc.copy_check()
+    assert capsys.readouterr().out == ""  # it was not set up
+    monkeypatch.setattr(sc, "COPY_TO", "s3.example.org")
+    monkeypatch.setattr(sc, "COPY_WORKS", works)
+    monkeypatch.setattr(sc, "COPY_SAYS", says)
+    sc.copy_check()
+    out = capsys.readouterr().out.splitlines()
+    if works:
+        assert out == [f"通过  备份再存一份到 s3.example.org：{says}"]
+    else:
+        assert out[0] == "注意  备份现在存不到 s3.example.org 去"
+        assert "bin/backup --copy-check" in out[-1]
+        for line, start in zip(out[1:-1], lines, strict=True):
+            assert line.startswith(f"      {start}")
+    assert failures == []
+
+
+def test_the_room_on_the_disk_and_the_days_of_the_certificates(
+    sc: ModuleType,
+    watched: dict[str, condition.Certificate],
+    failures: list[str],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    watched[HERE] = certificate(40)
+    sc.condition_checks()
+    day = condition.day_of(watched[HERE].expires_ts)
+    assert capsys.readouterr().out.splitlines() == [
+        "通过  磁盘还剩 60 GB，一共 100 GB",
+        f"通过  {HERE} 的证书 {day}（UTC）到期，到期以前会自己续",
+    ]  # and nothing about trying again
+    assert failures == []
+
+
+def test_a_low_disk_and_a_late_certificate_are_notes_that_say_what_to_do(
+    sc: ModuleType,
+    watched: dict[str, condition.Certificate],
+    monkeypatch: pytest.MonkeyPatch,
+    failures: list[str],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    low = condition.Disk(4 * condition.GB, 100 * condition.GB)
+    monkeypatch.setattr(condition, "read_disk", lambda _paths: low)
+    watched[HERE] = certificate(14)
+    watched["directory.example.org"] = certificate(5)
+    watched["push.example.org"] = certificate(40)
+    error = f"HTTP 400 {ACME}dns - no valid A records found for {HERE}"
+    monkeypatch.setattr(sc, "REFUSALS", refused(error))
+    sc.condition_checks()
+    out = capsys.readouterr().out
+    assert "注意  磁盘还剩 4.0 GB，一共 100 GB。满了以后数据库会停下来" in out
+    well, first, second = out.split("早就该续了，还没有续上\n")
+    assert "通过  push.example.org 的证书" in well
+    # The one that the CA refused, in its words, and one that nothing was logged of.
+    assert "Let's Encrypt 没有签发：no valid A records found" in first
+    assert "看 A 记录" in first
+    assert "没有写为什么" in second
+    # Told once, whatever the number of names: the proxy waits for hours by itself.
+    assert "docker compose restart ingress" not in first
+    assert "改好以后在安装目录里运行 docker compose restart ingress" in second
+    # The server works: whoever installs an update must not think that it has failed.
+    assert failures == []
+    readme = (SELFCHECK.parent / "README.md").read_text(encoding="utf-8")
+    assert "\n### 磁盘、备份和证书\n" in readme
 
 
 # -- the push gateway -------------------------------------------------------------------

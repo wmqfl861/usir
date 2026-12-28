@@ -55,6 +55,12 @@ impl TaskHandle {
         (TaskHandle { shared: shared.clone() }, TaskReporter::new(shared))
     }
 
+    /// The latest progress, for the tests, which have no Dart to follow it.
+    #[cfg(test)]
+    pub(crate) fn latest(&self) -> Option<TaskProgress> {
+        self.shared.latest()
+    }
+
     /// Progress updates until the task ends.
     pub fn progress(&self, sink: StreamSink<TaskProgress>) -> Result<(), UsirError> {
         self.shared.subscribe(sink);

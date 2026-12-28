@@ -45,6 +45,9 @@ class ConnectionService :
     private lateinit var networks: ConnectivityManager
     private lateinit var wakeLock: PowerManager.WakeLock
 
+    /** Whether the system tells of networks. */
+    private var isTold = false
+
     private val main = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadScheduledExecutor()
 
@@ -73,28 +76,46 @@ class ConnectionService :
         networks = getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
         val power = getSystemService(POWER_SERVICE) as PowerManager
         wakeLock = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, NAME).apply { setReferenceCounted(false) }
-        networks.registerDefaultNetworkCallback(network)
+        isTold = tellOfNetworks()
+        // Then there may be one. The connection tries again by itself when it cannot get through.
+        if (!isTold) connection.network(true)
         worker.execute { stay(FIRST_PAUSE_S) }
     }
+
+    /**
+     * False when the system does not: Android 11 can take this app for the system itself, by a
+     * mistake of its own, until it is started anew (https://issuetracker.google.com/issues/175055271).
+     */
+    private fun tellOfNetworks(): Boolean =
+        try {
+            networks.registerDefaultNetworkCallback(network)
+            true
+        } catch (e: SecurityException) {
+            Log.w(TAG, "the system does not tell of networks")
+            false
+        }
 
     override fun onStartCommand(
         intent: Intent?,
         flags: Int,
         startId: Int,
     ): Int {
-        try {
-            startForeground(NOTICE, notice())
-        } catch (e: IllegalStateException) {
-            // The system has ended the app, started this anew and does not let it go on like that.
-            Log.w(TAG, "no connection until the user opens the app")
-            stopSelf()
-        }
+        val isShown =
+            try {
+                startForeground(NOTICE, notice())
+                true
+            } catch (e: IllegalStateException) {
+                // The system has ended the app, started this anew and does not let it go on like that.
+                Log.w(TAG, "no connection until the user opens the app")
+                false
+            }
+        stayOrGo(this, isShown)
         return START_STICKY
     }
 
     override fun onDestroy() {
         isRunning = false
-        networks.unregisterNetworkCallback(network)
+        if (isTold) networks.unregisterNetworkCallback(network)
         connection.close()
         worker.shutdown()
     }
@@ -108,7 +129,10 @@ class ConnectionService :
         Log.i(TAG, "the connection has ended: $end")
         when (end) {
             Connection.End.CLOSED -> {}
-            Connection.End.SIGNED_OUT -> stop(this)
+            Connection.End.SIGNED_OUT -> {
+                stop(this)
+                RegistrationJob.cancel(this)
+            }
             Connection.End.FAILED ->
                 worker.schedule({ stay((pauseS * 2).coerceAtMost(LONGEST_PAUSE_S)) }, pauseS, TimeUnit.SECONDS)
         }
@@ -185,6 +209,9 @@ class ConnectionService :
 
         @Volatile private var isRunning = false
 
+        /** It has been asked for, and has not shown its notification yet. */
+        private var isAwaited = false
+
         /** The user wants it from now on, until [stop]. */
         fun start(context: Context) {
             kept(context).edit().putBoolean(WANTED, true).apply()
@@ -192,20 +219,38 @@ class ConnectionService :
         }
 
         /** The next [start] is about what comes after it. */
+        @Synchronized
         fun stop(context: Context) {
-            isRunning = false
             kept(context).edit().clear().apply()
+            // The system ends the whole app if the service goes while it is awaited. So it is left to
+            // [stayOrGo].
+            if (isAwaited) return
+            isRunning = false
             context.stopService(Intent(context, ConnectionService::class.java))
+        }
+
+        /** The service has shown its notification, or may not. It goes if nobody wants it by now. */
+        @Synchronized
+        private fun stayOrGo(
+            service: ConnectionService,
+            isShown: Boolean,
+        ) {
+            isAwaited = false
+            if (isShown && kept(service).getBoolean(WANTED, false)) return
+            isRunning = false
+            service.stopSelf()
         }
 
         /**
          * Starts it if the user wants it, but not twice: that would bring back the notification
          * when they have removed it.
          */
+        @Synchronized
         fun resume(context: Context) {
-            if (isRunning || !kept(context).getBoolean(WANTED, false)) return
+            if (isRunning || isAwaited || !kept(context).getBoolean(WANTED, false)) return
             try {
                 ContextCompat.startForegroundService(context, Intent(context, ConnectionService::class.java))
+                isAwaited = true
             } catch (e: IllegalStateException) {
                 Log.w(TAG, "no connection until the user opens the app")
             }

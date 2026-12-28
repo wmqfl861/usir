@@ -47,7 +47,8 @@
 //!
 //! - `USIR_GOVERNANCE_TARGET_INVALID` (`InvalidInput`): the account's server
 //!   takes no report of this, for example of a community that does not
-//!   exist;
+//!   exist, or of a private chat that everybody on that server left more
+//!   than 90 days ago;
 //! - `USIR_REPORT_MESSAGE_DIFFERS` (`Conflict`): the server has something
 //!   else in the place of one of the messages than this phone shows; or
 //!   nothing of it can go along, because the phone does not have the key of a
@@ -402,6 +403,9 @@ impl ReportsApi {
     /// again when the user turns `forward` on or off. Asks the account's
     /// server, which may first have to ask the other one, so it can take as
     /// long as joining a community there. Sends nothing.
+    ///
+    /// Fails with `USIR_CHAT_IDENTITY_UNCONFIRMED` for a private chat in which
+    /// the user has to choose the peer first (`ChatAlert::PeerChoiceNeeded`).
     pub async fn recipients(
         &self,
         target: OperatorReportTarget,
@@ -417,7 +421,8 @@ impl ReportsApi {
     ///
     /// Fails with `USIR_CLIENT_INVALID_INPUT`, with nothing sent, for a
     /// comment that is too long, for more than 20 messages, and for a
-    /// message or a note of the user's own.
+    /// message or a note of the user's own; and with
+    /// `USIR_CHAT_IDENTITY_UNCONFIRMED` like [`Self::recipients`].
     pub async fn submit(&self, report: OperatorReport) -> Result<OperatorReceipt, UsirError> {
         reports::submit(&self.core, report).await
     }

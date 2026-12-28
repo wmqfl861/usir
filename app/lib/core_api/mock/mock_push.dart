@@ -20,7 +20,7 @@ abstract final class MockPushErrors {
 ///
 /// The account's server hears of a target at once, or, with [reachable] off,
 /// when that is turned on again. Tests and the demo put in what the core
-/// library knows: [onScreen], [places] and [unread].
+/// library knows: [onScreen], [places], [unread] and [unreadRooms].
 class MockPushApi with MockOpaque implements PushApi {
   /// What [state] streams.
   final MockValue<PushState> now = MockValue(
@@ -32,6 +32,10 @@ class MockPushApi with MockOpaque implements PushApi {
 
   /// The rooms whose conversation the user is looking at.
   final Set<String> onScreen = {};
+
+  /// The rooms whose conversation has messages that the user has not read, for
+  /// [unreadAmong].
+  final Set<String> unreadRooms = {};
 
   /// Where a tap on a notice leads, by room.
   final Map<String, NoticePlace> places = {};
@@ -106,4 +110,8 @@ class MockPushApi with MockOpaque implements PushApi {
 
   @override
   Stream<int> badge() => unread.stream();
+
+  @override
+  Future<List<String>> unreadAmong({required List<String> roomIds}) async =>
+      roomIds.where(unreadRooms.contains).toList();
 }

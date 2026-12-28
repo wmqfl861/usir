@@ -564,6 +564,18 @@ void main() {
     await pumpEventQueue();
     expect(seen.events, hasLength(before + 1));
 
+    // Nobody knows yet whom that would block.
+    final restored = MockChatsApi(
+      chats: [
+        _active('b', _bob, alerts: [ChatAlert.peerChoiceNeeded]),
+      ],
+    );
+    await expectLater(
+      restored.blockPeer(chatId: 'b'),
+      throwsA(MockChatErrors.identityUnconfirmed),
+    );
+    expect(restored.chats.single.blocked, isFalse);
+
     // The others stay as they were, alerts and all.
     await api.blockPeer(chatId: 'a');
     expect(api.chats[2].blocked, isTrue);

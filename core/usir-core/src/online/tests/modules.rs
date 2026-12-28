@@ -9,19 +9,22 @@ use futures::future::{pending, ready};
 use futures::stream::{self, once};
 use serde_json::Value;
 use usir_community::Role;
+use usir_dm::codes::FILE_TOO_LARGE;
 use usir_dm::delivery::Path;
-use usir_dm::engine::{ChatState, MessageProgress, StartChat};
-use usir_dm::view::{self, ChatRow};
+use usir_dm::engine::{ChatAlert, ChatState, MessageProgress, StartChat};
+use usir_dm::view::{self, ChatRow, ChatView};
 use usir_security::provider::SetUp;
 use usir_types::archive::{Mutation, Window};
 use usir_types::clock::timeout;
-use usir_types::crypto::RecoverySecret;
 use usir_types::server_api::NewCommunity;
-use usir_types::{Archive, CommunityRef, ConversationId, IdentityProvider, JoinMode, Result, RoomId, error};
+use usir_types::{Archive, CommunityRef, ConversationId, JoinMode, Result, RoomId, error};
 
 use super::*;
 use crate::SystemClock;
 use crate::test_phone::{BOB, by_mail, keys_phone};
+
+/// What brings the keys of an account back.
+pub(super) const PASSWORD: &str = "correct horse battery";
 
 impl App {
     /// The app on a phone of the account with that address, once it has set
@@ -30,18 +33,18 @@ impl App {
         let app = Self::open(world, Phone::new(world)).await;
         world.log_in(&app.account, email).await.unwrap();
         app.has_set_up(SetUp::Ready).await;
+        app.chats_are_set_up(world).await;
         app
     }
 
-    /// The same, and what the user has written down for the next phone.
-    async fn set_up_with_recovery(world: &World, email: &str) -> (Self, RecoverySecret) {
+    /// The same, where the user has set [`PASSWORD`] for the next phone.
+    pub(super) async fn set_up_with_password(world: &World, email: &str) -> Self {
         let app = Self::set_up(world, email).await;
-        let crypto = app.login().device.crypto;
-        let recovery = RecoverySecret::Key(crypto.generate_recovery_key().unwrap());
-        crypto.enable_recovery(&recovery).await.unwrap();
+        // After [`Online::set_recovery`] the phone would set itself up once
+        // more, while the test goes on.
         let identity = app.modules().await.identity;
-        identity.set_up_record_key(Some(&recovery)).await.unwrap();
-        (app, recovery)
+        identity.set_recovery(PASSWORD).await.unwrap();
+        app
     }
 
     /// Waits until the phone has set itself up as far as that.
@@ -50,12 +53,10 @@ impl App {
         eventually(move || *now.borrow() == Some(how_far)).await;
     }
 
-    /// The user types that in on this phone.
-    pub(super) async fn recover(&self, recovery: &RecoverySecret) {
-        self.login().device.crypto.recover(recovery).await.unwrap();
-        let modules = self.modules().await;
-        modules.identity.receive_record_key(recovery).await.unwrap();
-        modules.keys_have_changed();
+    /// The user types `secret` on this phone.
+    pub(super) async fn recover(&self, secret: &str) {
+        let room_keys = self.online.restore_from_server(Some(secret)).await.unwrap();
+        assert!(room_keys.await.unwrap().is_some());
     }
 
     /// What works for the account now.
@@ -63,12 +64,12 @@ impl App {
         self.online.with(|modules| async { Ok(modules) }).await.unwrap()
     }
 
-    async fn is_at_work(&self) -> bool {
+    pub(super) async fn is_at_work(&self) -> bool {
         matches!(self.online.present().await.unwrap(), Present::AtWork(_))
     }
 
     /// Follows the direct chats.
-    async fn chats(&self) -> Chats {
+    pub(super) async fn chats(&self) -> Chats {
         let shown = Arc::new(Mutex::new(Vec::new()));
         let mut lists = self.online.follow(|present| match present.archive() {
             Some(archive) => view::chats(archive.clone(), Arc::new(SystemClock)),
@@ -83,7 +84,7 @@ impl App {
         Chats { shown }
     }
 
-    async fn send(&self, chat: &ConversationId, body: &str) {
+    pub(super) async fn send(&self, chat: &ConversationId, body: &str) {
         let content = json!({ "msgtype": "m.text", "body": body });
         let Value::Object(content) = content else {
             unreachable!()
@@ -95,7 +96,7 @@ impl App {
     }
 
     /// What the messages of a conversation say.
-    async fn says(&self, conversation: &ConversationId) -> Vec<String> {
+    pub(super) async fn says(&self, conversation: &ConversationId) -> Vec<String> {
         said(&*self.modules().await.archive, conversation).await
     }
 }
@@ -109,15 +110,26 @@ async fn said(archive: &dyn Archive, conversation: &ConversationId) -> Vec<Strin
     messages.map(|message| body(&message.content)).collect()
 }
 
-struct Chats {
+pub(super) struct Chats {
     shown: Arc<Mutex<Vec<ChatRow>>>,
 }
 
 impl Chats {
     #[track_caller]
-    fn is(&self, chat: &ConversationId, state: ChatState) -> impl Future<Output = ()> {
+    pub(super) fn is(&self, chat: &ConversationId, state: ChatState) -> impl Future<Output = ()> {
+        self.show(chat, move |view| view.state == state)
+    }
+
+    /// Waits until `alert` is all that is wrong with `chat`.
+    #[track_caller]
+    pub(super) fn warns(&self, chat: &ConversationId, alert: ChatAlert) -> impl Future<Output = ()> {
+        self.show(chat, move |view| view.alerts == [alert])
+    }
+
+    #[track_caller]
+    fn show(&self, chat: &ConversationId, so: impl Fn(&ChatView) -> bool) -> impl Future<Output = ()> {
         let (shown, chat) = (Arc::clone(&self.shown), chat.clone());
-        let is_so = move |row: &ChatRow| row.chat.id == chat && row.chat.state == state;
+        let is_so = move |row: &ChatRow| row.chat.id == chat && so(&row.chat);
         eventually(move || shown.lock().unwrap().iter().any(&is_so))
     }
 }
@@ -137,7 +149,7 @@ pub(super) async fn in_time<F: Future<Output = bool>>(world: &World, so: impl Fn
 pub(super) const TENTH: Duration = Duration::from_millis(100);
 pub(super) const SECOND: Duration = Duration::from_secs(1);
 
-async fn time_goes_by(world: &World, step: Duration) {
+pub(super) async fn time_goes_by(world: &World, step: Duration) {
     world.clock.advance(step);
     SystemClock.sleep(Duration::from_millis(5)).await;
 }
@@ -160,7 +172,7 @@ pub(super) async fn takes<T>(world: &World, step: Duration, call: impl Future<Ou
 
 impl App {
     /// Asks for a chat with the account of `other`.
-    async fn ask(&self, other: &App) -> ConversationId {
+    pub(super) async fn ask(&self, other: &App) -> ConversationId {
         let request = request_to(other);
         let chat = self
             .online
@@ -180,14 +192,20 @@ impl App {
 
 /// Waits until a sync has brought `items` a request for a chat.
 async fn a_request_comes(items: &mut BoxStream<'static, SyncItem>) {
-    let is_request = |item: &SyncItem| match item {
-        SyncItem::ToDevice(message) => message.event_type == usir_dm::events::REQUEST,
-        _ => false,
-    };
-    while !is_request(&items.next().await.unwrap()) {}
+    a_message_comes(items, usir_dm::events::REQUEST).await;
 }
 
-fn request_to(peer: &App) -> StartChat {
+/// Waits until a sync has brought `items` a message of that type for this
+/// device.
+pub(super) async fn a_message_comes(items: &mut BoxStream<'static, SyncItem>, event_type: &str) {
+    let is_it = |item: &SyncItem| match item {
+        SyncItem::ToDevice(message) => message.event_type == event_type,
+        _ => false,
+    };
+    while !is_it(&items.next().await.unwrap()) {}
+}
+
+pub(super) fn request_to(peer: &App) -> StartChat {
     request_to_user(peer.login().device.matrix.session().unwrap().user_id)
 }
 
@@ -202,7 +220,7 @@ fn request_to_user(peer: UserId) -> StartChat {
 }
 
 /// `one` asks `other` for a chat, who agrees.
-async fn start_chat(one: &App, other: &App) -> ConversationId {
+pub(super) async fn start_chat(one: &App, other: &App) -> ConversationId {
     let chat = one.ask(other).await;
     other.chats().await.is(&chat, ChatState::Incoming).await;
     let accepted = other.online.with(|modules| {
@@ -217,14 +235,14 @@ async fn start_chat(one: &App, other: &App) -> ConversationId {
 }
 
 /// The messages of `app` in `chat` that the other side has not confirmed.
-async fn waiting(app: &App, chat: &ConversationId) -> Vec<MessageProgress> {
+pub(super) async fn waiting(app: &App, chat: &ConversationId) -> Vec<MessageProgress> {
     let chats = app.modules().await.chats;
     chats.progress(chat).next().await.unwrap()
 }
 
 /// Whether the server of `app` keeps a message of it for the other side of
 /// `chat`.
-async fn is_on_the_server(app: &App, chat: &ConversationId) -> bool {
+pub(super) async fn is_on_the_server(app: &App, chat: &ConversationId) -> bool {
     let waiting = waiting(app, chat).await;
     waiting.iter().any(|message| message.paths.contains(&Path::Server))
 }
@@ -293,7 +311,7 @@ async fn who_comes_back_has_their_identity_at_once() {
 #[tokio::test]
 async fn only_the_phone_that_has_the_account_sets_it_up() {
     let world = World::new();
-    let (old, recovery) = App::set_up_with_recovery(&world, ALICE).await;
+    let old = App::set_up_with_password(&world, ALICE).await;
     let mut looked = old.modules().await.set_up;
     looked.mark_unchanged();
     let new = App::open(&world, Phone::new(&world)).await;
@@ -314,7 +332,7 @@ async fn only_the_phone_that_has_the_account_sets_it_up() {
     new.account.complete_takeover().await.unwrap();
     // Only the user has what opens the identity that the account has.
     new.has_set_up(SetUp::NotHeld).await;
-    new.recover(&recovery).await;
+    new.recover(PASSWORD).await;
     new.has_set_up(SetUp::Ready).await;
 }
 
@@ -336,6 +354,60 @@ async fn two_accounts_chat_with_each_other() {
     in_time(&world, || async { bob.says(&chat).await == ["one", "two"] }).await;
     bob.send(&chat, "three").await;
     in_time(&world, || async { alice.says(&chat).await == ["one", "two", "three"] }).await;
+}
+
+/// Alice hides her address, so the files that she sends go through the relay of
+/// her server. That says how large they can be, or they can be as large as the
+/// plan has it. It may be there for messages alone.
+#[tokio::test]
+async fn a_file_fits_through_the_relay_of_the_server() {
+    for (says, limit) in [(None, 200 << 20), (Some(1000), 1000), (Some(0), 0)] {
+        let world = World::new();
+        world.server.set_info(|info| info.relay_max_file_bytes = says);
+        let alice = App::set_up(&world, ALICE).await;
+        let bob = App::set_up(&world, BOB).await;
+        let chat = start_chat(&alice, &bob).await;
+        let chats = alice.modules().await.chats;
+        chats.set_hide_ip(&chat, Some(true)).await.unwrap();
+        let send = async |size: i64| {
+            let info = json!({ "size": size, "org.usir.sha256": "A".repeat(43) });
+            let content = json!({ "msgtype": "m.file", "body": "a file", "info": info });
+            let content = content.as_object().unwrap().clone();
+            chats.send_files(&chat, content, None, |_, _| Vec::new()).await
+        };
+        let refused = send(limit + 1).await.unwrap_err();
+        assert_eq!(refused.code, FILE_TOO_LARGE);
+        assert_eq!(refused.params.unwrap().max_bytes, Some(limit));
+        // It would fit, if the message had it.
+        assert_eq!(send(limit).await.unwrap_err().code, error::codes::INVALID_INPUT);
+    }
+}
+
+/// Bob has not answered yet when he goes on with a new phone. The two are in a
+/// community, so the next sync tells Alice's app of that phone, and the request
+/// need not wait there until she looks again, which would be a day later.
+#[tokio::test]
+async fn a_request_reaches_the_peers_new_phone() {
+    let world = World::new();
+    let alice = App::set_up(&world, ALICE).await;
+    let old = App::set_up_with_password(&world, BOB).await;
+    let community = alice.create_community().await;
+    let server = world.server.matrix();
+    server.force_join(&community.space_id, &old.user()).unwrap();
+    let chat = alice.ask(&old).await;
+    old.chats().await.is(&chat, ChatState::Incoming).await;
+
+    let new = App::open(&world, Phone::new(&world)).await;
+    world.log_in(&new.account, BOB).await.unwrap();
+    new.shows(Connection::Connected).await;
+    new.recover(PASSWORD).await;
+    let chats = new.chats().await;
+    let comes = async {
+        new.account.complete_takeover().await.unwrap();
+        chats.is(&chat, ChatState::Incoming).await;
+    };
+    let ((), took) = takes(&world, SECOND, comes).await;
+    assert!(took < Duration::from_secs(60 * 60), "{took:?}");
 }
 
 impl App {
@@ -453,7 +525,10 @@ async fn a_notice_leads_to_its_conversation() {
     let room = RoomId::new(chat.as_str().strip_prefix("dm/").unwrap());
     let place = Some(Place::Chat(chat));
     let bob = App::open(&world, phone).await;
-    assert_eq!(takes(&world, TENTH, bob.online.place_of(&room)).await.0, place);
+    // What the app gives itself is to be longer than what a busy machine
+    // takes, so the time goes by in small steps.
+    let step = Duration::from_millis(10);
+    assert_eq!(takes(&world, step, bob.online.place_of(&room)).await.0, place);
 
     // A room that is none of the account's: it might come with a sync,
     // unless there is none.
@@ -547,14 +622,15 @@ async fn it_all_ends_with_the_login() {
     }
 
     // In the background only the answer to a call can tell that it is over.
-    world.log_in(&app.account, ALICE).await.unwrap();
-    app.shows(Connection::Connected).await;
+    // An app that was in front may still be asking for something.
     app.host.set_lifecycle(LifecycleState::Background);
+    world.log_in(&app.account, ALICE).await.unwrap();
     let new = App::open(&world, Phone::new(&world)).await;
     world.log_in(&new.account, ALICE).await.unwrap();
     new.account.complete_takeover().await.unwrap();
     let ask = |modules: Modules| async move { modules.login.server.directory_categories().await };
-    assert!(app.online.with(ask).await.unwrap_err().is_login_over());
+    let refused = app.online.with(ask).await.unwrap_err();
+    assert!(refused.is_login_over(), "{refused:?}");
     assert_eq!(stands(&app.account), (Phase::ReadOnly, Some(Reason::DeviceGone)));
 
     // Nobody holds the archive any more.
@@ -565,18 +641,16 @@ async fn it_all_ends_with_the_login() {
 #[tokio::test]
 async fn a_new_phone_answers_nobody_until_it_has_the_account() {
     let world = World::new();
-    let (old, recovery) = App::set_up_with_recovery(&world, ALICE).await;
+    let old = App::set_up_with_password(&world, ALICE).await;
     let bob = App::set_up(&world, BOB).await;
     let new = App::open(&world, Phone::new(&world)).await;
     world.log_in(&new.account, ALICE).await.unwrap();
     new.shows(Connection::Connected).await;
-    new.recover(&recovery).await;
+    new.recover(PASSWORD).await;
     assert_eq!(stands(&new.account).0, Phase::TakeoverPending);
     // Those who wait for that keep nobody waiting.
-    let rest = new.online.rest();
-    let stopped = timeout(&SystemClock, Duration::from_secs(10), rest.stop()).await;
-    stopped.expect("it waits for them").unwrap();
-    rest.go_on().await;
+    let rests = timeout(&SystemClock, Duration::from_secs(10), new.online.resting.rest()).await;
+    drop(rests.expect("it waits for them").unwrap());
     new.shows(Connection::Connected).await;
 
     // The request goes to both.
@@ -603,9 +677,7 @@ async fn everything_rests_and_goes_on() {
     in_time(&world, || async { bob.says(&chat).await == ["before"] }).await;
     in_time(&world, || has_receipts(&alice, &chat)).await;
 
-    let rest = bob.online.rest();
-    let (stopped, _) = takes(&world, TENTH, rest.stop()).await;
-    stopped.unwrap();
+    let rests = takes(&world, TENTH, bob.online.resting.rest()).await.0.unwrap();
     assert!(!bob.is_at_work().await);
     let refused = bob.online.with(|_| async { Ok(()) }).await.unwrap_err();
     assert_eq!(refused.code, error::codes::CLOSED);
@@ -621,17 +693,17 @@ async fn everything_rests_and_goes_on() {
     assert_eq!(said(&*archive, &chat).await, ["before"]);
     assert!(!bob.is_at_work().await);
 
-    rest.go_on().await;
+    drop(rests);
     in_time(&world, || async { bob.says(&chat).await == ["before", "meanwhile"] }).await;
     bob.shows(Connection::Connected).await;
 
     // Without a login there is nothing to stop, and a login waits.
     bob.account.log_out(true).await.unwrap();
-    rest.stop().await.unwrap();
+    let rests = bob.online.resting.rest().await.unwrap();
     world.log_in(&bob.account, BOB).await.unwrap();
     all_rest().await;
     assert!(!bob.is_at_work().await);
-    rest.go_on().await;
+    drop(rests);
     bob.shows(Connection::Connected).await;
 }
 
@@ -698,8 +770,7 @@ async fn everything_rests_before_the_system_suspends_the_app() {
 
     // What a migration brings waits as well, and nothing begins before that
     // is over.
-    let rest = bob.online.rest();
-    takes(&world, TENTH, rest.stop()).await.0.unwrap();
+    let held = takes(&world, TENTH, bob.online.resting.rest()).await.0.unwrap();
     write().await.unwrap();
     goes();
     rests().await;
@@ -709,7 +780,25 @@ async fn everything_rests_before_the_system_suspends_the_app() {
     comes_back();
     written.await.unwrap();
     assert!(!bob.is_at_work().await);
-    rest.go_on().await;
+    drop(held);
+    bob.shows(Connection::Connected).await;
+
+    // The time that the system gives the app is up before those seconds are:
+    // nobody waits for them any more, also not who comes back.
+    bob.online.rest_at_once().await;
+    write().await.unwrap();
+    goes();
+    let mut rests_later = Box::pin(bob.online.rest_in_background());
+    assert!(rests_later.as_mut().now_or_never().is_none());
+    let ((), waited) = takes(&world, TENTH, bob.online.rest_at_once()).await;
+    assert!(waited < 3 * SECOND, "{waited:?}");
+    let mut written = write();
+    all_rest().await;
+    assert!(written.as_mut().now_or_never().is_none());
+    assert!(rests_later.as_mut().now_or_never().is_none());
+    comes_back();
+    rests_later.await;
+    written.await.unwrap();
     bob.shows(Connection::Connected).await;
 
     // Without a login there is nothing to stop. One that comes meanwhile
@@ -748,13 +837,21 @@ async fn an_app_that_is_away_empties_the_log_of_its_archive() {
 }
 
 /// A byte in the file of an archive that changes, and changes back.
-struct Spot {
+pub(super) struct Spot {
     file: PathBuf,
     at: u64,
 }
 
 impl Spot {
-    fn flip(&self) {
+    /// One in the last pages of the archive on `phone`, where what came last
+    /// stands if it is large enough. No app is open there.
+    pub(super) fn at_the_end(phone: &Phone) -> Self {
+        let file = phone.place("archive").0.join("archive.db");
+        let at = std::fs::metadata(&file).unwrap().len() - 100_000;
+        Self { file, at }
+    }
+
+    pub(super) fn flip(&self) {
         let options = std::fs::OpenOptions::new().read(true).write(true).open(&self.file);
         let (mut file, mut byte) = (options.unwrap(), [0]);
         file.seek(SeekFrom::Start(self.at)).unwrap();
@@ -772,7 +869,6 @@ async fn chats_that_cannot_be_read_keep_nobody_from_working() {
     let world = World::new();
     let bob = App::set_up(&world, BOB).await;
     let app = App::set_up(&world, ALICE).await;
-    // It fills the last pages of the file.
     let long = Mutation::SetRecord {
         module: "dm".to_owned(),
         key: "later/x".to_owned(),
@@ -780,9 +876,7 @@ async fn chats_that_cannot_be_read_keep_nobody_from_working() {
     };
     app.modules().await.archive.commit(vec![long]).await.unwrap();
     let phone = app.close().await;
-    let file = phone.place("archive").0.join("archive.db");
-    let at = std::fs::metadata(&file).unwrap().len() - 100_000;
-    let spot = Spot { file, at };
+    let spot = Spot::at_the_end(&phone);
     spot.flip();
 
     let app = App::open(&world, phone).await;
@@ -821,11 +915,11 @@ async fn chats_that_cannot_be_read_keep_nobody_from_working() {
 #[tokio::test]
 async fn what_nobody_has_stored_comes_again() {
     let world = World::new();
-    let (old, recovery) = App::set_up_with_recovery(&world, ALICE).await;
+    let old = App::set_up_with_password(&world, ALICE).await;
     let new = App::open(&world, Phone::new(&world)).await;
     world.log_in(&new.account, ALICE).await.unwrap();
     new.shows(Connection::Connected).await;
-    new.recover(&recovery).await;
+    new.recover(PASSWORD).await;
     let mut asked = Vec::new();
     for email in [BOB, "carol@mail.test"] {
         let mut items = new.login().device.matrix.subscribe();

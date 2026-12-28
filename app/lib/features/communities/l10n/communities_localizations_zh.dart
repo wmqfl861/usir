@@ -36,6 +36,9 @@ class CommunitiesLocalizationsZh extends CommunitiesLocalizations {
   String get communitiesPending => '还没有加入';
 
   @override
+  String get communitiesEnded => '不再是成员';
+
+  @override
   String get communitiesPast => '以前的社群';
 
   @override
@@ -236,7 +239,14 @@ class CommunitiesLocalizationsZh extends CommunitiesLocalizations {
   }
 
   @override
-  String get communitiesBlockedText => '社群里没有人移出你。取消屏蔽以后，才能再加入。';
+  String communitiesBlockedText(String again) {
+    return '社群里没有人移出你。屏蔽取消以后就能再加入，可以点“$again”试试。';
+  }
+
+  @override
+  String communitiesBlockedBefore(String server) {
+    return '你不在里面了，是因为 $server 不再和你的服务器来往。现在怎么样，要加入时才知道。';
+  }
 
   @override
   String get communitiesKept => '以前收到的内容还在这台手机上。';
@@ -262,13 +272,14 @@ class CommunitiesLocalizationsZh extends CommunitiesLocalizations {
   String get communitiesAnswer => '你的回答';
 
   @override
-  String get communitiesAnswerSeen => '回答不加密，审核的人看得到，经手的服务器也看得到。';
+  String get communitiesAnswerSeen =>
+      '回答不加密，除了审核的人，社群里别的人和经手的服务器也可能看到。申请处理完或者撤回以后就删掉。';
 
   @override
   String get communitiesJoinSeen => '加入以后，社群里的人会看到你的名字和头像，也查得到你的账号 ID。';
 
   @override
-  String get communitiesApplySeen => '审核的人会看到你的名字和账号 ID。';
+  String get communitiesApplySeen => '审核的人会看到你的名字和账号 ID，社群里别的人也查得到。';
 
   @override
   String communitiesOwnNameless(String name) {
@@ -474,6 +485,28 @@ class CommunitiesLocalizationsZh extends CommunitiesLocalizations {
       '建立这个社群的服务账号不该有自己的设备，现在却多了一台：可能有人用它登录了，也可能是服务器编出来的。App 不给它密钥，加密的消息它读不到。';
 
   @override
+  String get communitiesOutsiders => '频道里有不在社群里的账号';
+
+  @override
+  String communitiesOutsidersText(String listed) {
+    String _temp0 = intl.Intl.selectLogic(listed, {
+      'yes': '请问问服务器的运营者',
+      'other': '请告诉群主或管理员，他们看得到是哪些账号',
+    });
+    return '成员列表里没有它们。App 不给它们密钥，加密的消息它们读不到。可能是服务器还没有把退出的人移出频道，也可能是服务器把它们放进来的。一直这样的话，$_temp0。';
+  }
+
+  @override
+  String communitiesOutsidersMore(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '还有 $count 个账号',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get communitiesClosing => '社群正在关闭';
 
   @override
@@ -490,7 +523,49 @@ class CommunitiesLocalizationsZh extends CommunitiesLocalizations {
   String get communitiesClosingInside => '现在谁也不能发言和改设置，以前的内容还能看。';
 
   @override
+  String get communitiesClosingWhy => '看原因和怎样申诉';
+
+  @override
   String get communitiesClosingOutside => '现在不能加入，也不能申请。';
+
+  @override
+  String get communitiesDeletionTitle => '为什么被删除';
+
+  @override
+  String get communitiesDeletionBy => '服务器的运营者删除了你发的内容';
+
+  @override
+  String communitiesDeletionGone(String time, String server) {
+    return '你 $time 在这个社群里发的那一条，被 $server 的运营者删除了，恢复不了。';
+  }
+
+  @override
+  String communitiesDeletionKept(String time, String server) {
+    return '你 $time 发的这一条，被 $server 的运营者从服务器上删除了，恢复不了。已经收到它的手机上还留着。';
+  }
+
+  @override
+  String get communitiesDeletionAt => '删除的时间';
+
+  @override
+  String communitiesDeletionUnknown(String server) {
+    return '问不到理由。可以去问 $server 的运营者。';
+  }
+
+  @override
+  String get communitiesDeletionAppeal => '可以申诉';
+
+  @override
+  String get communitiesDeletionAppealOfficial =>
+      '觉得删错了，可以写信来申诉。删掉的恢复不了；申诉成立的，你可以再发一次。地址和要写的内容都在官网上。';
+
+  @override
+  String communitiesDeletionAppealOwn(String server) {
+    return '觉得删错了，可以去找 $server 的运营者，那台服务器不是我们运营的。删掉的恢复不了；运营者同意的，你可以再发一次。';
+  }
+
+  @override
+  String get communitiesDeletionAppealHow => '看理由和申诉的办法';
 
   @override
   String get communitiesServerDownText => '别的服务器上的成员之间还能聊天。加入、邀请和改设置，要等它恢复。';
@@ -586,6 +661,26 @@ class CommunitiesLocalizationsZh extends CommunitiesLocalizations {
   String get communitiesKeptOpen => '看留在手机上的内容';
 
   @override
+  String get communitiesDelete => '从手机上删除';
+
+  @override
+  String communitiesDeleteTitle(String name) {
+    return '从手机上删除“$name”？';
+  }
+
+  @override
+  String get communitiesDeleteText => '聊天记录会从这台手机上删掉，找不回来。别的成员不受影响。';
+
+  @override
+  String get communitiesDeleteRowText => '它会从你的社群列表里去掉。这台手机上没有它的聊天记录。';
+
+  @override
+  String get communitiesDeleteNow => '删除';
+
+  @override
+  String get communitiesDeleted => '已删除';
+
+  @override
   String get communitiesKeptPanel => '你不在这个社群里，这里只有留在手机上的内容。';
 
   @override
@@ -612,7 +707,19 @@ class CommunitiesLocalizationsZh extends CommunitiesLocalizations {
   String get communitiesFilesHandedOver => '下面的文件在这台手机来到这里之前就有了，App 核实不了是谁上传的。';
 
   @override
+  String get communitiesFilesHandedOverTo => '从这里往下的文件，App 又能核实是谁上传的了。';
+
+  @override
   String get communitiesFilesOldBackup => '来自更换密钥之前的备份，核实不了是谁上传的';
+
+  @override
+  String get communitiesFilesDeletedByOperator => '服务器的运营者已经把它从服务器上删除了';
+
+  @override
+  String get communitiesFilesDeletedOwn => '服务器的运营者删除了你的一个文件';
+
+  @override
+  String get communitiesFilesWhy => '看为什么';
 
   @override
   String get communitiesFilesKeyMissing => '这个文件的密钥还没有到，到了会自动显示';
@@ -889,6 +996,10 @@ class CommunitiesLocalizationsZh extends CommunitiesLocalizations {
 
   @override
   String get communitiesErrorNotAllowed => '现在不能这样做。你可能已经不在这个社群里，也可能权限变了。';
+
+  @override
+  String get communitiesErrorMayBeSent =>
+      '上次发送没有收到服务器的答复，消息可能已经在频道里了。再发一次，别人可能会看到两条。';
 
   @override
   String get communitiesLimitMembers => '社群满员了，要等有人退出才能加入。';

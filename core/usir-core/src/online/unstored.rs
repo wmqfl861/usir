@@ -7,8 +7,12 @@
 //! the modules which use it has stored its part. The modules of a login can
 //! end before that, and then the next ones get what these had not stored
 //! ([`Unstored::by`]).
+//!
+//! Then the archive also has the messages that notifications told of before
+//! those syncs, as far as it gets them, and these are forgotten
+//! ([`Unstored::have_brought`]).
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -16,6 +20,8 @@ use tokio::sync::{mpsc, watch};
 use usir_types::archive::codes;
 use usir_types::matrix::{SyncItem, SyncPosition};
 use usir_types::{Clock, MatrixGateway, Result};
+
+use super::announced::{Announcement, Told};
 
 /// How many syncs are kept for the next modules. They pile up as long as the
 /// direct chats cannot be read, or another phone has the account.
@@ -54,6 +60,7 @@ pub(super) struct Batch {
 /// stored.
 pub(super) struct Unstored {
     matrix: Arc<dyn MatrixGateway>,
+    told: Told,
     state: Mutex<State>,
 }
 
@@ -67,12 +74,30 @@ struct State {
     /// counts as stored from now on, and the next start of the app brings all
     /// of them again.
     is_incomplete: bool,
+    /// What notifications told of, and up to where everything has to be stored
+    /// before it is forgotten.
+    told: BTreeMap<Announcement, SyncPosition>,
+}
+
+impl State {
+    /// Up to where everybody has stored what is here.
+    fn by_all(&self) -> SyncPosition {
+        self.stored.into_iter().min().unwrap_or_default()
+    }
+
+    /// Takes out what notifications told of and can be forgotten by now.
+    fn take_told(&mut self) -> Vec<Announcement> {
+        let by_all = self.by_all();
+        let done = self.told.extract_if(.., |_, position| *position <= by_all);
+        done.map(|(message, _)| message).collect()
+    }
 }
 
 impl Unstored {
-    pub(super) fn new(matrix: Arc<dyn MatrixGateway>) -> Self {
+    pub(super) fn new(matrix: Arc<dyn MatrixGateway>, told: Told) -> Self {
         Self {
             matrix,
+            told,
             state: Mutex::default(),
         }
     }
@@ -107,26 +132,47 @@ impl Unstored {
         batches.cloned().collect()
     }
 
+    /// The syncs have brought the messages `told`, of which notifications told
+    /// the user, as far as the app gets them at all: they are forgotten once
+    /// everything that has come so far is stored.
+    pub(super) async fn have_brought(&self, told: Vec<Announcement>) {
+        let done = {
+            let mut state = self.state();
+            if state.is_incomplete {
+                return;
+            }
+            // Without any there is nothing to wait for.
+            let last = state.batches.back().map(|batch| batch.position).unwrap_or_default();
+            for message in told {
+                state.told.entry(message).or_insert(last);
+            }
+            state.take_told()
+        };
+        self.told.forget(done).await;
+    }
+
     /// `keeper` has stored what has come up to `position`.
     async fn stored(&self, keeper: Keeper, position: SyncPosition) {
-        let by_all = {
+        let (by_all, told) = {
             let mut state = self.state();
             state.stored[keeper as usize] = position;
-            let by_all = state.stored.into_iter().min().unwrap_or_default();
+            let by_all = state.by_all();
             state.batches.retain(|batch| batch.position > by_all);
-            (!state.is_incomplete).then_some(by_all)
+            if state.is_incomplete {
+                return;
+            }
+            (by_all, state.take_told())
         };
-        if let Some(position) = by_all {
-            // The next time makes up for a failure.
-            let _ = self.matrix.taken(position).await;
-        }
+        // The next time makes up for a failure.
+        let _ = self.matrix.taken(by_all).await;
+        self.told.forget(told).await;
     }
 }
 
 /// The way of what each sync brings to `keeper`.
 pub(super) fn queue<T>(unstored: &Arc<Unstored>, keeper: Keeper) -> (Outbox<T>, Inbox<T>) {
     let (to, batches) = mpsc::unbounded_channel();
-    let (stored, is_stored) = watch::channel(SyncPosition::default());
+    let (stored, is_stored) = watch::channel(unstored.state().stored[keeper as usize]);
     let outbox = Outbox {
         to,
         last: SyncPosition::default(),
@@ -161,7 +207,15 @@ impl<T> Outbox<T> {
         let last = self.last;
         let _ = self.is_stored.wait_for(|stored| *stored >= last).await;
     }
+
+    /// How far the module is, for another one ([`Inbox::comes_after`]).
+    pub(super) fn progress(&self) -> Progress {
+        Progress(self.is_stored.clone())
+    }
 }
+
+/// How far a module has stored what the syncs bring.
+pub(super) struct Progress(watch::Receiver<SyncPosition>);
 
 pub(super) struct Inbox<T> {
     batches: mpsc::UnboundedReceiver<(SyncPosition, T)>,
@@ -183,6 +237,12 @@ impl<T> Inbox<T> {
         let (position, what) = self.batches.recv().await?;
         self.at = Some(position);
         Some(what)
+    }
+
+    /// Waits until the module of `other` has stored its part of what this one
+    /// is at, or has ended.
+    pub(super) async fn comes_after(&self, other: &mut Progress) {
+        let _ = other.0.wait_for(|stored| Some(*stored) >= self.at).await;
     }
 }
 
@@ -215,11 +275,14 @@ mod tests {
     use std::cell::Cell;
     use std::future::ready;
 
+    use futures::FutureExt;
     use serde_json::json;
+    use tempfile::TempDir;
     use usir_testkit::clock::ManualClock;
     use usir_types::matrix::PLAIN_TO_DEVICE_TYPES;
     use usir_types::{ErrorKind, UserId, UsirError};
 
+    use super::super::announced::Announced;
     use super::*;
     use crate::account::{Account, Login};
     use crate::test_phone::{ALICE, Phone, World};
@@ -230,6 +293,8 @@ mod tests {
         phone: Phone,
         account: Account,
         unstored: Arc<Unstored>,
+        /// Where it says what notifications told of.
+        told: TempDir,
         /// How many messages were sent to it.
         sent: u64,
     }
@@ -240,12 +305,14 @@ mod tests {
             let phone = Phone::new(&world);
             let account = phone.open().await;
             world.log_in(&account, ALICE).await.unwrap();
-            let unstored = Arc::new(Unstored::new(login(&account).device.matrix));
+            let told = tempfile::tempdir().unwrap();
+            let unstored = unstored_of(&account, &told);
             Self {
                 world,
                 phone,
                 account,
                 unstored,
+                told,
                 sent: 0,
             }
         }
@@ -256,18 +323,20 @@ mod tests {
                 world,
                 phone,
                 account,
+                told,
                 sent,
                 ..
             } = self;
             drop(self.unstored);
             phone.close(account).await;
             let account = phone.open().await;
-            let unstored = Arc::new(Unstored::new(login(&account).device.matrix));
+            let unstored = unstored_of(&account, &told);
             Self {
                 world,
                 phone,
                 account,
                 unstored,
+                told,
                 sent,
             }
         }
@@ -299,6 +368,22 @@ mod tests {
             self.unstored.stored(keeper, position).await;
         }
 
+        /// A notification tells of `event`.
+        async fn tell_of(&self, event: &str) {
+            let message = Announcement::new(&[0; 32], &"!room".into(), &event.into(), false, None);
+            Announced::beside(self.told.path()).add(&message).await.unwrap();
+        }
+
+        /// The syncs have brought what notifications told of so far.
+        async fn brought(&self) {
+            self.unstored.have_brought(self.unstored.told.now().await).await;
+        }
+
+        /// Of how many messages notifications told that count as not here yet.
+        async fn missing(&self) -> usize {
+            self.unstored.told.now().await.len()
+        }
+
         /// The messages that `keeper` has not stored.
         fn left(&self, keeper: Keeper) -> Vec<u64> {
             let batches = self.unstored.by(keeper);
@@ -308,6 +393,11 @@ mod tests {
 
     fn login(account: &Account) -> Login {
         account.state().login.unwrap()
+    }
+
+    fn unstored_of(account: &Account, told: &TempDir) -> Arc<Unstored> {
+        let told = Told::beside(told.path(), &watch::Sender::default());
+        Arc::new(Unstored::new(login(account).device.matrix, told))
     }
 
     fn numbers(items: &[SyncItem]) -> Vec<u64> {
@@ -356,21 +446,99 @@ mod tests {
         assert_eq!(device.sync().await, [4]);
     }
 
+    /// What a module writes about a sync can go behind what another one has
+    /// written about the same.
+    #[tokio::test]
+    async fn a_module_can_come_after_another() {
+        let mut device = Device::new().await;
+        let next = async |device: &mut Device| {
+            device.send();
+            device.sync().await;
+            device.unstored.by(Keeper::Communities).pop().unwrap().position
+        };
+        let one = next(&mut device).await;
+        let (mut to_channels, mut channels) = queue(&device.unstored, Keeper::Channels);
+        let (mut to_communities, mut communities) = queue(&device.unstored, Keeper::Communities);
+        let mut progress = to_channels.progress();
+        to_communities.send(one, "one");
+        assert_eq!(communities.next().await, Some("one"));
+        assert_eq!(communities.comes_after(&mut progress).now_or_never(), None);
+        to_channels.send(one, "one");
+        assert_eq!(channels.next().await, Some("one"));
+        assert_eq!(communities.comes_after(&mut progress).now_or_never(), None);
+        // Whoever asks for the next has stored that.
+        assert_eq!(channels.next().now_or_never(), None);
+        assert_eq!(communities.comes_after(&mut progress).now_or_never(), Some(()));
+
+        // The next channels do not get what these have stored.
+        let (to_channels, channels) = queue::<&str>(&device.unstored, Keeper::Channels);
+        let mut progress = to_channels.progress();
+        assert_eq!(communities.comes_after(&mut progress).now_or_never(), Some(()));
+        // Nobody waits for those that have ended.
+        let two = next(&mut device).await;
+        to_communities.send(two, "two");
+        assert_eq!(communities.next().await, Some("two"));
+        assert_eq!(communities.comes_after(&mut progress).now_or_never(), None);
+        drop(channels);
+        assert_eq!(communities.comes_after(&mut progress).now_or_never(), Some(()));
+    }
+
+    /// The archive has a message once everybody has stored what came with it.
+    /// Until then the notification of it counts.
+    #[tokio::test]
+    async fn what_was_told_of_counts_until_it_is_stored() {
+        let mut device = Device::new().await;
+        device.tell_of("$one").await;
+        device.send();
+        assert_eq!(device.sync().await, [0]);
+        device.brought().await;
+        for keeper in [Keeper::Identity, Keeper::Communities, Keeper::Channels] {
+            device.store(keeper).await;
+            assert_eq!(device.missing().await, 1);
+        }
+        // This one may come with the next sync.
+        device.tell_of("$two").await;
+        device.store(Keeper::Chats).await;
+        assert_eq!(device.missing().await, 1);
+
+        // That one brings something else.
+        device.send();
+        assert_eq!(device.sync().await, [1]);
+        device.brought().await;
+        // And after that there is nothing for the third.
+        device.tell_of("$three").await;
+        assert_eq!(device.sync().await, [0; 0]);
+        device.brought().await;
+        assert_eq!(device.missing().await, 2);
+        for keeper in ALL {
+            assert_eq!(device.missing().await, 2);
+            device.store(keeper).await;
+        }
+        assert_eq!(device.missing().await, 0);
+        device.tell_of("$four").await;
+        device.brought().await;
+        assert_eq!(device.missing().await, 0);
+    }
+
     /// More than the next modules could get here comes again with the next
     /// start.
     #[tokio::test]
     async fn too_much_waits_for_the_next_start() {
         let mut device = Device::new().await;
         let most = MOST as u64;
+        device.tell_of("$one").await;
         for _ in 0..=most {
             device.send();
             device.sync().await;
         }
+        device.brought().await;
         assert_eq!(device.left(Keeper::Chats), (1..=most).collect::<Vec<_>>());
         for keeper in ALL {
             device.store(keeper).await;
             assert_eq!(device.left(keeper), [0; 0]);
         }
+        device.brought().await;
+        assert_eq!(device.missing().await, 1);
         device = device.restart().await;
         assert_eq!(device.sync().await, (0..=most).collect::<Vec<_>>());
     }

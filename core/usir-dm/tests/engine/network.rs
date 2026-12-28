@@ -5,7 +5,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
 use std::future::ready;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -18,11 +18,14 @@ use usir_dm::delivery::MSG;
 use usir_testkit::archive::MemoryArchive;
 use usir_testkit::identity::FakeIdentity;
 use usir_testkit::matrix::FakeMatrixClient;
-use usir_types::archive::{ArchiveChange, ArchiveRow, ConversationRecord, Imported, MessageRecord, Mutation, Window};
+use usir_types::archive::{
+    ArchiveChange, ArchiveRow, ConversationRecord, FileReader, FileRecord, FileWriter, Imported, MessageRecord,
+    Mutation, Window,
+};
 use usir_types::crypto::RecoverySecret;
 use usir_types::identity::{
-    IdentityCheck, IdentityEvent, MnemonicLanguage, NewKeyIdentity, OwnDeclaration, OwnKeyIdentity, ReauthPurpose,
-    RecordOutcome, RecordedIdentity, ScannedIdentity, ShownIdentity, Unsealed,
+    IdentityCheck, IdentityEvent, MnemonicLanguage, NewKeyIdentity, OwnDeclaration, OwnKeyIdentity, ROTATION_NOTICE,
+    ReauthPurpose, RecordOutcome, RecordedIdentity, RotationNotice, ScannedIdentity, ShownIdentity, Unsealed,
 };
 use usir_types::matrix::{
     CreateRoom, DeviceInfo, DeviceTarget, EventEncryption, GapPage, KeyRule, Member, RoomEvent, Session, StateEvent,
@@ -30,8 +33,8 @@ use usir_types::matrix::{
 };
 use usir_types::push::{PushRule, PushRuleKind};
 use usir_types::{
-    Archive, BoxStream, ConversationId, DeviceId, DeviceKey, ErrorKind, EventId, IdentityProvider, MasterKey,
-    MatrixGateway, MessageId, PushRules, Result, RoomCreation, RoomId, UserId, UsirError,
+    Archive, BoxStream, ConversationId, DeviceId, DeviceKey, ErrorKind, EventId, FileId, IdentityProvider, MasterKey,
+    MatrixGateway, MessageId, PushRules, Result, RoomCreation, RoomId, RoomKeyId, UserId, UsirError,
 };
 
 use crate::world::Lets;
@@ -50,6 +53,7 @@ pub enum Call {
     Leave,
     Nudge,
     ReadPushRule,
+    ReadRecord,
     Redact,
     RemovePushRule,
     SendMessage,
@@ -112,12 +116,14 @@ impl Gate {
 /// What becomes of the messages that the server gives.
 #[derive(Debug, Default)]
 struct Mail {
+    /// The device that gets them.
+    device: Option<DeviceId>,
     /// The server deletes them before the phone gets them.
     expires: bool,
     expired: BTreeSet<EventId>,
     /// They come before their keys.
     locked: bool,
-    without_key: BTreeSet<EventId>,
+    without_key: BTreeMap<EventId, RoomId>,
     /// Why servers take their accounts out of rooms.
     cause: Option<Value>,
 }
@@ -140,15 +146,20 @@ impl Mail {
         if self.expired.contains(&event.event_id) {
             return None;
         }
-        if self.locked && matches!(event.encryption, EventEncryption::Decrypted { .. }) {
-            self.without_key.insert(event.event_id.clone());
+        // The device can always open what it sent itself.
+        let lacks_key = match &event.encryption {
+            EventEncryption::Decrypted { sender_device, .. } => *sender_device != self.device,
+            EventEncryption::Plain | EventEncryption::UnableToDecrypt => false,
+        };
+        if self.locked && lacks_key {
+            self.without_key.insert(event.event_id.clone(), event.room_id.clone());
         }
         Some(self.open(event))
     }
 
     /// The event as the phone can read it.
     fn open(&self, mut event: RoomEvent) -> RoomEvent {
-        if self.without_key.contains(&event.event_id) {
+        if self.without_key.contains_key(&event.event_id) {
             event.event_type = "m.room.encrypted".to_owned();
             event.content = json!({ "algorithm": "m.megolm.v1.aes-sha2" });
             event.encryption = EventEncryption::UnableToDecrypt;
@@ -170,6 +181,30 @@ struct Rooms {
 /// The devices that the server knows no longer, for all phones.
 pub type LoggedOut = Arc<Mutex<HashSet<DeviceTarget>>>;
 
+/// How often accounts replaced their key that have no key identity, for all
+/// phones ([`Network::replace_key`]).
+pub type Replaced = Arc<Mutex<BTreeMap<UserId, u32>>>;
+
+/// What tells the phones of a peer that the account of this one has replaced
+/// its key, as the engine sent it.
+#[derive(Clone, Debug)]
+pub struct Notice {
+    pub to: UserId,
+    /// How often it had by then.
+    pub rotations: u32,
+    is_taken: Arc<AtomicBool>,
+}
+
+impl Notice {
+    /// Whether the server has it for one of those phones by now.
+    pub fn is_taken(&self) -> bool {
+        self.is_taken.load(Ordering::Relaxed)
+    }
+}
+
+/// Who hears of the room keys that a phone gets.
+type KeyListener = mpsc::UnboundedSender<Vec<(RoomId, RoomKeyId)>>;
+
 /// The gateways of one phone.
 pub struct Network {
     matrix: Arc<FakeMatrixClient>,
@@ -183,12 +218,25 @@ pub struct Network {
     calls: Mutex<Vec<Call>>,
     push_rule_calls: Mutex<Vec<Call>>,
     listeners: Mutex<Vec<mpsc::UnboundedSender<SyncItem>>>,
+    key_listeners: Mutex<Vec<KeyListener>>,
     other_room: Mutex<Option<RoomId>>,
     other_creator: Mutex<Option<UserId>>,
     logged_out: LoggedOut,
+    replaced: Replaced,
+    /// How many of those replacements the identity provider has a notice of.
+    declared: AtomicU32,
+    /// Who hears of that.
+    identity_listeners: Mutex<Vec<mpsc::UnboundedSender<IdentityEvent>>>,
+    /// The notices that the engine got from it.
+    given: Mutex<Vec<RotationNotice>>,
+    /// Those that it sent.
+    notices: Arc<Mutex<Vec<Notice>>>,
     /// The devices of others that the list of this one lacks, and until how
     /// many of its syncs are over.
     unlisted: Arc<Mutex<BTreeMap<DeviceKey, usize>>>,
+    /// The rooms of the account that the server does not tell this phone of,
+    /// with what the syncs would have brought.
+    hidden: Arc<Mutex<BTreeMap<RoomId, Vec<SyncItem>>>>,
     mail: Arc<Mutex<Mail>>,
     rooms: Arc<Mutex<Rooms>>,
     /// What the engine put into rooms and their account data.
@@ -200,14 +248,43 @@ pub struct Network {
     nudges: Mutex<Vec<RoomId>>,
     /// The copies that the server took of them, whatever it answered.
     copies: Arc<Mutex<Vec<(RoomId, MessageId, EventId)>>>,
+    /// How often the engine had something sealed.
+    seals: AtomicUsize,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap()
 }
 
+/// The room that `item` is about.
+fn room_of(item: &SyncItem) -> Option<&RoomId> {
+    match item {
+        SyncItem::Timeline(event) | SyncItem::State(event) => Some(&event.room_id),
+        SyncItem::Gap { room_id, .. }
+        | SyncItem::Gone { room_id }
+        | SyncItem::Invited { room_id, .. }
+        | SyncItem::Knocked { room_id }
+        | SyncItem::Members { room_id }
+        | SyncItem::RoomAccountData { room_id, .. } => Some(room_id),
+        SyncItem::KeyRuleAlert(_)
+        | SyncItem::OwnDevices
+        | SyncItem::PushRules
+        | SyncItem::PeerDevices { .. }
+        | SyncItem::ToDevice(_) => None,
+    }
+}
+
 impl Network {
-    pub fn new(matrix: Arc<FakeMatrixClient>, identity: Arc<FakeIdentity>, logged_out: LoggedOut) -> Self {
+    pub fn new(
+        matrix: Arc<FakeMatrixClient>,
+        identity: Arc<FakeIdentity>,
+        logged_out: LoggedOut,
+        replaced: Replaced,
+    ) -> Self {
+        let mail = Mail {
+            device: matrix.session().map(|session| session.device_id),
+            ..Mail::default()
+        };
         Self {
             matrix,
             identity,
@@ -218,17 +295,25 @@ impl Network {
             calls: Mutex::default(),
             push_rule_calls: Mutex::default(),
             listeners: Mutex::default(),
+            key_listeners: Mutex::default(),
             other_room: Mutex::default(),
             other_creator: Mutex::default(),
             logged_out,
+            replaced,
+            declared: AtomicU32::new(0),
+            identity_listeners: Mutex::default(),
+            given: Mutex::default(),
+            notices: Arc::default(),
             unlisted: Arc::default(),
-            mail: Arc::default(),
+            hidden: Arc::default(),
+            mail: Arc::new(Mutex::new(mail)),
             rooms: Arc::default(),
             in_rooms: Mutex::default(),
             to_devices: Mutex::default(),
             posts: Mutex::default(),
             nudges: Mutex::default(),
             copies: Arc::default(),
+            seals: AtomicUsize::new(0),
         }
     }
 
@@ -237,10 +322,12 @@ impl Network {
         Self {
             online: AtomicBool::new(before.is_online()),
             unlisted: before.unlisted.clone(),
+            hidden: before.hidden.clone(),
             mail: before.mail.clone(),
             rooms: before.rooms.clone(),
             copies: before.copies.clone(),
-            ..Self::new(matrix, identity, before.logged_out.clone())
+            notices: before.notices.clone(),
+            ..Self::new(matrix, identity, before.logged_out.clone(), before.replaced.clone())
         }
     }
 
@@ -269,7 +356,13 @@ impl Network {
     pub fn bring_keys(&self) {
         let mut mail = lock(&self.mail);
         mail.locked = false;
-        mail.without_key.clear();
+        let rooms: BTreeSet<_> = std::mem::take(&mut mail.without_key).into_values().collect();
+        drop(mail);
+        let keys: Vec<_> = rooms.into_iter().map(|room| (room, RoomKeyId::new("key"))).collect();
+        for listener in lock(&self.key_listeners).iter() {
+            // The engine may be gone.
+            let _ = listener.unbounded_send(keys.clone());
+        }
     }
 
     /// The content of the last message to a device.
@@ -282,6 +375,64 @@ impl Network {
         std::mem::take(&mut *lock(&self.to_devices))
     }
 
+    /// The notices of a replaced key that the engine sent since the last time.
+    pub fn take_notices(&self) -> Vec<Notice> {
+        std::mem::take(&mut *lock(&self.notices))
+    }
+
+    /// The account replaces its key, although it is no key identity: for the
+    /// engine only the notice counts. The identity provider has it once it
+    /// sees the new key in the profile, which is with the next sync here, and
+    /// so with the first one of each run of the app.
+    pub fn replace_key(&self) {
+        *lock(&self.replaced).entry(self.user()).or_default() += 1;
+    }
+
+    fn user(&self) -> UserId {
+        self.matrix.session().expect("logged in").user_id
+    }
+
+    /// How often the account did.
+    pub fn replacements(&self) -> u32 {
+        lock(&self.replaced).get(&self.user()).copied().unwrap_or_default()
+    }
+
+    fn look_at_profile(&self) {
+        let replacements = self.replacements();
+        if self.declared.swap(replacements, Ordering::Relaxed) != replacements {
+            let declared = IdentityEvent::RotationDeclared;
+            lock(&self.identity_listeners).retain(|listener| listener.unbounded_send(declared.clone()).is_ok());
+        }
+    }
+
+    /// What the identity provider has of such replacements, of which there was
+    /// one. While the key is replaced once more, that is nothing.
+    fn notice_of_replacements(&self) -> Option<RotationNotice> {
+        let rotations = self.declared.load(Ordering::Relaxed);
+        (rotations > 0 && rotations == self.replacements()).then(|| RotationNotice {
+            rotations,
+            content: json!({ "v": 1, "user_id": self.user(), "rotations": rotations }),
+        })
+    }
+
+    /// Notes that the engine sends `content` to `targets`, and gives what says
+    /// whether the server took it.
+    fn note_notice(&self, targets: &[DeviceTarget], content: &Value) -> Arc<AtomicBool> {
+        let given = lock(&self.given);
+        let notice = given.iter().find(|notice| notice.content == *content);
+        let users: BTreeSet<_> = targets.iter().map(|target| &target.user_id).collect();
+        let [to] = Vec::from_iter(users)[..] else {
+            panic!("a notice to {targets:?}");
+        };
+        let is_taken = Arc::new(AtomicBool::new(false));
+        lock(&self.notices).push(Notice {
+            to: to.clone(),
+            rotations: notice.expect("the identity provider gave it").rotations,
+            is_taken: is_taken.clone(),
+        });
+        is_taken
+    }
+
     /// What the engine put into rooms and their account data since the last
     /// time.
     pub fn take_in_rooms(&self) -> Vec<Value> {
@@ -292,6 +443,11 @@ impl Network {
     /// with their rooms.
     pub fn take_posts(&self) -> Vec<(RoomId, MessageId)> {
         std::mem::take(&mut *lock(&self.posts))
+    }
+
+    /// How often the engine had something sealed, since the last time.
+    pub fn take_seals(&self) -> usize {
+        self.seals.swap(0, Ordering::Relaxed)
     }
 
     /// The rooms that the engine wanted to nudge somebody in, since the last
@@ -317,13 +473,32 @@ impl Network {
             *syncs -= 1;
             *syncs > 0
         });
+        let mut hidden = lock(&self.hidden);
+        for item in items {
+            if let Some(held_back) = room_of(item).and_then(|room| hidden.get_mut(room)) {
+                held_back.push(item.clone());
+            }
+        }
+        drop(hidden);
         self.learn_rooms(items);
+        self.look_at_profile();
     }
 
     /// The device's list of the devices of others lacks `device` until
     /// `syncs` of its syncs are over.
     pub fn list_late(&self, device: DeviceKey, syncs: usize) {
         lock(&self.unlisted).insert(device, syncs);
+    }
+
+    /// The server does not tell this phone that the account is in `room`.
+    pub fn hide(&self, room: RoomId) {
+        lock(&self.hidden).entry(room).or_default();
+    }
+
+    /// The next sync brings `room` and what happened there.
+    pub fn show(&self, room: &RoomId) {
+        let held_back = lock(&self.hidden).remove(room).expect("it was hidden");
+        held_back.iter().for_each(|item| self.make_up(item));
     }
 
     /// From now on the server gives the member list of a room also to an
@@ -338,15 +513,17 @@ impl Network {
     }
 
     fn learn_rooms(&self, items: &[SyncItem]) {
-        let mut rooms = lock(&self.rooms);
+        let (mut rooms, hidden) = (lock(&self.rooms), lock(&self.hidden));
         for item in items {
             let room = match item {
                 SyncItem::Timeline(event) | SyncItem::State(event) => &event.room_id,
                 SyncItem::Invited { room_id, .. } => room_id,
                 _ => continue,
             };
-            rooms.known.insert(room.clone());
-            rooms.synced.insert(room.clone());
+            if !hidden.contains_key(room) {
+                rooms.known.insert(room.clone());
+                rooms.synced.insert(room.clone());
+            }
         }
     }
 
@@ -514,6 +691,7 @@ impl MatrixGateway for Network {
         content: Value,
     ) -> Result<ToDeviceReport> {
         lock(&self.to_devices).push((event_type.to_owned(), content.clone()));
+        let notice = (event_type == ROTATION_NOTICE).then(|| self.note_notice(targets, &content));
         let send = async {
             let gone = |target: &DeviceTarget| lock(&self.logged_out).contains(target);
             let (gone, there): (Vec<_>, Vec<_>) = targets.iter().cloned().partition(gone);
@@ -522,6 +700,9 @@ impl MatrixGateway for Network {
                 .send_to_device(event_type, &there, signed_by, content)
                 .await?;
             report.failed.extend(gone);
+            if let Some(is_taken) = notice {
+                is_taken.store(report.failed.len() < targets.len(), Ordering::Relaxed);
+            }
             Ok(report)
         };
         self.pass(Call::SendToDevice, send).await
@@ -562,6 +743,18 @@ impl MatrixGateway for Network {
         Ok(mail.open(found))
     }
 
+    async fn look_again(&self, event: &RoomEvent) -> Result<RoomEvent> {
+        self.require_known(&event.room_id)?;
+        let now = self.matrix.look_again(event).await?;
+        Ok(lock(&self.mail).open(now))
+    }
+
+    fn room_keys(&self) -> BoxStream<'static, Vec<(RoomId, RoomKeyId)>> {
+        let (listener, brought) = mpsc::unbounded();
+        lock(&self.key_listeners).push(listener);
+        stream::select(self.matrix.room_keys(), brought).boxed()
+    }
+
     async fn fill_gap(&self, room: &RoomId, gap: &TimelineGap, limit: usize) -> Result<GapPage> {
         self.require_known(room)?;
         let mut page = self.pass(Call::FillGap, self.matrix.fill_gap(room, gap, limit)).await?;
@@ -583,6 +776,11 @@ impl MatrixGateway for Network {
         self.pass(Call::CompleteMembers, list).await
     }
 
+    async fn room_account_data(&self, room: &RoomId, event_type: &str) -> Result<Option<Value>> {
+        let read = self.matrix.room_account_data(room, event_type);
+        self.pass(Call::ReadRecord, read).await
+    }
+
     async fn set_room_account_data(&self, room: &RoomId, event_type: &str, content: Value) -> Result<()> {
         lock(&self.in_rooms).push(content.clone());
         let write = self.matrix.set_room_account_data(room, event_type, content);
@@ -598,8 +796,9 @@ impl MatrixGateway for Network {
     fn subscribe(&self) -> BoxStream<'static, SyncItem> {
         let (listener, made_up) = mpsc::unbounded();
         lock(&self.listeners).push(listener);
-        let mail = self.mail.clone();
-        let items = MatrixGateway::subscribe(self.matrix.as_ref());
+        let (mail, hidden) = (self.mail.clone(), self.hidden.clone());
+        let is_shown = move |item: &SyncItem| !room_of(item).is_some_and(|room| lock(&hidden).contains_key(room));
+        let items = MatrixGateway::subscribe(self.matrix.as_ref()).filter(move |item| ready(is_shown(item)));
         let items = items.filter_map(move |item| ready(lock(&mail).on_sync(item)));
         stream::select(items, made_up).boxed()
     }
@@ -686,10 +885,6 @@ impl MatrixGateway for Network {
         unused()
     }
 
-    async fn room_account_data(&self, _: &RoomId, _: &str) -> Result<Option<Value>> {
-        unused()
-    }
-
     async fn profile_field(&self, _: &UserId, _: &str) -> Result<Option<Value>> {
         unused()
     }
@@ -713,6 +908,10 @@ impl PushRules for Network {
         self.pass(Call::RemovePushRule, self.matrix.remove_push_rule(kind, id))
             .await
     }
+
+    async fn synced_push_rules(&self) -> Result<Option<Vec<PushRule>>> {
+        unused()
+    }
 }
 
 #[async_trait]
@@ -722,15 +921,35 @@ impl IdentityProvider for Network {
     }
 
     async fn seal(&self, ctx: &str, room: &RoomId, record: &Value) -> Result<Value> {
+        self.seals.fetch_add(1, Ordering::Relaxed);
         self.identity.seal(ctx, room, record).await
+    }
+
+    async fn unseal(&self, ctx: &str, room: &RoomId, sealed: &Value) -> Result<Unsealed> {
+        self.identity.unseal(ctx, room, sealed).await
+    }
+
+    async fn remember_peer_record(&self, user: &UserId, record: &RecordedIdentity) -> Result<RecordOutcome> {
+        self.identity.remember_peer_record(user, record).await
     }
 
     async fn last_check(&self, user: &UserId) -> Result<Option<IdentityCheck>> {
         self.identity.last_check(user).await
     }
 
+    async fn rotation_notice(&self) -> Result<Option<RotationNotice>> {
+        let notice = match self.replacements() {
+            0 => self.identity.rotation_notice().await?,
+            _ => self.notice_of_replacements(),
+        };
+        lock(&self.given).extend(notice.clone());
+        Ok(notice)
+    }
+
     fn subscribe(&self) -> BoxStream<'static, IdentityEvent> {
-        IdentityProvider::subscribe(self.identity.as_ref())
+        let (listener, declared) = mpsc::unbounded();
+        lock(&self.identity_listeners).push(listener);
+        stream::select(IdentityProvider::subscribe(self.identity.as_ref()), declared).boxed()
     }
 
     // What this part of the engine does not call.
@@ -779,10 +998,6 @@ impl IdentityProvider for Network {
         unused()
     }
 
-    async fn remember_peer_record(&self, _: &UserId, _: &RecordedIdentity) -> Result<RecordOutcome> {
-        unused()
-    }
-
     async fn recovery_secret(&self) -> Result<RecoverySecret> {
         unused()
     }
@@ -794,10 +1009,6 @@ impl IdentityProvider for Network {
     async fn receive_record_key(&self, _: &RecoverySecret) -> Result<()> {
         unused()
     }
-
-    async fn unseal(&self, _: &str, _: &RoomId, _: &Value) -> Result<Unsealed> {
-        unused()
-    }
 }
 
 fn unused<T>() -> Result<T> {
@@ -807,9 +1018,11 @@ fn unused<T>() -> Result<T> {
 /// The archive of one phone, on a disk that may be full, or slow.
 #[derive(Default)]
 pub struct Disk {
-    archive: MemoryArchive,
+    pub archive: MemoryArchive,
     full: AtomicBool,
     slow: Mutex<Option<Gate>>,
+    /// The files are on something slow.
+    files_slow: Mutex<Option<Gate>>,
     /// The settings cannot be read.
     settings_lost: AtomicBool,
     /// The chats cannot be read.
@@ -829,13 +1042,26 @@ enum Written {
 }
 
 impl Disk {
-    /// A backup of the archive as it is now, on another disk.
+    /// A backup of the archive as it is now, without the files, on another
+    /// disk.
     pub fn copy(&self) -> Self {
+        let is_about_files = |mutation: &Mutation| {
+            matches!(
+                mutation,
+                Mutation::PutFile { .. }
+                    | Mutation::SetFileNote { .. }
+                    | Mutation::DeleteFile { .. }
+                    | Mutation::ClearFiles { .. }
+            )
+        };
         let copy = Self::default();
         for written in lock(&self.written).iter().cloned() {
             let again = async {
                 match written {
-                    Written::Commit(mutations) => copy.commit(mutations).await.map(drop),
+                    Written::Commit(mut mutations) => {
+                        mutations.retain(|mutation| !is_about_files(mutation));
+                        copy.commit(mutations).await.map(drop)
+                    }
                     Written::Import(rows) => copy.import(rows).await.map(drop),
                 }
             };
@@ -864,6 +1090,14 @@ impl Disk {
     pub fn hold(&self) -> Gate {
         let gate = Gate::default();
         *lock(&self.slow) = Some(gate.clone());
+        gate
+    }
+
+    /// Files that somebody opens to read from now on take until the gate
+    /// opens.
+    pub fn hold_files(&self) -> Gate {
+        let gate = Gate::default();
+        *lock(&self.files_slow) = Some(gate.clone());
         gate
     }
 
@@ -957,6 +1191,31 @@ impl Archive for Disk {
 
     fn changes(&self) -> BoxStream<'static, Vec<ArchiveChange>> {
         self.archive.changes()
+    }
+
+    async fn create_file(&self, size: Option<u64>) -> Result<Box<dyn FileWriter>> {
+        self.archive.create_file(size).await
+    }
+
+    async fn resume_file(&self, id: &FileId) -> Result<Box<dyn FileWriter>> {
+        self.archive.resume_file(id).await
+    }
+
+    async fn open_file(&self, id: &FileId) -> Result<Arc<dyn FileReader>> {
+        let gate = lock(&self.files_slow).clone();
+        if let Some(gate) = gate {
+            gate.pass().await;
+        }
+        self.archive.open_file(id).await
+    }
+
+    async fn files_of(&self, conversation: &ConversationId, messages: &[MessageId]) -> Result<Vec<FileRecord>> {
+        self.check_readable()?;
+        self.archive.files_of(conversation, messages).await
+    }
+
+    async fn noted_files(&self, module: &str) -> Result<Vec<FileRecord>> {
+        self.archive.noted_files(module).await
     }
 
     async fn export(&self, after: Option<&ArchiveRow>, limit: usize) -> Result<Vec<ArchiveRow>> {

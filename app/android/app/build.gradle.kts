@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import groovy.json.JsonOutput
+import groovy.json.JsonSlurper
+import java.util.zip.ZipFile
+
 plugins {
     id("com.android.application")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
@@ -16,8 +20,47 @@ val constants = file("../../lib/generated/usir_constants.g.dart").readText()
 fun constant(name: String) = Regex(" $name =\\s+'(.+)';").find(constants)!!.groupValues[1]
 
 // No store takes an app that brings its own updates. So the code and the
-// permission for that are only in the app from the website.
+// permission for that are only in the app from the website. Google's closed
+// parts are only in the app of the stores.
 val fromWebsite: Boolean by rootProject.extra
+
+/**
+ * What Google's closed libraries say of the open source in them, for the page of the app with the
+ * licences (lib/platform/notices_of_google.dart). Such a library has all texts in one file, and in
+ * another where each begins.
+ */
+abstract class NoticesOfGoogle : DefaultTask() {
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val libraries: ConfigurableFileCollection
+
+    @get:OutputDirectory
+    abstract val assets: DirectoryProperty
+
+    @TaskAction
+    fun collect() {
+        val names = sortedMapOf<String, MutableSet<String>>()
+        val from = libraries.filter { library ->
+            ZipFile(library).use { zip ->
+                val texts = zip.getEntry("third_party_licenses.txt") ?: return@filter false
+                val bytes = zip.getInputStream(texts).readBytes()
+                val places = JsonSlurper().parse(zip.getInputStream(zip.getEntry("third_party_licenses.json")))
+                for ((name, place) in places as Map<*, *>) {
+                    val (start, length) = listOf("start", "length").map { (place as Map<*, *>)[it] as Int }
+                    names.getOrPut(String(bytes, start, length).trim()) { sortedSetOf() } += name as String
+                }
+                true
+            }
+        }.count()
+        check(names.isNotEmpty()) { "no library has notices any more where Google's had them" }
+        logger.lifecycle("notices of the open source in $from of Google's libraries: ${names.size}")
+        val entries = names.map { (text, of) -> mapOf("names" to of, "text" to text) }
+        // Where Flutter looks for the assets of the Dart code.
+        val file = assets.file("flutter_assets/notices_of_google.json").get().asFile
+        file.parentFile.mkdirs()
+        file.writeText(JsonOutput.toJson(entries))
+    }
+}
 
 android {
     namespace = "org.usir.app"
@@ -64,6 +107,22 @@ android {
 
     sourceSets.getByName("main").java.srcDir(if (fromWebsite) "src/website/kotlin" else "src/store/kotlin")
 
+    // Notices are in the language that is set in the app, which the phone need not be set to.
+    // Google Play would leave such a language out
+    // (https://developer.android.com/guide/app-bundle/configure-base).
+    bundle {
+        language {
+            enableSplit = false
+        }
+    }
+
+    // The stores compress what they send to a phone. The website sends the package as it is.
+    packaging {
+        jniLibs {
+            useLegacyPackaging = fromWebsite
+        }
+    }
+
     buildTypes {
         release {
             // Signed with the debug keys until the release signing of WP9:
@@ -75,7 +134,19 @@ android {
 
 androidComponents {
     onVariants { variant ->
-        if (fromWebsite) variant.sources.manifests.addStaticManifestFile("src/website/AndroidManifest.xml")
+        if (fromWebsite) {
+            variant.sources.manifests.addStaticManifestFile("src/website/AndroidManifest.xml")
+        } else {
+            val notices = tasks.register<NoticesOfGoogle>("${variant.name}NoticesOfGoogle") {
+                libraries.from(
+                    variant.runtimeConfiguration.incoming.artifactView {
+                        attributes.attribute(ArtifactTypeDefinition.ARTIFACT_TYPE_ATTRIBUTE, "aar")
+                        componentFilter { it is ModuleComponentIdentifier }
+                    }.files,
+                )
+            }
+            variant.sources.assets?.addGeneratedSourceDirectory(notices, NoticesOfGoogle::assets)
+        }
     }
 }
 
@@ -92,4 +163,12 @@ flutter {
 dependencies {
     // Reads QR codes (camera/QrCodes.kt).
     implementation("com.google.zxing:core:3.5.4")
+    // Shows the page where the user logs in to a service (LoginPage.kt).
+    implementation("androidx.browser:browser:1.10.0")
+    if (!fromWebsite) {
+        // Google's own dialog for it (src/store). Parts of it are closed source.
+        implementation("androidx.credentials:credentials:1.6.0")
+        implementation("androidx.credentials:credentials-play-services-auth:1.6.0")
+        implementation("com.google.android.libraries.identity.googleid:googleid:1.2.1")
+    }
 }

@@ -10,6 +10,8 @@ import { LIST_FILE } from "./rules.ts";
 
 interface Words {
   title: string;
+  /** What the page is, for whoever sees a link to it. */
+  summary: string;
   notReleased: string;
   appStore: string;
   /** Beside the App Store: where the app is not. */
@@ -33,6 +35,7 @@ interface Words {
 const WORDS: Readonly<Record<"zh" | "en", Words>> = {
   zh: {
     title: "下载 U社",
+    summary: "在哪里下载 U社 的 App：App Store、Google Play 和 Android 安装包。",
     notReleased:
       "U社 还没有正式发布。发布以后，这里会有 Android 安装包、带签名的版本清单和应用商店的链接。",
     appStore: "在 App Store 里打开",
@@ -56,6 +59,7 @@ const WORDS: Readonly<Record<"zh" | "en", Words>> = {
   },
   en: {
     title: "Get U社",
+    summary: "Where to get the U社 app: the App Store, Google Play and a package for Android.",
     notReleased:
       "U社 has not been released yet. Once it is, this page will have the Android package, the signed list of versions and links to the app stores.",
     appStore: "Open in the App Store",
@@ -103,6 +107,10 @@ const ANDROID_VERSIONS: Readonly<Record<number, string>> = {
 
 export function downloadTitle(language: "zh" | "en"): string {
   return WORDS[language].title;
+}
+
+export function downloadSummary(language: "zh" | "en"): string {
+  return WORDS[language].summary;
 }
 
 /** In megabytes, as phones count them. */

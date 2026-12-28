@@ -130,6 +130,29 @@ export const REPORT_TEXT = {
   hasSent: (n: number) => `证据里有 ${n} 条是它发的`,
 } as const;
 
+/** Deleting the messages of a report (message-deletion.tsx). */
+export const DELETION_TEXT = {
+  open: "删除被举报的消息",
+  which: "删除哪几条",
+  all: "全选",
+  submit: "删除",
+  forGood: "删掉的收不回来，举报里留下的那一份照旧保留。",
+  /** In the words of the app, conversationDeletedByOperator. */
+  plain: "没有加密的消息，每部手机上都变成“服务器运营者删除了一条消息”，里面的图片和文件一起删掉。",
+  encrypted:
+    "端到端加密的消息，删掉的是服务器上的那一份，连同里面的图片和文件：还没有收到的手机收不到了，已经收到的手机上还留着。",
+  gone: (n: number) =>
+    `有 ${n} 条原来就已经不在了：发的人撤回了，群主或管理员删掉了，或者过了保留期。`,
+  /** In the evidence, beside who sent the message and when. */
+  deleted: "运营者已经删除",
+  title: "运营者删除的消息",
+  deletedAt: (time: string) => `${time} 删除`,
+  edit: "改理由和备注",
+  dissolved: "这个社群已经解散了，过十来分钟，频道连同里面的消息一起删除。",
+  refused: "服务器没有删：里面有不能这样删的，只能删这个社群的频道里的消息。",
+  brokeOff: "没有全部做完。已经删掉的列在上面，再删一次就接着做剩下的。",
+} as const;
+
 /** What an operator sees of a community or an account before they decide (subject.tsx). */
 export const SUBJECT_TEXT = {
   unnamed: "（没有名称）",
@@ -183,16 +206,8 @@ export const ACCOUNT_TEXT = {
   deactivate: "停用",
   suspendHints: [
     "暂停以后，这个账号还能登录、阅读、退出房间和删除自己的消息，不能再发言、加入、邀请、发起私聊和上传文件。申诉期从现在开始算，到期以前只能保持暂停或者恢复，不能停用。",
-    "暂停不切断它已有的私聊：那些消息在两部手机之间直接传，不经过服务器，改过的 App 可以接着发。有人正受它骚扰的，请那个人在 App 里拉黑它，马上就收不到了；停用以后，它自己也发不出去。",
+    "暂停以后，它的 App 不再发私聊。改过的 App 却可以在已有的私聊里接着发：那些消息在两部手机之间直接传，不经过服务器。有人正受它骚扰的，请那个人在 App 里拉黑它，马上就收不到了；停用以后，它自己也发不出去。",
   ],
-  tellReason: "告诉账号的主人：违反了哪一条",
-  tellNoReason: "不写",
-  tellMessage: "写给账号主人的话（App 里看得到，最多 1000 字）",
-  tellHint:
-    "账号的主人在 App 里看得到被暂停了、申诉期到什么时候，还有上面这两项。写明因为什么内容，想申诉的话怎样找到你。不要写是谁举报的，也不要写让人猜得出是谁的话。",
-  toldReason: (rule: string) => `告诉账号主人的理由：${rule}`,
-  toldMessage: (words: string) => `写给账号主人的话：${words}`,
-  toldNothing: "没有告诉账号的主人为什么暂停。",
   deactivateHint:
     "停用不能撤销：这个账号 ID 永远不能再注册，它用过的邮箱、手机号和第三方账号也不能再注册新账号。名下还有社群的，要先在“社群”一页关闭它们，等几天以后它们解散了才能停用。",
   confirmUserId: (userId: string) => `确认停用：请再输入一遍账号 ID ${userId}`,
@@ -225,6 +240,36 @@ export const ACCOUNT_STATES = {
 export const ACCOUNT_TIERS = {
   low: "低档额度",
   standard: "普通额度",
+} as const;
+
+/** What the owner of an account or of a community, or whoever wrote a message, is told about
+ * why (told.tsx). */
+export const TOLD_TEXT = {
+  noReason: "不写",
+  account: {
+    reason: "告诉账号的主人：违反了哪一条",
+    message: "写给账号主人的话（App 里看得到，最多 1000 字）",
+    hint: "账号的主人在 App 里看得到被暂停了、申诉期到什么时候，还有上面这两项。写明因为什么内容，想申诉的话怎样找到你。不要写是谁举报的，也不要写让人猜得出是谁的话。",
+    why: (rule: string) => `告诉账号主人的理由：${rule}`,
+    words: (words: string) => `写给账号主人的话：${words}`,
+    nothing: "没有告诉账号的主人为什么暂停。",
+  },
+  community: {
+    reason: "告诉群主：违反了哪一条",
+    message: "写给群主的话（App 里看得到，最多 1000 字）",
+    hint: "社群里每个人都看得到它正在关闭、哪天解散，上面这两项只有群主在 App 里看得到。写明因为什么内容，想申诉的话怎样找到你。不要写是谁举报的，也不要写让人猜得出是谁的话。",
+    why: (rule: string) => `告诉群主的理由：${rule}`,
+    words: (words: string) => `写给群主的话：${words}`,
+    nothing: "没有告诉群主为什么关闭。",
+  },
+  message: {
+    reason: "告诉发消息的人：违反了哪一条",
+    message: "写给发消息的人的话（App 里看得到，最多 1000 字）",
+    hint: "消息被服务器的运营者删掉了，频道里每个人都看得到。上面这两项只有发消息的人在 App 里看得到，账号要在这台服务器上；别的服务器上的账号看不到。写明因为什么内容，想申诉的话怎样找到你。不要写是谁举报的，也不要写让人猜得出是谁的话。",
+    why: (rule: string) => `告诉发消息的人的理由：${rule}`,
+    words: (words: string) => `写给发消息的人的话：${words}`,
+    nothing: "没有告诉发消息的人为什么删除。",
+  },
 } as const;
 
 export const COMMUNITY_TEXT = {
@@ -267,6 +312,7 @@ export const CLOSING_TEXT = {
   hint: "冻结了、还没有解散的社群，最先解散的在前面。到了时间就解散，收不回来；在那以前撤销，成员、消息和设置都还在。",
   closedAt: (time: string) => `${time} 关闭`,
   dissolvesAt: (time: string) => `${time} 解散`,
+  editNote: "改理由和备注",
   reopenHint:
     "撤销以后，社群马上恢复原样：成员又能发言，群主和管理员又能管理，上架了的会回到目录里。",
   notClosing: "这个社群没有正在关闭：可能已经有人撤销了，或者时间到了，收不回来。请刷新后再看。",
@@ -584,6 +630,111 @@ export const OVERVIEW_TEXT = {
   waitingOpen: "去看，或者收回",
 } as const;
 
+/**
+ * The disk, the backups and the certificates (condition.tsx). What to do about them is also
+ * in the letter to the operator (usir_synapse/governance/texts/condition_email.zh.txt).
+ */
+export const CONDITION_TEXT = {
+  needs: "这台服务器有事要你处理",
+  title: "磁盘、备份和证书",
+  hint: "磁盘快满了、几天没有做成备份或者没有存到云存储、证书该续的时候没有续上，都会写在这一页的最上面；安装时留了邮箱、设了邮件服务器的，也会收到邮件。",
+  how: "怎样处理",
+  disk: (free: string, total: string) => `磁盘还剩 ${free}，一共 ${total}。`,
+  diskFull: "磁盘马上就满。",
+  diskFullWhy: "满了以后数据库会停下来，谁也用不了这台服务器，请今天就处理。",
+  diskLow: "磁盘快满了。",
+  diskLowWhy: "满了以后数据库会停下来，谁也用不了这台服务器，请在那以前处理。",
+  diskRun: "在服务器上运行下面这条，看看是什么占了地方：",
+  diskCommand: "sudo du -xh --max-depth=2 /opt/usir | sort -h | tail",
+  diskHint:
+    "backups 里是备份，复制到别的机器上以后，旧的可以删掉。data/synapse 里是用户上传的文件，data/postgres 里是消息：这两样多的，请把服务器的磁盘加大，也可以在“存储额度”页把额度改小，在“保留期”页把保存期改短。",
+  certificate: (name: string, time: string) => `${name} 的证书 ${time} 到期，到期以前会自己续。`,
+  notRenewed: (name: string, time: string) => `${name} 的证书 ${time} 到期，该续的时候没有续上。`,
+  certificateLate: "证书没有续上。",
+  certificateWhy:
+    "下面的证书早就该续了，入口代理到现在还没有续上。到期以后，App 和别的服务器都连不上那个域名：",
+  expires: (name: string, time: string) => `${name}：${time} 到期`,
+  certificateRun:
+    "多半是域名的 A 记录改了，或者防火墙没有放行 TCP 80 和 443。在服务器上运行自检，它会说出这次为什么不成，改好以后怎样马上再试一次：",
+  certificateCommand: "sudo /opt/usir/bin/selfcheck",
+  backup: (time: string) => `最近一次备份是 ${time} 做的。`,
+  backupNever: "还没有做过备份。",
+  backupUnwatched: "可调数值 governance.backup_days 是 0，所以没有做成时不提醒。",
+  backupLate: "好几天没有做成备份了。",
+  backupWhy: "服务器坏了、数据被误删了，要靠备份才找得回来。",
+  backupRun: "在服务器上运行下面这条做一次，做不成时它会说出原因：",
+  backupCommand: "sudo /opt/usir/bin/backup --keep 7",
+  backupDaily: "要每天自动做，运行下面这条，写明几点，按服务器的时区：",
+  backupDailyCommand: "sudo usir-admin upgrade --backup-daily 03:30",
+  backupHint:
+    "做好的备份在这台服务器的 /opt/usir/backups 里，服务器坏了就和它一起没了：还要复制到别的机器上，或者让服务器每次再存一份到云存储（做法在 U社 官网的“自建 U社 服务器”里，见“存到云存储”）。用别的办法备份的，比如云服务商的快照，在“可调数值”页把 governance.backup_days 改成 0，就不再提醒。",
+  copy: (time: string) => `存在云存储那边的，最新的是 ${time} 做的。`,
+  copyNever: "云存储那边还没有存过。",
+  copyLate: "备份好几天没有存到云存储。",
+  copyWhy: "备份照常在做，可是只在这台服务器上：它要是坏了，只有存在那边的找得回来。",
+  copyRun: "在服务器上运行下面这条，它会说出为什么存不过去：",
+  copyCommand: "sudo /opt/usir/bin/backup --copy-check",
+  copyChange: "多半是密钥过期了，或者云存储欠费了。换密钥的话，把新的写进一个文件，再运行：",
+  copyChangeCommand:
+    "sudo usir-admin upgrade --backup-copy-key-id <密钥的 ID> --backup-copy-secret-file <文件>",
+  copyAgain: "改好以后，下一次备份时会把这几天的一起存过去。不想等，就马上备份一次：",
+  copyAgainCommand: "sudo /opt/usir/bin/backup",
+} as const;
+
+/**
+ * The codes by email and SMS (condition.tsx). What to do when none go out by SMS is also in the
+ * letter to the operator (condition_email.zh.txt). That no email goes out is only here.
+ */
+export const CODES_TEXT = {
+  title: "验证码",
+  hint: "连着三次发不出去，会写在这一页的最上面。短信发不出去还会给安装时留的邮箱发一封邮件。服务器重启以后从头记起。",
+  mail: (how: string) => `邮件：${how}`,
+  sms: (how: string) => `短信：${how}`,
+  mailWorks: (time: string) =>
+    `服务器每小时试一次，最近一次是 ${time}，邮件服务器连得上，也登录得上。`,
+  mailUntried: "服务器启动以后还没有试过，一小时以内会试一次。",
+  smsWorks: (time: string) => `最近一条是 ${time} 发出去的。`,
+  smsUntried: "服务器启动以后还没有发过。",
+  smsDay: (used: number, budget: number) =>
+    `今天（UTC）已经用掉 ${used} 条，每天最多 ${budget} 条。`,
+  smsOff: "可调数值 auth.sms_daily_budget 是 0，所以一条也不发。",
+  failure: (since: string, count: number) =>
+    count === 1 ? `${since} 有一次没有成。` : `从 ${since} 起，连着 ${count} 次都没有成。`,
+  refused: (count: number) =>
+    `最近的 ${count} 个收件人都被拒收，多半是地址写错了。要是别的人也说收不到，请查一查发件的设置。`,
+  mailSteps: {
+    connect: (detail: string) => `连不上邮件服务器（${detail}）。`,
+    login: (detail: string) =>
+      `邮件服务器不让这台服务器登录（${detail}），多半是密码不对，或者授权码过期了。`,
+    sender: (detail: string) => `邮件服务器不让它用这个发件人的名义发（${detail}）。`,
+    message: (detail: string) => `邮件服务器没有收下（${detail}）。`,
+  },
+  smsSteps: {
+    connect: (detail: string) => `连不上短信网关（${detail}）。`,
+    message: (detail: string) => `短信网关没有收下，回答的是 ${detail}。`,
+  },
+  mailFailing: "验证码的邮件发不出去。",
+  mailFailingWhy:
+    "用邮箱的人现在登录不了，也注册不了。有别的事要你处理时，服务器也没法写信告诉你。",
+  mailRun: "用安装脚本装的，在服务器上运行自检，它马上再试一次，说出是哪一步不成：",
+  mailCommand: "sudo /opt/usir/bin/selfcheck",
+  mailChange: "换了密码或者授权码的，把新的写进一个文件，再运行：",
+  mailChangeCommand: "sudo usir-admin upgrade --smtp-password-file <文件>",
+  mailTry: "改好以后，寄一封信到你自己的邮箱试试：",
+  mailTryCommand: "usir-admin test-email <邮箱>",
+  smsFailing: "短信验证码发不出去。",
+  smsFailingWhy: "用手机号的人现在登录不了，也注册不了。",
+  smsRun:
+    "先看短信服务商那里的余额用完了没有，再看网关的地址和令牌对不对。要换的话，把令牌写进一个文件，在服务器上运行：",
+  smsCommand: "sudo usir-admin upgrade --sms-url <网址> --sms-token-file <文件>",
+  smsHint: "改好以后，自己用手机号登录一次试试。发得出去了，这个提示就没有了。",
+  smsSpent: "短信验证码的条数用完了。",
+  smsSpentWhy: (budget: number) =>
+    `每天最多发 ${budget} 条。用手机号的人登录不了，也注册不了，到 0:00（UTC）才重新算起。`,
+  smsSpentHow:
+    "平时没有这么多人登录的，多半是有人在刷短信，每一条都要你付钱：在“可调数值”页把 auth.pow_difficulty_phone 加 2，要一条短信就得先多算 4 倍的题，刷的人就慢下来。真的是来的人多，就把 auth.sms_daily_budget 改大。",
+} as const;
+
 /** Who is logged in to the backend, and the end of every login (logins.tsx). */
 export const LOGINS_TEXT = {
   title: "登录着后台的",
@@ -687,6 +838,9 @@ export const ACTION_LABELS: Readonly<Record<string, string>> = {
   "report.view_evidence": "查看举报的证据内容",
   "report.resolve": "处理完一条举报",
   "report.reopen": "重新打开一条举报",
+  "report.delete_messages": "删除举报里的消息",
+  "report.note_deletion": "改删除消息的备注",
+  "report.tell_sender": "告诉发消息的人为什么删除",
   "account.suspend": "暂停账号",
   "account.note": "改暂停的账号的备注",
   "account.tell": "告诉账号的主人为什么暂停",
@@ -694,6 +848,7 @@ export const ACTION_LABELS: Readonly<Record<string, string>> = {
   "account.deactivate": "停用账号",
   "account.remove_login_guard": "关掉账号的登录保护口令",
   "community.close": "关闭社群",
+  "community.tell": "告诉群主为什么关闭社群",
   "community.reopen": "撤销关闭社群",
   "community.block": "屏蔽社群",
   "community.note": "改屏蔽或者正在关闭的社群的备注",
@@ -759,7 +914,8 @@ export const COMMON_TEXT = {
   resolve: "处理完",
   reopen: "重新打开",
   note: (note: string) => `备注：${note}`,
-  comment: (text: string) => `举报人的说明：${text}`,
+  /** What the reporter wrote follows. */
+  comment: "举报人的说明：",
   evidence: (n: number) => `证据 ${n} 条`,
   checkedHere: "本服务器核对的",
   said: (server: string, result: string) => `${server} 说：${result}`,
@@ -768,6 +924,7 @@ export const COMMON_TEXT = {
   noEvidence: "没有附证据。",
   fromReported: "被举报人发的",
   fromReporter: "举报人发的",
+  directHint: "原来是图片、语音或者文件的，举报里只有它的文件名。",
   /** The ID of the edited message follows. */
   editOf: "这是一次编辑，下面是改后的内容。改的是 ",
   wholeContent: "完整内容",
@@ -804,10 +961,11 @@ export const DIRECTORY_TEXT = {
   delete: "删除",
   save: "保存",
   saved: "已保存。",
-  serverPlaceholder: "spam.example 或 *.spam.example",
-  keywordPlaceholder: "关键词：社群的名称、简介或标签含有它时，进入审核",
+  serverPlaceholder: "spam.example 或 *.spam.example，一次写几个的话每行一个",
+  keywordPlaceholder: "关键词：社群的名称、简介或标签含有它时，进入审核。一次写几个的话每行一个",
   badServer: "这不是服务器名。不带端口：写 spam.example，或者 *.spam.example。",
   badKeyword: "关键词不能是空的，最长 255 个字。",
+  badLine: "有一行不对，所以一个也没有加入：",
   duplicate: "已经在名单里了。",
   categoriesVersion: (v: number) => `当前版本 ${v}`,
   categoryKey: "键（小写字母开头，只有小写字母、数字和下划线，最长 32 个字；用过的不要改）",

@@ -7,8 +7,10 @@ import '../../core_api/generated/api/chats.dart';
 import '../../core_api/generated/api/community.dart';
 import '../../core_api/generated/api/conversation.dart';
 import '../../core_api/generated/api/error.dart';
+import '../../core_api/session.dart';
 import '../../design/design.dart';
 import '../../generated/usir_error_codes.g.dart';
+import '../../shell/core_values.dart';
 import '../../shell/system_services.dart';
 import '../common/common.dart';
 import 'l10n/conversation_localizations.dart';
@@ -31,6 +33,9 @@ String fileErrorText(
     UsirErrorCodes.mediaTooLarge => texts.conversationFileTooLarge(
       size(params?.maxBytes),
     ),
+    _notAsSent => texts.conversationFileNotAsSent,
+    fileEmpty => texts.conversationFileEmpty,
+    UsirErrorCodes.mediaClaimExpired => texts.conversationFileExpired,
     UsirErrorCodes.mediaQuotaExceeded => switch (params?.scope) {
       'community' => texts.conversationSpaceCommunity(size(params?.limitBytes)),
       'member' => texts.conversationSpaceMember(size(params?.limitBytes)),
@@ -40,6 +45,59 @@ String fileErrorText(
     _ => otherwise(context, error),
   };
 }
+
+/// The server gave another file than the message tells of (`usir_media`).
+const _notAsSent = 'USIR_FILE_NOT_AS_SENT';
+
+/// There is nothing in the file that is to go (`usir_media`).
+const fileEmpty = 'USIR_FILE_EMPTY';
+
+/// What to say in place of the file of a message that says [content] when it
+/// is gone, or when only the archive that the message is in does not have it.
+String goneText(
+  BuildContext context,
+  MessageContent content, {
+  required bool inArchive,
+}) {
+  final texts = ConversationLocalizations.of(context);
+  return switch (content) {
+    MessageContent_Image() when inArchive => texts.conversationArchiveNoImage,
+    MessageContent_Image() => texts.conversationImageGone,
+    MessageContent_Voice() when inArchive => texts.conversationArchiveNoVoice,
+    MessageContent_Voice() => texts.conversationVoiceGone,
+    _ when inArchive => texts.conversationArchiveNoFile,
+    _ => texts.conversationFileGone,
+  };
+}
+
+/// What the core library does not find on this phone.
+const _notHere = 'USIR_CLIENT_NOT_FOUND';
+
+/// That a file did not come, for a line below it. It says why when trying
+/// again is not enough.
+String downloadFailedText(BuildContext context, UsirError error) {
+  final texts = ConversationLocalizations.of(context);
+  return switch (error.code) {
+    CoreErrorCodes.archiveStorageFull => texts.conversationDownloadNoSpace,
+    _notAsSent => texts.conversationDownloadNotAsSent,
+    _ => texts.conversationDownloadFailed,
+  };
+}
+
+/// Whether it is no use to ask again for the small version of an image that
+/// did not come because of [error]. The image itself can come even so.
+bool hasNoPreview(Object error) => switch (error) {
+  UsirError(code: _notAsSent) => true,
+  UsirError(:final kind) => switch (kind) {
+    ErrorKind.unsupported ||
+    ErrorKind.notFound ||
+    ErrorKind.forbidden ||
+    ErrorKind.invalidInput => true,
+    _ => false,
+  },
+  // It has come, and the phone cannot draw it.
+  _ => true,
+};
 
 /// Which way a file goes that the user sends now, and how large it may be.
 /// The files of a channel all go through the server.
@@ -121,8 +179,13 @@ extension SendStateTexts on SendState {
   };
 
   /// Why it has not arrived, and what comes next; `null` when there is
-  /// nothing to say. [describe] puts an error into words.
-  String? explanation(BuildContext context, DescribeError describe) {
+  /// nothing to say. [describe] puts an error into words. A message that
+  /// [hasFile] may lack that on this phone.
+  String? explanation(
+    BuildContext context,
+    DescribeError describe, {
+    required bool hasFile,
+  }) {
     final texts = ConversationLocalizations.of(context);
     return switch (this) {
       SendState_Waiting(:final reason) => switch (reason) {
@@ -136,6 +199,8 @@ extension SendStateTexts on SendState {
       },
       SendState_AsksForServer() => texts.conversationAsksText,
       SendState_NotReceived() => texts.conversationNotReceivedText,
+      SendState_Failed(error: UsirError(code: _notHere)) when hasFile =>
+        texts.conversationFileNotHere,
       SendState_Failed(:final error) => describe(context, error),
       SendState_Sending() || SendState_Sent() || SendState_Delivered() => null,
     };
@@ -239,13 +304,23 @@ String noteText(BuildContext context, TimelineNote note) {
       return texts.conversationServerBlocked;
     case TimelineNote_PeerConfirmed():
       return texts.conversationPeerConfirmed;
-    case TimelineNote_Member(:final name, :final change, :final byOperator):
-      final who = nameLine(name) ?? texts.conversationSomebody;
+    case TimelineNote_Member(
+      :final name,
+      :final others,
+      :final change,
+      :final byOperator,
+    ):
+      final known = nameLine(name);
+      final one = known ?? texts.conversationSomebody;
+      final all = known == null
+          ? texts.conversationMembersUnnamed(others + 1)
+          : texts.conversationMembers(known, others, others + 1);
       final what = switch (change) {
-        MemberChange.joined => texts.conversationMemberJoined(who),
-        MemberChange.left => texts.conversationMemberLeft(who),
-        MemberChange.removed => texts.conversationMemberRemoved(who),
-        MemberChange.banned => texts.conversationMemberBanned(who),
+        MemberChange.invited => texts.conversationMemberInvited(all),
+        MemberChange.joined => texts.conversationMemberJoined(one),
+        MemberChange.left => texts.conversationMemberLeft(one),
+        MemberChange.removed => texts.conversationMemberRemoved(all),
+        MemberChange.banned => texts.conversationMemberBanned(all),
       };
       return byOperator ? texts.conversationByOperator(what) : what;
     case TimelineNote_ChannelRenamed(:final name):
@@ -270,8 +345,43 @@ String historyStartText(BuildContext context, HistoryStart start) {
   };
 }
 
-/// Why the user cannot write in a conversation. What a private chat knows
-/// better, its page says itself.
+/// Builds on the sentence why the user cannot write in a conversation. The
+/// conversation does not say why an account can only be read: the operator of
+/// its server may have suspended it.
+class WhyNoSending extends StatelessWidget {
+  const WhyNoSending({
+    super.key,
+    required this.reason,
+    required this.builder,
+    this.text = noSendText,
+  });
+
+  /// What the conversation says.
+  final NoSendReason reason;
+
+  /// Builds on the sentence.
+  final Widget Function(BuildContext context, String text) builder;
+
+  /// Puts the other reasons into words.
+  final String Function(BuildContext context, NoSendReason reason) text;
+
+  @override
+  Widget build(BuildContext context) => switch (reason) {
+    NoSendReason_AccountReadOnly() => CoreValue(
+      stream: (core) => core.sessionState(),
+      builder: (context, session) => builder(
+        context,
+        session?.isSuspended ?? false
+            ? ConversationLocalizations.of(context).conversationSuspended
+            : text(context, reason),
+      ),
+    ),
+    _ => builder(context, text(context, reason)),
+  };
+}
+
+/// Why the user cannot write in a conversation, but see [WhyNoSending]. What
+/// a private chat knows better, its page says itself.
 String noSendText(BuildContext context, NoSendReason reason) {
   final texts = ConversationLocalizations.of(context);
   return switch (reason) {

@@ -65,9 +65,10 @@ use serde_json::Value;
 
 use crate::crypto::ReauthCredential;
 use crate::ids::string_id;
+use crate::media::{MediaDownload, MediaStream};
 use crate::{
-    CryptoGateway, DeviceId, DeviceKey, EventId, MasterKey, PushRules, Pushers, Result, RoomCreation, RoomId,
-    RoomKeyId, Timestamp, UserId, UsirError,
+    CryptoGateway, DeviceId, DeviceKey, EventId, MasterKey, MediaUri, MessageId, PushRules, Pushers, Result,
+    RoomCreation, RoomId, RoomKeyId, Timestamp, UserId, UsirError,
 };
 
 /// Error codes of [`MatrixGateway`], returned by the real client and the
@@ -87,6 +88,12 @@ pub mod codes {
     /// its [`super::KeyRule::Direct`], so it gets no room keys; the caller
     /// registers the new key once the user has accepted it.
     pub const PEER_KEY_CHANGED: &str = "USIR_MATRIX_PEER_KEY_CHANGED";
+    /// The server of another account does not answer the account's own, so
+    /// nothing can be said about the identity and the devices of that account
+    /// (`Unavailable`): not that it has none, nor that they are others now.
+    /// Another try can succeed later. The same when there is no such server,
+    /// as when the user misspelt the account ID.
+    pub const OTHER_SERVER_UNREACHABLE: &str = "USIR_MATRIX_OTHER_SERVER_UNREACHABLE";
     /// The ID of a room does not prove what the server says about its
     /// creation ([`super::MatrixGateway::room_creation`]): it stands for
     /// another creation event, or the room has a version whose IDs prove
@@ -108,6 +115,10 @@ pub mod codes {
     /// The server no longer takes a gap ([`super::MatrixGateway::fill_gap`]):
     /// what is missing there stays missing.
     pub const GAP_REFUSED: &str = "USIR_MATRIX_GAP_REFUSED";
+    /// The message was deleted ([`super::MatrixGateway::redact`]), and the
+    /// server has nothing of it any more ([`super::MatrixGateway::event`];
+    /// `NotFound`).
+    pub const MESSAGE_DELETED: &str = "USIR_MATRIX_MESSAGE_DELETED";
     /// There was no connection to the server, so nothing of a message left
     /// this device ([`super::MatrixGateway::send_message`]; `Network`). After
     /// any other failure of the network the server may have the message.
@@ -204,6 +215,7 @@ pub mod codes {
         KEY_RULE_MISSING,
         ROOM_NOT_ENCRYPTED,
         PEER_KEY_CHANGED,
+        OTHER_SERVER_UNREACHABLE,
         RESTRICTED_JOIN_DENIED,
         GAP_REFUSED,
         NOT_SENT,
@@ -227,6 +239,7 @@ pub mod codes {
         KEY_ROTATION_UNDER_WAY,
         KEY_ROTATION_NEWER,
         SECRET_NOT_KEPT,
+        MESSAGE_DELETED,
     ];
 }
 
@@ -575,6 +588,24 @@ pub struct RoomEvent {
     /// to be shown, not to decide by.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub replaces: Option<ReplacedState>,
+    /// The ID under which this device sent it
+    /// ([`MatrixGateway::send_message_as`]). The server tells it only to the
+    /// device that sent the message, whenever that gets it. That is the
+    /// server's word alone. What this device sent without an ID can have one
+    /// here as well, of which nobody knows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sent_as: Option<MessageId>,
+}
+
+/// A message that the server has taken ([`MatrixGateway::send_message_as`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SentMessage {
+    /// Its event.
+    pub event_id: EventId,
+    /// The room key that it was encrypted with just now; `None` in a room
+    /// without encryption. When the server had the message already, that one
+    /// can have another key: [`EventEncryption::Decrypted`] tells for certain.
+    pub room_key: Option<RoomKeyId>,
 }
 
 /// The type of the message that asks the other side of a direct chat to come
@@ -917,8 +948,9 @@ pub enum SyncItem {
     },
     /// The sync left events out of a room's timeline: this device did not
     /// get those between the ones it had before and the ones of this sync. A
-    /// sync gives only the latest few events of each room (10 on Synapse), so
-    /// this comes after the device was away, or in a busy room. Of the state
+    /// sync gives only the latest events of each room, 50 at most, and 10 when
+    /// it is the first one of a device or comes after a failed one. So this
+    /// comes after the device was away, or in a busy room. Of the state
     /// changes among them the last ones come as [`SyncItem::State`], of the
     /// messages none: [`MatrixGateway::fill_gap`] asks for them.
     ///
@@ -947,8 +979,11 @@ pub enum SyncItem {
     /// The first sync after the account joined, and the first one of a new
     /// device, bring the whole state of the room like this, but no member
     /// events of other accounts, of which a large community has thousands;
-    /// [`MatrixGateway::room_state`] and [`MatrixGateway::members`] have
-    /// them. An event can also be one this device has seen before.
+    /// [`MatrixGateway::state_events`] and [`MatrixGateway::members`] have
+    /// them. The syncs after it bring those of everybody who comes or goes.
+    ///
+    /// An event can also be one this device has seen before. Above all the
+    /// server may tell once more who somebody is who wrote something.
     ///
     /// Not a new message: a conversation does not show it. In a room with a
     /// [`KeyRule::Direct`], only the events of the account itself and of the
@@ -962,20 +997,29 @@ pub enum SyncItem {
     /// The list of a room's members that this device keeps
     /// ([`MatrixGateway::members`], and [`MatrixGateway::state_events`] of
     /// `m.room.member`) was replaced as a whole: whoever uses it reads it
-    /// again. By that list goes who gets the room keys, and it can have
-    /// accounts that no sync has shown. Comes after all other items but the
-    /// alerts.
+    /// again. The device asks the server for all of it when somebody needs
+    /// it, because the syncs do not name everybody. By that list goes who gets
+    /// the room keys, and it can have accounts that no sync has shown. Comes
+    /// after all other items but the alerts. A sync that waits for news ends
+    /// when a list has come that somebody asked for.
     ///
     /// It is lost when the app ends before anybody has it. So whoever starts
     /// with a list of their own reads this one first.
+    ///
+    /// Whoever has read the list goes by what the syncs tell from then on. But
+    /// a sync can bring the room as a new one ([`SyncItem::State`]) although
+    /// this device had it: what brought it first was not taken
+    /// ([`MatrixGateway::taken`]), or the account's server had lost the room.
+    /// Then nobody says who came or went in between, and this comes as well.
     Members {
         /// The room.
         room_id: RoomId,
     },
     /// The account is not in a room any more in which this device still had
     /// it, and no sync said so: the server deleted the room with everyone in
-    /// it, as it does with the rooms of a dissolved community. The device
-    /// has the room as left from now on.
+    /// it, as it does with the rooms of a dissolved community, or went back
+    /// to a backup from before the account came there. The device has the
+    /// room as left from now on.
     ///
     /// Found by comparing with the server's list of the account's rooms, at
     /// most once in [`ROOM_LIST_INTERVAL`]. The first sync after a start or a
@@ -1001,6 +1045,28 @@ pub enum SyncItem {
     /// soon after its login; [`MatrixGateway::logged_in_devices`] has the
     /// others as well.
     OwnDevices,
+    /// The push rules of the account have changed, by this device or another
+    /// one: [`PushRules::synced_push_rules`](crate::PushRules::synced_push_rules)
+    /// has them as they are now. The first sync of a new device brings this
+    /// when there are some of the app's.
+    ///
+    /// It is lost when the app ends before anybody has it.
+    PushRules,
+    /// A device of another account came or went. Only of an account that the
+    /// [`KeyRule::Direct`] of a room names, not of the thousands of people in
+    /// a community. As with [`SyncItem::OwnDevices`], only devices that show
+    /// encryption keys count.
+    ///
+    /// The server tells it of accounts that are in a room with this one. As
+    /// long as the peer has not come into the direct chat, and shares no
+    /// community either, nothing says that they have another phone.
+    ///
+    /// It is lost when the app ends before anybody has it, and can come once
+    /// more for devices that [`MatrixGateway::devices`] has shown already.
+    PeerDevices {
+        /// The account.
+        user_id: UserId,
+    },
     /// A decrypted to-device message for this device.
     ToDevice(ToDeviceEvent),
     /// A key rule guarded against something; comes after the other items of
@@ -1206,7 +1272,9 @@ pub trait MatrixGateway: Send + Sync {
     }
 
     /// Runs one sync: waits at most `timeout` for news, processes the
-    /// response and returns its items. Every subscriber gets the same items.
+    /// response and returns its items. A list of members that comes meanwhile
+    /// is news as well ([`SyncItem::Members`]). Every subscriber gets the same
+    /// items.
     ///
     /// The first sync of a new device has the rooms the account is in, its
     /// open invites and knocks, and the rooms that others removed or banned
@@ -1313,7 +1381,9 @@ pub trait MatrixGateway: Send + Sync {
     /// with [`codes::PEER_KEY_CHANGED`], hands over nothing and does not
     /// invite. Checking the user's key before the call is not enough,
     /// because the server may replace the user's identity and devices at
-    /// any moment. With `None`, for a user of whom nothing was checked, the
+    /// any moment. While the user's server does not answer it fails with
+    /// `Unavailable` [`codes::OTHER_SERVER_UNREACHABLE`] instead, and can be
+    /// tried again. With `None`, for a user of whom nothing was checked, the
     /// keys go to whatever devices the server shows as cross-signed by the
     /// user.
     ///
@@ -1377,7 +1447,9 @@ pub trait MatrixGateway: Send + Sync {
     async fn unban(&self, room: &RoomId, user: &UserId, reason: Option<&str>) -> Result<()>;
 
     /// The content of a state event as of the last sync; `None` if there is
-    /// none.
+    /// none. Only when this device cannot tell whether another account is a
+    /// member does it ask the server, for this one, and fails without an
+    /// answer.
     ///
     /// Of a room that the account is invited to or knocked on, it is what
     /// came along, once the sync with the invite or the knock is in: the
@@ -1386,7 +1458,10 @@ pub trait MatrixGateway: Send + Sync {
     /// (`org.usir.community`, `org.usir.channel`, `org.usir.dm`), and the
     /// member events of the account itself and of who invited it. This
     /// stripped state is not signed, see [`Self::room_creator`]. Of any other
-    /// state there is `None` until the account is in the room.
+    /// state there is `None` until the account is in the room. When it is out
+    /// again, it is what the device still has.
+    ///
+    /// Fails with `NotFound` for a room that this device does not know.
     async fn state(&self, room: &RoomId, event_type: &str, state_key: &str) -> Result<Option<Value>>;
 
     /// One event of `room`, asked of the server and decrypted on this
@@ -1394,10 +1469,14 @@ pub trait MatrixGateway: Send + Sync {
     /// key for it. The server shows an event as the room's history
     /// visibility allows: with `shared` (the default) every event to the
     /// current members, with `joined` only those since the account joined.
-    /// Fails with `NotFound` (`M_NOT_FOUND`) when the server does not show
-    /// the event to this account, also when the account is not in the room.
-    /// Events of third accounts in a direct chat are `NotFound` as well, as
-    /// in a sync, and so are deleted messages ([`Self::redact`]).
+    /// Fails with `NotFound`: with [`codes::MESSAGE_DELETED`] for a deleted
+    /// message, else with `M_NOT_FOUND`. That is so when the server does not
+    /// show the event to this account, also when the account is not in the
+    /// room, for events of third accounts in a direct chat, as in a sync, and
+    /// when the server does not know the event. It then may well exist: a
+    /// server knows nothing of what was written before the first of its
+    /// accounts came into the room, until somebody asks it for that
+    /// ([`Self::fill_gap`]).
     async fn event(&self, room: &RoomId, event: &EventId) -> Result<RoomEvent> {
         let _ = (room, event);
         Err(UsirError::unsupported("event"))
@@ -1448,7 +1527,8 @@ pub trait MatrixGateway: Send + Sync {
     /// One gap in place of two in the same room, `earlier` and `later`, for
     /// whoever has nothing to show between them: it stands for what is
     /// missing at both and for the events between them, which come once
-    /// more. `None` for a text that is no gap of a sync.
+    /// more. `earlier` can be [`TimelineGap::whole_timeline`] too. `None` for
+    /// a text that is no gap of a sync.
     fn join_gaps(&self, earlier: &TimelineGap, later: &TimelineGap) -> Option<TimelineGap> {
         let _ = (earlier, later);
         None
@@ -1507,6 +1587,13 @@ pub trait MatrixGateway: Send + Sync {
     /// [taken](Self::taken). [`RoomEvent::replaces`] is always `None`, because
     /// the device does not keep what an event took the place of.
     ///
+    /// Only the member events (`m.room.member`) are not all there from the
+    /// beginning. In a room that the account is in, this asks the server for
+    /// the others and waits up to 10 seconds for them. Without an answer it
+    /// gives those that are there, as it does until a sync has brought a room
+    /// that the account has just joined. Once the others have come,
+    /// [`SyncItem::Members`] says so.
+    ///
     /// There are none of a room that no sync has shown the account in yet:
     /// one that it has just created or joined, or that it is only invited to
     /// or knocks on ([`Self::state`] has what came along with that). Of one
@@ -1518,19 +1605,26 @@ pub trait MatrixGateway: Send + Sync {
         Err(UsirError::unsupported("state_events"))
     }
 
-    /// The member list of `room` as of the last sync: every account that
-    /// has a membership there, including those that left or were banned,
-    /// ordered by account. Not narrowed by the key rule.
+    /// The member list of `room` as of the last sync, ordered by account:
+    /// everybody who is there or invited, and of those who knock, left or were
+    /// banned the ones that this device has heard of. Not narrowed by the key
+    /// rule.
+    ///
+    /// When somebody may be missing who is there, this asks the server, waits
+    /// up to 10 seconds, and fails without an answer. The list can still come
+    /// then, and [`SyncItem::Members`] says so. Until a sync has brought a room
+    /// that the account has just joined, this gives what the device has.
     ///
     /// Also accounts that this device has only from a whole list
     /// ([`Self::complete_members`]). They stay in it when a later one leaves
     /// them out, until a sync says that they are out.
     async fn members(&self, room: &RoomId) -> Result<Vec<Member>>;
 
-    /// The member list of `room` like [`Self::members`], but complete: when
-    /// something may be missing in it, as after a sync that left events out
-    /// or after inviting someone, this asks the server for all of it first,
-    /// and fails when there is no answer. It is the list that decides who
+    /// The member list of `room` like [`Self::members`], but complete, also
+    /// with everybody who left or was banned: when something may be missing in
+    /// it, as after a sync that left events out or after inviting someone,
+    /// this asks the server for all of it first, however long that takes, and
+    /// fails when there is no answer. It is the list that decides who
     /// gets the room keys, before the key rule narrows it. A message to a
     /// community has the device do the same for its space. The next sync says
     /// so ([`SyncItem::Members`]).
@@ -1573,7 +1667,9 @@ pub trait MatrixGateway: Send + Sync {
 
     /// Sends a state event. When what is there already comes from this account
     /// and says the same, the server makes no new event, and the ID is that of
-    /// the one that is there.
+    /// the one that is there. Fails with `Forbidden` (`M_FORBIDDEN`) when the
+    /// account is not in the room any more, also without a word to the server
+    /// when this device knows it ([`SyncItem::Gone`] is enough for that).
     async fn send_state(&self, room: &RoomId, event: StateEvent) -> Result<EventId>;
 
     /// Sends a message event, encrypted unless the room's [`KeyRule`] is
@@ -1588,8 +1684,13 @@ pub trait MatrixGateway: Send + Sync {
     /// - with [`codes::PEER_KEY_CHANGED`] when the peer of a direct chat
     ///   does not have the registered master key, also when that shows only
     ///   while sending;
+    /// - with `Unavailable` [`codes::OTHER_SERVER_UNREACHABLE`] when this
+    ///   device cannot tell whether the peer has it, because their server does
+    ///   not answer: send it again later;
     /// - with [`codes::OUTSIDE_COMMUNITY`] when its rule is
     ///   [`KeyRule::Community`] and this account is not in the space;
+    /// - with `Forbidden` (`M_FORBIDDEN`) when the account is not in the room
+    ///   any more, as in [`Self::send_state`];
     /// - with `InvalidInput` in an encrypted room when the server could read
     ///   something of the message, see [`check_encryptable`];
     /// - with `Unavailable` [`codes::KEY_ROTATION_UNDER_WAY`] in an encrypted
@@ -1603,6 +1704,28 @@ pub trait MatrixGateway: Send + Sync {
     /// After any other failure the server may have the message all the same,
     /// under an ID that only a later sync tells.
     async fn send_message(&self, room: &RoomId, event_type: &str, content: Value) -> Result<EventId>;
+
+    /// Sends a message event as [`Self::send_message`] does, under the ID that
+    /// it has on this device. When the server has one of this device with that
+    /// ID in the room already, it takes no second one, and this gives the
+    /// event of the first, whatever it says. So a message can be sent again
+    /// when nobody knows whether it arrived, also after a restart of the app.
+    ///
+    /// That holds for a day: Synapse forgets an ID 24 hours after the message
+    /// came. For another device of the account, also one on the same phone,
+    /// the server knows none of the IDs of this one.
+    ///
+    /// The device gets the ID back with the event ([`RoomEvent::sent_as`]).
+    async fn send_message_as(
+        &self,
+        room: &RoomId,
+        id: &MessageId,
+        event_type: &str,
+        content: Value,
+    ) -> Result<SentMessage> {
+        let _ = (room, id, event_type, content);
+        Err(UsirError::unsupported("send_message_as"))
+    }
 
     /// Deletes what the message `event` of `room` says on the server: it
     /// gives nobody the content or the ciphertext any more, and tells the
@@ -1656,8 +1779,62 @@ pub trait MatrixGateway: Send + Sync {
         Err(UsirError::unsupported("nudge"))
     }
 
+    /// Reserves an address on the account's server for a file. The server
+    /// keeps it for a day, and lets an account have a few at a time.
+    ///
+    /// Fails with `RateLimited` `M_LIMIT_EXCEEDED` when it has too many that
+    /// nothing was uploaded to.
+    async fn reserve_media(&self) -> Result<MediaUri> {
+        Err(UsirError::unsupported("reserve_media"))
+    }
+
+    /// Uploads a file of `size` bytes to an address that
+    /// [`Self::reserve_media`] gave and that the server knows what for
+    /// ([`crate::ServerApi::declare_media`]). An encrypted file has the
+    /// `media_type` `application/octet-stream`. Nothing says its name: the
+    /// server would keep that.
+    ///
+    /// `bytes` is asked for more as the server takes them. Nothing here ends
+    /// an upload that takes long: whoever calls sees by `bytes` whether it
+    /// goes on, and drops the future to give it up. The server has then
+    /// nothing of it, and it can start again at the same address.
+    ///
+    /// Fails
+    /// - with the error of `bytes`;
+    /// - with `Conflict` `M_CANNOT_OVERWRITE_MEDIA` when a file is there or
+    ///   just comes in: an earlier upload whose answer got lost;
+    /// - with `NotFound` when the address is not reserved (any more);
+    /// - with `InvalidInput` when the server does not take the file, for one
+    ///   because its size is not the declared one.
+    async fn upload_media(&self, to: &MediaUri, media_type: &str, size: u64, bytes: MediaStream) -> Result<()> {
+        let _ = (to, media_type, size, bytes);
+        Err(UsirError::unsupported("upload_media"))
+    }
+
+    /// Asks the account's server for a file. Returns when the first bytes
+    /// come, and those of a file on another server only come when the own one
+    /// has got all of it from there. As with [`Self::upload_media`] nothing
+    /// here ends a download that takes long.
+    ///
+    /// Anybody can have put anything there. Whoever asks for an encrypted file
+    /// finds out from its message whether it is the right one; about any other
+    /// there is only the word of the servers.
+    ///
+    /// Fails
+    /// - with `NotFound` when there is no such file (any more);
+    /// - with `Unavailable` when the server that has it cannot be reached, and
+    ///   with that and `M_NOT_YET_UPLOADED` when it is still to come;
+    /// - with `RateLimited` when the own server gets no more files from others
+    ///   for this phone for now.
+    async fn download_media(&self, from: &MediaUri) -> Result<MediaDownload> {
+        let _ = from;
+        Err(UsirError::unsupported("download_media"))
+    }
+
     /// The devices of `user`, asking the server when this device does not
-    /// know them yet.
+    /// know them yet. Fails with `Unavailable`
+    /// [`codes::OTHER_SERVER_UNREACHABLE`] when it has to ask and the server
+    /// of `user` does not answer.
     async fn devices(&self, user: &UserId) -> Result<Vec<DeviceInfo>>;
 
     /// Sends an encrypted to-device message to each of `targets`, devices of
@@ -1674,7 +1851,10 @@ pub trait MatrixGateway: Send + Sync {
     /// away and show its own one under the same ID.
     ///
     /// Fails with `InvalidInput` and sends nothing when the targets are
-    /// devices of several accounts.
+    /// devices of several accounts. Fails with `Unavailable`
+    /// [`codes::OTHER_SERVER_UNREACHABLE`] when none of them gets it, and this
+    /// device does not know one of them because the server of the account does
+    /// not answer.
     async fn send_to_device(
         &self,
         event_type: &str,
@@ -1722,6 +1902,15 @@ pub trait MatrixGateway: Send + Sync {
         Err(UsirError::unsupported("set_global_name"))
     }
 
+    /// The same for the picture there: a file on the account's server, which
+    /// [`Self::profile_field`] reads as `avatar_url`. The server writes it
+    /// into the member events as well, and with it the name of the global
+    /// profile over one that is set in a room only.
+    async fn set_global_avatar(&self, uri: Option<&MediaUri>) -> Result<()> {
+        let _ = uri;
+        Err(UsirError::unsupported("set_global_avatar"))
+    }
+
     /// The value of `field` in the profile of `user`, asked of the server
     /// each time; for an account of another server, the server asks that
     /// one. `None` when the field is not set, and also when there is no such
@@ -1760,6 +1949,10 @@ pub trait EventReader: Send + Sync {
     /// the caller to compare with the rule. Fails with `Unauthorized` when
     /// the server does not take the session any more.
     async fn event(&self, room: &RoomId, event: &EventId, rule: &KeyRule) -> Result<RoomEvent>;
+
+    /// The name of `user` in `room` as the server has it now, for somebody
+    /// whom the app does not know yet. `None` when they have none there.
+    async fn member_name(&self, room: &RoomId, user: &UserId) -> Result<Option<String>>;
 }
 
 #[cfg(test)]
@@ -1799,6 +1992,7 @@ mod tests {
             content: json!({ "membership": membership }),
             encryption: EventEncryption::Plain,
             replaces: None,
+            sent_as: None,
         };
         let topic = RoomEvent {
             event_type: "m.room.topic".to_owned(),

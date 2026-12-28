@@ -5,14 +5,15 @@
     (cd app && flutter test integration_test/two_people_test.dart -d flutter-tester)
     python3 tests/e2e/wp10/app_report.py "$began"
 
-tests/e2e/wp8/app.sh and android_app.sh run it after the two people with the app, whose
-last steps are the two reports: only the app with its core library tells here what goes
-into them. The owner on hs1 reports two messages of the private chat with the guest on
-hs2: one that the servers held, which hs1 and hs2 each check against their own copy and
-find to be so, and one that went through a relay, for which there is only the word of the
-owner's phone. Then the guest reports the owner's community, which is in the directory:
-hs2 has that report first, and hs1 and the directory get it from there. None of those who
-get a report from another server is told who reported.
+tests/e2e/wp8/app.sh and android_app.sh run it after the two people with the app, who
+send three reports: only the app with its core library tells here what goes into them. The
+owner on hs1 reports two messages of the private chat with the guest on hs2: one that the
+servers held, which hs1 and hs2 each check against their own copy and find to be so, and
+one that went through a relay, for which there is only the word of the owner's phone. The
+guest reports two communities of the owner. hs2 has those reports first, and hs1 gets them
+from there. One is encrypted, and a picture in it goes with the report, which both servers
+find to be as it was sent. The other is in the directory, which gets the report as well.
+None of those who get a report from another server is told who reported.
 
 Looks only at reports that came in since the app's test began, in seconds since 1970.
 Uses only the standard library and restarts nothing. The admin sessions come from one-time
@@ -21,6 +22,7 @@ login links; neither is printed, nor is what the messages say.
 
 import json
 import sys
+from functools import partial
 
 from devenv import ADMIN, HS1, HS2, Results, admin_session, handed_to, in_directory_queue, need, req
 
@@ -28,6 +30,7 @@ ONE, TWO = "hs1.usir.test", "hs2.usir.test"
 # What the two write and choose in app/integration_test/two_people_test.dart.
 HELD, UNHELD = "记得带水", "八点，在南门见"
 ABOUT_CHAT = {"reason": "harassment", "comment": "一直来催我"}
+ABOUT_PICTURE = {"reason": "harassment", "comment": "没有问过我就发了"}
 ABOUT_COMMUNITY = {"reason": "scam", "comment": "说好免费，去了要交钱"}
 
 results = Results()
@@ -40,19 +43,23 @@ def admin(base, method, path):
     return req(base, method, ADMIN + path, cookie=cookies[base])
 
 
-def reported(base, kind):
-    """The report about a kind of thing that a user of the server made since then; empty
-    unless there is exactly one."""
+def reported(base, kind, words):
+    """The report about a kind of thing that a user of the server made since then, for the
+    reason and with the comment in words; empty unless there is exactly one."""
     st, res = admin(base, "GET", "/reports?origin=local")
-    found = [
+    since = [
         item["report_id"]
         for item in (res.get("items", []) if st == 200 else [])
         if item["received_ts"] >= began and item["target"]["kind"] == kind
     ]
-    check(f"one {kind} was reported on {base}", len(found) == 1, f"http {st}, {len(found)}")
-    if len(found) != 1:
-        return {}
-    st, res = admin(base, "GET", f"/reports/{found[0]}")
+    found = [report for report in map(partial(whole_of, base), since) if is_as_sent(report, words)]
+    title = f"one {kind} was reported on {base} for {words['reason']}"
+    check(title, len(found) == 1, f"http {st}, {len(found)} of {len(since)}")
+    return found[0] if len(found) == 1 else {}
+
+
+def whole_of(base, report_id):
+    st, res = admin(base, "GET", f"/reports/{report_id}")
     need("read the report", st, res)
     return res["report"]
 
@@ -78,20 +85,22 @@ def read(base, report):
 
 
 def names_nobody(report, copy):
-    """Whether a copy is there and leaves out who reported."""
-    return bool(copy) and report["reporter"] not in json.dumps(copy)
+    """Whether a copy is there and leaves out who reported: the name of the account, also
+    where it stands without the server."""
+    name = report["reporter"].removeprefix("@").partition(":")[0]
+    return bool(copy) and bool(name) and name not in json.dumps(copy)
 
 
-chat, whole = reported(HS1, "dm"), reported(HS2, "community")
-if not (chat and whole):
+chat = reported(HS1, "dm", ABOUT_CHAT)
+picture = reported(HS2, "community", ABOUT_PICTURE)
+whole = reported(HS2, "community", ABOUT_COMMUNITY)
+if not (chat and picture and whole):
     sys.exit(results.finish())
 
 # The two messages of the private chat.
 check(
     "hs1's operator has the report of the owner, about somebody of hs2",
-    is_as_sent(chat, ABOUT_CHAT)
-    and chat["reporter"].endswith(f":{ONE}")
-    and chat["target"]["user_id"].endswith(f":{TWO}"),
+    chat["reporter"].endswith(f":{ONE}") and chat["target"]["user_id"].endswith(f":{TWO}"),
     chat.get("reason"),
 )
 check(
@@ -113,11 +122,35 @@ check(
 )
 check("hs2's operator can read both", read(HS2, copy) == {"megolm": HELD, "direct": UNHELD})
 
-# The community.
+# The picture in the encrypted community.
+check(
+    "hs2's operator has the report of the guest, about a community of hs1 that is nowhere",
+    picture["reporter"].endswith(f":{TWO}")
+    and picture["target"]["community"]["server_name"] == ONE
+    and picture["listed"] is False,
+    picture.get("reason"),
+)
+check(
+    "hs2 found the picture as it was sent",
+    checks_of(picture) == [("megolm", "verified", TWO)],
+    checks_of(picture),
+)
+copy = handed_to(HS1, cookies[HS1], picture["report_id"]) or {}
+check(
+    "hs1's operator has it too, and is not told who reported",
+    is_as_sent(copy, ABOUT_PICTURE) and names_nobody(picture, copy),
+    copy.get("reason"),
+)
+check(
+    "hs1 looked at its own copy of the picture",
+    checks_of(copy) == [("megolm", "verified", ONE)],
+    checks_of(copy),
+)
+
+# The community in the directory.
 check(
     "hs2's operator has the report of the guest, about a community of hs1 in the directory",
-    is_as_sent(whole, ABOUT_COMMUNITY)
-    and whole["reporter"].endswith(f":{TWO}")
+    whole["reporter"].endswith(f":{TWO}")
     and whole["target"]["community"]["server_name"] == ONE
     and whole["listed"] is True,
     whole.get("reason"),

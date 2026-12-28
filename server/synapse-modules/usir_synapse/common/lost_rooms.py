@@ -37,10 +37,11 @@ is done before it can send more; the others do not wait. What it answers may be 
 longer, there is a limit for all in a minute as well, and nothing is kept but what is needed.
 Asked in vain about a room, a server is left alone about it for a while.
 
-What stays lost: rooms with nobody of another server in them; those that nobody writes in any
-more; the communities that were created here since the backup; what is too large to be asked
-for, a community of some thousands who were let in one by one. Whoever left a room between the
-backup and the restore may be back in it if a server there says that they still are.
+What stays lost: rooms with nobody of another server in them; private chats that nobody writes
+in any more (a community elsewhere is missed by the app, which joins it again); the communities
+that were created here since the backup; what is too large to be asked for, a community of some
+thousands who were let in one by one. Whoever left a room between the backup and the restore may
+be back in it if a server there says that they still are.
 
 Not part of the module API: pinned together with Synapse 1.167.1 (requirements-dev.txt).
 tests/e2e/wp2/test_recovery.py runs it on two servers.

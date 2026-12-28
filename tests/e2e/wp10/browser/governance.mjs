@@ -17,8 +17,9 @@
 // with a one-time link and works only in the pages; beside them the accounts' own calls
 // show what each step did: the suspended account's message is refused, its owner's app
 // hears why, and the restored one's goes through, the deactivated account's token no longer
-// works, the third account has no passphrase any more, the closed community's owner can
-// write in it only once it is given back, the quarantined file is not served, the released
+// works, the third account has no passphrase any more, the closed community's owner hears
+// why, also once the operator corrects it, and can write in it only once it is given back,
+// the quarantined file is not served, the released
 // one is and the deleted one is gone. The page decrypts
 // the reported picture and shows it, also once it is quarantined; the deleted one too, as
 // hs1 kept it with the report, until the operator deletes it as well; the web page it only
@@ -259,6 +260,7 @@ const notes = {
   resolution: uniqueWord(),
   quarantine: uniqueWord(),
   close: uniqueWord(),
+  tellOwner: uniqueWord(),
   block: uniqueWord(),
 };
 const domain = `*.${uniqueWord()}.example`;
@@ -730,7 +732,9 @@ try {
   await close.click();
   check("closing waits for the space ID typed again", await close.isDisabled());
   await panel.locator("input.confirm-input").fill(space);
-  await panel.locator("textarea").fill(notes.close);
+  await panel.locator("select[name=reason]").selectOption("spam");
+  await panel.locator("textarea[name=message]").fill(`全是广告。\n${notes.tellOwner}`);
+  await panel.locator("textarea[name=note]").fill(notes.close);
   await close.click();
   await panel.getByText("已经关闭").waitFor({ timeout: WAIT_MS });
   await panel.locator(".flag", { hasText: "正在关闭" }).waitFor({ timeout: WAIT_MS });
@@ -748,6 +752,31 @@ try {
     ["治理后台检查", `备注：${notes.close}`, "解散"].every((text) => entry.includes(text)) &&
       (await quiet(page)),
   );
+  const why = () =>
+    call("GET", `/_usir/client/v1/communities/${q(space)}/closure`, { token: owner.token }).then(
+      ({ status, json }) => (status === 200 ? json.closure : `http ${status}`),
+    );
+  const said = await why();
+  check(
+    "its owner's app hears the reason and the operator's words, but not the note",
+    said.reason === "spam" &&
+      said.message === `全是广告。\n${notes.tellOwner}` &&
+      said.dissolves_ts > Date.now() &&
+      !JSON.stringify(said).includes(notes.close),
+  );
+  await closing.getByRole("button", { name: "改理由和备注", exact: true }).click();
+  await closing.locator("select[name=reason]").selectOption("scam");
+  await closing.getByRole("button", { name: "确定", exact: true }).click();
+  await closing.getByText("告诉群主的理由：诈骗").waitFor({ timeout: WAIT_MS });
+  const corrected = await why();
+  check(
+    "the operator corrects the reason in the list, which changes nothing else",
+    corrected.reason === "scam" &&
+      corrected.message === said.message &&
+      corrected.dissolves_ts === said.dissolves_ts &&
+      (await closing.innerText()).includes(`备注：${notes.close}`) &&
+      (await quiet(page)),
+  );
   check(
     "and it is off the list of the directory once that knows",
     (await eventually(async () => (await inDirectory()) === "", true)) && (await quiet(page)),
@@ -759,7 +788,7 @@ try {
   answered = await ownerWrites(200);
   check(
     `given back in the page after a confirmation, its owner can write again (http ${answered})`,
-    answered === 200 && (await quiet(page)),
+    answered === 200 && (await why()) === "http 404" && (await quiet(page)),
   );
   // Closed again, it is named on the first page, which every operator sees first.
   await pick(space);
@@ -881,12 +910,18 @@ try {
   await logEntries.first().getByText("解除屏蔽社群").waitFor({ timeout: WAIT_MS });
   const onCommunity = (await logEntries.allInnerTexts()).filter((s) => s.includes(space));
   check(
-    "filtered by communities, it has that this one was closed, given back and closed again",
-    onCommunity.length === 3 &&
-      ["关闭社群", "撤销关闭社群", "关闭社群"].every((title, i) =>
-        onCommunity[i].startsWith(title),
-      ) &&
-      onCommunity[2].includes(notes.close),
+    "filtered by communities, it has that this one was closed, what its owner was told, that it " +
+      "was given back and closed again",
+    onCommunity.length === 5 &&
+      [
+        "关闭社群",
+        "撤销关闭社群",
+        "告诉群主为什么关闭社群",
+        "告诉群主为什么关闭社群",
+        "关闭社群",
+      ].every((title, i) => onCommunity[i].startsWith(title)) &&
+      onCommunity[3].includes(notes.tellOwner) &&
+      onCommunity[4].includes(notes.close),
   );
 
   await page.locator("main .filters select").selectOption("media");
@@ -930,7 +965,7 @@ try {
   check(`no errors in the console (${errors.length})`, errors.length === 0);
   const log = server.logsSince(since);
   check(
-    "hs1's log has none of the operator's notes, nor what the owner was told",
+    "hs1's log has none of the operator's notes, nor what the owners were told",
     log.length > 0 && Object.values(notes).every((note) => !log.includes(note)),
   );
 } finally {

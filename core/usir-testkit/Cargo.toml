@@ -20,6 +20,8 @@ base64.workspace = true
 # signature checks a real one.
 ed25519-dalek.workspace = true
 futures.workspace = true
+# What the notice of a fake key identity carries (identity/mod.rs).
+serde.workspace = true
 serde_json.workspace = true
 tokio = { workspace = true, features = ["sync", "rt-multi-thread", "time", "net"] }
 reqwest = { workspace = true, optional = true }

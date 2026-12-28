@@ -39,12 +39,12 @@ def module(home: Path) -> Any:
 
 
 def test_a_server_without_them_has_none_of_it(tmp_path: Path) -> None:
-    done = configure(tmp_path)
+    done = configure(tmp_path, "--directory-url", "")  # the only one that may have a default
     assert done.returncode == 0, done.stderr
     config = module(tmp_path)
     assert set(config["auth"]) == {"identity_key_path", "admin_link_key_path", "updates"}
     assert "directory" not in config
-    assert set(config["governance"]) == {"admin_ui_dir", "evidence_key_path"}
+    assert set(config["governance"]) == {"admin_ui_dir", "evidence_key_path", "watch_host"}
     assert not (tmp_path / "secrets/synapse/directory_assertion_key").exists()
 
 
@@ -94,6 +94,96 @@ def test_the_module_takes_what_the_options_write(tmp_path: Path) -> None:
     assert "directory_assertion_key_path" not in without["governance"]
     assert not (secrets / "sms_token").exists()
     assert (secrets / "directory_assertion_key").exists()
+
+
+def version_with(tmp_path: Path, **values: str) -> Path:
+    """The source of a version in which these values are the real ones."""
+    names = ("OFFICIAL_SERVER_NAME", "APP_ID", "GOOGLE_WEB_CLIENT_ID", "APPLE_SERVICES_ID")
+    lines = [
+        f"/** What it is.{'' if name in values else ' A placeholder.'} */\n"
+        f'export const {name} = "{values.get(name, "usir.example")}";'
+        for name in names
+    ]
+    constants = tmp_path / "source/web/shared/constants.ts"
+    constants.parent.mkdir(parents=True, exist_ok=True)
+    constants.write_text("\n\n".join(lines) + "\n", encoding="utf-8")
+    return tmp_path / "source"
+
+
+def app_with(tmp_path: Path, google: str, apple: str) -> Path:
+    values = {"APP_ID": "org.usir.app", "GOOGLE_WEB_CLIENT_ID": google, "APPLE_SERVICES_ID": apple}
+    return version_with(tmp_path, **values)
+
+
+def test_a_server_can_take_the_logins_of_the_app_as_it_is(tmp_path: Path) -> None:
+    """Nobody has to register anything with Google and Apple for that."""
+
+    def ids() -> list[list[str]]:
+        auth = module(tmp_path)["auth"]
+        return [auth[name]["client_ids"] for name in ("google", "apple")]
+
+    options = ("--google-client-ids", "app", "--apple-client-ids", "app")
+    source = app_with(tmp_path, "1-web.apps.googleusercontent.com", "org.usir.login")
+    done = configure(tmp_path, *options, source=source)
+    assert done.returncode == 0, done.stderr
+    assert ids() == [["1-web.apps.googleusercontent.com"], ["org.usir.app", "org.usir.login"]]
+    # An upgrade follows the app.
+    source = app_with(tmp_path, "2-web.apps.googleusercontent.com", "org.usir.login2")
+    assert configure(tmp_path, source=source).returncode == 0
+    assert ids() == [["2-web.apps.googleusercontent.com"], ["org.usir.app", "org.usir.login2"]]
+
+
+@pytest.mark.parametrize("option", ["--google-client-ids", "--apple-client-ids"])
+def test_not_before_the_app_has_real_ids(tmp_path: Path, option: str) -> None:
+    done = configure(tmp_path, option, "app", source=version_with(tmp_path))
+    assert done.returncode == 2 and f"{option} app" in done.stderr
+    assert not (tmp_path / "config/server.yaml").exists()
+
+
+def test_a_server_that_was_told_nothing_uses_the_projects_directory(tmp_path: Path) -> None:
+    def directory(*options: str, project: str = "example.org") -> str | None:
+        source = version_with(tmp_path, **({"OFFICIAL_SERVER_NAME": project} if project else {}))
+        done = configure(tmp_path, *options, source=source)
+        assert done.returncode == 0, done.stderr
+        settings = module(tmp_path)
+        assert "directory_assertion_key_path" not in settings["governance"]
+        return parse_settings(settings.get("directory", {})).url
+
+    assert directory(project="") is None  # there is none before the project has a name
+    # From the version on that has it. It follows that version, being written down nowhere.
+    assert directory() == "https://directory.example.org"
+    assert directory(project="example.net") == "https://directory.example.net"
+    # An operator who does not want it is not given it back by the next upgrade.
+    assert directory("--directory-url", "") is None
+    assert directory() is None
+    # Another one stays as well, whatever becomes of the project's.
+    assert directory("--directory-url", "https://elsewhere.example.org/") == (
+        "https://elsewhere.example.org"
+    )
+    assert directory(project="example.net") == "https://elsewhere.example.org"
+
+
+def test_to_manage_a_directory_from_here_takes_its_address(tmp_path: Path) -> None:
+    """The project's takes no orders from a server that merely uses it."""
+    source = version_with(tmp_path, OFFICIAL_SERVER_NAME="example.org")
+    for more in ((), ("--directory-url", "")):
+        done = configure(tmp_path, "--directory-admin", "yes", *more, source=source)
+        assert done.returncode == 2 and "--directory-url" in done.stderr
+    options = ("--directory-admin", "yes", "--directory-url", DIRECTORY)
+    assert configure(tmp_path, *options, source=source).returncode == 0
+    assert "directory_assertion_key_path" in module(tmp_path)["governance"]
+    # What was managed goes with its address.
+    assert configure(tmp_path, "--directory-url", "", source=source).returncode == 0
+    assert "directory_assertion_key_path" not in module(tmp_path)["governance"]
+
+
+def test_the_script_knows_which_values_are_decided() -> None:
+    constants = yaml.safe_load((ROOT / "contracts/constants.yaml").read_text(encoding="utf-8"))
+    decided = {entry["name"] for entry in constants["constants"] if not entry.get("placeholder")}
+    names = [entry["name"].upper() for entry in constants["constants"]]
+    script = f"root={ROOT}\nfor n in {' '.join(names)}; do ! decided $n || echo $n; done"
+    done = bash("install.sh", ("decided",), script)
+    assert set(done.stdout.split()) == {name.upper() for name in decided}
 
 
 def test_another_sms_gateway_never_gets_the_token_of_the_last(tmp_path: Path) -> None:
@@ -216,3 +306,41 @@ def test_the_runbook_names_settings_with_the_defaults_they_have() -> None:
     defaults |= {"media.account_bytes": 5 << 30, "relay.daily_mib": 2048}
     defaults |= {"governance.appeal_period_days": 30}
     assert defaults == {key: settings[key]["default"] for key in defaults}
+
+
+@pytest.mark.parametrize(
+    ("row", "to_do", "page", "promise"),
+    [
+        (
+            "举报",
+            "一般 24 小时以内处理，要多查一查的最多 7 天",
+            "rules",
+            "一般 24 小时以内处理，要多查一查的最多 7 天",
+        ),
+        ("举报", "都在 24 小时以内", "child-safety", "收到以后 24 小时以内处理"),
+        ("收信的邮箱", "儿童安全的 24 小时以内有人看", "child-safety", "24 小时以内有人看"),
+        ("收信的邮箱", "48 小时以内隔离或者删掉", "rules", "48 小时以内隔离或者删掉"),
+        ("收信的邮箱", "在解散以前答复", "appeals", "在解散以前答复"),
+        ("收信的邮箱", "14 天内答复", "appeals", "14 天内答复"),
+        ("收信的邮箱", "一个月以内答复", "privacy", "一个月以内答复"),
+        ("收信的邮箱", "别的信一般 7 天以内答复", "help", "一般 7 天以内答复"),
+        (
+            "核实了的伤害未成年人的内容",
+            "报给 NCMEC（`report.cybertip.org`）",
+            "child-safety",
+            "报告给 NCMEC",
+        ),
+        ("来信", "处理完 90 天以后删掉", "privacy", "处理完以后 90 天。"),
+        ("备份", "最多留 30 天", "privacy", "官方服务器的备份最多留 30 天"),
+        ("改动以前", "提前 30 天", "rules", "至少提前 30 天"),
+        ("改动以前", "提前 30 天", "privacy", "至少提前 30 天"),
+        ("改动以前", "提前 90 天", "rules", "至少提前 90 天"),
+    ],
+)
+def test_the_runbook_names_what_the_website_promises(
+    row: str, to_do: str, page: str, promise: str
+) -> None:
+    text = (ROOT / f"web/site/content/zh/{page}.md").read_text(encoding="utf-8")
+    assert promise in text
+    (kept,) = re.findall(rf"^ *\| {row} \| (.+) \|$", RUNBOOK, re.M)
+    assert to_do in kept

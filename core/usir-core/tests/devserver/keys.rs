@@ -21,7 +21,7 @@ use usir_types::identity::MnemonicLanguage;
 use super::account::{Phone, devices_of, eventually, has_note, stands, take_note};
 use super::*;
 
-const PASSWORD: &str = "a boat on the lake";
+pub(super) const PASSWORD: &str = "a boat on the lake";
 
 pub(super) fn logins(account: &Account, server: &Arc<SynapseHarness>) -> Logins {
     Logins::new(account, server.clone(), Arc::new(SystemClock))
@@ -31,19 +31,21 @@ pub(super) fn logins(account: &Account, server: &Arc<SynapseHarness>) -> Logins 
 /// a file on `path`.
 pub(super) async fn new_key(account: &Account, server_name: &str, path: PathBuf) -> (UserId, String) {
     let language = MnemonicLanguage::ChineseSimplified;
-    let user = account
-        .create_key(server_name, language)
-        .await
-        .unwrap()
-        .user_id()
-        .clone();
-    let backup = KeyBackup::new(account, Arc::new(SystemClock), Arc::new(OsRng));
-    let words = backup.words(&user).await.unwrap();
-    let places = backup.quiz(&user).await.unwrap();
+    let key = account.create_key(server_name, language).await.unwrap();
+    let backup = KeyBackup::new(Arc::new(account.clone()), Arc::new(SystemClock), Arc::new(OsRng));
+    let words = back_up(&backup, &key, path).await;
+    (key.user_id().clone(), words)
+}
+
+/// The user makes both backups of `key`, a new one, and gets its words.
+pub(super) async fn back_up(backup: &KeyBackup, key: &StoredKey, path: PathBuf) -> String {
+    let key = key.public_key();
+    let words = backup.words(&key).await.unwrap();
+    let places = backup.quiz(&key).await.unwrap();
     let answer: Vec<_> = places.iter().map(|place| words[place - 1].clone()).collect();
-    assert!(backup.answer_quiz(&user, &answer).await.unwrap());
-    backup.save_file(&user, path, PASSWORD).await.unwrap();
-    (user, words.join(" "))
+    assert!(backup.answer_quiz(&key, &answer).await.unwrap());
+    backup.save_file(&key, path, PASSWORD).await.unwrap();
+    words.join(" ")
 }
 
 /// The user of `old` stops `new`, which hears that its device is gone.

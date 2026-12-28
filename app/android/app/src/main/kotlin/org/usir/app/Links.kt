@@ -46,7 +46,11 @@ internal class LinksChannel(messenger: BinaryMessenger) : EventChannel.StreamHan
     fun open(intent: Intent) {
         // Someone who comes back through the list of recent apps does not open it again.
         if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
-        intent.getStringExtra(LINK)?.let(waiting::add)
+        intent.getStringExtra(LINK)?.let(::open)
+    }
+
+    fun open(link: String) {
+        waiting.add(link)
         send()
     }
 

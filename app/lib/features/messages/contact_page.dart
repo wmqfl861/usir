@@ -18,7 +18,7 @@ import 'lookups.dart';
 Future<void> openIdentity(BuildContext context, ChatSummary chat) =>
     openPage<void>(
       context,
-      chat.alerts.contains(ChatAlert.peerChoiceNeeded)
+      chat.isUnchosen
           ? ChoosePeerPage(chatId: chat.chatId)
           : ContactPage(chatId: chat.chatId),
     );

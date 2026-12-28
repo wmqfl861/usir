@@ -306,17 +306,41 @@ abstract class MovingLocalizations {
   /// **'服务器到期就删，私聊往往只留几天。'**
   String get movingRestoreOldText;
 
-  /// In that list: which contacts the user has confirmed or checked
+  /// In that list: proof of who wrote a message
   ///
   /// In zh, this message translates to:
-  /// **'你确认过哪些联系人'**
+  /// **'每条消息是谁写的'**
+  String get movingRestoreWho;
+
+  /// Below movingRestoreWho. The chats say so with conversationHandedOver
+  ///
+  /// In zh, this message translates to:
+  /// **'服务器给回来的消息，App 核实不了是谁写的，会话里会写明。旧手机直接传的和备份文件里的，才核实得了。'**
+  String get movingRestoreWhoText;
+
+  /// In that list: which contacts the user has checked in person
+  ///
+  /// In zh, this message translates to:
+  /// **'当面核对过谁'**
   String get movingRestoreContacts;
 
   /// Below movingRestoreContacts
   ///
   /// In zh, this message translates to:
-  /// **'这台手机不知道。以前的私聊会一个一个再问你，当面核对过的要再核对一次。'**
+  /// **'这台手机不知道，要再见面核对一次。以前的私聊里，也可能有几段先请你确认对方是谁。'**
   String get movingRestoreContactsText;
+
+  /// In that list: the settings on the page called mePrivacy, and the accounts the user has blocked
+  ///
+  /// In zh, this message translates to:
+  /// **'隐私设置和拉黑名单'**
+  String get movingRestoreSettings;
+
+  /// Below movingRestoreSettings
+  ///
+  /// In zh, this message translates to:
+  /// **'它们只存在手机里，恢复以后要重新设一次。'**
+  String get movingRestoreSettingsText;
 
   /// Below movingServer instead of movingRestoreIntro, when the user has a choice of what opens the messages: their old phone, or the recovery key or password
   ///
@@ -402,6 +426,24 @@ abstract class MovingLocalizations {
   /// **'服务器上没有能打开它们的密钥，旧手机或者备份文件里才有。'**
   String get movingRestoredLockedText;
 
+  /// Title of a notice once it is done
+  ///
+  /// In zh, this message translates to:
+  /// **'隐私设置没有跟过来'**
+  String get movingRestoredSettings;
+
+  /// Below movingRestoredSettings. The words in quotation marks are the names of two switches and the title of the page where they are
+  ///
+  /// In zh, this message translates to:
+  /// **'以前开过“隐藏 IP”或者“绝不使用服务器”的，拉黑过人的，到“私聊和隐私”里重新设一次。'**
+  String get movingRestoredSettingsText;
+
+  /// Button below that: opens the page
+  ///
+  /// In zh, this message translates to:
+  /// **'去设置'**
+  String get movingRestoredSettingsGo;
+
   /// The user has typed something that is no recovery key
   ///
   /// In zh, this message translates to:
@@ -474,10 +516,10 @@ abstract class MovingLocalizations {
   /// **'图案和顺序都一样吗？'**
   String get movingCompare;
 
-  /// Below movingCompare
+  /// Below movingCompare. A phone gives up when the other one has not answered for a minute.
   ///
   /// In zh, this message translates to:
-  /// **'把两台手机放在一起看，应该是同样的七个图案。画法可能不同，看下面的名字。'**
+  /// **'把两台手机放在一起看，应该是同样的七个图案。画法可能不同，看下面的名字。两台手机都要在一分钟以内点好。'**
   String get movingCompareText;
 
   /// Button: the emoji are the same
@@ -498,10 +540,10 @@ abstract class MovingLocalizations {
   /// **'再看另一台手机'**
   String get movingOther;
 
-  /// Below movingOther. button is movingSame.
+  /// Below movingOther. button is movingSame. Once the user has answered on both phones, the encryption keys are on their way for a moment.
   ///
   /// In zh, this message translates to:
-  /// **'在那台手机上也点“{button}”。'**
+  /// **'在那台手机上也点“{button}”。两台都点过了就等一会儿，先别离开这一页。'**
   String movingOtherText(String button);
 
   /// Title on the old phone once the new one has the encryption keys
@@ -813,8 +855,8 @@ abstract class MovingLocalizations {
   /// Below movingAllHere
   ///
   /// In zh, this message translates to:
-  /// **'{messages} 条消息，来自 {conversations} 个聊天和频道。'**
-  String movingAllHereText(int messages, int conversations);
+  /// **'{messages} 条消息，来自 {conversations} 个聊天和频道{files, plural, =0{} other{，还有 {files} 个图片、语音和文件}}。'**
+  String movingAllHereText(int messages, int conversations, int files);
 
   /// Heading on the old phone when it is done
   ///
@@ -828,10 +870,16 @@ abstract class MovingLocalizations {
   /// **'接着在新手机上点“{button}”，这台手机就会退出登录。这里的聊天记录还留着，只能看。'**
   String movingAllSentText(String button);
 
+  /// Line at the top of every page of the old phone from then on, until the new one has the account; a tap opens more about it. button is movingStart, as it stands on the new phone
+  ///
+  /// In zh, this message translates to:
+  /// **'都传过去了，去新手机上点“{button}”'**
+  String movingAllSentStrip(String button);
+
   /// Notice when it is done: this many entries could not be read
   ///
   /// In zh, this message translates to:
-  /// **'有 {count} 条读不出来，没有传。别的都在。'**
+  /// **'有 {count} 处读不出来，没有传。别的都在。'**
   String movingLeftOut(int count);
 
   /// Title of a notice on the new phone when it is done
@@ -875,6 +923,18 @@ abstract class MovingLocalizations {
   /// In zh, this message translates to:
   /// **'两台手机上什么都没有丢。再来一次，只传还缺的。'**
   String get movingBrokenText;
+
+  /// Heading on the new phone: it ran out of storage while everything was coming over
+  ///
+  /// In zh, this message translates to:
+  /// **'这台手机放不下了'**
+  String get movingFull;
+
+  /// Below movingFull
+  ///
+  /// In zh, this message translates to:
+  /// **'已经过来的会留着。腾出一些地方再来一次，只传还缺的。'**
+  String get movingFullText;
 
   /// Heading: the two phones do not reach each other
   ///

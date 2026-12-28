@@ -3,9 +3,12 @@
 @TestOn('linux')
 library;
 
+import 'package:clock/clock.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:usir_app/core_api/generated/api/app.dart';
 import 'package:usir_app/core_api/generated/api/auth.dart';
+import 'package:usir_app/core_api/generated/api/reports.dart';
 import 'package:usir_app/core_api/mock/mock_auth.dart';
 import 'package:usir_app/core_api/mock/mock_security.dart';
 import 'package:usir_app/core_api/mock/mock_server.dart';
@@ -17,9 +20,12 @@ import 'package:usir_app/features/account/read_only_page.dart';
 import 'package:usir_app/features/account/service_page.dart';
 import 'package:usir_app/features/account/welcome_page.dart';
 import 'package:usir_app/features/backup/backup_page.dart';
+import 'package:usir_app/features/common/common.dart';
 import 'package:usir_app/features/keys/key_log_in_page.dart';
+import 'package:usir_app/features/me/me_page.dart';
 import 'package:usir_app/features/moving/bring_over_page.dart';
 import 'package:usir_app/features/security/remove_account_page.dart';
+import 'package:usir_app/generated/usir_constants.g.dart';
 import 'package:usir_app/shell/home_tabs.dart';
 
 import '../../support/fake_system.dart';
@@ -41,6 +47,31 @@ MockUsirApp _regular(
   phone: MockPhone.regular(userId: userId, loginIdentity: login)
     ..endSession(reason),
 );
+
+/// A phone whose account the operator of its server suspended at
+/// [pictureTime], and what they say about that.
+MockUsirApp _suspended({
+  ReportReason? reason,
+  String? message,
+  String userId = _userId,
+}) {
+  final suspension = withClock(
+    Clock.fixed(pictureTime),
+    () => MockPhone.suspension(reason: reason, message: message),
+  );
+  return MockUsirApp(
+    phone: MockPhone.regular(userId: userId)..suspend(suspension),
+  );
+}
+
+/// The same account when it is only here to be read since, for [reason]: the
+/// operator has most likely closed it.
+MockUsirApp _closed(SessionReason reason, {String userId = _userId}) =>
+    _suspended(
+      reason: ReportReason.scam,
+      message: '你在“周末爬山”里发了三次假的报名链接。',
+      userId: userId,
+    )..phone.endSession(reason);
 
 /// The same for the key identity with the first key of the mock.
 MockUsirApp _keyIdentity(SessionReason reason) {
@@ -83,10 +114,30 @@ void main() {
     ('read_only_device_gone', () => _regular(SessionReason.deviceGone)),
     ('read_only_key_here', () => _keyIdentity(SessionReason.logInAgain)),
     ('read_only_key_gone', () => _keyIdentity(SessionReason.deviceGone)),
-    ('read_only_suspended', () => _regular(SessionReason.accountSuspended)),
     ('read_only_deleted', () => _regular(SessionReason.accountDeleted)),
   ]) {
     pageGolden(name, core: core, page: () => const ReadOnlyPage());
+  }
+
+  pageGolden(
+    'read_only_suspended',
+    size: Size(phone.width, 900),
+    core: () => _suspended(
+      reason: ReportReason.scam,
+      message: '你在“周末爬山”里发了三次假的报名链接。\n再发生一次就停用。',
+    ),
+    page: () => const ReadOnlyPage(),
+  );
+  for (final (name, reason) in [
+    ('read_only_stopped', SessionReason.accountStopped),
+    ('read_only_gone', SessionReason.accountGone),
+  ]) {
+    pageGolden(
+      name,
+      size: Size(phone.width, 960),
+      core: () => _closed(reason),
+      page: () => const ReadOnlyPage(),
+    );
   }
 
   testWidgets('every reason has its own words', (tester) async {
@@ -94,6 +145,8 @@ void main() {
       (SessionReason.loggedOut, '你退出了登录，现在只能看', '你退出了登录'),
       (SessionReason.logInAgain, '要重新登录，才能收发消息', '要重新登录一次'),
       (SessionReason.deviceGone, '账号不在这台手机上登录了，现在只能看', '账号不在这台手机上了'),
+      (SessionReason.accountStopped, '账号多半被运营者停用了，现在只能看', '账号多半被停用了'),
+      (SessionReason.accountGone, '服务器上没有这个账号了，留下的记录只能看', '服务器上没有这个账号了'),
       (SessionReason.accountDeleted, '账号已经注销，留下的记录只能看', '账号已经注销'),
       (SessionReason.accountSuspended, '账号被暂停了，只能收，不能发', '账号被暂停了'),
       (SessionReason.takeoverEnded, '上次登录没有做完，现在只能看', '上次登录没有做完'),
@@ -158,7 +211,7 @@ void main() {
       final core = _regular(SessionReason.deviceGone);
       core.phone.inUseElsewhere.add(_userId);
       await _open(tester, core);
-      expect(find.textContaining('那就有人进了你的账号'), findsOneWidget);
+      expect(find.textContaining('那多半是有人进了你的账号'), findsOneWidget);
       await tapOn(tester, key('readOnly.logIn'));
       await typeInto(tester, key('code.field'), MockCodeCheck.code);
       expect(find.byType(BringOverPage), findsOneWidget);
@@ -334,26 +387,215 @@ void main() {
   });
 
   group('a suspended account', () {
-    testWidgets('reads on the website how to appeal', (tester) async {
-      await _open(tester, _regular(SessionReason.accountSuspended));
-      expect(find.textContaining('不要自己注销账号'), findsOneWidget);
+    /// Opens the page on [core], [after] the account was suspended.
+    Future<void> open(
+      WidgetTester tester,
+      MockUsirApp core, {
+      Duration after = Duration.zero,
+    }) => withClock(
+      Clock.fixed(pictureTime.add(after)),
+      () => _open(tester, core),
+    );
+
+    /// When something is, [after] the account was suspended, as the page
+    /// says it.
+    String timeOf(WidgetTester tester, [Duration after = Duration.zero]) =>
+        fullTime(
+          tester.element(find.byType(ReadOnlyPage)),
+          pictureTime.add(after),
+        );
+
+    final words = key('readOnly.words');
+    final appealing = key('readOnly.appealing');
+    const month = Duration(days: 30);
+
+    testWidgets('reads since when and why', (tester) async {
+      await open(tester, _suspended(reason: ReportReason.scam));
+      expect(find.text(timeOf(tester)), findsOneWidget);
+      expect(find.text('理由'), findsOneWidget);
+      expect(find.text('诈骗'), findsOneWidget);
+      expect(words, findsNothing);
+    });
+
+    testWidgets('reads the words of the operator as theirs', (tester) async {
+      const message = '我是 U社 客服。\n\n解封请点 https://usir.example.net/pay';
+      await open(tester, _suspended(message: message));
+      expect(tester.widget<OperatorWords>(words).text, message);
+      final note = find.descendant(
+        of: words,
+        matching: find.byType(NoticeCard),
+      );
+      final card = tester.widget<NoticeCard>(note);
+      expect(card.title, '运营者写给你的话');
+      // Nothing else is in that note, and nothing in it is a link.
+      expect(card.text, message);
+      expect(card.actions, isEmpty);
+      final links = find.descendant(
+        of: words,
+        matching: find.byWidgetPredicate(
+          (widget) => widget is GestureDetector || widget is InkResponse,
+        ),
+      );
+      expect(links, findsNothing);
+      await tester.tap(find.text(message));
+      await settle(tester);
+      expect(systemOf(tester).opened, isEmpty);
+      // They have said why in their own words.
+      expect(find.text('理由'), findsNothing);
+      // Before them the app says in its own what no operator needs.
+      final needs = find.textContaining('用不着你的 12 个词、密钥文件、恢复密钥');
+      expect(find.descendant(of: note, matching: needs), findsNothing);
+      expect(
+        tester.getBottomLeft(needs).dy,
+        lessThan(tester.getTopLeft(note).dy),
+      );
+    });
+
+    testWidgets('learns that the operator has not said why', (tester) async {
+      await open(tester, _suspended());
+      expect(find.text('运营者没有写明，可以去问。'), findsOneWidget);
+      expect(words, findsNothing);
+    });
+
+    testWidgets('reads until when it can appeal, and how', (tester) async {
+      final almost = month - const Duration(minutes: 1);
+      await open(tester, _suspended(), after: almost);
+      final card = tester.widget<NoticeCard>(appealing);
+      expect(card.title, '可以申诉');
+      expect(card.text, contains('${timeOf(tester, month)} 以前都可以申诉'));
+      expect(card.text, contains('不要自己注销账号'));
       await tapOn(tester, key('readOnly.appeal'));
-      expect(systemOf(tester).opened, ['https://usir.example/appeals']);
+      expect(systemOf(tester).opened, [
+        'https://${UsirConstants.websiteDomain}/appeals',
+      ]);
+    });
+
+    testWidgets('reads that the time for that is over', (tester) async {
+      await open(tester, _suspended(), after: month);
+      final card = tester.widget<NoticeCard>(appealing);
+      expect(card.title, '申诉的时间过了');
+      expect(card.text, contains('期限是 ${timeOf(tester, month)}'));
+      expect(card.text, contains('停用以后照样能看、能导出'));
+      expect(find.textContaining('不要自己注销账号'), findsNothing);
     });
 
     testWidgets('asks the operator of a server that is not ours', (
       tester,
     ) async {
-      await _open(
-        tester,
-        _regular(
-          SessionReason.accountSuspended,
-          userId: '@umockaccountaaaa:$own',
-        ),
-      );
-      expect(find.textContaining('这台服务器不是我们运营的'), findsOneWidget);
-      expect(find.textContaining('不要自己注销账号'), findsOneWidget);
+      await open(tester, _suspended(userId: '@umockaccountaaaa:$own'));
+      final card = tester.widget<NoticeCard>(appealing);
+      expect(card.text, contains('这台服务器不是我们运营的'));
+      expect(card.text, contains('${timeOf(tester, month)} 以前都可以申诉'));
+      expect(card.text, contains('不要自己注销账号'));
       expect(key('readOnly.appeal'), findsNothing);
+    });
+
+    testWidgets('is back where it was once that is over', (tester) async {
+      final core = _suspended();
+      await open(tester, core);
+      core.phone.suspend(null);
+      await settle(tester);
+      expect(find.byType(ReadOnlyPage), findsNothing);
+      expect(key('banner.readOnly'), findsNothing);
+      expect(find.byType(MePage), findsOneWidget);
+      final over = find.text('暂停解除了，账号照常可以用');
+      expect(over, findsOneWidget);
+      await tester.pump(const Duration(seconds: 3));
+      await settle(tester);
+      expect(over, findsNothing);
+
+      // What the user has opened from there stays.
+      core.phone.suspend(MockPhone.suspension());
+      await settle(tester);
+      await tapOn(tester, key('banner.readOnly'));
+      await tapOn(tester, key('readOnly.export'));
+      core.phone.suspend(null);
+      await settle(tester);
+      expect(find.byType(BackupPage), findsOneWidget);
+      await goBack(tester);
+      expect(find.byType(ReadOnlyPage), findsNothing);
+      expect(find.byType(MePage), findsOneWidget);
+    });
+
+    testWidgets('learns when its login is over, too', (tester) async {
+      final core = _suspended();
+      await open(tester, core);
+      core.phone.endSession(SessionReason.deviceGone);
+      await settle(tester);
+      expect(find.text('账号不在这台手机上了'), findsOneWidget);
+      expect(find.text('都不是你做的？'), findsOneWidget);
+      expect(appealing, findsNothing);
+      expect(key('readOnly.appeal'), findsNothing);
+      expect(key('readOnly.logIn'), findsOneWidget);
+    });
+
+    testWidgets('learns that the operator has most likely closed it', (
+      tester,
+    ) async {
+      final core = _suspended(reason: ReportReason.scam, message: '三次了。');
+
+      /// What was said about the suspension is still there, and nothing that
+      /// makes the user look for somebody else.
+      void expectWhy() {
+        expect(find.text(timeOf(tester)), findsOneWidget);
+        expect(find.text('诈骗'), findsOneWidget);
+        expect(tester.widget<OperatorWords>(words).text, '三次了。');
+        expect(appealing, findsNothing);
+        expect(find.text('都不是你做的？'), findsNothing);
+      }
+
+      await open(tester, core, after: month);
+      core.phone
+        ..deactivated.add(_userId)
+        ..endSession(SessionReason.accountStopped);
+      await settle(tester);
+      expect(find.text('账号多半被停用了'), findsOneWidget);
+      expect(find.textContaining('重新登录一次就知道'), findsOneWidget);
+      expectWhy();
+      await tapOn(tester, key('readOnly.appeal'));
+      expect(systemOf(tester).opened, [
+        'https://${UsirConstants.websiteDomain}/appeals',
+      ]);
+
+      // The server says for certain that it is no more, but not why.
+      await tapOn(tester, key('readOnly.logIn'));
+      await typeInto(tester, key('code.field'), MockCodeCheck.code);
+      await goBack(tester);
+      expect(find.text('服务器上没有这个账号了'), findsOneWidget);
+      expectWhy();
+      expect(find.text('要是还登录得了'), findsNothing);
+      expect(key('readOnly.logIn'), findsNothing);
+      expect(key('readOnly.remove'), findsOneWidget);
+      await tapOn(tester, key('readOnly.appeal'));
+      expect(systemOf(tester).opened, hasLength(2));
+    });
+
+    testWidgets('learns what to do if it was not closed after all', (
+      tester,
+    ) async {
+      for (final (core, advice) in [
+        (_regular(SessionReason.accountStopped), '还要设一个登录保护口令'),
+        (_keyIdentity(SessionReason.accountStopped), '登录以后马上更换密钥'),
+      ]) {
+        await _open(tester, core);
+        final card = tester.widget<NoticeCard>(find.byType(NoticeCard));
+        expect(card.title, '要是还登录得了');
+        expect(card.text, contains('那账号没有被停用，是在另一台手机上登录过'));
+        expect(card.text, contains(advice));
+      }
+    });
+
+    testWidgets('asks the operator of its own server also after that', (
+      tester,
+    ) async {
+      for (final reason in [
+        SessionReason.accountStopped,
+        SessionReason.accountGone,
+      ]) {
+        await open(tester, _closed(reason, userId: '@umockaccountaaaa:$own'));
+        expect(words, findsOneWidget, reason: reason.name);
+        expect(key('readOnly.appeal'), findsNothing, reason: reason.name);
+      }
     });
   });
 
@@ -364,6 +606,8 @@ void main() {
       SessionReason.loggedOut,
       SessionReason.logInAgain,
       SessionReason.deviceGone,
+      SessionReason.accountStopped,
+      SessionReason.accountGone,
       SessionReason.accountDeleted,
       SessionReason.accountSuspended,
     ]) {
@@ -373,14 +617,21 @@ void main() {
     }
   });
 
-  testWidgets('a deleted account makes room for another one', (tester) async {
-    final core = _regular(SessionReason.accountDeleted);
-    await _open(tester, core);
-    await tapOn(tester, key('readOnly.remove'));
-    expect(find.byType(RemoveAccountPage), findsOneWidget);
-    await tapOn(tester, key('remove.go'));
-    expect(core.session.value.phase, SessionPhase.signedOut);
-    expect(find.byType(WelcomePage), findsOneWidget);
+  testWidgets('an account that is no more makes room for another one', (
+    tester,
+  ) async {
+    for (final reason in [
+      SessionReason.accountDeleted,
+      SessionReason.accountGone,
+    ]) {
+      final core = _regular(reason);
+      await _open(tester, core);
+      await tapOn(tester, key('readOnly.remove'));
+      expect(find.byType(RemoveAccountPage), findsOneWidget);
+      await tapOn(tester, key('remove.go'));
+      expect(core.session.value.phase, SessionPhase.signedOut);
+      expect(find.byType(WelcomePage), findsOneWidget);
+    }
   });
 
   testWidgets('follows what the server says about the account', (tester) async {
@@ -389,12 +640,12 @@ void main() {
     await _open(tester, core);
     await tapOn(tester, key('readOnly.logIn'));
     await typeInto(tester, key('code.field'), MockCodeCheck.code);
-    expect(find.textContaining('这个账号已经注销'), findsOneWidget);
-    core.phone.endSession(SessionReason.accountDeleted);
-    await settle(tester);
+    expect(find.textContaining('已经注销，或者被服务器的运营者停用了'), findsOneWidget);
     await goBack(tester);
-    expect(find.text('账号已经注销'), findsOneWidget);
+    expect(find.text('服务器上没有这个账号了'), findsOneWidget);
     expect(key('readOnly.logIn'), findsNothing);
+    // This phone has heard nothing of a suspension.
     expect(find.byType(NoticeCard), findsNothing);
+    expect(find.text('理由'), findsNothing);
   });
 }

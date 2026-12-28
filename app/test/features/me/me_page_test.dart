@@ -27,6 +27,7 @@ import 'package:usir_app/features/security/delete_account_page.dart';
 import 'package:usir_app/features/security/devices_page.dart';
 import 'package:usir_app/features/security/log_out_page.dart';
 import 'package:usir_app/features/updates/update_page.dart';
+import 'package:usir_app/generated/usir_constants.g.dart';
 import 'package:usir_app/platform/push.dart';
 
 import '../../support/fake_push.dart';
@@ -68,15 +69,17 @@ void main() {
     }
   });
 
-  testWidgets('the rules and the privacy notice open in the browser', (
+  testWidgets('help, the rules and the privacy policy open in the browser', (
     tester,
   ) async {
     await showOn(tester, demoPhone(), const MePage());
+    await tapOn(tester, key('me.help'));
     await tapOn(tester, key('me.rules'));
     await tapOn(tester, key('me.privacyNotice'));
     expect(systemOf(tester).opened, [
-      'https://usir.example/rules',
-      'https://usir.example/privacy',
+      'https://${UsirConstants.websiteDomain}/help',
+      'https://${UsirConstants.websiteDomain}/rules',
+      'https://${UsirConstants.websiteDomain}/privacy',
     ]);
   });
 
@@ -178,10 +181,35 @@ void main() {
     expect(find.byType(ReadOnlyPage), findsOneWidget);
     await goBack(tester);
     expect(key('me.remove'), findsOneWidget);
-    phone.endSession(SessionReason.accountDeleted);
-    await settle(tester);
+    for (final reason in [
+      SessionReason.accountGone,
+      SessionReason.accountDeleted,
+    ]) {
+      phone.endSession(reason);
+      await settle(tester);
+      expect(key('me.logIn'), findsNothing, reason: reason.name);
+      expect(key('me.remove'), findsOneWidget, reason: reason.name);
+    }
+  });
+
+  testWidgets('a suspended account has everything that its login takes', (
+    tester,
+  ) async {
+    final phone = MockPhone.regular()..suspend(MockPhone.suspension());
+    await showOn(tester, phone, const MePage());
+    expect(find.text('没有恢复密钥'), findsOneWidget);
+    for (final (row, page) in [
+      ('banner.readOnly', ReadOnlyPage),
+      ('me.devices', DevicesPage),
+      ('me.logOut', LogOutPage),
+      ('me.delete', DeleteAccountPage),
+    ]) {
+      await tapOn(tester, key(row));
+      expect(find.byType(page), findsOneWidget, reason: row);
+      await goBack(tester);
+    }
     expect(key('me.logIn'), findsNothing);
-    expect(key('me.remove'), findsOneWidget);
+    expect(key('me.remove'), findsNothing);
   });
 
   testWidgets('shows the licences of what is in the app', (tester) async {

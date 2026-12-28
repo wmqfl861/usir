@@ -26,8 +26,8 @@ const KEY: [u8; 32] = [7; 32];
 /// The status, further header lines and the body of an answer.
 type Answer = (u16, String, String);
 
-/// A homeserver that answers `/event` as it was told to and everything else
-/// as for an account without rooms.
+/// A homeserver that answers what is asked of a room as it was told to, and
+/// everything else as for an account without rooms.
 #[derive(Clone)]
 struct Server {
     url: String,
@@ -119,7 +119,7 @@ impl Server {
             json!({ "one_time_key_counts": { "signed_curve25519": 50 } })
         } else if line.contains("/sync") {
             json!({ "next_batch": "after the app's sync" })
-        } else if line.contains("/event/") {
+        } else if line.contains("/event/") || line.contains("/state/") {
             return self.event.lock().expect("the answer").clone();
         } else {
             json!({})
@@ -327,6 +327,36 @@ fn an_ended_session_stays_ended() {
             (ErrorKind::Unauthorized, codes::M_UNKNOWN_TOKEN)
         );
         assert_eq!(server.requests().len(), 1);
+    });
+}
+
+/// For somebody whom the app does not know yet.
+#[test]
+fn asks_the_server_for_the_name_of_a_member() {
+    usir_testkit::block_on(async {
+        let server = Server::start();
+        let (_dir, config) = phone(&server).await;
+        let reader = MatrixReader::open(&config, &KEY, &session("PHONE")).await;
+        let reader = reader.expect("open the reader");
+        let refusal = |code: &str| json!({ "errcode": code, "error": "" });
+        for (status, answer, name) in [
+            (
+                200,
+                json!({ "membership": "join", "displayname": "Bob" }),
+                Ok(Some("Bob")),
+            ),
+            (200, json!({ "membership": "join" }), Ok(None)),
+            (200, json!({ "membership": "join", "displayname": 5 }), Ok(None)),
+            (404, refusal(codes::M_NOT_FOUND), Ok(None)),
+            (403, refusal(codes::M_FORBIDDEN), Err(ErrorKind::Forbidden)),
+        ] {
+            server.answer_event(status, "", answer.to_string());
+            let found = reader.member_name(&RoomId::new(ROOM), &UserId::new(BOB)).await;
+            let found = found.map_err(|error| error.kind);
+            assert_eq!(found, name.map(|name| name.map(str::to_owned)), "{answer}");
+            let path = format!("GET /_matrix/client/v3/rooms/{ROOM}/state/m.room.member/{BOB}");
+            assert_eq!(server.requests(), [path]);
+        }
     });
 }
 

@@ -103,6 +103,8 @@ void main() {
       await tester.scrollUntilVisible(find.text(text), 100);
       expect(find.text(text), findsOneWidget);
     }
+    // Only the phone has the last one: a picture in it stays there.
+    expect(find.textContaining('图片、语音和文件只看得到文件名'), findsOneWidget);
   });
 
   testWidgets('leaves out what became of none of them', (tester) async {

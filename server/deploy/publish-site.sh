@@ -9,12 +9,13 @@
 #   publish-site --android-release release.json --android-package usir-1.0.0.apk
 #   publish-site --app-store-id 1234567890 --google-play yes
 #   publish-site --text usir/web/site/content
+#   publish-site --facts facts.json
 #
 # Nothing is downloaded. The pages and their scripts come from the image that install.sh
 # has made of this version's source (web/site/Dockerfile). It runs without network, as
 # nobody, and gets only what it builds from. The build checks what it is given
 # (web/site/tools/): the list of Android versions must be signed with the key for that and
-# the package be the one it names, and a text can hold no script.
+# the package be the one it names, and neither a text nor a fact in one can hold a script.
 #
 # What is given here is kept in <USIR_HOME>/data/site/given, for every later build, also of
 # another version, and is in the backups; an empty value takes it away. It is on the
@@ -31,7 +32,7 @@ umask 022
 
 # The texts that can be given: all but the guide for people with a server of their own,
 # which has to fit the scripts of this version.
-TEXTS="home announcements rules privacy appeals child-safety"
+TEXTS="home help announcements rules privacy appeals child-safety"
 # Who the build runs as, in the image too.
 NOBODY=65534
 # How long a run waits for another one to finish, in seconds.
@@ -51,9 +52,12 @@ usage() {
   --android-package FILE  清单指着的安装包
   --app-store-id ID       App 在 App Store 里的编号，一串数字
   --google-play yes|no    App 有没有在 Google Play 上架
-  --text DIR              几页的文字：首页、公告、使用规则、隐私说明、封号的理由和申诉、儿童安全标准。
-                          DIR 和仓库的 web/site/content 一样，里面有 zh/ 和 en/。和这一版自带的
-                          不同的才留下
+  --facts FILE            写在几页文字里的事实：以谁的名义、在哪个国家或地区、联系的邮箱、用了哪些公司、
+                          从哪天起。FILE 是填好的 web/site/content/facts.json。没有给过的，或者还有
+                          哪一样写着“待定”的，有它的那几页是草稿
+  --text DIR              几页的文字：首页、帮助和联系、公告、使用规则、隐私说明、封号的理由和申诉、
+                          儿童安全标准。DIR 和仓库的 web/site/content 一样，里面有 zh/ 和 en/。
+                          和这一版自带的不同的才留下
   -h, --help              显示这段说明
 EOF
 }
@@ -69,7 +73,7 @@ declare -A ARG=()
 parse_args() {
   while [ $# -gt 0 ]; do
     case $1 in
-      --android-release | --android-package | --app-store-id | --google-play | --text)
+      --android-release | --android-package | --app-store-id | --google-play | --facts | --text)
         [ $# -ge 2 ] || die "$1 后面要跟一个值" 2
         ARG[$1]=$2
         shift 2
@@ -148,6 +152,10 @@ take_given() {
       take "${ARG[--android-package]}" "$new/android/package.apk"
     fi
   fi
+  if [ -n "${ARG[--facts]+set}" ]; then
+    rm -f "${new:?}/facts.json"
+    if [ -n "${ARG[--facts]}" ]; then take "${ARG[--facts]}" "$new/facts.json"; fi
+  fi
   if [ -n "${ARG[--text]+set}" ]; then
     rm -rf "${new:?}/text"
     if [ -n "${ARG[--text]}" ]; then take_texts "${ARG[--text]}" "$new/text"; fi
@@ -191,6 +199,9 @@ build() {
   if [ -f "$HOME_DIR/signed-release.json" ]; then
     options+=(-v "$HOME_DIR/signed-release.json:/release.json:ro")
     options+=(-e USIR_SITE_SERVER_RELEASE=/release.json)
+  fi
+  if [ -f "$given/facts.json" ]; then
+    options+=(-v "$given/facts.json:/src/site/content/facts.json:ro")
   fi
   for file in "${OTHER_TEXTS[@]}"; do
     options+=(-v "$given/text/$file:/src/site/content/$file:ro")
@@ -241,6 +252,15 @@ changed() {
   done | LC_ALL=C sort
 }
 
+# drafts DIR: the addresses of the pages there that say that they are not finished.
+drafts() {
+  local file
+  (cd "$1" && grep -rl --include='*.html' 'class="draft"' .) | while read -r file; do
+    file=${file#./}
+    echo "/${file%.html}"
+  done | LC_ALL=C sort
+}
+
 publish() {
   local old pages free
   free=$(df -Pm "$WWW" | awk 'NR == 2 {print $4}')
@@ -263,6 +283,11 @@ publish() {
     switch "$old"
     say "官网更新了：https://$SITE_DOMAIN/"
     if [ -n "$old" ]; then echo "  变了的地址：${pages[*]}"; fi
+  fi
+  mapfile -t pages < <(drafts "$WWW/current")
+  if [ "${#pages[@]}" -gt 0 ]; then
+    echo "  注明是草稿的：${pages[*]}"
+    echo "  里面还没有定的，比如以谁的名义、联系的邮箱，用 --facts 填"
   fi
   if [ "${#OTHER_TEXTS[@]}" -gt 0 ]; then
     echo "  这些文字是用 --text 给的，和这一版自带的不同：${OTHER_TEXTS[*]}"

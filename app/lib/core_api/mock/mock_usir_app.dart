@@ -16,6 +16,7 @@ import '../generated/api/reports.dart';
 import '../generated/api/security.dart';
 import '../generated/api/settings.dart';
 import '../generated/api/updates.dart';
+import '../session.dart';
 import 'mock_auth.dart';
 import 'mock_backup.dart';
 import 'mock_chats.dart';
@@ -126,11 +127,11 @@ class MockUsirApp with MockOpaque implements UsirApp {
   MockValue<SessionState> get session => phone.session;
 
   /// What [connection] streams.
-  late final connectionNow = MockValue(
-    phone.session.value.phase == SessionPhase.signedIn
-        ? Connection.connected
-        : Connection.idle,
-  );
+  late final connectionNow = MockValue(switch (phone.session.value) {
+    SessionState(phase: SessionPhase.signedIn) ||
+    SessionState(isSuspended: true) => Connection.connected,
+    _ => Connection.idle,
+  });
 
   /// What [notices] streams.
   final MockValue<List<Notice>> noticeList;
@@ -255,8 +256,14 @@ class MockUsirApp with MockOpaque implements UsirApp {
   /// Until this is done nothing rests.
   Future<void> Function() rest = () async {};
 
+  /// The same when the system does not wait any longer.
+  Future<void> Function() restNow = () async {};
+
   @override
   Future<void> restInBackground() => rest();
+
+  @override
+  Future<void> restAtOnce() => restNow();
 
   @override
   void setNetwork({required NetworkKind network}) => this.network = network;

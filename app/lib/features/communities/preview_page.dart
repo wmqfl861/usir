@@ -157,7 +157,7 @@ class _CommunityPreviewPageState extends State<CommunityPreviewPage> {
                 card: widget.card,
                 readOnly: readOnly,
                 builder: (context, preview) =>
-                    _wayIn(context, preview, readOnly: readOnly),
+                    _wayIn(context, community, preview, readOnly: readOnly),
               ),
             ] else
               ..._question(context),
@@ -237,9 +237,11 @@ class _CommunityPreviewPageState extends State<CommunityPreviewPage> {
     ];
   }
 
-  /// How to get into the community of [preview].
+  /// How to get into the community of [preview], which is [community] when
+  /// the phone knows it.
   List<Widget> _wayIn(
     BuildContext context,
+    CommunityView? community,
     CommunityPreview preview, {
     required bool readOnly,
   }) {
@@ -270,6 +272,13 @@ class _CommunityPreviewPageState extends State<CommunityPreviewPage> {
           : () => _onEnter(preview),
     );
     return [
+      if (community?.state case CommunityState_Blocked(
+        block: CommunityBlock.serverThere,
+      ))
+        NoticeCard(
+          key: const Key('preview.blocked'),
+          text: texts.communitiesBlockedBefore(preview.serverName),
+        ),
       if (full && preview.joinMode != JoinMode.invite)
         NoticeCard(
           key: const Key('preview.full'),

@@ -7,7 +7,7 @@
 use std::process::{Command, Stdio};
 
 use usir_matrix::MatrixReader;
-use usir_types::matrix::{DeviceTarget, EventReader, Session};
+use usir_types::matrix::{DeviceTarget, EventReader, RoomProfile, Session};
 
 use super::*;
 
@@ -118,11 +118,14 @@ struct Phone {
 impl Phone {
     /// Reads `event` as a new process does for each notification on iOS.
     async fn read(&self, event: &EventId) -> RoomEvent {
+        let read = self.reader().await.event(&self.room, event, &self.rule).await;
+        read.expect("read the message")
+    }
+
+    async fn reader(&self) -> MatrixReader {
         let config = MatrixConfig::new(&self.homeserver_url, &self.dir);
         let reader = MatrixReader::open(&config, &self.key, &self.session).await;
-        let reader = reader.expect("open the reader");
-        let read = reader.event(&self.room, event, &self.rule).await;
-        read.expect("read the message")
+        reader.expect("open the reader")
     }
 }
 
@@ -182,6 +185,27 @@ fn the_app_receives_everything_after_a_notification() {
         .await;
         assert_eq!([&seen[&known], &seen[&new]], [&read[0], &read[1]]);
         assert_eq!(pinged.expect("the ping").content, ping);
+    });
+}
+
+/// A notification names whoever wrote the message, as the room knows them.
+#[test]
+fn a_notification_learns_the_name_of_a_member() {
+    usir_testkit::block_on(async {
+        let chat = Chat::new().await;
+        let reader = chat.bobs_phone().reader().await;
+        let name = |user: UserId| {
+            let (reader, room) = (&reader, &chat.room);
+            async move { reader.member_name(room, &user).await.expect("ask for the member") }
+        };
+        let profile = RoomProfile {
+            displayname: Some("Alice from the garden".to_owned()),
+            ..RoomProfile::default()
+        };
+        let set = chat.alice.matrix.set_own_room_profile(&chat.room, &profile).await;
+        set.expect("set a name in the room");
+        assert_eq!(name(chat.alice.user_id.clone()).await, profile.displayname);
+        assert_eq!(name(chat.harness.new_account().await.user_id).await, None);
     });
 }
 

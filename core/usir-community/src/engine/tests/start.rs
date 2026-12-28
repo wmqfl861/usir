@@ -6,7 +6,7 @@
 use super::*;
 
 /// A member of an open community on their own server, in every channel.
-async fn reader(c: &Community, localpart: &str) -> Member {
+pub(super) async fn reader(c: &Community, localpart: &str) -> Member {
     let member = c.member(localpart).await;
     member.engine.join(c.here()).await.unwrap();
     c.reconcile_join(&member.id);
@@ -59,7 +59,7 @@ async fn a_start_waits_for_no_server() {
     assert_eq!(knobs.states_read(), []);
 }
 
-fn name(name: &str) -> StateEvent {
+pub(super) fn name(name: &str) -> StateEvent {
     StateEvent::new("m.room.name", json!({ "name": name }))
 }
 
@@ -233,8 +233,11 @@ async fn a_room_of_another_kind_is_none_without_an_answer_either() {
 async fn what_the_archive_did_not_take_is_saved_and_told_later() {
     let c = Community::new("open").await;
     let bob = reader(&c, "bob").await;
-    let name = StateEvent::new("m.room.name", json!({ "name": "电影会" }));
-    c.owner.send_state(&c.space, name).await.unwrap();
+    // With the first event of a member the phone also gets the one of their
+    // membership.
+    c.owner.send_state(&c.space, name("诗会")).await.unwrap();
+    bob.settle().await;
+    c.owner.send_state(&c.space, name("电影会")).await.unwrap();
     let items = bob.client.sync_once(Duration::ZERO).await.unwrap();
     bob.archive.fail_next_commit();
     let mut failed = 0;

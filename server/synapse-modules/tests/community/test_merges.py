@@ -1167,6 +1167,54 @@ def test_what_is_pinned_in_a_channel_stays_pinned() -> None:
     assert channel.state[(PINNED, "")] is before[(PINNED, "")]
 
 
+def taken_back(community: HandedOn, *keys: tuple[str, str]) -> None:
+    """A late event for each of these keys in the first channel, right after one another."""
+    channel = community.channels[0]
+    for key in keys:
+        community.api.late(FAR, channel.room_id, {key: None}, after=channel.timeline[1].event_id)
+
+
+@pytest.mark.usefixtures("no_credit")
+def test_what_the_first_of_two_events_took_back_in_a_channel_is_put_back_as_well() -> None:
+    """Both come before a pass looks at the channel."""
+    community = HandedOn()
+    channel = community.channels[0]
+    pinned = {"type": PINNED, "room_id": channel.room_id, "sender": PAUL, "state_key": ""}
+    pinned["content"] = {"pinned": ["$a"]}
+    resolve(community.api.create_and_send_event_into_room(pinned))
+    taken_back(community, (PINNED, ""), (plan.JOIN_RULES, ""))
+    community.server.settle()
+    assert channel.content(PINNED) == {"pinned": ["$a"]}
+
+
+@pytest.mark.usefixtures("no_credit")
+def test_nor_is_it_forgotten_if_the_second_comes_while_a_pass_looks_at_the_first(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The channel had been put right just before that, and has to wait."""
+    community = HandedOn()
+    channel = community.channels[0]
+    pinned = {"type": PINNED, "room_id": channel.room_id, "sender": PAUL, "state_key": ""}
+    pinned["content"] = {"pinned": ["$a"]}
+    resolve(community.api.create_and_send_event_into_room(pinned))
+    taken_back(community, (PINNED, ""))
+    community.server.settle()
+    merges = community.server.community.reconciler._merges
+    look, looked = merges.look, []
+
+    async def look_and_get_another(room_id: str, place: int) -> Any:
+        found = await look(room_id, place)
+        if room_id == channel.room_id and not looked:
+            looked.append(place)
+            taken_back(community, (plan.JOIN_RULES, ""))
+        return found
+
+    monkeypatch.setattr(merges, "look", look_and_get_another)
+    taken_back(community, (PINNED, ""))
+    community.server.settle()
+    assert looked and channel.content(PINNED) == {"pinned": ["$a"]}
+
+
 def test_what_follows_from_the_space_is_put_right_in_a_channel_all_the_same() -> None:
     community = HandedOn()
     channel = community.channels[0]

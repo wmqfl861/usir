@@ -36,15 +36,15 @@ use async_trait::async_trait;
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use futures::future::{Either, join_all, select};
-use futures::stream::BoxStream;
+use futures::stream::{self, BoxStream, StreamExt, TryStreamExt};
 use serde_json::{Value, json};
 use usir_community::codes::{IDENTITY_UNPROVEN, IDENTITY_WARNING};
-use usir_community::events::{ROLES, SETTINGS};
+use usir_community::events::{CHANNELS, Picture, ROLES, SETTINGS};
 use usir_community::view::Hint;
 use usir_community::{
-    Action, Change, ChannelAccess, ChannelKind, CommunityState, CommunityView, DirectContacts, Effect, Engine,
-    FileUploaders, HistoryAccess, Parts, ReceivedReport, Registered, ReportDelivery, ReportTarget, ReportedMessage,
-    Role, SentReport, SentReportState, Waiting,
+    Action, AnnouncementState, Change, ChannelAccess, ChannelKind, CommunityState, CommunityView, DirectContacts,
+    Effect, Engine, FileUploaders, HistoryAccess, Parts, ReceivedReport, Registered, ReportDelivery, ReportTarget,
+    ReportedMessage, Role, SentReport, SentReportState, Waiting,
 };
 use usir_core::HttpServers;
 use usir_matrix::{MatrixClient, MatrixConfig};
@@ -59,8 +59,9 @@ use usir_types::error_codes::USIR_COMMUNITY_LIMIT_EXCEEDED;
 use usir_types::identity::{IdentityProvider, MnemonicLanguage};
 use usir_types::matrix::{
     CreateRoom, DeviceInfo, DeviceTarget, EventEncryption, KeyRule, Member, Membership, RoomEvent, RoomProfile,
-    Session, StateEvent, SyncItem, SyncPosition, ToDeviceReport,
+    Session, StateEvent, SyncItem, SyncPosition, TimelineGap, ToDeviceReport,
 };
+use usir_types::media::{InCommunity, MediaDeclaration, MediaUse};
 use usir_types::server_api::{NewCommunity, ServerAddress};
 use usir_types::{
     Clock, CommunityRef, CryptoGateway, DeviceId, ErrorKind, EventId, JoinMode, MasterKey, MatrixGateway, ReportReason,
@@ -300,7 +301,7 @@ impl MatrixGateway for CutOff {
     ) -> usir_types::Result<()> {
         let left = self
             .history_invites
-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1));
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1));
         if left.is_err() {
             return Err(UsirError::network("upload: the network is gone"));
         }
@@ -665,13 +666,40 @@ impl Device {
     /// Waits until this device reads every message of `messages`, which
     /// were sent before it joined.
     async fn reads(&self, messages: &[(RoomId, EventId)]) {
-        for (room, event) in messages {
-            self.until_true("the keys of an earlier message", async || {
+        self.until_true("the keys of the earlier messages", async || {
+            let read = messages.iter().map(async |(room, event)| {
                 self.page_back(room).await;
-                self.matrix
-                    .event(room, event)
-                    .await
-                    .is_ok_and(|e| matches!(e.encryption, EventEncryption::Decrypted { .. }))
+                let event = self.matrix.event(room, event).await;
+                event.is_ok_and(|e| matches!(e.encryption, EventEncryption::Decrypted { .. }))
+            });
+            join_all(read).await.into_iter().all(|read| read)
+        })
+        .await;
+    }
+
+    /// Says something in the channel of each of `communities`, which `others`
+    /// read.
+    async fn tells(&self, others: &[&Device], communities: &[(RoomId, RoomId)]) -> Vec<(RoomId, EventId)> {
+        let mut said = Vec::new();
+        for (_, channel) in communities {
+            said.push((channel.clone(), self.say(channel, "有人在吗").await));
+        }
+        join_all(others.iter().map(|other| other.reads_on(&said))).await;
+        said
+    }
+
+    /// Waits until the syncs have brought `messages`, and this device can read
+    /// them.
+    async fn reads_on(&self, messages: &[(RoomId, EventId)]) {
+        self.until_true("the messages", async || self.got(messages) == messages.len())
+            .await;
+        for (room, event) in messages {
+            self.until_true("the key of a message", async || {
+                let event = self.matrix.event(room, event).await.expect("the message");
+                matches!(
+                    event.encryption,
+                    EventEncryption::Plain | EventEncryption::Decrypted { .. }
+                )
             })
             .await;
         }
@@ -835,6 +863,14 @@ fn members_on_both_servers_join_an_open_community() {
         let view = local.until(&space, "the reconciler's joins", settled(&local)).await;
         assert_eq!(view.role, Role::Member);
 
+        let news = view.channels.iter().find(|c| c.kind == ChannelKind::Announcement);
+        let news = news.and_then(|c| c.room.as_ref()).expect("the announcements channel");
+        let rules = owner.say(news, "先看群规").await;
+        for number in 0..12 {
+            owner.say(news, &format!("第 {number} 条")).await;
+        }
+        owner.engine.pin(&space, &rules, false).await.expect("pin the rules");
+
         // A member on the other server joins the space over federation. The
         // reconciler invites them to every channel, and their app accepts.
         let remote = world.device(&world.second).await;
@@ -846,6 +882,15 @@ fn members_on_both_servers_join_an_open_community() {
         let view = remote.until(&space, "the channels", settled(&remote)).await;
         remote.until_known(std::slice::from_ref(&space)).await;
         remote.until_known(&rooms(&view)).await;
+
+        // Their server knows what is pinned, and gets the message itself, from
+        // before its first member came, only when somebody asks for older ones.
+        remote.until_pinned(&space, &[&rules]).await;
+        let state = async || remote.engine.announcement(&space, &rules).await;
+        assert_eq!(state().await, Ok(AnnouncementState::Unknown));
+        let older = remote.matrix.fill_gap(news, &TimelineGap::whole_timeline(), 100).await;
+        older.expect("older announcements");
+        assert_eq!(state().await, Ok(AnnouncementState::There));
 
         // The channels are not encrypted, and members write in the chats
         // without a key rule.
@@ -1059,54 +1104,58 @@ fn a_phone_that_was_off_learns_that_the_community_was_dissolved() {
     });
 }
 
+/// The fields of a profile, which a membership has as well.
+const NAME: &str = "displayname";
+const PICTURE: &str = "avatar_url";
+
 impl Device {
     /// The account takes another name in its global profile. Its server
     /// writes it into every room the account is in.
     async fn takes_global_name(&self, name: &str) {
-        let token = self.matrix.session().expect("logged in").access_token;
-        let path = format!("/_matrix/client/v3/profile/{}/displayname", encode(self.id.as_str()));
-        let set = self
-            .server
-            .put_json(&path, &token, &json!({ "displayname": name }))
-            .await;
+        let set = self.matrix.set_global_name(Some(name)).await;
         set.expect("set the global name");
     }
 
-    /// How `user` shows in `room` on this device's server, and which name
-    /// that replaced.
-    async fn name_of(&self, room: &RoomId, user: &UserId) -> [Option<String>; 2] {
+    /// The `field` of `user` in `room` on this device's server, and what that
+    /// replaced.
+    async fn shown_in(&self, room: &RoomId, user: &UserId, field: &str) -> [Option<String>; 2] {
         let token = self.matrix.session().expect("logged in").access_token;
         let room = format!("/_matrix/client/v3/rooms/{}", encode(room.as_str()));
         let get = async |path: String| {
             let event = self.server.get_json(&format!("{room}/{path}"), &token).await;
             event.unwrap_or_default()
         };
-        let name = |event: &Value| {
+        let shown = |event: &Value| {
             let content = &event["content"];
-            let name = content["displayname"].as_str();
-            name.filter(|_| content["membership"] == "join").map(ToOwned::to_owned)
+            let shown = content[field].as_str();
+            shown.filter(|_| content["membership"] == "join").map(ToOwned::to_owned)
         };
         let now = get(format!("state/m.room.member/{}?format=event", encode(user.as_str()))).await;
         let before = match now["unsigned"]["replaces_state"].as_str() {
-            Some(before) => name(&get(format!("event/{}", encode(before))).await),
+            Some(before) => shown(&get(format!("event/{}", encode(before))).await),
             None => None,
         };
-        [name(&now), before]
+        [shown(&now), before]
     }
 
     /// Goes on syncing until each observer's server shows this account by the
     /// name given with it in all of its rooms, there in place of `before` if
     /// that is given.
     async fn until_named(&self, shown: &[(&Device, &[RoomId], &str)], before: Option<&str>) {
+        self.until_shown(NAME, shown, before).await;
+    }
+
+    /// The same with any `field` of the profile.
+    async fn until_shown(&self, field: &str, shown: &[(&Device, &[RoomId], &str)], before: Option<&str>) {
         let deadline = self.clock.now().saturating_add(STEP);
         loop {
             let mut other = Vec::new();
-            for (observer, rooms, name) in shown {
+            for (observer, rooms, wanted) in shown {
                 for room in *rooms {
-                    let names = observer.name_of(room, &self.id).await;
-                    let replaced = before.is_none_or(|before| names[1].as_deref() == Some(before));
-                    if names[0].as_deref() != Some(*name) || !replaced {
-                        other.push((*name, room, names));
+                    let values = observer.shown_in(room, &self.id, field).await;
+                    let replaced = before.is_none_or(|before| values[1].as_deref() == Some(before));
+                    if values[0].as_deref() != Some(*wanted) || !replaced {
+                        other.push((*wanted, room, values));
                     }
                 }
             }
@@ -1115,7 +1164,7 @@ impl Device {
             }
             assert!(
                 self.clock.now() < deadline,
-                "{} waited {STEP:?} for its names in the rooms: {other:#?}",
+                "{} waited {STEP:?} for its {field} in the rooms: {other:#?}",
                 self.id
             );
             self.step().await;
@@ -1205,6 +1254,145 @@ fn an_account_shows_with_another_name_in_each_community() {
             member.until_named(&[(&owner, &in_books, "爱丽丝二")], None).await;
         };
         futures::join!(keeps_them(&members[0]), keeps_them(&members[1]));
+    });
+}
+
+impl Device {
+    /// Puts a picture on the account's server, as the app does before
+    /// anything shows it.
+    async fn uploads(&self, used_for: MediaUse, bytes: &'static [u8]) -> Picture {
+        let uri = self.matrix.reserve_media().await.expect("an address for a file");
+        let (media_type, size) = ("image/png", bytes.len() as u64);
+        let declaration = MediaDeclaration {
+            uri: uri.clone(),
+            used_for,
+            size,
+            media_type: Some(media_type.to_owned()),
+        };
+        let claim = self.modules.declare_media(&declaration).await;
+        let claim_id = claim.expect("say what the file is for").id;
+        let stream = stream::iter([Ok(bytes.to_vec())]).boxed();
+        let sent = self.matrix.upload_media(&uri, media_type, size, stream).await;
+        sent.expect("upload the picture");
+        Picture { uri, claim_id }
+    }
+
+    /// The bytes of a file, by this device's server.
+    async fn loads(&self, picture: &Picture) -> usir_types::Result<Vec<u8>> {
+        let file = self.matrix.download_media(&picture.uri).await?;
+        let parts: Vec<Vec<u8>> = file.bytes.try_collect().await?;
+        Ok(parts.concat())
+    }
+
+    /// Goes on syncing until of the files for `what` the account's server
+    /// keeps `pictures` and no others, each because an event shows it.
+    async fn until_kept(&self, community: &CommunityRef, what: &InCommunity, pictures: &[&Picture]) {
+        let wanted: BTreeSet<_> = pictures.iter().map(|picture| (&picture.uri, true)).collect();
+        self.until_true("the pictures that its server keeps", async || {
+            let list = self.modules.community_media(community, None).await;
+            let files = list.expect("the files of the community").files;
+            let of_these = files.iter().filter(|file| file.used_for == *what);
+            let kept = of_these.map(|file| (&file.uri, file.event_id.is_some()));
+            kept.collect::<BTreeSet<_>>() == wanted
+        })
+        .await;
+    }
+}
+
+/// R04-18, R13-07: an account shows with another picture in a community than
+/// elsewhere, in the space and in every channel, for the members on both
+/// servers, also after it took another global one. Its server keeps the file
+/// for as long as it shows and no longer, whichever device takes it away. So
+/// does the community's with the picture of the community, also when that has
+/// another owner by then, who never heard of the claim.
+#[test]
+fn a_picture_is_kept_for_as_long_as_it_shows() {
+    usir_testkit::block_on(async {
+        let world = World::new();
+        let owner = world.device(&world.first).await;
+        let community = owner.creates("有头像的社群", JoinMode::Open).await;
+        let space = &community.space_id;
+        let view = owner.until(space, "the default channels", settled(&owner)).await;
+        let everywhere: Vec<RoomId> = std::iter::once(space.clone()).chain(rooms(&view)).collect();
+        let (near, far) = (world.device(&world.first).await, world.device(&world.second).await);
+        for member in [&near, &far] {
+            member.engine.join(community.clone()).await.expect("join the community");
+            member.until(space, "the channels", settled(member)).await;
+        }
+        let members = |_: &CommunityView| owner.engine.members(space).is_some_and(|m| m.len() == 3);
+        owner.until(space, "both members", members).await;
+        // Only the owner and the admins see which files a server keeps.
+        for member in [&near, &far] {
+            owner.changes(space, Change::MakeAdmin(member.id.clone())).await;
+            member.until(space, "the role", |v| v.role == Role::Admin).await;
+        }
+
+        let of_a_member = async {
+            let mine = InCommunity::MemberPicture;
+            let upload = async |bytes| {
+                let used_for = MediaUse::Community(community.clone(), mine.clone());
+                far.uploads(used_for, bytes).await
+            };
+            let shows = async |device: &Device, picture: &Picture, before: Option<&Picture>| {
+                let shown = [(&owner, &everywhere[..], picture.uri.as_str())];
+                let before = before.map(|before| before.uri.as_str());
+                device.until_shown(PICTURE, &shown, before).await;
+            };
+
+            let first = upload(b"first").await;
+            let set = far.engine.set_avatar(space, Some(&first)).await;
+            set.expect("show a picture here");
+            shows(&far, &first, None).await;
+            far.until_kept(&community, &mine, &[&first]).await;
+            assert_eq!(owner.loads(&first).await.expect("the picture"), b"first");
+
+            let global = far.uploads(MediaUse::Profile, b"global").await;
+            let set = far.matrix.set_global_avatar(Some(&global.uri)).await;
+            set.expect("set the global picture");
+            shows(&far, &first, Some(&global)).await;
+
+            let second = upload(b"second").await;
+            let set = far.engine.set_avatar(space, Some(&second)).await;
+            set.expect("show another picture here");
+            shows(&far, &second, None).await;
+            far.until_kept(&community, &mine, &[&second]).await;
+            let gone = far.loads(&first).await.expect_err("deleted");
+            assert_eq!(gone.kind, ErrorKind::NotFound, "{gone:?}");
+
+            // The account data tells its other device of the claim.
+            let phone = world.another_device(&far).await;
+            let known = |view: &CommunityView| view.own_avatar.as_deref() == Some(second.uri.as_str());
+            phone.until(space, "the picture", known).await;
+            let set = phone.engine.set_avatar(space, None).await;
+            set.expect("take the picture away");
+            shows(&phone, &global, None).await;
+            phone.until_kept(&community, &mine, &[]).await;
+        };
+        let of_the_community = async {
+            let ours = InCommunity::Picture;
+            let upload = async |device: &Device, bytes| {
+                let used_for = MediaUse::Community(community.clone(), ours.clone());
+                device.uploads(used_for, bytes).await
+            };
+            let first = upload(&owner, b"of the first owner").await;
+            owner.changes(space, Change::Avatar(Some(first.clone()))).await;
+            owner.until_kept(&community, &ours, &[&first]).await;
+
+            owner.changes(space, Change::TransferTo(near.id.clone())).await;
+            near.until(space, "the community", |v| v.role == Role::Owner).await;
+            let second = upload(&near, b"of the next owner").await;
+            near.changes(space, Change::Avatar(Some(second.clone()))).await;
+            near.until_kept(&community, &ours, &[&second]).await;
+            second
+        };
+        let ((), picture) = futures::join!(of_a_member, of_the_community);
+
+        let known = |view: &CommunityView| view.avatar.as_deref() == Some(picture.uri.as_str());
+        far.until(space, "the picture of the community", known).await;
+        assert_eq!(far.loads(&picture).await.expect("the picture"), b"of the next owner");
+        near.changes(space, Change::Avatar(None)).await;
+        near.until_kept(&community, &InCommunity::Picture, &[]).await;
+        far.until(space, "no picture", |v| v.avatar.is_none()).await;
     });
 }
 
@@ -1362,9 +1550,13 @@ fn the_owner_and_the_admins_manage_a_community() {
         let board = board.expect("the announcements channel");
         let saturday = owner.say(&board, "周六见").await;
         let sunday = owner.say(&board, "周日见").await;
-        owner.engine.pin(&space, &sunday).await.expect("pin as the owner");
+        owner
+            .engine
+            .pin(&space, &sunday, false)
+            .await
+            .expect("pin as the owner");
         far.until_pinned(&space, &[&sunday]).await;
-        far.engine.pin(&space, &saturday).await.expect("pin as an admin");
+        far.engine.pin(&space, &saturday, false).await.expect("pin as an admin");
         for device in [&far, &owner, &near] {
             device.until_pinned(&space, &[&saturday, &sunday]).await;
         }
@@ -1413,7 +1605,7 @@ fn the_owner_and_the_admins_manage_a_community() {
         let view = near.until(&space, "the new owner", |v| v.role != Role::Owner).await;
         assert_eq!((view.role, view.actions), (Role::Member, ordinary.to_vec()));
         // Nor does the server take what the app does not offer them.
-        let refused = near.engine.pin(&space, &saturday).await;
+        let refused = near.engine.pin(&space, &saturday, false).await;
         assert_eq!(refused.expect_err("not a member's").code, codes::M_FORBIDDEN);
         let pinned = StateEvent::new("m.room.pinned_events", json!({ "pinned": [saturday] }));
         let past_the_app = near.matrix.send_state(&board, pinned).await;
@@ -1574,6 +1766,98 @@ async fn only_members_get_messages(world: &World, join_mode: JoinMode) {
         }
     }))
     .await;
+}
+
+/// R05-13: the server of a community answers nobody, so its owner is not there
+/// either. The members on another server go on talking, in an encrypted
+/// community too, also when they open the app only then, and the app says what
+/// is the matter. Once the server is back, the owner reads what they wrote.
+///
+/// `tests/e2e/wp6/owner_server_away.sh` runs it on its own.
+#[test]
+#[ignore = "nobody else can use the first server meanwhile"]
+fn members_go_on_without_the_server_of_the_community() {
+    usir_testkit::block_on(async {
+        let world = World::new();
+        let owner = world.device(&world.first).await;
+        let (alice, bob) = futures::join!(world.device(&world.second), world.device(&world.second));
+        for device in [&owner, &alice, &bob] {
+            device.cross_sign().await;
+        }
+        let mut channels = Vec::new();
+        for join_mode in [JoinMode::Open, JoinMode::Approval] {
+            let community = owner.creates("群主的服务器不在", join_mode).await;
+            let space = &community.space_id;
+            let view = owner.until(space, "the default channels", settled(&owner)).await;
+            for member in [&alice, &bob] {
+                if join_mode == JoinMode::Open {
+                    member.engine.join(community.clone()).await.expect("join");
+                    member.until(space, "the channels", settled(member)).await;
+                } else {
+                    approve(&owner, member, &community, "想一起读书").await;
+                }
+            }
+            for device in [&owner, &alice, &bob] {
+                let everybody = |_: &CommunityView| {
+                    let known = device.engine.members(space).expect("followed");
+                    known.iter().filter(|member| !member.invited).count() == 3
+                };
+                device.until(space, "everybody", everybody).await;
+            }
+            let general = view.channels.iter().find(|c| c.kind == ChannelKind::Chat);
+            channels.push((space.clone(), general.and_then(|c| c.room.clone()).expect("a chat")));
+        }
+        owner.tells(&[&alice, &bob], &channels).await;
+
+        let away = Away::first_server();
+        let began = world.clock.now();
+        let mut missed = alice.tells(&[&bob], &channels).await;
+        missed.extend(bob.tells(&[&alice], &channels).await);
+        let bob = bob.restart().await;
+        bob.begins().await;
+        missed.extend(bob.tells(&[&alice], &channels).await);
+        let took = world.clock.now().saturating_duration_since(began);
+        assert!(took < Duration::from_secs(20), "they waited for the server: {took:?}");
+        for (space, _) in &channels {
+            // Their own server asks the other one at most once a minute.
+            alice
+                .until_true("the app to say it", async || {
+                    alice.engine.check_server(space).await.expect("ask their own server");
+                    world.clock.sleep(Duration::from_secs(2)).await;
+                    alice.view(space).hints.contains(&Hint::ServerUnreachable)
+                })
+                .await;
+        }
+
+        drop(away);
+        owner.tells(&[&alice, &bob], &channels).await;
+        owner.reads_on(&missed).await;
+    });
+}
+
+/// While this is there, the first server takes requests and answers none.
+struct Away;
+
+impl Away {
+    fn first_server() -> Self {
+        assert!(Self::compose("pause"), "stop the first server");
+        Self
+    }
+
+    /// Whether `docker compose` did it with the first server.
+    fn compose(what: &str) -> bool {
+        let services = concat!(env!("CARGO_MANIFEST_DIR"), "/../../server/deploy/dev/compose.yaml");
+        let done = std::process::Command::new("docker")
+            .args(["compose", "-f", services, what, "hs1"])
+            .status();
+        done.is_ok_and(|status| status.success())
+    }
+}
+
+impl Drop for Away {
+    fn drop(&mut self) {
+        Self::compose("unpause");
+    }
 }
 
 /// The account ID of a key identity is its key, so no server can put devices
@@ -1752,6 +2036,122 @@ fn an_application_from_the_other_server_is_approved() {
     });
 }
 
+/// As many channels as a community can have, 30: whoever is approved gets into
+/// each of them with what was said there before, and into the one that comes
+/// last.
+#[test]
+fn an_approved_member_gets_into_thirty_channels() {
+    usir_testkit::block_on(async {
+        let world = World::new();
+        let (owner, member) = futures::join!(world.device(&world.first), world.device(&world.second));
+        for device in [&owner, &member] {
+            device.cross_sign().await;
+        }
+        let (community, _) = approval_community(&owner, "频道很多的社群").await;
+        let space = &community.space_id;
+        let listed = owner.matrix.state(space, CHANNELS, "").await;
+        let mut listed = listed.expect("read the channels").expect("the channels");
+        let channels = listed["channels"].as_array_mut().expect("a list");
+        for n in channels.len()..29 {
+            channels.push(json!({ "key": format!("chat{n}"), "name": format!("闲聊{n}"), "kind": "chat", "order": n }));
+        }
+        let asked = owner.matrix.send_state(space, StateEvent::new(CHANNELS, listed)).await;
+        asked.expect("ask for the channels");
+        let all = |device, count| move |view: &CommunityView| view.channels.len() == count && settled(device)(view);
+        let view = owner.until(space, "29 channels", all(&owner, 29)).await;
+        let earlier = owner.say_in_each(&view, "申请之前的消息").await;
+
+        member
+            .engine
+            .apply(community.clone(), None)
+            .await
+            .expect("apply across servers");
+        owner.until(space, "the application", |v| v.applications == 1).await;
+        // The member's app accepts the first invitations while the owner's
+        // still sends the others.
+        let (sent, view) = futures::join!(
+            owner.engine.approve(space, &member.id, &()),
+            member.until(space, "the channel invitations", all(&member, 29)),
+        );
+        let sent = sent.expect("approve");
+        assert!(sent.stopped.is_none(), "{sent:?}");
+        assert_eq!(sent.invited.len(), 29);
+        assert_eq!(sent.invited[..2], ["announcements", "files"]);
+        assert!(full_history(&view), "{view:#?}");
+        member.reads(&earlier).await;
+
+        owner
+            .changes(
+                space,
+                Change::AddChannel {
+                    name: "最后一个".into(),
+                },
+            )
+            .await;
+        for device in [&owner, &member] {
+            device.until(space, "the last channel", all(device, 30)).await;
+        }
+        let last = rooms(&owner.view(space)).pop().expect("the last channel");
+        let said = owner.say(&last, "这里也有人").await;
+        member.reads_on(&[(last, said)]).await;
+    });
+}
+
+/// The server of a member loses the community, like one that goes back to a
+/// backup from before they came in (#969). It says so to nobody, and the
+/// others still have the member in there. The app comes back, once the server
+/// has refused a message or the phone finds the rooms missing, and then reads
+/// what was written meanwhile. The member shows by their nickname again.
+#[test]
+fn a_member_comes_back_after_their_server_lost_the_community() {
+    usir_testkit::block_on(async {
+        let world = World::new();
+        let owner = world.device(&world.first).await;
+        owner.cross_sign().await;
+        let (community, view) = approval_community(&owner, "丢了又找回来的社群").await;
+        let space = community.space_id;
+        let channels = rooms(&view);
+        let everywhere: Vec<RoomId> = std::iter::once(&space).chain(&channels).cloned().collect();
+        let mut member = world.device(&world.second).await;
+        member.cross_sign().await;
+        approve(&owner, &member, &view.community, "想一起读书").await;
+        member.until_known(&everywhere).await;
+        let set = member.engine.set_nickname(&space, Some("书虫")).await;
+        set.expect("set a nickname");
+        let shown = [(&owner, &everywhere[..], "书虫")];
+        member.until_named(&shown, None).await;
+        let before = member.view(&space);
+
+        for writes in [true, false] {
+            member.server_deletes(&everywhere).await;
+            assert_eq!(member.joined_rooms().await, []);
+            let missed = owner.say_in_each(&view, "周六见").await;
+            if writes {
+                let chat = &channels[0];
+                let text = json!({ "msgtype": "m.text", "body": "我也来" });
+                let refused = member.matrix.send_message(chat, "m.room.message", text).await;
+                assert_eq!(refused.expect_err("nobody knows the room").kind, ErrorKind::Forbidden);
+                assert!(member.engine.come_back(chat).await.expect("come back"));
+                let said = member.say(chat, "我也来").await;
+                owner.reads(&[(chat.clone(), said)]).await;
+            }
+            // Soon after it starts, the app compares its rooms with the
+            // server's.
+            member = member.restart().await;
+            member.engine.start().await.expect("start from the archive");
+            member
+                .until_true("its rooms", async || {
+                    let joined = member.joined_rooms().await;
+                    everywhere.iter().all(|room| joined.contains(room))
+                })
+                .await;
+            member.reads(&missed).await;
+            member.until_named(&shown, None).await;
+            assert_eq!(member.view(&space), before);
+        }
+    });
+}
+
 /// Turning applications down. Synapse sends the leave only to the servers
 /// in the room, and knocking over federation (MSC2403) leaves the rejection
 /// out, so the community's server tells the applicant itself: its service
@@ -1869,7 +2269,8 @@ fn applications_are_turned_down_and_may_be_made_again() {
 /// of the account and what still stands: no application that was turned
 /// down, though only the community's server told the applicant's devices so.
 /// One that starts with a backup from when the account was in shows how
-/// that ended, or at least that it did.
+/// that ended, or at least that it did, and does not take the channels of an
+/// earlier stay for those that the account is in.
 #[test]
 fn every_device_shows_where_the_account_stands() {
     usir_testkit::block_on(async {
@@ -2004,6 +2405,49 @@ fn every_device_shows_where_the_account_stands() {
         let view = new.view(&space);
         assert_eq!((view.state, view.reason.as_deref()), (banned, reason));
         assert_eq!(view.since, there.since);
+
+        // Out of it since, and in again, but only in one of the channels so
+        // far: the backup has them from the stay before.
+        let phone = world.device(&world.second).await;
+        phone.cross_sign().await;
+        approve(&owner, &phone, &community, "还想一起读书").await;
+        let backup = phone.backup().await;
+        owner
+            .until_true("the new member", async || is_in(&phone.id).await)
+            .await;
+        phone.engine.leave(&space).await.expect("leave");
+        // The community's server takes an application only from who is out.
+        owner.until_true("the leave", async || !is_in(&phone.id).await).await;
+        phone.engine.apply(community.clone(), None).await.expect("apply");
+        owner.until(&space, "the application", |v| v.applications == 1).await;
+        let channel = &there.channels[1];
+        assert_eq!(channel.key, "announcements");
+        for room in [&space, channel.room.as_ref().expect("its room")] {
+            owner.matrix.invite(room, &phone.id).await.expect("invite");
+        }
+        let accesses =
+            |view: &CommunityView| -> Vec<ChannelAccess> { view.channels.iter().map(|c| c.access).collect() };
+        let is_in_one = |view: &CommunityView| {
+            let accesses = accesses(view).into_iter();
+            let is_in = |access: &ChannelAccess| matches!(access, ChannelAccess::Joined { .. });
+            let waits = |access: &ChannelAccess| matches!(access, ChannelAccess::Waiting { .. });
+            let [joined, waiting] = [accesses.clone().filter(is_in).count(), accesses.filter(waits).count()];
+            (joined, waiting) == (1, view.channels.len() - 1)
+        };
+        phone.until(&space, "the first channel", is_in_one).await;
+        let new = world.new_phone(&phone, backup).await;
+        new.until(&space, "the first channel", is_in_one).await;
+        owner
+            .until(&space, "whom the others wait for", |v| {
+                v.hints.contains(&Hint::MembersWaiting { count: 1 })
+            })
+            .await;
+        let sent = owner
+            .engine
+            .complete_invites(&space, std::slice::from_ref(&phone.id), &())
+            .await;
+        assert_eq!(sent.expect("complete").len(), 1);
+        new.until(&space, "the other channels", settled(&new)).await;
     });
 }
 
@@ -2316,22 +2760,28 @@ fn a_report_reaches_an_admin_who_changed_phones() {
     });
 }
 
+/// The large community that the two tests below print figures of: the
+/// localpart of its owner, and its space. `python3 tests/e2e/wp2/scale.py ops
+/// --members 5000 --keep` makes one; then `USIR_DEV_LARGE_COMMUNITY="<its
+/// owner's localpart> <its space>" cargo test --release -p usir-community
+/// --features usir-matrix/devserver --test devserver -- --ignored --nocapture
+/// <the name of the test>`.
+fn large_community() -> (String, RoomId) {
+    let large = std::env::var("USIR_DEV_LARGE_COMMUNITY").expect("a large community");
+    let (owner, space) = large.split_once(' ').expect("its owner and its space");
+    (owner.to_owned(), RoomId::new(space))
+}
+
 /// What a community at the limit of its size costs a phone, printed for
 /// `docs/status/wp6.md`: the first sync of a new phone, opening the app
-/// again, and each message. `python3 tests/e2e/wp2/scale.py ops --members
-/// 5000 --keep` makes such a community; then `USIR_DEV_LARGE_COMMUNITY="<its
-/// owner's localpart> <its space>" cargo test --release -p usir-community
-/// --features usir-matrix/devserver --test devserver -- --ignored
-/// --nocapture what_a_large_community_costs`.
+/// again, and each message.
 #[test]
 #[ignore = "prints figures of a community that has to be made first"]
 fn what_a_large_community_costs_a_phone() {
     usir_testkit::block_on(async {
-        let large = std::env::var("USIR_DEV_LARGE_COMMUNITY").expect("a large community");
-        let (owner, space) = large.split_once(' ').expect("its owner and its space");
-        let space = RoomId::new(space);
+        let (owner, space) = large_community();
         let world = World::new();
-        let login = world.first.login_as(owner).await.expect("log in on a new phone");
+        let login = world.first.login_as(&owner).await.expect("log in on a new phone");
         let phone = world.new_device(&world.first, login).await;
 
         let first = measured("the first sync", phone.matrix.sync_once(SYNC_TIMEOUT)).await;
@@ -2360,6 +2810,63 @@ fn what_a_large_community_costs_a_phone() {
             let sync = measured("a sync with one message", phone.matrix.sync_once(SYNC_TIMEOUT)).await;
             measured("the engine takes it", phone.takes(&sync.expect("sync"))).await;
         }
+    });
+}
+
+/// How soon the same community shows for somebody on another server, who is
+/// the first there to join it, and how soon their phone has all members. To
+/// measure it again the server has to forget the rooms (`DELETE
+/// /_synapse/admin/v2/rooms/{room_id}` with `purge`): one that still has them
+/// from before takes some seconds more for the join itself.
+#[test]
+#[ignore = "prints figures of a community that has to be made first"]
+fn how_soon_a_large_community_shows_on_another_server() {
+    usir_testkit::block_on(async {
+        let (owner, space) = large_community();
+        let world = World::new();
+        // It is full, so one of those whom the script let in makes room.
+        let leaver = world.first.login_as(&format!("{owner}x0")).await.expect("log in");
+        let leaver = world.new_device(&world.first, leaver).await;
+        leaver.matrix.sync_once(SYNC_TIMEOUT).await.expect("sync");
+        match leaver.matrix.leave(&space).await {
+            // They did so the last time.
+            Err(error) if error.kind == ErrorKind::NotFound => {}
+            left => left.expect("leave"),
+        }
+
+        let community = CommunityRef {
+            server_name: leaver.id.server_name().expect("an account").to_owned(),
+            space_id: space.clone(),
+        };
+        let phone = world.device(&world.second).await;
+        phone.step().await;
+        let joins = async {
+            let mut joins = pin!(phone.engine.join(community));
+            loop {
+                match select(joins.as_mut(), pin!(phone.step())).await {
+                    Either::Left((joined, step)) => {
+                        step.await;
+                        return joined;
+                    }
+                    Either::Right(((), _)) => {}
+                }
+            }
+        };
+        measured("joining it", joins).await.expect("join");
+        let view = phone.view(&space);
+        assert_eq!(view.state, CommunityState::Member);
+        println!("it shows as {} with {} channels", view.name, view.channels.len());
+        let members = || phone.engine.members(&space).expect("followed").len();
+        let everybody = async {
+            while members() < 1000 {
+                // The app waits as long for news.
+                let items = phone.matrix.sync_once(Duration::from_secs(30)).await;
+                phone.takes(&items.expect("sync")).await;
+            }
+        };
+        measured("until it has all members", everybody).await;
+        println!("{} members", members());
+        phone.engine.leave(&space).await.expect("leave");
     });
 }
 

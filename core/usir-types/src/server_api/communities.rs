@@ -12,7 +12,8 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-use crate::{CommunityRef, EventId, JoinMode, Timestamp, UserId};
+use crate::media::InCommunity;
+use crate::{CommunityRef, EventId, JoinMode, MediaUri, Timestamp, UserId};
 
 /// What a community shows to somebody who is not in it: what is in effect on
 /// its server.
@@ -209,23 +210,23 @@ pub struct CommunityMedia {
     pub next_cursor: Option<String>,
 }
 
-/// A file that a server keeps for a community. Deleting its message deletes
-/// it.
+/// A file that a server keeps for a community. One in a channel goes when its
+/// message is deleted, a picture with [`crate::ServerApi::release_media`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CommunityFile {
     /// The server's name for the entry.
     pub claim_id: String,
-    /// The address of the file, `mxc://`.
-    pub mxc_uri: String,
+    /// The address of the file.
+    pub uri: MediaUri,
+    /// What it is for.
+    pub used_for: InCommunity,
     /// Its size, in bytes.
     pub size: u64,
     /// Who uploaded it.
     pub user_id: UserId,
     /// When.
     pub uploaded: Timestamp,
-    /// The key of the channel it is in; `None` for the community's picture.
-    pub channel_key: Option<String>,
-    /// The message it was sent with; `None` while there is none.
+    /// The event that shows it; `None` while there is none.
     pub event_id: Option<EventId>,
 }
 

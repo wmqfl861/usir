@@ -45,6 +45,13 @@ struct Line {
 }
 
 impl Ends {
+    /// Takes in those of a backup that this phone does not have, as the
+    /// archive does.
+    pub(super) fn take_in(&mut self, theirs: Self) {
+        self.started = self.started.take().or(theirs.started);
+        self.over = self.over.take().or(theirs.over);
+    }
+
     /// Makes room for a message at `place`.
     pub(super) fn make_room(&mut self, place: u64) {
         if let Some(started) = self.started.as_mut().filter(|line| line.at >= place) {
@@ -68,12 +75,7 @@ impl Delivery {
     /// the account `by`. When the chat was over, it goes on.
     pub fn note_started(&mut self, by: &UserId, at: Timestamp) -> Step {
         let mut step = Step::default();
-        if self.state.ends.over.take().is_some() {
-            step.mutations.push(Mutation::DeleteMessage {
-                conversation: self.chat.conversation.clone(),
-                id: MessageId::new(OVER),
-            });
-        }
+        self.go_on(&mut step);
         if self.state.ends.started.is_none() {
             let at = millis(at).max(self.state.earliest);
             self.state.clock = self.state.clock.max(at);
@@ -102,6 +104,31 @@ impl Delivery {
         step
     }
 
+    /// Has the lines that came with a backup fit what this phone has of the
+    /// chat. `places` are those of the first and of the last message; the note
+    /// of the request is none of them. The chat `is_over`, or goes on.
+    pub fn fit_lines(&mut self, places: &[Timestamp], is_over: bool) -> Step {
+        let mut step = Step::default();
+        if !is_over {
+            self.go_on(&mut step);
+        }
+        for place in places {
+            self.state.ends.make_room(millis(*place));
+        }
+        self.finish(&mut step);
+        step
+    }
+
+    /// The chat is not over, whatever was said before.
+    fn go_on(&mut self, step: &mut Step) {
+        if self.state.ends.over.take().is_some() {
+            step.mutations.push(Mutation::DeleteMessage {
+                conversation: self.chat.conversation.clone(),
+                id: MessageId::new(OVER),
+            });
+        }
+    }
+
     /// The user confirmed a new identity of the peer: what this phone sends
     /// from now on goes to that one.
     pub fn note_confirmed(&mut self, now: Timestamp) -> Step {
@@ -122,7 +149,8 @@ impl Delivery {
         let Ends { started, over, .. } = &self.state.ends;
         for (id, line) in [(STARTED, started), (OVER, over)] {
             if let Some(Line { note, by, at }) = line {
-                step.mutations.push(self.line(MessageId::new(id), by, *at, *note));
+                step.mutations
+                    .push(self.line(MessageId::new(id), by, *at, note.clone()));
             }
         }
     }

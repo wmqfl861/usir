@@ -8,6 +8,7 @@ library;
 
 import 'dart:async';
 
+import 'package:clock/clock.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:usir_app/core_api/demo/demo_core.dart';
 import 'package:usir_app/core_api/generated/api/app.dart';
@@ -292,6 +293,48 @@ void main() {
     await tester.scrollUntilVisible(keyStarting('delete.owned.'), -200);
     await tapOn(tester, keyStarting('delete.owned.'));
     expect(find.byType(CommunityPage), findsOneWidget);
+  });
+
+  testWidgets('a suspended account learns what it gives up', (tester) async {
+    final core = MockUsirApp(phone: MockPhone.regular());
+    core.phone.suspend(MockPhone.suspension());
+    await _open(tester, core);
+    final notice = key('delete.suspended');
+    expect(
+      find.descendant(of: notice, matching: find.textContaining('申诉成功也恢复不了')),
+      findsOneWidget,
+    );
+
+    // Once the time to appeal is over there is nothing left to lose.
+    final past = clock.now().subtract(const Duration(days: 31));
+    core.phone.suspend(withClock(Clock.fixed(past), MockPhone.suspension));
+    await settle(tester);
+    expect(notice, findsNothing);
+    core.phone.suspend(MockPhone.suspension());
+    await settle(tester);
+    expect(notice, findsOneWidget);
+    core.phone.suspend(null);
+    await settle(tester);
+    expect(notice, findsNothing);
+
+    // It is up to the user.
+    core.phone.suspend(MockPhone.suspension());
+    await settle(tester);
+    await tapOn(tester, key('delete.go'));
+    await _giveCode(tester);
+    expect(find.byType(AccountDeletedPage), findsOneWidget);
+  });
+
+  testWidgets('a suspended account cannot hand over what it owns', (
+    tester,
+  ) async {
+    final core = demoCore(hasNews: false);
+    core.phone.suspend(MockPhone.suspension());
+    await _open(tester, core);
+    expect(find.textContaining('账号暂停的时候这两样都做不了'), findsOneWidget);
+    core.phone.suspend(null);
+    await settle(tester);
+    expect(find.text('先转让给别人，或者解散，才能注销。'), findsOneWidget);
   });
 
   testWidgets('the server knows of one that this phone does not', (

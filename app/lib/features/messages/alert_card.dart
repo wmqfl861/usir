@@ -14,7 +14,7 @@ class ChatAlertCard extends StatelessWidget {
     super.key,
     required this.chat,
     required this.alert,
-    this.readOnly = false,
+    this.loggedIn = true,
   });
 
   /// The chat.
@@ -23,8 +23,8 @@ class ChatAlertCard extends StatelessWidget {
   /// What is wrong.
   final ChatAlert alert;
 
-  /// Whether the account can only be read: then there is nothing to do.
-  final bool readOnly;
+  /// Whether this phone is logged in: otherwise there is nothing to do.
+  final bool loggedIn;
 
   @override
   Widget build(BuildContext context) => NoticeCard(
@@ -33,7 +33,7 @@ class ChatAlertCard extends StatelessWidget {
     title: alert.title(context),
     text: alert.explanation(context),
     actions: [
-      if (alert.wayOut(context) case final label? when !readOnly)
+      if (alert.wayOut(context) case final label? when loggedIn)
         UsirButton(
           key: Key('alert.${alert.name}.open'),
           label: label,

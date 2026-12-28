@@ -181,7 +181,7 @@ def test_without_email_settings_the_method_is_off() -> None:
 
 def test_an_invite_code_is_checked_at_the_start_and_used_at_registration() -> None:
     server = make_server(email=True, tunables={"auth.invite_code_required": True})
-    invite = resolve(server.auth.invites.create(max_uses=1, expires_ts=None))
+    invite = server.invite(max_uses=1, expires_ts=None)
     bad = start_body(server, ALICE, invite_code="ZZZZ-ZZZZ-ZZZZ")
     assert refused(server, "/auth/email/start", bad)[1] == "USIR_AUTH_INVITE_CODE_INVALID"
     result = server.email_login(ALICE, invite_code=invite.code)
@@ -194,7 +194,7 @@ def test_an_invite_code_is_checked_at_the_start_and_used_at_registration() -> No
 
 def test_an_invite_code_used_up_meanwhile() -> None:
     server = make_server(email=True, tunables={"auth.invite_code_required": True})
-    invite = resolve(server.auth.invites.create(max_uses=1, expires_ts=None))
+    invite = server.invite(max_uses=1, expires_ts=None)
     started = server.email_start(ALICE, invite_code=invite.code)
     server.email_login(BOB, invite_code=invite.code)
     body = {"v": 1, "session_id": started["session_id"], "code": server.mailer.code(ALICE)}

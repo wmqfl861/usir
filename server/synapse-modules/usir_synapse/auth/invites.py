@@ -83,14 +83,14 @@ class InviteCodes:
         self._db = db
         self._clock_ms = clock_ms
 
-    async def create(
-        self, *, max_uses: int | None = None, expires_ts: int | None = None
-    ) -> InviteCode:
+    def new(self, *, max_uses: int | None = None, expires_ts: int | None = None) -> InviteCode:
+        """One that nobody can use before it is stored (``add``)."""
         if max_uses is not None and max_uses < 1:
             raise ValueError("max_uses must be at least 1")
-        invite = InviteCode(new_code(), 0, max_uses, expires_ts, self._clock_ms(), False)
-        await self._db.run_db_interaction("usir_auth_invite_create", _create_txn, invite)
-        return invite
+        return InviteCode(new_code(), 0, max_uses, expires_ts, self._clock_ms(), False)
+
+    async def add(self, invite: InviteCode) -> None:
+        await self._db.run_db_interaction("usir_auth_invite_add", _add_txn, invite)
 
     async def get(self, value: Any) -> InviteCode | None:
         code = normalize(value)
@@ -103,14 +103,10 @@ class InviteCodes:
             "usir_auth_invite_list", _list_txn, after or "", limit
         )
 
-    async def revoke(self, value: Any) -> bool:
-        code = normalize(value)
-        if code is None:
-            return False
-        return bool(
-            await self._db.run_db_interaction(
-                "usir_auth_invite_revoke", _revoke_txn, code, self._clock_ms()
-            )
+    async def revoke(self, code: str) -> None:
+        """From now on nobody can use it. Doing it again changes nothing."""
+        await self._db.run_db_interaction(
+            "usir_auth_invite_revoke", _revoke_txn, code, self._clock_ms()
         )
 
     async def check(self, value: Any) -> str:
@@ -146,7 +142,7 @@ def _row(row: tuple[Any, ...]) -> InviteCode:
     )
 
 
-def _create_txn(txn: Any, invite: InviteCode) -> None:
+def _add_txn(txn: Any, invite: InviteCode) -> None:
     txn.execute(
         f"INSERT INTO usir_auth_invite_codes ({_COLUMNS}) VALUES (?, ?, ?, ?, ?, NULL)",  # noqa: S608
         (invite.code, 0, invite.max_uses, invite.expires_ts, invite.created_ts),
@@ -168,15 +164,11 @@ def _list_txn(txn: Any, after: str, limit: int) -> list[InviteCode]:
     return [_row(row) for row in txn.fetchall()]
 
 
-def _revoke_txn(txn: Any, code: str, now: int) -> bool:
+def _revoke_txn(txn: Any, code: str, now: int) -> None:
     txn.execute(
         "UPDATE usir_auth_invite_codes SET revoked_ts = ? WHERE code = ? AND revoked_ts IS NULL",
         (now, code),
     )
-    if int(txn.rowcount) == 1:
-        return True
-    txn.execute("SELECT 1 FROM usir_auth_invite_codes WHERE code = ?", (code,))
-    return txn.fetchone() is not None  # revoking twice is fine
 
 
 def _take_txn(txn: Any, code: str, now: int) -> bool:

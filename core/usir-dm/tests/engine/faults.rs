@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use usir_dm::engine::ChatState;
 use usir_types::error::codes as client_codes;
-use usir_types::matrix::{MatrixGateway, Membership};
+use usir_types::matrix::{MatrixGateway, Membership, codes as matrix_codes};
 use usir_types::{ConversationId, ErrorKind, UserId, UsirError};
 
 use crate::network::{Call, Fault};
@@ -66,30 +66,39 @@ fn the_refusal_of_the_server_is_passed_on() {
 
 #[test]
 fn a_request_goes_out_once_the_network_lets_it() {
-    let mut world = World::new();
-    let (mut alice, bob) = (world.phone("alice"), world.phone("bob"));
-    for _ in 0..3 {
-        alice.network.fault(Call::SendToDevice, down());
-    }
-    let chat = world.start(&alice, start_with(&bob.user, "Hello")).unwrap();
-    world.pass(5 * SECOND);
-    world.sync(&bob);
-    assert_eq!(bob.chats(), []);
-    world.pass(30 * SECOND);
-    world.sync(&bob);
-    assert_eq!(bob.state(&chat), Some(ChatState::Incoming));
+    // The invitation got through, and then the server of the peer went away.
+    let is_away = UsirError::new(
+        ErrorKind::Unavailable,
+        matrix_codes::OTHER_SERVER_UNREACHABLE,
+        "their server does not answer",
+    );
+    for error in [UsirError::network("down"), is_away] {
+        let mut world = World::new();
+        let (mut alice, bob) = (world.phone("alice"), world.phone("bob"));
+        let fail = |phone: &Phone| phone.network.fault(Call::SendToDevice, Fault::Refused(error.clone()));
+        for _ in 0..3 {
+            fail(&alice);
+        }
+        let chat = world.start(&alice, start_with(&bob.user, "Hello")).unwrap();
+        world.pass(5 * SECOND);
+        world.sync(&bob);
+        assert_eq!(bob.chats(), []);
+        world.pass(30 * SECOND);
+        world.sync(&bob);
+        assert_eq!(bob.state(&chat), Some(ChatState::Incoming));
 
-    // The same when the app ends in between, and as soon as the network is
-    // back.
-    world.delete(&alice, &chat).unwrap();
-    alice.network.fault(Call::SendToDevice, down());
-    let chat = world.start(&alice, start(&bob.user)).unwrap();
-    world.set_online(&alice, false);
-    world.restart(&mut alice);
-    world.pass(HOUR);
-    world.set_online(&alice, true);
-    world.sync(&bob);
-    assert_eq!(bob.state(&chat), Some(ChatState::Incoming));
+        // The same when the app ends in between, and as soon as the network
+        // is back.
+        world.delete(&alice, &chat).unwrap();
+        fail(&alice);
+        let chat = world.start(&alice, start(&bob.user)).unwrap();
+        world.set_online(&alice, false);
+        world.restart(&mut alice);
+        world.pass(HOUR);
+        world.set_online(&alice, true);
+        world.sync(&bob);
+        assert_eq!(bob.state(&chat), Some(ChatState::Incoming));
+    }
 }
 
 #[test]

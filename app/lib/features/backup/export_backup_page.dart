@@ -5,7 +5,9 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core_api/generated/api/app.dart';
 import '../../core_api/generated/api/backup.dart';
+import '../../core_api/generated/api/error.dart';
 import '../../core_api/generated/api/security.dart';
+import '../../core_api/session.dart';
 import '../../design/design.dart';
 import '../../shell/app_lock.dart';
 import '../../shell/core_scope.dart';
@@ -29,7 +31,7 @@ class ExportBackupPage extends StatefulWidget {
   /// Everything of the account on this phone.
   const ExportBackupPage({super.key}) : archive = null;
 
-  /// The messages of [archive], once more.
+  /// What is in [archive], once more.
   const ExportBackupPage.again({
     super.key,
     required ReadOnlyArchive this.archive,
@@ -53,6 +55,9 @@ class _ExportBackupPageState extends State<ExportBackupPage> {
 
   /// What is in it.
   TransferReport? _report;
+
+  /// Whether the pictures, voice messages and files go into it.
+  bool _withFiles = true;
 
   /// Whether the user has it now.
   bool _isKept = false;
@@ -78,7 +83,7 @@ class _ExportBackupPageState extends State<ExportBackupPage> {
     super.dispose();
   }
 
-  Future<void> _go(String password) async {
+  Future<void> _go(String password, {bool withFiles = true}) async {
     final backup = CoreScope.of(context).backup();
     final archive = widget.archive;
     // Whoever holds a file of the account and its password has the account.
@@ -89,13 +94,22 @@ class _ExportBackupPageState extends State<ExportBackupPage> {
       );
       if (!isOwner || !mounted) return;
     }
+    _withFiles = withFiles;
     await _export.run(() async {
       final path = await _system.newFile();
       var isWritten = false;
       try {
         final task = await (archive == null
-            ? backup.exportBackup(path: path, password: password)
-            : archive.exportAgain(path: path, password: password));
+            ? backup.exportBackup(
+                path: path,
+                password: password,
+                withFiles: withFiles,
+              )
+            : archive.exportAgain(
+                path: path,
+                password: password,
+                withFiles: withFiles,
+              ));
         final report = await _export.follow(
           task.wait(),
           progress: task.progress(),
@@ -148,26 +162,43 @@ class _ExportBackupPageState extends State<ExportBackupPage> {
     if (leaves && mounted) closePageOf<void>(context);
   }
 
+  /// Whether a file of the account gets its keys, asked again whenever the
+  /// security of the account changes. Null when the core library cannot tell.
+  static Stream<bool?> _hasKeys(UsirApp core) {
+    final backup = core.backup();
+    return core.security().securityState().asyncMap((_) async {
+      try {
+        return await backup.backupHasKeys();
+      } on UsirError {
+        return null;
+      }
+    });
+  }
+
   @override
   Widget build(BuildContext context) => CoreValue(
     stream: (core) => core.sessionState(),
     builder: (context, session) => CoreValue(
       stream: (core) => core.security().securityState(),
-      builder: (context, security) => ListenableBuilder(
-        listenable: Listenable.merge([_export, _keep, _password]),
-        builder: (context, _) {
-          if (_export.running) {
-            return TransferPage.ofTask(
-              _export,
-              heading: BackupLocalizations.of(context).backupExporting,
-            );
-          }
-          return switch ((_path, _report)) {
-            (_, final report?) when _isKept => _saved(context, report),
-            (final path?, _) => _written(context, path),
-            _ => _form(context, session, security),
-          };
-        },
+      builder: (context, security) => CoreValue(
+        arguments: [session?.phase, session?.reason],
+        stream: _hasKeys,
+        builder: (context, hasKeys) => ListenableBuilder(
+          listenable: Listenable.merge([_export, _keep, _password]),
+          builder: (context, _) {
+            if (_export.running) {
+              return TransferPage.ofTask(
+                _export,
+                heading: BackupLocalizations.of(context).backupExporting,
+              );
+            }
+            return switch ((_path, _report)) {
+              (_, final report?) when _isKept => _saved(context, report),
+              (final path?, _) => _written(context, path),
+              _ => _form(context, session, security, hasKeys ?? true),
+            };
+          },
+        ),
       ),
     ),
   );
@@ -176,6 +207,7 @@ class _ExportBackupPageState extends State<ExportBackupPage> {
     BuildContext context,
     SessionState? session,
     SecurityState? security,
+    bool accountHasKeys,
   ) {
     final texts = BackupLocalizations.of(context);
     final isAgain = widget.archive != null;
@@ -200,8 +232,7 @@ class _ExportBackupPageState extends State<ExportBackupPage> {
         ],
       );
     }
-    final onlyRead = isAgain ? null : _whyOnlyRead(texts, session, security);
-    final hasKeys = !isAgain && onlyRead == null;
+    final hasKeys = !isAgain && accountHasKeys;
     final isKey = security?.keyIdentity ?? false;
     final password = _password!;
     final value = password.value;
@@ -224,12 +255,35 @@ class _ExportBackupPageState extends State<ExportBackupPage> {
           // The page has been away for as long as the task ran, and the user
           // sees its top first.
           if (_export.error case final error?)
-            ErrorNotice(error: error, text: backupErrorText(context, error)),
-          if (onlyRead != null)
+            if (error.code == BackupErrorCodes.filesDoNotFit)
+              NoticeCard(
+                tone: Tone.danger,
+                title: texts.backupNoSpace,
+                text: [
+                  texts.backupNoSpaceText,
+                  // What is only read goes to no other phone.
+                  if (!isAgain) texts.backupNoSpaceMove,
+                ].join('\n\n'),
+                announce: true,
+                actions: [
+                  UsirButton(
+                    key: const Key('export.withoutFiles'),
+                    label: texts.backupWithoutFiles,
+                    rank: ButtonRank.plain,
+                    expand: false,
+                    onPressed: value == null
+                        ? null
+                        : () => _go(value, withFiles: false),
+                  ),
+                ],
+              )
+            else
+              ErrorNotice(error: error, text: backupErrorText(context, error)),
+          if (!isAgain && !hasKeys)
             NoticeCard(
               tone: Tone.warning,
               title: texts.backupOnlyRead,
-              text: onlyRead,
+              text: _whyOnlyRead(texts, session, security),
             ),
           NewPasswordFields(password: password),
           NoticeCard(
@@ -254,35 +308,19 @@ class _ExportBackupPageState extends State<ExportBackupPage> {
     );
   }
 
-  /// Why the file of the account gets no keys, so that it can only be read
-  /// later on; null when it gets them, and while nobody knows.
-  static String? _whyOnlyRead(
+  /// Why the file of the account gets no keys.
+  static String _whyOnlyRead(
     BackupLocalizations texts,
     SessionState? session,
     SecurityState? security,
   ) {
-    if (security == null) return null;
-    final reason = session?.reason;
-    // A suspended account is still logged in.
-    final isOver =
-        session?.phase == SessionPhase.readOnly &&
-        reason != SessionReason.accountSuspended;
-    if (!security.keyIdentity) {
-      // Its keys go with the login.
-      if (isOver) return texts.backupOnlyReadLoggedOut;
-      return security.encryption == EncryptionState.notHeld
-          ? texts.backupOnlyReadNotHeld
-          : null;
+    if (security?.keyIdentity ?? false) return texts.backupOnlyReadNoKey;
+    if (session != null && !session.isLoggedIn) {
+      return texts.backupOnlyReadLoggedOut;
     }
-    // The key leaves this phone when the user ends the login here. However
-    // else that ends, it stays: this may be the only phone that has it.
-    final isGone =
-        isOver &&
-        (reason == SessionReason.loggedOut ||
-            reason == SessionReason.accountDeleted);
-    return isGone || security.alerts.contains(SecurityAlert.keyUnreadable)
-        ? texts.backupOnlyReadNoKey
-        : null;
+    return security?.encryption == EncryptionState.settingUp
+        ? texts.backupOnlyReadNotReady
+        : texts.backupOnlyReadNotHeld;
   }
 
   /// The file is there, and goes with this page unless the user saves it.
@@ -323,7 +361,11 @@ class _ExportBackupPageState extends State<ExportBackupPage> {
     final texts = BackupLocalizations.of(context);
     return StepPage(
       heading: texts.backupSaved,
-      intro: texts.backupSavedCount(report.messages, report.conversations),
+      intro: texts.backupSavedCount(
+        report.messages,
+        report.conversations,
+        report.files,
+      ),
       actions: [
         UsirButton(
           key: const Key('export.done'),
@@ -337,6 +379,8 @@ class _ExportBackupPageState extends State<ExportBackupPage> {
             tone: Tone.warning,
             text: texts.backupSavedLeftOut(report.leftOut),
           ),
+        if (!_withFiles)
+          NoticeCard(tone: Tone.warning, text: texts.backupSavedWithoutFiles),
         Section(
           children: [
             SectionRow(

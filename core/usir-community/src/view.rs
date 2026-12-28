@@ -87,6 +87,10 @@ pub struct SpaceMember {
     /// leave right after a knock is a turned-down application.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub previous: Option<Membership>,
+    /// How somebody who is banned was out before that, as this device saw it:
+    /// it is so again once the ban is lifted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before_ban: Option<Box<SpaceMember>>,
     /// The leave says that a server undid the join, and why.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub undone: Option<JoinUndone>,
@@ -97,6 +101,34 @@ pub struct SpaceMember {
     /// ended. The community's server can: see [`SpaceState::explain`].
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub unexplained: bool,
+}
+
+impl SpaceMember {
+    /// Whether they are out, banned or not.
+    fn is_out(&self) -> bool {
+        matches!(self.membership, Membership::Leave | Membership::Ban)
+    }
+
+    /// How they were out before the ban, if this is one that finds them so or
+    /// that comes once more.
+    fn out_before(&self) -> Option<Box<Self>> {
+        match self.membership {
+            Membership::Ban => self.before_ban.clone(),
+            _ => Some(Box::new(self.clone())),
+        }
+    }
+
+    /// How somebody who is out stands without the ban: as before it, or put
+    /// out by it.
+    fn without_ban(&self) -> Self {
+        match &self.before_ban {
+            Some(before) => Self::clone(before),
+            None => Self {
+                membership: Membership::Leave,
+                ..self.clone()
+            },
+        }
+    }
 }
 
 /// What a server says has become of a community that an account is out of.
@@ -147,6 +179,12 @@ pub struct SpaceState {
     /// of the space proves it ([`Self::created`]). `None` until this device
     /// has read the space, which it can once the account is in.
     pub service: Option<UserId>,
+    /// The account that created the space by the word of the servers that
+    /// passed on an invitation or an application ([`Self::show`]): only to
+    /// tell what the operator of the community's server does to somebody who
+    /// is not in. Everything else goes by [`Self::service`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub creator: Option<UserId>,
     /// The name, the picture, the description and the settings are what came
     /// with an invitation or an application ([`Self::show`]), not what the
     /// space says.
@@ -189,6 +227,12 @@ impl StateEntry {
         })
     }
 
+    /// Whether this member event only lifts a ban.
+    fn lifts_ban(&self) -> bool {
+        let before = self.replaced.as_ref().and_then(membership);
+        before == Some(Membership::Ban) && membership(&self.content) == Some(Membership::Leave)
+    }
+
     /// Whether this member event is a join of somebody who was not in the
     /// room before it.
     pub fn enters(&self) -> bool {
@@ -206,6 +250,19 @@ impl SpaceState {
             space.apply(&entry);
         }
         space
+    }
+
+    /// [`Self::apply`]. Whether `entry` can have changed anything: a member
+    /// event that this device has already does not.
+    pub(crate) fn take_in(&mut self, entry: &StateEntry) -> bool {
+        if entry.event_type != "m.room.member" {
+            self.apply(entry);
+            return true;
+        }
+        let user = UserId::new(entry.state_key.as_str());
+        let before = self.members.get(&user).cloned();
+        self.apply(entry);
+        self.members.get(&user) != before.as_ref()
     }
 
     /// Takes in one state event of the space, the newest for its type and
@@ -228,15 +285,19 @@ impl SpaceState {
                     self.seen_encrypted |= m == Membership::Knock;
                     let user = UserId::new(entry.state_key.clone());
                     let old = self.members.get(&user);
-                    // The same membership read again keeps what came before.
-                    let previous = match old {
-                        Some(old) if old.membership == m => old.previous,
-                        old => old.map(|old| old.membership),
-                    };
-                    // Who goes, or is taken out, leaves the nickname and the
-                    // picture out of the event: those from before stay.
                     let out = matches!(m, Membership::Leave | Membership::Ban);
                     let before = entry.replaced.as_ref().filter(|_| out);
+                    // Since this device heard of them last they can have been
+                    // in or waited to be.
+                    let missed = before.and_then(membership);
+                    let missed = missed.filter(|before| !matches!(before, Membership::Leave | Membership::Ban));
+                    // The same membership read again keeps what came before.
+                    let previous = missed.or_else(|| match old {
+                        Some(old) if old.membership == m => old.previous,
+                        old => old.map(|old| old.membership),
+                    });
+                    // Who goes, or is taken out, leaves the nickname and the
+                    // picture out of the event: those from before stay.
                     let old_shown = old.filter(|_| out);
                     let shown = |key: &str, old: Option<&String>| {
                         let given = [Some(c), before].into_iter().flatten().find_map(|c| c.get(key));
@@ -247,9 +308,15 @@ impl SpaceState {
                     let was_in = old.filter(|old| m == Membership::Join && old.membership == m && !old.assumed);
                     // They can have been out since, which no sync said.
                     let was_in = was_in.filter(|_| !entry.enters());
-                    self.members.insert(
-                        user,
-                        SpaceMember {
+                    let was_out = old.filter(|old| old.is_out() && !old.unexplained);
+                    let member = match was_out.filter(|_| entry.lifts_ban()) {
+                        // Whoever lifts a ban puts nobody out.
+                        Some(old) => SpaceMember {
+                            display_name,
+                            avatar,
+                            ..old.without_ban()
+                        },
+                        None => SpaceMember {
                             membership: m,
                             display_name,
                             avatar,
@@ -260,11 +327,15 @@ impl SpaceState {
                             assumed: false,
                             reason: c.get("reason").and_then(Value::as_str).map(ToOwned::to_owned),
                             previous,
+                            before_ban: was_out
+                                .filter(|_| m == Membership::Ban)
+                                .and_then(SpaceMember::out_before),
                             undone: events::parse_join_undone(c).filter(|_| m == Membership::Leave),
                             gone: false,
                             unexplained: false,
                         },
-                    );
+                    };
+                    self.members.insert(user, member);
                 }
             }
             events::SETTINGS => {
@@ -294,9 +365,10 @@ impl SpaceState {
     /// said why: whatever happened, it did while this device was off. A
     /// server deletes the space of a community days after the community was
     /// dissolved, and for no other reason unless its operator does so by
-    /// hand, so the community counts as dissolved. Until a server knows
-    /// better ([`Self::explain`]), or the account is in the space again, or
-    /// waits outside it.
+    /// hand, so the community counts as dissolved. One that went back to a
+    /// backup can miss it as well, but then the account gets back into the
+    /// space first. Until a server knows better ([`Self::explain`]), or the
+    /// account is in the space again, or waits outside it.
     pub fn gone(&mut self, user: &UserId) {
         self.lose(user, true);
     }
@@ -311,7 +383,7 @@ impl SpaceState {
         let Some(member) = self.members.get_mut(user) else {
             return;
         };
-        if matches!(member.membership, Membership::Leave | Membership::Ban) {
+        if member.is_out() {
             return;
         }
         *member = SpaceMember {
@@ -325,6 +397,7 @@ impl SpaceState {
             assumed: false,
             reason: None,
             previous: Some(member.membership),
+            before_ban: None,
             undone: None,
             gone,
             unexplained: gone || member.membership == Membership::Join,
@@ -357,11 +430,12 @@ impl SpaceState {
     }
 
     /// Takes in what came with an invitation to the space or an application:
-    /// some of its state, which nobody signed. The servers that passed it on
-    /// may have made it up, so it is only to show until the account is in
-    /// ([`Self::enter`]).
-    pub fn show(&mut self, came_along: impl IntoIterator<Item = StateEntry>) {
+    /// some of its state, and who created it, which nobody signed. The
+    /// servers that passed it on may have made it up, so it is only to show
+    /// until the account is in ([`Self::enter`]).
+    pub fn show(&mut self, creator: UserId, came_along: impl IntoIterator<Item = StateEntry>) {
         let shown = Self::from_entries(came_along);
+        self.creator = Some(creator);
         self.name = shown.name;
         self.avatar = shown.avatar;
         self.description = shown.description;
@@ -389,7 +463,9 @@ impl SpaceState {
     /// knows for good stays, whatever the server shows now: who created the
     /// space, and that the community is encrypted. So does since when the
     /// members are in: the state has only the last event of each, which may
-    /// be about another name.
+    /// be about another name. And so do the members whom `new` does not name:
+    /// a device does not have all of them at once, and a server can keep quiet
+    /// about one who gets the room keys.
     pub fn replace(&mut self, new: Self) {
         let old = std::mem::replace(self, new);
         for (user, member) in &mut self.members {
@@ -401,6 +477,9 @@ impl SpaceState {
         }
         self.service = self.service.take().or(old.service.clone());
         self.seen_encrypted |= old.encrypted();
+        for (user, member) in old.members {
+            self.members.entry(user).or_insert(member);
+        }
     }
 
     /// Whether the status lists `room` as a channel.
@@ -470,17 +549,20 @@ impl SpaceState {
         }
     }
 
+    /// Whether `account` is the service account, through which the operator
+    /// of the community's server acts. `None` if this device cannot tell.
+    fn is_service(&self, account: &UserId) -> Option<bool> {
+        let service = self.service.as_ref().or(self.creator.as_ref())?;
+        Some(service == account)
+    }
+
     /// Whether a membership change of `user` was made by the server's
-    /// operator: neither the member, nor the owner or an admin, nor the
-    /// reconciler on behalf of one of them (`org.usir.cause`).
+    /// operator: by the service account, and not on behalf of the owner or
+    /// an admin (`org.usir.cause`). Who the admins are says nothing about
+    /// it: somebody who is not in does not know them, or not any more.
     pub fn by_operator(&self, user: &UserId) -> bool {
-        let Some(member) = self.members.get(user) else {
-            return false;
-        };
-        if &member.sender == user || member.cause.is_some() {
-            return false;
-        }
-        self.role_of(&member.sender) == Role::Member
+        let member = self.members.get(user).filter(|member| member.cause.is_none());
+        member.is_some_and(|member| self.is_service(&member.sender) == Some(true))
     }
 
     /// Why a server undid the last join of `user`, if one did: the
@@ -489,7 +571,8 @@ impl SpaceState {
     /// member themselves.
     pub fn join_undone(&self, user: &UserId) -> Option<JoinUndone> {
         let member = self.members.get(user)?;
-        let by_a_server = &member.sender == user || self.role_of(&member.sender) == Role::Member;
+        let is_nobody = || self.role_of(&member.sender) == Role::Member;
+        let by_a_server = &member.sender == user || self.is_service(&member.sender).unwrap_or_else(is_nobody);
         member.undone.filter(|_| by_a_server)
     }
 }
@@ -641,6 +724,22 @@ pub enum CommunityState {
     },
 }
 
+impl CommunityState {
+    /// The account is not in the community, and waits for nothing there.
+    pub fn is_out(&self) -> bool {
+        match self {
+            Self::Member | Self::Invited | Self::Applied => false,
+            Self::Rejected
+            | Self::Left
+            | Self::JoinUndone { .. }
+            | Self::Removed { .. }
+            | Self::Banned { .. }
+            | Self::Blocked { .. }
+            | Self::Dissolved { .. } => true,
+        }
+    }
+}
+
 /// What else the view says about the community.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "kind")]
@@ -686,6 +785,14 @@ pub enum Hint {
     /// encryption keys. It gets no keys of the channels
     /// (`KeyRuleAlert::CreatorDevice`). Shown until the engine starts anew.
     ServiceDevice,
+    /// Somebody has been in an encrypted channel for a while without being
+    /// in the community (`KeyRuleAlert::OutsideCommunity`): the member list
+    /// does not have them, and they get no keys. Shown until they are out of
+    /// the channel or in the community.
+    Outsiders {
+        /// Who. Empty for ordinary members, who see no account IDs.
+        user_ids: Vec<UserId>,
+    },
 }
 
 /// Who invited the user to a community.
@@ -731,6 +838,9 @@ pub struct CommunityView {
     /// there as in their global profile, and until this device knows.
     /// [`compute`] leaves it out.
     pub nickname: Option<String>,
+    /// The picture the user set for this community, an `mxc://` URI; as
+    /// `nickname`.
+    pub own_avatar: Option<String>,
     /// How people join; `None` until the settings are known.
     pub join_mode: Option<JoinMode>,
     /// The other settings; `None` until they are known.
@@ -991,6 +1101,7 @@ pub fn compute(
         dissolves: space.frozen.filter(|_| is_member),
         role,
         nickname: None,
+        own_avatar: None,
         join_mode: space.settings.as_ref().map(|s| s.join_mode),
         settings: space.settings.as_ref().map(|s| SettingsView {
             retention_days: s.retention_days,
@@ -1183,7 +1294,9 @@ pub struct Application {
     /// The nickname the applicant knocked with.
     pub display_name: Option<String>,
     /// The answer to the join question, sent with the knock: not
-    /// encrypted, the reviewers and the servers involved see it.
+    /// encrypted. The devices of all members and the servers involved get
+    /// it, until the community's server erases it once the application is
+    /// over.
     pub answer: Option<String>,
     /// When the applicant knocked.
     pub since: Option<Timestamp>,
@@ -1488,6 +1601,16 @@ mod tests {
         assert_eq!(since(&space), Some(90));
     }
 
+    /// Neither a device nor a server always names everybody.
+    #[test]
+    fn whoever_is_not_named_stays() {
+        let users = ["bob", "eve"].map(user);
+        let mut space = SpaceState::from_entries(users.iter().map(|user| member(user, user, "join")));
+        space.replace(SpaceState::from_entries([member(&users[0], &users[0], "leave")]));
+        let now = users.map(|user| space.membership_of(&user));
+        assert_eq!(now, [Some(Membership::Leave), Some(Membership::Join)]);
+    }
+
     /// Whatever the server shows of the space later, and when it is read anew.
     #[test]
     fn what_the_space_was_created_as_holds_for_good() {
@@ -1752,6 +1875,147 @@ mod tests {
         assert_eq!(community_state(&space_of(&w), &alice), CommunityState::Left);
     }
 
+    /// Whoever lifts a ban puts nobody out: a member is out by the ban, and
+    /// who was out before is so as before.
+    #[test]
+    fn whose_ban_is_lifted_is_out_as_before() {
+        let w = world("approval", true);
+        let (alice, admin, service) = (&w.alice, &w.admin, &w.service);
+        let removed = |by_operator| CommunityState::Removed { by_operator };
+        let cases = [
+            (
+                vec![(alice, "join"), (admin, "ban"), (service, "leave")],
+                removed(false),
+                2,
+            ),
+            (
+                vec![(alice, "join"), (service, "ban"), (admin, "leave")],
+                removed(true),
+                2,
+            ),
+            (
+                vec![(alice, "knock"), (admin, "ban"), (admin, "leave")],
+                CommunityState::Rejected,
+                2,
+            ),
+            (
+                vec![(admin, "invite"), (admin, "ban"), (admin, "leave")],
+                CommunityState::Left,
+                2,
+            ),
+            (
+                vec![(alice, "join"), (alice, "leave"), (admin, "ban"), (service, "leave")],
+                CommunityState::Left,
+                2,
+            ),
+            (
+                vec![(alice, "join"), (service, "leave"), (admin, "ban"), (admin, "leave")],
+                removed(true),
+                2,
+            ),
+            (
+                vec![(alice, "knock"), (admin, "leave"), (service, "ban"), (admin, "leave")],
+                CommunityState::Rejected,
+                2,
+            ),
+        ];
+        for (events, state, out) in cases {
+            // The device can have missed the ban of somebody who was out.
+            let misses = if events.len() > 3 {
+                vec![None, Some(2)]
+            } else {
+                vec![None]
+            };
+            for missed in misses {
+                let mut space = SpaceState {
+                    service: Some(service.clone()),
+                    ..SpaceState::default()
+                };
+                let mut replaced = None;
+                for (n, (sender, membership)) in (1..).zip(&events) {
+                    let content = json!({ "membership": membership, "reason": format!("第 {n} 次") });
+                    let entry = StateEntry {
+                        ts: Some(Timestamp::from_millis(n * 1_000)),
+                        replaced: replaced.replace(content.clone()),
+                        ..entry("m.room.member", alice.as_str(), sender, content)
+                    };
+                    if missed == usize::try_from(n - 1).ok() {
+                        continue;
+                    }
+                    space.apply(&entry);
+                    let once = space.clone();
+                    space.apply(&entry);
+                    assert_eq!(space, once, "{events:?}: the same event again");
+                }
+                assert_eq!(community_state(&space, alice), state, "{events:?}, missed {missed:?}");
+                let own = &space.members[alice];
+                assert_eq!(own.since, Some(Timestamp::from_millis(out * 1_000)), "{events:?}");
+                assert_eq!(own.reason, Some(format!("第 {out} 次")), "{events:?}");
+            }
+        }
+    }
+
+    /// A device can hear of the end of a ban alone. Then the member is out by
+    /// that, and what they were before says how.
+    #[test]
+    fn a_ban_of_which_only_the_end_is_heard_put_the_member_out() {
+        let w = world("approval", true);
+        let (alice, admin) = (&w.alice, &w.admin);
+        let removed = CommunityState::Removed { by_operator: false };
+        for (sender, before, state) in [
+            (alice, "join", removed),
+            (alice, "knock", CommunityState::Rejected),
+            (admin, "invite", CommunityState::Left),
+        ] {
+            for is_known_to_be_out in [false, true] {
+                let mut space = SpaceState {
+                    service: Some(w.service.clone()),
+                    ..SpaceState::default()
+                };
+                let content = json!({ "membership": before });
+                space.apply(&entry("m.room.member", alice.as_str(), sender, content));
+                if is_known_to_be_out {
+                    space.gone(alice);
+                }
+                let content = json!({ "membership": "leave", "reason": "算了" });
+                space.apply(&StateEntry {
+                    replaced: Some(json!({ "membership": "ban" })),
+                    ..entry("m.room.member", alice.as_str(), admin, content)
+                });
+                assert_eq!(community_state(&space, alice), state, "{before}, {is_known_to_be_out}");
+                assert_eq!(space.members[alice].reason.as_deref(), Some("算了"));
+                assert!(!space.is_unexplained(alice));
+            }
+        }
+    }
+
+    /// A device can hear of the end of an invitation or an application alone,
+    /// which both came and went while it was off.
+    #[test]
+    fn what_ended_is_shown_also_to_who_did_not_hear_of_it() {
+        let w = world("approval", true);
+        let (alice, admin, service) = (&w.alice, &w.admin, &w.service);
+        for (missed, state) in [("invite", CommunityState::Left), ("knock", CommunityState::Rejected)] {
+            let mut space = SpaceState {
+                service: Some(service.clone()),
+                ..SpaceState::default()
+            };
+            let events = [
+                (alice, "join", None),
+                (service, "leave", Some("join")),
+                (admin, "leave", Some(missed)),
+            ];
+            for (sender, membership, replaced) in events {
+                let content = json!({ "membership": membership });
+                space.apply(&StateEntry {
+                    replaced: replaced.map(|before| json!({ "membership": before })),
+                    ..entry("m.room.member", alice.as_str(), sender, content)
+                });
+            }
+            assert_eq!(community_state(&space, alice), state, "{missed}");
+        }
+    }
+
     #[test]
     fn a_join_that_a_server_undid_says_why() {
         let mut w = world("open", true);
@@ -1807,6 +2071,11 @@ mod tests {
             community_state(&space_of(&w), &admin),
             CommunityState::JoinUndone { max: Some(200), .. }
         ));
+        // It can be undone before this device reads the space, which says
+        // who the service account is.
+        let mut unread = SpaceState::default();
+        unread.apply(&undone(&service, "leave", "members", 5000));
+        assert_eq!(community_state(&unread, &alice), full);
         // The end of the community comes before how it was left.
         w.entries.push(undone(&service, "leave", "members", 5000));
         w.entries.push(entry(

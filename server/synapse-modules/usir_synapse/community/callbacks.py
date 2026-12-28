@@ -8,12 +8,12 @@
   records the room of a channel or space while the service account creates it, so that a
   restart in the middle of a creation finds the room again.
 - ``on_new_event`` wakes the reconciler when a room of a local community changed, by the
-  event itself or by a merge that came with it (``merges``), passes
-  the member events of local spaces to ``applications``, which tells refused applicants,
-  and those of spaces here and elsewhere to ``joins``, which undoes joins beyond a limit
-  that layer 1 did not get to see. It also tells ``crossings`` about joins, and has the
-  devices of a member from another server asked for anew (``common.devices``). Synapse
-  calls it for every event once stored, local or not.
+  event itself or by a merge that came with it (``merges``), passes the member events of
+  local spaces to ``applications``, which tells refused applicants, and those of spaces
+  here and elsewhere to ``joins``, which undoes joins beyond a limit that layer 1 did not
+  get to see, and to ``knocks``, which erases what applicants answered. It also tells
+  ``crossings`` about joins, and has the devices of a member from another server asked for
+  anew (``common.devices``). Synapse calls it for every event once stored, local or not.
 """
 
 from __future__ import annotations
@@ -29,6 +29,7 @@ from usir_synapse.community import events as ev
 from usir_synapse.community import plan, rules
 from usir_synapse.community.applications import ApplicationNotices
 from usir_synapse.community.joins import JoinLimits
+from usir_synapse.community.knocks import Knocks
 from usir_synapse.community.matrix import plain
 from usir_synapse.community.reconciler import Reconciler, Scope
 from usir_synapse.community.rules import Limits, Rejection, Writer
@@ -72,6 +73,7 @@ class Callbacks:
         reconciler: Reconciler,
         store: Store,
         applications: ApplicationNotices,
+        knocks: Knocks,
         joins: JoinLimits,
         *,
         service_user_id: str,
@@ -90,6 +92,7 @@ class Callbacks:
         ``joined(room_id, user_id)``: a join of a room of a local community is here."""
         self._reconciler = reconciler
         self._applications = applications
+        self._knocks = knocks
         self._joins = joins
         self._store = store
         self._service = service_user_id
@@ -139,7 +142,7 @@ class Callbacks:
             if not self._check_other_servers():
                 return
             create = state.get((CREATE, ""))
-            if create is None or not _created_by_a_service(create, self._service):
+            if create is None or not _by_a_service(create, self._service):
                 return
             server_name, limits = ev.user_server(create.sender), _NO_LIMITS
 
@@ -234,12 +237,16 @@ class Callbacks:
                 await self._reconciler.follow_merge(space_id, event)
             except Exception as e:  # the next pass looks at the space all the same
                 logger.warning("cannot tell what a merge changed: %s", type(e).__name__)
+        if event.type == plan.REDACTION and _by_a_service(event, self._service):
+            await self._knocks.redacted(event)
         if event.type not in _WATCHED or not event.is_state():
             return
         if event.type == plan.MEMBER and space_id in (None, event.room_id):
             self._joins.member_event(event, here=space_id is not None)
             await self._meet(event, here=space_id is not None)
         if space_id is None:
+            if event.type == plan.MEMBER:
+                await self._knocks.moved_elsewhere(event)
             return
         made_here = False
         if event.type == plan.MEMBER and event.content.get("membership") == "join":
@@ -248,6 +255,7 @@ class Callbacks:
             made_here = self._reconciler.made_join(event.room_id, user_id)
         if event.type == plan.MEMBER and event.room_id == space_id:
             self._applications.member_event(event)
+            await self._knocks.came(event)
         if made_here or (event.sender == self._service and event.type not in ev.DESIRED_TYPES):
             return  # the reconciler's own work
         if event.type == plan.MEMBER:
@@ -273,10 +281,9 @@ class Callbacks:
             )
 
 
-def _created_by_a_service(create: Any, service_user_id: str) -> bool:
-    """Whether a room was created by the service account of its creator's server.
+def _by_a_service(event: Any, service_user_id: str) -> bool:
+    """Whether an event is from the service account of its sender's server.
 
     Every U社 server names its service account alike (``service_localpart``)."""
     localpart = service_user_id[1:].split(":", 1)[0]
-    sender = str(create.sender)
-    return sender.startswith(f"@{localpart}:")
+    return str(event.sender).startswith(f"@{localpart}:")

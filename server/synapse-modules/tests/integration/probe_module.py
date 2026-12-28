@@ -251,7 +251,7 @@ class ProbeModule:
             updates.trusted_release_keys = lambda: tuple(config["release_keys"])
         if "write_letters_every_ms" in config:
             letters.TICK_MS = config["write_letters_every_ms"]
-            letters.EVERY_MS = 0
+            letters.EVERY_MS = letters.URGENT_EVERY_MS = 0
         if "forget_visits_every_ms" in config:
             visits.EVERY_MS = config["forget_visits_every_ms"]
         return config

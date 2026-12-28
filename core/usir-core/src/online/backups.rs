@@ -12,7 +12,7 @@ use serde_json::Value as Json;
 use tokio::sync::watch;
 use usir_security::backup::body::Front;
 use usir_security::backup::export::{Export, Exported};
-use usir_security::backup::origin::Origin;
+use usir_security::backup::origin::{Origin, has_keys};
 use usir_security::password::Password;
 use usir_security::provider::kept_front;
 use usir_store::SqlArchive;
@@ -26,10 +26,12 @@ use crate::backup_files::{self, Progress};
 /// What a backup of the account on this phone is made of. The keys in it are
 /// those that there were when it was asked for.
 pub struct ForBackup {
-    front: Front,
+    pub(super) front: Front,
     /// `None` when nobody is logged in: they went with the login.
     room_keys: Option<BoxStream<'static, Json>>,
     archive: Arc<SqlArchive>,
+    /// Whether the files of the messages go along.
+    with_files: bool,
     account: watch::Receiver<State>,
 }
 
@@ -52,6 +54,7 @@ impl Online {
                     front: kept_front(&user_id, &*secrets, &*archive, self.clock.now()).await?,
                     room_keys: None,
                     archive,
+                    with_files: true,
                     account,
                 })
             }
@@ -68,12 +71,31 @@ impl Online {
                         front: identity.backup_front(&user_id).await?,
                         room_keys: Some(login.device.crypto.export_room_keys().await?),
                         archive,
+                        with_files: true,
                         account,
                     })
                 })
                 .await
             }
         }
+    }
+
+    /// Whether a backup of the account on this phone holds the keys that make
+    /// it more than something to read ([`has_keys`]), as things are now. Asks
+    /// no server. Fails as [`Self::for_backup`].
+    pub async fn backup_has_keys(&self) -> Result<bool> {
+        let front = match self.present().await? {
+            Present::Nothing => return Err(UsirError::no_session()),
+            Present::Kept(Kept { user_id, archive }) if self.account.state().login.is_none() => {
+                let secrets = self.account.secrets();
+                kept_front(&user_id, &*secrets, &*archive, self.clock.now()).await?
+            }
+            Present::Kept(_) | Present::AtWork(_) => {
+                self.with(|modules| async move { modules.identity.backup_front(&modules.user_id).await })
+                    .await?
+            }
+        };
+        Ok(has_keys(&front))
     }
 
     /// Who wrote the backup that begins with `front`, as this phone can tell
@@ -90,6 +112,16 @@ impl Online {
 }
 
 impl ForBackup {
+    /// Leaves out the pictures, voice messages and files, for a phone that has
+    /// no space for them all once more.
+    #[must_use]
+    pub fn without_files(self) -> Self {
+        Self {
+            with_files: false,
+            ..self
+        }
+    }
+
     /// Writes it to a file, as [`backup_files::write`] does. Ends with
     /// `USIR_CLIENT_CLOSED` when the user removes the account from this phone,
     /// or the app closes.
@@ -104,6 +136,7 @@ impl ForBackup {
             front,
             room_keys,
             archive,
+            with_files,
             account,
         } = self;
         let ours = Arc::clone(&archive);
@@ -115,7 +148,10 @@ impl ForBackup {
             true => step(progress),
             false => Err(UsirError::closed("the account is not here any more")),
         };
-        let rest = |writer| Export::new(writer, room_keys, archive);
+        let rest = |writer| match Export::new(writer, room_keys, archive) {
+            export if with_files => export,
+            export => export.without_files(),
+        };
         backup_files::write(path, front, password, rng, rest, step).await
     }
 }

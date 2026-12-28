@@ -29,6 +29,7 @@
 import { APP_ID, OFFICIAL_SERVER_NAME } from "../../shared/constants.ts";
 import { isServerName } from "../src/links.ts";
 import type { Provider, ProviderConfig } from "../src/reauth.ts";
+import type { SiteFacts } from "./facts.ts";
 import { type AndroidFiles, readAndroidFiles } from "./release.ts";
 import { readServerReleaseFile, type ServerRelease } from "./server-release.ts";
 
@@ -42,6 +43,8 @@ export interface SiteConfig {
   downloads?: Downloads;
   /** The signed release of the server that install.sh can be compared with. */
   serverRelease?: ServerRelease;
+  /** Who runs the official server and the like; those of content/facts.json without it. */
+  facts?: SiteFacts;
 }
 
 export interface Downloads {

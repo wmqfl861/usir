@@ -15,13 +15,16 @@ use usir_core::account::{Account, Parts};
 use usir_core::login::Logins;
 use usir_core::{Host, HttpServers, KeyBackup, MatrixDevices, Online, OsRng, PhoneFile, SystemClock, backup_files};
 use usir_notify::push::{Gateway, Registration};
-use usir_types::{Clock, LifecycleState, NetworkState, Rng, SecretStore, ServerApi, UsirError};
+use usir_p2p::local::{LanConnector, LanTimeouts};
+use usir_types::transport::LocalConnector;
+use usir_types::{AppLifecycle, Clock, LifecycleState, NetworkState, Rng, RoomId, SecretStore, ServerApi, UsirError};
 use usir_update::{Installed, Updates};
 
 use crate::api::app::{AppConfig, HostServices, NetworkKind, Notice};
-use crate::communities::notices::notices;
+use crate::conversation::OnScreen;
 use crate::frb_generated::{SseEncode, StreamSink};
 use crate::measure::Measurements;
+use crate::notices::notices;
 use crate::session;
 
 /// The opened core library.
@@ -44,6 +47,10 @@ pub(crate) struct Core {
     /// `online.with` for a call, `online.follow` for a stream, which
     /// [`Self::forward`] hands to the app.
     pub(crate) online: Online,
+    /// Reaches another phone in the same local network.
+    pub(crate) nearby: Arc<dyn LocalConnector>,
+    /// The conversations whose pages are open.
+    pub(crate) on_screen: OnScreen,
     /// The settings that belong to the phone.
     pub(crate) phone_file: PhoneFile,
     pub(crate) clock: Arc<dyn Clock>,
@@ -69,18 +76,25 @@ impl Core {
         usir_core::install_tls_provider();
         let data_dir = PathBuf::from(&host.data_dir);
         let clock: Arc<dyn Clock> = Arc::new(SystemClock);
+        let rng: Arc<dyn Rng> = Arc::new(OsRng);
+        let nearby = LanConnector::new(clock.clone(), rng.clone(), LanTimeouts::default());
         let parts = Parts {
             servers: Arc::new(HttpServers::new(clock.clone())?),
             devices: Arc::new(MatrixDevices::new(clock.clone())),
             secrets: secret_store(&data_dir),
-            rng: Arc::new(OsRng),
+            rng,
             data_dir,
             clock,
         };
-        Self::assemble(config, host, parts).await
+        Self::assemble(config, host, parts, Arc::new(nearby)).await
     }
 
-    pub(crate) async fn assemble(config: AppConfig, host: HostServices, parts: Parts) -> Result<Self, UsirError> {
+    pub(crate) async fn assemble(
+        config: AppConfig,
+        host: HostServices,
+        parts: Parts,
+        nearby: Arc<dyn LocalConnector>,
+    ) -> Result<Self, UsirError> {
         let (servers, secrets, clock) = (parts.servers.clone(), parts.secrets.clone(), parts.clock.clone());
         let rng = parts.rng.clone();
         let phone_file = PhoneFile::open(&parts.data_dir).await?;
@@ -97,13 +111,15 @@ impl Core {
             measurements: Measurements::default(),
             secrets,
             logins: Logins::new(&account, servers, clock.clone()),
-            key_backup: KeyBackup::new(&account, clock.clone(), rng.clone()),
+            key_backup: KeyBackup::new(Arc::new(account.clone()), clock.clone(), rng.clone()),
             account,
             push,
             _registering: Working(runtime.spawn(work).abort_handle()),
             updates: OnceCell::new(),
             phone,
             online,
+            nearby,
+            on_screen: OnScreen::default(),
             phone_file,
             clock,
             rng,
@@ -161,8 +177,7 @@ impl Core {
         self.runtime.spawn(session::follow(states, view, listener));
     }
 
-    /// Sends the current notices, then the whole list on every change. So far
-    /// they are those of the communities.
+    /// Sends the current notices, then the whole list on every change.
     pub(crate) fn subscribe_notices(&self, sink: StreamSink<Vec<Notice>>) {
         self.forward(notices(self), sink);
     }
@@ -175,9 +190,15 @@ impl Core {
         self.phone.set_network(network.into());
     }
 
+    /// Whether the user is in the private chat or the channel in `room` right
+    /// now: the app is in front, and has its page open.
+    pub(crate) fn is_on_screen(&self, room: &RoomId) -> bool {
+        self.phone.current() == LifecycleState::Foreground && self.on_screen.has(room)
+    }
+
     #[cfg(test)]
     pub(crate) fn host_state(&self) -> (LifecycleState, NetworkState) {
-        use usir_types::{AppLifecycle, Connectivity};
+        use usir_types::Connectivity;
         (AppLifecycle::current(&self.phone), Connectivity::current(&self.phone))
     }
 }

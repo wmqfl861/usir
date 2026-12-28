@@ -7,7 +7,9 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:path_provider/path_provider.dart';
 
+import '../core_api/generated/api/auth.dart';
 import '../core_api/generated/api/error.dart';
+import '../generated/usir_constants.g.dart';
 import '../shell/code_camera.dart';
 import '../shell/system_services.dart';
 import '../shell/voice.dart';
@@ -17,10 +19,7 @@ import 'phone_voice.dart';
 
 /// What the phone does for the app's pages. The native halves are
 /// SystemChannel.kt and SystemChannel.swift.
-///
-/// The login with the component of a service is still missing: for that it is
-/// a phone that has none.
-class PhoneServices extends NoSystemServices {
+class PhoneServices implements SystemServices {
   /// Deletes the files that an earlier run has left in [newFile]'s directory,
   /// which is in the app's [cache] directory.
   PhoneServices({
@@ -48,8 +47,43 @@ class PhoneServices extends NoSystemServices {
   Future<bool> openInBrowser(String url) => _ask('openInBrowser', url);
 
   @override
-  Future<LoginPage> openLoginPage(String url) async =>
-      LoginPage.values.byName(await _ask('openLoginPage', url));
+  Future<ServiceAnswer> logInToService(
+    LoginService service, {
+    required String nonce,
+  }) async {
+    try {
+      final answer = await switch (service) {
+        LoginService.google => _system.invokeMethod<Object>('logInToGoogle', {
+          // The servers take tokens that are made out to it.
+          'clientId': UsirConstants.googleWebClientId,
+          'nonce': nonce,
+        }),
+        LoginService.apple => _system.invokeMethod<Object>(
+          'logInToApple',
+          nonce,
+        ),
+      };
+      return switch (answer) {
+        {'token': final String token} => ServiceToken(token),
+        'closed' => const ServiceClosed(),
+        _ => const NoServiceComponent(),
+      };
+    } on PlatformException {
+      return const NoServiceComponent();
+    } on MissingPluginException {
+      // Android has no dialog of Apple's, and iOS none of Google's.
+      return const NoServiceComponent();
+    }
+  }
+
+  @override
+  Future<LoginPage> openLoginPage(String url) async => LoginPage.values.byName(
+    await _ask('openLoginPage', {
+      'url': url,
+      // Where the answer comes to.
+      'website': UsirConstants.websiteDomain,
+    }),
+  );
 
   @override
   late final Stream<String> openedLinks = _links

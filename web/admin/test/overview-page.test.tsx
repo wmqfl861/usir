@@ -1,16 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // The first page against a stand-in admin API and directory: the counts of the lists' first
 // pages, the registration settings, the links to the other pages, who is logged in and the
-// end of every login, and what a failure leaves.
+// end of every login, how the codes, the disk, the backups and the certificates are, and what
+// a failure leaves.
 import { render } from "preact";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AdminApi } from "../src/api.ts";
 import type { Tunable } from "../src/config.ts";
 import { DirectoryApi } from "../src/directory.ts";
+import type { ServerCondition } from "../src/governance.ts";
 import { OverviewPage } from "../src/overview-page.tsx";
 import {
   COMMON_TEXT as C,
   CLOSING_TEXT,
+  CODES_TEXT,
+  CONDITION_TEXT,
   formatTime,
   LOGINS_TEXT as L,
   NOTICES,
@@ -28,6 +32,7 @@ const SERVERS = `${API}/blocked_servers`;
 const COMMUNITIES = `${API}/blocked_communities`;
 const UNLISTED = `${API}/listed_communities?problems=true`;
 const CLOSING = `${API}/closing_communities`;
+const CONDITION = `${API}/condition`;
 const CONFIG = `${API}/config`;
 const SESSIONS = `${API}/sessions`;
 const ASSERTION = `${API}/directory_assertion`;
@@ -76,6 +81,8 @@ function answerAll(server: FakeServer, methods: Record<string, boolean>, invite 
   server.answer("GET", UNLISTED, 200, { v: 1, items: [] });
   server.answer("GET", CLOSING, 200, { v: 1, items: [] });
   server.answer("GET", SESSIONS, 200, { v: 1, items: [] });
+  // What a server says that nobody told to watch itself.
+  server.answer("GET", CONDITION, 200, { v: 1, needs: [] });
   server.answer("GET", CONFIG, 200, {
     v: 1,
     values: {
@@ -404,7 +411,8 @@ describe("the overview", () => {
     page.click(page.button(C.reload));
 
     await vi.waitFor(() => expect(count("servers")).toBe("3"));
-    for (const url of [REPORTS, SUSPENDED, SERVERS, COMMUNITIES, CLOSING, CONFIG, SESSIONS]) {
+    const read = [REPORTS, SUSPENDED, SERVERS, COMMUNITIES, CLOSING, CONDITION, CONFIG, SESSIONS];
+    for (const url of read) {
       expect(server.callsTo("GET", url)).toHaveLength(2);
     }
     expect(readUpdates).toHaveBeenCalledOnce();
@@ -418,6 +426,252 @@ describe("the overview", () => {
     show(server, () => {}, ended);
 
     await vi.waitFor(() => expect(ended).toHaveBeenCalled());
+  });
+});
+
+describe("the disk, the backups and the certificates", () => {
+  const GB = 1024 ** 3;
+  const T = CONDITION_TEXT;
+  const day = Date.UTC(2026, 11, 24, 2);
+  const HERE = "usir.example";
+  const WELL = {
+    v: 1,
+    needs: [],
+    disk: { free_bytes: 60 * GB, total_bytes: 100 * GB },
+    backup: { made_ts: day, days: 3 },
+    certificates: [
+      { name: HERE, expires_ts: day + 1, late: false },
+      { name: "directory.usir.example", expires_ts: day + 60_000, late: false },
+    ],
+  };
+  const notice = () => root.querySelector(".notice.condition");
+  const facts = () => [...root.querySelectorAll("section.condition:not(.notice) li")];
+
+  async function shown(answer: unknown): Promise<void> {
+    const server = new FakeServer();
+    answerAll(server, { email: true });
+    server.answer("GET", CONDITION, 200, answer);
+    show(server);
+    await page.shows(O.methodsOn("邮箱"));
+  }
+
+  it("says how each of them is while all is well", async () => {
+    await shown(WELL);
+    await vi.waitFor(() => expect(facts()).toHaveLength(4));
+    expect(facts().map((li) => li.textContent)).toEqual([
+      "磁盘还剩 60 GB，一共 100 GB。",
+      T.backup(formatTime(day)),
+      T.certificate(HERE, formatTime(day + 1)),
+      T.certificate("directory.usir.example", formatTime(day + 60_000)),
+    ]);
+    expect(notice()).toBeNull();
+  });
+
+  it("shows nothing where the server does not watch them", async () => {
+    await shown({ v: 1, needs: [] });
+    expect(root.querySelector(".condition")).toBeNull();
+    expect(root.textContent).not.toContain(T.title);
+  });
+
+  it("leaves out what the server could not read", async () => {
+    await shown({ v: 1, needs: [], backup: { days: 0 }, certificates: [] });
+    await vi.waitFor(() => expect(facts()).toHaveLength(1));
+    expect(facts()[0]?.textContent).toBe(`${T.backupNever} ${T.backupUnwatched}`);
+  });
+
+  it("puts what needs the operator first on the page, with what to do about it", async () => {
+    await shown({
+      ...WELL,
+      needs: ["disk_full", "certificate_late", "backup_late"],
+      disk: { free_bytes: 4 * GB, total_bytes: 100 * GB },
+      certificates: [
+        { name: HERE, expires_ts: day + 1, late: false },
+        { name: "directory.usir.example", expires_ts: day + 60_000, late: true },
+      ],
+    });
+    await vi.waitFor(() => expect(notice()).not.toBeNull());
+    expect(root.firstElementChild).toBe(notice());
+    const parts = [...root.querySelectorAll("[data-need]")];
+    expect(parts.map((part) => part.getAttribute("data-need"))).toEqual([
+      "disk_full",
+      "certificate_late",
+      "backup_late",
+    ]);
+    const [disk, certificate, backup] = parts.map((part) => part.textContent);
+    expect(disk).toContain(`${T.diskFull} ${T.disk("4.0 GB", "100 GB")}`);
+    expect(disk).toContain(T.diskFullWhy);
+    expect(disk).toContain(T.diskCommand);
+    // Only the one that is late.
+    expect(certificate).toContain(T.expires("directory.usir.example", formatTime(day + 60_000)));
+    expect(certificate).not.toContain(T.expires(HERE, formatTime(day + 1)));
+    expect(certificate).toContain(T.certificateCommand);
+    expect(backup).toContain(`${T.backupLate} ${T.backup(formatTime(day))}`);
+    for (const text of [T.backupCommand, T.backupDailyCommand, T.backupHint]) {
+      expect(backup).toContain(text);
+    }
+    // And the list further down does not say that this one will renew itself.
+    expect(facts().map((li) => li.textContent)).toEqual([
+      T.disk("4.0 GB", "100 GB"),
+      T.backup(formatTime(day)),
+      T.certificate(HERE, formatTime(day + 1)),
+      T.notRenewed("directory.usir.example", formatTime(day + 60_000)),
+    ]);
+  });
+
+  it("tells a disk that is filling up from one that is almost full", async () => {
+    await shown({ ...WELL, needs: ["disk_low"] });
+    await vi.waitFor(() => expect(notice()?.textContent).toContain(T.diskLow));
+    expect(notice()?.textContent).toContain(T.diskLowWhy);
+    expect(notice()?.textContent).not.toContain(T.diskFull);
+  });
+
+  it("says that there never was a backup, and names a need that it does not know", async () => {
+    await shown({ ...WELL, needs: ["backup_late", "something_new"], backup: { days: 3 } });
+    await vi.waitFor(() => expect(notice()?.textContent).toContain(T.backupNever));
+    expect(notice()?.textContent).toContain("something_new");
+  });
+
+  it("says from when the newest backup in the cloud storage is", async () => {
+    const backup = { made_ts: day, days: 3 };
+    await shown({ ...WELL, backup: { ...backup, copy: { made_ts: day - 60_000 } } });
+    await vi.waitFor(() => expect(facts()).toHaveLength(4));
+    const made = T.backup(formatTime(day));
+    expect(facts()[1]?.textContent).toBe(`${made} ${T.copy(formatTime(day - 60_000))}`);
+
+    await shown({ ...WELL, needs: ["copy_late"], backup: { ...backup, copy: {} } });
+    await vi.waitFor(() => expect(notice()?.textContent).toContain(`${T.copyLate} ${T.copyNever}`));
+    for (const text of [T.copyWhy, T.copyCommand, T.copyChangeCommand, T.copyAgainCommand]) {
+      expect(notice()?.textContent).toContain(text);
+    }
+    expect(facts()[1]?.textContent).toBe(`${made} ${T.copyNever}`);
+  });
+
+  it("says when it cannot be read", async () => {
+    const server = new FakeServer();
+    answerAll(server, { email: true });
+    server.failNetwork("GET", CONDITION);
+    show(server);
+    await vi.waitFor(() =>
+      expect(root.querySelector("section.condition")?.textContent).toBe(
+        `${T.title}${O.unavailable}`,
+      ),
+    );
+  });
+});
+
+describe("the codes by email and SMS", () => {
+  const T = CODES_TEXT;
+  const day = Date.UTC(2026, 11, 24, 2);
+  const HOUR = 60 * 60 * 1000;
+  const WORKS = {
+    mail: { worked_ts: day, refused: 0 },
+    sms: { worked_ts: day + 1, refused: 0, used_today: 12, daily_budget: 200 },
+  };
+  const failure = (step: string, detail: string, count = 3) => ({
+    failure: { step, detail, since_ts: day - count * HOUR, last_ts: day, count },
+    refused: 0,
+  });
+  const since = (count: number) => T.failure(formatTime(day - count * HOUR), count);
+  const rows = () => [...root.querySelectorAll("section.codes li")].map((li) => li.textContent);
+  const needs = () => [...root.querySelectorAll("[data-need]")];
+
+  async function shown(answer: Omit<ServerCondition, "v">): Promise<void> {
+    const server = new FakeServer();
+    answerAll(server, { email: true });
+    server.answer("GET", CONDITION, 200, { v: 1, ...answer });
+    show(server);
+    await page.shows(O.methodsOn("邮箱"));
+  }
+
+  it("says when each last worked, on a server that watches nothing else", async () => {
+    await shown({ needs: [], ...WORKS });
+    await vi.waitFor(() => expect(rows()).toHaveLength(2));
+    expect(rows()).toEqual([
+      T.mail(T.mailWorks(formatTime(day))),
+      `短信：${T.smsWorks(formatTime(day + 1))} 今天（UTC）已经用掉 12 条，每天最多 200 条。`,
+    ]);
+    expect(needs()).toEqual([]);
+    expect(root.querySelector(".condition")).toBeNull();
+  });
+
+  it("says so before the first one", async () => {
+    await shown({
+      needs: [],
+      mail: { refused: 0 },
+      sms: { refused: 0, used_today: 0, daily_budget: 200 },
+    });
+    await vi.waitFor(() => expect(rows()).toHaveLength(2));
+    expect(rows()).toEqual([T.mail(T.mailUntried), T.sms(`${T.smsUntried} ${T.smsDay(0, 200)}`)]);
+  });
+
+  it("has a line only for what the server sends", async () => {
+    await shown({ needs: [], mail: WORKS.mail });
+    await vi.waitFor(() => expect(rows()).toEqual([T.mail(T.mailWorks(formatTime(day)))]));
+  });
+
+  it("puts first that no email goes out, which no letter can tell", async () => {
+    await shown({ needs: ["mail_failing"], ...WORKS, mail: failure("login", "SMTP 535") });
+    await vi.waitFor(() => expect(needs()).toHaveLength(1));
+    const [need] = needs();
+    expect(root.firstElementChild?.contains(need ?? null)).toBe(true);
+    const how = `${since(3)} ${T.mailSteps.login("SMTP 535")}`;
+    expect(how).toContain("连着 3 次都没有成。 邮件服务器不让这台服务器登录（SMTP 535）");
+    for (const text of [`${T.mailFailing} ${how}`, T.mailFailingWhy, T.mailRun, T.mailTry]) {
+      expect(need?.textContent).toContain(text);
+    }
+    const commands = [...(need?.querySelectorAll("pre") ?? [])].map((pre) => pre.textContent);
+    expect(commands).toEqual([T.mailCommand, T.mailChangeCommand, T.mailTryCommand]);
+    expect(rows()[0]).toBe(T.mail(how));
+  });
+
+  it("puts first that no code goes out by SMS", async () => {
+    await shown({
+      needs: ["sms_failing"],
+      ...WORKS,
+      sms: { ...WORKS.sms, ...failure("message", "HTTP 402", 7) },
+    });
+    await vi.waitFor(() => expect(needs()).toHaveLength(1));
+    const text = needs()[0]?.textContent;
+    expect(text).toContain(`${T.smsFailing} ${since(7)} 短信网关没有收下，回答的是 HTTP 402。`);
+    expect(text).toContain(T.smsCommand);
+  });
+
+  it("says that the codes by SMS are used up, and what may be the matter", async () => {
+    await shown({
+      needs: ["sms_spent"],
+      ...WORKS,
+      sms: { ...WORKS.sms, used_today: 200 },
+    });
+    await vi.waitFor(() => expect(needs()).toHaveLength(1));
+    expect(needs()[0]?.textContent).toBe(`${T.smsSpent} ${T.smsSpentWhy(200)}${T.smsSpentHow}`);
+    expect(rows()[1]).toContain(T.smsDay(200, 200));
+  });
+
+  it("only mentions further down what may have been an accident", async () => {
+    await shown({
+      needs: [],
+      mail: failure("connect", "TimeoutError", 1),
+      sms: { ...WORKS.sms, refused: 3 },
+    });
+    await vi.waitFor(() => expect(rows()).toHaveLength(2));
+    expect(rows()).toEqual([
+      T.mail(`${formatTime(day - HOUR)} 有一次没有成。 连不上邮件服务器（TimeoutError）。`),
+      T.sms(`${T.smsWorks(formatTime(day + 1))} ${T.refused(3)} ${T.smsDay(12, 200)}`),
+    ]);
+    expect(needs()).toEqual([]);
+  });
+
+  it("says nothing of two wrong addresses, and names a step that it does not know", async () => {
+    await shown({ needs: [], mail: { ...failure("new_step", "SMTP 554", 2), refused: 2 } });
+    await vi.waitFor(() => expect(rows()).toEqual([T.mail(`${since(2)} new_step (SMTP 554)`)]));
+  });
+
+  it("says that none are sent by SMS where the operator has turned them off", async () => {
+    await shown({
+      needs: [],
+      sms: { ...WORKS.sms, used_today: 0, daily_budget: 0 },
+    });
+    await vi.waitFor(() => expect(rows()).toEqual([T.sms(T.smsOff)]));
   });
 });
 

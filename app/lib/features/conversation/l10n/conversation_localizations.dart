@@ -117,6 +117,18 @@ abstract class ConversationLocalizations {
   /// **'以上是这台手机来到这里之前的消息，App 核实不了是谁写的。'**
   String get conversationHandedOver;
 
+  /// A line above the first of some messages that somebody else handed over, or whose keys came from a backup. The app could check who wrote those before it.
+  ///
+  /// In zh, this message translates to:
+  /// **'从这里开始，App 核实不了消息是谁写的，因为那时这台手机不在这里。'**
+  String get conversationHandedOverFrom;
+
+  /// A line below the last of such messages, when there is a line above the first of them, too.
+  ///
+  /// In zh, this message translates to:
+  /// **'从这里开始，App 又能核实消息是谁写的了。'**
+  String get conversationHandedOverTo;
+
   /// Above the first message of a conversation.
   ///
   /// In zh, this message translates to:
@@ -201,6 +213,12 @@ abstract class ConversationLocalizations {
   /// **'你确认了对方的新身份，之后的消息都发给新的身份'**
   String get conversationPeerConfirmed;
 
+  /// A line in a channel. Stands after the text of conversationMembers or conversationMembersUnnamed.
+  ///
+  /// In zh, this message translates to:
+  /// **'{who}被邀请进社群'**
+  String conversationMemberInvited(String who);
+
   /// A line in a channel.
   ///
   /// In zh, this message translates to:
@@ -213,23 +231,35 @@ abstract class ConversationLocalizations {
   /// **'{name} 退出了社群'**
   String conversationMemberLeft(String name);
 
-  /// A line in a channel.
+  /// A line in a channel. Stands after the text of conversationMembers or conversationMembersUnnamed.
   ///
   /// In zh, this message translates to:
-  /// **'{name} 被移出社群'**
-  String conversationMemberRemoved(String name);
+  /// **'{who}被移出社群'**
+  String conversationMemberRemoved(String who);
 
-  /// A line in a channel.
+  /// A line in a channel. Stands after the text of conversationMembers or conversationMembersUnnamed.
   ///
   /// In zh, this message translates to:
-  /// **'{name} 被移出社群并拉黑'**
-  String conversationMemberBanned(String name);
+  /// **'{who}被移出社群并拉黑'**
+  String conversationMemberBanned(String who);
 
   /// Added to a change of the members that neither the owner, an admin nor the member caused.
   ///
   /// In zh, this message translates to:
   /// **'{what}，由服务器运营者执行'**
   String conversationByOperator(String what);
+
+  /// Who was invited, removed or banned, at the start of a sentence that goes on with that. One member, or several of whom only one is named. The count has all of them.
+  ///
+  /// In zh, this message translates to:
+  /// **'{others, plural, =0{{name} } other{{name} 等 {count} 人}}'**
+  String conversationMembers(String name, int others, int count);
+
+  /// The same when this phone knows the name of none of them.
+  ///
+  /// In zh, this message translates to:
+  /// **'{count, plural, =1{一名成员} other{{count} 名成员}}'**
+  String conversationMembersUnnamed(int count);
 
   /// Stands for the name of a member that this phone does not know, at the start of a sentence.
   ///
@@ -284,6 +314,24 @@ abstract class ConversationLocalizations {
   /// In zh, this message translates to:
   /// **'服务器运营者删除了一条消息'**
   String get conversationDeletedByOperator;
+
+  /// In place of a message of the user in a channel that the operator of the community's server deleted. A tap opens the page that says why.
+  ///
+  /// In zh, this message translates to:
+  /// **'服务器运营者删除了你的一条消息，点这里看为什么'**
+  String get conversationDeletedOwnByOperator;
+
+  /// Below an encrypted message that the operator of the community's server deleted there. Phones that have it keep it.
+  ///
+  /// In zh, this message translates to:
+  /// **'服务器运营者删除了这条消息，这台手机上还留着'**
+  String get conversationDeletedStillHere;
+
+  /// Button below conversationDeletedStillHere, for a message of the user: opens the page that says why the operator deleted it.
+  ///
+  /// In zh, this message translates to:
+  /// **'看为什么'**
+  String get conversationWhyDeleted;
 
   /// In place of a message that this phone cannot read yet.
   ///
@@ -615,6 +663,12 @@ abstract class ConversationLocalizations {
   /// **'没有取到图片，点这里再试'**
   String get conversationImageFailed;
 
+  /// In place of an image whose small version does not come. The image itself may.
+  ///
+  /// In zh, this message translates to:
+  /// **'没有预览，点这里打开图片'**
+  String get conversationImageNoPreview;
+
   /// In place of an image whose file is damaged or of an unknown kind.
   ///
   /// In zh, this message translates to:
@@ -675,12 +729,6 @@ abstract class ConversationLocalizations {
   /// **'停止下载'**
   String get conversationStopDownload;
 
-  /// A file that the user sends is stored and made smaller.
-  ///
-  /// In zh, this message translates to:
-  /// **'正在处理'**
-  String get conversationPreparing;
-
   /// How much of a file has come or gone.
   ///
   /// In zh, this message translates to:
@@ -699,11 +747,53 @@ abstract class ConversationLocalizations {
   /// **'没有下载成功'**
   String get conversationDownloadFailed;
 
+  /// Below a file or a voice message that did not come to this phone, because the storage of the phone is full.
+  ///
+  /// In zh, this message translates to:
+  /// **'没有下载成功，手机的空间不够了'**
+  String get conversationDownloadNoSpace;
+
+  /// Below a file or a voice message that did not come to this phone, because the server gave another file than the message tells of.
+  ///
+  /// In zh, this message translates to:
+  /// **'没有下载成功，服务器给的和发送者发的不一样'**
+  String get conversationDownloadNotAsSent;
+
+  /// On a page about an image or a file: why it did not come to this phone.
+  ///
+  /// In zh, this message translates to:
+  /// **'服务器给的文件和发送者发的不一样，没有收下。可以请对方再发一次。'**
+  String get conversationFileNotAsSent;
+
   /// Below the name of a file that nobody has any more.
   ///
   /// In zh, this message translates to:
   /// **'文件已经不在了'**
   String get conversationFileGone;
+
+  /// In place of an image that a backup file does not have.
+  ///
+  /// In zh, this message translates to:
+  /// **'备份文件里没有这张图片'**
+  String get conversationArchiveNoImage;
+
+  /// On a voice message that a backup file does not have.
+  ///
+  /// In zh, this message translates to:
+  /// **'备份文件里没有这条语音'**
+  String get conversationArchiveNoVoice;
+
+  /// Below the name of a file that a backup file does not have.
+  ///
+  /// In zh, this message translates to:
+  /// **'备份文件里没有这个文件'**
+  String get conversationArchiveNoFile;
+
+  /// Below the small version of an image, on the page that is there to show all of it.
+  ///
+  /// In zh, this message translates to:
+  /// **'备份文件里只有这张小图'**
+  String get conversationArchiveOnlySmall;
 
   /// Why a file did not go. The limit is none where the app does not know it.
   ///
@@ -716,6 +806,24 @@ abstract class ConversationLocalizations {
   /// In zh, this message translates to:
   /// **'读不了这个文件。它可能只存在网盘里，先下载到手机上再试。'**
   String get conversationFileUnreadable;
+
+  /// Why a file that the user chose did not go.
+  ///
+  /// In zh, this message translates to:
+  /// **'这个文件是空的，没有内容可以发。'**
+  String get conversationFileEmpty;
+
+  /// Below an own message that waited for so long that the server has deleted its picture, voice message or file. A button beside it sends it again.
+  ///
+  /// In zh, this message translates to:
+  /// **'这条消息几天都没有发出去，服务器不再留着它的文件。再发一次会重新上传。'**
+  String get conversationFileExpired;
+
+  /// Below an own message with a picture, voice message or file that came with a backup which did not have the file.
+  ///
+  /// In zh, this message translates to:
+  /// **'它的文件不在这台手机上，所以发不出去。'**
+  String get conversationFileNotHere;
 
   /// Why the server did not take a file. The limit is none where the app does not know it.
   ///
@@ -1268,6 +1376,12 @@ abstract class ConversationLocalizations {
   /// In zh, this message translates to:
   /// **'这台手机现在只能查看，不能发送。'**
   String get conversationReadOnly;
+
+  /// In place of the field for writing while the operator of the user's server has suspended the account. What others write still comes.
+  ///
+  /// In zh, this message translates to:
+  /// **'服务器的运营者暂停了你的账号，现在不能发送。'**
+  String get conversationSuspended;
 
   /// In place of the field for writing.
   ///

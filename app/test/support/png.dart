@@ -5,6 +5,47 @@ import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:flutter_test/flutter_test.dart';
+
+/// The PNG file [path] shows what [draw] draws on [width] and [height].
+/// `flutter test --update-goldens` writes it, without an alpha channel when
+/// [isOpaque].
+Future<void> expectPicture(
+  String path,
+  void Function(ui.Canvas canvas) draw, {
+  required int width,
+  required int height,
+  bool isOpaque = false,
+}) async {
+  final recorder = ui.PictureRecorder();
+  draw(ui.Canvas(recorder));
+  final picture = recorder.endRecording();
+  final image = await picture.toImage(width, height);
+  picture.dispose();
+  final pixels = await pixelsOf(image);
+  image.dispose();
+
+  final file = File(path);
+  if (autoUpdateGoldenFiles) {
+    file.writeAsBytesSync(encodePng(pixels, width: width, isOpaque: isOpaque));
+    return;
+  }
+  final bytes = file.readAsBytesSync();
+  expect(hasAlpha(bytes), !isOpaque);
+  final codec = await ui.instantiateImageCodec(bytes);
+  final stored = (await codec.getNextFrame()).image;
+  expect((stored.width, stored.height), (width, height));
+  final found = await pixelsOf(stored);
+  stored.dispose();
+  codec.dispose();
+  // Not a matcher, which would print all of them.
+  var differ = 0;
+  for (var i = 0; i < pixels.length; i++) {
+    if (pixels[i] != found[i]) differ++;
+  }
+  expect(differ, 0, reason: 'run it again with --update-goldens');
+}
+
 /// The pixels of [image], four bytes each: red, green, blue, alpha.
 Future<Uint8List> pixelsOf(ui.Image image) async {
   final data = await image.toByteData(

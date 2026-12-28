@@ -23,8 +23,9 @@ const MAX_REFUSALS: u32 = 5;
 const PASSING: u32 = 2;
 /// How many tasks run at the same time.
 const MAX_RUNNING: usize = 4;
-/// How many of them get messages: there may be hundreds, and what the user
-/// sends does not wait for them.
+/// How many of them get something from before, such as messages, or tell every
+/// peer the same: there may be hundreds, and what the user sends does not wait
+/// for them.
 const MAX_FETCHES: usize = 2;
 
 /// A step the engine owes.
@@ -40,6 +41,13 @@ pub(super) enum Task {
     CheckPeer(UserId),
     /// Write the peer record of a chat to the server.
     WriteRecord(ConversationId),
+    /// Read the peer record of a chat, which says something that this phone
+    /// does not know.
+    ReadRecord(ConversationId),
+    /// Find out which record key the account has.
+    FindRecordKey,
+    /// Find out whether a room is a direct chat from before this phone.
+    LookInto(RoomId),
     /// Leave a room.
     Leave(RoomId),
     /// Ask which devices the identity of a peer vouches for.
@@ -59,6 +67,8 @@ pub(super) enum Task {
     SendWatch(ConversationId),
     /// Tell the peer's phone, which asked for it, that this app is open.
     SendOnline(ConversationId),
+    /// Tell the phones of a peer that this account has replaced its key.
+    SendRotation(UserId),
     /// Get a message of the peer again that was no use when it came.
     Fetch(ConversationId, EventId),
     /// Get the messages of a chat that a sync left out.
@@ -69,7 +79,10 @@ pub(super) enum Task {
 
 impl Task {
     fn is_fetch(&self) -> bool {
-        matches!(self, Self::Fetch(..) | Self::FillGap(..))
+        matches!(
+            self,
+            Self::Fetch(..) | Self::FillGap(..) | Self::ReadRecord(_) | Self::LookInto(_) | Self::SendRotation(_)
+        )
     }
 
     /// The chat in which the task sends something to the peer's phone,

@@ -4,8 +4,10 @@
 //! do with them.
 
 mod files;
+mod forget;
 mod notices;
 mod operators;
+mod pictures;
 mod pinned;
 mod reports;
 mod unread;
@@ -21,12 +23,12 @@ use usir_community::events::{SETTINGS, STATUS};
 use usir_core::SystemClock;
 use usir_core::online::{Connection, Modules};
 use usir_testkit::matrix::FakeMatrixClient;
+use usir_testkit::server_api::file_of;
 use usir_types::Clock;
 use usir_types::archive::{Doubt, Marks, MessageRecord, Mutation};
 use usir_types::clock::timeout;
 use usir_types::error::codes::{M_FORBIDDEN, NOT_FOUND};
 use usir_types::matrix::{MatrixGateway, RoomEvent, StateEvent};
-use usir_types::server_api::CommunityFile;
 use usir_types::{Archive, ConversationId, EventId};
 
 use super::*;
@@ -34,12 +36,12 @@ use crate::api::app::NetworkKind;
 use crate::api::communities::{CommunityListDiff, NewCommunity};
 use crate::api::community::{
     ApplicationListDiff, BannedAccount, BannedListDiff, ChangeEffect, ChannelAccess, ChannelKind, Community,
-    CommunityAction, CommunityChange, CommunityHint, CommunityRole, CommunityState, CommunityView, FileUploaders,
-    GroupFileListDiff, InviteBatch, JoinApplication, JoinMode, ListingRefusal, ListingState, ListingStatus,
-    MemberAction, MemberEntry, MemberFileUsage, MemberListDiff, WaitingListDiff, WaitingMember,
+    CommunityAction, CommunityChange, CommunityClosing, CommunityHint, CommunityRole, CommunityState, CommunityView,
+    FileUploaders, GroupFileListDiff, InviteBatch, JoinApplication, JoinMode, ListingRefusal, ListingState,
+    ListingStatus, MemberAction, MemberEntry, MemberFileUsage, MemberListDiff, WaitingListDiff, WaitingMember,
 };
 use crate::api::conversation::{MessageContent, MessageView};
-use crate::api::reports::{ReceivedReport, ReceivedReportListDiff};
+use crate::api::reports::{ReceivedReport, ReceivedReportListDiff, ReportReason};
 
 const CHANNELS: [&str; 3] = ["announcements", "files", "general"];
 
@@ -221,9 +223,16 @@ impl App {
         modules.await.unwrap()
     }
 
-    /// Sends a message to a channel, whose event this gives.
+    /// Sends a message to a channel, whose event this gives. The channel shows
+    /// as joined a moment before it is settled who gets its keys.
     async fn sends(&self, room: &RoomId, content: Value) -> EventId {
         let matrix = self.modules().await.login.device.matrix;
+        for _ in 0..2000 {
+            if matrix.key_rule(room).is_some() {
+                break;
+            }
+            SystemClock.sleep(Duration::from_millis(5)).await;
+        }
         matrix.send_message(room, "m.room.message", content).await.unwrap()
     }
 
@@ -514,6 +523,29 @@ async fn people_come_and_go() {
     out.until(|people| people.is_empty()).await;
 }
 
+/// The list of members does not have them. Ordinary members see no account
+/// IDs, so they hear only that there is somebody.
+#[tokio::test]
+async fn somebody_is_only_in_a_channel() {
+    let Two {
+        world,
+        id,
+        alice,
+        bob,
+        room,
+    } = Two::meet_in("general").await;
+    let carol = App::of(&world, "carol").await;
+    world
+        .matrix
+        .force_join(&room, &UserId::new(carol.user.clone()))
+        .unwrap();
+    for (app, user_ids) in [(&alice, vec![carol.user]), (&bob, Vec::new())] {
+        let hint = CommunityHint::Outsiders { user_ids };
+        let warns = app.sees(&id, |view| view.hints.contains(&hint));
+        world.meanwhile(Duration::from_secs(20), warns).await;
+    }
+}
+
 /// The app of the one who let them in may be gone.
 #[tokio::test]
 async fn an_admin_invites_those_who_wait() {
@@ -570,10 +602,6 @@ async fn a_change_waits_for_the_server() {
     views.until(|view| days(view) == 7).await;
     // It is so already.
     assert_eq!(page.change(week).await.unwrap(), ChangeEffect::Applied);
-
-    let path = Some("/picture.jpg".to_owned());
-    let refused = page.change(CommunityChange::Picture { path }).await.unwrap_err();
-    assert_eq!(refused.kind, ErrorKind::Unsupported);
 }
 
 /// What the app calls a change is what the engine makes.
@@ -617,8 +645,14 @@ fn the_engine_makes_the_change_that_the_app_asks_for() {
         (Asked::Dissolve, Change::Dissolve),
     ];
     for (asked, expected) in changes {
-        assert_eq!(change(asked).unwrap(), expected);
+        assert_eq!(for_engine(asked, None), expected);
     }
+    let picture = usir_community::Picture {
+        uri: usir_types::MediaUri::parse("mxc://hs1.usir.test/picture").unwrap(),
+        claim_id: text("mc_1"),
+    };
+    let asked = Asked::Picture { path: Some(name()) };
+    assert_eq!(for_engine(asked, Some(picture.clone())), Change::Avatar(Some(picture)));
 }
 
 /// What only the owner and the admins may do.
@@ -631,15 +665,13 @@ async fn announcements_are_pinned_and_files_counted_for_the_owner() {
     bob.api.join_community(id.clone()).await.unwrap();
     let (hers, his) = (alice.opens(&id).await, bob.opens(&id).await);
 
-    let file = CommunityFile {
-        claim_id: "file".to_owned(),
-        mxc_uri: "mxc://fake.usir.test/file".to_owned(),
-        size: 2_000,
-        user_id: UserId::new(alice.user.clone()),
-        uploaded: Timestamp::from_millis(1),
-        channel_key: Some("files".to_owned()),
-        event_id: None,
-    };
+    let file = file_of(
+        &UserId::new(alice.user.clone()),
+        "file",
+        "files",
+        2_000,
+        Timestamp::from_millis(1),
+    );
     world.server.add_file(&community.space_id, file);
     let owner = &List::of(members(&alice.phone.core, &community)).await.items[0];
     let usage = MemberFileUsage {
@@ -772,6 +804,47 @@ async fn a_community_that_is_being_closed_says_until_when() {
     assert_eq!(preview.dissolves_at_ms, None);
     asks().await.unwrap();
     bob.is(&id, CommunityState::Applied).await;
+}
+
+/// Why the operator closes it is between them and the owner.
+#[tokio::test]
+async fn only_the_owner_gets_to_know_why_a_community_is_being_closed() {
+    let world = World::new();
+    let (alice, bob) = (App::of(&world, "alice").await, App::of(&world, "bob").await);
+    let id = alice.creates("读书会", JoinMode::Open).await;
+    bob.api.join_community(id.clone()).await.unwrap();
+    let (hers, his) = (alice.opens(&id).await, bob.opens(&id).await);
+    let space = named(&id).unwrap().space_id;
+    assert_eq!(hers.closing().await.unwrap(), None);
+
+    let nothing_told = CommunityClosing {
+        since_ms: world.clock.now().as_millis(),
+        reason: None,
+        message: None,
+    };
+    let until = Timestamp::from_millis(1_798_070_400_000);
+    world.server.close_community(&space, Some(until)).unwrap();
+    assert_eq!(hers.closing().await.unwrap(), Some(nothing_told.clone()));
+
+    let (reason, words) = (usir_types::ReportReason::Scam, "刷单的广告。\n三次了。");
+    world.server.tell_owner(&space, Some(reason), Some(words));
+    let told = CommunityClosing {
+        reason: Some(ReportReason::Scam),
+        message: Some(words.to_owned()),
+        ..nothing_told
+    };
+    assert!(!format!("{told:?}").contains(words), "a log does not show them");
+    // She still gets to know it when her account is suspended for it.
+    for suspended in [false, true] {
+        world.suspend(&UserId::new(alice.user.clone()), suspended);
+        assert_eq!(hers.closing().await.unwrap().as_ref(), Some(&told));
+    }
+    assert_eq!(his.closing().await.unwrap(), None);
+
+    world.server.close_community(&space, None).unwrap();
+    assert_eq!(hers.closing().await.unwrap(), None);
+    world.server.set_reachable(false);
+    assert_eq!(hers.closing().await.unwrap_err().kind, ErrorKind::Network);
 }
 
 /// Another phone has taken over: what this one kept is there to read.

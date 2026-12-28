@@ -66,7 +66,7 @@
 - WP5、WP6：提交前写明运营者看得到被举报的这几条，包括里面的图片、语音和文件，看不到别的消息；编辑过的消息引用两条事件。调 `message_keys` 时交一个比较：发送者、类型和内容都和本机存着的、界面上显示的那条一样才算；`encryption` 不比，它会随着同步变。WP6 要求发送前给人看准确的收件方，接口约定 0.4.0 加了 `previewReportRecipients`：按提交时的规则答出收件方，什么都不留；本服务器还不知道对方服务器是否运行模块时先去问，所以紧接着提交的举报去向和预览一致。
 - WP10 第二阶段（举报的提交和核对在 #136，转交在其后的 PR，都按下面做）：
   - 取事件：用 WP1 的 `ctx.admin.event(room_id, event_id)`（#130），它调管理接口的 `GET /_synapse/admin/v1/rooms/{room_id}/context/{event_id}`（`limit=0`），以管理员权限读取，服务账号不在房间里也能取到。事件不存在或属于别的房间时记为 `not_found`；管理接口出别的错时也记为 `not_found`，日志里只记状态码。
-  - 被举报人删除（redact）过的消息：Synapse 返回的是裁掉内容的事件，记为 `failed`，原因词 `redacted`。核对在提交举报的请求里做完，举报之后才删除的不受影响。WP1 告知管理接口 `GET /_synapse/admin/v1/fetch_event/{event_id}` 在 `redaction_retention_period`（默认 7 天）内返回原文，用它就能核对删除过的消息，但这让运营者看到发送者已经删除的内容，现在不做，以后要做时先问项目方。
+  - 被举报人删除（redact）过的消息：Synapse 返回的是裁掉内容的事件，记为 `failed`，原因词 `redacted`。核对在提交举报的请求里做完，举报之后才删除的不受影响。WP1 告知管理接口 `GET /_synapse/admin/v1/fetch_event/{event_id}` 在 `redaction_retention_period`（配置基线里是一天）内返回原文，用它就能核对删除过的消息，但这让运营者看到发送者已经删除的内容，现在不做，以后要做时先问项目方。
   - 模块的历史清理删掉的事件，记为 `not_found`。
   - 引用举报人自己发的事件，整个举报答 400 `USIR_GOVERNANCE_EVIDENCE_INVALID`，不再是这一条记为 `failed`（上面第 2.2 步）：这样的举报本身就不对，App 也不该提交。明文房间里的加密事件记为 `failed`，原因词 `encrypted`。
   - 证据只能来自被举报的社群或被举报的私聊房间；举报社群时不收直连消息。属于社群的是空间本身，和建空间的那个账号建的、空间的 `m.space.child` 列着或者自己的频道标记、`m.space.parent` 写着这个空间的房间，和 App 认频道的规则一样（`contracts/events/community/field.org.usir.origin.schema.json`）。只看标记不够：谁都能给自己的房间写上别人社群的标记，两个人就能在私聊里编好话，当成那个社群的内容来举报，而且核对得过（2026-12-22 改；屏蔽社群仍用 [ADR 0004](0004-server-blocking.md) 第 5.2 条的判断方法，宁可多退）。引用的房间本服务器已经没有了的（例如频道已经删掉），那几条记为 `not_found`，举报照收。

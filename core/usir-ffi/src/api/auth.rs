@@ -83,7 +83,9 @@
 //! - `USIR_AUTH_OIDC_TOKEN_INVALID` and `USIR_AUTH_OIDC_NONCE_MISMATCH`
 //!   (`Unauthorized`): the answer of Google or Apple is not for this login,
 //!   or it took longer than 10 minutes. The user starts again.
-//! - `M_USER_DEACTIVATED` (`Forbidden`): the account was deleted.
+//! - `M_USER_DEACTIVATED` (`Forbidden`): the account was deleted, or the
+//!   operator of the server stopped it. The server does not say which, and
+//!   the app names both.
 //! - `M_LIMIT_EXCEEDED` (`RateLimited`): too many tries or too many new
 //!   accounts from this network.
 //!
@@ -126,11 +128,18 @@
 //!   this key. The app asks for the newer words or key file. It adds that
 //!   when the user never replaced it, somebody else did, who has taken the
 //!   account over, and that nobody can bring it back.
+//! - `USIR_SECURITY_KEY_HISTORY_MISSING` (`NotFound`): the words are those of
+//!   a key that has replaced an earlier one, as the server says, and what the
+//!   account keeps there does not show it. The phone does not take the
+//!   server's word for whose key it is, and logs out again. The app says that
+//!   the words are right, that this server has nothing with which the phone
+//!   could check the account, and that a key file or a backup file from
+//!   after the replacement logs in without that.
 //! - `USIR_SECURITY_CLOCK_WRONG` (`Conflict`): this phone's clock is more
 //!   than ten minutes away from the server's, which would not take what the
 //!   key signs. The app asks the user to have the phone set its time.
-//! - `M_USER_DEACTIVATED` (`Forbidden`): the account was deleted. Its key
-//!   can never register again.
+//! - `M_USER_DEACTIVATED` (`Forbidden`): as above. The key can never register
+//!   again.
 
 use std::sync::Arc;
 
@@ -281,6 +290,8 @@ pub struct ServerLimits {
     pub members: Option<u32>,
     /// Channels of one community, announcements and group files included.
     pub channels: Option<u32>,
+    /// The size of one file that goes through the server, in bytes.
+    pub file_bytes: Option<i64>,
 }
 
 /// An announcement of a server's operator.
@@ -757,7 +768,7 @@ impl AuthApi {
     /// lower case or an account is logged in.
     pub async fn create_key_identity(&self, server: String, language: MnemonicLanguage) -> Result<NewKey, UsirError> {
         let key = self.core.account.create_key(&server, language.into()).await?;
-        Ok(NewKey::waiting(&self.core, &key))
+        Ok(NewKey::of(&key, &self.core.key_backup))
     }
 
     /// The key identity that waits on this phone, after the app was closed;
@@ -775,7 +786,7 @@ impl AuthApi {
     /// with that.
     pub async fn unregistered_key_identity(&self) -> Result<Option<NewKey>, UsirError> {
         let waiting = self.core.account.waiting_key().await?;
-        Ok(waiting.map(|key| NewKey::waiting(&self.core, &key)))
+        Ok(waiting.map(|key| NewKey::of(&key, &self.core.key_backup)))
     }
 
     /// Drops the key identity that waits on this phone, or one that cannot
@@ -838,6 +849,11 @@ impl AuthApi {
     /// them, in either language. This never registers an account. An account
     /// that is in use on another phone is taken over from it.
     ///
+    /// The words of a key that has replaced an earlier one do not say whose
+    /// they are. The server does, and the phone checks it with what the
+    /// account keeps there. On a phone that still has the earlier key, they
+    /// take its place.
+    ///
     /// Then the core library fetches the account's keys on its own
     /// (`SecurityApi::security_state`), and the app offers what brings back
     /// the messages: the old phone, a backup file, or
@@ -848,9 +864,12 @@ impl AuthApi {
     /// `USIR_SECURITY_MNEMONIC_CHECKSUM` when the text is not 12 words, with
     /// `USIR_AUTH_KEY_NOT_REGISTERED` when the server has no such account,
     /// with `USIR_AUTH_KEY_SUPERSEDED` when the account has replaced this
-    /// key, with `USIR_LOGIN_OTHER_ACCOUNT` when the messages on this phone
-    /// are of another account, and with `USIR_SECURITY_KEY_IDENTITY_EXISTS`
-    /// while one that is not registered, or another one, waits on this phone
+    /// key, with `USIR_SECURITY_KEY_HISTORY_MISSING` when nothing shows whose
+    /// key it is, with `USIR_SECURITY_KEY_IDENTITY_NEWER` when only a newer
+    /// version of the app can read that, with `USIR_LOGIN_OTHER_ACCOUNT` when
+    /// the messages on this phone are of another account, and with
+    /// `USIR_SECURITY_KEY_IDENTITY_EXISTS` while one that is not registered,
+    /// or that of another account, waits on this phone
     /// ([`Self::unregistered_key_identity`]).
     pub async fn log_in_with_mnemonic(&self, server: String, mnemonic: String) -> Result<(), UsirError> {
         let key = StoredKey::from_mnemonic(&Zeroizing::new(mnemonic), &server)?;

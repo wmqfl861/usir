@@ -8,8 +8,10 @@ import 'package:material_ui/material_ui.dart';
 import '../../core_api/generated/api/community.dart';
 import '../../core_api/generated/api/error.dart';
 import '../../design/design.dart';
+import '../../generated/usir_constants.g.dart';
 import '../../generated/usir_error_codes.g.dart';
 import '../../shell/core_scope.dart';
+import '../../shell/website.dart';
 import '../common/common.dart';
 import '../communities/community_value.dart';
 import 'l10n/community_admin_localizations.dart';
@@ -24,12 +26,16 @@ class ListingAnswer extends StatefulWidget {
   const ListingAnswer({
     super.key,
     required this.communityId,
+    required this.serverName,
     required this.listing,
     required this.child,
   });
 
   /// The community, which belongs to the user.
   final String communityId;
+
+  /// The server it is on.
+  final String serverName;
 
   /// What it says in the directory now.
   final DirectoryListing? listing;
@@ -219,15 +225,33 @@ class _ListingAnswerState extends State<ListingAnswer>
           ListingRefusal.inviteOnly => texts.adminAnswerInvite,
           ListingRefusal.other => texts.adminAnswerOther,
         }),
+        actions: [
+          // The official server and its directory have the same operator.
+          if (reason == ListingRefusal.communityRemoved &&
+              widget.serverName == UsirConstants.officialServerName)
+            UsirButton(
+              key: const Key('listing.appeal'),
+              label: texts.adminAppealHow,
+              rank: ButtonRank.plain,
+              expand: false,
+              onPressed: () => openWebsite(context, WebsitePage.appeals),
+            ),
+        ],
       ),
     };
   }
 
-  NoticeCard _card(Tone tone, String? title, String text) => NoticeCard(
+  NoticeCard _card(
+    Tone tone,
+    String? title,
+    String text, {
+    List<Widget> actions = const [],
+  }) => NoticeCard(
     key: const Key('listing.answer'),
     tone: tone,
     title: title,
     text: text,
+    actions: actions,
     announce: _change > 0,
   );
 

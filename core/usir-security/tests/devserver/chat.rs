@@ -16,6 +16,8 @@ pub(super) struct Chat {
     pub(super) room: RoomId,
     /// What was said.
     pub(super) said: Vec<(EventId, &'static str)>,
+    /// How many room keys that is encrypted with.
+    pub(super) room_keys: u64,
 }
 
 impl Chat {
@@ -49,6 +51,8 @@ impl Chat {
             of_bob,
             room,
             said: Vec::new(),
+            // Its own one, and that of Bob.
+            room_keys: 2,
         };
         let event = old.says(&chat.room, "from the old phone").await;
         chat.said.push((event, "from the old phone"));

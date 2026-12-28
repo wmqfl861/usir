@@ -119,6 +119,7 @@
   "measureNoticesMessages": "{count, plural, one{1 message} other{{count} messages}}",
   "measurePhoneSettings": "Phone settings",
   "measurePhoneSettingsHelper": "About saving battery and starting apps, such as Autostart off, battery default. Change it when you change them",
+  "measurePhoneSettingsOpen": "Change them on the phone",
   "measureNoticesOn": "The first message comes in a minute: wait for it. Then close the app and use the phone as always. The test is over at {time}. Come back here after that.",
   "measureNoticesOver": "The test is over. Save the results now.",
   "measureNoticesLook": "Show the results so far",

@@ -22,7 +22,7 @@ impl Script {
         std::mem::take(&mut self.requests.lock().unwrap())
     }
 
-    fn questions(&self) -> u32 {
+    pub(super) fn questions(&self) -> u32 {
         self.questions.swap(0, Ordering::SeqCst)
     }
 }
@@ -364,18 +364,38 @@ async fn that_a_server_does_not_answer_holds_for_two_minutes() {
     assert_eq!(bob.engine.next_deadline(), None);
 }
 
-/// A community that `bob`'s server had and has no longer, without a word
-/// why. The community is on another server.
-async fn vanished(c: &Community, bob: &Member) {
+/// `bob` was in a community on another server, and his app has no idea what
+/// became of that: his server has it no longer, or the phone is new and its
+/// backup old. The knobs are those of his device.
+async fn bob_in_the_dark(c: &Community, new_phone: bool) -> (Member, Knobs) {
+    let (bob, knobs) = c.flaky_member("bob").await;
+    if !new_phone {
+        vanishes(c, &bob, &knobs).await;
+        return (bob, knobs);
+    }
+    bob.join_uninvited(c).await;
+    let backup = bob.backup().await;
+    bob.engine.leave(&c.space).await.unwrap();
+    let phone = bob.new_flaky_phone(c, backup, &knobs).await;
+    phone.settle().await;
+    assert_eq!(phone.view(c).state, CommunityState::Left);
+    (phone, knobs)
+}
+
+/// A community that `bob` joins vanishes from his server without a word why,
+/// and does not let him in again. The community is on another server.
+async fn vanishes(c: &Community, bob: &Member, knobs: &Knobs) {
+    knobs.refuse([]);
     bob.join_uninvited(c).await;
     bob.settle().await;
+    knobs.refuse([&c.space]);
     let room_id = c.space.clone();
     bob.engine.handle(&SyncItem::Gone { room_id }).await.unwrap();
     // As long as nobody says otherwise.
-    assert_eq!(bob.view(c).state, CommunityState::Dissolved { at: None });
+    assert_eq!(bob.view(c).state, CommunityState::Member);
 }
 
-fn preview() -> CommunityPreview {
+pub(super) fn preview() -> CommunityPreview {
     CommunityPreview {
         name: "读书会".into(),
         avatar: None,
@@ -419,13 +439,18 @@ async fn the_server_of_a_vanished_community_says_what_became_of_it() {
             blocked(CommunityBlock::CommunityHere),
         ),
     ];
-    for (case, there, state) in cases {
+    let cases = cases.into_iter().flat_map(|case| [(false, case), (true, case)]);
+    for (new_phone, (case, there, state)) in cases {
         let c = Community::new("open").await;
-        let bob = c.member("bob").await;
-        vanished(&c, &bob).await;
+        let (bob, knobs) = bob_in_the_dark(&c, new_phone).await;
         there(&c);
+        let state = match case {
+            // It shows as it did.
+            "unknown there" if new_phone => CommunityState::Left,
+            _ => state,
+        };
         // The app was closed before it could ask.
-        let bob = bob.restart(&c).await;
+        let bob = bob.restart_flaky(&c, &knobs).await;
         bob.engine.begin().await.unwrap();
         assert!(bob.engine.next_deadline() <= Some(c.clock.now()), "{case}");
         let updates = bob.engine.tick().await.unwrap();
@@ -437,52 +462,58 @@ async fn the_server_of_a_vanished_community_says_what_became_of_it() {
         bob.engine.begin().await.unwrap();
         assert_eq!(bob.view(&c).state, state, "{case}");
         assert_eq!(bob.engine.next_deadline(), None, "{case}");
-        assert_eq!(c.script.questions(), 1, "{case}");
+        // Once more after it did not take him back.
+        let refused = !new_phone && state == CommunityState::Left;
+        assert_eq!(c.script.questions(), 1 + u32::from(refused), "{case}");
     }
 }
 
 #[tokio::test]
 async fn the_app_asks_again_what_became_of_a_community_less_and_less_often() {
-    let c = Community::new("open").await;
-    let bob = c.member("bob").await;
-    vanished(&c, &bob).await;
-    for minutes in [1, 2, 4, 8] {
-        assert_eq!(bob.engine.tick().await.unwrap(), []);
+    for new_phone in [false, true] {
+        let c = Community::new("open").await;
+        let (bob, knobs) = bob_in_the_dark(&c, new_phone).await;
+        let before = bob.view(&c);
+        for minutes in [1, 2, 4, 8] {
+            assert_eq!(bob.engine.tick().await.unwrap(), []);
+            assert_eq!(bob.view(&c), before);
+            let next = c.clock.now().saturating_add(Duration::from_secs(minutes * 60));
+            assert_eq!(bob.engine.next_deadline(), Some(next));
+            assert_eq!(bob.engine.tick().await.unwrap(), [], "not yet");
+            c.clock.set(next);
+        }
+        assert_eq!(c.script.questions(), 4);
+        c.modules.add_community_elsewhere(&c.elsewhere(), None);
+        bob.engine.tick().await.unwrap();
         assert_eq!(bob.view(&c).state, CommunityState::Dissolved { at: None });
-        let next = c.clock.now().saturating_add(Duration::from_secs(minutes * 60));
-        assert_eq!(bob.engine.next_deadline(), Some(next));
-        assert_eq!(bob.engine.tick().await.unwrap(), [], "not yet");
-        c.clock.set(next);
-    }
-    assert_eq!(c.script.questions(), 4);
-    c.modules.add_community_elsewhere(&c.elsewhere(), Some(preview()));
-    bob.engine.tick().await.unwrap();
-    assert_eq!(bob.view(&c).state, CommunityState::Left);
 
-    // It vanishes again: the app asks right away.
-    let start = c.clock.now();
-    vanished(&c, &bob).await;
-    assert!(bob.engine.next_deadline() < Some(start));
-    bob.engine.tick().await.unwrap();
-    assert_eq!(bob.view(&c).state, CommunityState::Left);
+        // It vanishes again: the app asks right away.
+        let start = c.clock.now();
+        vanishes(&c, &bob, &knobs).await;
+        assert!(bob.engine.next_deadline() < Some(start));
+        bob.engine.tick().await.unwrap();
+        assert_eq!(bob.view(&c).state, CommunityState::Dissolved { at: None });
+    }
 }
 
 /// The login was over before the app could ask. The next one can.
 #[tokio::test]
 async fn a_login_that_is_over_says_nothing_about_a_community() {
-    let c = Community::new("open").await;
-    let bob = c.member("bob").await;
-    vanished(&c, &bob).await;
-    c.modules.add_community_elsewhere(&c.elsewhere(), Some(preview()));
-    bob.client.log_out().await.unwrap();
-    assert!(bob.engine.tick().await.unwrap_err().is_login_over());
-    assert_eq!(bob.view(&c).state, CommunityState::Dissolved { at: None });
+    for new_phone in [false, true] {
+        let c = Community::new("open").await;
+        let (bob, _) = bob_in_the_dark(&c, new_phone).await;
+        let before = bob.view(&c);
+        c.modules.add_community_elsewhere(&c.elsewhere(), None);
+        bob.client.log_out().await.unwrap();
+        assert!(bob.engine.tick().await.unwrap_err().is_login_over());
+        assert_eq!(bob.view(&c), before);
 
-    let login = c.server.logged_in_client("bob").await;
-    let bob = Member::new(&c, login, bob.archive.clone(), bob.id.clone());
-    bob.engine.begin().await.unwrap();
-    bob.engine.tick().await.unwrap();
-    assert_eq!(bob.view(&c).state, CommunityState::Left);
+        let login = c.server.logged_in_client("bob").await;
+        let bob = Member::new(&c, login, bob.archive.clone(), bob.id.clone());
+        bob.engine.begin().await.unwrap();
+        bob.engine.tick().await.unwrap();
+        assert_eq!(bob.view(&c).state, CommunityState::Dissolved { at: None });
+    }
 }
 
 /// A new phone with an old backup: the community may have been dissolved
@@ -540,14 +571,16 @@ async fn a_new_phone_does_not_ask_about_communities_that_the_account_was_never_i
 /// app can read the space.
 #[tokio::test]
 async fn nobody_asks_about_a_community_that_the_account_is_in_again() {
-    let c = Community::new("open").await;
-    let (bob, knobs) = c.flaky_member("bob").await;
-    vanished(&c, &bob).await;
-    c.modules.add_community_elsewhere(&c.elsewhere(), None);
-    knobs.state_unreadable.store(true, Ordering::SeqCst);
-    bob.join_uninvited(&c).await;
-    assert_eq!(bob.view(&c).state, CommunityState::Member);
-    assert_eq!(c.script.questions(), 0);
+    for new_phone in [false, true] {
+        let c = Community::new("open").await;
+        let (bob, knobs) = bob_in_the_dark(&c, new_phone).await;
+        c.modules.add_community_elsewhere(&c.elsewhere(), None);
+        knobs.state_unreadable.store(true, Ordering::SeqCst);
+        knobs.refuse([]);
+        bob.join_uninvited(&c).await;
+        assert_eq!(bob.view(&c).state, CommunityState::Member);
+        assert_eq!(c.script.questions(), 0);
+    }
 }
 
 /// What comes with a sync is about the account itself, and counts for more
@@ -555,21 +588,24 @@ async fn nobody_asks_about_a_community_that_the_account_is_in_again() {
 /// question is open.
 #[tokio::test]
 async fn what_a_sync_says_of_the_end_counts_for_more() {
-    let c = Community::new("open").await;
-    let bob = c.member("bob").await;
-    vanished(&c, &bob).await;
-    c.modules.add_community_elsewhere(&c.elsewhere(), None);
-    c.script.stuck.store(true, Ordering::SeqCst);
-    let mut tick = Box::pin(bob.engine.tick());
-    assert!(futures::poll!(tick.as_mut()).is_pending());
-    c.owner.ban(&c.space, &bob.id, Some("发广告")).await.unwrap();
-    bob.settle().await;
-    let banned = bob.view(&c);
-    assert_eq!(banned.state, CommunityState::Banned { by_operator: false });
-    c.script.stuck.store(false, Ordering::SeqCst);
-    tick.await.unwrap();
-    assert_eq!(bob.view(&c), banned);
-    assert_eq!(bob.engine.next_deadline(), None);
+    for new_phone in [false, true] {
+        let c = Community::new("open").await;
+        let (bob, _) = bob_in_the_dark(&c, new_phone).await;
+        c.modules.add_community_elsewhere(&c.elsewhere(), None);
+        c.script.stuck.store(true, Ordering::SeqCst);
+        let mut tick = Box::pin(bob.engine.tick());
+        while c.script.questions() == 0 {
+            assert!(futures::poll!(tick.as_mut()).is_pending());
+        }
+        c.owner.ban(&c.space, &bob.id, Some("发广告")).await.unwrap();
+        bob.settle().await;
+        let banned = bob.view(&c);
+        assert_eq!(banned.state, CommunityState::Banned { by_operator: false });
+        c.script.stuck.store(false, Ordering::SeqCst);
+        tick.await.unwrap();
+        assert_eq!(bob.view(&c), banned);
+        assert_eq!(bob.engine.next_deadline(), None);
+    }
 }
 
 /// Somebody who waits outside a community that vanishes was no member.
@@ -581,7 +617,8 @@ async fn an_invitation_to_a_vanished_community_is_over() {
     dave.settle().await;
     assert_eq!(dave.view(&c).state, CommunityState::Invited);
     let room_id = c.space.clone();
-    dave.engine.handle(&SyncItem::Gone { room_id }).await.unwrap();
+    let updates = dave.engine.handle(&SyncItem::Gone { room_id }).await.unwrap();
+    assert_eq!(updates, [Update::Changed(c.space.clone())]);
     assert_eq!(dave.view(&c).state, CommunityState::Dissolved { at: None });
     dave.engine.tick().await.unwrap();
     assert_eq!(dave.view(&c).state, CommunityState::Left);

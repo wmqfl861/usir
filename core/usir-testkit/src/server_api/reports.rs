@@ -43,7 +43,13 @@ impl FakeServer {
 
 impl FakeServerApi {
     pub(super) fn operators(&self, target: &ReportTarget, forward: bool) -> Result<Vec<ReportOperator>> {
-        self.as_account(|state, _, reporter, _| self.recipients(state, reporter, target, forward))
+        self.as_account(|state, _, reporter, _| {
+            if !is_target(target) {
+                return Err(invalid_param());
+            }
+            state.require_good_standing(reporter)?;
+            self.recipients(state, reporter, target, forward)
+        })
     }
 
     pub(super) fn submit(&self, report: &NewReport) -> Result<ReportReceipt> {
@@ -55,6 +61,7 @@ impl FakeServerApi {
             if !commented || !is_target(&report.target) || !is_evidence(&report.evidence) {
                 return Err(invalid_param());
             }
+            state.require_good_standing(reporter)?;
             let theirs = state.reports.iter().filter(|taken| taken.reporter == *reporter);
             let mut lately = theirs.filter(|taken| now < taken.at.saturating_add(DAY));
             if let Some(first) = lately.nth_back(REPORTS_PER_DAY - 1) {
@@ -87,9 +94,6 @@ impl FakeServerApi {
         target: &ReportTarget,
         forward: bool,
     ) -> Result<Vec<ReportOperator>> {
-        if !is_target(target) {
-            return Err(invalid_param());
-        }
         let matrix = &self.server.matrix;
         let own = self.server_name();
         let (kind, other, listed) = match target {

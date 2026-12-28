@@ -5,7 +5,7 @@
 //! has synced; it gets what the syncs bring, does by itself what is due, and
 //! everybody who listens hears what changes.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Deref;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -16,15 +16,15 @@ use async_trait::async_trait;
 use futures::channel::mpsc;
 use futures::{Stream, StreamExt};
 use tokio::sync::{Notify, watch};
-use usir_community::{Engine, Update};
+use usir_community::{ByOperator, Engine, Update};
 use usir_types::clock::timeout;
 use usir_types::matrix::SyncItem;
 use usir_types::{AppLifecycle, Clock, Connectivity, LifecycleState, Result, RoomId, Timestamp, UserId, UsirError};
 
 use super::Work;
-use super::unstored::{Inbox, insist};
+use super::unstored::{Inbox, Progress, insist};
 use crate::account::{Account, Login};
-use crate::channels::People;
+use crate::channels::{Channels, People};
 use crate::host::Host;
 
 /// How long until the archive is read again, when that did not work.
@@ -54,9 +54,15 @@ struct Inner {
     ready: watch::Sender<bool>,
     /// Something else may be due now.
     touched: Notify,
-    listeners: Mutex<Vec<mpsc::UnboundedSender<News>>>,
+    listeners: Mutex<Vec<Listener>>,
     host: Host,
     clock: Arc<dyn Clock>,
+}
+
+struct Listener {
+    news: mpsc::UnboundedSender<News>,
+    /// Whether [`Communities::show`] waits for them.
+    is_awaited: bool,
 }
 
 /// What a call of the engine gave, on the way to one who listens.
@@ -116,7 +122,18 @@ impl Communities {
 
     /// What changes from now on.
     pub fn updates(&self) -> Updates {
-        let (listener, news) = mpsc::unbounded();
+        self.listen(true)
+    }
+
+    /// The same for something of which the user sees nothing:
+    /// [`Self::show`] does not wait for that.
+    pub(super) fn updates_aside(&self) -> Updates {
+        self.listen(false)
+    }
+
+    fn listen(&self, is_awaited: bool) -> Updates {
+        let (to, news) = mpsc::unbounded();
+        let listener = Listener { news: to, is_awaited };
         self.listeners().push(listener);
         let pending = Vec::new();
         Updates { news, pending }
@@ -156,13 +173,17 @@ impl Communities {
         if updates.is_empty() {
             return;
         }
-        let updates = updates.into();
-        let news = News { updates, pending };
-        let mut listeners = self.listeners();
-        listeners.retain(|listener| listener.unbounded_send(news.clone()).is_ok());
+        let updates: Arc<[Update]> = updates.into();
+        self.listeners().retain(|listener| {
+            let news = News {
+                updates: updates.clone(),
+                pending: pending.clone().filter(|_| listener.is_awaited),
+            };
+            listener.news.unbounded_send(news).is_ok()
+        });
     }
 
-    fn listeners(&self) -> MutexGuard<'_, Vec<mpsc::UnboundedSender<News>>> {
+    fn listeners(&self) -> MutexGuard<'_, Vec<Listener>> {
         self.inner.listeners.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
@@ -171,6 +192,10 @@ impl Communities {
 impl People for Communities {
     async fn keep(&self, space: &RoomId, people: &BTreeSet<UserId>) -> Result<()> {
         self.engine().await.keep_people(space, people).await
+    }
+
+    async fn come_back(&self, room: &RoomId) -> Result<bool> {
+        self.engine().await.come_back(room).await
     }
 }
 
@@ -213,6 +238,7 @@ impl Drop for InUse {
 /// What keeps them going.
 pub(super) struct Driver {
     communities: Communities,
+    channels: Channels,
     login: Login,
     account: Account,
     host: Host,
@@ -220,9 +246,10 @@ pub(super) struct Driver {
 }
 
 impl Driver {
-    pub(super) fn new(communities: Communities, login: &Login, work: &Work) -> Self {
+    pub(super) fn new(communities: Communities, channels: Channels, login: &Login, work: &Work) -> Self {
         Self {
             communities,
+            channels,
             login: login.clone(),
             account: work.account.clone(),
             host: work.host.clone(),
@@ -230,14 +257,15 @@ impl Driver {
         }
     }
 
-    pub(super) async fn run(self, items: Inbox<Arc<[SyncItem]>>) {
+    /// `channels` is how far the messages of the channels are.
+    pub(super) async fn run(self, items: Inbox<Arc<[SyncItem]>>, channels: Progress) {
         while let Err(e) = self.begin().await {
             self.refused(&e).await;
             self.clock.sleep(READ_AGAIN).await;
         }
         // The engine can do all of it at a time. A turn of what is due may
         // take minutes.
-        tokio::join!(self.recall(), self.hear(items), self.keep_up());
+        tokio::join!(self.recall(), self.hear(items, channels), self.keep_up());
     }
 
     async fn begin(&self) -> Result<()> {
@@ -259,17 +287,32 @@ impl Driver {
         }
     }
 
-    /// Gives it what the syncs bring.
-    async fn hear(&self, mut items: Inbox<Arc<[SyncItem]>>) {
-        while let Some(items) = items.next().await {
-            for item in &*items {
+    /// Gives it what the syncs bring. What it says of the operator goes into
+    /// the channels, each time after the messages of the same sync.
+    async fn hear(&self, mut items: Inbox<Arc<[SyncItem]>>, mut channels: Progress) {
+        while let Some(batch) = items.next().await {
+            let mut by_operator = BTreeMap::<RoomId, Vec<ByOperator>>::new();
+            for item in &*batch {
                 match insist(&*self.clock, || self.engine().handle(item)).await {
-                    Ok(updates) => self.communities.tell(updates),
+                    Ok(updates) => {
+                        for done in updates.iter().filter_map(by_operator_in) {
+                            by_operator.entry(done.channel.clone()).or_default().push(done.clone());
+                        }
+                        self.communities.tell(updates);
+                    }
                     // It asks again for some of it when it is due.
                     Err(e) => self.refused(&e).await,
                 }
             }
             self.communities.inner.touched.notify_one();
+            if !by_operator.is_empty() {
+                items.comes_after(&mut channels).await;
+            }
+            for (channel, done) in by_operator {
+                if let Err(e) = insist(&*self.clock, || self.channels.note(&channel, &done)).await {
+                    self.refused(&e).await;
+                }
+            }
         }
     }
 
@@ -312,5 +355,12 @@ impl Driver {
 
     async fn refused(&self, refusal: &UsirError) {
         self.account.refused(&self.login.device_id, refusal).await;
+    }
+}
+
+fn by_operator_in(update: &Update) -> Option<&ByOperator> {
+    match update {
+        Update::ByOperator(done) => Some(done),
+        _ => None,
     }
 }

@@ -192,6 +192,17 @@ void main() {
     );
   });
 
+  testWidgets("leads to what the phone's maker has added", (tester) async {
+    final kit = _kit();
+    final push = kit.push! as FakePush;
+    await pumpPage(tester, newCore(const NoticeTest.prepared()), _page(kit));
+    await tapOn(tester, key('measure.makersSettings'));
+    expect(push.makersSettingsOpened, 1);
+    push.ways.value = const NoticeWays(possible: [NoticeWay.google]);
+    await settle(tester);
+    expect(key('measure.makersSettings'), findsNothing);
+  });
+
   testWidgets('does not start without a way', (tester) async {
     final kit = _kit(phoneSettings: '出厂');
     (kit.push! as FakePush)

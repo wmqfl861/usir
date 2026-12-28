@@ -54,6 +54,18 @@ List<TimelineRow> _rows(
   now: _now,
 );
 
+/// The lines about messages that the phone cannot check: `from 1` above the
+/// message 1, and below one what the line says, like `2 all`.
+List<String> _parts(List<TimelineItem> items, {bool complete = true}) {
+  String name(TimelineRow row) => row.id.replaceFirst(messageRowId(''), '');
+  return [
+    for (final row in _rows(items, complete: complete)) ...[
+      if (row.beginsHandedOver) 'from ${name(row)}',
+      if (row.endsHandedOver case final end?) '${name(row)} ${end.name}',
+    ],
+  ];
+}
+
 /// What [part] says of each row.
 List<T> _each<T>(List<TimelineRow> rows, T Function(TimelineRow row) part) => [
   for (final row in rows) part(row),
@@ -265,25 +277,81 @@ void main() {
         atMs: before.millisecondsSinceEpoch,
         note: const TimelineNote.member(
           name: 'Ada',
+          others: 0,
           change: MemberChange.joined,
           byOperator: false,
         ),
       ),
     ];
 
-    Iterable<String> ends(List<TimelineItem> items, {required bool complete}) =>
-        _rows(
-          items,
-          complete: complete,
-        ).where((row) => row.endsHandedOver).map((row) => row.id);
-
-    expect(ends([...items, _message('3', before)], complete: true), [
-      messageRowId('2'),
-    ]);
+    expect(_parts([...items, _message('3', before)]), ['2 all']);
     // Nothing came since.
-    expect(ends(items, complete: true), [messageRowId('2')]);
+    expect(_parts(items), ['2 all']);
     // What comes next is not loaded yet.
-    expect(ends(items, complete: false), isEmpty);
+    expect(_parts(items, complete: false), isEmpty);
+  });
+
+  test('a line says where begins what the phone cannot check', () {
+    final checked = [
+      for (final id in ['1', '2', '3', '4', '5', '6']) _message(id, _now),
+    ];
+    // What a backup brought, then what came until the next phone was there.
+    expect(
+      _parts([
+        checked.first,
+        _handedOver('a', _now),
+        _handedOver('b', _now),
+        checked.last,
+      ]),
+      ['from a', 'b part'],
+    );
+    // One is a part of its own.
+    expect(_parts([checked.first, _handedOver('a', _now)]), [
+      'from a',
+      'a part',
+    ]);
+    // The peer sent a few again: no lines around every one.
+    expect(
+      _parts([
+        _handedOver('a', _now),
+        ...checked.take(5),
+        _handedOver('b', _now),
+        checked.last,
+      ]),
+      ['b all'],
+    );
+    expect(
+      _parts([_handedOver('a', _now), ...checked, _handedOver('b', _now)]),
+      ['a all', 'from b', 'b part'],
+    );
+  });
+
+  test('what comes from an old backup says of itself that it does', () {
+    final old = _message('old', _now, unproven: UnprovenReason.oldBackup);
+    expect(_parts([old]), isEmpty);
+    // It is not one that the phone could check.
+    expect(_parts([old, _handedOver('a', _now), _message('1', _now)]), [
+      'a all',
+    ]);
+    expect(
+      _parts([
+        _message('1', _now),
+        _handedOver('a', _now),
+        old,
+        _message('2', _now),
+      ]),
+      ['from a', 'old part'],
+    );
+  });
+
+  test('a message below a line shows the name again', () {
+    bool leads(List<TimelineItem> items) => _rows(items).last.leads;
+    final (checked, handedOver) = (_message('1', _now), _handedOver('a', _now));
+
+    expect(leads([checked, _message('2', _now)]), isFalse);
+    expect(leads([checked, handedOver]), isTrue);
+    expect(leads([handedOver, checked]), isTrue);
+    expect(leads([handedOver, _handedOver('b', _now)]), isFalse);
   });
 
   test('messages, notes and gaps are named apart', () {

@@ -5,10 +5,10 @@
 //! was interrupted, and what it leaves to the user.
 
 use futures::poll;
+use usir_types::EventId;
 use usir_types::crypto::RecoveryState;
 use usir_types::matrix::{CreateRoom, EventEncryption, KeyRule};
 use usir_types::secret_store::codes as store_codes;
-use usir_types::{EventId, MatrixGateway as _};
 
 use super::*;
 
@@ -16,7 +16,7 @@ type Real<'a> = Phone<'a, RealIdentityHarness>;
 
 pub(super) const DEFAULT_KEY: &str = "m.secret_storage.default_key";
 pub(super) const MASTER_SECRET: &str = "m.cross_signing.master";
-const BACKUP_SECRET: &str = "m.megolm_backup.v1";
+pub(super) const BACKUP_SECRET: &str = "m.megolm_backup.v1";
 pub(super) const DAY: Duration = Duration::from_millis(DAY_MS as u64);
 
 /// What a phone asks for that has nothing left to do.
@@ -58,9 +58,19 @@ pub(super) async fn with_the_words_of<'a>(
 
 /// The account data that describes the default key of the secret storage of
 /// `user`.
-fn default_key(setup: &Setup<'_, RealIdentityHarness>, user: &UserId) -> String {
+pub(super) fn default_key(setup: &Setup<'_, RealIdentityHarness>, user: &UserId) -> String {
     let default = setup.server.account_data(user, DEFAULT_KEY).expect("a default key");
     format!("m.secret_storage.key.{}", default["key"].as_str().unwrap())
+}
+
+/// Spoils the copy of `secret` that the server has: the right key opens
+/// nothing there any more.
+pub(super) fn damage(setup: &Setup<'_, RealIdentityHarness>, user: &UserId, secret: &str) {
+    let mut content = setup.server.account_data(user, secret).expect("a copy");
+    for copy in content["encrypted"].as_object_mut().unwrap().values_mut() {
+        copy["mac"] = json!("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA");
+    }
+    setup.server.set_account_data(user, secret, Some(content)).unwrap();
 }
 
 /// `phone` writes an encrypted message, and has uploaded its room key when
@@ -74,14 +84,19 @@ pub(super) async fn write_message(phone: &Real<'_>) -> (RoomId, EventId) {
 /// The same in a `room` that [`write_message`] made. The phone goes on with
 /// the session that it has there, if any.
 pub(super) async fn write_another(phone: &Real<'_>, room: &RoomId) -> (RoomId, EventId) {
+    try_to_write(phone, room).await.unwrap()
+}
+
+/// The same on a phone that may hold back what it would send.
+pub(super) async fn try_to_write(phone: &Real<'_>, room: &RoomId) -> Result<(RoomId, EventId)> {
     if phone.client.key_rule(room).is_none() {
         let rule = KeyRule::Community { space: room.clone() };
         phone.client.set_key_rule(room, rule).await.unwrap();
     }
     let text = json!({ "msgtype": "m.text", "body": "from the first phone" });
-    let sent = phone.client.send_message(room, "m.room.message", text).await.unwrap();
+    let sent = phone.client.send_message(room, "m.room.message", text).await?;
     phone.client.sync_once(Duration::ZERO).await.unwrap();
-    (room.clone(), sent)
+    Ok((room.clone(), sent))
 }
 
 pub(super) async fn reads_message(phone: &Real<'_>, (room, event): &(RoomId, EventId)) -> bool {
@@ -111,6 +126,35 @@ pub(super) async fn comes_back(setup: &Setup<'_, RealIdentityHarness>, phone: &R
     let checked = next.identity.check_own_declaration().await.unwrap();
     assert_eq!(checked, OwnDeclaration::Published, "{what}");
     assert_eq!(setup.harness.network.profile(&phone.user_id()), declared, "{what}");
+}
+
+/// Making a key from the seed's passphrase takes a phone a second or so, and
+/// the user waits for it after the login: a run does it once at most, however
+/// often it opens secret storage.
+#[test]
+fn a_run_makes_the_key_once() {
+    let harness = RealIdentityHarness::new();
+    let setup = Setup::new(&harness);
+    block_on(async {
+        let derived = async |phone: &Real<'_>| {
+            phone.client.sync_once(Duration::ZERO).await.unwrap();
+            let before = setup.server.derivations();
+            assert_eq!(phone.identity.set_up().await.unwrap(), SetUp::Ready);
+            setup.server.derivations() - before
+        };
+        let phone = registered(&setup, 1009).await;
+        assert_eq!(derived(&phone).await, 1, "a new account");
+        assert_eq!(derived(&phone).await, 0, "with nothing to do");
+        harness.clock.advance(DAY);
+        assert_eq!(derived(&phone).await, 1, "a day later");
+        let next = with_the_words_of(&setup, &phone, 1010).await;
+        assert_eq!(derived(&next).await, 1, "another phone");
+        // The profile is empty there, so the phone signs a declaration of its
+        // own.
+        harness.set_declaration(&phone.user_id(), None);
+        let third = with_the_words_of(&setup, &phone, 1011).await;
+        assert_eq!(derived(&third).await, 1, "another phone that signs");
+    });
 }
 
 /// The 12 words bring everything back from the moment on when the phone that
@@ -296,6 +340,13 @@ fn what_the_server_lost_comes_back() {
                     secret => forget(secret),
                 }
             }
+            harness.clock.advance(DAY);
+            assert_eq!(alice.identity.set_up().await.expect(&what), SetUp::Ready, "{what}");
+            comes_back(&setup, &alice, seed, &what).await;
+        }
+        for (seed, damaged) in (1247..).zip([MASTER_SECRET, BACKUP_SECRET, RECORD_KEY_SECRET]) {
+            let what = format!("with a damaged {damaged}");
+            damage(&setup, &user, damaged);
             harness.clock.advance(DAY);
             assert_eq!(alice.identity.set_up().await.expect(&what), SetUp::Ready, "{what}");
             comes_back(&setup, &alice, seed, &what).await;
@@ -542,6 +593,9 @@ fn an_identity_from_before_a_reset_is_not_taken() {
             assert_eq!(harness.network.requests(), [&LOOKS[..1], &PUBLISHES[..2]].concat());
             let own = phone.client.own_cross_signing().await.unwrap();
             assert!(!own.has_private_keys, "{own:?}");
+            // Nor when the user asks for it.
+            let error = phone.identity.restore_keys(None).await.unwrap_err();
+            assert_eq!(error.code, matrix_codes::CROSS_SIGNING_MISMATCH);
         }
     });
 }

@@ -13,6 +13,13 @@ abstract final class CoreErrorCodes {
   /// The operation did not finish in time.
   static const timeout = 'USIR_CLIENT_TIMEOUT';
 
+  /// Nothing goes to the server or comes from it for now: messages move from
+  /// phone to phone or come in from a file, or the account starts anew.
+  static const closed = 'USIR_CLIENT_CLOSED';
+
+  /// The operator of the user's server has suspended the account.
+  static const suspended = 'M_USER_SUSPENDED';
+
   /// The archive's key is not on this phone.
   static const archiveKeyMissing = 'USIR_ARCHIVE_KEY_MISSING';
 
@@ -24,6 +31,10 @@ abstract final class CoreErrorCodes {
 
   /// The phone has no space left; nothing was written.
   static const archiveStorageFull = 'USIR_ARCHIVE_STORAGE_FULL';
+
+  /// The file of a message is damaged, on this phone or in the backup file
+  /// that the user reads.
+  static const archiveFileDamaged = 'USIR_ARCHIVE_FILE_DAMAGED';
 
   /// Another process kept the archive locked; nothing was written.
   static const archiveBusy = 'USIR_ARCHIVE_BUSY';
@@ -38,6 +49,10 @@ abstract final class CoreErrorCodes {
 
   /// A secret on this phone is lost for good.
   static const secretLost = 'USIR_SECRET_STORE_LOST';
+
+  /// The server of somebody else does not answer the account's own, or there
+  /// is none of that name.
+  static const otherServerUnreachable = 'USIR_MATRIX_OTHER_SERVER_UNREACHABLE';
 }
 
 /// What to tell the user about [error], from its code where that means the
@@ -60,6 +75,10 @@ String errorText(BuildContext context, UsirError error) {
   switch (error.code) {
     case CoreErrorCodes.timeout:
       return texts.commonErrorTimeout;
+    case CoreErrorCodes.closed:
+      return texts.commonErrorResting;
+    case CoreErrorCodes.suspended:
+      return texts.commonErrorSuspended;
     case CoreErrorCodes.archiveKeyMissing:
       return texts.commonErrorArchiveKeyMissing;
     case CoreErrorCodes.archiveUnreadable:
@@ -76,6 +95,8 @@ String errorText(BuildContext context, UsirError error) {
       return texts.commonErrorPhoneLocked;
     case CoreErrorCodes.secretLost:
       return texts.commonErrorSecretLost;
+    case CoreErrorCodes.otherServerUnreachable:
+      return texts.commonErrorOtherServer;
   }
   final wait = retryAfter(error);
   return switch (error.kind) {

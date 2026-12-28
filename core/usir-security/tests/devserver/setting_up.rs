@@ -75,8 +75,8 @@ async fn over_a_road_that_breaks(heard: bool) {
 }
 
 /// A way to the development server that breaks where a test wants it to.
-struct Road {
-    url: String,
+pub(super) struct Road {
+    pub(super) url: String,
     state: Arc<State>,
 }
 
@@ -94,10 +94,16 @@ struct Traffic {
     known: BTreeSet<String>,
     /// What it broke at last.
     broke_at: Option<String>,
+    /// All that it ever broke at. When it breaks twice at a time, only one of
+    /// them gets to `known`, and an answer that is lost need not be asked for
+    /// again.
+    broken: BTreeSet<String>,
 }
 
 impl Road {
-    fn to(server: &DevServer, heard: bool) -> Self {
+    /// `heard` says whether the server still gets the requests at which it
+    /// breaks.
+    pub(super) fn to(server: &DevServer, heard: bool) -> Self {
         let server = server.homeserver_url().strip_prefix("http://").expect("plain HTTP");
         let state = Arc::new(State {
             server: server.trim_end_matches('/').to_owned(),
@@ -116,20 +122,31 @@ impl Road {
         Self { url, state }
     }
 
-    /// `phone` sets itself up, again and again, until the road has broken once
-    /// at every kind of request that this waits for, `least` among them. Every
-    /// other time the app was closed in between. Gives the phone.
-    async fn is_set_up(&self, mut phone: Phone, least: &[&str]) -> Phone {
+    /// `phone` sets itself up over the road ([`Self::is_done`]).
+    async fn is_set_up(&self, phone: Phone, least: &[&str]) -> Phone {
+        let set_up = async |phone: &Phone| phone.identity.set_up().await;
+        self.is_done(phone, set_up, least).await
+    }
+
+    /// `phone` does `this`, again and again, until the road has broken once at
+    /// every kind of request that it waits for, `least` among them. Every other
+    /// time the app was closed in between. Gives the phone.
+    pub(super) async fn is_done(
+        &self,
+        mut phone: Phone,
+        this: impl AsyncFn(&Phone) -> Result<SetUp>,
+        least: &[&str],
+    ) -> Phone {
         for turn in 1.. {
             self.tell(true);
-            let set_up = phone.identity.set_up().await;
+            let done = this(&phone).await;
             let broke_at = self.tell(false);
-            match set_up {
-                Ok(set_up) => {
+            match done {
+                Ok(done) => {
                     // What broke this time nobody waits for: the client asks
                     // for it in the background, and other devices find the
                     // record key by themselves.
-                    assert_eq!(set_up, SetUp::Ready, "{broke_at:?}");
+                    assert_eq!(done, SetUp::Ready, "{broke_at:?}");
                     break;
                 }
                 Err(error) => {
@@ -143,9 +160,9 @@ impl Road {
                 phone.sync().await;
             }
         }
-        assert_eq!(phone.identity.set_up().await.expect("nothing breaks"), SetUp::Ready);
-        let known = &self.state.traffic.lock().expect("the traffic").known;
-        assert!(least.iter().all(|kind| known.contains(*kind)), "{known:#?}");
+        assert_eq!(this(&phone).await.expect("nothing breaks"), SetUp::Ready);
+        let broken = &self.state.traffic.lock().expect("the traffic").broken;
+        assert!(least.iter().all(|kind| broken.contains(*kind)), "{broken:#?}");
         phone
     }
 
@@ -205,6 +222,7 @@ impl State {
         let kind = kind(line);
         let breaks = traffic.breaks && !traffic.known.contains(&kind);
         if breaks {
+            traffic.broken.insert(kind.clone());
             traffic.broke_at = Some(kind);
         }
         breaks

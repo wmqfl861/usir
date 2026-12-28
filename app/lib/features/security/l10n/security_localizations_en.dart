@@ -147,6 +147,17 @@ class SecurityLocalizationsEn extends SecurityLocalizations {
   String get securityGuardIsOff => 'Login passphrase turned off';
 
   @override
+  String get securitySettingUp => 'Encryption is still being set up';
+
+  @override
+  String get securitySettingUpText =>
+      'This needs the server, and then finishes by itself. There is nothing for you to do.';
+
+  @override
+  String get securitySettingUpAgainText =>
+      'Setting up encryption anew is not finished yet. It needs the server, and then carries on by itself. Until it is done, your old recovery key or password may still work.';
+
+  @override
   String get securityLostPhone => 'If you lose this phone';
 
   @override
@@ -348,6 +359,10 @@ class SecurityLocalizationsEn extends SecurityLocalizations {
   @override
   String get securityDeleteOwnsText =>
       'First hand over or dissolve every community you own.';
+
+  @override
+  String get securityDeleteOwnsSuspended =>
+      'First hand over or dissolve every community you own. While the account is suspended you can do neither: if you do not want to wait until that is over, ask the operator of your server to close them.';
 
   @override
   String get securityDeleteOwnsError =>
@@ -581,13 +596,6 @@ class SecurityLocalizationsEn extends SecurityLocalizations {
   @override
   String get securityAlertMessagesLostText =>
       'When the key was replaced, the server did not give back all of their keys. You can still read them on this phone. When you change phones, transfer them from this one or use a backup file.';
-
-  @override
-  String get securityAlertHistory => 'Contacts cannot check your identity';
-
-  @override
-  String get securityAlertHistoryText =>
-      'The key of this account was replaced before, but this phone cannot find out how and has no proof of it. Import a key file or backup file from after the last time you replaced the key.';
 
   @override
   String get securityAlertUnreadable =>

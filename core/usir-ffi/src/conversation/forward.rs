@@ -6,9 +6,10 @@ use std::sync::Arc;
 
 use usir_types::UsirError;
 
-use super::content::to_forward;
+use super::content::{Forwarded, to_forward};
+use super::files::{Chosen, Files, ToSend};
 use super::{Backend, Channel, Chat};
-use crate::api::conversation::{ForwardTarget, NewMessage};
+use crate::api::conversation::ForwardTarget;
 use crate::communities;
 use crate::core::Core;
 
@@ -20,17 +21,26 @@ pub(crate) async fn forward(
     message_id: &str,
     to: ForwardTarget,
 ) -> Result<(), UsirError> {
-    let content = to_forward(&from.message(message_id).await?)?;
-    let core = core.clone();
+    let says = to_forward(&from.message(message_id).await?)?;
     let to: Box<dyn Backend> = match to {
         ForwardTarget::Channel { community_id, key } => {
-            Box::new(Channel::open(core, communities::named(&community_id)?, key).await?)
+            Box::new(Channel::find(core.clone(), communities::named(&community_id)?, key).await?)
         }
-        ForwardTarget::Chat { chat_id } => Box::new(Chat::find(core, chat_id).await?),
+        ForwardTarget::Chat { chat_id } => Box::new(Chat::find(core.clone(), chat_id).await?),
     };
-    let message = NewMessage {
-        content,
-        reply_to: None,
+    let what = match says {
+        Forwarded::Text(text) => {
+            let mentions = Vec::new();
+            ToSend::Text { text, mentions }
+        }
+        Forwarded::File(what) => {
+            let files = Files {
+                core,
+                conversation: from.conversation(),
+                backup: from.backup(),
+            };
+            ToSend::File(Chosen::sent_on(files.here(message_id.to_owned()).await?, what))
+        }
     };
-    to.send(message).await.map(drop)
+    to.post(what, None).await.map(drop)
 }

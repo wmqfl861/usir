@@ -132,6 +132,16 @@ class SecurityLocalizationsZh extends SecurityLocalizations {
   String get securityGuardIsOff => '登录保护口令关掉了';
 
   @override
+  String get securitySettingUp => '还在为这个账号准备加密';
+
+  @override
+  String get securitySettingUpText => '连上服务器就会做完，不用你做什么。';
+
+  @override
+  String get securitySettingUpAgainText =>
+      '上次重新设置加密还没有做完，连上服务器就会接着做。做完以前，旧的恢复密钥和恢复密码可能还有用。';
+
+  @override
   String get securityLostPhone => '丢了手机怎么办';
 
   @override
@@ -317,6 +327,10 @@ class SecurityLocalizationsZh extends SecurityLocalizations {
 
   @override
   String get securityDeleteOwnsText => '先转让给别人，或者解散，才能注销。';
+
+  @override
+  String get securityDeleteOwnsSuspended =>
+      '先转让给别人，或者解散，才能注销。账号暂停的时候这两样都做不了：不想等暂停解除，就请服务器的运营者来关闭社群。';
 
   @override
   String get securityDeleteOwnsError => '这个账号名下还有社群，先转让或者解散，才能注销。';
@@ -536,13 +550,6 @@ class SecurityLocalizationsZh extends SecurityLocalizations {
   @override
   String get securityAlertMessagesLostText =>
       '更换密钥的时候，服务器没有把它们的密钥全部交回来。这台手机上的照常能看。换新手机时，要从这台手机上传过去，或者用备份文件。';
-
-  @override
-  String get securityAlertHistory => '联系人核对不了你的身份';
-
-  @override
-  String get securityAlertHistoryText =>
-      '这个账号换过密钥，这台手机却查不到是怎样换的，拿不出证明。请导入最后一次换密钥以后存的密钥文件或者备份文件。';
 
   @override
   String get securityAlertUnreadable => '这台手机读不出账号的密钥';

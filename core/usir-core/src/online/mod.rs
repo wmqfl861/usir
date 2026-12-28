@@ -4,8 +4,9 @@
 //! open. It syncs for whoever is logged in, gets the connection back when
 //! that breaks, pauses while the app is in the background or the phone has
 //! no network, and says how it stands ([`Connection`]). On the way it notices
-//! when another phone is taking the account over. Before a system suspends
-//! the app everything comes to rest ([`Online::rest_in_background`]).
+//! when another phone is taking the account over, and when the operator of
+//! the server has suspended it. Before a system suspends the app everything
+//! comes to rest ([`Online::rest_in_background`]).
 //!
 //! For each login it makes the modules that work for it ([`Modules`]): who
 //! the account is, the direct chats, the communities and the messages in
@@ -13,53 +14,74 @@
 //!
 //! `docs/adr/0028-sync-loop.md` has the reasons.
 
+mod announced;
 mod backups;
 mod channels;
 mod communities;
+mod contacts;
 mod devices;
+mod importing;
 mod key_backup;
 mod modules;
+mod moving;
 mod new_phone;
 mod notices;
 mod own_server;
 mod pace;
 mod present;
 mod profile;
+mod quiet;
+mod replacement;
 mod reset;
 mod rest;
+mod restoring;
 mod security;
 mod set_up;
 mod settings;
 mod signals;
+mod standing;
+mod storage;
 mod syncing;
 #[cfg(test)]
 mod tests;
 mod unstored;
+mod verifying;
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use tokio::runtime::Handle;
 use tokio::sync::{Mutex, watch};
-use usir_security::migration::Rest;
+use tokio::task::JoinSet;
+use usir_security::provider::DeviceIdentity;
+use usir_store::SqlArchive;
 use usir_types::{Clock, Rng};
 
+use self::announced::Told;
+pub use self::announced::{Announced, Announcement};
 pub use self::backups::ForBackup;
 pub use self::communities::{Communities, InUse, Updates};
+pub use self::contacts::{ContactsListed, ContactsWords};
 pub use self::devices::AccountDevice;
+pub use self::importing::ForImport;
 use self::modules::AtWork;
 pub use self::modules::Modules;
 pub use self::notices::Place;
 pub use self::own_server::OwnServer;
-pub use self::present::{Kept, Present, changes_only};
+pub use self::present::{Kept, Present, changes_only, together};
 pub use self::profile::OwnProfile;
-use self::rest::Resting;
+pub use self::quiet::{Quiet, QuietRooms};
+pub use self::replacement::KeyReplacing;
+use self::rest::{Resting, Writing};
+pub use self::restoring::RoomKeys;
 use self::security::Found;
 pub use self::security::{Encryption, Security};
 pub use self::settings::{AccountSetting, AccountSettings, NotificationContent, Settings};
 use self::signals::{Session, Signals, Stand};
+pub use self::storage::{ConversationUse, MakingRoom, StorageUse};
 use self::syncing::Course;
 use crate::account::Account;
 use crate::host::Host;
+use crate::key_backup::KeyBackup;
 
 /// Whether this phone reaches the account's server (C1 `Connection`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -86,9 +108,14 @@ pub struct Online {
     host: Host,
     modules: watch::Receiver<Option<Modules>>,
     found: watch::Receiver<Found>,
+    forgotten: watch::Receiver<u64>,
     resting: Arc<Resting>,
     /// Held by whoever writes down what the user has seen.
     marking: Mutex<()>,
+    /// Waits, on an old phone, for the new one to have the account.
+    handover: std::sync::Mutex<JoinSet<()>>,
+    /// Knows what it has asked the user about their backup of a new key.
+    new_key_backup: OnceLock<KeyBackup>,
     clock: Arc<dyn Clock>,
     rng: Arc<dyn Rng>,
     open: watch::Sender<bool>,
@@ -105,6 +132,7 @@ impl Online {
         let (shown, connection) = watch::channel(now);
         let (at_work, modules) = watch::channel(None);
         let (says, found) = watch::channel(None);
+        let (forgets, forgotten) = watch::channel(0);
         let (resting, at_rest) = Resting::new();
         let open = watch::Sender::new(true);
         let work = Work {
@@ -116,7 +144,9 @@ impl Online {
             shown,
             modules: at_work,
             found: says,
+            forgotten: forgets,
             at_rest,
+            writing: resting.writing(),
         };
         Handle::current().spawn(work.run());
         Self {
@@ -125,8 +155,11 @@ impl Online {
             host: host.clone(),
             modules,
             found,
+            forgotten,
             resting: Arc::new(resting),
             marking: Mutex::default(),
+            handover: std::sync::Mutex::default(),
+            new_key_backup: OnceLock::new(),
             clock,
             rng,
             open,
@@ -138,10 +171,22 @@ impl Online {
         self.connection.clone()
     }
 
-    /// For moving everything to another phone, and for taking in a backup:
-    /// stops the syncs and the modules, and starts them again.
-    pub fn rest(&self) -> Arc<dyn Rest> {
-        self.resting.clone()
+    fn signals(&self) -> Signals {
+        Signals::new(&self.account, &self.host, &self.open, &self.resting)
+    }
+
+    /// Who the account of `session` is, for something during which the
+    /// modules end, and theirs with them.
+    fn identity_of(&self, session: &Session) -> Arc<DeviceIdentity> {
+        let device = session.login.device.clone();
+        Arc::new(DeviceIdentity::new(
+            device.matrix,
+            device.crypto,
+            self.account.secrets(),
+            session.archive.clone(),
+            self.clock.clone(),
+            self.rng.clone(),
+        ))
     }
 }
 
@@ -162,8 +207,11 @@ struct Work {
     modules: watch::Sender<Option<Modules>>,
     /// How safe the account is.
     found: watch::Sender<Found>,
+    /// How many times what notifications told of was forgotten.
+    forgotten: watch::Sender<u64>,
     /// Why nothing of this is going on, when that is so.
     at_rest: watch::Sender<Option<Stand>>,
+    writing: Writing,
 }
 
 impl Work {
@@ -172,6 +220,11 @@ impl Work {
     async fn run(mut self) {
         while let Some(session) = self.signals.login().await {
             self.work_for(&session).await;
+            // What it does not have by now it does not get any more.
+            if !self.account.state().is_logged_in_as(&session.login.device_id) {
+                let told = self.told(&session.archive);
+                told.forget(told.now().await).await;
+            }
             self.show(Connection::Idle);
         }
     }
@@ -180,16 +233,19 @@ impl Work {
     /// everything may rest, or be made anew.
     async fn work_for(&mut self, session: &Session) {
         let device = &session.login.device_id;
-        let mut course = Course::new(&session.login, self.clock.now());
+        let mut course = Course::new(session, self.told(&session.archive), self.clock.now());
         loop {
             // Whoever wants everything to rest says so first and then looks
             // at this; here it is the other way round.
             self.at_rest.send_replace(None);
             let stand = self.signals.stand(device);
             if matches!(stand, Stand::Over | Stand::Suspended | Stand::Resting) {
-                // Others write as well: what a migration brings, for one.
+                // Others write as well: what a backup brings, for one.
                 let _paused = match stand {
-                    Stand::Suspended => session.archive.pause().await.ok(),
+                    Stand::Suspended => {
+                        let writing = self.writing.clone().lock_owned().await;
+                        Some((session.archive.pause().await.ok(), writing))
+                    }
                     _ => None,
                 };
                 self.at_rest.send_replace(Some(stand));
@@ -211,12 +267,23 @@ impl Work {
                     } else {
                         0
                     };
+                    // Neither the next login nor another phone could ask what
+                    // has become of a message.
+                    let _stopped = match self.signals.stand(device) {
+                        Stand::Over | Stand::Resting => at_work.stop_sending().await,
+                        _ => None,
+                    };
                     at_work.end().await;
                 }
                 // The device is logged out, and the account is about to say so.
                 Err(_) => self.signals.over(device).await,
             }
         }
+    }
+
+    /// What notifications told of beside `archive`.
+    fn told(&self, archive: &SqlArchive) -> Told {
+        Told::beside(archive.dir(), &self.forgotten)
     }
 
     fn show(&self, connection: Connection) {

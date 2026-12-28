@@ -61,6 +61,9 @@
 //! and of the banned are empty. The channel invitations that have not gone
 //! out yet wait. Taken back, everything is as it was.
 //!
+//! Why is between the operator and the owner: only the owner gets to know it
+//! from the app ([`Community::closing`]), which also says how to appeal.
+//!
 //! Nobody joins or applies in those days
 //! ([`crate::api::communities::CommunityPreview`]), but somebody who was
 //! invited before can still come in.
@@ -184,6 +187,7 @@
 //! the privacy notes say. In an open community nothing is checked, because
 //! nothing is handed over.
 
+use std::fmt;
 use std::sync::{Arc, OnceLock};
 
 use flutter_rust_bridge::frb;
@@ -570,6 +574,17 @@ pub enum CommunityHint {
     /// app closes; at every start the app sets the channels' key rules
     /// anew, and the warning comes again while the device is there.
     ServiceDevice,
+    /// Somebody is in an encrypted channel without being in the community,
+    /// since ten minutes or more: the server has not taken them out of it
+    /// after they left, or let them in there. The list of members does not
+    /// have them, and they get no keys, so they cannot read what the members
+    /// write. It is about the channels that the user is in, and goes when
+    /// nobody like that is there any more.
+    Outsiders {
+        /// Their accounts, for the owner and admins; empty for the others,
+        /// who see no account IDs.
+        user_ids: Vec<String>,
+    },
 }
 
 /// What a community says of itself in the directory.
@@ -585,6 +600,27 @@ pub struct DirectoryListing {
     pub tags: Vec<String>,
     /// Its language, a BCP 47 tag.
     pub lang: Option<String>,
+}
+
+/// What the operator of its server tells the owner of a community that they
+/// are closing ([`Community::closing`]).
+#[derive(Clone, PartialEq, Eq)]
+pub struct CommunityClosing {
+    /// Since when, milliseconds since the Unix epoch.
+    pub since_ms: i64,
+    /// Which rule the community broke, as the operator says; `None` when
+    /// they named none.
+    pub reason: Option<ReportReason>,
+    /// What the operator wrote to the owner; `None` when they wrote nothing.
+    /// To be shown like `AccountSuspension::message`.
+    pub message: Option<String>,
+}
+
+// By hand, so that no log shows the message.
+impl fmt::Debug for CommunityClosing {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("CommunityClosing").finish_non_exhaustive()
+    }
 }
 
 /// What the directory makes of a community that is listed, or was
@@ -826,7 +862,8 @@ pub struct JoinApplication {
     /// The nickname the applicant applied with.
     pub display_name: Option<String>,
     /// The answer to the join question. It went with the application
-    /// unencrypted: the reviewers and the servers involved see it.
+    /// unencrypted: who sees it is with
+    /// [`crate::api::communities::CommunitiesApi::apply_to_community`].
     pub answer: Option<String>,
     /// When the applicant applied, milliseconds since the Unix epoch.
     pub applied_at_ms: Option<i64>,
@@ -1319,11 +1356,6 @@ impl Community {
         self.files.get_or_init(open)
     }
 
-    fn not_yet(&self) -> UsirError {
-        let _ = &self.core;
-        UsirError::unsupported("communities are not implemented yet")
-    }
-
     /// The view: the current one first, then every change. Never fails. A
     /// community that goes off the list shows as left, and nothing follows.
     pub fn view(&self, sink: StreamSink<CommunityView>) -> Result<(), UsirError> {
@@ -1419,6 +1451,11 @@ impl Community {
     /// Turns an application down, with `reason` for the applicant, who
     /// may apply again. For the owner and admins; an application that is
     /// not there (any more) fails with `USIR_CLIENT_NOT_FOUND`.
+    ///
+    /// The reason is not encrypted, here and for [`Self::remove_member`] and
+    /// [`Self::ban`], and nobody erases it: the phones of all members and the
+    /// servers involved get it, although the app shows it to that account
+    /// only, and the one of a ban to the owner and the admins.
     pub async fn reject_application(&self, user_id: String, reason: Option<String>) -> Result<(), UsirError> {
         let (space, user) = (self.space(), UserId::new(user_id));
         let reject = |engine: InUse| async move { engine.reject(&space, &user, reason.as_deref()).await };
@@ -1472,9 +1509,8 @@ impl Community {
     /// Changes nothing twice: for what is so already, it gives
     /// [`ChangeEffect::Applied`] at once.
     pub async fn change(&self, change: CommunityChange) -> Result<ChangeEffect, UsirError> {
-        let (space, change) = (self.space(), communities::change(change)?);
-        let effect = communities::ask(&self.core, |engine| async move { engine.change(&space, change).await });
-        Ok(effect.await?.into())
+        let effect = communities::change(&self.core, &self.community, change).await?;
+        Ok(effect.into())
     }
 
     /// What the directory makes of the community's listing
@@ -1495,6 +1531,20 @@ impl Community {
         let space = self.space();
         let request = |server: Arc<dyn ServerApi>| async move { server.listing_status(&space).await };
         Ok(self.core.ask_server(request).await?.into())
+    }
+
+    /// Why the operator of its server is closing the community, for its
+    /// owner; see "While a community is being closed" above. The app asks
+    /// when the owner wants to know, also while the operator has suspended
+    /// their account; nothing is pushed. When it will be dissolved the app
+    /// has from [`CommunityView::dissolves_at_ms`].
+    ///
+    /// `None` when nobody is closing it (any more), for everybody but the
+    /// owner, and from a server that is too old to tell.
+    pub async fn closing(&self) -> Result<Option<CommunityClosing>, UsirError> {
+        let space = self.space();
+        let request = |server: Arc<dyn ServerApi>| async move { server.closing(&space).await };
+        Ok(self.core.ask_server(request).await?.map(Into::into))
     }
 
     /// Gives the user a nickname in this community, 1 to 64 characters, or
@@ -1524,8 +1574,7 @@ impl Community {
     /// of their global profile again. See "Pictures" above; otherwise as
     /// [`Self::set_nickname`].
     pub async fn set_avatar(&self, path: Option<String>) -> Result<(), UsirError> {
-        let _ = path;
-        Err(self.not_yet())
+        communities::set_avatar(&self.core, &self.community, path.as_deref()).await
     }
 
     /// Who gets a report of `target`: the owner and the admins, the owner
@@ -1676,6 +1725,11 @@ impl Community {
     /// The group files: the whole list first, then every change. Never
     /// fails. What is known of it besides the files is in
     /// [`Self::group_files_state`].
+    ///
+    /// What is left of a file of this account stays in the list when the
+    /// operator of the community's server deleted it
+    /// (`RecalledBy::Operator`), so that the user can ask why
+    /// (`Conversation::deletion`).
     pub fn group_files(&self, sink: StreamSink<Vec<GroupFileListDiff>>) -> Result<(), UsirError> {
         self.core.forward(self.files().list(), sink);
         Ok(())
@@ -1706,6 +1760,11 @@ impl Community {
     /// 10. One that was taken back or deleted is not among them, and one that
     /// this phone does not have comes a moment later, from the server.
     ///
+    /// The server does not have it either when nobody from there was in the
+    /// community yet at the time. Then the phone fetches older announcements
+    /// until it comes: up to ten times 100 of them whenever this is called,
+    /// and the next time it goes on from there.
+    ///
     /// None once the login is over: the phone keeps the messages, but not
     /// which of them are pinned.
     pub fn pinned_announcements(&self, sink: StreamSink<Vec<MessageView>>) -> Result<(), UsirError> {
@@ -1721,7 +1780,8 @@ impl Community {
     /// anyone else gets `M_FORBIDDEN`. Fails with `USIR_CLIENT_NOT_FOUND` for
     /// a message that is not in the announcements channel (any more) or has
     /// not left this phone, and with `USIR_COMMUNITY_TOO_MANY_PINNED`
-    /// (`Conflict`) when 10 are pinned: one of them has to go first.
+    /// (`Conflict`) when 10 are pinned, also some that the list does not show
+    /// yet: one of them has to go first.
     pub async fn pin_announcement(&self, message_id: String) -> Result<(), UsirError> {
         communities::pin(&self.core, self.space(), message_id, true).await
     }
@@ -1735,11 +1795,10 @@ impl Community {
 
     /// Turns the notifications of the community off or on. It is one setting
     /// for all its channels, the same that [`Conversation::set_muted`] of any
-    /// of them changes. Fails with `M_FORBIDDEN` for somebody who is not a
-    /// member.
+    /// of them changes, and goes without a network as that does. Fails with
+    /// `M_FORBIDDEN` for somebody who is not a member.
     pub async fn set_muted(&self, muted: bool) -> Result<(), UsirError> {
-        let _ = muted;
-        Err(self.not_yet())
+        self.core.online.mute_community(&self.space(), muted).await
     }
 
     /// Sets [`MuteState::mentions`], as [`Conversation::set_mention_alerts`]
@@ -1747,8 +1806,7 @@ impl Community {
     /// encrypted community, where there is no such choice, and with
     /// `M_FORBIDDEN` for somebody who is not a member.
     pub async fn set_mention_alerts(&self, enabled: bool) -> Result<(), UsirError> {
-        let _ = enabled;
-        Err(self.not_yet())
+        self.core.online.hear_of_mentions(&self.space(), enabled).await
     }
 
     /// The conversation of a channel, by its key. Fails with

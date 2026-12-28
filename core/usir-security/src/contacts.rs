@@ -322,6 +322,13 @@ impl RootMemory {
         self.chain.end()
     }
 
+    /// The current key of the accepted chain, when the master key accepted with
+    /// it for the account `user` is `master_key`.
+    pub(crate) fn current_key_with(&self, user: &UserId, master_key: &MasterKey) -> Option<[u8; 32]> {
+        self.account(user).filter(|known| known.master_key == *master_key)?;
+        key_bytes(&self.accepted().key)
+    }
+
     /// The accounts the root ID is known from when `user` is none of them.
     pub(crate) fn others_than(&self, user: &UserId) -> Vec<UserId> {
         match self.account(user) {
@@ -384,13 +391,14 @@ impl RootMemory {
     }
 
     /// Remembers that `chain` was seen, when that says more than what is
-    /// remembered.
-    fn see(&mut self, chain: &[IdentityPublicKey]) {
+    /// remembered. Answers whether it does.
+    fn see(&mut self, chain: &[IdentityPublicKey]) -> bool {
         match self.compare(chain).1 {
             Some(Effect::Seen(longer)) => self.pending = Some(longer),
             Some(Effect::Dispute) => self.disputed = true,
-            Some(Effect::Remember(_)) | None => {}
+            Some(Effect::Remember(_)) | None => return false,
         }
+        true
     }
 
     /// The first memory of the root ID of an unbound key identity that was
@@ -691,6 +699,19 @@ pub(crate) enum Declared {
     Valid { chain: Vec<IdentityPublicKey>, ts: i64 },
 }
 
+impl Declared {
+    pub(crate) fn invalid(error: DeclarationError) -> Self {
+        Self::Invalid {
+            reason: error.code().to_owned(),
+        }
+    }
+
+    /// It names another master key than the account uses.
+    pub(crate) fn of_another_key() -> Self {
+        Self::invalid(DeclarationError::MasterKeyMismatch)
+    }
+}
+
 /// The identity of the logged-in account whose private keys this device
 /// holds: the one its user signatures are from.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -728,8 +749,7 @@ impl Fetched {
     /// Whether the declaration names another master key than the account
     /// uses.
     fn names_another_key(&self) -> bool {
-        let mismatch = DeclarationError::MasterKeyMismatch.code();
-        matches!(&self.declaration, Declared::Invalid { reason } if reason == mismatch)
+        self.declaration == Declared::of_another_key()
     }
 }
 
@@ -915,6 +935,14 @@ impl Contact {
         self.last.as_ref().map(|last| self.reread(&last.fetched))
     }
 
+    /// Whether this is the account of a key identity whose declaration was
+    /// accepted here, for this very account.
+    pub(crate) fn is_remembered(&self) -> bool {
+        self.root
+            .as_ref()
+            .is_some_and(|root| root.account(&self.user).is_some())
+    }
+
     /// Whether the last check still found a declaration with another master
     /// key than the account uses, although the contact has had the time to
     /// publish a new one. Until then it may be making a new identity right
@@ -964,6 +992,51 @@ impl Contact {
         });
         let event = self.keep_check(fetched, updating, &check);
         (check, event)
+    }
+
+    /// The account, one that [`Self::is_remembered`], has just said that its
+    /// key was replaced: `chain` is the one of a valid declaration in its
+    /// notice (`identity.md`, "更换通知"). What that says beyond what is
+    /// remembered counts like an extension seen in the profile, so that no
+    /// server can hide it any more, and the profile is to be looked at again.
+    ///
+    /// What the last check found is from before the replacement then, and says
+    /// nothing against the contact: until the next one it reads as that of a
+    /// contact who is making a new identity. A warning stays one.
+    ///
+    /// Without events nothing has changed: the notice says nothing new.
+    pub(crate) fn hear(&mut self, chain: &[IdentityPublicKey], now: Timestamp) -> Vec<IdentityEvent> {
+        let was_warning = self
+            .last_check()
+            .is_some_and(|check| check.verdict() == IdentityVerdict::Warning);
+        let Some(root) = &mut self.root else {
+            return Vec::new();
+        };
+        if !root.see(chain) {
+            return Vec::new();
+        }
+        let is_disputed = root.disputed;
+        let look_again = IdentityEvent::DevicesChanged {
+            user_id: self.user.clone(),
+        };
+        let Some(Checked {
+            mut fetched,
+            mut updating,
+            ..
+        }) = self.last.clone()
+        else {
+            return vec![look_again];
+        };
+        if !was_warning && !is_disputed {
+            fetched.declaration = Declared::of_another_key();
+            updating = Some(Updating {
+                since: now,
+                is_overdue: false,
+            });
+        }
+        let check = self.reread(&fetched);
+        let changed = self.keep_check(fetched, updating, &check);
+        changed.into_iter().chain([look_again]).collect()
     }
 
     /// The user confirms what the last check showed: `shown`.

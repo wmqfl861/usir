@@ -6,7 +6,6 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.ImageFormat
 import android.graphics.SurfaceTexture
-import android.hardware.camera2.CameraAccessException
 import android.hardware.camera2.CameraCaptureSession
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraDevice
@@ -19,6 +18,7 @@ import android.media.ImageReader
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
+import android.util.Log
 import android.util.Size
 import android.view.Display
 import android.view.Surface
@@ -97,17 +97,17 @@ internal class Camera(
     /**
      * Does [work] with the camera, which can go at any moment: another app gets it, the owner of
      * the phone does not let anybody use it, or the page that shows it is closed. The system has a
-     * different exception for each.
+     * different exception for each, and some phones have their own: with an old camera Android 9
+     * throws a bare RuntimeException while "Do Not Disturb" is on.
      */
     private inline fun attempt(work: () -> Unit) {
         try {
             work()
+        } catch (e: SecurityException) {
+            fail("notAllowed")
         } catch (e: Exception) {
-            when (e) {
-                is CameraAccessException, is IllegalStateException, is IllegalArgumentException -> fail("busy")
-                is SecurityException -> fail("notAllowed")
-                else -> throw e
-            }
+            Log.w(TAG, "the camera cannot be used", e)
+            fail("busy")
         }
     }
 
@@ -247,6 +247,8 @@ internal class Camera(
     }
 
     private companion object {
+        const val TAG = "usir-camera"
+
         /** What opening it and its pictures take is not for the main thread. */
         val cameraThread = Handler(HandlerThread("usir-camera").apply { start() }.looper)
         val readerThread = Executors.newSingleThreadExecutor()

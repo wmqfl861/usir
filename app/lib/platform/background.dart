@@ -22,5 +22,10 @@ void restBeforeSuspension(UsirApp core) =>
       // First of all, and not from within the call after it: by the time that
       // one gets going the user may be back.
       core.setForeground(foreground: false);
-      await core.restInBackground();
+      // The system calls again when the app's time is nearly up and it has not
+      // been answered yet.
+      final rests = call.method == 'restAtOnce'
+          ? core.restAtOnce
+          : core.restInBackground;
+      await rests();
     });

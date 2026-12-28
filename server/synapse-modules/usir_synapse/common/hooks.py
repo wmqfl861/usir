@@ -32,7 +32,8 @@ set-up and fire them when the event happens.
   an admin endpoint outside ``governance`` (``auth``: invite codes, tunables);
   ``governance`` writes it into the governance log. ``action`` is ``<what>.<verb>``,
   ``target`` what it was done to and ``note`` more about it or ``None``: no codes,
-  tokens or addresses. Fired once the change is made; errors reach the caller.
+  tokens or addresses. Fired before the change, which is not made if this fails; errors
+  reach the caller. Only sessions are ended first and logged then.
 - ``write_to_operator(subject, text)``: an email to whoever runs this server. ``auth``
   registers for it only if the operator left an address and there is a mail server, so
   ``owners`` says whether there is anybody to write to. Returns once the mail server has

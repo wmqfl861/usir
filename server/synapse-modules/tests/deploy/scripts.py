@@ -14,18 +14,25 @@ MODULES = Path(__file__).resolve().parents[2]
 DEPLOY = MODULES.parent / "deploy"
 ROOT = MODULES.parents[1]
 BASH = shutil.which("bash")
-#: What load_update_settings, load_admin_from, load_official_settings, load_push_settings,
-#: load_directory_settings and load_site_settings of install.sh leave when none of their
-#: options is given.
+#: What load_update_settings, load_backup_settings, load_backup_copy_settings, load_admin_from,
+#: load_official_settings, load_push_settings, load_directory_settings and load_site_settings of
+#: install.sh leave when none of their options is given.
 NO_OFFICIAL_SETTINGS = {
     "OPERATOR_EMAIL": "",
     "UPDATE_CHECK": "yes",
+    "BACKUP_DAILY": "",
+    "BACKUP_KEEP": "",
+    "BACKUP_COPY_URL": "",
+    "BACKUP_COPY_KEY_ID": "",
+    "BACKUP_COPY_KEEP": "",
+    "BACKUP_COPY_REGION": "",
     "DELAYED_EVENTS": "",
     "ADMIN_FROM": "",
     "GOOGLE_CLIENT_IDS": "",
     "APPLE_CLIENT_IDS": "",
     "SMS_URL": "",
     "SMS_SIGNATURE": "",
+    "DIRECTORY_SETTING": "",
     "DIRECTORY_URL": "",
     "DIRECTORY_ADMIN": "no",
     "DIRECTORY_DOMAIN": "",
@@ -70,7 +77,9 @@ CONSTANTS = {
         "FORMAT",
         "FORMAT_OFFICIAL",
         "MARGIN_KB",
+        "BEFORE_UPGRADE_DAYS",
         "LOCK_WAIT",
+        "NOT_COPIED",
         "KNOWN_OWNERS",
         "KNOWN_GROUPS",
         "RESTORE_MARK",
@@ -87,6 +96,8 @@ CONSTANTS = {
         "DEFAULT_PUSH_APP_ID",
         "DEFAULT_PUSH_ENDPOINTS",
         "DIRECTORY_BUILD_MB",
+        "UNITS",
+        "BACKUP_CRON",
         "DEFAULT_HOME",
         "RELEASE_KEYS",
         "RELEASE_CTX",
@@ -147,17 +158,19 @@ def bash(
     )
 
 
+#: What the summary of install.sh reads, after an installation with none of the options.
+SUMMARY = {
+    **NO_OFFICIAL_SETTINGS,
+    **{"HOME_DIR": "/opt/usir", "DOMAIN": "hs1.example.org", "TLS": "acme"},
+    **{"PUBLIC_IP": "192.0.2.10", "SMTP_HOST": "", "RESTORED": ""},
+    **{"NEW_BACKUP_KEY": "0", "NEW_SECRETS": "0", "LOGOUT_ALL": "0"},
+    **{"FIRST_INVITES": "", "FIRST_LINK": "", "MAIL_TRIED": ""},
+}
+
+
 def summary(**settings: str) -> str:
     """What install.sh says at the end of an installation with these settings."""
-    env = {
-        **NO_OFFICIAL_SETTINGS,
-        **{"HOME_DIR": "/opt/usir", "DOMAIN": "hs1.example.org", "TLS": "acme"},
-        **{"PUBLIC_IP": "192.0.2.10", "SMTP_HOST": "", "RESTORED": ""},
-        **{"NEW_BACKUP_KEY": "0", "NEW_SECRETS": "0", "LOGOUT_ALL": "0"},
-        **{"FIRST_INVITES": "", "FIRST_LINK": ""},
-        **settings,
-    }
-    done = bash("install.sh", ("summary",), "summary", env=env)
+    done = bash("install.sh", ("summary",), "summary", env={**SUMMARY, **settings})
     assert done.returncode == 0, done.stderr
     return done.stdout
 
@@ -171,17 +184,22 @@ SETTINGS = (
     "plain",
     "email_address",
     "load_update_settings",
+    "load_backup_settings",
+    "load_backup_copy_settings",
     "valid_ipv4",
     "ip_range",
     "load_admin_from",
     "https_url",
     "sms_url",
     "client_ids",
+    "decided",
+    "client_ids_of",
     "sms_signature",
     "load_official_settings",
     "apns_key",
     "push_endpoints",
     "load_push_settings",
+    "official_directory",
     "load_directory_settings",
     "one_of",
     "load_site_settings",
@@ -216,15 +234,16 @@ SETTINGS = (
 _OTHER_SETTINGS = f"""
 declare -A ARG=()
 CHECK_ONLY=0 NO_SMTP=0 NO_BACKUP=0 LOGOUT_ALL=0 NEW_SECRETS=0
-RESTORE_FILE="" BACKUP_KEY="" SMS_TOKEN_FILE=""
+RESTORE_FILE="" BACKUP_KEY="" SMS_TOKEN_FILE="" BACKUP_COPY_SECRET_FILE=""
 DOMAIN=hs1.example.org TLS=acme PUBLIC_IP=203.0.113.7 RELAY_IP=203.0.113.7 IMAGE=i REVISION=r
 SMTP_HOST="" SMTP_PORT="" SMTP_SECURITY="" SMTP_USER="" SMTP_PASSWORD_FILE="" MAIL_FROM=""
 POSTGRES_UID=70 here={DEPLOY} root={ROOT} DIRECTORY_IMAGE="" SITE_IMAGE="" BUILD_PROXY=()
 # Every image is there already, and what runs in one runs here.
 docker() {{
-  case "$1 $2" in
-    "image inspect") ;;
-    "run --rm") PYTHONPATH={MODULES} {sys.executable} -W ignore::RuntimeWarning:runpy \\
+  case "$1 $2 ${{*: -1}}" in
+    "image inspect "*) ;;
+    "run --rm /etc/ssl/certs/ca-certificates.crt") printf %s "$ROOT_CERTIFICATES" ;;
+    "run --rm "*) PYTHONPATH={MODULES} {sys.executable} -W ignore::RuntimeWarning:runpy \\
       -m usir_synapse.governance.assertions "$HOME_DIR/secrets/synapse/directory_assertion_key" ;;
     *) die "docker $*" ;;
   esac
@@ -232,9 +251,20 @@ docker() {{
 """
 
 
-def configure(home: Path, *options: str, smtp_host: str = "") -> subprocess.CompletedProcess[str]:
+#: The root certificates in the server's image.
+ROOT_CERTIFICATES = "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n"
+
+
+def configure(
+    home: Path,
+    *options: str,
+    smtp_host: str = "",
+    roots: str = ROOT_CERTIFICATES,
+    source: Path = ROOT,
+) -> subprocess.CompletedProcess[str]:
     """One run of install.sh with these options, as far as its settings go. Its options for
-    the mail server are not among them: ``smtp_host`` is what they leave."""
+    the mail server are not among them: ``smtp_host`` is what they leave. ``roots`` is what
+    the server's image has for root certificates, ``source`` where the version to install is."""
     parts = ("config", "data/postgres", "data/synapse", "secrets/synapse", "secrets/push")
     for part in parts:  # prepare_home, which only root can run
         (home / part).mkdir(parents=True, exist_ok=True)
@@ -242,11 +272,12 @@ def configure(home: Path, *options: str, smtp_host: str = "") -> subprocess.Comp
     return bash(
         "install.sh",
         SETTINGS,
-        f"{_OTHER_SETTINGS}\nSMTP_HOST='{smtp_host}'\nparse_args {quoted}\n"
-        "load_update_settings\nload_admin_from\nload_official_settings\nload_push_settings\n"
-        "load_directory_settings\nload_site_settings\nensure_secrets\nbuild_directory_image\n"
-        "build_site_image\nwrite_server_yaml\nwrite_push_config\nwrite_directory_config\n"
-        "write_site_config\nwrite_env\n"
+        f"{_OTHER_SETTINGS}\nSMTP_HOST='{smtp_host}' root='{source}'\nparse_args {quoted}\n"
+        "load_update_settings\nload_backup_settings\nload_backup_copy_settings\n"
+        "load_admin_from\nload_official_settings\nload_push_settings\n"
+        "load_directory_settings\nload_site_settings\nensure_secrets\n"
+        "build_directory_image\nbuild_site_image\nwrite_server_yaml\nwrite_push_config\n"
+        "write_directory_config\nwrite_site_config\nwrite_env\n"
         'if [ -n "$PUSH_DOMAIN" ]; then push_summary; fi',
-        env={"HOME_DIR": str(home)},
+        env={"HOME_DIR": str(home), "ROOT_CERTIFICATES": roots},
     )

@@ -19,7 +19,6 @@ there; alice's community on hs1 is made through the module.
 """
 
 import atexit
-import datetime
 import sys
 import time
 
@@ -38,6 +37,7 @@ from devenv import (
     interoperate_with_all,
     invite,
     join,
+    log_time,
     login,
     logs,
     membership,
@@ -56,7 +56,7 @@ from devenv import (
 
 results = Results()
 check = results.check
-started = datetime.datetime.now(datetime.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+started = log_time()
 REFUSED = (403, "USIR_GOVERNANCE_SERVER_BLOCKED")
 
 atexit.register(third_server())

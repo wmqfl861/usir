@@ -229,6 +229,11 @@ async fn names_are_there_on_a_new_phone_and_without_a_login() {
     assert_eq!(BTreeSet::from(handles).len(), people.len());
     let nobody = kept.sender(&c.space, &user("nobody")).unwrap();
     assert_eq!((nobody.display_name, nobody.role), (None, None));
+    let one = KeptCommunity::read(&*bob.archive, &c.space).await.unwrap().unwrap();
+    for user in people.into_iter().chain([&user("nobody")]) {
+        let name = one.name_of(&*bob.archive, user).await.unwrap();
+        assert_eq!(name, kept.sender(&c.space, user).unwrap().display_name);
+    }
 
     let knobs = Knobs::default();
     knobs.offline_after(0);

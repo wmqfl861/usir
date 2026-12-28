@@ -17,6 +17,7 @@ import 'admin_page.dart';
 import 'applications_page.dart';
 import 'bans_page.dart';
 import 'changes.dart';
+import 'closing_page.dart';
 import 'dissolve_page.dart';
 import 'file_usage_page.dart';
 import 'invite_page.dart';
@@ -82,6 +83,7 @@ class ManagePage extends StatelessWidget {
           ClosingNotice.inside(
             key: const Key('manage.closing'),
             dissolvesAtMs: dissolvesAtMs,
+            onWhy: whyClosing(context, community),
           ),
         ...rejectionNotices(community),
         Section(

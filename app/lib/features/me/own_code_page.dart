@@ -96,12 +96,11 @@ class OwnCodePage extends StatelessWidget {
     SecurityState security,
   ) {
     final SecurityState(:encryption, :keyReplacement, :alerts) = security;
+    if (keyReplacement == KeyReplacement.underWay) return texts.meCodeUnderWay;
     return switch (encryption) {
       EncryptionState.unknown ||
       EncryptionState.settingUp => texts.meCodeNotReady,
       EncryptionState.notHeld => texts.meCodeNotHeld,
-      EncryptionState.ready when keyReplacement == KeyReplacement.underWay =>
-        texts.meCodeUnderWay,
       EncryptionState.ready when alerts.contains(SecurityAlert.keyLeaked) =>
         texts.meCodeLeaked,
       EncryptionState.ready

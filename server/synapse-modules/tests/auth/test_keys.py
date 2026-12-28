@@ -226,7 +226,7 @@ def test_invite_codes(server: Server) -> None:
     for bad in ("nonsense", "AAAA-BBBB-CCCC", ""):
         body = server.key_body(KEY1, invite_code=bad)
         assert verify_fails(server, body) == (403, "USIR_AUTH_INVITE_CODE_INVALID")
-    invite = resolve(server.auth.invites.create(max_uses=1))
+    invite = server.invite(max_uses=1)
     typed = invite.body()["code"].lower().replace("-", " ")
     assert server.key_login(KEY1, invite_code=typed)["new_account"] is True
     assert resolve(server.auth.invites.get(invite.code)).uses == 1  # type: ignore[union-attr]
@@ -238,9 +238,9 @@ def test_invite_codes(server: Server) -> None:
 
 def test_revoked_and_expired_invite_codes(server: Server) -> None:
     resolve(server.module.ctx.tunables.update({"auth.invite_code_required": True}))
-    revoked = resolve(server.auth.invites.create())
-    assert resolve(server.auth.invites.revoke(revoked.code))
-    expiring = resolve(server.auth.invites.create(expires_ts=server.api.clock.now_ms + 1000))
+    revoked = server.invite()
+    resolve(server.auth.invites.revoke(revoked.code))
+    expiring = server.invite(expires_ts=server.api.clock.now_ms + 1000)
     server.api.clock.advance(1000)
     for code in (revoked.code, expiring.code):
         body = server.key_body(KEY1, invite_code=code)
@@ -248,7 +248,7 @@ def test_revoked_and_expired_invite_codes(server: Server) -> None:
 
 
 def test_an_invite_code_is_taken_only_by_a_successful_registration(server: Server) -> None:
-    invite = resolve(server.auth.invites.create(max_uses=1))
+    invite = server.invite(max_uses=1)
     body = server.key_body(KEY1, invite_code=invite.code)
     body["challenge"] = {"challenge_id": "nope", "solution": "AA"}
     assert verify_fails(server, body) == (400, "USIR_AUTH_CHALLENGE_INVALID")

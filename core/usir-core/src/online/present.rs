@@ -25,9 +25,9 @@ use crate::account::{Account, State};
 pub enum Present {
     /// No account, or one whose archive cannot be opened.
     Nothing,
-    /// An account that is not logged in, or for which everything rests
-    /// ([`Online::rest`]). What this phone has of it can be read, and stays as
-    /// it is.
+    /// An account that is not logged in, or for which everything rests, as
+    /// while a backup comes in. What this phone has of it can be read, and
+    /// stays as it is.
     Kept(Kept),
     /// An account that is logged in, with what works for it.
     AtWork(Modules),
@@ -38,7 +38,9 @@ pub enum Present {
 pub struct Kept {
     /// The account.
     pub user_id: UserId,
-    /// Its archive. Only to be read.
+    /// Its archive. Only to be read; but where there is no login
+    /// ([`codes::NO_SESSION`]) it takes in what the user has seen, and lets go
+    /// of what they do not need any more.
     pub archive: Arc<SqlArchive>,
 }
 
@@ -66,15 +68,7 @@ impl Online {
     /// What there is of the account right now. Waits when the login has only
     /// just begun, or when what works for it is made anew.
     pub async fn present(&self) -> Result<Present> {
-        let mut view = self.view();
-        loop {
-            if let Some(present) = view.now() {
-                return Ok(present);
-            }
-            if !view.changed().await {
-                return Err(closing());
-            }
-        }
+        self.calls().present().await
     }
 
     /// Calls `work` with what works for the account. Waits when the login has
@@ -135,7 +129,7 @@ impl Online {
         View {
             account: self.account.states(),
             modules: self.modules.clone(),
-            rests: self.resting.is_wanted(),
+            rest_for: self.resting.wanted(),
         }
     }
 }
@@ -150,6 +144,18 @@ pub(super) struct Calls {
 }
 
 impl Calls {
+    pub(super) async fn present(&self) -> Result<Present> {
+        let mut view = self.view.clone();
+        loop {
+            if let Some(present) = view.now() {
+                return Ok(present);
+            }
+            if !view.changed().await {
+                return Err(closing());
+            }
+        }
+    }
+
     pub(super) async fn with<T, F, W>(self, work: W) -> Result<T>
     where
         F: Future<Output = Result<T>>,
@@ -195,7 +201,7 @@ pub(super) fn values<T: Clone + Send + Sync + 'static>(mut says: watch::Receiver
 
 /// Both in one: how they are once each has said it, and then whenever one of
 /// them says something else.
-pub(super) fn together<A, B>(one: BoxStream<'static, A>, other: BoxStream<'static, B>) -> BoxStream<'static, (A, B)>
+pub fn together<A, B>(one: BoxStream<'static, A>, other: BoxStream<'static, B>) -> BoxStream<'static, (A, B)>
 where
     A: Clone + Send + 'static,
     B: Clone + Send + 'static,
@@ -244,7 +250,8 @@ fn closing() -> UsirError {
 struct View {
     account: watch::Receiver<State>,
     modules: watch::Receiver<Option<Modules>>,
-    rests: watch::Receiver<bool>,
+    /// For how many everything is to rest.
+    rest_for: watch::Receiver<usize>,
 }
 
 impl View {
@@ -252,7 +259,7 @@ impl View {
     /// works for the account.
     fn now(&mut self) -> Option<Present> {
         let modules = self.modules.borrow_and_update().clone();
-        let rests = *self.rests.borrow_and_update();
+        let rests = *self.rest_for.borrow_and_update() > 0;
         let State {
             account,
             archive,
@@ -283,7 +290,7 @@ impl View {
     async fn changed(&mut self) -> bool {
         tokio::select! {
             Ok(()) = self.account.changed() => true,
-            Ok(()) = self.rests.changed() => true,
+            Ok(()) = self.rest_for.changed() => true,
             changed = self.modules.changed() => changed.is_ok(),
         }
     }
@@ -358,13 +365,14 @@ mod tests {
             archive: None,
             login: None,
             new_phone: None,
+            suspension: None,
         });
         // The app is open as long as this is here.
         let open_app = watch::Sender::new(None);
         let view = View {
             account: account.subscribe(),
             modules: open_app.subscribe(),
-            rests: watch::Sender::new(false).subscribe(),
+            rest_for: watch::Sender::new(0).subscribe(),
         };
         // It panics when it is asked after its end.
         let open = |_| unfold(true, |is_first| ready(is_first.then_some(((), false))));

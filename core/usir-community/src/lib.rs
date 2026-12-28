@@ -34,10 +34,11 @@ pub mod roles;
 pub mod view;
 
 pub use engine::{
-    Change, DirectContacts, Effect, Engine, FileUsage, KeptCommunities, Parts, REPORT_SEEN_TO_FOR, ReceivedReport,
-    Registered, ReportDelivery, ReportTarget, SentReport, SentReportState, Update,
+    AnnouncementState, ByOperator, Change, DirectContacts, Effect, Engine, FileUsage, Forgetting, KeptCommunities,
+    KeptCommunity, Parts, REPORT_SEEN_TO_FOR, ReceivedReport, Registered, ReportDelivery, ReportTarget, SentReport,
+    SentReportState, Update,
 };
-pub use events::{ChannelKind, ChannelSpec, FileUploaders, Report, ReportedMessage, Settings, Status};
+pub use events::{ChannelKind, ChannelSpec, FileUploaders, Picture, Report, ReportedMessage, Settings, Status};
 pub use flows::{Joined, Progress, Sent, join_channels, send_invites};
 pub use invites::{InviteDecision, ListedChannel, Membership, PlannedInvite, Waiting};
 pub use roles::{Action, MemberAction, Role};

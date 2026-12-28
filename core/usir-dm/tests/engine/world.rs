@@ -10,7 +10,7 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::rc::Rc;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use futures::channel::mpsc;
@@ -22,7 +22,8 @@ use futures::{FutureExt, StreamExt};
 use serde_json::{Map, Value, json};
 use usir_dm::delivery::{Delivery, DeliveryConfig, OutgoingState, OutgoingStatus, Path};
 use usir_dm::engine::{
-    BackupImport, Block, ChatState, Deps, LinkConfig, MessageProgress, OpenChat, Progress, StartChat,
+    BackupImport, Block, ChatAlert, ChatState, Deps, FileState, LinkConfig, MessageProgress, OpenChat, Progress,
+    Registered, StartChat,
 };
 use usir_dm::events::{self, Note, Request};
 use usir_dm::view::{self, ChatRow, ChatView};
@@ -40,14 +41,14 @@ use usir_types::archive::{
 use usir_types::crypto::{CrossSigningReset, RecoverySecret};
 use usir_types::identity::{IdentityProvider, ScannedIdentity, Unsealed};
 use usir_types::lifecycle::LifecycleState;
-use usir_types::matrix::{DeviceTarget, KeyRule, MatrixGateway, Session, SyncPosition};
+use usir_types::matrix::{DeviceTarget, KeyRule, MatrixGateway, Session, SyncItem, SyncPosition};
 use usir_types::signaling::{HandshakeNonce, SessionDescription, SessionId, SignalBody, SignalingConfig};
 use usir_types::{
     Archive, Clock, Connectivity, ConversationId, CryptoGateway, DeviceKey, ErrorKind, EventId, MasterKey, MessageId,
     NetworkState, Result, RoomId, Signaling, Timestamp, UserId,
 };
 
-use crate::network::{Disk, LoggedOut, Network};
+use crate::network::{Disk, LoggedOut, Network, Replaced};
 
 /// How long a phone takes to notice that the other end of a channel is gone
 /// without a word: as ICE does.
@@ -67,7 +68,11 @@ pub struct World {
     pub identities: FakeIdentityNetwork,
     /// What opens the secret storage of each account.
     recovery: BTreeMap<UserId, RecoverySecret>,
+    /// How large a file the relay of the server of each account takes, in
+    /// bytes.
+    relay_limits: BTreeMap<UserId, Arc<AtomicU64>>,
     logged_out: LoggedOut,
+    replaced: Replaced,
     phones: u64,
 }
 
@@ -84,6 +89,11 @@ pub struct Phone {
     rng: Arc<SeededRng>,
     /// Whether the account's server has a relay.
     relay: Arc<AtomicBool>,
+    /// What the app tells the engine when it opens: whether the account is
+    /// suspended.
+    pub suspended: bool,
+    /// How often the engine said that the server refuses something for that.
+    refusals: Arc<AtomicUsize>,
     app: Option<App>,
 }
 
@@ -125,16 +135,29 @@ impl Lets {
     }
 }
 
-/// The messages of a chat as the app follows them ([`Engine::progress`]).
-pub struct Following {
-    changes: BoxStream<'static, Vec<MessageProgress>>,
-    last: Option<Vec<MessageProgress>>,
+/// Something of a chat as the app follows it.
+pub struct Following<T> {
+    changes: BoxStream<'static, T>,
+    last: Option<T>,
     over: bool,
 }
 
-impl Following {
+/// How far the messages are ([`Engine::progress`]).
+pub type FollowingMessages = Following<Vec<MessageProgress>>;
+/// Which files are to come ([`Engine::files`]).
+pub type FollowingFiles = Following<BTreeMap<MessageId, FileState>>;
+
+impl<T: PartialEq> Following<T> {
+    fn new(changes: BoxStream<'static, T>) -> Self {
+        Self {
+            changes,
+            last: None,
+            over: false,
+        }
+    }
+
     /// What it says by now.
-    pub fn messages(&mut self) -> &[MessageProgress] {
+    fn latest(&mut self) -> Option<&T> {
         while !self.over
             && let Some(change) = self.changes.next().now_or_never()
         {
@@ -144,17 +167,29 @@ impl Following {
                 None => self.over = true,
             }
         }
-        self.last.as_deref().unwrap_or_default()
+        self.last.as_ref()
+    }
+
+    pub fn is_over(&mut self) -> bool {
+        self.latest();
+        self.over
+    }
+}
+
+impl FollowingMessages {
+    pub fn messages(&mut self) -> &[MessageProgress] {
+        self.latest().map(Vec::as_slice).unwrap_or_default()
     }
 
     /// The same without the names of the messages.
     pub fn now(&mut self) -> Vec<Progress> {
         self.messages().iter().map(|message| message.progress.clone()).collect()
     }
+}
 
-    pub fn is_over(&mut self) -> bool {
-        self.messages();
-        self.over
+impl FollowingFiles {
+    pub fn files(&mut self) -> BTreeMap<MessageId, FileState> {
+        self.latest().cloned().unwrap_or_default()
     }
 }
 
@@ -184,7 +219,9 @@ impl World {
             clock,
             identities: FakeIdentityNetwork::new(),
             recovery: BTreeMap::new(),
+            relay_limits: BTreeMap::new(),
             logged_out: LoggedOut::default(),
+            replaced: Replaced::default(),
             phones: 0,
         }
     }
@@ -226,6 +263,21 @@ impl World {
             second.recover(&secret).await.unwrap();
             Arc::new(second)
         })
+    }
+
+    /// From now on the server has a key backup of the account of `phone`, to
+    /// which every sync adds.
+    pub fn back_up_keys(&mut self, phone: &Phone) {
+        let (client, secret) = (phone.client.clone(), self.recovery[&phone.user].clone());
+        self.call(async move { client.reset_key_backup(&secret).await.unwrap() });
+    }
+
+    /// `phone` gets the room keys from that backup, as after the user typed
+    /// the recovery key on a new phone. It has to have synced.
+    pub fn restore_keys(&mut self, phone: &Phone) {
+        let client = phone.client.clone();
+        let restored = self.call(async move { client.restore_room_keys_from_backup().await.unwrap() });
+        assert!(restored > 0);
     }
 
     /// The account of `device` gets a new identity, which vouches for this
@@ -289,6 +341,12 @@ impl World {
         self.call(async move { provider.receive_record_key(&secret).await.unwrap() });
     }
 
+    /// The account of `phone` gets its first record key there.
+    pub fn set_up_record_key(&mut self, phone: &Phone) {
+        let (provider, secret) = (phone.identity.clone(), self.recovery[&phone.user].clone());
+        self.call(async move { provider.set_up_record_key(Some(&secret)).await.unwrap() });
+    }
+
     /// The user of `old` moves to the phone that `client` is the Matrix
     /// client of, and takes the archive along.
     pub fn move_to(&mut self, client: Arc<FakeMatrixClient>, mut old: Phone) -> Phone {
@@ -303,12 +361,16 @@ impl World {
         let client = self.second_device(&old.client);
         self.close(&mut old);
         let new = self.phone_with(client, true, Arc::new(backup));
+        self.retire(&old, others);
+        new
+    }
+
+    fn retire(&mut self, old: &Phone, others: &[&Phone]) {
         self.log_out(&old.client);
         for other in others {
             other.identity.devices_changed(&old.user);
         }
         self.run();
-        new
     }
 
     /// The rows that a backup of `phone` has.
@@ -323,16 +385,23 @@ impl World {
         self.call(async move { disk.export(after.as_ref(), limit).await.unwrap() })
     }
 
-    /// The app of `phone` takes in the rows of a backup, as usir-security
-    /// does it: a few at a time, those of the direct chats through the
-    /// engine's own [`BackupImport`], and the messages last. The engine does
-    /// not run meanwhile.
+    /// The app of `phone` takes in the rows of a backup. The engine does not
+    /// run meanwhile.
     pub fn import(&mut self, phone: &mut Phone, rows: &[ArchiveRow], from: ImportSource) -> ModuleImported {
         self.close(phone);
-        let archive: Arc<dyn Archive> = phone.disk.clone();
+        let imported = self.import_to(&phone.disk, rows, from);
+        self.open(phone);
+        imported
+    }
+
+    /// The rows of a backup come to `disk`, as usir-security does it: a few at
+    /// a time, those of the direct chats through the engine's own
+    /// [`BackupImport`], and the messages last.
+    pub fn import_to(&mut self, disk: &Arc<Disk>, rows: &[ArchiveRow], from: ImportSource) -> ModuleImported {
+        let archive: Arc<dyn Archive> = disk.clone();
         let direct_chats = BackupImport::new(archive.clone(), Arc::new(self.clock.clone()));
         let rows = rows.to_vec();
-        let imported = self.call(async move {
+        self.call(async move {
             let mut imported = ModuleImported::default();
             for rows in rows.chunks(ROWS_AT_ONCE) {
                 let is_message = |row: &ArchiveRow| matches!(row, ArchiveRow::Message(_));
@@ -346,9 +415,7 @@ impl World {
                 }
             }
             imported
-        });
-        self.open(phone);
-        imported
+        })
     }
 
     /// The user of `old` gets a new phone, which has nothing yet. The server
@@ -356,6 +423,16 @@ impl World {
     /// next sync.
     pub fn blank_phone(&mut self, old: Phone, others: &[&Phone]) -> Phone {
         self.replace_phone(old, Disk::default(), others)
+    }
+
+    /// The same, while the account's record key has not come to the new phone
+    /// yet: as long as the user has not entered the recovery key there.
+    pub fn locked_phone(&mut self, mut old: Phone, others: &[&Phone]) -> Phone {
+        let client = self.second_device(&old.client);
+        self.close(&mut old);
+        let new = self.phone_without_record_key(client);
+        self.retire(&old, others);
+        new
     }
 
     /// Another phone of the user of `first`, with what that one has in the
@@ -386,10 +463,12 @@ impl World {
             let (provider, secret) = (identity.clone(), self.recovery[&session.user_id].clone());
             self.call(async move { provider.set_up_record_key(Some(&secret)).await.unwrap() });
         }
+        let (logged_out, replaced) = (self.logged_out.clone(), self.replaced.clone());
+        let network = Network::new(client.clone(), identity.clone(), logged_out, replaced);
         let mut phone = Phone {
             user: session.user_id.clone(),
             session,
-            network: Arc::new(Network::new(client.clone(), identity.clone(), self.logged_out.clone())),
+            network: Arc::new(network),
             client,
             identity,
             disk,
@@ -397,6 +476,8 @@ impl World {
             lifecycle: Arc::new(ManualLifecycle::new(LifecycleState::Background)),
             rng,
             relay: Arc::new(AtomicBool::new(true)),
+            suspended: false,
+            refusals: Arc::default(),
             app: None,
         };
         self.open(&mut phone);
@@ -458,13 +539,23 @@ impl World {
             connectivity: phone.connectivity.clone(),
             lifecycle: phone.lifecycle.clone(),
             connector: Arc::new(self.p2p.connector(phone.target(), signaling.clone())),
-            has_relay: {
-                let relay = phone.relay.clone();
-                Arc::new(move || relay.load(Ordering::SeqCst))
+            relay_file_limit: {
+                let (relay, limit) = (phone.relay.clone(), self.relay_limit(&phone.user));
+                Arc::new(move || {
+                    let has = relay.load(Ordering::SeqCst);
+                    has.then(|| limit.load(Ordering::SeqCst))
+                })
             },
             signaling,
             delivery: DeliveryConfig::default(),
             link: LinkConfig::default(),
+            suspended: phone.suspended,
+            on_suspended: {
+                let refusals = phone.refusals.clone();
+                Arc::new(move || {
+                    refusals.fetch_add(1, Ordering::SeqCst);
+                })
+            },
         })
         .unwrap();
         let list = RefCell::new(List {
@@ -491,6 +582,15 @@ impl World {
     pub fn restart(&mut self, phone: &mut Phone) {
         self.close(phone);
         self.open(phone);
+    }
+
+    /// The operator of the server suspends the account of `phone`, or lifts
+    /// that, and the app hears of it: another engine takes the place of the
+    /// one that runs.
+    pub fn suspend(&mut self, phone: &mut Phone, suspended: bool) {
+        self.server.set_suspended(&phone.user, suspended);
+        phone.suspended = suspended;
+        self.restart(phone);
     }
 
     /// A sync gives the Matrix client of `phone` what is there, and none of
@@ -578,11 +678,16 @@ impl World {
         if phone.app.is_none() || !phone.network.is_online() {
             return false;
         }
-        let (client, network) = (phone.client.clone(), phone.network.clone());
+        let (client, network, identity) = (phone.client.clone(), phone.network.clone(), phone.identity.clone());
         // The device takes in what a sync says before the app hears of it.
         let items = self.call(async move {
             let items = client.sync_once(Duration::ZERO).await.unwrap();
             network.synced(&items);
+            for item in &items {
+                if let SyncItem::ToDevice(event) = item {
+                    identity.hear(event).await.unwrap();
+                }
+            }
             items
         });
         let calls = phone.network.calls();
@@ -697,14 +802,17 @@ impl World {
     }
 
     /// The app follows how far the messages of a chat are.
-    pub fn follow(&mut self, phone: &Phone, chat: &ConversationId) -> Following {
+    pub fn follow(&mut self, phone: &Phone, chat: &ConversationId) -> FollowingMessages {
         let changes = phone.engine().progress(chat);
         self.run();
-        Following {
-            changes,
-            last: None,
-            over: false,
-        }
+        Following::new(changes)
+    }
+
+    /// The app follows which files of a chat are to come.
+    pub fn follow_files(&mut self, phone: &Phone, chat: &ConversationId) -> FollowingFiles {
+        let changes = phone.engine().files(chat);
+        self.run();
+        Following::new(changes)
     }
 
     /// How far the messages of `phone` are that the peer has not confirmed.
@@ -765,6 +873,17 @@ impl World {
         self.call(async move { engine.accept(&chat, true).await })
     }
 
+    /// How large the files can be that go through the relay of the server of
+    /// `phone`, in bytes: 200 MiB at first.
+    pub fn set_relay_limit(&mut self, phone: &Phone, limit: u64) {
+        self.relay_limit(&phone.user).store(limit, Ordering::SeqCst);
+    }
+
+    fn relay_limit(&mut self, user: &UserId) -> Arc<AtomicU64> {
+        let limit = self.relay_limits.entry(user.clone());
+        limit.or_insert_with(|| Arc::new(AtomicU64::new(200 << 20))).clone()
+    }
+
     /// Whether the server of `phone` has a relay. It has at first.
     pub fn set_relay(&mut self, phone: &Phone, has: bool) {
         phone.relay.store(has, Ordering::SeqCst);
@@ -803,6 +922,12 @@ impl World {
             let check = identity.last_check(&user).await.unwrap().expect("checked before");
             identity.confirm_contact(&user, &check.shown().unwrap()).await.unwrap();
         });
+    }
+
+    /// The user says that `peer` is whom `chat` is with.
+    pub fn choose(&mut self, phone: &Phone, chat: &ConversationId, peer: &UserId) -> Result<()> {
+        let (engine, chat, peer) = (phone.engine(), chat.clone(), peer.clone());
+        self.call(async move { engine.choose_peer(&chat, &peer).await })
     }
 
     /// Another module of the app checks `user`.
@@ -925,11 +1050,17 @@ impl World {
     }
 
     /// The master key that `phone` registered the peer of `chat` with, once
-    /// the archive has the chat.
+    /// the archive has the chat; `None` also when the registration is lost.
     pub fn registered(&mut self, phone: &Phone, chat: &ConversationId) -> Option<MasterKey> {
         let (disk, chat) = (phone.disk.clone(), chat.clone());
         let record = self.call(async move { disk.conversation(&chat).await.unwrap() })?;
-        Some(serde_json::from_value(record.data["registration"]["master_key"].clone()).unwrap())
+        serde_json::from_value(record.data["registration"]["master_key"].clone()).ok()
+    }
+
+    /// What the chats of `phone` go by for `user`.
+    pub fn goes_by(&mut self, phone: &Phone, user: &UserId) -> Registered {
+        let (engine, user) = (phone.engine(), user.clone());
+        self.call(async move { engine.registered(user).await.unwrap() })
     }
 
     /// The key of the device that `client` is.
@@ -1061,11 +1192,30 @@ impl World {
         self.call(async move { disk.commit(vec![Mutation::SetSetting { key, value }]).await.unwrap() });
     }
 
-    /// The records of the engine in the archive of `phone` under `prefix`.
+    /// The chats that `phone` found on the server, and that it has nothing of
+    /// from before.
+    pub fn found(&mut self, phone: &Phone) -> BTreeSet<ConversationId> {
+        let disk = phone.disk.clone();
+        let chats = self.call(async move { disk.conversations().await.unwrap() });
+        let found = chats.into_iter().filter(|chat| chat.data["is_found"] == true);
+        found.map(|chat| chat.id).collect()
+    }
+
+    /// The records of the engine in the archive of `phone` under `prefix`,
+    /// but for the two about the phone itself.
     pub fn kept(&mut self, phone: &Phone, prefix: &str) -> Vec<String> {
         let (disk, prefix) = (phone.disk.clone(), prefix.to_owned());
         let records = self.call(async move { disk.records("dm", &prefix).await.unwrap() });
-        records.into_iter().map(|(key, _)| key).collect()
+        let keys = records.into_iter().map(|(key, _)| key);
+        keys.filter(|key| key != "device" && key != "record_key").collect()
+    }
+
+    /// Whether the phone has had the first sync of its login.
+    pub fn has_synced(&mut self, phone: &Phone) -> bool {
+        let disk = phone.disk.clone();
+        let record = self.call(async move { disk.record("dm", "device").await.unwrap() });
+        let this: Value = record.map_or(Value::Null, |record| serde_json::from_slice(&record).unwrap());
+        this == json!({ "device": phone.session.device_id, "has_synced": true })
     }
 }
 
@@ -1114,8 +1264,18 @@ impl Phone {
     /// The chats in it, by ID.
     pub fn chats(&self) -> Vec<ChatView> {
         let mut chats: Vec<_> = self.list().into_iter().map(|row| row.chat).collect();
+        for chat in &chats {
+            let is_changed = chat.alerts.contains(&ChatAlert::IdentityChanged);
+            assert_eq!(chat.identity_changed.is_some(), is_changed, "{chat:?}");
+        }
         chats.sort_by(|one, other| one.id.cmp(&other.id));
         chats
+    }
+
+    /// How often the engine has said that the server refuses something
+    /// because the account is suspended.
+    pub fn refusals(&self) -> usize {
+        self.refusals.load(Ordering::SeqCst)
     }
 
     /// Whether the account's server has a relay.
@@ -1213,11 +1373,10 @@ pub fn text(body: &str) -> Map<String, Value> {
 /// The text of a message, or [`RECALLED`].
 pub fn body_of(message: &MessageRecord) -> String {
     if message.recalled_by() == Some(RecalledBy::Sender) {
-        assert_eq!(
-            message.content,
-            json!({ "org.usir.recalled": "sender" }),
-            "nothing else is left"
-        );
+        let mut left = message.clone();
+        left.content = json!({ "org.usir.recalled": "sender" });
+        assert!(left.set_marks(&message.marks()));
+        assert_eq!(message, &left, "nothing else is left");
         return RECALLED.to_owned();
     }
     message.content["body"].as_str().expect("a text message").to_owned()
@@ -1234,6 +1393,11 @@ pub fn written(master_key: &MasterKey) -> String {
 /// The room of a direct chat.
 pub fn room_of(chat: &ConversationId) -> RoomId {
     RoomId::new(chat.as_str().strip_prefix("dm/").expect("a direct chat"))
+}
+
+/// The peer of a chat in which the user has none to choose.
+pub fn peer_of(chat: &ChatView) -> &UserId {
+    chat.peer.as_ref().expect("a chat with a peer")
 }
 
 // --- Messages ---------------------------------------------------------------

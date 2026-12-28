@@ -357,12 +357,13 @@ def contract_schema(section: str) -> dict[str, Any]:
 
 def test_server_info_carries_the_community_limits_and_retention() -> None:
     server = start_server(
-        subpackages=("community", "retention"),
+        subpackages=("community", "retention", "media"),
         **{
             "community.max_owned": 3,
             "community.max_members": 100,
             "community.max_muted": 50,
             "community.retention_max_days": 180,
+            "media.max_file_bytes": 1000,
         },
     )
     info = server_info(server)
@@ -372,6 +373,7 @@ def test_server_info_carries_the_community_limits_and_retention() -> None:
         "members": 100,
         "channels": 30,
         "muted_members": 50,
+        "max_file_bytes": 1000,  # from media
     }
     assert info["retention"] == {
         "community_days_default": 90,

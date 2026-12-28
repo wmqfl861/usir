@@ -13,13 +13,16 @@ import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 part 'push.freezed.dart';
 
 // These functions are ignored because they are not marked as `pub`: `new`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<PushApi>>
 abstract class PushApi implements RustOpaqueInterface {
   /// The number on the app's icon: how it is now first, then every change.
   /// It counts what the app itself shows as unread in conversations that are
-  /// not muted, and it is 0 without an account.
+  /// not muted, and it is 0 without an account. What notices told of while
+  /// the app was closed counts from the start, also before the app has it.
+  ///
+  /// The app puts each number on the icon, also one that is the same as the
+  /// one before: a notice may have put another there.
   Stream<int> badge();
 
   /// Where a tap on the notice about `room_id` leads; `None` when this
@@ -28,12 +31,13 @@ abstract class PushApi implements RustOpaqueInterface {
   /// the server for what is new, a few seconds at most.
   Future<NoticePlace?> placeOf({required String roomId});
 
-  /// A signal came while the app is in the foreground. The core library gets
-  /// the message at once if it is not here yet.
+  /// A signal came while the app is in the foreground. The message comes
+  /// with the next sync, if it is not here yet.
   ///
-  /// Returns whether to show a notice all the same: not when the user is
-  /// looking at the end of that conversation, nor for an event that needs no
-  /// notice.
+  /// Returns whether to show a notice all the same: not when the user is in
+  /// that conversation, wherever in it, also with another page on top. This
+  /// does not say whether `event_id` is worth one: the native code looks at
+  /// the event itself before it shows a notice.
   Future<bool> received({required String roomId, required String eventId});
 
   /// The signals for the account of this phone go to `target` from now on,
@@ -51,6 +55,12 @@ abstract class PushApi implements RustOpaqueInterface {
   /// How notices come to this phone: how it is now first, then every
   /// change.
   Stream<PushState> state();
+
+  /// Which of `room_ids` have messages that the user has not read yet: a
+  /// notice stays until its conversation is read. The app asks after each
+  /// number of [`Self::badge`] and whenever it comes to the front, with the
+  /// rooms that the phone shows notices about, and takes the others away.
+  Future<List<String>> unreadAmong({required List<String> roomIds});
 
   /// No signals go to this phone any more: the system has withdrawn the
   /// target, or the user wants it so. Logging out ends the registration by

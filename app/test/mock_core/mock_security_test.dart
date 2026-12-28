@@ -9,10 +9,12 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:usir_app/core_api/generated/api/app.dart';
 import 'package:usir_app/core_api/generated/api/auth.dart';
 import 'package:usir_app/core_api/generated/api/error.dart';
+import 'package:usir_app/core_api/generated/api/reports.dart';
 import 'package:usir_app/core_api/generated/api/security.dart';
 import 'package:usir_app/core_api/generated/api/task.dart';
 import 'package:usir_app/core_api/mock/mock_backup.dart';
 import 'package:usir_app/core_api/mock/mock_security.dart';
+import 'package:usir_app/core_api/mock/mock_server.dart';
 import 'package:usir_app/core_api/mock/mock_support.dart';
 import 'package:usir_app/core_api/mock/mock_usir_app.dart';
 
@@ -34,6 +36,8 @@ final _throwsNoKeyIdentity = _throwsUsir(
   'USIR_SECURITY_NO_KEY_IDENTITY',
   ErrorKind.notFound,
 );
+
+final _throwsSuspended = _throwsUsir('M_USER_SUSPENDED', ErrorKind.forbidden);
 
 const _thisPhone = AccountDevice(
   deviceId: 'THIS',
@@ -77,7 +81,6 @@ void main() {
     expect(core.phone.security.value.alerts, [
       SecurityAlert.keyLeaked,
       SecurityAlert.identityReplaced,
-      SecurityAlert.keyHistoryMissing,
       SecurityAlert.keyUnreadable,
       SecurityAlert.updateNeeded,
     ]);
@@ -109,8 +112,8 @@ void main() {
     phone.updateSecurity(alerts: [SecurityAlert.oldKeyUsed]);
     phone.updateSecurity(keyReplacement: KeyReplacement.prepared);
     phone.updateSecurity(keyReplacement: KeyReplacement.underWay);
+    phone.updateSecurity(keyReplacement: KeyReplacement.none);
     phone.updateSecurity(
-      keyReplacement: KeyReplacement.none,
       encryption: EncryptionState.notHeld,
       alerts: [SecurityAlert.identityReplaced],
     );
@@ -120,11 +123,14 @@ void main() {
       false,
       true,
       false,
+      true,
       false,
     ]);
     expect(seen.first.link, contains(phone.session.value.userId!));
-    // Copying the link stays possible until the identity is gone.
+    // Copying the link stays possible until the key in it is on its way out,
+    // or the identity is gone.
     expect(seen[1].link, seen.first.link);
+    expect(seen[3].link, isNull);
     expect(seen.last.link, isNull);
   });
 
@@ -226,6 +232,100 @@ void main() {
     );
     expect(await keyIdentity.security().resetIdentity(), isNull);
     expect(keyIdentity.phone.encryptionIdentity, 2);
+  });
+
+  test('a suspended account stays logged in', () async {
+    const other = NewPhone(deviceId: 'NEW', name: 'Galaxy S26');
+    final core = MockUsirApp(phone: MockPhone.regular());
+    final phone = core.phone..showNewPhone(other);
+    final before = phone.session.value;
+    final suspension = MockPhone.suspension(
+      reason: ReportReason.spam,
+      message: 'why',
+    );
+    phone.suspend(suspension);
+    expect(
+      phone.session.value,
+      SessionState(
+        phase: SessionPhase.readOnly,
+        userId: before.userId,
+        reason: SessionReason.accountSuspended,
+        newPhone: other,
+        suspension: suspension,
+      ),
+    );
+    phone.showNewPhone(null);
+    expect(phone.session.value.suspension, suspension);
+
+    // The server refuses what others would see of it, and nothing else.
+    final security = core.securityApi;
+    await security.setRecovery(secret: _password);
+    await security.resetIdentity(secret: 'another horse battery');
+    await security.reauths.single.verified();
+    await expectLater(core.settings().setName(name: 'x'), _throwsSuspended);
+    await expectLater(core.settings().setAvatar(), _throwsSuspended);
+
+    phone
+      ..showNewPhone(other)
+      ..suspend(null);
+    expect(phone.session.value, before);
+    await core.settings().setName(name: 'x');
+    phone.suspend(suspension);
+    await core.auth().logOut(keepMessages: true);
+    expect(phone.session.value.reason, SessionReason.loggedOut);
+    expect(phone.session.value.suspension, isNull);
+  });
+
+  test('the operator may close a suspended account', () async {
+    final core = MockUsirApp(phone: MockPhone.regular());
+    final phone = core.phone;
+    final userId = phone.session.value.userId!;
+    final suspension = MockPhone.suspension(message: 'why');
+    SessionState over(SessionReason reason, [AccountSuspension? said]) =>
+        SessionState(
+          phase: SessionPhase.readOnly,
+          userId: userId,
+          reason: reason,
+          suspension: said,
+        );
+    phone
+      ..suspend(suspension)
+      ..endSession(SessionReason.accountStopped);
+    final stopped = over(SessionReason.accountStopped, suspension);
+    expect(phone.session.value, stopped);
+    // Logging out does not bring it back, and logging in tells for certain.
+    await core.auth().logOut(keepMessages: true);
+    expect(phone.session.value, stopped);
+    phone.deactivated.add(userId);
+    await core.auth().sendLoginCode(
+      server: 'usir.test',
+      to: const CodeAddress.email(address: 'me@example.org'),
+    );
+    await expectLater(
+      core.auth().logInWithCode(code: MockCodeCheck.code),
+      _throwsUsir('M_USER_DEACTIVATED', ErrorKind.forbidden),
+    );
+    final gone = over(SessionReason.accountGone, suspension);
+    expect(phone.session.value, gone);
+    await core.auth().logOut(keepMessages: true);
+    expect(phone.session.value, gone);
+    // There is nothing left to delete at the server.
+    expect(await core.auth().deleteAccount(keepMessages: false), isNull);
+    expect(phone.session.value.phase, SessionPhase.signedOut);
+
+    // Where the operator is none of the reasons, nobody hears of it.
+    phone
+      ..suspend(null)
+      ..endSession(SessionReason.deviceGone);
+    expect(phone.session.value.suspension, isNull);
+  });
+
+  test('a suspended key identity keeps its encryption', () async {
+    final core = MockUsirApp(phone: MockPhone.keyIdentity());
+    core.phone.suspend(MockPhone.suspension());
+    await expectLater(core.security().resetIdentity(), _throwsSuspended);
+    core.phone.suspend(null);
+    await core.security().resetIdentity();
   });
 
   test('only a new key helps when somebody has the key', () async {
@@ -577,12 +677,24 @@ void main() {
       );
       await key.answerQuiz(words: key.quizAnswer);
 
+      final states = <KeyReplacement>{};
+      final subscription = security.securityState().listen(
+        (state) => states.add(state.keyReplacement),
+      );
+      addTearDown(subscription.cancel);
       final task = await security.replaceKey();
       final stages = task.progress().map((p) => p.stage).toList();
-      expect(state(), KeyReplacement.underWay);
       await task.wait();
       expect((await stages).last, 'messages');
-      expect(state(), KeyReplacement.none);
+      await pumpEventQueue();
+      expect(states, [
+        KeyReplacement.prepared,
+        KeyReplacement.underWay,
+        KeyReplacement.none,
+      ]);
+      // The old key is no secret any more, and that is over.
+      expect(phone.security.value.alerts, [SecurityAlert.keyReplaced]);
+      await security.dismissAlert(alert: SecurityAlert.keyReplaced);
       expect(phone.security.value.alerts, isEmpty);
       expect(await security.newKey(), isNull);
       expect(await security.devices(), [_thisPhone]);
@@ -632,10 +744,75 @@ void main() {
       await expectLater(security.discardNewKey(), underWay);
       await expectLater(prepare(), underWay);
       await expectLater(
-        core.backup().exportBackup(path: '/tmp/b', password: _password),
+        core.backup().exportBackup(
+          path: '/tmp/b',
+          password: _password,
+          withFiles: true,
+        ),
         underWay,
       );
+      await expectLater(core.backup().backupHasKeys(), underWay);
       core.securityApi.holdKeyReplacement = false;
+      await (await security.replaceKey()).wait();
+      expect(state(), KeyReplacement.none);
+    });
+
+    test('goes with the old key when the user logs out', () async {
+      final auth = core.auth();
+      await prepare();
+      // The keys stay when the server ends the login.
+      phone.endSession(SessionReason.logInAgain);
+      await auth.logInAgainWithKey();
+      expect(state(), KeyReplacement.prepared);
+      expect(await security.newKey(), isNotNull);
+
+      await auth.logOut(keepMessages: true);
+      await auth.logInWithMnemonic(
+        server: 'usir.test',
+        mnemonic: MockMnemonics.text(0),
+      );
+      expect(state(), KeyReplacement.none);
+      expect(await security.newKey(), isNull);
+    });
+
+    test('can only be dropped once the phone has lost the new key', () async {
+      await prepare();
+      core.securityApi.newKeyIsLost = true;
+      final unreadable = _throwsUsir(
+        'USIR_SECURITY_KEY_IDENTITY_UNREADABLE',
+        ErrorKind.internal,
+      );
+      await expectLater(security.newKey(), unreadable);
+      final task = await security.replaceKey();
+      await expectLater(task.wait(), unreadable);
+      expect(state(), KeyReplacement.prepared);
+      await security.discardNewKey();
+      expect(state(), KeyReplacement.none);
+      expect(await security.newKey(), isNull);
+    });
+
+    test('goes on without the user, who hears of it', () async {
+      final next = await prepare();
+      core.securityApi.holdKeyReplacement = true;
+      final task = await security.replaceKey();
+      expect(state(), KeyReplacement.prepared);
+      core.securityApi.keyReplacementTask!.report(_progress('submit'));
+      await pumpEventQueue();
+      core.securityApi.keyReplacementTask!.finish(MockErrors.offline);
+      await expectLater(task.wait(), throwsA(MockErrors.offline));
+      expect(phone.security.value.encryption, EncryptionState.settingUp);
+
+      core.securityApi.goOnReplacingKey();
+      expect(phone.key, next.key);
+      expect(phone.security.value.encryption, EncryptionState.ready);
+      expect(state(), KeyReplacement.none);
+      expect(phone.security.value.alerts, [SecurityAlert.keyReplaced]);
+      await expectLater(security.replaceKey(), _throwsNotFound);
+    });
+
+    test('goes on while the account is suspended', () async {
+      phone.suspend(MockPhone.suspension());
+      await prepare();
       await (await security.replaceKey()).wait();
       expect(state(), KeyReplacement.none);
     });

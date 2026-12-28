@@ -94,7 +94,7 @@ class CommunityAdminLocalizationsEn extends CommunityAdminLocalizations {
 
   @override
   String get adminReasonSeen =>
-      'They see it. It is not encrypted, so the servers it passes see it, too.';
+      'They see it. It is not encrypted, so others in the community and the servers it passes may see it, too.';
 
   @override
   String get adminPreparing => 'Getting the invitations ready';
@@ -592,7 +592,7 @@ class CommunityAdminLocalizationsEn extends CommunityAdminLocalizations {
 
   @override
   String get adminQuestionText =>
-      'People see this question when they apply, and their answer comes with the application. Neither the question nor the answer is encrypted.';
+      'People see this question when they apply, and their answer comes with the application. Neither the question nor the answer is encrypted, so others in the community may see them, too. The answer is deleted once the application is answered or withdrawn.';
 
   @override
   String get adminQuestionField => 'Question (leave it empty to ask nothing)';
@@ -921,7 +921,44 @@ class CommunityAdminLocalizationsEn extends CommunityAdminLocalizations {
       'Everybody is taken out, the channels are closed, and the messages and group files on the server are deleted. If the community is in the directory, it leaves it. What the members have on their phones stays.';
 
   @override
+  String get adminDissolveAppeal =>
+      'If you want to appeal, do not dissolve it yourself: an appeal cannot bring a dissolved community back.';
+
+  @override
   String get adminDissolveKnow => 'I know that this cannot be undone';
+
+  @override
+  String get adminClosingTitle => 'Why it is being closed';
+
+  @override
+  String get adminClosingSince => 'Closing since';
+
+  @override
+  String get adminClosingAppeal => 'You can appeal';
+
+  @override
+  String adminClosingAppealOfficial(String until) {
+    return 'Write to us before $until. After that, the community is dissolved and cannot be brought back. If your appeal succeeds, everything is as it was before. The address and what to write are on our website.';
+  }
+
+  @override
+  String adminClosingAppealOwn(String until) {
+    return 'We do not run this server, so ask its operator before $until. After that, the community is dissolved and cannot be brought back. If your appeal succeeds, everything is as it was before.';
+  }
+
+  @override
+  String get adminClosingAppealKeep =>
+      'Do not dissolve the community yourself before then: an appeal cannot bring a dissolved community back.';
+
+  @override
+  String get adminAppealHow => 'Reasons and how to appeal';
+
+  @override
+  String get adminClosingOver => 'It is not being closed any more';
+
+  @override
+  String get adminClosingOverText =>
+      'The operator of its server has called it off. The community works as before.';
 
   @override
   String get adminUnconfirmed =>

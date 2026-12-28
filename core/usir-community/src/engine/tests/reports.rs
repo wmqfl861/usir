@@ -10,6 +10,7 @@ use usir_types::archive::{ConversationKind, ConversationRecord, Doubt, Marks, Me
 use usir_types::crypto::{RecoveryPassphrase, RecoverySecret};
 use usir_types::{ConversationId, MessageId, ReportReason};
 
+use super::members::{listed, unanswered};
 use super::*;
 use crate::codes::{
     IDENTITY_CHANGED, IDENTITY_NO_RECORD, IDENTITY_NOT_SET_UP, IDENTITY_UNPROVEN, IDENTITY_UPDATING, IDENTITY_WARNING,
@@ -1308,6 +1309,50 @@ async fn only_members_report() {
     w.is_dropped(&w.eve, ann).await;
 }
 
+/// A phone that does not have all members yet asks for the one who reports,
+/// and nothing waits for long when no answer comes.
+#[tokio::test]
+async fn a_member_whom_the_phone_does_not_have_yet_reports() {
+    let w = World::new("open").await;
+    let carl = w.c.cross_signed_member("carl").await;
+    let knobs = Knobs::default();
+    let owner = w.owner.restart_flaky(&w.c, &knobs).await;
+    unanswered(&knobs, true);
+    with_time(&w.c.clock, owner.engine.begin()).await.unwrap();
+    assert_eq!(listed(&owner, &w.c), 2, "those who run the community");
+
+    // How long the owner's phone takes for a report of each, and how many it
+    // keeps then.
+    let arrive = async |id: u32| {
+        for reporter in [&w.bob, &carl] {
+            let report = w.content(id, json!({ "user_id": user("eve") }));
+            w.sends(reporter, &owner.id, REPORT, report).await;
+        }
+        let before = w.c.clock.now();
+        with_time(&w.c.clock, owner.settle()).await;
+        let took = w.c.clock.now().saturating_duration_since(before);
+        (took, w.records(&owner).await)
+    };
+    let none = Duration::ZERO;
+    knobs.member_unanswered.store(true, Ordering::SeqCst);
+    assert_eq!(arrive(1).await, (MEMBERS_WITHIN * 2, 2));
+    knobs.member_unanswered.store(false, Ordering::SeqCst);
+    knobs.unreadable.lock().unwrap().insert("m.room.member");
+    assert_eq!(arrive(2).await, (none, 4));
+
+    // The tick checks what it has. Carl is not a member, and an invitation
+    // does not make him one: those from then on are not even kept.
+    knobs.unreadable.lock().unwrap().clear();
+    w.c.owner.invite(&w.c.space, &carl.id).await.unwrap();
+    owner.engine.tick().await.unwrap();
+    let reporters = || w.inbox(&owner).into_iter().map(|report| report.reporter);
+    assert_eq!(reporters().collect::<Vec<_>>(), [w.bob.id.clone(), w.bob.id.clone()]);
+    assert_eq!(w.records(&owner).await, 2);
+    assert_eq!(arrive(3).await, (none, 3));
+    assert!(w.confirmed(&w.bob).await);
+    assert!(!w.confirmed(&carl).await);
+}
+
 /// The device that brings a report is one of the reporter's own.
 #[tokio::test]
 async fn a_report_from_somebody_elses_phone_is_dropped() {
@@ -1575,6 +1620,30 @@ async fn a_report_right_after_the_start_goes_to_the_admins_of_today() {
     bob.engine.tick().await.unwrap();
     // The other two are not due again.
     assert_eq!(w.went_to(), [user("carl"), user("owner")]);
+}
+
+/// The same when a sync has brought the community before the server said what
+/// it is now: that sync may be from before the account came back.
+#[tokio::test]
+async fn a_report_right_after_joining_goes_to_the_admins_of_today() {
+    let w = World::new("open").await;
+    let client = w.c.server.logged_in_client("fay").await;
+    let (fay, knobs) = w.c.flaky_admin(client, "fay").await;
+    unanswered(&knobs, true);
+    let joins = async { fay.engine.join(w.c.here()).await.unwrap() };
+    let syncs = async { fay.client.sync_once(Duration::ZERO).await.unwrap() };
+    with_time(&w.c.clock, async { futures::join!(joins, syncs) }).await;
+    unanswered(&knobs, false);
+    assert_eq!(knobs.states_read().len(), 1);
+
+    let eve = ReportTarget::Member(w.eve.id.clone());
+    let sent = fay.engine.report(&w.c.space, &eve, ReportReason::Spam, None);
+    let delivered = &ReportDelivery::Sent;
+    assert_eq!(
+        deliveries(&sent.await.unwrap()),
+        [("owner", delivered), ("ann", delivered)]
+    );
+    assert_eq!(knobs.states_read(), std::slice::from_ref(&w.c.space));
 }
 
 /// A report that has arrived has nothing left to ask the server for.

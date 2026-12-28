@@ -28,6 +28,8 @@ use usir_types::{
     Clock, ConnectionKind, ConversationId, DeviceKey, MasterKey, NetworkState, Result, Timestamp, Transport, UsirError,
 };
 
+use super::files::Carriers;
+use super::giving::Order;
 use super::link::Link;
 use super::messages::Note;
 use super::state::{Core, Kept};
@@ -57,6 +59,10 @@ pub(super) struct Connection {
     resume: bool,
     /// One of the two hides its address, as far as this phone knew last.
     hides: bool,
+    /// How large the files can be that go through the peer's relay, as its
+    /// phone said on the last channel; `None` when it said that it has none,
+    /// or nothing yet.
+    relay_file_limit: Option<u64>,
 }
 
 struct Offer {
@@ -90,6 +96,8 @@ struct Channel {
     path: Path,
     /// The delivery of the chat knows of it.
     in_use: bool,
+    /// What carries the files, if it takes some.
+    carriers: Option<Carriers>,
     /// What to send, in order.
     frames: Vec<Vec<u8>>,
     sending: bool,
@@ -137,7 +145,14 @@ impl Connection {
             offer: None,
             resume: false,
             hides: false,
+            relay_file_limit: None,
         }
+    }
+
+    /// How large the files can be that go through the peer's relay, as far
+    /// as this phone knows.
+    pub fn relay_file_limit(&self) -> Option<u64> {
+        self.relay_file_limit
     }
 
     fn channel(&mut self) -> Option<&mut Channel> {
@@ -167,31 +182,28 @@ impl Core {
 
     /// What the channel of a chat has to be like now; `None` when it may
     /// have none: the two are not in the chat, something stands against the
-    /// peer, or this phone does not know the peer's. An app that is not open
-    /// has no channels, so that a peer who sees one knows that somebody is
-    /// there.
+    /// peer, this phone does not know the peer's, or the account is
+    /// suspended. An app that is not open has no channels, so that a peer who
+    /// sees one knows that somebody is there.
     fn goal(&self, id: &ConversationId) -> Option<Goal> {
         let chat = self.chats.get(id)?;
-        if !self.is_live(chat) || !self.foreground || !self.network.is_online() || self.settings_due {
+        let may = self.is_live(chat) && !self.deps.suspended;
+        if !may || !self.foreground || !self.network.is_online() || self.settings_due {
             return None;
         }
         let (key, phone) = self.phone(id)?;
-        let told = chat.told.as_ref().map(|told| &told.policy);
-        let mut policies = [Some(&chat.policy), chat.peer_policy.as_ref(), told]
-            .into_iter()
-            .flatten();
         Some(Goal {
             phone: (key.clone(), phone.clone()),
-            signed_by: chat.registration.master_key.clone(),
-            relay_only: policies.any(|policy| policy.hide_ip),
+            signed_by: chat.master_key()?.clone(),
+            relay_only: chat.hides_ip(),
         })
     }
 
-    /// Whether a chat wants a channel: it is on the screen, or messages wait
-    /// in it.
+    /// Whether a chat wants a channel: it is on the screen, or messages or
+    /// files wait in it.
     pub fn wants_channel(&self, id: &ConversationId) -> bool {
         let waits = self.lines.get(id).is_some_and(|line| line.has_waiting());
-        waits || self.on_screen.contains_key(id)
+        waits || self.waits_for_giver(id) || self.on_screen.contains_key(id)
     }
 
     /// Whether the messages of a chat wait for the channel that is being
@@ -343,6 +355,7 @@ impl Core {
         if !self.is_saved() {
             return steps;
         }
+        self.order_files();
         for (id, connection) in &mut self.connections {
             let (Some(current), Some(chat)) = (&mut connection.current, self.chats.get(id)) else {
                 continue;
@@ -465,6 +478,8 @@ impl Core {
     }
 
     fn up(&mut self, id: &ConversationId, transport: Arc<dyn Transport>) {
+        let files = transport.files();
+        let carriers = files.map(|files| self.carry(id, &transport, files));
         let Some(connection) = self.connections.get_mut(id) else {
             return;
         };
@@ -479,6 +494,7 @@ impl Core {
             },
             transport,
             in_use: false,
+            carriers,
             frames: Vec::new(),
             sending: false,
             receiving: false,
@@ -522,7 +538,13 @@ impl Core {
         let new = channel.map(|channel| (std::mem::replace(&mut channel.in_use, true), channel.path));
         match new {
             Some((true, _)) => {}
-            Some((false, path)) => self.deliver(id, |line, _| line.channel_opened(path)),
+            Some((false, path)) => {
+                self.deliver(id, |line, _| line.channel_opened(path));
+                // Relays have a limit, which waits for the peer's word.
+                if path == Path::Direct {
+                    self.deliver(id, |line, _| line.set_file_limit(u64::MAX));
+                }
+            }
             None if known => self.deliver(id, |line, _| line.channel_closed()),
             None => {}
         }
@@ -547,15 +569,20 @@ impl Core {
                         session_id: session.into_string(),
                         epoch: summary.epoch,
                         policy: Some(chat.policy.to_frame()),
-                        // This version takes no files.
-                        relay_file_limit: 0,
+                        relay_file_limit: (self.deps.relay_file_limit)(),
                         summary: Some(summary),
                     };
                     self.send_frame(id, Body::Hello(hello));
                 }
+                Action::FilesArrived(message) => drop(self.unsaved.insert(Kept::Given(id.clone(), message))),
                 Action::Post(_) | Action::SendRecall(_) | Action::SendAck(_) => {}
             }
         }
+    }
+
+    /// What carries the files of a chat, if there is a channel that does.
+    pub fn carriers(&mut self, id: &ConversationId) -> Option<&mut Carriers> {
+        self.connections.get_mut(id)?.channel()?.carriers.as_mut()
     }
 
     /// Sends a frame, if there is a channel.
@@ -582,6 +609,11 @@ impl Core {
         };
         match body {
             Body::Hello(hello) => {
+                connection.relay_file_limit = hello.relay_file_limit;
+                if path == Path::Relayed {
+                    let limit = self.relay_file_limit(hello.relay_file_limit).unwrap_or(0);
+                    self.deliver(id, |line, _| line.set_file_limit(limit));
+                }
                 // The two have found each other.
                 self.set_watch(id, None);
                 self.set_watcher(id, None);
@@ -608,8 +640,11 @@ impl Core {
                     self.on_recall(id, &recall, path).await;
                 }
             }
-            // Files come in a later version.
-            Body::FileOffer(_) | Body::FileAccept(_) | Body::FileDone(_) | Body::FileCancel(_) | Body::Pong(_) => {}
+            Body::FileGet(get) => self.on_file_get(id, get).await,
+            Body::FileStop(stop) => self.on_file_stop(id, stop).await,
+            Body::FilesTaken(taken) => self.order(id, Order::Taken(taken.frames)),
+            // The pieces of files have a channel of their own.
+            Body::FileChunk(_) | Body::Pong(_) => {}
         }
     }
 
@@ -630,7 +665,10 @@ impl Core {
     /// peer. What comes of an attempt is up to the connector.
     fn heeds(&self, signal: &IncomingSignal) -> bool {
         let chat = self.chats.get(&Chat::id_of(&signal.signal.room_id));
-        let is_theirs = |chat: &Chat| chat.peer == signal.sender && (chat.state.is_wanted() || chat.accepted);
+        let is_theirs = |chat: &Chat| {
+            let is_wanted = chat.state.is_wanted() || chat.accepted;
+            chat.peer == signal.sender && is_wanted && chat.registration.is_some()
+        };
         chat.is_some_and(is_theirs)
             && !self.blocks.contains_key(&signal.sender)
             && !matches!(signal.signal.body, SignalBody::Candidates(_))
@@ -655,7 +693,7 @@ impl Core {
             }
             return;
         }
-        signal.sender_master_key = Some(chat.registration.master_key.clone());
+        signal.sender_master_key = chat.master_key().cloned();
         let (key, phone) = (signal.sender_key.clone(), signal.sender_target());
         self.know_phone(&id, &key, phone);
         match &signal.signal.body {
@@ -712,6 +750,10 @@ impl Core {
     /// The user opens a chat.
     pub fn show_chat(&mut self, id: &ConversationId) {
         *self.on_screen.entry(id.clone()).or_default() += 1;
+        if let Some(chat) = self.chats.get_mut(id).filter(|chat| chat.unasked > 0) {
+            chat.unasked = 0;
+            self.unsaved.insert(Kept::Chat(id.clone()));
+        }
         let now = self.now();
         if let Some(connection) = self.connections.get_mut(id) {
             connection.link.afresh(now);

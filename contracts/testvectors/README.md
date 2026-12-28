@@ -15,7 +15,7 @@
 | `sealed/sealed.json` | 加密记录：记录密钥派生出的加密密钥和密钥编号、给定随机数时的封装、解封的结果和原因码，包括每一步的反例（WP4） | [sealed-record.md](../formats/sealed-record.md) |
 | `sealed/record-key.json` | 记录密钥连同它属于的主公钥：秘密存储里的写法、读出来的结果和原因码，设备之间交接的消息哪些算数（WP4） | [sealed-record.md](../formats/sealed-record.md) |
 | `backup/` | 备份文件：密码的规范化和派生（`password.json`）、文件头和分块（`file.json`）、tar 的写法（`tar.json`）、各项内容和读出来的结果（`body.json`），包括每一层应当拒绝的（WP4） | [backup.md](../formats/backup.md) |
-| `migration/` | 两台手机面对面迁移时互相说什么：签过名的第一帧和核对的结果、原因码（`hello.json`），六位数字（`digits.json`），每一种帧的写法、读法和应当拒绝的（`frames.json`）（WP4） | [wp4-migration.md](../../docs/protocol/wp4-migration.md) |
+| `migration/` | 两台手机面对面迁移时互相说什么：签过名的第一帧和核对的结果、原因码（`hello.json`），六位数字（`digits.json`），每一种帧的写法、读法和应当拒绝的（`frames.json`），图片和文件的名字（`files.json`）（WP4） | [wp4-migration.md](../../docs/protocol/wp4-migration.md) |
 | `p2p/frames.json` | 直连协议控制通道的帧：proto3 JSON 的写法和字节互相对应，以及收的一方应当跳过的帧（WP5，#238） | [wp5-session.md](../../docs/protocol/wp5-session.md) |
 | `p2p/handshake.json` | 直连协议的握手和之后每一帧的加密，包括两边绑定的内容不一致、被改过和重放的消息（WP5，#238） | [wp5-session.md](../../docs/protocol/wp5-session.md) |
 | `report/megolm-evidence.json` | 举报端到端加密的消息：从会话的导出得出每条消息自己的密钥，以及服务器拿它核对自己那份密文的结果和原因词，包括应当拒绝的密钥（WP10） | [client-governance.yaml](../http/client-governance.yaml) 的 `MegolmEvidence` |
@@ -39,4 +39,4 @@ python3 tools/testvectors/generate.py --check
 
 已有样例的预期值变了，就是格式发生了不兼容的改动，按约定的变更流程处理。签名用的密钥是 RFC 8032 第 7.1 节公开的测试密钥，不能用于任何真实的用途。
 
-WP4 在第一阶段补其余的样例：联系人和社群清单；密钥身份、链接、加密记录、备份文件（连同密钥文件）、直连协议和安卓版本清单的样例已经补上（上表）。各工作包的参考实现和样例清单放在自己的包 `tools/testvectors/<wpN>/` 里，其中的 `generators.py` 像 `generate.py` 一样列出它生成的文件（`GENERATORS`），可以从 `generate.py` 引用 `vector_file` 这样的辅助函数，`generate.py` 自动把它们并进来，生成和检查的命令不变；不依赖参考实现的复核放在 `tools/tests/test_testvectors_<wpN>.py`，用 `CHECKED_FILES` 列出它复核的文件。这两处在 `OWNERS.yaml` 里登记给各工作包。
+联系人和社群清单没有样例：首版只写不读（[contacts.md](../formats/contacts.md)）。各工作包的参考实现和样例清单放在自己的包 `tools/testvectors/<wpN>/` 里，其中的 `generators.py` 像 `generate.py` 一样列出它生成的文件（`GENERATORS`），可以从 `generate.py` 引用 `vector_file` 这样的辅助函数，`generate.py` 自动把它们并进来，生成和检查的命令不变；不依赖参考实现的复核放在 `tools/tests/test_testvectors_<wpN>.py`，用 `CHECKED_FILES` 列出它复核的文件。这两处在 `OWNERS.yaml` 里登记给各工作包。

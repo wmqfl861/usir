@@ -183,7 +183,9 @@ impl DeviceIdentity {
             // This device has finished it by itself, and may not have known
             // what the user gave.
             return match &new.recovery {
-                Some(Opens::Users(secret)) if self.lacks_recovery().await? => self.replace_recovery(secret).await,
+                Some(Opens::Users(secret)) if self.lacks_recovery().await? => {
+                    self.replace_recovery(secret).await.map(drop)
+                }
                 _ => Ok(()),
             };
         }
@@ -242,12 +244,18 @@ impl DeviceIdentity {
     /// identity, and this device holds that. One that never got so far, or
     /// whose identity the account has replaced since, is none.
     pub(super) async fn taken_reset(&self) -> Result<Option<Reset>> {
-        let Some(reset) = self.kept_reset().await? else {
-            return Ok(None);
-        };
+        match self.kept_reset().await? {
+            Some(reset) if self.has_taken(&reset.master_key).await? => Ok(Some(reset)),
+            _ => Ok(None),
+        }
+    }
+
+    /// Whether the server has taken the new identity `master_key` of a reset
+    /// that this device has started, and this device holds it.
+    pub(super) async fn has_taken(&self, master_key: &MasterKey) -> Result<bool> {
         let shown = self.crypto.own_cross_signing().await?;
-        if shown.master_key.as_ref() != Some(&reset.master_key) {
-            return Ok(None);
+        if shown.master_key.as_ref() != Some(master_key) {
+            return Ok(false);
         }
         if !shown.has_private_keys {
             // Its answer got lost. The server says again that these are the
@@ -258,8 +266,7 @@ impl DeviceIdentity {
             }
         }
         // Not by what the server shows: it can show any master key.
-        let held = self.crypto.held_master_key().await?;
-        Ok(held.filter(|held| *held == reset.master_key).map(|_| reset))
+        Ok(self.crypto.held_master_key().await?.as_ref() == Some(master_key))
     }
 
     /// Does what is left to do for the new identity of `reset`, which this
@@ -276,24 +283,26 @@ impl DeviceIdentity {
             // Whatever the server has is from before.
             self.keep_that_recovery_is_gone().await?;
         }
-        self.crypto.create_default_recovery_key(&secret).await?;
+        let key = RecoverySecret::Key(self.crypto.create_default_recovery_key(&secret).await?);
         if is_known {
             // First of all, in case the phone is lost now.
-            self.crypto.store_cross_signing_keys(&secret, &reset.master_key).await?;
+            self.crypto.store_cross_signing_keys(&key, &reset.master_key).await?;
         }
         if !reset.has_key_backup {
-            self.crypto.reset_key_backup(&secret).await?;
+            self.crypto.reset_key_backup(&key).await?;
             reset.has_key_backup = true;
             self.keep_reset(&reset).await?;
         }
         // The sessions until now also went into the old key backup.
         self.crypto.discard_outbound_room_keys().await?;
-        self.put_record_key_under(&secret).await?;
+        self.put_record_key_under(&key).await?;
         if is_known {
             // The old private keys go last: they tell what the user must not
             // take again (`check_not_replaced`). So they stay while nobody
             // has `secret`, which then lacks the new ones and does not count
-            // as a way back.
+            // as a way back. Another app of the user may have removed the key
+            // from above by now: this then makes one that has to open with
+            // `secret` as well.
             self.crypto.enable_recovery(&secret).await?;
         }
 

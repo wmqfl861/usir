@@ -14,11 +14,14 @@ use usir_types::matrix::DeviceTarget;
 use usir_types::transport::{LocalChannel, LocalConnector, codes as transport_codes};
 use usir_types::{ErrorKind, Result, UsirError};
 
-use super::frame::{Frame, StopReason};
+use super::frame::{Frame, MAX_NAMES, StopReason};
 use super::hello::{COMMIT_BYTES, HANDSHAKE_BYTES, Role};
 use super::line::{Ended, Line};
-use super::{ANSWER_LIMIT, Cancelled, HELLO_LIMIT, Migration, Page, Stage, State, digits, end, not_nearby, refused};
+use super::{
+    ANSWER_LIMIT, HELLO_LIMIT, Halt, MAX_FILES_THERE, Migration, Page, Rest, State, digits, end, not_nearby, refused,
+};
 use crate::backup::codes as backup_codes;
+use crate::backup::files::OwnFiles;
 use crate::backup::import::{Import, Imported};
 use crate::links::{MigrationCode, Site};
 use crate::provider::DeviceIdentity;
@@ -46,6 +49,9 @@ pub struct NewPhone {
     /// Takes in what belongs to the direct chats, while nothing else of that
     /// module runs.
     pub direct_chats: Arc<dyn ModuleImport>,
+    /// Everything else: it has stopped before anything comes in, and goes on
+    /// with that.
+    pub rest: Arc<dyn Rest>,
     /// How links are written.
     pub site: Site<'static>,
 }
@@ -77,14 +83,16 @@ impl NewPhone {
     /// codes that somebody else used up or three times wrong digits, and with
     /// [`INTERRUPTED`](super::codes::INTERRUPTED) when it breaks off.
     pub fn receive(self) -> Migration {
-        Migration::start(|page, cancelled| async move { self.run(&page, &cancelled).await })
+        Migration::start(None, self.rest.clone(), |page, halt| async move {
+            self.run(&page, &halt).await
+        })
     }
 
-    async fn run(self, page: &Page, cancelled: &Cancelled) -> Result<Imported> {
+    async fn run(self, page: &Page, halt: &Halt) -> Result<Imported> {
         let me = self.identity.this_device()?;
         for _ in 0..MAX_SPOILED {
             let channel = loop {
-                match self.show_code(&me, page, cancelled).await {
+                match self.show_code(&me, page, halt).await {
                     Ok(Shown::Used(channel)) => break Some(channel),
                     Ok(Shown::Expired) => {}
                     Ok(Shown::Spoiled) => break None,
@@ -100,7 +108,7 @@ impl NewPhone {
             };
             page.show(State::Connecting);
             let line = Line::new(transport, self.identity.clock().clone());
-            let commit = match cancelled.or(self.meet(&line, &me, &handshake_hash)).await.flatten() {
+            let commit = match halt.or(self.meet(&line, &me, &handshake_hash)).await.flatten() {
                 Ok(commit) => commit,
                 Err(ended) => {
                     let of_this_phone = matches!(&ended, Ended::Here { tell, .. } if *tell != StopReason::NotOwn);
@@ -111,9 +119,13 @@ impl NewPhone {
                     continue;
                 }
             };
-            let taking = self.take(&line, &handshake_hash, commit, page);
-            let taken = cancelled.or(taking).await.flatten();
+            let mut stopped = false;
+            let taking = self.take(&line, &handshake_hash, commit, page, &mut stopped);
+            let taken = halt.or(taking).await.flatten();
             page.stop_asking();
+            if stopped {
+                self.rest.go_on().await;
+            }
             return match taken {
                 Ok(imported) => match line.finish(Some(Frame::Done(imported)), DONE_LIMIT).await {
                     None => Ok(imported),
@@ -127,8 +139,8 @@ impl NewPhone {
     }
 
     /// Shows a QR code until somebody uses it, or it is too old.
-    async fn show_code(&self, me: &DeviceTarget, page: &Page, cancelled: &Cancelled) -> Result<Shown, Ended> {
-        let listening = cancelled.or(self.connector.listen(me.clone())).await?;
+    async fn show_code(&self, me: &DeviceTarget, page: &Page, halt: &Halt) -> Result<Shown, Ended> {
+        let listening = halt.or(self.connector.listen(me.clone())).await?;
         let listening = listening.map_err(not_nearby)?;
         let code = MigrationCode::of_invite(me, &listening.invite())
             .map_err(|error| UsirError::internal(format!("no QR code for this phone: {error}")))?;
@@ -138,7 +150,7 @@ impl NewPhone {
             device_id: me.device_id.clone(),
             expires: clock.now().saturating_add(CODE_LIFE),
         });
-        let waited = cancelled.or(timeout(&**clock, CODE_LIFE, listening.accepted())).await;
+        let waited = halt.or(timeout(&**clock, CODE_LIFE, listening.accepted())).await;
         // The code goes with the page. Somebody may have connected just now.
         listening.cancel().await;
         let accepted = listening.accepted().await;
@@ -174,53 +186,80 @@ impl NewPhone {
     }
 
     /// Takes in what the old phone sends, once this one knows it for sure.
+    /// `stopped` tells whether the rest of this phone has to go on after it.
     async fn take(
         &self,
         line: &Line,
         handshake: &[u8; HANDSHAKE_BYTES],
         commit: Option<[u8; COMMIT_BYTES]>,
         page: &Page,
+        stopped: &mut bool,
     ) -> Result<Imported, Ended> {
         if let Some(commit) = commit {
             self.compare_digits(line, handshake, &commit, page).await?;
+            page.show(State::Connecting);
         }
         let old_phone = Recognized(());
+        // Before the old phone does: what others send while neither of them
+        // listens is lost to both.
+        *stopped = true;
+        self.rest.stop().await?;
+        self.tell_files(line).await?;
         line.send(&Frame::Ready).await?;
-        let Frame::Start { about_bytes } = line.receive_within(ANSWER_LIMIT).await? else {
+        // It looks for what is missing here first. That takes as long as it has
+        // files, and it says that it is still there.
+        let Frame::Start { about_bytes } = line.receive().await? else {
             return Err(Ended::Wrong("no start"));
         };
-        let show = |done, stage| {
-            let total = (about_bytes > 0).then_some(about_bytes);
-            page.show(State::Transferring { done, total, stage });
-        };
-        show(0, Stage::Keys);
+        let (mut messages_from, mut files_from) = (u64::MAX, u64::MAX);
+        page.show(State::under_way(0, messages_from, files_from, about_bytes));
         let mut import = Import::from_old_phone(self.identity.clone(), self.direct_chats.clone(), old_phone);
         let (mut taken, mut told) = (0, 0);
-        let left_out = loop {
+        let (left_out, skipped) = loop {
             match line.receive().await? {
                 Frame::Data(bytes) => {
                     import.push(&bytes).await.map_err(not_taken)?;
+                    if import.has_keys() {
+                        messages_from = messages_from.min(taken);
+                    }
+                    if import.has_messages() {
+                        files_from = files_from.min(taken);
+                    }
                     taken += bytes.len() as u64;
                     if taken - told >= TAKEN_EVERY {
                         told = taken;
                         line.send(&Frame::Taken(taken)).await?;
-                        show(
-                            taken,
-                            if import.has_keys() {
-                                Stage::Messages
-                            } else {
-                                Stage::Keys
-                            },
-                        );
+                        page.show(State::under_way(taken, messages_from, files_from, about_bytes));
                     }
                 }
-                Frame::End { left_out } => break left_out,
+                Frame::End { left_out, skipped } => break (left_out, skipped),
                 _ => return Err(Ended::Wrong("something else than the backup")),
             }
         };
         let mut imported = import.end().await.map_err(not_taken)?;
         imported.left_out = imported.left_out.saturating_add(left_out);
+        imported.files = imported.files.saturating_add(skipped);
         Ok(imported)
+    }
+
+    /// Says which files are here already, from the last time that it broke
+    /// off or from a server: the old phone does not send these.
+    async fn tell_files(&self, line: &Line) -> Result<(), Ended> {
+        let mut files = OwnFiles::of(self.identity.archive().clone());
+        let mut names = Vec::new();
+        for _ in 0..MAX_FILES_THERE {
+            let Some(file) = files.next().await? else {
+                break;
+            };
+            names.push(file.name());
+            if names.len() == MAX_NAMES {
+                line.send(&Frame::Have(std::mem::take(&mut names))).await?;
+            }
+        }
+        if names.is_empty() {
+            return Ok(());
+        }
+        line.send(&Frame::Have(names)).await
     }
 
     /// Has the user type the digits that the old phone shows. Nobody else

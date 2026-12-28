@@ -9,6 +9,18 @@ import '../../shell/core_scope.dart';
 import '../common/common.dart';
 import 'message_texts.dart';
 
+/// How a page lets go of a conversation.
+extension LetGo on Conversation {
+  /// Closes it before it goes. The core library keeps it for as long as
+  /// something still runs on it, such as an image that is coming. If it were
+  /// not closed, nobody would hear of new messages until then: they would be
+  /// on the screen, as far as the core library knows.
+  void letGo() {
+    close();
+    dispose();
+  }
+}
+
 /// Opens a conversation and builds on it. It stays open for as long as this
 /// is there, so whoever shows another one gives this another key.
 class OpenedConversation extends StatefulWidget {
@@ -49,11 +61,11 @@ class _OpenedConversationState extends State<OpenedConversation> {
 
   Future<void> _open() async {
     final core = _core!;
-    _conversation?.dispose();
+    _conversation?.letGo();
     _conversation = _error = null;
     try {
       final conversation = await widget.open(core);
-      if (!mounted || !identical(core, _core)) return conversation.dispose();
+      if (!mounted || !identical(core, _core)) return conversation.letGo();
       setState(() => _conversation = conversation);
     } on UsirError catch (error) {
       if (mounted && identical(core, _core)) setState(() => _error = error);
@@ -62,7 +74,7 @@ class _OpenedConversationState extends State<OpenedConversation> {
 
   @override
   void dispose() {
-    _conversation?.dispose();
+    _conversation?.letGo();
     super.dispose();
   }
 

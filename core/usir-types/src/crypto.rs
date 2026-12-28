@@ -61,7 +61,7 @@
 //! Still to add by WP3 for WP4: events when an identity changes.
 
 use std::fmt;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use async_trait::async_trait;
 use futures::StreamExt;
@@ -114,9 +114,28 @@ pub struct OwnCrossSigning {
 /// identity's seed (C7 `usir:recovery:v1`, 43 characters) or one the user
 /// chose. Used exactly as given, without normalization.
 ///
-/// Secret: wiped from memory when dropped, never shown by `Debug`.
-#[derive(Clone, PartialEq, Eq)]
-pub struct RecoveryPassphrase(Zeroizing<String>);
+/// Making a key from it is slow on purpose: a second or so on a phone. So it
+/// remembers what came of that ([`Self::tried`]), together with its clones,
+/// and whoever opens secret storage several times in a row does so with the
+/// same one.
+///
+/// Secret: wiped from memory when the last clone is dropped, with what it
+/// remembers, and never shown by `Debug`.
+#[derive(Clone)]
+pub struct RecoveryPassphrase {
+    text: Zeroizing<String>,
+    /// By the description of the key.
+    tried: Arc<Mutex<Vec<(String, Tried)>>>,
+}
+
+/// What came of a [`RecoveryPassphrase`] for one secret storage key.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Tried {
+    /// It opens the key, which is this one.
+    Opens(RecoveryKey),
+    /// It is the passphrase of another key.
+    Wrong,
+}
 
 impl RecoveryPassphrase {
     /// The fewest characters (Unicode scalar values) of a passphrase.
@@ -134,14 +153,43 @@ impl RecoveryPassphrase {
                 format!("a recovery passphrase has at least {} characters", Self::MIN_CHARS),
             ));
         }
-        Ok(Self(passphrase))
+        Ok(Self {
+            text: passphrase,
+            tried: Arc::default(),
+        })
     }
 
     /// The passphrase itself. Keep the borrow short and never log it.
     pub fn expose(&self) -> &str {
-        &self.0
+        &self.text
+    }
+
+    /// What came of it earlier for the key with this description, for a
+    /// [`CryptoGateway`] to ask before it makes a key from it. `description`
+    /// has all that the passphrase is made into a key with, and the check
+    /// value of the key: with anything else in it, it counts as another key.
+    pub fn tried(&self, description: &str) -> Option<Tried> {
+        let tried = self.tried.lock().unwrap_or_else(PoisonError::into_inner);
+        let known = tried.iter().find(|(known, _)| known == description);
+        known.map(|(_, tried)| tried.clone())
+    }
+
+    /// Remembers what came of it for the key with this description.
+    pub fn remember(&self, description: String, came: Tried) {
+        let mut tried = self.tried.lock().unwrap_or_else(PoisonError::into_inner);
+        tried.retain(|(known, _)| *known != description);
+        tried.push((description, came));
     }
 }
+
+/// By the passphrase itself, whatever it remembers.
+impl PartialEq for RecoveryPassphrase {
+    fn eq(&self, other: &Self) -> bool {
+        self.text == other.text
+    }
+}
+
+impl Eq for RecoveryPassphrase {}
 
 impl fmt::Debug for RecoveryPassphrase {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -190,17 +238,26 @@ pub enum RecoverySecret {
 }
 
 /// Whether the account's secret storage can restore its keys, from what is
-/// stored where; the stored secrets are not decrypted for it.
+/// stored where and what this device holds; the stored secrets are not
+/// decrypted for it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RecoveryState {
     /// No secret storage this app can use: no default key, or its
     /// description is missing, emptied, or has parameters the app does not
     /// open ([`RecoverySecret`]).
     Disabled,
-    /// The default key holds the three private cross-signing keys, and the
-    /// key of the server's current key backup when there is a key backup.
+    /// The default key holds the three private cross-signing keys and the key
+    /// of the server's current key backup.
     Enabled,
-    /// There is a default key, but it lacks some of them.
+    /// It holds the three private cross-signing keys, but a new device would
+    /// not get back what it needs to read earlier messages: the account has
+    /// no key backup, the default key does not hold the key of that, or this
+    /// device, which holds the account's identity, does not hold it, and so
+    /// backs up its room keys nowhere (another device or the server has
+    /// replaced the one it backed up to).
+    WithoutKeyBackup,
+    /// There is a default key, but it lacks some of the private cross-signing
+    /// keys, so [`CryptoGateway::recover`] restores nothing.
     Incomplete,
 }
 
@@ -573,6 +630,11 @@ pub trait CryptoGateway: Send + Sync {
     /// server. [`Self::peer_cross_signing`] answers for an account this
     /// device shares an encrypted room with from what it last saw, which
     /// can be a sync behind a change.
+    ///
+    /// No master key in the answer means that `user` has none. When the
+    /// account's server has nothing of `user` and theirs does not answer it,
+    /// this fails with `Unavailable`
+    /// [`OTHER_SERVER_UNREACHABLE`](crate::matrix::codes::OTHER_SERVER_UNREACHABLE).
     async fn fetch_peer_cross_signing(&self, user: &UserId) -> Result<PeerCrossSigning> {
         let _ = user;
         Err(UsirError::unsupported("fetch_peer_cross_signing"))
@@ -650,7 +712,14 @@ pub trait CryptoGateway: Send + Sync {
     /// Fails with `Unavailable` [`codes::KEY_ROTATION_UNDER_WAY`] while a key
     /// rotation pauses this device: it would store what the old secret
     /// opened. [`Self::store_cross_signing_keys`] stores the new keys.
-    async fn enable_recovery(&self, secret: &RecoverySecret) -> Result<()> {
+    ///
+    /// Answers the key itself, the one that `secret` opened or was made into,
+    /// for the calls that follow: a passphrase is slow, as every call derives
+    /// the key from it again. Only a call that may make another key, as this
+    /// one may, needs the passphrase itself, which would not open a key that
+    /// is made from the answer. The answer is as secret as `secret` is: drop
+    /// it after those calls, and show it to nobody.
+    async fn enable_recovery(&self, secret: &RecoverySecret) -> Result<RecoveryKey> {
         let _ = secret;
         Err(UsirError::unsupported("enable_recovery"))
     }
@@ -800,7 +869,7 @@ pub trait CryptoGateway: Send + Sync {
     /// matrix-sdk would switch to such a key once the server shows its
     /// version as the current one.
     ///
-    /// While a key rotation pauses this device (step 5.3) nothing waits to
+    /// While a key rotation pauses this device (step 5.2) nothing waits to
     /// be uploaded to the earlier version, and the new one is the only one
     /// this device uploads to until [`Self::resume_after_key_rotation`]. It
     /// then fails with `Unavailable` [`codes::KEY_ROTATION_UNDER_WAY`], and
@@ -822,9 +891,10 @@ pub trait CryptoGateway: Send + Sync {
     /// The app's secret `name`, decrypted with the first key that
     /// `recovery` opens of those the secret has copies under, the default
     /// first, and `None` when it opens only the default key and there is no
-    /// copy under it; errors as [`Self::recover`]. Names are `org.usir.` and
-    /// up to 64 lower-case letters, digits, `.` and `_`, for example
-    /// `org.usir.record_key` (C7 `sealed-record.md`); other names, and
+    /// copy under it; errors as [`Self::recover`], of which
+    /// [`codes::RECOVERY_INCOMPLETE`] says that the copy is damaged. Names are
+    /// `org.usir.` and up to 64 lower-case letters, digits, `.` and `_`, for
+    /// example `org.usir.record_key` (C7 `sealed-record.md`); other names, and
     /// `org.usir.key_rotation` ([`Self::key_rotation_chain`]), fail with
     /// `InvalidInput`.
     async fn secret(&self, recovery: &RecoverySecret, name: &str) -> Result<Option<SecretBytes>> {
@@ -1036,7 +1106,9 @@ pub trait CryptoGateway: Send + Sync {
     /// (C7 `identity.md`, "恢复"), as there never was one or the server does
     /// not show it. A new key holds nothing: step 5 of a key rotation comes
     /// next, from the reset of cross-signing on. Can be run again.
-    async fn create_default_recovery_key(&self, secret: &RecoverySecret) -> Result<()> {
+    ///
+    /// Answers the key itself, as [`Self::enable_recovery`] does.
+    async fn create_default_recovery_key(&self, secret: &RecoverySecret) -> Result<RecoveryKey> {
         let _ = secret;
         Err(UsirError::unsupported("create_default_recovery_key"))
     }
@@ -1125,14 +1197,14 @@ pub trait CryptoGateway: Send + Sync {
 
     /// Drops this device's outbound Megolm session of every room, so that its
     /// next message in a room starts a new session, which only the room's
-    /// current key rule hands out. In step 5.2 of a key rotation, because
+    /// current key rule hands out. In step 5.3 of a key rotation, because
     /// the sessions until then also went to devices that the old
     /// self-signing key signed, and into the old key backup.
     async fn discard_outbound_room_keys(&self) -> Result<()> {
         Err(UsirError::unsupported("discard_outbound_room_keys"))
     }
 
-    /// The end of a key rotation (5.6 and 5.7 of C7 `identity.md`), once all
+    /// The end of a key rotation (step 5.6 of C7 `identity.md`), once all
     /// that is new is in place:
     ///
     /// 1. restores the room keys of the key backups that the transition
@@ -1220,6 +1292,27 @@ mod tests {
         // Characters, not bytes: twelve Chinese characters are enough, eleven are not.
         assert!(RecoveryPassphrase::new("一二三四五六七八九十百千".to_owned()).is_ok());
         assert!(RecoveryPassphrase::new("一二三四五六七八九十百".to_owned()).is_err());
+    }
+
+    #[test]
+    fn passphrases_remember_what_they_were_tried_on() {
+        let new = || RecoveryPassphrase::new("correct horse battery".to_owned()).unwrap();
+        let passphrase = new();
+        let clone = passphrase.clone();
+        assert_eq!(passphrase.tried("one"), None);
+        let opens = Tried::Opens(RecoveryKey::new("EsTc 1234 abcd".to_owned()));
+        passphrase.remember("one".to_owned(), opens.clone());
+        clone.remember("another".to_owned(), Tried::Wrong);
+        for passphrase in [&passphrase, &clone] {
+            assert_eq!(passphrase.tried("one"), Some(opens.clone()));
+            assert_eq!(passphrase.tried("another"), Some(Tried::Wrong));
+            assert_eq!(passphrase.tried("a third"), None);
+        }
+        // Another one with the same text is the same passphrase, and has not
+        // been tried yet.
+        assert_eq!(passphrase, new());
+        assert_eq!(new().tried("one"), None);
+        assert!(!format!("{passphrase:?} {opens:?}").contains("1234"));
     }
 
     #[test]

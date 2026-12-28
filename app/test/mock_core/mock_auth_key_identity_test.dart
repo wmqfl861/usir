@@ -226,6 +226,36 @@ void main() {
     expect(await auth.unregisteredKeyIdentity(), isNull);
   });
 
+  test('a later key of the account takes the place of the one here', () async {
+    final userId = MockPhone.accountOf(3, _server);
+    final core = MockUsirApp(
+      phone: MockPhone(
+        serverKeys: {
+          userId: [3],
+        },
+      )..inUseElsewhere.add(userId),
+    );
+    final auth = core.auth();
+    Future<void> logIn(int key) => auth.logInWithMnemonic(
+      server: _server,
+      mnemonic: MockMnemonics.text(key),
+    );
+    await logIn(3);
+    core.phone.endSession(SessionReason.takeoverEnded);
+    expect(await auth.unregisteredKeyIdentity(), isNotNull);
+
+    // The user has replaced it on the other phone.
+    core.phone.serverKeys[userId]!.add(4);
+    await expectLater(
+      auth.registerKeyIdentity(),
+      _throwsUsir('USIR_AUTH_KEY_SUPERSEDED', ErrorKind.unauthorized),
+    );
+    await logIn(4);
+    expect(core.session.value.userId, userId);
+    expect(core.phone.key, 4);
+    expect(await auth.unregisteredKeyIdentity(), isNull);
+  });
+
   test('a stored key that cannot be read can only be dropped', () async {
     final core = MockUsirApp();
     core.authApi.storedKeyError = MockSecurityErrors.keyIdentityUnreadable;

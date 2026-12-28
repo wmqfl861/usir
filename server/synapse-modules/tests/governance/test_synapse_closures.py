@@ -78,6 +78,11 @@ def test_a_community_is_frozen_given_back_and_at_last_dissolved(server: Server) 
         status, answer = admin("PATCH", "/config", body)
         assert status == 200, answer
 
+    def why(user: User) -> dict[str, Any] | int:
+        """What the server says when their app asks why the community is being closed."""
+        status, answer = user.call("GET", f"/_usir/client/v1{closure}")
+        return answer["closure"] if status == 200 else status
+
     def redact(user: User, event_id: str) -> int:
         path = f"/_matrix/client/v3/rooms/{q(general)}/redact/{q(event_id)}/{user.user_id[1:4]}"
         return user.call("PUT", path, {})[0]
@@ -115,11 +120,20 @@ def test_a_community_is_frozen_given_back_and_at_last_dissolved(server: Server) 
     closure = f"/communities/{q(space_id)}/closure"
 
     days(60)
-    status, answer = admin("POST", closure, {"v": 1, "note": "测试"})
+    told = {"reason": "spam", "message": "全是广告。\n申诉请写信来"}
+    status, answer = admin("POST", closure, {"v": 1, "note": "测试", "told": told})
     assert status == 200, answer
     community = answer["community"]
     assert community["dissolves_ts"] - community["closed_ts"] == 60_000
     assert closing() == [space_id]
+    times = {key: community[key] for key in ("closed_ts", "dissolves_ts")}
+    assert (why(owner), why(member)) == ({**times, **told}, 404)
+    # The operator corrects it. The owner can still ask when suspended too.
+    assert admin("PUT", closure, {"v": 1, "told": {"reason": "scam"}})[0] == 200
+    suspension = f"/accounts/{q(owner.user_id)}/suspension"
+    assert admin("PUT", suspension, {"v": 1})[0] == 200
+    assert why(owner) == {**times, "reason": "scam"}
+    assert admin("DELETE", suspension)[0] == 200
     assert (known()["state"], known()["dissolves_ts"]) == ("closing", community["dissolves_ts"])
     wait_for("the channel frozen", lambda: owner.send_text(general, "还在吗")[0] == 403 or None)
     assert member.send_text(general, "还在吗")[0] == 403
@@ -140,6 +154,7 @@ def test_a_community_is_frozen_given_back_and_at_last_dissolved(server: Server) 
     assert enter(latecomer, space_id) == 200
     assert closing() == []
     assert (known()["state"], known()["member_count"]) == ("active", 3)
+    assert (why(owner), admin("PUT", closure, {"v": 1})[0]) == (404, 404)
 
     days(3)
     assert admin("POST", closure, {"v": 1})[0] == 200

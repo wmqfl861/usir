@@ -15,7 +15,8 @@ class TimelineRow {
     this.dated = false,
     this.explains = true,
     this.lastToWait = false,
-    this.endsHandedOver = false,
+    this.beginsHandedOver = false,
+    this.endsHandedOver,
   });
 
   /// The item.
@@ -45,9 +46,13 @@ class TimelineRow {
   /// private chat opens the app. Below that one the user can ask for it.
   final bool lastToWait;
 
-  /// Whether what somebody else handed over, which this phone cannot check,
-  /// ends with it: a line below it says so.
-  final bool endsHandedOver;
+  /// Whether messages begin with it that this phone cannot check, because
+  /// somebody else handed them over, while it could with some that come
+  /// before: a line above it says so.
+  final bool beginsHandedOver;
+
+  /// What a line below it says when it is the last of such messages.
+  final HandOverEnd? endsHandedOver;
 
   /// Names the item among the others of its conversation.
   String get id => timelineItemId(item);
@@ -62,6 +67,7 @@ class TimelineRow {
       other.dated == dated &&
       other.explains == explains &&
       other.lastToWait == lastToWait &&
+      other.beginsHandedOver == beginsHandedOver &&
       other.endsHandedOver == endsHandedOver;
 
   @override
@@ -73,8 +79,19 @@ class TimelineRow {
     dated,
     explains,
     lastToWait,
+    beginsHandedOver,
     endsHandedOver,
   );
+}
+
+/// How far the messages go that this phone cannot check, up to the last one
+/// of them.
+enum HandOverEnd {
+  /// All that comes before, as far as it is loaded.
+  all,
+
+  /// From the last [TimelineRow.beginsHandedOver] on.
+  part,
 }
 
 /// Names an item among the others of its conversation. The core library
@@ -99,6 +116,12 @@ bool isPlace(TimelineItem item, String? id) => switch (item) {
 /// How long a member may pause before the next message shows the name again.
 const _sameBreath = Duration(minutes: 5);
 
+/// How many messages that this phone could check may stand between others that
+/// it could not, and still go with them. In a private chat the peer's phone
+/// may have sent just these ones again. Lines around every one would only
+/// confuse.
+const _fewBetween = 5;
+
 /// The rows for [items], the oldest first. With [firstUnread] begins what the
 /// user had not read when the page opened. [complete] says that the last item
 /// is the latest of the conversation. [now] is what time it is.
@@ -113,6 +136,7 @@ List<TimelineRow> timelineRows(
   // back every message in between would get a line of its own.
   DateTime? day;
   final lastToWait = items.lastIndexWhere(_waitsForPeer);
+  final (:begins, :ends) = _handedOver(items, complete: complete);
   for (final (index, item) in items.indexed) {
     final time = _timeOf(item);
     DateTime? newDay;
@@ -123,6 +147,12 @@ List<TimelineRow> timelineRows(
     }
     final message = _messageOf(item);
     final beginsNew = isPlace(item, firstUnread);
+    final beginsHandedOver = begins.contains(index);
+    final isBelowLine =
+        newDay != null ||
+        beginsNew ||
+        beginsHandedOver ||
+        ends.containsKey(index - 1);
     final before = index == 0 ? null : items[index - 1];
     final after = index + 1 == items.length ? null : items[index + 1];
     rows.add(
@@ -130,13 +160,12 @@ List<TimelineRow> timelineRows(
         item: item,
         day: newDay,
         beginsNew: beginsNew,
-        leads: newDay != null || beginsNew || !_continues(before, message),
+        leads: isBelowLine || !_continues(before, message),
         dated: time != null && _dateOf(time) != day,
         explains: !_explainedBelow(message, _messageOf(after)),
         lastToWait: index == lastToWait,
-        endsHandedOver:
-            message?.unproven == UnprovenReason.handedOver &&
-            _handOverEnds(items, index, complete: complete),
+        beginsHandedOver: beginsHandedOver,
+        endsHandedOver: ends[index],
       ),
     );
   }
@@ -200,17 +229,42 @@ bool _waitsForPeer(TimelineItem item) => switch (_messageOf(item)?.sending) {
   _ => false,
 };
 
-/// Whether the next message after [index] is one that this phone could check
-/// itself, or there is none.
-bool _handOverEnds(
-  List<TimelineItem> items,
-  int index, {
+/// At which places of [items] messages begin that somebody else handed over,
+/// after some that this phone could check, and at which such ones end. While
+/// what comes next is not loaded, that is not an end.
+({Set<int> begins, Map<int, HandOverEnd> ends}) _handedOver(
+  List<TimelineItem> items, {
   required bool complete,
 }) {
-  for (final item in items.skip(index + 1)) {
-    if (_messageOf(item) case final message?) {
-      return message.unproven != UnprovenReason.handedOver;
+  final begins = <int>{};
+  final ends = <int, HandOverEnd>{};
+  // The last of a part, and what is to be said below it.
+  int? last;
+  var end = HandOverEnd.all;
+  // How many that this phone could check have come since, and whether there
+  // was any at all.
+  var others = 0;
+  var checked = false;
+  for (final (index, item) in items.indexed) {
+    final message = _messageOf(item);
+    if (message == null) continue;
+    switch (message.unproven) {
+      case null:
+        others++;
+        checked = true;
+      case UnprovenReason.oldBackup:
+        // It says so of itself. No line above it may say the opposite.
+        if (last != null && others == 0) last = index;
+      case UnprovenReason.handedOver:
+        if (last == null || others > _fewBetween) {
+          if (last != null) ends[last] = end;
+          if (checked) begins.add(index);
+          end = checked ? HandOverEnd.part : HandOverEnd.all;
+        }
+        last = index;
+        others = 0;
     }
   }
-  return complete;
+  if (last != null && (complete || others > 0)) ends[last] = end;
+  return (begins: begins, ends: ends);
 }

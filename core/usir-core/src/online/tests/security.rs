@@ -2,22 +2,20 @@
 
 //! How safe the account is, as the app hears of it.
 
-use usir_security::provider::{Concern, Recovery, SetUp};
+use usir_security::provider::{Concern, Recovery, Replacement, SetUp};
 use usir_types::archive::Mutation;
 use usir_types::clock::timeout;
 use usir_types::crypto::RecoverySecret;
 use usir_types::identity::codes;
 use usir_types::{Archive, ErrorKind, SecretBytes, SecretStore};
 
-use super::modules::{SECOND, takes};
+use super::modules::{PASSWORD, SECOND, takes};
 use super::*;
 use crate::SystemClock;
 use crate::test_phone::{BOB, KEY_NAME, keys_phone};
 
 const HOUR: Duration = Duration::from_secs(60 * 60);
 const DAY: Duration = HOUR.saturating_mul(24);
-
-const PASSWORD: &str = "correct horse battery";
 
 /// What the app has heard of how safe the account is, all of it.
 pub(super) struct Heard(Arc<Mutex<Vec<Security>>>);
@@ -60,6 +58,7 @@ fn nothing(is_key_identity: bool) -> Security {
         encryption: Encryption::Unknown,
         recovery: None,
         reminds_of_recovery: false,
+        key_replacement: Replacement::None,
         concerns: Vec::new(),
         link: None,
         shows_qr_code: false,
@@ -203,10 +202,9 @@ async fn a_new_phone_lacks_the_keys() {
     begun.next().await.unwrap();
     world.server.set_info(|info| info.retention.dm_days = Some(7));
     takes(&world, SECOND, begun.next()).await.0.unwrap();
-    let rest = new.online.rest();
-    in_time(&world, rest.stop()).await.unwrap();
+    let rests = in_time(&world, new.online.resting.rest()).await.unwrap();
     all_rest().await;
-    rest.go_on().await;
+    drop(rests);
     new.has_set_up(SetUp::NotHeld).await;
     assert_eq!(heard.last(), lacks);
     assert_eq!(heard.stages(), [Encryption::Unknown, Encryption::NotHeld]);
@@ -341,7 +339,7 @@ async fn the_user_hears_what_is_wrong_with_the_identity() {
     app.modules().await.archive.commit(vec![used]).await.unwrap();
     goes_by(&world, Duration::from_secs(30)).await;
     heard.is(|now| now.concerns == [Concern::OldKeyUsed]).await;
-    app.online.old_key_use_was_read().await.unwrap();
+    app.online.was_read(Concern::OldKeyUsed).await.unwrap();
     heard.is(|now| now.concerns.is_empty()).await;
 
     let mut phone = app.close().await;

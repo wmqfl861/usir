@@ -29,6 +29,8 @@ fn every_call_runs_in_a_task(
     task(async move { engine.join(community.clone()).await });
     task(async move { engine.apply(community.clone(), None).await });
     task(async move { engine.leave(space).await });
+    task(async move { engine.forget_community(space).await?.with(Vec::new()).await });
+    task(async move { engine.come_back(space).await });
     task(async move { engine.approve(space, user, reporter).await });
     task(async move { engine.reject(space, user, None).await });
     task(async move { engine.invite(space, user, reporter).await });
@@ -39,9 +41,11 @@ fn every_call_runs_in_a_task(
     task(async move { engine.ban(space, user, None).await });
     task(async move { engine.unban(space, user).await });
     task(async move { engine.pinned(space).await });
-    task(async move { engine.pin(space, message).await });
+    task(async move { engine.announcement(space, message).await });
+    task(async move { engine.pin(space, message, false).await });
     task(async move { engine.unpin(space, message).await });
     task(async move { engine.set_nickname(space, None).await });
+    task(async move { engine.set_avatar(space, None).await });
     task(async move { engine.report_recipients(space, target).await });
     task(async move { engine.report(space, target, ReportReason::Spam, None).await });
     task(async move { engine.dismiss_report(space, "").await });

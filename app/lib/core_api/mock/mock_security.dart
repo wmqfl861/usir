@@ -3,14 +3,19 @@
 import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:clock/clock.dart';
+
+import '../../generated/usir_constants.g.dart';
 import '../../generated/usir_error_codes.g.dart';
 import '../generated/api/app.dart';
 import '../generated/api/auth.dart';
 import '../generated/api/backup.dart';
 import '../generated/api/error.dart';
+import '../generated/api/reports.dart';
 import '../generated/api/security.dart';
 import '../generated/api/settings.dart';
 import '../generated/api/task.dart';
+import '../session.dart';
 import 'mock_auth.dart';
 import 'mock_backup.dart';
 import 'mock_server.dart';
@@ -468,6 +473,9 @@ class MockPhone {
   /// answer [MockUsirApp.openLink] takes.
   MockServiceCheck? serviceCheck;
 
+  /// Stands for the login on this phone: another one after every [signIn].
+  Object login = Object();
+
   /// The key of the key identity that is logged in; `null` for a regular
   /// account.
   int? key;
@@ -488,7 +496,7 @@ class MockPhone {
   /// one last.
   final Map<String, List<int>> serverKeys;
 
-  /// The accounts that were deleted.
+  /// The accounts that were deleted, or that the operator closed.
   final Set<String> deactivated = {};
 
   /// The accounts that are logged in on another phone, too: logging in to
@@ -515,7 +523,8 @@ class MockPhone {
   /// [MockErrors.offline]; `null` lets them through.
   UsirError? serverError;
 
-  /// Changes some of [security] and tells every listener.
+  /// Changes some of [security] and tells every listener. As long as the key
+  /// is being replaced the phone sets its encryption up, which it has then.
   void updateSecurity({
     EncryptionState? encryption,
     RecoveryState? recovery,
@@ -523,11 +532,16 @@ class MockPhone {
     List<SecurityAlert>? alerts,
   }) {
     final now = security.value;
+    final replacement = keyReplacement ?? now.keyReplacement;
+    final wasUnderWay = now.keyReplacement == KeyReplacement.underWay;
     security.value = SecurityState(
       keyIdentity: now.keyIdentity,
-      encryption: encryption ?? now.encryption,
+      encryption: replacement == KeyReplacement.underWay
+          ? EncryptionState.settingUp
+          : encryption ??
+                (wasUnderWay ? EncryptionState.ready : now.encryption),
       recovery: recovery ?? now.recovery,
-      keyReplacement: keyReplacement ?? now.keyReplacement,
+      keyReplacement: replacement,
       alerts: alerts ?? now.alerts,
     );
   }
@@ -554,8 +568,10 @@ class MockPhone {
   /// comes with its [key], with which the core library fetches the
   /// account's other keys on its own. A regular account that is not new
   /// ([isNew]) has to bring them over, and [recovery] says what it has set
-  /// up for that. An account whose messages are on this phone already goes
-  /// on as it was.
+  /// up for that. The messages of an account that was here before are still
+  /// there, but its keys were those of that login. Of a key identity this
+  /// phone also still knows how far replacing its key is, and what the user
+  /// has not read yet.
   void signIn(
     String userId, {
     int? key,
@@ -566,6 +582,7 @@ class MockPhone {
     final before = session.value.userId;
     if (before != null && before != userId) throw MockLoginErrors.otherAccount;
     _hadMessages = before != null;
+    login = Object();
     this.key = key;
     keyWithoutArchive = null;
     if (key != null) waitingKey = null;
@@ -576,33 +593,76 @@ class MockPhone {
           : SessionPhase.signedIn,
       userId: userId,
     );
-    if (before != null) return;
-    profile.value = profiles[userId] ??= OwnProfile(userId: userId);
+    if (before == null) {
+      profile.value = profiles[userId] ??= OwnProfile(userId: userId);
+    }
     final onItsOwn = key != null || isNew;
+    final known = key != null && before != null ? security.value : null;
+    const isOver = {
+      SecurityAlert.identityReplaced,
+      SecurityAlert.keyUnreadable,
+    };
     security.value = SecurityState(
       keyIdentity: key != null,
       encryption: onItsOwn
           ? EncryptionState.settingUp
           : EncryptionState.notHeld,
       recovery: key != null ? RecoveryState.identityBackup : recovery,
-      keyReplacement: KeyReplacement.none,
-      alerts: const [],
+      keyReplacement: known?.keyReplacement ?? KeyReplacement.none,
+      alerts: [
+        for (final alert in known?.alerts ?? const <SecurityAlert>[])
+          if (!isOver.contains(alert)) alert,
+      ],
     );
     if (onItsOwn && !holdSetUp) {
       updateSecurity(encryption: EncryptionState.ready);
     }
   }
 
+  /// The operator of the server suspends the account now, as [suspension]
+  /// says, or with `null` ends that. The phone stays logged in.
+  void suspend(AccountSuspension? suspension) {
+    final now = session.value;
+    session.value = SessionState(
+      phase: suspension == null ? SessionPhase.signedIn : SessionPhase.readOnly,
+      userId: now.userId,
+      reason: suspension == null ? null : SessionReason.accountSuspended,
+      newPhone: now.newPhone,
+      suspension: suspension,
+    );
+  }
+
+  /// A suspension that begins now, or [ago], with the usual time to appeal.
+  /// Without [reason] and [message] the operator has given neither.
+  static AccountSuspension suspension({
+    ReportReason? reason,
+    String? message,
+    Duration ago = Duration.zero,
+  }) {
+    final since = clock.now().subtract(ago);
+    return AccountSuspension(
+      sinceMs: since.millisecondsSinceEpoch,
+      appealUntilMs: since.add(const Duration(days: 30)).millisecondsSinceEpoch,
+      reason: reason,
+      message: message,
+    );
+  }
+
   /// The account cannot be used on this phone any more, or not as it was,
   /// for [reason]. Its messages stay, unless nobody can read them, or the
   /// login that is over was the first one here or was not to keep them
   /// ([keepMessages]). Its key stays, too: where nothing else does it is the
-  /// [waitingKey], as this phone may be the only one that has it.
+  /// [waitingKey], as this phone may be the only one that has it. A suspended
+  /// account is the one that stays logged in ([suspend]). What the operator
+  /// said about that stays where they may have closed the account since.
   void endSession(SessionReason reason, {bool keepMessages = true}) {
+    if (reason == SessionReason.accountSuspended) return suspend(suspension());
     final phase = switch (reason) {
       SessionReason.loggedOut ||
       SessionReason.logInAgain ||
       SessionReason.deviceGone ||
+      SessionReason.accountStopped ||
+      SessionReason.accountGone ||
       SessionReason.accountSuspended => SessionPhase.readOnly,
       SessionReason.accountDeleted =>
         keepMessages ? SessionPhase.readOnly : SessionPhase.signedOut,
@@ -632,6 +692,12 @@ class MockPhone {
       phase: phase,
       userId: phase == SessionPhase.readOnly ? session.value.userId : null,
       reason: reason,
+      suspension: switch (reason) {
+        SessionReason.accountStopped =>
+          session.value.suspension ?? suspension(ago: const Duration(days: 31)),
+        SessionReason.accountGone => session.value.suspension,
+        _ => null,
+      },
     );
   }
 
@@ -663,6 +729,7 @@ class MockPhone {
       userId: now.userId,
       reason: now.reason,
       newPhone: newPhone,
+      suspension: now.suspension,
     );
   }
 
@@ -693,30 +760,48 @@ class MockPhone {
   );
 
   /// Logs in to the account that has [key] on [server], which the user has
-  /// brought along: not while one that is not registered waits, nor while
-  /// another one is here.
+  /// brought along: not while one that is not registered waits, nor while that
+  /// of another account is here.
   void signInWithBackup(int key, String server) {
     final noAccount = session.value.phase == SessionPhase.signedOut;
     final waiting = noAccount ? waitingKey : null;
     final here = waiting?.key ?? keyWithoutArchive;
-    if (waiting?.isRegistered == false || (here != null && here != key)) {
+    if (waiting?.isRegistered == false ||
+        (here != null && !_isFollowedBy(here, key))) {
       throw MockSecurityErrors.keyIdentityExists;
     }
     signInWithKey(key, server);
   }
+
+  /// Whether an account has replaced the key [here] with [key], if it is not
+  /// the same one.
+  bool _isFollowedBy(int here, int key) =>
+      here == key ||
+      serverKeys.values.any(
+        (keys) => keys.skipWhile((k) => k != here).contains(key),
+      );
 
   /// Logs in to the account that has [key] on [server].
   void signInWithKey(int key, String server) {
     throwServerError();
     for (final MapEntry(key: userId, value: keys) in serverKeys.entries) {
       if (serverOf(userId) != server || !keys.contains(key)) continue;
-      if (deactivated.contains(userId)) {
-        throw MockLoginErrors.deactivated;
-      }
+      checkExists(userId);
       if (keys.last != key) throw MockKeyIdentityErrors.superseded;
       return signIn(userId, key: key);
     }
     throw MockKeyIdentityErrors.notRegistered;
+  }
+
+  /// Fails when the account [userId] is one of [deactivated]. When it is the
+  /// one here, it can only be read from now on.
+  void checkExists(String userId) {
+    if (!deactivated.contains(userId)) return;
+    final now = session.value;
+    if (now.userId == userId && now.reason != SessionReason.accountDeleted) {
+      endSession(SessionReason.accountGone);
+    }
+    throw MockLoginErrors.deactivated;
   }
 
   /// The server an account is on.
@@ -732,15 +817,16 @@ class MockPhone {
     throw StateError('the mock has no more keys');
   }
 
-  /// Throws unless there is an account on this phone that can be used.
+  /// Throws unless this phone is logged in.
   void requireSession() {
-    final usable = switch (session.value.phase) {
-      SessionPhase.signedIn || SessionPhase.takeoverPending => true,
-      SessionPhase.signedOut ||
-      SessionPhase.readOnly ||
-      SessionPhase.archiveUnavailable => false,
-    };
-    if (!usable) throw MockErrors.noSession;
+    if (!session.value.isLoggedIn) throw MockErrors.noSession;
+  }
+
+  /// Throws unless this phone is logged in to an account that is not
+  /// suspended, as everything takes that others see.
+  void requireStanding() {
+    requireSession();
+    if (session.value.isSuspended) throw MockErrors.suspended;
   }
 
   /// Throws [serverError], if any.
@@ -798,16 +884,24 @@ class MockPhone {
     return file;
   }
 
+  /// Finds out what [originOf] says, and gives the login that knows it now.
+  /// While this phone does not hold the encryption identity of its regular
+  /// account, it asks the server for that.
+  Object checkOrigin() {
+    requireSession();
+    if (key == null && security.value.encryption != EncryptionState.ready) {
+      throwServerError();
+    }
+    return login;
+  }
+
   /// Who wrote [file], as far as this phone can tell: not at all without a
-  /// login, which a suspended account still has.
+  /// login.
   BackupOrigin originOf(MockBackup file) {
     final now = session.value;
-    final loggedIn = switch (now.phase) {
-      SessionPhase.signedIn || SessionPhase.takeoverPending => true,
-      SessionPhase.readOnly => now.reason == SessionReason.accountSuspended,
-      SessionPhase.signedOut || SessionPhase.archiveUnavailable => false,
-    };
-    if (!loggedIn || now.userId != file.userId) return BackupOrigin.unknown;
+    if (!now.isLoggedIn || now.userId != file.userId) {
+      return BackupOrigin.unknown;
+    }
     if (key == null) {
       return file.encryptionIdentity == encryptionIdentity
           ? BackupOrigin.own
@@ -1013,7 +1107,9 @@ class MockDeviceVerification with MockOpaque implements DeviceVerification {
 /// [verificationRequested] and the [MockDeviceVerification]s in
 /// [verifications]. What needs the user to be verified once more waits in
 /// [reauths]. Replacing the key runs through by itself, unless
-/// [holdKeyReplacement] is set: the tests then drive [keyReplacementTask].
+/// [holdKeyReplacement] is set: the tests then drive [keyReplacementTask], and
+/// when that has ended before the key is in place, [goOnReplacingKey] is the
+/// phone that goes on by itself.
 class MockSecurityApi with MockOpaque implements SecurityApi {
   MockSecurityApi({
     List<AccountDevice> devices = const [],
@@ -1052,6 +1148,10 @@ class MockSecurityApi with MockOpaque implements SecurityApi {
   /// The new key that waits.
   MockNewKey? replacementKey;
 
+  /// Set by a test when this phone can no longer read the new key: all that
+  /// is left to do with it is [discardNewKey].
+  bool newKeyIsLost = false;
+
   /// Whether [replaceKey] waits for the test.
   bool holdKeyReplacement = false;
 
@@ -1060,6 +1160,9 @@ class MockSecurityApi with MockOpaque implements SecurityApi {
 
   /// The verifications started or accepted so far, the latest last.
   final List<MockDeviceVerification> verifications = [];
+
+  /// Takes each of them as it begins, for a test with two phones.
+  void Function(MockDeviceVerification verification)? onVerification;
 
   /// The second verifications the app was asked for so far, the latest
   /// last.
@@ -1146,6 +1249,7 @@ class MockSecurityApi with MockOpaque implements SecurityApi {
       SecurityAlert.oldKeyUsed,
       SecurityAlert.earlierMessagesLost,
       SecurityAlert.identityRebuilt,
+      SecurityAlert.keyReplaced,
       // The core library brings it back after 30 days.
       SecurityAlert.recoveryMissing,
     };
@@ -1172,7 +1276,8 @@ class MockSecurityApi with MockOpaque implements SecurityApi {
         ? ''
         : '/${'mock-current-key-$key'.padRight(43, 'A')}';
     return OwnLink(
-      link: 'https://usir.example/u#$userId/$masterKey$currentKey',
+      link:
+          'https://${UsirConstants.websiteDomain}/u#$userId/$masterKey$currentKey',
       showQrCode:
           state.keyReplacement != KeyReplacement.underWay &&
           !state.alerts.contains(SecurityAlert.keyLeaked) &&
@@ -1231,6 +1336,7 @@ class MockSecurityApi with MockOpaque implements SecurityApi {
     _throwIfUnderWay();
     if (phone.key != null) {
       if (secret != null) throw MockErrors.invalidInput;
+      phone.requireStanding();
       // Somebody who has the key opens the new identity with it, and after a
       // replacement of the key only another one brings a new identity.
       final keys = phone.serverKeys[phone.session.value.userId] ?? const [];
@@ -1261,6 +1367,7 @@ class MockSecurityApi with MockOpaque implements SecurityApi {
     }
     phone
       ..encryptionIdentity += 1
+      ..account?.encryptionIdentity = phone.encryptionIdentity
       ..updateSecurity(encryption: EncryptionState.ready, recovery: recovery)
       ..settle({SecurityAlert.identityReplaced, SecurityAlert.recoveryMissing});
   }
@@ -1326,6 +1433,7 @@ class MockSecurityApi with MockOpaque implements SecurityApi {
   ) {
     final verification = MockDeviceVerification._(first, onDone: onDone);
     verifications.add(verification);
+    onVerification?.call(verification);
     return verification;
   }
 
@@ -1442,7 +1550,7 @@ class MockSecurityApi with MockOpaque implements SecurityApi {
   }) async {
     _key();
     _throwIfUnderWay();
-    if (replacementKey != null) throw MockSecurityErrors.keyIdentityExists;
+    if (_waitingKey != null) throw MockSecurityErrors.keyIdentityExists;
     phone.updateSecurity(keyReplacement: KeyReplacement.prepared);
     return replacementKey = MockNewKey(
       phone: phone,
@@ -1458,13 +1566,25 @@ class MockSecurityApi with MockOpaque implements SecurityApi {
     }
   }
 
+  /// The new key, while the account does not have it.
+  MockNewKey? get _waitingKey => switch (phone.security.value.keyReplacement) {
+    KeyReplacement.prepared => replacementKey,
+    KeyReplacement.none || KeyReplacement.underWay => null,
+  };
+
   @override
-  Future<NewKey?> newKey() async => replacementKey;
+  Future<NewKey?> newKey() async {
+    final key = _waitingKey;
+    if (key != null && newKeyIsLost) {
+      throw MockSecurityErrors.keyIdentityUnreadable;
+    }
+    return key;
+  }
 
   @override
   Future<void> discardNewKey() async {
     _throwIfUnderWay();
-    if (replacementKey == null) return;
+    if (_waitingKey == null) return;
     replacementKey = null;
     phone.updateSecurity(keyReplacement: KeyReplacement.none);
   }
@@ -1474,23 +1594,22 @@ class MockSecurityApi with MockOpaque implements SecurityApi {
   @override
   Future<TaskHandle> replaceKey() async {
     final next = replacementKey;
-    if (next == null) throw MockErrors.notFound;
+    if (next == null ||
+        phone.security.value.keyReplacement == KeyReplacement.none) {
+      throw MockErrors.notFound;
+    }
     if (!next.isBackedUp) throw MockSecurityErrors.backupUnchecked;
-    final before = phone.security.value.keyReplacement;
-    phone.updateSecurity(keyReplacement: KeyReplacement.underWay);
     final task = keyReplacementTask = MockTaskHandle();
-    var told = before == KeyReplacement.underWay;
-    task.progress().forEach((_) => told = true).ignore();
-    task
-        .wait()
-        .then(
-          (_) => _replaced(next.key),
-          onError: (_) {
-            if (!told) phone.updateSecurity(keyReplacement: before);
-          },
-        )
-        .ignore();
-    if (!holdKeyReplacement) {
+    task.progress().forEach((_) {
+      if (_waitingKey != next) return;
+      phone.updateSecurity(keyReplacement: KeyReplacement.underWay);
+    }).ignore();
+    task.wait().then((_) => goOnReplacingKey()).ignore();
+    if (newKeyIsLost) {
+      scheduleMicrotask(
+        () => task.finish(MockSecurityErrors.keyIdentityUnreadable),
+      );
+    } else if (!holdKeyReplacement) {
       scheduleMicrotask(() {
         for (final stage in const ['submit', 'identity', 'messages']) {
           task.report(TaskProgress(done: BigInt.one, stage: stage));
@@ -1501,15 +1620,25 @@ class MockSecurityApi with MockOpaque implements SecurityApi {
     return task;
   }
 
-  void _replaced(int key) {
+  /// The new key is in place, and everything goes with it. Nothing when it
+  /// was before.
+  void goOnReplacingKey() {
+    final key = replacementKey?.key;
+    if (key == null) return;
     phone.serverKeys[phone.session.value.userId]?.add(key);
     phone.key = key;
     replacementKey = null;
     deviceList.removeWhere((d) => !d.thisPhone);
     phone.showNewPhone(null);
     _newIdentity(RecoveryState.identityBackup);
-    phone
-      ..updateSecurity(keyReplacement: KeyReplacement.none)
-      ..settle({SecurityAlert.keyLeaked});
+    const isOver = {SecurityAlert.keyLeaked, SecurityAlert.keyReplaced};
+    phone.updateSecurity(
+      keyReplacement: KeyReplacement.none,
+      alerts: [
+        for (final alert in phone.security.value.alerts)
+          if (!isOver.contains(alert)) alert,
+        SecurityAlert.keyReplaced,
+      ],
+    );
   }
 }

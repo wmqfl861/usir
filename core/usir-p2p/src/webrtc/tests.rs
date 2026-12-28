@@ -18,7 +18,7 @@ use usir_testkit::platform::SeededRng;
 use usir_testkit::signaling::{FakeSignaling, FakeSignalingNetwork, SentRecord, fake_master_key};
 use usir_types::error::codes as common_codes;
 use usir_types::signaling::{Bye, Candidates, SignalingConfig};
-use usir_types::transport::MAX_FRAME_LEN;
+use usir_types::transport::{FILE_WINDOW, MAX_FRAME_LEN};
 use usir_types::{ConnectionKind, DeviceId, Transport, UserId};
 use webrtc::peer_connection::{RTCIceCandidate, RTCIceCandidateType, RTCPeerConnectionState};
 
@@ -28,7 +28,7 @@ use super::*;
 use crate::session::Fingerprint;
 
 /// Fails the test if `future` takes longer than `seconds` of real time.
-async fn within<F: Future>(seconds: u64, future: F) -> F::Output {
+pub(super) async fn within<F: Future>(seconds: u64, future: F) -> F::Output {
     match select(pin!(future), pin!(pause(Duration::from_secs(seconds)))).await {
         Either::Left((output, _)) => output,
         Either::Right(_) => panic!("took longer than {seconds} s"),
@@ -82,7 +82,7 @@ fn silent_relay() -> IceServer {
     }
 }
 
-fn loopback_settings() -> Settings {
+pub(super) fn loopback_settings() -> Settings {
     Settings {
         udp_addrs: vec![SocketAddr::from((Ipv4Addr::LOCALHOST, 0))],
         loopback: true,
@@ -280,6 +280,33 @@ async fn descriptions_carry_no_candidates_and_the_caller_sends_its_own_only_afte
         assert!(line.starts_with("candidate:") && line.contains(" typ host"), "{line}");
         assert!(remote_candidate_allowed(line, true));
     }
+}
+
+/// Nobody has to read what comes for a file for the messages to go on.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_channel_for_files_goes_along_with_the_other() {
+    let mut pair = pair();
+    let (calling, answering) = connected(&mut pair).await;
+    let a = within(10, calling.connected()).await.unwrap();
+    let b = within(10, answering.connected()).await.unwrap();
+    let (a_files, b_files) = (a.files().unwrap(), b.files().unwrap());
+    assert_eq!(a_files.connection_kind(), ConnectionKind::Direct);
+    let chunk = |n: usize| vec![n as u8; 16 << 10];
+    for n in 0..FILE_WINDOW {
+        within(5, a_files.send(chunk(n))).await.unwrap();
+    }
+    within(5, a.send(b"a message".to_vec())).await.unwrap();
+    assert_eq!(within(5, b.recv()).await.unwrap().unwrap(), b"a message");
+    within(5, b.send(b"another".to_vec())).await.unwrap();
+    assert_eq!(within(5, a.recv()).await.unwrap().unwrap(), b"another");
+    for n in 0..FILE_WINDOW {
+        assert_eq!(within(5, b_files.recv()).await.unwrap().unwrap(), chunk(n), "{n}");
+    }
+
+    b_files.close().await;
+    assert!(!b.is_open());
+    assert_eq!(within(10, a.recv()).await.unwrap(), None);
+    assert_eq!(within(5, a_files.recv()).await.unwrap(), None);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

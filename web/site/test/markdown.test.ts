@@ -62,6 +62,28 @@ describe("a page", () => {
     expect(body("待定的事，to be decided.")).toBe("<p>待定的事，to be decided.</p>");
   });
 
+  it("is a draft by itself as long as a fact in it is still to be decided", () => {
+    const facts = { who: "（待定：谁）", mail: "a@example.org", place: "(to be decided: where)" };
+    const page = (text: string) => markdown(`# T\n\n${text}\n`, "p.md", {}, facts);
+    expect(page("写信到 {{mail}}。")).toMatchObject({ draft: false, facts: ["mail"] });
+    expect(page("由{{who}}负责，写信到 {{mail}}。")).toMatchObject({
+      draft: true,
+      facts: ["mail", "who"],
+    });
+    expect(page("| a |\n| --- |\n| {{place}} |")).toMatchObject({ draft: true });
+    expect(page("`{{who}}`")).toMatchObject({ draft: false, facts: [] });
+  });
+
+  it("has the paragraph it starts with as plain text, for whoever sees a link to it", () => {
+    const facts = { mail: "a@example.org", who: "A & B" };
+    const summary = (text: string) => markdown(`# T\n\n${text}\n`, "p.md", {}, facts).summary;
+    expect(
+      summary('**一** `<b>` & [二](/rules)，\n三 "四" it\'s {{who}}: {{mail}}。\n\n五。'),
+    ).toBe('一 <b> & 二，三 "四" it\'s A & B: a@example.org。');
+    expect(summary("- One\n\nTwo.")).toBeNull();
+    expect(summary("## One {#one}\n\nTwo.")).toBeNull();
+  });
+
   it("refuses tabs, which would leave what belongs to a list item in doubt", () => {
     expect(refusalOf("- item\n\tmore")).toBe("test.md:4: tabs are not allowed: indent with spaces");
   });
@@ -69,6 +91,57 @@ describe("a page", () => {
   it("refuses indentation outside a list item", () => {
     expect(refusalOf("  indented")).toBe("test.md:3: indented line outside a list item");
     expect(refusalOf("text\n  more")).toBe("test.md:4: indented line outside a list item");
+  });
+});
+
+describe("facts", () => {
+  const FACTS = { who: "A & <b>B</b> **C** [d](/e) `f` {{who}}", mail: "a.b+c@example.org" };
+  const withFacts = (text: string) => markdown(`# T\n\n${text}\n`, "test.md", {}, FACTS).body.text;
+  const WHO = "A &amp; &lt;b&gt;B&lt;/b&gt; **C** [d](/e) `f` {{who}}";
+  const MAIL = '<a href="mailto:a.b+c@example.org">a.b+c@example.org</a>';
+
+  it("stand in the text as they are, whatever is in them", () => {
+    expect(withFacts("From {{who}}, to {{mail}}.")).toBe(`<p>From ${WHO}, to ${MAIL}.</p>`);
+    expect(withFacts("## By {{who}} {#by}\n\n- **{{mail}}**")).toBe(
+      `<h2 id="by">By ${WHO}</h2>\n<ul>\n<li><strong>${MAIL}</strong></li>\n</ul>`,
+    );
+    expect(withFacts("| {{who}} |\n| --- |\n| {{mail}} |")).toContain(`<th>${WHO}</th>`);
+    // No link in a link, and code is shown as written.
+    expect(withFacts("[Write to {{mail}}](/rules)")).toBe(
+      '<p><a href="/rules">Write to a.b+c@example.org</a></p>',
+    );
+    expect(withFacts("`{{who}}`\n\n```\n{{mail}} {{other}}\n```")).toBe(
+      '<p><code>{{who}}</code></p>\n<pre tabindex="0"><code>{{mail}} {{other}}</code></pre>',
+    );
+    expect(withFacts("\\{\\{who}}")).toBe("<p>{{who}}</p>");
+  });
+
+  it("are refused when there is none of that name", () => {
+    const refused = "test.md:3: {{ and one of who, mail, then }}";
+    for (const text of ["{{other}}", "{{ who }}", "{{who}", "{{", "{{Who}}", "{{toString}}"]) {
+      expect(() => withFacts(`x ${text} y`), text).toThrow(new MarkdownError(refused));
+    }
+  });
+
+  it("are a link to write to only when they are an email address", () => {
+    const linked = (mail: string) =>
+      markdown("# T\n\n{{mail}}\n", "p", {}, { mail }).body.text.includes("<a ");
+    for (const mail of ["a@example.org", "A-b_c.d+1@mail.example.org", "u@xn--fiqs8s.example"]) {
+      expect(linked(mail), mail).toBe(true);
+    }
+    for (const mail of [
+      "a@b",
+      "@example.org",
+      "a@example.org?subject=x",
+      "a@example.org, b@example.org",
+      'a"b@example.org',
+      ".a@example.org",
+      "a..b@example.org",
+      "a@-b.org",
+      "https://example.org",
+    ]) {
+      expect(linked(mail), mail).toBe(false);
+    }
   });
 });
 
@@ -87,6 +160,21 @@ describe("paragraphs", () => {
 });
 
 describe("headings", () => {
+  it("begin a section each where they are ##", () => {
+    const text = "One.\n\n- Two\n\n## A {#a}\n\nThree.\n\n### B\n\nFour.\n\n## C {#c}\n\nFive.\n";
+    const page = markdown(`# T\n\n${text}`, "p");
+    expect(page.lead.text).toBe("<p>One.</p>\n<ul>\n<li>Two</li>\n</ul>");
+    expect(page.sections.map((s) => [s.id, s.body.text])).toEqual([
+      ["a", '<h2 id="a">A</h2>\n<p>Three.</p>\n<h3>B</h3>\n<p>Four.</p>'],
+      ["c", '<h2 id="c">C</h2>\n<p>Five.</p>'],
+    ]);
+    const parts = [page.lead, ...page.sections.map((s) => s.body)];
+    expect(page.body.text).toBe(parts.map((part) => part.text).join("\n"));
+    const other = markdown("# T\n\n## A {#a}\n\nOne.\n", "p");
+    expect(other.lead.text).toBe("");
+    expect(other.body.text).toBe(other.sections[0]?.body.text);
+  });
+
   it("are ## with an id and ### with or without one", () => {
     const page = markdown("# T\n\n## 安装 {#install}\n\n### 选项 {#options}\n\n### Notes\n", "p");
     expect(page.body.text).toBe(
@@ -153,7 +241,7 @@ describe("lists", () => {
       '<li>\n<p>ports:</p>\n<div class="table"><table>',
     );
     expect(body("- run:\n\n  ```sh\n  ls\n  ```")).toBe(
-      "<ul>\n<li>\n<p>run:</p>\n<pre><code>ls</code></pre>\n</li>\n</ul>",
+      '<ul>\n<li>\n<p>run:</p>\n<pre tabindex="0"><code>ls</code></pre>\n</li>\n</ul>',
     );
   });
 
@@ -174,13 +262,13 @@ describe("code, quotes and tables", () => {
     expect(
       body("```sh\n<script>alert(1)</script> **x** [a](https://evil.example)\n  kept\n```"),
     ).toBe(
-      "<pre><code>&lt;script&gt;alert(1)&lt;/script&gt; **x** [a](https://evil.example)\n  kept</code></pre>",
+      '<pre tabindex="0"><code>&lt;script&gt;alert(1)&lt;/script&gt; **x** [a](https://evil.example)\n  kept</code></pre>',
     );
     expect(refusalOf("```\nnever closed")).toBe("test.md:3: ``` without its closing ```");
     expect(refusalOf("```bad lang\nx\n```")).toBe(
       "test.md:3: a code block starts with ``` and maybe a language, like ```sh",
     );
-    expect(body("text\n```js\nx\n```")).toBe("<p>text</p>\n<pre><code>x</code></pre>");
+    expect(body("text\n```js\nx\n```")).toBe('<p>text</p>\n<pre tabindex="0"><code>x</code></pre>');
   });
 
   it("quote any of the rest", () => {
@@ -228,7 +316,7 @@ describe("a ::: block", () => {
   it("is there when the build knows its name, with what it knows", () => {
     const text = "::: a-release\n## No. {number} {#no}\n\n```\necho {hash} | {number}\n```\n:::";
     expect(shown(`Before\n\n${text}\n\nafter {number}`)).toBe(
-      '<p>Before</p>\n<h2 id="no">No. 7</h2>\n<pre><code>echo 0a1b | 7</code></pre>\n<p>after {number}</p>',
+      '<p>Before</p>\n<h2 id="no">No. 7</h2>\n<pre tabindex="0"><code>echo 0a1b | 7</code></pre>\n<p>after {number}</p>',
     );
   });
 
@@ -330,7 +418,7 @@ describe("whatever is written", () => {
     "&lt;script&gt; &amp;",
   ];
 
-  it("gives only these tags, and no attributes but href, id and class", () => {
+  it("gives only these tags, and of their attributes only these", () => {
     const TAGS = new Set([
       "p",
       "h2",
@@ -356,8 +444,9 @@ describe("whatever is written", () => {
       for (const [, tag = "", attributes = ""] of out.matchAll(/<\/?([a-z0-9]+)([^>]*)>/g)) {
         expect(TAGS.has(tag), `${tag} in ${out}`).toBe(true);
         const names = [...attributes.matchAll(/([a-z-]+)=/g)].map((m) => m[1]);
+        const known = tag === "pre" ? ["tabindex"] : ["href", "id", "class"];
         for (const name of names) {
-          expect(["href", "id", "class"], `${name} in ${out}`).toContain(name);
+          expect(known, `${name} in ${out}`).toContain(name);
         }
       }
       expect(out).not.toMatch(/<(?:script|style|img|iframe|svg|form|input|object|embed)/i);

@@ -43,6 +43,7 @@ from usir_synapse.governance.letters import (
     REPORT_EMAILS,
     TASK,
     TICK_MS,
+    URGENT_EVERY_MS,
     WAITING_PATH,
     Letters,
     day_of,
@@ -51,6 +52,9 @@ from usir_synapse.governance.letters import (
 
 HOUR = TICK_MS
 DAY = EVERY_MS
+#: How many hourly looks pass before news that does not wait for the day brings a letter.
+SOON = URGENT_EVERY_MS // HOUR
+URGENT_SUBJECT = "U社 服务器有要马上处理的举报 / Urgent reports on your U社 server"
 ASSERTION_KEY = base64.b64encode(bytes(range(100, 132))).decode("ascii")
 CONTRACT = Path(__file__).parents[4] / "contracts/http/directory.yaml"
 
@@ -70,10 +74,12 @@ class Operator:
 
 @dataclass
 class Directory:
-    """Answers with what waits in its two queues, as ``(how many, newest_ts)`` each."""
+    """Answers with what waits in its two queues, as ``(how many, newest_ts)`` each, and with
+    those of the reports that are about harm to a minor."""
 
     review: tuple[int, int] = (0, 0)
     reports: tuple[int, int] = (0, 0)
+    reports_minors: tuple[int, int] = (0, 0)
     answer: HttpResponse | None = None
     error: Exception | None = None
     requests: list[tuple[str, str, dict[str, str], bytes | None]] = field(default_factory=list)
@@ -88,7 +94,11 @@ class Directory:
             return self.answer
         queues = {
             name: {"count": count, **({"newest_ts": ts} if count else {})}
-            for name, (count, ts) in (("review", self.review), ("reports", self.reports))
+            for name, (count, ts) in (
+                ("review", self.review),
+                ("reports", self.reports),
+                ("reports_minors", self.reports_minors),
+            )
         }
         return HttpResponse(200, json.dumps({"v": 1, **queues}).encode())
 
@@ -263,6 +273,85 @@ def test_a_report_of_another_server_counts() -> None:
     assert server.hours() == 1
 
 
+def test_harm_to_a_minor_does_not_wait_for_the_next_day() -> None:
+    server = Server()
+    server.report()
+    assert server.hours() == 1
+    server.report()
+    assert server.hours(2) == 0
+    server.report(reason="minors")
+    # A few hours after the last letter, whatever else came in: not at once, as somebody
+    # could make such reports up all day long.
+    assert server.hours(SOON - 3) == 0
+    assert server.hours() == 1
+    subject, text = server.operator.letters[-1]
+    assert subject == URGENT_SUBJECT
+    assert f"{HERE} 上有 3 条举报等着处理" in text
+    assert "其中 1 条的理由是“伤害未成年人”，请最先处理。" in text
+    assert "Of these, about harm to minors: 1. Please deal with them first." in text
+    # That letter told of everything, so the day counts from it.
+    server.report()
+    assert server.hours(DAY // HOUR - 1) == 0
+    assert server.hours() == 1
+    subject, text = server.operator.letters[-1]
+    # The one from before still waits, and is no news.
+    assert subject == "U社 服务器有新的举报 / New reports on your U社 server"
+    assert "其中 1 条的理由是“伤害未成年人”" in text
+
+
+def test_reports_of_harm_to_minors_all_day_long_bring_a_few_letters() -> None:
+    server = Server()
+    sent = []
+    for hour in range(24):
+        server.report(reason="minors")
+        if server.hours():
+            sent.append(hour)
+    assert sent == [0, SOON, 2 * SOON, 3 * SOON]
+
+
+def test_harm_to_a_minor_that_was_dealt_with_is_no_news() -> None:
+    server = Server()
+    waiting = server.report(reason="minors")
+    assert server.hours() == 1
+    assert server.operator.letters[-1][0] == URGENT_SUBJECT
+    server.resolve(server.report(reason="minors"))
+    server.resolve(waiting)
+    assert server.hours(DAY // HOUR) == 0
+    server.reopen(waiting)
+    assert server.hours() == 0
+    server.report()
+    assert server.hours() == 1
+    # Nothing is said of harm to minors when none of it waits.
+    server.resolve(waiting)
+    server.wait(DAY)
+    server.report()
+    assert server.hours() == 1
+    assert "未成年人”，请" not in server.operator.letters[-1][1]
+    assert "about harm to minors:" not in server.operator.letters[-1][1]
+
+
+def test_a_letter_from_before_told_of_harm_to_minors_too() -> None:
+    """What the last letter told is in the database as the version before wrote it."""
+    server = Server()
+    server.report(reason="minors")
+    assert server.hours() == 1
+    told = {"written_ts": server.now, "newest": {"reports": server.now}}
+    store = server.world.governance.reports.store
+    resolve(
+        store._db.run_db_interaction(
+            "test_letters",
+            lambda txn: txn.execute(
+                "UPDATE usir_governance_meta SET value = ? WHERE name = 'letters'",
+                (json.dumps(told),),
+            ),
+        )
+    )
+    server.restart()
+    assert server.hours(48) == 0
+    server.report(reason="minors")
+    assert server.hours() == 1
+
+
 def test_a_restart_does_not_repeat_it() -> None:
     server = Server()
     server.report()
@@ -287,9 +376,7 @@ def test_one_that_does_not_go_out_is_tried_again_the_next_day(
         server.hours()
         server.operator.refuse = False
         assert server.hours(23) == 0
-        assert lines(caplog) == [
-            ("WARNING", "no letter about new reports today: ConnectionRefusedError")
-        ]
+        assert lines(caplog) == [("WARNING", "no letter about new reports: ConnectionRefusedError")]
         assert server.hours() == 1
     assert "operator@example.org" not in caplog.text
 
@@ -368,6 +455,23 @@ def test_the_letter_counts_the_directory_queues() -> None:
     assert f"{HERE} 上有 1 条举报等着处理" in text
     assert "社群目录里，等着审核的社群有 2 个，等着处理的举报有 1 条。" in text
     assert "communities waiting for review: 2; reports waiting: 1." in text
+
+
+def test_harm_to_a_minor_in_the_directory_does_not_wait_either() -> None:
+    server = Server(runs_directory=True)
+    server.report()
+    assert server.hours() == 1
+    server.directory.review = (4, server.now)
+    server.directory.reports = (3, server.now)
+    assert server.hours(SOON) == 0
+    server.directory.reports_minors = (2, server.now)
+    assert server.hours() == 1
+    subject, text = server.operator.letters[-1]
+    assert subject == URGENT_SUBJECT
+    assert "等着处理的举报有 3 条。\n\n其中 2 条的理由是“伤害未成年人”，请最先处理。" in text
+    assert "Of the reports there, about harm to minors: 2." in text
+    assert "Of these, about harm to minors" not in text
+    assert server.hours(23) == 0
 
 
 @pytest.mark.parametrize("queue", ["review", "reports"])
@@ -451,6 +555,7 @@ def test_the_answer_is_the_contracts() -> None:
     parsed = parse_waiting(json.dumps(example).encode())
     assert (parsed.review.count, parsed.review.newest_ts) == (3, 1766534400000)
     assert (parsed.reports.count, parsed.reports.newest_ts) == (0, 0)
+    assert (parsed.reports_minors.count, parsed.reports_minors.newest_ts) == (0, 0)
 
 
 @pytest.mark.parametrize(
@@ -469,7 +574,9 @@ def test_the_answer_is_the_contracts() -> None:
     ],
 )
 def test_numbers_only_get_into_a_letter(queue: Any) -> None:
-    good = {"count": 1, "newest_ts": 5}
-    for body in ({"review": queue, "reports": good}, {"review": good, "reports": queue}):
+    names = ("review", "reports", "reports_minors")
+    good = {name: {"count": 1, "newest_ts": 5} for name in names}
+    parse_waiting(json.dumps(good).encode())
+    for name in names:
         with pytest.raises((ValueError, TypeError, KeyError, AttributeError)):
-            parse_waiting(json.dumps(body).encode())
+            parse_waiting(json.dumps({**good, name: queue}).encode())

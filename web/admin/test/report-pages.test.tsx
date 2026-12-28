@@ -467,7 +467,7 @@ describe("a report's details", () => {
     await details(server);
     expect(root.textContent).toContain(R.id(ID));
     expect(root.textContent).toContain(R.reporter("@alice:hs1.usir.test"));
-    expect(root.textContent).toContain(C.comment("他在群里反复骚扰新成员"));
+    expect(root.textContent).toContain(`${C.comment}他在群里反复骚扰新成员`);
     expect(root.textContent).toContain(
       `${HANDED_OVER_KINDS.community_server} hs2.usir.test · ${HANDED_OVER_STATES.picked_up}`,
     );
@@ -577,7 +577,7 @@ describe("a report's details", () => {
     click(button(R.details));
     await shows(R.reporterGone);
     expect(root.textContent).not.toContain(R.reporter(""));
-    expect(root.textContent).not.toContain(C.comment(""));
+    expect(root.textContent).not.toContain(C.comment);
     expect(root.textContent).not.toContain(R.roomGone);
   });
 
@@ -765,6 +765,15 @@ describe("a report's details", () => {
     await shows('<img src="x" onerror="alert(1)">');
     expect(root.textContent).toContain("<script>alert(2)</script>");
     expect(root.querySelector("img, script, b")).toBeNull();
+  });
+
+  it("show what the reporter wrote apart from the page's own words", async () => {
+    const server = new FakeServer();
+    server.answer("GET", `${API}/reports?state=open`, 200, page([summary()]));
+    show(server);
+    await details(server, report({ comment: "骂人\n\u202E：了过理处" }));
+    const words = [...root.querySelectorAll("blockquote bdi")].map((item) => item.textContent);
+    expect(words).toEqual(["骂人\n[U+202E]：了过理处"]);
   });
 });
 

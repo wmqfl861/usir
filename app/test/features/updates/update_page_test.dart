@@ -10,6 +10,7 @@ import 'package:usir_app/core_api/mock/mock_usir_app.dart';
 import 'package:usir_app/design/design.dart';
 import 'package:usir_app/features/common/common.dart';
 import 'package:usir_app/features/updates/update_page.dart';
+import 'package:usir_app/generated/usir_constants.g.dart';
 import 'package:usir_app/shell/updates_scope.dart';
 
 import '../../support/fake_system.dart';
@@ -179,7 +180,9 @@ void main() {
     await settle(tester);
     expect(find.text('下载好了，还没有安装'), findsOneWidget);
     await tapOn(tester, key('updates.website'));
-    expect(systemOf(tester).opened, ['https://usir.example/download']);
+    expect(systemOf(tester).opened, [
+      'https://${UsirConstants.websiteDomain}/download',
+    ]);
 
     // The user had only left the app.
     updates.opensInstaller = true;

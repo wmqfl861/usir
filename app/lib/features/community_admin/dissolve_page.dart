@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core_api/generated/api/community.dart';
 import '../../design/design.dart';
 import '../communities/l10n/communities_localizations.dart';
+import 'closing_page.dart';
 import 'l10n/community_admin_localizations.dart';
 import 'setting_page.dart';
 
@@ -37,6 +38,24 @@ class _DissolvePageState extends State<DissolvePage> {
           title: texts.adminDissolveOver,
           text: texts.adminDissolveText,
         ),
+        // Whoever wants to appeal must not end it first.
+        if (community.dissolvesAtMs != null)
+          NoticeCard(
+            key: const Key('dissolve.closing'),
+            tone: Tone.warning,
+            title: CommunitiesLocalizations.of(context).communitiesClosing,
+            text: texts.adminDissolveAppeal,
+            actions: [
+              UsirButton(
+                key: const Key('dissolve.why'),
+                label: CommunitiesLocalizations.of(context)
+                    .communitiesClosingWhy,
+                rank: ButtonRank.plain,
+                expand: false,
+                onPressed: whyClosing(context, community),
+              ),
+            ],
+          ),
         Section(
           children: [
             CheckRow(

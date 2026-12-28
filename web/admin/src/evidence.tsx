@@ -11,6 +11,7 @@ import { type Attachment, asRecord, attachmentsOf } from "./files.ts";
 import { Foreign, jsonText } from "./foreign.tsx";
 import {
   COMMON_TEXT as C,
+  DELETION_TEXT as D,
   EVIDENCE_LABELS,
   FILE_TEXT as F,
   failureLabel,
@@ -49,6 +50,8 @@ interface EvidenceProps {
   reportId: string | null;
   /** The server that handed the report over; null for a report made on this server. */
   from: string | null;
+  /** The messages that an operator deleted, by their IDs. */
+  deleted?: ReadonlySet<string>;
 }
 
 /**
@@ -78,7 +81,7 @@ export function EvidenceList({
   );
 }
 
-function Evidence({ item, ...props }: EvidenceProps & { item: EvidenceItem }) {
+function Evidence({ item, deleted, ...props }: EvidenceProps & { item: EvidenceItem }) {
   const original = editOf(item);
   const body = bodyOf(item);
   const files = attachmentsOf(item.content);
@@ -102,6 +105,7 @@ function Evidence({ item, ...props }: EvidenceProps & { item: EvidenceItem }) {
             <Foreign id text={item.event_type} />
           </>
         )}
+        {item.event_id !== undefined && deleted?.has(item.event_id) && ` · ${D.deleted}`}
       </p>
       {item.event_id !== undefined && <p class="ids">{item.event_id}</p>}
       {original !== null && (
@@ -111,6 +115,7 @@ function Evidence({ item, ...props }: EvidenceProps & { item: EvidenceItem }) {
         </p>
       )}
       {body !== null && <blockquote>{body}</blockquote>}
+      {item.type === "direct" && body !== null && <p class="hint">{C.directHint}</p>}
       {files.length > 0 && (
         <div class="attachments">
           <p>{F.inMessage(files.length)}</p>
@@ -133,7 +138,8 @@ function Evidence({ item, ...props }: EvidenceProps & { item: EvidenceItem }) {
       {item.content !== undefined && item.type !== "direct" && (
         <details class="content">
           <summary>{C.wholeContent}</summary>
-          <pre>{jsonText(item.content)}</pre>
+          {/* biome-ignore lint/a11y/noNoninteractiveTabindex: it scrolls, by the arrow keys too */}
+          <pre tabIndex={0}>{jsonText(item.content)}</pre>
         </details>
       )}
     </>
@@ -221,7 +227,7 @@ function editOf(item: EvidenceItem): string | null {
 }
 
 /** The text of a reported message, when its content has one; of an edit, the new text. */
-function bodyOf(item: EvidenceItem): string | null {
+export function bodyOf(item: EvidenceItem): string | null {
   const edited = editOf(item) === null ? null : asRecord(item.content?.["m.new_content"]);
   const body = (edited ?? item.content)?.body;
   return typeof body === "string" ? body : null;

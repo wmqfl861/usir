@@ -1,11 +1,11 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "field.org.usir.number",
-  "description": "Extra field org.usir.number on a message in a community channel: which message of the sending phone it is in this channel. In an encrypted channel it is inside the encrypted content. A server that has seen an encrypted message can send it around once more as another event, and it opens again; the number tells such a copy: two events that were encrypted with the same room key, have the same number and say the same are one message, whatever their event IDs, sender and device are, and a reader shows only the first. When they say something else, it shows both. The number goes by the room key, not by the sender or the device that the server names, because only the phone that made the room key can write with it. A message without the field, from another app, is never taken for a copy. Numbers that are missing say nothing: their messages can have failed, expired, or been sent before the reader came.",
+  "description": "Extra field org.usir.number on a message in an encrypted community channel, inside the encrypted content: which message of the sending phone it is in this channel. A server that has seen an encrypted message can send it around once more as another event, and it opens again; the number tells such a copy: two events that were encrypted with the same room key, have the same number and say the same are one message, whatever their event IDs, sender and device are, and a reader shows only the first. When they say something else, it shows both. The number goes by the room key, not by the sender or the device that the server names, because only the phone that made the room key can write with it. A message without the field, from another app, is never taken for a copy. Numbers that are missing say nothing: their messages can have failed, expired, or been sent before the reader came. In a channel that is not encrypted the server can write anything, so the field would say nothing there, and the app leaves it out.",
   "x-usir": {
     "owner": "wp3",
     "kind": "field",
-    "on": "m.room.message in a community channel, encrypted or not",
+    "on": "m.room.message in an encrypted community channel, inside the ciphertext",
     "field": "org.usir.number",
     "status": "draft"
   },
@@ -22,7 +22,7 @@
     "epoch": {
       "type": "integer",
       "minimum": 0,
-      "description": "The epoch of the phone in this channel. A new one is larger than every earlier one of that phone. It begins when the phone has no number to go on from, such as after a login."
+      "description": "The epoch of the phone in this channel. A new one is larger than every earlier one of that phone. It begins with the first message that the phone sends there after a login."
     },
     "seq": {
       "type": "integer",

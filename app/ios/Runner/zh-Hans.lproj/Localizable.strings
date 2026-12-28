@@ -5,3 +5,15 @@
 
 /* The notification about a message, as the server asks for it: contracts/events/push. */
 "NOTICE_NEW_MESSAGE" = "有新消息";
+
+/* What the notification extension puts there instead, below the name of the conversation. */
+"NOTICE_NUDGE" = "叫你上线";
+"NOTICE_IMAGE" = "[图片]";
+"NOTICE_VOICE" = "[语音]";
+"NOTICE_VIDEO" = "[视频]";
+"NOTICE_FILE" = "[文件] %@";
+/* The message mentions the user. In place of the others, or of who wrote it. */
+"NOTICE_MENTION" = "有人 @ 你";
+"NOTICE_MENTION_BY" = "%@ @ 你";
+/* Who wrote it, and one of those above or how a message begins. */
+"NOTICE_FROM" = "%1$@：%2$@";

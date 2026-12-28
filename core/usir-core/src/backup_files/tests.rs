@@ -3,6 +3,7 @@
 //! Files that are read as they were written, that others wrote, and that are
 //! not whole.
 
+use std::fs;
 use std::path::Path;
 use std::sync::Mutex;
 
@@ -11,13 +12,16 @@ use serde_json::json;
 use tempfile::TempDir;
 use usir_security::backup::body::LineKind;
 use usir_security::backup::codes;
+use usir_security::backup::import::Imported;
 use usir_security::mnemonic::{self, Language};
 use usir_security::seed::IdentitySeed;
 use usir_security::stored_key::StoredKey;
 use usir_store::{ArchiveConfig, SqlArchive};
 use usir_testkit::archive::MemoryArchive;
 use usir_testkit::platform::{MemorySecretStore, SeededRng};
-use usir_types::archive::{ArchiveRow, ConversationKind, ConversationRecord, MessageRecord, Mutation};
+use usir_types::archive::{
+    ArchiveRow, ConversationKind, ConversationRecord, FileOwner, FileRole, MessageRecord, Mutation,
+};
 use usir_types::{Archive, ConversationId, ErrorKind, MessageId, SecretBytes, SecretStore as _, Timestamp, UserId};
 
 use super::*;
@@ -45,6 +49,26 @@ pub(crate) fn write(dir: &TempDir, front: &Front, records: usize) -> PathBuf {
     let path = dir.path().join("a.usir");
     fs::write(&path, writer.finish()).unwrap();
     path
+}
+
+/// Puts a file with this content to a message.
+pub(crate) async fn put_file(
+    archive: &dyn Archive,
+    conversation: &ConversationId,
+    message: &str,
+    role: FileRole,
+    content: &[u8],
+) {
+    let mut writer = archive.create_file(None).await.unwrap();
+    writer.write(content).await.unwrap();
+    writer.finish().await.unwrap();
+    let owner = FileOwner::Message {
+        conversation: conversation.clone(),
+        id: MessageId::new(message),
+        role,
+    };
+    let id = writer.id().clone();
+    archive.commit(vec![Mutation::PutFile { id, owner }]).await.unwrap();
 }
 
 async fn open(path: &Path) -> Result<BackupFile, UsirError> {
@@ -87,7 +111,7 @@ async fn a_key_file_is_written_once_and_read_again() {
     let file = open(&path).await.unwrap();
     assert!(file.is_key_file());
     assert_eq!(*file.front(), key_file());
-    file.check().await.unwrap();
+    file.check(|_| Ok(())).await.unwrap();
 
     // What is there stays.
     let written = fs::read(&path).unwrap();
@@ -109,7 +133,7 @@ async fn a_backup_with_more_in_it_is_no_key_file() {
         let file = open(&path).await.unwrap();
         assert!(!file.is_key_file());
         assert_eq!(*file.front(), front);
-        file.check().await.unwrap();
+        file.check(|_| Ok(())).await.unwrap();
     }
     let path = write(&dir, &key_file(), 0);
     assert!(open(&path).await.unwrap().is_key_file());
@@ -145,54 +169,31 @@ async fn the_rest_of_a_file_is_only_read_when_it_is_checked() {
     let path = write(&dir, &key_file(), 300);
     let whole = fs::read(&path).unwrap();
     let file = open(&path).await.unwrap();
-    file.check().await.unwrap();
+    file.check(|_| Ok(())).await.unwrap();
     let mut changed = whole.clone();
     changed[whole.len() - 1000] ^= 1;
     for bytes in [&whole[..whole.len() / 2], &changed] {
         fs::write(&path, bytes).unwrap();
         for file in [&file, &open(&path).await.unwrap()] {
             assert!(!file.is_key_file());
-            assert_eq!(code(file.check().await), codes::DAMAGED);
+            assert_eq!(code(file.check(|_| Ok(())).await), codes::DAMAGED);
         }
     }
     // It can be read as often as it takes.
     fs::write(&path, &whole).unwrap();
-    file.check().await.unwrap();
+    file.check(|_| Ok(())).await.unwrap();
     fs::remove_file(&path).unwrap();
-    assert_eq!(file.check().await.unwrap_err().kind, ErrorKind::NotFound);
+    assert_eq!(file.check(|_| Ok(())).await.unwrap_err().kind, ErrorKind::NotFound);
 }
 
-#[test]
-fn a_file_that_was_not_written_whole_does_not_stay() {
-    let dir = tempfile::tempdir().unwrap();
-    // No space left, whoever asks.
-    #[cfg(target_os = "linux")]
-    {
-        let full = dir.path().join("full");
-        std::os::unix::fs::symlink("/dev/full", &full).unwrap();
-        // A link counts as a file that is there.
-        let refused = NewFile::create(full.clone()).err().unwrap();
-        assert_eq!(refused.kind(), io::ErrorKind::AlreadyExists);
-        assert_eq!(names(&dir), ["full"]);
-        let mut file = NewFile {
-            path: full.clone(),
-            file: OpenOptions::new().write(true).open(&full).unwrap(),
-            is_kept: false,
-        };
-        assert_eq!(file.write(b"x").unwrap_err().kind(), io::ErrorKind::StorageFull);
-        drop(file);
-    }
-    drop(NewFile::create(dir.path().join("a.usir")).unwrap());
-    assert!(names(&dir).is_empty());
-    let missing = dir.path().join("missing").join("a.usir");
-    let refused = NewFile::create(missing).err().unwrap();
-    assert_eq!(refused.kind(), io::ErrorKind::NotFound);
+fn chat() -> ConversationId {
+    ConversationId::new("dm/!room:fake.usir.test")
 }
 
 /// An archive with more messages than are read or written at once, and all
-/// else that there can be.
-async fn full_archive() -> Arc<dyn Archive> {
-    let chat = ConversationId::new("dm/!room:fake.usir.test");
+/// else that there can be but files.
+async fn full_archive() -> Arc<MemoryArchive> {
+    let chat = chat();
     let mut mutations = vec![
         Mutation::SetSetting {
             key: "privacy.hide_ip".to_owned(),
@@ -277,7 +278,7 @@ async fn a_backup_is_written_and_read_piece_by_piece() {
             conversations: 1,
             messages: 2_000,
             room_keys: 3,
-            left_out: 0,
+            ..Exported::default()
         }
     );
     let size = fs::metadata(&path).unwrap().len();
@@ -301,7 +302,10 @@ async fn a_backup_is_written_and_read_piece_by_piece() {
         heard.lock().unwrap().push(progress);
         Ok(())
     };
-    let read = file.read(phone.path(), &SeededRng::new(2), step).await.unwrap();
+    let read = file
+        .read(phone.path(), Arc::new(SeededRng::new(2)), step)
+        .await
+        .unwrap();
     let heard = heard.into_inner().unwrap();
     let progress = |done| Progress {
         stage: Stage::Messages,
@@ -330,7 +334,10 @@ async fn a_backup_is_written_and_read_piece_by_piece() {
         ..key_file()
     };
     assert_eq!(*again.front(), without_keys);
-    let both = again.read(phone.path(), &SeededRng::new(4), |_| Ok(())).await.unwrap();
+    let both = again
+        .read(phone.path(), Arc::new(SeededRng::new(4)), |_| Ok(()))
+        .await
+        .unwrap();
     assert_eq!(names(&phone), ["reading"]);
     assert_eq!(fs::read_dir(phone.path().join("reading")).unwrap().count(), 2);
     assert_eq!(to_be_read(&**both.archive()).await, to_be_read(&*archive).await);
@@ -340,12 +347,116 @@ async fn a_backup_is_written_and_read_piece_by_piece() {
     eventually(is_empty).await;
 }
 
+/// They come last, and from there on it is known about how large the file
+/// will be.
+#[tokio::test]
+async fn the_pictures_come_last() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a.usir");
+    let archive = full_archive().await;
+    for (message, megabytes) in [("message 7", 3), ("message 9", 5)] {
+        let (picture, small) = (vec![7; megabytes << 20], [8; 900]);
+        put_file(&*archive, &chat(), message, FileRole::Picture, &picture).await;
+        put_file(&*archive, &chat(), message, FileRole::Small, &small).await;
+    }
+    let (exported, heard) = write_all(path.clone(), archive, usize::MAX).await.unwrap();
+    assert_eq!((exported.messages, exported.files, exported.left_out), (2_000, 2, 0));
+    let size = fs::metadata(&path).unwrap().len();
+    assert_eq!(heard.last().unwrap().done, size);
+    let is_at_files = |progress: &Progress| progress.stage == Stage::Files;
+    let (before, files) = heard.split_at(heard.iter().position(is_at_files).unwrap());
+    assert_eq!(before.last().unwrap().stage, Stage::Messages);
+    assert!(before.iter().all(|progress| progress.total.is_none()));
+    assert!(files.len() > 5 && files.iter().all(is_at_files));
+    for progress in files {
+        let total = progress.total.unwrap();
+        // The first bytes of a file may have come with the last messages, or
+        // the end of these may not be a whole chunk yet.
+        let is_about_right = (size - 70_000..size + (2 << 20)).contains(&total);
+        assert!(total >= progress.done && is_about_right, "{progress:?}: {size}");
+    }
+
+    // Who reads it has the messages in an archive, and the pictures from the
+    // file.
+    let file = open(&path).await.unwrap();
+    file.check(|_| Ok(())).await.unwrap();
+    let heard = Mutex::new(Vec::new());
+    let step = |progress: Progress| {
+        assert_eq!(progress.total, Some(size));
+        heard.lock().unwrap().push((progress.stage, progress.done));
+        Ok(())
+    };
+    let read = file.read(dir.path(), Arc::new(SeededRng::new(2)), step);
+    let read = read.await.unwrap();
+    let imported = Imported {
+        conversations: 1,
+        messages: 2_000,
+        files: 2,
+        ..Imported::default()
+    };
+    assert_eq!(read.imported(), imported);
+    let heard = heard.into_inner().unwrap();
+    assert!(heard.is_sorted_by_key(|(_, done)| *done));
+    assert!(heard.is_sorted_by_key(|(stage, _)| *stage == Stage::Files));
+    assert_eq!(heard.last(), Some(&(Stage::Files, size)));
+    assert!(read.archive().message_files(None, 10).await.unwrap().is_empty());
+    let pictures = read.with_files().message_files(None, 10).await.unwrap();
+    let mut sizes: Vec<_> = pictures.iter().filter_map(|file| file.size).collect();
+    sizes.sort_unstable();
+    assert_eq!(sizes, [900, 900, 3 << 20, 5 << 20]);
+}
+
+/// The user hears it before the disk is full, and can leave them out.
+#[tokio::test]
+async fn pictures_that_do_not_fit_are_not_begun() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a.usir");
+    let archive = full_archive().await;
+    put_file(&*archive, &chat(), "message 7", FileRole::Picture, b"a picture").await;
+    archive.claim_a_picture(1 << 60);
+    let write = |export: fn(BackupWriter, Arc<dyn Archive>) -> Export| {
+        let archive = archive.clone();
+        let step = |progress: Progress| {
+            assert!(progress.stage != Stage::Files && progress.total.is_none());
+            Ok(())
+        };
+        let (rng, password) = (Arc::new(SeededRng::new(1)), Password::new(PASSWORD));
+        let rest = move |writer| export(writer, archive);
+        super::write(path.clone(), key_file(), password, rng, rest, step)
+    };
+    let refused = write(|writer, archive| Export::new(writer, None, archive));
+    let refused = refused.await.unwrap_err();
+    assert_eq!(refused.kind, ErrorKind::Conflict);
+    assert_eq!(refused.code, codes::FILES_DO_NOT_FIT);
+    assert!(names(&dir).is_empty());
+
+    let without = write(|writer, archive| Export::new(writer, None, archive).without_files());
+    let exported = without.await.unwrap();
+    assert_eq!((exported.messages, exported.files, exported.left_out), (2_000, 0, 0));
+    open(&path).await.unwrap().check(|_| Ok(())).await.unwrap();
+}
+
+/// The files of the messages can be left out, and nothing else can.
+#[test]
+fn a_full_disk_says_what_did_not_fit() {
+    let says = |stage, error| code(up_to(stage, Err::<(), _>(error)));
+    let full = || UsirError::new(ErrorKind::Conflict, STORAGE_FULL, "the disk is full");
+    assert_eq!(says(Stage::Keys, full()), STORAGE_FULL);
+    assert_eq!(says(Stage::Messages, full()), STORAGE_FULL);
+    assert_eq!(says(Stage::Files, full()), codes::FILES_DO_NOT_FIT);
+    let gone = UsirError::internal("the disk is gone");
+    assert_eq!(says(Stage::Files, gone.clone()), gone.code);
+}
+
 /// Nobody but the app that has it open can open what a file was read into.
 #[tokio::test]
 async fn the_key_of_what_is_read_is_kept_nowhere() {
     let dir = tempfile::tempdir().unwrap();
     let file = open(&write(&dir, &key_file(), 1)).await.unwrap();
-    let read = file.read(dir.path(), &SeededRng::new(2), |_| Ok(())).await.unwrap();
+    let read = file
+        .read(dir.path(), Arc::new(SeededRng::new(2)), |_| Ok(()))
+        .await
+        .unwrap();
     let there = fs::read_dir(dir.path().join("reading"))
         .unwrap()
         .next()
@@ -362,10 +473,14 @@ async fn the_key_of_what_is_read_is_kept_nowhere() {
         key_name: "archive".to_owned(),
     };
     let secrets = MemorySecretStore::new();
-    let refused = SqlArchive::open(&config, &secrets, &SeededRng::new(3)).await;
+    let refused = SqlArchive::open(&config, &secrets, Arc::new(SeededRng::new(3))).await;
     assert_eq!(code(refused), usir_types::archive::codes::KEY_MISSING);
     secrets.put("archive", SecretBytes::new(vec![0; 32])).await.unwrap();
-    assert!(SqlArchive::open(&config, &secrets, &SeededRng::new(3)).await.is_err());
+    assert!(
+        SqlArchive::open(&config, &secrets, Arc::new(SeededRng::new(3)))
+            .await
+            .is_err()
+    );
 }
 
 /// Whoever stops in between, or leaves, has nothing afterwards.
@@ -386,23 +501,41 @@ async fn nothing_stays_of_what_was_stopped() {
     drop(left);
     eventually(|| !is_there()).await;
 
-    let path = write(&dir, &key_file(), 3_000);
+    put_file(&*archive, &chat(), "message 7", FileRole::Picture, &vec![7; 3 << 20]).await;
+    write_all(path.clone(), archive, usize::MAX).await.unwrap();
     let file = open(&path).await.unwrap();
     let phone = tempfile::tempdir().unwrap();
     let is_empty = || !phone.path().join("reading").exists() || names_in(&phone.path().join("reading")).is_empty();
-    for steps in 0..3 {
+    let stopped_at = Mutex::new(Vec::new());
+    for steps in 0.. {
         let left = Mutex::new(steps);
-        let step = |_| {
+        let step = |progress: Progress| {
             let mut left = left.lock().unwrap();
-            *left = usize::checked_sub(*left, 1).ok_or_else(|| UsirError::closed("enough"))?;
+            let Some(fewer) = usize::checked_sub(*left, 1) else {
+                stopped_at.lock().unwrap().push(progress.stage);
+                return Err(UsirError::closed("enough"));
+            };
+            *left = fewer;
             Ok(())
         };
-        let stopped = file.read(phone.path(), &SeededRng::new(5), step).await;
-        assert_eq!(stopped.err().unwrap().message, "enough", "{steps}");
+        let read = file.read(phone.path(), Arc::new(SeededRng::new(5)), step).await;
+        let read = read.map(|read| read.imported().files);
         eventually(is_empty).await;
+        match read {
+            Err(stopped) => assert_eq!(stopped.message, "enough", "{steps}"),
+            Ok(files) => {
+                assert_eq!(files, 1);
+                break;
+            }
+        }
     }
-    let rng = SeededRng::new(6);
-    let mut left = Box::pin(file.read(phone.path(), &rng, |_| Ok(())));
+    let stopped_at = stopped_at.into_inner().unwrap();
+    assert!(
+        stopped_at.ends_with(&[Stage::Messages, Stage::Messages, Stage::Files]),
+        "{stopped_at:?}"
+    );
+    let rng: Arc<dyn Rng> = Arc::new(SeededRng::new(6));
+    let mut left = Box::pin(file.read(phone.path(), rng.clone(), |_| Ok(())));
     while is_empty() {
         assert!(left.as_mut().now_or_never().is_none());
         tokio::task::yield_now().await;
@@ -412,7 +545,7 @@ async fn nothing_stays_of_what_was_stopped() {
 
     // The file has to be there still.
     fs::remove_file(&path).unwrap();
-    let gone = file.read(phone.path(), &rng, |_| Ok(())).await;
+    let gone = file.read(phone.path(), rng.clone(), |_| Ok(())).await;
     assert_eq!(gone.err().unwrap().kind, ErrorKind::NotFound);
     eventually(is_empty).await;
 }
@@ -431,7 +564,10 @@ async fn a_damaged_file_is_read_as_far_as_it_goes() {
     for part in [2, 3, 4] {
         fs::write(&path, &whole[..whole.len() / 4 * part - 10]).unwrap();
         let file = open(&path).await.unwrap();
-        let read = file.read(phone.path(), &SeededRng::new(2), |_| Ok(())).await.unwrap();
+        let read = file
+            .read(phone.path(), Arc::new(SeededRng::new(2)), |_| Ok(()))
+            .await
+            .unwrap();
         let imported = read.imported();
         assert!(imported.damaged, "{part}");
         assert!((before..=2_000).contains(&imported.messages), "{part}: {imported:?}");

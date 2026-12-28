@@ -5,7 +5,8 @@
 
 export type AccountState = "active" | "suspended" | "deactivated";
 
-/** What the owner of a suspended account reads in the app about why. */
+/** What the owner of a suspended account, or of a community that is being closed, reads in
+ * the app about why. */
 export interface Told {
   /** One of the reasons of a report (reports.ts). */
   reason?: string;
@@ -43,6 +44,7 @@ export interface ClosingCommunity {
   space_id: string;
   name?: string;
   note?: string;
+  told?: Told;
   closed_ts: number;
   dissolves_ts: number;
 }
@@ -100,6 +102,36 @@ export interface Action {
   target: string;
   /** The operator's note; for config.set the new value as JSON. */
   note?: string;
+}
+
+/** `disk`, `backup` and `certificates` only from a server that install.sh set up. */
+export interface ServerCondition {
+  v: 1;
+  /**
+   * disk_full, mail_failing, sms_failing, sms_spent, disk_low, certificate_late, backup_late,
+   * copy_late; new values may come.
+   */
+  needs: string[];
+  /** Absent without a mail server. */
+  mail?: Sending;
+  /** Absent without an SMS gateway. `daily_budget` 0: none are sent. */
+  sms?: Sending & { used_today: number; daily_budget: number };
+  disk?: { free_bytes: number; total_bytes: number };
+  /** `days`: after how many without a new one the server says so; 0: never. `copy`: where they
+   * are stored in the cloud too, the newest there. */
+  backup?: { made_ts?: number; days: number; copy?: { made_ts?: number } };
+  certificates?: { name: string; expires_ts: number; late: boolean }[];
+}
+
+/** How sending codes has gone by email or by SMS since the server last started. */
+export interface Sending {
+  /** When it last worked. */
+  worked_ts?: number;
+  /** Those that failed in a row, and at which step the last one did: connect, login, sender or
+   * message; new values may come. */
+  failure?: { step: string; detail: string; since_ts: number; last_ts: number; count: number };
+  /** How many recipients were refused in a row. */
+  refused: number;
 }
 
 export interface Listed<T> {

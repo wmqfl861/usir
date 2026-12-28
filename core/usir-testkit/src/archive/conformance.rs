@@ -7,16 +7,20 @@
 //! and a harness that opens a new, empty archive for every case. A new case
 //! is an `async fn` here plus its name in the macro.
 
+mod files;
+
 use std::sync::Arc;
 
 use async_trait::async_trait;
 use futures::StreamExt;
 use serde_json::{Value, json};
 use usir_types::archive::{
-    ArchiveChange, ArchiveRow, ConversationKind, ConversationRecord, Imported, Marks, MessageRecord, Mutation, Window,
-    codes, draft_record,
+    ArchiveChange, ArchiveRow, ConversationKind, ConversationRecord, Doubt, Imported, Marks, MessageRecord, Mutation,
+    RecalledBy, Unreadable, Window, codes, draft_record,
 };
 use usir_types::{Archive, ConversationId, ErrorKind, EventId, MessageId, Timestamp, UserId};
+
+pub use self::files::*;
 
 /// Opens archives for the suite.
 #[async_trait]
@@ -49,6 +53,20 @@ macro_rules! archive_conformance_tests {
             imports_add_only_what_is_missing,
             imports_skip_what_does_not_belong,
             imports_know_a_message_by_its_event,
+            imports_know_who_wrote_a_message,
+            files_are_read_from_anywhere,
+            files_belong_to_nothing_at_first,
+            files_need_a_message,
+            files_take_the_place_of_others,
+            files_go_with_their_message,
+            made_up_files_do_not_get_to_the_message_itself,
+            files_of_a_message_in_doubt_stay_when_it_is_the_same,
+            files_go_on_from_where_they_broke_off,
+            files_are_cleared_by_their_role,
+            files_have_notes,
+            copies_go_the_oldest_first,
+            files_take_space,
+            files_change_their_message,
         );
     };
     (@cases $harness:expr; $($case:ident),* $(,)?) => {
@@ -941,4 +959,134 @@ pub async fn imports_know_a_message_by_its_event(harness: &dyn ArchiveHarness) {
         // the events are, takes nothing away.
         assert_eq!(ids(&of("direct").await), [there, comes]);
     }
+}
+
+/// What the server gave this phone before the backup came, without anybody to
+/// say who wrote it, gives way to the copy of the backup, under the ID that it
+/// has here. Everything else stays.
+pub async fn imports_know_who_wrote_a_message(harness: &dyn ArchiveHarness) {
+    let with = |mut message: MessageRecord, marks: Marks| {
+        assert!(message.set_marks(&marks));
+        message
+    };
+    let handed_over = |message| {
+        let doubt = Some(Doubt::HandedOver);
+        with(
+            message,
+            Marks {
+                doubt,
+                ..Marks::default()
+            },
+        )
+    };
+    let sealed = |message| {
+        let unreadable = Some(Unreadable::KeyMissing);
+        with(
+            message,
+            Marks {
+                unreadable,
+                ..Marks::default()
+            },
+        )
+    };
+    let from_old_backup = |mut message: MessageRecord| {
+        assert!(message.mark_from_old_backup());
+        message
+    };
+    let taken_back = |mut message: MessageRecord| {
+        message.recall(RecalledBy::Sender);
+        message
+    };
+    for kind in [ConversationKind::Channel, ConversationKind::Direct] {
+        let archive = harness.open().await;
+        let here = |id| message("a", id, 5, "here");
+        let comes = |id| message("a", id, 4, "in the backup");
+        let all = [
+            (handed_over(here("1")), comes("1"), true),
+            (from_old_backup(here("2")), comes("2"), true),
+            (sealed(here("3")), comes("3"), true),
+            (handed_over(here("4")), taken_back(comes("4")), true),
+            (here("5"), comes("5"), false),
+            (taken_back(handed_over(here("6"))), comes("6"), false),
+            (handed_over(here("7")), handed_over(comes("7")), false),
+            (handed_over(here("8")), from_old_backup(comes("8")), false),
+            (sealed(here("9")), sealed(comes("9")), false),
+        ];
+        let a = conversation("a", 1);
+        let mut mutations = vec![Mutation::PutConversation(ConversationRecord { kind, ..a })];
+        mutations.extend(all.iter().map(|(here, ..)| Mutation::InsertMessage(here.clone())));
+        archive.commit(mutations).await.unwrap();
+
+        let mut changes = archive.changes();
+        let rows: Vec<_> = all
+            .iter()
+            .map(|(_, comes, _)| ArchiveRow::Message(comes.clone()))
+            .collect();
+        let added = all.iter().filter(|(.., is_better)| *is_better).count() as u64;
+        assert_eq!(
+            archive.import(rows.clone()).await.unwrap(),
+            Imported { added, skipped: 0 }
+        );
+        let (id, latest) = (ConversationId::new("a"), Window::Latest { limit: 9 });
+        let mut now = archive.messages(&id, latest).await.unwrap();
+        now.sort_by(|one, other| one.id.cmp(&other.id));
+        let expected = all
+            .iter()
+            .map(|(here, comes, is_better)| if *is_better { comes } else { here });
+        assert_eq!(now.iter().collect::<Vec<_>>(), expected.collect::<Vec<_>>());
+        let updated = ["1", "2", "3", "4"].map(|message| ArchiveChange::MessageUpdated {
+            conversation: id.clone(),
+            id: MessageId::new(message),
+        });
+        assert_eq!(changes.next().await, Some(updated.to_vec()));
+        assert_eq!(archive.import(rows).await.unwrap(), Imported::default());
+    }
+
+    // What this account sent has another ID on the phone that sent it. The
+    // stamp still tells it from what a server sends around again, and that an
+    // operator has deleted it since is news to that phone.
+    let archive = harness.open().await;
+    let marks = Marks {
+        stamp: Some("s".to_owned()),
+        doubt: Some(Doubt::HandedOver),
+        deleted_by_operator: true,
+        ..Marks::default()
+    };
+    let from_server = with(event_message("a", "$1", 5, "$1"), marks.clone());
+    let put = Mutation::PutConversation(conversation("a", 1));
+    let insert = Mutation::InsertMessage(from_server);
+    archive.commit(vec![put.clone(), insert]).await.unwrap();
+    let own = event_message("a", "own", 4, "$1");
+    archive.import(vec![ArchiveRow::Message(own.clone())]).await.unwrap();
+    let id = ConversationId::new("a");
+    let now = archive.messages(&id, Window::Latest { limit: 9 }).await.unwrap();
+    let own = MessageRecord {
+        id: MessageId::new("$1"),
+        ..own
+    };
+    assert_eq!(now, [with(own, Marks { doubt: None, ..marks })]);
+
+    // The old phone had not heard yet where the server has it.
+    let archive = harness.open().await;
+    let marks = Marks {
+        sent_at: Some(Timestamp::from_millis(3)),
+        doubt: Some(Doubt::HandedOver),
+        ..Marks::default()
+    };
+    let from_server = with(event_message("a", "$1", 5, "$1"), marks.clone());
+    let insert = Mutation::InsertMessage(from_server);
+    archive.commit(vec![put, insert]).await.unwrap();
+    let unplaced = Marks {
+        unplaced: true,
+        ..Marks::default()
+    };
+    let own = with(event_message("a", "own", 9, "$1"), unplaced);
+    archive.import(vec![ArchiveRow::Message(own.clone())]).await.unwrap();
+    let now = archive.messages(&id, Window::Latest { limit: 9 }).await.unwrap();
+    let own = MessageRecord {
+        id: MessageId::new("$1"),
+        timestamp: Timestamp::from_millis(5),
+        ..own
+    };
+    assert_eq!(now, [with(own, Marks { doubt: None, ..marks })]);
 }

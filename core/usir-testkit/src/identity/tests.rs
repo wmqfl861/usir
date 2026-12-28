@@ -61,6 +61,14 @@ impl IdentityHarness for FakeIdentityHarness {
         self.network.keep_declarations(user, keep);
     }
 
+    fn notice(&self, user: &UserId, declaration: &FakeDeclaration) -> Value {
+        declaration.to_notice(user)
+    }
+
+    async fn receive(&self, provider: &FakeIdentity, message: &ToDeviceEvent) {
+        provider.hear(message).await.unwrap();
+    }
+
     fn set_reachable(&self, server_name: &str, reachable: bool) {
         self.network.set_reachable(server_name, reachable);
     }
@@ -469,11 +477,19 @@ fn hiding_everything_makes_no_phone_in_use_reset() {
             );
             alice.identity.publish_declaration().await.unwrap();
             assert_eq!(setup.harness.network.declaration(&alice_id), genuine);
-            assert_eq!(
-                restored.identity.check_own_declaration().await.unwrap(),
-                OwnDeclaration::Published
-            );
         }
+        // Once it has seen the declaration, it can as well.
+        assert_eq!(
+            restored.identity.check_own_declaration().await.unwrap(),
+            OwnDeclaration::Published
+        );
+        setup.harness.network.set_declaration(&alice_id, None);
+        assert_eq!(
+            restored.identity.check_own_declaration().await.unwrap(),
+            OwnDeclaration::Outdated
+        );
+        restored.identity.publish_declaration().await.unwrap();
+        assert_eq!(setup.harness.network.declaration(&alice_id), genuine);
     });
 }
 

@@ -5,10 +5,18 @@
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use usir_community::KeptCommunity;
 use usir_types::archive::{ConversationKind, ConversationRecord, Mutation};
-use usir_types::{Archive, ConversationId, DeviceId, MessageId, Result, RoomId, RoomKeyId, Timestamp, UsirError};
+use usir_types::matrix::{KeyRule, RoomEvent};
+use usir_types::{
+    Archive, ConversationId, DeviceId, MessageId, Result, RoomId, RoomKeyId, Timestamp, UserId, UsirError,
+};
 
-use super::Start;
+use super::outgoing::Number;
+use super::queue::Out;
+use super::work::is_message;
+use super::{Start, counts_as_unread, is_copy, read_up_to};
+use crate::content::{names, names_everyone};
 
 /// The module that these records belong to.
 const MODULE: &str = "channel";
@@ -61,6 +69,61 @@ impl About {
             last_activity,
             data: serde_json::to_value(self).map_err(not_written)?,
         })
+    }
+}
+
+/// A channel as the archive has it, for whoever tells the user of one of its
+/// messages while the app is not open.
+pub struct KeptChannel {
+    /// Its community.
+    pub community: KeptCommunity,
+    /// The rule that the app sets for the room keys of the channel, as far as
+    /// the archive says.
+    pub rule: KeyRule,
+}
+
+impl KeptChannel {
+    /// Reads the one in `room`. `None` when the archive has no such channel,
+    /// or not its community.
+    pub async fn read(archive: &dyn Archive, room: &RoomId) -> Result<Option<Self>> {
+        let Some(conversation) = archive.conversation(&ConversationId::of_channel(room)).await? else {
+            return Ok(None);
+        };
+        let about = About::of(&conversation);
+        let Some(space) = about.space else { return Ok(None) };
+        let Some(community) = KeptCommunity::read(archive, &space).await? else {
+            return Ok(None);
+        };
+        let rule = match community.is_unencrypted() && about.encrypted_from.is_none() {
+            true => KeyRule::Unencrypted,
+            false => KeyRule::Community { space },
+        };
+        Ok(Some(Self { community, rule }))
+    }
+
+    /// Whether `event` is something for the user `me` to hear of: a message of
+    /// somebody else, not a copy of another one ([`is_copy`]), and none that
+    /// they have seen in the app meanwhile. For one that this phone can read.
+    pub async fn is_news(archive: &dyn Archive, me: &UserId, event: &RoomEvent) -> Result<bool> {
+        let says_something = is_message(event) && event.content["msgtype"].is_string();
+        if event.sender == *me || !says_something || is_copy(archive, event).await? {
+            return Ok(false);
+        }
+        let id = ConversationId::of_channel(&event.room_id);
+        let Some(kept) = archive.message_of_event(&id, &event.event_id).await? else {
+            return Ok(true);
+        };
+        let seen = read_up_to(archive, &event.room_id).await?;
+        Ok(counts_as_unread(&kept, me) && seen.is_none_or(|seen| kept.timestamp > seen))
+    }
+
+    /// Whether `event`, a message of somebody else for whom the rule vouches,
+    /// mentions the user `me`: by name, or as the owner or an admin who
+    /// mentions everyone.
+    pub fn mentions(&self, me: &UserId, event: &RoomEvent) -> bool {
+        let content = &event.content;
+        let is_from_admin = || self.community.role_of(&event.sender).is_admin();
+        names(content, me) || (names_everyone(content) && is_from_admin())
     }
 }
 
@@ -124,7 +187,7 @@ impl Waiting {
 
     /// Those that wait for `key`.
     pub(super) async fn for_key(archive: &dyn Archive, room: &RoomId, key: &RoomKeyId) -> Result<Vec<Self>> {
-        let mut waiting = Self::with(archive, &Self::of(room, key)).await?;
+        let mut waiting: Vec<Self> = read_all(archive, &Self::of(room, key)).await?;
         // Whatever the names are made of.
         waiting.retain(|waiting| waiting.room == *room && waiting.key == *key);
         Ok(waiting)
@@ -132,13 +195,7 @@ impl Waiting {
 
     /// All of them.
     pub(super) async fn all(archive: &dyn Archive) -> Result<Vec<Self>> {
-        Self::with(archive, Self::ALL).await
-    }
-
-    async fn with(archive: &dyn Archive, prefix: &str) -> Result<Vec<Self>> {
-        let records = archive.records(MODULE, prefix).await?;
-        let read = |(_, record): (String, Vec<u8>)| serde_json::from_slice(&record).ok();
-        Ok(records.into_iter().filter_map(read).collect())
+        read_all(archive, Self::ALL).await
     }
 
     pub(super) fn begins(&self) -> Result<Mutation> {
@@ -150,12 +207,30 @@ impl Waiting {
     }
 }
 
-async fn read<T: DeserializeOwned>(archive: &dyn Archive, key: &str) -> Result<Option<T>> {
+/// What takes the records about the channel `room` out of the archive.
+pub(super) async fn without(archive: &dyn Archive, room: &RoomId) -> Result<Vec<Mutation>> {
+    let mut keys = vec![Here::key(room), Number::key(room)];
+    for of_messages in [Waiting::ALL, Out::ALL] {
+        let records = archive.records(MODULE, &format!("{of_messages}{room}/")).await?;
+        keys.extend(records.into_iter().map(|(key, _)| key));
+    }
+    keys.into_iter().map(|key| write(key, None::<&()>)).collect()
+}
+
+pub(super) async fn read<T: DeserializeOwned>(archive: &dyn Archive, key: &str) -> Result<Option<T>> {
     let record = archive.record(MODULE, key).await?;
     Ok(record.and_then(|record| serde_json::from_slice(&record).ok()))
 }
 
-fn write<T: Serialize>(key: String, value: Option<&T>) -> Result<Mutation> {
+/// All records whose keys begin with `prefix`, except for those that cannot be
+/// read.
+pub(super) async fn read_all<T: DeserializeOwned>(archive: &dyn Archive, prefix: &str) -> Result<Vec<T>> {
+    let records = archive.records(MODULE, prefix).await?;
+    let read = |(_, record): (String, Vec<u8>)| serde_json::from_slice(&record).ok();
+    Ok(records.into_iter().filter_map(read).collect())
+}
+
+pub(super) fn write<T: Serialize>(key: String, value: Option<&T>) -> Result<Mutation> {
     let value = value.map(serde_json::to_vec).transpose().map_err(not_written)?;
     Ok(Mutation::SetRecord {
         module: MODULE.to_owned(),

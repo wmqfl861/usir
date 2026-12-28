@@ -6,7 +6,7 @@
 //! `account-id.md`, `sealed-record.md`). The real implementation goes into
 //! `usir-security`; the fake is `usir_testkit::identity::FakeIdentity`.
 //!
-//! The interface has four parts:
+//! The interface has five parts:
 //!
 //! - this device's key identity: creating one for a registration, restoring
 //!   it from its mnemonic, signing key logins and second verifications, and
@@ -25,6 +25,9 @@
 //! - the record key and the sealing of encrypted records (`usir-sealed-v1`),
 //!   which WP5 uses for the peer record of every direct chat
 //!   (`org.usir.dm.peer`);
+//! - the notice that tells the user's contacts once this account has replaced
+//!   its key ([`IdentityProvider::rotation_notice`]), which WP5 sends to those
+//!   of the direct chats;
 //! - [`IdentityEvent`]s when a contact's identity or devices change.
 //!
 //! Keys and seeds never leave the implementation, except the mnemonic of a
@@ -32,9 +35,9 @@
 //! random bytes, kept in the local archive and, as `org.usir.record_key`, in
 //! Matrix secret storage.
 //!
-//! Still to add by WP4: rotating the key and the `org.usir.identity.rotated`
-//! notice. Restoring a key that was rotated needs the account ID as well (see
-//! [`IdentityProvider::restore_key_identity`]).
+//! What replaces the key is not here but in `usir_security::provider`: only
+//! `usir-core` needs it. Restoring a key that was rotated needs the account ID
+//! as well (see [`IdentityProvider::restore_key_identity`]).
 
 use std::fmt;
 
@@ -51,6 +54,11 @@ use crate::{MasterKey, Result, RoomId, UserId};
 /// The most rotations a chain holds (`identity.md`): a chain end beyond it
 /// does not exist.
 pub const MAX_ROTATIONS: u32 = 64;
+
+/// The type of the to-device message with which a key identity tells a
+/// contact that it has replaced its key
+/// (`contracts/events/identity/org.usir.identity.rotated.schema.json`).
+pub const ROTATION_NOTICE: &str = "org.usir.identity.rotated";
 
 /// Client error codes of this interface (`USIR_SECURITY_*`).
 pub mod codes {
@@ -813,6 +821,17 @@ pub enum Unsealed {
     OtherRecordKey,
 }
 
+/// What tells a contact that this account has replaced its key
+/// ([`IdentityProvider::rotation_notice`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RotationNotice {
+    /// How often this key identity has replaced its key: whoever was told of
+    /// as many replacements knows them all.
+    pub rotations: u32,
+    /// The content of the message ([`ROTATION_NOTICE`]).
+    pub content: Value,
+}
+
 /// A change to report to the modules that keep track of contacts.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum IdentityEvent {
@@ -843,7 +862,10 @@ pub enum IdentityEvent {
         in_person: bool,
     },
     /// The devices of an account changed: one was added or removed. Also
-    /// for the account itself.
+    /// for the account itself. Or a contact has said that it replaced its key
+    /// ([`ROTATION_NOTICE`]), and this device had not seen that: what the
+    /// last check found is out of date then, and the contact is to be checked
+    /// again right away.
     DevicesChanged {
         /// The account.
         user_id: UserId,
@@ -864,6 +886,11 @@ pub enum IdentityEvent {
     /// (`identity.md`, "自己的链从哪里读、怎么核对"; `sealed-record.md`,
     /// "记录密钥"). Ask the user to update the app.
     UpdateNeeded,
+    /// This account has replaced its key, and its profile shows the new
+    /// declaration: there is a notice for its contacts from now on
+    /// ([`IdentityProvider::rotation_notice`]). Comes once in every run of the
+    /// app, also long after the replacement, for whoever was not told yet.
+    RotationDeclared,
 }
 
 /// Key identities, the identities of contacts, and encrypted records.
@@ -1244,6 +1271,15 @@ pub trait IdentityProvider: Send + Sync {
     /// history, [`codes::NO_RECORD_KEY`] passes [`Registration::Lost`] like
     /// an unreadable record; [`codes::RECORD_KEY_PENDING`] means waiting.
     async fn unseal(&self, ctx: &str, room: &RoomId, sealed: &Value) -> Result<Unsealed>;
+
+    /// The notice that this account has replaced its key, for the contacts of
+    /// its user (`identity.md`, "更换通知"). Asks no server.
+    ///
+    /// `None` for an account that never did, and until this run of the app has
+    /// found that the profile shows the declaration of the present key: a
+    /// contact looks there as soon as it hears, and would take an earlier one
+    /// for a warning. [`IdentityEvent::RotationDeclared`] says when that is.
+    async fn rotation_notice(&self) -> Result<Option<RotationNotice>>;
 
     /// The events from now on.
     fn subscribe(&self) -> BoxStream<'static, IdentityEvent>;

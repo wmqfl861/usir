@@ -1,0 +1,7 @@
+Test email from a U社 server
+
+The U社 server at ${server_name} sent this to see whether its emails arrive. This one did, so there is nothing you need to do.
+
+It writes to its operator in the same way when something needs them: a security update is missing, there are new reports, the disk is filling up, no backup was made for days, a certificate was not renewed, or no codes go out as text messages. Those emails never ask for your password, and never ask you to open a link to sign in.
+
+If you do not know this server, somebody mistyped an email address, and you can ignore this email.

@@ -18,18 +18,22 @@
 #            app's pages, such as links, files and the camera, requests to
 #            HTTPS servers with good and bad certificates, and the update that
 #            the app from the website brings itself. With the packages: those
-#            for the stores, for arm64-v8a and x86_64, a check that nothing
-#            was stripped from them that the core library needs, and for
-#            arm64-v8a the one for the website and the measuring app
+#            for the stores, for arm64-v8a and x86_64, and the bundle that
+#            Google Play makes its packages from, a check that nothing was
+#            stripped from them that the core library needs, and for arm64-v8a
+#            the one for the website and the measuring app; then all but the
+#            bundle are opened once (tests/e2e/wp9/android_release.sh)
 #   ios      the self-check, the smoke test and what the phone does for the
 #            app's pages on an Apple silicon simulator of the selected
 #            Xcode's iOS version (tools/ci/ios_simulator.py). With the
 #            packages: how the phone tells of messages while the app is open,
 #            in the background and not running (tests/e2e/wp9/ios_notice.sh),
-#            the package for simulators, an unsigned release build for
-#            devices and the license check of its pods. GitHub is short of
-#            these machines at times and gives a job up that has waited 15
-#            minutes for one; ios-again then does the same steps
+#            what a phone keeps of the app that is gone (ios_storage.sh there),
+#            the package for simulators, an unsigned archive with a check of
+#            what it has and asks for (app/ios/check_release.py), and the
+#            license check of its Swift packages. GitHub is short of these
+#            machines at times and gives a job up that has waited 15 minutes
+#            for one; ios-again then does the same steps
 #   report   opens the issues: one for a commit that fails, and one for a
 #            platform that got no machine, closed when it builds again
 #
@@ -59,6 +63,7 @@ on:
       - .github/workflows/mobile-build.yml
       - tools/ci/install-flutter.sh
       - tools/ci/android-emulator.sh
+      - tools/ci/phone_log.py
       - tools/ci/ios_simulator.py
       - tools/ci/device-test.sh
       - tools/ci/device-test-log.sh
@@ -77,6 +82,10 @@ on:
         description: 也编安装包（iOS 是模拟器的包和不签名的真机构建），多花半小时左右
         type: boolean
         default: true
+      ios:
+        description: 在哪一版 iOS 的模拟器上测，例如 15.5；不填就是 Xcode 自带的那一版
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -136,9 +145,9 @@ jobs:
         # Gradle itself, its plugins and the Android libraries. A released
         # version never changes, so a run that finds them here does not ask
         # the repositories, and a wrong answer cannot fail it (#367: a 404
-        # for a file the plugin portal has). The NDK and CMake the plugins
-        # want are not in here: the Android Gradle plugin installs them. The
-        # licenses pipeline reads the same cache.
+        # for a file the plugin portal has). The CMake that a plugin wants
+        # is not in here: the Android Gradle plugin installs it. The licenses
+        # pipeline reads the same cache.
         uses: actions/cache/restore@v6
         with:
           path: |
@@ -165,9 +174,9 @@ jobs:
         timeout-minutes: 10
         run: tests/e2e/wp9/android_backup.sh emulator-5554 app/build/app/outputs/flutter-apk/app-debug.apk
       - name: notice test on the emulator
-        # The same package.
-        timeout-minutes: 10
-        run: tests/e2e/wp9/android_notice.sh emulator-5554 app/build/app/outputs/flutter-apk/app-debug.apk
+        # Builds the app itself; the smoke test's package has the test in it.
+        timeout-minutes: 15
+        run: tests/e2e/wp9/android_notice.sh emulator-5554
       - name: measuring app on the emulator
         timeout-minutes: 30
         working-directory: app
@@ -188,7 +197,7 @@ jobs:
         run: tools/ci/device-test-log.sh "${{ job.status }}" "$RUNNER_TEMP/selfcheck.log" "$RUNNER_TEMP/smoke.log" "$RUNNER_TEMP/measure.log" "$RUNNER_TEMP/system.log" "$RUNNER_TEMP/https.log"
       - name: emulator log
         if: failure() || cancelled()
-        run: tail -n 200 "$RUNNER_TEMP/emulator.log" || true
+        run: tools/ci/android-emulator.sh log
       - uses: actions/upload-artifact@v6
         if: failure() || cancelled()
         with:
@@ -205,39 +214,36 @@ jobs:
       - name: stop the emulator
         if: always()
         run: tools/ci/android-emulator.sh stop
-      - name: release packages
-        if: env.PACKAGES == 'true'
+      # The packages say something of their own, so they are built also when a test above has failed.
+      - id: packages
+        name: release packages
+        if: ${{ !cancelled() && env.PACKAGES == 'true' && steps.gradle.outcome == 'success' }}
         working-directory: app
         run: |
           start=$(date +%s)
           flutter build apk --release --split-per-abi --target-platform android-arm64,android-x64
           echo "- release packages (arm64-v8a, x86_64): $(( $(date +%s) - start )) s" >> "$GITHUB_STEP_SUMMARY"
+          # Google Play makes its own packages out of this one.
+          start=$(date +%s)
+          flutter build appbundle --release --target-platform android-arm64,android-x64
+          echo "- bundle for Google Play: $(( $(date +%s) - start )) s" >> "$GITHUB_STEP_SUMMARY"
           ls -l build/app/outputs/flutter-apk/
-      - name: page size of the core library
-        if: env.PACKAGES == 'true'
-        # Android 15 devices can use 16 KB pages; every LOAD segment of the
-        # library must be aligned to at least that.
-        run: |
-          readelf="$ANDROID_HOME/ndk/27.3.13750724/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
-          for apk in app/build/app/outputs/flutter-apk/app-*-release.apk; do
-            unzip -o -q "$apk" 'lib/*/libusir_ffi.so' -d "$RUNNER_TEMP/$(basename "$apk" .apk)"
-          done
-          for lib in "$RUNNER_TEMP"/app-*-release/lib/*/libusir_ffi.so; do
-            echo "$lib: $(du -h "$lib" | cut -f1)"
-            "$readelf" -lW "$lib" | awk '$1 == "LOAD" { print "  LOAD align", $NF }'
-          done
       - name: what the core library needs in the packages
-        if: env.PACKAGES == 'true'
+        if: ${{ !cancelled() && steps.packages.outcome == 'success' }}
         timeout-minutes: 5
-        run: app/android/check_release.sh app/build/app/outputs/flutter-apk/app-*-release.apk
+        run: |
+          app/android/check_release.sh --bundle app/build/app/outputs/bundle/release/app-release.aab \
+            app/build/app/outputs/flutter-apk/app-*-release.apk
+          mkdir "$RUNNER_TEMP/packages"
+          cp app/build/app/outputs/flutter-apk/app-*-release.apk "$RUNNER_TEMP/packages/"
       - uses: actions/upload-artifact@v6
-        if: env.PACKAGES == 'true'
+        if: ${{ !cancelled() && steps.packages.outcome == 'success' }}
         with:
           name: android-packages
           path: app/build/app/outputs/flutter-apk/app-*-release.apk
           retention-days: 14
       - name: package for the website
-        if: env.PACKAGES == 'true'
+        if: ${{ !cancelled() && steps.packages.outcome == 'success' }}
         # It brings its own updates. Those for the stores may not, and the
         # check above looks for that as well.
         timeout-minutes: 15
@@ -246,8 +252,10 @@ jobs:
           (cd app && flutter build apk --release --target-platform android-arm64 --dart-define=USIR_WEBSITE=true)
           echo "- package for the website (arm64-v8a): $(( $(date +%s) - start )) s" >> "$GITHUB_STEP_SUMMARY"
           app/android/check_release.sh --website app/build/app/outputs/flutter-apk/app-release.apk
-      - name: measuring app
-        if: env.PACKAGES == 'true'
+          cp app/build/app/outputs/flutter-apk/app-release.apk "$RUNNER_TEMP/packages/website-arm64-v8a.apk"
+      - id: measuring
+        name: measuring app
+        if: ${{ !cancelled() && steps.packages.outcome == 'success' }}
         # For the testers, so for real phones only. After the upload above: it
         # takes the place of the app's package for arm64.
         timeout-minutes: 15
@@ -258,12 +266,29 @@ jobs:
           mv build/app/outputs/flutter-apk/app-arm64-v8a-release.apk "$RUNNER_TEMP/usir-measure-arm64-v8a.apk"
           echo "- measuring app (arm64-v8a): $(( $(date +%s) - start )) s" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v6
-        if: env.PACKAGES == 'true'
+        if: ${{ !cancelled() && steps.measuring.outcome == 'success' }}
         with:
           name: measuring-app
           path: ${{ runner.temp }}/usir-measure-arm64-v8a.apk
           if-no-files-found: error
           retention-days: 14
+      - id: opened
+        name: the packages on the emulator
+        if: ${{ !cancelled() && steps.measuring.outcome == 'success' }}
+        # All the tests above open debug builds. The builds in between need the
+        # memory, so the emulator starts anew. Android translates the packages
+        # for arm64, which are the ones for real phones.
+        timeout-minutes: 30
+        run: |
+          start=$(date +%s)
+          tools/ci/android-emulator.sh start
+          tests/e2e/wp9/android_release.sh emulator-5554 "$RUNNER_TEMP" \
+            "$RUNNER_TEMP"/packages/*.apk "$RUNNER_TEMP/usir-measure-arm64-v8a.apk"
+          tools/ci/android-emulator.sh stop
+          echo "- the packages on the emulator: $(( $(date +%s) - start )) s" >> "$GITHUB_STEP_SUMMARY"
+      - name: emulator log with the packages
+        if: ${{ !cancelled() && steps.opened.outcome == 'failure' }}
+        run: tools/ci/android-emulator.sh log
       - id: prune
         name: prune target
         if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
@@ -291,29 +316,33 @@ jobs:
   ios:
     name: ios
     if: inputs.platform != 'android'
-    runs-on: macos-15
+    # With Xcode 26: Apple takes no app built with an older one
+    # (https://developer.apple.com/news/upcoming-requirements?id=07242025a).
+    runs-on: macos-26
     timeout-minutes: 120
     steps: &ios_steps
       - uses: actions/checkout@v6
       - run: tools/ci/runner-info.sh
-      - name: toolchains
+      - id: toolchains
+        name: toolchains
         run: |
           (cd core && rustup toolchain install && rustc -vV)
           tools/ci/install-flutter.sh
           xcodebuild -version
-          pod --version
+          echo "xcode=$(xcodebuild -version | awk 'NR == 1 { print $2 }')" >>"$GITHUB_OUTPUT"
       - id: cache
+        # For each Xcode its own: the C libraries in it are built with its SDK.
         uses: actions/cache/restore@v6
         with:
           path: |
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             core/target
-          key: mobile-ios-${{ hashFiles('core/rust-toolchain.toml') }}-${{ github.run_id }}
-          restore-keys: mobile-ios-${{ hashFiles('core/rust-toolchain.toml') }}-
+          key: mobile-ios-${{ steps.toolchains.outputs.xcode }}-${{ hashFiles('core/rust-toolchain.toml') }}-${{ github.run_id }}
+          restore-keys: mobile-ios-${{ steps.toolchains.outputs.xcode }}-${{ hashFiles('core/rust-toolchain.toml') }}-
       - name: system libraries of the core library
         if: env.PACKAGES == 'true'
-        # Checks the frameworks in app/rust_builder/ios/UsirCore.podspec.
+        # Checks the frameworks that the target UsirCore of app/ios/Runner.xcodeproj links.
         working-directory: core
         run: |
           unset OPENSSL_DIR OPENSSL_LIB_DIR OPENSSL_INCLUDE_DIR
@@ -323,12 +352,28 @@ jobs:
       - name: dependencies
         working-directory: app
         run: flutter pub get
+      - name: an older iOS
+        if: inputs.ios
+        # xcodebuild does not offer those before 16. xcodes, which the runner's image has,
+        # finds them where Apple keeps them: 5 GB, about ten minutes.
+        timeout-minutes: 30
+        env:
+          IOS: ${{ inputs.ios }}
+        run: |
+          runtime="com.apple.CoreSimulator.SimRuntime.iOS-${IOS//./-}"
+          xcrun simctl list runtimes | grep -F "$runtime" ||
+            sudo "$(command -v xcodes)" runtimes install "iOS $IOS"
+          # There is no iPhone on a version that was just installed. This one runs every
+          # version from 15.0 on.
+          xcrun simctl create 'iPhone 13' 'iPhone 13' "$runtime"
       - name: start a simulator
         # After the toolchains, not meanwhile as on Android: it keeps the three processors
         # busy for minutes, and unpacking Flutter then took five of them instead of one.
         timeout-minutes: 15
+        env:
+          IOS: ${{ inputs.ios }}
         run: |
-          udid=$(tools/ci/ios_simulator.py)
+          udid=$(tools/ci/ios_simulator.py --ios "$IOS")
           echo "SIMULATOR=$udid" >> "$GITHUB_ENV"
       - name: self-check on the simulator
         timeout-minutes: 45
@@ -358,6 +403,12 @@ jobs:
         run: |
           unset OPENSSL_DIR OPENSSL_LIB_DIR OPENSSL_INCLUDE_DIR
           tests/e2e/wp9/ios_notice.sh "$SIMULATOR"
+      - name: what the simulator keeps of the app
+        if: env.PACKAGES == 'true'
+        timeout-minutes: 30
+        run: |
+          unset OPENSSL_DIR OPENSSL_LIB_DIR OPENSSL_INCLUDE_DIR
+          tests/e2e/wp9/ios_storage.sh "$SIMULATOR"
       - name: test logs
         if: always()
         run: tools/ci/device-test-log.sh "${{ job.status }}" "$RUNNER_TEMP/selfcheck.log" "$RUNNER_TEMP/smoke.log" "$RUNNER_TEMP/system.log"
@@ -365,11 +416,12 @@ jobs:
         if: (failure() || cancelled()) && env.SIMULATOR != ''
         run: |
           # The app's own log lines (the VM service's address among them,
-          # when the app printed it) and its crash reports, if any.
+          # when the app printed it) and its crash reports, if any. Only
+          # members of the repository can download the file.
           xcrun simctl spawn "$SIMULATOR" log show --last 60m --style compact --predicate 'process == "Runner"' \
             >"$RUNNER_TEMP/simulator.log" || true
           grep -i -E 'vm service|dart vm|flutter:' "$RUNNER_TEMP/simulator.log" | tail -n 40 || true
-          tail -n 80 "$RUNNER_TEMP/simulator.log" || true
+          tail -n 8000 "$RUNNER_TEMP/simulator.log" | cut -c 1-300 || true
           reports=~/Library/Logs/DiagnosticReports
           find "$reports" -maxdepth 1 -type f -mmin -60 -print 2>/dev/null || true
           crash=$(find "$reports" -maxdepth 1 -name 'Runner*' -mmin -60 2>/dev/null | head -n 1 || true)
@@ -385,45 +437,46 @@ jobs:
             ${{ runner.temp }}/simulator.log
           if-no-files-found: ignore
           retention-days: 7
-      - name: simulator package
-        if: env.PACKAGES == 'true'
+      # Also when a test above has failed, as on Android.
+      - id: package
+        name: simulator package
+        if: ${{ !cancelled() && env.PACKAGES == 'true' && env.SIMULATOR != '' }}
         working-directory: app
         run: |
           unset OPENSSL_DIR OPENSSL_LIB_DIR OPENSSL_INCLUDE_DIR
           flutter build ios --simulator --debug
           ditto -c -k --keepParent build/ios/iphonesimulator/Runner.app "$RUNNER_TEMP/Runner-simulator.zip"
-      - name: device build without signing
-        if: env.PACKAGES == 'true'
+      - id: archive
+        name: archive without signing
+        if: ${{ !cancelled() && env.PACKAGES == 'true' && env.SIMULATOR != '' }}
         working-directory: app
+        # What the store gets is made out of it.
         run: |
           unset OPENSSL_DIR OPENSSL_LIB_DIR OPENSSL_INCLUDE_DIR
           start=$(date +%s)
-          flutter build ios --release --no-codesign
-          echo "- unsigned device build: $(( $(date +%s) - start )) s" >> "$GITHUB_STEP_SUMMARY"
+          flutter build ipa --release --no-codesign
+          echo "APP=app/build/ios/archive/Runner.xcarchive/Products/Applications/Runner.app" >> "$GITHUB_ENV"
+          echo "- unsigned archive: $(( $(date +%s) - start )) s" >> "$GITHUB_STEP_SUMMARY"
+      - name: what the app for the store has and asks for
+        if: ${{ !cancelled() && steps.archive.outcome == 'success' }}
+        run: app/ios/check_release.py "$APP"
       - name: the reasons for what Apple wants to know about
-        if: env.PACKAGES == 'true'
+        if: ${{ !cancelled() && steps.archive.outcome == 'success' }}
         # App Store Connect refuses an app that calls a function of its list and does not say why.
         # An update of the core library's dependencies can bring in one more of them.
-        run: app/ios/check_privacy.py app/build/ios/iphoneos/Runner.app
+        run: app/ios/check_privacy.py "$APP"
       - uses: actions/setup-python@v6
-        if: env.PACKAGES == 'true'
+        if: ${{ !cancelled() && steps.archive.outcome == 'success' }}
         with:
           python-version: "3.13"
-      - name: licenses of the pods
-        if: env.PACKAGES == 'true'
-        # The build wrote app/ios/Podfile.lock; it is kept as an artifact.
+      - name: licenses of the Swift packages
+        if: ${{ !cancelled() && steps.archive.outcome == 'success' }}
+        # Now with those that others need in turn: Xcode has fetched them.
         run: |
           pip install -r tools/requirements.txt
-          python3 tools/ci/app_licenses.py pods app/ios/Podfile.lock
+          python3 tools/ci/app_licenses.py swift
       - uses: actions/upload-artifact@v6
-        if: env.PACKAGES == 'true'
-        with:
-          name: ios-podfile-lock
-          path: app/ios/Podfile.lock
-          if-no-files-found: ignore
-          retention-days: 14
-      - uses: actions/upload-artifact@v6
-        if: env.PACKAGES == 'true'
+        if: ${{ !cancelled() && steps.package.outcome == 'success' }}
         with:
           name: ios-simulator-package
           path: ${{ runner.temp }}/Runner-simulator.zip
@@ -447,7 +500,7 @@ jobs:
     # What a job that never got a machine is here; GitHub's documentation does
     # not list it (seen in run 51056809203).
     if: always() && needs.ios.result == 'abandoned'
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 120
     steps: *ios_steps
 
@@ -458,8 +511,13 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
+      actions: read
+      contents: read
       issues: write
     steps:
+      - uses: actions/checkout@v6
+        # Only for the list of the steps that failed. An issue opens without it, too.
+        continue-on-error: true
       - name: tell the integration on-call
         env:
           GH_TOKEN: ${{ github.token }}
@@ -497,6 +555,9 @@ jobs:
           platform Android "$ANDROID"
           platform iOS "$IOS"
           if [ -n "$failed" ]; then
+            steps=$(tools/ci/failed_steps.py "$GITHUB_RUN_ID" || true)
             gh api "$issues" --silent -f title="手机编译失败：${SHA:0:7}" -f "labels[]=wp0" \
-              -f body="mobile-build 在 main 的 $SHA 上失败（${failed}），请集成值守分诊，交给引入问题的工作包。运行记录：$RUN_URL"
+              -f body="mobile-build 在 main 的 $SHA 上失败（${failed}），请集成值守分诊，交给引入问题的工作包。运行记录：$RUN_URL
+
+          $steps"
           fi

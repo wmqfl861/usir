@@ -11,12 +11,13 @@ use std::future::ready;
 use futures::StreamExt;
 use futures::future::Either::{Left, Right};
 use futures::stream::{BoxStream, iter, once, select};
-use usir_core::online::{Modules, changes_only};
+use usir_core::online::{Modules, Present, QuietRooms, changes_only, together};
 use usir_dm::delivery::Path;
 use usir_dm::engine::{self, Block, StartChat};
 use usir_dm::view::{self, ChatRow, ChatView, LatestMessage};
-use usir_types::{CommunityRef, ConversationId, UserId, UsirError};
+use usir_types::{CommunityRef, ConversationId, ErrorKind, UserId, UsirError};
 
+use crate::api::app::{Notice, NoticeKind};
 use crate::api::chats::{
     BlockedAccount, ChatAlert, ChatEnd, ChatListDiff, ChatPreview, ChatRequest, ChatSettings, ChatState, ChatSummary,
     ChatTarget, MessagePath, NewChat,
@@ -33,7 +34,8 @@ pub(crate) fn list(core: &Core) -> BoxStream<'static, Vec<ChatListDiff>> {
         Some(archive) => view::chats(archive.clone(), clock.clone()),
         None => once(ready(Vec::new())).boxed(),
     });
-    let summaries = lists.map(|rows| rows.into_iter().map(ChatSummary::from).collect::<Vec<_>>());
+    let lists = together(lists, core.online.quiet_rooms());
+    let summaries = lists.map(|(rows, quiet)| rows.into_iter().map(|row| summary(row, &quiet)).collect::<Vec<_>>());
     batches(summaries, |chat| &chat.chat_id).boxed()
 }
 
@@ -47,6 +49,41 @@ pub(crate) fn blocked(core: &Core) -> BoxStream<'static, Vec<BlockedAccount>> {
     });
     let lists = lists.map(|blocks| blocks.into_iter().map(BlockedAccount::from).collect());
     changes_only(lists.boxed())
+}
+
+/// What waits for the user in the private chats. Without a login nobody can
+/// deal with any of it.
+pub(crate) fn notices(core: &Core) -> BoxStream<'static, Vec<Notice>> {
+    let clock = core.clock.clone();
+    let lists = core.online.follow(move |present| match present {
+        Present::Nothing | Present::Kept(_) => once(ready(Vec::new())).boxed(),
+        Present::AtWork(modules) => {
+            let chats = view::chats(modules.archive.clone(), clock.clone());
+            chats
+                .map(|rows| rows.iter().filter_map(|row| notice(&row.chat)).collect())
+                .boxed()
+        }
+    });
+    changes_only(lists)
+}
+
+/// What waits for the user in one chat: whether to accept it, or whether the
+/// peer is still who it was.
+fn notice(chat: &ChatView) -> Option<Notice> {
+    use engine::ChatState::{Active, Declined, Incoming, PeerLeft, Requested};
+    let (kind, name, at) = match chat.state {
+        _ if chat.blocked => return None,
+        Incoming => (NoticeKind::DmRequest, "request", chat.request.as_ref()?.at),
+        Requested | Active => (NoticeKind::IdentityChanged, "identity", chat.identity_changed?),
+        Declined | PeerLeft => return None,
+    };
+    let chat_id = chat.id.as_str();
+    Some(Notice {
+        id: format!("{name}/{chat_id}"),
+        kind,
+        subject_id: chat_id.to_owned(),
+        created_at_ms: at.as_millis(),
+    })
 }
 
 /// The delivery settings of a chat, for as long as it is in the list.
@@ -97,14 +134,25 @@ pub(crate) async fn block(modules: Modules, target: ChatTarget) -> Result<(), Us
 /// Blocks the peer of a chat.
 pub(crate) async fn block_peer(modules: Modules, chat_id: String) -> Result<(), UsirError> {
     let chat = read(&modules, chat_id).await?;
-    let (name, shows_account) = (name_of(&chat).cloned(), !is_through_community(&chat));
-    modules.chats.block(chat.peer, name, shows_account).await
+    let (name, shows_account) = (chat.peer_name().cloned(), !chat.is_through_community());
+    let peer = chat.peer.ok_or_else(no_peer)?;
+    modules.chats.block(peer, name, shows_account).await
 }
 
 /// Unblocks the peer of a chat.
 pub(crate) async fn unblock_peer(modules: Modules, chat_id: String) -> Result<(), UsirError> {
-    let chat = read(&modules, chat_id).await?;
-    modules.chats.unblock(chat.peer).await
+    match read(&modules, chat_id).await?.peer {
+        Some(peer) => modules.chats.unblock(peer).await,
+        // Nobody could block it either.
+        None => Ok(()),
+    }
+}
+
+/// Why something about the peer is not possible in a chat of which the user
+/// has to say first who that is.
+pub(crate) fn no_peer() -> UsirError {
+    let message = "the user has not said who the peer of the chat is";
+    UsirError::new(ErrorKind::Conflict, usir_dm::codes::IDENTITY_UNCONFIRMED, message)
 }
 
 /// Unblocks the account of an entry of the list of the blocked ones.
@@ -160,39 +208,30 @@ pub(crate) async fn find(modules: &Modules, target: ChatTarget) -> Result<Found,
     })
 }
 
-/// Whether all that this account knows of the peer is from a community's
-/// member list: the request came through that, and nobody has accepted it.
-pub(crate) fn is_through_community(chat: &ChatView) -> bool {
-    let request = chat.request.as_ref();
-    request.is_some_and(|request| request.source.is_some())
-}
-
-/// The name that the app shows for the peer of a chat.
-pub(crate) fn name_of(chat: &ChatView) -> Option<&String> {
-    match is_through_community(chat) {
-        true => chat.name.as_ref(),
-        false => chat.display_name.as_ref(),
+/// A chat of the list, with what the user has muted.
+fn summary(ChatRow { chat, latest }: ChatRow, quiet: &QuietRooms) -> ChatSummary {
+    ChatSummary {
+        muted: is_muted(&chat.id, quiet),
+        peer_name: chat.peer_name().cloned(),
+        peer_user_id: match chat.is_through_community() {
+            true => None,
+            false => chat.peer.map(UserId::into_string),
+        },
+        chat_id: chat.id.into_string(),
+        state: chat.state.into(),
+        ended: chat.server_blocked.then_some(ChatEnd::ServerBlocked),
+        request: chat.request.map(Into::into),
+        last_message: latest.map(Into::into),
+        unread_count: chat.unread,
+        blocked: chat.blocked,
+        alerts: chat.alerts.into_iter().map(Into::into).collect(),
     }
 }
 
-impl From<ChatRow> for ChatSummary {
-    fn from(row: ChatRow) -> Self {
-        let ChatRow { chat, latest } = row;
-        Self {
-            peer_name: name_of(&chat).cloned(),
-            peer_user_id: (!is_through_community(&chat)).then(|| chat.peer.to_string()),
-            chat_id: chat.id.into_string(),
-            state: chat.state.into(),
-            ended: chat.server_blocked.then_some(ChatEnd::ServerBlocked),
-            request: chat.request.map(Into::into),
-            last_message: latest.map(Into::into),
-            unread_count: chat.unread,
-            // Nothing mutes a chat yet.
-            muted: false,
-            blocked: chat.blocked,
-            alerts: chat.alerts.into_iter().map(Into::into).collect(),
-        }
-    }
+/// Whether the user has muted the chat `id`.
+pub(crate) fn is_muted(id: &ConversationId, quiet: &QuietRooms) -> bool {
+    let room = id.room_of_direct_chat();
+    room.is_some_and(|room| quiet.of(&room).is_some())
 }
 
 impl From<(view::ChatSettings, bool)> for ChatSettings {
@@ -265,6 +304,8 @@ impl From<engine::ChatAlert> for ChatAlert {
             engine::ChatAlert::IdentityChanged => Self::IdentityChanged,
             engine::ChatAlert::IdentityUpdating => Self::IdentityUpdating,
             engine::ChatAlert::IdentityRefused => Self::IdentityRefused,
+            engine::ChatAlert::PeerChoiceNeeded => Self::PeerChoiceNeeded,
+            engine::ChatAlert::PeerUnconfirmed => Self::PeerUnconfirmed,
         }
     }
 }
@@ -300,7 +341,7 @@ pub(crate) mod tests {
     pub(crate) fn active_chat() -> ChatView {
         ChatView {
             id: ConversationId::new("dm/!room"),
-            peer: UserId::new("@bob:peer.test"),
+            peer: Some(UserId::new("@bob:peer.test")),
             name: None,
             display_name: None,
             state: engine::ChatState::Active,
@@ -308,6 +349,7 @@ pub(crate) mod tests {
             request: None,
             blocked: false,
             alerts: Vec::new(),
+            identity_changed: None,
             others: Vec::new(),
             unread: 0,
             settings: view::ChatSettings {
@@ -334,6 +376,43 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn what_waits_in_a_chat_is_a_notice() {
+        use engine::ChatState::{Active, Declined, Incoming, PeerLeft, Requested};
+        let is_notice = |state, blocked, changed: Option<i64>| {
+            let request = matches!(state, Requested | Incoming | Declined).then(|| engine::ChatRequest {
+                note: None,
+                source: None,
+                at: Timestamp::from_millis(5),
+            });
+            let notice = notice(&ChatView {
+                state,
+                request,
+                blocked,
+                identity_changed: changed.map(Timestamp::from_millis),
+                ..active_chat()
+            });
+            notice.map(|notice| {
+                assert_eq!(notice.subject_id, "dm/!room");
+                (notice.id, notice.kind, notice.created_at_ms)
+            })
+        };
+        let request = Some(("request/dm/!room".to_owned(), NoticeKind::DmRequest, 5));
+        let changed = Some(("identity/dm/!room".to_owned(), NoticeKind::IdentityChanged, 7));
+        for (state, still, after_a_change) in [
+            (Requested, None, &changed),
+            // Who asks can have been a contact before. This is one question.
+            (Incoming, request.clone(), &request),
+            (Active, None, &changed),
+            (Declined, None, &None),
+            (PeerLeft, None, &None),
+        ] {
+            assert_eq!(is_notice(state, false, None), still, "{state:?}");
+            assert_eq!(is_notice(state, false, Some(7)), *after_a_change, "{state:?}");
+            assert_eq!(is_notice(state, true, Some(7)), None, "{state:?}");
+        }
+    }
+
+    #[test]
     fn the_app_learns_who_ended_a_chat() {
         let ended = |server_blocked| {
             let chat = ChatView {
@@ -341,7 +420,7 @@ pub(crate) mod tests {
                 server_blocked,
                 ..active_chat()
             };
-            ChatSummary::from(ChatRow { chat, latest: None }).ended
+            summary(ChatRow { chat, latest: None }, &QuietRooms::default()).ended
         };
         assert_eq!(ended(false), None);
         assert_eq!(ended(true), Some(ChatEnd::ServerBlocked));

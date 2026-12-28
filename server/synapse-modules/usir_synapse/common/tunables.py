@@ -198,9 +198,8 @@ class Tunables:
                 logger.warning("tunable %s is for tests, and is %r here", key, self._values[key])
         self._loaded = True
 
-    async def update(self, changes: Mapping[str, Any]) -> dict[str, Value]:
-        """Validate every change first, then store and apply them all. Returns the values set,
-        of which a lower one may take effect later (``coming``)."""
+    def check(self, changes: Mapping[str, Any]) -> dict[str, Value]:
+        """The values that ``update`` would set, or ``TunableError``."""
         checked: dict[str, Value] = {}
         for key, value in changes.items():
             tunable = self._defined.get(key)
@@ -209,6 +208,12 @@ class Tunables:
             if tunable.tests_only:
                 raise TunableError(f"{key} is for tests: only the module config sets it")
             checked[key] = tunable.validate(value)
+        return checked
+
+    async def update(self, changes: Mapping[str, Any]) -> dict[str, Value]:
+        """Validate every change first, then store and apply them all. Returns the values set,
+        of which a lower one may take effect later (``coming``)."""
+        checked = self.check(changes)
         now = self._clock_ms()
         waits = {key: self._wait_for(key, value, now) for key, value in checked.items()}
         rows = [_row(key, value, waits[key], now) for key, value in checked.items()]

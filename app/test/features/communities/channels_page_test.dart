@@ -9,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:usir_app/core_api/demo/demo_core.dart';
 import 'package:usir_app/core_api/generated/api/community.dart';
 import 'package:usir_app/core_api/generated/api/conversation.dart';
+import 'package:usir_app/core_api/generated/api/error.dart';
 import 'package:usir_app/core_api/generated/api/reports.dart';
 import 'package:usir_app/core_api/mock/mock_community.dart';
 import 'package:usir_app/core_api/mock/mock_conversation.dart';
@@ -16,6 +17,7 @@ import 'package:usir_app/design/design.dart';
 import 'package:usir_app/features/communities/channel_tabs.dart';
 import 'package:usir_app/features/communities/channels_page.dart';
 import 'package:usir_app/features/communities/community_page.dart';
+import 'package:usir_app/features/communities/deletion_page.dart';
 import 'package:usir_app/features/communities/member_page.dart';
 import 'package:usir_app/features/communities/outside_page.dart';
 import 'package:usir_app/features/communities/profile_page.dart';
@@ -440,6 +442,22 @@ void main() {
     expect(find.byType(TextField), findsOneWidget);
   });
 
+  testWidgets('warns of accounts that are only in a channel', (tester) async {
+    final accounts = [for (var i = 1; i <= 12; i++) '@stranger$i:hs.test'];
+    final now = communities(
+      hints: [CommunityHint.outsiders(userIds: accounts)],
+      role: CommunityRole.admin,
+    );
+    await pumpPage(tester, signedIn(now), page);
+    await tapOn(tester, key('channels.outsiders'));
+    expect(find.textContaining('请问问服务器的运营者。'), findsOneWidget);
+    // One of the communities can have thousands of them.
+    expect(find.textContaining('@stranger10:hs.test'), findsOneWidget);
+    expect(find.textContaining('@stranger11:hs.test'), findsNothing);
+    expect(find.textContaining('还有 2 个账号'), findsOneWidget);
+    await tapOn(tester, key('dialog.ok'));
+  });
+
   testWidgets('says in every channel that the community is being closed', (
     tester,
   ) async {
@@ -518,6 +536,25 @@ void main() {
     expect(find.text('已经不在这个社群里'), findsOneWidget);
   });
 
+  testWidgets('says why a message of the user did not go', (tester) async {
+    final now = communities();
+    const unsure = 'USIR_CHANNEL_MAY_BE_SENT';
+    const refused = ['M_FORBIDDEN', 'USIR_MATRIX_OUTSIDE_COMMUNITY'];
+    for (final code in [unsure, ...refused]) {
+      final error = UsirError(
+        kind: ErrorKind.conflict,
+        code: code,
+        message: 'mock error for tests',
+      );
+      now.inside.channels['general']!.receive(
+        talk.outgoing(code, code, sending: SendState.failed(error: error)),
+      );
+    }
+    await pumpPage(tester, signedIn(now), page);
+    expect(find.textContaining('别人可能会看到两条'), findsOneWidget);
+    expect(find.textContaining('可能已经不在这个社群里'), findsNWidgets(2));
+  });
+
   testWidgets('leads from a message to a report about it', (tester) async {
     final now = communities();
     await pumpPage(tester, signedIn(now), page);
@@ -532,6 +569,24 @@ void main() {
       ),
     );
     expect(find.text('在 general 里'), findsOneWidget);
+  });
+
+  testWidgets('leads from what the operator deleted to why', (tester) async {
+    final now = communities();
+    final general = now.inside.channels['general']!;
+    for (final id in ['gone', 'kept']) {
+      general.receive(talk.outgoing(id, id));
+    }
+    general
+      ..deleteByOperator('gone', reason: ReportReason.scam)
+      ..deleteByOperator('kept', encrypted: true, message: '收了押金就不见了。');
+    await pumpPage(tester, signedIn(now), page);
+    await tapOn(tester, key('why.gone'));
+    expect(find.byType(DeletionPage), findsOneWidget);
+    expect(find.text('诈骗'), findsOneWidget);
+    await goBack(tester);
+    await tapOn(tester, key('message.why'));
+    expect(find.text('收了押金就不见了。'), findsOneWidget);
   });
 
   testWidgets('leads to the operators from what is left of a community', (

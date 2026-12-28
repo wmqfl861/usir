@@ -152,7 +152,12 @@ impl MatrixWatch {
     /// The newest `limit` that the user wants a notice of, the newest first.
     async fn newest(&mut self, limit: usize) -> Result<Vec<Arrived>> {
         let limit = limit.to_string();
-        let url = address(&self.homeserver_url, "v3", &["notifications"], &[("limit", &limit)])?;
+        let url = address(
+            &self.homeserver_url,
+            ["client", "v3"],
+            &["notifications"],
+            &[("limit", &limit)],
+        )?;
         let list: Notifications = self
             .ask("notifications", |http| http.get(url).timeout(LIST_WITHIN))
             .await?;
@@ -165,9 +170,10 @@ impl Watch for MatrixWatch {
     async fn wait(&mut self, limit: Duration) -> Result<()> {
         let limit = limit.as_millis().to_string();
         loop {
-            let mut query = vec![("timeout", limit.as_str())];
+            // Without the second the server may take the user for online.
+            let mut query = vec![("timeout", limit.as_str()), ("set_presence", "offline")];
             query.extend(self.position.as_deref().map(|position| ("pos", position)));
-            let url = address(&self.homeserver_url, "unstable", &SLIDING_SYNC, &query)?;
+            let url = address(&self.homeserver_url, ["client", "unstable"], &SLIDING_SYNC, &query)?;
             let question = self.question().to_string();
             let ask = |http: &Client| http.post(url).header(CONTENT_TYPE, "application/json").body(question);
             match self.ask("sliding sync", ask).await {

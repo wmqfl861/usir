@@ -1,10 +1,11 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # C3: /_usir/admin/v1 endpoints owned by WP10 (reports, accounts, communities, media,
-# blocked servers and communities, announcements, governance log, directory assertion).
+# blocked servers and communities, announcements, governance log, the server's condition,
+# directory assertion).
 openapi: 3.1.0
 info:
   title: U社 admin API - governance
-  version: 0.12.0
+  version: 0.17.0
   license:
     name: AGPL-3.0-only
     identifier: AGPL-3.0-only
@@ -174,6 +175,86 @@ paths:
         '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
         '404': {$ref: 'common.yaml#/components/responses/NotFound'}
       x-usir-errors: [USIR_ADMIN_SESSION_REQUIRED, USIR_ADMIN_SESSION_INVALID, USIR_GOVERNANCE_REPORT_NOT_FOUND]
+  /_usir/admin/v1/reports/{report_id}/deletions:
+    post:
+      operationId: deleteReportedMessages
+      summary: Delete messages of a report from the channels they are in; irreversible
+      description: >
+        For messages in a community created on this server that its owner and admins do not
+        delete, or wrote themselves. Only messages that this report cites and that this
+        server itself found to be real (verified, and not only by the word of from_server),
+        in the channels of that community; otherwise M_INVALID_PARAM (event_ids), as for
+        something that is no message, such as the name of a member or of a channel. For a
+        report of a private chat M_INVALID_PARAM (report_id), for one of a community of
+        another server USIR_GOVERNANCE_NOT_LOCAL. A community that is being closed is as any
+        other; one that is dissolved answers USIR_COMMUNITY_DISSOLVED, and
+        USIR_COMMUNITY_NOT_FOUND once its members are out: its channels go within minutes.
+
+
+        The service account, which created the channel, deletes each message
+        (m.room.redaction). So every server in the channel drops what it said, its files
+        are deleted, and the apps show that the operator of a server deleted a message. A
+        phone that has an end-to-end encrypted message already keeps it (ADR 0033, point
+        11): if it deleted one on the server's word, a server could make any of them
+        disappear. What was kept for the report stays (decryptReportEvidence).
+
+
+        Whoever wrote the message reads told in the app, never the note, if their account is
+        on this server (getMessageDeletion of client-governance.yaml). For a message that an
+        operator deleted before, for whichever report, this call only replaces the note and
+        told, which are gone when the request has none. After an error some of the messages
+        may be deleted; the same call again does the rest. Recorded in the governance log,
+        always with the report as the target: report.delete_messages with the note, before
+        anything is deleted; report.tell_sender when what a sender is told changes;
+        report.note_deletion when the note of a message deleted before changes.
+      parameters:
+        - $ref: '#/components/parameters/ReportId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [v, event_ids]
+              properties:
+                v: {$ref: 'common.yaml#/components/schemas/V'}
+                event_ids:
+                  type: array
+                  minItems: 1
+                  maxItems: 20
+                  items: {$ref: 'common.yaml#/components/schemas/EventId'}
+                note: {$ref: '#/components/schemas/Note'}
+                told: {$ref: '#/components/schemas/Told'}
+      responses:
+        '200':
+          description: Deleted, but for those in gone; getReport has them in deleted_messages.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [v, gone]
+                properties:
+                  v: {$ref: 'common.yaml#/components/schemas/V'}
+                  gone:
+                    type: array
+                    maxItems: 20
+                    description: >
+                      Those that were gone before: their sender or an admin deleted them, or
+                      their retention was over. Nothing is written down about these.
+                    items: {$ref: 'common.yaml#/components/schemas/EventId'}
+        '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
+        '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
+        '404': {$ref: 'common.yaml#/components/responses/NotFound'}
+        '409': {$ref: 'common.yaml#/components/responses/Conflict'}
+        '410': {$ref: '#/components/responses/Dissolved'}
+        '413': {$ref: 'common.yaml#/components/responses/TooLarge'}
+      x-usir-errors:
+        - USIR_ADMIN_SESSION_REQUIRED
+        - USIR_ADMIN_SESSION_INVALID
+        - USIR_GOVERNANCE_REPORT_NOT_FOUND
+        - USIR_GOVERNANCE_NOT_LOCAL
+        - USIR_COMMUNITY_NOT_FOUND
+        - USIR_COMMUNITY_DISSOLVED
   /_usir/admin/v1/accounts:
     get:
       operationId: listSanctionedAccounts
@@ -271,17 +352,7 @@ paths:
         suspended (M_INVALID_PARAM), and a deactivated account answers 404.
       parameters:
         - $ref: '#/components/parameters/UserId'
-      requestBody:
-        required: false
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [v]
-              properties:
-                v: {$ref: 'common.yaml#/components/schemas/V'}
-                note: {$ref: '#/components/schemas/Note'}
-                told: {$ref: '#/components/schemas/Told'}
+      requestBody: {$ref: '#/components/requestBodies/NoteAndTold'}
       responses:
         '200': {$ref: '#/components/responses/Account'}
         '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
@@ -395,15 +466,20 @@ paths:
         reported, and reports received before keep their evidence.
 
 
+        Everybody in it sees that it is being closed and until when; its owner also reads
+        told, never the note (getCommunityClosure of client-governance.yaml).
+
+
         Should freezing or dissolving it fail, the server tries again every minute. A
         community that is being closed already keeps its times: closing it again only
-        changes the note. One that is dissolved answers USIR_COMMUNITY_DISSOLVED, and
-        USIR_COMMUNITY_NOT_FOUND once its members are out, like a room that is not a
-        community's space, such as a channel. A community created on another server cannot
-        be closed here (USIR_GOVERNANCE_NOT_LOCAL): block it instead.
+        replaces the note and told, as updateCommunityClosure does. One that is dissolved
+        answers USIR_COMMUNITY_DISSOLVED, and USIR_COMMUNITY_NOT_FOUND once its members are
+        out, like a room that is not a community's space, such as a channel. A community
+        created on another server cannot be closed here (USIR_GOVERNANCE_NOT_LOCAL): block
+        it instead.
       parameters:
         - $ref: '#/components/parameters/SpaceId'
-      requestBody: {$ref: '#/components/requestBodies/Note'}
+      requestBody: {$ref: '#/components/requestBodies/NoteAndTold'}
       responses:
         '200':
           description: The entry of the list of communities that are being closed.
@@ -427,6 +503,33 @@ paths:
         - USIR_COMMUNITY_NOT_FOUND
         - USIR_COMMUNITY_DISSOLVED
         - USIR_GOVERNANCE_NOT_LOCAL
+    put:
+      operationId: updateCommunityClosure
+      summary: Change what is written about a community that is being closed
+      description: >
+        Replaces the note and told, which are gone when the request has none. The log gets
+        community.note and community.tell for what is different. This never closes a
+        community: 404 (M_NOT_FOUND) when it is not being closed, for example because
+        another operator gave it back meanwhile, and once it is being dissolved.
+      parameters:
+        - $ref: '#/components/parameters/SpaceId'
+      requestBody: {$ref: '#/components/requestBodies/NoteAndTold'}
+      responses:
+        '200':
+          description: The entry of the list of communities that are being closed.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [v, community]
+                properties:
+                  v: {$ref: 'common.yaml#/components/schemas/V'}
+                  community: {$ref: '#/components/schemas/ClosingCommunity'}
+        '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
+        '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
+        '404': {$ref: 'common.yaml#/components/responses/NotFound'}
+        '413': {$ref: 'common.yaml#/components/responses/TooLarge'}
+      x-usir-errors: [USIR_ADMIN_SESSION_REQUIRED, USIR_ADMIN_SESSION_INVALID]
     delete:
       operationId: reopenCommunity
       summary: Give a community back that is being closed
@@ -966,6 +1069,30 @@ paths:
         '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
         '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
       x-usir-errors: [USIR_ADMIN_SESSION_REQUIRED, USIR_ADMIN_SESSION_INVALID]
+  /_usir/admin/v1/condition:
+    get:
+      operationId: getServerCondition
+      summary: Whether the server's codes, disk, backups and certificates need the operator
+      description: >
+        What stops a server some day unless somebody looks after it, as it is now: whether
+        codes by email and SMS go out, how much room is left on the disk, when bin/backup made
+        the last backup, and until when the certificates are good that the ingress proxy
+        shows. The server can put none of them right by itself. needs names those that the
+        operator has to do something about; the server writes to the operator about the same
+        ones (the tunable governance.condition_emails), but not that its emails do not go out.
+
+        mail and sms are there on every server that sends such codes. Only a server that
+        install.sh set up watches the rest (governance option watch_host); any other leaves it
+        out. What the server could not read is missing from the answer, and needs nobody. A
+        database that is on a disk of its own is not seen from here.
+      responses:
+        '200':
+          description: The condition.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ServerCondition'}
+        '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
+      x-usir-errors: [USIR_ADMIN_SESSION_REQUIRED, USIR_ADMIN_SESSION_INVALID]
   /_usir/admin/v1/directory_assertion:
     post:
       operationId: createDirectoryAssertion
@@ -1090,17 +1217,18 @@ components:
     Told:
       type: object
       description: >
-        What the owner of a suspended account reads in the app about why, both optional:
-        the rule that it broke, which the app says in the user's language, and the
-        operator's own words, for example about which content it is and where to write for
-        an appeal. The operator must not say who reported the account.
+        What the owner of a suspended account, or of a community that is being closed, or
+        whoever wrote a message that an operator deleted, reads in the app about why, both
+        optional: the rule that was broken, which the app says in the user's language, and
+        the operator's own words, for example about which content it is and where to write
+        for an appeal. The operator must not say who reported it.
       properties:
         reason: {$ref: 'client-governance.yaml#/components/schemas/ReportReason'}
-        message: {$ref: 'client-governance.yaml#/components/schemas/SuspensionMessage'}
+        message: {$ref: 'client-governance.yaml#/components/schemas/OperatorMessage'}
     ReportOutcome:
       description: >
         no_action: nothing wrong was found. action_taken: something was done, for
-        example a suspension or a block, described in the note. invalid: the report
+        example a deletion, a suspension or a block, described in the note. invalid: the report
         was false or abusive.
       enum: [no_action, action_taken, invalid]
     ReportSummary:
@@ -1191,6 +1319,15 @@ components:
             evidence_viewed_ts:
               description: The last time the content of the evidence was shown (POST .../decrypt).
               $ref: 'common.yaml#/components/schemas/TsMs'
+            deleted_messages:
+              type: array
+              minItems: 1
+              maxItems: 20
+              description: >
+                Those of the messages of this report that an operator deleted
+                (deleteReportedMessages), for this report or for another one. Absent when
+                there are none.
+              items: {$ref: '#/components/schemas/DeletedMessage'}
             handed_over:
               type: array
               description: >
@@ -1218,6 +1355,18 @@ components:
                 outcome: {$ref: '#/components/schemas/ReportOutcome'}
                 note: {$ref: '#/components/schemas/Note'}
                 ts: {$ref: 'common.yaml#/components/schemas/TsMs'}
+    DeletedMessage:
+      type: object
+      required: [event_id, deleted_ts]
+      properties:
+        event_id: {$ref: 'common.yaml#/components/schemas/EventId'}
+        deleted_ts: {$ref: 'common.yaml#/components/schemas/TsMs'}
+        note:
+          description: The note of the last deleteReportedMessages for it.
+          $ref: '#/components/schemas/Note'
+        told:
+          description: What its sender is told. Absent when it is nothing.
+          $ref: '#/components/schemas/Told'
     Account:
       type: object
       required: [user_id, state, tier]
@@ -1343,6 +1492,9 @@ components:
           maxLength: 64
           description: The community's name when it was closed, if it had one; U+FFFD stands for U+0000.
         note: {$ref: '#/components/schemas/Note'}
+        told:
+          description: Absent when the owner is told nothing.
+          $ref: '#/components/schemas/Told'
         closed_ts: {$ref: 'common.yaml#/components/schemas/TsMs'}
         dissolves_ts:
           description: Until when it can be given back. It is dissolved then, or a few minutes later.
@@ -1377,6 +1529,154 @@ components:
         entry: {$ref: '#/components/schemas/BlockedServerEntry'}
         note: {$ref: '#/components/schemas/Note'}
         blocked_ts: {$ref: 'common.yaml#/components/schemas/TsMs'}
+    ServerCondition:
+      type: object
+      required: [v, needs]
+      properties:
+        v: {$ref: 'common.yaml#/components/schemas/V'}
+        mail:
+          $ref: '#/components/schemas/Sending'
+          description: Emails, those with codes above all. Absent without a mail server.
+        sms:
+          description: Codes by SMS. Absent without an SMS gateway.
+          allOf:
+            - $ref: '#/components/schemas/Sending'
+            - type: object
+              required: [used_today, daily_budget]
+              properties:
+                used_today:
+                  type: integer
+                  minimum: 0
+                  description: >
+                    How much of daily_budget is used since 00:00 UTC. Tries that failed count
+                    as well.
+                daily_budget:
+                  type: integer
+                  minimum: 0
+                  description: >
+                    The tunable auth.sms_daily_budget: how many it is given in a day at most.
+                    With 0 none go out at all.
+        disk:
+          type: object
+          description: >
+            Of the disks that the uploads and the containers are on, the one that will be
+            full first.
+          required: [free_bytes, total_bytes]
+          properties:
+            free_bytes:
+              type: integer
+              minimum: 0
+              description: What the server can still write.
+            total_bytes: {type: integer, minimum: 1}
+        backup:
+          type: object
+          required: [days]
+          properties:
+            made_ts:
+              $ref: 'common.yaml#/components/schemas/TsMs'
+              description: >
+                When bin/backup made the last one, also when an upgrade had it make one.
+                Absent when it has made none that this server knows of.
+            days:
+              type: integer
+              minimum: 0
+              maximum: 365
+              description: >
+                The tunable governance.backup_days: for how many days the server may be
+                without a new one, here and in copy. With 0 it never says that one is missing.
+            copy:
+              type: object
+              description: >
+                Only where bin/backup is to store each backup in the cloud too: those are what
+                is left when the server itself is lost.
+              properties:
+                made_ts:
+                  $ref: 'common.yaml#/components/schemas/TsMs'
+                  description: >
+                    When the newest of them was made. Absent when there is none that this
+                    server knows of.
+        certificates:
+          type: array
+          description: >
+            One for each name that install.sh set up: this server's own, and on the official
+            server those of the push gateway, the community directory and the website.
+          items:
+            type: object
+            required: [name, expires_ts, late]
+            properties:
+              name: {type: string, minLength: 1, maxLength: 253}
+              expires_ts: {$ref: 'common.yaml#/components/schemas/TsMs'}
+              late:
+                type: boolean
+                description: >
+                  Less than a sixth of the time is left for which it was issued. The ingress
+                  proxy renews a certificate when there is a third, so it has failed to.
+        needs:
+          type: array
+          description: >
+            The most urgent first; empty while all is well. disk_full: less than 5% of the
+            disk is left, and less than 5 GB. mail_failing and sms_failing: at least 3 tries in
+            a row have failed, the last one within a day. sms_spent: within a day, somebody got
+            no code because daily_budget was used up, and it has not been raised since.
+            disk_low: less than 15% of the disk is left, and less than 20 GB. certificate_late:
+            one of the certificates is late. backup_late: the last backup is more than
+            backup.days ago, and so is the day on which this server first looked, counted anew
+            after a restore. copy_late: the last backup is not late, but the last one that
+            backup.copy is about is, and so is the day on which that was set up. New values may
+            be added.
+          items:
+            type: string
+            pattern: '^[a-z][a-z_]{0,31}$'
+            examples:
+              - disk_full
+              - mail_failing
+              - sms_failing
+              - sms_spent
+              - disk_low
+              - certificate_late
+              - backup_late
+              - copy_late
+    Sending:
+      type: object
+      description: >
+        How sending has gone by email or by SMS since the server last started. No address,
+        number or code is in it, and nothing of what the other server said.
+      required: [refused]
+      properties:
+        worked_ts:
+          $ref: 'common.yaml#/components/schemas/TsMs'
+          description: >
+            When it last worked: a message was taken, or the mail server let this server log
+            in, which the server tries once an hour. Absent if it has not yet.
+        failure:
+          type: object
+          description: The tries that failed in a row. Absent while the last one worked.
+          required: [step, detail, since_ts, last_ts, count]
+          properties:
+            step:
+              type: string
+              pattern: '^[a-z][a-z_]{0,31}$'
+              examples: [connect, login, sender, message]
+              description: >
+                Where the last one failed. connect: the mail server or the gateway could not be
+                reached, or not in an encrypted way. login: the mail server refused the user
+                name and the password. sender: it does not let this server write as the sender
+                that it is set up with. message: it did not take the message. New values may be
+                added.
+            detail:
+              type: string
+              pattern: '^[A-Za-z0-9_ ]{1,64}$'
+              examples: [TimeoutError, SMTP 535, HTTP 402]
+              description: The status that the last one was answered with, or the kind of error.
+            since_ts: {$ref: 'common.yaml#/components/schemas/TsMs'}
+            last_ts: {$ref: 'common.yaml#/components/schemas/TsMs'}
+            count: {type: integer, minimum: 1}
+        refused:
+          type: integer
+          minimum: 0
+          description: >
+            How many recipients were refused in a row since a message was last taken. Most
+            often they are mistyped, so this is in no needs.
     Action:
       type: object
       description: An entry of the governance log.
@@ -1404,6 +1704,9 @@ components:
             - report.view_evidence
             - report.resolve
             - report.reopen
+            - report.delete_messages
+            - report.note_deletion
+            - report.tell_sender
             - account.suspend
             - account.note
             - account.tell
@@ -1414,6 +1717,7 @@ components:
             - community.reopen
             - community.block
             - community.note
+            - community.tell
             - community.unblock
             - media.view
             - media.quarantine
@@ -1445,7 +1749,8 @@ components:
           type: string
           description: >
             The operator's note, if there was one; for config.set the new value as JSON,
-            for account.tell a Told as JSON, {} when the owner is told nothing any more.
+            for account.tell, community.tell and report.tell_sender a Told as JSON, {}
+            when they are told nothing any more.
             Never message content.
     AnnouncementId:
       type: string
@@ -1491,6 +1796,17 @@ components:
             properties:
               v: {$ref: 'common.yaml#/components/schemas/V'}
               note: {$ref: '#/components/schemas/Note'}
+    NoteAndTold:
+      required: false
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [v]
+            properties:
+              v: {$ref: 'common.yaml#/components/schemas/V'}
+              note: {$ref: '#/components/schemas/Note'}
+              told: {$ref: '#/components/schemas/Told'}
     Announcement:
       required: true
       content:

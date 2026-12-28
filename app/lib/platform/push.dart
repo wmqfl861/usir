@@ -9,6 +9,7 @@ import 'package:flutter/widgets.dart';
 import '../core_api/generated/api/app.dart';
 import '../core_api/generated/api/error.dart';
 import '../core_api/generated/api/push.dart';
+import '../core_api/session.dart';
 import '../generated/usir_constants.g.dart';
 
 /// A way for an Android phone to hear of new messages while the app is closed.
@@ -94,12 +95,15 @@ enum NoticeProblem {
 ///
 /// It does so only while an account is in use here and the user allows
 /// notices: before that no push service hears of this phone.
+///
+/// It also has the phone put the number of unread messages on the app's icon,
+/// and take away the notices about conversations that the user has read.
 class PhonePush {
   /// Starts at once.
   PhonePush(this._core) {
     _heard = _events.receiveBroadcastStream().listen(_on);
     _session = _core.sessionState().listen((session) {
-      _inUse = _getsMessages(session);
+      _inUse = session.isLoggedIn;
       _update();
     });
     _connection = _core.connection().listen((connection) {
@@ -107,8 +111,17 @@ class PhonePush {
       _online = _isOnline(connection);
       if (_online && !wasOnline && _refused) _update();
     });
-    // The user may come back from the settings of the phone.
-    _lifecycle = AppLifecycleListener(onResume: _update);
+    _badge = _core.push().badge().listen((number) {
+      _system.invokeMethod<void>('badge', number);
+      _removeRead();
+    });
+    _lifecycle = AppLifecycleListener(
+      onResume: () {
+        // The user may come back from the settings of the phone.
+        _update();
+        _removeRead();
+      },
+    );
   }
 
   static const _system = MethodChannel('org.usir.app/push');
@@ -121,6 +134,7 @@ class PhonePush {
   late final StreamSubscription<Object?> _heard;
   late final StreamSubscription<SessionState> _session;
   late final StreamSubscription<Connection> _connection;
+  late final StreamSubscription<int> _badge;
   late final AppLifecycleListener _lifecycle;
 
   bool _inUse = false;
@@ -188,19 +202,25 @@ class PhonePush {
     _heard.cancel();
     _session.cancel();
     _connection.cancel();
+    _badge.cancel();
     _lifecycle.dispose();
     _tapped.close();
     _problem.dispose();
     _ways.dispose();
   }
 
-  static bool _getsMessages(SessionState session) => switch (session) {
-    SessionState(
-      phase: SessionPhase.signedIn || SessionPhase.takeoverPending,
-    ) ||
-    SessionState(reason: SessionReason.accountSuspended) => true,
-    _ => false,
-  };
+  /// Takes away the notices about conversations without unread messages. Those
+  /// that come in the meantime stay.
+  Future<void> _removeRead() async {
+    final shown = (await _system.invokeMapMethod<String, String>('shown'))!;
+    if (shown.isEmpty) return;
+    final rooms = shown.values.toSet().toList();
+    final unread = await _core.push().unreadAmong(roomIds: rooms);
+    await _system.invokeMethod<void>('remove', [
+      for (final MapEntry(key: notice, value: room) in shown.entries)
+        if (!unread.contains(room)) notice,
+    ]);
+  }
 
   static bool _isOnline(Connection connection) => switch (connection) {
     // Nobody asks the server then, so there is no knowing.

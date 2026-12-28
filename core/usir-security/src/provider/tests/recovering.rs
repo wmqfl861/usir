@@ -6,8 +6,8 @@
 //! what a phone remembers of it; and the account's own link.
 
 use futures::{FutureExt, poll};
+use usir_types::EventId;
 use usir_types::crypto::RecoveryOutcome;
-use usir_types::{EventId, MatrixGateway as _};
 
 use super::setting_up::{DAY, DEFAULT_KEY, MASTER_SECRET, reads_message, registered, write_message};
 use super::*;
@@ -64,17 +64,17 @@ pub(super) async fn brings_back(
     let message = write_message(phone).await;
 
     let new = new_phone(setup, phone, 1999).await;
-    let secret = typed(secret, &new);
-    let recovered = new.client.recover(&secret).await.expect(what);
-    assert_eq!(recovered, RecoveryOutcome::Complete, "{what}");
-    new.identity.receive_record_key(&secret).await.expect(what);
-    assert_eq!(new.identity.set_up().await.expect(what), SetUp::Ready, "{what}");
+    let restored = new.identity.restore_keys(Some(secret)).await.expect(what);
+    assert_eq!(restored, RecoveryOutcome::Complete, "{what}");
+    let room_keys = new.identity.restore_room_keys().await.expect(what);
+    assert!(room_keys > Some(earlier.len() as u64), "{what}: {room_keys:?}");
     assert_eq!(new.master_key().await, phone.master_key().await, "{what}");
     let opened = new.identity.unseal(CTX, &room, &sealed).await.unwrap();
     assert_eq!(opened, Unsealed::Record(record), "{what}");
     for message in [&[&message], earlier].concat() {
         assert!(reads_message(&new, message).await, "{what}");
     }
+    assert_eq!(new.identity.set_up().await.expect(what), SetUp::Ready, "{what}");
 }
 
 /// `secret` opens nothing of the account of `phone`.
@@ -141,6 +141,25 @@ fn what_was_set_last_brings_everything_back() {
             }
             before = Some(typed_later);
         }
+    });
+}
+
+/// Making a key from a password is slow by design, and the user waits for
+/// it: it happens once to look whether the password opens an identity from
+/// before a reset, where there is one, and once for a new password.
+#[test]
+fn a_password_is_seldom_made_into_a_key() {
+    let harness = RealIdentityHarness::new();
+    let setup = Setup::new(&harness);
+    block_on(async {
+        let alice = alices_phone(&setup, 1405).await;
+        // The first starts the key backup too. The last is there already.
+        for (password, times) in [(OTHER_PASSWORD, 1), (PASSWORD, 2), (PASSWORD, 1)] {
+            let before = setup.server.derivations();
+            alice.identity.set_recovery(password).await.unwrap();
+            assert_eq!(setup.server.derivations() - before, times);
+        }
+        brings_back(&setup, &alice, PASSWORD, &[], "with the key").await;
     });
 }
 
@@ -400,6 +419,9 @@ fn a_newer_record_key_stays() {
             .await
             .unwrap();
         alice.identity.set_recovery(PASSWORD).await.unwrap();
+        let new = new_phone(&setup, &alice, 1461).await;
+        let restored = new.identity.restore_keys(Some(PASSWORD)).await.unwrap();
+        assert_eq!(restored, RecoveryOutcome::Complete);
         let there = alice.client.secret(&secret, RECORD_KEY_SECRET).await.unwrap();
         assert_eq!(there.unwrap().expose(), newer().expose());
     });

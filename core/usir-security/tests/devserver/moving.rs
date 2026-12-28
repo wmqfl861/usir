@@ -16,6 +16,8 @@
 //! This machine needs an interface with a private address, as every one that
 //! runs the development environment has.
 
+use std::future::pending;
+
 use async_trait::async_trait;
 use futures::StreamExt as _;
 use usir_p2p::local::{LanConnector, LanTimeouts};
@@ -27,7 +29,7 @@ use usir_types::archive::{
     Mutation,
 };
 use usir_types::matrix::EventEncryption;
-use usir_types::{Archive, ConversationId, EventId, MessageId, Result};
+use usir_types::{Archive, ConversationId, EventId, MessageId, Result, UsirError};
 
 use super::chat::Chat;
 use super::*;
@@ -183,6 +185,7 @@ async fn face_to_face(old: &Phone, new: &Phone, rest: LastSync) -> (Imported, bo
         connector: connector(),
         identity: new.identity.clone(),
         direct_chats: Arc::new(AsTheyAre(new.archive.clone())),
+        rest: Arc::new(NothingElse),
         site: Site::OFFICIAL,
     };
     let receiving = new_phone.receive();
@@ -249,6 +252,26 @@ impl Rest for LastSync {
 
     async fn go_on(&self) {
         panic!("everything went to the new phone");
+    }
+
+    async fn over(&self) -> UsirError {
+        pending().await
+    }
+}
+
+/// The rest of the new phone, on which nothing happens but what the test does.
+struct NothingElse;
+
+#[async_trait]
+impl Rest for NothingElse {
+    async fn stop(&self) -> Result<()> {
+        Ok(())
+    }
+
+    async fn go_on(&self) {}
+
+    async fn over(&self) -> UsirError {
+        pending().await
     }
 }
 

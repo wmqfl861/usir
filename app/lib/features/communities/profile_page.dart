@@ -10,6 +10,7 @@ import '../../shell/core_values.dart';
 import '../../shell/navigation.dart';
 import '../../shell/user_action.dart';
 import '../account/account_banner.dart';
+import '../community_admin/closing_page.dart';
 import '../community_admin/manage_page.dart';
 import '../me/setting_rows.dart';
 import '../reports/l10n/reports_localizations.dart';
@@ -104,6 +105,7 @@ class _CommunityProfilePageState extends State<CommunityProfilePage> {
           ClosingNotice.inside(
             key: const Key('profile.closing'),
             dissolvesAtMs: dissolvesAtMs,
+            onWhy: whyClosing(context, community),
           ),
         if (community.hints.any((h) => h is CommunityHint_ServerUnreachable))
           NoticeCard(
@@ -118,6 +120,13 @@ class _CommunityProfilePageState extends State<CommunityProfilePage> {
             tone: Tone.warning,
             title: texts.communitiesServiceDevice,
             text: texts.communitiesServiceDeviceText,
+          ),
+        if (outsidersWarning(context, community) case final warning?)
+          NoticeCard(
+            key: const Key('profile.outsiders'),
+            tone: Tone.warning,
+            title: warning.title,
+            text: warning.text,
           ),
         if (description.isNotEmpty)
           CommunityDescription(
@@ -154,7 +163,10 @@ class _CommunityProfilePageState extends State<CommunityProfilePage> {
         if (community.joinMode case final mode?) JoinModeNotice(mode: mode),
         Section(children: _rows(context, community)),
         if (community.mute case final mute?)
-          _notifications(context, mute, readOnly: readOnly),
+          LoggedInValue(
+            builder: (context, loggedIn) =>
+                _notifications(context, mute, loggedIn: loggedIn),
+          ),
         Section(
           children: [
             SectionRow(
@@ -176,11 +188,13 @@ class _CommunityProfilePageState extends State<CommunityProfilePage> {
             children: [
               Section(
                 children: [
-                  SectionRow(
-                    key: const Key('profile.leave'),
-                    title: texts.communitiesLeave,
-                    danger: !readOnly,
-                    onTap: readOnly ? null : () => _onLeave(community),
+                  LoggedInValue(
+                    builder: (context, loggedIn) => SectionRow(
+                      key: const Key('profile.leave'),
+                      title: texts.communitiesLeave,
+                      danger: loggedIn,
+                      onTap: loggedIn ? () => _onLeave(community) : null,
+                    ),
                   ),
                 ],
               ),
@@ -203,18 +217,18 @@ class _CommunityProfilePageState extends State<CommunityProfilePage> {
   Widget _notifications(
     BuildContext context,
     MuteState mute, {
-    required bool readOnly,
+    required bool loggedIn,
   }) {
     final texts = CommunitiesLocalizations.of(context);
     Future<void> Function(bool)? changes(
       Future<void> Function(Community community, bool value) change,
-    ) => readOnly
-        ? null
-        : (value) => withCommunity(
+    ) => loggedIn
+        ? (value) => withCommunity(
             CoreScope.of(context),
             widget.communityId,
             (community) => change(community, value),
-          );
+          )
+        : null;
     return Section(
       children: [
         SettingSwitch(

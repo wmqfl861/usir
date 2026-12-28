@@ -22,8 +22,8 @@ class BackupPage extends StatelessWidget {
   Widget build(BuildContext context) {
     final texts = BackupLocalizations.of(context);
     final movingTexts = MovingLocalizations.of(context);
-    return ReadOnlyValue(
-      builder: (context, readOnly) => UsirPage(
+    return LoggedInValue(
+      builder: (context, loggedIn) => UsirPage(
         title: texts.backupTitle,
         children: [
           Section(
@@ -40,15 +40,15 @@ class BackupPage extends StatelessWidget {
                 key: const Key('backup.open'),
                 leading: const Icon(Icons.folder_open_outlined),
                 title: texts.backupOpen,
-                subtitle: readOnly
-                    ? texts.backupOpenReadText
-                    : texts.backupOpenRowText,
+                subtitle: loggedIn
+                    ? texts.backupOpenRowText
+                    : texts.backupOpenReadText,
                 onTap: () => openPage<void>(context, const OpenBackupPage()),
               ),
             ],
           ),
           // Without a login nothing can come from elsewhere.
-          if (!readOnly)
+          if (loggedIn)
             Section(
               title: movingTexts.movingPhones,
               footer: movingTexts.movingPhonesText,

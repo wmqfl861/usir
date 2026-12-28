@@ -17,7 +17,7 @@ exclude = ["spikes"]
 [workspace.package]
 version = "0.0.0"
 edition = "2024"
-rust-version = "1.97"
+rust-version = "1.100"
 license = "AGPL-3.0-only"
 publish = false
 
@@ -34,6 +34,7 @@ usir-core = { path = "usir-core" }
 usir-notify = { path = "usir-notify" }
 usir-platform = { path = "usir-platform" }
 usir-measure = { path = "usir-measure" }
+usir-media = { path = "usir-media" }
 usir-update = { path = "usir-update", default-features = false }
 usir-testkit = { path = "usir-testkit" }
 
@@ -50,7 +51,7 @@ matrix-sdk-base = { version = "=0.21.0", default-features = false, features = ["
 # SQLCipher. The same rusqlite as matrix-sdk-sqlite, so there is exactly one
 # libsqlite3-sys (links = "sqlite3"). Android adds the vendored OpenSSL feature
 # in usir-ffi; see docs/adr/0006.
-rusqlite = { version = "0.43.0", features = ["bundled-sqlcipher"] }
+rusqlite = { version = "0.43.0", features = ["bundled-sqlcipher", "fallible_uint"] }
 
 # WebRTC, pinned exactly. The default features would pull in ring, which wins
 # over aws-lc-rs whenever it is enabled.
@@ -141,13 +142,10 @@ syn = { version = "3.0.10", default-features = false, features = [
     "visit-mut",
 ] }
 futures = "0.3.34"
-futures-core = "0.3.34"
 bytes = { version = "1.12.2", default-features = false, features = ["std"] }
 tokio = { version = "1.54.2", default-features = false }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
-thiserror = "2.0.21"
-tracing = "0.1.45"
 uuid = "1.29.3"
 zeroize = { version = "1.9.2", features = ["derive"] }
 getrandom = "0.4.4"
@@ -165,6 +163,20 @@ unicode-normalization = "0.1.26"
 # usir-sealed-v1 (sealed-record.md): XChaCha20-Poly1305, already in the lock
 # file through vodozemac (hpke) with these features.
 chacha20poly1305 = { version = "0.11.0", default-features = false, features = ["alloc", "zeroize"] }
+# Files as Matrix encrypts them (usir-media): AES-256 in counter mode, already
+# in the lock file through the Matrix SDK (matrix-sdk-crypto).
+aes = { version = "0.9.4", default-features = false }
+ctr = { version = "0.10.1", default-features = false }
+# Pictures (usir-media): each format has its own small crate, nothing in them
+# calls C. jpeg-decoder can unpack a large photo at a fraction of its size, so
+# that one of 48 million pixels does not take 150 MB. Without its feature
+# "rayon", which would bring a pool of threads, and with the code that every
+# processor can run: that for x86 alone has unsafe in it, and no phone uses it.
+jpeg-decoder = { version = "0.3.2", default-features = false, features = ["platform_independent"] }
+jpeg-encoder = "0.7.1"
+png = "0.18.1"
+gif = { version = "0.14.2", default-features = false, features = ["std"] }
+image-webp = "0.2.5"
 # The passwords of backup files and key files (backup.md): Argon2id.
 # The same RustCrypto versions as the rest of the lock file; one lane, no threads.
 argon2 = { version = "0.6.0", default-features = false, features = ["zeroize"] }

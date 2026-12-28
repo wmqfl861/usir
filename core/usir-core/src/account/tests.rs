@@ -17,7 +17,7 @@ use super::*;
 use crate::SystemClock;
 use crate::login::codes;
 use crate::test_phone::{
-    ALICE, BOB, KEY, KEY_NAME, Phone, Then, World, by_mail, devices_of, eventually, has_note, key_identity, list,
+    ALICE, BOB, KEY, KEY_NAME, NOTE, Phone, Then, World, by_mail, devices_of, eventually, has_note, key_identity, list,
     stands, take_note,
 };
 
@@ -111,6 +111,14 @@ async fn what_the_phone_is_logged_in_with_is_found_beside_the_app() {
     let device = device.unwrap();
     device.matrix.restore_session(found.session).await.unwrap();
     assert_eq!(device.matrix.logged_in_devices().await.unwrap().len(), 1);
+    // And the archive that the app has open.
+    take_note(&account).await;
+    let archive = SqlArchive::open_to_read(&found.archive, &*phone.edge).await.unwrap();
+    let app = account.state().archive.unwrap();
+    assert_eq!(
+        archive.unwrap().setting(NOTE).await.unwrap(),
+        app.setting(NOTE).await.unwrap()
+    );
 
     // A phone that is taking the account over is logged in as well.
     let new_phone = Phone::new(&world);
@@ -598,12 +606,89 @@ async fn a_deleted_account_says_so() {
         assert_eq!(stands(&account), before);
         let alice = account.state().account.unwrap().user_id;
         account.deleted_at_server(&alice).await.unwrap();
-        assert_eq!(stands(&account), (Phase::ReadOnly, Some(Reason::AccountDeleted)));
+        assert_eq!(stands(&account), (Phase::ReadOnly, Some(Reason::AccountGone)));
         phone.close(account).await;
         let account = phone.open().await;
-        assert_eq!(stands(&account), (Phase::ReadOnly, Some(Reason::AccountDeleted)));
+        assert_eq!(stands(&account), (Phase::ReadOnly, Some(Reason::AccountGone)));
         assert!(has_note(&account).await);
     }
+}
+
+const DAY: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// What the operator says about an account that they suspend now. Its owner
+/// has a day to appeal.
+fn suspension(world: &World) -> Suspension {
+    let since = world.clock.now();
+    Suspension {
+        since,
+        appeal_until: since.saturating_add(DAY),
+        reason: None,
+        message: Some("三次了。".to_owned()),
+    }
+}
+
+/// All that the server says is that it does not know this phone any more.
+#[tokio::test]
+async fn the_operator_may_have_stopped_an_account_that_was_suspended() {
+    for (waited, is_moving, reason) in [
+        // Until then they cannot.
+        (DAY - Duration::from_millis(1), false, Reason::DeviceGone),
+        (DAY, false, Reason::AccountStopped),
+        // Another phone was about to have the account.
+        (DAY, true, Reason::DeviceGone),
+    ] {
+        let world = World::new();
+        let (phone, account) = alices_phone(&world).await;
+        let (login, said) = (account.state().login.unwrap(), suspension(&world));
+        account.set_suspension(&login.device_id, Some(said.clone())).await;
+        world.clock.advance(waited);
+        if is_moving {
+            let (device_id, name) = (DeviceId::new("ANOTHER"), None);
+            let other = NewPhone { device_id, name };
+            account.set_new_phone(&login.device_id, Some(other)).await;
+        }
+        login.device.matrix.log_out().await.unwrap();
+        let (device, refused) = refusal(&account).await;
+        account.refused(&device, &refused).await;
+        let expected = (Phase::ReadOnly, Some(reason));
+        let said = (reason == Reason::AccountStopped).then_some(said);
+        assert_eq!((stands(&account), account.state().suspension), (expected, said.clone()));
+        drop(login);
+        phone.close(account).await;
+        let account = phone.open().await;
+        assert_eq!((stands(&account), account.state().suspension), (expected, said.clone()));
+        assert!(has_note(&account).await);
+
+        // Leaving it does not bring it back either.
+        if reason == Reason::AccountStopped {
+            account.log_out(true).await.unwrap();
+            assert_eq!((stands(&account), account.state().suspension), (expected, said));
+        }
+        account.log_out(false).await.unwrap();
+        assert_eq!(stands(&account), (Phase::SignedOut, None));
+    }
+}
+
+/// The server does not say who did it, but the phone may know of a reason.
+#[tokio::test]
+async fn an_account_that_is_gone_says_what_the_operator_had_said() {
+    let world = World::new();
+    let (phone, account) = alices_phone(&world).await;
+    let (device, said) = (account.state().login.unwrap().device_id, suspension(&world));
+    account.set_suspension(&device, Some(said.clone())).await;
+    account.log_out(true).await.unwrap();
+    assert_eq!(account.state().suspension, None);
+    let alice = account.state().account.unwrap().user_id;
+    account.deleted_at_server(&alice).await.unwrap();
+    let gone = (Phase::ReadOnly, Some(Reason::AccountGone));
+    assert_eq!(
+        (stands(&account), account.state().suspension),
+        (gone, Some(said.clone()))
+    );
+    phone.close(account).await;
+    let account = phone.open().await;
+    assert_eq!((stands(&account), account.state().suspension), (gone, Some(said)));
 }
 
 /// A phone with a key identity: its key is there, and messages.
@@ -952,6 +1037,32 @@ async fn a_secret_that_cannot_be_read_yet_is_not_lost() {
     }
 }
 
+/// As a phone says it that does not know whether that will pass.
+#[tokio::test]
+async fn a_secret_that_cannot_be_read_for_whatever_reason_deletes_nothing() {
+    let world = World::new();
+    let (phone, account) = alices_phone(&world).await;
+    phone.close(account).await;
+    let (written, places) = (phone.written(), phone.places());
+
+    // The user can read the messages, and log in again.
+    phone.fail_at("get matrix.");
+    let account = phone.open().await;
+    assert_eq!(stands(&account), (Phase::ReadOnly, Some(Reason::LogInAgain)));
+    assert!(has_note(&account).await);
+    phone.close(account).await;
+    // Without the key of the archive that is no use.
+    phone.fail_at("get archive.");
+    let refusal = phone.try_open().await.err().unwrap();
+    assert_eq!(refusal.message, "it does not work");
+    assert_eq!((phone.written(), phone.places()), (written, places));
+
+    phone.drop_hook();
+    let account = phone.open().await;
+    assert_eq!(stands(&account), (Phase::SignedIn, None));
+    assert!(has_note(&account).await);
+}
+
 /// Locks the phone, and nobody can read that secret until it is unlocked.
 async fn out_of_reach(phone: &Phone, kind: &str) {
     let ((_, name), secrets) = (phone.place(kind), &phone.edge.secrets);
@@ -1163,7 +1274,8 @@ async fn a_power_cut_while_logging_out_leaves_nothing_behind() {
             }
             steps.push(step);
         }
-        // Before and after the two parts of the key, and each of two secrets.
-        assert_eq!(steps.len(), if keep { 6 } else { 8 }, "{steps:?}");
+        // Before and after the public part of the key, both places of its seed,
+        // and each of two secrets.
+        assert_eq!(steps.len(), if keep { 8 } else { 10 }, "{steps:?}");
     }
 }

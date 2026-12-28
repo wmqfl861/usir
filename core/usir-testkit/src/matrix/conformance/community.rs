@@ -336,7 +336,7 @@ pub async fn member_lists_can_be_completed(harness: &dyn MatrixHarness) {
 /// The lists that `account` is told of ([`SyncItem::Members`]) until the sync
 /// that brings `event`, sorted. In each sync they come after everything else
 /// but the alerts.
-async fn lists_until(harness: &dyn MatrixHarness, account: &TestAccount, event: &EventId) -> Vec<RoomId> {
+pub(super) async fn lists_until(harness: &dyn MatrixHarness, account: &TestAccount, event: &EventId) -> Vec<RoomId> {
     let mut lists = Vec::new();
     for _ in 0..harness.max_syncs() {
         let items = account.matrix.sync_once(harness.sync_timeout()).await.expect("sync");

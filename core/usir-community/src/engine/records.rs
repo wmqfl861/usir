@@ -4,6 +4,7 @@
 //! phone on which nobody is logged in shows it ([`KeptCommunities`]).
 
 use super::*;
+use crate::roles::Role;
 
 /// The archive module of the engine's records. Each community has one keyed
 /// `space/` and the room ID of its space, with what the account knows of the
@@ -31,6 +32,17 @@ struct Record {
     closed: Option<Closed>,
 }
 
+impl From<Record> for Followed {
+    fn from(record: Record) -> Self {
+        let mut followed = Self::new(record.community);
+        followed.space = record.space;
+        followed.channels = record.channels;
+        followed.knows_channels = false;
+        followed.closed = record.closed;
+        followed
+    }
+}
+
 /// What the archive keeps of what this device has at hand in a community.
 /// It stays on the device: the phone that has it goes on with it, and a new
 /// one with an older backup would invite people whose approval was taken
@@ -45,22 +57,33 @@ struct DeviceRecord {
     /// See [`Followed::inviting`].
     #[serde(default)]
     inviting: BTreeMap<UserId, Invitee>,
+    /// See [`Followed::knows_channels`].
+    #[serde(default)]
+    knows_channels: bool,
     /// See [`Followed::left`].
     #[serde(default)]
     left: bool,
     /// See [`Followed::waits`].
     #[serde(default)]
     waits: bool,
+    /// See [`Followed::still_lost`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    lost: Vec<RoomId>,
     /// See [`Followed::profile`].
     #[serde(default, skip_serializing_if = "OwnProfile::is_empty")]
     profile: OwnProfile,
+    /// See [`Followed::pictures`].
+    #[serde(default, skip_serializing_if = "Pictures::is_empty")]
+    pictures: Pictures,
 }
 
 impl DeviceRecord {
     /// The record as the archive keeps it: none when nothing is at hand.
     fn bytes(&self) -> Result<Option<Vec<u8>>> {
-        let lists_empty = self.invitations.is_empty() && self.inviting.is_empty() && self.profile.is_empty();
-        let nothing = lists_empty && !self.left && !self.waits;
+        let nobody = self.invitations.is_empty() && self.inviting.is_empty();
+        let blank = self.profile.is_empty() && self.pictures.is_empty();
+        let of_the_account = self.knows_channels || self.left || self.waits || !self.lost.is_empty();
+        let nothing = nobody && blank && !of_the_account;
         (!nothing).then(|| to_record(self)).transpose()
     }
 }
@@ -103,17 +126,12 @@ pub(super) async fn read_records(
 ) -> Result<(BTreeMap<RoomId, Followed>, BTreeMap<RoomId, Option<UserId>>)> {
     let records = archive.records(ARCHIVE_MODULE, RECORD_PREFIX).await?;
     let at_hand = archive.records(ARCHIVE_MODULE, DEVICE_RECORD_PREFIX).await?;
-    let mut communities = BTreeMap::new();
+    let mut communities = BTreeMap::<_, Followed>::new();
     for (_, bytes) in records {
         let Some(record) = from_record::<Record>(&bytes) else {
             continue;
         };
-        let space = record.community.space_id.clone();
-        let mut followed = Followed::new(record.community);
-        followed.space = record.space;
-        followed.channels = record.channels;
-        followed.closed = record.closed;
-        communities.insert(space, followed);
+        communities.insert(record.community.space_id.clone(), record.into());
     }
     let mut invitations = BTreeMap::new();
     for (key, bytes) in at_hand {
@@ -123,9 +141,12 @@ pub(super) async fn read_records(
         };
         if let Some(followed) = space.and_then(|space| communities.get_mut(&space)) {
             followed.inviting = record.inviting;
+            followed.knows_channels = record.knows_channels;
             followed.left = record.left;
             followed.waits = record.waits;
+            followed.lost = record.lost.into_iter().collect();
             followed.profile = record.profile;
+            followed.pictures = record.pictures;
             invitations.extend(record.invitations);
         }
     }
@@ -158,9 +179,12 @@ impl Engine {
                 v: RECORD_VERSION,
                 invitations,
                 inviting: f.inviting.clone(),
+                knows_channels: f.knows_channels,
                 left: f.left,
                 waits: f.waits && matches!(own, Some(Membership::Invite | Membership::Knock)),
+                lost: f.still_lost(&self.me),
                 profile: f.profile.clone(),
+                pictures: f.pictures.clone(),
             };
             let people = f.people.keys().cloned().collect();
             (to_record(&record)?, at_hand.bytes()?, people)
@@ -214,7 +238,8 @@ impl KeptCommunities {
         })
     }
 
-    /// The views of all of them, as [`Engine::communities`] gives them.
+    /// The views of all of them, as [`Engine::communities`] gives them, with
+    /// handles as in [`Self::members`].
     pub fn communities(&self, now: Timestamp) -> Vec<CommunityView> {
         self.communities.values().map(|f| self.show(f, now)).collect()
     }
@@ -265,6 +290,71 @@ impl KeptCommunities {
         };
         let mut view = f.view(&self.me, &context);
         view.actions.clear();
+        if let Some(by) = &mut view.invited_by {
+            by.handle = view::opaque(&by.user_id);
+        }
         view
+    }
+}
+
+/// One community as the archive has it, for whoever tells the user of one of
+/// its messages while the app is not open. It reads no more than that takes:
+/// the notification extension of iOS has little memory, and a community can
+/// have thousands of people.
+pub struct KeptCommunity(Followed);
+
+impl KeptCommunity {
+    /// Reads the one of `space`. `None` when the archive has no such
+    /// community, or a newer version of the app wrote it.
+    pub async fn read(archive: &dyn Archive, space: &RoomId) -> Result<Option<Self>> {
+        let key = format!("{RECORD_PREFIX}{space}");
+        let record = archive.record(ARCHIVE_MODULE, &key).await?;
+        let record = record.and_then(|bytes| from_record::<Record>(&bytes));
+        Ok(record.map(|record| Self(record.into())))
+    }
+
+    /// Whether the archive has the one of `space` at all, whichever version
+    /// of the app wrote it.
+    pub async fn is_there(archive: &dyn Archive, space: &RoomId) -> Result<bool> {
+        let record = archive
+            .record(ARCHIVE_MODULE, &format!("{RECORD_PREFIX}{space}"))
+            .await?;
+        Ok(record.is_some())
+    }
+
+    /// Its name.
+    pub fn name(&self) -> Option<&str> {
+        self.0.space.name.as_deref()
+    }
+
+    /// The name of its channel in `room`.
+    pub fn channel_name(&self, room: &RoomId) -> Option<&str> {
+        let key = self.0.space.status.as_ref()?.channel_key(room)?;
+        let channel = self.0.space.channels.iter().find(|channel| channel.key == key)?;
+        Some(&channel.name)
+    }
+
+    /// Whether its channels are known not to be encrypted
+    /// ([`SpaceState::unencrypted`]).
+    pub fn is_unencrypted(&self) -> bool {
+        self.0.space.unencrypted()
+    }
+
+    /// The role of `user` in it. [`Role::Member`] also for somebody who is not
+    /// in it, such as an admin who has left and is still on the list.
+    pub fn role_of(&self, user: &UserId) -> Role {
+        let member = view::sender(&self.0.space, user, String::new());
+        member.role.unwrap_or(Role::Member)
+    }
+
+    /// The name of `user` in it, as [`KeptCommunities::sender`] gives it.
+    /// `None` also for somebody whom this phone does not know.
+    pub async fn name_of(&self, archive: &dyn Archive, user: &UserId) -> Result<Option<String>> {
+        let member = view::sender(&self.0.space, user, String::new());
+        if member.role.is_some() {
+            return Ok(member.display_name);
+        }
+        let person = read_person(archive, &self.0.community.space_id, user).await?;
+        Ok(person.and_then(|person| person.name))
     }
 }

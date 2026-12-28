@@ -16,6 +16,7 @@ import {
   formatTime,
   reasonLabel,
   SUBJECT_TEXT as S,
+  TOLD_TEXT,
 } from "../src/strings.ts";
 import { called, defined, dom, type Overrides } from "./dom.ts";
 import { FakeServer } from "./fake.ts";
@@ -345,7 +346,7 @@ describe("suspending", () => {
     await lookUp(server, account());
 
     page.click(page.button(A.suspend, found()));
-    expect(found().textContent).toContain(A.tellHint);
+    expect(found().textContent).toContain(TOLD_TEXT.account.hint);
     const reasons = found().querySelector("select[name=reason]") as HTMLSelectElement;
     expect([...reasons.options].map((option) => option.value)).toEqual(["", ...REPORT_REASONS]);
     expect(reasons.value).toBe("");
@@ -361,8 +362,8 @@ describe("suspending", () => {
     });
     await becomes("suspended");
     expect(notes()).toEqual([
-      A.toldReason(reasonLabel("spam")),
-      A.toldMessage(told.message),
+      TOLD_TEXT.account.why(reasonLabel("spam")),
+      TOLD_TEXT.account.words(told.message),
       C.note("三个人举报"),
     ]);
   });
@@ -388,7 +389,7 @@ describe("suspending", () => {
       v: 1,
       note: "群发广告",
     });
-    await vi.waitFor(() => expect(found().textContent).toContain(A.toldNothing));
+    await vi.waitFor(() => expect(found().textContent).toContain(TOLD_TEXT.account.nothing));
     expect(notes()).toEqual([C.note("群发广告")]);
   });
 
@@ -397,11 +398,11 @@ describe("suspending", () => {
     nothingListed(server);
     show(server);
     await lookUp(server, suspended());
-    expect(found().textContent).toContain(A.toldNothing);
+    expect(found().textContent).toContain(TOLD_TEXT.account.nothing);
     await lookUp(server, account());
-    expect(found().textContent).not.toContain(A.toldNothing);
+    expect(found().textContent).not.toContain(TOLD_TEXT.account.nothing);
     await lookUp(server, account({ state: "deactivated", deactivated_ts: NOW }));
-    expect(found().textContent).not.toContain(A.toldNothing);
+    expect(found().textContent).not.toContain(TOLD_TEXT.account.nothing);
   });
 
   it("lifts a suspension", async () => {

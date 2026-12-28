@@ -8,7 +8,7 @@
 
 ## 来源
 
-需求文档的“需求”页，第 295 版（2026-12-16 按第 268 版摘录，2026-12-24 同步）。版本只写在这里，各节的文件不写。需求文档以后再改，由集成值守按新版本同步，做法见最后一节。
+需求文档的“需求”页，第 326 版（2026-12-16 按第 268 版摘录，2026-12-28 同步）。版本只写在这里，各节的文件不写。需求文档以后再改，由集成值守按新版本同步，做法见最后一节。
 
 ## 文件
 
@@ -49,7 +49,7 @@
 
 ## 测试或验收记录的写法
 
-- 自动化测试：反引号里写路径，可以带测试名，例如 `server/synapse-modules/tests/auth/test_logins.py::test_password_login_is_refused`。检查脚本会确认路径存在。
+- 自动化测试：反引号里写路径，可以带测试名，例如 `server/synapse-modules/tests/auth/test_logins.py::test_every_other_login_is_refused`。检查会确认路径存在，写了测试名的，也确认那个文件里有它。
 - CI 里的冒烟测试和端到端测试：写脚本的路径和其中的检查，例如 `tools/dev/smoke.py` 的 ingress 一项。
 - 技术验证：写报告的路径，例如 `docs/verification/02-direct-connect.md`。
 - 只能人工验证的：写进度页里验收记录的位置，例如 `docs/status/wp7.md` 的“验收记录”一节。

@@ -3,7 +3,6 @@
 //! A new encryption identity for the account, while everything else goes on.
 
 use usir_security::provider::{Concern, Recovery, SetUp};
-use usir_types::crypto::{RecoveryPassphrase, RecoverySecret};
 use usir_types::error::codes as error_codes;
 use usir_types::identity::{DeclarationStatus, codes};
 use usir_types::matrix::codes as matrix_codes;
@@ -11,6 +10,7 @@ use usir_types::{ErrorKind, IdentityProvider, MasterKey};
 
 use super::modules::{TENTH, in_time, takes};
 use super::security::Heard;
+use super::standing::suspended;
 use super::*;
 use crate::login::Logins;
 use crate::reauth::Reauth;
@@ -32,12 +32,12 @@ impl App {
         app
     }
 
-    fn logins(&self) -> Logins {
+    pub(super) fn logins(&self) -> Logins {
         self.phone.logins(&self.account)
     }
 
     /// The identity that this phone holds.
-    async fn holds(&self) -> MasterKey {
+    pub(super) async fn holds(&self) -> MasterKey {
         let held = self.login().device.crypto.held_master_key().await;
         held.unwrap().unwrap()
     }
@@ -58,8 +58,7 @@ impl App {
         let new = Self::open(world, Phone::new(world)).await;
         world.log_in(&new.account, ALICE).await.unwrap();
         new.shows(Connection::Connected).await;
-        let secret = RecoveryPassphrase::new(secret.to_owned()).unwrap();
-        new.recover(&RecoverySecret::Passphrase(secret)).await;
+        new.recover(secret).await;
         assert_eq!(new.holds().await, self.holds().await);
     }
 }
@@ -133,6 +132,32 @@ async fn a_key_identity_starts_over_at_once() {
     in_time(&world, vouches).await;
 }
 
+/// The server would not let a key identity whose account is suspended declare
+/// the new identity in its profile. A regular account declares nothing.
+#[tokio::test]
+async fn a_suspended_key_identity_cannot_start_over() {
+    let world = World::new();
+    let (phone, account, _) = keys_phone(&world).await;
+    phone.close(account).await;
+    let (keys, alice) = (App::open(&world, phone).await, App::of_careful_alice(&world).await);
+    keys.has_set_up(SetUp::Ready).await;
+    let (kept, held) = (keys.holds().await, alice.holds().await);
+    keys.is_told(&world, Some(suspended(&world))).await;
+    alice.is_told(&world, Some(suspended(&world))).await;
+    assert_eq!(keys.refuses(None).await, error_codes::M_USER_SUSPENDED);
+    assert_eq!(keys.holds().await, kept);
+
+    let reauth = alice.starts_over(NEW).await;
+    let code = code_for(&world, &reauth).await;
+    reauth.verify_code(&code, None).await.unwrap();
+    assert_ne!(alice.holds().await, held);
+
+    keys.is_told(&world, None).await;
+    let started = keys.online.reset_identity(&keys.logins(), None).await;
+    assert!(started.unwrap().is_none());
+    assert_ne!(keys.holds().await, kept);
+}
+
 /// Nothing brings the keys to a new phone. It starts over before it has the
 /// account, and the phone before stays out.
 #[tokio::test]
@@ -179,12 +204,11 @@ async fn the_user_reads_the_code_somewhere_else() {
     let held = app.holds().await;
     let reauth = app.starts_over(NEW).await;
     let code = code_for(&world, &reauth).await;
-    let rest = app.online.rest();
-    takes(&world, TENTH, rest.stop()).await.0.unwrap();
+    let rests = takes(&world, TENTH, app.online.resting.rest()).await.0.unwrap();
     let refused = reauth.verify_code(&code, None).await.unwrap_err();
     assert_eq!(refused.code, error_codes::CLOSED);
     assert_eq!(app.holds().await, held);
-    rest.go_on().await;
+    drop(rests);
     // The code was good.
     reauth.verify_code("", None).await.unwrap();
     assert_ne!(app.holds().await, held);
@@ -233,7 +257,11 @@ async fn a_phone_asks_again_for_what_it_has_lost() {
     let matrix = world.server.matrix();
     matrix.lose_account_data_writes(&user, DEFAULT_KEY, usize::MAX).unwrap();
     reauth.verify_code(&code, None).await.unwrap_err();
-    heard.is(|now| now.encryption == Encryption::SettingUp).await;
+    // The app tells the user by this that it is not finished.
+    let is_lost = |now: &Security| now.recovery == Some(Recovery::Missing) && now.reminds_of_recovery;
+    heard
+        .is(|now| now.encryption == Encryption::SettingUp && is_lost(now))
+        .await;
     let App {
         phone, account, online, ..
     } = app;
@@ -251,7 +279,6 @@ async fn a_phone_asks_again_for_what_it_has_lost() {
     let heard = Heard::by(&app);
     app.has_set_up(SetUp::Ready).await;
     assert_ne!(app.holds().await, held);
-    let is_lost = |now: &Security| now.recovery == Some(Recovery::Missing) && now.reminds_of_recovery;
     heard
         .is(|now| now.encryption == Encryption::Ready && is_lost(now))
         .await;

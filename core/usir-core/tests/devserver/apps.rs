@@ -7,6 +7,7 @@
 
 use futures::StreamExt;
 use futures::stream::pending;
+use tokio::runtime::Handle;
 use usir_community::Role;
 use usir_core::online::{Connection, Place};
 use usir_dm::engine::{ChatState, StartChat};
@@ -15,14 +16,28 @@ use usir_security::provider::SetUp;
 use usir_testkit::block_on;
 use usir_types::archive::Window;
 use usir_types::clock::timeout;
-use usir_types::{Archive, ConversationId};
+use usir_types::{Archive, ConversationId, IdentityProvider};
 
 use super::account::Phone;
+use super::keys::{logins, new_key};
 use super::online::App;
 use super::*;
 
 /// How long a step may take. Between two servers it can be many seconds.
 pub(super) const STEP: Duration = Duration::from_secs(90);
+
+/// Runs a scenario with direct chats, and waits until nothing of its apps goes
+/// on. In the background they close what they had open, which gives the relays
+/// their ports back: those have few, and keep the ones of a phone that just
+/// goes away for ten minutes.
+pub(super) fn run(scenario: impl Future<Output = ()>) {
+    block_on(async {
+        scenario.await;
+        let runtime = Handle::current().metrics();
+        let is_over = async || runtime.num_alive_tasks() == 0;
+        eventually("something of the closed apps goes on", is_over).await;
+    });
+}
 
 /// Waits until `so`.
 pub(super) async fn eventually(what: &str, so: impl AsyncFn() -> bool) {
@@ -58,6 +73,16 @@ impl App {
         app
     }
 
+    /// The app of a new key identity on `server`, once it has set itself up.
+    async fn of_new_key(phone: &Phone, server: &Arc<SynapseHarness>) -> Self {
+        let app = Self::open(phone).await;
+        let backup = phone.dir.path().join("key.usir");
+        new_key(&app.account, &server.address.name, backup).await;
+        logins(&app.account, server).register_key(None).await.unwrap();
+        app.has_set_up().await;
+        app
+    }
+
     /// Waits until the phone of a new account has set itself up.
     pub(super) async fn has_set_up(&self) {
         let set_up = self.online.with(|modules| async move { Ok(modules.set_up) });
@@ -71,7 +96,7 @@ impl App {
     }
 
     /// Waits until the list of chats has `chat` as `so`, as a page would.
-    async fn shows_chat(&self, chat: &ConversationId, so: impl Fn(&ChatView) -> bool) {
+    pub(super) async fn shows_chat(&self, chat: &ConversationId, so: impl Fn(&ChatView) -> bool) {
         let mut lists = self.online.follow(|present| match present.archive() {
             Some(archive) => view::chats(archive.clone(), Arc::new(SystemClock)),
             None => pending().boxed(),
@@ -87,6 +112,37 @@ impl App {
         assert!(waited.is_ok(), "{} does not see the chat like that", self.user());
     }
 
+    /// Asks `peer` for a chat with the note "It is me", and they accept that.
+    pub(super) async fn start_chat(&self, peer: &Self) -> ConversationId {
+        self.start_chat_with(peer, Some("It is me")).await
+    }
+
+    /// Asks `peer` for a chat, and they accept that.
+    pub(super) async fn start_chat_with(&self, peer: &Self, note: Option<&str>) -> ConversationId {
+        let request = StartChat {
+            peer: peer.user(),
+            name: None,
+            source: None,
+            note: note.map(str::to_owned),
+            note_via_server_confirmed: false,
+        };
+        let asked = self
+            .online
+            .with(|modules| async move { modules.chats.start_chat(request).await });
+        let chat = asked.await.unwrap();
+        peer.shows_chat(&chat, |view| view.state == ChatState::Incoming).await;
+        peer.accept(&chat).await;
+        for app in [self, peer] {
+            app.is_active(&chat).await;
+        }
+        chat
+    }
+
+    /// Waits until both sides have agreed to `chat`.
+    pub(super) async fn is_active(&self, chat: &ConversationId) {
+        self.shows_chat(chat, |view| view.state == ChatState::Active).await;
+    }
+
     async fn accept(&self, chat: &ConversationId) {
         let accepted = self
             .online
@@ -94,7 +150,18 @@ impl App {
         accepted.await.unwrap();
     }
 
-    async fn send(&self, chat: &ConversationId, body: &str) {
+    /// The user has asked `peer` in some other way, and confirms the identity
+    /// that their account shows.
+    pub(super) async fn confirms(&self, peer: &UserId) {
+        let confirmed = self.online.with(|modules| async move {
+            let seen = modules.identity.check_contact(peer).await?;
+            let shown = seen.shown().expect("the account has an identity");
+            modules.identity.confirm_contact(peer, &shown).await
+        });
+        confirmed.await.unwrap();
+    }
+
+    pub(super) async fn send(&self, chat: &ConversationId, body: &str) {
         let Value::Object(content) = json!({ "msgtype": "m.text", "body": body }) else {
             unreachable!()
         };
@@ -105,7 +172,7 @@ impl App {
     }
 
     /// Waits until the messages of `chat` are these.
-    async fn says(&self, chat: &ConversationId, bodies: &[&str]) {
+    pub(super) async fn says(&self, chat: &ConversationId, bodies: &[&str]) {
         let what = format!("{} does not have {bodies:?}", self.user());
         eventually(&what, async || {
             let archive = self.account.state().archive.unwrap();
@@ -195,41 +262,32 @@ impl App {
     }
 }
 
+/// Alice has signed up as most people do, and Bob has a key identity: both can
+/// do the same. A community is on the server of who makes it.
 #[test]
 fn two_apps_chat_and_share_a_community() {
-    block_on(async {
+    run(async {
         let first = Arc::new(SynapseHarness::new().await);
         let second = Arc::new(SynapseHarness::with(DevServer::second_from_env()).await);
         let (alices, bobs) = (Phone::new(&first), Phone::new(&second));
-        let (alice, bob) = tokio::join!(
-            App::of_new_account(&alices, &first),
-            App::of_new_account(&bobs, &second)
-        );
+        let (alice, bob) = tokio::join!(App::of_new_account(&alices, &first), App::of_new_key(&bobs, &second));
 
-        let request = StartChat {
-            peer: bob.user(),
-            name: None,
-            source: None,
-            note: Some("It is me".to_owned()),
-            note_via_server_confirmed: false,
-        };
-        let asked = alice
-            .online
-            .with(|modules| async move { modules.chats.start_chat(request).await });
-        let chat = asked.await.unwrap();
-        bob.shows_chat(&chat, |view| view.state == ChatState::Incoming).await;
-        bob.accept(&chat).await;
-        for app in [&alice, &bob] {
-            app.shows_chat(&chat, |view| view.state == ChatState::Active).await;
-        }
+        let chat = alice.start_chat(&bob).await;
         alice.send(&chat, "one").await;
         bob.says(&chat, &["It is me", "one"]).await;
         assert_eq!(bob.online.unread().next().await, Some(1), "the note is read");
 
         let community = alice.create_community(JoinMode::Open).await;
+        assert_eq!(community.server_name, first.address.name);
         alice.has_community(&community, Role::Owner).await;
         bob.join(&community).await;
         bob.has_community(&community, Role::Member).await;
+        let encrypted = bob.create_community(JoinMode::Approval).await;
+        assert_eq!(encrypted.server_name, second.address.name);
+        bob.has_community(&encrypted, Role::Owner).await;
+        alice.apply(&encrypted).await;
+        bob.approve(&encrypted, &alice.user()).await;
+        alice.has_community(&encrypted, Role::Member).await;
 
         // Bob's app is closed for a while.
         drop(bob);

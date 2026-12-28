@@ -22,6 +22,14 @@ class ConversationLocalizationsEn extends ConversationLocalizations {
       'The messages above are from before this phone was here. The app cannot check who wrote them.';
 
   @override
+  String get conversationHandedOverFrom =>
+      'From here on, the app cannot check who wrote the messages, because this phone was not here then.';
+
+  @override
+  String get conversationHandedOverTo =>
+      'From here on, the app can check again who wrote the messages.';
+
+  @override
   String get conversationBeginning => 'The conversation begins here';
 
   @override
@@ -73,6 +81,11 @@ class ConversationLocalizationsEn extends ConversationLocalizations {
       'You confirmed their new identity. From here on messages go to it';
 
   @override
+  String conversationMemberInvited(String who) {
+    return '$who invited to the community';
+  }
+
+  @override
   String conversationMemberJoined(String name) {
     return '$name joined the community';
   }
@@ -83,18 +96,41 @@ class ConversationLocalizationsEn extends ConversationLocalizations {
   }
 
   @override
-  String conversationMemberRemoved(String name) {
-    return '$name was removed from the community';
+  String conversationMemberRemoved(String who) {
+    return '$who removed from the community';
   }
 
   @override
-  String conversationMemberBanned(String name) {
-    return '$name was banned from the community';
+  String conversationMemberBanned(String who) {
+    return '$who banned from the community';
   }
 
   @override
   String conversationByOperator(String what) {
     return '$what, by the operator of the server';
+  }
+
+  @override
+  String conversationMembers(String name, int others, int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      others,
+      locale: localeName,
+      other: '$name and $others others were',
+      one: '$name and 1 other were',
+      zero: '$name was',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String conversationMembersUnnamed(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count members were',
+      one: 'A member was',
+    );
+    return '$_temp0';
   }
 
   @override
@@ -129,6 +165,17 @@ class ConversationLocalizationsEn extends ConversationLocalizations {
   @override
   String get conversationDeletedByOperator =>
       'The operator of a server deleted a message';
+
+  @override
+  String get conversationDeletedOwnByOperator =>
+      'The operator of a server deleted a message of yours. Tap here to see why';
+
+  @override
+  String get conversationDeletedStillHere =>
+      'The operator of a server deleted this message. This phone still has it';
+
+  @override
+  String get conversationWhyDeleted => 'See why';
 
   @override
   String get conversationKeyMissing =>
@@ -322,6 +369,9 @@ class ConversationLocalizationsEn extends ConversationLocalizations {
       'The image did not load. Tap to try again';
 
   @override
+  String get conversationImageNoPreview => 'No preview. Tap to open the image';
+
+  @override
   String get conversationImageBroken => 'This image cannot be opened';
 
   @override
@@ -354,9 +404,6 @@ class ConversationLocalizationsEn extends ConversationLocalizations {
   String get conversationStopDownload => 'Stop the download';
 
   @override
-  String get conversationPreparing => 'Preparing';
-
-  @override
   String conversationProgress(String done, String total) {
     return '$done of $total';
   }
@@ -369,7 +416,34 @@ class ConversationLocalizationsEn extends ConversationLocalizations {
   String get conversationDownloadFailed => 'The download failed';
 
   @override
+  String get conversationDownloadNoSpace =>
+      'The download failed: this phone has no space left';
+
+  @override
+  String get conversationDownloadNotAsSent =>
+      'The download failed: the server gave a different file';
+
+  @override
+  String get conversationFileNotAsSent =>
+      'The server gave a different file from the one that was sent, so the app did not keep it. You can ask the sender to send it again.';
+
+  @override
   String get conversationFileGone => 'The file is gone';
+
+  @override
+  String get conversationArchiveNoImage =>
+      'This image is not in the backup file';
+
+  @override
+  String get conversationArchiveNoVoice =>
+      'This voice message is not in the backup file';
+
+  @override
+  String get conversationArchiveNoFile => 'This file is not in the backup file';
+
+  @override
+  String get conversationArchiveOnlySmall =>
+      'The backup file has only this small version';
 
   @override
   String conversationFileTooLarge(String limit) {
@@ -383,6 +457,18 @@ class ConversationLocalizationsEn extends ConversationLocalizations {
   @override
   String get conversationFileUnreadable =>
       'This file cannot be read. It may be only in cloud storage: download it to this phone first, then try again.';
+
+  @override
+  String get conversationFileEmpty =>
+      'This file is empty, so there is nothing to send.';
+
+  @override
+  String get conversationFileExpired =>
+      'This message could not go out for days, and the server no longer keeps its file. Sending it again uploads the file again.';
+
+  @override
+  String get conversationFileNotHere =>
+      'Its file is not on this phone, so it cannot be sent.';
 
   @override
   String conversationSpaceCommunity(String limit) {
@@ -810,6 +896,10 @@ class ConversationLocalizationsEn extends ConversationLocalizations {
 
   @override
   String get conversationReadOnly => 'This phone can only read now, not send.';
+
+  @override
+  String get conversationSuspended =>
+      'The operator of your server has suspended your account, so you cannot send anything now.';
 
   @override
   String get conversationArchive =>

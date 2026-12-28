@@ -139,6 +139,10 @@ class ReportsLocalizationsZh extends ReportsLocalizations {
       '运营者会看到你选的这几条，和其中的图片、语音、文件。别的消息他们看不到，前后紧挨着的也看不到。';
 
   @override
+  String get reportsReadChat =>
+      '运营者会看到你选的这几条，和其中的图片、语音、文件。服务器上没有的，比如两台手机直连的、已经到期的，图片、语音和文件只看得到文件名。别的消息他们看不到，前后紧挨着的也看不到。';
+
+  @override
   String get reportsReadOpen => '这个社群的内容不加密，服务器的运营者本来就看得到。选出几条，他们就知道你说的是哪些。';
 
   @override
@@ -279,7 +283,8 @@ class ReportsLocalizationsZh extends ReportsLocalizations {
   }
 
   @override
-  String get reportsUnverifiedText => '只有你的手机上有。运营者看得到内容，也知道没有人能证明。';
+  String get reportsUnverifiedText =>
+      '只有你的手机上有。运营者看得到文字，图片、语音和文件只看得到文件名，也知道没有人能证明。';
 
   @override
   String reportsFailed(int count) {
@@ -518,4 +523,13 @@ class ReportsLocalizationsZh extends ReportsLocalizations {
 
   @override
   String get reportsGoneText => '举报留 30 天，之后从这台手机上删除。';
+
+  @override
+  String get reportsWhyAsking => '正在问服务器为什么';
+
+  @override
+  String get reportsWhyReason => '理由';
+
+  @override
+  String get reportsWhyNone => '运营者没有写明，可以去问。';
 }

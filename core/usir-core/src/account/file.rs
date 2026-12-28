@@ -234,7 +234,9 @@ mod tests {
             (Reason::LoggedOut, "logged_out"),
             (Reason::LogInAgain, "log_in_again"),
             (Reason::DeviceGone, "device_gone"),
+            (Reason::AccountStopped, "account_stopped"),
             (Reason::AccountDeleted, "account_deleted"),
+            (Reason::AccountGone, "account_gone"),
             (Reason::TakeoverEnded, "takeover_ended"),
         ] {
             let ended = AccountFile {

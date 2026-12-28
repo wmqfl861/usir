@@ -21,6 +21,7 @@ mod file;
 mod key;
 mod leave;
 mod places;
+mod standing;
 mod takeover;
 #[cfg(test)]
 mod tests;
@@ -39,12 +40,13 @@ use usir_store::SqlArchive;
 use usir_types::archive::codes as archive_codes;
 use usir_types::crypto::ReauthCredential;
 use usir_types::matrix::{Device, Devices};
-use usir_types::server_api::{LoginResult, ServerAddress};
+use usir_types::server_api::{LoginResult, ServerAddress, Suspension};
 use usir_types::{
     Archive, Clock, DeviceId, ErrorKind, Result, Rng, SecretStore, ServerApi, Servers, Timestamp, UserId, UsirError,
 };
 
 pub use self::device::{KeptLogin, kept_login};
+use self::enter::Pass;
 use self::file::{AccountFile, Held};
 use self::places::{Kind, Place, Places};
 use crate::disk::blocking;
@@ -102,9 +104,17 @@ pub enum Reason {
     LogInAgain,
     /// The server does not know this phone any more.
     DeviceGone,
-    /// The account has been deleted. Also of [`Phase::SignedOut`], when the
-    /// user learns of that only now, and nothing of it was to stay.
+    /// The same, and most likely the operator of the server has stopped the
+    /// account: they had suspended it, as far as this phone has heard, and the
+    /// time to appeal was over.
+    AccountStopped,
+    /// The user has deleted the account from this phone. Also of
+    /// [`Phase::SignedOut`], when they learn of that only now, and nothing of
+    /// it was to stay.
     AccountDeleted,
+    /// The server says that the account is no more: its owner has deleted it
+    /// from another phone, or the operator has stopped it.
+    AccountGone,
     /// This phone was taking the account over, and that came to nothing.
     TakeoverEnded,
     /// The archive is here, and its key is not.
@@ -116,6 +126,18 @@ pub enum Reason {
     /// A newer version of the app wrote one of the two.
     #[serde(skip)]
     ArchiveTooNew,
+}
+
+impl Reason {
+    /// Whether the account is gone for good, as the server says.
+    fn is_gone(self) -> bool {
+        matches!(self, Self::AccountDeleted | Self::AccountGone)
+    }
+
+    /// Whether the operator of the server may have ended the account.
+    fn may_be_the_operator(self) -> bool {
+        matches!(self, Self::AccountStopped | Self::AccountGone)
+    }
 }
 
 /// The account as it is now, and what is open of it.
@@ -135,6 +157,16 @@ pub struct State {
     /// The phone that is taking the account over from this one right now, in
     /// [`Phase::SignedIn`] only.
     pub new_phone: Option<NewPhone>,
+    /// The operator of the server has suspended the account, as far as this
+    /// phone has heard, while it is logged in. The user can still read, log
+    /// out, delete the account and see to its keys; nothing is sent for them,
+    /// also not from phone to phone.
+    ///
+    /// Without a login nobody knows whether that is still so, and this is
+    /// `None`. Where the operator may have ended the account since
+    /// ([`Reason::AccountStopped`], [`Reason::AccountGone`]), it is what they
+    /// had said before, if this phone has heard of that.
+    pub suspension: Option<Suspension>,
 }
 
 /// Another phone that has logged in to the account.
@@ -187,6 +219,7 @@ impl State {
             archive: None,
             login: None,
             new_phone: None,
+            suspension: None,
         }
     }
 
@@ -198,6 +231,7 @@ impl State {
             archive: None,
             login: None,
             new_phone: None,
+            suspension: None,
         }
     }
 
@@ -208,6 +242,7 @@ impl State {
             reason: Some(reason),
             login: None,
             new_phone: None,
+            suspension: self.suspension.filter(|_| reason.may_be_the_operator()),
             ..self
         }
     }
@@ -280,6 +315,8 @@ struct Inner {
     state: watch::Sender<State>,
     /// The phone is back: what waits for its time does not wait any longer.
     awake: Arc<Notify>,
+    /// See [`Account::doubts`].
+    doubts: watch::Sender<u64>,
 }
 
 impl Account {
@@ -321,6 +358,7 @@ impl Account {
             file: file::held(data_dir),
             state: watch::Sender::new(State::signed_out(None)),
             awake: Arc::default(),
+            doubts: watch::Sender::default(),
         });
         let mut held = inner.file.try_lock().map_err(|_| {
             let message = "the account is about to change in this process";
@@ -359,6 +397,12 @@ impl Account {
     /// Where random numbers come from.
     pub(crate) fn rng(&self) -> &dyn Rng {
         &*self.inner.rng
+    }
+
+    /// How many bytes the stores of this phone's device take: its keys, and
+    /// what it knows of its rooms. They go with the login.
+    pub(crate) async fn device_bytes(&self) -> Result<u64> {
+        self.inner.places.bytes(Kind::Device).await
     }
 
     /// Follows the account: the state now, and every later one.
@@ -439,9 +483,12 @@ impl Account {
     /// Does nothing about the key of a key identity, which
     /// [`Self::enter_with_key`] keeps as well.
     pub async fn enter(&self, server: &ServerAddress, granted: &LoginResult, identity: &LoginIdentity) -> Result<()> {
-        let inner = Arc::clone(&self.inner);
-        self.run(inner.enter(server.clone(), granted.clone(), identity.clone(), None))
-            .await?
+        let pass = Pass {
+            granted: granted.clone(),
+            identity: identity.clone(),
+            key: None,
+        };
+        self.run(Arc::clone(&self.inner).enter(server.clone(), pass)).await?
     }
 
     /// The account is on this phone now, and every other one is logged out.
@@ -515,9 +562,13 @@ impl Account {
     /// A server refused a request of `device`. When it says that the login is
     /// over ([`UsirError::is_login_over`]), and that login is the one here,
     /// the account can only be read from now on, or it ends as the user wanted
-    /// who was just deleting it ([`Self::delete`]). Anything else is not for
-    /// this.
+    /// who was just deleting it ([`Self::delete`]). When it says that its
+    /// operator has suspended the account, it is asked at once what they say
+    /// about that ([`State::suspension`]). Anything else is not for this.
     pub async fn refused(&self, device: &DeviceId, refusal: &UsirError) {
+        if refusal.is_suspended() {
+            self.is_in_doubt(device);
+        }
         if refusal.is_login_over() {
             let inner = Arc::clone(&self.inner);
             let _ = self.run(inner.login_is_over(device.clone(), refusal.clone())).await;
@@ -537,9 +588,10 @@ impl Account {
         });
     }
 
-    /// The server said that the account `user_id` was deleted
+    /// The server said that the account `user_id` is no more
     /// (`M_USER_DEACTIVATED`). When that is the one here, it can only be read
-    /// from now on.
+    /// from now on: for [`Reason::AccountDeleted`] when the user had it deleted
+    /// from this phone, and else for [`Reason::AccountGone`].
     pub async fn deleted_at_server(&self, user_id: &UserId) -> Result<()> {
         let inner = Arc::clone(&self.inner);
         self.run(inner.account_is_deleted(user_id.clone())).await?
@@ -598,6 +650,7 @@ impl Inner {
             phase: Phase::SignedIn,
             reason: None,
             account: Some(known),
+            suspension: standing::last_known(&archive).await,
             archive: Some(archive),
             login: None,
             new_phone: None,

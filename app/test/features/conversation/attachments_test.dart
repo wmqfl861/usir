@@ -49,6 +49,12 @@ const _unreadable = UsirError(
   message: 'not a picture (test)',
 );
 
+const _empty = UsirError(
+  kind: ErrorKind.invalidInput,
+  code: 'USIR_FILE_EMPTY',
+  message: 'nothing in it (test)',
+);
+
 final _field = find.byType(TextField);
 final _plus = key('input.attach');
 
@@ -667,13 +673,66 @@ void main() {
       expect(conversation.sent.single.content, isA<NewContent_File>());
     });
 
+    testWidgets('with nothing in it does not go, whatever its name', (
+      tester,
+    ) async {
+      final conversation = await _open(tester)
+        ..refusal = _empty;
+      await _chooseFile(tester, '路线图.jpg');
+      await tapOn(tester, agree);
+      expect(find.text('这个文件是空的，没有内容可以发。'), findsOneWidget);
+      expect(agree, findsNothing);
+      expect(conversation.sent, isEmpty);
+      expect(systemOf(tester).files, isEmpty);
+    });
+
+    testWidgets('that is large turns a wheel until it is taken in', (
+      tester,
+    ) async {
+      final conversation = await _open(tester)
+        ..taking = Completer();
+      final wheel = find.descendant(
+        of: _plus,
+        matching: find.byType(CircularProgressIndicator),
+      );
+      await _chooseFile(tester, '全部照片.zip');
+      expect(wheel, findsNothing);
+      await tapOn(tester, agree);
+      expect(wheel, findsOneWidget);
+      expect(find.bySemanticsLabel('正在读取'), findsOneWidget);
+      expect(tester.widget<IconButton>(_plus).onPressed, isNull);
+
+      conversation.taking!.complete();
+      await settle(tester);
+      expect(wheel, findsNothing);
+      expect(tester.widget<IconButton>(_plus).onPressed, isNotNull);
+      expect(conversation.sent, hasLength(1));
+    });
+
+    testWidgets('that is taken in goes even when the user leaves', (
+      tester,
+    ) async {
+      final conversation = await _open(tester)
+        ..taking = Completer();
+      await _chooseFile(tester, '全部照片.zip');
+      await tapOn(tester, agree);
+      await goBack(tester);
+      expect(belowPage, findsOneWidget);
+      conversation.taking!.complete();
+      await settle(tester);
+      expect(conversation.sent, hasLength(1));
+    });
+
     testWidgets('that did not go says why', (tester) async {
       final conversation = await _open(tester)
         ..refusal = MockErrors.storageFull;
-      await _chooseFile(tester, '装备清单.xlsx');
-      await tapOn(tester, agree);
-      expect(find.textContaining('手机的存储空间不够了'), findsOneWidget);
-      expect(systemOf(tester).files, isEmpty);
+      for (final name in ['装备清单.xlsx', '路线图.jpg']) {
+        await _chooseFile(tester, name);
+        await tapOn(tester, agree);
+        expect(find.textContaining('手机的存储空间不够了'), findsOneWidget);
+        expect(agree, findsNothing);
+        expect(systemOf(tester).files, isEmpty);
+      }
 
       // The next one starts afresh.
       conversation.refusal = null;

@@ -49,6 +49,7 @@ const PAGE_HEADERS: Readonly<Record<string, Readonly<Record<string, string>>>> =
 export const HTML_TYPE = "text/html; charset=utf-8";
 export const JSON_TYPE = "application/json";
 export const PACKAGE_TYPE = "application/vnd.android.package-archive";
+export const PNG_TYPE = "image/png";
 
 /**
  * The signed list of Android versions. The app looks for it at this address for good, as
@@ -57,6 +58,9 @@ export const PACKAGE_TYPE = "application/vnd.android.package-archive";
 export const LIST_FILE = "android/release.json";
 /** The Android packages, when they are on the website itself. */
 export const PACKAGE_FILE = /^android\/usir-[0-9A-Za-z][0-9A-Za-z.-]*\.apk$/;
+
+/** The picture next to a link to this website in a chat (tools/pages.ts). No page has it. */
+export const PREVIEW_FILE = "preview.png";
 
 /** The files the app association needs, served as JSON. */
 const WELL_KNOWN = new Set([
@@ -97,6 +101,9 @@ export function resolve(pathname: string, has: (file: string) => boolean): Answe
   } else if (PACKAGE_FILE.test(pathname.slice(1))) {
     file = pathname.slice(1);
     type = PACKAGE_TYPE;
+  } else if (pathname === `/${PREVIEW_FILE}`) {
+    file = PREVIEW_FILE;
+    type = PNG_TYPE;
   } else if (PAGE.test(pathname) && !/\/(?:index|404)$/.test(pathname)) {
     file = `${pathname.slice(1)}.html`;
   }

@@ -16,6 +16,7 @@ import 'core_api/library.dart';
 import 'platform/background.dart';
 import 'platform/data_directory.dart';
 import 'platform/network.dart';
+import 'platform/notices_of_google.dart';
 import 'platform/phone_services.dart';
 import 'platform/push.dart';
 import 'platform/updates.dart';
@@ -33,6 +34,7 @@ const appVersion = String.fromEnvironment(
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
   if (kReleaseMode) logErrorsWithoutTheirTexts();
+  addNoticesOfGoogle();
   runApp(
     StartUp(
       open: openCore,

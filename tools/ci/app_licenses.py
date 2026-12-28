@@ -6,37 +6,40 @@ AGPL dependency fails, and so does one whose license is not known.
     app_licenses.py dart                 the packages of app/pubspec.lock, from
                                          the license files in the pub cache
                                          (run `flutter pub get` first)
-    app_licenses.py pods [PODFILE_LOCK]  the pods of app/ios/Podfile.lock
-                                         against app/licenses/cocoapods.yaml
+    app_licenses.py swift                the Swift packages that the Xcode
+                                         project and the plugins name (run
+                                         `flutter pub get` first), and after a
+                                         build what Xcode has fetched for them,
+                                         against app/licenses/swift.yaml
     app_licenses.py gradle [--store] DEPS_TXT
-                                         the output of
-                                         `./gradlew :app:dependencies --configuration
-                                         releaseRuntimeClasspath` against
-                                         app/licenses/gradle.yaml. With --store it is
-                                         the app of the stores, which may have the
-                                         closed parts that the file lists as well
+                                         what tools/ci/gradle-dependencies.sh wrote,
+                                         against app/licenses/gradle.yaml. With
+                                         --store it is the app of the stores, which
+                                         may have the closed parts that the file
+                                         lists as well
 
 The Dart packages carry their license text, so their license is read from
-it. CocoaPods and Gradle dependencies are listed by hand with their license
-in app/licenses/; the first lists hold only what Flutter itself brings in,
-and WP9 keeps them up to date.
+it. Swift packages and Gradle dependencies are listed by hand with their
+license in app/licenses/; WP9 keeps the lists up to date. Nothing may come in
+through CocoaPods.
 """
 
 from __future__ import annotations
 
 import argparse
 import fnmatch
+import json
 import os
 import re
 import sys
 from pathlib import Path
+from typing import NamedTuple
 
 import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 PUBSPEC_LOCK = REPO_ROOT / "app/pubspec.lock"
-PODFILE_LOCK = REPO_ROOT / "app/ios/Podfile.lock"
-PODS_LIST = REPO_ROOT / "app/licenses/cocoapods.yaml"
+SWIFT_LIST = REPO_ROOT / "app/licenses/swift.yaml"
 GRADLE_LIST = REPO_ROOT / "app/licenses/gradle.yaml"
 
 COPYLEFT_RE = re.compile(r"GNU (?:LESSER |LIBRARY |AFFERO )?GENERAL PUBLIC LICENSE", re.IGNORECASE)
@@ -62,8 +65,8 @@ LICENSE_FILE_RE = re.compile(r"^(?:licen[sc]e|copying)(?:\.(?:md|txt))?$", re.IG
 # BSD-3-Clause license.
 SDK_LICENSE = "BSD-3-Clause"
 
-# Our own components, under the project's license.
-OWN = {"usir_rust_builder", "UsirCore"}
+# Our own packages, under the project's license.
+OWN = {"usir_rust_builder"}
 OWN_LICENSE = "AGPL-3.0-only"
 
 
@@ -131,9 +134,6 @@ def check_listed(names: list[str], listed: dict[str, str], what: str, list_file:
     found: list[tuple[str, str]] = []
     errors: list[str] = []
     for name in names:
-        if name in OWN:
-            found.append((name, OWN_LICENSE))
-            continue
         license_id = listed.get(name)
         if license_id is None:
             matches = [pattern for pattern in listed if fnmatch.fnmatchcase(name, pattern)]
@@ -148,25 +148,42 @@ def check_listed(names: list[str], listed: dict[str, str], what: str, list_file:
     return found, errors
 
 
-def pods(lock_file: Path = PODFILE_LOCK, list_file: Path = PODS_LIST) -> tuple[list[tuple[str, str]], list[str]]:
-    if not lock_file.is_file():
-        return [], []
-    lock = yaml.safe_load(lock_file.read_text(encoding="utf-8")) or {}
-    names = set()
-    for entry in lock.get("PODS", []):
-        spec = next(iter(entry)) if isinstance(entry, dict) else entry
-        # "Flutter (1.0.0)", "Foo/Subspec (1.2)"
-        names.add(spec.split(" ", 1)[0].split("/", 1)[0])
-    listed = (yaml.safe_load(list_file.read_text(encoding="utf-8")) or {}).get("pods", {})
-    return check_listed(sorted(names), listed, "pod", list_file)
+def swift(app: Path = REPO_ROOT / "app", list_file: Path = SWIFT_LIST) -> tuple[list[tuple[str, str]], list[str]]:
+    errors: list[str] = []
+    project = (app / "ios/Runner.xcodeproj/project.pbxproj").read_text(encoding="utf-8")
+    urls = re.findall(r'repositoryURL = "([^"]+)"', project)
+    # Written by `flutter pub get`.
+    plugins = json.loads((app / ".flutter-plugins-dependencies").read_text(encoding="utf-8"))["plugins"]["ios"]
+    for name, place in ((plugin["name"], Path(plugin["path"])) for plugin in plugins):
+        # The two places where Flutter looks.
+        manifests = [file for part in ("ios", "darwin") if (file := place / part / name / "Package.swift").is_file()]
+        if manifests:
+            urls += re.findall(r'url:\s*"([^"]+)"', manifests[0].read_text(encoding="utf-8"))
+        elif any((place / part / f"{name}.podspec").is_file() for part in ("ios", "darwin")):
+            errors.append(f"plugin {name} has no Swift package, and Flutter would build it with CocoaPods")
+    # Written by Xcode when it fetches packages, with what those need in turn.
+    resolved = app / "ios/Runner.xcworkspace/xcshareddata/swiftpm/Package.resolved"
+    if resolved.is_file():
+        urls += [pin["location"] for pin in json.loads(resolved.read_text(encoding="utf-8"))["pins"]]
+    # The name that Swift gives a package.
+    names = {url.rstrip("/").rpartition("/")[2].removesuffix(".git").lower() for url in urls}
+    listed = (yaml.safe_load(list_file.read_text(encoding="utf-8")) or {}).get("packages") or {}
+    found, unlisted = check_listed(sorted(names), listed, "Swift package", list_file)
+    return found, errors + unlisted
 
 
 # A line of the tree that Gradle prints, without the lines that it draws and its remarks.
 GRADLE_LINE_RE = re.compile(r"[+\\| ]*--- (.+?)(?: \([*cn]\))?")
-GRADLE_LIBRARY_RE = re.compile(r"[\w.\-]+:[\w.\-]+")
+GRADLE_LIBRARY_RE = re.compile(r"([\w.\-]+:[\w.\-]+):([\w.+\-]+)")
 
 
-def gradle_library(line: str) -> str | None:
+class Library(NamedTuple):
+    # group:artifact
+    name: str
+    version: str
+
+
+def gradle_library(line: str) -> Library | None:
     """The library that a line of the tree brings, None for one of the app's own projects. It need
     not be the one that was asked for, and the version has many forms:
 
@@ -175,20 +192,22 @@ def gradle_library(line: str) -> str | None:
         com.example:c:{strictly 1.0} -> 1.0
         com.example:d:1.0 -> org.example:e:2.0
     """
-    asked, _, came = line.partition(" -> ")
-    library = came if ":" in came else asked
+    library, _, came = line.partition(" -> ")
+    if ":" in came or came.startswith("project "):
+        library = came
+    elif came:
+        library = f"{':'.join(library.split(':')[:2])}:{came}"
     if library.startswith("project "):
         return None
-    name = ":".join(library.split(":")[:2])
-    if not GRADLE_LIBRARY_RE.fullmatch(name):
+    match = GRADLE_LIBRARY_RE.fullmatch(library)
+    if not match:
         raise ValueError(f"cannot tell which library this is: {line}")
-    return name
+    return Library(match[1], match[2])
 
 
-def gradle(
-    deps_file: Path, list_file: Path = GRADLE_LIST, *, store: bool = False
-) -> tuple[list[tuple[str, str]], list[str]]:
-    names = set()
+def gradle_libraries(deps_file: Path) -> tuple[set[Library], list[str]]:
+    """The libraries in a tree that Gradle printed, and what is not to be learned from it."""
+    libraries = set()
     unknown = []
     for line in deps_file.read_text(encoding="utf-8").splitlines():
         match = GRADLE_LINE_RE.fullmatch(line)
@@ -198,12 +217,22 @@ def gradle(
             unknown.append(f"Gradle did not get {match.group(1).removesuffix(' FAILED')}, nor what it brings along")
             continue
         try:
-            names.add(gradle_library(match.group(1)))
+            libraries.add(gradle_library(match.group(1)))
         except ValueError as error:
             unknown.append(str(error))
-    names.discard(None)
+    libraries.discard(None)
+    if not libraries and not unknown:
+        unknown.append(f"no dependencies in {deps_file}; is it the output of `gradlew :app:dependencies`?")
+    return libraries, unknown
+
+
+def gradle(
+    deps_file: Path, list_file: Path = GRADLE_LIST, *, store: bool = False
+) -> tuple[list[tuple[str, str]], list[str]]:
+    libraries, unknown = gradle_libraries(deps_file)
+    names = {library.name for library in libraries}
     if not names:
-        return [], unknown or [f"no dependencies in {deps_file}; is it the output of `gradlew :app:dependencies`?"]
+        return [], unknown
     lists = yaml.safe_load(list_file.read_text(encoding="utf-8")) or {}
     # Named one by one: a glob would let in what nobody has looked at.
     closed = lists.get("closed") or {}
@@ -220,8 +249,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("dart")
-    pods_parser = sub.add_parser("pods")
-    pods_parser.add_argument("lock", nargs="?", type=Path, default=PODFILE_LOCK)
+    sub.add_parser("swift")
     gradle_parser = sub.add_parser("gradle")
     gradle_parser.add_argument("--store", action="store_true")
     gradle_parser.add_argument("deps", type=Path)
@@ -229,18 +257,15 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "dart":
         found, errors = dart_licenses()
-    elif args.command == "pods":
-        if not args.lock.is_file():
-            print(f"{args.lock}: not there; the iOS build writes it on macOS, nothing to check")
-            return 0
-        found, errors = pods(args.lock)
+    elif args.command == "swift":
+        found, errors = swift()
     else:
         found, errors = gradle(args.deps, store=args.store)
 
     counts: dict[str, int] = {}
     for _, license_id in found:
         counts[license_id] = counts.get(license_id, 0) + 1
-    print(f"{args.command}: " + ", ".join(f"{n} {lic}" for lic, n in sorted(counts.items())))
+    print(f"{args.command}: " + (", ".join(f"{n} {lic}" for lic, n in sorted(counts.items())) or "none"))
     for error in errors:
         print(f"::error::{error}")
     return 1 if errors else 0

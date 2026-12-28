@@ -50,10 +50,16 @@
 //! [`Engine::start`] reads them back and sets the key rules anew, and
 //! [`Engine::recall`] brings the other members back. Neither needs a
 //! network. The server is asked for the whole space only when it knows more
-//! than the last sync brought: right after the account joined, when the
-//! device has never synced it, and before a report goes out, which is for
-//! those who run the community now. A space that cannot be read keeps what
-//! the archive had.
+//! than the last sync brought: right after the account joined, unless the
+//! next sync is faster, when the device has never synced it, and before a
+//! report goes out, which is for those who run the community now. A space
+//! that cannot be read keeps what the archive had.
+//!
+//! A device does not have all members of a community at once: a sync names
+//! only some of them, and the list of thousands takes a while. The community
+//! shows without the others until they come ([`SyncItem::Members`]). Where it
+//! matters whether somebody is a member, the engine asks for this one: before
+//! their channel invitations go out, and when a report of theirs comes in.
 //!
 //! A community that asked for approval or an invitation once stays encrypted
 //! for good (R09-11). The engine keeps that it saw one do so, or that one of
@@ -119,10 +125,12 @@
 //! is no longer accepted on its own. The applicant's server goes on taking
 //! the application for a waiting one, so the engine takes it back there.
 //!
-//! The nickname of the account in a community ([`Engine::set_nickname`]) is
-//! kept in the account data of its space; the engine writes it into the
-//! account's member events in the space and its channels, and again when the
-//! server put the global name there.
+//! The nickname of the account in a community ([`Engine::set_nickname`]) and
+//! its picture there ([`Engine::set_avatar`]) are kept in the account data of
+//! the space; the engine writes them into the account's member events in the
+//! space and its channels, and again when the server put the global ones
+//! there. It has the server keep the pictures that show, and delete those
+//! that do not any more: see [`pictures`].
 //!
 //! What takes the modules of the account's server (C3) it asks through WP3's
 //! [`ServerApi`]: to create a community ([`Engine::create`]), how much space
@@ -164,17 +172,20 @@ use crate::flows::{self, Batch, Reporter, Sent, Step};
 use crate::invites::{self, InviteDecision, ListedChannel, Membership, PlannedInvite, Waiting};
 use crate::ops::{Changes, Unheard};
 use crate::retry::{RetryPolicy, with_retries};
-use crate::roles::Action;
+use crate::roles::{Action, Role};
 use crate::view::{
     self, Application, BannedAccount, ChannelAccess, ChannelState, CommunityState, CommunityView, Context, Hint,
     JoinedVia, MemberEntry, SpaceMember, SpaceState, StateEntry, WaitingMember, earlier,
 };
 
+mod comeback;
 mod identity;
 mod manage;
+mod operator;
 mod origin;
 mod outside;
 mod people;
+mod pictures;
 mod pins;
 mod profile;
 mod records;
@@ -185,12 +196,15 @@ use identity::identity_changed;
 pub use identity::{DirectContacts, Registered};
 use manage::Permission;
 pub use manage::{CONFIRM_WITHIN, Change, Effect};
+pub use operator::ByOperator;
 use origin::{Created, read_space};
+pub use outside::Forgetting;
 use outside::at_hand;
-use people::{Person, read_people, set_person};
-pub use pins::MAX_PINNED;
+use people::{Person, read_people, read_person};
+use pictures::Pictures;
+pub use pins::{AnnouncementState, MAX_PINNED};
 use profile::{Look, OwnProfile};
-pub use records::{ARCHIVE_MODULE, KeptCommunities};
+pub use records::{ARCHIVE_MODULE, KeptCommunities, KeptCommunity};
 use records::{DEVICE_RECORD_PREFIX, RECORD_PREFIX, RECORD_VERSION, from_record, read_records, to_record};
 use reports::Reports;
 pub use reports::{
@@ -202,6 +216,16 @@ use server::{Asked, Creation};
 /// How long the engine waits before it tries again an invitation or a join
 /// that failed for a reason that passes, such as the network.
 pub const RETRY_AFTER: Duration = Duration::from_secs(60);
+
+/// How long the engine waits for members of a space whom this device does not
+/// have yet. The account's server takes a moment for those of a large
+/// community. It has to get them from the others itself after the account was
+/// the first there to join.
+const MEMBERS_WITHIN: Duration = Duration::from_secs(1);
+
+/// How often the engine looks whether a sync has brought the space that the
+/// account has just come into ([`Engine::load_entered`]).
+const LOOK_AGAIN: Duration = Duration::from_millis(200);
 
 /// How long the app of a member on another server than an open community
 /// leaves it to the service account to invite them into the channels, before
@@ -272,6 +296,10 @@ pub enum Update {
         /// What the rule guarded against.
         alert: KeyRuleAlert,
     },
+    /// The operator of a community's server took somebody into it or out of
+    /// it: a line in one of the channels says so. This comes again when the
+    /// sync item does, and it is the same line then.
+    ByOperator(ByOperator),
 }
 
 /// A member this device approved, invited or completed, until all of their
@@ -344,8 +372,9 @@ enum Known {
     /// The archive, which has only some of the members, or an action of the
     /// app.
     Archive,
-    /// The device itself ([`Engine::space_here`]): all of it, as of its last
-    /// sync. That may have been days ago, when the app has just started.
+    /// The device itself ([`Engine::space_here`]), as of its last sync: maybe
+    /// without some of the members, who follow ([`Engine::on_members`]). That
+    /// sync may have been days ago, when the app has just started.
     Device,
     /// The server.
     Server,
@@ -357,6 +386,10 @@ struct Followed {
     space: SpaceState,
     /// The member's own state in the channel rooms.
     channels: BTreeMap<RoomId, ChannelState>,
+    /// This device knows itself which channels the member is in. Otherwise a
+    /// backup brought `channels`, and they may be out of some by now
+    /// ([`Engine::check_channels`]).
+    knows_channels: bool,
     /// Where `space` was last read from.
     known: Known,
     /// Until then the app leaves the channels of an open community to the
@@ -369,6 +402,11 @@ struct Followed {
     /// How the member's last application ended, as the community's server
     /// said.
     closed: Option<Closed>,
+    /// The last event that a sync brought of those by which somebody else put
+    /// the member out or ended what they waited for. A notice about that one
+    /// ([`Engine::close_application`]) says nothing about an application that
+    /// waits now.
+    ended_by: Option<EventId>,
     /// The member left, or withdrew the application, on this device, and
     /// the event has not come with a sync yet. It may come after the member
     /// applied again, and no sync item tells of the newer application: see
@@ -396,14 +434,27 @@ struct Followed {
     people: BTreeMap<UserId, Person>,
     /// How the account wants to show in the community.
     profile: OwnProfile,
-    /// When this device sees to it that the account does.
+    /// The pictures that the account has on its server for the community.
+    pictures: Pictures,
+    /// When this device sees to it that the account shows so, and to those
+    /// pictures.
     look: Look,
     /// Whether this device asked what has become of the community, for an
-    /// account that is out of it ([`Engine::explain_an_end`]).
+    /// account that is out of it ([`Engine::explain_an_end`]), or whether the
+    /// account can come back ([`Engine::bring_back`]).
     asked: Asked,
+    /// The rooms of the community that the account's server has no more,
+    /// although the account was in there as far as this device knew
+    /// ([`Engine::bring_back`]). What of that still counts, says
+    /// [`Self::still_lost`].
+    lost: BTreeSet<RoomId>,
     /// The service account showed a device with encryption keys since the
     /// start ([`KeyRuleAlert::CreatorDevice`]).
     service_device: bool,
+    /// Who was in which channel for a while without being in the space, by
+    /// the alerts since the start ([`KeyRuleAlert::OutsideCommunity`]). They
+    /// come once, so this keeps whether the account is in the channel now.
+    outsiders: BTreeMap<(RoomId, UserId), bool>,
 }
 
 impl Followed {
@@ -412,10 +463,12 @@ impl Followed {
             community,
             space: SpaceState::default(),
             channels: BTreeMap::new(),
+            knows_channels: true,
             known: Known::Archive,
             invited_until: Timestamp::UNIX_EPOCH,
             inviting: BTreeMap::new(),
             closed: None,
+            ended_by: None,
             left: false,
             own_until: None,
             waits: false,
@@ -424,9 +477,12 @@ impl Followed {
             pins: Changes::default(),
             people: BTreeMap::new(),
             profile: OwnProfile::default(),
+            pictures: Pictures::default(),
             look: Look::default(),
             asked: Asked::default(),
+            lost: BTreeSet::new(),
             service_device: false,
+            outsiders: BTreeMap::new(),
         }
     }
 
@@ -471,8 +527,48 @@ impl Followed {
         if self.service_device {
             view.hints.push(Hint::ServiceDevice);
         }
+        view.hints.extend(self.outsiders_hint(view.role));
         view.nickname = self.profile.wanted.displayname.clone();
+        view.own_avatar = self.profile.wanted.avatar_url.clone();
         view
+    }
+
+    /// Tells of those who are in a channel that the account is in as well,
+    /// and not in the community.
+    fn outsiders_hint(&self, role: Role) -> Option<Hint> {
+        let joined = |room: &RoomId| {
+            let channel = self.channels.get(room);
+            channel.is_some_and(|channel| channel.membership == Some(Membership::Join))
+        };
+        let there = self.outsiders.iter().filter(|(_, there)| **there);
+        let outsiders: BTreeSet<&UserId> = there
+            .filter(|((room, user), _)| joined(room) && !is_in(self.space.membership_of(user)))
+            .map(|((_, user), _)| user)
+            .collect();
+        if outsiders.is_empty() {
+            return None;
+        }
+        let user_ids = if role.is_admin() {
+            outsiders.into_iter().cloned().collect()
+        } else {
+            Vec::new()
+        };
+        Some(Hint::Outsiders { user_ids })
+    }
+
+    /// Who is in `channel` by now, of those that were outsiders there;
+    /// `there` tells of an account, and says nothing of those it does not
+    /// know. Tells whether anything changed.
+    fn note_outsiders(&mut self, channel: &RoomId, there: impl Fn(&UserId) -> Option<bool>) -> bool {
+        let mut is_news = false;
+        for ((room, user), is_there) in &mut self.outsiders {
+            if room == channel
+                && let Some(now) = there(user)
+            {
+                is_news |= std::mem::replace(is_there, now) != now;
+            }
+        }
+        is_news
     }
 
     fn refuse(&mut self, unheard: Vec<Unheard>) {
@@ -534,6 +630,9 @@ struct Inner {
     /// The communities whose channels the app could not join on its own for
     /// a reason that passes.
     own_joins_put_off: BTreeMap<RoomId, PutOff>,
+    /// The rooms that the account's server had lost, and the event by which
+    /// the account was in there until it came back ([`Engine::come_back`]).
+    back_from: BTreeMap<RoomId, EventId>,
     /// Rooms the member joined that are no community's space.
     not_spaces: BTreeSet<RoomId>,
     /// When the member joined the rooms that the engine did not know then.
@@ -552,8 +651,8 @@ struct Inner {
     /// Whose messages came before the engine knew their community: one sync
     /// can bring both ([`Engine::keep_people`]).
     early: BTreeMap<RoomId, BTreeSet<UserId>>,
-    /// What changed in a call that failed after that, for the next one to
-    /// tell.
+    /// What changed in a call that failed after that, or that gives no
+    /// updates, for the next one to tell ([`Engine::tell_later`]).
     untold: Vec<Update>,
     /// The mutes that ended until then were told ([`Engine::mutes_over`]).
     mutes_told: Timestamp,
@@ -741,6 +840,11 @@ fn membership(content: &Value) -> Option<Membership> {
     serde_json::from_value(content.get("membership")?.clone()).ok()
 }
 
+/// Whether an account with this membership is in the room, or invited to it.
+fn is_in(membership: Option<Membership>) -> bool {
+    matches!(membership, Some(Membership::Join | Membership::Invite))
+}
+
 /// What sending invitations in one community needs, read under the lock.
 struct Inviting {
     /// The listed channels in approval order.
@@ -906,6 +1010,8 @@ pub struct Engine {
     /// the same invitation. A batch takes [`Self::ops`] only to note
     /// something, never the other way round.
     batches: OpLock<()>,
+    /// Whoever brings the account back into a room that its server has lost.
+    comebacks: OpLock<()>,
     /// The community that the user set out to create, one at a time.
     creation: OpLock<Option<Creation>>,
     /// Whoever writes reports into the archive.
@@ -941,6 +1047,7 @@ impl Engine {
             inner: Mutex::new(inner),
             ops: OpLock::new(()),
             batches: OpLock::new(()),
+            comebacks: OpLock::new(()),
             creation: OpLock::new(None),
             report_writes: OpLock::new(()),
             people_writes: OpLock::new(()),
@@ -989,7 +1096,7 @@ impl Engine {
             spaces.iter().filter(over).cloned().collect()
         };
         for space in &ended {
-            self.forget(space).await?;
+            self.forget(space, Vec::new()).await?;
         }
         spaces.retain(|space| !ended.contains(space));
         // Until then the member can write in no channel.
@@ -1028,6 +1135,7 @@ impl Engine {
             return Some(Vec::new());
         };
         self.take_space(&space, read, Known::Device);
+        self.check_channels(&space).await;
         // What the archive does not take now it gets with the next call, which
         // also tells what this one could not.
         let _ = self.persist(&space).await;
@@ -1067,7 +1175,7 @@ impl Engine {
         let space = community.space_id.clone();
         self.follow(community);
         self.set_own_space_membership(&space, Membership::Join);
-        let _ = self.load_from_server(&space).await;
+        let _ = self.load_entered(&space).await;
         self.persist(&space).await?;
         let mut updates = vec![Update::Changed(space.clone())];
         updates.extend(self.follow_up(&space).await?);
@@ -1107,33 +1215,48 @@ impl Engine {
         let state = self.view(space).ok_or_else(not_followed)?.state;
         let waits = matches!(state, CommunityState::Invited | CommunityState::Applied);
         match state {
-            CommunityState::Member => self.may(space, &Permission::Community(Action::Leave))?,
+            CommunityState::Member => {
+                self.may(space, &Permission::Community(Action::Leave))?;
+                // What the account leaves in a room that its server has lost,
+                // nobody else hears of, and the server does not say so. If
+                // the community's own cannot be reached, that has to do.
+                match self.come_back(space).await {
+                    Err(e) if e.kind == ErrorKind::Network => return Err(e),
+                    _ => {}
+                }
+            }
             _ if waits => {}
             _ => return Ok(Vec::new()),
         }
+        let is_out = !waits && !self.lock().joined(space, &self.me);
         for room in self.joined_channels(space) {
             // The reconciler takes the member out of a channel left in now,
             // and takes back the invitations to others, once the member is
             // out of the space.
             if self.own_channel(space, &room).await.is_ok() && self.matrix.leave(&room).await.is_ok() {
                 self.set_channel_membership(space, &room, Membership::Leave, None, None);
+                // Also when it goes no further.
+                self.lock().unsaved.insert(space.clone());
             }
         }
         let ended = match self.matrix.leave(space).await {
-            Ok(()) => false,
+            Ok(()) => is_out,
             // Nothing waits there any more: it came with a backup.
             Err(e) if waits && matches!(e.kind, ErrorKind::Forbidden | ErrorKind::NotFound) => true,
             Err(e) => return Err(e),
         };
         if self.lock().followed.get(space).is_some_and(|f| self.only_invited(f)) {
-            return self.forget(space).await;
+            return self.forget(space, Vec::new()).await;
         }
         self.set_own_space_membership(space, Membership::Leave);
-        if let Some(f) = self.lock().followed.get_mut(space) {
-            f.left = !ended;
+        {
+            let mut inner = self.lock();
+            if let Some(f) = inner.followed.get_mut(space) {
+                f.left = !ended;
+            }
+            inner.unsaved.insert(space.clone());
         }
-        self.persist(space).await?;
-        Ok(vec![Update::Changed(space.clone())])
+        self.finish(Vec::new()).await
     }
 
     /// Approves `user`'s application: invites them into the space, then into
@@ -1164,7 +1287,7 @@ impl Engine {
             return Err(not_applied());
         }
         with_retries(self.clock.as_ref(), &RetryPolicy::INVITATIONS, || {
-            self.matrix.kick(space, user, reason)
+            self.in_room(space, || self.matrix.kick(space, user, reason))
         })
         .await?;
         Ok(())
@@ -1199,7 +1322,8 @@ impl Engine {
     /// well for a member and for somebody banned.
     pub async fn invite(&self, space: &RoomId, user: &UserId, reporter: &dyn Reporter) -> Result<Sent> {
         let _turn = self.turn(reporter).await?;
-        let plan = self.inviting(space, Action::Invite, Some(user))?;
+        let mut plan = self.inviting(space, Action::Invite, Some(user))?;
+        plan.target = self.find_membership(space, user).await?;
         match plan.target {
             Some(Membership::Join) => return Err(not_invitable(ALREADY_MEMBER, "already a member")),
             Some(Membership::Ban) => return Err(not_invitable(BANNED, "banned from the community")),
@@ -1280,9 +1404,9 @@ impl Engine {
     /// Takes in one sync item: state changes of followed spaces, that the
     /// device has their members anew, the member's own memberships in their
     /// channels, invitations, the account's applications, key rule alerts,
-    /// the notice that an application ended, and that the server deleted a
-    /// room. May wait out rate limits while it accepts invitations or joins
-    /// channels.
+    /// the notice that an application ended, and that the server has a room
+    /// no more. May wait out rate limits while it accepts invitations or
+    /// joins channels.
     pub async fn handle(&self, item: &SyncItem) -> Result<Vec<Update>> {
         let _op = self.ops.lock().await;
         let updates = match item {
@@ -1300,7 +1424,9 @@ impl Engine {
             } => self.on_account_data(room_id, event_type, content).await?,
             SyncItem::Members { room_id } => self.on_members(room_id).await?,
             SyncItem::Gone { room_id } => self.on_gone(room_id).await?,
-            SyncItem::Gap { .. } | SyncItem::OwnDevices => Vec::new(),
+            SyncItem::Gap { .. } | SyncItem::OwnDevices | SyncItem::PushRules | SyncItem::PeerDevices { .. } => {
+                Vec::new()
+            }
         };
         self.finish(updates).await
     }
@@ -1314,6 +1440,8 @@ impl Engine {
     /// - joins the chat channels whose 24-hour fallback is due, without their
     ///   history;
     /// - shows the account with its nickname where it does not show so;
+    /// - comes back into a community that the account's server has lost
+    ///   ([`Engine::come_back`]);
     /// - asks what has become of a community that the account is out of while
     ///   nobody said why;
     /// - sends the reports that are due and checks those that came in;
@@ -1348,6 +1476,7 @@ impl Engine {
         updates.extend(self.unasked_servers(now));
         self.catch_up_all(now, updates).await?;
         updates.extend(self.look_over_profiles(now).await?);
+        self.bring_back(now).await?;
         updates.extend(self.explain_an_end(now).await?);
         updates.extend(self.see_to_reports(now).await?);
         self.go_on_inviting(now, updates).await
@@ -1411,7 +1540,8 @@ impl Engine {
     /// When [`Engine::tick`] has something to do next: the earliest 24-hour
     /// fallback, retry, nickname to show, question to ask, report to see to,
     /// end of a mute or of what is known of a server, or invitation to go on
-    /// with, still ahead or due. It changes with every call of the engine and
+    /// with, still ahead or due; at once when there is something that no call
+    /// could tell or store. It changes with every call of the engine and
     /// once a batch of invitations ends, during which the invitations to go on
     /// with do not count: another call of `tick` may then run beside the one
     /// that sends them.
@@ -1424,13 +1554,16 @@ impl Engine {
         } else {
             Vec::new()
         };
+        let is_behind = !(inner.untold.is_empty() && inner.unsaved.is_empty() && inner.corrected.is_empty());
         inner
             .followed
             .keys()
             .flat_map(|space| inner.own_joins(space, &self.me, now))
             .map(|(at, _)| at)
+            .chain(is_behind.then_some(now))
             .chain(inner.retry_at)
             .chain(inner.followed.values().filter_map(|f| f.look.at))
+            .chain(inner.followed.values().filter_map(|f| f.come_back_at(&self.me)))
             .chain(inner.followed.values().filter_map(|f| f.explain_at(&self.me)))
             .chain(inviting.into_iter().map(|d| d.at))
             .chain(inner.closings.values().map(|p| p.again_at))
@@ -1615,7 +1748,7 @@ impl Engine {
             });
         }
         self.set_own_space_membership(space, Membership::Join);
-        let _ = self.load_from_server(space).await;
+        let _ = self.load_entered(space).await;
         self.persist(space).await?;
         let mut updates = vec![Update::Changed(space.clone())];
         updates.extend(self.follow_up(space).await?);
@@ -1747,6 +1880,10 @@ impl Engine {
             Unknown,
         }
         let room = &event.room_id;
+        let own = event.event_type == "m.room.member" && event.state_key.as_deref() == Some(self.me.as_str());
+        if own {
+            self.found(room);
+        }
         // Several communities may list it.
         let listed = self.lock().channel_of.contains_key(room);
         if listed {
@@ -1763,21 +1900,34 @@ impl Engine {
             }
         };
         match of {
-            Of::Space => self.on_space_event(room, event).await,
+            Of::Space => {
+                let mut updates = self.on_space_event(room, event).await?;
+                let entry = StateEntry::from_event(event);
+                updates.extend(self.by_operator(room, entry.as_slice()).await?);
+                Ok(updates)
+            }
             Of::Channel(space) => self.on_channel_event(&space, event).await,
             Of::Unknown => {
-                let own = event.event_type == "m.room.member" && event.state_key.as_deref() == Some(self.me.as_str());
-                match membership(&event.content).filter(|_| own) {
-                    Some(Membership::Join) => {
+                let Some(now) = membership(&event.content).filter(|_| own) else {
+                    return Ok(Vec::new());
+                };
+                let is_in = now == Membership::Join;
+                {
+                    let mut inner = self.lock();
+                    // What the engine found out when a status listed the room
+                    // is over. It looks again if one lists it once more.
+                    inner.probed.remove(room);
+                    if is_in {
                         let at = event.origin_server_ts;
-                        self.lock().joined_at.entry(room.clone()).or_insert(at);
-                        self.discover(room).await
+                        inner.joined_at.entry(room.clone()).or_insert(at);
+                    } else {
+                        inner.joined_at.remove(room);
                     }
-                    Some(_) => {
-                        self.lock().joined_at.remove(room);
-                        Ok(Vec::new())
-                    }
-                    None => Ok(Vec::new()),
+                }
+                if is_in {
+                    self.discover(event).await
+                } else {
+                    Ok(Vec::new())
                 }
             }
         }
@@ -1787,6 +1937,7 @@ impl Engine {
         let Some(entry) = StateEntry::from_event(event) else {
             return Ok(Vec::new());
         };
+        self.check_channels(space).await;
         let own = entry.event_type == "m.room.member" && entry.state_key == self.me.as_str();
         let community_event = entry.event_type != "m.room.member";
         if own && (self.is_outdated(space, &entry) || self.is_history(space, &entry).await?) {
@@ -1794,7 +1945,7 @@ impl Engine {
             return self.follow_up(space).await;
         }
         if own && self.ends_invitation(space, &entry) {
-            return self.forget(space).await;
+            return self.forget(space, Vec::new()).await;
         }
         if own && self.only_taken_back(space, &entry) {
             self.persist(space).await?;
@@ -1811,15 +1962,21 @@ impl Engine {
             };
             let before = f.space.membership_of(&me);
             let came_back = own && f.came_back(&me, &entry);
-            f.space.apply(&entry);
+            let is_news = f.space.take_in(&entry);
             if own && entry.sender == me {
                 f.own_until = f.own_until.max(entry.ts);
+            } else if own && matches!(membership(&entry.content), Some(Membership::Leave | Membership::Ban)) {
+                f.ended_by.clone_from(&entry.event_id);
             }
             let by_service = f.space.service.as_ref() == Some(&entry.sender);
             let unheard = f
                 .changes
                 .take_in(&entry, by_service, f.space.status.as_ref(), self.clock.now());
             f.refuse(unheard);
+            if entry.event_type == pictures::AVATAR && !f.pictures.is_empty() {
+                // The account's picture shows now, or another one instead.
+                f.look.by(self.clock.now());
+            }
             if own {
                 Self::mark_closed(f, &me);
             }
@@ -1843,17 +2000,21 @@ impl Engine {
             // Of the other members the archive has those who run the
             // community, and those that this device is inviting. When one of
             // these left or was banned, there is nothing more to send them.
-            let kept = member.as_ref().is_some_and(|member| {
-                let out = matches!(f.space.membership_of(member), Some(Membership::Leave | Membership::Ban));
-                let gone = out && f.inviting.remove(member).is_some();
-                gone || f.space.role_of(member).is_admin()
-            });
+            let is_out = |member| matches!(f.space.membership_of(member), Some(Membership::Leave | Membership::Ban));
+            let gone = member.as_ref().filter(|member| is_out(member));
+            let let_go = gone.is_some_and(|member| f.inviting.remove(member).is_some());
+            let runs_it = member.as_ref().is_some_and(|member| f.space.role_of(member).is_admin());
             let joined = after == Some(Membership::Join);
             let load = f.unread(&me);
             if community_event {
                 inner.reindex(self.clock.now());
             }
-            (joined, load, kept)
+            if !(is_news || own || load || let_go) {
+                // The sync only says once more who wrote something. No change
+                // is refused with that.
+                return Ok(Vec::new());
+            }
+            (joined, load, let_go || runs_it)
         };
         if own {
             self.check_shown(space, space, &event.content, event.replaces.as_ref());
@@ -1879,14 +2040,23 @@ impl Engine {
     async fn on_members(&self, room: &RoomId) -> Result<Vec<Update>> {
         let own = |f: &Followed| f.space.membership_of(&self.me);
         if self.lock().followed.get(room).and_then(own) != Some(Membership::Join) {
+            return self.look_for_outsiders(room).await;
+        }
+        let mut news = self.members_here(room).await?;
+        if let Some(f) = self.lock().followed.get_mut(room) {
+            news.retain(|member| f.space.take_in(member));
+            if f.pictures.unconfirmed().is_some() {
+                // The event that shows it is among them.
+                f.look.by(self.clock.now());
+            }
+        }
+        if news.is_empty() {
             return Ok(Vec::new());
         }
-        let members = self.members_here(room).await?;
-        if let Some(f) = self.lock().followed.get_mut(room) {
-            members.iter().for_each(|member| f.space.apply(member));
-        }
         self.persist(room).await?;
-        Ok(vec![Update::Changed(room.clone())])
+        let mut updates = vec![Update::Changed(room.clone())];
+        updates.extend(self.by_operator(room, &news).await?);
+        Ok(updates)
     }
 
     /// Whether this event of the member's own membership is one this device
@@ -1938,6 +2108,39 @@ impl Engine {
         Ok(own.is_some_and(|own| entry.ts < until || own.assumed && entry.ts == until))
     }
 
+    /// Goes once by the rooms that this device has, where a backup says which
+    /// channels the member is in: of those that they are out of by now no sync
+    /// tells a new phone, and to one that they seem to be in the app would
+    /// accept no invitation. The sync that brings the space brings the rooms
+    /// of its channels too.
+    async fn check_channels(&self, space: &RoomId) {
+        let channels: Vec<(RoomId, Option<Membership>)> = match self.lock().followed.get(space) {
+            Some(f) if !f.knows_channels => {
+                let there = f.channels.iter().filter(|(_, state)| is_in(state.membership));
+                there.map(|(room, state)| (room.clone(), state.membership)).collect()
+            }
+            _ => return,
+        };
+        let mut unknown = Vec::new();
+        for (room, before) in channels {
+            let own = self.matrix.state(&room, "m.room.member", self.me.as_str()).await;
+            let Ok(own) = at_hand(own) else {
+                return;
+            };
+            if own.flatten().as_ref().and_then(membership) != before {
+                unknown.push(room);
+            }
+        }
+        let mut inner = self.lock();
+        let inner = &mut *inner;
+        if let Some(f) = inner.followed.get_mut(space) {
+            f.knows_channels = true;
+            f.channels
+                .extend(unknown.into_iter().map(|room| (room, UNKNOWN_CHANNEL)));
+            inner.corrected.insert(space.clone());
+        }
+    }
+
     /// Whether the account is in `room` by the last sync, which can be ahead
     /// of the item that the engine is at.
     async fn is_in_by_now(&self, room: &RoomId) -> Result<bool> {
@@ -1961,6 +2164,9 @@ impl Engine {
                 .is_some_and(|s| s.membership == Some(Membership::Join));
             if joined && (self.matrix.key_rule(room).is_none() || event.event_type == "m.room.encryption") {
                 self.ensure_key_rule(room).await;
+            }
+            if event.event_type == "m.room.member" {
+                return Ok(self.on_member_of_channel(space, event));
             }
             return Ok(self.on_pinned(space, event));
         }
@@ -1986,6 +2192,46 @@ impl Engine {
         Ok(vec![Update::Changed(space.clone())])
     }
 
+    /// Somebody else came into a channel or is out of it. Who is in the
+    /// community goes by the space; this counts for those who are only here.
+    fn on_member_of_channel(&self, space: &RoomId, event: &RoomEvent) -> Vec<Update> {
+        let there = |user: &UserId| {
+            let is_theirs = event.state_key.as_deref() == Some(user.as_str());
+            is_theirs.then(|| is_in(membership(&event.content)))
+        };
+        let mut inner = self.lock();
+        let followed = inner.followed.get_mut(space);
+        let is_news = followed.is_some_and(|f| f.note_outsiders(&event.room_id, there));
+        is_news.then(|| Update::Changed(space.clone())).into_iter().collect()
+    }
+
+    /// The device has all members of `channel` anew: some may have come or
+    /// gone without a word of it in a sync.
+    async fn look_for_outsiders(&self, channel: &RoomId) -> Result<Vec<Update>> {
+        let noted = |f: &Followed| f.outsiders.keys().any(|(room, _)| room == channel);
+        let space = {
+            let inner = self.lock();
+            let space = inner.channel_of.get(channel);
+            space
+                .filter(|space| inner.followed.get(space).is_some_and(noted))
+                .cloned()
+        };
+        let Some(space) = space else {
+            return Ok(Vec::new());
+        };
+        let members = self.members_here(channel).await?;
+        if members.is_empty() {
+            // They did not come in time.
+            return Ok(Vec::new());
+        }
+        let here = members.iter().filter(|member| is_in(membership(&member.content)));
+        let here: BTreeSet<&str> = here.map(|member| member.state_key.as_str()).collect();
+        let mut inner = self.lock();
+        let followed = inner.followed.get_mut(&space);
+        let is_news = followed.is_some_and(|f| f.note_outsiders(channel, |user| Some(here.contains(user.as_str()))));
+        Ok(is_news.then_some(Update::Changed(space)).into_iter().collect())
+    }
+
     /// Whether the member is out of a channel by `event` for good, as for the
     /// reconciler (ADR 0002): they left it themselves after they joined the
     /// space. Whoever left before, or was taken out by somebody else, is let
@@ -1997,32 +2243,6 @@ impl Engine {
         let own = inner.followed.get(space).and_then(|f| f.space.members.get(&self.me));
         let since = own.filter(|own| !own.assumed).and_then(|own| own.since);
         event.sender == self.me && since.is_some_and(|since| event.origin_server_ts >= since)
-    }
-
-    /// The account's server has deleted `room`, the space of a community or
-    /// a channel, while the member was in it as far as this device knew
-    /// ([`SpaceState::gone`]).
-    async fn on_gone(&self, room: &RoomId) -> Result<Vec<Update>> {
-        let space = {
-            let mut inner = self.lock();
-            inner.joined_at.remove(room);
-            let of = |(space, f): (&RoomId, &Followed)| f.channels.contains_key(room).then(|| space.clone());
-            let channel_of = inner.followed.iter().find_map(of);
-            if let Some(f) = inner.followed.get_mut(room) {
-                f.space.gone(&self.me);
-                f.left = false;
-                room.clone()
-            } else if let Some(space) = channel_of {
-                space
-            } else {
-                return Ok(Vec::new());
-            }
-        };
-        if space != *room {
-            self.set_channel_membership(&space, room, Membership::Leave, None, None);
-        }
-        self.persist(&space).await?;
-        Ok(vec![Update::Changed(space)])
     }
 
     async fn on_to_device(&self, event: &ToDeviceEvent) -> Result<Vec<Update>> {
@@ -2118,14 +2338,16 @@ impl Engine {
     }
 
     /// Which application of the member a notice ends: the one waiting now,
-    /// unless the event is older than it by more than the clocks may differ
-    /// (it ended an earlier one); that one after another device took it back
+    /// unless the event is older than it by more than the clocks may differ,
+    /// or a sync brought the event before it told of this one (it ended an
+    /// earlier one); that one after another device took it back
     /// for the same notice; or one whose end a sync brought already, as for
     /// an applicant of the community's own server, which it then tells more
     /// about. `None` for anything else.
     fn ending(f: &Followed, me: &UserId, closed: &ApplicationClosed) -> Option<Ending> {
         let own = f.space.members.get(me)?;
         match own.membership {
+            Membership::Knock if f.ended_by.as_ref() == Some(&closed.event_id) => None,
             Membership::Knock => own
                 .since
                 .is_none_or(|since| closed.ts.saturating_add(CLOCK_SKEW) >= since)
@@ -2238,22 +2460,29 @@ impl Engine {
             return Vec::new();
         };
         let mut updates = Vec::new();
-        if matches!(alert, KeyRuleAlert::CreatorDevice { .. })
-            && let Some(f) = inner.followed.get_mut(&space)
-            && !std::mem::replace(&mut f.service_device, true)
-        {
-            updates.push(Update::Changed(space.clone()));
+        if let Some(f) = inner.followed.get_mut(&space) {
+            let is_news = match alert {
+                KeyRuleAlert::CreatorDevice { .. } => !std::mem::replace(&mut f.service_device, true),
+                KeyRuleAlert::OutsideCommunity { user_id, .. } => {
+                    f.outsiders.insert((room.clone(), user_id.clone()), true) != Some(true)
+                }
+                KeyRuleAlert::ExtraMember { .. } | KeyRuleAlert::PeerKeyChanged { .. } => false,
+            };
+            if is_news {
+                updates.push(Update::Changed(space.clone()));
+            }
         }
         let alert = alert.clone();
         updates.push(Update::Alert { space, alert });
         updates
     }
 
-    /// The member joined `room`, which the engine does not know: follows it
-    /// if it is a community's space. The community's server is that of the
-    /// service account, which created the space, as the ID of the space
-    /// proves.
-    async fn discover(&self, room: &RoomId) -> Result<Vec<Update>> {
+    /// The member joined a room that the engine does not know, by the event
+    /// `own`: follows it if it is a community's space. The community's server
+    /// is that of the service account, which created the space, as the ID of
+    /// the space proves.
+    async fn discover(&self, own: &RoomEvent) -> Result<Vec<Update>> {
+        let room = &own.room_id;
         if self.lock().not_spaces.contains(room) {
             return Ok(Vec::new());
         }
@@ -2267,9 +2496,13 @@ impl Engine {
             None => return Ok(Vec::new()),
         }
         // Or it is out again.
-        let Some(space) = at_hand(self.space_here(room).await)?.flatten() else {
+        let Some(mut space) = at_hand(self.space_here(room).await)?.flatten() else {
             return Ok(Vec::new());
         };
+        if space.membership_of(&self.me).is_none() {
+            // It comes with the others.
+            StateEntry::from_event(own).iter().for_each(|own| space.apply(own));
+        }
         let Some(server_name) = space.service.as_ref().and_then(UserId::server_name) else {
             return Ok(Vec::new());
         };
@@ -2590,7 +2823,7 @@ impl Engine {
                     return Err(not_applied());
                 }
                 *guard(&before) = self.entry(space, user);
-                self.matrix.invite(space, user).await
+                self.in_room(space, || self.matrix.invite(space, user)).await
             };
             batch.send(Step::Space, invite).await?;
             let before = guard(&before).take();
@@ -2697,14 +2930,20 @@ impl Engine {
         just_invited: Option<JustInvited>,
     ) -> Result<Result<()>> {
         let _op = self.ops.lock().await;
+        let there = match just_invited.is_none() {
+            true => match self.find_membership(space, user).await {
+                Ok(there) => there,
+                Err(error) => return Ok(Err(error)),
+            },
+            false => self.membership_in(space, user),
+        };
         {
             let mut inner = self.lock();
             let Some(f) = inner.followed.get_mut(space) else {
                 return Ok(Err(gone()));
             };
             let is = f.space.members.get(user);
-            let in_space = is.is_some_and(|m| matches!(m.membership, Membership::Join | Membership::Invite));
-            if !in_space && just_invited.is_none_or(|j| j.before.as_ref() != is) {
+            if !is_in(there) && just_invited.is_none_or(|j| j.before.as_ref() != is) {
                 return Ok(Err(gone()));
             }
             let invitee = Invitee {
@@ -2714,6 +2953,7 @@ impl Engine {
             };
             f.inviting.insert(user.clone(), invitee);
         }
+        self.tell_later(Update::Changed(space.clone()));
         self.persist(space).await?;
         Ok(Ok(()))
     }
@@ -2764,6 +3004,7 @@ impl Engine {
                     })
             };
             if noted {
+                self.tell_later(Update::Changed(space.clone()));
                 self.persist(space).await?;
             }
             return Ok(());
@@ -2843,6 +3084,7 @@ impl Engine {
                 .collect()
         };
         for space in &expired {
+            self.tell_later(Update::Changed(space.clone()));
             self.persist(space).await?;
         }
         Ok(())
@@ -2925,14 +3167,13 @@ impl Engine {
                     return Err(UsirError::not_found("the room is another kind of channel"));
                 }
                 if !share {
-                    return self.matrix.invite(&room, user).await;
+                    return self.in_room(&room, || self.matrix.invite(&room, user)).await;
                 }
                 self.ensure_key_rule(&room).await;
                 let invite = async || {
-                    let signed_by = signed_by()?;
-                    self.matrix
-                        .invite_with_history(&room, user, since, Some(&signed_by))
-                        .await
+                    let signed_by = Some(signed_by()?);
+                    let invite = || self.matrix.invite_with_history(&room, user, since, signed_by.as_ref());
+                    self.in_room(&room, invite).await
                 };
                 let other_keys = |e: &UsirError| e.code == PEER_KEY_CHANGED;
                 let mut invited = invite().await;
@@ -2973,17 +3214,46 @@ impl Engine {
         }
     }
 
+    /// Reads the space that the account has just come into, from the server
+    /// or from what the next sync brings of it. Where that server has nobody
+    /// else in the community, it gives the whole state only once the others
+    /// have given it all members, which takes it a while for thousands of
+    /// them. What the community is a sync brings long before that.
+    async fn load_entered(&self, space: &RoomId) -> Result<()> {
+        let brought = async {
+            loop {
+                self.clock.sleep(LOOK_AGAIN).await;
+                if let Ok(Some(read)) = self.space_here(space).await {
+                    return read;
+                }
+            }
+        };
+        match select(self.matrix.room_state(space), pin!(brought)).await {
+            Either::Left((answer, _)) => self.take_answer(space, answer).await,
+            Either::Right((read, _)) => {
+                self.take_space(space, read, Known::Device);
+                Ok(())
+            }
+        }
+    }
+
     /// Reads the whole space from the server, which knows already what the
     /// next sync will bring, such as that the account has just joined. One
     /// that has not been read since the start and cannot be now is read with
     /// its next event, or in a minute.
     async fn load_from_server(&self, space: &RoomId) -> Result<()> {
-        match self.matrix.room_state(space).await {
+        let answer = self.matrix.room_state(space).await;
+        self.take_answer(space, answer).await
+    }
+
+    /// Takes in what the server answered when asked for the whole state of
+    /// `space`.
+    async fn take_answer(&self, space: &RoomId, answer: Result<Vec<RoomEvent>>) -> Result<()> {
+        match answer {
             Ok(state) => {
                 let mut read = read_space(space, &state);
                 // Whoever gets the room keys shows, also when the server does
                 // not name them here.
-                let is_in = |membership| matches!(membership, Some(Membership::Join | Membership::Invite));
                 for member in self.members_here(space).await.unwrap_or_default() {
                     let user = UserId::new(member.state_key.as_str());
                     if is_in(membership(&member.content)) && !is_in(read.membership_of(&user)) {
@@ -3031,42 +3301,38 @@ impl Engine {
         let Some(f) = inner.followed.get_mut(space) else {
             return;
         };
+        if membership == Membership::Join {
+            f.lost.clear();
+        }
         let before = f.space.membership_of(&me);
-        if before == Some(membership) {
+        if before == Some(membership) && !f.space.is_unexplained(&me) {
             return;
         }
         // Only a community that asks for approval can be applied to.
         f.space.seen_encrypted |= membership == Membership::Knock;
         f.own_until = f.own_until(&me);
-        let member = f.space.members.entry(me.clone()).or_insert_with(|| SpaceMember {
+        let old = f.space.members.remove(&me);
+        let (display_name, avatar) = old.map_or((None, None), |old| (old.display_name, old.avatar));
+        let member = SpaceMember {
             membership,
-            display_name: None,
-            avatar: None,
+            display_name,
+            avatar,
             sender: me.clone(),
             sender_name: None,
             cause: None,
             since: Some(now),
             assumed: true,
             reason: None,
-            previous: None,
+            previous: before,
+            before_ban: None,
             undone: None,
             gone: false,
             unexplained: false,
-        });
+        };
+        f.space.members.insert(me, member);
         if membership != Membership::Invite {
             inner.invitations.remove(space);
         }
-        member.previous = before;
-        member.membership = membership;
-        member.sender = me;
-        member.sender_name = None;
-        member.cause = None;
-        member.since = Some(now);
-        member.assumed = true;
-        member.reason = None;
-        member.undone = None;
-        member.gone = false;
-        member.unexplained = false;
         if membership == Membership::Join {
             inner.own_joins_put_off.remove(space);
             Self::new_membership_period(f, &mut inner.gave_up, now);
@@ -3080,9 +3346,7 @@ impl Engine {
     /// invitation came with. How the account wants to show is read again.
     fn new_membership_period(f: &mut Followed, gave_up: &mut BTreeSet<RoomId>, now: Timestamp) {
         f.space.enter();
-        let mut channels = f.channels.values();
-        let stayed = channels.any(|state| state.membership == Some(Membership::Join));
-        f.profile.joined_again(stayed);
+        f.profile.joined_again();
         f.await_invitations(now);
         gave_up.retain(|room| !f.space.lists(room));
         for state in f.channels.values_mut() {
@@ -3166,6 +3430,15 @@ impl Engine {
         if let Some(f) = inner.followed.get_mut(space) {
             f.channels.insert(room.clone(), UNKNOWN_CHANNEL);
             f.await_invitations(now);
+        }
+    }
+
+    /// Keeps an update for the next call that gives any: this one may fail,
+    /// or has none to give.
+    fn tell_later(&self, update: Update) {
+        let mut inner = self.lock();
+        if !inner.untold.contains(&update) {
+            inner.untold.push(update);
         }
     }
 

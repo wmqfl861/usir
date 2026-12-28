@@ -4,7 +4,9 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core_api/generated/api/app.dart';
 import '../../core_api/generated/api/auth.dart';
+import '../../core_api/session.dart';
 import '../../design/design.dart';
+import '../../shell/all_sent.dart';
 import '../../shell/core_values.dart';
 import '../../shell/navigation.dart';
 import '../../shell/user_action.dart';
@@ -65,7 +67,8 @@ class _NewPhonePageState extends State<NewPhonePage> {
       stream: (core) => core.sessionState(),
       builder: (context, session) => switch ((session, state.login)) {
         // The other phone has made it.
-        (SessionState(phase: SessionPhase.readOnly), _) => const ReadOnlyPage(),
+        (SessionState(phase: SessionPhase.readOnly, isLoggedIn: false), _) =>
+          const ReadOnlyPage(),
         (SessionState(:final newPhone?), final login?)
             when newPhone.deviceId != _stopped =>
           ListenableBuilder(
@@ -73,7 +76,7 @@ class _NewPhonePageState extends State<NewPhonePage> {
             builder: (context, _) =>
                 _logsIn(context, newPhone, login, state.guard),
           ),
-        (SessionState(phase: SessionPhase.signedIn), final login?) => _isOver(
+        (SessionState(isLoggedIn: true), final login?) => _isOver(
           context,
           login,
         ),
@@ -96,6 +99,7 @@ class _NewPhonePageState extends State<NewPhonePage> {
     LoginGuard? guard,
   ) {
     final texts = SecurityLocalizations.of(context);
+    final movingTexts = MovingLocalizations.of(context);
     final hasCodes =
         login is LoginIdentity_Email || login is LoginIdentity_Phone;
     // Until the server has said so, it has none: that only changes words.
@@ -135,22 +139,31 @@ class _NewPhonePageState extends State<NewPhonePage> {
             ),
           ],
         ),
-        NoticeCard(
-          title: texts.securityNewPhoneYou,
-          text: texts.securityNewPhoneYouText,
-          actions: [
-            UsirButton(
-              key: const Key('newPhone.send'),
-              label: MovingLocalizations.of(context).movingSend,
-              rank: ButtonRank.plain,
-              expand: false,
-              onPressed: isBusy
-                  ? null
-                  : () =>
-                        openPage<void>(context, const SendPage(), modal: true),
-            ),
-          ],
-        ),
+        if (AllSent.of(context))
+          NoticeCard(
+            title: movingTexts.movingAllSent,
+            text: movingTexts.movingAllSentText(movingTexts.movingStart),
+          )
+        else
+          NoticeCard(
+            title: texts.securityNewPhoneYou,
+            text: texts.securityNewPhoneYouText,
+            actions: [
+              UsirButton(
+                key: const Key('newPhone.send'),
+                label: movingTexts.movingSend,
+                rank: ButtonRank.plain,
+                expand: false,
+                onPressed: isBusy
+                    ? null
+                    : () => openPage<void>(
+                        context,
+                        const SendPage(),
+                        modal: true,
+                      ),
+              ),
+            ],
+          ),
         NoticeCard(
           tone: Tone.danger,
           title: texts.securityNewPhoneNotYou,

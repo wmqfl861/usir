@@ -21,6 +21,7 @@ from synapse.types import RoomStreamToken, create_requester
 from synapse.types.state import StateFilter as SynapseStateFilter
 
 from usir_synapse.common.deletion import delete_room
+from usir_synapse.community.plan import MEMBER, REDACTION
 
 logger = logging.getLogger(__name__)
 
@@ -150,6 +151,18 @@ class Rooms(Protocol):
         content: Mapping[str, Any],
     ) -> str:
         """``action``: join, invite, leave, kick, ban or unban. Returns the event ID."""
+
+    async def redact(self, sender: str, room_id: str, event_id: str) -> None:
+        """Have every server in the room forget what an event said."""
+
+    async def read_next_again(self, room_id: str, event_id: str) -> None:
+        """An event was redacted. If it changed a member, Synapse still has what it said in
+        memory, with the event that replaced it (``prev_content``): have it read that one
+        from the database."""
+
+    async def forget_knocks(self, room_id: str, user_id: str) -> None:
+        """Erase what a user of this server said with earlier knocks on a room that this
+        server was not in: from the database of this server, at once."""
 
     async def create_room(self, creator: str, config: Mapping[str, Any]) -> str: ...
 
@@ -314,6 +327,46 @@ class ModuleRooms:
             raise _failed(action, e) from e
         return str(event_id)
 
+    async def redact(self, sender: str, room_id: str, event_id: str) -> None:
+        event = {"type": REDACTION, "room_id": room_id, "sender": sender}
+        try:
+            await self._api.create_and_send_event_into_room(
+                {**event, "content": {"redacts": event_id}}
+            )
+        except Exception as e:
+            raise _failed("redact", e) from e
+
+    async def read_next_again(self, room_id: str, event_id: str) -> None:
+        store = self._hs.get_datastores().main
+        redacted = await store.get_event(event_id, allow_none=True)
+        if redacted is None or redacted.type != MEMBER:
+            return
+        key = (MEMBER, redacted.state_key)
+        states = self._hs.get_storage_controllers().state
+        ids = await states.get_current_state_ids(room_id, SynapseStateFilter.from_types([key]))
+        later = ids.get(key)
+        for _ in range(MAX_NAMES):
+            event = await store.get_event(later, allow_none=True) if later is not None else None
+            if event is None:
+                return
+            replaced = event.unsigned.get("replaces_state")
+            if replaced == event_id:
+                store._invalidate_local_get_event_cache(later)
+                return
+            later = replaced
+
+    async def forget_knocks(self, room_id: str, user_id: str) -> None:
+        store = self._hs.get_datastores().main
+        ids = await store.get_membership_event_ids_for_user(user_id, room_id)
+        _, now = await store.get_local_current_membership_for_user_in_room(user_id, room_id)
+        for event in (await store.get_events(ids - {now})).values():
+            if (
+                event.membership == "knock"
+                and event.content.get("reason")
+                and event.internal_metadata.is_outlier()
+            ):
+                await store.expire_event(event.event_id)
+
     async def create_room(self, creator: str, config: Mapping[str, Any]) -> str:
         try:
             room_id, _ = await self._api.create_room(creator, dict(config), ratelimit=False)
@@ -351,7 +404,7 @@ class ModuleRooms:
 
     async def members(self, room_id: str, *, without: frozenset[str]) -> dict[str, StateEvent]:
         ids = await self._hs.get_storage_controllers().state.get_current_state_ids(
-            room_id, SynapseStateFilter.from_types([("m.room.member", None)])
+            room_id, SynapseStateFilter.from_types([(MEMBER, None)])
         )
         wanted = [event_id for (_, user), event_id in ids.items() if user not in without]
         events = await self._hs.get_datastores().main.get_events(wanted)

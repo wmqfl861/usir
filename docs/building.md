@@ -6,7 +6,7 @@
 
 ## 编哪一种
 
-安卓有两种，差在编译时写不写 `--dart-define=USIR_WEBSITE=true`。写了的是官网版，App 自己去官网看有没有新版本；不写的是应用商店版，由应用商店更新，App 里没有这段代码。自己用的编官网版。iPhone 只有一种。
+安卓有两种，差在编译时写不写 `--dart-define=USIR_WEBSITE=true`。写了的是官网版，App 自己去官网看有没有新版本；不写的是应用商店版，由应用商店更新，App 里没有这段代码。官网版里没有闭源的代码；商店版里有谷歌的登录窗口，一共 10 个组件，列在 `app/licenses/gradle.yaml` 的 `closed` 里。自己用的编官网版。iPhone 只有一种。
 
 ## 安卓
 
@@ -50,7 +50,7 @@ export PATH="$HOME/.local/bin:$PATH" ANDROID_HOME="$HOME/Android/Sdk"
 android --no-metrics sdk install platform-tools platforms/android-36 build-tools/36.0.0 ndk/27.3.13750724
 ```
 
-编译。第一次要下载三方库、编译整个核心库，4 核的电脑上约 15 分钟。中间有几条警告，说有的插件要更新的 NDK、有的还没有换成新的 Kotlin 设置，不用理。
+编译。第一次要下载三方库、编译整个核心库，4 核的电脑上约 15 分钟。
 
 ```sh
 cd app
@@ -86,7 +86,7 @@ keytool -genkeypair -keystore ~/my-app.p12 -storetype PKCS12 -alias my-app -keya
 
 ## iPhone
 
-苹果只让在苹果电脑上编：Apple 芯片的 Mac，Xcode 16.4 或更新的，[CocoaPods](https://cocoapods.org)（`brew install cocoapods`）。Xcode 装好以后先打开一次，同意它的许可。取源码、装 Rust、装 Flutter 都和“安卓”一节的一样，那三段命令在 Mac 上也能用。
+苹果只让在苹果电脑上编：Apple 芯片的 Mac，Xcode 26 或更新的（流水线用的就是它，App Store 也[只收用它编的](https://developer.apple.com/news/upcoming-requirements?id=07242025a)）。Xcode 装好以后先打开一次，同意它的许可。取源码、装 Rust、装 Flutter 都和“安卓”一节的一样，那三段命令在 Mac 上也能用。
 
 先在模拟器上看看。打开一个模拟器（`open -a Simulator`），然后在源码的目录里：
 
@@ -100,7 +100,7 @@ flutter run
 
 1. 苹果那里一个包名只归一个账号，所以先换掉 `app_id`，见“改成自己的 App”。
 2. 用 Xcode 打开 `app/ios/Runner.xcworkspace`，在 Xcode 的设置里登录苹果账号；再选中左边的 Runner，在 Runner 和 NotificationService 两个 target 的“Signing & Capabilities”里都选上自己的 Team。
-3. 没有付费的开发者账号也行，但是苹果不让这样的账号用推送和网站的链接：从 `app/ios/Runner/Runner.entitlements` 里删掉 `aps-environment` 和 `com.apple.developer.associated-domains` 这两项；Xcode 说别的哪一项不支持，也删掉。这样装的 App [七天以后就打不开了](https://developer.apple.com/support/compare-memberships/)，要重新编一次。
+3. 没有付费的开发者账号也行，但是苹果不让这样的账号用推送、网站的链接和[苹果的登录窗口](https://developer.apple.com/forums/thread/766107)：从 `app/ios/Runner/Runner.entitlements` 里删掉 `aps-environment`、`com.apple.developer.associated-domains` 和 `com.apple.developer.applesignin` 这三项；Xcode 说别的哪一项不支持，也删掉。这样装的 App [七天以后就打不开了](https://developer.apple.com/support/compare-memberships/)，要重新编一次。
 4. 手机连上电脑，按提示打开它的“开发者模式”，在 `app` 里运行 `flutter run --release`。
 
 ## 改成自己的 App
@@ -142,6 +142,6 @@ App 的许可证是 AGPL-3.0：把改过的 App 给了别人，也要让他们�
 | iPhone 的消息提醒 | | 要付费的开发者账号和自己的推送网关；没有的话，打开 App 才看得到新消息 |
 | 从官网更新（安卓的官网版） | 看得到新版本，但是签名不同，手机不让装；自己重新编 | 一样，除非换成了自己的官网 |
 | 点官网的链接 | 先打开网页，再从网页打开 App | 一样 |
-| 用 Google 或 Apple 账号登录 | 走网页，一样能登录 | iPhone 上走网页，一样能登录；安卓上不行，官网的网页只把结果交给官方的包名，要有自己的官网 |
+| 用 Google 或 Apple 账号登录 | 走网页，一样能登录。商店版里谷歌的窗口不认得别的签名，也改走网页 | iPhone 上走网页，一样能登录。用 Apple 账号的要先从 `Runner.entitlements` 里删掉 `com.apple.developer.applesignin`：苹果的窗口给出的令牌写着自己的包名，官方的服务器不认；自己的服务器把包名写进 `--apple-client-ids` 就认，不用删。安卓上不行，官网的网页只把结果交给官方的包名，要有自己的官网 |
 
 官方的安装包是不是从这份源码编出来的，首版还不能逐字节核对。

@@ -40,8 +40,6 @@ void main() {
   // As in the app itself: it draws again when the system asks for it, as
   // Android 8 does after the app has been away.
   binding.framePolicy = LiveTestWidgetsFlutterBindingFramePolicy.fullyLive;
-  // What never happens fails the test.
-  binding.defaultTestTimeout = const Timeout(Duration(minutes: 5));
 
   final system = PhoneServices();
   final links = StreamIterator(system.openedLinks);
@@ -83,14 +81,26 @@ void main() {
     expect(await system.openInBrowser('intent://example.org'), isFalse);
     expect(await system.openInBrowser('https://example.org/'), isTrue);
     await user('see-browser');
-    expect(
-      await system.openLoginPage('https://example.org/'),
-      LoginPage.opened,
-    );
-    // The answer closes the page.
+    final login = system.openLoginPage('https://example.org/');
+    // The script's link closes the page. A browser with Auth Tab tells only
+    // then that there is no answer.
     await user('log-in');
+    expect(await login, isNot(LoginPage.noBrowser));
     expect(await system.openAppSettings(), isTrue);
     await user('see-settings');
+  });
+
+  phoneTest('a browser that hands the answer of a login over', (tester) async {
+    await user('change-browser');
+    Future<LoginPage> open(String page) =>
+        system.openLoginPage('https://login.example/$page');
+    expect(await open('closed'), LoginPage.closed);
+    expect(await open('done'), LoginPage.opened);
+    expect(await nextLink(), 'https://usir.example/oidc#state=auth-tab');
+    // When it cannot tell that the website is this app's, a tab is the way.
+    expect(await open('not-ours'), LoginPage.opened);
+    expect(await nextLink(), 'usir://oidc#state=tab');
+    await user('change-browser-back');
   });
 
   phoneTest('what screenshots and recent apps show', (tester) async {
@@ -241,6 +251,8 @@ void main() {
   });
 
   phoneTest('a code in front of the camera', (tester) async {
+    // An emulator's camera can stay dark. That is no reason to wait as long as a test may take.
+    const limit = Duration(minutes: 1);
     final camera = system.openCamera();
     var seen = Completer<String>();
     final codes = camera.codes.listen((text) {
@@ -254,13 +266,13 @@ void main() {
     );
     expect(camera.state.value, CameraState.starting);
     await user('allow-camera');
-    expect(await seen.future, 'usir://u#code');
+    expect(await seen.future.timeout(limit), 'usir://u#code');
     expect(camera.state.value, CameraState.running);
 
     // Others can use the camera while the app is away.
     await user('leave-camera');
     seen = Completer();
-    expect(await seen.future, 'usir://u#code');
+    expect(await seen.future.timeout(limit), 'usir://u#code');
 
     camera.close();
     await codes.cancel();
@@ -278,9 +290,11 @@ void main() {
     await recordAndPlay(system);
 
     final path = await system.newFile();
-    await recordUntil(system, path, () => user('leave-app'));
+    // A slow machine takes its time to leave the app and to come back.
+    final length = await recordUntil(system, path, () => user('leave-app'));
     final player = system.openVoice(File(path).readAsBytesSync());
-    await until(player.state, (state) => state == VoicePlayerState.ended);
+    bool isOver(VoicePlayerState state) => state == VoicePlayerState.ended;
+    await until(player.state, isOver, longer: length);
     await recordUntil(system, path, () => user('take-a-call'));
     await expectLater(
       system.recordVoice(to: path),
@@ -291,15 +305,35 @@ void main() {
     await wait(1000);
     expect(player.state.value, isNot(VoicePlayerState.playing));
     await user('end-the-call');
-    player.play();
-    await until(player.state, (state) => state == VoicePlayerState.playing);
+    // Android may keep the sound for a moment after the call. A user would
+    // press once more, too.
+    for (var i = 0; i < 20; i++) {
+      player.play();
+      await wait(1000);
+      if (player.state.value == VoicePlayerState.playing) break;
+    }
+    expect(player.state.value, VoicePlayerState.playing);
     player.close();
   });
 
   phoneTest('the clipboard', (tester) async {
+    Future<String?> clipboard() async =>
+        (await Clipboard.getData(Clipboard.kTextPlain))?.text;
     await system.copySecret('12 words');
-    final data = await Clipboard.getData(Clipboard.kTextPlain);
-    expect(data?.text, '12 words');
+    expect(await clipboard(), '12 words');
+
+    // The user has been to their password manager. An app may look at the
+    // clipboard only once its window has the keyboard again.
+    await user('leave-app');
+    await wait(1000);
+    expect(await clipboard(), anyOf(isNull, isEmpty));
+
+    // What they have copied since is not to go.
+    await system.copySecret('12 words');
+    await Clipboard.setData(const ClipboardData(text: 'their own'));
+    await user('leave-app');
+    await wait(1000);
+    expect(await clipboard(), 'their own');
   });
 
   phoneTest('pushes', (tester) async {
@@ -325,8 +359,13 @@ void main() {
     core.pushApi.onScreen.add('!seen:usir.test');
     await user('push-seen');
     expect(core.pushApi.signals, [('!seen:usir.test', r'$1')]);
+    core.pushApi.unreadRooms.add('!other:usir.test');
+    core.pushApi.unread.value = 1;
     await user('push-other');
     expect(core.pushApi.signals.last, ('!other:usir.test', r'$2'));
+    core.pushApi.unreadRooms.clear();
+    core.pushApi.unread.value = 0;
+    await user('see-no-notice');
 
     // Nothing of what comes behind the app's back goes through Dart.
     await user('push-behind-and-tap');

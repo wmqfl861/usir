@@ -76,8 +76,9 @@ for package in "$@"; do
   out="$signed/$name"
   case "$name" in
     *.apk)
-      # The debug key's signature goes. The libraries have to stay where a
-      # phone with pages of 16 KB can use them out of the package.
+      # The debug key's signature goes. What is not compressed has to stay
+      # where a phone can use it out of the package, also one with pages of
+      # 16 KB.
       "$tools/apksigner" sign --ks "$work/ANDROID_APP_KEY" --ks-pass env:ANDROID_APP_KEY_PASSWORD --ks-key-alias usir \
         --v4-signing-enabled false --out "$out" "$package"
       "$tools/zipalign" -c -P 16 4 "$out" || fail "$name is not aligned"

@@ -19,6 +19,12 @@
                           where the website is on this server: its name
     USIR_CHECK_ADMIN_FROM where the back end is for some addresses only: those addresses
                           and ranges, separated by spaces
+    USIR_CHECK_BACKUP_DAILY, USIR_CHECK_BACKUP_TIMER, USIR_CHECK_BACKUP_RESULT
+                          where a backup is made every day: at what time, whether its timer
+                          runs, and how the last one ended, both as systemd puts it
+    USIR_CHECK_COPY_TO, USIR_CHECK_COPY_WORKS, USIR_CHECK_COPY_SAYS
+                          where the backups are stored in the cloud too: the host, "yes" when
+                          it took something just now, and what bin/backup said about it
     USIR_CHECK_REFUSALS   what the ingress proxy last logged about certificates it did not
                           get, one JSON object a line
 
@@ -28,18 +34,25 @@ name for SNI and the certificate check) or to the relay on USIR_CHECK_RELAY_IP (
 host only through its own addresses. It prints one line per check and exits 1 if any
 failed. It prints no secret.
 
-What the server was set up to use elsewhere (Google, Apple, a community directory:
-install.sh) is asked once, the way the module does it. No answer is a note, not a
-failure: this server is not at fault, and what needs the other one works again when it
-is back. The project is asked for its newest release, unless the server is not to look
-for one; an older one here is a note as well, for an operator may be installing it on
-purpose.
+What the server was set up to use elsewhere (Google, Apple, a community directory, a mail
+server: install.sh) is asked once, the way the module does it. The mail server only has to
+let this server log in; nothing is sent. No answer is a note, not a failure: this server is
+not at fault, and what needs the other one works again when it is back. A wrong password for
+the mail server is a note too: install.sh takes a failed check for a failed upgrade, and
+would tell the operator to go back to the version before. The project is asked for its newest
+release, unless the server is not to look for one; an older one here is a note as well, for
+an operator may be installing it on purpose.
 
 The push gateway of the official server (ADR 0012) is asked with notifications that make
 it send nothing. Whether Apple and Google take its keys shows only on a real phone. The
 community directory there (ADR 0024) must take what this server's backend signs, and only
 that, and must find this server's listings. The website there (ADR 0025) must answer at
 the addresses that the app registers, and be about this server.
+
+Room on the disk and the days of the certificates are judged as the backend's overview
+judges them, and so are the letters to the operator (usir_synapse/governance/condition.py).
+What needs somebody there is a note: the server works today. So is a daily backup that has
+stopped or failed, and cloud storage that does not take the backups.
 
 Services meant for this host alone (Caddy's health check, PostgreSQL, Synapse, the
 relay's statistics and command line, the push gateway, the directory) must answer on
@@ -111,6 +124,12 @@ DIRECTORY_PROBLEM = os.environ.get("USIR_CHECK_DIRECTORY_PROBLEM", "")
 DIRECTORY_PORT = 8090
 SITE_DOMAIN = os.environ.get("USIR_CHECK_SITE_DOMAIN", "")
 ADMIN_FROM = os.environ.get("USIR_CHECK_ADMIN_FROM", "").split()
+BACKUP_DAILY = os.environ.get("USIR_CHECK_BACKUP_DAILY", "")
+BACKUP_TIMER = os.environ.get("USIR_CHECK_BACKUP_TIMER", "")
+BACKUP_RESULT = os.environ.get("USIR_CHECK_BACKUP_RESULT", "")
+COPY_TO = os.environ.get("USIR_CHECK_COPY_TO", "")
+COPY_WORKS = os.environ.get("USIR_CHECK_COPY_WORKS", "") == "yes"
+COPY_SAYS = os.environ.get("USIR_CHECK_COPY_SAYS", "")
 #: This host has it too, but the ingress proxy lets only 127.0.0.1 in as "this host".
 STRANGER = "127.0.0.2"
 
@@ -417,6 +436,26 @@ def outside_checks(settings: dict[str, Any]) -> None:
             mention(f"现在连不上{what}（{problem}）：{effect}")
 
 
+def mail_check(settings: dict[str, Any]) -> None:
+    """Whether codes can go out by email, as far as that shows without sending one."""
+    from usir_synapse.auth.mail import DeliveryFailedError, SmtpClient, parse_email_config
+    from usir_synapse.common.deliveries import LOGIN
+
+    if "email" not in settings["auth"]:
+        return
+    config = parse_email_config(settings["auth"]["email"])
+    try:
+        SmtpClient(config, DOMAIN).log_in()
+    except DeliveryFailedError as e:
+        if e.step == LOGIN:
+            problem = f"邮件服务器不让这台服务器登录（{e.detail}），多半是用户名或者密码不对"
+        else:
+            problem = f"现在连不上邮件服务器（{e.detail}）"
+        mention(f"{problem}：验证码的邮件发不出去，README.md 的“验证码发不出去”写着怎么办")
+    else:
+        report(True, "连得上邮件服务器" if config.username is None else "邮件服务器让它登录")
+
+
 def release_check(settings: dict[str, Any]) -> None:
     """Whether there is a newer version (auth.updates, docs/adr/0019-newer-versions.md)."""
     from usir_synapse.auth.updates import installed_release, latest_from, trusted_release_keys
@@ -438,6 +477,78 @@ def release_check(settings: dict[str, Any]) -> None:
     what = "有安全更新" if latest.security > own.release else "有新版本"
     newest = f"第 {latest.release} 版（{latest.date}）"
     mention(f"{what}：{newest}，这台是{here}。升级：sudo usir-admin upgrade")
+
+
+# ---- the backups, the disk and the certificates ----------------------------------------
+
+
+def backup_check() -> None:
+    """The daily backup (install.sh --backup-daily), as selfcheck.sh found it on this host."""
+    if not BACKUP_DAILY:
+        return
+    if BACKUP_TIMER != "active":
+        mention(f"每天 {BACKUP_DAILY} 的自动备份停着")
+        note("让它接着做：sudo systemctl enable --now usir-backup.timer")
+    elif BACKUP_RESULT != "success":  # what it also is before the first one
+        mention(f"每天 {BACKUP_DAILY} 自动备份，上一次没有做成")
+        note("看为什么：sudo journalctl -u usir-backup -n 20")
+    else:
+        report(True, f"每天 {BACKUP_DAILY} 自动备份")
+
+
+def copy_check() -> None:
+    """The cloud storage for the backups (install.sh --backup-copy-url), which bin/backup has
+    just tried."""
+    if COPY_TO and COPY_WORKS:
+        report(True, f"备份再存一份到 {COPY_TO}：{COPY_SAYS}")
+    elif COPY_TO:
+        mention(f"备份现在存不到 {COPY_TO} 去")
+        for line in filter(None, (COPY_SAYS or "没有等到回答").splitlines()):
+            note(line)
+        note("改好以后，在安装目录里运行 sudo bin/backup --copy-check 再试一次")
+
+
+#: Synapse's files, the uploads among them (compose.yaml).
+DATA = "/data"
+
+
+def condition_checks() -> None:
+    from usir_synapse.governance import condition
+
+    disk = condition.read_disk(("/", DATA))
+    if disk is None:
+        mention("看不出磁盘还剩多少")
+    else:
+        room = f"磁盘还剩 {condition.size(disk.free)}，一共 {condition.size(disk.total)}"
+        if disk.left(condition.LOW) < 1:
+            mention(f"{room}。满了以后数据库会停下来，README.md 的“磁盘、备份和证书”写着怎么办")
+        else:
+            report(True, room)
+    domains = [name for name in (DOMAIN, PUSH_DOMAIN, DIRECTORY_DOMAIN, SITE_DOMAIN) if name]
+    now = int(time.time() * 1000)
+    late = {}
+    # One that is not there is a failed check already.
+    for name, certificate in condition.read_certificates(list(dict.fromkeys(domains))).items():
+        expires = f"{name} 的证书 {condition.day_of(certificate.expires_ts)}（UTC）到期"
+        if certificate.late(now):
+            late[name] = expires
+        else:
+            report(True, f"{expires}，到期以前会自己续")
+    for name, expires in late.items():
+        mention(f"{expires}，早就该续了，还没有续上")
+        refused = refusal(name)
+        if refused is None:
+            note("入口代理的日志里没有写为什么。在安装目录里运行 docker compose logs ingress 看全部的")
+        else:
+            note(f"Let's Encrypt 没有签发：{refused[0]}")
+            note(refused[1])
+    if late:
+        # Caddy waits longer after every refusal, up to six hours, and what it logged of the
+        # last one is said here until then. It begins anew when it starts.
+        note(
+            "改好以后在安装目录里运行 docker compose restart ingress，入口代理马上再申请一次，"
+            "过一分钟再运行自检。不运行的话，最久要等六小时"
+        )
 
 
 # ---- the push gateway -----------------------------------------------------------------
@@ -1273,6 +1384,7 @@ def main(argv: list[str]) -> int:
         except (OSError, http.client.HTTPException) as e:
             report(False, f"对官网的请求出错：{type(e).__name__}: {e}")
     outside_checks(settings)
+    mail_check(settings)
     release_check(settings)
     relay_checks()
     traffic_check()
@@ -1286,6 +1398,9 @@ def main(argv: list[str]) -> int:
         log_checks((raw.decode("utf-8", "replace") for raw in sys.stdin.buffer), own)
     else:
         report(False, "没有拿到各容器的日志：请用 selfcheck.sh 运行")
+    backup_check()
+    copy_check()
+    condition_checks()
     if failures:
         # Again at the end: the list is long.
         print(f"{len(failures)} 项没通过：", flush=True)

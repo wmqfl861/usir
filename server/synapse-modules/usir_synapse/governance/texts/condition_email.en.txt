@@ -1,0 +1,123 @@
+[subject]
+Your U社 server needs you: ${about}
+
+[subject_more]
+${about}, ${more}
+
+[subject_disk_full]
+its disk is almost full
+
+[subject_disk_low]
+its disk is filling up
+
+[subject_sms_failing]
+no codes go out by SMS
+
+[subject_sms_spent]
+the codes by SMS are used up
+
+[subject_certificate_late]
+its certificate has not been renewed
+
+[subject_backup_late]
+no backup for days
+
+[subject_copy_late]
+no backup went to the cloud storage for days
+
+[disk_full]
+The disk of ${server_name} has only ${free} left of ${total} and is almost full. Once it is full, the database stops and nobody can use the server any more. Please deal with it today.
+
+[disk_low]
+The disk of ${server_name} has only ${free} left of ${total}. Once it is full, the database stops and nobody can use the server any more. Please deal with it before that.
+
+[disk_help]
+To see what takes up the space, run this on the server:
+
+sudo du -xh --max-depth=2 /opt/usir | sort -h | tail
+
+The backups are in backups: once they are copied to another machine, you can delete the old ones. The files that users uploaded are in data/synapse, and the messages in data/postgres. If these are what takes up the space, give the server a larger disk; in the web console, you can also lower the storage quotas and shorten how long things are kept.
+
+[sms_failing]
+${server_name} cannot send codes by SMS: since ${sms_since} (UTC), ${sms_tries} in a row have failed. ${sms_why} Nobody can log in or register with a phone number now.
+
+[sms_unreachable]
+The SMS gateway cannot be reached (${detail}).
+
+[sms_refused]
+The SMS gateway did not take them and answered ${detail}.
+
+[sms_failing_help]
+First see whether you have run out of credit with the SMS provider, and then whether the address and the token of the gateway are right. To change them, write the token to a file and run this on the server:
+
+sudo usir-admin upgrade --sms-url <URL> --sms-token-file <file>
+
+Then try to log in with a phone number yourself. Once codes go out again, you hear no more about it.
+
+[sms_spent]
+${server_name} sends at most ${sms_budget} codes a day by SMS, and they are used up. Nobody can log in or register with a phone number until the count starts again at 00:00 (UTC).
+
+[sms_spent_help]
+If you do not usually have so many logins, somebody is probably making your server send SMS, and you pay for each one. Run this, and a phone has to work four times as long for a code, which slows them down:
+
+usir-admin config set auth.pow_difficulty_phone=7
+
+If it really was that many people, allow more a day:
+
+usir-admin config set auth.sms_daily_budget=400
+
+[certificate_late]
+The ingress proxy should have renewed the certificates of these names long ago, and has not. Once a certificate has expired, neither apps nor other servers can connect to its name:
+
+${certificates}
+
+[certificate]
+${name}: expires on ${expires} (UTC)
+
+[certificate_help]
+Certificates usually renew themselves. Often the A record of the domain has changed, or the firewall does not let TCP 80 and 443 through. The self-check says why it failed this time, and how to try again at once when you have fixed it:
+
+sudo /opt/usir/bin/selfcheck
+
+[backup_late]
+${server_name} has not made a backup for ${days} days. The last one is from ${made} (UTC). If the server breaks or data is deleted by mistake, only a backup brings it back.
+
+[backup_never]
+${server_name} has never made a backup. If the server breaks or data is deleted by mistake, only a backup brings it back.
+
+[backup_help]
+Run this on the server to make one. If it cannot, it says why:
+
+sudo /opt/usir/bin/backup --keep 7
+
+To make one every day, run this with the time that suits you, in the server's time zone:
+
+sudo usir-admin upgrade --backup-daily 03:30
+
+The backups are in /opt/usir/backups on the server itself, and are lost if it breaks: copy them to another machine, too, or have the server store each one in cloud storage (see “Storing them in the cloud” in “Run your own U社 server” on the U社 website). If you back up in another way, such as with snapshots of your provider, run this to hear no more about backups:
+
+usir-admin config set governance.backup_days=0
+
+[copy_late]
+${server_name} makes its backups, but none has gone to the cloud storage for ${copy_days} days. The last one there is from ${copied} (UTC). If the server itself breaks, only what is there can be brought back.
+
+[copy_never]
+${server_name} makes its backups, but none has ever gone to the cloud storage. If the server itself breaks, only what is there can be brought back.
+
+[copy_help]
+Run this on the server, and it says why:
+
+sudo /opt/usir/bin/backup --copy-check
+
+Often the key has expired, or there is a bill to pay. To change the key, write the new one to a file and run:
+
+sudo usir-admin upgrade --backup-copy-key-id <key ID> --backup-copy-secret-file <file>
+
+Once that is put right, the next backup takes those of the last days along. To have that now, make one:
+
+sudo /opt/usir/bin/backup
+
+[closing]
+This server sent the email itself. The overview of the web console shows the same. It writes again every week about what still needs you. To stop these emails, run this on the server:
+
+usir-admin config set governance.condition_emails=false

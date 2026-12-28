@@ -13,6 +13,7 @@ import '../../shell/system_services.dart';
 import '../../shell/user_action.dart';
 import '../backup/transfer_page.dart';
 import '../common/common.dart';
+import '../me/privacy_page.dart';
 import 'l10n/moving_localizations.dart';
 import 'restore_errors.dart';
 import 'verify_phones_page.dart';
@@ -185,9 +186,19 @@ class _RestorePageState extends State<RestorePage> {
               subtitle: texts.movingRestoreOldText,
             ),
             SectionRow(
+              leading: const Icon(Icons.drive_file_rename_outline),
+              title: texts.movingRestoreWho,
+              subtitle: texts.movingRestoreWhoText,
+            ),
+            SectionRow(
               leading: const Icon(Icons.how_to_reg_outlined),
               title: texts.movingRestoreContacts,
               subtitle: texts.movingRestoreContactsText,
+            ),
+            SectionRow(
+              leading: const Icon(Icons.shield_outlined),
+              title: texts.movingRestoreSettings,
+              subtitle: texts.movingRestoreSettingsText,
             ),
           ],
         ),
@@ -293,24 +304,58 @@ class _Restored extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final texts = MovingLocalizations.of(context);
-    return StepPage(
-      heading: texts.movingRestored,
-      intro: texts.movingRestoredText,
-      actions: [
-        UsirButton(
-          key: const Key('restore.done'),
-          label: CommonLocalizations.of(context).commonDone,
-          onPressed: () => closePage(context, true),
-        ),
-      ],
-      children: [
-        if (report.noMessageKeys)
-          NoticeCard(
-            tone: Tone.warning,
-            title: texts.movingRestoredLocked,
-            text: texts.movingRestoredLockedText,
+    return PageResult(
+      result: true,
+      child: StepPage(
+        heading: texts.movingRestored,
+        intro: texts.movingRestoredText,
+        actions: [
+          UsirButton(
+            key: const Key('restore.done'),
+            label: CommonLocalizations.of(context).commonDone,
+            onPressed: () => closePage(context, true),
           ),
-      ],
+        ],
+        children: [
+          if (report.noMessageKeys)
+            NoticeCard(
+              tone: Tone.warning,
+              title: texts.movingRestoredLocked,
+              text: texts.movingRestoredLockedText,
+            ),
+          const _SettingsAgain(),
+        ],
+      ),
     );
   }
+}
+
+/// Reminds the user of the settings of private chats, which no server has.
+/// Not on a phone that had the account before, whose settings are here.
+class _SettingsAgain extends StatelessWidget {
+  const _SettingsAgain();
+
+  @override
+  Widget build(BuildContext context) => CoreValue(
+    stream: (core) => core.settings().settings(),
+    builder: (context, settings) {
+      if (settings == null || settings.neverServer || settings.hideIp) {
+        return const SizedBox.shrink();
+      }
+      final texts = MovingLocalizations.of(context);
+      return NoticeCard(
+        title: texts.movingRestoredSettings,
+        text: texts.movingRestoredSettingsText,
+        actions: [
+          UsirButton(
+            key: const Key('restore.settings'),
+            label: texts.movingRestoredSettingsGo,
+            rank: ButtonRank.plain,
+            expand: false,
+            onPressed: () => openPage<void>(context, const PrivacyPage()),
+          ),
+        ],
+      );
+    },
+  );
 }

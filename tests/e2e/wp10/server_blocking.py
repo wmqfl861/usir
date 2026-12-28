@@ -27,7 +27,6 @@ alice is on hs1, bob and his friends on hs2, carol on hs3. Before the block ther
 """
 
 import atexit
-import datetime
 import functools
 import re
 import sys
@@ -53,6 +52,7 @@ from devenv import (
     invite,
     join,
     knock,
+    log_time,
     login,
     logs,
     member_event,
@@ -74,7 +74,7 @@ from devenv import (
 
 results = Results()
 check = results.check
-started = datetime.datetime.now(datetime.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+started = log_time()
 REFUSED = (403, "USIR_GOVERNANCE_SERVER_BLOCKED")
 SERVICE = "@usir-service:hs1.usir.test"
 
@@ -409,7 +409,7 @@ check("cannot stop: alice can still look up bob's profile", answer == (200, None
 # was refused, left by hs1's users or taken from hs2's, stays so.
 late = send(HS2, bob, third, "bob's last message before the unblock")
 check("blocked: hs3 has bob's last message, too", arrives(HS3, carol, third, late))
-unblocked = datetime.datetime.now(datetime.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+unblocked = log_time()
 answer = got(unblock("hs2.usir.test"))
 check("admin: hs1's operator unblocks hs2", answer == (200, None), answer)
 check("admin: the block list is empty again", blocked_entries() == [], "")

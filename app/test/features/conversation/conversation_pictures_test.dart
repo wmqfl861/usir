@@ -167,6 +167,37 @@ void main() {
     size: const Size(360, 1080),
   );
 
+  // A backup brought the first one to this phone. The next ones the server
+  // still had.
+  pageGolden(
+    'conversation_handed_over',
+    page: () => conversationPage(
+      MockConversation(
+        'chat',
+        items: [
+          item(incoming('1', '周六还去爬山吗？', ago: _hour * 4)),
+          item(
+            incoming(
+              '2',
+              '我想早一点出发。',
+              ago: _hour * 4 - _minute,
+              unproven: UnprovenReason.handedOver,
+            ),
+          ),
+          item(
+            outgoing(
+              '3',
+              '好，七点见。',
+              ago: _hour * 3,
+              unproven: UnprovenReason.handedOver,
+            ),
+          ),
+          item(incoming('4', '我到车站了。')),
+        ],
+      ),
+    ),
+  );
+
   pageGolden(
     'conversation_channel',
     page: () => conversationPage(
@@ -190,6 +221,7 @@ void main() {
             'joined',
             const TimelineNote.member(
               name: '小本',
+              others: 0,
               change: MemberChange.joined,
               byOperator: false,
             ),
@@ -228,6 +260,7 @@ void main() {
             'removed',
             const TimelineNote.member(
               name: 'Dora',
+              others: 2,
               change: MemberChange.removed,
               byOperator: true,
             ),
@@ -271,6 +304,30 @@ void main() {
       ),
     ),
     size: const Size(360, 1080),
+  );
+
+  // The operator of the server deleted four of them. Those that are encrypted
+  // stay on this phone.
+  pageGolden(
+    'conversation_deleted',
+    page: () => conversationPage(
+      channel: true,
+      onWhyDeleted: (_) {},
+      MockConversation(
+          'channel',
+          items: [
+            item(incoming('1', '扫码领奖，先到先得', ago: _hour, sender: ben)),
+            item(outgoing('2', '扫码付定金', ago: _minute * 50)),
+            item(incoming('3', '低价出全套登山装备', ago: _minute * 40, sender: ben)),
+            item(outgoing('4', '收款码在这里，今天之内付清有优惠', ago: _minute * 30)),
+            item(incoming('5', '周六八点出发。', ago: _minute * 10)),
+          ],
+        )
+        ..deleteByOperator('1')
+        ..deleteByOperator('2')
+        ..deleteByOperator('3', encrypted: true)
+        ..deleteByOperator('4', encrypted: true),
+    ),
   );
 
   pageGolden(

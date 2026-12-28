@@ -26,7 +26,6 @@ that hs2 holds no copy, has hs2 fetch it from hs1 and gets every byte; what is o
 server, or on one that does not answer, cannot be had.
 """
 
-import datetime
 import secrets
 import sys
 import time
@@ -40,6 +39,7 @@ from devenv import (
     compose,
     download,
     from_outside,
+    log_time,
     login,
     logs,
     look,
@@ -65,7 +65,7 @@ PNG = (
 
 results = Results()
 check = results.check
-started = datetime.datetime.now(datetime.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+started = log_time()
 
 compose("restart", "hs1", "hs2")
 wait_healthy(HS1)

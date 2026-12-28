@@ -10,6 +10,7 @@ import 'package:usir_app/core_api/generated/api/app.dart';
 import 'package:usir_app/core_api/generated/api/chats.dart';
 import 'package:usir_app/core_api/generated/api/error.dart';
 import 'package:usir_app/core_api/mock/mock_chats.dart';
+import 'package:usir_app/core_api/mock/mock_security.dart';
 import 'package:usir_app/features/messages/private_chat_page.dart';
 import 'package:usir_app/features/messages/request_page.dart';
 
@@ -203,5 +204,29 @@ void main() {
     final text = tester.widget<Text>(find.text(note));
     expect(text.data, note);
     expect(text.textSpan, isNull);
+  });
+
+  testWidgets('a suspended account can refuse, but not accept', (tester) async {
+    /// The page on a phone whose account is suspended.
+    Future<MockChatsApi> open() async {
+      final chats = MockChatsApi(chats: [_request()]);
+      final core = signedIn(chats)..phone.suspend(MockPhone.suspension());
+      await pumpPage(tester, core, _page);
+      return chats;
+    }
+
+    final declined = await open();
+    for (final button in ['accept', 'report']) {
+      expect(canTap(tester, key('request.$button')), isFalse, reason: button);
+    }
+    await tapOn(tester, key('request.decline'));
+    expect(declined.chats, isEmpty);
+    expect(belowPage, findsOneWidget);
+
+    final blocked = await open();
+    await tapOn(tester, key('request.block'));
+    await tapOn(tester, agree);
+    expect(blocked.blockedUserIds, {ada});
+    expect(belowPage, findsOneWidget);
   });
 }

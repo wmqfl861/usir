@@ -13,7 +13,9 @@ import 'package:usir_app/core_api/generated/api/community.dart';
 import 'package:usir_app/core_api/generated/api/error.dart';
 import 'package:usir_app/core_api/mock/mock_chats.dart';
 import 'package:usir_app/core_api/mock/mock_community.dart';
+import 'package:usir_app/core_api/mock/mock_security.dart';
 import 'package:usir_app/design/design.dart';
+import 'package:usir_app/features/common/common.dart';
 import 'package:usir_app/features/communities/channels_page.dart';
 import 'package:usir_app/features/communities/community_page.dart';
 import 'package:usir_app/features/communities/outside_page.dart';
@@ -86,7 +88,7 @@ void main() {
           CommunityStanding(community: community),
       ],
     ),
-    size: const Size(360, 1900),
+    size: const Size(360, 1960),
   );
 
   testWidgets('accepts an invitation, and then shows the community', (
@@ -272,6 +274,19 @@ void main() {
       await tapOn(tester, key('outside.block'));
       expect(agree, findsNothing);
     });
+
+    testWidgets('can be blocked by a suspended account', (tester) async {
+      final chats = _Chats();
+      final communities = TestCommunities(preview: previewOf())
+        ..receiveInvitation(hiking, by: inviter);
+      final core = signedIn(communities, chats: chats)
+        ..phone.suspend(MockPhone.suspension());
+      await pumpPage(tester, core, page);
+      await tapOn(tester, key('outside.block'));
+      await tapOn(tester, agree);
+      expect(chats.blocked, hasLength(1));
+      expect(communities.state, isNull);
+    });
   });
 
   testWidgets('withdraws an application, which can be sent again', (
@@ -338,7 +353,7 @@ void main() {
       expect(
         find.text(
           '由服务器运营者执行\n$reason\n'
-          '社群里没有人移出你。取消屏蔽以后，才能再加入。\n'
+          '社群里没有人移出你。屏蔽取消以后就能再加入，可以点“再次加入”试试。\n'
           '以前收到的内容还在这台手机上。',
         ),
         findsOneWidget,
@@ -351,20 +366,127 @@ void main() {
     });
   }
 
+  testWidgets('deletes a community from the phone after a question', (
+    tester,
+  ) async {
+    for (final (state, wasIn, text) in const [
+      (
+        CommunityState.removed(byOperator: false),
+        true,
+        '聊天记录会从这台手机上删掉，找不回来。别的成员不受影响。',
+      ),
+      (CommunityState.rejected(), false, '它会从你的社群列表里去掉。这台手机上没有它的聊天记录。'),
+    ]) {
+      final communities = TestCommunities(
+        views: [communityIn(state, wasIn: wasIn)],
+      );
+      await pumpPage(tester, signedIn(communities), page);
+      await tapOn(tester, key('outside.delete'));
+      expect(find.text('从手机上删除“周末爬山”？'), findsOneWidget);
+      expect(find.text(text), findsOneWidget);
+      await tapOn(tester, refuse);
+      expect(communities.state, state);
+
+      await tapOn(tester, key('outside.delete'));
+      await tapOn(tester, agree);
+      expect(communities.state, isNull);
+      expect(belowPage, findsOneWidget);
+      expect(find.text('已删除'), findsOneWidget);
+    }
+  });
+
+  testWidgets('deletes only what the user is out of', (tester) async {
+    for (final (state, isOut) in [
+      (const CommunityState.invited(), false),
+      (const CommunityState.applied(), false),
+      (const CommunityState.member(), false),
+      (const CommunityState.rejected(), true),
+      (const CommunityState.joinUndone(), true),
+      (const CommunityState.left(), true),
+      (const CommunityState.removed(byOperator: false), true),
+      (const CommunityState.banned(byOperator: false), true),
+      (const CommunityState.blocked(block: CommunityBlock.communityHere), true),
+      (CommunityState.dissolved(atMs: before(Duration.zero)), true),
+    ]) {
+      final communities = TestCommunities(views: [communityIn(state)]);
+      await pumpPage(tester, signedIn(communities), page);
+      final button = key('outside.delete');
+      expect(button, isOut ? findsOneWidget : findsNothing, reason: '$state');
+    }
+  });
+
+  testWidgets('says why a community cannot be deleted', (tester) async {
+    final communities = TestCommunities(
+      views: [communityIn(const CommunityState.left(), wasIn: true)],
+    )..deleteError = _diskFull;
+    await pumpPage(tester, signedIn(communities), page);
+    await tapOn(tester, key('outside.delete'));
+    await tapOn(tester, agree);
+    expect(find.byType(ErrorNotice), findsOneWidget);
+    expect(find.text('已删除'), findsNothing);
+
+    // Somebody invites them again. What shows is always the last failure.
+    const full = '到了服务器的上限，现在不行。';
+    communities.receiveInvitation(hiking);
+    await settle(tester);
+    communities.previewErrors[hiking] = MockCommunityErrors.limitExceeded;
+    await tapOn(tester, key('outside.accept'));
+    expect(find.byType(ErrorNotice), findsOneWidget);
+    expect(find.text(full), findsOneWidget);
+    communities.endInvitation(hiking);
+    await settle(tester);
+    await tapOn(tester, key('outside.delete'));
+    await tapOn(tester, agree);
+    expect(find.byType(ErrorNotice), findsOneWidget);
+    expect(find.text(full), findsNothing);
+  });
+
   testWidgets('changes nothing while the account can only be read', (
     tester,
   ) async {
-    final communities = TestCommunities(
-      views: [communityIn(const CommunityState.invited())],
-    );
-    await pumpPage(
-      tester,
-      signedIn(communities, phase: SessionPhase.readOnly),
-      page,
-    );
-    expect(find.byType(StatusBanner), findsOneWidget);
+    for (final (state, buttons) in const [
+      (CommunityState.invited(), ['accept', 'decline']),
+      (CommunityState.left(), ['again', 'delete']),
+    ]) {
+      final communities = TestCommunities(views: [communityIn(state)]);
+      await pumpPage(
+        tester,
+        signedIn(communities, phase: SessionPhase.readOnly),
+        page,
+      );
+      expect(find.byType(StatusBanner), findsOneWidget);
+      for (final button in buttons) {
+        expect(canTap(tester, key('outside.$button')), isFalse);
+      }
+    }
+  });
+
+  testWidgets('a suspended account can decline, withdraw and delete', (
+    tester,
+  ) async {
+    /// The page while the user is in [state].
+    Future<TestCommunities> open(CommunityState state) async {
+      final communities = TestCommunities(views: [communityIn(state)]);
+      final core = signedIn(communities)..phone.suspend(MockPhone.suspension());
+      await pumpPage(tester, core, page);
+      return communities;
+    }
+
+    final invited = await open(const CommunityState.invited());
     expect(canTap(tester, key('outside.accept')), isFalse);
-    expect(canTap(tester, key('outside.decline')), isFalse);
+    await tapOn(tester, key('outside.decline'));
+    await tapOn(tester, agree);
+    expect(invited.state, isNull);
+
+    final applied = await open(const CommunityState.applied());
+    await tapOn(tester, key('outside.withdraw'));
+    await tapOn(tester, agree);
+    expect(applied.state, isA<CommunityState_Left>());
+    // The way back in has to wait.
+    expect(canTap(tester, key('outside.again')), isFalse);
+    await tapOn(tester, key('outside.delete'));
+    await tapOn(tester, agree);
+    expect(applied.state, isNull);
   });
 
   testWidgets('cuts what an invitation says to what servers allow', (
@@ -389,6 +511,13 @@ void main() {
     expect(find.text('${'远' * 999}…'), findsOneWidget);
   });
 }
+
+/// An error of the phone itself.
+const _diskFull = UsirError(
+  kind: ErrorKind.internal,
+  code: 'USIR_CLIENT_INTERNAL',
+  message: 'mock error for tests',
+);
 
 /// Private chats that remember who was blocked.
 class _Chats extends MockChatsApi {

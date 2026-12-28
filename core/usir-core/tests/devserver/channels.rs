@@ -5,30 +5,37 @@
 //! is that the real servers show the channels the way that goes by, also one
 //! that hears of a channel only through the other.
 
-use usir_community::Role;
+use usir_community::{Change, Role};
 use usir_core::channels::{Start, is_copy, start};
 use usir_testkit::block_on;
-use usir_types::archive::{MessageRecord, Window};
+use usir_types::archive::{MessageRecord, Mutation, TimelineNote, Window};
 use usir_types::clock::timeout;
 use usir_types::matrix::codes::KEY_RULE_MISSING;
-use usir_types::{Archive, ConversationId, ErrorKind, EventId, MatrixGateway, RoomId};
+use usir_types::{Archive, ConversationId, ErrorKind, EventId, MatrixGateway, MessageId, RoomId};
 
 use super::account::Phone;
-use super::apps::STEP;
+use super::apps::{STEP, eventually};
 use super::online::App;
 use super::*;
 
-fn text(body: &str) -> Value {
-    json!({ "msgtype": "m.text", "body": body })
-}
+/// How many of a channel's events a sync brings (`MatrixConfig::timeline_limit`).
+const A_SYNC: usize = 50;
 
-/// `body` as the message number `seq` of its sender's phone.
-fn numbered(body: &str, seq: u64) -> Value {
-    json!({ "msgtype": "m.text", "body": body, "org.usir.number": { "v": 1, "epoch": 1, "seq": seq } })
+/// How many of them the first one of a new phone does.
+const FIRST_SYNC: usize = usir_matrix::FEW_EVENTS as usize;
+
+pub(super) fn text(body: &str) -> Value {
+    json!({ "msgtype": "m.text", "body": body })
 }
 
 /// What `message` says, and what this phone thinks of that; "…" for a gap.
 fn in_words(message: &MessageRecord) -> String {
+    match message.note() {
+        Some(TimelineNote::Members { users, change, .. }) => return format!("{change:?}: {users:?}"),
+        Some(TimelineNote::Renamed { name }) => return format!("Renamed: {name}"),
+        Some(note) => return format!("{note:?}"),
+        None => {}
+    }
     let marks = message.marks();
     let what = match (marks.gap, message.recalled_by(), marks.unreadable) {
         (Some(_), ..) => "…".to_owned(),
@@ -43,7 +50,7 @@ fn in_words(message: &MessageRecord) -> String {
 }
 
 impl App {
-    fn matrix(&self) -> Arc<dyn MatrixGateway> {
+    pub(super) fn matrix(&self) -> Arc<dyn MatrixGateway> {
         self.account.state().login.unwrap().device.matrix
     }
 
@@ -52,7 +59,7 @@ impl App {
     }
 
     /// The channel of `community` in which everybody writes.
-    async fn general(&self, community: &CommunityRef) -> RoomId {
+    pub(super) async fn general(&self, community: &CommunityRef) -> RoomId {
         let space = &community.space_id;
         let find = self.online.with(|modules| async move {
             let view = modules.communities.engine().await.view(space);
@@ -65,8 +72,59 @@ impl App {
         find.await.unwrap().expect("the channel has a room")
     }
 
-    /// Sends a message, once this phone knows the channel and who gets it.
-    async fn writes(&self, room: &RoomId, content: Value) -> EventId {
+    /// Writes a message, once this phone knows the channel. It goes out by
+    /// itself.
+    async fn submits(&self, room: &RoomId, content: Value) -> MessageId {
+        self.submits_with(room, content, |_| Vec::new()).await
+    }
+
+    /// The same with the `files` that belong to it.
+    pub(super) async fn submits_with(
+        &self,
+        room: &RoomId,
+        content: Value,
+        files: impl Fn(&MessageId) -> Vec<Mutation> + Sync,
+    ) -> MessageId {
+        let says = async {
+            loop {
+                let (content, files) = (content.clone(), &files);
+                let says = self
+                    .online
+                    .with(|modules| async move { modules.channels.send_with(room, content, files).await });
+                match says.await {
+                    Err(e) if e.kind == ErrorKind::NotFound => SystemClock.sleep(Duration::from_millis(100)).await,
+                    said => return said.expect("this phone takes the message"),
+                }
+            }
+        };
+        let said = timeout(&SystemClock, STEP, says).await;
+        said.expect("this phone knows the channel")
+    }
+
+    /// Waits until the server has the message, and gives its event.
+    pub(super) async fn has_sent(&self, room: &RoomId, message: &MessageId) -> EventId {
+        let (archive, conversation) = (self.archive(), ConversationId::of_channel(room));
+        let sent = async {
+            loop {
+                let message = archive.message(&conversation, message).await.unwrap();
+                if let Some(event) = message.expect("it stays").event_id {
+                    return event;
+                }
+                SystemClock.sleep(Duration::from_millis(100)).await;
+            }
+        };
+        let sent = timeout(&SystemClock, STEP, sent).await;
+        sent.expect("the message goes out")
+    }
+
+    pub(super) async fn writes(&self, room: &RoomId, content: Value) -> EventId {
+        let message = self.submits(room, content).await;
+        self.has_sent(room, &message).await
+    }
+
+    /// Has the server take a message for a channel or a private chat, and not
+    /// the app, once this phone knows the room and who gets it.
+    pub(super) async fn posts(&self, room: &RoomId, content: Value) -> EventId {
         let matrix = self.matrix();
         let sends = async {
             loop {
@@ -74,12 +132,12 @@ impl App {
                     Err(e) if e.kind == ErrorKind::NotFound || e.code == KEY_RULE_MISSING => {
                         SystemClock.sleep(Duration::from_millis(100)).await;
                     }
-                    sent => return sent.expect("the message goes out"),
+                    sent => return sent.expect("the server takes the message"),
                 }
             }
         };
         let sent = timeout(&SystemClock, STEP, sends).await;
-        sent.expect("this phone knows the channel")
+        sent.expect("this phone knows the room")
     }
 
     async fn messages(&self, room: &RoomId) -> Vec<MessageRecord> {
@@ -100,7 +158,12 @@ impl App {
 
     /// Waits until `room` stands like that.
     #[track_caller]
-    fn comes_to<'a>(&'a self, room: &'a RoomId, messages: &[&str], unread: u32) -> impl Future<Output = ()> + 'a {
+    pub(super) fn comes_to<'a>(
+        &'a self,
+        room: &'a RoomId,
+        messages: &[&str],
+        unread: u32,
+    ) -> impl Future<Output = ()> + 'a {
         let expected = (messages.iter().map(|&message| message.to_owned()).collect(), unread);
         let caller = std::panic::Location::caller();
         async move {
@@ -130,6 +193,33 @@ impl App {
         panic!("the channel has no beginning: {:?}", self.stands(room).await);
     }
 
+    /// Leaves `community`, and deletes it from this phone at once.
+    async fn leaves_and_deletes(&self, community: &CommunityRef) {
+        let space = &community.space_id;
+        let deleted = self.online.with(|modules| async move {
+            modules.communities.engine().await.leave(space).await?;
+            modules.forget_community(space).await
+        });
+        deleted.await.unwrap();
+    }
+
+    /// Waits until the archive has nothing about `community` and its channel
+    /// `room`. What was under way when it was deleted may still come.
+    async fn has_nothing_of(&self, community: &CommunityRef, room: &RoomId) {
+        let archive = &self.archive();
+        let about = &[&community.space_id, room].map(RoomId::as_str);
+        eventually("the phone has nothing of it", async || {
+            let mut records = archive.records("community", "").await.unwrap();
+            records.append(&mut archive.records("channel", "").await.unwrap());
+            let is_known = records
+                .iter()
+                .any(|(key, _)| about.iter().any(|room| key.contains(room)));
+            let channel = archive.conversation(&ConversationId::of_channel(room)).await;
+            !is_known && channel.unwrap().is_none()
+        })
+        .await;
+    }
+
     /// Has what is missing at the last gap fetched.
     async fn fills_the_last_gap(&self, room: &RoomId) {
         let messages = self.messages(room).await;
@@ -140,6 +230,21 @@ impl App {
             .with(|modules| async move { modules.channels.fill_gap(room, &gap).await });
         filled.await.unwrap();
     }
+}
+
+/// The operator of the first server acts as the account that has created its
+/// communities, and removes `user` from the space of one.
+async fn operator_removes(server: &DevServer, user: &UserId, space: &RoomId) {
+    let services = concat!(env!("CARGO_MANIFEST_DIR"), "/../../server/deploy/dev/compose.yaml");
+    let query = "select token from access_tokens where user_id like '@usir-service:%' limit 1";
+    let read = std::process::Command::new("docker")
+        .args(["compose", "-f", services, "exec", "-T", "hs1-db"])
+        .args(["psql", "-U", "synapse", "-d", "synapse", "-Atc", query])
+        .output();
+    let token = String::from_utf8(read.unwrap().stdout).unwrap();
+    let path = format!("/_matrix/client/v3/rooms/{space}/kick");
+    let removed = server.post_json(&path, token.trim(), &json!({ "user_id": user })).await;
+    removed.unwrap();
 }
 
 /// Waits until the server of `access_token` has `event` as the latest message
@@ -175,12 +280,13 @@ fn an_open_channel_is_all_there_on_a_new_phone() {
         alice.has_community(&community, Role::Owner).await;
         let room = &alice.general(&community).await;
         alice.writes(room, text("before")).await;
-        // The server made the channel and then let its owner in.
-        alice.comes_to(room, &["…", "before"], 0).await;
-        assert_eq!(alice.fetches_all_older(room).await, Start::Beginning);
+        // The server made the channel and then let its owner in, which is
+        // little enough for one sync.
         alice.comes_to(room, &["before"], 0).await;
+        assert_eq!(alice.fetches_all_older(room).await, Start::Beginning);
 
-        // Whoever joins has nothing to catch up on.
+        // Whoever joins has nothing to catch up on. What was before is not on
+        // a server that has only just come into the room.
         bob.join(&community).await;
         bob.has_community(&community, Role::Member).await;
         bob.comes_to(room, &["…"], 0).await;
@@ -190,32 +296,35 @@ fn an_open_channel_is_all_there_on_a_new_phone() {
         // Bob's app is closed while more is written than a sync brings.
         let (bobs_name, token) = (bob.user(), bob.matrix().session().unwrap().access_token);
         drop(bob);
-        let numbers: Vec<String> = (1..=14).map(|number| number.to_string()).collect();
+        let numbers: Vec<String> = (1..=A_SYNC + 4).map(|number| number.to_string()).collect();
         let mut last = None;
         for number in &numbers {
-            last = Some(alice.writes(room, text(number)).await);
+            last = Some(alice.submits(room, text(number)).await);
         }
-        let last = last.unwrap();
+        let last = alice.has_sent(room, &last.unwrap()).await;
         arrives(&second, &token, room, &last).await;
         let bob = App::open(&bobs).await;
         let mut all: Vec<&str> = numbers.iter().map(String::as_str).collect();
         all.insert(0, "before");
-        bob.comes_to(room, &[&["before", "…"], &all[5..]].concat(), 10).await;
+        let end = numbers.len();
+        bob.comes_to(room, &[&["before", "…"], &all[5..]].concat(), 50).await;
         bob.fills_the_last_gap(room).await;
-        bob.comes_to(room, &all, 14).await;
+        bob.comes_to(room, &all, 54).await;
 
         alice.matrix().redact(room, &last).await.unwrap();
-        all[14] = "recalled by Sender";
-        bob.comes_to(room, &all, 13).await;
+        all[end] = "recalled by Sender";
+        bob.comes_to(room, &all, 53).await;
         alice.comes_to(room, &all, 0).await;
 
         let login = second.dev.login_as(bobs_name.localpart().unwrap()).await.unwrap();
         let new = Phone::new(&second);
         let new = App::of(&new, login).await;
-        // The servers do not show any more that there was another one.
-        new.comes_to(room, &[&["…"], &all[6..14]].concat(), 0).await;
+        // The servers do not show any more that there was another one, only
+        // that something was taken back.
+        let shown = &all[end + 2 - FIRST_SYNC..end];
+        new.comes_to(room, &[&["…"], shown].concat(), 0).await;
         assert_eq!(new.fetches_all_older(room).await, Start::Beginning);
-        new.comes_to(room, &all[..14], 0).await;
+        new.comes_to(room, &all[..end], 0).await;
     });
 }
 
@@ -234,7 +343,7 @@ fn an_encrypted_channel_says_whose_its_messages_are() {
         let community = alice.create_community(JoinMode::Approval).await;
         alice.has_community(&community, Role::Owner).await;
         let room = &alice.general(&community).await;
-        alice.writes(room, numbered("before", 1)).await;
+        alice.writes(room, text("before")).await;
         bob.apply(&community).await;
         alice.approve(&community, &bob.user()).await;
         bob.has_community(&community, Role::Member).await;
@@ -242,7 +351,7 @@ fn an_encrypted_channel_says_whose_its_messages_are() {
         assert_eq!(bob.fetches_all_older(room).await, Start::Beginning);
         bob.comes_to(room, &["before, HandedOver"], 0).await;
 
-        let after = alice.writes(room, numbered("after", 2)).await;
+        let after = alice.writes(room, text("after")).await;
         bob.comes_to(room, &["before, HandedOver", "after"], 1).await;
 
         // The server sends it around once more, and says that it is gone.
@@ -254,11 +363,167 @@ fn an_encrypted_channel_says_whose_its_messages_are() {
         let copy = first.dev.put_json(&path, &token, &sent["content"]).await.unwrap();
         let copy = EventId::new(copy["event_id"].as_str().unwrap());
         alice.matrix().redact(room, &after).await.unwrap();
-        alice.writes(room, numbered("last", 3)).await;
+        alice.writes(room, text("last")).await;
         bob.comes_to(room, &["before, HandedOver", "after", "last"], 2).await;
-        alice.comes_to(room, &["…", "before", "after", "last"], 0).await;
+        alice.comes_to(room, &["before", "after", "last"], 0).await;
         let copy = bob.matrix().event(room, &copy).await.unwrap();
         assert_eq!(copy.content["body"], "after");
         assert!(is_copy(&*bob.archive(), &copy).await.unwrap());
+    });
+}
+
+/// The app is closed at any moment while the messages go out, and goes on with
+/// them when it is opened again. The server has each of them once.
+#[test]
+fn what_was_written_goes_once_although_the_app_is_closed() {
+    block_on(async {
+        let server = Arc::new(SynapseHarness::new().await);
+        let (alices, bobs) = (Phone::new(&server), Phone::new(&server));
+        let (mut alice, bob) = tokio::join!(
+            App::of_new_account(&alices, &server),
+            App::of_new_account(&bobs, &server)
+        );
+        let community = alice.create_community(JoinMode::Approval).await;
+        alice.has_community(&community, Role::Owner).await;
+        let room = &alice.general(&community).await;
+        bob.apply(&community).await;
+        alice.approve(&community, &bob.user()).await;
+        bob.has_community(&community, Role::Member).await;
+        // Nothing is new to him that is from before he came into the channel.
+        eventually("Bob does not get into the channel", async || {
+            start(&*bob.archive(), room).await.unwrap().is_some()
+        })
+        .await;
+
+        let all = ["one", "two", "three", "four", "five", "six", "seven", "eight"];
+        for (body, moment) in all.into_iter().zip(0..) {
+            alice.submits(room, text(body)).await;
+            SystemClock.sleep(Duration::from_millis(10 * moment)).await;
+            drop(alice);
+            alice = App::open(&alices).await;
+        }
+        bob.comes_to(room, &all, 8).await;
+        alice.comes_to(room, &all, 0).await;
+
+        let messages = bob.messages(room).await;
+        let number = async |message: &MessageRecord| {
+            let event = message.event_id.as_ref().unwrap();
+            let event = bob.matrix().event(room, event).await.unwrap();
+            let number = &event.content["org.usir.number"];
+            (number["epoch"].as_u64().unwrap(), number["seq"].as_u64().unwrap())
+        };
+        let (epoch, first) = number(&messages[0]).await;
+        assert_eq!(first, 1);
+        assert_eq!(number(&messages[7]).await, (epoch, 8));
+    });
+}
+
+/// The user deletes a community right after they left it, before the server
+/// has told this phone of the end.
+#[test]
+fn a_community_that_the_user_left_goes_off_the_phone() {
+    block_on(async {
+        let first = Arc::new(SynapseHarness::new().await);
+        let second = Arc::new(SynapseHarness::with(DevServer::second_from_env()).await);
+        let (alices, bobs) = (Phone::new(&first), Phone::new(&second));
+        let (alice, bob) = tokio::join!(
+            App::of_new_account(&alices, &first),
+            App::of_new_account(&bobs, &second)
+        );
+        let community = alice.create_community(JoinMode::Open).await;
+        alice.has_community(&community, Role::Owner).await;
+        let room = &alice.general(&community).await;
+        bob.join(&community).await;
+        bob.comes_to(room, &["…"], 0).await;
+        alice.writes(room, text("one")).await;
+        bob.comes_to(room, &["…", "one"], 1).await;
+
+        let last = alice.writes(room, text("two")).await;
+        let token = bob.matrix().session().unwrap().access_token;
+        arrives(&second, &token, room, &last).await;
+        bob.leaves_and_deletes(&community).await;
+        bob.has_nothing_of(&community, room).await;
+
+        // By then the syncs have brought the end of the other one.
+        let own = bob.create_community(JoinMode::Open).await;
+        bob.has_community(&own, Role::Owner).await;
+        let elsewhere = &bob.general(&own).await;
+        bob.writes(elsewhere, text("hello")).await;
+        bob.comes_to(elsewhere, &["hello"], 0).await;
+        bob.has_nothing_of(&community, room).await;
+        drop(bob);
+        let bob = App::open(&bobs).await;
+        bob.has_community(&own, Role::Owner).await;
+        bob.has_nothing_of(&community, room).await;
+
+        // He comes back to a community that is new to his phone. What it shows
+        // from before depends on how much his server has.
+        bob.join(&community).await;
+        eventually("he is in the channel", async || !bob.messages(room).await.is_empty()).await;
+        assert_eq!(bob.stands(room).await.1, 0);
+        alice.writes(room, text("three")).await;
+        eventually("he gets what comes now", async || {
+            let (shown, unread) = bob.stands(room).await;
+            shown.last().is_some_and(|last| last == "three") && unread == 1
+        })
+        .await;
+    });
+}
+
+/// What the owner makes of a channel, and whom the operator of the server
+/// takes out, stands between the messages on both servers.
+#[test]
+fn a_channel_says_what_has_happened() {
+    block_on(async {
+        let first = Arc::new(SynapseHarness::new().await);
+        let second = Arc::new(SynapseHarness::with(DevServer::second_from_env()).await);
+        let (alices, bobs, carols) = (Phone::new(&first), Phone::new(&second), Phone::new(&first));
+        let (alice, bob, carol) = tokio::join!(
+            App::of_new_account(&alices, &first),
+            App::of_new_account(&bobs, &second),
+            App::of_new_account(&carols, &first)
+        );
+        let community = alice.create_community(JoinMode::Open).await;
+        alice.has_community(&community, Role::Owner).await;
+        let room = &alice.general(&community).await;
+        for member in [&bob, &carol] {
+            member.join(&community).await;
+            member.has_community(&community, Role::Member).await;
+        }
+        bob.comes_to(room, &["…"], 0).await;
+        alice.writes(room, text("one")).await;
+        bob.comes_to(room, &["…", "one"], 1).await;
+
+        let changes = async |change: Change| {
+            let space = &community.space_id;
+            let changed = alice.online.with(|modules| async move {
+                let communities = modules.communities;
+                communities.engine().await.change(space, change).await
+            });
+            changed.await.unwrap();
+        };
+        changes(Change::RenameChannel {
+            key: "general".to_owned(),
+            name: "Chapter two".to_owned(),
+        })
+        .await;
+        let renamed = "Renamed: Chapter two";
+        bob.comes_to(room, &["…", "one", renamed], 1).await;
+        changes(Change::JoinMode(JoinMode::Approval)).await;
+        bob.comes_to(room, &["…", "one", renamed, "Encrypted"], 1).await;
+
+        operator_removes(&first.dev, &carol.user(), &community.space_id).await;
+        let removed = format!("Removed: {:?}", [carol.user()]);
+        let shown = ["one", renamed, "Encrypted", &removed];
+        bob.comes_to(room, &[&["…"], &shown[..]].concat(), 1).await;
+        alice.comes_to(room, &shown, 0).await;
+
+        // Nothing has come since then, so a new phone has all of it.
+        let login = first.dev.login_as(alice.user().localpart().unwrap()).await.unwrap();
+        let new = Phone::new(&first);
+        let new = App::of(&new, login).await;
+        new.has_community(&community, Role::Owner).await;
+        assert_eq!(new.fetches_all_older(room).await, Start::Beginning);
+        new.comes_to(room, &shown, 0).await;
     });
 }

@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! The part of the suite about communities, their files, the directory and
-//! other servers.
+//! The part of the suite about communities, the directory and other servers.
 
 use usir_types::matrix::StateEvent;
 use usir_types::server_api::{CommunityPreview, DirectoryQuery, ListingState, ListingStatus, NewCommunity};
-use usir_types::{CommunityRef, JoinMode, RoomId};
+use usir_types::{CommunityRef, EventId, JoinMode, RoomId};
 
 use super::*;
 
@@ -54,6 +53,24 @@ pub(super) fn book_club() -> NewCommunity {
         join_mode: JoinMode::Approval,
         retention_days: Some(30),
     }
+}
+
+pub(super) fn open_community() -> NewCommunity {
+    NewCommunity {
+        join_mode: JoinMode::Open,
+        ..book_club()
+    }
+}
+
+/// The room of the channel `key` of a community that `device` is in.
+pub(super) async fn channel(device: &Device, community: &CommunityRef, key: &str) -> RoomId {
+    device.matrix.sync_once(Duration::ZERO).await.unwrap();
+    let status = device
+        .matrix
+        .state(&community.space_id, "org.usir.community.status", "")
+        .await;
+    let status = status.unwrap().expect("the status of the community");
+    RoomId::new(status["channels"][key].as_str().expect("the channel"))
 }
 
 pub async fn a_community_is_created_once<H: ServerHarness>(h: &H) {
@@ -160,6 +177,26 @@ pub async fn a_community_shows_itself_to_strangers<H: ServerHarness>(h: &H) {
         dissolves: None,
     };
     assert_eq!(shown, expected);
+
+    // Only the operator can close a community, and the suite is none. What
+    // the server tells its owner then is in `tests/e2e/wp10/`.
+    let space = &community.space_id;
+    for (account, space) in [
+        (&server, space),
+        (&stranger, space),
+        (&server, &RoomId::new("!nowhere")),
+    ] {
+        assert_eq!(account.closing(space).await, Ok(None));
+    }
+    let no_room = server.closing(&RoomId::new("nowhere")).await.unwrap_err();
+    assert_eq!(no_room.kind, ErrorKind::InvalidInput);
+    // It is the same with a message: this one deleted none.
+    let (nowhere, nothing) = (RoomId::new("!nowhere"), EventId::new("$nothing"));
+    assert_eq!(server.deletion(&nowhere, &nothing).await, Ok(None));
+    for (room, event) in [("nowhere", "$nothing"), ("!nowhere", "nothing")] {
+        let refused = server.deletion(&RoomId::new(room), &EventId::new(event)).await;
+        assert_eq!(refused.unwrap_err().kind, ErrorKind::InvalidInput);
+    }
 
     let question = "你最近在读什么？\n为什么？";
     let asks = json!({ "v": 1, "question": question });
@@ -334,44 +371,6 @@ pub async fn the_owner_learns_what_the_directory_made_of_a_listing<H: ServerHarn
     assert_eq!(comes_to(ListingState::NotListed).await.since, None);
 }
 
-pub async fn files_take_space<H: ServerHarness>(h: &H) {
-    let (_, session, server) = somebody(h).await;
-    let community = server.create_community(&book_club(), "request").await.unwrap();
-    let before = server.media_usage(None).await.unwrap();
-    assert_eq!((before.account.used, before.community), (0, None));
-    assert!(before.account.limit > 0);
-    let empty = server.community_media(&community, None).await.unwrap();
-    assert!(empty.files.is_empty() && empty.members.is_empty() && empty.next_cursor.is_none());
-
-    let address = h.declare_file(&session, &community, "general", 12_345).await;
-    let after = server.media_usage(Some(&community)).await.unwrap();
-    let of_the_community = after.community.unwrap();
-    assert_eq!((after.account.used, of_the_community.used), (12_345, 12_345));
-    assert!(of_the_community.limit > 0);
-    let listed = server.community_media(&community, None).await.unwrap();
-    let [file] = &listed.files[..] else {
-        panic!("one file, not {listed:?}");
-    };
-    assert_eq!((&file.mxc_uri, file.size), (&address, 12_345));
-    assert_eq!(
-        (&file.user_id, file.channel_key.as_deref()),
-        (&session.user_id, Some("general"))
-    );
-    let [member] = &listed.members[..] else {
-        panic!("one member, not {listed:?}");
-    };
-    assert_eq!((&member.user_id, member.used), (&session.user_id, 12_345));
-    assert_eq!(listed.next_cursor, None);
-
-    // Nobody else sees who has which files.
-    let (_, _, stranger) = somebody(h).await;
-    let refused = stranger.community_media(&community, None).await.unwrap_err();
-    assert_eq!(
-        (refused.kind, refused.code.as_str()),
-        (ErrorKind::Forbidden, M_FORBIDDEN)
-    );
-}
-
 pub async fn communities_need_a_login<H: ServerHarness>(h: &H) {
     let server = h.server();
     let community = CommunityRef {
@@ -385,6 +384,8 @@ pub async fn communities_need_a_login<H: ServerHarness>(h: &H) {
         code(server.directory_categories().await),
         code(server.search_directory(&query).await),
         code(server.listing_status(&community.space_id).await),
+        code(server.closing(&community.space_id).await),
+        code(server.deletion(&community.space_id, &EventId::new("$event")).await),
         code(server.media_usage(None).await),
         code(server.community_media(&community, None).await),
         code(server.server_reachability(NOWHERE).await),

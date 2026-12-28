@@ -3,15 +3,11 @@
 package org.usir.app
 
 import android.app.Activity
-import android.content.ActivityNotFoundException
-import android.content.ClipData
-import android.content.ClipboardManager
+import android.app.ActivityManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
-import android.os.Bundle
-import android.os.PersistableBundle
 import android.provider.Settings
 import android.view.Choreographer
 import android.view.WindowManager
@@ -22,11 +18,14 @@ import io.flutter.plugin.common.MethodChannel
 import java.io.File
 
 /** What the phone does for the app's pages; the Dart half is app/lib/platform/phone_services.dart. */
-internal class SystemChannel(private val activity: Activity, messenger: BinaryMessenger) :
+internal class SystemChannel(private val activity: Activity, messenger: BinaryMessenger, links: LinksChannel) :
     MethodChannel.MethodCallHandler {
+    private val google = GoogleLogin(activity)
+    private val loginPage = LoginPage(activity, links)
     private val owner = OwnerDialog(activity)
     private val files = FileDialogs(activity)
     private val photos = Photos(activity)
+    private val secret = SecretClip(activity)
 
     /** What Dart wants out of screenshots, and out of the list of recent apps. */
     private var screenHidden = false
@@ -41,14 +40,23 @@ internal class SystemChannel(private val activity: Activity, messenger: BinaryMe
         requestCode: Int,
         resultCode: Int,
         data: Intent?,
-    ): Boolean = owner.onActivityResult(requestCode, resultCode) || files.onActivityResult(requestCode, resultCode, data)
+    ): Boolean =
+        owner.onActivityResult(requestCode, resultCode) ||
+            files.onActivityResult(requestCode, resultCode, data) ||
+            loginPage.onActivityResult(requestCode, resultCode, data)
 
     fun onRequestPermissionsResult(requestCode: Int) = photos.onRequestPermissionsResult(requestCode)
+
+    fun onStop() = secret.onStop()
+
+    fun onWindowFocusChanged(hasFocus: Boolean) = secret.onWindowFocusChanged(hasFocus)
 
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
         when (call.method) {
             "openInBrowser" -> result.success(openInBrowser(call.arguments as String))
-            "openLoginPage" -> result.success(openLoginPage(call.arguments as String))
+            "logInToGoogle" -> google.show(call.argument<String>("clientId")!!, call.argument<String>("nonce")!!, result)
+            "openLoginPage" ->
+                loginPage.show(call.argument<String>("url")!!, call.argument<String>("website")!!, result::success)
             "openAppSettings" -> result.success(openAppSettings())
             "hideScreen" -> {
                 screenHidden = call.arguments as Boolean
@@ -60,7 +68,7 @@ internal class SystemChannel(private val activity: Activity, messenger: BinaryMe
             }
             "confirmOwner" -> owner.show(call.arguments as String, result::success)
             "copySecret" -> {
-                copySecret(call.arguments as String)
+                secret.put(call.arguments as String)
                 result.success(null)
             }
             "pickFile" -> files.pick(call.argument<String>("to")!!, call.argument<Number>("limit")?.toLong(), result)
@@ -74,23 +82,12 @@ internal class SystemChannel(private val activity: Activity, messenger: BinaryMe
     }
 
     private fun openInBrowser(url: String): Boolean {
-        val page = view(url) ?: return false
-        return start(page.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-    }
-
-    /**
-     * In a tab of the browser over the app, which closes when the answer opens the app
-     * ([LinksChannel.intent]). Browsers without such tabs open it as any other page.
-     */
-    private fun openLoginPage(url: String): String {
-        val page = view(url) ?: return "noBrowser"
-        // What makes it such a tab is that this is there; there is no session to join.
-        page.putExtras(Bundle().apply { putBinder("android.support.customtabs.extra.SESSION", null) })
-        return if (start(page)) "opened" else "noBrowser"
+        val page = webPage(url) ?: return false
+        return activity.start(page.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 
     private fun openAppSettings(): Boolean =
-        start(
+        activity.start(
             Intent(
                 Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                 Uri.fromParts("package", activity.packageName, null),
@@ -104,31 +101,22 @@ internal class SystemChannel(private val activity: Activity, messenger: BinaryMe
     private fun openFile(file: File): Boolean {
         val type = MimeTypeMap.getSingleton().getMimeTypeFromExtension(file.extension.lowercase())
         if (type == "application/vnd.android.package-archive") return false
-        return start(
+        return activity.start(
             Intent(Intent.ACTION_VIEW)
                 .setDataAndType(SharedFiles.addressOf(file, activity), type ?: "application/octet-stream")
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK),
         )
     }
 
-    /** Only for web pages: other addresses would let whoever wrote them start any app. */
-    private fun view(url: String): Intent? {
-        val uri = Uri.parse(url).normalizeScheme()
-        if (uri.scheme != "https" && uri.scheme != "http") return null
-        return Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE)
-    }
-
-    private fun start(intent: Intent): Boolean =
-        try {
-            activity.startActivity(intent)
-            true
-        } catch (_: ActivityNotFoundException) {
-            false
-        }
-
     private fun hide(done: () -> Unit) {
         val apart = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
         if (apart) activity.setRecentsScreenshotEnabled(!hiddenInRecentApps)
+        // Android 7 goes on showing the picture that it has of the app when it may not take
+        // another one, so there the app leaves the list as a whole.
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+            val system = activity.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+            system.appTasks.forEach { it.setExcludeFromRecents(hiddenInRecentApps) }
+        }
         // Before Android 13 there is one switch for both.
         val secure = screenHidden || (hiddenInRecentApps && !apart)
         val flag = WindowManager.LayoutParams.FLAG_SECURE
@@ -136,14 +124,5 @@ internal class SystemChannel(private val activity: Activity, messenger: BinaryMe
         // The window takes it on with its next frame; a frame later that is done.
         val frames = Choreographer.getInstance()
         frames.postFrameCallback { frames.postFrameCallback { done() } }
-    }
-
-    private fun copySecret(text: String) {
-        val clip = ClipData.newPlainText("", text)
-        // ClipDescription.EXTRA_IS_SENSITIVE of Android 13, which the keyboards and the systems
-        // of some makers knew before.
-        clip.description.extras =
-            PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) }
-        (activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(clip)
     }
 }

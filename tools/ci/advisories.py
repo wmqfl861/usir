@@ -6,6 +6,8 @@
     advisories.py check               which of them GitHub's advisory database names
     advisories.py check --create --repo OWNER/NAME
                                       and an issue for what no issue names yet
+    advisories.py check --gradle TREE about the libraries in the Android app too, of which
+                                      tools/ci/gradle-dependencies.sh wrote the tree
 
 upstreams.py asks the authors of the programs that a server runs, and cargo-deny looks
 the Rust crates up. This asks about the packages that neither of them sees:
@@ -14,14 +16,15 @@ the Rust crates up. This asks about the packages that neither of them sees:
 - Dart: every pubspec.lock.
 - Python: what every requirements*.txt pins, without what that needs in turn, and what is
   installed in the images of Synapse and Sygnal, as those say themselves.
+- Maven: what Gradle puts into the Android app. No file locks that, Gradle has to say it.
 
 GitHub's database is also where npm and pub.dev take their warnings from. PyPI has a list
 of its own, but on 2026-12-23 it still lacked GHSA-rfgq-q3w2-pmv2 about Pillow, two months
 old. GitHub answers for the packages and versions that it is asked about, so nothing here
 compares versions.
 
-Not covered: what Gradle and CocoaPods fetch for the app, because no file locks it, and the
-system packages inside the images.
+Not covered: what only builds the app, such as the plugins of Gradle. Xcode fetches nothing
+of others for the iOS app (app/licenses/swift.yaml).
 
 .github/workflows/advisories.yml runs this every day. An advisory that an issue with the
 label names already for the same lock file or image, open or closed, is not reported again.
@@ -45,6 +48,7 @@ import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from app_licenses import gradle_libraries  # noqa: E402
 from upstreams import (  # noqa: E402
     ADVISORY_RE,
     PINNING,
@@ -68,9 +72,12 @@ REFERENCE_RE = re.compile(rf"\b({'|'.join(map(re.escape, PYTHON_IMAGES))}):[\w.-
 # upstreams.py asks their authors, who publish sooner.
 PROGRAMS = {"matrix-synapse", "matrix-sygnal"}
 # As GitHub calls the ecosystems, and as people do.
-ECOSYSTEMS = {"npm": "npm", "pub": "Dart", "pip": "Python"}
-# Packages in one question. GitHub takes 1000, but they stand in the address.
-CHUNK = 100
+ECOSYSTEMS = {"npm": "npm", "pub": "Dart", "pip": "Python", "maven": "Android"}
+# Packages in one question. GitHub takes 1000, but they stand in the address, and
+# com.google.android.gms:play-services-identity-credentials is long.
+CHUNK = 50
+# Where the libraries of the Android app are asked for.
+ANDROID = "app/android"
 
 PINNED_RE = re.compile(r"([A-Za-z0-9][\w.-]*)(?:\[[\w,.-]+\])?==([\w.!+-]+)(?: --hash=sha256:[0-9a-f]{64})*")
 FIXED_RE = re.compile(r"\d[\w.+-]*")
@@ -167,6 +174,15 @@ def image_place(image: str, pinned: dict[str, list[str]], read: Installed = inst
     return Place(image, "pip", tuple(files), frozenset(packages))
 
 
+def android_place(tree: Path) -> Place:
+    libraries, unknown = gradle_libraries(tree)
+    if unknown:
+        raise UpstreamError("; ".join(unknown))
+    # Flutter's own: upstreams.py asks its authors.
+    packages = {Package(*library) for library in libraries if not library.name.startswith("io.flutter:")}
+    return Place(ANDROID, "maven", (f"{ANDROID}/app/build.gradle.kts",), frozenset(packages))
+
+
 def canonical(ecosystem: str, name: str) -> str:
     """To PyPI, Pillow and pillow or typing_extensions and typing-extensions are the same."""
     return re.sub(r"[-_.]+", "-", name).lower() if ecosystem == "pip" else name
@@ -249,6 +265,9 @@ def issue(place: Place, found: Findings, run_url: str) -> tuple[str, str]:
         lines = [f"镜像 `{place.name}` 里装的 {kind} 包有新的安全公告。", ""]
         lines.append("- 镜像钉在：" + "、".join(f"`{path}`" for path in place.files))
         upgrade = "等作者出新的镜像，或者在我们自己的镜像里换掉这个包；照 `server/deploy/RELEASES.md` 加一版"
+    elif place.name == ANDROID:
+        lines = [f"安卓安装包里有的 {kind} 库有新的安全公告，它们由 Gradle 照 `{ANDROID}` 和各个插件的要求下载。", ""]
+        upgrade = f"在 `{place.files[0]}` 里写明要修好的版本，或者升级把它带来的插件"
     else:
         lines = [f"`{place.name}` 锁定的 {kind} 包有新的安全公告。", ""]
         upgrade = "在锁文件里换成修好的版本"
@@ -298,6 +317,7 @@ def main(argv: list[str] | None = None, get: GetAll = fetch_all, read_image: Ins
     p = sub.add_parser("check", help="ask the advisory database")
     p.add_argument("--create", action="store_true", help="open the issues (default: print them)")
     p.add_argument("--repo", help="OWNER/NAME, needed with --create")
+    p.add_argument("--gradle", type=Path, metavar="TREE", help="about the libraries in the Android app too")
     args = parser.parse_args(argv)
     if args.command and args.create and not args.repo:
         parser.error("--create needs --repo")
@@ -323,6 +343,11 @@ def main(argv: list[str] | None = None, get: GetAll = fetch_all, read_image: Ins
             places.append(image_place(image, pinned, read_image))
         except (UpstreamError, ValueError) as error:
             errors.append(f"{image}: {type(error).__name__}: {error}")
+    if args.gradle:
+        try:
+            places.append(android_place(args.gradle))
+        except (UpstreamError, OSError) as error:
+            errors.append(f"{ANDROID}: {type(error).__name__}: {error}")
     for place in places:
         try:
             found = check(place, get)

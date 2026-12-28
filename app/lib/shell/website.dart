@@ -12,7 +12,7 @@ enum WebsitePage {
   /// The rules of use.
   rules,
 
-  /// The privacy notice.
+  /// The privacy policy.
   privacy,
 
   /// Why accounts are suspended, and how to appeal.
@@ -20,6 +20,10 @@ enum WebsitePage {
 
   /// Where to get the app.
   download,
+
+  /// Answers to the usual questions, and how to write to whoever makes the
+  /// app.
+  help,
 }
 
 /// The address of [page] in the language of the app.

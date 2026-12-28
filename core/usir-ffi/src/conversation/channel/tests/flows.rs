@@ -10,8 +10,11 @@ use super::*;
 use crate::api::app::NetworkKind;
 use crate::api::chats::ChatState;
 use crate::api::conversation::{ForwardTarget, WindowEdge, WindowEdges, WindowPlace};
+use crate::api::reports::ReportReason;
 use crate::conversation::{Chat, forward};
 use crate::session::tests::chats::{by_id, request};
+
+mod files;
 
 /// Alice and Bob, who are both in a channel of her community.
 struct Two {
@@ -56,6 +59,28 @@ impl Two {
         }
         events
     }
+
+    /// Alice's phone loses the server and the network, or finds them again.
+    async fn alice_has_a_server(&self, has: bool) {
+        self.world.server.set_reachable(has);
+        self.alice.has_network(has).await;
+    }
+
+    /// Waits for `what` while the time goes on.
+    async fn meanwhile<T>(&self, what: impl Future<Output = T>) -> T {
+        self.world.meanwhile(Duration::from_secs(1), what).await
+    }
+
+    /// Bob asks Alice for a private chat, whose ID this gives.
+    async fn bob_asks_for_a_chat(&self) -> String {
+        for app in [&self.alice, &self.bob] {
+            let online = &app.phone.core.online;
+            let set_up = online.with(|modules| async move { modules.identity.set_up().await });
+            set_up.await.unwrap();
+        }
+        let new = request(by_id(self.alice.user.as_str()), "Hello");
+        self.bob.phone.chats().start_chat(new).await.unwrap()
+    }
 }
 
 impl App {
@@ -64,7 +89,7 @@ impl App {
     }
 
     /// The phone has a network again, or loses it.
-    async fn has_network(&self, has: bool) {
+    pub(super) async fn has_network(&self, has: bool) {
         let core = &self.phone.core;
         core.set_network(if has { NetworkKind::Wifi } else { NetworkKind::None });
         let mut connection = core.online.connection();
@@ -89,6 +114,15 @@ fn in_words(items: &[TimelineItem]) -> Vec<String> {
 fn numbers(numbers: std::ops::RangeInclusive<u32>) -> Vec<String> {
     numbers.map(|number| number.to_string()).collect()
 }
+
+/// Whether an own message is so far.
+fn is(state: SendState) -> impl Fn(&MessageView) -> bool {
+    move |view| view.sending.as_ref() == Some(&state)
+}
+
+const WAITS: SendState = SendState::Waiting {
+    reason: WaitReason::Network,
+};
 
 #[tokio::test]
 async fn what_somebody_writes_shows_on_the_other_phone() {
@@ -121,6 +155,247 @@ async fn what_somebody_writes_shows_on_the_other_phone() {
     state.shows(counts(0, 0)).await;
     let refused = two.his.mark_read("nothing".to_owned()).await.unwrap_err();
     assert_eq!(refused.code, NOT_FOUND);
+}
+
+/// From the moment on that the user has written it.
+#[tokio::test]
+async fn a_message_says_how_far_it_is() {
+    use MessageAction::{Forward, Quote as Answer, Recall};
+    let two = Two::meet().await;
+    let mut to_her = Pane::of(&two.hers, WindowStart::Latest).await;
+    let mut to_him = Pane::of(&two.his, WindowStart::Latest).await;
+    two.world.matrix.hold_answers_to_messages(true);
+    let one = two.hers.send(write("one")).await.unwrap();
+    to_him.items.shows(|items| in_words(items) == ["one"]).await;
+    // Her phone waits for the answer, unless a sync says it sooner, and what is
+    // behind it in the queue waits as well.
+    let second = two.hers.send(write("two")).await.unwrap();
+    let shown = to_her.shows(&second, |_| true).await;
+    assert_eq!(
+        (shown.content, shown.outgoing, shown.sending),
+        (says("two"), true, Some(SendState::Sending))
+    );
+    assert_eq!(shown.actions, [Forward, Recall]);
+    two.world.matrix.hold_answers_to_messages(false);
+    // It can be answered as soon as the phone knows what to call it.
+    let is_there = |view: &MessageView| is(SendState::Sent)(view) && view.actions == [Answer, Forward, Recall];
+    for id in [&one, &second] {
+        to_her.shows(id, is_there).await;
+    }
+    to_him.items.shows(|items| in_words(items) == ["one", "two"]).await;
+
+    // An answer names the message as the others know it, and whom it is for.
+    let to_all = Mention {
+        start: 0,
+        end: 4,
+        target: MentionTarget::Everyone,
+    };
+    let answer = NewMessage {
+        content: NewContent::Text {
+            text: "@所有人 three".to_owned(),
+            mentions: vec![to_all],
+        },
+        reply_to: Some(one.clone()),
+    };
+    let answer = two.hers.send(answer).await.unwrap();
+    to_her.shows(&answer, is(SendState::Sent)).await;
+    let items = to_him.items.shows(|items| items.len() == 3).await;
+    let [
+        TimelineItem::Message { message: one },
+        _,
+        TimelineItem::Message { message: three },
+    ] = &items[..]
+    else {
+        panic!("{items:?}");
+    };
+    let quote = three.quote.as_ref().unwrap();
+    assert_eq!(quote.message_id, one.message_id);
+    assert_eq!(quote.quoted.as_ref().unwrap().text.as_deref(), Some("one"));
+    let is_for_all = |mention: &Mention| mention.target == MentionTarget::Everyone;
+    let names_all = matches!(&three.content, MessageContent::Text { mentions, .. } if mentions.iter().any(is_for_all));
+    assert!(names_all && three.mentions_me, "{three:?}");
+}
+
+/// The user writes in the underground, and takes something back there.
+#[tokio::test]
+async fn what_is_written_without_a_network_goes_later() {
+    let two = Two::meet().await;
+    let mut to_her = Pane::of(&two.hers, WindowStart::Latest).await;
+    let mut to_him = Pane::of(&two.his, WindowStart::Latest).await;
+    two.alice_has_a_server(false).await;
+    let one = two.hers.send(write("one")).await.unwrap();
+    let oh = two.hers.send(write("Oh")).await.unwrap();
+    two.hers.send(write("two")).await.unwrap();
+    for id in [&one, &oh] {
+        let shown = two.meanwhile(to_her.shows(id, is(WAITS))).await;
+        assert_eq!(shown.actions, [MessageAction::Forward, MessageAction::Recall]);
+    }
+    // It leaves no trace, and nobody hears of it.
+    two.hers.recall(oh.clone()).await.unwrap();
+    to_her.items.shows(|items| in_words(items) == ["one", "two"]).await;
+    assert_eq!(two.hers.recall(oh).await.unwrap_err().code, NOT_FOUND);
+    two.alice_has_a_server(true).await;
+    two.meanwhile(to_her.shows(&one, is(SendState::Sent))).await;
+    let all = |items: &Vec<TimelineItem>| in_words(items) == ["one", "two"];
+    two.meanwhile(to_him.items.shows(all)).await;
+}
+
+/// The others go past a message that the server does not take.
+#[tokio::test]
+async fn a_message_that_did_not_go_waits_for_the_user() {
+    use MessageAction::{Forward, Recall, SendNow};
+    let two = Two::meet().await;
+    let mut to_her = Pane::of(&two.hers, WindowStart::Latest).await;
+    let mut to_him = Pane::of(&two.his, WindowStart::Latest).await;
+    let error = UsirError::new(ErrorKind::InvalidInput, "M_TOO_LARGE", "too large");
+    two.world.matrix.refuse_messages(Some(error.clone()));
+    let one = two.hers.send(write("one")).await.unwrap();
+    let failed = SendState::Failed { error };
+    let shown = two.meanwhile(to_her.shows(&one, is(failed))).await;
+    assert_eq!(shown.actions, [SendNow, Forward, Recall]);
+    two.world.matrix.refuse_messages(None);
+    let last = two.hers.send(write("two")).await.unwrap();
+    to_her.shows(&last, is(SendState::Sent)).await;
+
+    two.hers.send_now(one.clone()).await.unwrap();
+    to_her.shows(&one, is(SendState::Sent)).await;
+    for pane in [&mut to_her, &mut to_him] {
+        pane.items.shows(|items| in_words(items) == ["two", "one"]).await;
+    }
+    // Once more does nothing.
+    two.hers.send_now(one).await.unwrap();
+    assert_eq!(
+        two.hers.send_now("$nothing".to_owned()).await.unwrap_err().code,
+        NOT_FOUND
+    );
+}
+
+/// The server refuses it again before the page has heard that it went once
+/// more: then the page hears of nothing, and does not show that it goes.
+#[tokio::test]
+async fn a_message_is_as_far_as_the_page_has_heard() {
+    let two = Two::meet().await;
+    let mut to_her = Pane::of(&two.hers, WindowStart::Latest).await;
+    let error = UsirError::new(ErrorKind::InvalidInput, "M_TOO_LARGE", "too large");
+    two.world.matrix.refuse_messages(Some(error.clone()));
+    let one = two.hers.send(write("one")).await.unwrap();
+    let failed = SendState::Failed { error };
+    two.meanwhile(to_her.shows(&one, is(failed.clone()))).await;
+
+    let messages = two.hers.now().await.unwrap();
+    two.world.matrix.refuse_messages(None);
+    two.world.matrix.hold_answers_to_messages(true);
+    two.hers.send_now(one.clone()).await.unwrap();
+    to_her.shows(&one, is(SendState::Sending)).await;
+    let id = MessageId::new(one);
+    let record = messages
+        .archive
+        .message(&messages.place.id, &id)
+        .await
+        .unwrap()
+        .unwrap();
+    let shows = || messages.view(&record).sending;
+    assert_eq!(shows(), Some(failed));
+    assert_eq!(messages.news().next().await, Some(Anew::Message(id)));
+    assert_eq!(shows(), Some(SendState::Sending));
+}
+
+/// The operator of the server suspends the account before the message has
+/// gone.
+#[tokio::test]
+async fn a_message_waits_for_the_end_of_a_suspension() {
+    let two = Two::meet().await;
+    let mut to_her = Pane::of(&two.hers, WindowStart::Latest).await;
+    let mut to_him = Pane::of(&two.his, WindowStart::Latest).await;
+    two.alice_has_a_server(false).await;
+    let one = two.hers.send(write("one")).await.unwrap();
+    two.world.suspend(&two.alice.user, true);
+    two.alice_has_a_server(true).await;
+    let error = UsirError::suspended();
+    let shown = two.meanwhile(to_her.shows(&one, is(SendState::Failed { error }))).await;
+    assert_eq!(shown.actions, [MessageAction::Recall]);
+    two.world.suspend(&two.alice.user, false);
+    two.meanwhile(to_her.shows(&one, is(SendState::Sent))).await;
+    two.meanwhile(to_him.items.shows(|items| in_words(items) == ["one"]))
+        .await;
+}
+
+/// The operator of the server deletes a message that somebody reported. The
+/// phones that have it keep it when it is encrypted, and say so. Whoever wrote
+/// it can ask why.
+#[tokio::test]
+async fn the_operator_deletes_a_message_that_is_encrypted() {
+    let two = Two::meet().await;
+    let mut to_her = Pane::of(&two.hers, WindowStart::Latest).await;
+    let mut to_him = Pane::of(&two.his, WindowStart::Latest).await;
+    let events = two.alice_writes(["one", "two"].map(str::to_owned)).await;
+    let [one, other] = [&events[0], &events[1]].map(ToString::to_string);
+    for pane in [&mut to_her, &mut to_him] {
+        pane.items.shows(|items| in_words(items) == ["one", "two"]).await;
+        assert!(!pane.shows(&one, |_| true).await.deleted_by_operator);
+    }
+    assert_eq!(two.hers.deletion(one.clone()).await.unwrap(), None);
+
+    let (server, words) = (
+        &two.world.server,
+        "这个二维码收了押金就不见了。\n觉得删错了，就写信来。",
+    );
+    let reason = Some(usir_types::ReportReason::Scam);
+    let at_ms = two.world.clock.now().as_millis();
+    server
+        .delete_message(&two.hers.place.room, &events[0], reason, Some(words))
+        .unwrap();
+    for pane in [&mut to_her, &mut to_him] {
+        let shown = pane.shows(&one, |view| view.deleted_by_operator).await;
+        assert_eq!(shown.content, says("one"));
+        assert!(!pane.shows(&other, |_| true).await.deleted_by_operator);
+    }
+    let told = two.hers.deletion(one.clone()).await.unwrap().unwrap();
+    let expected = MessageDeletion {
+        at_ms,
+        reason: Some(ReportReason::Scam),
+        message: Some(words.to_owned()),
+    };
+    assert_eq!(told, expected);
+    assert_eq!(format!("{told:?}"), "MessageDeletion { .. }");
+    // Nobody has deleted the other one, and he did not write it.
+    assert_eq!(two.hers.deletion(other).await.unwrap(), None);
+    assert_eq!(two.his.deletion(one.clone()).await.unwrap(), None);
+
+    two.world.suspend(&two.alice.user, true);
+    assert_eq!(two.hers.deletion(one.clone()).await.unwrap(), Some(expected));
+    server.set_reachable(false);
+    assert_eq!(two.hers.deletion(one).await.unwrap_err().code, codes::NETWORK);
+    assert_eq!(two.hers.deletion("$9".to_owned()).await.unwrap_err().code, NOT_FOUND);
+}
+
+/// In an open community nothing is encrypted: what the operator deletes is
+/// gone on every phone, and whoever wrote it can still ask why.
+#[tokio::test]
+async fn the_operator_deletes_a_message_that_is_not_encrypted() {
+    let world = World::new();
+    let alice = App::of(&world, "alice").await;
+    let id = alice.creates_for("读书会", Join::Open).await;
+    let hers = alice.channel(&id, "general").await;
+    let mut to_her = Pane::of(&hers, WindowStart::Latest).await;
+    // Before a sync has brought the channel, the phone does not send there.
+    to_her.window.load_older().await;
+    let one = hers.send(write("one")).await.unwrap();
+    // The phone knows what the others call it.
+    let has_a_name = |view: &MessageView| view.actions.contains(&MessageAction::Quote);
+    assert_eq!(to_her.shows(&one, has_a_name).await.content, says("one"));
+    let event = hers.message(&one).await.unwrap().event_id.unwrap();
+    world
+        .server
+        .delete_message(&hers.place.room, &event, None, None)
+        .unwrap();
+    let by = crate::api::conversation::RecalledBy::Operator;
+    let shown = to_her
+        .shows(&one, |view| view.content == MessageContent::Recalled { by })
+        .await;
+    assert_eq!((shown.deleted_by_operator, shown.actions), (false, vec![]));
+    let told = hers.deletion(one).await.unwrap().unwrap();
+    assert_eq!((told.reason, told.message), (None, None));
 }
 
 #[tokio::test]
@@ -275,15 +550,9 @@ async fn a_message_opens_once_its_key_is_there() {
 }
 
 #[tokio::test]
-async fn a_message_goes_on_to_a_private_chat() {
+async fn a_message_goes_on_to_other_conversations() {
     let two = Two::meet().await;
-    for app in [&two.alice, &two.bob] {
-        let online = &app.phone.core.online;
-        let set_up = online.with(|modules| async move { modules.identity.set_up().await });
-        set_up.await.unwrap();
-    }
-    let new = request(by_id(two.alice.user.as_str()), "Hello");
-    let id = two.bob.phone.chats().start_chat(new).await.unwrap();
+    let id = two.bob_asks_for_a_chat().await;
     two.alice.phone.list().shows(|list| !list.is_empty()).await;
     let accepted = two.alice.phone.chats().accept_request(id.clone(), false).await;
     accepted.unwrap();
@@ -305,6 +574,20 @@ async fn a_message_goes_on_to_a_private_chat() {
         })
         .await;
 
+    // Or to another channel, by whoever may write there.
+    let community_id = two.hers.place.community.id();
+    let announcements = || ForwardTarget::Channel {
+        community_id: community_id.clone(),
+        key: "announcements".to_owned(),
+    };
+    let refused = forward(core, &two.his, event.as_str(), announcements()).await;
+    assert_eq!(refused.unwrap_err().code, codes::M_FORBIDDEN);
+    let hers = &two.alice.phone.core;
+    forward(hers, &two.hers, event.as_str(), announcements()).await.unwrap();
+    let there = two.bob.channel(&community_id, "announcements").await;
+    let mut there = Pane::of(&there, WindowStart::Latest).await;
+    there.items.shows(|items| in_words(items) == ["Hi"]).await;
+
     // Nothing that is not there goes anywhere, and nothing to nobody.
     let refused = forward(core, &two.his, "$nothing", to_her()).await;
     assert_eq!(refused.unwrap_err().code, NOT_FOUND);
@@ -313,4 +596,38 @@ async fn a_message_goes_on_to_a_private_chat() {
     };
     let refused = forward(core, &two.his, event.as_str(), nobody).await;
     assert_eq!(refused.unwrap_err().code, NOT_FOUND);
+}
+
+#[tokio::test]
+async fn a_conversation_is_on_the_screen_while_its_page_is_open() {
+    let two = Two::meet().await;
+    let id = two.bob_asks_for_a_chat().await;
+    let core = two.bob.phone.core.clone();
+    let place = two.his.place.clone();
+    let rooms = [place.room, RoomId::new(id.strip_prefix("dm/").unwrap())];
+    let shown = || rooms.each_ref().map(|room| core.is_on_screen(room));
+
+    assert_eq!(shown(), [true, false]);
+    let chat = Chat::open(core.clone(), id.clone()).await.unwrap();
+    assert_eq!(shown(), [true, true]);
+    core.set_foreground(false);
+    assert_eq!(shown(), [false, false]);
+    core.set_foreground(true);
+    // A call that goes on for a while keeps what the page has closed.
+    two.his.close();
+    assert_eq!(shown(), [false, true]);
+    chat.close();
+    assert_eq!(shown(), [false, false]);
+    let his = Channel::open(core.clone(), place.community.clone(), place.key.clone()).await;
+    let chat = Chat::open(core.clone(), id.clone()).await.unwrap();
+    assert_eq!(shown(), [true, true]);
+    drop(his);
+    assert_eq!(shown(), [false, true]);
+    drop(chat);
+    assert_eq!(shown(), [false, false]);
+
+    // As when a message is forwarded there.
+    let _channel = Channel::find(core.clone(), place.community, place.key).await.unwrap();
+    let _chat = Chat::find(core.clone(), id).await.unwrap();
+    assert_eq!(shown(), [false, false]);
 }

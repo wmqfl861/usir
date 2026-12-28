@@ -222,6 +222,12 @@ abstract class CommonLocalizations {
   /// **'这个账号不能这样做。'**
   String get commonErrorForbidden;
 
+  /// Error: the operator of the user's server has suspended the account, and this is one of the things that it cannot do meanwhile.
+  ///
+  /// In zh, this message translates to:
+  /// **'服务器的运营者暂停了你的账号，现在不能这样做。'**
+  String get commonErrorSuspended;
+
   /// Error: the thing asked for does not exist (any more).
   ///
   /// In zh, this message translates to:
@@ -257,6 +263,12 @@ abstract class CommonLocalizations {
   /// In zh, this message translates to:
   /// **'等了太久没有结果。请再试一次。'**
   String get commonErrorTimeout;
+
+  /// Error: this phone sends and receives nothing for now, and what needs the server cannot be done: messages are coming in or going to a new phone, everything is on that phone and it has not started to use the account yet, or the app has just logged in anew.
+  ///
+  /// In zh, this message translates to:
+  /// **'这台手机暂时不收发消息，所以现在做不了。要是聊天记录已经传到新手机，请去那边做；不然就过一会儿再试。'**
+  String get commonErrorResting;
 
   /// Error: a bug. The placeholder is the error code, for a report to the developers.
   ///
@@ -306,6 +318,12 @@ abstract class CommonLocalizations {
   /// **'存在这台手机里的一把密钥坏了，再试也读不出来。聊天记录可以用备份文件或恢复密钥找回。'**
   String get commonErrorSecretLost;
 
+  /// Error: the server of somebody else does not answer the user's own, so nothing can be said about that account; or there is no server of that name.
+  ///
+  /// In zh, this message translates to:
+  /// **'对方的服务器现在没有回应。请过一会儿再试，也看看账号 ID 有没有写错。'**
+  String get commonErrorOtherServer;
+
   /// Title of the dialog with the address of a web page that this phone cannot open.
   ///
   /// In zh, this message translates to:
@@ -329,6 +347,18 @@ abstract class CommonLocalizations {
   /// In zh, this message translates to:
   /// **'文件没有存成。再试一次，或者换个地方存。'**
   String get commonErrorFileNotWritten;
+
+  /// Title of a note with nothing but what the operator of the server wrote to the user, about the suspension of the account or the closing of a community: these words are not the app's own
+  ///
+  /// In zh, this message translates to:
+  /// **'运营者写给你的话'**
+  String get commonOperatorWords;
+
+  /// The app's own words above everything that the operator of a server wrote: commonOperatorWords, and the server announcements. Somebody else may have got into the operator's account and ask for these
+  ///
+  /// In zh, this message translates to:
+  /// **'服务器的运营者用不着你的 12 个词、密钥文件、恢复密钥、恢复密码、登录保护口令和验证码。谁来要，都不要给。'**
+  String get commonOperatorNeeds;
 }
 
 class _CommonLocalizationsDelegate

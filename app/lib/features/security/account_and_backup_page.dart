@@ -32,8 +32,8 @@ class AccountAndBackupPage extends StatelessWidget {
   const AccountAndBackupPage({super.key});
 
   @override
-  Widget build(BuildContext context) => ReadOnlyValue(
-    builder: (context, readOnly) => CoreValue(
+  Widget build(BuildContext context) => LoggedInValue(
+    builder: (context, loggedIn) => CoreValue(
       stream: (core) => core.security().securityState(),
       builder: (context, security) => LoginGuardValue(
         builder: (context, login) => UsirPage(
@@ -47,11 +47,19 @@ class AccountAndBackupPage extends StatelessWidget {
               _LoginSection(
                 identity: identity,
                 state: login,
-                readOnly: readOnly,
+                loggedIn: loggedIn,
               ),
             // Without a login there is nothing to bring back, and the key of
             // a key identity has left the phone.
-            if (!readOnly && security != null)
+            if (loggedIn && security != null) ...[
+              if (security.encryption == EncryptionState.settingUp &&
+                  security.keyReplacement != KeyReplacement.underWay)
+                _SettingUpNotice(
+                  // A new account is not reminded before it has its keys.
+                  isAgain: security.alerts.contains(
+                    SecurityAlert.recoveryMissing,
+                  ),
+                ),
               ...security.keyIdentity
                   ? [
                       _IdentityBackupSection(
@@ -62,6 +70,7 @@ class AccountAndBackupPage extends StatelessWidget {
                       _ReplaceKeySection(security.keyReplacement),
                     ]
                   : _recovery(context, security),
+            ],
           ],
         ),
       ),
@@ -130,6 +139,26 @@ class AccountAndBackupPage extends StatelessWidget {
   }
 }
 
+/// Says that the core library is at the encryption keys on its own.
+class _SettingUpNotice extends StatelessWidget {
+  const _SettingUpNotice({required this.isAgain});
+
+  /// Whether the user has set the encryption up anew, and that was
+  /// interrupted: what they had before may still open the old keys.
+  final bool isAgain;
+
+  @override
+  Widget build(BuildContext context) {
+    final texts = SecurityLocalizations.of(context);
+    return NoticeCard(
+      title: texts.securitySettingUp,
+      text: isAgain
+          ? texts.securitySettingUpAgainText
+          : texts.securitySettingUpText,
+    );
+  }
+}
+
 /// What has happened to the security of the account.
 class _AlertSection extends StatelessWidget {
   const _AlertSection(this.alerts);
@@ -159,12 +188,12 @@ class _LoginSection extends StatelessWidget {
   const _LoginSection({
     required this.identity,
     required this.state,
-    required this.readOnly,
+    required this.loggedIn,
   });
 
   final LoginIdentity identity;
   final LoginGuardState state;
-  final bool readOnly;
+  final bool loggedIn;
 
   @override
   Widget build(BuildContext context) {
@@ -181,8 +210,8 @@ class _LoginSection extends StatelessWidget {
               ? texts.securityLoginKey
               : account,
         ),
-        // The server tells nothing about it once the account can only be read.
-        if (hasCodes && !readOnly && (guard?.available ?? true))
+        // The server tells nothing about it without a login.
+        if (hasCodes && loggedIn && (guard?.available ?? true))
           SectionRow(
             key: const Key('account.guard'),
             title: texts.securityGuard,

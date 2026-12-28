@@ -19,6 +19,7 @@ usir-security.workspace = true
 # What works for whoever is logged in (online/).
 usir-community.workspace = true
 usir-dm.workspace = true
+usir-media.workspace = true
 usir-p2p.workspace = true
 # The puzzles of a server (puzzle.rs).
 argon2.workspace = true
@@ -28,6 +29,8 @@ getrandom.workspace = true
 # The time of a server's answers (server/http.rs).
 httpdate.workspace = true
 reqwest.workspace = true
+# How much space there is for a backup file (backup_files.rs).
+rustix.workspace = true
 rustls.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -39,6 +42,8 @@ zeroize.workspace = true
 [dev-dependencies]
 usir-testkit = { workspace = true, features = ["devlogin"] }
 tokio = { workspace = true, features = ["io-util", "net", "test-util"] }
+# The pictures that phones send each other (tests/devserver/files.rs).
+png.workspace = true
 tempfile.workspace = true
 
 # Needs the development environment, like usir-matrix's own: run with

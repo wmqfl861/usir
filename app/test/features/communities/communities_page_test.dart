@@ -4,14 +4,17 @@
 @TestOn('linux')
 library;
 
+import 'package:clock/clock.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:usir_app/core_api/demo/demo_core.dart';
 import 'package:usir_app/core_api/generated/api/app.dart';
 import 'package:usir_app/core_api/generated/api/community.dart';
 import 'package:usir_app/core_api/generated/api/directory.dart';
+import 'package:usir_app/design/design.dart';
 import 'package:usir_app/features/communities/communities_page.dart';
 import 'package:usir_app/features/communities/community_page.dart';
+import 'package:usir_app/features/communities/community_row.dart';
 import 'package:usir_app/features/communities/past_communities_page.dart';
 import 'package:usir_app/features/directory/directory_search_page.dart';
 
@@ -51,6 +54,20 @@ void main() {
             const CommunityState.member(),
             joinMode: JoinMode.open,
             unread: 3,
+          ),
+          communityIn(
+            const CommunityState.blocked(block: CommunityBlock.serverThere),
+            id: 'blocked',
+            name: '摄影交流',
+            since: const Duration(days: 1),
+            wasIn: true,
+          ),
+          communityIn(
+            const CommunityState.removed(byOperator: false),
+            id: 'removed',
+            name: '读书会',
+            since: const Duration(days: 5),
+            wasIn: true,
           ),
         ],
       ),
@@ -164,6 +181,56 @@ void main() {
     expect(row('older'), findsOneWidget);
   });
 
+  testWidgets('says for a week that the user is out of a community', (
+    tester,
+  ) async {
+    final states = {
+      'removed': const CommunityState.removed(byOperator: false),
+      'banned': const CommunityState.banned(byOperator: true),
+      for (final block in CommunityBlock.values)
+        block.name: CommunityState.blocked(block: block),
+      'dissolved': CommunityState.dissolved(atMs: before(Duration.zero)),
+      // They know.
+      'left': const CommunityState.left(),
+    };
+    final views = [
+      for (final (age, since) in [
+        ('new', const Duration(days: 6)),
+        ('old', const Duration(days: 7)),
+        ('some time', null),
+      ])
+        for (final MapEntry(key: name, value: state) in states.entries)
+          communityIn(state, id: '$age $name', since: since, wasIn: true),
+    ];
+    tester.view
+      ..devicePixelRatio = 1
+      ..physicalSize = const Size(400, 3000);
+    addTearDown(tester.view.reset);
+    await pumpPage(
+      tester,
+      signedIn(TestCommunities(views: views)),
+      const CommunitiesPage(),
+    );
+    final heading = tester.getTopLeft(find.text('不再是成员')).dy;
+    final below = tester.getTopLeft(key('communities.past')).dy;
+    for (final name in states.keys.where((name) => name != 'left')) {
+      final place = tester.getTopLeft(row('new $name')).dy;
+      expect(place, allOf(greaterThan(heading), lessThan(below)));
+    }
+    expect(find.byType(CommunityRow), findsNWidgets(states.length - 1));
+
+    await withClock(
+      Clock.fixed(pictureTime),
+      () => tapOn(tester, key('communities.past')),
+    );
+    expect(row('new left'), findsOneWidget);
+    for (final name in states.keys) {
+      expect(row('old $name'), findsOneWidget);
+      expect(row('some time $name'), findsOneWidget);
+    }
+    expect(find.byType(CommunityRow), findsNWidgets(2 * states.length + 1));
+  });
+
   testWidgets('opens a community and follows what happens to it', (
     tester,
   ) async {
@@ -205,6 +272,29 @@ void main() {
     expect(key('channels.serviceDevice'), findsOneWidget);
     await tapOn(tester, key('channels.profile'));
     expect(key('profile.serviceDevice'), findsOneWidget);
+  });
+
+  testWidgets('warns of accounts that are only in a channel', (tester) async {
+    await pumpPage(
+      tester,
+      signedIn(
+        TestCommunities(
+          views: [
+            communityIn(
+              const CommunityState.member(),
+              hints: const [CommunityHint.outsiders(userIds: [])],
+            ),
+          ],
+        ),
+      ),
+      const CommunitiesPage(),
+    );
+    await tapOn(tester, row(hiking));
+    expect(key('channels.outsiders'), findsOneWidget);
+    await tapOn(tester, key('channels.profile'));
+    final notice = tester.widget<NoticeCard>(key('profile.outsiders'));
+    // An ordinary member sees no account IDs.
+    expect(notice.text, endsWith('请告诉群主或管理员，他们看得到是哪些账号。'));
   });
 
   testWidgets('says which communities are being closed', (tester) async {

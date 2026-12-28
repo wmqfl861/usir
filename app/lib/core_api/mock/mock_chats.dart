@@ -319,6 +319,9 @@ class MockChatsApi with MockOpaque implements ChatsApi {
   @override
   Future<void> blockPeer({required String chatId}) async {
     final chat = _chat(chatId);
+    if (chat.summary.alerts.contains(ChatAlert.peerChoiceNeeded)) {
+      throw MockChatErrors.identityUnconfirmed;
+    }
     final peer = chat.peer;
     // A seeded request without its account in `peers`: only this chat.
     if (peer == null) return _markBlocked(chat, true);

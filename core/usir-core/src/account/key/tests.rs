@@ -5,21 +5,30 @@
 
 use std::fs;
 
+use usir_security::mnemonic::{self, Language};
+use usir_security::seed::IdentitySeed;
+use usir_security::stored_key::codes as key_codes;
 use usir_types::secret_store::codes as store_codes;
-use usir_types::{SecretBytes, SecretStore};
+use usir_types::{Clock, MatrixGateway, SecretBytes, SecretStore};
 
 use super::*;
 use crate::login::codes;
 use crate::test_phone::{
-    ALICE, KEY, KEY_NAME, NAME, Phone, SEED_NAME, Then, World, eventually, from_words, has_note, key_identity, stands,
-    take_note,
+    ALICE, KEY, KEY_NAME, NAME, NEW_KEY, Phone, SEED_NAME, Then, World, eventually, from_words, has_note, key_identity,
+    stands, take_note,
 };
 
 const ENGLISH: MnemonicLanguage = MnemonicLanguage::English;
 
 /// The server lets the owner of `key` in, and the phone of `account` logs in.
 async fn enter(world: &World, account: &Account, key: StoredKey) -> Result<()> {
-    let granted = world.server.let_in(key.user_id());
+    let user = key.user_id().clone();
+    enter_as(world, account, &user, key).await
+}
+
+/// The same when the server says that `key` is one of `user`.
+async fn enter_as(world: &World, account: &Account, user: &UserId, key: StoredKey) -> Result<()> {
+    let granted = world.server.let_in(user);
     account.enter_with_key(&world.address(), &granted, key).await
 }
 
@@ -42,6 +51,26 @@ async fn restart(phone: &Phone, account: Account) -> Account {
 async fn waits(account: &Account) -> Option<(UserId, bool)> {
     let key = account.waiting_key().await.unwrap()?;
     Some((key.user_id().clone(), key.is_new()))
+}
+
+/// The same words as those of `key`, for its account on another server.
+fn mnemonic_of(key: &StoredKey, server_name: &str) -> StoredKey {
+    let seed = [KEY, NEW_KEY]
+        .into_iter()
+        .find(|seed| from_words(*seed).is_same_as(key));
+    let words = mnemonic::to_text(&IdentitySeed::from_bytes(seed.unwrap()), Language::English);
+    StoredKey::from_mnemonic(&words, server_name).unwrap()
+}
+
+/// Every other login of the account of `client` is over soon.
+async fn eventually_alone(client: &impl MatrixGateway) {
+    for _ in 0..100 {
+        if client.logged_in_devices().await.unwrap().len() == 1 {
+            return;
+        }
+        tokio::task::yield_now().await;
+    }
+    panic!("another phone is still logged in");
 }
 
 fn code<T>(result: Result<T>) -> (ErrorKind, String) {
@@ -246,6 +275,33 @@ async fn a_key_comes_with_the_login_or_not_at_all() {
         assert!(!StoredKey::read(&*phone.edge).await.unwrap().unwrap().is_new());
     }
 
+    // One that has replaced another one comes after the server has let the
+    // phone in, and what goes with a login after it.
+    let user = world.replace_key().await;
+    for step in [
+        "open the stores",
+        "put identity.seed",
+        "have put identity.seed",
+        "put identity.key",
+        "have put identity.key",
+        "put matrix.",
+    ] {
+        let phone = Phone::new(&world);
+        let account = phone.open().await;
+        phone.fail_at(step);
+        let refused = enter_as(&world, &account, &user, from_words(NEW_KEY)).await;
+        refused.unwrap_err();
+        phone.drop_hook();
+        assert_eq!((stands(&account), phone.key().await), ((Phase::SignedOut, None), None));
+        assert!(phone.written()["forget_key"].is_null(), "{step}");
+        assert_eq!(phone.edge.secrets.names(), [""; 0], "{step}");
+        enter_as(&world, &account, &user, from_words(NEW_KEY)).await.unwrap();
+        let account = restart(&phone, account).await;
+        assert_eq!(phone.key().await.as_ref(), Some(&user), "{step}");
+        assert_eq!(account.login_identity().await.unwrap(), Some(LoginIdentity::Key));
+        account.log_out(false).await.unwrap();
+    }
+
     // When the phone cannot even take it away again, the next start does.
     let phone = Phone::new(&world);
     let account = phone.open().await;
@@ -262,7 +318,9 @@ async fn a_key_comes_with_the_login_or_not_at_all() {
 
 #[tokio::test]
 async fn a_power_cut_leaves_no_key_without_its_login() {
-    for is_made_here in [false, true] {
+    // Made on the phone, or brought along as words, also when it has replaced
+    // another one.
+    for (is_made_here, words) in [(false, KEY), (true, KEY), (false, NEW_KEY)] {
         let mut steps = Vec::new();
         loop {
             let world = World::new();
@@ -270,12 +328,15 @@ async fn a_power_cut_leaves_no_key_without_its_login() {
             let account = phone.open().await;
             let key = match is_made_here {
                 true => account.create_key(NAME, ENGLISH).await.unwrap(),
-                false => from_words(KEY),
+                false => from_words(words),
             };
-            let user = key.user_id().clone();
+            let user = match words {
+                NEW_KEY => world.replace_key().await,
+                _ => key.user_id().clone(),
+            };
             let login = {
-                let (world, account) = (world.clone(), account.clone());
-                async move { enter(&world, &account, key).await }
+                let (world, account, user) = (world.clone(), account.clone(), user.clone());
+                async move { enter_as(&world, &account, &user, key).await }
             };
             let Some((step, cut)) = phone.cut_off(steps.len(), login).await else {
                 break;
@@ -284,8 +345,9 @@ async fn a_power_cut_leaves_no_key_without_its_login() {
             if account.state().phase == Phase::SignedOut {
                 let waiting = is_made_here.then_some((user.clone(), step == "put identity.key"));
                 assert_eq!(waits(&account).await, waiting, "{step}");
-                let again = account.waiting_key().await.unwrap().unwrap_or_else(|| from_words(KEY));
-                enter(&world, &account, again).await.unwrap();
+                let waiting = account.waiting_key().await.unwrap();
+                let again = waiting.unwrap_or_else(|| from_words(words));
+                enter_as(&world, &account, &user, again).await.unwrap();
             }
             assert_eq!(stands(&account), (Phase::SignedIn, None), "{step}");
             assert_eq!(cut.key().await, Some(user), "{step}");
@@ -571,11 +633,32 @@ async fn a_key_that_the_user_brings_does_not_push_another_out() {
     assert_eq!(phone.places(), (0, 0, 2));
     account.discard_key().await.unwrap();
 
-    // One is left of an account that the server has.
+    // One is left of an account that the server has. That has to say first
+    // whether the words are those of a newer key of the same account.
     phone.put_key(KEY).await;
     assert_eq!(waits(&account).await, Some((key_identity(KEY), false)));
-    may_enter(&account, &own).await.unwrap();
-    assert_eq!(code(may_enter(&account, &other).await), exists());
+    for key in [&own, &other] {
+        may_enter(&account, key).await.unwrap();
+    }
+    // Before the server makes a device, of which the user's other phone would
+    // hear, whether the account has always had that key or not.
+    phone.fail_at("open the stores");
+    for seed in [[8; 16], [9; 16]] {
+        let refused = enter_as(&world, &account, &key_identity(seed), from_words([8; 16])).await;
+        assert_eq!(code(refused), exists());
+    }
+    phone.drop_hook();
+    assert_eq!(
+        (phone.key().await, phone.places()),
+        (Some(key_identity(KEY)), (0, 0, 2))
+    );
+    let elsewhere = mnemonic_of(&other, "hs9.usir.test");
+    let address = ServerAddress {
+        name: "hs9.usir.test".to_owned(),
+        ..world.address()
+    };
+    let refused = account.may_enter_with_key(&address, &elsewhere).await;
+    assert_eq!(code(refused), exists());
     assert_eq!(is_open_to([&own, &other]), [true, true]);
 
     // The messages here are of another account.
@@ -585,24 +668,80 @@ async fn a_key_that_the_user_brings_does_not_push_another_out() {
     account.log_out(true).await.unwrap();
     assert_eq!(is_open_to([&own, &other]), [true, false]);
     let other_account = error(ErrorKind::Conflict, codes::OTHER_ACCOUNT);
-    assert_eq!(code(may_enter(&account, &other).await), other_account);
+    let refused = account.may_enter_with_key(&address, &elsewhere).await;
+    assert_eq!(code(refused), other_account);
+    may_enter(&account, &other).await.unwrap();
     assert_eq!(code(enter(&world, &account, other).await), other_account);
     assert_eq!(phone.key().await, None);
     may_enter(&account, &from_words(KEY)).await.unwrap();
+
+    // Nor do they belong to a key identity at all.
+    let phone = Phone::new(&world);
+    let account = phone.open().await;
+    world.log_in(&account, ALICE).await.unwrap();
+    account.log_out(true).await.unwrap();
+    assert_eq!(code(may_enter(&account, &from_words(KEY)).await), other_account);
 }
 
+/// The user has replaced the key on another phone, which has logged this one
+/// out. With the new words they are back in their messages, and the old key is
+/// gone.
+#[tokio::test]
+async fn the_new_words_take_the_place_of_the_old_key() {
+    for keeps_key in [true, false] {
+        let world = World::new();
+        let (phone, account) = keys_phone(&world).await;
+        let user = world.replace_key().await;
+        remove(&account).await;
+        assert_eq!(stands(&account).0, Phase::ReadOnly);
+        if !keeps_key {
+            account.log_out(true).await.unwrap();
+        }
+        assert_eq!(phone.key().await.is_some(), keeps_key);
+
+        let new = from_words(NEW_KEY);
+        account.may_enter_with_key(&world.address(), &new).await.unwrap();
+        // What does not work leaves everything as it is.
+        phone.fail_at("put matrix.");
+        enter_as(&world, &account, &user, new).await.unwrap_err();
+        phone.drop_hook();
+        assert_eq!(stands(&account).0, Phase::ReadOnly);
+        assert_eq!(phone.key().await.is_some(), keeps_key);
+        enter_as(&world, &account, &user, from_words(NEW_KEY)).await.unwrap();
+        assert_eq!(stands(&account), (Phase::SignedIn, None));
+        assert!(has_note(&account).await);
+
+        let account = restart(&phone, account).await;
+        assert_eq!(stands(&account), (Phase::SignedIn, None));
+        let key = StoredKey::read(&*phone.edge).await.unwrap().unwrap();
+        assert!(*key.user_id() == user && key.is_rotated());
+        assert_eq!(key.public_key(), from_words(NEW_KEY).public_key());
+        // The archive's, the device's, and the two parts of one key.
+        eventually(|| phone.places() == (1, 1, 4)).await;
+    }
+}
+
+/// The server says that the key has replaced one of another account. The phone
+/// asks that account, and logs out again when it does not say so too.
 #[tokio::test]
 async fn only_the_account_of_the_key_gets_in_with_it() {
     let world = World::new();
     let phone = Phone::new(&world);
     let account = phone.open().await;
-    // As a server answers when this key has replaced an earlier one.
-    let granted = world.server.let_in(&key_identity([8; 16]));
-    let refused = account
-        .enter_with_key(&world.address(), &granted, from_words(KEY))
+    let file = |seed| StoredKey::from_backup(&from_words(seed).key_file(world.clock.now())).unwrap();
+    let theirs = key_identity([9; 16]);
+    let missing = error(ErrorKind::NotFound, key_codes::KEY_HISTORY_MISSING);
+    for key in [from_words(KEY), file(KEY)] {
+        assert_eq!(code(enter_as(&world, &account, &theirs, key).await), missing);
+    }
+    assert_eq!((stands(&account), phone.key().await), ((Phase::SignedOut, None), None));
+    assert_eq!(phone.places(), (0, 0, 0));
+    let their_phone = world
+        .server
+        .matrix()
+        .logged_in_client(theirs.localpart().unwrap())
         .await;
-    assert_eq!(code(refused).0, ErrorKind::Unsupported);
-    assert_eq!((phone.key().await, phone.places()), (None, (0, 0, 0)));
+    eventually_alone(&their_phone).await;
 }
 
 #[tokio::test]

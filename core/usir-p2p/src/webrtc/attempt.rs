@@ -520,7 +520,7 @@ impl Outgoing {
         if self.sent_end || (self.pending.is_empty() && !self.complete) {
             return None;
         }
-        let candidates: Vec<String> = self.pending.drain(..).collect();
+        let candidates = std::mem::take(&mut self.pending);
         let end = self.complete;
         self.sent_end = end;
         Some(SignalBody::Candidates(Candidates {

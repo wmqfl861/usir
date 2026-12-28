@@ -77,7 +77,7 @@ Synapse 只在启动时读这些文件（容器入口在启动时生成 `/data/c
 
 模块那边，`common.yaml` 里 `UsirModule` 的配置写了 `client_address_header: X-Usir-Client-Address` 和 `trusted_proxies`（两个入口代理的固定地址 `10.231.0.10`、`10.231.0.20`），模块只信任来自这两个地址的连接带的这个头。直接连本机 `8008`、`8009` 端口的请求不经代理，按 Docker 给它们的来源地址（开发网络的网关）计。
 
-证书来自 Caddy 自己的本地 CA，三个代理实例共用一个数据卷，所以只有一个 CA。Synapse 启动时把它的根证书复制到自己的数据卷里，联邦时只信任它。本机的客户端用 `server/deploy/dev/.local/ca.crt`（`env.sh ca`）核对证书：连 `127.0.0.1:8443`，服务器名（SNI）写 `hs1.usir.test`；不带服务器名的连接拿到的也是 `hs1.usir.test` 的证书。`tools/dev/smoke.py` 里的 `ingress_get` 是一个例子。
+证书来自 Caddy 自己的本地 CA，三个代理实例共用一个数据卷，所以只有一个 CA。代理不清理这个数据卷（`storage_clean_interval off`）：Caddy 每次启动都会删掉里面的空目录，全新的数据卷上可能正好删掉刚为证书建好的那一个，证书要晚一分钟才有，其间别的服务器连不上它。Synapse 启动时把它的根证书复制到自己的数据卷里，联邦时只信任它。本机的客户端用 `server/deploy/dev/.local/ca.crt`（`env.sh ca`）核对证书：连 `127.0.0.1:8443`，服务器名（SNI）写 `hs1.usir.test`；不带服务器名的连接拿到的也是 `hs1.usir.test` 的证书。`tools/dev/smoke.py` 里的 `ingress_get` 是一个例子。
 
 ## 不带 U社 模块的服务器
 

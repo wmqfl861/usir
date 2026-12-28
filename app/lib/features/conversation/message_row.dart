@@ -8,6 +8,7 @@ import '../../core_api/generated/api/conversation.dart';
 import '../../design/design.dart';
 import '../../shell/core_picture.dart';
 import '../common/common.dart';
+import 'attachments.dart';
 import 'bubble_layout.dart';
 import 'conversation_host.dart';
 import 'l10n/conversation_localizations.dart';
@@ -51,6 +52,8 @@ class TimelineRowView extends StatelessWidget {
             text: texts.conversationNewMessages,
             strong: true,
           ),
+        if (row.beginsHandedOver)
+          TimelineLine(text: texts.conversationHandedOverFrom),
         switch (row.item) {
           TimelineItem_Message(:final message) => AnimatedContainer(
             duration: const Duration(milliseconds: 300),
@@ -86,8 +89,13 @@ class TimelineRowView extends StatelessWidget {
             ),
           },
         },
-        if (row.endsHandedOver)
-          TimelineLine(text: texts.conversationHandedOver),
+        if (row.endsHandedOver case final end?)
+          TimelineLine(
+            text: switch (end) {
+              HandOverEnd.all => texts.conversationHandedOver,
+              HandOverEnd.part => texts.conversationHandedOverTo,
+            },
+          ),
       ],
     );
   }
@@ -180,16 +188,25 @@ class _Message extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => switch (message.content) {
-    MessageContent_Recalled(:final by) => TimelineLine(
-      text: recalledText(
-        context,
-        by,
-        outgoing: message.outgoing,
-        name: host.showsSenders
-            ? nameOfSender(context, message.sender?.name, inChannel: true)
-            : null,
+    MessageContent_Recalled(:final by) => switch (host.onWhyDeleted) {
+      final onWhy? when message.outgoing && by == RecalledBy.operator_ =>
+        TimelineLine(
+          key: Key('why.${message.messageId}'),
+          text: ConversationLocalizations.of(context)
+              .conversationDeletedOwnByOperator,
+          onTap: () => onWhy(message),
+        ),
+      _ => TimelineLine(
+        text: recalledText(
+          context,
+          by,
+          outgoing: message.outgoing,
+          name: host.showsSenders
+              ? nameOfSender(context, message.sender?.name, inChannel: true)
+              : null,
+        ),
       ),
-    ),
+    },
     MessageContent_Unvouched(:final reason, :final text) => _Unvouched(
       reason: reason,
       text: text,
@@ -336,6 +353,20 @@ class _Side extends StatelessWidget {
                   text: texts.conversationOldBackup,
                   icon: Icons.help_outline,
                 ),
+              if (message.deletedByOperator) ...[
+                _Below(
+                  text: texts.conversationDeletedStillHere,
+                  icon: Icons.delete_outline,
+                ),
+                if (host.onWhyDeleted case final onWhy? when own)
+                  UsirButton(
+                    key: const Key('message.why'),
+                    label: texts.conversationWhyDeleted,
+                    rank: ButtonRank.plain,
+                    expand: false,
+                    onPressed: () => onWhy(message),
+                  ),
+              ],
               if (message.sending case final sending?)
                 _Next(row: row, message: message, sending: sending, host: host),
             ],
@@ -588,7 +619,11 @@ class _Next extends StatelessWidget {
     final asks = sending is SendState_AsksForServer;
     final actions = message.actions;
     final text = row.explains
-        ? sending.explanation(context, host.describe)
+        ? sending.explanation(
+            context,
+            host.describe,
+            hasFile: attachmentOf(message.content) != null,
+          )
         : null;
     final buttons = [
       if (actions.contains(MessageAction.allowServer))

@@ -69,11 +69,11 @@ abstract final class MockLoginErrors {
     message: 'the server does not take this invite code (mock core)',
   );
 
-  /// The account was deleted.
+  /// The account was deleted, or the operator closed it.
   static const deactivated = UsirError(
     kind: ErrorKind.forbidden,
     code: 'M_USER_DEACTIVATED',
-    message: 'the account was deleted (mock core)',
+    message: 'the account was deactivated (mock core)',
   );
 
   /// Too many codes to this address; the next one can go in 45 seconds.
@@ -170,6 +170,7 @@ class MockAccount {
     this.userId, {
     this.recovery = RecoveryState.missing,
     this.recoverySecret,
+    this.encryptionIdentity = 1,
     this.loginGuard,
     this.guardSetAtMs,
     this.wrongGuards = 0,
@@ -184,6 +185,9 @@ class MockAccount {
 
   /// That recovery key or password, which the server does not know.
   String? recoverySecret;
+
+  /// Which encryption identity it has: another number once it was reset.
+  int encryptionIdentity;
 
   /// Its login passphrase, if it has one.
   String? loginGuard;
@@ -248,7 +252,7 @@ class MockServer {
   static const defaultRetention = ServerRetention(
     privateDays: 3,
     communityDaysDefault: 90,
-    communityDaysMin: 1,
+    communityDaysMin: 7,
     communityDaysMax: 365,
   );
 
@@ -258,6 +262,7 @@ class MockServer {
     joinedCommunities: 200,
     members: 5000,
     channels: 30,
+    fileBytes: 100 * 1024 * 1024,
   );
 
   /// The largest file that goes through a relay.

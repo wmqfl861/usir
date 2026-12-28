@@ -7,6 +7,7 @@
 #
 #   /opt/usir/bin/backup [--to DIR] [--keep N]
 #   /opt/usir/bin/backup --verify FILE [--key KEYFILE]
+#   /opt/usir/bin/backup --copy-check
 #
 # A backup is one file, usir-backup-<server name>-<UTC time>.tar.age: a tar
 # archive encrypted with age to the server's backup key. install.sh makes the
@@ -40,6 +41,9 @@
 # --unpack unpacks, only into a directory that nobody but root can write to
 # (safe_dir). No backup is made while a restore into the install is unfinished.
 #
+# With install.sh --backup-copy-url each new backup in <home>/backups is stored
+# once more, in cloud storage (copy_away); --copy-check tries that out.
+#
 # install.sh --restore FILE --backup-key KEYFILE puts a server back from a
 # backup, on a new machine or into an empty --home. It unpacks the file with
 # `backup --unpack FILE --key KEYFILE --into DIR`, which checks what is inside
@@ -58,10 +62,18 @@ FORMAT=usir-server-backup-1
 # With directory.dump or data/site/given, for servers that have the community directory
 # or the website; all others stay with the format that versions before it read too.
 FORMAT_OFFICIAL=usir-server-backup-2
-# Room left on a disk after the dump or the backup, in KiB.
-MARGIN_KB=102400
+# Room left on a disk after the dump or the backup, in KiB: enough for the database to go
+# on until somebody has made more, also where the disk is written to by others meanwhile.
+MARGIN_KB=1048576
+# A backup made before an upgrade goes with the first new backup after this many days
+# (prune). Where one is made every day, that is 30 days at most, which is what the official
+# server promises for its backups (docs/launch.md).
+BEFORE_UPGRADE_DAYS=29
 # How long a backup waits for another one to finish, in seconds.
 LOCK_WAIT=3600
+# The exit status when a backup was made and could not be stored in the cloud storage too.
+# To systemd that is no failure (install.sh, schedule_backup): it would have another made.
+NOT_COPIED=3
 # The owners and groups a restore keeps: root and those that install.sh gives
 # files to (its POSTGRES_UID, SYNAPSE_UID, PUSH_UID and VALKEY_UID, and
 # COTURN_GID as a group only).
@@ -82,11 +94,14 @@ usage() {
   cat <<'EOF'
 用法：sudo /opt/usir/bin/backup [--to DIR] [--keep N]
       /opt/usir/bin/backup --verify FILE [--key KEYFILE]
+      /opt/usir/bin/backup --copy-check
 
 把这台 U社 服务器备份成一个加密的文件：数据库、密钥、Synapse 的文件和证书，装了社群目录的还有
 目录的数据库，装了官网的还有给过 publish-site 的东西。服务器不用停。
 备份用 secrets/backup_recipient 加密，只有 secrets/backup_key 解得开。这个密钥不在备份里：
-另外存一份，恢复时要用。
+另外存一份，恢复时要用。做好以后，升级前自动做的备份（backups/before-upgrade）满 29 天的删掉。
+设置过云存储的（install.sh --backup-copy-url），写在默认目录的备份再往那里存一份。备份做好了，
+这一份却没有存成时，退出码是 3。
 
   --to DIR        备份写到哪个目录，默认 <安装目录>/backups。只有 root 写得进去的目录才行
   --keep N        写好后这个目录里只留这台服务器最新的 N 个备份，更早的删掉
@@ -94,6 +109,7 @@ usage() {
   --key KEYFILE   --verify 和 --unpack 用的密钥，默认 <安装目录>/secrets/backup_key
   --unpack FILE   检查一个备份文件，解开到 --into 给的空目录（install.sh --restore 用它）
   --into DIR      --unpack 解开到哪个空目录。只有 root 写得进去的目录才行，解开时改成只有 root 进得去
+  --copy-check    不备份，试一下往云存储存不存得进去，说出那里有几个备份、最新的是什么时候的
   --home DIR      安装目录，默认是这个脚本所在目录的上一级
   -h, --help      显示这段说明
 EOF
@@ -107,6 +123,7 @@ VERIFY=""
 UNPACK=""
 INTO=""
 KEY=""
+COPY_CHECK=0
 
 parse_args() {
   while [ $# -gt 0 ]; do
@@ -124,6 +141,10 @@ parse_args() {
         esac
         shift 2
         ;;
+      --copy-check)
+        COPY_CHECK=1
+        shift
+        ;;
       -h | --help)
         usage
         exit 0
@@ -131,6 +152,9 @@ parse_args() {
       *) die "不认识的选项 $1（--help 看用法）" 2 ;;
     esac
   done
+  if [ "$COPY_CHECK" = 1 ] && [ -n "$DEST$KEEP$VERIFY$UNPACK$INTO$KEY" ]; then
+    die "--copy-check 不和别的选项一起用" 2
+  fi
   if [ -n "$KEEP" ] && ! [[ $KEEP =~ ^[1-9][0-9]{0,3}$ ]]; then
     die "--keep 要是 1 到 9999 之间的整数" 2
   fi
@@ -486,10 +510,10 @@ free_kb() {
 # need_space DIR KIB WHAT: KIB and MARGIN_KB free on the disk of DIR. A disk
 # that the database is on must not fill up.
 need_space() {
-  local free need=$(($2 + MARGIN_KB))
+  local free
   free=$(free_kb "$1")
-  [ "$free" -ge "$need" ] ||
-    die "$1 所在的磁盘只剩 $((free / 1024)) MB，$3要 $((need / 1024)) MB。清出空间，或者用 --to 写到别的磁盘"
+  [ "$free" -ge $(($2 + MARGIN_KB)) ] ||
+    die "$1 所在的磁盘只剩 $((free / 1024)) MB。$3要 $(($2 / 1024)) MB，另外要留 $((MARGIN_KB / 1024)) MB，不然数据库会写不进去。清出空间，或者用 --to 写到别的磁盘"
 }
 
 # Before the dumps: the size of the tables without their indexes, more than the
@@ -604,18 +628,99 @@ write_archive() {
   has_directory_dump "$HOME_DIR" "$STAGE/entries"
 }
 
-# Keep the newest KEEP backups of this server in DEST, by the time in their names.
+# backups_in DIR: the backups of this server there, oldest first, by the time in their names.
+backups_in() {
+  find "$1" -maxdepth 1 -type f -name 'usir-backup-*.tar.age' -printf '%f\n' |
+    grep -E "^usir-backup-${DOMAIN//./\\.}-[0-9]{8}T[0-9]{6}Z\\.tar\\.age\$" | sort
+}
+
+# With a new backup made, the old ones go: all but the newest KEEP in DEST and, wherever the
+# new one went, those that install.sh made before upgrades BEFORE_UPGRADE_DAYS ago or
+# earlier, the last one too. By then nobody goes back to the version before, and what people
+# have deleted since is still in them.
 prune() {
-  [ -n "$KEEP" ] || return 0
-  local pattern i
+  local upgrades=$HOME_DIR/backups/before-upgrade i oldest
   local -a backups
-  pattern="^usir-backup-${DOMAIN//./\\.}-[0-9]{8}T[0-9]{6}Z\\.tar\\.age\$"
-  mapfile -t backups < <(find "$DEST" -maxdepth 1 -type f -name 'usir-backup-*.tar.age' -printf '%f\n' |
-    grep -E "$pattern" | sort)
-  for ((i = 0; i < ${#backups[@]} - KEEP; i++)); do
-    rm -f "${DEST:?}/${backups[i]}"
-    say "删掉较早的备份 ${backups[i]}"
+  if [ -n "$KEEP" ]; then
+    mapfile -t backups < <(backups_in "$DEST")
+    for ((i = 0; i < ${#backups[@]} - KEEP; i++)); do
+      rm -f "${DEST:?}/${backups[i]}"
+      say "删掉较早的备份 ${backups[i]}"
+    done
+  fi
+  [ -d "$upgrades" ] || return 0
+  upgrades=$(cd "$upgrades" && pwd -P)
+  if ! safe_dir "$upgrades"; then
+    warn "没有清理 $upgrades 里升级前的旧备份：$UNSAFE，root 以外的用户能换掉它"
+    return 0
+  fi
+  oldest=usir-backup-$DOMAIN-$(date -u -d "$BEFORE_UPGRADE_DAYS days ago" +%Y%m%dT%H%M%SZ).tar.age
+  mapfile -t backups < <(backups_in "$upgrades")
+  for i in "${!backups[@]}"; do
+    [[ ${backups[i]} < $oldest ]] || break
+    rm -f "${upgrades:?}/${backups[i]}"
+    say "删掉升级前的备份 ${backups[i]}：满 $BEFORE_UPGRADE_DAYS 天了"
   done
+}
+
+# note NAME SECONDS: when the last backup is from ("backup"), or the last that is stored
+# away from here ("backup_copy"), for the backend's overview and the letters to the operator,
+# which say when there was none for days (usir_synapse/governance/condition.py). It is made
+# by now: without the table, on a server older than it, or without the database, this is
+# only a note.
+note() {
+  psql_value "INSERT INTO usir_governance_meta (name, value)
+    VALUES ('$1', '{\"made_ts\": ${2}000}')
+    ON CONFLICT (name) DO UPDATE SET value = excluded.value" >/dev/null ||
+    warn "做是做好了，只是没有记进数据库（见上面）：后台和给运营者的邮件不知道有这一次"
+}
+
+# ---- A copy away from this machine -----------------------------------------------
+
+# The host of the cloud storage that install.sh --backup-copy-url set up, "" without one.
+copy_host() {
+  local url
+  url=$(setting USIR_BACKUP_COPY_URL)
+  url=${url#https://}
+  printf '%s' "${url%%/*}"
+}
+
+# copy_tool COMMAND [OPTION]...: copy_backup.py, with these options for its container. It
+# gets the storage's key as a file, and of this server no more than it needs.
+copy_tool() {
+  local command=$1 keep secret=/run/usir/backup_copy_secret
+  shift
+  keep=$(setting USIR_BACKUP_COPY_KEEP)
+  keep=${keep:-$(setting USIR_BACKUP_KEEP)}
+  docker run --rm --pull never --network host --read-only --cap-drop ALL \
+    --security-opt no-new-privileges:true --user 0:0 "$@" \
+    --mount "type=bind,source=$HOME_DIR/secrets/backup_copy_secret,target=$secret,readonly" \
+    --mount "type=bind,source=$here/copy_backup.py,target=/copy_backup.py,readonly" \
+    --env "USIR_COPY_URL=$(setting USIR_BACKUP_COPY_URL)" \
+    --env "USIR_COPY_REGION=$(setting USIR_BACKUP_COPY_REGION)" \
+    --env "USIR_COPY_KEY_ID=$(setting USIR_BACKUP_COPY_KEY_ID)" \
+    --env "USIR_COPY_DOMAIN=$(setting USIR_DOMAIN)" \
+    --env "USIR_COPY_KEEP=${keep:-7}" \
+    --entrypoint python "$(setting USIR_SYNAPSE_IMAGE)" -I /copy_backup.py "$command" </dev/null
+}
+
+# copy_away SECONDS: the backups in DEST, the newest from then, go to the cloud storage as
+# well, those too that did not get there before. The name lets no two do that at a time.
+copy_away() {
+  local name=usir-backup-copy
+  say "再存一份到 $(copy_host)"
+  if [ "$(docker container inspect -f '{{.State.Running}}' "$name" 2>/dev/null)" = true ]; then
+    warn "上一次的还没有存完。这一个等下次备份的时候再存过去"
+    return "$NOT_COPIED"
+  fi
+  # What is left of one in the middle of which the machine went down.
+  docker rm -f "$name" >/dev/null 2>&1 || true
+  if copy_tool send --name "$name" --mount "type=bind,source=$DEST,target=/backups,readonly"; then
+    note backup_copy "$1"
+    return
+  fi
+  warn "备份做好了，只是没有存到那里去，原因见上面。下次备份的时候再存过去"
+  return "$NOT_COPIED"
 }
 
 backup() {
@@ -670,6 +775,7 @@ backup() {
   write_archive "$PARTIAL"
   mv -T "$PARTIAL" "$DEST/$name"
   PARTIAL=""
+  note backup "$now"
   rm -rf "$STAGE"
   STAGE=""
   prune
@@ -678,7 +784,15 @@ backup() {
   echo "备份写好了：$DEST/$name（$(du -h "$DEST/$name" | cut -f1)）"
   echo "  SHA-256 $sha"
   echo "  只有 $HOME_DIR/secrets/backup_key 解得开。这个密钥不在备份里，恢复时要用：另外存一份，比如存进密码管理器"
-  echo "  请把备份复制到另一台机器上或者离线保存，复制后用 sha256sum 对照上面的 SHA-256。恢复：install.sh --restore <备份> --backup-key <密钥>"
+  echo "  恢复：install.sh --restore <备份> --backup-key <密钥>"
+  if [ "$DEST" != "$own" ] || [ -z "$(copy_host)" ]; then
+    echo "  请把备份复制到另一台机器上或者离线保存，复制后用 sha256sum 对照上面的 SHA-256"
+    return
+  fi
+  # That can take hours, for which no other backup has to wait. But a database that this one
+  # has started is stopped when it ends.
+  [ "${#STARTED[@]}" -gt 0 ] || exec 9>&-
+  copy_away "$now"
 }
 
 main() {
@@ -696,6 +810,11 @@ main() {
   fi
   command -v flock >/dev/null || die "缺少命令 flock（util-linux）"
   installed_home
+  if [ "$COPY_CHECK" = 1 ]; then
+    [ -n "$(copy_host)" ] || die "没有设置过云存储（install.sh --backup-copy-url）" 2
+    copy_tool check
+    return
+  fi
   backup
 }
 

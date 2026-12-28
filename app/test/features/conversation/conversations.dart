@@ -7,6 +7,7 @@ import 'dart:async';
 import 'package:clock/clock.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:usir_app/core_api/generated/api/app.dart';
 import 'package:usir_app/core_api/generated/api/chats.dart';
 import 'package:usir_app/core_api/generated/api/community.dart';
 import 'package:usir_app/core_api/generated/api/conversation.dart';
@@ -84,6 +85,13 @@ const offline = UsirError(
   message: 'mock error for tests',
 );
 
+/// The server gave another file than the message tells of.
+const notAsSent = UsirError(
+  kind: ErrorKind.internal,
+  code: 'USIR_FILE_NOT_AS_SENT',
+  message: 'mock error for tests',
+);
+
 /// A message that came [ago] before the pictures.
 MessageView incoming(
   String id,
@@ -95,6 +103,7 @@ MessageView incoming(
   List<Mention> mentions = const [],
   Quote? quote,
   UnprovenReason? unproven,
+  bool deletedByOperator = false,
   MessagePath? path,
   bool mentionsMe = false,
   List<MessageAction> actions = incomingActions,
@@ -107,6 +116,7 @@ MessageView incoming(
   quote: quote,
   mentionsMe: mentionsMe,
   unproven: unproven,
+  deletedByOperator: deletedByOperator,
   path: path,
   actions: actions,
 );
@@ -119,6 +129,8 @@ MessageView outgoing(
   DateTime? at,
   MessageContent? content,
   Quote? quote,
+  UnprovenReason? unproven,
+  bool deletedByOperator = false,
   SendState sending = const SendState.sent(),
   MessagePath? path,
   List<MessageAction>? actions,
@@ -130,6 +142,8 @@ MessageView outgoing(
   content: content ?? MessageContent.text(text: text, mentions: const []),
   quote: quote,
   mentionsMe: false,
+  unproven: unproven,
+  deletedByOperator: deletedByOperator,
   sending: sending,
   path: path,
   actions: actions ?? mockActions(sending),
@@ -194,6 +208,7 @@ Widget conversationPage(
   bool offersEveryone = false,
   Forward? onForward = _forwardNowhere,
   void Function(BuildContext context, MessageView message)? onReport,
+  ValueChanged<MessageView>? onWhyDeleted,
   Future<void> Function()? nudge,
 }) => UsirPage.custom(
   title: channel ? '活动' : 'Ada',
@@ -207,6 +222,10 @@ Widget conversationPage(
     offersEveryone: offersEveryone,
     onForward: onForward,
     onReport: onReport,
+    onWhyDeleted: onWhyDeleted == null
+        ? null
+        : (context, {required conversation, required message}) =>
+              onWhyDeleted(message),
     nudge: nudge == null ? null : (_) => nudge(),
     notices: notices,
   ),
@@ -224,13 +243,13 @@ void _forwardNowhere(
 /// Shows [page] of the app in Chinese, on top of another page, at
 /// [pictureTime]. It runs on a [FakeSystem], which the test gets with
 /// [systemOf].
-Future<void> pumpPage(WidgetTester tester, Widget page) =>
+Future<void> pumpPage(WidgetTester tester, Widget page, {UsirApp? core}) =>
     withClock(Clock.fixed(pictureTime), () async {
       await tester.pumpWidget(
         UsirShell(
           // A new state every time.
           key: UniqueKey(),
-          core: MockUsirApp(),
+          core: core ?? MockUsirApp(),
           system: FakeSystem(),
           locale: const Locale('zh'),
           home: Scaffold(

@@ -28,20 +28,27 @@ class OutsidePage extends StatelessWidget {
     super.key,
     required this.community,
     required this.readOnly,
+    required this.loggedIn,
     required this.join,
     required this.leave,
     required this.block,
+    required this.delete,
     required this.onAccept,
     required this.onDecline,
     required this.onBlock,
     required this.onWithdraw,
+    required this.onDelete,
   });
 
   /// The community.
   final CommunityView community;
 
-  /// Whether nothing can be done now.
+  /// Whether the account can only be read, so that the user cannot get in.
   final bool readOnly;
+
+  /// Whether this phone is logged in, which is all that it takes to be done
+  /// with the community.
+  final bool loggedIn;
 
   /// Accepting the invitation.
   final UserAction join;
@@ -52,12 +59,16 @@ class OutsidePage extends StatelessWidget {
   /// Blocking who sent the invitation.
   final UserAction block;
 
+  /// Deleting what the phone has of the community.
+  final UserAction delete;
+
   final VoidCallback onAccept;
   final VoidCallback onDecline;
 
   /// Blocks who sent the invitation, and declines it.
   final ValueChanged<CommunityInviter> onBlock;
   final VoidCallback onWithdraw;
+  final VoidCallback onDelete;
 
   @override
   Widget build(BuildContext context) {
@@ -86,8 +97,7 @@ class OutsidePage extends StatelessWidget {
           ),
         if (_rows(context) case final rows when rows.isNotEmpty)
           Section(children: rows),
-        // The phone knows the channels of a community only from inside.
-        if (community.channels.isNotEmpty)
+        if (community.wasIn)
           Section(
             children: [
               SectionRow(
@@ -101,11 +111,11 @@ class OutsidePage extends StatelessWidget {
             ],
           ),
         ListenableBuilder(
-          listenable: Listenable.merge([join, leave, block]),
+          listenable: Listenable.merge([join, leave, block, delete]),
           builder: (context, _) => Column(
             spacing: Gaps.m,
             children: [
-              if (join.error ?? leave.error case final error?)
+              if (join.error ?? leave.error ?? delete.error case final error?)
                 ErrorNotice(
                   error: error,
                   text: communityErrorText(context, error),
@@ -158,17 +168,28 @@ class OutsidePage extends StatelessWidget {
       onPressed: readOnly ? null : () => _again(context),
     );
     // One thing at a time.
-    final off = readOnly || join.running || leave.running || block.running;
+    final busy =
+        join.running || leave.running || block.running || delete.running;
+    final mayJoin = !readOnly && !busy;
+    final mayLeave = loggedIn && !busy;
+    final deletes = UsirButton(
+      key: const Key('outside.delete'),
+      label: texts.communitiesDelete,
+      rank: ButtonRank.plain,
+      danger: true,
+      busy: delete.running,
+      onPressed: mayLeave ? onDelete : null,
+    );
     return switch (community.state) {
       CommunityState_Invited() => [
         NamelessNote(
           text: texts.communitiesOwnNameless(memberName(context, null)),
-          readOnly: off,
+          readOnly: !mayJoin,
           child: UsirButton(
             key: const Key('outside.accept'),
             label: texts.communitiesAccept,
             busy: join.running,
-            onPressed: off ? null : onAccept,
+            onPressed: mayJoin ? onAccept : null,
           ),
         ),
         UsirButton(
@@ -176,7 +197,7 @@ class OutsidePage extends StatelessWidget {
           label: texts.communitiesDecline,
           rank: ButtonRank.secondary,
           busy: leave.running,
-          onPressed: off ? null : onDecline,
+          onPressed: mayLeave ? onDecline : null,
         ),
         if (community.invitedBy case final inviter?)
           UsirButton(
@@ -185,7 +206,7 @@ class OutsidePage extends StatelessWidget {
             rank: ButtonRank.plain,
             danger: true,
             busy: block.running,
-            onPressed: off ? null : () => onBlock(inviter),
+            onPressed: mayLeave ? () => onBlock(inviter) : null,
           ),
       ],
       CommunityState_Applied() => [
@@ -194,23 +215,27 @@ class OutsidePage extends StatelessWidget {
           label: texts.communitiesWithdraw,
           rank: ButtonRank.secondary,
           busy: leave.running,
-          onPressed: readOnly ? null : onWithdraw,
+          onPressed: loggedIn ? onWithdraw : null,
         ),
       ],
-      CommunityState_Rejected() => [again(texts.communitiesApplyAgain)],
-      CommunityState_JoinUndone() => [again(texts.communitiesTryAgain)],
+      CommunityState_Rejected() => [
+        again(texts.communitiesApplyAgain),
+        deletes,
+      ],
+      CommunityState_JoinUndone() => [
+        again(texts.communitiesTryAgain),
+        deletes,
+      ],
       CommunityState_Left() => [
         again(
-          community.channels.isEmpty
-              ? texts.communitiesJoin
-              : texts.communitiesJoinAgain,
+          community.wasIn ? texts.communitiesJoinAgain : texts.communitiesJoin,
         ),
+        deletes,
       ],
       // While a server blocks it, the page for joining says which one does.
       CommunityState_Removed() ||
-      CommunityState_Blocked() => [again(texts.communitiesJoinAgain)],
-      CommunityState_Banned() ||
-      CommunityState_Dissolved() ||
+      CommunityState_Blocked() => [again(texts.communitiesJoinAgain), deletes],
+      CommunityState_Banned() || CommunityState_Dissolved() => [deletes],
       CommunityState_Member() => const [],
     };
   }
@@ -235,7 +260,7 @@ class CommunityStanding extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final texts = CommunitiesLocalizations.of(context);
-    final wasIn = community.channels.isNotEmpty;
+    final wasIn = community.wasIn;
     final reason = community.reason?.trim() ?? '';
     final (tone, lines) = switch (community.state) {
       CommunityState_Invited() => (Tone.info, [texts.communitiesInvitedText]),
@@ -289,7 +314,7 @@ class CommunityStanding extends StatelessWidget {
               community.serverName,
             ),
           },
-          texts.communitiesBlockedText,
+          texts.communitiesBlockedText(texts.communitiesJoinAgain),
           if (wasIn) texts.communitiesKept,
         ],
       ),

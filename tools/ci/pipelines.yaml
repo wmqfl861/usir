@@ -2,6 +2,8 @@
 #
 # Which pipeline runs for which changed paths (see tools/ci/changes.py).
 # Patterns use the same syntax as OWNERS.yaml (tools/ci/pathmatch.py).
+# `follow: WORKFLOW` stands for the workflow, the scripts of tests/e2e/ that it
+# runs, and all that these run and import: nobody has to add a new one here.
 # A change matching `all` runs every pipeline. A push to main uses the same
 # rules for everything since the last commit whose run passed; a manual run
 # runs every pipeline, and scheduled runs live in their own workflows.
@@ -32,7 +34,7 @@ pipelines:
     - app/lib/generated/usir_constants.g.dart
     - app/lib/generated/usir_error_codes.g.dart
     - app/ios/Flutter/Constants.xcconfig
-    - app/rust_builder/ios/Core/Constants.swift
+    - app/ios/UsirCore/Constants.swift
     - web/shared/constants.ts
     - web/shared/error_codes.ts
     # The Rust types of the C5 frames and their generator (WP5), which
@@ -64,8 +66,12 @@ pipelines:
     - contracts/http/
     - contracts/events/
     - contracts/testvectors/
-    # WP10's servers protocol doc, which a governance test (#821) checks against the code.
+    # The protocol documents of the communities (WP2) and of the servers (WP10), which
+    # tests of the modules check against the code, the first also against the texts of
+    # its error codes.
+    - docs/protocol/wp2-*
     - docs/protocol/wp10-*
+    - contracts/errors/community.yaml
     # The steps of the launch, which a deployment test (WP10) checks against the scripts'
     # options, the settings' defaults and the constants that nobody has decided yet.
     - docs/launch.md
@@ -73,10 +79,7 @@ pipelines:
     - tools/gen_constants.py
     # The install job runs WP1's backup, restore and upgrade of its server, and
     # switches the push gateway on and off there.
-    - tests/e2e/wp1/backup_restore.sh
-    - tests/e2e/wp1/restore_clients.py
-    - tests/e2e/wp1/push_gateway.sh
-    - tests/e2e/wp1/push_gateway.py
+    - follow: .github/workflows/server.yml
     # What that job installs it from and upgrades it with, and the network it does so in.
     - tools/release/server_package.py
     - tools/release/server_package.txt
@@ -84,7 +87,6 @@ pipelines:
     - tools/release/check_upgrade.sh
     - tools/requirements.txt
     - tools/ci/own-network.sh
-    - .github/workflows/server.yml
   directory:
     - server/directory/
     # Compiled into the directory with #[path].
@@ -102,6 +104,14 @@ pipelines:
     - contracts/formats/bip39/
     # Its examples are what the messages of a channel are checked against (WP8).
     - contracts/events/community/field.org.usir.mentions.schema.json
+    # The protocol document of the communities is checked against the engine and
+    # against the contracts of what it gives examples of (WP6).
+    - docs/protocol/wp6-*
+    - contracts/events/report/
+    - contracts/events/community/field.org.usir.number.schema.json
+    # What the app says of the licenses of the core library's dependencies (WP9).
+    - app/licenses/
+    - app/rust_builder/NOTICES
     - .github/workflows/core.yml
     # Scripts the core pipeline runs.
     - tools/ci/core_deps.py
@@ -117,23 +127,14 @@ pipelines:
     - server/synapse-modules/usir_synapse_dev/
     - server/deploy/dev/
     - tools/dev/
+    - tools/ci/app_requests.py
     - tools/ci/cargo_test.py
     - tools/ci/runner-info.sh
-    # The app's scenarios on these servers (WP7, WP8). Its pages are not here: every
-    # change of them runs the same scenarios on the mock core
+    # The app's scenarios on these servers (WP7, WP8, WP10). Its pages are not among
+    # them: every change of them runs the same scenarios on the mock core
     # (app/test/shell/usir_shell_test.dart, scenario_test.dart of app/test/features/).
-    - app/integration_test/server_test.dart
-    - app/integration_test/two_people_test.dart
-    - app/test/scenarios/
-    - app/test/support/core_harness.dart
-    - app/test/support/dev_server.dart
-    - tests/e2e/wp7/
-    - tests/e2e/wp8/
-    # What the two people's scenario runs at its end (WP10).
-    - tests/e2e/wp10/app_report.py
-    - tests/e2e/wp10/devenv.py
+    - follow: .github/workflows/integration.yml
     - tools/ci/install-flutter.sh
-    - .github/workflows/integration.yml
   app:
     # The app on its own: its tests run on the mock core, so a change to core/
     # alone cannot break them.
@@ -144,6 +145,9 @@ pipelines:
     - tools/ci/app_checks.py
     - tools/ci/install-flutter.sh
     - tools/ci/runner-info.sh
+    # What the app stores show of the app: a test looks whether each text fits
+    # into its field and calls the pages what the app calls them.
+    - docs/stores/
     # The characters that the font of the screenshot tests has, and the fontTools
     # that reads them.
     - tools/fonts/
@@ -162,13 +166,15 @@ pipelines:
     # What says which dependencies the app has, and the lists of the licenses of
     # those that do not carry their own.
     - app/pubspec.lock
-    - app/ios/Podfile*
+    - app/ios/Runner.xcodeproj/
+    - app/ios/Runner.xcworkspace/
     - app/android/
     - app/rust_builder/
     - app/licenses/
     - app/.flutter-version
     - .github/workflows/licenses.yml
     - tools/ci/app_licenses.py
+    - tools/ci/gradle-dependencies.sh
     - tools/ci/install-flutter.sh
     - tools/ci/maven-mirror.init.gradle
     - tools/requirements.txt
@@ -183,6 +189,9 @@ pipelines:
     # The website's tests and its check in a browser read the link vectors (WP10).
     - contracts/testvectors/links/
     - tests/e2e/wp10/browser/
+    # web/site/test/build.test.ts compares the picture of the website's previews with
+    # the banner of the app in Google Play (WP10).
+    - docs/stores/google/banner.png
     # web/site/test/content.test.ts checks the self-hosting guide against the
     # options in the parse_args of install.sh and backup.sh, usir-admin's commands
     # and options, the source of the sub-package that declares each setting the
@@ -221,6 +230,12 @@ pipelines:
     - docs/trace/
     # ... and the tool for the releases of the app.
     - app/release/
+    # ... and for what is in the one that goes to the App Store.
+    - app/ios/check_release.py
+    - app/ios/Runner/
+    - app/ios/UsirCore/UsirCore.exports
+    # ... and that what builds the core library into it takes no packages but the locked ones.
+    - app/rust_builder/cargokit/
     # ... and that the dev homeservers keep the configuration baseline.
     - server/deploy/dev/compose.yaml
     - server/deploy/dev/synapse/
@@ -231,9 +246,11 @@ pipelines:
     - server/directory/Cargo.lock
     - web/admin/package-lock.json
     - web/site/package-lock.json
-    # ... and that every pinned image has somebody to ask for security updates.
+    # ... and that everything pinned has somebody to ask for security updates.
     - "**/*compose*.yaml"
     - "**/*Dockerfile*"
+    - "**/rust-toolchain.toml"
+    - app/.flutter-version
   release:
     # The page that the project's releases are signed with, and the packages of the
     # server's.

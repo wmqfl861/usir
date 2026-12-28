@@ -116,6 +116,10 @@ class CommonLocalizationsEn extends CommonLocalizations {
   String get commonErrorForbidden => 'This account cannot do that.';
 
   @override
+  String get commonErrorSuspended =>
+      'The operator of your server has suspended your account, so it cannot do that now.';
+
+  @override
   String get commonErrorNotFound => 'Not found. It may have been deleted.';
 
   @override
@@ -135,6 +139,10 @@ class CommonLocalizationsEn extends CommonLocalizations {
 
   @override
   String get commonErrorTimeout => 'This took too long. Try again.';
+
+  @override
+  String get commonErrorResting =>
+      'This phone is not sending or receiving at the moment, so it cannot do this now. If your messages are on a new phone already, do it there. Otherwise try again in a moment.';
 
   @override
   String commonErrorInternal(String code) {
@@ -170,6 +178,10 @@ class CommonLocalizationsEn extends CommonLocalizations {
       'A key that is kept on this phone is damaged, and trying again does not help. You can get your messages back from a backup file or with your recovery key.';
 
   @override
+  String get commonErrorOtherServer =>
+      'Their server does not answer right now. Try again in a while, and check that the account ID is right.';
+
+  @override
   String get commonNoBrowser =>
       'No app on this phone opens web pages. Open this address on another device';
 
@@ -183,4 +195,11 @@ class CommonLocalizationsEn extends CommonLocalizations {
   @override
   String get commonErrorFileNotWritten =>
       'The file was not saved. Try again, or save it somewhere else.';
+
+  @override
+  String get commonOperatorWords => 'What the operator wrote to you';
+
+  @override
+  String get commonOperatorNeeds =>
+      'The operator of a server never needs your 12 words, your key file, your recovery key or password, your login passphrase or a code. Do not give them to anybody who asks.';
 }

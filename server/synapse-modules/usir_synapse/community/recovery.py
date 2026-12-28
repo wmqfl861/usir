@@ -8,11 +8,16 @@ would take whoever came since out of the channels again. So after a restore the 
 asked first, about the space of every community and then about its channels.
 
 ``after-restore.sql`` of the deployment marks the communities (``Store.behind``); nothing that
-comes from outside does. The mark stays until another server has answered. While they are being
-asked the reconciler waits. If nobody answers, it goes on with what is here, and leaves alone
-whom a channel has heard of since and the space has not (``unexplained``). The others are asked
-again after a while, and soon after one of them sends something. If that is about the space, it
-waits until its server was asked: it follows events that are not here yet.
+comes from outside does. The mark stays until another server has told about the space and about
+each channel, or no other knows the channel. While they are being asked about the space the
+reconciler waits. If nobody answers, it goes on with what is here, and leaves alone whom a
+channel has heard of since and the space has not (``unexplained``). The others are asked again
+after a while, and soon after one of them sends something. If that is about the space, it waits
+until its server was asked: it follows events that are not here yet.
+
+Once the space is back, a channel that nobody could be asked about stays as it was at the time
+of the backup until somebody tells. One that was created since is not here at all, and is not
+created anew at once, because the others would delete theirs (``rejoin``).
 
 What is done here before that follows an old state of the space: ``merges`` sees to it that both
 count. What nobody else has stays lost: what happened in rooms with nobody from another server,
@@ -24,7 +29,8 @@ tests/e2e/wp2/test_recovery.py runs it on two servers.
 from __future__ import annotations
 
 import logging
-from collections.abc import Awaitable, Callable, Iterable
+from collections import Counter
+from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -51,7 +57,7 @@ RETRY_MAX_MS = 3_600_000
 #: How many servers are asked about a space at once, and how many in all if none of them answers.
 MAX_SERVERS = 5
 MOST_ASKED = 20
-#: How many of those that answered are asked about each channel.
+#: How many are asked about each channel at once, those first that answered.
 SERVERS_PER_CHANNEL = 2
 #: Communities, and channels of each, asked about at the same time. What comes is in memory
 #: until all of a room is there.
@@ -78,15 +84,21 @@ class _Lost:
 
     #: Where the stream of events went on from after the restore.
     since: int
+    #: Once somebody has told about the space: its channels that nobody has told about yet, each
+    #: with the servers that know nothing of it.
+    left: dict[str, set[str]] | None = None
     #: Whether the others are being asked, and what fires when that comes to an end the next
     #: time.
     asking: bool = False
     asked: ObservableDeferred[None] = field(default_factory=_signal)
-    #: How often they were asked in vain, when that was last, and after which time they are
-    #: asked again if nobody answers.
+    #: How often something was left after they were asked, when that was last, and after which
+    #: time they are asked again.
     in_vain: int = 0
     in_vain_ms: int = 0
     retry_ms: int = RETRY_MIN_MS
+    #: How often each server could not be asked about a channel since it last sent something:
+    #: the others come first.
+    silent: Counter[str] = field(default_factory=Counter)
     #: The server that sent something last. This one may not know any more that somebody of it
     #: came.
     heard_from: str = ""
@@ -105,12 +117,13 @@ class Recovery:
         server_allowed: Callable[[str], bool],
         clock_ms: Callable[[], int],
         later: Callable[[str, int, Callable[[], Awaitable[Any]]], None],
-        look_again: Callable[[str], None],
+        came_back: Callable[[str, Mapping[str, int]], None],
     ) -> None:
         """``started()``: returns once this module knows its communities; ``space_of(room_id)``:
         the space of the community of this server that a room is of; ``rooms_with(space_id)``:
-        that space and its channels; ``look_again(space_id)``: have the reconciler look at all
-        of a community soon."""
+        that space and its channels; ``came_back(space_id, channels)``: have the reconciler look
+        at all of a community soon, and at what came back in these channels, where the stream of
+        events went on from there."""
         self._hs = hs
         self._rows = store
         self._service = service_user_id
@@ -121,8 +134,8 @@ class Recovery:
         self._server_allowed = server_allowed
         self._clock_ms = clock_ms
         self._later = later
-        self._look_again = look_again
-        #: By space, until another server has answered.
+        self._tell = came_back
+        #: By space, until nothing is left to ask about.
         self._lost: dict[str, _Lost] = {}
         #: The spaces whose past came back, until a pass went by it, and where the stream of
         #: events went on from after the restore.
@@ -155,10 +168,13 @@ class Recovery:
     async def _arrived(self, event: Any) -> None:
         await self._started()
         space_id = self._space_of(event.room_id) or ""
-        lost = self._lost.get(space_id)
+        lost, server = self._lost.get(space_id), server_of(event.sender)
         if lost is None:
             return
-        lost.heard_from = server_of(event.sender)
+        if lost.left is not None and all(server in strangers for strangers in lost.left.values()):
+            return  # it has nothing to say about what is left
+        lost.heard_from = server
+        del lost.silent[server]
         lost.retry_ms = RETRY_MIN_MS
         # While others are being asked it may be too late for this one: then it is the next time.
         until = lost.in_vain + (2 if lost.asking else 1)
@@ -178,7 +194,7 @@ class Recovery:
         until ``settled``, this returns where the stream of events went on from after the
         restore, otherwise zero; None if it takes longer than a pass can wait."""
         lost = self._lost.get(space_id)
-        if lost is not None:
+        if lost is not None and lost.left is None:
             if not lost.asking and not lost.in_vain:
                 self._ask(space_id, lost)
             if lost.asking and not await self._wait(lost.asked, PASS_S):
@@ -186,8 +202,13 @@ class Recovery:
         return self._came_back.get(space_id, 0)
 
     def behind(self, space_id: str) -> bool:
-        """Whether this server may have lost something of a community, and nobody who is in
-        there has answered yet."""
+        """Whether this server may have lost something of a space, and nobody who is in there
+        has answered yet."""
+        lost = self._lost.get(space_id)
+        return lost is not None and lost.left is None
+
+    def unfinished(self, space_id: str) -> bool:
+        """Whether something of a community is still to be asked about."""
         return space_id in self._lost
 
     def unexplained(
@@ -196,13 +217,16 @@ class Recovery:
         """Whether a channel has heard of somebody since the backup, and the space has not:
         they came or went then, or were banned, and the space will tell when it is back."""
         lost = self._lost.get(space_id)
-        if lost is None or in_channel is None or 0 < in_channel.stored <= lost.since:
+        if lost is None or lost.left is not None:
+            return False
+        if in_channel is None or 0 < in_channel.stored <= lost.since:
             return False  # below zero: another server gave it with the state of the room
         return in_space is None or in_space.stored <= lost.since
 
-    async def rejoin(self, space_id: str, room_id: str) -> bool:
+    async def rejoin(self, space_id: str, room_id: str) -> bool | None:
         """Get a channel back that this server created since the backup. Whether that worked:
-        somebody else has to be in there."""
+        somebody else has to be in there. None if it may another time: a server that could not be
+        asked just now may have it."""
         others = (await self._there(space_id))[:MOST_ASKED]
         return await self._catch_up.rejoin(room_id, self._service, others)
 
@@ -226,40 +250,61 @@ class Recovery:
     def _ask_later(self, space_id: str, wait_ms: int) -> None:
         async def ask() -> None:
             lost = self._lost.get(space_id)
-            if lost is not None and not lost.asking:
+            if self._space_of(space_id) is None:  # it was dissolved meanwhile
+                self._lost.pop(space_id, None)
+            elif lost is not None and not lost.asking:
                 self._ask(space_id, lost)
 
         self._later(f"community_recovery_{space_id}", wait_ms, ask)
 
     def _ask(self, space_id: str, lost: _Lost) -> None:
-        """Ask the others about a community, and if nobody answers, again after a while."""
+        """Ask the others about a community, and after a while again about what is left."""
         lost.asking = True
 
         async def run() -> None:
-            answered = False
+            was_behind = lost.left is None
+            came: list[str] = []
             try:
                 async with self._turns.queue(""):  # type: ignore[union-attr]
-                    answered = await self._get_back(space_id, lost)
+                    came = await self._get_back(space_id, lost)
             finally:
                 lost.asking = False
-                if answered:
-                    del self._lost[space_id]
+                space_came = was_behind and lost.left is not None
+                if space_came:
                     self._came_back[space_id] = lost.since
-                    self._look_again(space_id)
+                    lost.retry_ms = RETRY_MIN_MS
+                if lost.left == {}:
+                    del self._lost[space_id]
                 else:
                     lost.in_vain += 1
                     lost.in_vain_ms = self._clock_ms()
                     self._ask_later(space_id, lost.retry_ms)
                     lost.retry_ms = min(2 * lost.retry_ms, RETRY_MAX_MS)
+                if space_came or came or lost.left == {}:
+                    self._tell(space_id, dict.fromkeys(came, lost.since))
                 asked, lost.asked = lost.asked, _signal()
                 with PreserveLoggingContext():
                     asked.callback(None)
 
         self._hs.run_as_background_process("usir_community_recovery", run)
 
-    async def _get_back(self, space_id: str, lost: _Lost) -> bool:
-        """Get what is missing of a community from the others in there. Whether one of them
-        answered."""
+    async def _get_back(self, space_id: str, lost: _Lost) -> list[str]:
+        """Get what is missing of a community from the others in there, first of the space and
+        then of its channels. Returns those channels that one of them told about."""
+        told: list[str] = []
+        if lost.left is None and not (told := await self._get_space_back(space_id, lost)):
+            return []
+        channels = [room for room in await self._rooms_with(space_id) if room != space_id]
+        if lost.left is None:
+            left: dict[str, set[str]] = {room_id: set() for room_id in channels}
+        else:
+            left = {room_id: who for room_id, who in lost.left.items() if room_id in channels}
+        came = await self._get_channels_back(space_id, lost, left, told)
+        lost.left = left
+        return came
+
+    async def _get_space_back(self, space_id: str, lost: _Lost) -> list[str]:
+        """Get what is missing of a space. Returns the servers that answered."""
         others = await self._there(space_id)
         if self._may_be_asked(lost.heard_from):
             others = list(dict.fromkeys([lost.heard_from, *others]))
@@ -274,20 +319,43 @@ class Recovery:
             # By now it is known here who came since the backup. Who is not in there has no say.
             there = await self._there(space_id)
             if answered := [server for server in space.answered if server in there]:
-                servers = dict.fromkeys([*answered, *there])
-                await self._get_channels_back(space_id, list(servers)[:SERVERS_PER_CHANNEL])
                 logger.info("got %d events of a community that were missing", space.events)
-                return True
+                return answered
         if others:
             logger.info("no other server could be asked about a community")
-        return False
+        return []
 
-    async def _get_channels_back(self, space_id: str, servers: list[str]) -> None:
+    async def _get_channels_back(
+        self, space_id: str, lost: _Lost, left: dict[str, set[str]], told: list[str]
+    ) -> list[str]:
+        """Get what is missing of the channels in ``left``, and leave only those there that a
+        server may still tell about which could not be asked. ``told``: the servers that just
+        answered. Returns the channels that came."""
+        there = await self._there(space_id)
+        first = [server for server in (*told, lost.heard_from) if server in there]
+        servers = sorted(dict.fromkeys([*first, *there]), key=lost.silent.__getitem__)
+        came: list[str] = []
+
         async def channel(room_id: str) -> None:
-            await self._catch_up.room(room_id, self._service, servers, CHANNEL_EVENTS)
+            strangers = left[room_id]
+            while asked := [s for s in servers[:MOST_ASKED] if s not in strangers]:
+                asked = asked[:SERVERS_PER_CHANNEL]
+                gained = await self._catch_up.room(
+                    room_id, self._service, asked, CHANNEL_EVENTS, insist=asked
+                )
+                if gained.answered:
+                    came.append(room_id)
+                    break
+                strangers |= {*asked} - {*gained.silent}
+                if gained.silent:  # the next time, after a while
+                    lost.silent.update(gained.silent)
+                    return
+            del left[room_id]
 
-        rooms = [room for room in await self._rooms_with(space_id) if room != space_id]
-        await concurrently_execute(channel, rooms, ROOM_CONCURRENCY)
+        await concurrently_execute(channel, list(left), ROOM_CONCURRENCY)
+        if left:
+            logger.info("%d channels of a community are still to be asked about", len(left))
+        return came
 
     async def _there(self, space_id: str) -> list[str]:
         """The other servers in a community, those first that have been there the longest."""

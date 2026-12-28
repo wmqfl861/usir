@@ -19,7 +19,9 @@ Configuration, under ``auth.sms`` of the module configuration::
 
 ``webhook`` posts ``{"to": "+8613800138000", "text": "..."}`` as JSON, with
 ``Authorization: Bearer <token>`` when a token is set; any 2xx answer means the
-provider took the message. The development environment's stand-in speaks it
+provider took the message, and 400 or 422 that it does not take this number. Anything else
+is trouble with the gateway, and three in a row are told to the operator
+(common/deliveries.py). The development environment's stand-in speaks it
 (server/deploy/dev/fakes/fakes.py), and a deployer can put a small gateway in front of
 any provider. A sender for a provider that reaches mainland China numbers comes once
 the project has chosen one and opened an account. The mainland providers send only
@@ -50,6 +52,7 @@ from typing import Any, Protocol
 import phonenumbers
 
 from usir_synapse.auth.mail import DeliveryFailedError
+from usir_synapse.common.deliveries import CONNECT, MESSAGE, SmsDay
 from usir_synapse.common.migrations import DatabaseRunner
 from usir_synapse.common.service import HttpSender
 
@@ -70,6 +73,8 @@ CHINESE_ONLY = frozenset({"CN", "HK", "MO", "TW"})
 DAY_MS = 24 * 60 * 60 * 1000
 #: Days of counts kept for the operator, then swept.
 KEEP_DAYS = 30
+#: What a gateway answers about a number that it does not take.
+NUMBER_REFUSED = frozenset({400, 422})
 
 
 # -- phone numbers -----------------------------------------------------------------
@@ -272,10 +277,11 @@ class WebhookSender:
             response = await self._http.send("POST", self._config.url, headers, body)
         except Exception as e:  # any failure to reach the provider
             logger.warning("the SMS provider could not be reached: %s", type(e).__name__)
-            raise DeliveryFailedError() from None
+            raise DeliveryFailedError(CONNECT, type(e).__name__) from None
         if not 200 <= response.code < 300:
             logger.warning("the SMS provider did not take a message: HTTP %d", response.code)
-            raise DeliveryFailedError()
+            step = None if response.code in NUMBER_REFUSED else MESSAGE
+            raise DeliveryFailedError(step, f"HTTP {response.code}")
 
 
 def make_sender(config: SmsConfig, http: HttpSender) -> SmsSender:
@@ -307,6 +313,8 @@ class SmsBudget:
         self._day = -1
         self._sent = 0
         self._alerted_day = -1
+        #: When somebody last got no SMS because of the budget, and how large it was then.
+        self._spent: tuple[int, int] | None = None
 
     async def load(self) -> None:
         day = utc_day(self._clock_ms())
@@ -317,6 +325,11 @@ class SmsBudget:
         self._roll()
         return self._sent
 
+    def today(self, budget: int) -> SmsDay:
+        """What the operator is shown."""
+        spent_ts, before = self._spent if self._spent is not None else (None, 0)
+        return SmsDay(self.sent_today(), budget, spent_ts if 0 < budget <= before else None)
+
     def _roll(self) -> None:
         day = utc_day(self._clock_ms())
         if day != self._day:
@@ -326,6 +339,7 @@ class SmsBudget:
         """Count one SMS; or, with the budget used up, the milliseconds until 00:00 UTC."""
         self._roll()
         if self._sent >= budget:
+            self._spent = (self._clock_ms(), budget)
             if self._alerted_day != self._day:
                 self._alerted_day = self._day
                 logger.error(

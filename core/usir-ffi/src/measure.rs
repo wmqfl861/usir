@@ -317,7 +317,9 @@ impl MadeUp {
             dir: self.dir.clone(),
             key_name: NAME.to_owned(),
         };
-        Ok(Arc::new(SqlArchive::open(&config, &*self.secrets, &OsRng).await?))
+        Ok(Arc::new(
+            SqlArchive::open(&config, &*self.secrets, Arc::new(OsRng)).await?,
+        ))
     }
 
     /// Makes the archive, which stays open.

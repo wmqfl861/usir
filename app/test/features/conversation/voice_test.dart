@@ -14,6 +14,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:usir_app/core_api/generated/api/conversation.dart';
 import 'package:usir_app/core_api/generated/api/error.dart';
 import 'package:usir_app/core_api/mock/mock_conversation.dart';
+import 'package:usir_app/core_api/mock/mock_support.dart';
 import 'package:usir_app/design/design.dart';
 import 'package:usir_app/features/conversation/voice_playback.dart';
 import 'package:usir_app/features/conversation/waveform.dart';
@@ -724,6 +725,10 @@ void main() {
       final conversation = await _listen(tester, [
         incoming('a', '', content: _voice(state: _remote)),
       ]);
+      await tapOn(tester, _heard('a'));
+      conversation.finishTransfer('a', MockErrors.storageFull);
+      await settle(tester);
+      expect(find.text('没有下载成功，手机的空间不够了'), findsOneWidget);
       await tapOn(tester, _heard('a'));
       conversation.finishTransfer('a', offline);
       await settle(tester);

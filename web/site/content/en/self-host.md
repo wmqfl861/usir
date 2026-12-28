@@ -6,7 +6,7 @@ The one-step installer sets up a U社 server on a fresh Linux server: Synapse wi
 
 ## What you need {#requirements}
 
-- A server running Debian 12 or 13, or Ubuntu 22.04 or 24.04, on x86_64, with a fixed public IPv4 address and at least 1 CPU core, 2 GB of memory and 20 GB of disk, see [The minimum](#minimum).
+- A server running Debian 12 or 13, or Ubuntu 22.04, 24.04 or 26.04, on x86_64 or arm64, with a fixed public IPv4 address and at least 1 CPU core, 2 GB of memory and 20 GB of disk, see [The minimum](#minimum).
 - A domain name as the server name, such as `chat.example.org`. It is part of every account ID on the server and cannot be changed after installing.
 - DNS: an A record pointing the domain at the server's public IPv4 address. Add an AAAA record only if the server has IPv6; otherwise phones on IPv6 cannot connect.
 - These ports open in the firewall or the cloud provider's security group:
@@ -32,8 +32,10 @@ Of the 20 GB, the system, Docker and the images take about 6 GB; the rest is for
 | A full community (5000 people, 30 channels), on whichever server it was created, as long as someone on yours is in it | About 2.5 GB |
 | A channel of 5000 people on your server with 1000 messages a day | About 4 GB |
 | Files that people upload | No more than the storage limits you set |
+| Pictures and files fetched from other servers | Deleted when nobody has opened them for three days. With less than 2 GB of disk left, no more are fetched until there is room again |
 | Files in reported messages, kept with the report | No more than 1 GB for each account that reports, unless you change it in the console |
-| The backups made before upgrades | The newest 2 are kept, each with the database and all files, so on a server with many files plan for three times their size |
+| The backups made before upgrades | 2 at most, each with the database and all files, so on a server with many files plan for three times their size |
+| The backups made every day, if you turn them on with `--backup-daily` | 7 by default, each as large as those above, so each one that you keep takes the size of all files once more. Leave room for one more than that: the oldest goes only when the new one is there. If they do not fit, keep fewer with `--backup-keep` |
 
 ## Installing {#install}
 
@@ -88,11 +90,17 @@ Only the first installation needs this. When you upgrade later, the release that
 | `--public-ip ADDR` | The relay's public IPv4 address; by default the domain's A record |
 | `--home DIR` | Where to install, `/opt/usir` by default; an upgrade does not need it again |
 | `--invites N` | How many invite codes the first installation issues, 5 by default |
-| `--smtp-host HOST` | The mail server that sends email codes, with `--smtp-port`, `--smtp-security` (`starttls` or `tls`), `--smtp-user`, `--smtp-password-file` and `--mail-from`. Without it there is no sign-up by email, only with a key identity. Keep the password in a file, not on the command line |
+| `--smtp-host HOST` | The mail server that sends email codes, with `--smtp-port`, `--smtp-security` (`starttls` or `tls`), `--smtp-user`, `--smtp-password-file` and `--mail-from`. Without it there is no sign-up by email; if Google and Apple below are not turned on either, only with a key identity. Keep the password in a file, not on the command line |
 | `--no-smtp` | Removes the mail server set before |
-| `--operator-email EMAIL` | The server writes to this address when a security update is missing and when there are new reports, see [Hearing of new versions](#updates) and [Hearing of new reports](#report-emails). It needs a mail server |
+| `--operator-email EMAIL` | The server writes to this address when a security update is missing, when there are new reports, and when the disk is filling up, a backup is overdue or a certificate was not renewed, see [Hearing of new versions](#updates), [Hearing of new reports](#report-emails) and [Disk, backups and certificates](#condition). At the end of the installation it gets one email to try it. It needs a mail server |
+| `--backup-daily HH:MM` | Make a backup every day at this time, in the server's time zone; none by default, see [Backups](#backup) |
+| `--backup-keep N` | How many of the daily backups to keep, 7 by default |
+| `--backup-copy-url URL` | Store each backup in the cloud as well; give it together with `--backup-copy-key-id` and `--backup-copy-secret-file`. Not by default, see [Storing them in the cloud](#backup-copies) |
+| `--backup-copy-keep N` | How many to keep there, by default as many as with `--backup-keep` |
 | `--update-check no` | Do not look for new versions; `yes` by default |
 | `--directory-url URL` | The community directory. Only with it can people search for communities in the app and list their own, see [Not there yet](#not-yet). The console's page Communities says whether the directory took the listed ones |
+| `--google-client-ids app` | People can sign up with a Google account; you need not register anything with Google. The server has to reach Google, which it usually cannot from mainland China |
+| `--apple-client-ids app` | People can sign up with an Apple account; you need not register anything with Apple either |
 | `--ref REF` | Installs a version that is not signed: a branch, tag or commit, for development and testing only |
 | `--no-backup` | Upgrade without making a backup first, see [Upgrading](#upgrade) |
 | `--restore FILE` | Restore the server from a backup, see [Restoring from a backup](#restore) |
@@ -103,7 +111,7 @@ Only the first installation needs this. When you upgrade later, the release that
 
 To change one of these later, give it to `sudo usir-admin upgrade`, see [Upgrading](#upgrade). What you do not give stays as it is.
 
-The script has a few more options, for signing up with a Google account, an Apple account or a phone number, and for managing the directory in the console. They are meant for the official server and for those who build the app themselves; `bash install.sh --help` lists every option, in Chinese.
+The script has a few more options, for signing up with a phone number and for managing the directory in the console. They are meant for the official server and for those who build the app themselves; `bash install.sh --help` lists every option, in Chinese.
 
 ### When the installation stops {#trouble}
 
@@ -213,13 +221,16 @@ This is what you can do:
 | --- | --- | --- |
 | An account on your server | Accounts | Suspend it first: it can still sign in, read, leave communities and delete its own messages, but not write, join or invite, and you can restore it at any time. Only after the appeal period can you deactivate it, which cannot be undone. If it still owns communities, which the page lists below the account, close them first and wait until they are dissolved |
 | A community created on your server | Communities | Close it. First it is frozen for 7 days: nobody can write, join or change its settings any more, but its members still see what is there. During these days you can take that back, and everything is as it was. After them it is dissolved: its channels are deleted with their messages and files, which cannot be undone |
+| A message in a community created on your server | Reports | Delete it, which cannot be undone. This works only for messages that came with the report and are “Confirmed”: look at the content first, then choose “Delete reported messages”. The report keeps its copy |
 | A community created on another server | Communities | Block it: your users leave and cannot join again. You can unblock it, but those who left do not come back by themselves |
 | A file | Files | Quarantine it: your server no longer hands it out, until you release it. What your users uploaded you can also delete, which cannot be undone |
 | A whole server | Blocked servers | See [Blocking servers, and other Matrix servers](#blocking) |
 
-The console's page Overview lists the communities that are being closed and when they will be dissolved. If you see one there that you did not close, take that back at once on the page Communities, then look up on the page Governance log who closed it. The number of days is the setting `governance.closure_days`, 3 at least. When nobody must see a file in the community any longer, do not wait for the end: quarantine it on the page Files.
+The console's page Overview lists the communities that are being closed and when they will be dissolved. If you see one there that you did not close, take that back at once on the page Communities, then look up on the page Governance log who closed it. When you close a community, you can choose a reason and write a few words to its owner. Nobody else gets to know them, and you can still change them in that list. The number of days is the setting `governance.closure_days`, 3 at least. When nobody must see a file in the community any longer, do not wait for the end: quarantine it on the page Files.
 
-Suspending an account that harasses somebody does not stop it in the private chats it already has: those messages go straight from phone to phone, past your server, and a modified app can ignore the suspension. Ask the person to block the account in the app, which works at once. After you deactivate the account, it cannot send them either.
+Messages that do not belong in a community are for its owner and admins to delete. When they do not, or wrote them themselves, you can. A message that is not encrypted becomes “The operator of a server deleted a message” on every phone, and the pictures and files in it are deleted too. An end-to-end encrypted one stays on the phones that have it already, with a line below it that says you deleted it, and never reaches those that do not. When somebody writes to you to have a message deleted, open the community in your own app, report it together with that message, and then delete it in the console. You cannot see what is said in an encrypted community that you are not in, so ask somebody who can to report it.
+
+While an account is suspended, its app sends nothing in private chats. A modified app can ignore that, though, and go on in the chats it already has: those messages go straight from phone to phone, past your server, so you cannot stop them. Ask the person who is harassed to block the account in the app, which works at once. After you deactivate the account, it cannot send them either.
 
 Only its own server can suspend an account on another server. Unless the reporter chose not to pass the report on, that server has it already; if it does nothing, what you can do is block it.
 
@@ -227,7 +238,11 @@ When you are done, write the outcome on the report. It stays on your server: nei
 
 The app tells people who want to know what became of their report to ask you, with the number of the report. It starts with `r_`, and they see it only once, right after they send the report. Enter it at the top of the page Reports, and you have that report, even if you resolved it long ago. When somebody did not write the number down, all you can do is look through the list, by the time and by what the report is about.
 
-The app tells people whose account is suspended to appeal to whoever runs this server, but it cannot say how to reach you. So tell your users early, for example with an announcement on the console's page Announcements that gives an email address for appeals. The appeal period starts with the suspension and is 30 days by default and 7 at least, the setting `governance.appeal_period_days`; if you change it, say so in the announcement, because the app says that it is usually 30 days. If a suspension was a mistake, restore the account on the page Accounts.
+People whose account is suspended see in the app since when, the reason that you chose, what you wrote to them, and until when they can appeal. If you gave no reason, the app says that, too. It asks them to appeal to whoever runs this server, but it cannot say how to reach you. So give an email address for appeals in what you write to them, and tell all your users early, for example with an announcement on the console's page Announcements. The appeal period starts with the suspension and is 30 days by default and 7 at least, the setting `governance.appeal_period_days`; a change is only for later suspensions. While they are suspended, owners can neither hand over nor dissolve their communities, so if they want to delete their account, they will ask you to close those first. If a suspension was a mistake, restore the account on the page Accounts.
+
+The owner of a community that is being closed taps the notice above its channels and sees since when, the reason that you chose, and what you wrote. The app asks them, too, to appeal to you, until the moment when it is dissolved, and not to dissolve it themselves before then. So leave the email address for appeals in what you write to owners as well, and answer them while there is still time.
+
+People whose message you deleted tap it in the app and see when you did, the reason that you chose, and what you wrote. The same goes for a group file that they uploaded. When their account is on another server, they see none of this, and the app only asks them to turn to you. It also says that what is deleted cannot be brought back, but can be sent again if the appeal succeeds. Leave the email address for appeals in what you write to them, too.
 
 Look first at the reports that give “Harm to minors” as the reason. When there are any, the page Overview says how many, and “Open” there lists only them. On the page Reports you can choose the reason yourself. Once you have confirmed one, quarantine the file on the page Files before you turn to the account and the community. Do not download such pictures and do not show them to anybody: in many places that alone is against the law. Many countries require operators to report them to the police or to a designated body, so find out what applies to you before you decide whether to keep the file as evidence or to delete it.
 
@@ -241,13 +256,50 @@ Nobody keeps the console open all day. If you have set a mail server and leave a
 sudo usir-admin upgrade --operator-email you@example.org
 ```
 
-It writes once a day at most, and not at all when nothing new has come in. The email only says how many reports are waiting and on which day the oldest came in: email is not encrypted, so it does not say who was reported, by whom or for what. There is no link in it to follow, either. Anybody can send an email in your server's name, and one that asks you to sign in through a link is not from your server. To stop these emails, run this; those about security updates still come:
+It writes once a day at most, and not at all when nothing new has come in. The email only says how many reports are waiting and on which day the oldest came in. A new report about harm to minors does not wait for the next day: the subject then says that it is urgent, and the email how many such reports there are. Email is not encrypted, so it does not say who was reported or by whom, nor what the reports contain. There is no link in it to follow, either. Anybody can send an email in your server's name, and one that asks you to sign in through a link is not from your server. To stop these emails, run this; those about security updates still come:
 
 ```sh
 usir-admin config set governance.report_emails=false
 ```
 
 **Without a mail server there are no emails, so look for yourself:** open the console's page Overview once a day; it says how many reports are waiting. Even with the emails, look every few days, as one may have ended up in the spam folder.
+
+### Disk, backups and certificates {#condition}
+
+When the disk is full, the database stops and nobody can use the server any more. When the backup fails every night, you find out on the day you need one. When the certificate is not renewed, nobody's app can connect from the day it expires. So the server looks at these three every hour. The console's page Overview says how they are, and puts what needs you at the top, with what to run on the server. If you left an address, you also get an email, and again every week about what still needs you:
+
+- The disk is filling up: less than 15% of it is left, and less than 20 GB. Once the old backups are copied to another machine, you can delete them. If files and messages take up the space, get a larger disk, or lower the storage limits and shorten how long things are kept in the console. With less than 2 GB left, your people can no longer open pictures and files from other servers that yours has not fetched yet.
+- `/opt/usir/bin/backup` has not made a backup for 3 days, or never since the installation. For how to make one every day, see [Backups](#backup).
+- Backups are being made, but for 3 days none has got to the [cloud storage](#backup-copies). Only if you have set one up.
+- A certificate was not renewed when it should have been. Usually it renews itself. Run the [self-check](#selfcheck); it says why not. Often the A record of the domain has changed, or the firewall does not let TCP 80 and 443 through. When you have fixed it, run `docker compose restart ingress` in `/opt/usir` to try again at once; otherwise it can take up to six hours.
+
+If you back up in another way, such as with snapshots of your provider, the first command stops the reminders about backups. The second stops all of these emails:
+
+```sh
+usir-admin config set governance.backup_days=0
+usir-admin config set governance.condition_emails=false
+```
+
+### When no codes go out {#codes}
+
+To sign in with an email address on a new phone, people need a code. When none go out, they cannot sign in and nobody new can sign up, while everything else on the server goes on as usual. So while nobody asks for a code, the server tries once an hour whether it can sign in to the mail server; it sends nothing. After three failures in a row the console's page Overview says so at the top, and so does the log; how it is at any other time is on that page under Codes. The server cannot write to you about this, so open the console every few days.
+
+Run the [self-check](#selfcheck). It tries again at once and says which it is:
+
+- The mail server cannot be reached. With `TimeoutError` in brackets, often the provider of your server blocks the ports for sending email unless you ask; some block 25, 465 and 587. Ask them to open one, or use `--smtp-port` to change to another port of your mail service, such as 2525. With anything else there, look at `--smtp-host` and `--smtp-port`; port 465 also needs `--smtp-security tls`.
+- The mail server does not let yours sign in. Often the password is wrong or has expired. Write the new one to a file and run this:
+
+```sh
+sudo usir-admin upgrade --smtp-password-file /root/smtp-password
+```
+
+Then send an email to an address of your own to see that it works:
+
+```sh
+usir-admin test-email you@example.org
+```
+
+It goes the same way as the codes. When one person says that no codes arrive while others get theirs, try it like this, too: send one to an address of your own with the same email provider, and see whether it ends up among the spam.
 
 ### Blocking servers, and other Matrix servers {#blocking}
 
@@ -290,7 +342,7 @@ Both are in MiB. Setting `relay.daily_mib` to 0 lets nobody use the relay.
 /opt/usir/bin/selfcheck
 ```
 
-It also runs at the end of every installation. It checks the certificate, the client and federation APIs, the web console, the relay and its traffic limit, makes sure that the services meant only for the server itself cannot be reached on its other addresses, and makes sure that no address of anyone connecting is left in the database or the logs. It also looks on GitHub once for a newer version and, if a community directory is set, asks that once; when either does not answer it only says so, and that does not count as a failure. Otherwise it connects only to the server itself, so once it is installed, connect with a phone, or open `https://<server name>/_matrix/client/versions` from another machine, to make sure the firewall and DNS are right.
+It also runs at the end of every installation. It checks the certificate, the client and federation APIs, the web console, the relay and its traffic limit, makes sure that the services meant only for the server itself cannot be reached on its other addresses, and makes sure that no address of anyone connecting is left in the database or the logs. It also looks on GitHub once for a newer version, asks the community directory once if one is set, and signs in to the mail server once if there is one, without sending anything; when one of these does not work it only says so, and that does not count as a failure. Otherwise it connects only to the server itself, so once it is installed, connect with a phone, or open `https://<server name>/_matrix/client/versions` from another machine, to make sure the firewall and DNS are right.
 
 ## Upgrading {#upgrade}
 
@@ -306,7 +358,7 @@ Do not download the installer again to upgrade. The one that set up the server s
 
 The same command changes options: write them after it. If there is a newer version, it is installed as well.
 
-When the version changes, it first makes a backup in `/opt/usir/backups/before-upgrade/`, where the newest two are kept. If that fails, for example because the disk is too small, it stops without upgrading and the server keeps running; if you have just made a backup yourself, add `--no-backup`. If the services do not start after the upgrade, or a check fails, the installer ends by printing the commands that take you back to the version before.
+When the version changes, it first makes a backup in `/opt/usir/backups/before-upgrade/`, where the newest two are kept, until a later backup finds them 29 days old and deletes them. If that fails, for example because the disk is too small, it stops without upgrading and the server keeps running; if you have just made a backup yourself, add `--no-backup`. If the services do not start after the upgrade, or a check fails, the installer ends by printing the commands that take you back to the version before.
 
 ::: server-release
 ### A server that cannot reach GitHub {#without-github}
@@ -333,10 +385,16 @@ Nobody knows that you run a server, so nobody can write to you about it. The ser
 - If you left an address with `--operator-email`, you get one email for each security update. Without a mail server there is none.
 - The check of the server has a line about it, and while a security update is missing, the log has a warning every day.
 
-You may not open the console every day, so set up a mail server and leave an address that you read; the server also writes there when there are [new reports](#report-emails):
+You may not open the console every day, so set up a mail server and leave an address that you read; the server also writes there when there are [new reports](#report-emails) or the [disk is filling up](#condition):
 
 ```sh
 sudo usir-admin upgrade --operator-email you@example.org
+```
+
+When you leave an address, or change anything about email, the installer sends one email there at the end to try it. If it has not arrived after a few minutes, look among the spam. If it is there, the codes will end up there, too: add the SPF and DKIM records that your mail service asks for to the DNS of the domain in `--mail-from`. If it is not among the spam either, there is probably a typo in the address. Nothing else shows that: what the server has to tell you would go to somebody else. Run the command above with the right address, and it sends another. To try it again at any other time:
+
+```sh
+usir-admin test-email
 ```
 
 **Install security updates the same day.** Once a fix is public, so is the hole it closes, and others will try it on servers that have not been upgraded. What each version changes is at `https://github.com/wmqfl861/usir/blob/main/server/deploy/RELEASES.md`, in Chinese.
@@ -350,15 +408,48 @@ sudo /opt/usir/bin/backup
 sudo /opt/usir/bin/backup --to /mnt/backup --keep 7
 ```
 
-The server keeps running. Each run makes one encrypted file with everything needed to restore the server: the database, uploaded files, settings, certificates, and all keys except the one described below. Without options it goes to `/opt/usir/backups`; `--to` names another directory, and `--keep 7` keeps only the newest 7. A backup that stays on this machine is lost with it, so copy it to another one.
+The server keeps running. Each run makes one encrypted file with everything needed to restore the server: the database, uploaded files, settings, certificates, and all keys except the one described below. Without options it goes to `/opt/usir/backups`; `--to` names another directory, and `--keep 7` keeps only the newest 7. A backup that stays on this machine is lost with it, so copy it to another one, or [store it in the cloud](#backup-copies).
 
 **Right after installing, store a copy of the backup key somewhere else**, in a password manager for example. It is `/opt/usir/secrets/backup_key`; it is not in the backups, and nobody can open them without it. Anyone who has both a backup and this key can read everything on the server, so keep the two apart.
 
-To back up every day, put one line in `/etc/cron.d/usir-backup`:
+To back up every day, run this with the time that suits you. The backups go to `/opt/usir/backups`, and the newest 7 are kept:
 
+```sh
+sudo usir-admin upgrade --backup-daily 03:30
 ```
-30 3 * * * root /opt/usir/bin/backup --keep 7 >>/var/log/usir-backup.log
+
+The time is in the server's time zone, which `timedatectl` shows. On many cloud servers it is UTC.
+
+### Storing them in the cloud {#backup-copies}
+
+The server can store each backup in `/opt/usir/backups` in the cloud as well, where it is still there when the server is lost. Any provider will do that speaks S3, the protocol that Amazon started and most others have. Create a private bucket there, and a key for that bucket alone that may list, write and delete. Better not at the company that you rent the server from.
+
+Each provider writes the address of a bucket its own way. Put the bucket's name for `BUCKET`, the region that it is in for `REGION`, and the ID of your account for `ACCOUNT`:
+
+| Provider | The bucket's address |
+| --- | --- |
+| Amazon S3 | `https://BUCKET.s3.REGION.amazonaws.com` |
+| Cloudflare R2 | `https://ACCOUNT.r2.cloudflarestorage.com/BUCKET` |
+| Backblaze B2 | `https://BUCKET.s3.REGION.backblazeb2.com` |
+| Hetzner | `https://BUCKET.REGION.your-objectstorage.com` |
+| Alibaba Cloud OSS | `https://BUCKET.s3.oss-REGION.aliyuncs.com`; with `-internal` after the region if your server is there too, in the same region. For buckets in mainland China, accounts opened since 20 March 2025 can use only that, or a domain of their own that points at the bucket |
+| Tencent Cloud COS | `https://BUCKET.cos.REGION.myqcloud.com`; the bucket's name includes the digits at its end |
+
+Save the key itself (the secret access key) in a file on the server, then run:
+
+```sh
+sudo usir-admin upgrade --backup-copy-url https://my-backups.s3.eu-central-1.amazonaws.com \
+  --backup-copy-key-id <key ID> --backup-copy-secret-file <file with the key>
 ```
+
+The self-check tries it at once. If it does not work, it says why; when you have fixed it, try again with `sudo /opt/usir/bin/backup --copy-check`. There, too, only the newest 7 are kept. The provider cannot open the backups. It sees their names, sizes and times, and the address of your server. The backup key is not stored there, so you still have to keep a copy of it somewhere else.
+
+Whoever gets into your server also has this key. So that they cannot delete the backups there, turn on one of these two at the provider:
+
+- Versioning, with a key that may not delete old versions or change the bucket's settings. Cloudflare R2 has no versioning, and at Hetzner a key can delete old versions, too, unless you restrict it: use the other one there.
+- A lock of 14 days. Where there are two kinds, take “compliance”: whoever has the permission can lift “governance” early. At Hetzner, turn it on when you create the bucket.
+
+If the bucket keeps old versions, also add a rule that deletes them after 14 days. Without it, the backups that were deleted stay, and you keep paying for them. That is so with versioning, with the lock at Amazon and Hetzner, and in every bucket at Backblaze B2.
 
 ### Restoring from a backup {#restore}
 
@@ -368,13 +459,17 @@ When the server is broken, when you move to another machine, or to go back to a 
 sudo bash install.sh --restore <backup file> --backup-key <backup key>
 ```
 
+If the backup is in the cloud, first download it from the provider's website. If it is too large for that, create a temporary download link there and run `curl -fo <backup file> '<link>'` on the new machine.
+
 The server name and the settings come from the backup, and the server name cannot be changed. The installer restores only into an empty installation directory: on the same machine, first run `docker compose down` in `/opt/usir`, then rename that directory.
 
 What you get is the server as it was when the backup was made; everything after that is gone. Later messages, files and new accounts are missing; devices that signed in later have to sign in again, and devices that signed out later count as signed in again; later changes of an identity key, deleted accounts and suspensions are back to what they were. So use the newest backup, and afterwards ask your users to check which devices are signed in. If someone lost a phone after the backup, or you cannot tell, add `--logout-all` to the command, and every device has to sign in again.
 
 Afterwards, look at the console's page Overview. For the communities that were being closed when the backup was made, and for the shorter retention times that had not taken effect yet, the days are counted again from the restore. If one of them is something that you had already taken back since the backup, and it is still there after a few minutes, take it back once more. Otherwise the community is dissolved, or the content deleted, when the days are over. A community that you closed after the backup has to be closed again.
 
-Whatever else you did in the console after the backup has to be done again too: accounts that you suspended can write again, servers that you blocked can connect again, and files that you quarantined or deleted can be opened again.
+Whatever else you did in the console after the backup has to be done again too: accounts that you suspended can write again, servers that you blocked can connect again, files that you quarantined or deleted can be opened again, and messages that you deleted can be read again.
+
+The daily backup moves with the server, and so does storing it in the cloud: on another machine there is nothing to set up again. If the old server is still in use and you only want to try a restore somewhere else, add `--backup-daily "" --backup-copy-url ""` to the command. Otherwise both store their backups in the same bucket, and each deletes those of the other as old ones.
 
 ### The database or a backup got into other hands {#leak}
 
@@ -382,9 +477,9 @@ If it is only a backup and not its key, there is nothing to do: nobody can open 
 
 1. Make every device sign in again: run `sudo /opt/usir/bin/logout-all`. It says how many devices there are and goes on only after you type the server name. The database holds the access token of every device, and whoever has one can act as that device: change the profile, send messages that are not encrypted, manage communities. Everyone signs in once more the usual way. As on a new phone, the old encrypted messages on the server can be read only after verifying with the recovery key, the recovery password or the identity backup. Whoever no longer receives the codes cannot sign in, and that account is lost. Ask everyone not to uninstall the app, because their messages are still on the phone. The console needs a new sign-in link, too.
 2. Revoke the invite codes that still work, because the database holds them in the clear: `usir-admin invite list` lists them all and `usir-admin invite revoke <code>` revokes one. Then send new ones to the people you want to invite.
-3. Replace the server's keys: run `sudo usir-admin upgrade --new-secrets`, which also installs a newer version if there is one. From then on only the new key opens new backups, so store a copy of it elsewhere at once. The password of the mail server comes from someone else: have it revoked there, then give the same command the new one with `--smtp-password-file`.
+3. Replace the server's keys: run `sudo usir-admin upgrade --new-secrets`, which also installs a newer version if there is one. From then on only the new key opens new backups, so store a copy of it elsewhere at once. The password of the mail server and the key of the cloud storage come from someone else: have them revoked there, then give the same command the new ones with `--smtp-password-file`, `--backup-copy-key-id` and `--backup-copy-secret-file`.
 4. Make a new backup and delete the old ones you do not need. If you ever have to restore an old one, add `--logout-all` to the command, and `--new-secrets` as well if you replaced the keys.
-5. Tell your users what may have been seen: which accounts there are, their profiles, who is in which community, who has a direct chat with whom and when they wrote, the messages in communities that anyone can join, and the answers in requests to join. What was written in direct chats, and in communities that need approval or an invitation, cannot be read, except where a recovery password is too simple: the key backup it locks is in the database too, and passwords can be tried one by one. If the server's keys are gone as well, phone numbers and email addresses that are easy to guess can be found by trying, and login passphrases can be tried slowly, so everyone who has a passphrase should change it, and change it wherever else they use it. In many places the law also requires telling the authorities soon; follow the rules where you are.
+5. Tell your users what may have been seen: which accounts there are, their profiles, who is in which community, who has a direct chat with whom and when they wrote, the messages in communities that anyone can join, and the answers in requests to join (gone a day after a request is settled). What was written in direct chats, and in communities that need approval or an invitation, cannot be read, except where a recovery password is too simple: the key backup it locks is in the database too, and passwords can be tried one by one. If the server's keys are gone as well, phone numbers and email addresses that are easy to guess can be found by trying, and login passphrases can be tried slowly, so everyone who has a passphrase should change it, and change it wherever else they use it. In many places the law also requires telling the authorities soon; follow the rules where you are.
 
 If someone got into the server itself, do not use that machine any more, because the programs on it may have been changed. Set up a new one and restore a backup from before it happened, with `--logout-all --new-secrets` added to the command, then take steps 2, 4 and 5.
 
@@ -394,7 +489,7 @@ If someone got into the server itself, do not use that machine any more, because
 cd /opt/usir && docker compose down
 ```
 
-Then delete `/opt/usir` and `/usr/local/bin/usir-admin`. The images still take about 2 GB; if nothing else on the machine uses Docker, `docker system prune -a` removes them. Make a [backup](#backup) first and store it and the backup key elsewhere: without one, the accounts and communities on the server cannot be brought back.
+If you set up a daily backup, also run `sudo systemctl disable --now usir-backup.timer && sudo rm /etc/systemd/system/usir-backup.*`. Then delete `/opt/usir` and `/usr/local/bin/usir-admin`. The images still take about 2 GB; if nothing else on the machine uses Docker, `docker system prune -a` removes them. Make a [backup](#backup) first and store it and the backup key elsewhere: without one, the accounts and communities on the server cannot be brought back.
 
 ## No IP addresses kept {#ip}
 
@@ -405,4 +500,4 @@ By default the server software writes no address of anyone connecting into recor
 - Notifications: self-hosted servers send them through the push gateway run by the project team, so you do not need your own; that gateway is still being set up.
 - The community directory: the one run by the project team is not online yet. Until it is, people on a self-hosted server can neither search for communities nor list their own; they invite others with links and QR codes.
 - The relay cannot be reached over TLS yet. Some networks check whether port 443 carries TLS; phones there cannot reach the relay when they get no direct connection. What goes through the relay is end-to-end encrypted all the same.
-- Nobody has tried it on a server in mainland China or on an arm64 server yet.
+- Nobody has tried it on a server in mainland China yet.

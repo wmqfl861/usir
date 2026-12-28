@@ -11,29 +11,32 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use async_trait::async_trait;
 use futures::future::BoxFuture;
 use futures::future::Either::{Left, Right};
-use futures::stream::{BoxStream, iter, once, select};
+use futures::stream::{BoxStream, iter, once, select, select_all};
 use futures::{FutureExt, StreamExt};
 use serde_json::{Map, Value};
-use usir_core::online::{Kept, Modules, Present, changes_only};
+use usir_core::online::{Kept, Modules, Present, QuietRooms, changes_only, together};
 use usir_dm::Engine;
 use usir_dm::delivery::{DM_KEY, Delivery, OutgoingState, RECORD_MODULE};
 use usir_dm::engine::{ChatState, MessageProgress, OtherAccount, Progress, WaitsFor};
 use usir_dm::view::{self, ChatView};
+use usir_media::Media;
 use usir_store::SqlArchive;
 use usir_types::archive::{self, Archive, ArchiveChange, MessageRecord};
+use usir_types::error::codes;
 use usir_types::{Clock, ConversationId, MessageId, UserId, UsirError};
 
-use super::content::{content, quoted, text_to_send};
+use super::content::{content, quoted, text_to_send, unproven};
+use super::files::{ToSend, locate};
+use super::on_screen::Page;
 use super::timeline::{Anew, Shown, Timeline};
 use super::window::Window;
 use super::{Backend, draft, not_here};
 use crate::api::chats::ChatAlert;
 use crate::api::conversation::{
     ConversationState, Draft, HistoryStart, MessageAction, MessageContent, MessageSender, MessageView, MuteState,
-    NewContent, NewMessage, NoSendReason, Quote, RoomAccount, SendState, TimelineItem, TimelineNote, UnprovenReason,
-    WaitReason, WindowStart,
+    NoSendReason, Quote, RoomAccount, SendState, TimelineItem, TimelineNote, WaitReason, WindowStart,
 };
-use crate::chats::{mark, name_of};
+use crate::chats::{is_muted, mark};
 use crate::core::{Core, Working};
 
 /// What the app calls the two in a chat. Nobody else writes there.
@@ -44,8 +47,9 @@ const PEER: &str = "peer";
 pub(crate) struct Chat {
     core: Arc<Core>,
     id: ConversationId,
-    /// For the engine the chat is on the screen for as long as this is here.
-    _on_screen: Option<Working>,
+    /// For the engine and for [`Core::is_on_screen`] the chat is on the screen
+    /// for as long as this is here.
+    on_screen: Mutex<Option<(Working, Page)>>,
 }
 
 impl Chat {
@@ -60,12 +64,12 @@ impl Chat {
         Ok(Self {
             core,
             id,
-            _on_screen: None,
+            on_screen: Mutex::default(),
         })
     }
 
-    /// The chat `chat_id`, if there is one, for the page that shows it: for
-    /// the engine it is on the screen until this is dropped.
+    /// The chat `chat_id`, if there is one, for the page that shows it: it is
+    /// on the screen until that closes.
     pub(crate) async fn open(core: Arc<Core>, chat_id: String) -> Result<Self, UsirError> {
         let chat = Self::find(core, chat_id).await?;
         let id = chat.id.clone();
@@ -81,8 +85,9 @@ impl Chat {
             shows.into_stream()
         });
         let on_screen = chat.core.runtime.spawn(on_screen.for_each(async |()| {}));
-        let _on_screen = Some(Working(on_screen.abort_handle()));
-        Ok(Self { _on_screen, ..chat })
+        let page = chat.core.on_screen.open(&chat.id);
+        *lock(&chat.on_screen) = Some((Working(on_screen.abort_handle()), page));
+        Ok(chat)
     }
 
     /// Has the engine do `what` with the chat.
@@ -111,15 +116,17 @@ impl Chat {
 impl Backend for Chat {
     fn state(&self) -> BoxStream<'static, ConversationState> {
         let (id, clock) = (self.id.clone(), self.core.clock.clone());
-        let states = self.core.online.follow(move |present| {
-            let is_at_work = matches!(present, Present::AtWork(_));
+        let chats = self.core.online.follow(move |present| {
+            let may_write = matches!(&present, Present::AtWork(modules) if !modules.suspended);
             let archive = present.archive().cloned();
             let chats = archive.map(|archive| view::chat(archive, clock.clone(), id.clone()));
-            let states = iter(chats).flatten().map(move |chat| state(Some(&chat), is_at_work));
             // When they end, the chat is gone.
-            states.chain(once(ready(state(None, is_at_work))))
+            let chats = iter(chats).flatten().map(Some).chain(once(ready(None)));
+            chats.map(move |chat| (chat, may_write))
         });
-        changes_only(states)
+        let states = together(chats, self.core.online.quiet_rooms());
+        let states = states.map(|((chat, may_write), quiet)| state(chat.as_ref(), may_write, &quiet));
+        changes_only(states.boxed())
     }
 
     async fn open_window(&self, start: WindowStart) -> Result<Window, UsirError> {
@@ -137,6 +144,14 @@ impl Backend for Chat {
         draft::read(&*self.now().await?.archive, &self.id, handle).await
     }
 
+    fn close(&self) {
+        lock(&self.on_screen).take();
+    }
+
+    fn conversation(&self) -> &ConversationId {
+        &self.id
+    }
+
     async fn save_draft(&self, draft: Option<Draft>) -> Result<(), UsirError> {
         let id = self.id.clone();
         let saves = |modules: Modules| async move {
@@ -152,13 +167,20 @@ impl Backend for Chat {
 
     async fn mark_read(&self, message_id: String) -> Result<(), UsirError> {
         let last = MessageId::new(message_id);
-        self.call(async |engine, chat| engine.mark_read(&chat, &last).await)
-            .await
+        let marked = self.call(async |engine, chat| engine.mark_read(&chat, &last).await);
+        match marked.await {
+            // What is on the phone can be read without a login too.
+            Err(error) if error.code == codes::NO_SESSION => match self.core.online.present().await? {
+                Present::Kept(kept) => view::mark_read(&*kept.archive, &self.id, &last).await,
+                _ => Err(error),
+            },
+            marked => marked,
+        }
     }
 
-    async fn send(&self, message: NewMessage) -> Result<String, UsirError> {
-        let content = content_to_send(message.content)?;
-        let reply_to = message.reply_to.map(MessageId::new);
+    async fn post(&self, what: ToSend, reply_to: Option<String>) -> Result<String, UsirError> {
+        let content = content_to_send(what)?;
+        let reply_to = reply_to.map(MessageId::new);
         let sent = self.call(async |engine, chat| engine.send(&chat, content, reply_to).await);
         Ok(sent.await?.to_string())
     }
@@ -175,16 +197,26 @@ impl Backend for Chat {
             .await
     }
 
+    async fn set_muted(&self, muted: bool) -> Result<(), UsirError> {
+        self.core.online.mute_chat(&self.id, muted).await
+    }
+
     async fn answer_server_question(&self, message_id: String, allow: bool) -> Result<(), UsirError> {
         let message = MessageId::new(message_id);
         let answers = async |engine: Engine, chat| engine.answer_server_question(&chat, &message, allow).await;
         self.call(answers).await
     }
+
+    async fn choose_peer(&self, user_id: String) -> Result<(), UsirError> {
+        let peer = UserId::new(user_id);
+        self.call(async |engine, chat| engine.choose_peer(&chat, &peer).await)
+            .await
+    }
 }
 
 /// What the engine sends for `content`.
-fn content_to_send(content: NewContent) -> Result<Map<String, Value>, UsirError> {
-    let NewContent::Text { text, mentions } = content else {
+fn content_to_send(what: ToSend) -> Result<Map<String, Value>, UsirError> {
+    let ToSend::Text { text, mentions } = what else {
         return Err(not_here());
     };
     if !mentions.is_empty() {
@@ -197,11 +229,12 @@ fn content_to_send(content: NewContent) -> Result<Map<String, Value>, UsirError>
     ]))
 }
 
-/// How a chat is; `None` for one that is gone.
-fn state(chat: Option<&ChatView>, is_at_work: bool) -> ConversationState {
+/// How a chat is, with what the user has muted; `None` for one that is gone.
+/// `may_write` unless the account can only be read.
+fn state(chat: Option<&ChatView>, may_write: bool, quiet: &QuietRooms) -> ConversationState {
     let no_send = match chat {
         None => Some(NoSendReason::ChatNotActive),
-        Some(_) if !is_at_work => Some(NoSendReason::AccountReadOnly),
+        Some(_) if !may_write => Some(NoSendReason::AccountReadOnly),
         Some(chat) => no_send(chat),
     };
     let others = chat.map(|chat| &chat.others[..]).unwrap_or_default();
@@ -209,9 +242,8 @@ fn state(chat: Option<&ChatView>, is_at_work: bool) -> ConversationState {
         no_send,
         unread: chat.map(|chat| chat.unread).unwrap_or_default(),
         unread_mentions: 0,
-        // Nothing mutes a chat yet.
         mute: MuteState {
-            muted: false,
+            muted: chat.is_some_and(|chat| is_muted(&chat.id, quiet)),
             mentions: None,
         },
         may_mention_everyone: false,
@@ -242,8 +274,9 @@ fn sending(is_recalled: bool, kept: Option<OutgoingState>, progress: Option<Prog
         // It goes nowhere any more.
         _ if is_recalled => SendState::Sent,
         (_, Some(progress)) => progress.into(),
-        (Some(OutgoingState::Pending), None) if goes => SendState::Sending,
-        (Some(OutgoingState::Pending), None) => SendState::Waiting {
+        // Not all of it has left this phone.
+        (Some(OutgoingState::Pending | OutgoingState::Transferring), None) if goes => SendState::Sending,
+        (Some(OutgoingState::Pending | OutgoingState::Transferring), None) => SendState::Waiting {
             reason: WaitReason::Network,
         },
         (Some(OutgoingState::FromBackup), None) => SendState::Waiting {
@@ -314,6 +347,9 @@ pub(super) struct Messages {
     archive: Arc<SqlArchive>,
     clock: Arc<dyn Clock>,
     engine: Option<Engine>,
+    media: Option<Media>,
+    /// The operator of the server has suspended the account.
+    suspended: bool,
     known: Arc<Mutex<Known>>,
 }
 
@@ -337,22 +373,27 @@ struct OfChat {
 
 impl Messages {
     pub(super) async fn of(present: Present, id: ConversationId, clock: Arc<dyn Clock>) -> Option<Self> {
-        let (me, archive, engine) = match present {
+        let (me, archive, works, suspended) = match present {
             Present::Nothing => return None,
-            Present::Kept(Kept { user_id, archive }) => (user_id, archive, None),
+            Present::Kept(Kept { user_id, archive }) => (user_id, archive, None, false),
             Present::AtWork(Modules {
                 user_id,
                 archive,
                 chats,
+                media,
+                suspended,
                 ..
-            }) => (user_id, archive, Some(chats)),
+            }) => (user_id, archive, Some((chats, media)), suspended),
         };
+        let (engine, media) = works.unzip();
         let messages = Self {
             id,
             me,
             archive,
             clock,
             engine,
+            media,
+            suspended,
             known: Arc::default(),
         };
         // What cannot be read now comes with the news.
@@ -363,12 +404,12 @@ impl Messages {
     }
 
     fn lock(&self) -> MutexGuard<'_, Known> {
-        self.known.lock().unwrap_or_else(PoisonError::into_inner)
+        lock(&self.known)
     }
 
     fn of_chat(&self, chat: &ChatView) -> OfChat {
         OfChat {
-            peer_name: name_of(chat).cloned(),
+            peer_name: chat.peer_name().cloned(),
             may_send: no_send(chat).is_none(),
         }
     }
@@ -436,11 +477,8 @@ impl Timeline for Messages {
             let at_ms = record.timestamp.as_millis();
             // A later version may have written one that this one does not
             // know.
-            let item = record.note().map(|note| TimelineItem::Note {
-                id,
-                at_ms,
-                note: note.into(),
-            });
+            let note = record.note().and_then(line);
+            let item = note.map(|note| TimelineItem::Note { id, at_ms, note });
             return Ok(item.map(|item| Shown { item, quotes: None }));
         }
         let is_own = record.sender == self.me;
@@ -455,7 +493,17 @@ impl Timeline for Messages {
             let paths = view::read_paths(self.archive(), &self.id, &record.id, false).await?;
             (paths, None)
         };
-        let content = content(record);
+        let mut content = content(record);
+        let shown = vec![(record, &mut content)];
+        locate(self.archive(), self.media.as_ref(), &self.id, shown).await?;
+        let mut actions = match is_logged_in {
+            true => actions(&content, sending.as_ref(), self.lock().of_chat.may_send),
+            false => Vec::new(),
+        };
+        if self.suspended {
+            // The others would say something to somebody.
+            actions.retain(|action| *action == MessageAction::Recall);
+        }
         let quotes = answered(&record.content);
         let quote = match &quotes {
             Some(quoted) => Some(self.quote(quoted).await?),
@@ -466,14 +514,12 @@ impl Timeline for Messages {
             sender: Some(self.sender(is_own)),
             outgoing: is_own,
             sent_at_ms: record.timestamp.as_millis(),
-            actions: match is_logged_in {
-                true => actions(&content, sending.as_ref(), self.lock().of_chat.may_send),
-                false => Vec::new(),
-            },
+            actions,
             content,
             quote,
             mentions_me: false,
-            unproven: record.is_from_old_backup().then_some(UnprovenReason::OldBackup),
+            unproven: unproven(record),
+            deleted_by_operator: false,
             sending,
             path: mark(&paths),
         };
@@ -482,7 +528,7 @@ impl Timeline for Messages {
     }
 
     fn is_unread_at_first(&self, record: &MessageRecord) -> bool {
-        record.sender != self.me && !record.is_note() && record.recalled_by().is_none()
+        record.sender != self.me && view::counts_as_unread(record)
     }
 
     fn about(&self, change: &ArchiveChange) -> Anew {
@@ -507,7 +553,9 @@ impl Timeline for Messages {
             Left(chat) => messages.take_chat(&chat),
             Right(progress) => messages.take_progress(progress),
         });
-        news.flat_map(iter).boxed()
+        let of_files = self.media.as_ref().map(|media| media.news(&self.id).map(Anew::Message));
+        let of_files = of_files.into_iter().map(StreamExt::boxed);
+        select_all(of_files.chain([news.flat_map(iter).boxed()])).boxed()
     }
 
     async fn find(&self, message_id: &str) -> Result<Option<MessageRecord>, UsirError> {
@@ -523,19 +571,26 @@ impl Timeline for Messages {
     }
 }
 
+fn lock<T>(one: &Mutex<T>) -> MutexGuard<'_, T> {
+    one.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 /// The message that one with this content answers.
 fn answered(content: &Value) -> Option<MessageId> {
     content[DM_KEY]["reply_to"].as_str().map(MessageId::new)
 }
 
-impl From<archive::TimelineNote> for TimelineNote {
-    fn from(note: archive::TimelineNote) -> Self {
-        match note {
-            archive::TimelineNote::ChatStarted => Self::ChatStarted,
-            archive::TimelineNote::PeerLeft => Self::PeerLeft,
-            archive::TimelineNote::ServerBlocked => Self::ServerBlocked,
-            archive::TimelineNote::PeerConfirmed => Self::PeerConfirmed,
-        }
+/// A line between the messages as the app shows it; `None` for one that only
+/// channels have.
+fn line(note: archive::TimelineNote) -> Option<TimelineNote> {
+    match note {
+        archive::TimelineNote::ChatStarted => Some(TimelineNote::ChatStarted),
+        archive::TimelineNote::PeerLeft => Some(TimelineNote::PeerLeft),
+        archive::TimelineNote::ServerBlocked => Some(TimelineNote::ServerBlocked),
+        archive::TimelineNote::PeerConfirmed => Some(TimelineNote::PeerConfirmed),
+        archive::TimelineNote::Members { .. }
+        | archive::TimelineNote::Renamed { .. }
+        | archive::TimelineNote::Encrypted => None,
     }
 }
 

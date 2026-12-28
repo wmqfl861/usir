@@ -171,15 +171,15 @@ impl PushRule {
 /// The push rules of the account on its homeserver, as far as they are the
 /// app's own.
 ///
-/// They hold for all devices of the account, and the server reads them.
-/// Every call asks the server. A name that is not one of the app's
-/// ([`PushRule::id`]) fails with `InvalidInput`.
+/// They hold for all devices of the account, and the server reads them. A name
+/// that is not one of the app's ([`PushRule::id`]) fails with `InvalidInput`.
 #[async_trait]
 pub trait PushRules: Send + Sync {
-    /// The rule of `kind` with the name `id`; `None` when there is none, or
-    /// another app of the account has switched it off. It does what the rule
-    /// does that was set, but the same conditions and actions may be written
-    /// in another way, so comparing the two says nothing.
+    /// Asks the server for the rule of `kind` with the name `id`; `None` when
+    /// there is none, or another app of the account has switched it off. It
+    /// does what the rule does that was set, but the same conditions and
+    /// actions may be written in another way, so comparing the two says
+    /// nothing.
     async fn push_rule(&self, kind: PushRuleKind, id: &str) -> Result<Option<PushRule>>;
 
     /// Writes `rule`, over the one of the same kind and name if there is one,
@@ -190,6 +190,16 @@ pub trait PushRules: Send + Sync {
     /// Removes the rule of `kind` with the name `id`; does nothing when there
     /// is none.
     async fn remove_push_rule(&self, kind: PushRuleKind, id: &str) -> Result<()>;
+
+    /// All of them that are switched on, as the last sync of this device has
+    /// them; `None` before a sync has told of any. Asks nobody. What
+    /// [`Self::set_push_rule`] and [`Self::remove_push_rule`] have done since
+    /// is not in there until the next sync, and they may be written in another
+    /// way, as with [`Self::push_rule`].
+    ///
+    /// [`SyncItem::PushRules`](crate::matrix::SyncItem::PushRules) says when to
+    /// look again. Whoever goes by them looks once at the start as well.
+    async fn synced_push_rules(&self) -> Result<Option<Vec<PushRule>>>;
 }
 
 /// What the user wants a notice of, such as a message or an invitation, by the

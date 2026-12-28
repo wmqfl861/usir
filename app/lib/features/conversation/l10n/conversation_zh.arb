@@ -12,6 +12,14 @@
   "@conversationHandedOver": {
     "description": "A line below the history that somebody else handed over, or whose keys came from a backup."
   },
+  "conversationHandedOverFrom": "从这里开始，App 核实不了消息是谁写的，因为那时这台手机不在这里。",
+  "@conversationHandedOverFrom": {
+    "description": "A line above the first of some messages that somebody else handed over, or whose keys came from a backup. The app could check who wrote those before it."
+  },
+  "conversationHandedOverTo": "从这里开始，App 又能核实消息是谁写的了。",
+  "@conversationHandedOverTo": {
+    "description": "A line below the last of such messages, when there is a line above the first of them, too."
+  },
   "conversationBeginning": "会话从这里开始",
   "@conversationBeginning": {
     "description": "Above the first message of a conversation."
@@ -68,6 +76,16 @@
   "@conversationPeerConfirmed": {
     "description": "A line in a private chat."
   },
+  "conversationMemberInvited": "{who}被邀请进社群",
+  "@conversationMemberInvited": {
+    "description": "A line in a channel. Stands after the text of conversationMembers or conversationMembersUnnamed.",
+    "placeholders": {
+      "who": {
+        "type": "String",
+        "example": "周予安 "
+      }
+    }
+  },
   "conversationMemberJoined": "{name} 加入了社群",
   "@conversationMemberJoined": {
     "description": "A line in a channel.",
@@ -88,23 +106,23 @@
       }
     }
   },
-  "conversationMemberRemoved": "{name} 被移出社群",
+  "conversationMemberRemoved": "{who}被移出社群",
   "@conversationMemberRemoved": {
-    "description": "A line in a channel.",
+    "description": "A line in a channel. Stands after the text of conversationMembers or conversationMembersUnnamed.",
     "placeholders": {
-      "name": {
+      "who": {
         "type": "String",
-        "example": "周予安"
+        "example": "周予安 "
       }
     }
   },
-  "conversationMemberBanned": "{name} 被移出社群并拉黑",
+  "conversationMemberBanned": "{who}被移出社群并拉黑",
   "@conversationMemberBanned": {
-    "description": "A line in a channel.",
+    "description": "A line in a channel. Stands after the text of conversationMembers or conversationMembersUnnamed.",
     "placeholders": {
-      "name": {
+      "who": {
         "type": "String",
-        "example": "周予安"
+        "example": "周予安 "
       }
     }
   },
@@ -115,6 +133,34 @@
       "what": {
         "type": "String",
         "example": "周予安 被移出社群"
+      }
+    }
+  },
+  "conversationMembers": "{others, plural, =0{{name} } other{{name} 等 {count} 人}}",
+  "@conversationMembers": {
+    "description": "Who was invited, removed or banned, at the start of a sentence that goes on with that. One member, or several of whom only one is named. The count has all of them.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "周予安"
+      },
+      "others": {
+        "type": "int",
+        "example": "2"
+      },
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "conversationMembersUnnamed": "{count, plural, =1{一名成员} other{{count} 名成员}}",
+  "@conversationMembersUnnamed": {
+    "description": "The same when this phone knows the name of none of them.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
       }
     }
   },
@@ -165,6 +211,18 @@
   "conversationDeletedByOperator": "服务器运营者删除了一条消息",
   "@conversationDeletedByOperator": {
     "description": "A line in place of a message."
+  },
+  "conversationDeletedOwnByOperator": "服务器运营者删除了你的一条消息，点这里看为什么",
+  "@conversationDeletedOwnByOperator": {
+    "description": "In place of a message of the user in a channel that the operator of the community's server deleted. A tap opens the page that says why."
+  },
+  "conversationDeletedStillHere": "服务器运营者删除了这条消息，这台手机上还留着",
+  "@conversationDeletedStillHere": {
+    "description": "Below an encrypted message that the operator of the community's server deleted there. Phones that have it keep it."
+  },
+  "conversationWhyDeleted": "看为什么",
+  "@conversationWhyDeleted": {
+    "description": "Button below conversationDeletedStillHere, for a message of the user: opens the page that says why the operator deleted it."
   },
   "conversationKeyMissing": "这条消息的密钥还没有到，到了会自动显示",
   "@conversationKeyMissing": {
@@ -414,6 +472,10 @@
   "@conversationImageFailed": {
     "description": "In place of an image."
   },
+  "conversationImageNoPreview": "没有预览，点这里打开图片",
+  "@conversationImageNoPreview": {
+    "description": "In place of an image whose small version does not come. The image itself may."
+  },
   "conversationImageBroken": "这张图片打不开",
   "@conversationImageBroken": {
     "description": "In place of an image whose file is damaged or of an unknown kind."
@@ -460,10 +522,6 @@
   "@conversationStopDownload": {
     "description": "Button that stops fetching a file."
   },
-  "conversationPreparing": "正在处理",
-  "@conversationPreparing": {
-    "description": "A file that the user sends is stored and made smaller."
-  },
   "conversationProgress": "{done}，共 {total}",
   "@conversationProgress": {
     "description": "How much of a file has come or gone.",
@@ -486,9 +544,37 @@
   "@conversationDownloadFailed": {
     "description": "Below the name of a file."
   },
+  "conversationDownloadNoSpace": "没有下载成功，手机的空间不够了",
+  "@conversationDownloadNoSpace": {
+    "description": "Below a file or a voice message that did not come to this phone, because the storage of the phone is full."
+  },
+  "conversationDownloadNotAsSent": "没有下载成功，服务器给的和发送者发的不一样",
+  "@conversationDownloadNotAsSent": {
+    "description": "Below a file or a voice message that did not come to this phone, because the server gave another file than the message tells of."
+  },
+  "conversationFileNotAsSent": "服务器给的文件和发送者发的不一样，没有收下。可以请对方再发一次。",
+  "@conversationFileNotAsSent": {
+    "description": "On a page about an image or a file: why it did not come to this phone."
+  },
   "conversationFileGone": "文件已经不在了",
   "@conversationFileGone": {
     "description": "Below the name of a file that nobody has any more."
+  },
+  "conversationArchiveNoImage": "备份文件里没有这张图片",
+  "@conversationArchiveNoImage": {
+    "description": "In place of an image that a backup file does not have."
+  },
+  "conversationArchiveNoVoice": "备份文件里没有这条语音",
+  "@conversationArchiveNoVoice": {
+    "description": "On a voice message that a backup file does not have."
+  },
+  "conversationArchiveNoFile": "备份文件里没有这个文件",
+  "@conversationArchiveNoFile": {
+    "description": "Below the name of a file that a backup file does not have."
+  },
+  "conversationArchiveOnlySmall": "备份文件里只有这张小图",
+  "@conversationArchiveOnlySmall": {
+    "description": "Below the small version of an image, on the page that is there to show all of it."
   },
   "conversationFileTooLarge": "{limit, select, none{文件太大了。} other{文件太大了，最大只能 {limit}。}}",
   "@conversationFileTooLarge": {
@@ -503,6 +589,18 @@
   "conversationFileUnreadable": "读不了这个文件。它可能只存在网盘里，先下载到手机上再试。",
   "@conversationFileUnreadable": {
     "description": "Why the file that the user chose in the dialog of the phone did not go."
+  },
+  "conversationFileEmpty": "这个文件是空的，没有内容可以发。",
+  "@conversationFileEmpty": {
+    "description": "Why a file that the user chose did not go."
+  },
+  "conversationFileExpired": "这条消息几天都没有发出去，服务器不再留着它的文件。再发一次会重新上传。",
+  "@conversationFileExpired": {
+    "description": "Below an own message that waited for so long that the server has deleted its picture, voice message or file. A button beside it sends it again."
+  },
+  "conversationFileNotHere": "它的文件不在这台手机上，所以发不出去。",
+  "@conversationFileNotHere": {
+    "description": "Below an own message with a picture, voice message or file that came with a backup which did not have the file."
   },
   "conversationSpaceCommunity": "社群的文件空间{limit, select, none{} other{（{limit}）}}用完了。群主或管理员删掉一些群文件以后，可以再上传。",
   "@conversationSpaceCommunity": {
@@ -1043,6 +1141,10 @@
   "conversationReadOnly": "这台手机现在只能查看，不能发送。",
   "@conversationReadOnly": {
     "description": "In place of the field for writing while the account can only be read on this phone."
+  },
+  "conversationSuspended": "服务器的运营者暂停了你的账号，现在不能发送。",
+  "@conversationSuspended": {
+    "description": "In place of the field for writing while the operator of the user's server has suspended the account. What others write still comes."
   },
   "conversationArchive": "这是备份文件里的会话，只能查看。",
   "@conversationArchive": {

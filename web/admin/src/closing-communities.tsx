@@ -16,6 +16,7 @@ import {
   formatTime,
   COMMUNITY_TEXT as T,
 } from "./strings.ts";
+import { ToldForm, ToldNote, type Written } from "./told.tsx";
 import { Confirm, Failure, type Read, useFailure } from "./ui.tsx";
 
 export const CLOSING_PATH = "/closing_communities";
@@ -79,6 +80,11 @@ export function ClosingCommunities({
     setItems((current) => (current ?? []).filter((item) => item.space_id !== space));
     onReopened(space);
   };
+  const changed = (community: ClosingCommunity) => {
+    setItems((current) =>
+      (current ?? []).map((item) => (item.space_id === community.space_id ? community : item)),
+    );
+  };
 
   return (
     <section class="closing">
@@ -101,6 +107,7 @@ export function ClosingCommunities({
                 api={api}
                 onSessionEnded={onSessionEnded}
                 onReopened={reopened}
+                onChanged={changed}
               />
             </li>
           ))}
@@ -120,21 +127,35 @@ function Entry({
   api,
   onSessionEnded,
   onReopened,
+  onChanged,
 }: {
   community: ClosingCommunity;
   api: AdminApi;
   onSessionEnded: () => void;
   onReopened: (spaceId: string) => void;
+  onChanged: (community: ClosingCommunity) => void;
 }) {
-  const [asking, setAsking] = useState(false);
+  const [action, setAction] = useState<"reopen" | "note" | null>(null);
   const { failure, fail, clear } = useFailure(onSessionEnded, closingNotice);
-  const { space_id, name, note, closed_ts, dissolves_ts } = community;
+  const { space_id, name, note, told, closed_ts, dissolves_ts } = community;
+  const path = `/communities/${segment(space_id)}/closure`;
 
   const reopen = async () => {
     clear();
     try {
-      await api.call<unknown>("DELETE", `/communities/${segment(space_id)}/closure`);
+      await api.call<unknown>("DELETE", path);
       onReopened(space_id);
+    } catch (error) {
+      fail(error);
+    }
+  };
+  /** Not by closing it again: if another operator gave it back meanwhile, it stays open. */
+  const write = async (written: Written) => {
+    clear();
+    try {
+      const answer = await api.call<{ community: ClosingCommunity }>("PUT", path, written);
+      setAction(null);
+      onChanged(answer.community);
     } catch (error) {
       fail(error);
     }
@@ -148,19 +169,33 @@ function Entry({
         {CLOSING_TEXT.dissolvesAt(formatTime(dissolves_ts))}
       </p>
       {name !== undefined && <p class="ids">{space_id}</p>}
+      <ToldNote about="community" told={told ?? {}} />
       {note !== undefined && <p class="note">{C.note(note)}</p>}
       <Failure text={failure} />
-      {asking ? (
+      {action === "reopen" && (
         <Confirm
           warning={CLOSING_TEXT.reopenHint}
           label={T.reopen}
           onConfirm={reopen}
-          onCancel={() => setAsking(false)}
+          onCancel={() => setAction(null)}
         />
-      ) : (
+      )}
+      {action === "note" && (
+        <ToldForm
+          about="community"
+          label={C.confirm}
+          written={community}
+          onSubmit={write}
+          onCancel={() => setAction(null)}
+        />
+      )}
+      {action === null && (
         <p class="actions">
-          <button type="button" onClick={() => setAsking(true)}>
+          <button type="button" onClick={() => setAction("reopen")}>
             {T.reopen}
+          </button>
+          <button type="button" onClick={() => setAction("note")}>
+            {CLOSING_TEXT.editNote}
           </button>
         </p>
       )}

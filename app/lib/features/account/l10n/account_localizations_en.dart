@@ -44,13 +44,16 @@ class AccountLocalizationsEn extends AccountLocalizations {
 
   @override
   String get accountTerms =>
-      'By continuing you agree to the rules of use and confirm that you have read the privacy notice.';
+      'By continuing you confirm that you are at least 16, accept the rules of use and have read the privacy policy.';
 
   @override
   String get accountRules => 'Rules of use';
 
   @override
-  String get accountPrivacy => 'Privacy notice';
+  String get accountPrivacy => 'Privacy policy';
+
+  @override
+  String get accountHelp => 'Help and contact';
 
   @override
   String get accountTakeoverEnded =>
@@ -361,7 +364,7 @@ class AccountLocalizationsEn extends AccountLocalizations {
 
   @override
   String get accountErrorDeleted =>
-      'This account was deleted. Nobody can log in to it any more.';
+      'This account was deleted, or the operator of the server closed it. Nobody can log in to it any more.';
 
   @override
   String get accountErrorOtherAccount =>
@@ -553,6 +556,14 @@ class AccountLocalizationsEn extends AccountLocalizations {
       'No longer logged in on this phone. You can only read here';
 
   @override
+  String get accountNoticeStopped =>
+      'Most likely closed by the operator. You can only read here';
+
+  @override
+  String get accountNoticeGone =>
+      'The account no longer exists. You can only read what is here';
+
+  @override
   String get accountNoticeDeleted =>
       'The account is deleted. You can only read what is here';
 
@@ -595,7 +606,7 @@ class AccountLocalizationsEn extends AccountLocalizations {
 
   @override
   String get accountDeviceGoneText =>
-      'Most likely you logged in on another phone: an account is used on one phone at a time. Or somebody removed this phone, replaced the key, or deleted the account. The messages on this phone are still here to read.';
+      'Most likely you logged in on another phone: an account is used on one phone at a time. Or somebody removed this phone, replaced the key or deleted the account, or the operator of the server closed it. The messages on this phone are still here to read.';
 
   @override
   String get accountDeviceGoneNotYou => 'Was none of that you?';
@@ -606,8 +617,34 @@ class AccountLocalizationsEn extends AccountLocalizations {
       'key': 'They have your 12 words or your key file, so replace the key afterwards.',
       'other': 'Afterwards change the password of your mailbox, Google or Apple account. If you log in with codes, set a login passphrase as well.',
     });
-    return 'Then somebody is in your account. Log in again here right away, which logs that phone out. $_temp0';
+    return 'Then somebody is most likely in your account. Log in again here right away, which logs that phone out. $_temp0';
   }
+
+  @override
+  String get accountStoppedHeading => 'The account has most likely been closed';
+
+  @override
+  String get accountStoppedText =>
+      'The operator of your server had suspended this account. Now the time to appeal is over, and the server no longer knows this phone. Most likely the operator has closed the account, which cannot be undone. Or the account has been logged in to on another phone. Log in again to find out. The messages on this phone are still here to read and to export.';
+
+  @override
+  String get accountStoppedStillIn => 'If you can still log in';
+
+  @override
+  String accountStoppedStillInText(String kind) {
+    String _temp0 = intl.Intl.selectLogic(kind, {
+      'key': 'They have your 12 words or your key file, so replace the key right after logging in.',
+      'other': 'Right after logging in, change the password of your mailbox, Google or Apple account. If you log in with codes, set a login passphrase as well.',
+    });
+    return 'Then the account has not been closed; it was logged in to on another phone. If that was not you, somebody is in your account. $_temp0';
+  }
+
+  @override
+  String get accountGoneHeading => 'The account no longer exists';
+
+  @override
+  String get accountGoneText =>
+      'It was deleted, or the operator of the server closed it. Nobody can log in to it or register it again. The messages that stayed on this phone are only there to read. If you do not want them any more, or to use another account, first remove this one from the phone.';
 
   @override
   String get accountDeletedHeading => 'The account is deleted';
@@ -624,22 +661,53 @@ class AccountLocalizationsEn extends AccountLocalizations {
       'The operator of your server has suspended this account. It still gets messages, but it cannot send any or join communities. Logging in again does not help.';
 
   @override
+  String get accountSuspendedSince => 'Suspended since';
+
+  @override
+  String get accountSuspendedReason => 'Reason';
+
+  @override
+  String get accountSuspendedNoReason =>
+      'The operator gave none. You can ask them.';
+
+  @override
   String get accountAppeal => 'You can appeal';
 
   @override
-  String get accountAppealOfficial =>
-      'You have 30 days from the time it was suspended, and the account is not closed before that. Appeals go by email. The address and the possible reasons are on our website.';
+  String accountAppealOfficial(String until) {
+    return 'You have until $until. The account is not closed before that. Appeals go by email. The address and the possible reasons are on our website.';
+  }
 
   @override
-  String get accountAppealOwn =>
-      'We do not run this server, so ask its operator. There are usually 30 days to appeal from the time the account was suspended.';
+  String accountAppealOwn(String until) {
+    return 'We do not run this server, so ask its operator. You have until $until.';
+  }
 
   @override
   String get accountAppealKeep =>
       'Do not delete the account yourself meanwhile: an appeal cannot bring a deleted account back.';
 
   @override
+  String get accountAppealOver => 'The time to appeal is over';
+
+  @override
+  String accountAppealOverText(String until) {
+    return 'You had until $until. The operator can close the account now, and a closed account cannot be brought back. Your messages are on this phone, where you can still read and export them once the account is closed.';
+  }
+
+  @override
   String get accountAppealHow => 'Reasons and how to appeal';
+
+  @override
+  String get accountSuspensionOver =>
+      'The suspension is over, and the account works as before';
+
+  @override
+  String get accountSuspendedNotNow =>
+      'This changes your public profile on the server, by which your contacts know the new key. While the account is suspended, the server does not allow that. Come back once the suspension is over.';
+
+  @override
+  String get accountSuspendedWhy => 'Why the account is suspended';
 
   @override
   String get accountTakeoverEndedHeading => 'The last login was not finished';
@@ -688,7 +756,7 @@ class AccountLocalizationsEn extends AccountLocalizations {
 
   @override
   String get accountNoticeKeyReplacement =>
-      'The key is half replaced. Encrypted messages have to wait';
+      'Replacing the key. Encrypted messages wait until that is done';
 
   @override
   String get accountNoticeNotHeld =>

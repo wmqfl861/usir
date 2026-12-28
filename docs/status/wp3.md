@@ -1,9 +1,37 @@
 # WP3 客户端核心底座
 
 - 阶段：第一阶段（到 G1）
-- 更新时间：2026-12-24
+- 更新时间：2026-12-28
 
 ## 做到哪一步
+
+每次同步都写明“不在线”（PR #1354）。`/sync` 不写 `set_presence` 时，Matrix 当作用户在线，没有关掉在线状态的服务器会告诉同一个房间里的人；以前靠的是我们的服务器配置关掉了它。测试：`core/usir-matrix/tests/requests.rs` 的 `no_sync_says_that_the_user_is_there`。
+
+频道里能发消息了，不丢也不重（PR #1284）：先存进手机再发，断网、关掉 App、重新登录以后都接着来，服务器上每条只有一份。做法和理由见 [ADR 0033](../adr/0033-messages-of-channels.md) 第 17 到 23 条。
+
+- 在 `core/usir-core/src/channels/`：`outgoing.rs` 一条一条地发，`queue.rs` 记着每条走到哪一步，`echoes.rs` 认出同步带回来的是自己的哪一条、排在哪里。失败以后隔多久再发，由 `core/usir-core/src/online/channels.rs` 定。
+- 同一条用同一个 ID 再发，服务器只收一次（C2 `send_message_as`）。过了一天，或者换了设备，服务器就认不出了：那时先看同步有没有把它带回来，还是不知道，才停下来让用户决定（`USIR_CHANNEL_MAY_BE_SENT`）。
+- 会话页说得出每条走到哪一步：正在发、等着发、没有发成（为什么、要不要再发）、从备份里来的还没有发。
+- 从手机上删掉社群时，没有发出去的也一起删。
+- 还不能：撤回服务器可能已经有的、管理员删除别人的，答 `USIR_CLIENT_UNSUPPORTED`，见“下一步”；发图片和文件等 WP8 的上传。
+- 测试：`core/usir-core/src/channels/tests/sending.rs` 和 `sending/`（假服务器；回答丢了、每一步都关一次 App、过了一天、换了设备，`random.rs` 再把这些随机编在一起）；`core/usir-core/src/online/tests/channels.rs`（整个 App）；`core/usir-ffi/src/conversation/channel/tests/flows.rs`（从 C1 看，两台手机）；`core/usir-core/tests/devserver/channels.rs` 的 `what_was_written_goes_once_although_the_app_is_closed`（两台真的开发服务器，每写一条就关一次 App）；C2 的新函数，假的和真的跑同一套（`core/usir-testkit/src/matrix/conformance/sending.rs`）。
+
+对方换了手机，私聊马上知道；对方的服务器连不上，不再说成“没有加密身份”（PR #1169）。
+
+- 私聊的对方换了设备，同步说一声（C2 `SyncItem::PeerDevices`），社群里几千个人的不说。身份把它变成 `IdentityEvent::DevicesChanged`，私聊的引擎本来就在等这个：马上看对方的新手机，没有回答的请求再发给它一次。
+- 问别人的身份时，自己的服务器会说哪几台服务器没有回应，SDK 丢掉了这一段，所以看起来和“没有设置加密”一样。现在答 `USIR_MATRIX_OTHER_SERVER_UNREACHABLE`，可以重试：App 说对方的服务器没有回应，私聊的请求留着，过一会儿再发。
+- 剩下的：对方没有进过私聊的房间、又没有共同的社群时，没有谁告诉我们他换了手机，私聊的引擎每天看一次照旧（WP5）。
+- 测试：`core/usir-testkit/src/matrix/conformance.rs` 的 `new_phones_of_the_peer_are_noticed` 和 `an_account_whose_server_does_not_answer_is_unknown`（假的和真的都跑），`core/usir-matrix/tests/requests.rs`（回答里只有一半的各种情形），`core/usir-dm/tests/engine/requests.rs` 的 `a_chat_waits_for_the_other_server`，`core/usir-core/src/online/tests/modules.rs` 的 `a_request_reaches_the_peers_new_phone`（整个 App）。
+
+人很多的社群，新登录的手机第一次同步快了很多（PR #1159）：同步只说写过东西的人，整份成员名单要用时再问。断网回来，每个房间一次给最新的 50 条，原来是 10 条，缺口少了。做法和理由见 [ADR 0028](../adr/0028-sync-loop.md) 第 15 到 17 条。
+
+- 量过（5000 人、30 个频道，开发机）：第一次同步从 54 秒降到 1 秒上下，内存最高从 614 MB 降到 88 MB。
+- 名单由谁问、什么时候问，在 `core/usir-matrix/src/lists.rs`：发加密的消息之前一定要全；读的人最多等 10 秒，以后问到了用 `SyncItem::Members` 说；名单比同步旧时，以同步为准。
+- 频道里有人不在社群里（`OutsideCommunity`），要等空间的名单全了才说。
+- 假服务器（`core/usir-testkit/src/matrix/lists.rs`）照 Synapse 的做法只说写过东西的人。没有模仿的：一个人的成员事件隔 30 分钟、或者说过另外 100 个人以后，Synapse 会再给一次。
+- 测试：`core/usir-testkit/src/matrix/conformance/members.rs`（假的和真的都跑），`core/usir-matrix/tests/requests.rs`（名单晚到、答错、不答），`core/usir-core/tests/devserver/channels.rs`（整个 App，断网时漏掉 54 条）。
+- 刚进的房间往前翻，不再少一截（#1135，WP8 走查时发现）：服务器从别处补来的旧消息，以前有的给两遍，有的一直不来。
+- 同一个 PR 里：安全存储里的一个秘密读不出来、又不像是过一会儿就好的，打开 App 时当作没有，不删任何东西（ADR 0026 第 14 条，WP4 在 #1092 上提的）。
 
 频道的消息收得下来了（PR #1049）：照自己服务器的次序存进手机，缺的地方留着记号，要看的时候才去要。做法和理由见 [ADR 0033](../adr/0033-messages-of-channels.md)。
 
@@ -12,7 +40,6 @@
 - 每条消息记着认不准是谁说的、读不出来的原因；密钥晚到了自己打开，App 关着时到的也算。服务器把旧消息换个编号再给一次，认得出来；加密的频道里，服务器自己说删了的不算数。
 - 未读数由它写，`mark_read` 记到哪一条；新登录的手机和刚进的频道不会一下子全是未读。
 - 看到了哪里：`usir_core::channels::read_up_to`，会话页把“以下是新消息”放在它后面的第一条前面，补回来的消息也按它算。
-- 还不能发：`send`、`send_again`、`recall`、`delete` 答 `USIR_CLIENT_UNSUPPORTED`，见“下一步”。
 - 测试：`core/usir-core/src/channels/tests.rs` 和 `tests/`（假服务器）；`core/usir-core/src/online/tests/channels.rs` 是整个 App；`core/usir-core/tests/devserver/channels.rs` 是两台真的开发服务器上的整个 App，公开的和加密的社群各一条；C2 的新函数，假的和真的跑同一套（`core/usir-testkit/src/matrix/conformance/`）。
 
 登录以后，手机自己把账号的加密身份建好（PR #942）：注册完不用做别的，就能和别人私聊。做法见 [ADR 0029](../adr/0029-modules-follow-the-login.md) 第 11 条。
@@ -33,7 +60,7 @@ App 在哪一刻被停掉，同步带来的东西都不丢（PR #933）。做法
 - `usir_core::Online` 每次登录做一套模块（`core/usir-core/src/online/modules.rs`）：身份，私聊（连同手机之间的直连和自己服务器的中继），社群，存档，服务器的介绍。登录结束时全部停下，放开存档。等待接管的新手机只有身份在运行。社群到了时间要做的事，只在 App 开在前台、有网络时做。
 - 别的代码怎样用（`online/present.rs`）：`online.with` 调一次，`online.follow` 一直看着，退出、换账号时流不断。C1 的流经 `Core::forward` 交给界面。
 - C1 的 `PushApi::place_of`、`PushApi::badge` 和 `SettingsApi::server` 是真的了（`online/notices.rs`、`online/own_server.rs`）。
-- `online.rest()` 让全部停下、再接着做，WP4 的面对面迁移用它。
+- `online/rest.rs` 让全部停下、再接着做，WP4 的导入备份文件（`online/importing.rs`）和面对面迁移（`online/moving.rs`）用它。
 - 测试：`core/usir-core/src/online/tests/modules.rs`（假服务器，用手拨的钟，模块都是真的），`core/usir-core/tests/devserver/apps.rs`（两个完整的 App 各在一台真的开发服务器上：请求私聊，互发消息，一起进一个社群，一方关掉再打开），`core/usir-ffi/src/session.rs` 经 C1 走一遍。
 - 还没有接上的：C1 的 `ChatsApi` 和 `CommunitiesApi`（WP5、WP6 写）。
 
@@ -234,17 +261,16 @@ matrix-sdk 升到 0.20.1（安全修复）。
 
 ## 下一步
 
-1. 频道的消息，发送的一半（收的一半见上面，会话页由 WP8 接）：
-   - 发出去的不丢、不重：先存进手机再发，C2 的 `send_message` 带调用方给的事务 ID，每条写上编号（C4 `field.org.usir.number`）。
-   - 撤回自己的、管理员删除别人的。加密的频道里，撤回的人在加密的消息里再说一遍，别的手机才照做。
-2. 人很多的社群：每台设备的第一次同步带着每个频道完整的成员名单，要量一次，改成要用的时候再取。
-3. 本地存档的其余部分：附件、占用空间的统计和归还、“整理存档”（坏了以后把读得出的抄进新文件，ADR 0014 第 6 条）。
-4. 图片、语音和文件的上传（含社群和个人的头像），免打扰，`PushApi::received`。
-5. `export_room_keys` 按房间分段读，用不着一次装下全部房间密钥。
-6. C2 的其余部分：身份和设备变化的事件（WP4、WP5 要用；停下时不核对，写进新的私钥之前取消进行中的核对，见 ADR 0015），忽略名单。
-7. `DiagnosticsApi`（WP9 写第一版，WP3 审签名）。
+1. 频道里撤回自己的消息、管理员删除别人的。加密的频道里，撤回的人在加密的消息里再说一遍，别的手机才照做。
+2. 登录已经结束的手机上，频道也能标成看过（私聊在 PR #1203 里做了）。
+3. “整理存档”：坏了以后把读得出的抄进新文件（ADR 0014 第 6 条）。
+4. `export_room_keys` 按房间分段读，用不着一次装下全部房间密钥。
+5. C2 的其余部分：身份变化的事件（WP4 要用；停下时不核对，写进新的私钥之前取消进行中的核对，见 ADR 0015），忽略名单。
+6. `DiagnosticsApi`（WP9 写第一版，WP3 审签名）。
 
 2026-12-24 商定由 WP7 写、WP3 审的：二次验证、登录口令、注销账号、Google 和 Apple 登录，`SettingsApi` 的其余部分。
+
+同一天商定由 WP8 写、WP3 审的：图片、语音和文件（上传、下载、存进手机，含社群和个人的头像），占用空间的统计和清理。
 
 ## 已经达到的验收标准
 
@@ -252,7 +278,6 @@ matrix-sdk 升到 0.20.1（安全修复）。
 
 ## 没有解决的问题
 
-- iOS 的安全存储还不会答“再也读不出来了”。钥匙串里的那一条坏了时，App 每次启动都打不开，用户只能重装（ADR 0026 的“剩下的缺口”，等 WP9）。
 - 更换密钥收尾取得回来的只是这台设备同步过的房间的会话，它登录之前就离开的房间的会话随旧版本删掉（WP4 在更换密钥的说明里写了这一点）。先下载一次整个备份拿到房间 ID、再逐个房间取回，能把它们也移过去，代价是多下载一遍整个备份；计划和 WP4 都接受了现在的做法，所以不做（ADR 0010 的“考虑过而没有选的做法”）。从 `reset_key_backup` 到 `finish_key_rotation` 返回之间丢了这台设备，还没传进新版本、旧版本里也没有的会话别的设备取不回（WP4 的威胁模型草稿记作 R15）。
 - `reset_key_backup` 只把“旧版本的上传请求在新版本建好之后才到服务器、SDK 连新版本一起停传”缩小到正好那时结束的一次同步，没有完全排除；碰上了更换密钥收尾答 `USIR_MATRIX_BACKUP_UPLOAD_STOPPED`，什么也不丢，再 `recover` 一次或者重开客户端。
 - `reset_key_backup` 新建了版本、存密钥时失败又没有重做的话，密钥存储里没有当前版本的密钥：别的设备 `recover` 只答 `WithoutKeyBackup`，读不了当前版本；当前版本里有密钥时，持有更早版本密钥的设备取回也被拒。更换密钥收尾这时什么也不删，先要重做 `reset_key_backup`（ADR 0010 第 17 条和“影响”）。

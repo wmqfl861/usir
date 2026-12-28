@@ -10,6 +10,7 @@ import 'package:usir_app/core_api/demo/demo_core.dart';
 import 'package:usir_app/core_api/generated/api/app.dart';
 import 'package:usir_app/core_api/generated/api/community.dart';
 import 'package:usir_app/core_api/generated/api/conversation.dart';
+import 'package:usir_app/core_api/mock/mock_security.dart';
 import 'package:usir_app/features/communities/community_page.dart';
 import 'package:usir_app/features/communities/members_page.dart';
 import 'package:usir_app/features/communities/nickname_page.dart';
@@ -258,5 +259,24 @@ void main() {
     expect(communities.inside.current.mute!.muted, isFalse);
     await tapOn(tester, key('profile.leave'));
     expect(agree, findsNothing);
+  });
+
+  testWidgets('a suspended account can still mute the community and leave it', (
+    tester,
+  ) async {
+    final communities = TestCommunities(
+      views: [communityIn(const CommunityState.member())],
+    );
+    final core = signedIn(communities)..phone.suspend(MockPhone.suspension());
+    await pumpPage(tester, core, page);
+    // That one the others would see.
+    await tapOn(tester, key('community.nickname'));
+    expect(find.byType(NicknamePage), findsNothing);
+
+    await tapOn(tester, key('profile.mute'));
+    expect(communities.inside.current.mute!.muted, isTrue);
+    await tapOn(tester, key('profile.leave'));
+    await tapOn(tester, agree);
+    expect(communities.state, isA<CommunityState_Left>());
   });
 }

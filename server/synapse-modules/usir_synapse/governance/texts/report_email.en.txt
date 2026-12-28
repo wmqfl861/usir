@@ -4,14 +4,23 @@ New reports on your U社 server
 [subject_directory]
 New reports, or communities to review, on your U社 server
 
+[subject_urgent]
+Urgent reports on your U社 server
+
 [reports]
 Reports waiting for you on ${server_name}: ${reports}. The oldest came in on ${oldest} (UTC).
+
+[minors]
+Of these, about harm to minors: ${minors}. Please deal with them first.
 
 [no_reports]
 No reports are waiting for you on ${server_name}.
 
 [directory]
 In the community directory, communities waiting for review: ${directory_review}; reports waiting: ${directory_reports}.
+
+[directory_minors]
+Of the reports there, about harm to minors: ${directory_minors}. Please deal with them first.
 
 [directory_silent]
 The community directory did not answer just now. Please look in the web console whether anything is waiting there.
@@ -21,8 +30,8 @@ You deal with them in the web console. To sign in, run this on the server and op
 
 usir-admin link --name <your name>
 
-Email is not encrypted, so this one does not say who was reported, by whom or for what.
+Email is not encrypted, so this one does not say who was reported or by whom, nor what the reports contain.
 
-This server sent the email itself. It writes only when something new has come in, and at most once a day. To stop these emails, run this on the server:
+This server sent the email itself. It writes only when something new has come in, and at most once a day, but does not wait for the next day when a report is about harm to minors. To stop these emails, run this on the server:
 
 usir-admin config set governance.report_emails=false

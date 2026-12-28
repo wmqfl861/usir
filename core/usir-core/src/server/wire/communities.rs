@@ -13,11 +13,12 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use usir_security::account_id::is_server_name;
+use usir_types::media::{InCommunity, MediaClaim, MediaUse};
 use usir_types::server_api::{
     self as api, CommunityCard, CommunityFile, CommunityMedia, CommunityPreview, DirectoryCategory, DirectoryPage,
     ListingRefusal, ListingState, ListingStatus, MediaUsage, MemberUsage, Reachability, ServerAddress,
 };
-use usir_types::{CommunityRef, EventId, JoinMode, Result, RoomId, Timestamp, UserId};
+use usir_types::{CommunityRef, EventId, JoinMode, MediaUri, Result, RoomId, Timestamp, UserId};
 
 use super::{Answer, Wire, plain};
 
@@ -53,8 +54,12 @@ fn is_id(id: &str, sigil: char) -> bool {
     id.len() <= MAX_ID && rest.is_some_and(|rest| rest.bytes().all(allowed))
 }
 
-pub(crate) fn is_space(id: &RoomId) -> bool {
+pub(crate) fn is_room(id: &RoomId) -> bool {
     is_id(id.as_str(), '!')
+}
+
+pub(crate) fn is_event(id: &EventId) -> bool {
+    is_id(id.as_str(), '$')
 }
 
 fn is_account(id: &UserId) -> bool {
@@ -64,10 +69,7 @@ fn is_account(id: &UserId) -> bool {
 
 /// Whether `address` is that of a file on a Matrix server.
 fn is_file(address: &str) -> bool {
-    let parts = address.strip_prefix("mxc://").and_then(|rest| rest.split_once('/'));
-    let of_an_id = |b: u8| b.is_ascii_alphanumeric() || b == b'_' || b == b'-';
-    address.len() <= MAX_ID
-        && parts.is_some_and(|(server, id)| is_server_name(server) && !id.is_empty() && id.bytes().all(of_an_id))
+    MediaUri::parse(address).is_some_and(|uri| is_server_name(uri.server_name()))
 }
 
 /// `[a-z][a-z0-9_]{0,31}`
@@ -278,6 +280,35 @@ impl Wire<MediaUsage> for Usages {
     }
 }
 
+/// What a file is for, as C3 has it: `kind`, `community` and `channel_key`.
+pub(crate) fn kind_of(used_for: &MediaUse) -> (&'static str, Option<&CommunityRef>, Option<&str>) {
+    match used_for {
+        MediaUse::Community(community, InCommunity::Channel(key)) => ("community", Some(community), Some(key)),
+        MediaUse::Community(community, InCommunity::Picture) => ("community", Some(community), None),
+        MediaUse::Community(community, InCommunity::MemberPicture) => ("member", Some(community), None),
+        MediaUse::DirectChat => ("dm", None, None),
+        MediaUse::Profile => ("profile", None, None),
+    }
+}
+
+#[derive(Deserialize)]
+pub(crate) struct Claim {
+    claim_id: String,
+    expires_ts: i64,
+}
+
+impl Wire<MediaClaim> for Claim {
+    fn check(self, answer: &Answer, _: &ServerAddress) -> Result<MediaClaim> {
+        if self.claim_id.is_empty() || self.claim_id.len() > MAX_ID {
+            return Err(answer.not_as_agreed("no name of a claim"));
+        }
+        Ok(MediaClaim {
+            id: self.claim_id,
+            valid_for: answer.time_until(self.expires_ts),
+        })
+    }
+}
+
 #[derive(Deserialize)]
 pub(crate) struct Media {
     files: Vec<Value>,
@@ -292,8 +323,21 @@ struct File {
     size: u64,
     user_id: UserId,
     ts: i64,
+    kind: Option<String>,
     channel_key: Option<String>,
     event_id: Option<String>,
+}
+
+impl File {
+    fn used_for(&self) -> Option<InCommunity> {
+        match (self.kind.as_deref(), &self.channel_key) {
+            // Servers that do not know `member` yet leave out `kind`.
+            (None | Some("community"), Some(key)) => Some(InCommunity::Channel(key.clone())),
+            (None | Some("community"), None) => Some(InCommunity::Picture),
+            (Some("member"), None) => Some(InCommunity::MemberPicture),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -306,13 +350,15 @@ impl Wire<CommunityMedia> for Media {
     fn check(self, _: &Answer, _: &ServerAddress) -> Result<CommunityMedia> {
         Ok(CommunityMedia {
             files: usable(self.files, |file: File| {
-                (is_file(&file.mxc_uri) && is_account(&file.user_id)).then(|| CommunityFile {
+                let used_for = file.used_for()?;
+                let uri = MediaUri::parse(&file.mxc_uri).filter(|uri| is_server_name(uri.server_name()))?;
+                is_account(&file.user_id).then(|| CommunityFile {
                     claim_id: file.claim_id,
-                    mxc_uri: file.mxc_uri,
+                    uri,
+                    used_for,
                     size: file.size,
                     user_id: file.user_id,
                     uploaded: Timestamp::said_by_server(file.ts),
-                    channel_key: file.channel_key,
                     event_id: file.event_id.filter(|id| is_id(id, '$')).map(EventId::new),
                 })
             }),

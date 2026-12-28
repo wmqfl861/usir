@@ -766,6 +766,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   AccountKind dco_decode_account_kind(dynamic raw);
 
   @protected
+  AccountSuspension dco_decode_account_suspension(dynamic raw);
+
+  @protected
   Announcement dco_decode_announcement(dynamic raw);
 
   @protected
@@ -826,6 +829,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  AccountSuspension dco_decode_box_autoadd_account_suspension(dynamic raw);
+
+  @protected
   AppConfig dco_decode_box_autoadd_app_config(dynamic raw);
 
   @protected
@@ -871,6 +877,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   CommunityChange dco_decode_box_autoadd_community_change(dynamic raw);
 
   @protected
+  CommunityClosing dco_decode_box_autoadd_community_closing(dynamic raw);
+
+  @protected
   CommunityInviter dco_decode_box_autoadd_community_inviter(dynamic raw);
 
   @protected
@@ -884,6 +893,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ContactRef dco_decode_box_autoadd_contact_ref(dynamic raw);
+
+  @protected
+  ContactsWords dco_decode_box_autoadd_contacts_words(dynamic raw);
 
   @protected
   DirectoryListing dco_decode_box_autoadd_directory_listing(dynamic raw);
@@ -941,6 +953,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   MemberEntry dco_decode_box_autoadd_member_entry(dynamic raw);
+
+  @protected
+  MessageDeletion dco_decode_box_autoadd_message_deletion(dynamic raw);
 
   @protected
   MessagePath dco_decode_box_autoadd_message_path(dynamic raw);
@@ -1006,6 +1021,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ReportPerson dco_decode_box_autoadd_report_person(dynamic raw);
+
+  @protected
+  ReportReason dco_decode_box_autoadd_report_reason(dynamic raw);
 
   @protected
   ReportTarget dco_decode_box_autoadd_report_target(dynamic raw);
@@ -1119,6 +1137,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   CommunityChange dco_decode_community_change(dynamic raw);
 
   @protected
+  CommunityClosing dco_decode_community_closing(dynamic raw);
+
+  @protected
   CommunityHint dco_decode_community_hint(dynamic raw);
 
   @protected
@@ -1159,6 +1180,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ContactsReport dco_decode_contacts_report(dynamic raw);
+
+  @protected
+  ContactsWords dco_decode_contacts_words(dynamic raw);
 
   @protected
   ConversationState dco_decode_conversation_state(dynamic raw);
@@ -1490,6 +1514,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   MessageContent dco_decode_message_content(dynamic raw);
 
   @protected
+  MessageDeletion dco_decode_message_deletion(dynamic raw);
+
+  @protected
   MessagePath dco_decode_message_path(dynamic raw);
 
   @protected
@@ -1598,6 +1625,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  AccountSuspension? dco_decode_opt_box_autoadd_account_suspension(dynamic raw);
+
+  @protected
   AppLanguage? dco_decode_opt_box_autoadd_app_language(dynamic raw);
 
   @protected
@@ -1617,6 +1647,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ChatRequest? dco_decode_opt_box_autoadd_chat_request(dynamic raw);
+
+  @protected
+  CommunityClosing? dco_decode_opt_box_autoadd_community_closing(dynamic raw);
 
   @protected
   CommunityInviter? dco_decode_opt_box_autoadd_community_inviter(dynamic raw);
@@ -1658,6 +1691,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   LoginIdentity? dco_decode_opt_box_autoadd_login_identity(dynamic raw);
 
   @protected
+  MessageDeletion? dco_decode_opt_box_autoadd_message_deletion(dynamic raw);
+
+  @protected
   MessagePath? dco_decode_opt_box_autoadd_message_path(dynamic raw);
 
   @protected
@@ -1692,6 +1728,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ReportPerson? dco_decode_opt_box_autoadd_report_person(dynamic raw);
+
+  @protected
+  ReportReason? dco_decode_opt_box_autoadd_report_reason(dynamic raw);
 
   @protected
   SendState? dco_decode_opt_box_autoadd_send_state(dynamic raw);
@@ -2556,6 +2595,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   AccountKind sse_decode_account_kind(SseDeserializer deserializer);
 
   @protected
+  AccountSuspension sse_decode_account_suspension(SseDeserializer deserializer);
+
+  @protected
   Announcement sse_decode_announcement(SseDeserializer deserializer);
 
   @protected
@@ -2622,6 +2664,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  AccountSuspension sse_decode_box_autoadd_account_suspension(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   AppConfig sse_decode_box_autoadd_app_config(SseDeserializer deserializer);
 
   @protected
@@ -2675,6 +2722,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  CommunityClosing sse_decode_box_autoadd_community_closing(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   CommunityInviter sse_decode_box_autoadd_community_inviter(
     SseDeserializer deserializer,
   );
@@ -2696,6 +2748,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ContactRef sse_decode_box_autoadd_contact_ref(SseDeserializer deserializer);
+
+  @protected
+  ContactsWords sse_decode_box_autoadd_contacts_words(
+    SseDeserializer deserializer,
+  );
 
   @protected
   DirectoryListing sse_decode_box_autoadd_directory_listing(
@@ -2773,6 +2830,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   MemberEntry sse_decode_box_autoadd_member_entry(SseDeserializer deserializer);
+
+  @protected
+  MessageDeletion sse_decode_box_autoadd_message_deletion(
+    SseDeserializer deserializer,
+  );
 
   @protected
   MessagePath sse_decode_box_autoadd_message_path(SseDeserializer deserializer);
@@ -2854,6 +2916,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ReportPerson sse_decode_box_autoadd_report_person(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ReportReason sse_decode_box_autoadd_report_reason(
     SseDeserializer deserializer,
   );
 
@@ -2985,6 +3052,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   CommunityChange sse_decode_community_change(SseDeserializer deserializer);
 
   @protected
+  CommunityClosing sse_decode_community_closing(SseDeserializer deserializer);
+
+  @protected
   CommunityHint sse_decode_community_hint(SseDeserializer deserializer);
 
   @protected
@@ -3029,6 +3099,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ContactsReport sse_decode_contacts_report(SseDeserializer deserializer);
+
+  @protected
+  ContactsWords sse_decode_contacts_words(SseDeserializer deserializer);
 
   @protected
   ConversationState sse_decode_conversation_state(SseDeserializer deserializer);
@@ -3436,6 +3509,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   MessageContent sse_decode_message_content(SseDeserializer deserializer);
 
   @protected
+  MessageDeletion sse_decode_message_deletion(SseDeserializer deserializer);
+
+  @protected
   MessagePath sse_decode_message_path(SseDeserializer deserializer);
 
   @protected
@@ -3548,6 +3624,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  AccountSuspension? sse_decode_opt_box_autoadd_account_suspension(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   AppLanguage? sse_decode_opt_box_autoadd_app_language(
     SseDeserializer deserializer,
   );
@@ -3575,6 +3656,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ChatRequest? sse_decode_opt_box_autoadd_chat_request(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  CommunityClosing? sse_decode_opt_box_autoadd_community_closing(
     SseDeserializer deserializer,
   );
 
@@ -3638,6 +3724,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  MessageDeletion? sse_decode_opt_box_autoadd_message_deletion(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   MessagePath? sse_decode_opt_box_autoadd_message_path(
     SseDeserializer deserializer,
   );
@@ -3688,6 +3779,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ReportPerson? sse_decode_opt_box_autoadd_report_person(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ReportReason? sse_decode_opt_box_autoadd_report_reason(
     SseDeserializer deserializer,
   );
 
@@ -4683,6 +4779,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_account_kind(AccountKind self, SseSerializer serializer);
 
   @protected
+  void sse_encode_account_suspension(
+    AccountSuspension self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_announcement(Announcement self, SseSerializer serializer);
 
   @protected
@@ -4762,6 +4864,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void
   sse_encode_box_autoadd_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerReauth(
     Reauth self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_account_suspension(
+    AccountSuspension self,
     SseSerializer serializer,
   );
 
@@ -4850,6 +4958,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_community_closing(
+    CommunityClosing self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_community_inviter(
     CommunityInviter self,
     SseSerializer serializer,
@@ -4876,6 +4990,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_contact_ref(
     ContactRef self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_contacts_words(
+    ContactsWords self,
     SseSerializer serializer,
   );
 
@@ -4987,6 +5107,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_member_entry(
     MemberEntry self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_message_deletion(
+    MessageDeletion self,
     SseSerializer serializer,
   );
 
@@ -5104,6 +5230,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_report_person(
     ReportPerson self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_report_reason(
+    ReportReason self,
     SseSerializer serializer,
   );
 
@@ -5270,6 +5402,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_community_closing(
+    CommunityClosing self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_community_hint(CommunityHint self, SseSerializer serializer);
 
   @protected
@@ -5334,6 +5472,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     ContactsReport self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_contacts_words(ContactsWords self, SseSerializer serializer);
 
   @protected
   void sse_encode_conversation_state(
@@ -5864,6 +6005,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_message_deletion(
+    MessageDeletion self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_message_path(MessagePath self, SseSerializer serializer);
 
   @protected
@@ -6004,6 +6151,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_box_autoadd_account_suspension(
+    AccountSuspension? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_app_language(
     AppLanguage? self,
     SseSerializer serializer,
@@ -6039,6 +6192,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_box_autoadd_chat_request(
     ChatRequest? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_community_closing(
+    CommunityClosing? self,
     SseSerializer serializer,
   );
 
@@ -6118,6 +6277,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_box_autoadd_message_deletion(
+    MessageDeletion? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_message_path(
     MessagePath? self,
     SseSerializer serializer,
@@ -6183,6 +6348,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_box_autoadd_report_person(
     ReportPerson? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_report_reason(
+    ReportReason? self,
     SseSerializer serializer,
   );
 

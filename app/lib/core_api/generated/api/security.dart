@@ -15,8 +15,7 @@ import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 import 'task.dart';
 part 'security.freezed.dart';
 
-// These functions are ignored because they are not marked as `pub`: `new`, `not_yet`, `not_yet`, `waiting`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These functions are ignored because they are not marked as `pub`: `new`, `of`
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<DeviceVerification>>
 abstract class DeviceVerification implements RustOpaqueInterface {
@@ -29,7 +28,8 @@ abstract class DeviceVerification implements RustOpaqueInterface {
   Future<void> confirm({required bool same});
 
   /// Where it stands: the current state first, then every change. Ends
-  /// after [`VerificationState::Done`] or [`VerificationState::Ended`].
+  /// after [`VerificationState::Done`] or [`VerificationState::Ended`]. The
+  /// app listens from the start: the phones do not get to the end without.
   Stream<VerificationState> states();
 }
 
@@ -185,10 +185,10 @@ abstract class SecurityApi implements RustOpaqueInterface {
   Future<void> discardNewKey();
 
   /// The user has read `alert`. [`SecurityAlert::OldKeyUsed`],
-  /// [`SecurityAlert::EarlierMessagesLost`] and
-  /// [`SecurityAlert::IdentityRebuilt`] go away with it, and
-  /// [`SecurityAlert::RecoveryMissing`] for 30 days; the others stay until
-  /// what they are about is settled.
+  /// [`SecurityAlert::EarlierMessagesLost`],
+  /// [`SecurityAlert::IdentityRebuilt`] and [`SecurityAlert::KeyReplaced`]
+  /// go away with it, and [`SecurityAlert::RecoveryMissing`] for 30 days; the
+  /// others stay until what they are about is settled.
   Future<void> dismissAlert({required SecurityAlert alert});
 
   /// A new random password that is easy to type, for "generate one for me"
@@ -262,26 +262,29 @@ abstract class SecurityApi implements RustOpaqueInterface {
   /// `USIR_CLIENT_INVALID_INPUT` for this phone, which `AuthApi` logs out.
   Future<Reauth?> removeDevice({required String deviceId});
 
-  /// Puts the new key in place, or goes on with it after it stopped
-  /// ([`KeyReplacement::UnderWay`]), for example for lack of a network.
-  /// Returns at once with the task, whose `stage` is
+  /// Puts the new key in place, or goes on with that at once after it
+  /// stopped ([`KeyReplacement::UnderWay`]), for example for lack of a
+  /// network. Returns at once with the task, whose `stage` is
   ///
   /// - `submit`: telling the server, which logs the other devices out;
   /// - `identity`: making and publishing the new encryption identity;
   /// - `messages`: fetching the keys of earlier messages from the server
   ///   and backing them up again.
   ///
-  /// Cancelling works in `submit` only while nothing was sent; after that
-  /// the task pauses, and has to be started again. When it is done, the
-  /// app says that the old words and key files can be destroyed.
+  /// While nothing was sent, cancelling it leaves the new key as it was.
+  /// After that there is no way back ([`KeyReplacement::UnderWay`]): this
+  /// phone goes on by itself when the task is cancelled or fails, so the app
+  /// lets the user leave the page instead. Once everything is done there is
+  /// [`SecurityAlert::KeyReplaced`], also while they are still on that page.
   ///
   /// Fails with `USIR_SECURITY_BACKUP_UNCHECKED` before a backup was
   /// checked, and with `USIR_CLIENT_NOT_FOUND` when no new key waits. The
   /// task fails with `USIR_AUTH_KEY_ROTATION_CONFLICT` (`Conflict`) when
-  /// somebody else has replaced the key before: the account is theirs, and
-  /// as [`Self::prepare_key_replacement`] says, nothing brings it back. The
-  /// app says so, and has the user export the messages
-  /// (`BackupApi::export_backup`).
+  /// somebody else has replaced the key before, and with
+  /// `USIR_AUTH_KEY_SUPERSEDED` (`Unauthorized`) when they replaced the new
+  /// one: the account is theirs, and as [`Self::prepare_key_replacement`]
+  /// says, nothing brings it back. The app says so, and has the user export
+  /// the messages (`BackupApi::export_backup`).
   Future<TaskHandle> replaceKey();
 
   /// Starts over with a new encryption identity when nothing brings the
@@ -308,7 +311,10 @@ abstract class SecurityApi implements RustOpaqueInterface {
   /// `USIR_CLIENT_INVALID_INPUT` for a regular account without `secret` and
   /// for a key identity with one, and with `USIR_CLIENT_UNSUPPORTED` for a
   /// key identity whose key somebody else has ([`SecurityAlert::KeyLeaked`])
-  /// or was replaced before.
+  /// or was replaced before. For a key identity whose account is suspended
+  /// (`SessionReason::AccountSuspended`) it fails with `M_USER_SUSPENDED`:
+  /// the server would not let it tell its contacts that the new identity is
+  /// its own.
   ///
   /// Once the server has taken the new identity, this phone does the rest
   /// on its own, also after the network broke in between. When the app is
@@ -570,7 +576,9 @@ sealed class ContactRef with _$ContactRef {
   }) = ContactRef_Member;
 
   /// The peer of a private chat, whether the chat shows its account ID or
-  /// not.
+  /// not. With `ChatAlert::PeerChoiceNeeded` it has none, and the calls
+  /// fail with `USIR_CHAT_IDENTITY_UNCONFIRMED`: the user chooses the peer
+  /// first (`Conversation::choose_peer`).
   const factory ContactRef.chat({
     /// The chat.
     required String chatId,
@@ -593,6 +601,9 @@ enum EncryptionState {
   /// after the connection broke or the app was closed. Everything is read
   /// and sent then, and until the server has the new copy of the keys, what
   /// is new still goes into the old one, too.
+  ///
+  /// And while the key is being replaced ([`KeyReplacement::UnderWay`]).
+  /// Everything is read then, and what is new goes out afterwards.
   settingUp,
 
   /// This phone holds it.
@@ -665,16 +676,21 @@ enum KeyReplacement {
   /// None is under way.
   none,
 
-  /// A new key is on this phone, and nothing was sent: the user makes and
-  /// checks its backup and goes on, or drops it
+  /// A new key is on this phone, and the server does not have it: the user
+  /// makes and checks its backup and goes on, or drops it
   /// ([`SecurityApi::new_key`], [`SecurityApi::replace_key`],
-  /// [`SecurityApi::discard_new_key`]).
+  /// [`SecurityApi::discard_new_key`]). It comes back to this when the
+  /// server refuses the key while the phone goes on by itself, so the app
+  /// reminds the user of the key that waits.
   prepared,
 
-  /// The server has been told, or may have been. There is no way back:
-  /// [`SecurityApi::replace_key`] goes on where it stopped, and until it
-  /// is done this phone sends no encrypted messages. The app shows this
-  /// everywhere, with a button to go on.
+  /// The server has been told, or may have been. There is no way back: this
+  /// phone goes on by itself, also after the app was closed, until
+  /// everything is made anew ([`SecurityAlert::KeyReplaced`]). Encrypted
+  /// messages wait on it until its new encryption identity is out. The app
+  /// shows this everywhere, and leads to a page with
+  /// [`SecurityApi::replace_key`]: that says how far it is, and goes on at
+  /// once.
   underWay,
 }
 
@@ -734,7 +750,10 @@ enum RecoveryState {
   /// user to [`SecurityApi::set_recovery`] when they start, and
   /// [`SecurityAlert::RecoveryMissing`] reminds them later: without it, and
   /// without the old phone or a backup file, nobody can bring the messages
-  /// back.
+  /// back. On a phone that has the encryption keys it can also be that the
+  /// recovery key or password does not bring back everything any more, for
+  /// example because the server has lost the backup of the message keys.
+  /// Setting one again repairs that.
   missing,
 
   /// The recovery key.
@@ -795,13 +814,6 @@ enum SecurityAlert {
   /// [`SecurityApi::dismiss_alert`].
   earlierMessagesLost,
 
-  /// This key identity replaced its key before, and this phone cannot find
-  /// out how, so it cannot show others that the account is still the same:
-  /// contacts are not able to verify it. The user opens a key file or a
-  /// backup file from after the last replacement and imports it
-  /// (`BackupApi::open_backup`).
-  keyHistoryMissing,
-
   /// The key of this key identity cannot be read from this phone's secure
   /// storage. The app first has the user check their backup, which works
   /// without the key ([`SecurityApi::check_mnemonic_backup`],
@@ -814,6 +826,14 @@ enum SecurityAlert {
   /// A newer version of the app wrote something of this account that this
   /// version cannot read. The app asks the user to update it.
   updateNeeded,
+
+  /// The user replaced the key of this key identity on this phone
+  /// ([`SecurityApi::replace_key`]), and by now that is done, whether they
+  /// waited for it or not. The app says that the old words and key files
+  /// can be destroyed, and what is left to do: a new backup file in place
+  /// of the old ones, and verifying again in person the contacts that
+  /// matter. Goes away with [`SecurityApi::dismiss_alert`].
+  keyReplaced,
 
   /// This regular account still has neither a recovery key nor a recovery
   /// password ([`RecoveryState::Missing`]), three days after this phone
@@ -828,6 +848,11 @@ enum SecurityAlert {
   /// again on a new phone, and after an account had one and lost it. Goes
   /// away once the account has one, and for 30 days with
   /// [`SecurityApi::dismiss_alert`].
+  ///
+  /// It comes at once when [`SecurityApi::reset_identity`] was interrupted.
+  /// Only then is it there together with [`EncryptionState::SettingUp`]:
+  /// what the user had before may still open the old keys, so the app says
+  /// that this is not finished.
   recoveryMissing,
 }
 
@@ -942,13 +967,16 @@ sealed class VerificationState with _$VerificationState {
   const factory VerificationState.waiting() = VerificationState_Waiting;
 
   /// Both phones show these seven emoji, in this order. The user compares
-  /// them and answers with [`DeviceVerification::confirm`].
+  /// them and answers with [`DeviceVerification::confirm`], on both and
+  /// within about a minute.
   const factory VerificationState.compare({
     /// The emoji.
     required List<VerificationEmoji> emoji,
   }) = VerificationState_Compare;
 
-  /// The user confirmed here, and the other phone has not yet.
+  /// The user confirmed here, and the other phone has not yet, or the keys
+  /// are on their way. The app keeps the page open on both phones until
+  /// this changes.
   const factory VerificationState.waitingForOther() =
       VerificationState_WaitingForOther;
 
@@ -957,11 +985,12 @@ sealed class VerificationState with _$VerificationState {
   /// `BackupApi::restore_from_server` and no recovery key.
   const factory VerificationState.done() = VerificationState_Done;
 
-  /// Ended without a result: the user said on one of the phones that the
-  /// emoji differ, one of them cancelled, or it took too long. After
-  /// different emoji the app warns: somebody may be in between.
+  /// Ended without a result: the two phones do not have the same, one of
+  /// them cancelled or declined, or it took too long.
   const factory VerificationState.ended({
-    /// The user said that the emoji differ.
+    /// The user said on one of the phones that the emoji differ, or the
+    /// keys that came are not those that the emoji stand for. The app
+    /// warns: somebody may be in between.
     required bool differed,
   }) = VerificationState_Ended;
 }

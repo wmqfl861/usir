@@ -30,7 +30,6 @@ MESSAGE_IDS = [
     "019b2a4e-7c1d-7a3b-9f2e-5d4c3b2a1f01",
     "019b2a4e-7c1d-7a3b-9f2e-5d4c3b2a1f02",
 ]
-FILE_ID = "019b2a4e-7c1d-7a3b-9f2e-5d4c3b2a1f03"
 
 
 def test_bytes(label: str, length: int = 32) -> bytes:
@@ -163,19 +162,32 @@ def _transport_frames() -> list[tuple[str, bytes]]:
     ]
 
 
+def _file_frames() -> list[tuple[str, bytes]]:
+    """Frames on the data channel for files, in order. Their contents do not matter here."""
+    return [
+        ("initiator", bytes(range(256)) * 4),
+        ("responder", b""),
+        ("initiator", test_bytes("p2p files second frame")),
+    ]
+
+
+def _encrypted(run: dict[str, Any], frames: list[tuple[str, bytes]], first: int) -> list[dict[str, Any]]:
+    """The messages that carry the frames. Each direction counts its nonces from `first`."""
+    out = []
+    sent = {"initiator": first, "responder": first}
+    for side, frame in frames:
+        send, _ = run[side]
+        nonce = sent[side]
+        sent[side] += 1
+        message = send.encrypt_at(nonce, frame)
+        out.append({"from": side, "nonce": nonce, "frame_hex": frame.hex(), "message_hex": message.hex()})
+    return out
+
+
 def _session_case(name: str) -> tuple[dict[str, Any], dict[str, Any]]:
     binding = SESSIONS[name]
     e_i, e_r = _ephemeral(name, "initiator"), _ephemeral(name, "responder")
     run = sref.run(binding, e_i, e_r, STATICS[name])
-    transport = []
-    sent = {"initiator": 0, "responder": 0}
-    for side, frame in _transport_frames():
-        send, _ = run[side]
-        nonce = sent[side]
-        sent[side] += 1
-        transport.append(
-            {"from": side, "nonce": nonce, "frame_hex": frame.hex(), "message_hex": send.encrypt_at(nonce, frame).hex()}
-        )
     case: dict[str, Any] = {
         "id": name,
         "protocol": sref.PROTOCOL_NAMES[name].decode(),
@@ -193,9 +205,12 @@ def _session_case(name: str) -> tuple[dict[str, Any], dict[str, Any]]:
             "responder_ephemeral_public_hex": sref.public_key(e_r).hex(),
             "messages_hex": [m.hex() for m in run["messages"]],
             "handshake_hash_hex": run["hash"].hex(),
-            "transport": transport,
+            "transport": _encrypted(run, _transport_frames(), 0),
         }
     )
+    if name == "webrtc":
+        files = _encrypted(run, _file_frames(), sref.FILES_NONCE)
+        case["files"] = [{**message, "nonce": str(message["nonce"])} for message in files]
     return case, run
 
 
@@ -228,6 +243,14 @@ def _rejections(name: str, run: dict[str, Any]) -> list[dict[str, Any]]:
         ("transport-reflected", "initiator", "transport", 0, first_message, "the initiator's own message back"),
         ("transport-too-short", "responder", "transport", 0, first_message[: sref.TAGLEN - 1], "shorter than a tag"),
     ]
+    if name == "webrtc":
+        file_message = i_send.encrypt_at(sref.FILES_NONCE, _file_frames()[0][1])
+        cases += [
+            ("transport-from-the-files-channel", "responder", "transport", 0, file_message,
+             "the first message of the channel for files, moved to the other"),
+            ("files-from-the-other-channel", "responder", "files", str(sref.FILES_NONCE), first_message,
+             "the first message of the other channel, moved to the one for files"),
+        ]
     out = []
     for case_id, to, stage, nonce, message, note in cases:
         case: dict[str, Any] = {"id": f"{name}-{case_id}", "session": name, "to": to, "stage": stage}
@@ -254,7 +277,7 @@ def _check_rejected(name: str, case: dict[str, Any], run: dict[str, Any]) -> Non
             initiator.read_message(message)
         else:
             _, receive = run[case["to"]]
-            if receive.decrypt_at(case["nonce"], message) is None:
+            if receive.decrypt_at(int(case["nonce"]), message) is None:
                 return
     except sref.HandshakeFailed:
         return
@@ -302,10 +325,13 @@ def p2p_handshake() -> dict[str, Any]:
         "it. sessions: both sides with the same binding, with fixed ephemeral private keys (and on "
         "the face-to-face channel the listening phone's static private key); an implementation "
         "that uses them must produce the prologue, the pre-shared key, both handshake messages, the "
-        "handshake hash and every transport message, and read them back. Nonces count the messages "
-        "of one direction from 0. mismatches: the two sides' bindings differ in one part; the "
-        "responder must reject message 1. rejections: changed, malformed or replayed messages that "
-        "the receiving side must reject.",
+        "handshake hash and every transport message, and read them back. transport: the messages "
+        "after the handshake on the channel that it ran on; their nonces count the messages of one "
+        "direction from 0. files: those on the data channel for files, which only a WebRTC channel "
+        "has; their nonces count from 2^63 and are decimal strings, since not every JSON reader "
+        "keeps such numbers exact. mismatches: the two sides' bindings differ in one part; the "
+        "responder must reject message 1. rejections: changed, malformed, replayed or misplaced "
+        "messages that the receiving side must reject; the stage names the channel.",
         protocol_version=sref.PROTOCOL_VERSION,
         sessions=sessions,
         mismatches=mismatches,
@@ -339,6 +365,16 @@ FRAMES: list[tuple[str, str, dict[str, Any]]] = [
     }),
     ("hello-first-contact", "Nothing sent or received yet: zeros and empty fields are left out.", {
         "hello": {"protocol_version": 1, "session_id": SESSION, "epoch": T0, "policy": {}, "summary": {"epoch": T0}}
+    }),
+    ("hello-messages-only", "The sender's relay takes no files. Without a relay the limit would be left out.", {
+        "hello": {
+            "protocol_version": 1,
+            "session_id": SESSION,
+            "epoch": T0,
+            "policy": {},
+            "relay_file_limit": 0,
+            "summary": {"epoch": T0},
+        }
     }),
     ("msg-text-reply", "", {
         "msg": {
@@ -385,20 +421,27 @@ FRAMES: list[tuple[str, str, dict[str, Any]]] = [
         "recall": {"message_id": MESSAGE_IDS[0], "seq": 1, "epoch": T0 + 86_400_000, "clock": T0 + 1_500}
     }),
     ("policy", "", {"policy": {"never_server": True, "hide_ip": False, "clock": T0 + 60_000}}),
-    ("file-offer", "", {
-        "file_offer": {
-            "file_id": FILE_ID,
+    ("file-get", "The whole file of the message, from its beginning: offset is left out.", {
+        "file_get": {"message_id": MESSAGE_IDS[1], "part": "FILE_PART_WHOLE"}
+    }),
+    ("file-get-resume", "A channel broke: the file goes on from byte 3 GiB.", {
+        "file_get": {"message_id": MESSAGE_IDS[1], "part": "FILE_PART_WHOLE", "offset": 3 * 1024 * 1024 * 1024}
+    }),
+    ("file-chunk", "On the channel for files. Its last piece can be as short as this one.", {
+        "file_chunk": {
             "message_id": MESSAGE_IDS[1],
-            "name": "照片.jpg",
-            "size": 3 * 1024 * 1024 * 1024,
-            "media_type": "image/jpeg",
-            "sha256": base64.b64encode(test_bytes("file contents")).decode(),
-            "thumbnail": base64.b64encode(bytes(range(64))).decode(),
+            "part": "FILE_PART_SMALL",
+            "offset": 16_384,
+            "data": base64.b64encode(test_bytes("file contents")).decode(),
         }
     }),
-    ("file-accept-resume", "", {"file_accept": {"file_id": FILE_ID, "offset": 1_048_576}}),
-    ("file-done", "", {"file_done": {"file_id": FILE_ID}}),
-    ("file-cancel", "", {"file_cancel": {"file_id": FILE_ID, "reason": "cancelled"}}),
+    ("file-stop", "The one who asked does not want it now.", {
+        "file_stop": {"message_id": MESSAGE_IDS[1], "part": "FILE_PART_WHOLE"}
+    }),
+    ("file-stop-gone", "The one who has the message has the file no more.", {
+        "file_stop": {"message_id": MESSAGE_IDS[1], "part": "FILE_PART_WHOLE", "gone": True}
+    }),
+    ("files-taken", "", {"files_taken": {"frames": 32}}),
     ("ping-largest-nonce", "", {"ping": {"nonce": 2**64 - 1}}),
     ("pong", "", {"pong": {"nonce": 1}}),
     ("bye", "", {"bye": {"reason": "closing"}}),
@@ -445,7 +488,7 @@ def p2p_frames() -> dict[str, Any]:
     return vector_file(
         "p2p/frames",
         SPEC,
-        "The frames of the control channel (contracts/proto/usir/p2p/v1/frame.proto), each the "
+        "The frames of the two channels (contracts/proto/usir/p2p/v1/frame.proto), each the "
         "plaintext of one transport message. frames: a frame in the proto3 JSON mapping (field "
         "names as in the .proto, 64-bit numbers as strings, bytes in standard base64, enums by "
         "name, default values left out) and its bytes; encoding the frame must give the bytes, "

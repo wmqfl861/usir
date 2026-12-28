@@ -2,9 +2,9 @@
 
 //! Devices that are logged out from a phone with a fake server.
 
+use usir_types::ErrorKind;
 use usir_types::error::codes as error_codes;
 use usir_types::matrix::codes as matrix_codes;
-use usir_types::{ErrorKind, MatrixGateway as _};
 
 use super::*;
 use crate::account::Account;

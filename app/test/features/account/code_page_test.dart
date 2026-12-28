@@ -239,7 +239,7 @@ void main() {
     await startApp(tester, core);
     await askForCode(tester);
     await _typeCode(tester);
-    expect(find.textContaining('这个账号已经注销'), findsOneWidget);
+    expect(find.textContaining('已经注销，或者被服务器的运营者停用了'), findsOneWidget);
   });
 
   testWidgets('without a network the same code goes again', (tester) async {

@@ -16,6 +16,7 @@ message content.
 - ``merges``: what was decided stays in effect when an event comes that follows older ones.
 - ``applications``: tells an applicant whose application was refused, or whose
   community was dissolved while it waited, with a to-device message.
+- ``knocks``: what an applicant answered is erased once the application is over.
 - ``joins``: how many members a community takes and how many communities an account is in.
 - ``crossings``: an invitation and the invited user's own join do not cross.
 - ``departures``: who is out of another server's community leaves its channels as well.
@@ -65,6 +66,7 @@ from usir_synapse.community.callbacks import Callbacks
 from usir_synapse.community.departures import Departures
 from usir_synapse.community.http import CreateCommunity
 from usir_synapse.community.joins import JoinLimits
+from usir_synapse.community.knocks import Knocks
 from usir_synapse.community.matrix import ModuleRooms
 from usir_synapse.community.preview import (
     JoinInfoEndpoint,
@@ -87,6 +89,16 @@ logger = logging.getLogger(__name__)
 OWNER = "wp2"
 #: The periodic full pass checks every this often whether one is due.
 FULL_PASS_TICK_MS = 60_000
+#: A look at every community keeps Synapse from its users, and what it reads takes the place of
+#: what Synapse has in memory for them. So with those that have no unfinished work it pauses
+#: after each, for so many times as long as that one took: after a start, when all phones
+#: connect again, at most half of the time goes into it, and later a twentieth. A server with
+#: few communities does not notice; one with thousands looks at each less often than
+#: ``community.full_pass_interval_s`` says.
+START_PAUSE = 1
+PERIODIC_PAUSE = 19
+#: Never longer than this: a pass that took long mostly waited for something.
+MAX_PAUSE_MS = 10_000
 #: How long the rooms of channels stay once they are over, for the phones that are
 #: syncing. The servers of the members delete theirs at about the same time (``retention``).
 ENDED_CHANNEL_MS = 600_000
@@ -196,7 +208,11 @@ class Community:
         t.define(
             "community.full_pass_interval_s",
             1800,
-            doc="How often the reconciler checks every community in full, in seconds.",
+            doc=(
+                "How often the reconciler checks every community in full, in seconds. With"
+                " thousands of communities a round takes longer than that, and the next one"
+                " follows it."
+            ),
             minimum=60,
             maximum=86400,
         )
@@ -210,6 +226,7 @@ class Community:
             server_allowed=ctx.policy.server_allowed,
             later=ctx.tasks.later,
         )
+        self.knocks = Knocks(self.rooms, self.store, service_user_id=ctx.service.user_id)
         self.departures = Departures(
             self.rooms, self.remote.classify, clock_ms=ctx.clock_ms, later=ctx.tasks.later
         )
@@ -238,7 +255,7 @@ class Community:
             server_allowed=ctx.policy.server_allowed,
             clock_ms=ctx.clock_ms,
             later=ctx.tasks.later,
-            look_again=lambda space_id: self.reconciler.schedule(space_id, Scope(everything=True)),
+            came_back=lambda space_id, channels: self.reconciler.came_back(space_id, channels),
         )
         self.reconciler = Reconciler(
             self.rooms,
@@ -253,6 +270,7 @@ class Community:
             on_members=self.joins.sync,
             joining=self.under_way.wait_ms,
             recovery=self.recovery,
+            knocks=self.knocks,
         )
         #: The accounts with a community being created, and the number of the request.
         creating: dict[str, str | None] = {}
@@ -260,6 +278,7 @@ class Community:
             self.reconciler,
             self.store,
             self.applications,
+            self.knocks,
             self.joins,
             service_user_id=ctx.service.user_id,
             server_name=ctx.api.server_name,
@@ -421,15 +440,16 @@ class Community:
             # Right after start-up, outside it: the gate opens without waiting for it.
             self.ctx.tasks.later("community_start", 0, self.full_passes)
 
-    async def full_passes(self) -> None:
+    async def full_passes(self, pause: int = START_PAUSE) -> None:
         """A full pass of every local community, one after another: first those with
-        unfinished work (a pass stopped by a restart), the longest waiting first."""
+        unfinished work (a pass stopped by a restart), the longest waiting first. After each
+        of the others it waits ``pause`` times as long as that one took."""
         started = self.ctx.clock_ms()
         self._last_full_pass_ms = started
         pending = [s for s in await self.store.pending_spaces() if s in self.reconciler.spaces]
         rest = sorted(self.reconciler.spaces - set(pending))
-        slowest = 0
-        for space_id in [*pending, *rest]:
+        slowest = paused = 0
+        for number, space_id in enumerate([*pending, *rest]):
             begin = self.ctx.clock_ms()
             try:
                 # Whoever is to be let in somewhere follows in the background: the next
@@ -437,21 +457,27 @@ class Community:
                 await self.reconciler.run_full(space_id, arrivals=False)
             except Exception:
                 logger.exception("full reconciler pass failed for a community")
-            slowest = max(slowest, self.ctx.clock_ms() - begin)
+            took = max(0, self.ctx.clock_ms() - begin)
+            slowest = max(slowest, took)
+            if number >= len(pending):
+                pause_ms = min(took * pause, MAX_PAUSE_MS)
+                paused += pause_ms
+                await self.ctx.api.sleep(pause_ms / 1000)
         logger.info(
-            "full reconciler pass of %d communities (%d with unfinished work) took %d ms,"
-            " the slowest %d ms",
+            "full reconciler pass of %d communities (%d with unfinished work) took %d ms, the"
+            " slowest %d ms, with pauses of %d ms in all",
             len(pending) + len(rest),
             len(pending),
-            self.ctx.clock_ms() - started,
+            self.ctx.clock_ms() - started - paused,
             slowest,
+            paused,
         )
 
     async def full_pass_tick(self) -> None:
         interval_ms = int(self.ctx.tunables.get("community.full_pass_interval_s")) * 1000
         last = self._last_full_pass_ms
         if last is None or self.ctx.clock_ms() - last >= interval_ms:
-            await self.full_passes()
+            await self.full_passes(PERIODIC_PAUSE)
 
     async def delete_ended(self) -> None:
         """Delete the rooms that have been over for long enough."""

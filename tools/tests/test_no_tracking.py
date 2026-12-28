@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 import yaml
-from app_licenses import GRADLE_LIST, PODS_LIST, check_listed
+from app_licenses import GRADLE_LIST, SWIFT_LIST, check_listed
 
 ROOT = Path(__file__).resolve().parents[2]
 LOCK_FILE_RE = re.compile(r"(?:.*/)?(?:pubspec\.lock|Cargo\.lock|package-lock\.json|requirements[\w.-]*\.txt)")
@@ -51,7 +51,7 @@ GRADLE_LIBRARIES = [
     "com.umeng.umsdk:common",
     "io.sentry:sentry-android-core",
 ]
-PODS = ["FirebaseAnalytics", "FirebaseCrashlytics", "GoogleAppMeasurement", "Sentry", "UMCommon"]
+SWIFT_PACKAGES = ["amplitude-swift", "firebase-ios-sdk", "googleappmeasurement", "sentry-cocoa"]
 
 
 def is_of_a_service(package: str) -> bool:
@@ -76,7 +76,7 @@ def packages(lock: Path) -> list[str]:
 
 
 def test_packages_of_the_services_are_recognised() -> None:
-    for package in ("@sentry/browser", "firebase_analytics", "sentry-core", "react-google-analytics", *PODS[:4]):
+    for package in ("@sentry/browser", "firebase_analytics", "react-google-analytics", *SWIFT_PACKAGES[2:]):
         assert is_of_a_service(package), package
     for package in ("leak_tracker", "tracing", "unicode-segmentation", "firebase_messaging"):
         assert not is_of_a_service(package), package
@@ -91,8 +91,8 @@ def test_no_lock_file_names_one(lock: str) -> None:
 
 @pytest.mark.parametrize(
     ("list_file", "key", "libraries"),
-    [(GRADLE_LIST, "dependencies", GRADLE_LIBRARIES), (PODS_LIST, "pods", PODS)],
-    ids=["gradle", "pods"],
+    [(GRADLE_LIST, "dependencies", GRADLE_LIBRARIES), (SWIFT_LIST, "packages", SWIFT_PACKAGES)],
+    ids=["gradle", "swift"],
 )
 def test_the_lists_of_native_libraries_let_none_in(list_file: Path, key: str, libraries: list[str]) -> None:
     # An entry may be a glob: com.google.firebase:* would let in more than messaging.

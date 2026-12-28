@@ -7,6 +7,7 @@ import 'dart:typed_data';
 import '../generated/api/chats.dart';
 import '../generated/api/conversation.dart';
 import '../generated/api/error.dart';
+import '../generated/api/reports.dart';
 import '../generated/api/task.dart';
 import 'mock_chats.dart';
 import 'mock_community.dart';
@@ -18,8 +19,9 @@ import 'mock_task.dart';
 ///
 /// A test gives the whole conversation, the oldest item first, as if the
 /// phone and the server had it together, and plays the rest of the world:
-/// others with [receive], [recallByOther] and [insertNote], the way of its
-/// own messages with [setSending], [setTime] and [onSend], attachments with
+/// others with [receive], [recallByOther], [deleteByOperator] and
+/// [insertNote], the way of its own messages with [setSending], [setTime] and
+/// [onSend], attachments with
 /// [reportTransfer] and [finishTransfer], and the network with [fetch].
 class MockConversation with MockOpaque implements Conversation {
   MockConversation(
@@ -85,6 +87,13 @@ class MockConversation with MockOpaque implements Conversation {
   /// left; `null` to take messages in.
   UsirError? refusal;
 
+  /// What [media] fails with, for example because the file is no image that
+  /// anybody can show; `null` to give what is in [mediaBytes].
+  UsirError? mediaError;
+
+  /// What [deletion] fails with; `null` answers.
+  UsirError? deletionError;
+
   /// The bytes of images and voice messages, by message.
   final Map<String, Uint8List> mediaBytes = {};
 
@@ -105,9 +114,11 @@ class MockConversation with MockOpaque implements Conversation {
   final Map<String, List<TimelineItem>> _gaps;
   final MockValue<ConversationState> _state;
   final Map<String, MockTaskHandle> _transfers = {};
+  final Map<String, MessageDeletion> _deletions = {};
   final List<MockMessageWindow> _windows = [];
   Draft? _draft;
   int _lastId = 0;
+  bool _closed = false;
 
   static int _wallClock() => DateTime.now().millisecondsSinceEpoch;
 
@@ -198,6 +209,41 @@ class MockConversation with MockOpaque implements Conversation {
     );
   }
 
+  /// The operator of the community's server deletes a message there, just
+  /// now, and tells whoever wrote it the [reason] and a [message], see
+  /// [deletion]. One that is [encrypted] stays on this phone, and its file
+  /// does when that is here. The server of the account does not know that when
+  /// it is not [told], such as when the community is on another one.
+  void deleteByOperator(
+    String messageId, {
+    bool encrypted = false,
+    bool told = true,
+    ReportReason? reason,
+    String? message,
+  }) {
+    if (encrypted) {
+      changeMessage(
+        messageId,
+        (message) => message.copy(deletedByOperator: true),
+      );
+      final content = _messageAt(_indexOf(messageId))!.content;
+      if (_attachmentOf(content)?.state
+          case AttachmentState_Remote() ||
+              AttachmentState_Paused() ||
+              AttachmentState_Failed()) {
+        _setAttachment(messageId, const AttachmentState.gone());
+      }
+    } else {
+      recallByOther(messageId, by: RecalledBy.operator_);
+    }
+    if (!told) return;
+    _deletions[messageId] = MessageDeletion(
+      atMs: _clock(),
+      reason: reason,
+      message: message,
+    );
+  }
+
   /// An attachment on its way to or from this phone gets as far as
   /// [progress].
   void reportTransfer(String messageId, TaskProgress progress) =>
@@ -215,6 +261,16 @@ class MockConversation with MockOpaque implements Conversation {
   }
 
   // The interface.
+
+  @override
+  void close() => _closed = true;
+
+  @override
+  void dispose() {
+    // The real one stays on the screen for as long as anything runs on it.
+    assert(_closed, 'a page closes a conversation before it disposes of it');
+    super.dispose();
+  }
 
   @override
   Stream<ConversationState> state() => _state.stream();
@@ -336,6 +392,14 @@ class MockConversation with MockOpaque implements Conversation {
   }
 
   @override
+  Future<MessageDeletion?> deletion({required String messageId}) async {
+    final message = _messageAt(_indexOf(messageId))!;
+    await _fetch();
+    if (deletionError case final error?) throw error;
+    return message.outgoing ? _deletions[messageId] : null;
+  }
+
+  @override
   Future<void> forward({
     required String messageId,
     required ForwardTarget to,
@@ -389,6 +453,7 @@ class MockConversation with MockOpaque implements Conversation {
           _ => true,
         };
     if (!isHere) throw MockErrors.notFound;
+    if (mediaError case final error?) throw error;
     return mediaBytes[messageId] ?? (throw MockErrors.notFound);
   }
 
@@ -1069,6 +1134,7 @@ extension MockMessageCopy on MessageView {
     SendState? sending,
     MessagePath? path,
     List<MessageAction>? actions,
+    bool? deletedByOperator,
   }) => MessageView(
     messageId: messageId,
     sender: sender,
@@ -1078,6 +1144,7 @@ extension MockMessageCopy on MessageView {
     quote: quote ?? this.quote,
     mentionsMe: mentionsMe,
     unproven: unproven,
+    deletedByOperator: deletedByOperator ?? this.deletedByOperator,
     sending: sending ?? this.sending,
     path: path ?? this.path,
     actions: actions ?? this.actions,

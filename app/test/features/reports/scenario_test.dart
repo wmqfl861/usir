@@ -14,6 +14,8 @@ import 'package:usir_app/shell/usir_shell.dart';
 import '../../scenarios/communities.dart';
 import '../../scenarios/private_chats.dart';
 import '../../scenarios/reports.dart';
+import '../../support/pictures.dart';
+import '../conversation/conversations.dart' as talk;
 import 'operators.dart';
 import 'reports.dart';
 
@@ -41,6 +43,50 @@ void main() {
     expect(messageIds, unorderedEquals(['threat', 'again']));
     expect(reason, ReportReason.violence);
     expect(comment, '在活动上见过一次的人');
+    expect(forward, isTrue);
+  });
+
+  testWidgets('somebody reports a picture in an encrypted community', (
+    tester,
+  ) async {
+    final operators = MockReportsApi();
+    final now = Reporting(operators: operators);
+    now.general
+      ..receive(
+        talk.incoming(
+          'photo',
+          '',
+          ago: Duration.zero,
+          content: imageOf('合影.jpg'),
+        ),
+      )
+      ..thumbnailBytes['photo'] = await plainPicture(
+        tester,
+        const Color(0xff2f5d8a),
+      );
+    await _show(tester, now.core);
+    await enterCommunity(
+      tester,
+      name: now.community.current.name,
+      mode: JoinMode.approval,
+    );
+    await reportCommunity(
+      tester,
+      reason: ReportReason.harassment,
+      comment: '没有问过我就发了',
+      withPicture: true,
+      to: const [OperatorKind.ownServer, OperatorKind.communityServer],
+    );
+    final OperatorReport(:target, :reason, :comment, :forward) =
+        operators.taken.single;
+    final OperatorReportTarget_Community(:communityId, :messages) =
+        target as OperatorReportTarget_Community;
+    expect(communityId, hiking);
+    expect(messages, const [
+      ChannelMessage(channel: 'general', messageId: 'photo'),
+    ]);
+    expect(reason, ReportReason.harassment);
+    expect(comment, '没有问过我就发了');
     expect(forward, isTrue);
   });
 

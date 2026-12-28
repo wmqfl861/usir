@@ -735,3 +735,32 @@ async fn how_a_member_came_to_be_in_a_channel_is_how_they_did_last() {
     dave.settle().await;
     assert_eq!(dave.access(&c, "general"), full());
 }
+
+/// The status of the community as a sync brings it.
+async fn status(c: &Community) -> SyncItem {
+    let mut state = c.service.room_state(&c.space).await.unwrap().into_iter();
+    SyncItem::State(state.find(|event| event.event_type == events::STATUS).unwrap())
+}
+
+/// The app has seen a new channel, without the member in it yet, before it
+/// gets to a sync from when there was none. The next one says that the member
+/// is in that room, and only then that it is a channel.
+#[tokio::test]
+async fn a_channel_that_is_listed_again_has_the_member_in_it() {
+    let mut c = Community::new("open").await;
+    let bob = c.joined("bob").await;
+    let before = status(&c).await;
+    let news = c.create_channel("news").await;
+    let channels = [&CHANNELS[..], &[("news", "新闻", "chat", 4)]].concat();
+    let channels = StateEvent::new(events::CHANNELS, channel_list(&channels));
+    c.service.send_state(&c.space, channels).await.unwrap();
+    c.write_status(&[]).await;
+    bob.settle().await;
+    assert_eq!(bob.access(&c, "news"), ChannelAccess::NotJoined);
+
+    bob.engine.handle(&before).await.unwrap();
+    c.server.force_join(&news, &bob.id).unwrap();
+    bob.settle().await;
+    bob.engine.handle(&status(&c).await).await.unwrap();
+    assert_eq!(bob.access(&c, "news"), full());
+}

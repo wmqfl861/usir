@@ -31,6 +31,20 @@ relay_ip=$(setting USIR_RELAY_IP)
 directory_domain=$(setting USIR_DIRECTORY_DOMAIN)
 site_domain=$(setting USIR_SITE_DOMAIN)
 admin_from=$(setting USIR_ADMIN_FROM)
+backup_daily=$(setting USIR_BACKUP_DAILY)
+backup_timer="" backup_result=""
+if [ -n "$backup_daily" ]; then
+  # Whether systemd starts one, and how the last one ended.
+  backup_timer=$(systemctl is-active usir-backup.timer 2>/dev/null) || true
+  backup_result=$(systemctl show -p Result --value usir-backup.service 2>/dev/null) || true
+fi
+# Whether the cloud storage for the backups takes one, and what bin/backup says about it.
+copy_to=$(setting USIR_BACKUP_COPY_URL)
+copy_works="" copy_says=""
+if [ -n "$copy_to" ]; then
+  copy_to=${copy_to#https://} copy_to=${copy_to%%/*}
+  if copy_says=$(timeout 120 "$here/backup" --copy-check 2>&1 </dev/null); then copy_works=yes; fi
+fi
 push_domain=$(setting USIR_PUSH_DOMAIN)
 push_apps=""
 if [ -n "$push_domain" ]; then
@@ -80,6 +94,12 @@ check() {
     -e USIR_CHECK_DIRECTORY_PROBLEM="$directory_problem" \
     -e USIR_CHECK_SITE_DOMAIN="$site_domain" \
     -e USIR_CHECK_ADMIN_FROM="$admin_from" \
+    -e USIR_CHECK_BACKUP_DAILY="$backup_daily" \
+    -e USIR_CHECK_BACKUP_TIMER="$backup_timer" \
+    -e USIR_CHECK_BACKUP_RESULT="$backup_result" \
+    -e USIR_CHECK_COPY_TO="$copy_to" \
+    -e USIR_CHECK_COPY_WORKS="$copy_works" \
+    -e USIR_CHECK_COPY_SAYS="$copy_says" \
     -e USIR_CHECK_REFUSALS="$refusals" \
     -e USIR_CHECK_LOGS=stdin \
     synapse python -I -c "$(cat "$here/selfcheck.py")" "$@"

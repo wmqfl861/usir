@@ -391,8 +391,8 @@ describe("the directory's reports", () => {
     );
     show("directory/reports", server);
 
-    await shows(D.comment("骗钱"));
-    expect(root.textContent).toContain(D.comment("骗钱"));
+    await shows(`${D.comment}骗钱`);
+    expect(root.textContent).toContain(`${D.comment}骗钱`);
     expect(root.textContent).toContain("先转账再入群");
     // The directory cannot check any of it, so all of it is the word of the server.
     const { verified, failed } = EVIDENCE_LABELS;
@@ -421,6 +421,20 @@ describe("the directory's reports", () => {
     await note("");
     expect(await called(server, "PUT", REPORT, 2)).toEqual({ v: 1, state: "open" });
     await vi.waitFor(() => expect(buttons()).toContain(D.resolve));
+  });
+
+  it("show what the reporter wrote apart from the page's own words", async () => {
+    const server = new FakeServer();
+    const reported = report();
+    const item = {
+      ...reported,
+      report: { ...reported.report, comment: "骗钱\n\u202E）了过理处（" },
+    };
+    server.answer("GET", `${A}/reports?state=open`, 200, { v: 1, items: [item] });
+    show("directory/reports", server);
+    await shows(D.comment);
+    const words = [...root.querySelectorAll("blockquote bdi")].map((line) => line.textContent);
+    expect(words).toContain("骗钱\n[U+202E]）了过理处（");
   });
 
   it("let the operator look at a file in the message: this server gets it, not the directory", async () => {
@@ -467,13 +481,13 @@ describe("the directory's reports", () => {
       select.value = "minors";
       select.dispatchEvent(new Event("change", { bubbles: true }));
     });
-    await shows(D.comment("骗钱"));
+    await shows(`${D.comment}骗钱`);
     click(button(D.more));
     await called(server, "GET", `${minors}&cursor=c1`);
 
     render(null, root);
     show("directory/reports", server, undefined, "minors");
-    await shows(D.comment("骗钱"));
+    await shows(`${D.comment}骗钱`);
     expect(reason()?.value).toBe("minors");
     expect(server.callsTo("GET", `${A}/reports?state=open`)).toHaveLength(1);
   });
@@ -483,7 +497,7 @@ describe("the directory's reports", () => {
     server.answer("GET", `${A}/reports?state=open`, 200, { v: 1, items: [report()] });
     server.answer("PATCH", LISTING, 200, entry({ status: "removed", note: "诈骗" }));
     show("directory/reports", server);
-    await shows(D.comment("骗钱"));
+    await shows(`${D.comment}骗钱`);
 
     click(button(D.removeCommunity));
     await note("诈骗");
@@ -501,7 +515,7 @@ describe("the directory's reports", () => {
       items: [report({ state: "resolved" })],
     });
     show("directory/reports", server);
-    await shows(D.comment("骗钱"));
+    await shows(`${D.comment}骗钱`);
     const id = report().id;
     const [first, second] = root.querySelectorAll("article") as Iterable<Element>;
     click(button(D.communityHistory, first));
@@ -560,7 +574,7 @@ describe("refused servers and keywords", () => {
     show("directory/servers", server);
     await shows("bad.example");
     expect(root.textContent).toContain(D.serverHint);
-    const field = () => root.querySelector("form.add input");
+    const field = () => root.querySelector("form.add textarea");
 
     for (const none of ["not a server!", "spam.example:8448"]) {
       type(field(), none);
@@ -595,7 +609,9 @@ describe("refused servers and keywords", () => {
     server.answer("PUT", LIST, 200, { v: 1, items: ["hs2.usir.test"] });
     show("directory/servers", server, undefined, "hs2.usir.test");
     await shows(D.empty);
-    expect(root.querySelector<HTMLInputElement>("form.add input")?.value).toBe("hs2.usir.test");
+    expect(root.querySelector<HTMLTextAreaElement>("form.add textarea")?.value).toBe(
+      "hs2.usir.test",
+    );
     expect(server.callsTo("PUT", LIST)).toHaveLength(0);
     click(button(D.add));
     expect(await called(server, "PUT", LIST)).toEqual({ v: 1, items: ["hs2.usir.test"] });
@@ -615,18 +631,47 @@ describe("refused servers and keywords", () => {
     await shows(D.empty);
 
     expect(root.textContent).not.toContain(D.serverHint);
-    type(root.querySelector("form.add input"), "   ");
+    type(root.querySelector("form.add textarea"), "   ");
     click(button(D.add));
     await shows(D.badKeyword);
-    type(root.querySelector("form.add input"), "  博彩 ");
+    type(root.querySelector("form.add textarea"), "  博彩 ");
     click(button(D.add));
     expect(await called(server, "PUT", LIST)).toEqual({ v: 1, items: ["博彩"] });
     await shows("博彩");
 
-    type(root.querySelector("form.add input"), "Casino");
+    type(root.querySelector("form.add textarea"), "Casino");
     click(button(D.add));
     expect(await called(server, "PUT", LIST, 2)).toEqual({ v: 1, items: ["博彩", "Casino"] });
     await shows("Casino");
+  });
+
+  it("take several entries at once, one on each line, or none of them", async () => {
+    const server = new FakeServer();
+    const LIST = `${A}/rejected_servers`;
+    server.answer("GET", LIST, 200, { v: 1, items: ["bad.example"] });
+    server.answer("PUT", LIST, 200, { v: 1, items: ["bad.example"] });
+    show("directory/servers", server);
+    await shows("bad.example");
+    const field = () => root.querySelector<HTMLTextAreaElement>("form.add textarea");
+
+    // Nobody sees the character in it that makes the second line wrong.
+    type(field(), "worse.example\nspam\u200B.example\n*.spam.example");
+    click(button(D.add));
+    await shows(D.badServer);
+    expect(root.querySelector("[role=alert]")?.textContent).toBe(
+      `${D.badLine} spam[U+200B].example${D.badServer}`,
+    );
+    expect(server.callsTo("PUT", LIST)).toHaveLength(0);
+
+    type(field(), "\nworse.example\n  Bad.Example\n\n*.spam.example \nworse.example\n");
+    click(button(D.add));
+    expect(await called(server, "PUT", LIST)).toEqual({
+      v: 1,
+      items: ["bad.example", "worse.example", "*.spam.example"],
+    });
+    await shows(D.saved);
+    expect(field()?.value).toBe("");
+    expect(root.querySelector("[role=alert]")).toBeNull();
   });
 });
 

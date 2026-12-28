@@ -9,6 +9,7 @@ use usir_types::error_codes::{
     USIR_COMMUNITY_INVALID_MUTE_TARGET, USIR_COMMUNITY_INVALID_STATE, USIR_COMMUNITY_LIMIT_EXCEEDED,
     USIR_COMMUNITY_UNSUPPORTED_CHANGE,
 };
+use usir_types::media::InCommunity;
 
 use super::*;
 use crate::events::{FileUploaders, RejectReason};
@@ -39,7 +40,7 @@ impl Community {
     }
 
     /// The content of one of them.
-    async fn content(&self, event_type: &str, state_key: &str) -> Option<Value> {
+    pub(super) async fn content(&self, event_type: &str, state_key: &str) -> Option<Value> {
         self.service.state(&self.space, event_type, state_key).await.unwrap()
     }
 
@@ -119,8 +120,12 @@ impl Community {
 /// back at once is not waited for.
 async fn make(c: &Community, admin: &Member, change: Change, answer: Answer) -> usir_types::Result<Effect> {
     let mut asked = Box::pin(admin.engine.change(&c.space, change));
-    if let Poll::Ready(result) = futures::poll!(asked.as_mut()) {
-        return result;
+    // It may let others go first, a few times in a row.
+    for _ in 0..20 {
+        if let Poll::Ready(result) = futures::poll!(asked.as_mut()) {
+            return result;
+        }
+        tokio::task::yield_now().await;
     }
     c.reconcile(answer).await;
     admin.settle().await;
@@ -128,7 +133,7 @@ async fn make(c: &Community, admin: &Member, change: Change, answer: Answer) -> 
 }
 
 /// A change that takes effect.
-async fn applied(c: &Community, admin: &Member, change: Change) {
+pub(super) async fn applied(c: &Community, admin: &Member, change: Change) {
     let before = c.newest().await;
     let named = format!("{change:?}");
     assert_eq!(
@@ -230,9 +235,9 @@ async fn the_profile_is_in_effect_once_a_sync_brings_it() {
             json!({ "topic": "一起读书" }),
         ),
         (
-            Change::Avatar(Some("mxc://hs1.usir.test/abc".into())),
+            Change::Avatar(Some(c.upload(&owner, InCommunity::Picture))),
             "m.room.avatar",
-            json!({ "url": "mxc://hs1.usir.test/abc" }),
+            json!({ "url": "mxc://hs1.usir.test/picture1" }),
         ),
     ] {
         applied(&c, &owner, change).await;
@@ -240,7 +245,7 @@ async fn the_profile_is_in_effect_once_a_sync_brings_it() {
     }
     let view = owner.view(&c);
     assert_eq!(view.description.as_deref(), Some("一起读书"));
-    assert_eq!(view.avatar.as_deref(), Some("mxc://hs1.usir.test/abc"));
+    assert_eq!(view.avatar.as_deref(), Some("mxc://hs1.usir.test/picture1"));
 
     applied(&c, &owner, Change::Description(None)).await;
     applied(&c, &owner, Change::Avatar(None)).await;
@@ -571,8 +576,6 @@ async fn texts_and_lists_out_of_bounds_are_not_written() {
         Change::Name("  ".into()),
         Change::Name(long(65)),
         Change::Description(Some(long(1001))),
-        Change::Avatar(Some("https://example.org/a.png".into())),
-        Change::Avatar(Some(format!("mxc://hs1.usir.test/{}", "a".repeat(255)))),
         Change::AddChannel { name: long(65) },
         Change::RenameChannel {
             key: "talk".into(),
@@ -670,6 +673,12 @@ async fn only_whom_the_roles_allow_makes_a_change() {
     let stranger = c.member("stranger").await;
     let change = stranger.engine.change(&c.space, Change::MuteAll(true)).await;
     assert_eq!(change.unwrap_err().code, codes::NOT_FOUND);
+
+    // They can know it before.
+    let allowed = |app: &Member| app.engine.check_allowed(&c.space, Action::MuteAll);
+    assert_eq!(allowed(&admin), Ok(()));
+    assert_eq!(allowed(&dave).unwrap_err().code, codes::M_FORBIDDEN);
+    assert_eq!(allowed(&stranger).unwrap_err().code, codes::NOT_FOUND);
 }
 
 #[tokio::test]
@@ -728,6 +737,7 @@ async fn a_dissolved_community_offers_nothing_more() {
     assert_eq!(view.state, CommunityState::Dissolved { at: Some(at) });
     assert_eq!(view.actions, []);
     assert_eq!(owner.engine.banned(&c.space), Some(Vec::new()));
+    assert!(owner.hears_at_once(&c).await, "before any sync");
     let restarted = owner.restart(&c).await;
     c.service.kick(&c.space, &owner.id, None).await.unwrap();
     restarted.engine.begin().await.unwrap();
@@ -803,10 +813,17 @@ async fn a_change_rejected_after_the_wait_shows_in_the_view() {
     };
     assert!(owner.view(&c).hints.contains(&rejected));
     assert!(owner.engine.communities()[0].hints.contains(&rejected));
-    // Another kind of change leaves it, the next one of its kind ends it.
+    // Another kind of change leaves it, the next one of its kind ends it,
+    // before any answer.
     applied(&c, &owner, Change::MuteAll(true)).await;
     assert!(owner.view(&c).hints.contains(&rejected));
-    applied(&c, &owner, Change::Retention { days: 30 }).await;
+    let mut asked = Box::pin(owner.engine.change(&c.space, Change::Retention { days: 30 }));
+    assert!(futures::poll!(asked.as_mut()).is_pending());
+    assert!(!owner.view(&c).hints.contains(&rejected));
+    assert!(owner.hears_at_once(&c).await);
+    c.reconcile(Applies).await;
+    owner.settle().await;
+    assert_eq!(asked.now_or_never().unwrap().unwrap(), Effect::Applied);
     assert!(!owner.view(&c).hints.contains(&rejected));
 }
 

@@ -113,6 +113,12 @@ string_id!(
 );
 
 string_id!(
+    /// A file in the archive. The archive makes it up: nothing in it says what
+    /// the file is or whose.
+    FileId
+);
+
+string_id!(
     /// The key of a Megolm session, with which one device encrypts what it
     /// sends to a room for a while. Only that device can write a message that
     /// others decrypt with it, whoever handed it to them.
@@ -140,6 +146,11 @@ impl ConversationId {
     /// The channel of a community in `room`.
     pub fn of_channel(room: &RoomId) -> Self {
         Self(format!("channel/{room}"))
+    }
+
+    /// The room of a direct chat; `None` for any other conversation.
+    pub fn room_of_direct_chat(&self) -> Option<RoomId> {
+        self.0.strip_prefix("dm/").map(RoomId::new)
     }
 }
 
@@ -199,8 +210,15 @@ mod tests {
     #[test]
     fn conversations_and_messages_are_named_after_rooms_and_events() {
         let room = RoomId::new("!r:a.usir.test");
-        assert_eq!(ConversationId::of_direct_chat(&room).as_str(), "dm/!r:a.usir.test");
-        assert_eq!(ConversationId::of_channel(&room).as_str(), "channel/!r:a.usir.test");
+        let (chat, channel) = (ConversationId::of_direct_chat(&room), ConversationId::of_channel(&room));
+        assert_eq!(
+            (chat.as_str(), channel.as_str()),
+            ("dm/!r:a.usir.test", "channel/!r:a.usir.test")
+        );
+        assert_eq!(
+            (chat.room_of_direct_chat(), channel.room_of_direct_chat()),
+            (Some(room), None)
+        );
         assert_eq!(MessageId::of_event(&EventId::new("$abc")).as_str(), "$abc");
     }
 

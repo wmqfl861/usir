@@ -22,7 +22,7 @@ const LISTING: &str = "org.usir.community.listing";
 const MUTE: &str = "org.usir.community.mute";
 const MUTE_ALL: &str = "org.usir.community.mute_all";
 const ROLES: &str = "org.usir.community.roles";
-const STATUS: &str = "org.usir.community.status";
+pub(super) const STATUS: &str = "org.usir.community.status";
 pub(super) const CHANNEL: &str = "org.usir.channel";
 
 /// The channels of a new community: key, name and kind, in their order.
@@ -47,6 +47,13 @@ pub(crate) struct KnownCommunity {
     pub(crate) dissolves: Option<Timestamp>,
 }
 
+impl KnownCommunity {
+    /// Whether `user` is its owner or one of its admins.
+    pub(crate) fn is_managed_by(&self, user: &UserId) -> bool {
+        self.members.contains(user) && (self.owner == *user || self.admins.contains(user))
+    }
+}
+
 /// The rule of a space whose community lets people in this way.
 fn join_rule(mode: JoinMode) -> &'static str {
     match mode {
@@ -58,7 +65,7 @@ fn join_rule(mode: JoinMode) -> &'static str {
 
 impl Server {
     /// The community whose space `space` is; `None` when it is none.
-    fn community(&self, space: &RoomId) -> Option<KnownCommunity> {
+    pub(super) fn community(&self, space: &RoomId) -> Option<KnownCommunity> {
         let settings = self.state_content(space, SETTINGS, "")?;
         let text = |event_type: &str, field: &str| {
             let content = self.state_content(space, event_type, "")?;
@@ -183,10 +190,27 @@ impl FakeMatrix {
                 event_type,
                 state_key: Some(""),
                 content,
+                sent_as: None,
             };
             server.send_event(space, &service, None, event, None)?;
         }
         Ok(())
+    }
+
+    /// The operator of this server deletes the message `event` in `room`: the
+    /// service account does. Says who sent it. Again, it does nothing.
+    pub(crate) fn delete_message(&self, room: &RoomId, event: &EventId) -> Result<UserId> {
+        let mut server = self.lock();
+        let service = server.user_id(SERVICE_ACCOUNT);
+        let stored = server.room_mut(room)?;
+        let position = stored.positions.get(event).copied();
+        let position = position.ok_or_else(|| UsirError::not_found("no such message on this server"))?;
+        let message = &mut stored.timeline[position];
+        let sender = message.sender.clone();
+        if message.deleted_by.insert((service.clone(), DeviceId::new("operator"))) {
+            server.take_down(room, event, &service, None)?;
+        }
+        Ok(sender)
     }
 
     /// Creates a community as `createCommunity` of C3 does: the space with
@@ -263,6 +287,7 @@ impl FakeMatrix {
             event_type: STATUS,
             state_key: Some(""),
             content: status,
+            sent_as: None,
         };
         server.send_event(&space, &service, None, status, None)?;
         Ok(space)

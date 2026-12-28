@@ -201,6 +201,12 @@ paths:
     owner: wp9
   - pattern: tools/tests/test_app_release.py
     owner: wp9
+  - pattern: tools/tests/test_cargokit.py
+    owner: wp9
+  - pattern: tools/tests/test_ios_release.py
+    owner: wp9
+  - pattern: tools/tests/test_notices.py
+    owner: wp9
   - pattern: tools/testvectors/wp10/
     owner: wp10
   - pattern: tools/tests/test_testvectors_wp10.py
@@ -232,6 +238,9 @@ paths:
     owner: wp5
   - pattern: core/usir-community/
     owner: wp6
+  - pattern: core/usir-media/
+    owner: wp8
+    note: 消息里的图片、语音和文件（ADR 0038），由 WP3 评审
   - pattern: core/usir-notify/
     owner: wp9
   - pattern: core/usir-update/
@@ -265,6 +274,19 @@ paths:
     owner: wp9
   - pattern: core/usir-matrix/tests/devserver/watch.rs
     owner: wp9
+  # What the user has muted: a push rule per room, so beside the modules.
+  - pattern: core/usir-core/src/online/quiet.rs
+    owner: wp9
+    note: 免打扰（ADR 0039），改动先给 WP3 看
+  - pattern: core/usir-core/src/online/quiet/
+    owner: wp9
+  - pattern: core/usir-core/src/online/tests/quiet.rs
+    owner: wp9
+  - pattern: core/usir-core/tests/devserver/quiet.rs
+    owner: wp9
+  # The second group of adversarial tests of the direct chats needs the whole app.
+  - pattern: core/usir-core/tests/devserver/operator.rs
+    owner: wp5
   - pattern: core/spikes/
     owner: shared
     note: 第一阶段的验证原型，每个工作包用自己的子目录，G1 时清理
@@ -339,6 +361,11 @@ paths:
     owner: wp4
     note: api/security.rs 里联系人的身份和确认，和 open_link 的当面核对；怎样找到联系人用 WP5 的 chats.rs
   - pattern: core/usir-ffi/src/contacts/
+    owner: wp4
+  - pattern: core/usir-ffi/src/verification.rs
+    owner: wp4
+    note: api/security.rs 里两部手机比对表情
+  - pattern: core/usir-ffi/src/verification/
     owner: wp4
   - pattern: core/usir-ffi/src/session/tests/chats.rs
     owner: wp5
@@ -474,7 +501,7 @@ paths:
     note: App 的一版怎样发布；跑它的流水线 .github/workflows/app-release.yml 归集成值守
   - pattern: app/licenses/
     owner: wp9
-    note: Gradle 和 CocoaPods 依赖的许可证名单，初版只列 Flutter 自己带进来的依赖
+    note: Gradle 和 Swift 依赖的许可证名单；生成许可页上核心库那一份的 notices.py
   # The mock core: one file per interface object, owned like the Rust file
   # of that object (core/usir-ffi/src/api/). The rest stays with usir-ffi.
   - pattern: app/lib/core_api/mock/
@@ -579,6 +606,9 @@ paths:
   - pattern: app/integration_test/notice_app.dart
     owner: wp9
     note: 只收提醒的 App，核心库是替身；由 tests/e2e/wp9/ios_notice.sh 在模拟器上用
+  - pattern: app/integration_test/storage_app.dart
+    owner: wp9
+    note: 只看手机上有没有密钥身份的 App；由 tests/e2e/wp9/ios_storage.sh 在模拟器上用
   - pattern: app/integration_test/system_test.dart
     owner: wp9
     note: 模拟器上点链接、存取文件、验证机主这些手机功能；由 tests/e2e/wp9/android_system.sh 跑
@@ -591,9 +621,15 @@ paths:
   - pattern: app/integration_test/update_app.dart
     owner: wp9
     note: 只更新自己的 App；由 tests/e2e/wp9/android_update.sh 在模拟器上用
+  - pattern: app/integration_test/stores/
+    owner: wp9
+    note: 给两个商店截图的 App，人和内容都是编的；由 tests/e2e/wp9/store_pictures.sh 在模拟器上用
   - pattern: app/test/platform/
     owner: wp9
     note: app/lib/platform/ 的测试
+  - pattern: app/test/stores/
+    owner: wp9
+    note: docs/stores/ 里商店页面上的文字，放不放得下，叫法和 App 里一不一样
   - pattern: app/android/
     owner: wp9
   - pattern: app/ios/
@@ -601,6 +637,9 @@ paths:
   - pattern: app/rust_builder/
     owner: wp9
     note: cargokit 拷自 flutter_rust_bridge 的模板，改动的清单在 docs/adr/0006
+  - pattern: app/rust_builder/NOTICES
+    owner: shared
+    note: 由 app/licenses/notices.py 生成，改核心库依赖的工作包一并重新生成
   - pattern: app/lib/core_api/generated/
     owner: shared
     note: 由 tools/gen_ffi.sh 生成，不手改；改 C1 接口的工作包一并重新生成
@@ -616,7 +655,7 @@ paths:
   - pattern: app/ios/Flutter/Constants.xcconfig
     owner: wp0
     note: 由 tools/gen_constants.py 生成
-  - pattern: app/rust_builder/ios/Core/Constants.swift
+  - pattern: app/ios/UsirCore/Constants.swift
     owner: wp0
     note: 由 tools/gen_constants.py 生成
   - pattern: app/lib/generated/usir_error_codes.g.dart
@@ -734,10 +773,14 @@ paths:
     note: 各工作包改自己负责的那几步
 
   # Protocol documents and threat models: one file per work package, named wpN-*.
+  - pattern: docs/protocol/wp2-*
+    owner: wp2
   - pattern: docs/protocol/wp4-*
     owner: wp4
   - pattern: docs/protocol/wp5-*
     owner: wp5
+  - pattern: docs/protocol/wp6-*
+    owner: wp6
   - pattern: docs/protocol/wp10-*
     owner: wp10
   - pattern: docs/threat-models/wp1-*
@@ -748,6 +791,8 @@ paths:
     owner: wp5
   - pattern: docs/threat-models/wp6-*
     owner: wp6
+  - pattern: docs/threat-models/wp8-*
+    owner: wp8
   - pattern: docs/threat-models/wp9-*
     owner: wp9
   - pattern: docs/threat-models/wp10-*

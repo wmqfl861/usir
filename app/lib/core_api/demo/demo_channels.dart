@@ -206,6 +206,7 @@ Iterable<_Said> _said(DemoCommunity community, String key) =>
         _Said.note(
           TimelineNote.member(
             name: DemoPerson.hemiao.nickname,
+            others: 0,
             change: MemberChange.joined,
             byOperator: false,
           ),

@@ -56,8 +56,7 @@ pub fn origin(front: &Front, phone: &LoggedIn<'_>) -> Origin {
     // By what the account is, not by what the phone has: a key identity whose
     // seed is not here has nothing to compare with. Whoever has an old seed
     // has the old private master key as well.
-    let key_identity = account_id::parse(front.user_id.as_str()).is_ok_and(|id| id.kind == AccountKind::Key);
-    if !key_identity {
+    if !is_of_key_identity(front) {
         let secret = front.secrets.master.as_deref();
         let master = secret.and_then(|secret| MasterSigningKey::from_secret(secret));
         let own = master.is_some_and(|master| Some(master.public_key()) == phone.master_key);
@@ -74,6 +73,19 @@ pub fn origin(front: &Front, phone: &LoggedIn<'_>) -> Origin {
     } else {
         Origin::Unknown
     }
+}
+
+/// Whether the backup that begins with `front` holds what [`origin`] goes by.
+/// One without can only ever be read, also by the user who wrote it.
+pub fn has_keys(front: &Front) -> bool {
+    match is_of_key_identity(front) {
+        true => front.identity.is_some(),
+        false => front.secrets.master.is_some(),
+    }
+}
+
+fn is_of_key_identity(front: &Front) -> bool {
+    account_id::parse(front.user_id.as_str()).is_ok_and(|id| id.kind == AccountKind::Key)
 }
 
 #[cfg(test)]
@@ -141,6 +153,7 @@ mod tests {
             master_key: None,
         };
         assert_eq!(origin(&backup(3, chain(&[2, 3])), &phone), Origin::Own);
+        assert!(has_keys(&backup(3, chain(&[2, 3]))));
         assert_eq!(origin(&backup(2, chain(&[2])), &phone), Origin::BeforeRotation);
         assert_eq!(origin(&backup(1, chain(&[])), &phone), Origin::BeforeRotation);
         // Another chain from the same root: whoever holds an old key makes one.
@@ -148,7 +161,9 @@ mod tests {
         // Without a seed, even if everything else is right.
         let mut without = backup(3, chain(&[2, 3]));
         without.identity = None;
+        without.secrets.master = Some(Zeroizing::new(crate::b64::encode(&[7; 32])));
         assert_eq!(origin(&without, &phone), Origin::Unknown);
+        assert!(!has_keys(&without));
         // A phone that could not read its own chain knows its current seed.
         let phone = LoggedIn { chain: None, ..phone };
         assert_eq!(origin(&backup(3, chain(&[2, 3])), &phone), Origin::Own);
@@ -210,12 +225,14 @@ mod tests {
         // The private keys are written in standard base64; these have the
         // same digits in both alphabets.
         assert_eq!(origin(&backup(Some(private(5))), &phone), Origin::Own);
+        assert!(has_keys(&backup(Some(private(5)))));
         assert_eq!(origin(&backup(Some(private(6))), &phone), Origin::Unknown);
         assert_eq!(
             origin(&backup(Some(Zeroizing::new("no key".to_owned()))), &phone),
             Origin::Unknown
         );
         assert_eq!(origin(&backup(None), &phone), Origin::Unknown);
+        assert!(!has_keys(&backup(None)));
         // An account without cross-signing has nothing to compare with.
         let phone = LoggedIn {
             master_key: None,

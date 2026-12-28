@@ -84,6 +84,10 @@ while IFS= read -r -d '' file; do
 done < <(find lib/core_api/generated -name '*.dart' -print0)
 
 for file in "${generated[@]}"; do
+  # Without the comment that lists what `derive` made of the types: it is another
+  # with each version of rustc, and with each branch that adds a type.
+  sed -E '/^\/\/ These functions? are ignored because they are on traits /d' "$file" >"$file.tmp"
+  mv "$file.tmp" "$file"
   if ! grep -q "SPDX-License-Identifier" <<<"$(head -n 1 "$file")"; then
     { echo "$SPDX"; echo; cat "$file"; } >"$file.tmp"
     mv "$file.tmp" "$file"

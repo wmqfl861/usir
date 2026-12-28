@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """The back end on the command line: login links, the end of every login, invite codes,
-tunables, login passphrases, any admin call.
+tunables, login passphrases, any admin call, and an email that shows whether emails arrive.
 
 Run it on the server, where Synapse runs, with Synapse's own config (``-c`` as often as
 Synapse gets it, or ``SYNAPSE_CONFIG_PATH``)::
@@ -14,11 +14,14 @@ Synapse gets it, or ``SYNAPSE_CONFIG_PATH``)::
     usir-admin -c /data/homeserver.yaml config set auth.invite_code_required=true
     usir-admin -c /data/homeserver.yaml login-guard remove @someone:example.org
     usir-admin -c /data/homeserver.yaml call GET /reports
+    usir-admin -c /data/homeserver.yaml test-email
 
 (``usir-admin`` is ``python -m usir_synapse.auth.admin_cli``.)
 
 ``link`` prints a login link for the admin UI. It is made offline from the admin link
-key: no server is asked. Every other command does what the admin UI does, so that it
+key: no server is asked. ``test-email`` asks only the mail server, as this server does
+when it sends a code: it takes one email to the operator (``auth.operator_email``), or to
+the address that is given. Every other command does what the admin UI does, so that it
 can stand in for the UI: it makes a link for itself (acting as ``cli`` unless ``--name``
 says otherwise), exchanges it for a session on Synapse's local listener
 (``admin_api_base_url`` of the module config, or ``--url``), makes its calls and logs
@@ -56,9 +59,19 @@ from usir_synapse.auth.admin import (
     AdminLinkKey,
     make_link_token,
 )
+from usir_synapse.auth.mail import (
+    DeliveryFailedError,
+    SmtpClient,
+    SmtpConfig,
+    email_message,
+    parse_email_config,
+    parse_operator_email,
+    trial_mail,
+)
 from usir_synapse.auth.service import parse_admin_link_key
 from usir_synapse.common import constants
 from usir_synapse.common.context import parse_config as parse_module_config
+from usir_synapse.common.deliveries import CONNECT, LOGIN, MESSAGE, SENDER
 from usir_synapse.common.router import ADMIN_SESSION_COOKIE
 
 MODULE_NAMES = frozenset({"usir_synapse.UsirModule", "usir_synapse.module.UsirModule"})
@@ -85,6 +98,8 @@ class Settings:
     #: The local listener, without a trailing "/".
     api_base_url: str
     link_key: AdminLinkKey
+    #: The ``auth`` section of the module config as it is written, a password perhaps in it.
+    auth: Mapping[str, Any] = field(repr=False)
 
 
 # -- Synapse's config ---------------------------------------------------------------------
@@ -125,7 +140,8 @@ def settings_from(config: Mapping[str, Any], url: str | None = None) -> Settings
         raise CliError("配置没有加载 usir_synapse.UsirModule", 2)
     try:
         usir = parse_module_config(entries[0].get("config") or {})
-        key = parse_admin_link_key(usir.sections.get("auth", {}))
+        auth = usir.sections.get("auth", {})
+        key = parse_admin_link_key(auth)
     except ValueError as e:
         raise CliError(f"模块配置有误：{e}", 2) from None
     if key is None:
@@ -141,6 +157,7 @@ def settings_from(config: Mapping[str, Any], url: str | None = None) -> Settings
         public_baseurl=public if public.endswith("/") else public + "/",
         api_base_url=base.rstrip("/"),
         link_key=key,
+        auth=auth,
     )
 
 
@@ -315,6 +332,56 @@ def run_link(
     print(f"在浏览器里打开。有效到 {_time(expires_ts)}，只能用一次。", file=err)
 
 
+def run_test_email(
+    settings: Settings, args: argparse.Namespace, out: TextIO, err: TextIO, now_ms: int
+) -> None:
+    if "email" not in settings.auth:
+        raise CliError("这台服务器没有设置发信的邮件服务器（安装脚本的 --smtp-host）", 2)
+    try:
+        smtp = parse_email_config(settings.auth["email"])
+        operator = settings.auth.get("operator_email")
+        if operator is not None:
+            operator = parse_operator_email(operator)
+    except ValueError as e:
+        raise CliError(f"模块配置有误：{e}", 2) from None
+    to = args.address or operator
+    if to is None:
+        raise CliError("没有留过运营者的邮箱，请写明寄给谁：usir-admin test-email <邮箱>", 2)
+    message = email_message(
+        trial_mail(to, server_name=settings.server_name),
+        sender=smtp.sender,
+        server_name=settings.server_name,
+        now_ms=now_ms,
+    )
+    try:
+        SmtpClient(smtp, settings.server_name).deliver(message)
+    except DeliveryFailedError as e:
+        raise CliError(f"给 {to} 的信没有寄成：{not_sent(smtp, e)}") from None
+    print(f"给 {to} 寄了一封，邮件服务器收下了。", file=out)
+    missing = "几分钟里没有收到的，先看垃圾邮件；也没有，多半是地址写错了。"
+    if to == operator:
+        missing += "换一个：sudo usir-admin upgrade --operator-email <邮箱>"
+    print(missing, file=out)
+
+
+def not_sent(smtp: SmtpConfig, error: DeliveryFailedError) -> str:
+    """Which step went wrong, and what to do about it."""
+    server = f"邮件服务器 {smtp.host}:{smtp.port}"
+    if error.step is None:
+        what = f"{server} 不收这个地址，多半是写错了。没有写错的，过一会儿再试一次"
+    else:
+        what = {
+            CONNECT: f"连不上{server}（{error.detail}）",
+            LOGIN: f"{server} 不让这台服务器登录（{error.detail}）",
+            SENDER: f"{server} 不让它用 {smtp.sender} 的名义发（{error.detail}）",
+            MESSAGE: f"{server} 没有收下（{error.detail}）",
+        }[error.step]
+        what += "。验证码的邮件也一样发不出去，README.md 的“验证码发不出去”写着怎么办"
+    if smtp.username is None and error.step != CONNECT:
+        what += "。它要先登录才肯发信的，给 --smtp-user 和 --smtp-password-file"
+    return what
+
+
 def run_logout_operators(
     client: AdminClient, args: argparse.Namespace, out: TextIO, now: int
 ) -> None:
@@ -441,6 +508,13 @@ def _positive_int(value: str) -> int:
     return number
 
 
+def _address(value: str) -> str:
+    try:
+        return parse_operator_email(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError("要是一个邮箱地址，比如 you@example.org") from None
+
+
 def _days(value: str) -> float:
     days = float(value)
     if not days > 0:
@@ -452,7 +526,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="usir-admin",
         description="U社 服务器后台的命令行：登录链接、结束后台的登录、邀请码、可调数值、"
-        "登录保护口令，以及任意后台接口。",
+        "登录保护口令、寄一封信试试，以及任意后台接口。",
     )
     parser.add_argument(
         "-c",
@@ -462,7 +536,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="Synapse 的配置文件或配置目录，可以写多次；默认取 SYNAPSE_CONFIG_PATH",
     )
     parser.add_argument("--url", help="Synapse 本机监听的地址；默认取模块配置的 admin_api_base_url")
-    parser.set_defaults(prepare=None)
+    parser.set_defaults(prepare=None, offline=None)
     commands = parser.add_subparsers(dest="command", required=True, metavar="命令")
 
     acting = argparse.ArgumentParser(add_help=False)
@@ -476,7 +550,17 @@ def build_parser() -> argparse.ArgumentParser:
     link.add_argument(
         "--minutes", type=_minutes, default=LINK_TTL_MS / 60_000, help="有效期，默认 15 分钟"
     )
-    link.set_defaults(run=None)
+    link.set_defaults(offline=run_link)
+
+    trial = commands.add_parser("test-email", help="寄一封信试试，看邮件发不发得出去、收不收得到")
+    trial.add_argument(
+        "address",
+        nargs="?",
+        type=_address,
+        metavar="邮箱",
+        help="寄给谁，默认是安装时用 --operator-email 留的那个",
+    )
+    trial.set_defaults(offline=run_test_email)
 
     logout = commands.add_parser(
         "logout-operators",
@@ -561,8 +645,8 @@ def main(
         settings = settings_from(load_synapse_config(paths), args.url)
         if args.prepare is not None:  # check the command line before logging in
             args.prepare(args)
-        if args.run is None:
-            run_link(settings, args, out, err, clock())
+        if args.offline is not None:  # without a session on this server
+            args.offline(settings, args, out, err, clock())
             return 0
         with admin_session(settings, args.name, opener=opener, clock_ms=clock) as client:
             args.run(client, args, out, clock())

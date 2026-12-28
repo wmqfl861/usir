@@ -139,12 +139,19 @@ class Announcements:
         return await self._db.run_db_interaction("usir_governance_announcements_list", _list_txn)
 
     async def publish(
-        self, body: str, title: str | None, lang: str | None, now_ms: int
+        self,
+        body: str,
+        title: str | None,
+        lang: str | None,
+        now_ms: int,
+        *,
+        along: DatabaseRunner | None = None,
     ) -> Announcement:
-        """Raises AnnouncementsFull when the list would be too large."""
+        """Raises AnnouncementsFull when the list would be too large. ``along``: what logs
+        the change with it (``ActionLog.along``), as for ``update`` and ``delete``."""
         if self._db is None:
             raise RuntimeError("no database")
-        db = self._db
+        db = along or self._db
         made = Announcement(self._make_id(), now_ms, body, title, lang)
 
         async def change() -> None:
@@ -155,12 +162,19 @@ class Announcements:
         return made
 
     async def update(
-        self, announcement_id: str, body: str, title: str | None, lang: str | None, now_ms: int
+        self,
+        announcement_id: str,
+        body: str,
+        title: str | None,
+        lang: str | None,
+        now_ms: int,
+        *,
+        along: DatabaseRunner | None = None,
     ) -> Announcement | None:
         """None for an id that is not there; AnnouncementsFull when too large."""
         if self._db is None:
             return None
-        db = self._db
+        db = along or self._db
         changed = Announcement(announcement_id, now_ms, body, title, lang)
 
         async def change() -> bool:
@@ -173,10 +187,10 @@ class Announcements:
 
         return changed if await self._one_at_a_time(change) else None
 
-    async def delete(self, announcement_id: str) -> bool:
+    async def delete(self, announcement_id: str, *, along: DatabaseRunner | None = None) -> bool:
         if self._db is None:
             return False
-        db = self._db
+        db = along or self._db
 
         async def change() -> bool:
             deleted = await db.run_db_interaction(
@@ -206,7 +220,7 @@ def _list_txn(txn: Any) -> list[Announcement]:
     return _rows_txn(txn)
 
 
-def _publish_txn(txn: Any, made: Announcement) -> None:
+def _publish_txn(txn: Any, made: Announcement) -> Announcement:
     if not fits([*_rows_txn(txn), made]):
         raise AnnouncementsFull
     txn.execute(
@@ -214,6 +228,7 @@ def _publish_txn(txn: Any, made: Announcement) -> None:
         " VALUES (?, ?, ?, ?, ?)",
         (made.id, made.ts, made.title, made.body, made.lang),
     )
+    return made
 
 
 def _update_txn(txn: Any, changed: Announcement) -> bool:
@@ -299,32 +314,34 @@ class AnnouncementsAdmin:
     async def publish(self, call: Call) -> tuple[int, dict[str, Any]]:
         who = actor(call)
         text, title, lang = fields_of(call)
+        log = self._log.along(who, lambda made: [("announcement.publish", made.id, None)])
         try:
-            made = await self._announcements.publish(text, title, lang, self._clock_ms())
+            made = await self._announcements.publish(text, title, lang, self._clock_ms(), along=log)
         except AnnouncementsFull:
             raise too_large() from None
-        await self._log.record(who, "announcement.publish", made.id, None)
         return 200, {"v": 1, "announcement": made.as_json()}
 
     async def update(self, call: Call) -> tuple[int, dict[str, Any]]:
         who = actor(call)
         announcement_id = self._id(call)
         text, title, lang = fields_of(call)
+        entry = ("announcement.update", announcement_id, None)
+        log = self._log.along(who, lambda found: [entry] if found else [])
         try:
             changed = await self._announcements.update(
-                announcement_id, text, title, lang, self._clock_ms()
+                announcement_id, text, title, lang, self._clock_ms(), along=log
             )
         except AnnouncementsFull:
             raise too_large() from None
         if changed is None:
             raise SynapseError(404, "no such announcement", Codes.NOT_FOUND)
-        await self._log.record(who, "announcement.update", announcement_id, None)
         return 200, {"v": 1, "announcement": changed.as_json()}
 
     async def delete(self, call: Call) -> tuple[int, dict[str, Any]]:
         who = actor(call)
         announcement_id = self._id(call)
-        if not await self._announcements.delete(announcement_id):
+        entry = ("announcement.delete", announcement_id, None)
+        log = self._log.along(who, lambda deleted: [entry] if deleted else [])
+        if not await self._announcements.delete(announcement_id, along=log):
             raise SynapseError(404, "no such announcement", Codes.NOT_FOUND)
-        await self._log.record(who, "announcement.delete", announcement_id, None)
         return 200, {"v": 1}

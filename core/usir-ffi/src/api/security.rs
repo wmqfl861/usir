@@ -33,6 +33,9 @@
 //! verification would stop them. Without an app lock the app asks for what
 //! unlocks the phone, where the phone has that.
 //!
+//! It does not ask when [`SecurityApi::replace_key`] only goes on
+//! ([`KeyReplacement::UnderWay`]), which this phone does by itself as well.
+//!
 //! It does not ask when [`SecurityApi::set_recovery`] comes directly after
 //! signing up, before the user has left the pages for that: they have just
 //! proved who they are, and there is nothing in the account yet. It asks when
@@ -104,11 +107,13 @@
 use std::sync::Arc;
 
 use flutter_rust_bridge::frb;
-use futures::StreamExt;
-use usir_core::OsRng;
+use futures::{FutureExt, StreamExt};
 use usir_core::online::changes_only;
+use usir_core::{KeyBackup, OsRng};
 use usir_security::password::{Password, Weakness};
+use usir_security::provider::Concern;
 use usir_security::stored_key::StoredKey;
+use usir_types::identity::IdentityPublicKey;
 use usir_types::{DeviceId, UserId, UsirError};
 use zeroize::Zeroizing;
 
@@ -116,7 +121,9 @@ use crate::api::auth::{MnemonicLanguage, Reauth};
 use crate::api::task::TaskHandle;
 use crate::core::Core;
 use crate::frb_generated::StreamSink;
-use crate::{contacts, security};
+use crate::task::cancelled_error;
+use crate::verification::{self, Verification};
+use crate::{backup, contacts, security};
 
 /// What the user should know about the safety of this account, and what
 /// they still have to do for it.
@@ -152,6 +159,9 @@ pub enum EncryptionState {
     /// after the connection broke or the app was closed. Everything is read
     /// and sent then, and until the server has the new copy of the keys, what
     /// is new still goes into the old one, too.
+    ///
+    /// And while the key is being replaced ([`KeyReplacement::UnderWay`]).
+    /// Everything is read then, and what is new goes out afterwards.
     SettingUp,
     /// This phone holds it.
     Ready,
@@ -180,7 +190,10 @@ pub enum RecoveryState {
     /// user to [`SecurityApi::set_recovery`] when they start, and
     /// [`SecurityAlert::RecoveryMissing`] reminds them later: without it, and
     /// without the old phone or a backup file, nobody can bring the messages
-    /// back.
+    /// back. On a phone that has the encryption keys it can also be that the
+    /// recovery key or password does not bring back everything any more, for
+    /// example because the server has lost the backup of the message keys.
+    /// Setting one again repairs that.
     Missing,
     /// The recovery key.
     Key,
@@ -196,15 +209,20 @@ pub enum RecoveryState {
 pub enum KeyReplacement {
     /// None is under way.
     None,
-    /// A new key is on this phone, and nothing was sent: the user makes and
-    /// checks its backup and goes on, or drops it
+    /// A new key is on this phone, and the server does not have it: the user
+    /// makes and checks its backup and goes on, or drops it
     /// ([`SecurityApi::new_key`], [`SecurityApi::replace_key`],
-    /// [`SecurityApi::discard_new_key`]).
+    /// [`SecurityApi::discard_new_key`]). It comes back to this when the
+    /// server refuses the key while the phone goes on by itself, so the app
+    /// reminds the user of the key that waits.
     Prepared,
-    /// The server has been told, or may have been. There is no way back:
-    /// [`SecurityApi::replace_key`] goes on where it stopped, and until it
-    /// is done this phone sends no encrypted messages. The app shows this
-    /// everywhere, with a button to go on.
+    /// The server has been told, or may have been. There is no way back: this
+    /// phone goes on by itself, also after the app was closed, until
+    /// everything is made anew ([`SecurityAlert::KeyReplaced`]). Encrypted
+    /// messages wait on it until its new encryption identity is out. The app
+    /// shows this everywhere, and leads to a page with
+    /// [`SecurityApi::replace_key`]: that says how far it is, and goes on at
+    /// once.
     UnderWay,
 }
 
@@ -252,12 +270,6 @@ pub enum SecurityAlert {
     /// servers, only from this phone or a backup file. Goes away with
     /// [`SecurityApi::dismiss_alert`].
     EarlierMessagesLost,
-    /// This key identity replaced its key before, and this phone cannot find
-    /// out how, so it cannot show others that the account is still the same:
-    /// contacts are not able to verify it. The user opens a key file or a
-    /// backup file from after the last replacement and imports it
-    /// (`BackupApi::open_backup`).
-    KeyHistoryMissing,
     /// The key of this key identity cannot be read from this phone's secure
     /// storage. The app first has the user check their backup, which works
     /// without the key ([`SecurityApi::check_mnemonic_backup`],
@@ -269,6 +281,13 @@ pub enum SecurityAlert {
     /// A newer version of the app wrote something of this account that this
     /// version cannot read. The app asks the user to update it.
     UpdateNeeded,
+    /// The user replaced the key of this key identity on this phone
+    /// ([`SecurityApi::replace_key`]), and by now that is done, whether they
+    /// waited for it or not. The app says that the old words and key files
+    /// can be destroyed, and what is left to do: a new backup file in place
+    /// of the old ones, and verifying again in person the contacts that
+    /// matter. Goes away with [`SecurityApi::dismiss_alert`].
+    KeyReplaced,
     /// This regular account still has neither a recovery key nor a recovery
     /// password ([`RecoveryState::Missing`]), three days after this phone
     /// first held its encryption identity without one: the user put it off.
@@ -282,6 +301,11 @@ pub enum SecurityAlert {
     /// again on a new phone, and after an account had one and lost it. Goes
     /// away once the account has one, and for 30 days with
     /// [`SecurityApi::dismiss_alert`].
+    ///
+    /// It comes at once when [`SecurityApi::reset_identity`] was interrupted.
+    /// Only then is it there together with [`EncryptionState::SettingUp`]:
+    /// what the user had before may still open the old keys, so the app says
+    /// that this is not finished.
     RecoveryMissing,
 }
 
@@ -372,22 +396,26 @@ pub enum VerificationState {
     /// The other phone has not accepted yet.
     Waiting,
     /// Both phones show these seven emoji, in this order. The user compares
-    /// them and answers with [`DeviceVerification::confirm`].
+    /// them and answers with [`DeviceVerification::confirm`], on both and
+    /// within about a minute.
     Compare {
         /// The emoji.
         emoji: Vec<VerificationEmoji>,
     },
-    /// The user confirmed here, and the other phone has not yet.
+    /// The user confirmed here, and the other phone has not yet, or the keys
+    /// are on their way. The app keeps the page open on both phones until
+    /// this changes.
     WaitingForOther,
     /// Done: the new phone has the encryption identity from the old one.
     /// It can restore the messages on the server now, with
     /// `BackupApi::restore_from_server` and no recovery key.
     Done,
-    /// Ended without a result: the user said on one of the phones that the
-    /// emoji differ, one of them cancelled, or it took too long. After
-    /// different emoji the app warns: somebody may be in between.
+    /// Ended without a result: the two phones do not have the same, one of
+    /// them cancelled or declined, or it took too long.
     Ended {
-        /// The user said that the emoji differ.
+        /// The user said on one of the phones that the emoji differ, or the
+        /// keys that came are not those that the emoji stand for. The app
+        /// warns: somebody may be in between.
         differed: bool,
     },
 }
@@ -421,7 +449,9 @@ pub enum ContactRef {
         member_id: String,
     },
     /// The peer of a private chat, whether the chat shows its account ID or
-    /// not.
+    /// not. With `ChatAlert::PeerChoiceNeeded` it has none, and the calls
+    /// fail with `USIR_CHAT_IDENTITY_UNCONFIRMED`: the user chooses the peer
+    /// first (`Conversation::choose_peer`).
     Chat {
         /// The chat.
         chat_id: String,
@@ -587,16 +617,19 @@ pub enum IdentityChange {
 /// be closed in between and get this object again.
 #[frb(opaque)]
 pub struct NewKey {
-    core: Arc<Core>,
+    /// Of whichever key waits where this one does.
+    backup: KeyBackup,
+    key: IdentityPublicKey,
     user_id: UserId,
     registered: bool,
 }
 
 impl NewKey {
-    /// `key`, which waits in `core` for a login.
-    pub(crate) fn waiting(core: &Arc<Core>, key: &StoredKey) -> Self {
+    /// `key`, which waits where `backup` says.
+    pub(crate) fn of(key: &StoredKey, backup: &KeyBackup) -> Self {
         Self {
-            core: Arc::clone(core),
+            backup: backup.clone(),
+            key: key.public_key(),
             user_id: key.user_id().clone(),
             registered: !key.is_new(),
         }
@@ -633,7 +666,7 @@ impl NewKey {
     /// everything below fails with `USIR_CLIENT_NOT_FOUND` once the key does
     /// not wait any more.
     pub async fn backed_up(&self) -> Result<bool, UsirError> {
-        self.core.key_backup.is_checked(&self.user_id).await
+        self.backup.is_checked(&self.key).await
     }
 
     /// The 12 words in order, for the user to write down, on a page of their
@@ -641,7 +674,7 @@ impl NewKey {
     /// `USIR_CLIENT_NOT_FOUND` once a backup has been checked: from then on
     /// nothing shows them again.
     pub async fn words(&self) -> Result<Vec<String>, UsirError> {
-        let mut words = self.core.key_backup.words(&self.user_id).await?;
+        let mut words = self.backup.words(&self.key).await?;
         Ok(std::mem::take(&mut *words))
     }
 
@@ -649,7 +682,7 @@ impl NewKey {
     /// positions from 1 to 12, in ascending order. They stay the same until
     /// they are answered.
     pub async fn quiz(&self) -> Result<Vec<u32>, UsirError> {
-        let places = self.core.key_backup.quiz(&self.user_id).await?;
+        let places = self.backup.quiz(&self.key).await?;
         Ok(places.into_iter().map(|place| place as u32).collect())
     }
 
@@ -661,7 +694,7 @@ impl NewKey {
     /// as many words as positions.
     pub async fn answer_quiz(&self, words: Vec<String>) -> Result<bool, UsirError> {
         let words = Zeroizing::new(words);
-        self.core.key_backup.answer_quiz(&self.user_id, &words).await
+        self.backup.answer_quiz(&self.key, &words).await
     }
 
     /// Writes a key file: the key and nothing else, encrypted with
@@ -671,8 +704,7 @@ impl NewKey {
     /// `USIR_SECURITY_PASSWORD_WEAK`.
     pub async fn save_key_file(&self, path: String, password: String) -> Result<(), UsirError> {
         let password = Zeroizing::new(password);
-        let backup = &self.core.key_backup;
-        backup.save_file(&self.user_id, path.into(), &password).await
+        self.backup.save_file(&self.key, path.into(), &password).await
     }
 
     /// Reads a key file back, to see that the user has it and knows the
@@ -682,8 +714,7 @@ impl NewKey {
     /// like `BackupApi::open_backup` when it cannot be opened.
     pub async fn check_key_file(&self, path: String, password: String) -> Result<bool, UsirError> {
         let password = Zeroizing::new(password);
-        let backup = &self.core.key_backup;
-        backup.check_file(&self.user_id, path.into(), &password).await
+        self.backup.check_file(&self.key, path.into(), &password).await
     }
 }
 
@@ -695,20 +726,16 @@ impl NewKey {
 /// cancels it too, but in Dart that happens only at some later time.
 #[frb(opaque)]
 pub struct DeviceVerification {
-    #[allow(dead_code, reason = "used once WP4 implements it")]
     core: Arc<Core>,
+    verification: Verification,
 }
 
 impl DeviceVerification {
-    fn not_yet(&self) -> UsirError {
-        let _ = &self.core;
-        UsirError::unsupported("verifying devices is not implemented yet")
-    }
-
     /// Where it stands: the current state first, then every change. Ends
-    /// after [`VerificationState::Done`] or [`VerificationState::Ended`].
+    /// after [`VerificationState::Done`] or [`VerificationState::Ended`]. The
+    /// app listens from the start: the phones do not get to the end without.
     pub fn states(&self, sink: StreamSink<VerificationState>) -> Result<(), UsirError> {
-        let _ = sink;
+        self.core.forward(self.verification.states(), sink);
         Ok(())
     }
 
@@ -716,13 +743,12 @@ impl DeviceVerification {
     /// `USIR_CLIENT_INVALID_INPUT` when there is nothing to compare
     /// ([`VerificationState::Compare`]).
     pub async fn confirm(&self, same: bool) -> Result<(), UsirError> {
-        let _ = same;
-        Err(self.not_yet())
+        self.verification.confirm(same).await
     }
 
     /// Cancels it on both phones. Does nothing once it has ended.
     pub async fn cancel(&self) -> Result<(), UsirError> {
-        Err(self.not_yet())
+        self.verification.cancel().await
     }
 }
 
@@ -737,11 +763,6 @@ impl SecurityApi {
         Self { core }
     }
 
-    fn not_yet(&self) -> UsirError {
-        let _ = &self.core;
-        UsirError::unsupported("the security functions are not implemented yet")
-    }
-
     /// The state of this account's security: the current one first, then
     /// every change. It covers what the user has not finished, too, such as
     /// setting up recovery after signing up, so the app needs nothing else
@@ -753,17 +774,18 @@ impl SecurityApi {
     }
 
     /// The user has read `alert`. [`SecurityAlert::OldKeyUsed`],
-    /// [`SecurityAlert::EarlierMessagesLost`] and
-    /// [`SecurityAlert::IdentityRebuilt`] go away with it, and
-    /// [`SecurityAlert::RecoveryMissing`] for 30 days; the others stay until
-    /// what they are about is settled.
+    /// [`SecurityAlert::EarlierMessagesLost`],
+    /// [`SecurityAlert::IdentityRebuilt`] and [`SecurityAlert::KeyReplaced`]
+    /// go away with it, and [`SecurityAlert::RecoveryMissing`] for 30 days; the
+    /// others stay until what they are about is settled.
     pub async fn dismiss_alert(&self, alert: SecurityAlert) -> Result<(), UsirError> {
         let online = &self.core.online;
         match alert {
-            SecurityAlert::OldKeyUsed => online.old_key_use_was_read().await,
+            SecurityAlert::OldKeyUsed => online.was_read(Concern::OldKeyUsed).await,
+            SecurityAlert::IdentityRebuilt => online.was_read(Concern::IdentityRebuilt).await,
+            SecurityAlert::EarlierMessagesLost => online.was_read(Concern::EarlierMessagesLost).await,
+            SecurityAlert::KeyReplaced => online.was_read(Concern::KeyReplaced).await,
             SecurityAlert::RecoveryMissing => online.put_off_recovery().await,
-            // Not reported yet.
-            SecurityAlert::EarlierMessagesLost | SecurityAlert::IdentityRebuilt => Err(self.not_yet()),
             _ => Ok(()),
         }
     }
@@ -843,7 +865,10 @@ impl SecurityApi {
     /// `USIR_CLIENT_INVALID_INPUT` for a regular account without `secret` and
     /// for a key identity with one, and with `USIR_CLIENT_UNSUPPORTED` for a
     /// key identity whose key somebody else has ([`SecurityAlert::KeyLeaked`])
-    /// or was replaced before.
+    /// or was replaced before. For a key identity whose account is suspended
+    /// (`SessionReason::AccountSuspended`) it fails with `M_USER_SUSPENDED`:
+    /// the server would not let it tell its contacts that the new identity is
+    /// its own.
     ///
     /// Once the server has taken the new identity, this phone does the rest
     /// on its own, also after the network broke in between. When the app is
@@ -885,16 +910,16 @@ impl SecurityApi {
     /// ([`EncryptionState::NotHeld`]). Fails with `USIR_CLIENT_NOT_FOUND`
     /// when no other phone of the account holds the encryption identity.
     pub async fn start_verification(&self) -> Result<DeviceVerification, UsirError> {
-        Err(self.not_yet())
+        let verification = Verification::ask(&self.core).await?;
+        let core = Arc::clone(&self.core);
+        Ok(DeviceVerification { core, verification })
     }
 
     /// The requests of other phones of this account that wait for an answer
     /// here: the whole list first and on every change. One that was
     /// answered, withdrawn or waited for ten minutes is gone.
     pub fn verification_requests(&self, sink: StreamSink<Vec<VerificationRequest>>) -> Result<(), UsirError> {
-        // Until the identity provider is wired in there is none: the stream
-        // ends when the sink is dropped.
-        let _ = sink.add(Vec::new());
+        self.core.forward(verification::requests(&self.core), sink);
         Ok(())
     }
 
@@ -906,14 +931,14 @@ impl SecurityApi {
     /// to log in to the account. Fails with `USIR_CLIENT_NOT_FOUND` when the
     /// request is gone.
     pub async fn accept_verification(&self, request_id: String) -> Result<DeviceVerification, UsirError> {
-        let _ = request_id;
-        Err(self.not_yet())
+        let verification = Verification::accept(&self.core, &request_id).await?;
+        let core = Arc::clone(&self.core);
+        Ok(DeviceVerification { core, verification })
     }
 
     /// Declines a request. Does nothing when it is gone.
     pub async fn decline_verification(&self, request_id: String) -> Result<(), UsirError> {
-        let _ = request_id;
-        Err(self.not_yet())
+        self.core.online.decline_verification(&request_id).await
     }
 
     /// The identity of a contact, for its page and before the user confirms
@@ -1035,14 +1060,17 @@ impl SecurityApi {
     /// regular account, and with `USIR_AUTH_KEY_CHAIN_FULL` when the key was
     /// replaced 64 times, after which only a new account helps.
     pub async fn prepare_key_replacement(&self, language: MnemonicLanguage) -> Result<NewKey, UsirError> {
-        let _ = language;
-        Err(self.not_yet())
+        let online = &self.core.online;
+        let key = online.prepare_key_replacement(language.into()).await?;
+        Ok(NewKey::of(&key, online.new_key_backup()))
     }
 
     /// The new key that waits ([`KeyReplacement::Prepared`]), after the app
     /// was closed; `None` when none does.
     pub async fn new_key(&self) -> Result<Option<NewKey>, UsirError> {
-        Err(self.not_yet())
+        let online = &self.core.online;
+        let waiting = online.new_key().await?;
+        Ok(waiting.map(|key| NewKey::of(&key, online.new_key_backup())))
     }
 
     /// Drops the new key that waits; its backups are worthless then, which
@@ -1050,30 +1078,45 @@ impl SecurityApi {
     /// `USIR_MATRIX_KEY_ROTATION_UNDER_WAY` once [`Self::replace_key`] has
     /// told the server.
     pub async fn discard_new_key(&self) -> Result<(), UsirError> {
-        Err(self.not_yet())
+        self.core.online.discard_new_key().await
     }
 
-    /// Puts the new key in place, or goes on with it after it stopped
-    /// ([`KeyReplacement::UnderWay`]), for example for lack of a network.
-    /// Returns at once with the task, whose `stage` is
+    /// Puts the new key in place, or goes on with that at once after it
+    /// stopped ([`KeyReplacement::UnderWay`]), for example for lack of a
+    /// network. Returns at once with the task, whose `stage` is
     ///
     /// - `submit`: telling the server, which logs the other devices out;
     /// - `identity`: making and publishing the new encryption identity;
     /// - `messages`: fetching the keys of earlier messages from the server
     ///   and backing them up again.
     ///
-    /// Cancelling works in `submit` only while nothing was sent; after that
-    /// the task pauses, and has to be started again. When it is done, the
-    /// app says that the old words and key files can be destroyed.
+    /// While nothing was sent, cancelling it leaves the new key as it was.
+    /// After that there is no way back ([`KeyReplacement::UnderWay`]): this
+    /// phone goes on by itself when the task is cancelled or fails, so the app
+    /// lets the user leave the page instead. Once everything is done there is
+    /// [`SecurityAlert::KeyReplaced`], also while they are still on that page.
     ///
     /// Fails with `USIR_SECURITY_BACKUP_UNCHECKED` before a backup was
     /// checked, and with `USIR_CLIENT_NOT_FOUND` when no new key waits. The
     /// task fails with `USIR_AUTH_KEY_ROTATION_CONFLICT` (`Conflict`) when
-    /// somebody else has replaced the key before: the account is theirs, and
-    /// as [`Self::prepare_key_replacement`] says, nothing brings it back. The
-    /// app says so, and has the user export the messages
-    /// (`BackupApi::export_backup`).
+    /// somebody else has replaced the key before, and with
+    /// `USIR_AUTH_KEY_SUPERSEDED` (`Unauthorized`) when they replaced the new
+    /// one: the account is theirs, and as [`Self::prepare_key_replacement`]
+    /// says, nothing brings it back. The app says so, and has the user export
+    /// the messages (`BackupApi::export_backup`).
     pub async fn replace_key(&self) -> Result<TaskHandle, UsirError> {
-        Err(self.not_yet())
+        let replacing = self.core.online.replace_key().await?;
+        let (task, _) = backup::run(&self.core, move |reporter| {
+            async move {
+                let stages = |stage| reporter.progress(security::progress(stage));
+                tokio::select! {
+                    biased;
+                    () = reporter.cancelled() => Err(cancelled_error()),
+                    replaced = replacing.run(&stages) => replaced,
+                }
+            }
+            .boxed()
+        });
+        Ok(task)
     }
 }

@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import re
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -213,7 +214,13 @@ def test_a_room_is_deleted_with_its_members(monkeypatch: pytest.MonkeyPatch) -> 
         assert of is api
         deleted.append(room_id)
 
+    async def simple_delete(table: str, keyvalues: dict[str, Any], desc: str) -> None:
+        assert (table, keyvalues) == ("room_retention", {"room_id": deleted[-1]})
+
     monkeypatch.setattr(dev, "delete_room", delete_room)
+    store = SimpleNamespace(db_pool=SimpleNamespace(simple_delete=simple_delete))
+    hs = SimpleNamespace(get_datastores=lambda: SimpleNamespace(main=store))
+    monkeypatch.setattr(api, "_hs", hs, raising=False)
 
     def ask(body: bytes, token: str | None) -> tuple[int, dict[str, Any]]:
         request = FakeRequest("POST", DELETE_ROOM_PATH, body=body, access_token=token)

@@ -9,12 +9,11 @@
 //! the user has a backup of it. Every other one is of an account that is
 //! there, or of none: the 12 words of a wallet pass for a mnemonic too.
 
-use usir_security::key_login;
-use usir_security::stored_key::{StoredKey, codes};
-use usir_types::error_codes::USIR_AUTH_KEY_SIGNATURE_INVALID;
+use usir_security::stored_key::{StoredKey, codes, why_refused};
+use usir_types::error_codes::{USIR_AUTH_KEY_NOT_REGISTERED, USIR_AUTH_KEY_SUPERSEDED};
 use usir_types::identity::codes as identity_codes;
 use usir_types::server_api::{ChallengeAnswer, KeyLogin, LoginMethod, LoginResult};
-use usir_types::{ErrorKind, Result, ServerApi, Timestamp, UsirError};
+use usir_types::{ErrorKind, Result, ServerApi, UsirError};
 
 use super::{Logins, cancelled, is_deleted};
 
@@ -59,15 +58,29 @@ impl Logins {
     }
 
     /// Logs in again to the key identity that is on this phone, without its
-    /// backup. Fails with `NotFound` `NO_KEY_IDENTITY` when this is not open
-    /// to the user ([`Account::key_to_log_in_again`]), and otherwise as
+    /// backup, also with the key that is about to replace the present one,
+    /// when the server has taken that and the answer got lost. Fails with
+    /// `NotFound` `NO_KEY_IDENTITY` when this is not open to the user
+    /// ([`Account::key_to_log_in_again`]), and otherwise as
     /// [`Self::log_in_with_key`].
     ///
     /// [`Account::key_to_log_in_again`]: crate::Account::key_to_log_in_again
     pub async fn log_in_again_with_key(&self) -> Result<()> {
         let begun = self.state().begin();
-        let key = self.inner.account.key_to_log_in_again().await?;
-        self.log_in_as(begun, key.ok_or_else(no_key)?, Aim::LogIn).await
+        let account = &self.inner.account;
+        let key = account.key_to_log_in_again().await?.ok_or_else(no_key)?;
+        let replaced = match self.log_in_as(begun, key, Aim::LogIn).await {
+            Err(error) if error.code == USIR_AUTH_KEY_SUPERSEDED => error,
+            done => return done,
+        };
+        let Some(next) = account.submitted_key().await? else {
+            return Err(replaced);
+        };
+        match self.log_in_as(begun, next, Aim::LogIn).await {
+            // Somebody else has replaced the key.
+            Err(error) if error.code == USIR_AUTH_KEY_NOT_REGISTERED => Err(replaced),
+            done => done,
+        }
     }
 
     /// Logs in with a key that the user has brought along, as words or in a
@@ -80,6 +93,7 @@ impl Logins {
     pub async fn log_in_with_key(&self, key: StoredKey) -> Result<()> {
         let begun = self.state().begin();
         let server = self.server(key.server_name()).await?;
+        let key = self.inner.account.as_known_here(key).await?;
         self.inner.account.may_enter_with_key(server.address(), &key).await?;
         self.log_in_as(begun, key, Aim::LogIn).await
     }
@@ -141,21 +155,6 @@ impl Logins {
         };
         let answer = server.verify_key(&login).await;
         answer.map_err(|error| why_refused(error, server, now))
-    }
-}
-
-/// Why `server` did not take a signature that a key made when the clock of
-/// this phone was at `now`: `error`, or [`CLOCK_WRONG`](codes::CLOCK_WRONG)
-/// when that is the reason.
-pub(crate) fn why_refused(error: UsirError, server: &dyn ServerApi, now: Timestamp) -> UsirError {
-    let is_off = |there| !key_login::is_in_time(now, there);
-    match error.code.as_str() {
-        USIR_AUTH_KEY_SIGNATURE_INVALID if server.server_time().is_some_and(is_off) => UsirError::new(
-            ErrorKind::Conflict,
-            codes::CLOCK_WRONG,
-            "the clock of this phone is too far from the server's",
-        ),
-        _ => error,
     }
 }
 

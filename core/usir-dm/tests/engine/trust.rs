@@ -381,6 +381,7 @@ fn only_a_message_that_is_missing_is_asked_for() {
             state_key: None,
             content,
             replaces: None,
+            sent_as: None,
             encryption: EventEncryption::Decrypted {
                 sender_device: None,
                 sender_master_key: identity.cloned(),
@@ -1148,6 +1149,26 @@ fn a_message_goes_as_soon_as_the_user_confirms_the_new_identity() {
     assert_eq!(posts(&alice), 1);
     assert_eq!(alice.view(&chat).unwrap().alerts, [ChatAlert::IdentityChanged]);
     world.confirm(&alice, &bob.user);
+    assert_eq!(world.outgoing(&alice, &chat, &id), through_server(OutgoingState::Sent));
+}
+
+#[test]
+fn what_a_new_identity_wrote_shows_as_soon_as_the_user_confirms_it() {
+    let (mut world, alice, bob, chat) = talking();
+    world.reset_identity(&bob.client());
+    // The check may be done before the look for his phones, which finds none
+    // of the identity that Alice knows, or behind it.
+    let check = alice.network.hold(Call::CheckContact);
+    world.sync(&alice);
+    check.open();
+    world.run();
+    world.send(&bob, &chat, "It is me").unwrap();
+    world.sync(&alice);
+    assert_eq!(alice.view(&chat).unwrap().alerts, [ChatAlert::IdentityChanged]);
+    assert_eq!(world.messages(&alice, &chat), []);
+    world.confirm(&alice, &bob.user);
+    assert_eq!(world.messages(&alice, &chat), said(&[("bob", "It is me")]));
+    let id = world.send(&alice, &chat, "Hello").unwrap();
     assert_eq!(world.outgoing(&alice, &chat, &id), through_server(OutgoingState::Sent));
 }
 

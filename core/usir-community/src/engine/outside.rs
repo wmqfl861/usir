@@ -16,7 +16,13 @@
 //! community that this device knows only by it. Anybody could otherwise put
 //! something on the user's list for good. One from an account that the user
 //! blocked does not show at all.
+//!
+//! What this device has of a community that the account was in stays when the
+//! account is out of it, until the user has it deleted
+//! ([`Engine::forget_community`]).
 
+use super::people::PERSON_PREFIX;
+use super::reports::{RECEIVED_PREFIX, SENT_PREFIX};
 use super::*;
 
 impl Engine {
@@ -33,6 +39,7 @@ impl Engine {
             Channel(Vec<RoomId>),
             Other,
         }
+        let mut updates = Vec::new();
         let (before, target) = {
             let mut inner = self.lock();
             let before = inner.invitations.insert(room.clone(), inviter.cloned());
@@ -41,8 +48,9 @@ impl Engine {
             // However they were out of the channel, now they are invited.
             for space in &listed {
                 let state = inner.followed.get_mut(space).and_then(|f| f.channels.get_mut(room));
-                if let Some(state) = state.filter(|state| state.membership != Some(Membership::Join)) {
+                if let Some(state) = state.filter(|state| state.membership.is_some() && !is_in(state.membership)) {
                     *state = UNKNOWN_CHANNEL;
+                    updates.push(Update::Changed(space.clone()));
                 }
             }
             let target = match inner.followed.get(room) {
@@ -61,7 +69,6 @@ impl Engine {
         match target {
             Target::AppliedSpace => self.accept_space(room).await,
             Target::Channel(of) => {
-                let mut updates = Vec::new();
                 for space in of {
                     self.persist(&space).await?;
                     updates.extend(self.follow_up(&space).await?);
@@ -172,12 +179,12 @@ impl Engine {
             if membership == Membership::Knock {
                 inner.invitations.remove(space);
             }
-            if let Some((server_name, state)) = came_along {
+            if let Some((server_name, creator, state)) = came_along {
                 let space_id = space.clone();
                 let community = CommunityRef { server_name, space_id };
                 let new = || Followed::new(community);
                 let f = inner.followed.entry(space.clone()).or_insert_with(new);
-                f.space.show(state);
+                f.space.show(creator, state);
             }
             let Some(f) = inner.followed.get_mut(space) else {
                 return Ok(Vec::new());
@@ -217,13 +224,17 @@ impl Engine {
     }
 
     /// What came with the invitation to `room` or the application to it, if
-    /// that is a community's space: the server of the account that created
-    /// it, which is the community's, and what the community shows.
+    /// that is a community's space: the community's server, the account there
+    /// that created the space, and what the community shows.
     ///
     /// An invitation gives no picture: anybody can send one, and the server
     /// that has the picture would learn that somebody looks at it. Who
     /// applied saw it before.
-    async fn came_along(&self, room: &RoomId, membership: Membership) -> Result<Option<(String, Vec<StateEntry>)>> {
+    async fn came_along(
+        &self,
+        room: &RoomId,
+        membership: Membership,
+    ) -> Result<Option<(String, UserId, Vec<StateEntry>)>> {
         if at_hand(self.is_space(room).await)? != Some(true) {
             return Ok(None);
         }
@@ -239,7 +250,7 @@ impl Engine {
             shown.push("m.room.avatar");
         }
         let state = at_hand(self.state_here(room, &creator, &shown).await)?;
-        Ok(state.map(|state| (server_name, state)))
+        Ok(state.map(|state| (server_name, creator, state)))
     }
 
     /// What this device has of the state of `room` of these types since the
@@ -296,23 +307,93 @@ impl Engine {
         out && invited && events::parse_join_undone(&entry.content).is_none()
     }
 
-    /// Stops following `space`, and keeps nothing of it.
-    pub(super) async fn forget(&self, space: &RoomId) -> Result<Vec<Update>> {
-        let _turn = self.people_writes.lock().await;
-        let followed = {
-            let mut inner = self.lock();
-            let followed = inner.followed.remove(space);
-            inner.invitations.remove(space);
-            inner.handles.retain(|_, (of, _)| of != space);
-            inner.handle_of.retain(|(of, _), _| of != space);
-            inner.reindex(self.clock.now());
-            followed
-        };
-        let records = [RECORD_PREFIX, DEVICE_RECORD_PREFIX].map(|prefix| Self::set_record(prefix, space, None));
-        let people = followed.iter().flat_map(|f| f.people.keys());
-        let people = people.map(|user| set_person(space, user, None));
-        self.archive.commit(records.into_iter().chain(people).collect()).await?;
+    /// Takes a community that the account is out of off this device:
+    /// [`Forgetting::with`] does it. No server is asked or told. If the
+    /// account comes back one day, the community begins anew here, as one
+    /// that it was never in.
+    ///
+    /// Fails with `M_FORBIDDEN` while the account is in it, is invited to it
+    /// or has applied.
+    pub async fn forget_community(&self, space: &RoomId) -> Result<Forgetting<'_>> {
+        let op = self.ops.lock().await;
+        let state = self.view(space).ok_or_else(not_followed)?.state;
+        if !state.is_out() {
+            return Err(not_allowed());
+        }
+        Ok(Forgetting {
+            engine: self,
+            space: space.clone(),
+            _op: op,
+        })
+    }
+
+    /// Stops following `space`, and keeps nothing of it. The archive deletes
+    /// it together with `others`: all of that at once or, when it fails,
+    /// nothing, and then everything stays as it was.
+    pub(super) async fn forget(&self, space: &RoomId, others: Vec<Mutation>) -> Result<Vec<Update>> {
+        // Nobody writes any of it again meanwhile.
+        let _people = self.people_writes.lock().await;
+        let _reports = self.report_writes.lock().await;
+        let mut deleted = others;
+        deleted.extend([RECORD_PREFIX, DEVICE_RECORD_PREFIX].map(|prefix| Self::set_record(prefix, space, None)));
+        for prefix in [PERSON_PREFIX, SENT_PREFIX, RECEIVED_PREFIX] {
+            let of_it = self
+                .archive
+                .records(ARCHIVE_MODULE, &format!("{prefix}{space}/"))
+                .await?;
+            deleted.extend(of_it.into_iter().map(|(key, _)| Mutation::SetRecord {
+                module: ARCHIVE_MODULE.to_owned(),
+                key,
+                value: None,
+            }));
+        }
+        self.archive.commit(deleted).await?;
+        self.lock().forget(space, self.clock.now());
         Ok(vec![Update::Changed(space.clone())])
+    }
+}
+
+/// A community on its way off this device ([`Engine::forget_community`]).
+/// As long as this is there, the engine changes nothing in any community.
+pub struct Forgetting<'a> {
+    engine: &'a Engine,
+    space: RoomId,
+    _op: OpGuard<'a, ()>,
+}
+
+impl Forgetting<'_> {
+    /// Deletes everything that the archive has of it for the engine, together
+    /// with `others`, what it has for somebody else, such as the messages in
+    /// the channels: all of that at once or, when it fails, nothing.
+    pub async fn with(self, others: Vec<Mutation>) -> Result<Vec<Update>> {
+        self.engine.forget(&self.space, others).await
+    }
+}
+
+impl Inner {
+    /// Drops everything about `space` and its channels, as if the app had
+    /// just started without them.
+    fn forget(&mut self, space: &RoomId, now: Timestamp) {
+        let Some(followed) = self.followed.remove(space) else {
+            return;
+        };
+        let listed = followed.space.status.iter().flat_map(|status| status.rooms());
+        let rooms: BTreeSet<&RoomId> = followed.channels.keys().chain(listed).chain([space]).collect();
+        let is_other = |room: &RoomId| !rooms.contains(room);
+        self.invitations.retain(|room, _| is_other(room));
+        self.joined_at.retain(|room, _| is_other(room));
+        self.back_from.retain(|room, _| is_other(room));
+        for noted in [&mut self.doubtful, &mut self.probed, &mut self.gave_up] {
+            noted.retain(is_other);
+        }
+        self.own_joins_put_off.remove(space);
+        self.early.remove(space);
+        self.closings.remove(space);
+        self.backoff.retain(|(of, _), _| of != space);
+        self.reports.forget(space);
+        self.handles.retain(|_, (of, _)| of != space);
+        self.handle_of.retain(|(of, _), _| of != space);
+        self.reindex(now);
     }
 }
 

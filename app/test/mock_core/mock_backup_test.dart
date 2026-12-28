@@ -9,6 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:usir_app/core_api/generated/api/app.dart';
 import 'package:usir_app/core_api/generated/api/auth.dart';
 import 'package:usir_app/core_api/generated/api/backup.dart';
+import 'package:usir_app/core_api/generated/api/conversation.dart';
 import 'package:usir_app/core_api/generated/api/error.dart';
 import 'package:usir_app/core_api/generated/api/security.dart';
 import 'package:usir_app/core_api/generated/api/task.dart';
@@ -36,7 +37,7 @@ final _throwsInvalid = _throwsUsir(
 Future<MockPhone> _exported(MockPhone phone) async {
   final task = await MockUsirApp(phone: phone)
       .backup()
-      .exportBackup(path: _path, password: _password);
+      .exportBackup(path: _path, password: _password, withFiles: true);
   await task.wait();
   return phone;
 }
@@ -49,10 +50,14 @@ void main() {
     final core = MockUsirApp(phone: MockPhone.regular());
     final backup = core.backup();
     await expectLater(
-      backup.exportBackup(path: _path, password: 'short'),
+      backup.exportBackup(path: _path, password: 'short', withFiles: true),
       _throwsUsir('USIR_SECURITY_PASSWORD_WEAK', ErrorKind.invalidInput),
     );
-    final export = await backup.exportBackup(path: _path, password: _password);
+    final export = await backup.exportBackup(
+      path: _path,
+      password: _password,
+      withFiles: true,
+    );
     final progress = export.progress().toList();
     expect(await export.wait(), mockTransferReport);
     expect(await progress, isNotEmpty);
@@ -77,6 +82,60 @@ void main() {
     final import = await file.importIntoAccount(acceptDamaged: false);
     expect((await import.wait()).messages, mockTransferReport.messages);
     expect(core.phone.security.value.encryption, EncryptionState.ready);
+  });
+
+  test('leaves the pictures out when there is no space for them', () async {
+    final core = MockUsirApp(phone: MockPhone.regular());
+    core.backupApi.lacksSpaceForFiles = true;
+    Future<TransferReport> export({required bool withFiles}) async {
+      final task = await core.backup().exportBackup(
+        path: _path,
+        password: _password,
+        withFiles: withFiles,
+      );
+      return task.wait();
+    }
+
+    final full = throwsA(MockBackupErrors.filesDoNotFit);
+    await expectLater(export(withFiles: true), full);
+    expect(core.phone.files, isEmpty);
+    expect((await export(withFiles: false)).files, 0);
+    final file = await _open(core);
+    final import = await file.importIntoAccount(acceptDamaged: false);
+    final report = await import.wait();
+    expect((report.messages, report.files), (mockTransferReport.messages, 0));
+  });
+
+  test('everything else is there when the pictures do not fit', () async {
+    final core = MockUsirApp(
+      phone: MockPhone.regular(encryption: EncryptionState.notHeld),
+    );
+    core.phone.files[_path] = MockBackup(
+      userId: core.phone.session.value.userId!,
+      password: _password,
+    );
+    core.backupApi.lacksSpaceForFiles = true;
+    final file = await _open(core);
+    Future<TransferReport> import() async =>
+        (await file.importIntoAccount(acceptDamaged: false)).wait();
+    await expectLater(import(), throwsA(MockBackupErrors.filesDoNotFit));
+    expect(core.phone.security.value.encryption, EncryptionState.ready);
+
+    core.backupApi.lacksSpaceForFiles = false;
+    expect((await import()).files, mockTransferReport.files);
+  });
+
+  test('there has to be an account to write', () async {
+    final backup = MockUsirApp(phone: MockPhone()).backup();
+    final noSession = _throwsUsir(
+      'USIR_CLIENT_NO_SESSION',
+      ErrorKind.unauthorized,
+    );
+    await expectLater(
+      backup.exportBackup(path: _path, password: _password, withFiles: true),
+      noSession,
+    );
+    await expectLater(backup.backupHasKeys(), noSession);
   });
 
   test('says why a file does not open', () async {
@@ -142,21 +201,16 @@ void main() {
     final files = (await _exported(MockPhone.keyIdentity(key: 1))).files;
     final phone = MockPhone.keyIdentity(key: 1, files: files);
     final core = MockUsirApp(phone: phone);
-    // The file says how the key was replaced before.
-    phone.updateSecurity(alerts: [SecurityAlert.keyHistoryMissing]);
     final own = await _open(core);
     expect(own.info().origin, BackupOrigin.own);
     await (await own.importIntoAccount(acceptDamaged: false)).wait();
-    expect(phone.security.value.alerts, isEmpty);
 
     // It replaced the key since: only messages, and unproven.
-    phone.updateSecurity(alerts: [SecurityAlert.keyHistoryMissing]);
     phone.serverKeys[phone.session.value.userId]!.add(2);
     phone.key = 2;
     final file = await _open(core);
     expect(file.info().origin, BackupOrigin.beforeKeyReplacement);
     await (await file.importIntoAccount(acceptDamaged: false)).wait();
-    expect(phone.security.value.alerts, [SecurityAlert.keyHistoryMissing]);
   });
 
   test('only a login tells whose file it is', () async {
@@ -164,6 +218,8 @@ void main() {
       (SessionReason.loggedOut, BackupOrigin.unknown),
       (SessionReason.logInAgain, BackupOrigin.unknown),
       (SessionReason.deviceGone, BackupOrigin.unknown),
+      (SessionReason.accountStopped, BackupOrigin.unknown),
+      (SessionReason.accountGone, BackupOrigin.unknown),
       (SessionReason.accountDeleted, BackupOrigin.unknown),
       // Still logged in, and importing sends nothing.
       (SessionReason.accountSuspended, BackupOrigin.own),
@@ -176,6 +232,35 @@ void main() {
     }
   });
 
+  test('the server has to say whose it is on a phone without keys', () async {
+    final files = (await _exported(MockPhone.regular())).files;
+    final phone = MockPhone.regular(
+      encryption: EncryptionState.notHeld,
+      files: files,
+    )..serverError = MockErrors.offline;
+    final file = await _open(MockUsirApp(phone: phone));
+    expect(file.info().origin, BackupOrigin.notChecked);
+    await expectLater(
+      file.importIntoAccount(acceptDamaged: false),
+      _throwsNotOwn,
+    );
+    await expectLater(file.checkOrigin(), throwsA(MockErrors.offline));
+    expect(file.info().origin, BackupOrigin.notChecked);
+    phone.serverError = null;
+    await file.checkOrigin();
+    expect(file.info().origin, BackupOrigin.own);
+    await (await file.importIntoAccount(acceptDamaged: false)).wait();
+
+    // Each login has to tell anew.
+    phone.endSession(SessionReason.loggedOut);
+    expect(file.info().origin, BackupOrigin.unknown);
+    await expectLater(file.checkOrigin(), throwsA(MockErrors.noSession));
+    phone.signIn(phone.session.value.userId!);
+    expect(file.info().origin, BackupOrigin.notChecked);
+    await file.checkOrigin();
+    expect(file.info().origin, BackupOrigin.own);
+  });
+
   test('a damaged file is imported when the user accepts that', () async {
     final phone = MockPhone.regular();
     phone.files[_path] = MockBackup(
@@ -186,6 +271,7 @@ void main() {
         conversations: 1,
         messages: 7,
         messageKeys: 0,
+        files: 2,
         leftOut: 3,
         needsUpdate: false,
         unsent: 1,
@@ -293,16 +379,33 @@ void main() {
       await archive.openConversation(conversationId: chat.conversationId),
       same(opened),
     );
+    expect((await opened.state().first).noSend, const NoSendReason.archive());
     await expectLater(
       archive.openConversation(conversationId: 'none'),
       _throwsUsir('USIR_CLIENT_NOT_FOUND', ErrorKind.notFound),
     );
 
-    // The copy holds the messages only, so nobody can import it.
-    await (await archive.exportAgain(
-      path: '/tmp/copy',
-      password: _password,
-    )).wait();
+    // The copy holds no keys, so nobody can import it.
+    Future<TransferReport> export({required bool withFiles}) async {
+      final task = await archive.exportAgain(
+        path: '/tmp/copy',
+        password: _password,
+        withFiles: withFiles,
+      );
+      return task.wait();
+    }
+
+    core.backupApi.lacksSpaceForFiles = true;
+    await expectLater(
+      export(withFiles: true),
+      throwsA(MockBackupErrors.filesDoNotFit),
+    );
+    expect(files, isNot(contains('/tmp/copy')));
+    final part = await export(withFiles: false);
+    core.backupApi.lacksSpaceForFiles = false;
+    final all = await export(withFiles: true);
+    expect((part.files, part.messageKeys), (0, 0));
+    expect((all.files, all.messageKeys), (mockTransferReport.files, 0));
     final own = MockUsirApp(phone: MockPhone.regular(files: files));
     expect((await _open(own)).info().origin, BackupOrigin.own);
     final copy = await _open(own, path: '/tmp/copy');
@@ -315,6 +418,7 @@ void main() {
     final task = await core.backup().exportBackup(
       path: _path,
       password: _password,
+      withFiles: true,
     );
     final seen = task.progress().map((p) => p.done).toList();
     final held = core.backupApi.transfers.single;
@@ -331,6 +435,7 @@ void main() {
     final cancelled = await core.backup().exportBackup(
       path: _path,
       password: _password,
+      withFiles: true,
     );
     await cancelled.cancel();
     expect(core.backupApi.transfers.last.cancelRequested, isTrue);
@@ -483,7 +588,7 @@ void main() {
     );
     final task = await restored.backup().restoreFromServer(secret: _password);
     final report = await task.wait();
-    expect(report.messages, 0);
+    expect((report.conversations, report.messages), (0, 0));
     expect(report.messageKeys, greaterThan(0));
     expect(report.noMessageKeys, isFalse);
     expect(restored.phone.security.value.encryption, EncryptionState.ready);
@@ -531,10 +636,19 @@ void main() {
   });
 
   test('exports the contacts', () async {
-    final core = MockUsirApp(phone: MockPhone.regular());
-    expect(
-      await core.backup().exportContacts(path: '/tmp/contacts.txt'),
-      const ContactsReport(contacts: 5, communities: 2),
+    const words = ContactsWords(
+      title: '2026-07-01',
+      contacts: '联系人',
+      communities: '社群',
     );
+    Future<ContactsReport> export(MockUsirApp core) =>
+        core.backup().exportContacts(path: '/tmp/contacts.txt', words: words);
+    final core = MockUsirApp(phone: MockPhone.regular());
+    const report = ContactsReport(contacts: 5, communities: 2);
+    expect(await export(core), report);
+    expect(core.backupApi.contactsWords, words);
+    core.phone.endSession(SessionReason.accountSuspended);
+    expect(await export(core), report);
+    await expectLater(export(MockUsirApp()), throwsA(MockErrors.noSession));
   });
 }

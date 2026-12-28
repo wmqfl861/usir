@@ -7,6 +7,7 @@ the verification table, on the two development servers.
     python3 scale.py approve                # approving 10 people in a row, 30 channels
     python3 scale.py newchannel --members 5000
     python3 scale.py remote --space … --stamp …   # members of hs2 come into that community
+    python3 scale.py many --communities 400 --members 6   # many small communities on hs1
 
 Needs ``tools/dev/env.sh up`` (``USIR_DEV_LIMITS=baseline`` for the rate limits of the
 configuration baseline) with the current module code loaded. Every measurement is
@@ -19,6 +20,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 import threading
 import time
@@ -41,7 +43,9 @@ from harness import (
     compose,
     fill,
     q,
+    restart,
     sql,
+    store_tunables,
     wait_for,
 )
 
@@ -783,10 +787,85 @@ def latency(owner: User, member: User, big: str, label: str = "", samples: int =
         )
 
 
+# ---------------------------------------------------------------------------
+# Many small communities on one server
+
+
+#: An account may be in 200 communities.
+PER_ACCOUNT = 150
+#: What hs1 logs after a look at every community (``Community.full_passes``).
+LOOK = re.compile(
+    r"full reconciler pass of (\d+) communities .* took (\d+) ms, the slowest (\d+) ms,"
+    r" with pauses of (\d+) ms"
+)
+
+
+def cpu_s(server: Homeserver) -> float:
+    """Seconds of processor time that the Synapse process used since it started."""
+    fields = compose("exec", "-T", server.service, "cat", "/proc/1/stat").stdout.rsplit(")", 1)[1]
+    return sum(int(field) for field in fields.split()[11:13]) / 100
+
+
+def many(stamp: str, count: int, members: int) -> None:
+    """hs1 looks at every community after a start, and then regularly. With many small ones
+    there: how long that takes, and how long a message takes meanwhile. And otherwise, which
+    is measured first: hs1 has to be up for some minutes by then."""
+    lacking = max(0, count - communities(HS1))
+    owners = logins(HS1, [f"many{stamp}o{i}" for i in range(lacking)])
+    people = [
+        logins(HS1, [f"many{stamp}m{i}x{n}" for n in range(1, members)])
+        for i in range(0, lacking, PER_ACCOUNT)
+    ]
+
+    def create(i: int) -> None:
+        space_id = owners[i].create_community()
+        for person in people[i // PER_ACCOUNT]:
+            OWNER_LIMITS.call(person, "POST", f"/_matrix/client/v3/join/{q(space_id)}", {})
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        list(pool.map(create, range(lacking)))
+    sender, receiver = logins(HS1, [f"many{stamp}sender", f"many{stamp}receiver"])
+    space_id = sender.create_community()
+    receiver.ok("POST", f"/_matrix/client/v3/join/{q(space_id)}", {})
+    room_id = sender.channels(space_id)["general"]
+    receiver.ok("POST", f"/_matrix/client/v3/join/{q(room_id)}", {})
+
+    def messages() -> dict[str, float]:
+        cpu, began = cpu_s(HS1), time.monotonic()
+        values = delivery(sender, receiver, room_id, 30)
+        busy = (cpu_s(HS1) - cpu) / (time.monotonic() - began)
+        return {"synapse_cpu_percent": round(100 * busy), **values}
+
+    def logged() -> list[tuple[str, ...]]:
+        log = compose("logs", "--no-log-prefix", "--since", since, HS1.service).stdout
+        return LOOK.findall(log)
+
+    def look(number: int) -> dict[str, int | bool]:
+        """Messages while hs1 looks at every community for the first or second time."""
+        values = messages()
+        still = len(logged()) < number
+        wait_for("a look at every community", lambda: len(logged()) >= number, TIMEOUT_S)
+        names = ("communities", "took_ms", "slowest_ms", "pauses_ms")
+        found = dict(zip(names, map(int, logged()[number - 1]), strict=True))
+        return {**found, "messages_all_meanwhile": still, **values}
+
+    record("many.otherwise", **messages())
+    store_tunables(HS1, {"community.full_pass_interval_s": 60})
+    since = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    restart(HS1)
+    record("many.after_a_start", **look(1))
+    time.sleep(60)  # hs1 asks every minute whether it is time to look again
+    record("many.regular", **look(2))
+    store_tunables(HS1, {"community.full_pass_interval_s": None})
+    restart(HS1)
+
+
 def main() -> None:
     global OUT
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("scenario", choices=["ops", "remote", "approve", "newchannel", "latency"])
+    parser.add_argument(
+        "scenario", choices=["ops", "remote", "approve", "newchannel", "latency", "many"]
+    )
     parser.add_argument("--room", help="latency: the big room of an earlier newchannel run")
     parser.add_argument("--owner", help="latency: its owner's localpart")
     parser.add_argument("--member", help="latency: a member's localpart")
@@ -796,7 +875,10 @@ def main() -> None:
         "--stamp", help="ops, remote, newchannel: the stamp of the run that made it"
     )
     parser.add_argument("--key", default="new", help="newchannel: key of the channel to add")
-    parser.add_argument("--members", type=int, help="newchannel: 5000; ops: the three needed")
+    parser.add_argument(
+        "--members", type=int, help="newchannel: 5000; ops: the three needed; many: of each"
+    )
+    parser.add_argument("--communities", type=int, default=400, help="many: how many on hs1")
     parser.add_argument("--keep", action="store_true", help="ops: change nothing for good")
     parser.add_argument("--fill", action="store_true", help="newchannel: do not measure joins")
     parser.add_argument("--remote", type=int, default=0, help="members on hs2 (newchannel)")
@@ -819,6 +901,8 @@ def main() -> None:
         approve(stamp)
     elif args.scenario == "latency":
         latency(HS1.login(args.owner), HS1.login(args.member), args.room, args.label)
+    elif args.scenario == "many":
+        many(stamp, args.communities, args.members or 6)
     else:
         members = args.members or 5000
         newchannel(stamp, members, args.remote, args.space, args.key, filled=args.fill)

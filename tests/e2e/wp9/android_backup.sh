@@ -118,9 +118,11 @@ check() {
   fi
 }
 check "the backup to the cloud" is_encrypted=true "Backup is not allowed"
-# What the transport says to an app that hands over nothing.
-check "the transfer to a new phone" is_device_transfer=true \
-  "Transport rejected package because it wasn't able to process it at the time"
+# From Android 12 on the app's general "no" is only for the cloud, and the app is asked for
+# files and hands over none. This is what the transport says to that.
+nothing="Transport rejected package because it wasn't able to process it at the time"
+[ "$(shell getprop ro.build.version.sdk)" -ge 31 ] || nothing="Backup is not allowed"
+check "the transfer to a new phone" is_device_transfer=true "$nothing"
 step=
 [ "$failed" -ne 0 ] || echo "neither kind of backup holds a file of the app"
 exit "$failed"

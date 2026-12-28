@@ -17,9 +17,8 @@
 //! with the next [`Places::sweep`]. A secret is made after its directory and
 //! goes before it, so that none is left that nothing leads to.
 //!
-//! The data directory itself is never deleted: on an iPhone that would count
-//! as a new installation, which starts by deleting every secret
-//! (docs/adr/0018).
+//! The data directory itself is never deleted: what reads messages while the
+//! app is not open may look into it at any time (docs/adr/0018).
 
 use std::fs;
 use std::io;
@@ -32,7 +31,7 @@ use usir_types::{Result, Rng, SecretStore};
 
 use super::Reason;
 use super::file::AccountFile;
-use crate::disk::{blocking, replace};
+use crate::disk::{blocking, bytes_in, replace};
 
 /// The file that says which account is here.
 const FILE: &str = "account.json";
@@ -163,13 +162,17 @@ impl Places {
         .await
     }
 
-    /// Opens the archive in `place`, or makes one there.
-    pub(super) async fn open_archive(&self, place: &Place) -> Result<Arc<SqlArchive>> {
-        let config = ArchiveConfig {
+    /// The archive in `place`.
+    pub(super) fn archive(&self, place: &Place) -> ArchiveConfig {
+        ArchiveConfig {
             dir: self.dir(place),
             key_name: place.secret(),
-        };
-        let archive = SqlArchive::open(&config, &*self.secrets, &*self.rng).await?;
+        }
+    }
+
+    /// Opens the archive in `place`, or makes one there.
+    pub(super) async fn open_archive(&self, place: &Place) -> Result<Arc<SqlArchive>> {
+        let archive = SqlArchive::open(&self.archive(place), &*self.secrets, Arc::clone(&self.rng)).await?;
         Ok(Arc::new(archive))
     }
 
@@ -227,6 +230,12 @@ impl Places {
             }
         }
         result
+    }
+
+    /// How many bytes all places of this kind take.
+    pub(super) async fn bytes(&self, kind: Kind) -> Result<u64> {
+        let dir = self.data_dir.join(kind.name());
+        blocking("count the bytes", move || bytes_in(&dir)).await
     }
 
     /// Every place there is.

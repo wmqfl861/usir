@@ -54,6 +54,7 @@ class OwnServerPage extends StatelessWidget {
       :joinedCommunities,
       :members,
       :channels,
+      :fileBytes,
     ) = server.limits;
     final relayFile = server.relayAvailable ? server.relayMaxFileBytes : null;
     final rows = [
@@ -76,6 +77,11 @@ class OwnServerPage extends StatelessWidget {
         SectionRow(
           title: texts.meServerChannels,
           value: texts.meServerCount(channels),
+        ),
+      if (fileBytes != null)
+        SectionRow(
+          title: texts.meServerFile,
+          value: texts.meServerSize(byteSize(context, fileBytes)),
         ),
       if (relayFile != null)
         SectionRow(

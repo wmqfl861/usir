@@ -10,7 +10,7 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
-use std::task::Poll;
+use std::task::{Context, Poll, Wake, Waker};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -44,15 +44,23 @@ use crate::roles::Role;
 use crate::view::{CommunityState, Hint, HistoryAccess, SinceJoinedReason};
 
 mod again;
+mod comeback;
+mod forget;
 mod frozen;
 mod gone;
 mod identity;
 mod manage;
+mod members;
+mod operator;
 mod origin;
 mod outside;
+mod outsiders;
 mod people;
+mod pictures;
 mod pins;
 mod profile;
+mod protocol;
+mod random;
 mod recipients;
 mod records;
 mod reports;
@@ -563,6 +571,11 @@ impl DirectContacts for Contacts {
 struct Modules {
     inner: FakeServerApi,
     script: Arc<Script>,
+    /// The account of the device.
+    id: UserId,
+    /// Sees the rooms as the server has them.
+    service: FakeMatrixClient,
+    clock: Arc<ManualClock>,
 }
 
 /// What the server modules were asked to do, and what goes wrong with it.
@@ -577,6 +590,8 @@ struct Script {
     questions: AtomicU32,
     /// What a community shows does not come while set.
     stuck: AtomicBool,
+    /// The pictures that they have.
+    uploads: pictures::Uploads,
 }
 
 #[async_trait]
@@ -615,7 +630,16 @@ impl ServerApi for Modules {
         cursor: Option<&str>,
     ) -> usir_types::Result<CommunityMedia> {
         self.script.questions.fetch_add(1, Ordering::SeqCst);
-        self.inner.community_media(community, cursor).await
+        let page = self.inner.community_media(community, cursor).await?;
+        self.script.uploads.list(page)
+    }
+
+    async fn confirm_media(&self, claim_id: &str, shown_by: Option<(&RoomId, &EventId)>) -> usir_types::Result<()> {
+        self.script.uploads.confirm(self, claim_id, shown_by).await
+    }
+
+    async fn release_media(&self, claim_id: &str) -> usir_types::Result<()> {
+        self.script.uploads.release(claim_id)
     }
 
     async fn server_reachability(&self, server_name: &str) -> usir_types::Result<Reachability> {
@@ -667,6 +691,9 @@ impl Member {
         let modules = Modules {
             inner: community.modules.api(token.as_deref()),
             script: community.script.clone(),
+            id: id.clone(),
+            service: community.service.clone(),
+            clock: community.clock.clone(),
         };
         let client: Arc<dyn MatrixGateway> = Arc::new(device);
         let parts = Parts {
@@ -705,6 +732,16 @@ impl Member {
             self.client.taken(self.client.position()).await.unwrap();
         }
         panic!("the sync never settled");
+    }
+
+    /// What the app hears that calls without updates did to `community`: it
+    /// makes the next one at once.
+    async fn hears_at_once(&self, community: &Community) -> bool {
+        let is_due = self
+            .engine
+            .next_deadline()
+            .is_some_and(|at| at <= community.clock.now());
+        is_due && changed(&self.engine.tick().await.unwrap(), &community.space)
     }
 
     /// Joins the community from another server. No invitation to its
@@ -803,7 +840,7 @@ fn sort_by_room(items: &mut [SyncItem], me: &UserId) {
         SyncItem::ToDevice(_) => (4, None),
         SyncItem::Gone { .. } => (5, None),
         SyncItem::KeyRuleAlert(_) => (6, None),
-        SyncItem::OwnDevices => (7, None),
+        SyncItem::OwnDevices | SyncItem::PushRules | SyncItem::PeerDevices { .. } => (7, None),
     });
 }
 
@@ -821,6 +858,9 @@ struct Knobs {
     joins_over_limit: Arc<AtomicU32>,
     /// Leaves that fail with a network error, counting down.
     leaves_to_fail: Arc<AtomicU32>,
+    /// Rooms that the device leaves before it loses the network for that,
+    /// counting down; `u32::MAX`: it keeps it.
+    leaves_until_offline: Arc<AtomicU32>,
     /// Removals that fail with a network error, counting down.
     kicks_to_fail: Arc<AtomicU32>,
     /// The service account that takes the member out of the space when the
@@ -872,6 +912,11 @@ struct Knobs {
     /// The server's answer about the whole state of a room does not come
     /// while set.
     states_unanswered: Arc<AtomicBool>,
+    /// The device does not have the members of any room while set, and the
+    /// server's answer about all of them does not come.
+    members_unanswered: Arc<AtomicBool>,
+    /// Nor does its answer about one of them.
+    member_unanswered: Arc<AtomicBool>,
     /// The rooms that the device asked the server for the whole state of, in
     /// order.
     states_read: Arc<std::sync::Mutex<Vec<RoomId>>>,
@@ -889,6 +934,14 @@ struct Knobs {
     /// The event types that the device cannot read in its own store, which
     /// fails.
     unreadable: Arc<std::sync::Mutex<BTreeSet<&'static str>>>,
+    /// The rooms of which the device cannot read whether the account is in
+    /// there, for the same reason.
+    own_unreadable: Arc<std::sync::Mutex<BTreeSet<RoomId>>>,
+    /// The event types whose newest events no sync has brought yet: the device
+    /// has none of them.
+    unsynced: Arc<std::sync::Mutex<BTreeSet<&'static str>>>,
+    /// What comes of the state events that the device sends.
+    states_sent: Arc<Replies>,
     /// Names set in rooms that go through before the device loses the
     /// network for them, counting down; `u32::MAX`: it keeps it.
     names_until_offline: Arc<AtomicU32>,
@@ -906,6 +959,10 @@ struct Knobs {
     names_set: Arc<std::sync::Mutex<Vec<RoomId>>>,
     /// Requests for account data.
     account_data_read: Arc<AtomicU32>,
+    /// The community's server does not answer the account's own about joins.
+    joins_unanswered: Arc<AtomicBool>,
+    /// Joins that the server asks to wait with.
+    joins_limited: Arc<AtomicU32>,
     /// Accounts that no to-device message of this device reaches: what the
     /// sending fails with.
     unreachable: Arc<std::sync::Mutex<BTreeMap<UserId, UsirError>>>,
@@ -924,6 +981,7 @@ impl Default for Knobs {
             joins_to_fail: Arc::new(AtomicU32::new(0)),
             joins_over_limit: Arc::new(AtomicU32::new(0)),
             leaves_to_fail: Arc::new(AtomicU32::new(0)),
+            leaves_until_offline: Arc::new(AtomicU32::new(u32::MAX)),
             kicks_to_fail: Arc::new(AtomicU32::new(0)),
             undoes_join: Arc::new(std::sync::Mutex::new(None)),
             not_heard_yet: Arc::new(std::sync::Mutex::new(None)),
@@ -942,12 +1000,17 @@ impl Default for Knobs {
             history_invites: Arc::new(AtomicU32::new(0)),
             state_unreadable: Arc::new(AtomicBool::new(false)),
             states_unanswered: Arc::default(),
+            members_unanswered: Arc::default(),
+            member_unanswered: Arc::default(),
             states_read: Arc::default(),
             held: Arc::default(),
             creator_unknown: Arc::new(AtomicBool::new(false)),
             creator: Arc::new(std::sync::Mutex::new(None)),
             unmarked: Arc::default(),
             unreadable: Arc::default(),
+            own_unreadable: Arc::default(),
+            unsynced: Arc::default(),
+            states_sent: Arc::default(),
             names_until_offline: Arc::new(AtomicU32::new(u32::MAX)),
             account_data_offline: Arc::default(),
             missed: Arc::default(),
@@ -955,6 +1018,8 @@ impl Default for Knobs {
             own: Arc::default(),
             names_set: Arc::default(),
             account_data_read: Arc::default(),
+            joins_unanswered: Arc::default(),
+            joins_limited: Arc::default(),
             unreachable: Arc::default(),
             unreachable_devices: Arc::default(),
             messages_unreadable: Arc::default(),
@@ -1017,6 +1082,42 @@ impl Knobs {
     }
 }
 
+/// What comes of a request.
+#[derive(Clone)]
+enum Reply {
+    /// The server does what it was asked.
+    Done,
+    /// It does, but nobody hears of it.
+    Lost,
+    /// It does not.
+    Fails(UsirError),
+}
+
+/// What comes of the next requests of a kind, the first one first; the server
+/// does what the others ask.
+#[derive(Default)]
+struct Replies(std::sync::Mutex<VecDeque<Reply>>);
+
+impl Replies {
+    fn say(&self, replies: impl IntoIterator<Item = Reply>) {
+        self.0.lock().unwrap().extend(replies);
+    }
+
+    /// For the next request: with `Err` the server does nothing, with
+    /// `Ok(Err)` it does, and nobody hears of it.
+    fn next(&self) -> usir_types::Result<usir_types::Result<()>> {
+        match self.0.lock().unwrap().pop_front() {
+            None | Some(Reply::Done) => Ok(Ok(())),
+            Some(Reply::Lost) => Ok(Err(no_network())),
+            Some(Reply::Fails(error)) => Err(error),
+        }
+    }
+}
+
+fn no_network() -> UsirError {
+    UsirError::network("connection reset")
+}
+
 /// How long the server asks to wait for [`Knobs::limited`].
 const LIMIT: Duration = Duration::from_secs(5);
 
@@ -1028,8 +1129,14 @@ struct Flaky {
 
 fn count_down(counter: &AtomicU32) -> bool {
     counter
-        .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+        .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
         .is_ok()
+}
+
+/// Whether the network is gone, after as many requests as `counter` still
+/// allowed; `u32::MAX`: it stays.
+fn is_offline(counter: &AtomicU32) -> bool {
+    counter.load(Ordering::SeqCst) != u32::MAX && !count_down(counter)
 }
 
 impl Flaky {
@@ -1037,6 +1144,7 @@ impl Flaky {
         if count_down(&self.knobs.joins_to_fail) {
             return Err(usir_types::UsirError::network("join: connection reset"));
         }
+        Self::limit(&self.knobs.joins_limited)?;
         Self::over_limit(&self.knobs.joins_over_limit)
     }
 
@@ -1109,6 +1217,9 @@ impl MatrixGateway for Flaky {
     fn session(&self) -> Option<Session> {
         self.inner.session()
     }
+    async fn log_out(&self) -> usir_types::Result<()> {
+        self.inner.log_out().await
+    }
     async fn sync_once(&self, timeout: Duration) -> usir_types::Result<Vec<SyncItem>> {
         let mut items = self.inner.sync_once(timeout).await?;
         if self.knobs.state_unreadable.load(Ordering::SeqCst) {
@@ -1164,9 +1275,7 @@ impl MatrixGateway for Flaky {
         signed_by: Option<&MasterKey>,
     ) -> usir_types::Result<()> {
         self.knobs.history_tries.fetch_add(1, Ordering::SeqCst);
-        let offline = self.knobs.history_until_offline.load(Ordering::SeqCst) != u32::MAX
-            && !count_down(&self.knobs.history_until_offline);
-        if offline {
+        if is_offline(&self.knobs.history_until_offline) {
             return Err(usir_types::UsirError::network("upload: connection reset"));
         }
         Self::limit(&self.knobs.limited)?;
@@ -1200,7 +1309,7 @@ impl MatrixGateway for Flaky {
         Err(UsirError::not_found("join: no servers have been provided"))
     }
     async fn leave(&self, room: &RoomId) -> usir_types::Result<()> {
-        if count_down(&self.knobs.leaves_to_fail) {
+        if count_down(&self.knobs.leaves_to_fail) || is_offline(&self.knobs.leaves_until_offline) {
             return Err(usir_types::UsirError::network("leave: connection reset"));
         }
         self.inner.leave(room).await
@@ -1213,6 +1322,13 @@ impl MatrixGateway for Flaky {
         }
         self.knobs.joins_tried.fetch_add(1, Ordering::SeqCst);
         self.fail()?;
+        if self.knobs.joins_unanswered.load(Ordering::SeqCst) {
+            return Err(usir_types::UsirError::new(
+                usir_types::ErrorKind::Unavailable,
+                "M_UNKNOWN",
+                "join: HTTP 502",
+            ));
+        }
         let undo = {
             let mut undo = self.knobs.undoes_join.lock().unwrap();
             undo.take_if(|(_, space)| space != room)
@@ -1254,10 +1370,14 @@ impl MatrixGateway for Flaky {
         if event_type == events::CHANNEL_MARKER && self.knobs.unmarked.load(Ordering::SeqCst) {
             return Ok(None);
         }
-        if self.knobs.unreadable.lock().unwrap().contains(event_type) {
+        let own = self.is_own(event_type, Some(state_key));
+        let is_unreadable = own && self.knobs.own_unreadable.lock().unwrap().contains(room);
+        if is_unreadable || self.knobs.unreadable.lock().unwrap().contains(event_type) {
             return Err(usir_types::UsirError::internal("read state: the store failed"));
         }
-        let own = self.is_own(event_type, Some(state_key));
+        if event_type == "m.room.member" && !own && self.knobs.member_unanswered.load(Ordering::SeqCst) {
+            return std::future::pending().await;
+        }
         let told = self.inner.state(room, event_type, state_key).await;
         match told {
             Err(e) if own && e.kind == usir_types::ErrorKind::Forbidden => {
@@ -1282,6 +1402,12 @@ impl MatrixGateway for Flaky {
     async fn state_events(&self, room: &RoomId, event_type: &str) -> usir_types::Result<Vec<RoomEvent>> {
         if self.knobs.unreadable.lock().unwrap().contains(event_type) {
             return Err(usir_types::UsirError::internal("read state events: the store failed"));
+        }
+        if event_type == "m.room.member" && self.knobs.members_unanswered.load(Ordering::SeqCst) {
+            return std::future::pending().await;
+        }
+        if self.knobs.unsynced.lock().unwrap().contains(event_type) {
+            return Ok(Vec::new());
         }
         let mut events = self.inner.state_events(room, event_type).await?;
         for event in &mut events {
@@ -1323,7 +1449,9 @@ impl MatrixGateway for Flaky {
         self.inner.key_rule(room)
     }
     async fn send_state(&self, room: &RoomId, event: StateEvent) -> usir_types::Result<EventId> {
-        self.inner.send_state(room, event).await
+        let reply = self.knobs.states_sent.next()?;
+        let sent = self.inner.send_state(room, event).await?;
+        reply.map(|()| sent)
     }
     async fn send_message(&self, room: &RoomId, event_type: &str, content: Value) -> usir_types::Result<EventId> {
         self.inner.send_message(room, event_type, content).await
@@ -1371,9 +1499,7 @@ impl MatrixGateway for Flaky {
     }
     async fn set_own_room_profile(&self, room: &RoomId, profile: &RoomProfile) -> usir_types::Result<()> {
         self.knobs.names_set.lock().unwrap().push(room.clone());
-        let offline = self.knobs.names_until_offline.load(Ordering::SeqCst) != u32::MAX
-            && !count_down(&self.knobs.names_until_offline);
-        if offline {
+        if is_offline(&self.knobs.names_until_offline) {
             return Err(usir_types::UsirError::network("set a name: connection reset"));
         }
         self.inner.set_own_room_profile(room, profile).await
@@ -1448,20 +1574,29 @@ async fn one_message_each(c: &Community, sender: &Member, body: &str) -> Vec<(St
     out
 }
 
-/// A reporter that does something, once, when the announcements are out.
-struct Midway<F>(std::sync::Mutex<Option<F>>);
+/// A reporter that does something, once, when a batch has come so far.
+struct Midway<F> {
+    at: (Step, usize),
+    act: std::sync::Mutex<Option<F>>,
+}
 
 impl<F: FnOnce() + Send> Midway<F> {
+    /// When the announcements are out.
     fn new(act: F) -> Self {
-        Self(std::sync::Mutex::new(Some(act)))
+        Self::at((Step::Channels, 2), act)
+    }
+
+    fn at(at: (Step, usize), act: F) -> Self {
+        let act = std::sync::Mutex::new(Some(act));
+        Self { at, act }
     }
 }
 
 #[async_trait]
 impl<F: FnOnce() + Send> Reporter for Midway<F> {
     fn progress(&self, progress: Progress) {
-        if (progress.step, progress.done) == (Step::Channels, 2)
-            && let Some(act) = self.0.lock().unwrap().take()
+        if (progress.step, progress.done) == self.at
+            && let Some(act) = self.act.lock().unwrap().take()
         {
             act();
         }
@@ -1603,6 +1738,50 @@ async fn an_invitation_of_no_use_does_not_keep_a_member_out() {
         }
         assert_eq!(bob.engine.next_deadline(), None, "{case}");
     }
+}
+
+/// The network can fail just when the app gets to an invitation. A channel
+/// that shows as invited already stays so until it works; of one that was
+/// left the app hears that there is something to wait for again.
+#[tokio::test]
+async fn an_invitation_that_is_not_accepted_at_once_shows() {
+    let c = Community::new("open").await;
+    let (bob, knobs) = c.flaky_member("bob").await;
+    bob.engine.join(c.elsewhere()).await.unwrap();
+    bob.settle().await;
+    c.service.invite(c.room("general"), &bob.id).await.unwrap();
+    // The app is closed before the engine gets to it.
+    bob.client.sync_once(Duration::ZERO).await.unwrap();
+    let bob = bob.restart_flaky(&c, &knobs).await;
+    knobs.joins_to_fail.store(u32::MAX, Ordering::SeqCst);
+    bob.engine.begin().await.unwrap();
+    assert_eq!(bob.access(&c, "general"), ChannelAccess::Invited);
+    let items = bob.client.sync_once(Duration::ZERO).await.unwrap();
+    let invited = items.iter().find(|item| matches!(item, SyncItem::Invited { .. }));
+    assert_eq!(bob.engine.handle(invited.unwrap()).await.unwrap(), []);
+    assert_eq!(bob.access(&c, "general"), ChannelAccess::Invited);
+    knobs.joins_to_fail.store(0, Ordering::SeqCst);
+    c.clock.advance(RETRY_AFTER);
+    bob.engine.tick().await.unwrap();
+    assert_eq!(bob.access(&c, "general"), full());
+
+    let c = Community::new("approval").await;
+    let (carol, knobs) = c.flaky_member("carol").await;
+    carol.engine.apply(c.here(), None).await.unwrap();
+    c.owner.invite(&c.space, &carol.id).await.unwrap();
+    carol.settle().await;
+    c.owner.invite(c.room("general"), &carol.id).await.unwrap();
+    carol.settle().await;
+    carol.client.leave(c.room("general")).await.unwrap();
+    carol.settle().await;
+    assert_eq!(carol.access(&c, "general"), ChannelAccess::NotJoined);
+    c.owner.invite(c.room("general"), &carol.id).await.unwrap();
+    knobs.joins_to_fail.store(1, Ordering::SeqCst);
+    assert!(changed(&carol.settle().await, &c.space));
+    assert!(matches!(carol.access(&c, "general"), ChannelAccess::Waiting { .. }));
+    c.clock.advance(RETRY_AFTER);
+    carol.engine.tick().await.unwrap();
+    assert_eq!(carol.access(&c, "general"), full());
 }
 
 /// After one of no use comes one from the community. The app cannot accept
@@ -2311,6 +2490,32 @@ async fn leaving_leaves_the_channels_then_the_space() {
     assert_eq!(bob.access(&c, "files"), full());
 }
 
+/// The network goes in the middle of it: the app hears at once which channels
+/// the account is out of already.
+#[tokio::test]
+async fn leaving_that_stops_half_way_shows() {
+    let c = Community::new("open").await;
+    let (bob, knobs) = c.flaky_member("bob").await;
+    bob.join_uninvited(&c).await;
+    bob.settle().await;
+    knobs.leaves_until_offline.store(2, Ordering::SeqCst);
+    let error = bob.engine.leave(&c.space).await.unwrap_err();
+    assert_eq!(error.kind, usir_types::ErrorKind::Network);
+    assert!(bob.hears_at_once(&c).await);
+    assert_eq!(bob.view(&c).state, CommunityState::Member);
+    let accesses = CHANNELS.map(|(key, ..)| bob.access(&c, key));
+    let out = accesses.iter().filter(|access| **access == ChannelAccess::NotJoined);
+    assert_eq!(out.count(), 2, "{accesses:?}");
+    // So does the app that starts again without a network.
+    let kept = KeptCommunities::read(&*bob.archive, bob.id.clone()).await.unwrap();
+    let kept = kept.view(&c.space, c.clock.now()).unwrap();
+    assert_eq!(kept.channels, bob.view(&c).channels);
+
+    knobs.leaves_until_offline.store(u32::MAX, Ordering::SeqCst);
+    bob.engine.leave(&c.space).await.unwrap();
+    assert_eq!(bob.view(&c).state, CommunityState::Left);
+}
+
 /// A community is never without an owner, who has to hand it over first.
 #[tokio::test]
 async fn the_owner_does_not_leave() {
@@ -2365,6 +2570,7 @@ fn membership_event(c: &Community, member: &UserId, sender: &UserId, membership:
         content: json!({ "membership": membership }),
         encryption: EventEncryption::Plain,
         replaces: None,
+        sent_as: None,
     })
 }
 
@@ -2455,6 +2661,7 @@ fn undone(c: &Community, member: &UserId, sender: &UserId, limit: &str, max: u32
         }),
         encryption: EventEncryption::Plain,
         replaces: None,
+        sent_as: None,
     })
 }
 
@@ -2765,19 +2972,32 @@ async fn an_invitation_taken_back_does_not_keep_a_member_out() {
     }
 }
 
+/// Whether a future said that it can go on.
+#[derive(Default)]
+struct GoesOn(AtomicBool);
+
+impl Wake for GoesOn {
+    fn wake(self: Arc<Self>) {
+        self.0.store(true, Ordering::SeqCst);
+    }
+}
+
 /// Lets `future` finish, with the clock going on whenever it waits. It may
-/// also let others go first, a few times in a row.
+/// also let others go first, which takes no time unless it does nothing else.
 async fn with_time<T>(clock: &ManualClock, future: impl Future<Output = T>) -> T {
     let mut future = Box::pin(future);
+    let goes_on = Arc::new(GoesOn::default());
     let mut turns = 0;
     loop {
-        if let Some(out) = (&mut future).now_or_never() {
+        let waker = Waker::from(goes_on.clone());
+        if let Poll::Ready(out) = future.as_mut().poll(&mut Context::from_waker(&waker)) {
             return out;
         }
         // Whatever it lets go first is told so by the runtime.
         tokio::task::yield_now().await;
         turns += 1;
-        if clock.advance_to_next().is_some() {
+        let waits = !goes_on.0.swap(false, Ordering::SeqCst) || turns > 50;
+        if waits && clock.advance_to_next().is_some() {
             turns = 0;
         }
         assert!(turns < 100, "stuck without a sleep");
@@ -3511,6 +3731,65 @@ async fn the_approver_goes_on_once_the_network_is_back() {
     reads_every_channel(&c, &carol, &earlier).await;
 }
 
+/// The list of those who wait says which of them this phone goes on with. The
+/// app hears of it although nothing comes from the server.
+#[tokio::test]
+async fn the_app_hears_whose_invitations_the_phone_goes_on_with() {
+    let c = Community::new("approval").await;
+    let (owner, knobs) = c.owner_app_flaky().await;
+    let carol = c.cross_signed_member("carol").await;
+    let dave = c.cross_signed_member("dave").await;
+    let now = c.clock.now();
+    let missing: &[&str] = &["general", "talk"];
+    for member in [&carol, &dave] {
+        c.server.force_join(&c.space, &member.id).unwrap();
+    }
+    c.write_status(&[(&carol.id, now, missing), (&dave.id, now, missing)])
+        .await;
+    owner.settle().await;
+    let goes_on = |member: &Member| {
+        let waiting = owner.engine.waiting(&c.space).unwrap();
+        let own = waiting.iter().find(|w| w.user_id == member.id);
+        own.unwrap().continued_here
+    };
+    let begins_with = async |member: &Member| {
+        assert!(!goes_on(member));
+        knobs.offline_after(1);
+        let whom = std::slice::from_ref(&member.id);
+        let done = owner.engine.complete_invites(&c.space, whom, &()).await.unwrap();
+        assert_eq!(done[0].1.invited, ["general"]);
+        assert!(goes_on(member));
+        assert!(owner.hears_at_once(&c).await);
+    };
+
+    // The rest goes out a little later, while something else goes on.
+    begins_with(&carol).await;
+    knobs.online();
+    knobs.limited.store(1, Ordering::SeqCst);
+    let whom = std::slice::from_ref(&carol.id);
+    let complete = owner.engine.complete_invites(&c.space, whom, &());
+    let meanwhile = async {
+        while knobs.limited.load(Ordering::SeqCst) > 0 {
+            tokio::task::yield_now().await;
+        }
+        assert!(owner.hears_at_once(&c).await);
+        assert_eq!(owner.engine.tick().await.unwrap(), []);
+        c.clock.advance(LIMIT);
+    };
+    let (done, ()) = futures::join!(complete, meanwhile);
+    assert!(done.unwrap()[0].1.stopped.is_none());
+    assert!(!goes_on(&carol));
+    assert!(owner.hears_at_once(&c).await);
+
+    // It lets go of them after some weeks.
+    begins_with(&dave).await;
+    c.clock.advance(CONTINUE_FOR);
+    assert!(goes_on(&dave));
+    assert!(owner.hears_at_once(&c).await);
+    assert!(!goes_on(&dave));
+    assert_eq!(owner.engine.next_deadline(), None);
+}
+
 #[tokio::test]
 async fn a_spent_budget_puts_the_invitations_off_until_the_next_day() {
     let c = Community::new("approval").await;
@@ -4075,14 +4354,18 @@ async fn a_member_who_leaves_or_waits_a_month_is_let_go() {
     // her go.
     carol.engine.leave(&c.space).await.unwrap();
     owner.settle().await;
-    let waiting = owner.engine.waiting(&c.space).unwrap();
-    assert_eq!(
-        waiting
-            .iter()
-            .map(|w| (&w.user_id, w.continued_here))
-            .collect::<Vec<_>>(),
-        [(&carol.id, false), (&dave.id, true)]
-    );
+    let restarted = owner.restart(&c).await;
+    restarted.engine.begin().await.unwrap();
+    for phone in [&owner, &restarted] {
+        let waiting = phone.engine.waiting(&c.space).unwrap();
+        assert_eq!(
+            waiting
+                .iter()
+                .map(|w| (&w.user_id, w.continued_here))
+                .collect::<Vec<_>>(),
+            [(&carol.id, false), (&dave.id, true)]
+        );
+    }
 
     // dave's invitations still do not go out a month later: the phone
     // stops going on with them.
@@ -4332,6 +4615,7 @@ fn ban_of(c: &Community, applicant: &UserId, sender: &str, event_id: &str, ts: T
         content: json!({ "membership": "ban", "reason": "发广告" }),
         encryption: EventEncryption::Plain,
         replaces: None,
+        sent_as: None,
     })
 }
 
@@ -4348,17 +4632,16 @@ async fn the_notice_says_who_banned_an_applicant_of_the_community_server() {
     c.clock.advance(Duration::from_secs(5));
     let ts = c.clock.now();
 
-    // The ban first: an applicant sees who the owner is, but not the
-    // admins. So one of theirs looks like the operator's, until the notice
-    // says an owner or admin banned.
-    let by_owner = ban_of(&c, &frank.id, "owner", "$ban-frank", ts);
-    frank.engine.handle(&by_owner).await.unwrap();
-    assert_eq!(frank.view(&c).state, CommunityState::Banned { by_operator: false });
+    // The ban first: an applicant does not see who the admins are, but who
+    // created the space. That account bans for the operator.
+    let by_operator = ban_of(&c, &frank.id, "usir-service", "$ban-frank", ts);
+    frank.engine.handle(&by_operator).await.unwrap();
+    assert_eq!(frank.view(&c).state, CommunityState::Banned { by_operator: true });
     dave.engine
         .handle(&ban_of(&c, &dave.id, "admin", "$ban-dave", ts))
         .await
         .unwrap();
-    assert_eq!(dave.view(&c).state, CommunityState::Banned { by_operator: true });
+    assert_eq!(dave.view(&c).state, CommunityState::Banned { by_operator: false });
     c.notify(
         &user("usir-service"),
         &dave.id,
@@ -4397,7 +4680,7 @@ async fn the_notice_says_who_banned_an_applicant_of_the_community_server() {
     erin.engine.apply(c.here(), None).await.unwrap();
     let later = ts.saturating_add(Duration::from_secs(60));
     erin.engine
-        .handle(&ban_of(&c, &erin.id, "admin", "$again", later))
+        .handle(&ban_of(&c, &erin.id, "usir-service", "$again", later))
         .await
         .unwrap();
     assert_eq!(erin.view(&c).state, CommunityState::Banned { by_operator: true });

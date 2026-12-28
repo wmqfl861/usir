@@ -178,6 +178,10 @@
   "@reportsReadChosen": {
     "description": "Below reportsChooseMessages where the messages are end-to-end encrypted."
   },
+  "reportsReadChat": "运营者会看到你选的这几条，和其中的图片、语音、文件。服务器上没有的，比如两台手机直连的、已经到期的，图片、语音和文件只看得到文件名。别的消息他们看不到，前后紧挨着的也看不到。",
+  "@reportsReadChat": {
+    "description": "Below reportsChooseMessages in a private chat, some messages of which only the phone may have."
+  },
   "reportsReadOpen": "这个社群的内容不加密，服务器的运营者本来就看得到。选出几条，他们就知道你说的是哪些。",
   "@reportsReadOpen": {
     "description": "Below reportsChooseMessages in a community where nothing is encrypted."
@@ -394,7 +398,7 @@
       }
     }
   },
-  "reportsUnverifiedText": "只有你的手机上有。运营者看得到内容，也知道没有人能证明。",
+  "reportsUnverifiedText": "只有你的手机上有。运营者看得到文字，图片、语音和文件只看得到文件名，也知道没有人能证明。",
   "@reportsUnverifiedText": {
     "description": "Below reportsUnverified."
   },
@@ -737,5 +741,17 @@
   "reportsGoneText": "举报留 30 天，之后从这台手机上删除。",
   "@reportsGoneText": {
     "description": "Below reportsGone."
+  },
+  "reportsWhyAsking": "正在问服务器为什么",
+  "@reportsWhyAsking": {
+    "description": "On a page about what the operator of a server did to a community or a message of the user, until the server has answered."
+  },
+  "reportsWhyReason": "理由",
+  "@reportsWhyReason": {
+    "description": "On that page, the title of the rule that was broken, such as reportsScam."
+  },
+  "reportsWhyNone": "运营者没有写明，可以去问。",
+  "@reportsWhyNone": {
+    "description": "Below reportsWhyReason when the operator gave no reason and wrote nothing."
   }
 }

@@ -9,6 +9,7 @@ mod files;
 mod invites;
 mod live;
 pub(crate) mod notices;
+mod pictures;
 mod pinned;
 pub(crate) mod reports;
 mod shown;
@@ -16,8 +17,9 @@ mod shown;
 mod tests;
 mod unread;
 
-use usir_community::{Change, Update};
+use usir_community::{Change, Effect, Picture, Update};
 use usir_core::online::InUse;
+use usir_types::media::InCommunity;
 use usir_types::{CommunityRef, Timestamp, UserId, UsirError, server_api};
 
 pub(crate) use self::files::GroupFiles;
@@ -25,6 +27,7 @@ pub(crate) use self::invites::{Batches, Told, start as invites};
 pub(crate) use self::live::{applications, banned, known, list, members, view, waiting, watch_server};
 pub(crate) use self::pinned::{pin, pinned};
 pub(crate) use self::shown::same_names;
+pub(crate) use self::unread::mute_of;
 use crate::api::{communities, community, directory};
 use crate::core::Core;
 
@@ -71,14 +74,43 @@ impl From<communities::NewCommunity> for server_api::NewCommunity {
     }
 }
 
-/// What the engine makes of a change; a picture has to be uploaded first.
-pub(crate) fn change(change: community::CommunityChange) -> Result<Change, UsirError> {
+/// Changes the community as the user asks for.
+pub(crate) async fn change(
+    core: &Core,
+    community: &CommunityRef,
+    asked: community::CommunityChange,
+) -> Result<Effect, UsirError> {
+    let picture = match &asked {
+        community::CommunityChange::Picture { path: Some(path) } => {
+            Some(pictures::upload(core, community, InCommunity::Picture, path).await?)
+        }
+        _ => None,
+    };
+    let (space, change) = (&community.space_id, for_engine(asked, picture));
+    ask(core, |engine| async move { engine.change(space, change).await }).await
+}
+
+/// Shows the user in the community with the picture in the file at `path`,
+/// or for `None` as everywhere else.
+pub(crate) async fn set_avatar(core: &Core, community: &CommunityRef, path: Option<&str>) -> Result<(), UsirError> {
+    let picture = match path {
+        Some(path) => Some(pictures::upload(core, community, InCommunity::MemberPicture, path).await?),
+        None => None,
+    };
+    let (space, picture) = (&community.space_id, picture.as_ref());
+    act(core, |engine| async move {
+        Ok(((), engine.set_avatar(space, picture).await?))
+    })
+    .await
+}
+
+/// What the engine makes of a change. A new picture is on the server by then.
+fn for_engine(asked: community::CommunityChange, picture: Option<Picture>) -> Change {
     use community::CommunityChange as Asked;
-    Ok(match change {
+    match asked {
         Asked::Name { name } => Change::Name(name),
         Asked::Description { description } => Change::Description(description),
-        Asked::Picture { path: None } => Change::Avatar(None),
-        Asked::Picture { path: Some(_) } => return Err(UsirError::unsupported("no pictures yet")),
+        Asked::Picture { .. } => Change::Avatar(picture),
         Asked::JoinMode { join_mode } => Change::JoinMode(join_mode.into()),
         Asked::Retention { days } => Change::Retention { days },
         Asked::HistoryVisible { visible } => Change::HistoryVisible(visible),
@@ -103,7 +135,7 @@ pub(crate) fn change(change: community::CommunityChange) -> Result<Change, UsirE
         Asked::Unlist => Change::Unlist,
         Asked::JoinQuestion { question } => Change::JoinQuestion(question),
         Asked::Dissolve => Change::Dissolve,
-    })
+    }
 }
 
 /// What `community` shows to somebody who is not in it.
@@ -150,6 +182,16 @@ impl From<server_api::DirectoryPage> for directory::DirectoryPage {
         Self {
             items: page.items.into_iter().map(Into::into).collect(),
             next_cursor: page.next_cursor,
+        }
+    }
+}
+
+impl From<server_api::Closing> for community::CommunityClosing {
+    fn from(closing: server_api::Closing) -> Self {
+        Self {
+            since_ms: closing.since.as_millis(),
+            reason: closing.reason.map(Into::into),
+            message: closing.message,
         }
     }
 }

@@ -130,6 +130,10 @@
   "@commonErrorForbidden": {
     "description": "Error: the account has no right to do this."
   },
+  "commonErrorSuspended": "服务器的运营者暂停了你的账号，现在不能这样做。",
+  "@commonErrorSuspended": {
+    "description": "Error: the operator of the user's server has suspended the account, and this is one of the things that it cannot do meanwhile."
+  },
   "commonErrorNotFound": "没有找到，可能已经被删除。",
   "@commonErrorNotFound": {
     "description": "Error: the thing asked for does not exist (any more)."
@@ -153,6 +157,10 @@
   "commonErrorTimeout": "等了太久没有结果。请再试一次。",
   "@commonErrorTimeout": {
     "description": "Error: the operation did not finish in time."
+  },
+  "commonErrorResting": "这台手机暂时不收发消息，所以现在做不了。要是聊天记录已经传到新手机，请去那边做；不然就过一会儿再试。",
+  "@commonErrorResting": {
+    "description": "Error: this phone sends and receives nothing for now, and what needs the server cannot be done: messages are coming in or going to a new phone, everything is on that phone and it has not started to use the account yet, or the app has just logged in anew."
   },
   "commonErrorInternal": "App 出错了，请再试一次。错误代码：{code}",
   "@commonErrorInternal": {
@@ -192,6 +200,10 @@
   "@commonErrorSecretLost": {
     "description": "Error: a secret in the phone's secure storage is lost for good."
   },
+  "commonErrorOtherServer": "对方的服务器现在没有回应。请过一会儿再试，也看看账号 ID 有没有写错。",
+  "@commonErrorOtherServer": {
+    "description": "Error: the server of somebody else does not answer the user's own, so nothing can be said about that account; or there is no server of that name."
+  },
   "commonNoBrowser": "手机上没有能打开网页的 App，请用别的设备打开这个地址",
   "@commonNoBrowser": {
     "description": "Title of the dialog with the address of a web page that this phone cannot open."
@@ -207,5 +219,13 @@
   "commonErrorFileNotWritten": "文件没有存成。再试一次，或者换个地方存。",
   "@commonErrorFileNotWritten": {
     "description": "The phone could not write a file, though there is room for it: a copy that the user wants to keep somewhere, for example on a memory card."
+  },
+  "commonOperatorWords": "运营者写给你的话",
+  "@commonOperatorWords": {
+    "description": "Title of a note with nothing but what the operator of the server wrote to the user, about the suspension of the account or the closing of a community: these words are not the app's own"
+  },
+  "commonOperatorNeeds": "服务器的运营者用不着你的 12 个词、密钥文件、恢复密钥、恢复密码、登录保护口令和验证码。谁来要，都不要给。",
+  "@commonOperatorNeeds": {
+    "description": "The app's own words above everything that the operator of a server wrote: commonOperatorWords, and the server announcements. Somebody else may have got into the operator's account and ask for these"
   }
 }

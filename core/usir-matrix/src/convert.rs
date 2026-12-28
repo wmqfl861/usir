@@ -27,7 +27,9 @@ use serde::Deserialize;
 use serde::de::IgnoredAny;
 use serde_json::{Value, json};
 use usir_types::matrix::{EventEncryption, ReplacedState, RoomEvent, SyncItem, ToDeviceEvent, is_plain_to_device_type};
-use usir_types::{DeviceId, DeviceKey, EventId, MasterKey, Result, RoomId, RoomKeyId, Timestamp, UserId, UsirError};
+use usir_types::{
+    DeviceId, DeviceKey, EventId, MasterKey, MessageId, Result, RoomId, RoomKeyId, Timestamp, UserId, UsirError,
+};
 
 use crate::history::Gap;
 
@@ -82,7 +84,8 @@ pub(crate) fn sync_items(
 
     for (room_id, joined) in &response.rooms.joined {
         let all_members = followed.contains(room_id);
-        items.extend(gap_item(room_id, &joined.timeline, since.filter(|_| all_members)));
+        let to = since.filter(|_| all_members);
+        items.extend(gap_item(room_id, &joined.timeline, to, &response.next_batch));
         let timeline = &joined.timeline.events;
         let (before, after) = state_items(own_user, room_id, &joined.state, timeline, all_members);
         items.extend(before);
@@ -105,7 +108,8 @@ pub(crate) fn sync_items(
 
     for (room_id, left) in &response.rooms.left {
         let all_members = followed.contains(room_id);
-        items.extend(gap_item(room_id, &left.timeline, since.filter(|_| all_members)));
+        let to = since.filter(|_| all_members);
+        items.extend(gap_item(room_id, &left.timeline, to, &response.next_batch));
         let timeline = &left.timeline.events;
         let (before, after) = state_items(own_user, room_id, &left.state, timeline, all_members);
         items.extend(before);
@@ -143,22 +147,19 @@ pub(crate) fn sync_items(
     items
 }
 
-/// What the sync left out of a room before `timeline`, up to the token `to`,
-/// or without one to the beginning of the room.
+/// What a sync that ended at the token `end` left out of a room before
+/// `timeline`, up to the token `to`, or without one to the beginning of the
+/// room.
 ///
 /// Synapse calls the timeline of a room that is new to the account limited
 /// also when it has everything.
-fn gap_item(room_id: &OwnedRoomId, timeline: &Timeline, to: Option<&str>) -> Option<SyncItem> {
-    let from = timeline.prev_batch.clone().filter(|_| timeline.limited)?;
+fn gap_item(room_id: &OwnedRoomId, timeline: &Timeline, to: Option<&str>, end: &str) -> Option<SyncItem> {
+    let gap = Gap::left_by(timeline, to, end)?;
     let first = timeline.events.first().map(TimelineEvent::raw);
     let first_type = first.and_then(|event| event.get_field::<String>("type").ok()?);
     if first_type.as_deref() == Some("m.room.create") {
         return None;
     }
-    let gap = Gap {
-        from,
-        to: to.map(ToOwned::to_owned),
-    };
     Some(SyncItem::Gap {
         room_id: RoomId::new(room_id.as_str()),
         gap: gap.to_text(),
@@ -271,7 +272,7 @@ pub(crate) fn decrypted(room_id: &OwnedRoomId, info: &EncryptionInfo, senders: &
 }
 
 /// `event`, which could not be decrypted, as the server gave it: what the SDK
-/// needs of that to decrypt it.
+/// needs of that to decrypt it, and what it takes over from there.
 pub(crate) fn sealed(event: &RoomEvent) -> Result<Raw<OriginalSyncRoomEncryptedEvent>> {
     let json = json!({
         "type": event.event_type,
@@ -279,6 +280,7 @@ pub(crate) fn sealed(event: &RoomEvent) -> Result<Raw<OriginalSyncRoomEncryptedE
         "sender": event.sender,
         "origin_server_ts": event.origin_server_ts.as_millis(),
         "content": event.content,
+        "unsigned": { "transaction_id": event.sent_as },
     });
     let raw = Raw::new(&json).map_err(|e| UsirError::invalid_input(format!("an encrypted event: {e}")))?;
     Ok(raw.cast_unchecked())
@@ -326,6 +328,7 @@ fn event_fields(room_id: RoomId, json: &Value, encryption: EventEncryption) -> O
             .unwrap_or(Value::Object(Default::default())),
         encryption,
         replaces: state_key.and_then(|_| replaced(json)),
+        sent_as: json["unsigned"]["transaction_id"].as_str().map(MessageId::new),
     })
 }
 
@@ -601,7 +604,10 @@ mod tests {
     fn a_limited_timeline_leaves_a_gap_before_it() {
         let room = owned_room_id!("!a:hs1.usir.test");
         let of_sync = |timeline: Timeline, joined: bool, followed: bool| {
-            let mut response = SyncResponse::default();
+            let mut response = SyncResponse {
+                next_batch: "s2".to_owned(),
+                ..Default::default()
+            };
             let state = state(vec![sent("$1", "m.room.topic", Some(""))]);
             if joined {
                 let update = JoinedRoomUpdate {
@@ -634,7 +640,10 @@ mod tests {
             assert_eq!(up_to_the_last_sync[0], r#"gap {"from":"p1","to":"s1"}"#);
             assert_eq!(up_to_the_last_sync[1..], rest);
             let up_to_the_beginning = of_sync(limited(message()), joined, false);
-            assert_eq!(up_to_the_beginning[0], r#"gap {"from":"p1","to":null}"#);
+            assert_eq!(
+                up_to_the_beginning[0],
+                r#"gap {"from":"s2","known":["$2","$3"],"to":null}"#
+            );
             assert_eq!(up_to_the_beginning[1..], rest);
         }
         let complete = Timeline {
@@ -860,6 +869,22 @@ mod tests {
             let event = TimelineEvent::from_plaintext(raw(event));
             let got = room_event(&room, &event, &Senders::default()).expect("readable");
             assert_eq!(got.origin_server_ts, taken);
+        }
+    }
+
+    #[test]
+    fn own_messages_keep_the_id_they_were_sent_under() {
+        for (unsigned, id) in [
+            (json!({ "age": 1, "transaction_id": "m1" }), Some("m1")),
+            (json!({ "age": 1 }), None),
+        ] {
+            let mut json = sent("$own", "m.room.encrypted", None);
+            json["unsigned"] = unsigned;
+            let event = event_fields(RoomId::new("!r"), &json, EventEncryption::UnableToDecrypt).expect("an event");
+            assert_eq!(event.sent_as, id.map(MessageId::new));
+            // The same when it is tried once more.
+            let again: Value = sealed(&event).expect("JSON").deserialize_as_unchecked().expect("JSON");
+            assert_eq!(again["unsigned"]["transaction_id"].as_str(), id);
         }
     }
 

@@ -6,10 +6,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use usir_dm::engine::ChatState;
+use usir_dm::view;
 use usir_testkit::matrix::FakeMatrixClient;
 use usir_types::archive::ConversationKind;
 use usir_types::matrix::{CreateRoom, KeyRule, MatrixGateway, Membership, SyncItem};
-use usir_types::{Archive, ErrorKind, RoomId, UserId};
+use usir_types::{Archive, ConversationId, ErrorKind, RoomId, UserId};
 
 use crate::network::Call;
 use crate::world::{Phone, World, room_of, start};
@@ -159,6 +160,29 @@ fn a_chat_stays_when_the_server_says_its_room_is_a_channel() {
     });
     assert_eq!(bob.state(&chat), Some(ChatState::Active));
     assert_eq!(bob.client().key_rule(&room_of(&chat)), direct);
+}
+
+/// Whoever reads a message while the app is not open goes by the archive.
+#[test]
+fn the_archive_says_which_rule_a_chat_has() {
+    let mut world = World::new();
+    let (alice, bob) = (world.phone("alice"), world.phone("bob"));
+    let agree = |world: &mut World, chat: &ConversationId, phones: [&Phone; 2]| {
+        phones.map(|phone| {
+            let (disk, id) = (phone.disk.clone(), chat.clone());
+            let kept = world.call(async move { view::read_key_rule(&*disk, &id).await.unwrap() });
+            assert_eq!(kept, phone.client().key_rule(&room_of(chat)));
+            kept.is_some()
+        })
+    };
+    let chat = world.start(&alice, start(&bob.user)).unwrap();
+    assert_eq!(agree(&mut world, &chat, [&alice, &bob]), [false, false]);
+    world.sync_all(&[&alice, &bob]);
+    assert_eq!(bob.state(&chat), Some(ChatState::Incoming));
+    assert_eq!(agree(&mut world, &chat, [&alice, &bob]), [true, false]);
+    world.accept(&bob, &chat).unwrap();
+    world.sync_all(&[&alice, &bob]);
+    assert_eq!(agree(&mut world, &chat, [&alice, &bob]), [true, true]);
 }
 
 #[test]

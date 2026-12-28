@@ -127,6 +127,9 @@ class BackupLocalizationsZh extends BackupLocalizations {
       '这台手机上还没有账号的加密密钥。最好先从旧手机、别的备份文件或者服务器把它带过来，再导出。';
 
   @override
+  String get backupOnlyReadNotReady => '还在为这个账号准备加密，连上服务器就好。最好等好了再导出。';
+
+  @override
   String get backupOnlyReadLoggedOut =>
       '账号在这台手机上已经没有登录，它的加密密钥跟着登录一起没有了。能重新登录的话，最好先登录再导出。';
 
@@ -174,6 +177,9 @@ class BackupLocalizationsZh extends BackupLocalizations {
   String get backupStageMessages => '正在处理聊天记录';
 
   @override
+  String get backupStageFiles => '正在处理图片和文件';
+
+  @override
   String backupProgress(String done, String total) {
     return '$done，共 $total';
   }
@@ -212,13 +218,34 @@ class BackupLocalizationsZh extends BackupLocalizations {
   String get backupSaved => '备份文件存好了';
 
   @override
-  String backupSavedCount(int messages, int conversations) {
-    return '里面有 $messages 条消息，来自 $conversations 个聊天和频道。';
+  String backupSavedCount(int messages, int conversations, int files) {
+    String _temp0 = intl.Intl.pluralLogic(
+      files,
+      locale: localeName,
+      other: '，还有 $files 个图片、语音和文件',
+      zero: '',
+    );
+    return '里面有 $messages 条消息，来自 $conversations 个聊天和频道$_temp0。';
   }
 
   @override
+  String get backupNoSpace => '这台手机放不下这份备份文件';
+
+  @override
+  String get backupNoSpaceText => '图片、语音和文件也要写进去，很占地方。腾出一些地方再导出，或者这一次不带它们。';
+
+  @override
+  String get backupNoSpaceMove => '要换手机的话，把两台手机放在一起直接传，不占这台手机的地方。';
+
+  @override
+  String get backupWithoutFiles => '不带图片和文件导出';
+
+  @override
+  String get backupSavedWithoutFiles => '图片、语音和文件这次没有写进去。腾出地方以后，再导出一份带上它们的。';
+
+  @override
   String backupSavedLeftOut(int count) {
-    return '有 $count 条读不出来，没有写进去。别的都在。';
+    return '有 $count 处读不出来，没有写进去。别的都在。';
   }
 
   @override
@@ -307,13 +334,19 @@ class BackupLocalizationsZh extends BackupLocalizations {
   String get backupImported => '导入好了';
 
   @override
-  String backupImportedCount(int messages, int conversations) {
-    return '文件里的 $messages 条消息都在这台手机上了，来自 $conversations 个聊天和频道。';
+  String backupImportedCount(int messages, int conversations, int files) {
+    String _temp0 = intl.Intl.pluralLogic(
+      files,
+      locale: localeName,
+      other: '，还有 $files 个图片、语音和文件',
+      zero: '',
+    );
+    return '文件里的 $messages 条消息都在这台手机上了，来自 $conversations 个聊天和频道$_temp0。';
   }
 
   @override
   String backupImportedLeftOut(int count) {
-    return '有 $count 条读不出来，没有导入。别的都在。';
+    return '有 $count 处读不出来，没有导入。别的都在。';
   }
 
   @override
@@ -329,7 +362,7 @@ class BackupLocalizationsZh extends BackupLocalizations {
 
   @override
   String get backupImportedUnsentText =>
-      '它们在各自的聊天里等着。看一眼再发：可能已经过时，也可能旧手机后来已经发出去了。';
+      '它们在各自的聊天和频道里等着。看一眼再发：可能已经过时，也可能旧手机后来已经发出去了。';
 
   @override
   String get backupReading => '正在打开';
@@ -353,8 +386,11 @@ class BackupLocalizationsZh extends BackupLocalizations {
   String get backupArchivePart => '文件坏了：坏掉的地方往后的都看不到。';
 
   @override
+  String get backupArchiveFileDamaged => '备份文件在这一处坏了，读不出来。';
+
+  @override
   String backupArchiveLeftOut(int count) {
-    return '有 $count 条读不出来，这里没有。';
+    return '有 $count 处读不出来，这里没有。';
   }
 
   @override
@@ -399,7 +435,7 @@ class BackupLocalizationsZh extends BackupLocalizations {
   String get backupErrorNotOwn => '这个文件不能导入，只能打开来看。';
 
   @override
-  String get backupErrorHalfReplaced => '更换密钥做到一半了。先把它做完，再导出。';
+  String get backupErrorHalfReplaced => '正在更换密钥，换完才能导出。';
 
   @override
   String get backupLogIn => '用它登录';
@@ -408,16 +444,51 @@ class BackupLocalizationsZh extends BackupLocalizations {
   String get backupKeyFileGood => '它是这个账号的密钥文件，打得开，也是对的。以后换手机或者重新登录时用它。';
 
   @override
-  String get backupImportedHistory => '更换密钥的记录补上了。';
-
-  @override
-  String get backupImportedHistoryOld => '这个文件里没有最后一次更换密钥的记录。请换一个那以后存的文件。';
-
-  @override
   String get backupStopped => '停下了。已经导入的会留着，再导入一次就接着补上缺的。';
 
   @override
-  String get backupAnotherFile => '换一个文件';
+  String get backupErrorImportFull =>
+      '这台手机的存储空间不够了。已经导入的会留着：腾出一些地方，再导入一次，就接着补上缺的。';
+
+  @override
+  String get backupFilesLeft => '消息都在这台手机上了';
+
+  @override
+  String backupFilesLeftIntro(String why) {
+    String _temp0 = intl.Intl.selectLogic(why, {
+      'noSpace': '：这台手机放不下',
+      'interrupted': '：连接断了',
+      'other': '',
+    });
+    return '图片、语音和文件还缺一些$_temp0。';
+  }
+
+  @override
+  String get backupFilesLeftMissing => '还缺';
+
+  @override
+  String backupFilesLeftSize(String size) {
+    return '大约 $size';
+  }
+
+  @override
+  String backupFilesLeftText(String why, String from) {
+    String _temp0 = intl.Intl.selectLogic(why, {
+      'noSpace': '腾出一些地方再试一次',
+      'other': '再试一次',
+    });
+    String _temp1 = intl.Intl.selectLogic(from, {
+      'file': '这个文件里，先不要删掉它',
+      'other': '旧手机上，先不要清空它',
+    });
+    return '$_temp0，只补还缺的。也可以就这样继续：缺的都还在$_temp1。';
+  }
+
+  @override
+  String get backupFilesLeftAgain => '再试一次';
+
+  @override
+  String get backupFilesLeftGo => '就这样继续';
 
   @override
   String backupArchiveFileName(String date) {
@@ -449,14 +520,31 @@ class BackupLocalizationsZh extends BackupLocalizations {
   String get backupOpenWelcome => '打开备份文件（不用登录）';
 
   @override
-  String get backupKeyFileHistory => '它是这个账号的密钥文件。导入它，就能补上更换密钥的记录。';
-
-  @override
   String get backupImportedPart => '文件坏了：坏掉的地方往后的都没有导入。';
 
   @override
-  String get backupUnknownDeleted => '这个账号已经注销了，聊天记录没有地方可以导入。';
+  String get backupUnknownDeleted => '服务器上没有这个账号了，聊天记录没有地方可以导入。';
 
   @override
   String get backupBringOver => '用备份文件，或者从服务器恢复';
+
+  @override
+  String get backupNotChecked => '还不知道能不能导入';
+
+  @override
+  String get backupNotCheckedText => '文件里的密钥是不是这个账号现在用的，要问过服务器才知道。';
+
+  @override
+  String backupContactsTitle(String time) {
+    return '$time 从 U社 导出的联系人和社群。\n在装了 U社 的手机上点开链接，就能重新找到他们。';
+  }
+
+  @override
+  String get backupContactsPeople => '联系人';
+
+  @override
+  String get backupContactsCommunities => '社群';
+
+  @override
+  String get backupContactsNobody => '你还没有联系人，也没有加入社群，没有可以写下来的。';
 }

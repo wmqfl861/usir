@@ -89,6 +89,9 @@ class CommonLocalizationsZh extends CommonLocalizations {
   String get commonErrorForbidden => '这个账号不能这样做。';
 
   @override
+  String get commonErrorSuspended => '服务器的运营者暂停了你的账号，现在不能这样做。';
+
+  @override
   String get commonErrorNotFound => '没有找到，可能已经被删除。';
 
   @override
@@ -105,6 +108,10 @@ class CommonLocalizationsZh extends CommonLocalizations {
 
   @override
   String get commonErrorTimeout => '等了太久没有结果。请再试一次。';
+
+  @override
+  String get commonErrorResting =>
+      '这台手机暂时不收发消息，所以现在做不了。要是聊天记录已经传到新手机，请去那边做；不然就过一会儿再试。';
 
   @override
   String commonErrorInternal(String code) {
@@ -137,6 +144,9 @@ class CommonLocalizationsZh extends CommonLocalizations {
       '存在这台手机里的一把密钥坏了，再试也读不出来。聊天记录可以用备份文件或恢复密钥找回。';
 
   @override
+  String get commonErrorOtherServer => '对方的服务器现在没有回应。请过一会儿再试，也看看账号 ID 有没有写错。';
+
+  @override
   String get commonNoBrowser => '手机上没有能打开网页的 App，请用别的设备打开这个地址';
 
   @override
@@ -147,4 +157,11 @@ class CommonLocalizationsZh extends CommonLocalizations {
 
   @override
   String get commonErrorFileNotWritten => '文件没有存成。再试一次，或者换个地方存。';
+
+  @override
+  String get commonOperatorWords => '运营者写给你的话';
+
+  @override
+  String get commonOperatorNeeds =>
+      '服务器的运营者用不着你的 12 个词、密钥文件、恢复密钥、恢复密码、登录保护口令和验证码。谁来要，都不要给。';
 }

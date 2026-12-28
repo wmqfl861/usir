@@ -10,14 +10,15 @@
 #   tools/check.sh --all           every pipeline
 #
 # The policy checks run first every time: OWNERS.yaml, the SPDX identifiers of
-# the changed files, the numbers of the decision records and the requirements
-# trace table. A check whose tools are
-# not installed is skipped with a note, and the summary lists what did not run;
-# CI runs everything. Left to CI because they download tools or take minutes:
+# the changed files, the numbers of the decision records, the links and tables of
+# the documents, the tests that they name and the requirements trace table. A
+# check whose tools are not installed is skipped with a note, and the summary
+# lists what did not run; CI runs everything. Left to CI because they download
+# tools or take minutes:
 # the Redocly and json-schema-ref-parser review and the TypeScript and Dart
 # compile of the contracts pipeline, the website's check in a browser (web), the
-# dev environment's smoke test (tools/dev/env.sh up && tools/dev/env.sh smoke) and
-# the core library's tests against it (integration).
+# dev environment's smoke test (tools/dev/env.sh up && tools/dev/env.sh smoke),
+# the core library's tests against it (integration) and its build for Android.
 #
 # Each check_<pipeline> function mirrors .github/workflows/<pipeline>.yml. Keep
 # them in step when a workflow changes; tools/tests/test_check_scripts.py checks
@@ -97,6 +98,8 @@ check_policy() {
     step "SPDX identifiers" python3 tools/ci/spdx.py "${files[@]}"
   fi
   step "decision records" python3 tools/ci/adr_numbers.py
+  step "links of the documents, and the tests that they name" python3 tools/ci/doc_links.py
+  step "tables of the documents" python3 tools/ci/doc_tables.py
   step "trace table" python3 tools/ci/trace_table.py validate
 }
 
@@ -176,6 +179,13 @@ check_core() {
   step "core clippy" bash -c \
     "cd core && cargo clippy --workspace --all-targets --all-features --locked -- -D warnings"
   step "core tests" bash -c "cd core && cargo test --workspace --locked"
+  step "core dependency rules" python3 tools/ci/core_deps.py
+  step "the licenses that the app shows" python3 app/licenses/notices.py --check
+  if have cargo-deny; then
+    step "core cargo-deny" bash -c "cd core && cargo deny --locked check"
+  else
+    skip "core cargo-deny" "cargo install cargo-deny --version 0.22.3 --locked"
+  fi
 }
 
 check_integration() {
@@ -226,7 +236,7 @@ check_bindings() {
 check_licenses() {
   flutter_ok licenses || return 0
   step "app Dart licenses" python3 tools/ci/app_licenses.py dart
-  step "app CocoaPods licenses" python3 tools/ci/app_licenses.py pods
+  step "app Swift licenses" python3 tools/ci/app_licenses.py swift
   skip "app Gradle licenses" "they need the Android SDK, CI runs them"
 }
 

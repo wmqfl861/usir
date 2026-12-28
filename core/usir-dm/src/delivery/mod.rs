@@ -32,6 +32,13 @@
 //!   no content, so that the transport settings do not keep it. The copies
 //!   on the server are deleted besides ([`Delivery::owed_redaction`]), but
 //!   the peer goes by the recall alone: a server could make up a deletion.
+//! - The files of a message go beside it, over the channel alone, when the
+//!   peer asks for them. A channel takes a message with files once both sides
+//!   said how large those may be ([`Delivery::set_file_limit`]). The peer has
+//!   the message at once and shows it, but confirms it only when it has the
+//!   files too, or does without them ([`Delivery::on_files`]). So the message
+//!   goes again on the next channel when this one breaks, and the peer goes
+//!   on with the files from where they were.
 //! - Receipts go back on the channel when it is open, otherwise as an
 //!   encrypted to-device message once the server may be used, otherwise with
 //!   the summary of the next channel. What came through the server gets its
@@ -53,14 +60,19 @@
 //!   numbers it never sent, means this phone lost its state: it starts an
 //!   epoch above. What the peer never confirmed gets new sequence numbers in
 //!   the new epoch and is sent once more, with the same IDs and clocks.
+//! - What the two wrote before the chat came to this phone is in the archive,
+//!   marked, as far as the server still has it and it opens. It counts for
+//!   nothing in the protocol: no receipt names it, and nothing of it is sent
+//!   ([`Delivery::on_past`]).
 
 mod backup;
 mod outgoing;
+mod past;
 mod seqs;
 mod timeline;
 mod wire;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -75,7 +87,7 @@ pub use wire::{IncomingMsg, IncomingRecall, ack_content, ack_from_content, is_co
 
 use crate::events::Note;
 use crate::frame::{Ack, Body, Summary};
-use outgoing::{Message, Numbers, Outgoing, Slot, What, note_copy};
+use outgoing::{Message, Numbers, Outgoing, Slot, What, largest_file, note_copy};
 use timeline::Ends;
 use wire::{MAX_JSON_INT, Numbered, check_content, check_reply_to, dm_fields, with_fields};
 
@@ -221,6 +233,8 @@ pub enum OutgoingState {
     /// It came with a backup file and waits for the user, who says whether it
     /// goes ([`Delivery::let_go`]).
     FromBackup,
+    /// On the open channel, and the peer does not have all of its files yet.
+    Transferring,
     /// On its way; not confirmed yet.
     Sent,
     /// The server dropped it before the peer fetched it ("not received by the
@@ -241,6 +255,8 @@ pub struct Unconfirmed {
     /// although this side keeps its messages off it
     /// ([`Delivery::set_exception`]).
     pub exception: Option<bool>,
+    /// How large its largest file is, in bytes, if it has any.
+    pub largest_file: Option<u64>,
 }
 
 /// A message on its way to the server.
@@ -296,6 +312,9 @@ pub enum Action {
     /// [`Delivery::receipt_sent`]. Until then [`Delivery::owed_receipt`]
     /// gives it as well.
     SendAck(Value),
+    /// The peer has everything of this message that has files. Nothing here
+    /// has to keep them for it any more.
+    FilesArrived(MessageId),
 }
 
 /// The outcome of one input.
@@ -335,6 +354,10 @@ struct State {
     peer_device: Option<DeviceId>,
     peer_epoch: Option<u64>,
     received: SeqSet,
+    /// The messages of that epoch that are here but for their files, and
+    /// their numbers, which are not in `received` yet.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    coming: BTreeMap<MessageId, u64>,
     /// The peer does not have the receipt for all of that yet.
     #[serde(default)]
     owes_receipt: bool,
@@ -372,6 +395,7 @@ impl State {
             peer_device: None,
             peer_epoch: None,
             received: SeqSet::default(),
+            coming: BTreeMap::new(),
             owes_receipt: false,
             server_brought: false,
             outgoing: Vec::new(),
@@ -391,6 +415,9 @@ struct Channel {
     /// The peer's summary arrived on it: a post that lands on the server
     /// after that is not in the summary.
     peer_summary: bool,
+    /// How large the files of a message on it may be; `None` before this
+    /// phone knows.
+    file_limit: Option<u64>,
 }
 
 /// The delivery state of one direct chat on this phone.
@@ -525,6 +552,16 @@ impl Delivery {
         self.channel.map(|c| c.path)
     }
 
+    /// How large files the open channel takes ([`Delivery::set_file_limit`]).
+    pub fn file_limit(&self) -> Option<u64> {
+        self.channel?.file_limit
+    }
+
+    /// The messages of the peer that are here but for their files.
+    pub fn coming(&self) -> impl Iterator<Item = &MessageId> {
+        self.state.coming.keys()
+    }
+
     /// What may go through the server ([`Delivery::set_server_use`]).
     pub fn server_use(&self) -> ServerUse {
         self.server
@@ -533,6 +570,12 @@ impl Delivery {
     /// The peer's current device ([`Delivery::set_peer_device`]).
     pub fn peer_device(&self) -> Option<&DeviceId> {
         self.state.peer_device.as_ref()
+    }
+
+    /// The first place that a message can have, right behind the note of the
+    /// request.
+    pub(crate) fn earliest(&self) -> Timestamp {
+        timestamp(self.state.earliest)
     }
 
     /// The message that the server is to take now and has not taken yet; the
@@ -676,13 +719,14 @@ impl Delivery {
     }
 
     /// Whether a message waits that only the peer can help on: the server
-    /// may not have it, or dropped it.
+    /// may not have it, or dropped it. With a channel the peer is there.
     pub fn waits_for_peer(&self) -> bool {
-        self.messages().any(|(entry, _)| match entry.slot {
+        let waits = |entry: &Outgoing| match entry.slot {
             Slot::NotReceived => true,
             Slot::Pending => !entry.is_for(self.server),
             Slot::Posting { .. } | Slot::OnChannel(_) | Slot::OnServer | Slot::FromBackup => false,
-        })
+        };
+        self.channel.is_none() && self.messages().any(|(entry, _)| waits(entry))
     }
 
     /// When [`Delivery::check_retention`] next finds something.
@@ -703,6 +747,7 @@ impl Delivery {
                 id: entry.id.clone(),
                 status: entry.status()?,
                 exception: message.exception,
+                largest_file: message.largest_file,
             })
         })
     }
@@ -783,14 +828,16 @@ impl Delivery {
         let clock = self.tick(now);
         let id = MessageId::generate(timestamp(clock), rng);
         let mut step = Step::default();
-        step.mutations.push(Mutation::InsertMessage(MessageRecord {
+        let record = MessageRecord {
             conversation: self.chat.conversation.clone(),
             id: id.clone(),
             sender: self.chat.me.clone(),
             timestamp: timestamp(clock),
             event_id: None,
             content: with_fields(content.clone(), dm_fields(&id, clock, reply_to.as_ref())),
-        }));
+        };
+        let largest_file = largest_file(&record.content);
+        step.mutations.push(Mutation::InsertMessage(record));
         self.touched.insert(id.clone());
         self.state.outgoing.push(Outgoing {
             id: id.clone(),
@@ -805,6 +852,7 @@ impl Delivery {
                 paths: BTreeSet::new(),
                 events: Vec::new(),
                 had_elsewhere: false,
+                largest_file,
             }),
         });
         self.flush(&mut step, false);
@@ -908,7 +956,8 @@ impl Delivery {
     }
 
     /// A channel to the peer is up, `path` direct or relayed: send the
-    /// summary, then what waits, including what the server dropped. Until the
+    /// summary, then what waits, including what the server dropped, but for
+    /// the messages with files ([`Delivery::set_file_limit`]). Until the
     /// user confirms the peer's new identity a channel does not count: set
     /// one up after that.
     pub fn channel_opened(&mut self, path: Path) -> Step {
@@ -923,11 +972,25 @@ impl Delivery {
             id: self.state.channels,
             path,
             peer_summary: false,
+            file_limit: None,
         });
         let mut step = Step::default();
         step.actions.push(Action::Hello(self.summary()));
         self.flush(&mut step, true);
         self.finish(&mut step);
+        step
+    }
+
+    /// The open channel takes messages whose files have at most `limit` bytes
+    /// each. Until this phone knows that, messages with files wait, and
+    /// larger ones wait for another channel. Does nothing without a channel.
+    pub fn set_file_limit(&mut self, limit: u64) -> Step {
+        let mut step = Step::default();
+        if let Some(channel) = &mut self.channel {
+            channel.file_limit = Some(limit);
+            self.flush(&mut step, true);
+            self.finish(&mut step);
+        }
         step
     }
 
@@ -1022,11 +1085,14 @@ impl Delivery {
     }
 
     /// The peer's phone told its settings, which shows that it is online. It
-    /// does so when its user stops blocking this account, and it took no
-    /// notice of what came through the server until then. The messages it
-    /// finds in the room, but the recalls that it has not confirmed go again.
+    /// does so when its user stops blocking this account, and when it is new
+    /// to the chat, and it took no notice of what came through the server
+    /// until then. The messages it finds in the room, but the recalls that it
+    /// has not confirmed go again, also when the server took one just now and
+    /// its answer is still to come.
     pub fn peer_told_settings(&mut self) -> Step {
-        let unanswered = |entry: &&mut Outgoing| entry.message().is_none() && entry.slot == Slot::OnServer;
+        let is_out = |slot| matches!(slot, Slot::OnServer | Slot::Posting { begun: true, .. });
+        let unanswered = |entry: &&mut Outgoing| entry.message().is_none() && is_out(entry.slot);
         for entry in self.state.outgoing.iter_mut().filter(unanswered) {
             entry.slot = Slot::NotReceived;
         }
@@ -1137,8 +1203,7 @@ impl Delivery {
             channel.peer_summary = true;
         }
         if summary.epoch <= MAX_JSON_INT && self.state.peer_epoch.is_none_or(|known| summary.epoch > known) {
-            self.state.peer_epoch = Some(summary.epoch);
-            self.state.received = SeqSet::default();
+            self.count_anew(Some(summary.epoch));
         }
         let epoch = self.state.epoch;
         let forgot = self.state.peer_acked > 0
@@ -1176,23 +1241,75 @@ impl Delivery {
     pub fn on_msg(&mut self, msg: IncomingMsg, path: Path, now: Timestamp) -> Step {
         let mut step = Step::default();
         let (current, place) = self.count(msg.device.as_ref(), msg.epoch, [msg.seq], msg.clock, now);
+        // It came before, without its files, maybe under another number.
+        let has_arrived = self.has_arrived(&msg.id);
+        self.take_in(msg, path, place, &mut step);
+        if current || has_arrived {
+            self.answer(path, &mut step);
+        }
+        self.finish(&mut step);
+        step
+    }
+
+    /// The same for a message whose files are not here yet: nothing is
+    /// confirmed until [`Delivery::on_files`], unless that was before.
+    pub fn on_msg_without_files(&mut self, msg: IncomingMsg, path: Path, now: Timestamp) -> Step {
+        let mut step = Step::default();
+        let (current, place) = self.count(msg.device.as_ref(), msg.epoch, [], msg.clock, now);
+        let (id, epoch, seq) = (msg.id.clone(), Some(msg.epoch), msg.seq);
+        self.take_in(msg, path, place, &mut step);
+        if current && self.state.peer_epoch == epoch {
+            if self.state.received.contains(seq) {
+                self.answer(path, &mut step);
+            } else {
+                self.state.coming.insert(id, seq);
+            }
+        }
+        self.finish(&mut step);
+        step
+    }
+
+    /// The files of a message are here, or this phone does without them. The
+    /// message is confirmed, unless it was, or the peer has sent it only in
+    /// an epoch that is over: then it comes again.
+    pub fn on_files(&mut self, id: &MessageId) -> Step {
+        let mut step = Step::default();
+        if self.has_arrived(id) {
+            self.push_ack(&mut step);
+            self.finish(&mut step);
+        }
+        step
+    }
+
+    /// Counts a message that was here but for its files; `false` when it was
+    /// not.
+    fn has_arrived(&mut self, id: &MessageId) -> bool {
+        let seq = self.state.coming.remove(id);
+        seq.is_some_and(|seq| self.state.received.insert(seq))
+    }
+
+    /// Has the archive keep a message of the peer that came on `path`, at
+    /// `place` in the timeline.
+    fn take_in(&self, msg: IncomingMsg, path: Path, place: Timestamp, step: &mut Step) {
+        let came_on = self.came_on(&msg.id, path);
+        step.mutations.push(Mutation::InsertMessage(self.record_of(msg, place)));
+        step.mutations.push(came_on);
+    }
+
+    /// The record of a message of the peer that came through the server or on
+    /// a channel, without what only this phone may note about it.
+    fn record_of(&self, msg: IncomingMsg, place: Timestamp) -> MessageRecord {
         let fields = dm_fields(&msg.id, msg.clock, msg.reply_to.as_ref());
         let mut message = MessageRecord {
             conversation: self.chat.conversation.clone(),
-            id: msg.id.clone(),
+            id: msg.id,
             sender: self.chat.peer.clone(),
             timestamp: place,
             event_id: msg.event_id,
             content: with_fields(msg.content, fields),
         };
         message.remove_marks();
-        step.mutations.push(Mutation::InsertMessage(message));
-        step.mutations.push(self.came_on(&msg.id, path));
-        if current {
-            self.answer(path, &mut step);
-        }
-        self.finish(&mut step);
-        step
+        message
     }
 
     /// The peer took a message back. `known` is what the archive has under
@@ -1213,6 +1330,8 @@ impl Delivery {
         }
         let seqs = std::iter::once(recall.seq).chain(recall.message_seq);
         let (current, place) = self.count(Some(&recall.device), recall.epoch, seqs, recall.clock, now);
+        // Its files are of no use to anybody any more.
+        self.state.coming.remove(&recall.id);
         if known.is_none_or(|message| message.recalled_by().is_none()) {
             let mut message = known.cloned().unwrap_or_else(|| MessageRecord {
                 conversation: self.chat.conversation.clone(),
@@ -1252,8 +1371,7 @@ impl Delivery {
         // comes again in the current one.
         if current && self.state.peer_epoch.is_none_or(|known| epoch >= known) {
             if self.state.peer_epoch != Some(epoch) {
-                self.state.peer_epoch = Some(epoch);
-                self.state.received = SeqSet::default();
+                self.count_anew(Some(epoch));
             }
             for seq in seqs {
                 self.state.received.insert(seq);
@@ -1262,19 +1380,36 @@ impl Delivery {
         (current, place)
     }
 
+    /// The peer numbers in `epoch` from now on; `None` when nobody knows yet
+    /// in which one.
+    fn count_anew(&mut self, epoch: Option<u64>) {
+        self.state.peer_epoch = epoch;
+        self.state.received = SeqSet::default();
+        self.state.coming.clear();
+    }
+
     /// Merges a clock that this phone hears at `now`, and gives its place in
     /// the timeline. One that is too far ahead counts as the time at which it
     /// is heard, behind everything before it. Nothing comes before the note
     /// that started the chat.
     fn place(&mut self, clock: u64, now: Timestamp) -> Timestamp {
-        let lead = u64::try_from(self.config.max_clock_lead.as_millis()).unwrap_or(u64::MAX);
-        let is_ahead = clock > millis(now).saturating_add(lead);
-        let heard = if is_ahead {
+        self.take_place(if self.is_ahead(clock, now) {
             millis(now).max(self.state.clock + 1)
         } else {
             clock
-        };
-        let place = heard.max(self.state.earliest);
+        })
+    }
+
+    /// Whether a clock is too far ahead of `time` to go by.
+    fn is_ahead(&self, clock: u64, time: Timestamp) -> bool {
+        let lead = u64::try_from(self.config.max_clock_lead.as_millis()).unwrap_or(u64::MAX);
+        clock > millis(time).saturating_add(lead)
+    }
+
+    /// Makes room for a message at `place`, or at the first one that there
+    /// is. What this phone sends comes behind it.
+    fn take_place(&mut self, place: u64) -> Timestamp {
+        let place = place.max(self.state.earliest);
         self.state.clock = self.state.clock.max(place);
         self.state.ends.make_room(place);
         timestamp(place)
@@ -1317,6 +1452,12 @@ impl Delivery {
         step
     }
 
+    /// Who the peer is, of a chat that had none until now: nobody has written
+    /// anything in it but this account.
+    pub fn set_peer(&mut self, peer: UserId) {
+        self.chat.peer = peer;
+    }
+
     /// The peer's current device. When it changes, a new epoch starts and the
     /// messages the peer never confirmed go again, to the new device; the
     /// open channel, to the old device, counts as closed. Call it on every
@@ -1329,8 +1470,7 @@ impl Delivery {
                 self.state.peer_device = Some(device);
                 self.drop_channel();
                 // The new device numbers its messages afresh.
-                self.state.peer_epoch = None;
-                self.state.received = SeqSet::default();
+                self.count_anew(None);
                 self.start_epoch(now, 0);
                 self.flush(&mut step, false);
             }
@@ -1399,18 +1539,21 @@ impl Delivery {
                 step.mutations
                     .push(self.set_status(&entry.id, Some(&OutgoingStatus { state, ..status })));
             }
+            if entry.has_files() {
+                step.actions.push(Action::FilesArrived(entry.id));
+            }
         }
     }
 
     /// Sends what waits on the best path there is. With `resume`, also what
     /// the server dropped: the peer is online.
     fn flush(&mut self, step: &mut Step, resume: bool) {
-        let (channel, server, hold) = (self.channel, self.server, self.state.hold);
+        let (open, server, hold) = (self.channel, self.server, self.state.hold);
         for entry in &mut self.state.outgoing {
             // A post that is not under way does not begin when there is a
             // better way, or when this one is closed.
             let idle = matches!(entry.slot, Slot::Posting { begun: false, .. });
-            if idle && (hold || channel.is_some() || !entry.is_for(server)) {
+            if idle && (hold || open.is_some() || !entry.is_for(server)) {
                 entry.slot = Slot::Pending;
                 self.touched.insert(entry.id.clone());
             }
@@ -1423,6 +1566,7 @@ impl Delivery {
         let mut recall_next = self.recalling().is_none();
         for place in 0..self.state.outgoing.len() {
             let entry = &mut self.state.outgoing[place];
+            let channel = open.filter(|channel| entry.goes_on(channel));
             if channel.is_none() && !entry.is_for(server) {
                 continue;
             }

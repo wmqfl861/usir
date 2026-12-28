@@ -170,7 +170,7 @@ class MockSettingsApi with MockOpaque implements SettingsApi {
 
   @override
   Future<void> setName({String? name}) async {
-    phone.requireSession();
+    phone.requireStanding();
     final plain = name?.trim();
     if (plain != null &&
         (plain.isEmpty || plain.runes.length > maxNameLength)) {
@@ -182,7 +182,7 @@ class MockSettingsApi with MockOpaque implements SettingsApi {
 
   @override
   Future<void> setAvatar({String? path}) async {
-    phone.requireSession();
+    phone.requireStanding();
     if (unsupportedPictures.contains(path)) {
       throw MockSettingsErrors.pictureUnsupported;
     }

@@ -56,6 +56,7 @@ CHECKED_FILES = [
     "identity/own-chain.json",
     "links/links.json",
     "migration/digits.json",
+    "migration/files.json",
     "migration/frames.json",
     "migration/hello.json",
     "oidc-nonce/reauth.json",
@@ -1728,15 +1729,16 @@ def _backup_object(content: bytes) -> dict | None:
     return value if isinstance(value, dict) and _within_limits(value) else None
 
 
+def _ordinary_object(text: bytes) -> dict | None:
+    try:
+        value = json.loads(text.decode("utf-8"), parse_constant=_refuse)
+    except (ValueError, RecursionError):
+        return None
+    return value if isinstance(value, dict) and _depth(value) < 128 else None
+
+
 def _backup_lines(content: bytes) -> list[dict | None]:
-    objects: list[dict | None] = []
-    for line in io.BytesIO(content):
-        try:
-            value = json.loads(line.removesuffix(b"\n").decode("utf-8"), parse_constant=_refuse)
-        except (ValueError, RecursionError):
-            value = None
-        objects.append(value if isinstance(value, dict) and _depth(value) < 128 else None)
-    return objects
+    return [_ordinary_object(line.removesuffix(b"\n")) for line in io.BytesIO(content)]
 
 
 def _backup_identity(item: dict | None, user_id: str) -> str:
@@ -1753,24 +1755,69 @@ def _backup_identity(item: dict | None, user_id: str) -> str:
     return keys if isinstance(keys, str) else "valid"
 
 
+def _backup_files(files: list[tuple[bytes, list[bytes]]]) -> tuple[list[dict], list[str], int]:
+    """From the descriptions with their pieces: the whole files, the roles of a later version,
+    and how many could not be read."""
+    whole, later, lost = [], set(), 0
+    for description, content in files:
+        said = _ordinary_object(description) or {}
+        role, size = said.get("role"), said.get("size")
+        if isinstance(role, str) and role not in ("picture", "document", "voice", "small"):
+            later.add(role)
+            continue
+        texts = {name: said.get(name) for name in ("conversation", "message", "event_id", "role", "unproven")}
+        may_be_missing = {"event_id", "unproven"}
+        if {name for name, text in texts.items() if not isinstance(text, str)} - may_be_missing:
+            lost += 1
+            continue
+        if not all(isinstance(texts[name], str | None) for name in may_be_missing):
+            lost += 1
+            continue
+        if type(size) is not int or not 0 <= size < 1 << 53:
+            lost += 1
+            continue
+        if texts["unproven"] not in (None, "doubt"):
+            texts["unproven"] = "old_backup"
+        needed = (size + (1 << 20) - 1) >> 20
+        in_place = [len(piece) == min(1 << 20, size - (at << 20)) for at, piece in enumerate(content[:needed])]
+        if len(in_place) == needed and all(in_place):
+            whole.append(texts | {"size": size, "sha256": hashlib.sha256(b"".join(content[:needed])).hexdigest()})
+            lost += len(content) > needed
+        else:
+            lost += 1
+    return whole, sorted(later), lost
+
+
 def _read_backup_items(items: list[tuple[str, bytes]]) -> dict | str:
-    stages = ["manifest.json", "identity.json", "secrets.json", "room-keys", "archive"]
+    stages = ["manifest.json", "identity.json", "secrets.json", "room-keys", "archive", "attachments"]
     got: dict[str, Any] = {"identity": None, "secrets": [], "room_keys": 0, "archive": {}}
     unknown: dict[str, list[str]] = {"items": [], "secrets": [], "archive": []}
     lost = {"room_keys": 0, "archive": 0}
     seen: list[str] = []
     talk = None
+    files: list[tuple[bytes, list[bytes]]] = []
+    # The names that may come next among the files.
+    next_names = {"attachments/000000001.json"}
     if not items or items[0][0] != "manifest.json":
         return "malformed"
     for name, content in items:
-        stage = re.sub(r"/[0-9]{6}\.jsonl$", "", name) if name.startswith(("room-keys/", "archive/")) else name
-        if stage not in stages or (stage == name) != name.endswith(".json"):
-            unknown["items"].append(name)
-            continue
+        file = re.fullmatch(r"attachments/([0-9]{9})(\.json|/[0-9]{6})", name)
+        if file:
+            stage = "attachments"
+        else:
+            stage = re.sub(r"/[0-9]{6}\.jsonl$", "", name) if name.startswith(("room-keys/", "archive/")) else name
+            if stage not in stages[:5] or (stage == name) != name.endswith(".json"):
+                unknown["items"].append(name)
+                continue
         earlier = seen.count(stage)
         if any(stages.index(other) > stages.index(stage) for other in seen):
             return "malformed"
-        if name != (stage if stage == name else f"{stage}/{earlier + 1:06}.jsonl") or (stage == name and earlier):
+        if file:
+            if name not in next_names:
+                return "malformed"
+            piece = 0 if file[2] == ".json" else int(file[2][1:])
+            next_names = {f"attachments/{file[1]}/{piece + 1:06}", f"attachments/{int(file[1]) + 1:09}.json"}
+        elif name != (stage if stage == name else f"{stage}/{earlier + 1:06}.jsonl") or (stage == name and earlier):
             return "malformed"
         if len(content) > 8 * 1024 * 1024:
             return "malformed"
@@ -1803,6 +1850,11 @@ def _read_backup_items(items: list[tuple[str, bytes]]) -> dict | str:
             lines = _backup_lines(content)
             lost["room_keys"] += lines.count(None)
             got["room_keys"] += len(lines) - lines.count(None)
+        elif file:
+            if file[2] == ".json":
+                files.append((content, []))
+            else:
+                files[-1][1].append(content)
         else:
             for line in _backup_lines(content):
                 kind, value = next(iter(line.items())) if line is not None and len(line) == 1 else ("", None)
@@ -1822,13 +1874,14 @@ def _read_backup_items(items: list[tuple[str, bytes]]) -> dict | str:
     regular_without_identity = got["user_id"].startswith("@u") and got["identity"] is None
     if "secrets.json" in seen and got["identity"] != "valid" and not regular_without_identity:
         got["secrets"], unknown["secrets"] = None, []
-    return {**got, "unknown": unknown, "unreadable": lost}
+    whole, roles, lost_files = _backup_files(files)
+    return {**got, "files": whole, "unknown": {**unknown, "files": roles}, "unreadable": {**lost, "files": lost_files}}
 
 
 def _expected_outcome(case: dict) -> dict | str:
     if case["result"] != "valid":
         return case["result"]
-    fields = ("user_id", "created_ts", "identity", "secrets", "room_keys", "archive", "unknown", "unreadable")
+    fields = ("user_id", "created_ts", "identity", "secrets", "room_keys", "archive", "files", "unknown", "unreadable")
     return {name: case[name] for name in fields}
 
 
@@ -2029,8 +2082,8 @@ def test_digits_agree_with_a_second_count() -> None:
 # The frames by their first byte: the name, and what the content has to be.
 _FRAME_OBJECTS = {
     4: ("start", ["about_bytes"], []),
-    6: ("end", ["left_out"], []),
-    8: ("done", ["conversations", "left_out", "messages", "room_keys", "unsent"], ["needs_update"]),
+    6: ("end", ["left_out", "skipped"], []),
+    8: ("done", ["conversations", "files", "left_out", "messages", "room_keys", "unsent"], ["needs_update"]),
 }
 
 
@@ -2055,6 +2108,8 @@ def _read_frame(sent: bytes) -> dict | None:
         case b"\x0a" if len(content) <= 64 and content.isascii():
             known = content in (b"cancelled", b"not_own", b"wrong_digits")
             return {"type": "stop", "reason": content.decode() if known else "failed"}
+        case b"\x0b" if content and not len(content) & 15:
+            return {"type": "have", "bytes": content}
         case b"\x04" | b"\x06" | b"\x08" if len(content) <= 4096:
             name, counts, flags = _FRAME_OBJECTS[kind[0]]
             try:
@@ -2085,9 +2140,24 @@ def test_frames_agree_with_a_second_reader() -> None:
         if sent[0] in _FRAME_OBJECTS:
             fields = {name: value for name, value in frame.items() if name != "type"}
             assert sent[1:].decode() == json.dumps(fields, separators=(",", ":"), sort_keys=True), case["id"]
-    assert len(names) == 10
+    assert len(names) == 11
     assert max(len(_bytes_of(case["sent"])) for case in data["frames"]) == 65_519
     for case in data["read"]:
         assert _read_frame(_bytes_of(case["sent"])) == _written_frame(case["frame"]), case["id"]
     for case in data["refused"]:
         assert _read_frame(_bytes_of(case["sent"])) is None, case["id"]
+
+
+def test_the_names_of_files_agree_with_a_second_count() -> None:
+    names = {}
+    for case in _load("migration/files.json")["cases"]:
+        message = case["event_id"] if case["kind"] == "channel" and case["event_id"] else case["message"]
+        fields = [case["conversation"], message, case["role"] == "small", case["unproven"]]
+        texts = [json.dumps(field, ensure_ascii=False) for field in fields]
+        text = '{{"conversation":{},"message":{},"small":{},"unproven":{}}}'.format(*texts)
+        assert case["name"] == hashlib.sha256(text.encode()).hexdigest()[:32], case["id"]
+        names[case["id"]] = case["name"]
+    # One name for what a message has only one of, on both phones, and else a name of its own.
+    assert names["direct"] == names["direct-voice"] == names["direct-document"] == names["direct-with-event"]
+    assert names["channel"] == names["channel-other-id"]
+    assert len(set(names.values())) == len(names) - 4

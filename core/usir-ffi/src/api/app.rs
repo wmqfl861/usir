@@ -3,6 +3,7 @@
 //! The entry object of C1. The app opens one [`UsirApp`] at start and gets
 //! every other interface object from it.
 
+use std::fmt;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -11,7 +12,7 @@ use usir_community::view::CommunityRef;
 use usir_core::login::ServiceAnswer;
 use usir_security::links::Site;
 use usir_security::links::entry::{Entry, LinkKind as Kind, Step};
-use usir_types::{RoomId, UsirError};
+use usir_types::{MediaUri, RoomId, UsirError};
 
 use crate::api::auth::AuthApi;
 use crate::api::backup::BackupApi;
@@ -20,12 +21,13 @@ use crate::api::communities::CommunitiesApi;
 use crate::api::diagnostics::DiagnosticsApi;
 use crate::api::directory::DirectoryApi;
 use crate::api::push::PushApi;
-use crate::api::reports::ReportsApi;
+use crate::api::reports::{ReportReason, ReportsApi};
 use crate::api::security::{ContactRef, SecurityApi};
 use crate::api::settings::SettingsApi;
 use crate::api::updates::{InstalledApp, UpdatesApi};
 use crate::core::Core;
 use crate::frb_generated::StreamSink;
+use crate::pictures::{Small, small};
 use crate::{contacts, session};
 
 /// How the app was built and how it runs.
@@ -79,7 +81,9 @@ pub enum SessionPhase {
     /// Logged in on this device, waiting for the takeover from the old one.
     TakeoverPending,
     /// The account is readable but cannot send, for example after it was
-    /// logged in on another device.
+    /// logged in on another device. Nothing else of the account works either,
+    /// unless the operator suspended it: then its login goes on
+    /// ([`SessionReason::AccountSuspended`]).
     ReadOnly,
     /// There is an account on this device, and its archive cannot be opened;
     /// [`SessionState::reason`] says why. Nothing else works. The app shows
@@ -108,21 +112,46 @@ pub enum SessionReason {
     /// The server does not know this phone any more. It does not say why:
     /// another phone took the account over, which is the usual reason, or
     /// somebody removed this phone, replaced the key on another one or
-    /// deleted the account. The app names all of these. The user can log in
-    /// again. [`SessionPhase::ReadOnly`].
+    /// deleted the account, or the operator of the server stopped it. The app
+    /// names all of these. The user can log in again.
+    /// [`SessionPhase::ReadOnly`].
     DeviceGone,
-    /// The account was deleted: on this phone, or the server said so when
-    /// the user logged in again. [`SessionPhase::ReadOnly`].
+    /// The server does not know this phone any more, and most likely because
+    /// its operator stopped the account for good: they had suspended it
+    /// ([`Self::AccountSuspended`]), and the time to appeal was over when the
+    /// phone heard of this. The app says so, as something that is likely:
+    /// the account may be on another phone after all, and logging in again
+    /// shows which it is. [`SessionPhase::ReadOnly`].
+    AccountStopped,
+    /// The server said, when the user logged in again, that the account is no
+    /// more. It does not say why: the user deleted it on another phone, or
+    /// the operator of the server stopped it. The app names both.
+    /// [`SessionPhase::ReadOnly`].
+    AccountGone,
+    /// The user deleted the account on this phone. [`SessionPhase::ReadOnly`].
     ///
     /// The app also gets this when the server's answer to
     /// `AuthApi::delete_account` got lost and the phone finds out later that
     /// it has worked. Then it can be [`SessionPhase::SignedOut`], too, when
     /// the user wanted no messages to stay here: until the next login.
     AccountDeleted,
-    /// The operator suspended the account: it still gets messages, and can
-    /// send nothing and join nothing. The app says how to appeal, for how
-    /// long that is possible, and not to delete the account meanwhile.
-    /// Logging in again does not help. [`SessionPhase::ReadOnly`].
+    /// The operator of the server suspended the account:
+    /// [`SessionState::suspension`]. It still gets messages, and can send
+    /// nothing and join nothing. The app says how to appeal, for how long that
+    /// is possible, and not to delete the account meanwhile. Logging in again
+    /// does not help. [`SessionPhase::ReadOnly`].
+    ///
+    /// Unlike with all others the login goes on: the phone stays in touch
+    /// with the server, and hears within a few minutes when the suspension is
+    /// over. The user can log out, move to another phone, export a backup,
+    /// see to the phones and to how they log in, replace the key of a key
+    /// identity, delete the account, leave communities and private chats,
+    /// block others, and take their messages back. Whatever reaches others
+    /// fails with `M_USER_SUSPENDED`, and what waited to be sent goes by
+    /// itself once the suspension is over. Setting up the encryption of a key
+    /// identity again (`SecurityApi::reset_identity`) would stop half-way,
+    /// because the server refuses its last step: the app does not offer that
+    /// meanwhile, and it fails as well.
     AccountSuspended,
     /// The takeover ended before it was completed, because the app was
     /// closed for too long, or the user stopped the login on the old phone or
@@ -143,6 +172,32 @@ pub enum SessionReason {
     /// A newer version of the app wrote the archive: the user updates it, and
     /// nothing is deleted. [`SessionPhase::ArchiveUnavailable`].
     ArchiveTooNew,
+}
+
+/// What the operator of the server says about an account that they suspended
+/// ([`SessionReason::AccountSuspended`]).
+#[derive(Clone, PartialEq, Eq)]
+pub struct AccountSuspension {
+    /// Since when, milliseconds since the Unix epoch.
+    pub since_ms: i64,
+    /// Until when the user can appeal, milliseconds since the Unix epoch.
+    /// Until then the operator cannot delete the account.
+    pub appeal_until_ms: i64,
+    /// Which rule the account broke, as the operator says; `None` when they
+    /// named none.
+    pub reason: Option<ReportReason>,
+    /// What the operator wrote to the user; `None` when they wrote nothing.
+    /// Plain text with line breaks, of at most 1000 characters. The app says
+    /// that these are the operator's words and not its own, and makes no
+    /// links of what is in there.
+    pub message: Option<String>,
+}
+
+// By hand, so that no log shows the message.
+impl fmt::Debug for AccountSuspension {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AccountSuspension").finish_non_exhaustive()
+    }
 }
 
 /// Another phone of the account.
@@ -166,8 +221,15 @@ pub struct SessionState {
     /// What the app explains to the user about [`Self::phase`]; `None` while
     /// there is nothing to explain.
     pub reason: Option<SessionReason>,
+    /// What the operator of the server says about the suspension: always with
+    /// [`SessionReason::AccountSuspended`], where they can still change their
+    /// words. With [`SessionReason::AccountStopped`], and as far as this phone
+    /// knew of a suspension with [`SessionReason::AccountGone`], what they had
+    /// said last. Never with anything else.
+    pub suspension: Option<AccountSuspension>,
     /// The phone that is taking the account over from this one right now,
-    /// only with [`SessionPhase::SignedIn`]. The app says on every page that
+    /// only while this one is logged in: with [`SessionPhase::SignedIn`], and
+    /// while the account is suspended. The app says on every page that
     /// another phone is logging in. If that is the user, they go on there
     /// and scan its QR code here; if not, they stop it here: with a login
     /// passphrase (`AuthApi::set_login_guard`), a new key
@@ -197,7 +259,8 @@ pub enum Connection {
 /// What a notice is about.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NoticeKind {
-    /// Someone asks to start a private chat.
+    /// Someone asks to start a private chat (`ChatState::Incoming`). The
+    /// notice goes when the user has answered or has blocked them.
     DmRequest,
     /// Someone asks to join a community the account manages.
     JoinRequest,
@@ -208,7 +271,10 @@ pub enum NoticeKind {
     /// (`SentReportState::Unanswered`). The notice goes with the report
     /// (`Community::dismiss_report`).
     ReportUnanswered,
-    /// The identity of a contact changed.
+    /// The identity of the peer of a private chat changed, and nothing is
+    /// sent there before the user has confirmed it
+    /// (`ChatAlert::IdentityChanged`). The other alerts of a chat give no
+    /// notice: the list of chats has them.
     IdentityChanged,
     /// An announcement of the server's operator.
     OperatorAnnouncement,
@@ -216,14 +282,16 @@ pub enum NoticeKind {
 
 /// Something that waits for the user. A community gives one notice of a
 /// kind, however many people or reports wait there: it stays until the last
-/// of them is dealt with.
+/// of them is dealt with. A private chat gives one at most. There are none
+/// while the account can only be read.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Notice {
     /// Opaque, stable identifier.
     pub id: String,
     /// What it is about.
     pub kind: NoticeKind,
-    /// The account, community or room it concerns; opaque.
+    /// The private chat (`ChatSummary::chat_id`), the community or the
+    /// announcement it concerns; opaque.
     pub subject_id: String,
     /// When the last thing arrived that it is about, milliseconds since the
     /// Unix epoch.
@@ -416,8 +484,8 @@ impl UsirApp {
         Ok(())
     }
 
-    /// The notices waiting for the user: the whole list first and on
-    /// every change.
+    /// The notices waiting for the user, the latest first: the whole list
+    /// first and on every change.
     pub fn notices(&self, sink: StreamSink<Vec<Notice>>) -> Result<(), UsirError> {
         self.core.subscribe_notices(sink);
         Ok(())
@@ -425,13 +493,19 @@ impl UsirApp {
 
     /// The picture behind `uri`, an `mxc://` URI such as
     /// `CommunitySummary::avatar` or `OwnProfile::avatar`: the bytes of an
-    /// image file, at least `size` pixels wide and high where the original
-    /// is. From this phone where it is here already, else from the account's
-    /// server. Fails with `USIR_CLIENT_NOT_FOUND` when there is none (any
-    /// more): the app shows what it shows without a picture.
+    /// image file that does not move, at least `size` pixels wide and high
+    /// where the original is, but no side longer than 512. From this phone
+    /// where it is here already, else from the account's server. While that
+    /// cannot be reached this waits. Fails with `USIR_CLIENT_NOT_FOUND` when
+    /// there is none (any more), or none that the app can show: it shows what
+    /// it shows without a picture. Fails with `USIR_CLIENT_CANCELLED` when it
+    /// has asked for many others since, and may ask again when it shows this
+    /// one again.
     pub async fn picture(&self, uri: String, size: u32) -> Result<Vec<u8>, UsirError> {
-        let _ = (uri, size);
-        Err(UsirError::unsupported("pictures are not supported yet"))
+        // What this phone keeps of each is enough for any size.
+        let _ = size;
+        let uri = MediaUri::parse(&uri).ok_or_else(|| UsirError::not_found("not the address of a picture"))?;
+        small(&self.core, Small::Avatar(uri)).await
     }
 
     /// Where a link or QR code points to; the single entry for both. The app
@@ -502,8 +576,12 @@ impl UsirApp {
                 let verify = |modules| contacts::verify_in_person(modules, contact, user_id, scanned);
                 online.with(verify).await
             }
-            // It needs the account, which is not wired in yet.
-            Step::Migrate(_) => Err(UsirError::unsupported("moving to a new phone is not implemented yet")),
+            Step::Migrate(code) => {
+                self.core.online.check_new_phone(&code).await?;
+                Ok(LinkTarget::Migration {
+                    device_id: code.device_id().to_owned(),
+                })
+            }
             Step::LoginCallback(callback) => Ok(match self.core.logins.service_answered(callback)? {
                 Some(ServiceAnswer { email }) => LinkTarget::LoginCallback { email },
                 None => LinkTarget::NotHere {
@@ -537,6 +615,13 @@ impl UsirApp {
     /// once. The other systems need no such call.
     pub async fn rest_in_background(&self) {
         self.core.online.rest_in_background().await;
+    }
+
+    /// The same as [`Self::rest_in_background`] without those seconds, for
+    /// when the system says that the app's time is nearly up and that one has
+    /// not answered yet. What is under way is cut short.
+    pub async fn rest_at_once(&self) {
+        self.core.online.rest_at_once().await;
     }
 
     /// The device's network changed.
@@ -614,6 +699,7 @@ impl UsirApp {
 
 #[cfg(test)]
 mod tests {
+    use usir_types::constants::WEBSITE_DOMAIN;
     use usir_types::server_api::LoginService as Service;
     use usir_types::{ErrorKind, LifecycleState, NetworkState};
 
@@ -663,7 +749,7 @@ mod tests {
         let page = prompt.url.as_deref().unwrap();
         let state = page.split("&state=").nth(1).unwrap();
         let token = world.server.sign_in(Service::Google, ALICE, &prompt.nonce);
-        format!("https://usir.example/oidc#state={state}&id_token={token}&authuser=0")
+        format!("https://{WEBSITE_DOMAIN}/oidc#state={state}&id_token={token}&authuser=0")
     }
 
     #[tokio::test]

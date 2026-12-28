@@ -38,6 +38,9 @@ class CommunitiesLocalizationsEn extends CommunitiesLocalizations {
   String get communitiesPending => 'Not joined yet';
 
   @override
+  String get communitiesEnded => 'No longer a member';
+
+  @override
   String get communitiesPast => 'Past communities';
 
   @override
@@ -272,8 +275,14 @@ class CommunitiesLocalizationsEn extends CommunitiesLocalizations {
   }
 
   @override
-  String get communitiesBlockedText =>
-      'Nobody in the community removed you. You can join again once the block is lifted.';
+  String communitiesBlockedText(String again) {
+    return 'Nobody in the community removed you. You can join again once the block is lifted. Tap “$again” to try.';
+  }
+
+  @override
+  String communitiesBlockedBefore(String server) {
+    return 'You are not a member any more because $server stopped dealing with your server. Whether that is still so shows only when you join.';
+  }
 
   @override
   String get communitiesKept =>
@@ -301,7 +310,7 @@ class CommunitiesLocalizationsEn extends CommunitiesLocalizations {
 
   @override
   String get communitiesAnswerSeen =>
-      'Your answer is not encrypted: those who review it can read it, and so can the servers that pass it on.';
+      'Your answer is not encrypted. Others in the community and the servers that pass it on may see it, too. It is deleted once the application is answered or withdrawn.';
 
   @override
   String get communitiesJoinSeen =>
@@ -309,7 +318,7 @@ class CommunitiesLocalizationsEn extends CommunitiesLocalizations {
 
   @override
   String get communitiesApplySeen =>
-      'Those who review it see your name and your account ID.';
+      'Those who review it see your name and your account ID, and others in the community can find them out.';
 
   @override
   String communitiesOwnNameless(String name) {
@@ -536,6 +545,30 @@ class CommunitiesLocalizationsEn extends CommunitiesLocalizations {
       'The service account that set up this community should never have a device of its own, but now there is one: somebody logged in with it, or the server made it up. The app gives it no keys, so it cannot read encrypted messages.';
 
   @override
+  String get communitiesOutsiders => 'Non-members in the channels';
+
+  @override
+  String communitiesOutsidersText(String listed) {
+    String _temp0 = intl.Intl.selectLogic(listed, {
+      'yes': 'ask the operator of the server',
+      'other':
+          'tell the owner or an admin, who can see which accounts they are',
+    });
+    return 'The list of members does not have them. The app gives them no keys, so they cannot read encrypted messages. The server may not have taken people out of the channels yet after they left, or it let these accounts in. If this stays, $_temp0.';
+  }
+
+  @override
+  String communitiesOutsidersMore(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'and $count more',
+      one: 'and 1 more',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get communitiesClosing => 'This community is being closed';
 
   @override
@@ -553,8 +586,51 @@ class CommunitiesLocalizationsEn extends CommunitiesLocalizations {
       'Nobody can write in it or change its settings now. What was written before can still be read.';
 
   @override
+  String get communitiesClosingWhy => 'Why, and how to appeal';
+
+  @override
   String get communitiesClosingOutside =>
       'Nobody can join it or apply to it now.';
+
+  @override
+  String get communitiesDeletionTitle => 'Why it was deleted';
+
+  @override
+  String get communitiesDeletionBy =>
+      'The operator of the server deleted what you sent';
+
+  @override
+  String communitiesDeletionGone(String time, String server) {
+    return 'The operator of $server deleted what you sent in this community on $time. It cannot be brought back.';
+  }
+
+  @override
+  String communitiesDeletionKept(String time, String server) {
+    return 'The operator of $server deleted from the server what you sent on $time. It cannot be brought back. Phones that already have it keep it.';
+  }
+
+  @override
+  String get communitiesDeletionAt => 'Deleted on';
+
+  @override
+  String communitiesDeletionUnknown(String server) {
+    return 'The reason is not known here. You can ask the operator of $server.';
+  }
+
+  @override
+  String get communitiesDeletionAppeal => 'You can appeal';
+
+  @override
+  String get communitiesDeletionAppealOfficial =>
+      'If you think this was a mistake, write to us. What is deleted cannot be brought back, but if your appeal succeeds, you can send it again. The address and what to write are on our website.';
+
+  @override
+  String communitiesDeletionAppealOwn(String server) {
+    return 'If you think this was a mistake, ask the operator of $server. We do not run that server. What is deleted cannot be brought back, but if they agree, you can send it again.';
+  }
+
+  @override
+  String get communitiesDeletionAppealHow => 'Reasons and how to appeal';
 
   @override
   String get communitiesServerDownText =>
@@ -657,6 +733,28 @@ class CommunitiesLocalizationsEn extends CommunitiesLocalizations {
   String get communitiesKeptOpen => 'See what is on this phone';
 
   @override
+  String get communitiesDelete => 'Delete from this phone';
+
+  @override
+  String communitiesDeleteTitle(String name) {
+    return 'Delete “$name” from this phone?';
+  }
+
+  @override
+  String get communitiesDeleteText =>
+      'The messages are deleted from this phone, and nobody can bring them back. The other members keep theirs.';
+
+  @override
+  String get communitiesDeleteRowText =>
+      'It goes off your list of communities. This phone has no messages of it.';
+
+  @override
+  String get communitiesDeleteNow => 'Delete';
+
+  @override
+  String get communitiesDeleted => 'Deleted';
+
+  @override
   String get communitiesKeptPanel =>
       'You are not in this community. Here is only what is still on this phone.';
 
@@ -687,8 +785,23 @@ class CommunitiesLocalizationsEn extends CommunitiesLocalizations {
       'The files below were here before this phone was, so the app cannot check who uploaded them.';
 
   @override
+  String get communitiesFilesHandedOverTo =>
+      'From here down, the app can check again who uploaded the files.';
+
+  @override
   String get communitiesFilesOldBackup =>
       'From a backup from before the keys changed: the app cannot check who uploaded it';
+
+  @override
+  String get communitiesFilesDeletedByOperator =>
+      'The operator of the server has deleted it from there';
+
+  @override
+  String get communitiesFilesDeletedOwn =>
+      'The operator of the server deleted a file of yours';
+
+  @override
+  String get communitiesFilesWhy => 'See why';
 
   @override
   String get communitiesFilesKeyMissing =>
@@ -992,6 +1105,10 @@ class CommunitiesLocalizationsEn extends CommunitiesLocalizations {
   @override
   String get communitiesErrorNotAllowed =>
       'You cannot do this now. You may no longer be in this community, or what you may do there has changed.';
+
+  @override
+  String get communitiesErrorMayBeSent =>
+      'The server did not answer last time, so the message may already be in the channel. If you send it again, others may see it twice.';
 
   @override
   String get communitiesLimitMembers =>

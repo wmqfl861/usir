@@ -3,12 +3,12 @@
 //! The old phone's side: it connects to the phone whose QR code it scanned,
 //! finds out whether that is the account's new phone, and sends everything.
 
+use std::collections::HashSet;
 use std::fmt;
 use std::pin::pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use async_trait::async_trait;
 use futures::FutureExt as _;
 use futures::future::{Either, select};
 use usir_types::transport::LocalConnector;
@@ -19,28 +19,15 @@ use super::frame::{Frame, MAX_DATA_BYTES, StopReason};
 use super::hello::{HANDSHAKE_BYTES, Role};
 use super::line::{Ended, Line};
 use super::{
-    ANSWER_LIMIT, Cancelled, HELLO_LIMIT, Migration, Page, Stage, State, digits, end, not_nearby, other_phone,
+    ANSWER_LIMIT, HELLO_LIMIT, Halt, MAX_FILES_THERE, Migration, Page, Rest, State, digits, end, not_nearby,
+    other_phone,
 };
 use crate::backup::body::BackupWriter;
 use crate::backup::export::Export;
+use crate::backup::files::{self, FileName};
 use crate::backup::import::Imported;
 use crate::links::MigrationCode;
 use crate::provider::DeviceIdentity;
-
-/// Everything else in the core library of the old phone.
-#[async_trait]
-pub trait Rest: Send + Sync {
-    /// Catches up with the server a last time, for ten seconds at most, and
-    /// then stops whatever changes the archive or sends messages: the sync
-    /// loop, the direct chats and everything that waits to be sent. The new
-    /// phone goes on with it. Fails only when it cannot stop. It may be given
-    /// up at any point, when the migration ends meanwhile.
-    async fn stop(&self) -> Result<()>;
-
-    /// Starts all of it again, after [`Self::stop`], also when that failed or
-    /// was given up: not everything went to the new phone.
-    async fn go_on(&self);
-}
 
 /// The old phone. The user has agreed to send everything to the phone whose
 /// QR code it scanned, and the server says that this is the phone that is
@@ -50,7 +37,10 @@ pub struct OldPhone {
     pub connector: Arc<dyn LocalConnector>,
     /// The provider of this device.
     pub identity: Arc<DeviceIdentity>,
-    /// Everything else.
+    /// Everything else. It goes on when not everything went to the new phone.
+    /// Otherwise it hears nothing more, and must not go on as long as the new
+    /// phone has the account, or is about to: this one would take in what that
+    /// one never gets.
     pub rest: Arc<dyn Rest>,
 }
 
@@ -75,22 +65,24 @@ impl OldPhone {
     /// digits three times, and with
     /// [`INTERRUPTED`](super::codes::INTERRUPTED) when it breaks off.
     pub fn send(self, code: MigrationCode) -> Migration {
-        Migration::start(|page, cancelled| async move { self.run(&code, &page, &cancelled).await })
+        Migration::start(Some(State::Connecting), self.rest.clone(), |page, halt| async move {
+            self.run(&code, &page, &halt).await
+        })
     }
 
-    async fn run(self, code: &MigrationCode, page: &Page, cancelled: &Cancelled) -> Result<Imported> {
+    async fn run(self, code: &MigrationCode, page: &Page, halt: &Halt) -> Result<Imported> {
         let (new_phone, invite) = code.to_invite();
         if new_phone.user_id != self.identity.this_device()?.user_id {
             return Err(other_phone());
         }
-        let dialed = cancelled.or(self.connector.dial(new_phone.clone(), &invite)).await;
+        let dialed = halt.or(self.connector.dial(new_phone.clone(), &invite)).await;
         let channel = dialed
             .map_err(|ended| ended.into_error(Role::Old))?
             .map_err(not_nearby)?;
         let line = Line::new(channel.transport, self.identity.clock().clone());
         let mut stopped = false;
         let giving = self.give(&line, &new_phone.device_id, &channel.handshake_hash, page, &mut stopped);
-        match cancelled.or(giving).await.flatten() {
+        match halt.or(giving).await.flatten() {
             Ok(imported) => {
                 // The new phone has said all: closing tells it that this one
                 // knows.
@@ -119,16 +111,10 @@ impl OldPhone {
         stopped: &mut bool,
     ) -> Result<Imported, Ended> {
         self.meet(line, new_phone, handshake, page).await?;
-        let Frame::Ready = line.receive().await? else {
-            return Err(Ended::Wrong("something else than that it is ready"));
-        };
-        // Nobody knows yet how much there is.
-        line.send(&Frame::Start { about_bytes: 0 }).await?;
-        page.show(State::Transferring {
-            done: 0,
-            total: None,
-            stage: Stage::Keys,
-        });
+        let there = files_there(line).await?;
+        let about_bytes = files::bytes_in_backup(self.identity.archive(), &there).await?;
+        line.send(&Frame::Start { about_bytes }).await?;
+        page.show(State::under_way(0, u64::MAX, u64::MAX, about_bytes));
         // Only now: what others send before the new phone has the keys goes
         // to this one alone.
         *stopped = true;
@@ -140,10 +126,10 @@ impl OldPhone {
             .await?;
         let room_keys = self.identity.export_room_keys().await?;
         let archive = self.identity.archive().clone();
-        let mut export = Export::new(BackupWriter::to_body(&front), Some(room_keys), archive);
+        let mut export = Export::new(BackupWriter::to_body(&front), Some(room_keys), archive).without(there);
         drop(front);
-        // Where the messages begin, once that is known.
-        let messages_from = AtomicU64::new(u64::MAX);
+        // Where the messages and the files begin, once that is known.
+        let (messages_from, files_from) = (AtomicU64::new(u64::MAX), AtomicU64::new(u64::MAX));
         let sending = async {
             let mut sent = 0;
             while let Some(bytes) = export.next().await? {
@@ -154,20 +140,24 @@ impl OldPhone {
                 if export.has_keys() {
                     messages_from.fetch_min(sent, Ordering::Relaxed);
                 }
+                if export.has_messages() && about_bytes > 0 {
+                    files_from.fetch_min(sent, Ordering::Relaxed);
+                }
             }
-            let left_out = export.exported().left_out;
-            line.send(&Frame::End { left_out }).await
+            let exported = export.exported();
+            line.send(&Frame::End {
+                left_out: exported.left_out - exported.cut_short,
+                skipped: exported.skipped,
+            })
+            .await
         };
         let listening = async {
             loop {
                 match line.receive().await? {
                     Frame::Taken(done) => {
-                        let messages = done > messages_from.load(Ordering::Relaxed);
-                        page.show(State::Transferring {
-                            done,
-                            total: None,
-                            stage: if messages { Stage::Messages } else { Stage::Keys },
-                        });
+                        let [messages_from, files_from] =
+                            [&messages_from, &files_from].map(|from| from.load(Ordering::Relaxed));
+                        page.show(State::under_way(done, messages_from, files_from, about_bytes));
                     }
                     Frame::Done(imported) => return Ok(imported),
                     _ => return Err(Ended::Wrong("something else than how much it has")),
@@ -209,6 +199,18 @@ impl OldPhone {
             digits: digits::digits(handshake, &nonce, &of_new),
         });
         Ok(())
+    }
+}
+
+/// Which files the new phone has already, as it says until it is ready.
+async fn files_there(line: &Line) -> Result<HashSet<FileName>, Ended> {
+    let mut there = HashSet::new();
+    loop {
+        match line.receive().await? {
+            Frame::Have(names) if there.len() + names.len() <= MAX_FILES_THERE => there.extend(names),
+            Frame::Ready => return Ok(there),
+            _ => return Err(Ended::Wrong("something else than what it has, and that it is ready")),
+        }
     }
 }
 
@@ -273,7 +275,11 @@ mod tests {
             let (line, there) = pair();
             let sending = async {
                 line.send(&Frame::Ready).await?;
-                line.send(&Frame::End { left_out: 0 }).await
+                line.send(&Frame::End {
+                    left_out: 0,
+                    skipped: 0,
+                })
+                .await
             };
             let mut both = pin!(answered(is_done(&line), sending));
             // The last frame has to wait for the one before it.

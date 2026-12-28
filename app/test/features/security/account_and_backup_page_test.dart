@@ -89,6 +89,19 @@ void main() {
     page: page,
   );
 
+  // The user has set up encryption anew, and was cut off.
+  pageGolden(
+    'account_and_backup_setting_up',
+    core: () => MockUsirApp(
+      phone: MockPhone.regular()
+        ..updateSecurity(
+          encryption: EncryptionState.settingUp,
+          alerts: const [SecurityAlert.recoveryMissing],
+        ),
+    ),
+    page: page,
+  );
+
   const alerts = [
     SecurityAlert.keyLeaked,
     SecurityAlert.oldKeyUsed,
@@ -119,6 +132,41 @@ void main() {
     phone.settle({...alerts});
     await settle(tester);
     expect(find.text('安全提醒'), findsNothing);
+  });
+
+  testWidgets('says that the encryption is not ready yet', (tester) async {
+    const atIt = '还在为这个账号准备加密';
+    const again = '重新设置加密还没有做完';
+    for (final (phone, alerts) in [
+      (MockPhone.regular(), const <SecurityAlert>[]),
+      (MockPhone.keyIdentity(), const <SecurityAlert>[]),
+      (MockPhone.regular(), const [SecurityAlert.recoveryMissing]),
+    ]) {
+      await showOn(tester, phone, page());
+      expect(find.text(atIt), findsNothing);
+      phone.updateSecurity(
+        encryption: EncryptionState.settingUp,
+        alerts: alerts,
+      );
+      await settle(tester);
+      expect(find.text(atIt), findsOneWidget);
+      expect(
+        find.textContaining(again),
+        alerts.isEmpty ? findsNothing : findsOneWidget,
+      );
+      phone.updateSecurity(encryption: EncryptionState.ready);
+      await settle(tester);
+      expect(find.text(atIt), findsNothing);
+    }
+
+    // While the key is replaced the row about that says it.
+    final phone = MockPhone.keyIdentity();
+    await showOn(tester, phone, page());
+    phone.updateSecurity(keyReplacement: KeyReplacement.underWay);
+    await settle(tester);
+    expect(phone.security.value.encryption, EncryptionState.settingUp);
+    expect(find.text(atIt), findsNothing);
+    expect(find.text('正在换'), findsOneWidget);
   });
 
   testWidgets('says what is set, and what is not', (tester) async {
@@ -256,6 +304,26 @@ void main() {
     expect(find.textContaining('还没有这个账号的加密密钥'), findsOneWidget);
     expect(_opens(tester, 'account.recovery'), isFalse);
     expect(_opens(tester, 'account.guard'), isTrue);
+  });
+
+  testWidgets('a suspended account has it all', (tester) async {
+    final phone = MockPhone.regular()..suspend(MockPhone.suspension());
+    await showOn(tester, phone, page());
+    expect(key('banner.readOnly'), findsOneWidget);
+    for (final row in ['account.guard', 'account.recovery', 'account.reset']) {
+      expect(_opens(tester, row), isTrue, reason: row);
+    }
+
+    final other = MockPhone.keyIdentity()..suspend(MockPhone.suspension());
+    await showOn(tester, other, page());
+    for (final row in [
+      'account.checkWords',
+      'account.checkFile',
+      'account.saveFile',
+      'account.replaceKey',
+    ]) {
+      expect(_opens(tester, row), isTrue, reason: row);
+    }
   });
 
   testWidgets('an account that can only be read has nothing to set', (

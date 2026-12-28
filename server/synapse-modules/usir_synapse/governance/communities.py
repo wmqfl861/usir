@@ -25,6 +25,12 @@ So their days count anew from the restore (``after-restore.sql`` of the deployme
 (``hooks.recover_community``): if the space says then that the closing was taken back, it
 was. If nobody else is in there, or nobody answers, it is up to the operators to do so again.
 
+Everybody in the community sees that it is being closed and until when, from the state of
+its space. Why is for its owner, who asks with ``GET
+/_usir/client/v1/communities/{space_id}/closure`` (client-governance.yaml): the operator can
+name the rule that was broken and write them a few words (``Told``). The note is for the
+operators alone.
+
 Which rooms are this server's communities comes from ``ctx.rooms`` (WP2's classifier
 answers for the spaces its reconciler keeps). A space this server knows that was created
 by an account of another server answers ``USIR_GOVERNANCE_NOT_LOCAL``: it can only be
@@ -40,7 +46,7 @@ import binascii
 import logging
 import re
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
 from synapse.module_api.errors import Codes, SynapseError
@@ -55,9 +61,10 @@ from usir_synapse.common.error_codes import (
 from usir_synapse.common.errors import UsirError
 from usir_synapse.common.rooms import RoomKind
 from usir_synapse.common.router import Access, Call, Group
-from usir_synapse.governance.admin import OWNER, actor, invalid, note_of
+from usir_synapse.governance.admin import OWNER, actor, invalid
 from usir_synapse.governance.guard import CREATE, server_of
 from usir_synapse.governance.texts import to_store
+from usir_synapse.governance.told import NOTHING, Told, note_and_told
 from usir_synapse.governance.turns import turn
 
 if TYPE_CHECKING:
@@ -68,7 +75,7 @@ if TYPE_CHECKING:
     from usir_synapse.common.rooms import RoomKinds
     from usir_synapse.common.router import Router
     from usir_synapse.common.tunables import Tunables
-    from usir_synapse.governance.actions import ActionLog
+    from usir_synapse.governance.actions import ActionLog, Entry
 
 logger = logging.getLogger(__name__)
 
@@ -78,7 +85,8 @@ SPACE_TYPE = "m.space"
 NAME = "m.room.name"
 #: ``name`` of a community in admin-governance.yaml.
 NAME_MAX = 64
-#: WP2's markers in a space, contracts/events/community/.
+#: What WP2 keeps in a space, contracts/events/community/: its settings, and two markers.
+SETTINGS = f"{NAMESPACE}.community"
 FROZEN = f"{NAMESPACE}.community.frozen"
 DISSOLVED = f"{NAMESPACE}.community.dissolved"
 
@@ -156,6 +164,7 @@ class Closure:
     note: str | None
     closed_ts: int
     dissolves_ts: int
+    told: Told = NOTHING
 
     def body(self) -> dict[str, Any]:
         body: dict[str, Any] = {
@@ -167,21 +176,47 @@ class Closure:
             value = getattr(self, key)
             if value is not None:
                 body[key] = value
+        if self.told != NOTHING:
+            body["told"] = self.told.body()
         return body
+
+    def for_owner(self) -> dict[str, Any]:
+        """``CommunityClosure`` of client-governance.yaml: what the owner may know."""
+        times = {"closed_ts": self.closed_ts, "dissolves_ts": self.dissolves_ts}
+        return times | self.told.body()
 
 
 class Closures:
     def __init__(self, db: DatabaseRunner) -> None:
         self._db = db
 
-    async def close(self, closure: Closure) -> tuple[Closure, bool]:
-        """What is on the list now, and whether that is new: a community that is being closed
-        already keeps its times and only gets the new note."""
-        return await self._db.run_db_interaction("usir_governance_close", _close_txn, closure)
+    async def close(
+        self, closure: Closure, *, along: DatabaseRunner | None = None
+    ) -> tuple[Closure, Closure | None]:
+        """What is on the list now, and what was: a community that is being closed already
+        keeps its times, and only what is written about it changes. ``along``: what logs the
+        change with it (``ActionLog.along``), as for ``write`` and ``reopen``."""
+        return await (along or self._db).run_db_interaction(
+            "usir_governance_close", _close_txn, closure
+        )
 
-    async def reopen(self, space_id: str, now: int) -> Closure | None:
+    async def write(
+        self, space_id: str, note: str | None, told: Told, *, along: DatabaseRunner | None = None
+    ) -> tuple[Closure, Closure] | None:
+        """How it is after and before only what is written about it has changed. None when it
+        is not being closed: this never closes anything."""
+        return await (along or self._db).run_db_interaction(
+            "usir_governance_closure_write", _write_txn, space_id, note, told
+        )
+
+    async def get(self, space_id: str) -> Closure | None:
+        return await self._db.run_db_interaction("usir_governance_closure_get", _get, space_id)
+
+    async def reopen(
+        self, space_id: str, now: int, *, along: DatabaseRunner | None = None
+    ) -> Closure | None:
         """None when it is not being closed, or its time has come."""
-        return await self._db.run_db_interaction(
+        return await (along or self._db).run_db_interaction(
             "usir_governance_reopen", _reopen_txn, space_id, now
         )
 
@@ -207,13 +242,14 @@ class Closures:
 
 
 _SELECT = (
-    "SELECT space_id, state, name, note, closed_ts, dissolves_ts FROM usir_governance_closures"
+    "SELECT space_id, state, name, note, closed_ts, dissolves_ts, told_reason, told_message"
+    " FROM usir_governance_closures"
 )
 
 
 def _row(values: Any) -> Closure:
-    space_id, state, name, note, closed_ts, dissolves_ts = values
-    return Closure(space_id, state, name, note, int(closed_ts), int(dissolves_ts))
+    space_id, state, name, note, closed_ts, dissolves_ts, *told = values
+    return Closure(space_id, state, name, note, int(closed_ts), int(dissolves_ts), Told(*told))
 
 
 def _get(txn: Any, space_id: str) -> Closure | None:
@@ -222,25 +258,69 @@ def _get(txn: Any, space_id: str) -> Closure | None:
     return None if values is None else _row(values)
 
 
-def _close_txn(txn: Any, new: Closure) -> tuple[Closure, bool]:
+def _close_txn(txn: Any, new: Closure) -> tuple[Closure, Closure | None]:
     # ON CONFLICT: as in ``servers``.
     txn.execute(
         "INSERT INTO usir_governance_closures"
-        " (space_id, state, name, note, closed_ts, dissolves_ts) VALUES (?, ?, ?, ?, ?, ?)"
+        " (space_id, state, name, note, closed_ts, dissolves_ts, told_reason, told_message)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
         " ON CONFLICT (space_id) DO UPDATE SET state = excluded.state, name = excluded.name,"
         " note = excluded.note, closed_ts = excluded.closed_ts,"
-        " dissolves_ts = excluded.dissolves_ts"
+        " dissolves_ts = excluded.dissolves_ts, told_reason = excluded.told_reason,"
+        " told_message = excluded.told_message"
         " WHERE usir_governance_closures.state = ?",
-        (new.space_id, new.state, new.name, new.note, new.closed_ts, new.dissolves_ts, REOPENING),
+        (
+            new.space_id,
+            new.state,
+            new.name,
+            new.note,
+            new.closed_ts,
+            new.dissolves_ts,
+            new.told.reason,
+            new.told.message,
+            REOPENING,
+        ),
     )
     if txn.rowcount == 1:
-        return new, True
+        return new, None
+    before = _get(txn, new.space_id)
+    assert before is not None  # noqa: S101 - it was in the way of the new one
+    return _write(txn, before, new.note, new.told), before
+
+
+def _write_txn(
+    txn: Any, space_id: str, note: str | None, told: Told
+) -> tuple[Closure, Closure] | None:
+    before = _get(txn, space_id)
+    if before is None or before.state != CLOSING:
+        return None
+    return _write(txn, before, note, told), before
+
+
+def _write(txn: Any, before: Closure, note: str | None, told: Told) -> Closure:
     txn.execute(
-        "UPDATE usir_governance_closures SET note = ? WHERE space_id = ?", (new.note, new.space_id)
+        "UPDATE usir_governance_closures SET note = ?, told_reason = ?, told_message = ?"
+        " WHERE space_id = ?",
+        (note, told.reason, told.message, before.space_id),
     )
-    row = _get(txn, new.space_id)
-    assert row is not None  # noqa: S101 - it was in the way of the new one
-    return row, False
+    return replace(before, note=note, told=told)
+
+
+def _what_changed(done: tuple[Closure, Closure | None] | None) -> list[Entry]:
+    """What the log gets of ``Closures.close`` and ``write``."""
+    if done is None:
+        return []
+    closure, before = done
+    space_id, note, told = closure.space_id, closure.note, closure.told
+    entries: list[Entry] = []
+    if before is None:
+        entries.append(("community.close", space_id, note))
+        before = replace(closure, told=NOTHING)
+    if note != before.note:
+        entries.append(("community.note", space_id, note))
+    if told != before.told:
+        entries.append(("community.tell", space_id, told.for_the_log()))
+    return entries
 
 
 def _reopen_txn(txn: Any, space_id: str, now: int) -> Closure | None:
@@ -308,10 +388,12 @@ class CommunitiesAdmin:
         closure = "/communities/{space_id}/closure"
         for method, path, handler in (
             ("POST", closure, self.close),
+            ("PUT", closure, self.write),
             ("DELETE", closure, self.reopen),
             ("GET", "/closing_communities", self.list),
         ):
             router.add(Group.ADMIN, method, path, handler, access=Access.ADMIN, owner=OWNER)
+        router.add(Group.CLIENT, "GET", closure, self.for_owner, access=Access.USER, owner=OWNER)
 
     @staticmethod
     def _space_id(call: Call) -> str:
@@ -323,34 +405,62 @@ class CommunitiesAdmin:
     async def close(self, call: Call) -> tuple[int, dict[str, Any]]:
         who = actor(call)
         space_id = self._space_id(call)
-        note = note_of(call)
+        note, told = note_and_told(call)
         kind = await self._rooms.classify(space_id)
         if kind.kind is not RoomKind.SPACE:
             if await self._space_of_another_server(space_id):
                 raise UsirError(USIR_GOVERNANCE_NOT_LOCAL)
             raise UsirError(USIR_COMMUNITY_NOT_FOUND)
-        name = (await self._api.get_room_state(space_id, [(NAME, "")])).get((NAME, ""))
+        state = await self._api.get_room_state(space_id, [(NAME, ""), (DISSOLVED, "")])
+        if (DISSOLVED, "") in state:
+            raise UsirError(USIR_COMMUNITY_DISSOLVED, "the community is dissolved")
         async with turn(self._lock):
             now = self._clock_ms()
             days = int(self._tunables.get(CLOSURE_DAYS))
-            closure, new = await self.closures.close(
-                Closure(space_id, CLOSING, name_of(name), note, now, now + days * DAY_MS)
+            name = name_of(state.get((NAME, "")))
+            closure, _before = await self.closures.close(
+                Closure(space_id, CLOSING, name, note, now, now + days * DAY_MS, told),
+                along=self._log.along(who, _what_changed),
             )
             if not await self._see_to(closure):
                 raise UsirError(USIR_COMMUNITY_DISSOLVED, "the community is dissolved")
-        await self._log.record(who, "community.close" if new else "community.note", space_id, note)
         return 200, {"v": 1, "community": closure.body()}
+
+    async def write(self, call: Call) -> tuple[int, dict[str, Any]]:
+        """``updateCommunityClosure``."""
+        who = actor(call)
+        space_id = self._space_id(call)
+        written = await self.closures.write(
+            space_id, *note_and_told(call), along=self._log.along(who, _what_changed)
+        )
+        if written is None:
+            raise SynapseError(404, "not being closed", Codes.NOT_FOUND)
+        closure, _before = written
+        return 200, {"v": 1, "community": closure.body()}
+
+    async def for_owner(self, call: Call) -> tuple[int, dict[str, Any]]:
+        """``getCommunityClosure`` of client-governance.yaml."""
+        space_id = self._space_id(call)
+        closure = await self.closures.get(space_id)
+        if closure is not None and closure.state != REOPENING:
+            state = await self._api.get_room_state(space_id, [(SETTINGS, "")])
+            content = getattr(state.get((SETTINGS, "")), "content", {})
+            if content.get("owner") == call.user_id:
+                return 200, {"v": 1, "closure": closure.for_owner()}
+        # One answer for all: it does not say whether the operators are closing it.
+        raise SynapseError(404, "no community of yours that is being closed", Codes.NOT_FOUND)
 
     async def reopen(self, call: Call) -> tuple[int, dict[str, Any]]:
         who = actor(call)
         space_id = self._space_id(call)
+        entry = ("community.reopen", space_id, None)
+        log = self._log.along(who, lambda closure: [] if closure is None else [entry])
         async with turn(self._lock):
-            closure = await self.closures.reopen(space_id, self._clock_ms())
+            closure = await self.closures.reopen(space_id, self._clock_ms(), along=log)
             if closure is None:
                 raise SynapseError(404, "not being closed", Codes.NOT_FOUND)
             if not await self._see_to(closure):
                 raise UsirError(USIR_COMMUNITY_DISSOLVED, "the community is dissolved")
-        await self._log.record(who, "community.reopen", space_id, None)
         return 200, {"v": 1}
 
     async def list(self, call: Call) -> tuple[int, dict[str, Any]]:

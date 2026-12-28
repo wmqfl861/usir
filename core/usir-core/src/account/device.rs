@@ -8,8 +8,8 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use usir_security::b64;
+use usir_store::ArchiveConfig;
 use usir_types::matrix::{Device, Session};
-use usir_types::secret_store::codes::LOST;
 use usir_types::server_api::ServerAddress;
 use usir_types::{Result, Rng, SecretBytes, SecretStore, UsirError};
 use zeroize::Zeroizing;
@@ -39,9 +39,10 @@ impl Secret {
     }
 
     /// The secret of the device of `entry` in `stores`, as `secrets` has it.
-    /// `None` when it is missing or damaged, or nobody will ever read it
-    /// again. Fails when it only cannot be read right now, such as before the
-    /// user has unlocked the phone after a restart.
+    /// `None` when it is missing or damaged, or cannot be read and nobody
+    /// says that this will pass: then the user can log in again, and has the
+    /// messages meanwhile. Fails when it only cannot be read right now, such
+    /// as before the user has unlocked the phone after a restart.
     async fn kept(
         secrets: &dyn SecretStore,
         stores: &Place,
@@ -49,8 +50,8 @@ impl Secret {
     ) -> Result<Option<(StoreKey, Session)>> {
         match secrets.get(&stores.secret()).await {
             Ok(secret) => Ok(secret.and_then(|secret| Self::read(&secret, entry))),
-            Err(e) if e.code == LOST => Ok(None),
-            Err(e) => Err(e),
+            Err(e) if e.is_retryable() => Err(e),
+            Err(_) => Ok(None),
         }
     }
 }
@@ -65,6 +66,9 @@ pub struct KeptLogin {
     pub store_dir: PathBuf,
     /// What they are encrypted with.
     pub store_key: Zeroizing<[u8; 32]>,
+    /// Where the account's messages are, for whoever looks something up
+    /// there ([`SqlArchive::open_to_read`](usir_store::SqlArchive::open_to_read)).
+    pub archive: ArchiveConfig,
 }
 
 /// Reads what this phone is logged in with, for whoever looks at a message
@@ -92,6 +96,7 @@ pub async fn kept_login(data_dir: &Path, secrets: &Arc<dyn SecretStore>) -> Resu
         session,
         store_dir: places.dir(&stores),
         store_key,
+        archive: places.archive(&Place::new(Kind::Archive, &entry.archive)),
     }))
 }
 

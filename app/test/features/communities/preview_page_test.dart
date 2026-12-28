@@ -360,6 +360,34 @@ void main() {
     }
   });
 
+  testWidgets('says what only joining shows after a block', (tester) async {
+    Future<void> show(CommunityState state) async {
+      final communities = TestCommunities(
+        views: [communityIn(state)],
+        preview: previewOf(),
+      );
+      await pumpPage(tester, signedIn(communities), page);
+      expect(communities.previewsAsked, 1);
+    }
+
+    await show(const CommunityState.blocked(block: CommunityBlock.serverThere));
+    expect(
+      find.text('你不在里面了，是因为 other.test 不再和你的服务器来往。现在怎么样，要加入时才知道。'),
+      findsOneWidget,
+    );
+    expect(canTap(tester, key('preview.enter')), isTrue);
+
+    // The user's own server says so before it shows the community.
+    await show(const CommunityState.blocked(block: CommunityBlock.serverHere));
+    expect(find.text('你的服务器不和社群所在的服务器来往，所以看不到，也加入不了。'), findsOneWidget);
+    expect(key('preview.blocked'), findsNothing);
+    expect(key('preview.enter'), findsNothing);
+
+    await show(const CommunityState.left());
+    expect(key('preview.blocked'), findsNothing);
+    expect(canTap(tester, key('preview.enter')), isTrue);
+  });
+
   testWidgets('joins nothing while the account can only be read', (
     tester,
   ) async {

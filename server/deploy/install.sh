@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 #
 # One-click install of a U社 server on a fresh Debian 12/13 or Ubuntu
-# 22.04/24.04 machine, and its upgrade: `usir-admin upgrade` runs the copy of it
+# 22.04/24.04/26.04 machine, and its upgrade: `usir-admin upgrade` runs the copy of it
 # that the installation keeps, <home>/bin/upgrade (with no options it keeps
 # those of the last run). When the version changes it first makes a backup
 # (backup.sh) into <home>/backups/before-upgrade. With --restore it puts a
@@ -85,20 +85,34 @@ usage() {
   --smtp-password-file F  存着 SMTP 密码的文件。密码不要写在命令行上
   --mail-from ADDR        发件人，比如 "U社 <codes@example.org>"
   --no-smtp               去掉以前设置的邮件服务器
-  --operator-email EMAIL  缺安全更新、有新的举报时，服务器给这个地址发邮件，举报的信每天最多一封，只写有几条。
+  --operator-email EMAIL  缺安全更新、有新的举报时，服务器给这个地址发邮件，举报的信只写有几条，每天最多一封，
+                          “伤害未成年人”的不等到第二天。磁盘快满、几天没有备份、证书没有续上，
+                          或者短信验证码发不出去时也发。装完先寄一封试试，结尾写明怎样了。
                           要有 --smtp-host；给空的值（""）就去掉
+  --backup-daily HH:MM    每天这个钟点自动备份一次，写到 <安装目录>/backups，比如 03:30，按这台机器的时区。
+                          给空的值（""）就关掉，默认关
+  --backup-keep N         自动备份留最新的几个，默认 7
+  --backup-copy-url URL   写到 <安装目录>/backups 的备份做好以后，再存一份到这个云存储的桶：桶在 S3 接口上的地址，
+                          比如 https://my-backups.s3.eu-central-1.amazonaws.com（README.md 的“存到云存储”）。
+                          给空的值（""）就不存了。下面两个要一起给
+  --backup-copy-key-id ID 云存储给的密钥的 ID，也叫 Access Key ID
+  --backup-copy-secret-file F  存着这把密钥（Secret Access Key）的文件。密钥不要写在命令行上
+  --backup-copy-keep N    那里留最新的几个，默认和本机一样
+  --backup-copy-region R  那里的区域。多半写在地址里，自检说不对时才要给
   --update-check yes|no   每天从 GitHub 读一次最新版本的编号，有新版本就在自检和网页后台里提示，默认 yes。
                           不发送这台服务器的任何信息，也不自动升级
   --delayed-events DUR    打开 Synapse 的定时发送（MSC4140），最长 DUR，比如 2d（数字后面可带 s/m/h/d/w/y）。
                           只给跑“推送到达”测量的测试服务器用，正式服务器不用；给空的值（""）就关掉，默认关
-  --directory-url URL     社群目录的地址。给了才能在 App 里搜索社群、把社群上架
+  --directory-url URL     社群目录的地址。没有目录，就不能在 App 里搜索社群、把社群上架。默认用 U社 官方的，
+                          它随 U社 正式上线，在那以前默认没有；给空的值（""）就不用目录
   --admin-from LIST       网页后台只让这些地址打开，别的地址看不到它：IP 地址或者网段，用逗号分开，比如
                           203.0.113.7,2001:db8:1::/48。默认不限制；给空的值（""）就去掉
   --from DIR|URL          从本机目录或网址取签名的清单和代码包，而不是 GitHub；签名照样核对。连不上
                           GitHub 的机器，在别处下载好拷过去就能装
   --ref REF               装没有签名的某一版：分支、标签或提交，会警告，只给开发和测试用。这两个选项
                           在仓库里运行时不能用，那时装的就是仓库里的源码
-  --no-backup             升级时不先备份。默认版本变了就先备份到 <安装目录>/backups/before-upgrade，留最新的 2 个
+  --no-backup             升级时不先备份。默认版本变了就先备份到 <安装目录>/backups/before-upgrade，
+                          留最新的 2 个，满 29 天的由以后的备份删掉
   --restore FILE          从 backup 做的备份恢复服务器：在一台新机器上，或者一个空的 --home 里
   --backup-key KEYFILE    --restore 用的密钥，就是原来那台服务器的 secrets/backup_key
   --logout-all            和 --restore 一起用：恢复后所有设备都要重新登录。备份之后有设备因为丢了、被盗而
@@ -110,13 +124,15 @@ usage() {
 
 官方服务器，以及自己构建 App 的人用的（README.md 的“官方服务器”）：
 
-  --google-client-ids IDS App 和官网在 Google 的客户端 ID，用逗号分开。给了就开放用 Google 账号注册
-  --apple-client-ids IDS  App 的 bundle ID 和官网的 Services ID，用逗号分开。给了就开放用 Apple 账号注册
+  --google-client-ids IDS App 和官网在 Google 的客户端 ID，用逗号分开。给了就开放用 Google 账号注册。写 app 就是
+                          官方的 App 里写好的那一个：用户用它的自建服务器，不用自己去 Google 登记
+  --apple-client-ids IDS  App 的 bundle ID 和官网的 Services ID，用逗号分开。给了就开放用 Apple 账号注册。写 app
+                          也一样
   --sms-url URL           发短信验证码用的短信网关的地址。给了就开放手机号注册
   --sms-token-file F      存着短信网关令牌的文件。令牌不要写在命令行上
   --sms-signature NAME    短信开头【】里的签名，默认 U社
   --directory-domain NAME 社群目录的域名，比如 directory.example.org，也要解析到这台服务器。给了就在这台服务器
-                          上装目录，由它的后台管理，不用再给 --directory-url。别的服务器用 --directory-url 连它
+                          上装目录，由它的后台管理，不用再给 --directory-url
   --directory-admin yes|no  目录不在这台服务器上时，这里的后台也管理 --directory-url 的目录，默认 no
   --site-domain NAME      官网的域名，比如 www.example.org，也要解析到这台服务器；和服务器名同一个也行。
                           给了就在这台服务器上装官网
@@ -434,6 +450,7 @@ NO_SMTP=0
 NO_BACKUP=0
 SMTP_PASSWORD_FILE=""
 SMS_TOKEN_FILE=""
+BACKUP_COPY_SECRET_FILE=""
 RESTORE_FILE=""
 BACKUP_KEY=""
 LOGOUT_ALL=0
@@ -449,7 +466,9 @@ parse_args() {
         --site-domain | --site-google-client-id | --site-apple-client-id | \
         --push-domain | --push-app-id | --push-apns-key-file | \
         --push-apns-key-id | --push-apns-team-id | --push-endpoints | --push-contact | \
-        --operator-email | --update-check | --delayed-events | --admin-from)
+        --operator-email | --update-check | --delayed-events | --admin-from | \
+        --backup-daily | --backup-keep | --backup-copy-url | --backup-copy-key-id | \
+        --backup-copy-keep | --backup-copy-region)
         [ $# -ge 2 ] || die "$1 后面要跟一个值" 2
         ARG[$1]=$2
         shift 2
@@ -467,6 +486,11 @@ parse_args() {
       --sms-token-file)
         [ $# -ge 2 ] || die "$1 后面要跟一个值" 2
         SMS_TOKEN_FILE=$2
+        shift 2
+        ;;
+      --backup-copy-secret-file)
+        [ $# -ge 2 ] || die "$1 后面要跟一个值" 2
+        BACKUP_COPY_SECRET_FILE=$2
         shift 2
         ;;
       --ref | --from)
@@ -589,6 +613,16 @@ domain_name() {
 # single quotes and into YAML between double quotes.
 plain() { [[ $1 != *[\'\"\\]* && $1 != *$'\n'* ]]; }
 
+# The usual port for mail that is encrypted in this way. There is none for "none", which is
+# for the dev environment's Mailpit: mail is sent encrypted only (threat model wp1-login).
+mail_port() {
+  case $1 in
+    starttls) echo 587 ;;
+    tls) echo 465 ;;
+    *) return 1 ;;
+  esac
+}
+
 load_settings() {
   [[ $HOME_DIR =~ ^/[A-Za-z0-9._/-]+$ ]] || die "--home 要写成绝对路径，只用字母、数字和 ._/-" 2
   local stored_domain
@@ -617,15 +651,16 @@ load_settings() {
     SMTP_SECURITY=$(pick --smtp-security USIR_SMTP_SECURITY starttls)
     SMTP_USER=$(pick --smtp-user USIR_SMTP_USER)
     MAIL_FROM=$(pick --mail-from USIR_MAIL_FROM)
-    local default_port
-    # Mail is sent encrypted only (threat model wp1-login): "none" is for the
-    # dev environment's Mailpit.
-    case $SMTP_SECURITY in
-      starttls) default_port=587 ;;
-      tls) default_port=465 ;;
-      *) die "--smtp-security 只能是 starttls 或 tls：验证码不能不加密地发出去" 2 ;;
-    esac
-    SMTP_PORT=$(pick --smtp-port USIR_SMTP_PORT "$default_port")
+    local usual_port
+    usual_port=$(mail_port "$SMTP_SECURITY") ||
+      die "--smtp-security 只能是 starttls 或 tls：验证码不能不加密地发出去" 2
+    SMTP_PORT=$(pick --smtp-port USIR_SMTP_PORT "$usual_port")
+    # Another way to encrypt than last time, and no word about the port: the usual one of
+    # the old way goes with it. One that the operator chose stays.
+    if [ -z "${ARG[--smtp-port]+set}" ] &&
+      [ "$SMTP_PORT" = "$(mail_port "$(stored USIR_SMTP_SECURITY)")" ]; then
+      SMTP_PORT=$usual_port
+    fi
   fi
   if [ -n "$SMTP_HOST" ]; then
     [[ $SMTP_HOST =~ ^[A-Za-z0-9.-]+$ ]] || die "--smtp-host 要是一个主机名：$SMTP_HOST" 2
@@ -647,6 +682,8 @@ load_settings() {
     die "读不到 --smtp-password-file：$SMTP_PASSWORD_FILE" 2
   fi
   load_update_settings
+  load_backup_settings
+  load_backup_copy_settings
   load_admin_from
   load_official_settings
   load_push_settings
@@ -655,6 +692,59 @@ load_settings() {
 }
 
 email_address() { [[ $1 =~ ^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,253}$ ]]; }
+
+# When this machine makes a backup every day, and how many of those stay (schedule_backup).
+load_backup_settings() {
+  BACKUP_DAILY=$(pick --backup-daily USIR_BACKUP_DAILY)
+  BACKUP_KEEP=$(pick --backup-keep USIR_BACKUP_KEEP)
+  if [ -z "$BACKUP_DAILY" ]; then
+    [ -z "${ARG[--backup-keep]:-}" ] || die "--backup-keep 要和 --backup-daily 一起给" 2
+    BACKUP_KEEP=""
+    return 0
+  fi
+  [[ $BACKUP_DAILY =~ ^([01][0-9]|2[0-3]):[0-5][0-9]$ ]] ||
+    die "--backup-daily 要是一天里的钟点，比如 03:30：$BACKUP_DAILY" 2
+  BACKUP_KEEP=${BACKUP_KEEP:-7}
+  [[ $BACKUP_KEEP =~ ^[1-9][0-9]{0,3}$ ]] || die "--backup-keep 要是 1 到 9999 之间的整数：$BACKUP_KEEP" 2
+}
+
+# The bucket in cloud storage where bin/backup stores each backup once more (copy_backup.py).
+# A number that was not given is not written down: it follows --backup-keep then. The key
+# itself is never sent there, so it stays when only the address changes.
+load_backup_copy_settings() {
+  local option given=$BACKUP_COPY_SECRET_FILE
+  BACKUP_COPY_URL=$(pick --backup-copy-url USIR_BACKUP_COPY_URL)
+  BACKUP_COPY_URL=${BACKUP_COPY_URL%/}
+  if [ -z "$BACKUP_COPY_URL" ]; then
+    for option in key-id keep region; do given+=${ARG[--backup-copy-$option]:-}; done
+    [ -z "$given" ] || die "云存储的其他选项要和 --backup-copy-url 一起给" 2
+    BACKUP_COPY_KEY_ID="" BACKUP_COPY_KEEP="" BACKUP_COPY_REGION=""
+    return 0
+  fi
+  https_url "$BACKUP_COPY_URL" && [[ $BACKUP_COPY_URL =~ ^https://[^/]+(/[^/]+)?$ ]] ||
+    die "--backup-copy-url 要是 https 的网址，里面有桶的名字，不带参数，比如 https://my-backups.s3.eu-central-1.amazonaws.com，或者 https://s3.example.org/my-backups：$BACKUP_COPY_URL" 2
+  BACKUP_COPY_KEY_ID=$(pick --backup-copy-key-id USIR_BACKUP_COPY_KEY_ID)
+  [[ $BACKUP_COPY_KEY_ID =~ ^[A-Za-z0-9._+=@-]{1,128}$ ]] ||
+    die "--backup-copy-url 要和 --backup-copy-key-id 一起给：云存储给的密钥的 ID，不是密钥本身" 2
+  if [ -n "$BACKUP_COPY_SECRET_FILE" ]; then
+    [ -s "$BACKUP_COPY_SECRET_FILE" ] ||
+      die "读不到 --backup-copy-secret-file：$BACKUP_COPY_SECRET_FILE" 2
+  elif [ "$BACKUP_COPY_KEY_ID" != "$(stored USIR_BACKUP_COPY_KEY_ID)" ] ||
+    [ ! -s "$HOME_DIR/secrets/backup_copy_secret" ]; then
+    die "--backup-copy-key-id 要和 --backup-copy-secret-file 一起给：存着这把密钥的文件" 2
+  fi
+  BACKUP_COPY_KEEP=$(pick --backup-copy-keep USIR_BACKUP_COPY_KEEP)
+  [ -z "$BACKUP_COPY_KEEP" ] || [[ $BACKUP_COPY_KEEP =~ ^[1-9][0-9]{0,3}$ ]] ||
+    die "--backup-copy-keep 要是 1 到 9999 之间的整数：$BACKUP_COPY_KEEP" 2
+  # The region of the address before is not that of another.
+  BACKUP_COPY_REGION=${ARG[--backup-copy-region]:-}
+  if [ -z "${ARG[--backup-copy-region]+set}" ] &&
+    [ "$BACKUP_COPY_URL" = "$(stored USIR_BACKUP_COPY_URL)" ]; then
+    BACKUP_COPY_REGION=$(stored USIR_BACKUP_COPY_REGION)
+  fi
+  [[ $BACKUP_COPY_REGION =~ ^[A-Za-z0-9-]{0,64}$ ]] ||
+    die "--backup-copy-region 要是区域的名字，比如 eu-central-1：$BACKUP_COPY_REGION" 2
+}
 
 # Whether the server looks for newer versions, and whom it writes to about a
 # security update and about new reports.
@@ -714,6 +804,27 @@ sms_signature() {
   plain "$1" && [[ ! $1 =~ [][【】[:space:]] ]] && [ "${#1}" -ge 2 ] && [ "${#1}" -le 18 ]
 }
 
+# built_in NAME: what the apps of this version have in them (contracts/constants.yaml).
+built_in() { sed -n "s/^export const $1 = \"\(.*\)\";\$/\1/p" "$root/web/shared/constants.ts"; }
+
+# decided NAME: whether that is the real value, and not one that holds its place.
+decided() {
+  ! grep -B 1 "^export const $1 = " "$root/web/shared/constants.ts" | grep -qF "A placeholder. */"
+}
+
+# client_ids_of IDS NAME...: the word app stands for these of the values built in. Written
+# down as that word, it follows the app from version to version.
+client_ids_of() {
+  local ids=$1 name
+  shift
+  if [ "$ids" = app ]; then
+    ids=""
+    for name in "$@"; do ids+=,$(built_in "$name"); done
+    ids=${ids#,}
+  fi
+  printf '%s' "$ids"
+}
+
 # Accounts of Google and Apple and codes by SMS. An empty value given now removes what
 # was set before.
 load_official_settings() {
@@ -723,6 +834,10 @@ load_official_settings() {
     die "--google-client-ids 要是客户端 ID，用逗号分开，不能重复，最多 20 个：$GOOGLE_CLIENT_IDS" 2
   [ -z "$APPLE_CLIENT_IDS" ] || client_ids "$APPLE_CLIENT_IDS" ||
     die "--apple-client-ids 要是 bundle ID 和 Services ID，用逗号分开，不能重复，最多 20 个：$APPLE_CLIENT_IDS" 2
+  [ "$GOOGLE_CLIENT_IDS" != app ] || decided GOOGLE_WEB_CLIENT_ID ||
+    die "--google-client-ids app：App 里还没有写上 Google 的编号，U社 正式上线以后才能用" 2
+  [ "$APPLE_CLIENT_IDS" != app ] || decided APPLE_SERVICES_ID ||
+    die "--apple-client-ids app：App 里还没有写上 Apple 的编号，U社 正式上线以后才能用" 2
 
   SMS_URL=$(pick --sms-url USIR_SMS_URL)
   SMS_SIGNATURE=$(pick --sms-signature USIR_SMS_SIGNATURE U社)
@@ -812,10 +927,18 @@ load_push_settings() {
   fi
 }
 
-# The community directory: one elsewhere (DIRECTORY_URL), or the one on this server
-# (DIRECTORY_DOMAIN, docs/adr/0024-official-directory.md), whose URL follows from its name
-# and which this server's backend manages. An empty value given now removes what was set
-# before.
+# The project's own directory, once there is a real name for its server (docs/launch.md):
+# always under that name, so that a server which was told nothing knows where it is.
+official_directory() {
+  ! decided OFFICIAL_SERVER_NAME || printf 'https://directory.%s' "$(built_in OFFICIAL_SERVER_NAME)"
+}
+
+# The community directory: the one on this server (DIRECTORY_DOMAIN,
+# docs/adr/0024-official-directory.md), whose URL follows from its name and which this
+# server's backend manages; or one elsewhere, the project's unless told otherwise. Of the
+# latter two DIRECTORY_SETTING is written down: a URL, nothing for the project's, which
+# follows the version, and none after an empty value, which the next run would otherwise
+# take for nothing said.
 load_directory_settings() {
   DIRECTORY_DOMAIN=$(pick --directory-domain USIR_DIRECTORY_DOMAIN)
   DIRECTORY_DOMAIN=${DIRECTORY_DOMAIN,,}
@@ -825,17 +948,27 @@ load_directory_settings() {
       die "--directory-domain 要是一个域名，和服务器名、推送网关的域名都不同，比如 directory.$DOMAIN：$DIRECTORY_DOMAIN" 2
     [ -z "${ARG[--directory-url]:-}${ARG[--directory-admin]:-}" ] ||
       die "目录装在这台服务器上时（--directory-domain $DIRECTORY_DOMAIN），不能再给 --directory-url 和 --directory-admin。改用别处的目录，先给 --directory-domain \"\"" 2
+    DIRECTORY_SETTING=""
     DIRECTORY_URL=https://$DIRECTORY_DOMAIN
     DIRECTORY_ADMIN=yes
     return 0
   fi
-  DIRECTORY_URL=$(pick --directory-url USIR_DIRECTORY_URL)
-  DIRECTORY_URL=${DIRECTORY_URL%/}
+  DIRECTORY_SETTING=$(pick --directory-url USIR_DIRECTORY_URL)
+  DIRECTORY_SETTING=${DIRECTORY_SETTING%/}
+  if [ -n "${ARG[--directory-url]+set}" ]; then DIRECTORY_SETTING=${DIRECTORY_SETTING:-none}; fi
+  case $DIRECTORY_SETTING in
+    "") DIRECTORY_URL=$(official_directory) ;;
+    none) DIRECTORY_URL="" ;;
+    *)
+      https_url "$DIRECTORY_SETTING" ||
+        die "--directory-url 要是目录的 https 网址，比如 https://directory.example.org：$DIRECTORY_SETTING" 2
+      DIRECTORY_URL=$DIRECTORY_SETTING
+      ;;
+  esac
   DIRECTORY_ADMIN=$(pick --directory-admin USIR_DIRECTORY_ADMIN no)
-  [ -z "$DIRECTORY_URL" ] || https_url "$DIRECTORY_URL" ||
-    die "--directory-url 要是目录的 https 网址，比如 https://directory.example.org：$DIRECTORY_URL" 2
   case $DIRECTORY_ADMIN in yes | no) ;; *) die "--directory-admin 只能是 yes 或 no" 2 ;; esac
-  if [ "$DIRECTORY_ADMIN" = yes ] && [ -z "$DIRECTORY_URL" ]; then
+  # Whoever manages a directory from here says which one.
+  if [ "$DIRECTORY_ADMIN" = yes ] && [ "${DIRECTORY_SETTING:-none}" = none ]; then
     [ -z "${ARG[--directory-admin]:-}" ] || die "--directory-admin yes 要有 --directory-url" 2
     DIRECTORY_ADMIN=no
   fi
@@ -855,9 +988,9 @@ load_site_settings() {
     die "--site-domain 要是一个域名，和推送网关、社群目录的域名都不同，比如 www.$DOMAIN 或者 $DOMAIN：$SITE_DOMAIN" 2
   SITE_GOOGLE_CLIENT_ID=$(pick --site-google-client-id USIR_SITE_GOOGLE_CLIENT_ID)
   SITE_APPLE_CLIENT_ID=$(pick --site-apple-client-id USIR_SITE_APPLE_CLIENT_ID)
-  one_of "$SITE_GOOGLE_CLIENT_ID" "$GOOGLE_CLIENT_IDS" ||
+  one_of "$SITE_GOOGLE_CLIENT_ID" "$(client_ids_of "$GOOGLE_CLIENT_IDS" GOOGLE_WEB_CLIENT_ID)" ||
     die "--site-google-client-id 要是 --google-client-ids 里的一个：$SITE_GOOGLE_CLIENT_ID" 2
-  one_of "$SITE_APPLE_CLIENT_ID" "$APPLE_CLIENT_IDS" ||
+  one_of "$SITE_APPLE_CLIENT_ID" "$(client_ids_of "$APPLE_CLIENT_IDS" APP_ID APPLE_SERVICES_ID)" ||
     die "--site-apple-client-id 要是 --apple-client-ids 里的一个：$SITE_APPLE_CLIENT_ID" 2
 }
 
@@ -878,8 +1011,8 @@ check_machine() {
     OS_CODENAME=$(. /etc/os-release && echo "${UBUNTU_CODENAME:-${VERSION_CODENAME:-}}")
   fi
   case "$OS_ID $OS_VERSION" in
-    "debian 12" | "debian 13" | "ubuntu 22.04" | "ubuntu 24.04") ;;
-    *) warn "只在 Debian 12、13 和 Ubuntu 22.04、24.04 上测过，这台是 ${OS_ID:-未知} ${OS_VERSION}" ;;
+    "debian 12" | "debian 13" | "ubuntu 22.04" | "ubuntu 24.04" | "ubuntu 26.04") ;;
+    *) warn "只在 Debian 12、13 和 Ubuntu 22.04、24.04、26.04 上测过，这台是 ${OS_ID:-未知} ${OS_VERSION}" ;;
   esac
   local tool
   for tool in curl tar ip getent base64 od sed awk flock realpath; do
@@ -955,7 +1088,11 @@ EOF
     fi
   fi
   docker compose version >/dev/null 2>&1 || die "缺少 Docker 的 compose 插件（docker-compose-plugin）"
-  docker info >/dev/null 2>&1 || die "Docker 没有运行：systemctl start docker"
+  docker info >/dev/null 2>&1 || die "Docker 没有运行：systemctl enable --now docker"
+  # Some systems leave that to whoever installs it, and all is well until the machine restarts.
+  if [ "$(systemctl is-enabled docker 2>/dev/null)" = disabled ]; then
+    warn "开机时 Docker 不会启动，机器一重启，服务器就停在那里。让它开机就启动：systemctl enable docker"
+  fi
 }
 
 # age encrypts the backups (backup.sh); Debian and Ubuntu have it.
@@ -1170,6 +1307,12 @@ ensure_secrets() {
     # Another gateway, or none any more, never gets the token of the one before.
     rm -f "$synapse/sms_token"
   fi
+  # For bin/backup, which runs as root: no container of the server sees it.
+  if [ -n "$BACKUP_COPY_SECRET_FILE" ]; then
+    head -n 1 "$BACKUP_COPY_SECRET_FILE" | put_secret "$s/backup_copy_secret" 0
+  elif [ -z "$BACKUP_COPY_URL" ]; then
+    rm -f "$s/backup_copy_secret"
+  fi
   # Signs what the backend shows the directory's admin API (WP10's governance).
   # The directory's configuration names its public half: kept when the option
   # goes away and comes back. A new one goes into the configuration of the directory on
@@ -1332,7 +1475,7 @@ RESTORE_MARK=.restore-unfinished
 # and the images and version (USIR_SYNAPSE_IMAGE, USIR_DIRECTORY_IMAGE, USIR_SITE_IMAGE,
 # USIR_REVISION), which this run builds and writes anew: until write_env, a docker compose
 # run by hand in the home finds no image to start, rather than one the backup names.
-RESTORED_SETTINGS="DOMAIN TLS SMTP_HOST SMTP_PORT SMTP_SECURITY SMTP_USER MAIL_FROM OPERATOR_EMAIL UPDATE_CHECK DELAYED_EVENTS ADMIN_FROM GOOGLE_CLIENT_IDS APPLE_CLIENT_IDS SMS_URL SMS_SIGNATURE DIRECTORY_URL DIRECTORY_DOMAIN DIRECTORY_ADMIN SITE_DOMAIN SITE_GOOGLE_CLIENT_ID SITE_APPLE_CLIENT_ID PUSH_DOMAIN PUSH_APP_ID PUSH_ENDPOINTS PUSH_CONTACT PUSH_APNS_KEY_ID PUSH_APNS_TEAM_ID PUSH_VAPID_KEY EVIDENCE_KEY BACKUP_KEY"
+RESTORED_SETTINGS="DOMAIN TLS SMTP_HOST SMTP_PORT SMTP_SECURITY SMTP_USER MAIL_FROM OPERATOR_EMAIL BACKUP_DAILY BACKUP_KEEP BACKUP_COPY_URL BACKUP_COPY_KEY_ID BACKUP_COPY_KEEP BACKUP_COPY_REGION UPDATE_CHECK DELAYED_EVENTS ADMIN_FROM GOOGLE_CLIENT_IDS APPLE_CLIENT_IDS SMS_URL SMS_SIGNATURE DIRECTORY_URL DIRECTORY_DOMAIN DIRECTORY_ADMIN SITE_DOMAIN SITE_GOOGLE_CLIENT_ID SITE_APPLE_CLIENT_ID PUSH_DOMAIN PUSH_APP_ID PUSH_ENDPOINTS PUSH_CONTACT PUSH_APNS_KEY_ID PUSH_APNS_TEAM_ID PUSH_VAPID_KEY EVIDENCE_KEY BACKUP_KEY"
 
 # --restore goes into an empty --home only (a new disk's lost+found aside), or
 # into one that a restore left half done, which clear_unfinished_restore then
@@ -1495,6 +1638,7 @@ copy_files() {
   install -m 0755 "$here/selfcheck.sh" "$HOME_DIR/bin/selfcheck"
   install -m 0644 "$here/selfcheck.py" "$HOME_DIR/bin/selfcheck.py"
   install -m 0755 "$here/backup.sh" "$HOME_DIR/bin/backup"
+  install -m 0644 "$here/copy_backup.py" "$HOME_DIR/bin/copy_backup.py"
   install -m 0755 "$here/logout-all.sh" "$HOME_DIR/bin/logout-all"
   install -m 0644 "$here/logout-all.sql" "$HOME_DIR/bin/logout-all.sql"
   install -m 0755 "$here/publish-site.sh" "$HOME_DIR/bin/publish-site"
@@ -1568,7 +1712,7 @@ update_url() {
 
 write_server_yaml() {
   local email="" operator="" sms="" google="" apple="" directory="" directory_admin="" updates=""
-  local old_keys delayed=""
+  local old_keys delayed="" names="\"$DOMAIN\"" name ids copies=""
   local file=$HOME_DIR/config/server.yaml
   old_keys=$(old_signing_keys)
   if [ -n "$SMTP_HOST" ]; then
@@ -1587,7 +1731,8 @@ write_server_yaml() {
   fi
   if [ -n "$OPERATOR_EMAIL" ]; then
     operator="
-        # Whom this server writes to: a security update is out, new reports are waiting.
+        # Whom this server writes to: a security update is out, new reports are waiting,
+        # the disk is filling up.
         operator_email: \"$OPERATOR_EMAIL\""
   fi
   if [ -n "$SMS_URL" ]; then
@@ -1603,15 +1748,17 @@ write_server_yaml() {
     fi
   fi
   if [ -n "$GOOGLE_CLIENT_IDS" ]; then
+    ids=$(client_ids_of "$GOOGLE_CLIENT_IDS" GOOGLE_WEB_CLIENT_ID)
     google="
         # The audiences of the identity tokens accepted, the app's and the website's.
         google:
-          client_ids: [\"${GOOGLE_CLIENT_IDS//,/\", \"}\"]"
+          client_ids: [\"${ids//,/\", \"}\"]"
   fi
   if [ -n "$APPLE_CLIENT_IDS" ]; then
+    ids=$(client_ids_of "$APPLE_CLIENT_IDS" APP_ID APPLE_SERVICES_ID)
     apple="
         apple:
-          client_ids: [\"${APPLE_CLIENT_IDS//,/\", \"}\"]"
+          client_ids: [\"${ids//,/\", \"}\"]"
   fi
   if [ "$UPDATE_CHECK" = yes ]; then
     updates="
@@ -1630,6 +1777,16 @@ write_server_yaml() {
     directory_admin="
         # Signs what the backend shows the directory's admin API.
         directory_assertion_key_path: /run/usir/directory_assertion_key"
+  fi
+  for name in "$PUSH_DOMAIN" "$DIRECTORY_DOMAIN" "$SITE_DOMAIN"; do
+    # The website may have the server's own name.
+    if [ -n "$name" ] && [ "$name" != "$DOMAIN" ]; then names+=", \"$name\""; fi
+  done
+  if [ -n "$BACKUP_COPY_URL" ]; then
+    copies="
+        # And bin/backup stores each backup in the cloud too (--backup-copy-url): when the
+        # newest there is some days old.
+        backup_copies: true"
   fi
   if [ -n "$DELAYED_EVENTS" ]; then
     delayed="
@@ -1699,6 +1856,10 @@ modules:
       # Log in with a link from usir-admin link --name <who>.
       governance:
         admin_ui_dir: /usr/local/share/usir/admin
+        # Watch this machine: the backend's overview and a letter to the operator say when
+        # its disk is filling up, bin/backup made no backup for days, or the ingress proxy
+        # did not renew the certificate of one of these names.
+        watch_host: [$names]$copies
         # Seals the content of checked reports, which the backend opens.
         evidence_key_path: /run/usir/evidence_key$directory_admin$directory
 EOF
@@ -1711,12 +1872,24 @@ EOF
 write_push_config() {
   local site=$HOME_DIR/config/push.caddy file=$HOME_DIR/config/push.yaml
   local log=$HOME_DIR/config/usir_push_log.py urgency=$HOME_DIR/config/usir_push_urgency.py
+  local roots=$HOME_DIR/config/push-certs/ca-certificates.crt
   if [ -z "$PUSH_DOMAIN" ]; then
     echo "# No push gateway on this server (install.sh --push-domain)." >"$site.new"
     mv "$site.new" "$site"
     rm -f "$file" "$log" "$urgency"
+    rm -rf "${roots%/*}"
     return
   fi
+  # The root certificates in Sygnal's image are as old as the image, which seldom changes. The
+  # gateway gets those of the server's own, which come with every version of Synapse (issue
+  # 828; compose.yaml puts them in place).
+  install -d -m 0755 "${roots%/*}"
+  docker run --rm --network none --read-only --cap-drop ALL \
+    --security-opt no-new-privileges:true --user "$SYNAPSE_UID:$SYNAPSE_UID" \
+    --entrypoint cat "$IMAGE" /etc/ssl/certs/ca-certificates.crt >"$roots.new" || true
+  grep -q '^-----BEGIN CERTIFICATE-----$' "$roots.new" ||
+    die "Synapse 的镜像里没有取到根证书，推送网关要用它们。看上面的错误，改好后再运行一次"
+  mv "$roots.new" "$roots"
   install -m 0644 "$here/ingress/push.caddy" "$site"
   install -m 0644 "$here/push/usir_push_log.py" "$log"
   install -m 0644 "$here/push/usir_push_urgency.py" "$urgency"
@@ -1882,10 +2055,10 @@ write_stats_config() {
 
 write_env() {
   local file=$HOME_DIR/.env profiles=${PUSH_DOMAIN:+,push}${DIRECTORY_DOMAIN:+,directory}
-  local directory_url=$DIRECTORY_URL directory_admin=$DIRECTORY_ADMIN site_here=no
+  local directory_admin=$DIRECTORY_ADMIN site_here=no
   if [ "$SITE_DOMAIN" = "$DOMAIN" ]; then site_here=yes; elif [ -n "$SITE_DOMAIN" ]; then site_here=elsewhere; fi
-  # With a directory on this server both follow from its name, and go with it.
-  if [ -n "$DIRECTORY_DOMAIN" ]; then directory_url="" directory_admin=no; fi
+  # With a directory on this server that follows from its name, and goes with it.
+  if [ -n "$DIRECTORY_DOMAIN" ]; then directory_admin=no; fi
   {
     echo "# Written by install.sh on every run and read again by the next one;"
     echo "# docker compose reads it too. No secret is in here."
@@ -1901,6 +2074,12 @@ write_env() {
     printf "USIR_SMTP_USER='%s'\n" "$SMTP_USER"
     printf "USIR_MAIL_FROM='%s'\n" "$MAIL_FROM"
     printf "USIR_OPERATOR_EMAIL='%s'\n" "$OPERATOR_EMAIL"
+    printf "USIR_BACKUP_DAILY='%s'\n" "$BACKUP_DAILY"
+    printf "USIR_BACKUP_KEEP='%s'\n" "$BACKUP_KEEP"
+    printf "USIR_BACKUP_COPY_URL='%s'\n" "$BACKUP_COPY_URL"
+    printf "USIR_BACKUP_COPY_KEY_ID='%s'\n" "$BACKUP_COPY_KEY_ID"
+    printf "USIR_BACKUP_COPY_KEEP='%s'\n" "$BACKUP_COPY_KEEP"
+    printf "USIR_BACKUP_COPY_REGION='%s'\n" "$BACKUP_COPY_REGION"
     printf "USIR_UPDATE_CHECK='%s'\n" "$UPDATE_CHECK"
     printf "USIR_DELAYED_EVENTS='%s'\n" "$DELAYED_EVENTS"
     printf "USIR_ADMIN_FROM='%s'\n" "$ADMIN_FROM"
@@ -1908,7 +2087,7 @@ write_env() {
     printf "USIR_APPLE_CLIENT_IDS='%s'\n" "$APPLE_CLIENT_IDS"
     printf "USIR_SMS_URL='%s'\n" "$SMS_URL"
     printf "USIR_SMS_SIGNATURE='%s'\n" "$SMS_SIGNATURE"
-    printf "USIR_DIRECTORY_URL='%s'\n" "$directory_url"
+    printf "USIR_DIRECTORY_URL='%s'\n" "$DIRECTORY_SETTING"
     printf "USIR_DIRECTORY_ADMIN='%s'\n" "$directory_admin"
     printf "USIR_DIRECTORY_DOMAIN='%s'\n" "$DIRECTORY_DOMAIN"
     printf "USIR_DIRECTORY_IMAGE='%s'\n" "$DIRECTORY_IMAGE"
@@ -1955,6 +2134,60 @@ EOF
   chmod 0755 "$file.new"
   mv "$file.new" "$file"
   ln -sfn "$file" /usr/local/bin/usir-admin
+}
+
+# Where systemd has the units of this machine, and where an operator may have set up a daily
+# backup without --backup-daily (README.md, "备份").
+UNITS=/etc/systemd/system
+BACKUP_CRON=/etc/cron.d/usir-backup
+
+# The daily backup is started by systemd: small systems have no cron. When the machine was
+# off at that time, it is made once the machine is back, and one that fails is tried twice
+# more, half an hour apart. What bin/backup says goes to the log that copies are compared
+# with (README.md), and why it failed goes to the journal.
+schedule_backup() {
+  local unit=$UNITS/usir-backup
+  if [ -z "$BACKUP_DAILY" ]; then
+    [ -e "$unit.timer" ] || return 0
+    systemctl disable --now usir-backup.timer >/dev/null 2>&1 || true
+    rm -f "$unit.timer" "$unit.service"
+    systemctl daemon-reload
+    return
+  fi
+  cat >"$unit.service" <<EOF
+# Written by U社 install.sh (--backup-daily), and written again by its next run.
+[Unit]
+Description=Backup of the U社 server in $HOME_DIR
+After=docker.service
+StartLimitIntervalSec=6h
+StartLimitBurst=3
+
+[Service]
+Type=oneshot
+ExecStart=$HOME_DIR/bin/backup --keep $BACKUP_KEEP
+# Made, but not stored in the cloud storage too. The next one takes it along.
+SuccessExitStatus=3
+StandardOutput=append:/var/log/usir-backup.log
+StandardError=journal
+Restart=on-failure
+RestartSec=30min
+EOF
+  cat >"$unit.timer" <<EOF
+# Written by U社 install.sh (--backup-daily), and written again by its next run.
+[Unit]
+Description=Daily backup of the U社 server in $HOME_DIR
+
+[Timer]
+OnCalendar=*-*-* $BACKUP_DAILY:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+EOF
+  # Not only start: a timer that is running would keep the time that it had.
+  { systemctl daemon-reload && systemctl enable usir-backup.timer && systemctl restart usir-backup.timer; } \
+    >/dev/null 2>&1 || warn "每天的自动备份没有开起来。看为什么：sudo systemctl status usir-backup.timer"
+  [ ! -e "$BACKUP_CRON" ] || warn "$BACKUP_CRON 里也写着备份，这样一天会做两次。不要它了，就删掉这个文件"
 }
 
 # ---- Image, start, checks ---------------------------------------------------------
@@ -2179,6 +2412,27 @@ selfcheck() {
   "$HOME_DIR/bin/selfcheck"
 }
 
+MAIL_TRIED=""
+
+# One email to the operator, when an option about mail was given now. Nothing else shows a
+# typo in the address: whatever the server has to say goes to somebody else from then on. The
+# summary tells what came of it. A server from a backup may be one to practise with, while the
+# one it comes from still runs.
+try_operator_email() {
+  local option given=$SMTP_PASSWORD_FILE
+  [ -n "$OPERATOR_EMAIL" ] && [ -z "$RESTORE_FILE" ] || return 0
+  for option in --operator-email --smtp-host --smtp-port --smtp-security --smtp-user --mail-from; do
+    given+=${ARG[$option]+yes}
+  done
+  [ -n "$given" ] || return 0
+  say "给 $OPERATOR_EMAIL 寄一封信试试"
+  # It gives up by itself after 15 seconds without an answer, but not on one that never ends.
+  # `timeout` runs it in the background of the terminal: reading from that would stop it for
+  # good, and `docker compose exec` reads whatever it is given.
+  MAIL_TRIED=$(timeout 60 "$HOME_DIR/bin/usir-admin" test-email </dev/null 2>&1) ||
+    MAIL_TRIED=${MAIL_TRIED:-"给 $OPERATOR_EMAIL 的信没有寄成：邮件服务器一分钟里没有答完。再试一次：usir-admin test-email"}
+}
+
 FIRST_INVITES="" FIRST_LINK=""
 
 # On the first install only: the invite codes, and a login link for the backend.
@@ -2195,9 +2449,6 @@ issue_first_access() {
   FIRST_LINK=$("$HOME_DIR/bin/usir-admin" link --name install --minutes "$LINK_MINUTES" 2>/dev/null) ||
     warn "后台的登录链接没有签发出来，看原因：usir-admin link --name install"
 }
-
-# built_in NAME: what the apps of this version have in them (contracts/constants.yaml).
-built_in() { sed -n "s/^export const $1 = \"\(.*\)\";\$/\1/p" "$root/web/shared/constants.ts"; }
 
 site_summary() {
   local app_has missing=""
@@ -2235,6 +2486,31 @@ push_summary() {
   fi
 }
 
+# The other servers look for the project's directory under one name, so that is the one it
+# has to have.
+directory_summary() {
+  local official
+  official=$(official_directory)
+  if [ -n "$DIRECTORY_DOMAIN" ]; then
+    echo "  社群目录：$DIRECTORY_URL，装在这台服务器上，由它的后台管理"
+    if [ "$DIRECTORY_URL" = "$official" ]; then
+      echo "    别的服务器不用设置就连它"
+    else
+      echo "    别的服务器用 --directory-url $DIRECTORY_URL 连它"
+      [ "https://directory.$DOMAIN" != "$official" ] ||
+        echo "    官方的目录要装在 directory.$DOMAIN：没有设置过的服务器连的都是那里"
+    fi
+  elif [ -z "$DIRECTORY_SETTING" ]; then
+    echo "  社群目录：$DIRECTORY_URL，U社 官方的。不用它，就给 --directory-url \"\""
+  else
+    echo "  社群目录：$DIRECTORY_URL"
+    if [ "$DIRECTORY_ADMIN" = yes ]; then
+      echo "  这台服务器的后台管理这个目录。目录的配置里要有："
+      directory_admin_section "$(admin_key_line)" | sed 's/^/    /'
+    fi
+  fi
+}
+
 summary() {
   echo
   echo "U社 服务器装好了：https://$DOMAIN"
@@ -2255,15 +2531,7 @@ summary() {
     if [ -s "$HOME_DIR/secrets/synapse/sms_token" ]; then token=带着令牌; fi
     echo "  手机验证码：经 $SMS_URL 发送，$token"
   fi
-  if [ -n "$DIRECTORY_DOMAIN" ]; then
-    echo "  社群目录：$DIRECTORY_URL，装在这台服务器上，由它的后台管理。别的服务器用 --directory-url $DIRECTORY_URL 连它"
-  elif [ -n "$DIRECTORY_URL" ]; then
-    echo "  社群目录：$DIRECTORY_URL"
-    if [ "$DIRECTORY_ADMIN" = yes ]; then
-      echo "  这台服务器的后台管理这个目录。目录的配置里要有："
-      directory_admin_section "$(admin_key_line)" | sed 's/^/    /'
-    fi
-  fi
+  if [ -n "$DIRECTORY_URL" ]; then directory_summary; fi
   if [ -n "$SITE_DOMAIN" ]; then site_summary; fi
   if [ -n "$PUSH_DOMAIN" ]; then push_summary; fi
   echo "  注册要邀请码。关掉：usir-admin config set auth.invite_code_required=false"
@@ -2273,13 +2541,14 @@ summary() {
     echo "  新版本：每天查一次，在自检和网页后台里提示"
   fi
   if [ -n "$OPERATOR_EMAIL" ]; then
-    local when="缺安全更新、有新的举报时"
-    [ "$UPDATE_CHECK" = yes ] || when="有新的举报时"
-    echo "  给你的邮件：$when，发到 $OPERATOR_EMAIL"
+    local when="缺安全更新、有新的举报"
+    [ "$UPDATE_CHECK" = yes ] || when="有新的举报"
+    echo "  给你的邮件：$when，磁盘、备份或者证书要你处理时，发到 $OPERATOR_EMAIL"
+    [ -z "$MAIL_TRIED" ] || sed 's/^usir-admin：//; s/^/    /' <<<"$MAIL_TRIED"
   elif [ -n "$SMTP_HOST" ]; then
-    echo "  给你的邮件：不发。缺安全更新、有新的举报时想收到，加上 --operator-email"
+    echo "  给你的邮件：不发。缺安全更新、有新的举报、磁盘快满时想收到，加上 --operator-email"
   else
-    echo "  给你的邮件：没有设置邮件服务器，发不了。有没有新的举报，请自己到网页后台看"
+    echo "  给你的邮件：没有设置邮件服务器，发不了。有没有新的举报，磁盘和备份怎样，请自己到网页后台看"
   fi
   if [ -n "$FIRST_INVITES" ]; then
     echo
@@ -2301,8 +2570,19 @@ summary() {
   fi
   echo "管理：usir-admin invite create | list | revoke，usir-admin config get | set（usir-admin --help）"
   echo "自检：$HOME_DIR/bin/selfcheck。升级：sudo usir-admin upgrade，版本变了会先备份到 $HOME_DIR/backups/before-upgrade"
+  if [ -n "$BACKUP_DAILY" ]; then
+    echo "备份：每天 $BACKUP_DAILY 自动做（这台机器的时区是 $(date +%z)），写到 $HOME_DIR/backups，留最新的 $BACKUP_KEEP 个"
+  else
+    echo "备份：$HOME_DIR/bin/backup，服务器不用停，写到 $HOME_DIR/backups"
+    [ -e "$BACKUP_CRON" ] || echo "  每天自动做一次：sudo usir-admin upgrade --backup-daily 03:30"
+  fi
   # shellcheck disable=SC1111 # Chinese quotation marks in the text
-  echo "备份：$HOME_DIR/bin/backup，服务器不用停，写到 $HOME_DIR/backups。请复制到另一台机器上保存（README.md 的“备份”）"
+  if [ -n "$BACKUP_COPY_URL" ]; then
+    local bucket=${BACKUP_COPY_URL#https://}
+    echo "  做好以后再存一份到 ${bucket%%/*}，那里留最新的 ${BACKUP_COPY_KEEP:-${BACKUP_KEEP:-7}} 个"
+  else
+    echo "  服务器坏了，这些备份也就没了：请复制到另一台机器上，或者让它每次再存一份到云存储（README.md 的“存到云存储”）"
+  fi
   if [ "$NEW_BACKUP_KEY" = 1 ]; then
     echo "  新生成了备份的密钥 $HOME_DIR/secrets/backup_key。现在就另外存一份，比如存进密码管理器：它不在备份里，没有它备份就解不开"
   else
@@ -2331,6 +2611,7 @@ new_secrets_summary() {
   if [ -s "$s/synapse/smtp_password" ]; then provider+="、SMTP 密码（--smtp-password-file）"; fi
   if [ -s "$s/synapse/sms_token" ]; then provider+="、短信网关的令牌（--sms-token-file）"; fi
   if [ -s "$s/push/apns_key.p8" ]; then provider+="、苹果推送的密钥（--push-apns-key-file）"; fi
+  if [ -s "$s/backup_copy_secret" ]; then provider+="、云存储的密钥（--backup-copy-secret-file）"; fi
   if [ -n "$provider" ]; then
     echo "  这些是别家给的，要在那里作废，再把新的交给 sudo usir-admin upgrade：${provider#、}"
   fi
@@ -2407,6 +2688,7 @@ main() {
   renew_identity
   pull_images
   start
+  schedule_backup
   remove_old_images
   local status=0
   selfcheck || status=$?
@@ -2415,6 +2697,7 @@ main() {
     # shellcheck disable=SC1111 # Chinese quotation marks in the text
     die "自检没有全部通过，见上面的“没通过”。改好后用同样的命令再运行一次，或者只运行 $HOME_DIR/bin/selfcheck"
   fi
+  try_operator_email
   issue_first_access
   summary
 }

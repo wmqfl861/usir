@@ -10,6 +10,7 @@ import '../features/moving/verification_request_page.dart';
 import '../features/security/devices_page.dart';
 import '../features/security/l10n/security_localizations.dart';
 import '../features/security/new_phone_page.dart';
+import 'all_sent.dart';
 import 'core_values.dart';
 import 'navigation.dart';
 
@@ -17,7 +18,8 @@ import 'navigation.dart';
 /// as long as it is: the account goes there once that is done, so a user who
 /// is not doing it has to hear of it wherever they are. When that phone asks
 /// this one for the encryption keys, it says that instead, and the user who
-/// is doing it finds here where to go on.
+/// is doing it finds here where to go on. The same once that phone has got
+/// everything from this one ([AllSent]).
 ///
 /// A tap opens [NewPhonePage] or [VerificationRequestPage], which say the
 /// same, and then this makes room.
@@ -125,10 +127,15 @@ class _NewPhoneStripState extends State<NewPhoneStrip> {
       );
     }
     if (!isTakeover || _isPhoneOpen) return null;
+    final movingTexts = MovingLocalizations.of(context);
+    final isAllSent = AllSent.of(context);
     return _banner(
       context,
       key: const Key('newPhone.strip'),
-      text: SecurityLocalizations.of(context).securityNewPhoneStrip,
+      tone: isAllSent ? Tone.info : Tone.danger,
+      text: isAllSent
+          ? movingTexts.movingAllSentStrip(movingTexts.movingStart)
+          : SecurityLocalizations.of(context).securityNewPhoneStrip,
       onTap: _openPhone,
     );
   }
@@ -136,18 +143,14 @@ class _NewPhoneStripState extends State<NewPhoneStrip> {
   static Widget _banner(
     BuildContext context, {
     required Key key,
+    Tone tone = Tone.danger,
     required String text,
     required VoidCallback onTap,
   }) => ColoredBox(
-    color: Tone.danger.panel(UsirColors.of(context)),
+    color: tone.panel(UsirColors.of(context)),
     child: SafeArea(
       bottom: false,
-      child: StatusBanner(
-        key: key,
-        tone: Tone.danger,
-        text: text,
-        onTap: onTap,
-      ),
+      child: StatusBanner(key: key, tone: tone, text: text, onTap: onTap),
     ),
   );
 }

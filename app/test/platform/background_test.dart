@@ -12,7 +12,6 @@ import 'package:usir_app/platform/background.dart';
 void main() {
   const channel = MethodChannel('org.usir.app/background');
   const codec = StandardMethodCodec();
-  final rest = codec.encodeMethodCall(const MethodCall('rest'));
   final binding = TestWidgetsFlutterBinding.ensureInitialized();
 
   tearDown(() {
@@ -20,14 +19,14 @@ void main() {
     binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
   });
 
-  /// What BackgroundChannel.swift does when the app has left the screen.
-  /// Answers when it would tell the system.
-  Future<void> leave() async {
+  /// What BackgroundChannel.swift does when the app has left the screen, or
+  /// when its time there is nearly up. Answers when it would tell the system.
+  Future<void> leave([String method = 'rest']) async {
     binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
     final answer = Completer<ByteData?>();
     await binding.defaultBinaryMessenger.handlePlatformMessage(
       channel.name,
-      rest,
+      codec.encodeMethodCall(MethodCall(method)),
       answer.complete,
     );
     codec.decodeEnvelope((await answer.future)!);
@@ -53,12 +52,29 @@ void main() {
     await left;
   });
 
+  test('when the time is nearly up the core library does not wait', () async {
+    final core = MockUsirApp()..rest = () => Completer<void>().future;
+    addTearDown(core.dispose);
+    final rests = Completer<void>();
+    core.restNow = () => rests.future;
+    restBeforeSuspension(core);
+
+    unawaited(leave());
+    var suspended = false;
+    final left = leave('restAtOnce').then((_) => suspended = true);
+    await pumpEventQueue();
+    expect(suspended, isFalse);
+    rests.complete();
+    await left;
+  });
+
   test(
     'who is back before the core library was open stays connected',
     () async {
       final core = MockUsirApp()..rest = () => fail('the app is on the screen');
       addTearDown(core.dispose);
       // Flutter keeps the call for the handler.
+      final rest = codec.encodeMethodCall(const MethodCall('rest'));
       final answer = Completer<ByteData?>();
       channelBuffers.push(channel.name, rest, answer.complete);
 

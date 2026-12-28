@@ -13,10 +13,15 @@ import 'package:usir_app/core_api/generated/api/chats.dart';
 import 'package:usir_app/core_api/generated/api/conversation.dart';
 import 'package:usir_app/core_api/generated/api/error.dart';
 import 'package:usir_app/core_api/mock/mock_conversation.dart';
+import 'package:usir_app/core_api/mock/mock_support.dart';
+import 'package:usir_app/core_api/mock/mock_security.dart';
+import 'package:usir_app/core_api/mock/mock_usir_app.dart';
 import 'package:usir_app/core_api/mock/throwing_core.dart';
 import 'package:usir_app/design/design.dart';
 import 'package:usir_app/features/conversation/anchored_list.dart';
 import 'package:usir_app/features/conversation/conversation_view.dart';
+import 'package:usir_app/features/conversation/image_page.dart';
+import 'package:usir_app/features/conversation/l10n/conversation_localizations.dart';
 import 'package:usir_app/features/conversation/message_row.dart';
 import 'package:usir_app/shell/navigation.dart';
 
@@ -449,6 +454,7 @@ void main() {
           'note',
           const TimelineNote.member(
             name: '\u200b\n',
+            others: 0,
             change: MemberChange.left,
             byOperator: false,
           ),
@@ -458,6 +464,95 @@ void main() {
       expect(find.text('Ben 群主'), findsOneWidget);
       expect(find.text('发票fdp.exe'), findsOneWidget);
       expect(find.text('一名成员 退出了社群'), findsOneWidget);
+    });
+
+    testWidgets('say what the operator of the server did', (tester) async {
+      TimelineItem line(String? name, int others, MemberChange change) =>
+          happened(
+            '$name $others $change',
+            TimelineNote.member(
+              name: name,
+              others: others,
+              change: change,
+              byOperator: true,
+            ),
+          );
+      final conversation = _conversation([
+        line('小本', 0, MemberChange.invited),
+        line('小本', 2, MemberChange.removed),
+        line('小本', 230, MemberChange.banned),
+        line(null, 0, MemberChange.removed),
+        line(null, 4, MemberChange.invited),
+      ]);
+      await pumpPage(tester, conversationPage(conversation, channel: true));
+      for (final text in [
+        '小本 被邀请进社群，由服务器运营者执行',
+        '小本 等 3 人被移出社群，由服务器运营者执行',
+        '小本 等 231 人被移出社群并拉黑，由服务器运营者执行',
+        '一名成员被移出社群，由服务器运营者执行',
+        '5 名成员被邀请进社群，由服务器运营者执行',
+      ]) {
+        expect(find.text(text), findsOneWidget);
+      }
+
+      final english = lookupConversationLocalizations(const Locale('en'));
+      expect(
+        [
+          english.conversationMemberInvited(
+            english.conversationMembers('Ben', 0, 1),
+          ),
+          english.conversationMemberRemoved(
+            english.conversationMembers('Ben', 2, 3),
+          ),
+          english.conversationMemberBanned(
+            english.conversationMembersUnnamed(4),
+          ),
+        ],
+        [
+          'Ben was invited to the community',
+          'Ben and 2 others were removed from the community',
+          '4 members were banned from the community',
+        ],
+      );
+    });
+
+    testWidgets('say what the operator of the server deleted', (tester) async {
+      final asked = <String>[];
+      final conversation = _conversation([
+        item(incoming('theirs', '扫码领奖', sender: ben)),
+        item(outgoing('own', '扫码付定金')),
+        item(incoming('kept', '低价出装备', sender: ben)),
+        item(outgoing('mine', '收款码在这里')),
+        item(outgoing('fine', '周六见')),
+      ]);
+      conversation
+        ..deleteByOperator('theirs')
+        ..deleteByOperator('own')
+        ..deleteByOperator('kept', encrypted: true)
+        ..deleteByOperator('mine', encrypted: true);
+      // Somewhere the user could not ask it would not say that they can.
+      await pumpPage(tester, conversationPage(conversation, channel: true));
+      expect(find.text('服务器运营者删除了一条消息'), findsNWidgets(2));
+      expect(key('message.why'), findsNothing);
+
+      await pumpPage(
+        tester,
+        conversationPage(
+          conversation,
+          channel: true,
+          onWhyDeleted: (message) => asked.add(message.messageId),
+        ),
+      );
+      // It is gone, but for whoever wrote it.
+      expect(find.text('服务器运营者删除了一条消息'), findsOneWidget);
+      expect(find.text('服务器运营者删除了你的一条消息，点这里看为什么'), findsOneWidget);
+      await _tap(tester, key('why.own'));
+      // The phone keeps what is encrypted, and says so once for each.
+      expect(find.text('低价出装备'), findsOneWidget);
+      expect(find.text('收款码在这里'), findsOneWidget);
+      expect(find.textContaining('这台手机上还留着'), findsNWidgets(2));
+      await _tap(tester, key('message.why'));
+      expect(asked, ['own', 'mine']);
     });
 
     testWidgets('say what happened in a private chat', (tester) async {
@@ -983,6 +1078,25 @@ void main() {
       expect(conversation.message('own')!.sending, const SendState.sending());
     });
 
+    testWidgets('whose file is not on this phone says so', (tester) async {
+      const failed = SendState.failed(error: MockErrors.notFound);
+      const file = MessageContent.file(
+        file: AttachmentInfo(state: AttachmentState.gone()),
+      );
+      final conversation = _conversation([
+        item(outgoing('text', '在路上了', sending: failed)),
+        item(incoming('hers', '好')),
+        item(outgoing('file', '', content: file, sending: failed)),
+      ]);
+      await pumpPage(tester, conversationPage(conversation));
+      double height(Finder found) => tester.getCenter(found).dy;
+      final between = height(bubble('hers'));
+      final ofText = height(find.text('没有找到，可能已经被删除。'));
+      final ofFile = height(find.text('它的文件不在这台手机上，所以发不出去。'));
+      expect(ofText, lessThan(between));
+      expect(ofFile, greaterThan(between));
+    });
+
     testWidgets('says how far it is', (tester) async {
       final conversation = await show(tester, const SendState.sending());
       expect(find.text('发送中'), findsOneWidget);
@@ -1150,6 +1264,21 @@ void main() {
       });
     }
 
+    testWidgets('it is the operator who suspended the account', (tester) async {
+      const readOnly = NoSendReason.accountReadOnly();
+      final core = MockUsirApp()..phone.suspend(MockPhone.suspension());
+      await pumpPage(
+        tester,
+        conversationPage(_conversation(chatter(2), state: closed(readOnly))),
+        core: core,
+      );
+      expect(find.text('服务器的运营者暂停了你的账号，现在不能发送。'), findsOneWidget);
+      expect(_field, findsNothing);
+      core.phone.suspend(null);
+      await settle(tester);
+      expect(find.text('服务器的运营者暂停了你的账号，现在不能发送。'), findsNothing);
+    });
+
     testWidgets('what was written is there again afterwards', (tester) async {
       final conversation = _conversation(chatter(2));
       await pumpPage(tester, conversationPage(conversation));
@@ -1199,6 +1328,20 @@ void main() {
       await settle(tester);
       expect(key('message.download'), findsNothing);
       expect(find.text('2 MB'), findsOneWidget);
+    });
+
+    testWidgets('say why they did not come when that matters', (tester) async {
+      for (final (error, text) in [
+        (offline, '没有下载成功'),
+        (MockErrors.storageFull, '没有下载成功，手机的空间不够了'),
+        (notAsSent, '没有下载成功，服务器给的和发送者发的不一样'),
+      ]) {
+        final conversation = _conversation([
+          item(file(AttachmentState.failed(error: error))),
+        ]);
+        await pumpPage(tester, conversationPage(conversation));
+        expect(find.text(text), findsOneWidget);
+      }
     });
 
     testWidgets('of the user stop when they come back, not when they leave', (
@@ -1279,6 +1422,102 @@ void main() {
       // The image has its place before it is there.
       expect(tester.getRect(bubble('image')), place);
     });
+  });
+
+  testWidgets('an image without a preview can be opened', (tester) async {
+    const refused = [MockErrors.unsupported, MockErrors.notFound, notAsSent];
+    for (final (index, error) in refused.indexed) {
+      final conversation = _conversation(
+        [
+          item(
+            incoming(
+              'image',
+              '',
+              content: const MessageContent.image(
+                file: AttachmentInfo(state: AttachmentState.local()),
+                width: 400,
+                height: 300,
+              ),
+            ),
+          ),
+        ],
+        id: 'none$index',
+        fetch: () async => throw error,
+      );
+      await pumpPage(tester, conversationPage(conversation));
+      expect(find.text('没有预览，点这里打开图片'), findsOneWidget);
+      await _tap(tester, key('message.imageOpen'));
+      expect(find.byType(MessageImagePage), findsOneWidget);
+    }
+
+    // The same when it has come, and the phone cannot draw it.
+    final conversation = _conversation([
+      item(
+        incoming(
+          'image',
+          '',
+          content: const MessageContent.image(
+            file: AttachmentInfo(state: AttachmentState.remote()),
+          ),
+        ),
+      ),
+    ], id: 'broken')..thumbnailBytes['image'] = Uint8List.fromList([1, 2, 3]);
+    await pumpPage(tester, conversationPage(conversation));
+    await tester.runAsync(() async {
+      final image = tester.widget<Image>(find.byType(Image)).image;
+      final context = tester.element(find.byType(Image));
+      await precacheImage(image, context, onError: (_, _) {});
+    });
+    await tester.pump();
+    expect(key('message.imageOpen'), findsOneWidget);
+  });
+
+  testWidgets('an image that the user is back at is asked for again', (
+    tester,
+  ) async {
+    var asked = 0;
+    final comes = Completer<void>();
+    final conversation = _conversation(
+      [
+        ...chatter(60),
+        item(
+          incoming(
+            'image',
+            '',
+            content: const MessageContent.image(
+              file: AttachmentInfo(state: AttachmentState.remote()),
+              width: 400,
+              height: 300,
+            ),
+          ),
+        ),
+      ],
+      id: 'waits',
+      fetch: () {
+        asked++;
+        return comes.future;
+      },
+    )..thumbnailBytes['image'] = demoPicture;
+    await pumpPage(tester, conversationPage(conversation));
+    expect(asked, 1);
+    await tester.drag(find.byType(ConversationView), const Offset(0, 6000));
+    await settle(tester);
+    expect(bubble('image'), findsNothing);
+    await _tap(tester, key('conversation.toEnd'));
+    await settle(tester);
+    expect(bubble('image'), findsOneWidget);
+    expect(asked, 2);
+
+    comes.complete();
+    await loadImages(tester);
+    expect(key('message.image'), findsOneWidget);
+    // It is here now, and stays.
+    await tester.drag(find.byType(ConversationView), const Offset(0, 6000));
+    await settle(tester);
+    await _tap(tester, key('conversation.toEnd'));
+    await settle(tester);
+    expect(key('message.image'), findsOneWidget);
+    expect(asked, 2);
   });
 
   group('opening', () {

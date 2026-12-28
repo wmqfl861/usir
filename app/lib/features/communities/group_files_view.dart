@@ -30,6 +30,7 @@ import '../messages/forward_page.dart';
 import '../reports/report_page.dart';
 import 'community_texts.dart';
 import 'community_value.dart';
+import 'deletion_page.dart';
 import 'file_row.dart';
 import 'file_space_bar.dart';
 import 'group_file_list.dart';
@@ -137,6 +138,9 @@ class _GroupFilesState extends State<_GroupFiles>
 
   @override
   String get conversationId => widget.view.channel.roomId ?? '';
+
+  @override
+  bool get inArchive => false;
 
   CommunityView get _community => widget.view.community;
 
@@ -323,6 +327,13 @@ class _GroupFilesState extends State<_GroupFiles>
       case FileCommand.stopUpload || FileCommand.forgetUpload:
         // Nobody has it yet: there is nothing to ask.
         _do(file, () => conversation.recall(messageId: id));
+      case FileCommand.why:
+        openWhyDeleted(
+          context,
+          community: _community,
+          conversation: conversation,
+          message: file,
+        );
       case FileCommand.person:
         if (file.sender case final sender?) _openPerson(sender);
       case FileCommand.report:
@@ -481,15 +492,17 @@ class _GroupFilesState extends State<_GroupFiles>
       onCommand: (command) => unawaited(_onCommand(file, command)),
       onMenu: () => unawaited(_openMenu(file, commands)),
     );
-    if (!handedOver(file) || (index > 0 && handedOver(files[index - 1]))) {
-      return row;
-    }
+    final texts = CommunitiesLocalizations.of(context);
+    final line = switch (index > 0 && handedOver(files[index - 1])) {
+      false when handedOver(file) => texts.communitiesFilesHandedOver,
+      true when file.unproven == null => texts.communitiesFilesHandedOverTo,
+      _ => null,
+    };
+    if (line == null) return row;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        TimelineLine(
-          text: CommunitiesLocalizations.of(context).communitiesFilesHandedOver,
-        ),
+        TimelineLine(text: line),
         row,
       ],
     );
@@ -551,7 +564,11 @@ class _GroupFilesState extends State<_GroupFiles>
       return SizedBox(height: MediaQuery.paddingOf(context).bottom);
     }
     if (state.noSend case final reason?) {
-      return ClosedPanel(text: _noUploadText(context, reason));
+      return WhyNoSending(
+        reason: reason,
+        text: _noUploadText,
+        builder: (context, text) => ClosedPanel(text: text),
+      );
     }
     if (_list.space?.full ?? false) {
       return ClosedPanel(

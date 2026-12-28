@@ -4,6 +4,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use usir_community::KeptCommunity;
 use usir_types::archive::{Mutation, Window};
 use usir_types::matrix::{KeyRule, RoomEvent, SyncItem, TimelineGap};
 use usir_types::{ConversationId, MessageId, Result, RoomId, Timestamp, UserId};
@@ -92,33 +93,54 @@ impl Inner {
     /// Takes in what a sync brings of a room, if that is a channel. `is_first`
     /// says that it is the first sync of this device.
     pub(super) async fn take(&self, news: &News<'_>, is_first: bool) -> Result<()> {
+        let is_over = news.is_over_for(&self.me);
         if let Some(channel) = self.channel(news.room).await? {
             for stretch in &news.stretches {
                 let _writing = self.writing.lock().await;
+                if is_over && self.has_nothing_of(news.room, &channel.space).await? {
+                    // It would come back only until `leave` deletes it.
+                    break;
+                }
                 let mut work = Work::on(self, news.room, Some(channel.clone())).await?;
                 work.arrive(stretch, is_first).await?;
                 work.finish().await?;
             }
         }
-        if news.is_over_for(&self.me) {
+        if is_over {
             self.leave(news.room).await?;
         }
         Ok(())
     }
 
+    /// Whether the archive has neither the channel `room` nor its community,
+    /// the one of `space`: the user has deleted both.
+    async fn has_nothing_of(&self, room: &RoomId, space: &RoomId) -> Result<bool> {
+        let conversation = self.archive.conversation(&ConversationId::of_channel(room)).await?;
+        Ok(conversation.is_none() && !KeptCommunity::is_there(&*self.archive, space).await?)
+    }
+
     /// The account is not in `room` any more. What it had of it stays, but
-    /// nothing of that waits to be read.
+    /// nothing of that waits to be read. When the user has deleted the
+    /// community meanwhile ([`Channels::forget`](super::Channels::forget)),
+    /// nothing stays: this is the last that comes of the channel.
     async fn leave(&self, room: &RoomId) -> Result<()> {
         let _writing = self.writing.lock().await;
         let id = ConversationId::of_channel(room);
         let Some(conversation) = self.archive.conversation(&id).await? else {
             return Ok(());
         };
+        let mut about = About::of(&conversation);
+        if let Some(space) = &about.space
+            && !KeptCommunity::is_there(&*self.archive, space).await?
+        {
+            self.archive.commit(self.without(room).await?).await?;
+            self.queue.forget(room);
+            return Ok(());
+        }
         if self.archive.unread(&id).await? == 0 {
             return Ok(());
         }
         let last = messages(&*self.archive, &id, Window::Latest { limit: 1 }).await?;
-        let mut about = About::of(&conversation);
         about.read = about.read.max(last.first().map(|message| message.timestamp));
         let changes = vec![
             Mutation::PutConversation(about.into_record(room, conversation.last_activity)?),
@@ -166,20 +188,45 @@ impl Work<'_> {
         // The archive has no gap where it has the first of them.
         let known = self.look_up(&events).await?;
         let first = events.iter().position(|event| is_message(event));
-        let is_connected = first.is_some_and(|at| known[at].as_ref().is_some_and(is_proven));
+        let until_first = &known[..first.map_or(known.len(), |at| at + 1)];
+        let is_connected = until_first.iter().flatten().any(is_proven);
         let gap = stretch.gap.filter(|_| cut.is_none() && !is_connected);
         let mut gap = gap.map(|gap| (MessageId::new(format!("gap/{gap}")), gap.clone()));
 
-        // Two gaps with nothing between them are one.
-        let mut last = self.last().await?;
-        if let Some((_, later)) = &gap
-            && known.iter().all(Option::is_none)
+        // What the user has sent stays behind what comes, for as long as it
+        // is not among that.
+        let (mut last, tail) = self.tail().await?;
+        if gap.is_some() {
+            self.inner.queue.has_gap(self.room);
+        }
+
+        // Two gaps with nothing between them are one, and what was missing may
+        // all have come now.
+        if known.iter().all(Option::is_none)
             && let Some(other) = &last
             && let Some(earlier) = other.marks().gap
-            && let Some(both) = self.inner.matrix.join_gaps(&earlier, later)
         {
-            gap = Some((other.id.clone(), both));
-            last = self.ahead_of(&other.id).await?;
+            let nothing_had_come = earlier == TimelineGap::whole_timeline();
+            let is_all_here = match cut {
+                Some(_) => nothing_had_come,
+                None => stretch.gap.is_none() && events.iter().any(|event| is_creation(event)),
+            };
+            let both = gap
+                .as_ref()
+                .and_then(|(_, later)| self.inner.matrix.join_gaps(&earlier, later));
+            if is_all_here || both.is_some() {
+                if both.is_none() {
+                    self.delete(&other.id);
+                }
+                gap = both.map(|both| (other.id.clone(), both));
+                last = self.ahead_of(&other.id).await?;
+                if nothing_had_come {
+                    // The user has written something before the first sync came.
+                    // What that brings is as new to them as it would be
+                    // otherwise.
+                    self.about.read = None;
+                }
+            }
         }
 
         let now = self.inner.clock.now();
@@ -198,7 +245,9 @@ impl Work<'_> {
             is_gap: false,
         }));
         let last_place = last.as_ref().map(|last| last.timestamp);
-        let places = self.lay_out(&entries, last_place, Next::Nothing).await?;
+        // The user has not seen any of them.
+        let after = last_place.max(self.about.read);
+        let places = self.lay_out(&entries, after, Next::Nothing).await?;
         let of_events = &places[usize::from(gap.is_some())..];
 
         let first_place = places.first().copied().or(last_place).unwrap_or(now);
@@ -221,6 +270,11 @@ impl Work<'_> {
             self.about.read = Some(had.unwrap_or(came));
         }
 
+        let last_shown = events.iter().zip(of_events).rfind(|(event, _)| self.is_shown(event));
+        let last_shown = last_shown.map(|(_, place)| *place);
+        if let Some(behind) = last_shown.or(gap.as_ref().map(|_| first_place)) {
+            self.put_behind(behind, tail);
+        }
         if let Some((id, gap)) = gap {
             self.put_gap(id, &gap, first_place);
         } else if last.is_none() {

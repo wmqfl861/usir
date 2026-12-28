@@ -6,8 +6,10 @@ library;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:usir_app/core_api/generated/api/app.dart';
 import 'package:usir_app/core_api/generated/api/community.dart';
+import 'package:usir_app/design/design.dart';
 import 'package:usir_app/features/communities/community_page.dart';
 import 'package:usir_app/features/communities/profile_page.dart';
+import 'package:usir_app/features/community_admin/closing_page.dart';
 import 'package:usir_app/features/community_admin/dissolve_page.dart';
 import 'package:usir_app/features/community_admin/manage_page.dart';
 import 'package:usir_app/features/community_admin/transfer_page.dart';
@@ -63,6 +65,11 @@ void main() {
     core: () => signedIn(_owned()),
   );
   pageGolden('dissolve', page: () => _dissolve, core: () => signedIn(_owned()));
+  pageGolden(
+    'dissolve_closing',
+    page: () => _dissolve,
+    core: () => signedIn(_owned()..inside.close(dissolvesAtMs: dissolution)),
+  );
 
   group('handing a community over', () {
     testWidgets('works for members on the same server only', (tester) async {
@@ -207,6 +214,28 @@ void main() {
       );
       await tapOn(tester, _know);
       expect(canTap(tester, _over), isFalse);
+    });
+
+    testWidgets('warns whoever wants to appeal against the closing', (
+      tester,
+    ) async {
+      final communities = _owned();
+      await pumpPage(tester, signedIn(communities), _dissolve);
+      final closing = key('dissolve.closing');
+      expect(closing, findsNothing);
+
+      communities.inside.close(dissolvesAtMs: dissolution);
+      await settle(tester);
+      expect(
+        tester.widget<NoticeCard>(closing).text,
+        '想申诉的话，先不要自己解散：解散以后，申诉成功也恢复不了。',
+      );
+      await tapOn(tester, key('dissolve.why'));
+      expect(find.byType(ClosingPage), findsOneWidget);
+      await goBack(tester);
+      // The owner may still end it now.
+      await tapOn(tester, _know);
+      expect(canTap(tester, _over), isTrue);
     });
 
     testWidgets('is nothing for somebody who is no longer the owner', (

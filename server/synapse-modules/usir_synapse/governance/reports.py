@@ -102,7 +102,7 @@ from usir_synapse.governance.evidence import (
 from usir_synapse.governance.guard import CREATE, MEMBER, localpart_of, server_of
 from usir_synapse.governance.seen import SeenRooms, State
 from usir_synapse.governance.servers import valid_server_name
-from usir_synapse.governance.texts import REASON_RE, can_store
+from usir_synapse.governance.texts import MINORS, REASON_RE, can_store
 
 if TYPE_CHECKING:
     from usir_synapse.common.migrations import DatabaseRunner
@@ -440,6 +440,17 @@ class Report:
         server that handed the report over."""
         return self.origin == "local" or result.get("verified_by") != self.from_server
 
+    def real_messages(self) -> dict[str, str]:
+        """The events that this server itself found to be what the report says, by their IDs:
+        the rooms they are in."""
+        return {
+            result["event_id"]: result["room_id"]
+            for result in self.evidence
+            if result.get("status") == "verified"
+            and self._checked_here(result)
+            and {"event_id", "room_id"} <= result.keys()
+        }
+
     def summary(self) -> dict[str, Any]:
         """``ReportSummary`` of admin-governance.yaml."""
         verified = [e for e in self.evidence if e.get("status") == "verified"]
@@ -529,11 +540,13 @@ def _row(values: tuple[Any, ...]) -> Report:
 @dataclass(frozen=True)
 class OpenReports:
     """The reports nobody has resolved: how many, and when the first and the last of them
-    came in, 0 if there are none."""
+    came in, 0 if there are none. ``minors``: those of them about harm to a minor."""
 
     count: int = 0
     oldest_ts: int = 0
     newest_ts: int = 0
+    minors: int = 0
+    newest_minors_ts: int = 0
 
 
 class ReportStore:
@@ -582,8 +595,9 @@ class ReportStore:
         would be the newest however many came in since."""
         return await self._db.run_db_interaction("usir_governance_reports_open", _open_txn, now_ms)
 
-    async def viewed(self, report_id: str, ts: int) -> None:
-        await self._db.run_db_interaction(
+    async def viewed(self, report_id: str, ts: int, *, along: DatabaseRunner | None = None) -> None:
+        """``along``: what logs the change with it (``ActionLog.along``), as for ``resolve``."""
+        await (along or self._db).run_db_interaction(
             "usir_governance_report_viewed",
             _execute_txn,
             "UPDATE usir_governance_reports SET evidence_viewed_ts = ? WHERE report_id = ?",
@@ -591,10 +605,16 @@ class ReportStore:
         )
 
     async def resolve(
-        self, report_id: str, outcome: str | None, note: str | None, ts: int | None
+        self,
+        report_id: str,
+        outcome: str | None,
+        note: str | None,
+        ts: int | None,
+        *,
+        along: DatabaseRunner | None = None,
     ) -> None:
         """Records the outcome, or with None takes it back."""
-        await self._db.run_db_interaction(
+        await (along or self._db).run_db_interaction(
             "usir_governance_report_resolve",
             _execute_txn,
             "UPDATE usir_governance_reports SET outcome = ?, resolution_note = ?, resolved_ts = ?"
@@ -737,12 +757,13 @@ def _page_txn(
 
 def _open_txn(txn: Any, now_ms: int) -> OpenReports:
     txn.execute(
-        "SELECT COUNT(*), MIN(received_ts), MAX(received_ts) FROM usir_governance_reports"
-        " WHERE resolved_ts IS NULL AND received_ts <= ?",
-        (now_ms,),
+        "SELECT COUNT(*), MIN(received_ts), MAX(received_ts),"
+        " COUNT(CASE WHEN reason = ? THEN 1 END),"
+        " MAX(CASE WHEN reason = ? THEN received_ts END)"
+        " FROM usir_governance_reports WHERE resolved_ts IS NULL AND received_ts <= ?",
+        (MINORS, MINORS, now_ms),
     )
-    count, oldest, newest = txn.fetchone()
-    return OpenReports(int(count), int(oldest or 0), int(newest or 0))
+    return OpenReports(*(int(value or 0) for value in txn.fetchone()))
 
 
 def _execute_txn(txn: Any, sql: str, args: tuple[Any, ...]) -> int:
@@ -1069,17 +1090,24 @@ class ReportsApi:
         log: ActionLog,
         clock_ms: Callable[[], int],
         handed_over: Callable[[str], Awaitable[list[dict[str, Any]]]] | None = None,
+        deleted_messages: Callable[[Report], Awaitable[list[dict[str, Any]]]] | None = None,
     ) -> None:
         self._reports = reports
         self._log = log
         self._clock_ms = clock_ms
         self._handed_over = handed_over
+        self._deleted_messages = deleted_messages
 
     async def _body(self, report: Report) -> dict[str, Any]:
-        """``Report`` with ``handed_over`` for this server's own reports."""
+        """``Report`` with ``handed_over`` for this server's own reports, and with the
+        messages of it that an operator deleted."""
         body = report.body()
         if report.origin == "local" and self._handed_over is not None:
             body["handed_over"] = await self._handed_over(report.report_id)
+        if self._deleted_messages is not None:
+            deleted = await self._deleted_messages(report)
+            if deleted:
+                body["deleted_messages"] = deleted
         return body
 
     def register(self, router: Router) -> None:
@@ -1134,8 +1162,9 @@ class ReportsApi:
                 item["content"] = revealed.get("content", {})
             evidence.append(item)
         if items is not None:
-            await self._reports.store.viewed(report.report_id, self._clock_ms())
-            await self._log.record(who, "report.view_evidence", report.report_id, None)
+            entry = ("report.view_evidence", report.report_id, None)
+            log = self._log.along(who, lambda _: [entry])
+            await self._reports.store.viewed(report.report_id, self._clock_ms(), along=log)
         return 200, {"v": 1, "evidence": evidence}
 
     async def resolve(self, call: Call) -> tuple[int, dict[str, Any]]:
@@ -1148,8 +1177,8 @@ class ReportsApi:
             raise invalid("outcome")
         note = note_in(body)
         now = self._clock_ms()
-        await self._reports.store.resolve(report.report_id, outcome, note, now)
-        await self._log.record(who, "report.resolve", report.report_id, note)
+        log = self._log.along(who, lambda _: [("report.resolve", report.report_id, note)])
+        await self._reports.store.resolve(report.report_id, outcome, note, now, along=log)
         resolved = replace(report, outcome=outcome, note=note, resolved_ts=now)
         return 200, {"v": 1, "report": await self._body(resolved)}
 
@@ -1157,7 +1186,8 @@ class ReportsApi:
         who = actor(call)
         report = await self._reports.find(call.params["report_id"])
         if report.resolved_ts is not None:
-            await self._reports.store.resolve(report.report_id, None, None, None)
-            await self._log.record(who, "report.reopen", report.report_id, None)
+            entry = ("report.reopen", report.report_id, None)
+            log = self._log.along(who, lambda _: [entry])
+            await self._reports.store.resolve(report.report_id, None, None, None, along=log)
             report = replace(report, outcome=None, note=None, resolved_ts=None)
         return 200, {"v": 1, "report": await self._body(report)}

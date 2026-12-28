@@ -168,9 +168,11 @@ class _SendPage extends StatelessWidget {
         if (subject.hasMessages)
           Section(
             title: texts.reportsMessages,
-            footer: subject is ReportedCommunity && subject.isOpen
-                ? texts.reportsReadOpen
-                : texts.reportsReadChosen,
+            footer: switch (subject) {
+              ReportedCommunity(isOpen: true) => texts.reportsReadOpen,
+              ReportedCommunity() => texts.reportsReadChosen,
+              ReportedChat() => texts.reportsReadChat,
+            },
             children: [
               SectionRow(
                 key: const Key('report.messages'),

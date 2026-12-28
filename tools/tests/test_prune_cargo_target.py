@@ -48,30 +48,30 @@ class Target:
         file.write_text(text, encoding="utf-8")
         os.utime(file, (made, made))
 
-    def crate(self, profile: str, name: str, unit: int, source: str, *endings: str) -> None:
-        file = f"{name.replace('-', '_')}-{_unit(unit)}"
-        self.file(f"{profile}/.fingerprint/{name}-{_unit(unit)}/invoked.timestamp")
-        self.file(f"{profile}/deps/{file}.d", f"/t/deps/lib{file}.rmeta: {source}/src/lib.rs\n")
-        for ending in endings or (".rlib", ".rmeta"):
-            self.file(f"{profile}/deps/{'lib' if ending else ''}{file}{ending}")
+    def crate(self, profile: str, package: str, unit: int, source: str, *files: str) -> None:
+        directory = f"{profile}/build/{package}/{_unit(unit)}"
+        name = f"{package.replace('-', '_')}-{_unit(unit)}"
+        self.file(f"{directory}/fingerprint/invoked.timestamp")
+        self.file(f"{directory}/out/{name}.d", f"/t/lib{name}.rmeta: {source}/src/lib.rs\n")
+        for file in files or (f"lib{name}.rlib", f"lib{name}.rmeta"):
+            self.file(f"{directory}/out/{file}")
 
     def script(self, profile: str, package: str, unit: int, version: str, made: int) -> None:
-        directory = f"{profile}/build/{package}-{_unit(unit)}"
-        program = f"build_script_build-{_unit(unit)}"
-        self.file(f"{directory}/build-script-build", made=made)
-        self.file(f"{directory}/{program}", made=made)
+        directory = f"{profile}/build/{package}/{_unit(unit)}"
+        self.file(f"{directory}/fingerprint/invoked.timestamp")
+        self.file(f"{directory}/out/build_script_build", made=made)
         source = f"/r/registry/src/{INDEX}/{package}-{version}/build.rs"
-        self.file(f"{directory}/{program}.d", f"/t/{program}: {source}\n", made=made)
-        self.file(f"{profile}/.fingerprint/{package}-{_unit(unit)}/invoked.timestamp")
+        self.file(f"{directory}/out/build_script_build.d", f"/t/build_script_build: {source}\n", made=made)
 
     def run(self, profile: str, package: str, unit: int, made: int) -> None:
-        directory = f"{profile}/build/{package}-{_unit(unit)}"
+        directory = f"{profile}/build/{package}/{_unit(unit)}"
+        self.file(f"{directory}/fingerprint/run-build-script-build-script-build.json")
         self.file(f"{directory}/out/lib.a", made=made)
-        self.file(f"{directory}/output", made=made)
-        self.file(f"{profile}/.fingerprint/{package}-{_unit(unit)}/run-build-script.json")
+        self.file(f"{directory}/run/invoked.timestamp", made=made)
 
-    def units(self, profile: str, kind: str) -> list[str]:
-        return sorted(path.name for path in (self.root / profile / kind).glob("*"))
+    def units(self, profile: str) -> list[str]:
+        build = self.root / profile / "build"
+        return sorted(f"{unit.parent.name} {int(unit.name, 16)}" for unit in build.glob("*/*"))
 
 
 @pytest.fixture
@@ -94,26 +94,16 @@ def test_only_the_crates_of_the_lock_file_stay(target: Target, profile: str) -> 
     target.crate(profile, "sqlcipher-src", 3, f"{source}/sqlcipher-src-420.0.0+sqlcipher-4.20.0")
     target.crate(profile, "sqlcipher-src", 4, f"{source}/sqlcipher-src-419.0.6+sqlcipher-4.19.0")
     _prune(target)
-    assert target.units(profile, ".fingerprint") == [
-        f"serde-{_unit(1)}",
-        f"sqlcipher-src-{_unit(3)}",
-    ]
-    assert target.units(profile, "deps") == [
-        f"libserde-{_unit(1)}.rlib",
-        f"libserde-{_unit(1)}.rmeta",
-        f"libsqlcipher_src-{_unit(3)}.rlib",
-        f"libsqlcipher_src-{_unit(3)}.rmeta",
-        f"serde-{_unit(1)}.d",
-        f"sqlcipher_src-{_unit(3)}.d",
-    ]
+    assert target.units(profile) == ["serde 1", "sqlcipher-src 3"]
 
 
 def test_what_is_ours_goes(target: Target) -> None:
     ours = "/w/core/usir-matrix"
     target.crate("debug", "usir-matrix", 1, ours)
-    # Of the tests in tests/, the programs and the .d files have the name of the test.
-    target.crate("debug", "devserver", 2, ours, "")
-    target.crate("debug", "syn", 3, f"/r/registry/src/{INDEX}/serde-1.0.228", ".so")
+    target.crate("debug", "usir-matrix", 2, ours, f"devserver-{_unit(2)}")
+    # Cargo has a directory for its documentation tests as well, which it compiles anew each time.
+    target.file(f"debug/build/usir-matrix/{_unit(4)}/out/empty")
+    target.crate("debug", "syn", 3, f"/r/registry/src/{INDEX}/serde-1.0.228", "libsyn.so")
     target.file("debug/incremental/usir_matrix-1x2y3z/s-1/query-cache.bin")
     target.file("debug/examples/show")
     target.file("debug/libusir_ffi.so")
@@ -123,15 +113,15 @@ def test_what_is_ours_goes(target: Target) -> None:
     assert sorted(left) == [
         ".cached-units",
         "debug/.cargo-lock",
-        f"debug/.fingerprint/syn-{_unit(3)}/invoked.timestamp",
-        f"debug/deps/libsyn-{_unit(3)}.so",
-        f"debug/deps/syn-{_unit(3)}.d",
+        f"debug/build/syn/{_unit(3)}/fingerprint/invoked.timestamp",
+        f"debug/build/syn/{_unit(3)}/out/libsyn.so",
+        f"debug/build/syn/{_unit(3)}/out/syn-{_unit(3)}.d",
     ]
+    assert not (target.root / "debug/build/usir-matrix").exists()
 
 
 def test_what_an_old_build_script_made_goes(target: Target) -> None:
     """Cargo compiles a build script before it runs it, and says nowhere which one it ran."""
-    target.file("debug/deps/empty.d")
     target.script("debug", "openssl-sys", 1, "0.9.111", made=1000)
     target.run("debug", "openssl-sys", 2, made=1010)
     target.script("debug", "openssl-sys", 3, "0.9.112", made=2000)
@@ -143,25 +133,28 @@ def test_what_an_old_build_script_made_goes(target: Target) -> None:
     target.script("debug", "ring", 7, "0.17.14", made=4000)
     target.run("debug", "ring", 8, made=4010)
     _prune(target)
-    kept = [f"openssl-sys-{_unit(n)}" for n in (3, 4, 5, 6)]
-    assert target.units("debug", "build") == kept
-    assert target.units("debug", ".fingerprint") == kept
+    assert target.units("debug") == [f"openssl-sys {n}" for n in (3, 4, 5, 6)]
+    assert not (target.root / "debug/build/ring").exists()
+
+
+def test_a_build_script_that_never_ran_goes(target: Target) -> None:
+    target.script("debug", "openssl-sys", 1, "0.9.112", made=3000)
+    (target.root / f"debug/build/openssl-sys/{_unit(2)}/run").mkdir(parents=True)
+    _prune(target)
+    assert target.units("debug") == ["openssl-sys 1"]
 
 
 def test_what_a_build_script_made_for_a_phone_stays(target: Target) -> None:
     """The scripts are programs for this machine and in another directory. Without what they
     made, cargo compiles all crates that need it once more."""
     phone = "aarch64-linux-android/debug"
-    target.file("debug/deps/empty.d")
-    target.file(f"{phone}/deps/empty.d")
     target.script("debug", "openssl-sys", 1, "0.9.111", made=1000)
     target.run(phone, "openssl-sys", 2, made=1010)
     target.script("debug", "openssl-sys", 3, "0.9.112", made=2000)
     target.run(phone, "openssl-sys", 4, made=2010)
     _prune(target)
-    assert target.units("debug", "build") == [f"openssl-sys-{_unit(3)}"]
-    assert target.units(phone, "build") == [f"openssl-sys-{_unit(4)}"]
-    assert target.units(phone, ".fingerprint") == [f"openssl-sys-{_unit(4)}"]
+    assert target.units("debug") == ["openssl-sys 3"]
+    assert target.units(phone) == ["openssl-sys 4"]
 
 
 def test_downloads_of_other_versions_go(target: Target, tmp_path: Path) -> None:
@@ -187,20 +180,20 @@ def test_a_build_that_compiled_a_crate_is_worth_a_cache(target: Target, tmp_path
 
     source = f"/r/registry/src/{INDEX}/serde-1.0.228"
     target.crate("debug", "serde", 1, source)
-    target.file(f"debug/.fingerprint/serde-{_unit(1)}/lib-serde", "fingerprint 1")
+    target.file(f"debug/build/serde/{_unit(1)}/fingerprint/lib-serde", "fingerprint 1")
     assert compiled() == "compiled=true\n"
     # The next build starts from that cache. Our own crates are compiled each time.
     target.crate("debug", "usir-matrix", 2, "/w/core/usir-matrix")
-    target.file(f"debug/.fingerprint/usir-matrix-{_unit(2)}/lib-usir_matrix", "fingerprint 2")
-    target.file(f"debug/.fingerprint/serde-{_unit(1)}/invoked.timestamp", "later")
+    target.file(f"debug/build/usir-matrix/{_unit(2)}/fingerprint/lib-usir_matrix", "fingerprint 2")
+    target.file(f"debug/build/serde/{_unit(1)}/fingerprint/invoked.timestamp", "later")
     assert compiled() == "compiled=false\n"
     # The same version with another feature is a unit of its own.
     target.crate("debug", "serde", 3, source)
-    target.file(f"debug/.fingerprint/serde-{_unit(3)}/lib-serde", "fingerprint 3")
+    target.file(f"debug/build/serde/{_unit(3)}/fingerprint/lib-serde", "fingerprint 3")
     assert compiled() == "compiled=true\n"
     assert compiled() == "compiled=false\n"
     # Compiled again in its old place, because something else has changed for it.
-    target.file(f"debug/.fingerprint/serde-{_unit(1)}/lib-serde", "fingerprint 4")
+    target.file(f"debug/build/serde/{_unit(1)}/fingerprint/lib-serde", "fingerprint 4")
     assert compiled() == "compiled=true\n"
 
 

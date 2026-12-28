@@ -12,8 +12,5 @@ publish.workspace = true
 name = "usir"
 path = "src/main.rs"
 
-[dependencies]
-usir-types.workspace = true
-
 [lints]
 workspace = true

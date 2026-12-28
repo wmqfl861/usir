@@ -13,11 +13,11 @@ import 'error.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 
+import 'reports.dart';
 import 'task.dart';
 part 'conversation.freezed.dart';
 
-// These functions are ignored because they are not marked as `pub`: `new`, `not_yet`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These functions are ignored because they are not marked as `pub`: `files`, `new`
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<Conversation>>
 abstract class Conversation implements RustOpaqueInterface {
@@ -42,20 +42,43 @@ abstract class Conversation implements RustOpaqueInterface {
   /// [`ConversationState::other_accounts`] the peer is, for
   /// [`ChatAlert::PeerChoiceNeeded`]. The chat then goes on with that
   /// account alone. Only what the server shows speaks for it, so the app
-  /// advises to verify the peer in person first. Fails with
-  /// `USIR_CLIENT_NOT_FOUND` for an account that is not in the room (any
-  /// more), and with `USIR_CHAT_WRONG_STATE` without that alert.
+  /// advises to verify the peer in person first. One that has left the room
+  /// is among them too, and choosing it ends the chat
+  /// (`ChatState::PeerLeft`).
+  ///
+  /// Fails with `USIR_CLIENT_NOT_FOUND` for an account that is not among
+  /// them, with `USIR_CHAT_WRONG_STATE` without that alert, and with
+  /// `USIR_CHAT_PEER_UNAVAILABLE` for one that has no identity. Asks a
+  /// server for that identity, so it also fails without a network.
   Future<void> choosePeer({required String userId});
+
+  /// The page that shows it closes; see above. What the app has begun goes
+  /// on: a call that still runs, a file that is coming or a message that is
+  /// on its way.
+  void close();
 
   /// Deletes a message of a channel for everyone, as the owner or an admin
   /// ([`MessageAction::Delete`]). Waits for the server; what
   /// [`Self::recall`] says about who has kept it holds here too.
   Future<void> delete({required String messageId});
 
+  /// Why the operator of the community's server deleted a message of this
+  /// account; see "Messages that the operator of a server deletes" above.
+  /// The app asks when the user wants to know, also while the operator has
+  /// suspended their account; nothing is pushed.
+  ///
+  /// `None` when the user's own server has nothing to say. Only the server
+  /// of the community knows why, and it tells only its own accounts, so the
+  /// app names that server then (`CommunityView::server_name`), whose
+  /// operator can be asked. `None`, too, for a message that no operator
+  /// deleted and for those of others.
+  Future<MessageDeletion?> deletion({required String messageId});
+
   /// Fetches an attachment, or goes on with one that broke off. Returns at
   /// once; [`AttachmentInfo::state`] says how it goes, also when the app
-  /// leaves the conversation meanwhile. Does nothing for one that is here
-  /// or on its way.
+  /// leaves the conversation meanwhile. Without a network the attachment is
+  /// on its way as well, and comes once there is one. Does nothing for one
+  /// that is here or on its way.
   Future<void> download({required String messageId});
 
   /// The text that the user began here and has not sent.
@@ -81,11 +104,15 @@ abstract class Conversation implements RustOpaqueInterface {
   /// Sends the content of a message as a new one, without the quote and
   /// without a word about where it is from. Returns once the target has
   /// stored it; an attachment that is not on this phone comes here first,
-  /// which can take a while. Fails as [`Self::send`] does in the target.
+  /// which can take a while. A picture does not tell where it was taken,
+  /// whoever has sent it, and also when it came as a file; one that the core
+  /// library cannot read goes as it is. Fails as [`Self::send`] does in the
+  /// target.
   Future<void> forward({required String messageId, required ForwardTarget to});
 
   /// The user has seen this message and everything before it. Nobody else
-  /// learns that.
+  /// learns that. A private chat takes it in as well when the account can
+  /// only be read.
   Future<void> markRead({required String messageId});
 
   /// The bytes of an image or a voice message that is on this phone. One
@@ -95,7 +122,8 @@ abstract class Conversation implements RustOpaqueInterface {
   /// is [`AttachmentState::Local`]. Fails with `USIR_CLIENT_NOT_FOUND` when
   /// it is not here, also once the message was taken back or deleted, and
   /// with `USIR_CLIENT_INVALID_INPUT` for any other file, which may be too
-  /// large for the memory: that one the app exports.
+  /// large for the memory, and for an image that is none or that no phone
+  /// can show, whatever its sender says: those the app exports.
   Future<Uint8List> media({required String messageId});
 
   /// Opens a window on the messages. A page has one at a time: to go
@@ -116,11 +144,13 @@ abstract class Conversation implements RustOpaqueInterface {
 
   /// Sends a message and gives its ID; see "Sending" above. When the window
   /// does not reach the latest message, the app opens one that does. Fails,
-  /// with nothing stored or sent, with `USIR_CLIENT_INVALID_INPUT` for
-  /// anything that is not as [`NewContent`] says and for a file that cannot
-  /// be read, and with one of the codes above while
-  /// [`ConversationState::no_send`] has a reason other than
-  /// [`NoSendReason::ChatAlert`].
+  /// with nothing stored or sent,
+  ///
+  /// - with `USIR_CLIENT_INVALID_INPUT` for anything that is not as
+  ///   [`NewContent`] says, such as an image of another kind;
+  /// - with `USIR_FILE_EMPTY` for a file with nothing in it;
+  /// - with one of the codes above while [`ConversationState::no_send`] has a
+  ///   reason other than [`NoSendReason::ChatAlert`].
   Future<String> send({required NewMessage message});
 
   /// Sends a message of [`SendState::Failed`] or [`WaitReason::FromBackup`]
@@ -132,28 +162,28 @@ abstract class Conversation implements RustOpaqueInterface {
   Future<void> setMentionAlerts({required bool enabled});
 
   /// Turns the notifications off or on: of the private chat, or of the
-  /// whole community that the channel is in.
+  /// whole community that the channel is in. That counts at once, also
+  /// without a network: the server gets it as soon as it can be reached.
   Future<void> setMuted({required bool muted});
 
   /// What the app shows besides the messages: the current state first,
   /// then every change.
   Stream<ConversationState> state();
 
-  /// A small version of an image for the list, at most 800 pixels a side
-  /// and upright, as the bytes of a JPEG, PNG or WebP file. Comes from the
-  /// server or the peer's phone when it is not here yet, whatever
-  /// [`AttachmentInfo::state`] says about the image itself; fails when it
-  /// cannot come now.
+  /// A small version of an image for the list, upright, as the bytes of a
+  /// JPEG, PNG or WebP file: at most 800 pixels a side, and of a long one
+  /// such as a screenshot of a whole page at most 288 by 4,096. Comes from
+  /// the server or the peer's phone when it is not here yet, whatever
+  /// [`AttachmentInfo::state`] says about the image itself. While nobody
+  /// can be reached this waits; it fails when the image does not come even
+  /// so.
   Future<Uint8List> thumbnail({required String messageId});
 
   /// How far an attachment is on its way to or from this phone: the current
   /// progress first, then every update, about ten times a second at most.
   /// Ends when nothing is on its way (any more), at once if nothing is.
-  /// `done` and `total` count bytes. `stage` is
-  ///
-  /// - `prepare`: storing the user's file and making images smaller;
-  /// - `upload`: leaving this phone;
-  /// - `download`: coming to it.
+  /// `done` and `total` count bytes. `stage` is `upload` for one that leaves
+  /// this phone, and `download` for one that comes to it.
   Stream<TaskProgress> transferProgress({required String messageId});
 }
 
@@ -253,8 +283,9 @@ sealed class AttachmentState with _$AttachmentState {
   }) = AttachmentState_Failed;
 
   /// Neither on this phone nor anywhere it could come from: the server
-  /// deleted it, it went from phone to phone and the user removed it here,
-  /// or the message is in an archive ([`NoSendReason::Archive`]).
+  /// deleted it, as it does with [`MessageView::deleted_by_operator`], it
+  /// went from phone to phone and the user removed it here, or the message is
+  /// in an archive ([`NoSendReason::Archive`]) that does not have it.
   const factory AttachmentState.gone() = AttachmentState_Gone;
 }
 
@@ -351,7 +382,8 @@ class FileRoute {
   /// server.
   final MessagePath? path;
 
-  /// The largest file that this way takes, in bytes; `None` for no limit.
+  /// The largest file that this way takes, in bytes; `None` for no limit,
+  /// and while the phone has not heard of one.
   final BigInt? maxBytes;
 
   const FileRoute({this.path, this.maxBytes});
@@ -430,6 +462,9 @@ sealed class HistoryStart with _$HistoryStart {
 
 /// What happened to the membership of somebody.
 enum MemberChange {
+  /// Was invited. The keys of the messages go to them from then on.
+  invited,
+
   /// Joined.
   joined,
 
@@ -594,6 +629,35 @@ sealed class MessageContent with _$MessageContent {
   const factory MessageContent.unknown() = MessageContent_Unknown;
 }
 
+/// What the operator of a server tells whoever wrote a message that they
+/// deleted ([`Conversation::deletion`]).
+class MessageDeletion {
+  /// When they deleted it, milliseconds since the Unix epoch.
+  final PlatformInt64 atMs;
+
+  /// Which rule the message broke, as the operator says; `None` when they
+  /// named none.
+  final ReportReason? reason;
+
+  /// What the operator wrote to the user; `None` when they wrote nothing.
+  /// To be shown like `AccountSuspension::message`.
+  final String? message;
+
+  const MessageDeletion({required this.atMs, this.reason, this.message});
+
+  @override
+  int get hashCode => atMs.hashCode ^ reason.hashCode ^ message.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is MessageDeletion &&
+          runtimeType == other.runtimeType &&
+          atMs == other.atMs &&
+          reason == other.reason &&
+          message == other.message;
+}
+
 /// Who sent a message.
 class MessageSender {
   /// In a channel the member's opaque handle in the community's member list
@@ -663,6 +727,11 @@ class MessageView {
   /// that.
   final UnprovenReason? unproven;
 
+  /// The operator of the community's server deleted it there, and this
+  /// phone still has it, because it is encrypted; see "Messages that the
+  /// operator of a server deletes" above. The app says so with the message.
+  final bool deletedByOperator;
+
   /// How far a message of this account is; `None` for those of others, and
   /// in an archive ([`NoSendReason::Archive`]), which does not know what
   /// became of it. One that was taken back waits for nothing any more: it
@@ -687,6 +756,7 @@ class MessageView {
     this.quote,
     required this.mentionsMe,
     this.unproven,
+    this.deletedByOperator = false,
     this.sending,
     this.path,
     required this.actions,
@@ -702,6 +772,7 @@ class MessageView {
       quote.hashCode ^
       mentionsMe.hashCode ^
       unproven.hashCode ^
+      deletedByOperator.hashCode ^
       sending.hashCode ^
       path.hashCode ^
       actions.hashCode;
@@ -719,6 +790,7 @@ class MessageView {
           quote == other.quote &&
           mentionsMe == other.mentionsMe &&
           unproven == other.unproven &&
+          deletedByOperator == other.deletedByOperator &&
           sending == other.sending &&
           path == other.path &&
           actions == other.actions;
@@ -772,8 +844,10 @@ sealed class NewContent with _$NewContent {
     /// the app turns such a one, HEIC for example, into a JPEG first.
     required String path,
 
-    /// Send the original instead of a smaller version. Where the picture
-    /// was taken and with what is taken out either way.
+    /// Send the original instead of a smaller version. One that moves and
+    /// one that would hardly get smaller stay as they are without this,
+    /// too. Where the picture was taken and with what is taken out either
+    /// way.
     required bool original,
 
     /// The name that the other side sees, as in [`NewContent::File`]:
@@ -879,7 +953,9 @@ sealed class NoSendReason with _$NoSendReason {
   const factory NoSendReason.notInChannel() = NoSendReason_NotInChannel;
 
   /// The account can only be read on this phone
-  /// (`SessionPhase::ReadOnly`).
+  /// (`SessionPhase::ReadOnly`). While the operator of the server has
+  /// suspended it (`SessionReason::AccountSuspended`), the user can still
+  /// take back what they said.
   const factory NoSendReason.accountReadOnly() = NoSendReason_AccountReadOnly;
 
   /// The conversation is from a backup file.
@@ -958,7 +1034,8 @@ enum RecalledBy {
   /// The owner or an admin of the community.
   admin,
 
-  /// The operator of a server, for example after a report.
+  /// The operator of the community's server, after a report; see "Messages
+  /// that the operator of a server deletes" above.
   operator_,
 }
 
@@ -1024,7 +1101,8 @@ sealed class SendState with _$SendState {
   /// ([`MessageAction::SendNow`]) if that can help at all. In a channel it
   /// does not go again before that; in a private chat it also goes by
   /// itself once the peer is not blocked any more, and what a server
-  /// refused is tried again every hour.
+  /// refused is tried again every hour. What waits while the account is
+  /// suspended (`M_USER_SUSPENDED`) goes by itself after that, in either.
   const factory SendState.failed({
     /// Why.
     required UsirError error,
@@ -1120,13 +1198,20 @@ sealed class TimelineNote with _$TimelineNote {
   /// it stands above the line, where the time it was written puts it.
   const factory TimelineNote.peerConfirmed() = TimelineNote_PeerConfirmed;
 
-  /// Somebody joined the community, left it, or was taken out of it. In
-  /// which channel it shows is up to the core library: in one at most.
+  /// Some came into the community or went out of it, one right after the
+  /// other. The core library gives only what the operator of the
+  /// community's server did there: in a large community a line for
+  /// everybody who comes or goes would bury the messages. It shows in one
+  /// channel at most, the first chat that the account is in.
   const factory TimelineNote.member({
-    /// The nickname in the community, if this phone knows it.
+    /// The nickname in the community of one of them, if this phone knows
+    /// one.
     String? name,
 
-    /// What happened.
+    /// How many there are besides that one. It grows while this goes on.
+    required int others,
+
+    /// What happened to all of them.
     required MemberChange change,
 
     /// Neither the owner nor an admin nor the member is on record for
@@ -1142,6 +1227,7 @@ sealed class TimelineNote with _$TimelineNote {
   }) = TimelineNote_ChannelRenamed;
 
   /// From here on the messages of the channel are end-to-end encrypted.
+  /// Before that they were not.
   const factory TimelineNote.encrypted() = TimelineNote_Encrypted;
 }
 
@@ -1159,8 +1245,9 @@ enum UnprovenReason {
   /// backup after a change of phones. So this phone cannot check who wrote
   /// the message. All of the history from before this phone was there is
   /// like that, and the app says so once, where the messages after it
-  /// begin, not at every one. Only in the channels of encrypted
-  /// communities.
+  /// begin, not at every one. In a private chat, too, where a few of them
+  /// can stand between messages that this phone could check, because the
+  /// phone that wrote those sent them once more.
   handedOver,
 }
 

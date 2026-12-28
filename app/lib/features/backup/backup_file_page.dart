@@ -4,7 +4,8 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core_api/generated/api/app.dart';
 import '../../core_api/generated/api/backup.dart';
-import '../../core_api/generated/api/security.dart';
+import '../../core_api/generated/api/task.dart';
+import '../../core_api/session.dart';
 import '../../design/design.dart';
 import '../../shell/core_values.dart';
 import '../../shell/navigation.dart';
@@ -15,6 +16,7 @@ import '../keys/key_file_log_in_page.dart';
 import '../keys/l10n/keys_localizations.dart';
 import 'archive_page.dart';
 import 'backup_texts.dart';
+import 'files_left_page.dart';
 import 'l10n/backup_localizations.dart';
 import 'open_file_page.dart';
 import 'opened_backup.dart';
@@ -59,6 +61,7 @@ class BackupFilePage extends StatefulWidget {
 }
 
 class _BackupFilePageState extends State<BackupFilePage> {
+  final _check = UserAction();
   final _import = UserTask();
   final _read = UserTask();
   ReadOnlyArchive? _archive;
@@ -72,9 +75,11 @@ class _BackupFilePageState extends State<BackupFilePage> {
   /// Whether the user has stopped that.
   bool _isStopped = false;
 
-  /// Whether this phone could not show how the key of the account was
-  /// replaced, before the file came over.
-  bool _hadGap = false;
+  /// How far it was when that was last heard of.
+  TaskProgress? _last;
+
+  /// Whether every message came over, but not every picture and file.
+  bool _lacksFiles = false;
 
   @override
   void initState() {
@@ -84,6 +89,7 @@ class _BackupFilePageState extends State<BackupFilePage> {
 
   @override
   void dispose() {
+    _check.dispose();
     _import
       ..stop()
       ..dispose();
@@ -95,11 +101,8 @@ class _BackupFilePageState extends State<BackupFilePage> {
     super.dispose();
   }
 
-  Future<void> _onImport({required bool hasGap}) async {
-    setState(() {
-      _isStopped = false;
-      _hadGap = hasGap;
-    });
+  Future<void> _onImport() async {
+    setState(() => _isStopped = false);
     await _take(acceptDamaged: false);
     if (!mounted || _import.error?.code != BackupErrorCodes.damaged) return;
     final texts = BackupLocalizations.of(context);
@@ -116,21 +119,27 @@ class _BackupFilePageState extends State<BackupFilePage> {
 
   Future<void> _take({required bool acceptDamaged}) async {
     TransferReport? report;
+    _last = null;
     final isDone = await _import.run(() async {
       final task = await widget.backup.file.importIntoAccount(
         acceptDamaged: acceptDamaged,
       );
       report = await _import.follow(
         task.wait(),
-        progress: task.progress(),
+        progress: task.progress().map((progress) => _last = progress),
         stop: task.cancel,
       );
     });
     if (!mounted) return;
+    final error = _import.error;
     setState(() {
       _report = report;
       _isPart = acceptDamaged;
-      _isStopped = !isDone && _import.error == null;
+      _lacksFiles =
+          !isDone &&
+          (error?.code == BackupErrorCodes.filesDoNotFit ||
+              (_last?.hasMessages ?? false));
+      _isStopped = !isDone && error == null;
     });
   }
 
@@ -156,9 +165,10 @@ class _BackupFilePageState extends State<BackupFilePage> {
   Widget build(BuildContext context) => CoreValue(
     stream: (core) => core.sessionState(),
     builder: (context, session) => CoreValue(
+      // Whose the file is depends on the keys that this phone holds.
       stream: (core) => core.security().securityState(),
-      builder: (context, security) => ListenableBuilder(
-        listenable: Listenable.merge([_import, _read]),
+      builder: (context, _) => ListenableBuilder(
+        listenable: Listenable.merge([_check, _import, _read]),
         builder: (context, _) {
           final texts = BackupLocalizations.of(context);
           if (_import.running) {
@@ -168,35 +178,32 @@ class _BackupFilePageState extends State<BackupFilePage> {
             return TransferPage.ofTask(_read, heading: texts.backupReading);
           }
           final info = widget.backup.file.info();
-          final hasGap =
-              security?.alerts.contains(SecurityAlert.keyHistoryMissing) ??
-              false;
           return switch (_report) {
-            null => _file(context, info, session, hasGap: hasGap),
-            final report => _Imported(
-              report: report,
-              isPart: _isPart,
-              isKeyFile: info.keyFile,
-              hasGap: _hadGap ? hasGap : null,
+            null when _lacksFiles => FilesLeftPage(
+              isFromFile: true,
+              error: _import.error,
+              missing: _last?.missing,
+              onAgain: _onImport,
             ),
+            null => _file(context, info, session),
+            final report => _Imported(report: report, isPart: _isPart),
           };
         },
       ),
     ),
   );
 
-  Widget _file(
-    BuildContext context,
-    BackupInfo info,
-    SessionState? session, {
-    required bool hasGap,
-  }) {
+  Widget _file(BuildContext context, BackupInfo info, SessionState? session) {
     final texts = BackupLocalizations.of(context);
     final canImport = switch (info.origin) {
-      BackupOrigin.own => !info.keyFile || hasGap,
-      BackupOrigin.beforeKeyReplacement => !info.keyFile,
-      BackupOrigin.unknown => false,
+      // A key file has nothing in it that the account does not have.
+      BackupOrigin.own || BackupOrigin.beforeKeyReplacement => !info.keyFile,
+      BackupOrigin.unknown || BackupOrigin.notChecked => false,
     };
+    // The user may still get to import it, or to log in with it.
+    final canDoMore =
+        info.canLogIn || canImport || info.origin == BackupOrigin.notChecked;
+    final error = _import.error ?? _read.error ?? _check.error;
     return StepPage(
       heading: info.keyFile ? texts.backupOfKey : texts.backupOf,
       intro: info.keyFile ? texts.backupOfKeyText : null,
@@ -217,24 +224,28 @@ class _BackupFilePageState extends State<BackupFilePage> {
           UsirButton(
             key: const Key('backup.import'),
             label: texts.backupImport,
-            onPressed: () => _onImport(hasGap: hasGap),
+            onPressed: _onImport,
           ),
         if (!info.keyFile)
           UsirButton(
             key: const Key('backup.read'),
             label: texts.backupRead,
-            rank: info.canLogIn || canImport
-                ? ButtonRank.secondary
-                : ButtonRank.primary,
+            rank: canDoMore ? ButtonRank.secondary : ButtonRank.primary,
             onPressed: _onRead,
           ),
       ],
       children: [
         if (_isStopped) NoticeCard(text: texts.backupStopped, announce: true),
-        if (_import.error ?? _read.error case final error?)
-          ErrorNotice(error: error, text: backupErrorText(context, error)),
+        if (error != null)
+          ErrorNotice(
+            error: error,
+            // What came over before that stays.
+            text: _import.error?.code == CoreErrorCodes.archiveStorageFull
+                ? texts.backupErrorImportFull
+                : backupErrorText(context, error),
+          ),
         Section(
-          footer: canImport && !info.keyFile ? texts.backupImportText : null,
+          footer: canImport ? texts.backupImportText : null,
           children: [
             SectionRow(title: texts.backupAccount, subtitle: info.userId),
             SectionRow(
@@ -247,13 +258,29 @@ class _BackupFilePageState extends State<BackupFilePage> {
           ],
         ),
         ?(info.keyFile
-            ? _aboutKeyFile(context, info, hasGap: hasGap)
+            ? _aboutKeyFile(context, info)
             : _aboutBackup(texts, info, session)),
       ],
     );
   }
 
-  static Widget _aboutBackup(
+  /// Nobody has told yet whose keys are in the file.
+  Widget _notChecked(BackupLocalizations texts) => NoticeCard(
+    title: texts.backupNotChecked,
+    text: texts.backupNotCheckedText,
+    actions: [
+      UsirButton(
+        key: const Key('backup.check'),
+        label: CommonLocalizations.of(context).commonRetry,
+        rank: ButtonRank.plain,
+        expand: false,
+        busy: _check.running,
+        onPressed: () => _check.run(widget.backup.file.checkOrigin),
+      ),
+    ],
+  );
+
+  Widget _aboutBackup(
     BackupLocalizations texts,
     BackupInfo info,
     SessionState? session,
@@ -274,30 +301,21 @@ class _BackupFilePageState extends State<BackupFilePage> {
         null || SessionState(userId: null) => texts.backupUnknownSignedOut,
         SessionState(:final userId) when userId != info.userId =>
           texts.backupUnknownOther,
-        SessionState(reason: SessionReason.accountDeleted) =>
-          texts.backupUnknownDeleted,
-        // Whoever is suspended is still logged in, and can import.
         SessionState(
-          phase: SessionPhase.readOnly,
-          reason: != SessionReason.accountSuspended,
+          reason: SessionReason.accountDeleted || SessionReason.accountGone,
         ) =>
-          texts.backupUnknownLoggedOut,
+          texts.backupUnknownDeleted,
+        SessionState(isLoggedIn: false) => texts.backupUnknownLoggedOut,
         _ => texts.backupUnknownKeys,
       },
     ),
+    BackupOrigin.notChecked => _notChecked(texts),
   };
 
-  static Widget? _aboutKeyFile(
-    BuildContext context,
-    BackupInfo info, {
-    required bool hasGap,
-  }) {
+  Widget? _aboutKeyFile(BuildContext context, BackupInfo info) {
     final texts = BackupLocalizations.of(context);
     final keyTexts = KeysLocalizations.of(context);
     return switch (info.origin) {
-      BackupOrigin.own when hasGap => NoticeCard(
-        text: texts.backupKeyFileHistory,
-      ),
       BackupOrigin.own => NoticeCard(
         tone: Tone.success,
         text: texts.backupKeyFileGood,
@@ -312,81 +330,60 @@ class _BackupFilePageState extends State<BackupFilePage> {
         tone: Tone.warning,
         text: keyTexts.keysBackupOtherFile,
       ),
+      BackupOrigin.notChecked => _notChecked(texts),
     };
   }
 }
 
 /// What came over from a file, and what did not.
 class _Imported extends StatelessWidget {
-  const _Imported({
-    required this.report,
-    required this.isPart,
-    required this.isKeyFile,
-    required this.hasGap,
-  });
+  const _Imported({required this.report, required this.isPart});
 
   final TransferReport report;
 
   /// Whether the file is damaged, and this is what comes before that.
   final bool isPart;
 
-  /// Whether it is a key file, which has no messages in it.
-  final bool isKeyFile;
-
-  /// Whether this phone still cannot show how the key of the account was
-  /// replaced; null when it could all along.
-  final bool? hasGap;
-
   @override
   Widget build(BuildContext context) {
     final texts = BackupLocalizations.of(context);
-    final wasNoUse = isKeyFile && (hasGap ?? false);
-    return StepPage(
-      heading: wasNoUse ? texts.backupOfKey : texts.backupImported,
-      intro: isKeyFile
-          ? null
-          : texts.backupImportedCount(report.messages, report.conversations),
-      actions: [
-        if (wasNoUse)
-          UsirButton(
-            key: const Key('backup.another'),
-            label: texts.backupAnotherFile,
-            onPressed: () => closePage(context),
-          )
-        else
+    return PageResult(
+      result: true,
+      child: StepPage(
+        heading: texts.backupImported,
+        intro: texts.backupImportedCount(
+          report.messages,
+          report.conversations,
+          report.files,
+        ),
+        actions: [
           UsirButton(
             key: const Key('backup.done'),
             label: CommonLocalizations.of(context).commonDone,
             onPressed: () => closePage(context, true),
           ),
-      ],
-      children: [
-        if (hasGap case final hasGap?)
-          NoticeCard(
-            tone: hasGap ? Tone.warning : Tone.success,
-            text: hasGap
-                ? texts.backupImportedHistoryOld
-                : texts.backupImportedHistory,
-          ),
-        if (isPart)
-          NoticeCard(tone: Tone.warning, text: texts.backupImportedPart),
-        if (report.leftOut > 0)
-          NoticeCard(
-            tone: Tone.warning,
-            text: texts.backupImportedLeftOut(report.leftOut),
-          ),
-        if (report.needsUpdate)
-          NoticeCard(
-            tone: Tone.warning,
-            title: texts.backupImportedUpdate,
-            text: texts.backupImportedUpdateText,
-          ),
-        if (report.unsent > 0)
-          NoticeCard(
-            title: texts.backupImportedUnsent(report.unsent),
-            text: texts.backupImportedUnsentText,
-          ),
-      ],
+        ],
+        children: [
+          if (isPart)
+            NoticeCard(tone: Tone.warning, text: texts.backupImportedPart),
+          if (report.leftOut > 0)
+            NoticeCard(
+              tone: Tone.warning,
+              text: texts.backupImportedLeftOut(report.leftOut),
+            ),
+          if (report.needsUpdate)
+            NoticeCard(
+              tone: Tone.warning,
+              title: texts.backupImportedUpdate,
+              text: texts.backupImportedUpdateText,
+            ),
+          if (report.unsent > 0)
+            NoticeCard(
+              title: texts.backupImportedUnsent(report.unsent),
+              text: texts.backupImportedUnsentText,
+            ),
+        ],
+      ),
     );
   }
 }

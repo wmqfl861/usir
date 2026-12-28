@@ -5,13 +5,16 @@ import 'package:material_ui/material_ui.dart';
 import '../../core_api/generated/api/app.dart';
 import '../../core_api/generated/api/security.dart';
 import '../../core_api/generated/api/updates.dart';
+import '../../core_api/session.dart';
 import '../../design/design.dart';
 import '../../platform/push.dart';
+import '../../shell/all_sent.dart';
 import '../../shell/connection_watch.dart';
 import '../../shell/core_values.dart';
 import '../../shell/navigation.dart';
 import '../../shell/phone_notices.dart';
 import '../../shell/updates_scope.dart';
+import '../keys/l10n/keys_localizations.dart';
 import '../keys/replace_key_page.dart';
 import '../me/notifications_page.dart';
 import '../moving/bring_over_page.dart';
@@ -23,12 +26,13 @@ import 'l10n/account_localizations.dart';
 import 'read_only_page.dart';
 
 /// The `banner` of the three tabs, and of other pages where the account
-/// matters, for the one thing that counts most now: that this phone can only
-/// read, that its key is only half replaced, what has happened to the
+/// matters, for the one thing that counts most now: that this phone is not
+/// logged in any more, that it is replacing its key, what has happened to the
 /// security of the account, that this phone lacks the encryption keys, that
-/// messages do not go through, that there is a newer version of the app, or
-/// that nothing tells the user of new messages. A tap leads to what helps.
-/// Nothing while all is well.
+/// the account is suspended, that messages do not go through, that a new key
+/// waits to be put in place, that there is a newer version of the app, or that
+/// nothing tells the user of new messages. A tap leads to what helps. Nothing
+/// while all is well.
 class AccountBanner extends StatelessWidget {
   const AccountBanner({
     super.key,
@@ -36,8 +40,8 @@ class AccountBanner extends StatelessWidget {
     this.onFirstTab = false,
   });
 
-  /// Whether the user learns of [SecurityState.alerts] here; the page that
-  /// lists all of them says no.
+  /// Whether the user learns of [SecurityState.alerts] here, and of a new key
+  /// that waits; the page that lists all of them says no.
   final bool withAlerts;
 
   /// Whether this is on the first tab, where the user also learns of a newer
@@ -60,19 +64,9 @@ class AccountBanner extends StatelessWidget {
     SecurityState? security,
   ) {
     final texts = AccountLocalizations.of(context);
-    if (session?.phase == SessionPhase.readOnly) {
-      return StatusBanner(
-        key: const Key('banner.readOnly'),
-        text: switch (session?.reason) {
-          SessionReason.loggedOut => texts.accountNoticeLoggedOut,
-          SessionReason.logInAgain => texts.accountNoticeLogInAgain,
-          SessionReason.accountDeleted => texts.accountNoticeDeleted,
-          SessionReason.accountSuspended => texts.accountNoticeSuspended,
-          SessionReason.takeoverEnded => texts.accountNoticeTakeoverEnded,
-          _ => texts.accountNoticeDeviceGone,
-        },
-        onTap: () => openPage<void>(context, const ReadOnlyPage()),
-      );
+    final isSuspended = session?.isSuspended ?? false;
+    if (session?.phase == SessionPhase.readOnly && !isSuspended) {
+      return _readOnly(context, session?.reason);
     }
     if (security?.keyReplacement == KeyReplacement.underWay) {
       return StatusBanner(
@@ -95,7 +89,11 @@ class AccountBanner extends StatelessWidget {
         onTap: () => openPage<void>(context, const BringOverPage()),
       );
     }
-    return switch (ConnectionWatch.gapOf(context)) {
+    if (isSuspended) return _readOnly(context, session?.reason);
+    // The account rests once everything is on another phone, and there is
+    // nothing to wait for: the strip above all pages says what to do.
+    final gap = AllSent.of(context) ? null : ConnectionWatch.gapOf(context);
+    return switch (gap) {
       Connection.noNetwork => StatusBanner(
         key: const Key('banner.connection'),
         text: texts.accountNoNetwork,
@@ -109,12 +107,40 @@ class AccountBanner extends StatelessWidget {
         tone: Tone.info,
         text: texts.accountConnecting,
       ),
+      // Also when the server refused it while the phone went on by itself.
+      _
+          when withAlerts &&
+              security?.keyReplacement == KeyReplacement.prepared =>
+        StatusBanner(
+          key: const Key('banner.newKey'),
+          text: KeysLocalizations.of(context).keysReplaceWaiting,
+          onTap: () => openPage<void>(context, const ReplaceKeyPage()),
+        ),
       _ => switch (alerts.firstOrNull) {
         final alert? => _alert(context, alert),
         null when onFirstTab => const _NewerVersion(orElse: _NoNotices()),
         null => const SizedBox.shrink(),
       },
     };
+  }
+
+  /// Why this phone can only read.
+  static Widget _readOnly(BuildContext context, SessionReason? reason) {
+    final texts = AccountLocalizations.of(context);
+    return StatusBanner(
+      key: const Key('banner.readOnly'),
+      text: switch (reason) {
+        SessionReason.loggedOut => texts.accountNoticeLoggedOut,
+        SessionReason.logInAgain => texts.accountNoticeLogInAgain,
+        SessionReason.accountStopped => texts.accountNoticeStopped,
+        SessionReason.accountGone => texts.accountNoticeGone,
+        SessionReason.accountDeleted => texts.accountNoticeDeleted,
+        SessionReason.accountSuspended => texts.accountNoticeSuspended,
+        SessionReason.takeoverEnded => texts.accountNoticeTakeoverEnded,
+        _ => texts.accountNoticeDeviceGone,
+      },
+      onTap: () => openPage<void>(context, const ReadOnlyPage()),
+    );
   }
 
   static Widget _alert(BuildContext context, SecurityAlert alert) =>

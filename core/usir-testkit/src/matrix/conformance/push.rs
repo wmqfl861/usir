@@ -4,9 +4,10 @@
 
 use serde_json::json;
 use usir_types::ErrorKind;
+use usir_types::matrix::SyncItem;
 use usir_types::push::{PushRule, PushRuleKind, Pusher};
 
-use super::{MatrixHarness, TestAccount};
+use super::{MatrixHarness, TestAccount, sync_until};
 
 /// The registration of the device of `account` for one push service. Its push
 /// key is new, as on every phone.
@@ -186,5 +187,63 @@ pub async fn push_rules_need_a_name_of_the_app(harness: &dyn MatrixHarness) {
         for result in refused {
             assert_eq!(result.expect_err(id).kind, ErrorKind::InvalidInput);
         }
+    }
+}
+
+/// The rules that `account` has from its syncs, by name.
+async fn synced_rules(account: &TestAccount) -> Option<Vec<PushRule>> {
+    let synced = account.push_rules.synced_push_rules().await;
+    let mut rules = synced.expect("the push rules of the last sync")?;
+    rules.sort_by(|a, b| a.id.cmp(&b.id));
+    Some(rules)
+}
+
+/// Syncs `account` until it has `rules`. It hears of it before that.
+async fn sync_rules(harness: &dyn MatrixHarness, account: &TestAccount, rules: &[&PushRule]) {
+    let expected: Vec<PushRule> = rules.iter().copied().cloned().collect();
+    let news = |item: &SyncItem| (*item == SyncItem::PushRules).then_some(());
+    for _ in 0..harness.max_syncs() {
+        sync_until(harness, account, "the push rules", news).await;
+        if synced_rules(account).await.as_ref() == Some(&expected) {
+            return;
+        }
+    }
+    panic!("other push rules: {:?}", synced_rules(account).await);
+}
+
+/// Each device of the account hears of it when the push rules change, and has
+/// those of the app that are on without asking, also when it is opened again.
+/// What it has written itself is among them after the next sync.
+pub async fn push_rules_come_with_the_syncs(harness: &dyn MatrixHarness) {
+    let phone = harness.new_account().await;
+    assert_eq!(synced_rules(&phone).await, None);
+    let items = phone.matrix.sync_once(harness.sync_timeout()).await.expect("sync");
+    assert!(!items.contains(&SyncItem::PushRules), "none of them is the app's");
+    assert_eq!(synced_rules(&phone).await, Some(Vec::new()));
+
+    let quiet = PushRule {
+        kind: PushRuleKind::Room,
+        id: "!quiet:usir.test".to_owned(),
+        conditions: Vec::new(),
+        actions: Vec::new(),
+    };
+    let loud = loud(PushRuleKind::Underride, "org.usir.test", "org.usir.test.first");
+    write_rule(&phone, &quiet).await;
+    write_rule(&phone, &loud).await;
+    assert_eq!(synced_rules(&phone).await, Some(Vec::new()));
+    sync_rules(harness, &phone, &[&quiet, &loud]).await;
+    let tablet = harness.new_device(&phone).await;
+    sync_rules(harness, &tablet, &[&quiet, &loud]).await;
+    let phone = harness.reopen(phone).await;
+    assert_eq!(synced_rules(&phone).await, Some(vec![quiet.clone(), loud.clone()]));
+
+    harness.switch_push_rule_off(&phone, loud.kind, &loud.id).await;
+    for device in [&phone, &tablet] {
+        sync_rules(harness, device, &[&quiet]).await;
+    }
+    let removed = tablet.push_rules.remove_push_rule(quiet.kind, &quiet.id).await;
+    removed.expect("remove a push rule");
+    for device in [&phone, &tablet] {
+        sync_rules(harness, device, &[]).await;
     }
 }

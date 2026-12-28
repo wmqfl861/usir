@@ -122,8 +122,14 @@ describe("the files in a reported message", () => {
   it("are not there for a message without any", () => {
     show({ msgtype: "m.text", body: "你好" });
     expect(root.querySelector(".attachments")).toBeNull();
-    show({ msgtype: "m.text", body: "你好" }, { type: "direct", status: "unverified" });
+    expect(root.textContent).not.toContain(C.directHint);
+  });
+
+  it("are only names in what no server has", () => {
+    show({ body: "image.jpg" }, { type: "direct", status: "unverified" });
+    expect(root.querySelector("blockquote")?.textContent).toBe("image.jpg");
     expect(root.querySelector(".attachments")).toBeNull();
+    expect(root.textContent).toContain(C.directHint);
   });
 
   it("say when they were sent unencrypted, and nothing for the sender who says nothing", () => {

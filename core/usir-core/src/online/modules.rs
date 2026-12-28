@@ -2,21 +2,23 @@
 
 //! What works for the account while this phone is logged in to it: who the
 //! account and the others are, the direct chats, the communities and the
-//! messages of their channels. Here they are put together, get what the syncs
-//! bring, and end with the login.
+//! messages of their channels, and the files of all these messages. Here they
+//! are put together, get what the syncs bring, and end with the login.
 
+use std::future::pending;
 use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
 use futures::FutureExt;
 use futures::future::BoxFuture;
-use tokio::sync::{Notify, watch};
+use tokio::sync::{Notify, OwnedRwLockWriteGuard, watch};
 use tokio::task::{JoinHandle, JoinSet};
 use usir_community::{DirectContacts, Registered as Known};
 use usir_dm::delivery::DeliveryConfig;
 use usir_dm::engine::{Deps, Engine, LinkConfig, Registered, Runner};
 use usir_dm::view;
+use usir_media::Media;
 use usir_p2p::MatrixSignaling;
 use usir_p2p::webrtc::{OwnRelay, WebRtcConnector};
 use usir_security::provider::{DeviceIdentity, SetUp};
@@ -26,22 +28,24 @@ use usir_types::matrix::{DeviceTarget, SyncItem};
 use usir_types::server_api::ServerInfo;
 use usir_types::signaling::{Signaling, SignalingConfig};
 use usir_types::transport::Connector;
-use usir_types::{Clock, DeviceId, Result, Timestamp, UserId};
+use usir_types::{Clock, DeviceId, Result, RoomId, Timestamp, UserId};
 
 use super::channels;
 use super::communities::{self, Communities};
 use super::profile::ProfileKeeper;
+use super::quiet::QuietKeeper;
 use super::security::SecurityKeeper;
-use super::set_up::{Contact, keep_set_up};
+use super::set_up::{AtKeys, Contact, keep_set_up};
 use super::signals::Session;
 use super::syncing::Course;
 use super::unstored::{Batch, Inbox, Keeper, Outbox, Unstored, insist, queue};
-use super::{Work, own_server};
+use super::{Work, own_server, standing};
 use crate::account::{Login, Phase, State};
 use crate::channels::{Channels, Parts};
 
 /// How long the direct chats have to say goodbye to the phones that they are
-/// connected to.
+/// connected to, and before that the server to answer for the messages of the
+/// channels that are under way, and to hear which files they show.
 const GOODBYE: Duration = Duration::from_secs(2);
 
 /// How long until the direct chats are read again, when that did not work.
@@ -51,12 +55,16 @@ const READ_AGAIN: Duration = Duration::from_secs(60);
 /// The longest of these waits. Everything is made anew for that.
 const LONGEST_READ_AGAIN: Duration = Duration::from_secs(60 * 60);
 
+/// How large the files are that a relay takes, as long as its server does not
+/// say: what the plan gives, 200 MiB.
+const RELAY_FILE_LIMIT: u64 = 200 << 20;
+
 /// What works for one login of this phone. A clone is the same.
 ///
-/// Once the login is over, or while everything rests
-/// ([`Online::rest`](super::Online::rest)), the calls fail and the streams
-/// end. Nobody should keep it for longer than that: it holds the archive
-/// open. So there is [`Online::with`](super::Online::with) for a call, and
+/// Once the login is over, or while everything rests, as while a backup comes
+/// in, the calls fail and the streams end. Nobody should keep it for longer
+/// than that: it holds the archive open. So there is
+/// [`Online::with`](super::Online::with) for a call, and
 /// [`Online::follow`](super::Online::follow) for whatever goes on.
 #[derive(Clone)]
 pub struct Modules {
@@ -69,8 +77,16 @@ pub struct Modules {
     /// What the server says about itself, as far as this phone has ever
     /// heard. Asked for again every few minutes.
     pub server_info: watch::Receiver<Option<ServerInfo>>,
+    /// The operator of the server has suspended the account: nothing is sent
+    /// for the user, also not what waits. The server refuses what reaches it,
+    /// and the modules leave alone what would go past it. Stays as it is for
+    /// as long as these work: when a suspension begins or ends others take
+    /// their place.
+    pub suspended: bool,
     /// How the account shows to others.
     pub(super) profile: Arc<ProfileKeeper>,
+    /// What the user does not want to hear of.
+    pub(super) quiet: Arc<QuietKeeper>,
     /// Who the account is, and who the others are.
     pub identity: Arc<DeviceIdentity>,
     /// How far this phone is with the encryption of the account, which it
@@ -86,6 +102,9 @@ pub struct Modules {
     /// The messages of their channels. Nothing new comes there either before
     /// that.
     pub channels: Channels,
+    /// Brings the files of messages, and takes those of the user to the
+    /// server, once this phone has the account.
+    pub media: Media,
     /// Brings the direct chats what other phones say to get a channel.
     pub signaling: Arc<dyn Signaling>,
     /// Makes the channels of the direct chats.
@@ -106,6 +125,26 @@ impl Modules {
     pub(super) async fn keys_may_have_changed(&self) {
         self.keys_have_changed();
         self.security.look().await;
+    }
+
+    /// The user begins to do something with the keys of the account, and waits
+    /// for it.
+    pub(super) fn user_is_at_keys(&self) -> AtKeys {
+        AtKeys::new(&self.contact)
+    }
+
+    /// Deletes a community that the account is out of from this phone, with
+    /// the messages of its channels: all of it at once or, when that fails,
+    /// nothing. It fails as
+    /// [`Engine::forget_community`](usir_community::Engine::forget_community)
+    /// does.
+    pub async fn forget_community(&self, space: &RoomId) -> Result<()> {
+        let engine = self.communities.engine().await;
+        let community = engine.forget_community(space).await?;
+        let forget = |changes| community.with(changes);
+        let updates = self.channels.forget(space, forget).await?;
+        self.communities.show(updates).await;
+        Ok(())
     }
 }
 
@@ -168,6 +207,7 @@ impl AtWork {
             user_id: user_id.clone(),
             device_id: login.device_id.clone(),
         };
+        let suspended = work.account.state().suspension.is_some();
         let connector = WebRtcConnector::new(
             this_phone,
             signaling.clone(),
@@ -179,9 +219,10 @@ impl AtWork {
 
         let (server_says, server_info) = watch::channel(own_server::last_known(&archive).await);
         let delivery = delivery(server_info.borrow().as_ref());
-        // As long as nobody knows, the server is asked for one.
         let info = server_info.clone();
-        let has_relay = move || info.borrow().as_ref().is_none_or(|info| info.relay_available);
+        let relay_file_limit = move || relay_file_limit(info.borrow().as_ref());
+        let (account, device) = (work.account.clone(), login.device_id.clone());
+        let on_suspended = move || account.is_in_doubt(&device);
         let (chats, runner) = Engine::new(Deps {
             matrix: matrix.clone(),
             push_rules: login.device.push_rules.clone(),
@@ -190,12 +231,14 @@ impl AtWork {
             clock: clock.clone(),
             rng: rng.clone(),
             connectivity: host.clone(),
-            lifecycle: host,
+            lifecycle: host.clone(),
             signaling: signaling.clone(),
             connector: connector.clone(),
-            has_relay: Arc::new(has_relay),
+            relay_file_limit: Arc::new(relay_file_limit),
             delivery,
             link: LinkConfig::default(),
+            suspended,
+            on_suspended: Arc::new(on_suspended),
         })?;
 
         let parts = usir_community::Parts {
@@ -213,12 +256,25 @@ impl AtWork {
         let engine = usir_community::Engine::new(parts, user_id.clone());
         let communities = Communities::new(engine, work.host.clone(), clock.clone());
 
+        let parts = usir_media::Parts {
+            matrix: matrix.clone(),
+            server: login.server.clone(),
+            archive: archive.clone(),
+            clock: clock.clone(),
+            rng: rng.clone(),
+            connectivity: host,
+        };
+        let media = Media::new(parts, course.expected.clone());
+
         let channels = Parts {
             matrix,
             archive: archive.clone(),
             people: Arc::new(communities.clone()),
+            media: media.clone(),
             clock: clock.clone(),
+            rng: rng.clone(),
             server: server_info.clone(),
+            suspended,
         };
         let channels = Channels::new(channels, user_id.clone(), login.device_id.clone());
 
@@ -237,20 +293,28 @@ impl AtWork {
         others.spawn(keep_identity(identity.clone(), for_identity, clock.clone()));
         others.spawn(wait_for_chats(for_chats));
         others.spawn({
-            let driver = communities::Driver::new(communities.clone(), &login, work);
-            let turn = turn.clone();
+            let driver = communities::Driver::new(communities.clone(), channels.clone(), &login, work);
+            let (turn, channels) = (turn.clone(), to_channels.progress());
             async move {
                 if turn.comes().await {
-                    driver.run(for_communities).await;
+                    driver.run(for_communities, channels).await;
                 }
             }
         });
         others.spawn({
-            let driver = channels::Driver::new(channels.clone(), &login, work);
+            let driver = channels::Driver::new(channels.clone(), &login, contact.subscribe(), work);
             let turn = turn.clone();
             async move {
                 if turn.comes().await {
                     driver.run(for_channels).await;
+                }
+            }
+        });
+        others.spawn({
+            let (media, turn) = (media.clone(), turn.clone());
+            async move {
+                if turn.comes().await {
+                    media.run().await;
                 }
             }
         });
@@ -262,8 +326,15 @@ impl AtWork {
             work.account.clone(),
             clock.clone(),
         ));
+        others.spawn(standing::keep_up(
+            login.clone(),
+            work.account.clone(),
+            contact.subscribe(),
+            clock.clone(),
+        ));
         others.spawn(keep_set_up(
             identity.clone(),
+            login.clone(),
             turn.clone(),
             contact.subscribe(),
             set_up_says,
@@ -285,6 +356,10 @@ impl AtWork {
         let profile = ProfileKeeper::new(user_id.clone(), login.clone(), archive.clone(), clock.clone());
         let profile = Arc::new(profile.await);
         others.spawn(profile.clone().keep_up(contact.subscribe(), work.account.clone()));
+        let quiet = QuietKeeper::new(login.clone(), archive.clone(), clock.clone(), contact.subscribe());
+        let quiet = Arc::new(quiet.await);
+        others.spawn(quiet.clone().follow(turn.clone(), communities.clone()));
+        others.spawn(quiet.clone().keep_telling(turn.clone(), work.account.clone()));
         let read_again = READ_AGAIN.saturating_mul(1 << course.unread.min(16));
         let mut at_work = Self {
             read_again: clock.now().saturating_add(read_again.min(LONGEST_READ_AGAIN)),
@@ -307,13 +382,16 @@ impl AtWork {
                 login,
                 archive,
                 server_info,
+                suspended,
                 profile,
+                quiet,
                 identity,
                 set_up,
                 security,
                 chats,
                 communities,
                 channels,
+                media,
                 signaling,
                 connector,
                 contact,
@@ -347,6 +425,9 @@ impl AtWork {
     /// A sync is over and has brought `items`.
     pub(super) fn take(&mut self, items: Vec<SyncItem>) {
         self.has_devices |= items.contains(&SyncItem::OwnDevices);
+        if items.contains(&SyncItem::PushRules) {
+            self.modules.quiet.has_other_rules();
+        }
         // They want to know of every one.
         let saved = self.modules.chats.synced().boxed();
         let is_first = std::mem::take(&mut self.is_first);
@@ -377,13 +458,27 @@ impl AtWork {
             contact.changes += u64::from(has_devices);
             contact.returns += u64::from(has_returned);
         });
+        self.modules.quiet.has_synced();
     }
 
     /// Whether they have to be made anew: the direct chats could not be read,
-    /// or go by what the server has changed since.
+    /// or go by what the server has changed since, or its operator.
     pub(super) fn is_over(&self) -> bool {
         let is_unread = self.chats_are_unread() && self.clock.now() >= self.read_again;
-        is_unread || delivery(self.modules.server_info.borrow().as_ref()) != self.delivery
+        let has_changed = delivery(self.modules.server_info.borrow().as_ref()) != self.delivery;
+        is_unread || has_changed || self.turn.is_suspended() != self.modules.suspended
+    }
+
+    /// Waits until a suspension of the account has begun or ended since they
+    /// were made. The user may be about to send something.
+    pub(super) async fn other_standing(&self) {
+        let suspended = self.modules.suspended;
+        let mut account = self.turn.account.clone();
+        let differs = |state: &State| state.suspension.is_some() != suspended;
+        if account.wait_for(differs).await.is_err() {
+            // The app is closing.
+            pending().await
+        }
     }
 
     /// Whether the direct chats could not be read.
@@ -399,6 +494,17 @@ impl AtWork {
             self.to_channels.settled().await;
             self.to_chats.settled().await;
         }
+    }
+
+    /// Has no message of a channel go out any more, for as long as the caller
+    /// keeps what this gives, and waits a moment for the answers to those that
+    /// have gone, and for the server to hear which files they show: it deletes
+    /// the others in a day, and nobody else may be there to tell it.
+    pub(super) async fn stop_sending(&self) -> Option<OwnedRwLockWriteGuard<()>> {
+        let stopped = self.modules.channels.stop_sending();
+        let stopped = timeout(&*self.clock, GOODBYE, stopped).await.ok();
+        let _ = timeout(&*self.clock, GOODBYE, self.modules.media.settle_all()).await;
+        stopped
     }
 
     /// Ends all of them. What they are in the middle of goes on with the next
@@ -432,6 +538,16 @@ fn delivery(server: Option<&ServerInfo>) -> DeliveryConfig {
     config
 }
 
+/// How large a file can be that goes through the relay of `server`; `None`
+/// when that has none. As long as nobody knows, it is asked for one.
+fn relay_file_limit(server: Option<&ServerInfo>) -> Option<u64> {
+    if server.is_some_and(|server| !server.relay_available) {
+        return None;
+    }
+    let says = server.and_then(|server| server.relay_max_file_bytes);
+    Some(says.unwrap_or(RELAY_FILE_LIMIT))
+}
+
 /// When a login has the account, for whatever acts in its name.
 #[derive(Clone)]
 pub(super) struct Turn {
@@ -447,6 +563,11 @@ impl Turn {
     /// Whether another phone is taking the account over.
     pub(super) fn ends(&self) -> bool {
         self.account.borrow().new_phone.is_some()
+    }
+
+    /// Whether the operator of the server has suspended the account.
+    fn is_suspended(&self) -> bool {
+        self.account.borrow().suspension.is_some()
     }
 
     pub(super) fn device(&self) -> &DeviceId {

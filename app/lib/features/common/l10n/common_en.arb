@@ -21,12 +21,14 @@
   "commonErrorRateLimitedWait": "Too many tries. Try again in {wait}.",
   "commonErrorUnauthorized": "You are no longer logged in. Log in again.",
   "commonErrorForbidden": "This account cannot do that.",
+  "commonErrorSuspended": "The operator of your server has suspended your account, so it cannot do that now.",
   "commonErrorNotFound": "Not found. It may have been deleted.",
   "commonErrorConflict": "This did not go through because something changed meanwhile. Check how things are now and try again.",
   "commonErrorInvalidInput": "Something you entered is not valid. Check it and try again.",
   "commonErrorUnsupported": "This version of the app cannot do that yet. Update the app and try again.",
   "commonErrorCancelled": "Cancelled.",
   "commonErrorTimeout": "This took too long. Try again.",
+  "commonErrorResting": "This phone is not sending or receiving at the moment, so it cannot do this now. If your messages are on a new phone already, do it there. Otherwise try again in a moment.",
   "commonErrorInternal": "Something went wrong in the app. Try again. Error code: {code}",
   "commonErrorStorageFull": "Your phone is out of storage, and nothing was saved. Free up some space first.",
   "commonErrorArchiveKeyMissing": "There is a message history on this phone, but the key that opens it is gone, most often because the files were copied from another phone. Nothing was changed or deleted. You can get your messages back from a backup file or with your recovery key.",
@@ -35,8 +37,11 @@
   "commonErrorArchiveBusy": "The message history was in use, and nothing was saved. Try again.",
   "commonErrorPhoneLocked": "The phone was locked, so a key that is kept on it could not be read. Try again.",
   "commonErrorSecretLost": "A key that is kept on this phone is damaged, and trying again does not help. You can get your messages back from a backup file or with your recovery key.",
+  "commonErrorOtherServer": "Their server does not answer right now. Try again in a while, and check that the account ID is right.",
   "commonNoBrowser": "No app on this phone opens web pages. Open this address on another device",
   "commonOpenSettings": "Open the phone’s settings",
   "commonNoSettings": "The settings did not open. Look for U社 in the phone’s settings.",
-  "commonErrorFileNotWritten": "The file was not saved. Try again, or save it somewhere else."
+  "commonErrorFileNotWritten": "The file was not saved. Try again, or save it somewhere else.",
+  "commonOperatorWords": "What the operator wrote to you",
+  "commonOperatorNeeds": "The operator of a server never needs your 12 words, your key file, your recovery key or password, your login passphrase or a code. Do not give them to anybody who asks."
 }

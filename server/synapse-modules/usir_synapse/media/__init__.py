@@ -56,7 +56,7 @@ class Media:
         t.define(
             "media.max_file_bytes",
             100 * MB,
-            doc="Largest declared file, in bytes. Synapse's max_upload_size must not be lower.",
+            doc="Largest declared file, in bytes; at most Synapse's max_upload_size counts.",
             minimum=1,
             maximum=10 * GB,
         )
@@ -145,6 +145,9 @@ class Media:
             day_ms=lambda: self._other("retention.day_ms"),
             clock_ms=ctx.clock_ms,
         )
+        #: What Synapse itself takes at most. Unit tests have no homeserver.
+        hs = getattr(ctx.api, "_hs", None)
+        self._max_upload: int | None = None if hs is None else hs.config.media.max_upload_size
         self._last_run_ms: int | None = None
         self.last_run: ExpiryStats | None = None
 
@@ -157,8 +160,9 @@ class Media:
 
     def limits(self) -> Limits:
         t = self.ctx.tunables
+        max_file = int(t.get("media.max_file_bytes"))
         return Limits(
-            max_file=int(t.get("media.max_file_bytes")),
+            max_file=max_file if self._max_upload is None else min(max_file, self._max_upload),
             community=int(t.get("media.community_bytes")),
             member=int(t.get("media.member_bytes")),
             account=int(t.get("media.account_bytes")),
@@ -176,6 +180,10 @@ class Media:
             community_max_days=longest,
             system_days=int(t.get("media.system_days")),
         )
+
+    def server_limits(self) -> dict[str, int]:
+        """What server_info says: client-community.yaml, x-usir-server-info."""
+        return {"max_file_bytes": self.limits().max_file}
 
     def register(self) -> None:
         ctx = self.ctx
@@ -207,6 +215,7 @@ class Media:
             on_new_event=self.deletions.on_new_event,
             on_user_deactivation_status_changed=self.on_user_deactivation_status_changed,
         )
+        ctx.server_info.provide("limits", self.server_limits, owner=OWNER)
         ctx.hooks.account_deactivated.register(OWNER, self.account_deactivated)
         ctx.hooks.community_dissolved.register(OWNER, self.community_dissolved)
         ctx.hooks.media_deleted.register(OWNER, self.media_deleted)

@@ -29,8 +29,10 @@ final class SystemChannel: NSObject, ASWebAuthenticationPresentationContextProvi
     case "openInBrowser":
       guard let page = Self.webPage(text) else { return result(false) }
       UIApplication.shared.open(page) { result($0) }
+    case "logInToApple":
+      AppleLogin.shared.show(nonce: text, result)
     case "openLoginPage":
-      openLoginPage(text, result)
+      openLoginPage(values["url"] as? String ?? "", result)
     case "openAppSettings":
       UIApplication.shared.open(URL(string: UIApplication.openSettingsURLString)!) { result($0) }
     case "hideScreen":

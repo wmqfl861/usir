@@ -47,7 +47,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use matrix_sdk::deserialized_responses::{TimelineEvent, UnableToDecryptInfo};
-use matrix_sdk::reqwest::{self, redirect};
+use matrix_sdk::reqwest;
 use matrix_sdk::ruma::api::client::sync::sync_events::DeviceLists;
 use matrix_sdk::ruma::events::AnyToDeviceEvent;
 use matrix_sdk::ruma::events::secret::request::SecretName;
@@ -72,16 +72,17 @@ use matrix_sdk_base::crypto::{
 use matrix_sdk_base::store::{StateStore, StateStoreDataKey, StateStoreDataValue};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
+use serde_json::Value;
 use serde_json::value::RawValue;
 use usir_types::error::codes;
 use usir_types::matrix::{EventReader, KeyRule, RoomEvent, Session as AccountSession};
-use usir_types::{ErrorKind, EventId, Result as UsirResult, RoomId as RoomIdent, UsirError};
+use usir_types::{ErrorKind, EventId, Result as UsirResult, RoomId as RoomIdent, UserId as UserIdent, UsirError};
 use zeroize::Zeroizing;
 
 use crate::client::{MatrixConfig, not_shown, parse_event, parse_room, parse_user};
 use crate::convert::{self, Senders};
 use crate::key_rules::shows;
-use crate::request::{address, answer, unreadable};
+use crate::request::{address, answer, client, unreadable};
 use crate::store_version;
 
 /// How long the server may take for one answer. The system ends an iOS
@@ -434,13 +435,8 @@ impl MatrixReader {
         if account.is_none_or(|account| account.user_id != user_id || account.device_id != device_id) {
             return Err(UsirError::no_session());
         }
-        let http = reqwest::Client::builder()
-            .timeout(PATIENCE)
-            .redirect(redirect::Policy::none())
-            .build()
-            .map_err(|e| UsirError::internal(format!("set up HTTP: {e}")))?;
         Ok(Self {
-            http,
+            http: client(PATIENCE)?,
             homeserver_url: config.homeserver_url.clone(),
             access_token: session.access_token.clone(),
             user_id,
@@ -513,7 +509,7 @@ impl MatrixReader {
 
     /// Asks the server's client API. Reads at most `most` bytes of the answer.
     async fn get<T: DeserializeOwned>(&self, path: &[&str], query: &[(&str, &str)], most: usize) -> UsirResult<T> {
-        let url = address(&self.homeserver_url, "v3", path, query)?;
+        let url = address(&self.homeserver_url, ["client", "v3"], path, query)?;
         let request = self.http.get(url).bearer_auth(&self.access_token);
         answer(path[0], request, most).await
     }
@@ -559,6 +555,16 @@ impl EventReader for MatrixReader {
             return Err(not_shown("the event is not shown in this direct chat"));
         }
         Ok(found)
+    }
+
+    async fn member_name(&self, room: &RoomIdent, user: &UserIdent) -> UsirResult<Option<String>> {
+        let (room, user) = (parse_room(room)?, parse_user(user)?);
+        let path = ["rooms", room.as_str(), "state", "m.room.member", user.as_str()];
+        let member: Value = match self.get(&path, &[], MOST_OF_AN_EVENT).await {
+            Err(e) if e.kind == ErrorKind::NotFound => return Ok(None),
+            member => member?,
+        };
+        Ok(member["displayname"].as_str().map(ToOwned::to_owned))
     }
 }
 

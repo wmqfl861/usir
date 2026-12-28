@@ -2,6 +2,7 @@
 
 import 'dart:async';
 
+import '../../generated/usir_constants.g.dart';
 import '../../generated/usir_error_codes.g.dart';
 import '../generated/api/community.dart';
 import '../generated/api/conversation.dart';
@@ -575,6 +576,13 @@ class MockCommunity with MockOpaque implements Community {
   /// answers.
   UsirError? listingStatusError;
 
+  /// What [closing] fails with; `null` answers.
+  UsirError? closingError;
+
+  /// Whether the community's server is new enough to tell the owner why its
+  /// operator closes the community: [closing] says `null` otherwise.
+  bool tellsWhyItCloses = true;
+
   /// The reports to the owner and admins: those that the user sent, and
   /// those that the user got.
   late final reports = MockCommunityReports(
@@ -604,6 +612,7 @@ class MockCommunity with MockOpaque implements Community {
 
   final MockValue<CommunityView> _view;
   int? _dissolvesAtMs;
+  CommunityClosing? _closing;
 
   /// When the listing last changed; `null` if it has not since the start.
   int? _listingChangedAtMs;
@@ -989,6 +998,14 @@ class MockCommunity with MockOpaque implements Community {
       sinceMs: listed ? _listingChangedAtMs : null,
       answeredAtMs: _listingChangedAtMs,
     );
+  }
+
+  @override
+  Future<CommunityClosing?> closing() async {
+    if (closingError case final error?) throw error;
+    return tellsWhyItCloses && current.role == CommunityRole.owner
+        ? _closing
+        : null;
   }
 
   /// The community's server applies the changes that wait for it, in order,
@@ -1467,10 +1484,23 @@ class MockCommunity with MockOpaque implements Community {
   int? get dissolvesAtMs => _dissolvesAtMs;
 
   /// The operator of the community's server closes it, for it to be
-  /// dissolved at [dissolvesAtMs]; `null` takes that back. For it to end
-  /// then, use [out] with [CommunityState.dissolved].
-  void close({required int? dissolvesAtMs}) {
+  /// dissolved at [dissolvesAtMs]; `null` takes that back. They tell the
+  /// owner the [reason] and a [message], see [closing]; once more, they
+  /// change what they said. For it to end then, use [out] with
+  /// [CommunityState.dissolved].
+  void close({
+    required int? dissolvesAtMs,
+    ReportReason? reason,
+    String? message,
+  }) {
     _dissolvesAtMs = dissolvesAtMs;
+    _closing = dissolvesAtMs == null
+        ? null
+        : CommunityClosing(
+            sinceMs: _closing?.sinceMs ?? _clock(),
+            reason: reason,
+            message: message,
+          );
     if (current.state is! CommunityState_Member) return;
     current = copyView(
       current,
@@ -1494,7 +1524,10 @@ class MockCommunity with MockOpaque implements Community {
   /// The user is out of the community from now on, as [state] says.
   void out(CommunityState state) {
     final view = current;
-    if (state is CommunityState_Dissolved) _dissolvesAtMs = null;
+    if (state is CommunityState_Dissolved) {
+      _dissolvesAtMs = null;
+      _closing = null;
+    }
     current = copyView(
       view,
       state: state,
@@ -1779,7 +1812,7 @@ class MockCommunity with MockOpaque implements Community {
       final files = [
         for (final item in items.reversed)
           if (item case TimelineItem_Message(:final message)
-              when _isFile(message.content))
+              when _isFile(message))
             _picked(message),
       ];
       _files.become(files, (file) => file.messageId);
@@ -1811,15 +1844,18 @@ class MockCommunity with MockOpaque implements Community {
         null => true,
       };
 
-  static bool _isFile(MessageContent content) => switch (content) {
+  /// Whether [message] is in the list of files: one that brings a file, one
+  /// of which nobody can tell, or what is left of an own one that the operator
+  /// deleted.
+  static bool _isFile(MessageView message) => switch (message.content) {
     MessageContent_File() ||
     MessageContent_Image() ||
     MessageContent_Voice() ||
     MessageContent_Unreadable() => true,
     MessageContent_Unvouched(:final text) => text == null,
-    MessageContent_Text() ||
-    MessageContent_Recalled() ||
-    MessageContent_Unknown() => false,
+    MessageContent_Recalled(:final by) =>
+      message.outgoing && by == RecalledBy.operator_,
+    MessageContent_Text() || MessageContent_Unknown() => false,
   };
 
   /// [message] as the two lists have it, which do not say what it answers.
@@ -1833,6 +1869,7 @@ class MockCommunity with MockOpaque implements Community {
           content: message.content,
           mentionsMe: message.mentionsMe,
           unproven: message.unproven,
+          deletedByOperator: message.deletedByOperator,
           sending: message.sending,
           path: message.path,
           actions: message.actions,
@@ -1861,7 +1898,7 @@ class MockCommunity with MockOpaque implements Community {
         _ => 0,
       };
       final handle = file.outgoing ? _ownHandle : file.sender?.memberId;
-      if (handle == null || !_isThere(file)) continue;
+      if (handle == null || file.deletedByOperator || !_isThere(file)) continue;
       bytes.update(handle, (before) => before + size, ifAbsent: () => size);
     }
     final here = userId.substring(userId.indexOf(':'));
@@ -1931,7 +1968,7 @@ class MockCommunity with MockOpaque implements Community {
   /// The link of the community of [view], in the shape of
   /// `contracts/formats/links.md`.
   static String linkOf(CommunityView view) =>
-      'https://usir.example/c#${view.serverName}/${view.communityId}';
+      'https://${UsirConstants.websiteDomain}/c#${view.serverName}/${view.communityId}';
 
   /// An account joins: its entry goes into the member list by role and
   /// nickname, with what the user may do to it. One who was invited keeps

@@ -108,7 +108,7 @@ abstract class RecoveryLocalizations {
   /// Below that heading
   ///
   /// In zh, this message translates to:
-  /// **'你的消息是加密的，只有这台手机打得开。换了手机，或者手机丢了，用恢复密钥就能在新手机上接着用，找回服务器上还留着的消息。'**
+  /// **'你的消息是加密的，只有这台手机打得开。换了手机，或者手机丢了，用恢复密钥就能在新手机上接着用，找回服务器上还留着的消息，也不用逐个重新确认联系人。'**
   String get recoveryIntro;
 
   /// Title of the warning on that page

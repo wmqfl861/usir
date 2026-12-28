@@ -52,8 +52,9 @@ class ConversationView extends StatelessWidget {
     this.offersEveryone = false,
     this.onForward,
     this.onReport,
+    this.onWhyDeleted,
     this.nudge,
-    this.describe = errorText,
+    this.describe = fileErrorText,
     this.notices,
     this.above,
     this.commands,
@@ -97,6 +98,16 @@ class ConversationView extends StatelessWidget {
 
   /// Lets the user report a message; `null` where there is no way to do that.
   final void Function(BuildContext context, MessageView message)? onReport;
+
+  /// Says why the operator of a server deleted a message of the user in the
+  /// conversation, which stays open meanwhile; `null` where that does not
+  /// happen.
+  final void Function(
+    BuildContext context, {
+    required Conversation conversation,
+    required MessageView message,
+  })?
+  onWhyDeleted;
 
   /// Has the phone of the peer of a private chat ask them to open the app;
   /// `null` where there is no way to do that.
@@ -235,6 +246,9 @@ class _OpenedState extends State<_Opened>
   String get conversationId => widget.view.id;
 
   @override
+  bool get inArchive => _state?.noSend is NoSendReason_Archive;
+
+  @override
   bool get showsSenders => widget.view.showsSenders;
 
   @override
@@ -270,6 +284,17 @@ class _OpenedState extends State<_Opened>
           host: this,
         ),
         _ => null,
+      };
+
+  @override
+  ValueChanged<MessageView>? get onWhyDeleted =>
+      switch (widget.view.onWhyDeleted) {
+        null => null,
+        final open => (message) => open(
+          context,
+          conversation: conversation,
+          message: message,
+        ),
       };
 
   @override
@@ -663,7 +688,10 @@ class _OpenedState extends State<_Opened>
     return SingleChildScrollView(
       child:
           widget.view.panel?.call(context, reason) ??
-          ClosedPanel(text: noSendText(context, reason)),
+          WhyNoSending(
+            reason: reason,
+            builder: (context, text) => ClosedPanel(text: text),
+          ),
     );
   }
 

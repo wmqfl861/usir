@@ -59,7 +59,10 @@ modules:
 | `devices.py` | 别的服务器的用户有哪些设备，Synapse 记着一份名单。`await recheck_devices(api, 账号们)` 让它不再把记着的当成最新的，下一次有人查就重新问对方的服务器，30 秒内没人查它自己也会去问；没有记着的账号和本服务器的账号不动。`dm` 在私聊开始时调用，`community` 在别的服务器的人进社群时调用，原因见下文“私聊的服务器端规则”。用到 Synapse 的内部对象，对着 1.167.1 写，升级时由 `tests/common/test_devices.py`（用到的两个方法还在不在）和两台服务器的 `tests/e2e/wp1/dm_rules.py`、`tests/e2e/wp2/test_federation.py` 把关 |
 | `lost_rooms.py` | 从备份恢复以后，找回备份之后才进的房间：私聊，和别的服务器上的社群。别的服务器都知道这里的人在里面，照样写来，Synapse 不认识这个房间，收下就丢掉。这里等它处理完一批事件，再向写来的服务器问房间的状态，里面有本服务器的用户在那段时间里签过名的加入，就让他经建房的服务器重新加入；频道回来以后，它的空间也这样找回来，别的频道由 App 自己加入。备份之前就有这里的人在里面的社群，频道由 Synapse 接上，空间没有人写，所以频道里来了消息时，向写来的服务器问一次空间最新的事件，缺的交给 Synapse。不知道的是哪一段时间，由 `after-restore.sql` 写进 `usir_common_restores`；从来没有恢复过的服务器什么也不做。什么样的加入算数，最多问多少，见威胁模型 wp1-login 的 T66。用到 Synapse 的内部对象，对着 1.167.1 写，升级时由 `tests/common/test_lost_rooms.py`（用到的方法还在不在）和两台服务器上的 `tests/e2e/wp2/test_recovery.py` 查 |
 | `visits.py` | 不留着账号哪几天用过这台服务器。Synapse 把每天来过的设备写进 `user_daily_visits`，一台设备一天一行，只给它自己的统计用，从来不删，账号注销了也不删，也没有设置能关掉；这里每小时把整张表删空。设备最近一次什么时候来过，在 `devices` 里，随设备一起删掉；令牌最近一次什么时候用过，由配置基线的 `user_ips_max_age` 只留一天。对着 Synapse 1.167.1 写，升级时由 `tests/common/test_visits.py` 查还有没有别的地方用这张表 |
+| `wakeups.py` | 补上 Synapse 偶尔早一步的叫醒。发给设备的消息、设备名单、账号数据、已读回执、推送规则这几条流，编号先领后写，读的人只读到前面都写完的那个编号；两件事几乎同时写时，Synapse 写完自己的就叫醒接收方（`Notifier.on_new_event`），这时前一个编号还没写完，接收方读不到自己的又睡下，最多晚到两倍 `/sync` 的等待（约一分钟）；不会丢，房间里的消息和分成多进程的部署没有这个问题。照 Synapse 对房间消息的做法（`_notify_pending_new_room_events`），在 `on_new_event` 和 `send_device_messages` 外面各包一层：叫早了就记下写完、却还读不到的编号，`add_replication_callback` 在每次写完以后看一眼，读得到了再叫一次（发给别的服务器的重发一次）。见 issue #1163。用到 Synapse 的内部对象，对着 1.167.1 写，升级时由 `tests/common/test_wakeups.py` 把关，真服务器上的时延由 WP0 另跑 |
+| `remote_files.py` | 服务器之间传文件（issue #1205）。Synapse 有三处限度和我们的服务器合不上，也没有设置能改。**取的一边**：有人打开别处的文件时，Synapse 先把整个文件取回来、留几天，再答 App。取了多少、同时取几个，它按客户端的地址算，而入口代理不告诉它地址，于是所有人合用一份；整个文件要在一分钟里取完，线路慢一点，大文件就永远取不到。这里在联邦客户端取文件的两个方法外面各包一层：按账号算，每个账号同时六个，能取多少由配置基线的 `remote_media_download_burst_count` 定；一分钟里一点内容也没有来才算断，一个文件最多半小时；过了一分钟还没取完的让出位置，自己接着取，好让同一个人后面的图片不用等，这样的最多也是六个，再多的到一分钟就放弃；媒体库所在的磁盘剩不到 2 GB 时不再取，正在取的也放弃，答 429 `M_LIMIT_EXCEEDED`，腾出空间以后自己恢复；正好等于上传上限的文件也取得到。运营者在后台看文件，仍用 `governance/files.py` 自己的那一份限额。**发的一边**：Synapse 对每一台别的服务器同时只处理三个请求（`rc_federation`），文件要传完才算处理完，所以三个大文件没传完，那台服务器的人入群、取密钥、看别的图片都得等。这里让文件另外排队，对每台服务器同时发 50 个，别的请求照旧。用到 Synapse 的内部对象，对着 1.167.1 写，升级时由 `tests/common/test_remote_files.py` 和 `tests/integration/test_remote_files.py` 把关 |
 | `hooks.py` | 子包之间的钩子：注销账号前的检查、关闭社群、运营者经 `auth` 的后台接口做的改动（记进治理日志）、给运营者写信（留了邮箱时 `auth` 才登记，见下文“给运营者的邮件”），这四个出错会传给调用方；社群解散、上架资料变化、账号被封停、治理部分删除了本服务器的文件，这四个只通知，出错只记日志 |
+| `deliveries.py` | 验证码发不发得出去：`auth` 每发一封邮件、一条短信记一次（`Outbox`），`governance` 照着它在概况页和给运营者的信里说（`ctx.deliveries`）。失败的记下是哪一步、状态码或者异常的类型、从什么时候起连着几次；只有收件人被拒的另外数，多半是地址写错了。没有地址、号码和对方回答的原文，只在内存里，重启以后从头记起 |
 | `service.py` | 服务账号（服务器管理员，不受 Synapse 的限速：每次启动经管理接口写 Synapse 自己的按账号覆盖 `override_ratelimit`，每秒 0 条，所有限速器都先查它；Synapse 加载完模块才开始监听，所以连不上时重试约两分钟，仍然不行就启动失败）和本机 Synapse 管理接口的客户端：清除历史、查询文件的信息（上传者、类型、大小、上传时间、是否隔离；没有这个文件时为 `None`）、删除、隔离和解除隔离文件、让设备下线、暂停和停用账号、分页列出本服务器知道的房间（建房者、本服务器的成员数）和房间的成员、删除房间、查询其他服务器是否可达、按编号读本服务器保存的事件（`event`：经房间的上下文接口，不带前后的事件、几乎不读房间状态，得到成员看到的客户端格式，撤回的事件是裁掉内容、带 `unsigned.redacted_because` 的那份；本服务器没有这个事件、或者它不在给出的房间里时为 `None`）。访问令牌只在内存里，日志里也没有：每次启动建一台新设备、换一个新令牌，管理接口答得上来以后把以前的设备都登出，所以数据库的旧副本里的令牌过了下一次启动就没有用；运行中被登出时，在另一台新设备上再登录一次 |
 | `http.py` | 向别的服务发 HTTP：`TimedHttpSender(api, timeout_ms=…, max_bytes=…)` 给整个来回一个期限，给应答一个大小上限（`HttpTimeout`、`ResponseTooLarge`）。Synapse 会把每个请求的网址写进日志，所以网址里不能有个人信息。`directory` 用它问官方目录，`auth` 用它取 Google 和 Apple 的公钥 |
 | `shared.py` | 几个请求同时要同一个结果时只做一次：`SharedCalls` 的 `await run(键, 调用)`，同一个键正在做时后来的等它的结果（或者错误），做完以后再来的重新做。不要用每个请求轮流拿的 `DeferredLock` 代替：等着的人发现结果已经有了、不再等就往下走时，Twisted 的锁一层套一层地叫醒下一个，一百多个就到了 Python 的递归上限，锁从此一直占着，之后的请求都没有应答 |
@@ -161,13 +164,13 @@ Synapse 自带的 `POST /account/deactivate` 会跳过注销前的检查，模�
 
 发送限额，全部只在内存里，目的地按哈希计数：同一个客户端地址 10 封，之后每小时 10 封（可调数值 `auth.code_sends_per_address_per_hour`，邮件和短信分开计）；同一个邮箱每分钟 1 封（`resend_after_ms`），10 封之后每天 10 封。超过时回 429 `USIR_AUTH_DELIVERY_LIMIT_EXCEEDED` 和 `retry_in_ms`。每次发送都要先答一道人机验证题。
 
-邮件由模块自己的 SMTP 客户端（`mail.py`）发出，不用 `ModuleApi.send_mail`，因为 Synapse 会把每个收件人地址写进日志。发信失败只记异常的类型和 SMTP 状态码，因为 smtplib 的异常里带着收件人。邮件正文在 `auth/texts/`，中文和英文各一份，同一封邮件里两种语言都有，因为服务器不知道读信人用哪种语言。
+邮件由模块自己的 SMTP 客户端（`mail.py`）发出，不用 `ModuleApi.send_mail`，因为 Synapse 会把每个收件人地址写进日志。发信失败只记异常的类型和 SMTP 状态码，因为 smtplib 的异常里带着收件人。没有人要验证码的服务器上，邮箱的密码过期了要等到有人登录不了才看得出来，所以每小时自己登录一次（定时任务 `auth_mail_check`）：连上、打招呼、登录就退出，不发信；半小时内刚成过的不试，失败了也还是一小时一次，因为有的服务商会把连着登录失败的账号锁住。邮件正文在 `auth/texts/`，中文和英文各一份，同一封邮件里两种语言都有，因为服务器不知道读信人用哪种语言。
 
 ### 手机验证码（`sms.py`）
 
 号码只收 E.164 形式。`phonenumbers`（Synapse 本来就依赖它）核对号码在它所属国家的号码规划里存在、是手机号码（美国这样不区分手机和固定电话的国家也算），固定电话、增值号码和编出来的号码都答 400 `M_INVALID_PARAM`，不发短信，错误里不带号码。号码和邮箱一样只存带密钥的哈希。
 
-短信经服务商发出。现在只有 `webhook` 一种：把 `{"to": "+86…", "text": "…"}` 以 JSON 发到一个地址，配了令牌就带 `Authorization: Bearer`，任何 2xx 都算服务商收下了。开发环境的替身就是这样收的，部署者也可以在任何服务商前面放一个小网关。能发大陆号码的服务商要等项目方选定并开好账号再写；大陆的服务商只发报备过的模板，签名（公司名或商标名，服务商自己加【】）也要报备，验证码模板只能有验证码一个变量，所以每条短信还带着它是哪个模板（`TEMPLATES`）和验证码本身，那样的适配器把模板名对到服务商的模板编号。要报备的文字列在验证报告 13 里。发送失败答 502 `USIR_AUTH_DELIVERY_FAILED`，日志只记 HTTP 状态或异常的类型。
+短信经服务商发出。现在只有 `webhook` 一种：把 `{"to": "+86…", "text": "…"}` 以 JSON 发到一个地址，配了令牌就带 `Authorization: Bearer`，任何 2xx 都算服务商收下了。开发环境的替身就是这样收的，部署者也可以在任何服务商前面放一个小网关。能发大陆号码的服务商要等项目方选定并开好账号再写；大陆的服务商只发报备过的模板，签名（公司名或商标名，服务商自己加【】）也要报备，验证码模板只能有验证码一个变量，所以每条短信还带着它是哪个模板（`TEMPLATES`）和验证码本身，那样的适配器把模板名对到服务商的模板编号。要报备的文字列在验证报告 13 里。发送失败答 502 `USIR_AUTH_DELIVERY_FAILED`，日志只记 HTTP 状态或异常的类型。服务商答 400 或者 422 算这个号码发不了；答别的，或者连不上，算短信发不出去，连着三次就告诉运营者。
 
 短信正文在 `auth/texts/code_sms.txt` 和 `reauth_sms.txt`：发往中国大陆、香港、澳门和台湾的号码只有中文一行，发往其他地方的再加一行英文。签名默认是“U社”，在 `【】` 里放在最前面。
 
@@ -178,7 +181,7 @@ Synapse 自带的 `POST /account/deactivate` 会跳过注销前的检查，模�
 3. 发往同一个国家或地区的每小时 60 条（可调），到了上限每小时记一条警告，写明国家。
 4. 全天的总预算 200 条（按 UTC 计，可调），用完后停发，当天记一条错误日志，0 点（UTC）恢复；设为 0 就全部停发。预算按天计数存在数据库里（`usir_auth_sms_sent`，只有日期和条数，留 30 天），重启不清零。
 
-前两项用的是共享的计数，所以只在要真的发出时才动后两项：被国家上限或预算拒绝的请求仍然算进地址和号码的次数。超过时都回 429 `USIR_AUTH_DELIVERY_LIMIT_EXCEEDED` 和 `retry_in_ms`。告警只进日志，运营者在日志里看到 ERROR 时去后台调预算。
+前两项用的是共享的计数，所以只在要真的发出时才动后两项：被国家上限或预算拒绝的请求仍然算进地址和号码的次数。超过时都回 429 `USIR_AUTH_DELIVERY_LIMIT_EXCEEDED` 和 `retry_in_ms`。预算用完了，后台的“概况”页也写着，留了邮箱的运营者会收到信（见下面“给运营者的邮件”）。
 
 | 可调数值 | 默认 | 作用 |
 | --- | --- | --- |
@@ -243,7 +246,14 @@ usir-admin -c /data/homeserver.yaml login-guard remove @someone:example.org --no
 usir-admin -c /data/homeserver.yaml call GET /reports            # 任何后台接口，包括别的子包的
 ```
 
-每个命令先用密钥给自己签一个链接（操作人默认是 `cli`，可用 `--name` 改），在本机监听（模块配置的 `admin_api_base_url`，或 `--url`）上换成会话，做完就退出登录，所以 Synapse 要在运行。`config set` 的值按 JSON 读（`true`、`8`、`0.5`、`"8"`），读不成 JSON 的当作字符串；几个值要么一起改好，要么都不改。`--json` 原样输出接口的应答。脚本不理会代理的环境变量，也不跟随重定向，会话不会离开本机。能读到后台链接密钥的人就能操作后台。
+`test-email` 也不连服务器：它从配置里读邮件服务器，像发验证码那样寄一封信，给 `auth.operator_email`，或者写在后面的那个邮箱。没有寄成时说出停在哪一步，退出码是 1；没有邮件服务器、没有邮箱可寄的是 2。寄给谁写在终端上，不写进日志。
+
+```sh
+usir-admin -c /data/homeserver.yaml test-email
+usir-admin -c /data/homeserver.yaml test-email someone@example.net
+```
+
+别的命令先用密钥给自己签一个链接（操作人默认是 `cli`，可用 `--name` 改），在本机监听（模块配置的 `admin_api_base_url`，或 `--url`）上换成会话，做完就退出登录，所以 Synapse 要在运行。`config set` 的值按 JSON 读（`true`、`8`、`0.5`、`"8"`），读不成 JSON 的当作字符串；几个值要么一起改好，要么都不改。`--json` 原样输出接口的应答。脚本不理会代理的环境变量，也不跟随重定向，会话不会离开本机。能读到后台链接密钥的人就能操作后台。
 
 ### 有没有新版本（`updates.py`）
 
@@ -263,10 +273,14 @@ usir-admin -c /data/homeserver.yaml call GET /reports            # 任何后台�
 
 ### 给运营者的邮件（`mail.py`）
 
-`auth.operator_email` 是运营者的邮箱，可以不写；写了就要有 `auth.email`，信从那里的邮件服务器发出。它和 `auth.updates` 互不相干，有一个就行。寄到那里的有两种，中文和英文都在同一封里：
+`auth.operator_email` 是运营者的邮箱，可以不写；写了就要有 `auth.email`，信从那里的邮件服务器发出。它和 `auth.updates` 互不相干，有一个就行。寄到那里的有五种，中文和英文都在同一封里：
 
 - 缺安全更新，每个安全更新一封，见上一节。
-- 有新的举报，每天最多一封，只写有几条、最早的一条是哪天收到的（需求 R10-11，`governance/letters.py`，[ADR 0007](../../docs/adr/0007-admin-console.md) 的第 14 条）。后台同时管着社群目录的，另写目录里几条在等。可调数值 `governance.report_emails` 设成 `false` 就不发。
+- 有新的举报，每天最多一封，只写有几条、最早的一条是哪天收到的；“伤害未成年人”的写明有几条，不等到第二天，离上一封有 6 小时就发（需求 R10-11，`governance/letters.py`，[ADR 0007](../../docs/adr/0007-admin-console.md) 的第 14 条）。后台同时管着社群目录的，另写目录里几条在等。可调数值 `governance.report_emails` 设成 `false` 就不发。
+- 磁盘快满了、几天没有做成备份、证书没有续上（需求 R10-11，`governance/condition.py`，[ADR 0007](../../docs/adr/0007-admin-console.md) 的第 17 条）。同一件事没有处理好的，每周再说一次。只有写明 `governance.watch_host` 的服务器才看，值是这台机器的入口代理有证书的域名，由安装脚本写；备份的时间由 `bin/backup` 记在 `usir_governance_meta` 里。可调数值 `governance.condition_emails` 设成 `false` 就不发，`governance.backup_days` 是几天算没有备份，0 是不看。
+- 短信验证码连着三次发不出去，或者当天的条数用完了（同一个文件，第 18 条）。每台服务器都看。邮件发不出去的，信也寄不出去，所以只写在概况页、日志和自检里。
+
+- 看看信寄不寄得到的一封：命令行的 `test-email` 寄，安装脚本在邮件的选项给了新的时候也寄（[ADR 0007](../../docs/adr/0007-admin-console.md) 的第 19 条）。
 
 别的子包要写信给运营者，用公共部分的钩子：`await ctx.hooks.write_to_operator(标题, 正文)`，邮件服务器没有收下就报错。没有留邮箱时谁也不登记它，所以先看 `owners` 是不是空的。邮件不加密，标题和正文里都不能有账号、名字和内容。
 
@@ -336,6 +350,7 @@ relay:
 - 集成测试（`tests/integration/`）在子进程里启动真实的 Synapse 1.167.1（SQLite），加载 `UsirModule`、开发登录模块和只供测试的 `probe_module`，经 HTTP 检查访问令牌、后台会话和来源检查、按地址限速、服务账号调用管理接口（包括查询、隔离、解除隔离和删除上传的文件，按编号读消息和撤回的消息）、服务账号连发超过 Synapse 限速的邀请、在同一个数据库上重启之后服务账号只剩一台换了令牌的设备、运营者让所有设备重新登录（`server/deploy/logout-all.sql`）之后旧令牌答 401 带 `soft_logout`、格式错误的请求体不进日志，以及回调拒绝请求时的应答与 `contracts/testvectors/errors/callback.json` 完全一致（这依赖 Synapse 没有写进文档的行为，升级 Synapse 时这个测试必须通过）。登录部分跑通密钥身份的注册、令牌登录、接管和完成接管，并确认别的设备 ID、不带设备 ID 和密码登录都被登录检查拒绝；更换密钥之后别的设备的访问令牌失效、接管取消、旧密钥领到还没用的登录令牌被拒、旧密钥答 `USIR_AUTH_KEY_SUPERSEDED`，新密钥登录同一个账号。二次验证部分跑通移除设备时 401 里只有 `org.usir.reauth`、凭证通过那一次会话、凭证去 `/login` 被拒，Synapse 自带的注销即使通过了二次验证也被拒，模块的注销不需要设备、注销后密钥身份不能再注册、被暂停的账号注销后 Synapse 的暂停标记还在，以及二次验证的邮件写明用途、它的验证码不能登录。
 - `tests/governance/test_synapse_suspended.py` 也在真实的 Synapse 上跑，用的是配置基线：App 改东西用的每一个接口，Synapse 的和模块的，被暂停的账号来调用会怎样。升级 Synapse 或者给模块加接口以后，没有写进它的几张表的，测试不通过，要先想好该不该拦，再写进去。
 - 配置基线（`tests/integration/test_baseline.py`）：Synapse 先读 `server/deploy/dev/synapse/baseline.yaml`，再读测试自己的配置（除 `rc_login` 外不设限速），审核人连续批准 10 个人进入有 30 个频道的社群（310 个邀请，再 310 次加入）没有一次 429，用时打印出来（`-s`）；第 11 条消息被模块拒绝，表情回应和删除也计数，状态事件不计，被拒的消息可以用同一个事务号重发，服务账号不计数；账号哪几天来过，写进去的随后就删掉。
+- 从别的服务器取文件（`tests/integration/test_remote_files.py`）：真实的 Synapse，加一台只在本机上的“别的服务器”（TLS，自己签的证书），它发得慢、发到一半不动，或者没有新的下载接口。把等一个回答的时间改成 2 秒，每个账号能取的改成 5 MB，这样几秒钟就看得到：发得慢的取得完，不动的到时间就不再等，一个账号取完了自己的一份，别的账号照常。反过来由它来取文件（请求由它签名）、只读开头，这时它的别的请求照样马上有回答。
 - `tests/auth/` 是 `auth` 的单元测试，`tests/auth/harness.py` 搭好带 `auth` 的假服务器和登录的帮手函数（`make_server(email=True)` 配好邮箱登录，邮件进 `RecordingMailer`），`tests/auth/smtp_sink.py` 是一个只在内存里收信的 SMTP 服务器，单元测试和集成测试都用它。集成测试经它跑通邮箱验证码的注册和登录，并确认地址和验证码没有进 Synapse 的日志和数据库。短信同样：`make_server(sms=True)` 的短信进 `RecordingSms`，`tests/auth/sms_sink.py` 是只在内存里收请求的 HTTP 服务器，集成测试经它跑通手机验证码的注册和登录、服务商出错时的 502，并确认号码、验证码和令牌没有进日志。后台部分在真实 Synapse 上跑通登录链接换会话、Cookie 的属性、链接不能用第二次、邀请码和可调数值的接口，以及命令行脚本的每个命令（`test_admin_command_line`，结束后没有留下会话）。
 - 正式部署（`tests/deploy/`）：一键安装的自检脚本 `server/deploy/selfcheck.py` 的 STUN 和 TURN 报文，对照 RFC 5769 的样例（带长期凭据的 MESSAGE-INTEGRITY）；`server/deploy/` 里各文件的约束：镜像的 Synapse 版本与 `requirements-dev.txt` 一致、只装 `usir_synapse`，推送网关以外的服务都用宿主网络、镜像按摘要固定，PostgreSQL、Synapse 和中继的统计只听 127.0.0.1，443 端口怎样分给入口代理和中继，密钥只从文件读，入口代理和中继的隐私规则，日志不记请求，安装脚本写给中继和统计的密码；自检的流量一项对着 `tests/relay/fakes.py` 的替身和一个假中继跑。安装脚本本身要 Docker，测法见 `server/deploy/README.md`。
 - 中继（`tests/relay/`）：`tests/relay/fakes.py` 是照 Valkey 9.2 和 coturn 4.19.2 实测写的替身，Valkey 按安装脚本的访问控制答（不带密码只能 `PING`，模块的用户只能订阅流量报告），coturn 的命令行有密码、`psp`、`cs` 和 `quit`，两个都在本机的线程里跑、记下模块发来的命令；`test_traffic.py` 对着它们测计数、上限、切断、重连和日志里没有标签和会话编号。

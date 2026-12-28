@@ -76,6 +76,14 @@ abstract final class MockErrors {
     message: 'no session (mock core)',
   );
 
+  /// The operator of the server has suspended the account, which this is
+  /// one of the things for that it cannot do.
+  static const suspended = UsirError(
+    kind: ErrorKind.forbidden,
+    code: 'M_USER_SUSPENDED',
+    message: 'the account is suspended (mock core)',
+  );
+
   /// The function is not for this account, or not implemented.
   static const unsupported = UsirError(
     kind: ErrorKind.unsupported,

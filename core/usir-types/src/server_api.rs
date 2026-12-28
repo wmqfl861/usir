@@ -7,9 +7,11 @@
 //! its name, and [`ServerApi`] talks to that one. Here are the calls of
 //! `client-auth.yaml`: signing up and logging in, the takeover, the second
 //! verification, and the relay; those about communities, how much their
-//! files take, the directory and other servers ([`communities`]); and the
-//! reports to the operators ([`reports`]). Declaring files follows with the
-//! module that needs it.
+//! files take, the directory and other servers ([`communities`]); the
+//! reports to the operators ([`reports`]); and why the operator has
+//! suspended the account, is closing one of its communities or deleted one of
+//! its messages ([`standing`]). Declaring files follows with the module that
+//! needs it.
 //! The real implementation is `usir_core::server`, the fake
 //! `usir_testkit::server_api`.
 //!
@@ -44,6 +46,7 @@
 
 pub mod communities;
 pub mod reports;
+pub mod standing;
 
 use std::fmt;
 use std::sync::Arc;
@@ -55,7 +58,8 @@ use serde_json::Value;
 
 use crate::crypto::ReauthCredential;
 use crate::identity::{IdentityPublicKey, ReauthPurpose};
-use crate::{CommunityRef, DeviceId, Result, RoomId, Timestamp, UserId, UsirError};
+use crate::media::{MediaClaim, MediaDeclaration};
+use crate::{CommunityRef, DeviceId, EventId, Result, RoomId, Timestamp, UserId, UsirError};
 
 pub use communities::{
     CommunityCard, CommunityFile, CommunityMedia, CommunityPreview, DirectoryCategory, DirectoryPage, DirectoryQuery,
@@ -64,6 +68,7 @@ pub use communities::{
 pub use reports::{
     DirectMessage, Evidence, EvidenceResult, NewReport, OperatorKind, ReportOperator, ReportReceipt, ReportTarget,
 };
+pub use standing::{Closing, Deletion, Suspension};
 
 /// Client codes of [`Servers`], never sent by a server.
 pub mod codes {
@@ -438,6 +443,54 @@ pub trait ServerApi: Send + Sync {
         Err(UsirError::unsupported("listing_status"))
     }
 
+    /// Says what the account is about to upload, so that the server checks its
+    /// limits and sets the space aside ([`crate::media`]). Saying the same
+    /// about an address again gives the same claim. Needs a login.
+    ///
+    /// Fails
+    /// - with `USIR_MEDIA_TOO_LARGE` and `max_bytes` when the server takes no
+    ///   file that large;
+    /// - with `USIR_MEDIA_QUOTA_EXCEEDED`, `scope`, `limit_bytes` and
+    ///   `used_bytes` when there is no room for it;
+    /// - with `USIR_MEDIA_NOT_ALLOWED` when the account may not put it there;
+    /// - with `USIR_USAGE_LIMIT_EXCEEDED` when the server lets the account
+    ///   upload nothing more;
+    /// - with `USIR_MEDIA_ADDRESS_INVALID` when the address is not reserved
+    ///   for the account (any more), or something is there.
+    async fn declare_media(&self, declaration: &MediaDeclaration) -> Result<MediaClaim> {
+        let _ = declaration;
+        Err(UsirError::unsupported("declare_media"))
+    }
+
+    /// Says which event of the account shows the file of the claim
+    /// `claim_id`: the message, the state event with a community's picture, or
+    /// the account's own membership of the space with its picture there.
+    /// `None` for the picture of the global profile, which has to show it by
+    /// now. From then on the file goes when its event is deleted; one event
+    /// can show several. Confirming the same again changes nothing. Needs a
+    /// login.
+    ///
+    /// Fails with `USIR_MEDIA_CLAIM_EXPIRED` when it comes too late and with
+    /// `USIR_MEDIA_CLAIM_NOT_FOUND` when there is no such claim: the server
+    /// has deleted the file. Fails with `InvalidInput` `M_INVALID_PARAM` when
+    /// the event is not one that can show it, or the server has nothing of
+    /// that event yet.
+    async fn confirm_media(&self, claim_id: &str, shown_by: Option<(&RoomId, &EventId)>) -> Result<()> {
+        let _ = (claim_id, shown_by);
+        Err(UsirError::unsupported("confirm_media"))
+    }
+
+    /// Gives up the claim `claim_id`, and has the server delete its file: for
+    /// what nobody sent in the end, and for a picture that another one took
+    /// the place of. A file in a message goes with the message. Needs a login.
+    ///
+    /// Fails with `USIR_MEDIA_CLAIM_NOT_FOUND` when there is no such claim, as
+    /// when it was given up before.
+    async fn release_media(&self, claim_id: &str) -> Result<()> {
+        let _ = claim_id;
+        Err(UsirError::unsupported("release_media"))
+    }
+
     /// How much the files of the account take on this server, and those in
     /// `community`. Needs a login.
     async fn media_usage(&self, community: Option<&CommunityRef>) -> Result<MediaUsage> {
@@ -500,6 +553,35 @@ pub trait ServerApi: Send + Sync {
     async fn submit_report(&self, report: &NewReport) -> Result<ReportReceipt> {
         let _ = report;
         Err(UsirError::unsupported("submit_report"))
+    }
+
+    /// Whether the operator of this server has suspended the account, and
+    /// what they say about it: `None` while the account is in good standing,
+    /// and also from a server that is too old to tell. Never says who
+    /// reported it. A suspended account may ask as well. Needs a login.
+    async fn suspension(&self) -> Result<Option<Suspension>> {
+        Err(UsirError::unsupported("suspension"))
+    }
+
+    /// What the operator of this server tells the account about closing its
+    /// community whose space is `space_id`. `None` while nobody is closing
+    /// it, when it belongs to another account, and from a server that is too
+    /// old to tell. Never says who reported it. A suspended account may ask
+    /// as well. Needs a login.
+    async fn closing(&self, space_id: &RoomId) -> Result<Option<Closing>> {
+        let _ = space_id;
+        Err(UsirError::unsupported("closing"))
+    }
+
+    /// What the operator of this server tells the account about deleting its
+    /// message `event_id` in the channel `room_id`. `None` when no operator
+    /// deleted it, when somebody else sent it, and from a server that is too
+    /// old to tell. Only the server of the community knows: about a channel
+    /// of another one this one says nothing. Never says who reported the
+    /// message. A suspended account may ask as well. Needs a login.
+    async fn deletion(&self, room_id: &RoomId, event_id: &EventId) -> Result<Option<Deletion>> {
+        let _ = (room_id, event_id);
+        Err(UsirError::unsupported("deletion"))
     }
 }
 
@@ -646,6 +728,9 @@ pub struct ServerLimits {
     pub members: Option<u32>,
     /// Channels of one community.
     pub channels: Option<u32>,
+    /// The size of one file, in bytes.
+    #[serde(default)]
+    pub file_bytes: Option<u64>,
 }
 
 /// An announcement of a server's operator.

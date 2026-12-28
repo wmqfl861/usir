@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! The data channel as a [`Transport`] of whole messages, under the session
-//! layer: what [`crate::session::secure`] runs the handshake over and then
-//! encrypts.
+//! The two data channels as [`Transport`]s of whole messages, under the
+//! session layer: what [`crate::session::secure`] runs the handshake over and
+//! then encrypts.
 
 use std::collections::VecDeque;
 use std::pin::pin;
@@ -14,39 +14,60 @@ use bytes::BytesMut;
 use futures::future::{Either, select};
 use tokio::sync::{Notify, mpsc};
 use usir_types::{ConnectionKind, Result, Transport, UsirError};
-use webrtc::data_channel::DataChannelEvent;
+use webrtc::data_channel::{DataChannel, DataChannelEvent};
 use webrtc::peer_connection::RTCPeerConnectionState;
 
 use super::peer::{Peer, PeerEvent};
 use super::{IceServerSource, lock};
 use crate::session::MAX_MESSAGE_LEN;
 
-/// The data channel of one peer connection. Carries binary messages of 1 to
+#[cfg(test)]
+mod tests;
+
+/// A data channel of a peer connection. Carries binary messages of 1 to
 /// [`MAX_MESSAGE_LEN`] bytes; a text message from the other side closes it.
-/// Closing it closes the peer connection.
+/// Closing it closes the peer connection, and so the other one.
 pub(super) struct RawChannel {
-    peer: Arc<Peer>,
-    open: AtomicBool,
-    /// Wakes a waiting `recv` once the channel is closed.
-    closing: Notify,
-    kind: Mutex<ConnectionKind>,
+    channel: Arc<dyn DataChannel>,
+    connection: Arc<Connection>,
     /// Messages that arrived while [`RawChannel::opened`] waited, and the
     /// lock that keeps one reader at a time.
     inbox: futures::lock::Mutex<VecDeque<Vec<u8>>>,
+    /// The one for files, which goes with this one.
+    files: Option<Arc<RawChannel>>,
+}
+
+/// What the two data channels have in common.
+struct Connection {
+    peer: Arc<Peer>,
+    open: AtomicBool,
+    /// Wakes a waiting `recv` once the connection is closed.
+    closing: Notify,
+    kind: Mutex<ConnectionKind>,
 }
 
 impl RawChannel {
+    /// The channel of `peer` for the messages, with that for files.
     pub(super) fn new(peer: Arc<Peer>, kind: ConnectionKind) -> Self {
-        Self {
-            peer,
+        let connection = Arc::new(Connection {
+            peer: peer.clone(),
             open: AtomicBool::new(true),
             closing: Notify::new(),
             kind: Mutex::new(kind),
+        });
+        let of = |channel: &Arc<dyn DataChannel>, files| Self {
+            channel: channel.clone(),
+            connection: connection.clone(),
             inbox: futures::lock::Mutex::new(VecDeque::new()),
-        }
+            files,
+        };
+        let files = Arc::new(of(peer.files(), None));
+        of(peer.channel(), Some(files))
     }
 
-    /// Waits until the data channel is open. `false` if it closed first.
+    /// Waits until the data channel is open, and with it the one for files:
+    /// webrtc-rs opens all that were negotiated out of band at once. `false`
+    /// if it closed first.
     pub(super) async fn opened(&self) -> bool {
         let mut inbox = self.inbox.lock().await;
         loop {
@@ -66,28 +87,22 @@ impl RawChannel {
 
     /// The path the channel takes, once known.
     pub(super) fn set_kind(&self, kind: ConnectionKind) {
-        *lock(&self.kind) = kind;
+        *lock(&self.connection.kind) = kind;
     }
 
     /// The next event of the data channel; `None` once the channel is
     /// closed, from either side.
     async fn next_event(&self) -> Option<DataChannelEvent> {
-        let mut closing = pin!(self.closing.notified());
+        let mut closing = pin!(self.connection.closing.notified());
         closing.as_mut().enable();
         if !self.is_open() {
             return None;
         }
-        let event = pin!(self.peer.channel().poll());
+        let event = pin!(self.channel.poll());
         match select(event, closing).await {
             Either::Left((event, _)) => event,
             Either::Right(_) => None,
         }
-    }
-
-    /// Marks the channel closed and wakes a waiting `recv`.
-    fn shut(&self) {
-        self.open.store(false, Ordering::SeqCst);
-        self.closing.notify_waiters();
     }
 }
 
@@ -101,13 +116,7 @@ impl Transport for RawChannel {
             return Err(UsirError::closed("the channel is closed"));
         }
         // Waits while the send buffer is full (`SEND_BUFFER_LIMIT`).
-        if self
-            .peer
-            .channel()
-            .send(BytesMut::from(frame.as_slice()))
-            .await
-            .is_err()
-        {
+        if self.channel.send(BytesMut::from(frame.as_slice())).await.is_err() {
             self.close().await;
             return Err(UsirError::closed("the channel is closed"));
         }
@@ -134,20 +143,26 @@ impl Transport for RawChannel {
     }
 
     async fn close(&self) {
-        self.shut();
-        self.peer.close().await;
+        self.connection.open.store(false, Ordering::SeqCst);
+        self.connection.closing.notify_waiters();
+        self.connection.peer.close().await;
     }
 
     fn is_open(&self) -> bool {
-        self.open.load(Ordering::SeqCst)
+        self.connection.open.load(Ordering::SeqCst)
     }
 
     fn connection_kind(&self) -> ConnectionKind {
-        *lock(&self.kind)
+        *lock(&self.connection.kind)
     }
 
     fn max_frame_len(&self) -> usize {
         MAX_MESSAGE_LEN
+    }
+
+    fn files(&self) -> Option<Arc<dyn Transport>> {
+        let files = self.files.clone()?;
+        Some(files)
     }
 }
 

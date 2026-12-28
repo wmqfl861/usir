@@ -14,7 +14,6 @@ import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 part 'reports.freezed.dart';
 
 // These functions are ignored because they are not marked as `pub`: `new`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<ReportsApi>>
 abstract class ReportsApi implements RustOpaqueInterface {
@@ -23,6 +22,9 @@ abstract class ReportsApi implements RustOpaqueInterface {
   /// again when the user turns `forward` on or off. Asks the account's
   /// server, which may first have to ask the other one, so it can take as
   /// long as joining a community there. Sends nothing.
+  ///
+  /// Fails with `USIR_CHAT_IDENTITY_UNCONFIRMED` for a private chat in which
+  /// the user has to choose the peer first (`ChatAlert::PeerChoiceNeeded`).
   Future<List<OperatorRecipient>> recipients({
     required OperatorReportTarget target,
     required bool forward,
@@ -35,7 +37,8 @@ abstract class ReportsApi implements RustOpaqueInterface {
   ///
   /// Fails with `USIR_CLIENT_INVALID_INPUT`, with nothing sent, for a
   /// comment that is too long, for more than 20 messages, and for a
-  /// message or a note of the user's own.
+  /// message or a note of the user's own; and with
+  /// `USIR_CHAT_IDENTITY_UNCONFIRMED` like [`Self::recipients`].
   Future<OperatorReceipt> submit({required OperatorReport report});
 }
 

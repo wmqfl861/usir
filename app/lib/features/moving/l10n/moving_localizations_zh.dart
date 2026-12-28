@@ -123,10 +123,24 @@ class MovingLocalizationsZh extends MovingLocalizations {
   String get movingRestoreOldText => '服务器到期就删，私聊往往只留几天。';
 
   @override
-  String get movingRestoreContacts => '你确认过哪些联系人';
+  String get movingRestoreWho => '每条消息是谁写的';
 
   @override
-  String get movingRestoreContactsText => '这台手机不知道。以前的私聊会一个一个再问你，当面核对过的要再核对一次。';
+  String get movingRestoreWhoText =>
+      '服务器给回来的消息，App 核实不了是谁写的，会话里会写明。旧手机直接传的和备份文件里的，才核实得了。';
+
+  @override
+  String get movingRestoreContacts => '当面核对过谁';
+
+  @override
+  String get movingRestoreContactsText =>
+      '这台手机不知道，要再见面核对一次。以前的私聊里，也可能有几段先请你确认对方是谁。';
+
+  @override
+  String get movingRestoreSettings => '隐私设置和拉黑名单';
+
+  @override
+  String get movingRestoreSettingsText => '它们只存在手机里，恢复以后要重新设一次。';
 
   @override
   String get movingRestoreLocked =>
@@ -199,6 +213,16 @@ class MovingLocalizationsZh extends MovingLocalizations {
   String get movingRestoredLockedText => '服务器上没有能打开它们的密钥，旧手机或者备份文件里才有。';
 
   @override
+  String get movingRestoredSettings => '隐私设置没有跟过来';
+
+  @override
+  String get movingRestoredSettingsText =>
+      '以前开过“隐藏 IP”或者“绝不使用服务器”的，拉黑过人的，到“私聊和隐私”里重新设一次。';
+
+  @override
+  String get movingRestoredSettingsGo => '去设置';
+
+  @override
   String get movingErrorKeyMalformed => '这不是完整的恢复密钥：少了几个字符，或者有的写错了。';
 
   @override
@@ -238,7 +262,8 @@ class MovingLocalizationsZh extends MovingLocalizations {
   String get movingCompare => '图案和顺序都一样吗？';
 
   @override
-  String get movingCompareText => '把两台手机放在一起看，应该是同样的七个图案。画法可能不同，看下面的名字。';
+  String get movingCompareText =>
+      '把两台手机放在一起看，应该是同样的七个图案。画法可能不同，看下面的名字。两台手机都要在一分钟以内点好。';
 
   @override
   String get movingSame => '一样';
@@ -251,7 +276,7 @@ class MovingLocalizationsZh extends MovingLocalizations {
 
   @override
   String movingOtherText(String button) {
-    return '在那台手机上也点“$button”。';
+    return '在那台手机上也点“$button”。两台都点过了就等一会儿，先别离开这一页。';
   }
 
   @override
@@ -482,8 +507,14 @@ class MovingLocalizationsZh extends MovingLocalizations {
   String get movingAllHere => '都过来了';
 
   @override
-  String movingAllHereText(int messages, int conversations) {
-    return '$messages 条消息，来自 $conversations 个聊天和频道。';
+  String movingAllHereText(int messages, int conversations, int files) {
+    String _temp0 = intl.Intl.pluralLogic(
+      files,
+      locale: localeName,
+      other: '，还有 $files 个图片、语音和文件',
+      zero: '',
+    );
+    return '$messages 条消息，来自 $conversations 个聊天和频道$_temp0。';
   }
 
   @override
@@ -495,8 +526,13 @@ class MovingLocalizationsZh extends MovingLocalizations {
   }
 
   @override
+  String movingAllSentStrip(String button) {
+    return '都传过去了，去新手机上点“$button”';
+  }
+
+  @override
   String movingLeftOut(int count) {
-    return '有 $count 条读不出来，没有传。别的都在。';
+    return '有 $count 处读不出来，没有传。别的都在。';
   }
 
   @override
@@ -519,6 +555,12 @@ class MovingLocalizationsZh extends MovingLocalizations {
 
   @override
   String get movingBrokenText => '两台手机上什么都没有丢。再来一次，只传还缺的。';
+
+  @override
+  String get movingFull => '这台手机放不下了';
+
+  @override
+  String get movingFullText => '已经过来的会留着。腾出一些地方再来一次，只传还缺的。';
 
   @override
   String get movingFar => '两台手机连不上';

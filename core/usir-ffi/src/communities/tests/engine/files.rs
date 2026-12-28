@@ -3,13 +3,18 @@
 //! The group files, from what somebody sends to what the page of the files
 //! shows on every phone.
 
+use std::fs;
+
 use tokio::sync::watch;
+use usir_types::MessageId;
 use usir_types::archive::RecalledBy;
 use usir_types::error::codes::{M_LIMIT_EXCEEDED, NETWORK};
+use usir_types::error_codes::USIR_MEDIA_QUOTA_EXCEEDED;
+use usir_types::media::MediaUri;
 
 use super::*;
 use crate::api::community::{FileSpace, GroupFilesState, OlderFiles};
-use crate::api::conversation::{AttachmentInfo, AttachmentState, UnreadableReason};
+use crate::api::conversation::{AttachmentInfo, AttachmentState, NewContent, NewMessage, SendState, UnreadableReason};
 
 /// The page of the group files.
 struct Page {
@@ -61,6 +66,7 @@ fn names(files: &[MessageView]) -> Vec<&str> {
         MessageContent::Voice { .. } => "voice",
         MessageContent::Unreadable { .. } => "unreadable",
         MessageContent::Unvouched { .. } => "unvouched",
+        MessageContent::Recalled { .. } => "deleted",
         other => panic!("{other:?}"),
     });
     names.collect()
@@ -125,6 +131,143 @@ async fn the_list_has_what_brings_a_file() {
     let archive = two.bob.modules().await.archive;
     archive.commit(vec![all]).await.unwrap();
     page.lists(&[]).await;
+}
+
+/// From the file that the app has chosen to the one that the app of somebody
+/// else has saved.
+#[tokio::test]
+async fn what_somebody_uploads_gets_to_the_others() {
+    let two = Two::meet_in("files").await;
+    two.world.server.set_file_limits(5000, 2000);
+    let (mut hers, mut his) = (Page::of(&two.alice, &two.id).await, Page::of(&two.bob, &two.id).await);
+    let dir = tempfile::tempdir().unwrap();
+    let path = |name: &str| dir.path().join(name).into_os_string().into_string().unwrap();
+    let open = async |app: &App| app.opens(&two.id).await.open_channel("files".to_owned()).await.unwrap();
+    let upload = async |app: &App, name: &str, bytes: &[u8]| {
+        fs::write(path("chosen"), bytes).unwrap();
+        let content = NewContent::File {
+            path: path("chosen"),
+            name: name.to_owned(),
+        };
+        let reply_to = None;
+        let sent = open(app).await.send(NewMessage { content, reply_to }).await;
+        sent.unwrap()
+    };
+    let bytes = vec![7; 1234];
+    upload(&two.alice, "章程.pdf", &bytes).await;
+    his.lists(&["章程.pdf"]).await;
+    hers.lists(&["章程.pdf"]).await;
+    let id = his.list.now()[0].message_id.clone();
+    let channel = open(&two.bob).await;
+    channel.download(id.clone()).await.unwrap();
+    let is_here = |files: &[MessageView]| match &files[0].content {
+        MessageContent::File { file } => file.state == AttachmentState::Local,
+        other => panic!("{other:?}"),
+    };
+    his.list.until(is_here).await;
+    channel.export_attachment(id, path("saved")).await.unwrap();
+    assert!(fs::read(path("saved")).unwrap() == bytes);
+
+    // Members upload as well, for as long as there is room.
+    let refused = upload(&two.bob, "合同.pdf", &bytes).await;
+    let has_failed = |files: &[MessageView]| matches!(&files[0].sending, Some(SendState::Failed { .. }));
+    let file = his.list.until(has_failed).await[0].clone();
+    let Some(SendState::Failed { error }) = file.sending else {
+        unreachable!();
+    };
+    assert_eq!((file.message_id, &*error.code), (refused, USIR_MEDIA_QUOTA_EXCEEDED));
+    let says = error.params.as_ref().unwrap();
+    assert_eq!(
+        (says.scope.as_deref(), says.limit_bytes),
+        (Some("community"), Some(2000))
+    );
+    upload(&two.bob, "合影.zip", &bytes[..700]).await;
+    hers.lists(&["合影.zip", "章程.pdf"]).await;
+    let is_counted = |state: &GroupFilesState| state.space.as_ref().is_some_and(|space| space.used_bytes == 1934);
+    let counted = hers.is(is_counted);
+    two.world.meanwhile(Duration::from_millis(100), counted).await;
+    let usage = two.alice.opens(&two.id).await.file_usage().await.unwrap();
+    let of_whom: Vec<_> = usage.iter().map(|usage| (&usage.user_id, usage.used_bytes)).collect();
+    assert_eq!(of_whom, [(&two.alice.user, 1234), (&two.bob.user, 700)]);
+}
+
+#[tokio::test]
+async fn the_list_says_where_the_files_are() {
+    use AttachmentState::{Local, Remote, Transferring};
+    fn are(expected: &[AttachmentState]) -> impl Fn(&[MessageView]) -> bool {
+        move |files| {
+            let states = files.iter().map(|message| match &message.content {
+                MessageContent::File { file } => &file.state,
+                other => panic!("{other:?}"),
+            });
+            states.eq(expected)
+        }
+    }
+    let two = Two::meet_in("files").await;
+    let mut page = Page::of(&two.bob, &two.id).await;
+    let mut events = Vec::new();
+    for name in ["章程.pdf", "合同.pdf"] {
+        events.push(two.alice.sends(&two.room, file(name)).await);
+    }
+    page.list.until(are(&[Remote, Remote])).await;
+
+    let (server, uri) = (&two.world.matrix, MediaUri::parse("mxc://fake.usir.test/abc").unwrap());
+    server.put_file(&uri, &[7; 1234]);
+    server.stop_files_after(Some(0));
+    let (channel, contract) = (ConversationId::of_channel(&two.room), MessageId::of_event(&events[0]));
+    let media = two.bob.modules().await.media;
+    media.fetch(&channel, &contract).await.unwrap();
+    page.list.until(are(&[Remote, Transferring])).await;
+    server.stop_files_after(None);
+    page.list.until(are(&[Remote, Local])).await;
+
+    // Also when all of them are looked at again.
+    let mut late = List::of(page.files.list()).await;
+    let nickname = Some("爱丽丝".to_owned());
+    let hers = two.alice.opens(&two.id).await;
+    hers.set_nickname(nickname.clone()).await.unwrap();
+    let are_hers = |files: &[MessageView]| files.iter().all(|file| file.sender.as_ref().unwrap().name == nickname);
+    let files = late.until(are_hers).await;
+    assert!(are(&[Remote, Local])(files));
+}
+
+/// The operator of the server deletes files that somebody reported. What is
+/// not encrypted is gone on every phone, and whoever uploaded it still sees
+/// where it was, to ask why. What is encrypted stays, and says so.
+#[tokio::test]
+async fn whoever_uploaded_a_file_sees_that_the_operator_deleted_it() {
+    let two = Two::meet_in("files").await;
+    let mut to_her = Page::of(&two.alice, &two.id).await;
+    let mut to_him = Page::of(&two.bob, &two.id).await;
+    let mut events = Vec::new();
+    for name in ["章程.pdf", "合同.pdf"] {
+        events.push(two.alice.sends(&two.room, file(name)).await);
+    }
+    for page in [&mut to_her, &mut to_him] {
+        page.lists(&["合同.pdf", "章程.pdf"]).await;
+    }
+    two.world
+        .server
+        .delete_message(&two.room, &events[0], None, None)
+        .unwrap();
+    let is_marked = |files: &[MessageView]| files.iter().map(|file| file.deleted_by_operator).eq([false, true]);
+    for page in [&mut to_her, &mut to_him] {
+        let files = page.list.until(is_marked).await;
+        assert_eq!(names(files), ["合同.pdf", "章程.pdf"]);
+    }
+
+    for app in [&two.alice, &two.bob] {
+        let mut deleted = app.gets(&two.room, &events[1]).await;
+        deleted.recall(RecalledBy::Operator);
+        app.keeps(&deleted).await;
+    }
+    to_him.lists(&["章程.pdf"]).await;
+    to_her.lists(&["deleted", "章程.pdf"]).await;
+    // An admin who does the same leaves nothing to ask.
+    let mut deleted = two.alice.gets(&two.room, &events[0]).await;
+    deleted.recall(RecalledBy::Admin);
+    two.alice.keeps(&deleted).await;
+    to_her.lists(&["deleted"]).await;
 }
 
 /// Nobody can tell what is in a message until its key is there.
@@ -318,15 +461,9 @@ async fn the_page_says_how_much_space_there_is() {
     let event = two.alice.sends(&two.room, file("章程.pdf")).await;
     page.lists(&["章程.pdf"]).await;
     let counts = |claim_id: &str, size| {
-        let file = CommunityFile {
-            claim_id: claim_id.to_owned(),
-            mxc_uri: "mxc://fake.usir.test/abc".to_owned(),
-            size,
-            user_id: UserId::new(two.alice.user.clone()),
-            uploaded: Timestamp::from_millis(1),
-            channel_key: Some("files".to_owned()),
-            event_id: Some(event.clone()),
-        };
+        let sender = UserId::new(two.alice.user.clone());
+        let mut file = file_of(&sender, claim_id, "files", size, Timestamp::from_millis(1));
+        file.event_id = Some(event.clone());
         server.add_file(&space, file);
     };
     for (wait, used) in [(2, 1234), (8, 1300)] {

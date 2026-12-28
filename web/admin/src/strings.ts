@@ -39,10 +39,13 @@ export const {
   ADMIN_TEXT,
   ANNOUNCEMENT_TEXT,
   CLOSING_TEXT,
+  CODES_TEXT,
   COMMON_TEXT,
   COMMUNITY_TEXT,
+  CONDITION_TEXT,
   CONFIG_GROUPS,
   CONFIG_TEXT,
+  DELETION_TEXT,
   DIRECTORY_ACTION_LABELS,
   DIRECTORY_LOG_TEXT,
   DIRECTORY_TEXT,
@@ -68,6 +71,7 @@ export const {
   SERVER_TEXT,
   SUBJECT_TEXT,
   TEXT,
+  TOLD_TEXT,
   TUNABLE_LABELS,
   UNIT_LABELS,
   UPDATE_TEXT,
@@ -178,6 +182,22 @@ export function reportLookupNotice(error: unknown): string {
   return error instanceof ApiError && error.status === 404
     ? REPORT_TEXT.unknownId
     : adminNotice(error);
+}
+
+/** What to tell the operator when the messages of a report could not all be deleted. */
+export function deletionNotice(error: unknown): string {
+  if (error instanceof ApiError) {
+    if ([USIR_COMMUNITY_DISSOLVED, USIR_COMMUNITY_NOT_FOUND].includes(error.errcode)) {
+      return DELETION_TEXT.dissolved;
+    }
+    if (error.errcode === "M_INVALID_PARAM") {
+      return DELETION_TEXT.refused;
+    }
+    if (error.status >= 500) {
+      return DELETION_TEXT.brokeOff;
+    }
+  }
+  return adminNotice(error);
 }
 
 /** What to tell the operator about a failed call on an account. */

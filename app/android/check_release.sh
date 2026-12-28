@@ -8,22 +8,29 @@
 #
 #   app/android/check_release.sh [--website | --bundle <aab>] <apk>...
 #
-#   - the permission to use the network
+#   - the permissions that the app needs, and no other: the stores want to know
+#     what each is for (docs/stores/forms.md), and a library can bring one along
 #   - the Kotlin code that the library finds by name; R8 renames and removes
 #     what app/rust_builder/android/consumer-rules.pro does not keep
 #   - the functions of the library that the Kotlin code finds by name
 #   - for every processor that the package has a library for, all of the app:
 #     otherwise it installs on phones where it cannot start
+#   - libraries that also load on phones with memory pages of 16 KB, which there
+#     are since Android 15: Google Play takes no others
+#   - the licences of what the library is made of, for the page of the app that
+#     shows them (app/rust_builder/NOTICES)
 #
 # And that only the app from the website brings its own updates, which no store
-# takes (docs/adr/0032): what that needs is in the packages with --website, and
-# in no other.
+# takes (docs/adr/0032), and that only the app of the stores has Google's dialog
+# for logging in, which is closed source (docs/adr/0034): each is in the packages
+# with or without --website, and in no other.
 #
-# None of them may hold the stand-in for the push services, which only the
-# tests need (app/android/app/src/debug).
+# None of them may hold the stand-ins that only the tests need
+# (app/android/app/src/debug).
 #
 # Google Play makes its own packages, out of a bundle. With --bundle this one has
-# to hold the same code as the packages that are looked at here.
+# to hold the same code as the packages that are looked at here, and to give every
+# phone the texts in all languages: the app has a setting for its own.
 #
 # Needs apkanalyzer from the command-line tools of the Android SDK, and
 # readelf.
@@ -48,6 +55,42 @@ if [ $# -eq 0 ]; then
 fi
 apkanalyzer="${ANDROID_HOME:+$ANDROID_HOME/cmdline-tools/latest/bin/}apkanalyzer"
 
+permissions=(
+  android.permission.INTERNET
+  android.permission.ACCESS_NETWORK_STATE
+  # Codes, pictures and voice messages. The user is asked for the first two.
+  android.permission.CAMERA
+  android.permission.RECORD_AUDIO
+  # To save a picture, for which the user is asked. Android adds the second one.
+  "android.permission.WRITE_EXTERNAL_STORAGE up to 28"
+  "android.permission.READ_EXTERNAL_STORAGE up to 28"
+  # The app's lock.
+  android.permission.USE_BIOMETRIC
+  # Notifications, for which the user is asked, and Google's push service.
+  android.permission.POST_NOTIFICATIONS
+  com.google.android.c2dm.permission.RECEIVE
+  # The number on the app's icon.
+  com.huawei.android.launcher.permission.CHANGE_BADGE
+  com.hihonor.android.launcher.permission.CHANGE_BADGE
+  com.vivo.notification.permission.BADGE_ICON
+  # The app's own connection, only for whoever turns it on.
+  android.permission.FOREGROUND_SERVICE
+  android.permission.FOREGROUND_SERVICE_SPECIAL_USE
+  android.permission.WAKE_LOCK
+  android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS
+  # That goes on after a start of the phone, and so does the registration for pushes.
+  android.permission.RECEIVE_BOOT_COMPLETED
+  # The app's own, with which androidx.core keeps others from talking to it.
+  org.usir.app.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION
+)
+if [ "$website" = no ]; then
+  # From Google's component for the login, for Android 8 and older.
+  permissions+=(android.permission.USE_FINGERPRINT)
+else
+  # To have updates installed.
+  permissions+=(android.permission.REQUEST_INSTALL_PACKAGES)
+fi
+
 # As apkanalyzer prints them: the class, then the member with its types.
 members=(
   "org.usir.core.CoreLibrary void setUp(android.content.Context)"
@@ -71,6 +114,7 @@ members=(
 )
 functions=(
   Java_org_usir_core_CoreLibrary_setUp
+  Java_org_usir_core_Notices_register
   Java_org_usir_core_Notices_open
   Java_org_usir_core_Notices_ask
   Java_org_usir_core_Connection_open
@@ -88,31 +132,49 @@ missing() {
   failed=1
 }
 
-# for_updates <package> <what> <file> <text>: this file has this text, if the package is the
-# website's, and does not have it, if it is a store's.
-for_updates() {
+not_here() {
+  echo "error: $1 has $2, which is not for this app" >&2
+  failed=1
+}
+
+# only_when_website <yes|no> <package> <what> <file> <text>: this file has this text, if that is
+# whether the package is the website's, and does not have it otherwise.
+only_when_website() {
   local found=no
-  if grep -qaF -- "$4" "$3"; then found=yes; fi
-  case "$website$found" in
-    yesno) missing "$1" "${2#the }" ;;
-    noyes)
-      echo "error: $1 has $2, and no store takes it" >&2
-      failed=1
-      ;;
-  esac
+  if grep -qaF -- "$5" "$4"; then found=yes; fi
+  if [ "$website" = "$1" ]; then
+    [ "$found" = yes ] || missing "$2" "${3#the }"
+  else
+    [ "$found" = no ] || not_here "$2" "$3"
+  fi
 }
 
 for apk in "$@"; do
   name="$(basename "$apk")"
-  "$apkanalyzer" manifest permissions "$apk" >"$work/permissions"
-  grep -qx 'android.permission.INTERNET' "$work/permissions" || missing "$name" "permission INTERNET"
-  for_updates "$name" 'the permission to have updates installed' "$work/permissions" android.permission.REQUEST_INSTALL_PACKAGES
+  # One for older versions of Android alone is printed as "name' maxSdkVersion='28".
+  "$apkanalyzer" manifest permissions "$apk" | sed "s/' maxSdkVersion='/ up to /" | LC_ALL=C sort >"$work/permissions"
+  if ! printf '%s\n' "${permissions[@]}" | LC_ALL=C sort | diff - "$work/permissions" >"$work/differences"; then
+    echo "error: $name does not have the permissions that this script lists (<), or has more (>):" >&2
+    grep '^[<>]' "$work/differences" >&2
+    failed=1
+  fi
 
   # The kind, the counts and the size come first, the name after the last tab.
   "$apkanalyzer" dex packages --defined-only "$apk" | sed 's/.*\t//' >"$work/dex"
   for member in "${members[@]}"; do
     grep -qxF -- "$member" "$work/dex" || missing "$name" "$member"
   done
+  # The library finds the half of it that talks to Google's services by name.
+  only_when_website no "$name" "the dialog of Google for logging in" \
+    "$work/dex" 'androidx.credentials.playservices.CredentialProviderPlayServicesImpl <init>(android.content.Context)'
+  if [ "$website" = yes ] && grep -q '^com\.google\.android\.' "$work/dex"; then
+    not_here "$name" 'closed code of Google'
+  fi
+  if grep -q StandIn "$work/dex"; then not_here "$name" 'a stand-in for the tests'; fi
+
+  unzip -Z1 "$apk" 'assets/flutter_assets/*' >"$work/assets"
+  only_when_website no "$name" "the notices of Google's libraries" \
+    "$work/assets" assets/flutter_assets/notices_of_google.json
 
   # A phone takes the package if it has any library for its processor.
   unzip -Z1 "$apk" 'lib/*' >"$work/libraries"
@@ -123,20 +185,27 @@ for apk in "$@"; do
   done
 
   rm -rf "${work:?}/lib"
-  unzip -q "$apk" 'lib/*/libusir_ffi.so' -d "$work"
+  unzip -q "$apk" 'lib/*' -d "$work"
+  for library in "$work"/lib/*/*.so; do
+    # How far apart its parts begin at least.
+    distances="$(readelf --program-headers --wide "$library" | awk '$1 == "LOAD" { print $NF }' | sort -u)"
+    for distance in ${distances:-0}; do
+      [ $((distance)) -ge 16384 ] || missing "$name" "${library#"$work/"} for memory pages of 16 KB, only of $((distance))"
+    done
+  done
   for library in "$work"/lib/*/libusir_ffi.so; do
     readelf --dyn-syms --wide "$library" >"$work/symbols"
     for function in "${functions[@]}"; do
       awk -v name="$function" '$8 == name && $7 != "UND" { found = 1 } END { exit !found }' "$work/symbols" ||
         missing "$name" "function $function in ${library#"$work/"}"
     done
-    for_updates "$name" 'the code that looks for updates' "$library" /android/release.json
-    if grep -q PushStandIn "$work/dex" "$work/symbols"; then
-      echo "error: $name holds the stand-in for the push services" >&2
-      failed=1
-    fi
+    only_when_website yes "$name" 'the code that looks for updates' "$library" /android/release.json
+    if grep -q StandIn "$work/symbols"; then not_here "$name" 'a stand-in for the tests'; fi
   done
-  [ "$failed" -ne 0 ] || echo "$name: ok"
+
+  unzip -p "$apk" assets/flutter_assets/NOTICES.Z | gunzip >"$work/notices" || true
+  grep -qx SQLCipher "$work/notices" || missing "$name" 'the licences of the core library'
+  [ "$failed" -ne 0 ] || echo "$name: ok, $(du -h "$apk" | cut -f 1)"
 done
 
 # code <directory of the dex files> <directory of all the rest>, from a list of unzip: the checksum,
@@ -146,6 +215,9 @@ code() {
 }
 if [ -n "$bundle" ]; then
   name="$(basename "$bundle")"
+  # split_dimension { value: LANGUAGE negate: true }, of bundletool's config.proto
+  unzip -p "$bundle" BundleConfig.pb | od -An -v -tx1 | tr -d ' \n' >"$work/config"
+  grep -q 0a0408031001 "$work/config" || missing "$name" 'texts in all languages for every phone'
   for apk in "$@"; do unzip -v "$apk"; done | code '' '' >"$work/packages"
   unzip -v "$bundle" | code base/dex/ base/ >"$work/bundle"
   if diff "$work/packages" "$work/bundle" >"$work/differences"; then

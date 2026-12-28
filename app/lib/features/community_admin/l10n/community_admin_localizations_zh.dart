@@ -87,7 +87,7 @@ class CommunityAdminLocalizationsZh extends CommunityAdminLocalizations {
   String get adminReason => '理由（可以不写）';
 
   @override
-  String get adminReasonSeen => '对方看得到。理由不加密，经手的服务器也看得到。';
+  String get adminReasonSeen => '对方看得到。理由不加密，社群里别的人和经手的服务器也可能看到。';
 
   @override
   String get adminPreparing => '正在准备邀请';
@@ -545,7 +545,8 @@ class CommunityAdminLocalizationsZh extends CommunityAdminLocalizations {
   String get adminQuestionNone => '没有设置';
 
   @override
-  String get adminQuestionText => '申请加入的人会看到这个问题，回答随申请一起送来，审核的时候看得到。问题和回答都不加密。';
+  String get adminQuestionText =>
+      '申请加入的人会看到这个问题，回答随申请一起送来，审核的时候看得到。问题和回答都不加密，社群里别的人也可能看到。申请处理完或者撤回以后，回答就删掉。';
 
   @override
   String get adminQuestionField => '问题（不写就不问）';
@@ -849,7 +850,41 @@ class CommunityAdminLocalizationsZh extends CommunityAdminLocalizations {
       '所有成员都会退出，频道都会关闭，服务器上的消息和群文件都会删掉。上架了的话，也从社群目录里下架。成员手机上已经收到的还在。';
 
   @override
+  String get adminDissolveAppeal => '想申诉的话，先不要自己解散：解散以后，申诉成功也恢复不了。';
+
+  @override
   String get adminDissolveKnow => '我知道解散以后不能恢复';
+
+  @override
+  String get adminClosingTitle => '为什么被关闭';
+
+  @override
+  String get adminClosingSince => '开始关闭的时间';
+
+  @override
+  String get adminClosingAppeal => '可以申诉';
+
+  @override
+  String adminClosingAppealOfficial(String until) {
+    return '请在 $until 以前写信来申诉，过了就解散，不能恢复。申诉成立的，社群恢复原样。地址和要写的内容都在官网上。';
+  }
+
+  @override
+  String adminClosingAppealOwn(String until) {
+    return '这台服务器不是我们运营的，请在 $until 以前直接找它的运营者，过了就解散，不能恢复。申诉成立的，社群恢复原样。';
+  }
+
+  @override
+  String get adminClosingAppealKeep => '在那以前不要自己解散社群：解散以后，申诉成功也恢复不了。';
+
+  @override
+  String get adminAppealHow => '看理由和申诉的办法';
+
+  @override
+  String get adminClosingOver => '不再关闭了';
+
+  @override
+  String get adminClosingOverText => '服务器的运营者撤销了关闭，社群照常能用。';
 
   @override
   String get adminUnconfirmed =>

@@ -167,6 +167,47 @@ fn a_mail_makes_an_account_that_stays() {
     });
 }
 
+#[test]
+fn a_number_brings_the_account_back_when_the_phone_is_lost() {
+    block_on(async {
+        let server = Arc::new(SynapseHarness::new().await);
+        // One of mainland China.
+        let to = server.new_address(LoginMethod::Phone);
+        let log_in = async |account: &Account| {
+            let logins = Logins::new(account, server.clone(), Arc::new(SystemClock));
+            let sent = logins.send_code(&server.address.name, &to, None).await.unwrap();
+            let code = server.last_code(&to).await;
+            let outcome = logins.log_in_with_code(&code, None).await.unwrap();
+            (outcome, sent.resend_after)
+        };
+        let lost = Phone::new(&server);
+        let account = lost.open().await;
+        let (outcome, next_code) = log_in(&account).await;
+        assert_eq!(outcome, LoginOutcome::NewAccount);
+        let known = account.state().account.unwrap();
+        // The phone is gone, with everything on it.
+        drop((account, lost));
+
+        SystemClock.sleep(next_code).await;
+        let phone = Phone::new(&server);
+        let account = phone.open().await;
+        let (outcome, _) = log_in(&account).await;
+        assert_eq!(outcome, LoginOutcome::ExistingAccount);
+        assert_eq!(stands(&account.state()), (Phase::TakeoverPending, None));
+        // Nobody has to answer on the lost one.
+        account.complete_takeover().await.unwrap();
+        let state = account.state();
+        assert_eq!(stands(&state), (Phase::SignedIn, None));
+        assert_eq!(state.account, Some(known));
+        let device = &state.login.as_ref().unwrap().device_id;
+        assert_eq!(devices_of(&state).await, [device.as_str()]);
+        let identity = LoginIdentity::Phone {
+            number: to.as_str().to_owned(),
+        };
+        assert_eq!(account.login_identity().await.unwrap(), Some(identity));
+    });
+}
+
 /// Whether the server still lists the device whose login is over.
 fn is_listed(refusal: &usir_types::UsirError) -> bool {
     let params = refusal.params.as_ref();

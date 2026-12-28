@@ -15,23 +15,25 @@
 //! at things; the conformance suite ([`conformance`]) compares the two. Left
 //! out: how often an address or an account may ask for something, except for
 //! one code a minute and twenty reports a day; that a login passphrase must
-//! not be a common one; the wait after several wrong ones; that new key
-//! identities may own and join fewer communities; and that the operator can
-//! suspend an account.
+//! not be a common one; the wait after several wrong ones; and that new key
+//! identities may own and join fewer communities.
 //!
 //! Test controls are the methods of [`FakeServer`]: what the server says
 //! about itself ([`FakeServer::set_info`]), the codes and identity tokens
 //! that come from elsewhere ([`FakeServer::last_code`],
 //! [`FakeServer::sign_in`]), invite codes, accounts that replaced their key
-//! ([`FakeServer::add_key_account`]), and a network that loses a request or
-//! an answer ([`FakeServer::set_reachable`],
-//! [`FakeServer::lose_next_answer`]). What there is of communities outside of
-//! the [`FakeMatrix`] comes from [`FakeServer::add_community_elsewhere`],
-//! [`FakeServer::set_directory`] and [`FakeServer::add_file`]. The reports
-//! that came in are in [`FakeServer::reports`].
+//! ([`FakeServer::add_key_account`]) or that the operator suspended
+//! ([`FakeServer::set_suspension`]) or stopped
+//! ([`FakeServer::stop_account`]), and a network that loses a request or an
+//! answer ([`FakeServer::set_reachable`], [`FakeServer::lose_next_answer`]).
+//! What there is of communities outside of the [`FakeMatrix`] comes from
+//! [`FakeServer::add_community_elsewhere`], [`FakeServer::set_directory`] and
+//! [`FakeServer::add_file`]. The reports that came in are in
+//! [`FakeServer::reports`].
 
 mod communities;
 pub mod conformance;
+mod media;
 mod reports;
 
 #[cfg(test)]
@@ -48,23 +50,27 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde_json::{Map, Value, json};
 use sha2::{Digest as _, Sha256};
 use usir_types::crypto::ReauthCredential;
-use usir_types::error::codes::{M_FORBIDDEN, M_INVALID_PARAM, M_LIMIT_EXCEEDED, M_USER_DEACTIVATED};
+use usir_types::error::codes::{M_FORBIDDEN, M_INVALID_PARAM, M_LIMIT_EXCEEDED, M_USER_DEACTIVATED, M_USER_SUSPENDED};
 use usir_types::error_codes::{self, *};
 use usir_types::identity::{IdentityPublicKey, MAX_ROTATIONS};
+use usir_types::media::{MediaClaim, MediaDeclaration};
 use usir_types::server_api::{
-    Challenge, ChallengeAnswer, CodeAddress, CodeSent, CodeSession, CommunityMedia, CommunityPreview,
-    DirectoryCategory, DirectoryPage, DirectoryQuery, FoundServer, KeyChallenge, KeyLogin, ListingStatus, LoginGuard,
-    LoginMethod, LoginResult, LoginService, MediaUsage, NewCommunity, NewReport, Reachability, ReauthProof,
+    Challenge, ChallengeAnswer, Closing, CodeAddress, CodeSent, CodeSession, CommunityMedia, CommunityPreview,
+    Deletion, DirectoryCategory, DirectoryPage, DirectoryQuery, FoundServer, KeyChallenge, KeyLogin, ListingStatus,
+    LoginGuard, LoginMethod, LoginResult, LoginService, MediaUsage, NewCommunity, NewReport, Reachability, ReauthProof,
     ReauthScope, ReauthSigner, ReauthStarted, Reauthenticated, RelayCredentials, ReportOperator, ReportReceipt,
-    ReportTarget, ServerAddress, ServerInfo, ServerLimits, ServerRetention, ServiceLogin, ServiceNonce, Takeover,
-    codes,
+    ReportTarget, ServerAddress, ServerInfo, ServerLimits, ServerRetention, ServiceLogin, ServiceNonce, Suspension,
+    Takeover, codes,
 };
-use usir_types::{CommunityRef, DeviceId, ErrorKind, Result, RoomId, ServerApi, Servers, Timestamp, UserId, UsirError};
+use usir_types::{
+    CommunityRef, DeviceId, ErrorKind, EventId, Result, RoomId, ServerApi, Servers, Timestamp, UserId, UsirError,
+};
 
-pub use self::communities::{FakeDirectory, file_of};
+pub use self::communities::FakeDirectory;
+pub use self::media::file_of;
 pub use self::reports::TakenReport;
 use crate::identity;
-use crate::matrix::FakeMatrix;
+use crate::matrix::{FakeMatrix, FileLimits, LARGEST_FILE};
 
 const MINUTE: Duration = Duration::from_secs(60);
 /// How long most things count: codes, puzzles, nonces, credentials.
@@ -193,12 +199,17 @@ struct State {
     reauths: HashMap<[u8; 32], OpenReauth>,
     credentials: HashMap<String, Credential>,
     accounts: BTreeMap<UserId, Account>,
+    /// What the operator says about the accounts that they suspended.
+    suspensions: BTreeMap<UserId, Suspension>,
     /// The accounts that wait for their other devices to be logged out, each
     /// with the device that stays; `None` when they do not have to.
     to_log_out: Option<Vec<(UserId, DeviceId)>>,
+    hides_takeovers: bool,
     slow_to_delete: bool,
     relay: Option<Duration>,
     communities: communities::Communities,
+    /// How much the files of an account and of a community may take.
+    file_limits: FileLimits,
     /// Those that came in, the first one first.
     reports: Vec<TakenReport>,
 }
@@ -245,6 +256,8 @@ struct Account {
     owner: Owner,
     login_guard: Option<Guard>,
     deactivated: bool,
+    /// The operator has deactivated it: what it logged in with stays taken.
+    banned: bool,
     owned_communities: i64,
 }
 
@@ -266,14 +279,14 @@ struct Guard {
 }
 
 /// The refusal with `code` of the registry, with these parameters.
-fn refused(code: &str, params: Value) -> UsirError {
+pub(crate) fn refused(code: &str, params: Value) -> UsirError {
     let info = error_codes::ALL.iter().find(|info| info.code == code);
     let status = info.expect("a code of the registry").http;
     answer(status, code, params)
 }
 
 /// What a server answered instead.
-fn answer(status: u16, code: &str, params: Value) -> UsirError {
+pub(crate) fn answer(status: u16, code: &str, params: Value) -> UsirError {
     let mut fields = match params {
         Value::Object(fields) => fields,
         _ => Map::new(),
@@ -282,12 +295,16 @@ fn answer(status: u16, code: &str, params: Value) -> UsirError {
     UsirError::from_answer("fake server", status, &fields)
 }
 
-fn invalid_param() -> UsirError {
+pub(crate) fn invalid_param() -> UsirError {
     answer(400, M_INVALID_PARAM, json!({}))
 }
 
 fn deactivated() -> UsirError {
     answer(403, M_USER_DEACTIVATED, json!({}))
+}
+
+fn suspended() -> UsirError {
+    answer(403, M_USER_SUSPENDED, json!({}))
 }
 
 /// `N` bytes made up from `n`, which no other number gives.
@@ -353,6 +370,7 @@ impl FakeServer {
                 joined_communities: Some(200),
                 members: Some(5000),
                 channels: Some(50),
+                file_bytes: Some(LARGEST_FILE),
             },
             relay_available: true,
             relay_max_file_bytes: Some(200 << 20),
@@ -375,10 +393,13 @@ impl FakeServer {
                 reauths: HashMap::new(),
                 credentials: HashMap::new(),
                 accounts: BTreeMap::new(),
+                suspensions: BTreeMap::new(),
                 to_log_out: None,
+                hides_takeovers: false,
                 slow_to_delete: false,
                 relay: Some(Duration::from_secs(3600)),
                 communities: communities::Communities::default(),
+                file_limits: FileLimits::default(),
                 reports: Vec::new(),
             })),
         }
@@ -415,8 +436,10 @@ impl FakeServer {
 
     /// Test control: whether requests reach the server: those of this
     /// interface, and those with which a device logs in and out, asks for the
-    /// list of the devices, for the identity or the profile of an account and
-    /// for what a sync left out of a timeline, and changes its name.
+    /// list of the devices, for the identity or the profile of an account, for
+    /// a secret of the app, for the members of a room and for what a sync left
+    /// out of a timeline, the room keys of the key backup, and changes its
+    /// name.
     pub fn set_reachable(&self, reachable: bool) {
         self.matrix.set_reachable(reachable);
     }
@@ -446,6 +469,12 @@ impl FakeServer {
         for (user, device) in waiting.into_iter().flatten() {
             self.matrix.leave_account_to(&user, &device);
         }
+    }
+
+    /// Test control: while they are `hidden`, [`ServerApi::takeover`] answers
+    /// that no other device is taking the account over, whether one is or not.
+    pub fn hide_takeovers(&self, hidden: bool) {
+        self.lock().hides_takeovers = hidden;
     }
 
     /// Test control: while it is `slow`, [`ServerApi::deactivate`] gets no
@@ -524,6 +553,29 @@ impl FakeServer {
         }
     }
 
+    /// Test control: the operator suspends the account of `user` and says
+    /// this about it; `None` lifts the suspension. What the account cannot do
+    /// then is at [`FakeMatrix::set_suspended`], and the interfaces here
+    /// refuse as much.
+    pub fn set_suspension(&self, user: &UserId, suspension: Option<Suspension>) {
+        self.matrix.set_suspended(user, suspension.is_some());
+        let suspensions = &mut self.lock().suspensions;
+        match suspension {
+            Some(suspension) => suspensions.insert(user.clone(), suspension),
+            None => suspensions.remove(user),
+        };
+    }
+
+    /// Test control: the operator stops the account of `user` for good. What
+    /// it logged in with lets nobody in any more, and unlike after its owner
+    /// has deleted it, nobody gets a new account with that either.
+    pub fn stop_account(&self, user: &UserId) {
+        if let Some(account) = self.lock().accounts.get_mut(user) {
+            (account.deactivated, account.banned) = (true, true);
+        }
+        self.matrix.delete_account(user);
+    }
+
     /// Test control: the account has used up what it may send through the
     /// relay today, or not any more. Every account of the server at once.
     pub fn set_relay_used_up(&self, used_up: bool) {
@@ -541,6 +593,7 @@ impl Account {
             owner,
             login_guard: None,
             deactivated: false,
+            banned: false,
             owned_communities: 0,
         }
     }
@@ -563,6 +616,14 @@ struct Registration<'a> {
 }
 
 impl State {
+    /// Fails for what a suspended account cannot do.
+    fn require_good_standing(&self, user: &UserId) -> Result<()> {
+        match self.suspensions.contains_key(user) {
+            true => Err(suspended()),
+            false => Ok(()),
+        }
+    }
+
     /// Fails when nobody can log in with `method`.
     fn require_method(&self, method: LoginMethod) -> Result<()> {
         match self.info.login_methods.contains(&method) {
@@ -617,12 +678,15 @@ impl State {
     }
 
     /// The account of somebody with an address or with an account at a login
-    /// service. A deleted one has given both up.
-    fn account_of(&self, owner: &Owner) -> Option<UserId> {
+    /// service. One that they deleted has given both up. Fails for one that
+    /// the operator has stopped.
+    fn account_of(&self, owner: &Owner) -> Result<Option<UserId>> {
         let mut accounts = self.accounts.iter();
-        accounts
-            .find(|(_, account)| account.owner == *owner && !account.deactivated)
-            .map(|(user, _)| user.clone())
+        let theirs = accounts.find(|(_, account)| account.owner == *owner && (!account.deactivated || account.banned));
+        match theirs {
+            Some((_, account)) if account.deactivated => Err(deactivated()),
+            theirs => Ok(theirs.map(|(user, _)| user.clone())),
+        }
     }
 
     /// Fails as long as the account wants its login passphrase as well.
@@ -955,7 +1019,7 @@ impl ServerApi for FakeServerApi {
             };
             let (owner, invite_code) = (Owner::Address(open.to.clone()), invite_code.clone());
             // A refusal from here on leaves the code usable.
-            let result = match state.account_of(&owner) {
+            let result = match state.account_of(&owner)? {
                 Some(user) => {
                     state.check_login_guard(&user, login_guard, now)?;
                     self.log_in(&user, false)
@@ -999,7 +1063,7 @@ impl ServerApi for FakeServerApi {
                 return Err(nonce_mismatch());
             }
             let owner = Owner::Person(login.service, token.person.clone());
-            if let Some(user) = state.account_of(&owner) {
+            if let Some(user) = state.account_of(&owner)? {
                 state.server_nonces.remove(&login.server_nonce);
                 return Ok(self.log_in(&user, false));
             }
@@ -1083,8 +1147,6 @@ impl ServerApi for FakeServerApi {
         })
     }
 
-    /// Looks at what the proof says, and not at who signed it: a
-    /// [`crate::identity::FakeIdentity`] signs none yet.
     async fn rotate_key(&self, proof: &Value) -> Result<()> {
         self.as_account(|state, now, user, device| {
             let invalid = || refused(USIR_AUTH_KEY_ROTATION_INVALID, json!({}));
@@ -1097,8 +1159,9 @@ impl ServerApi for FakeServerApi {
                 key("new_key").ok_or_else(invalid)?,
             );
             let signed = proof["ts"].as_i64().map(Timestamp::from_millis).ok_or_else(invalid)?;
-            let late = now.saturating_duration_since(signed) > TEN_MINUTES;
-            if late || proof["server_name"].as_str() != Some(&self.server_name()) {
+            if !identity::rotation_proof_is_signed(proof, &previous, &new)
+                || proof["server_name"].as_str() != Some(&self.server_name())
+            {
                 return Err(invalid());
             }
             let known = |account: &Account| matches!(&account.owner, Owner::Keys(keys) if keys.contains(&new));
@@ -1106,14 +1169,21 @@ impl ServerApi for FakeServerApi {
             let Some(Owner::Keys(keys)) = state.accounts.get_mut(user).map(|account| &mut account.owner) else {
                 return Err(invalid());
             };
+            // Before the time (`identity.md`, "持有证明"): whoever hears nothing
+            // else than that a proof is late knows that no key was replaced
+            // with it.
             if keys.last() != Some(&previous) {
                 return Err(refused(USIR_AUTH_KEY_ROTATION_CONFLICT, json!({})));
             }
-            if new_is_known {
+            let apart = now.saturating_duration_since(signed);
+            if apart.max(signed.saturating_duration_since(now)) > TEN_MINUTES {
                 return Err(invalid());
             }
             if keys.len() > MAX_ROTATIONS as usize {
                 return Err(refused(USIR_AUTH_KEY_CHAIN_FULL, json!({})));
+            }
+            if new_is_known {
+                return Err(invalid());
             }
             keys.push(new);
             // What the old key had begun is over.
@@ -1182,7 +1252,7 @@ impl ServerApi for FakeServerApi {
                     return Err(refused(USIR_AUTH_CODE_EXPIRED, json!({})));
                 };
                 let (scope, user, owner) = (scope.clone(), user.clone(), Owner::Address(open.to.clone()));
-                if state.account_of(&owner).as_ref() != Some(&user) {
+                if state.account_of(&owner)?.as_ref() != Some(&user) {
                     state.code_sessions.remove(&session.id);
                     return Err(wrong_account());
                 }
@@ -1209,7 +1279,7 @@ impl ServerApi for FakeServerApi {
                 }
                 let owner = Owner::Person(*service, token.person.clone());
                 let (scope, user) = (scope.clone(), user.clone());
-                let is_theirs = state.account_of(&owner).as_ref() == Some(&user);
+                let is_theirs = state.account_of(&owner)?.as_ref() == Some(&user);
                 state.reauths.remove(reauth_id);
                 match is_theirs {
                     true => self.credential(state, now, &user, scope),
@@ -1238,9 +1308,9 @@ impl ServerApi for FakeServerApi {
     }
 
     async fn takeover(&self) -> Result<Option<Takeover>> {
-        self.as_account(|_, now, user, _| {
+        self.as_account(|state, now, user, _| {
             let pending = self.server.matrix.takeover(user);
-            Ok(pending.map(|pending| Takeover {
+            Ok(pending.filter(|_| !state.hides_takeovers).map(|pending| Takeover {
                 new_device: pending.new_device,
                 valid_for: pending.deadline.saturating_duration_since(now),
             }))
@@ -1364,10 +1434,11 @@ impl ServerApi for FakeServerApi {
     }
 
     async fn relay_credentials(&self) -> Result<RelayCredentials> {
-        self.as_account(|state, now, _, _| {
+        self.as_account(|state, now, user, _| {
             let Some(max_file_bytes) = state.info.relay_max_file_bytes.filter(|_| state.info.relay_available) else {
                 return Err(refused(USIR_RELAY_UNAVAILABLE, json!({})));
             };
+            state.require_good_standing(user)?;
             let Some(valid_for) = state.relay else {
                 let day = 24 * 3600 * 1000;
                 let until_tomorrow = day - now.as_millis().rem_euclid(day);
@@ -1407,6 +1478,18 @@ impl ServerApi for FakeServerApi {
         self.listing(space_id)
     }
 
+    async fn declare_media(&self, declaration: &MediaDeclaration) -> Result<MediaClaim> {
+        self.declare(declaration)
+    }
+
+    async fn confirm_media(&self, claim_id: &str, shown_by: Option<(&RoomId, &EventId)>) -> Result<()> {
+        self.confirm(claim_id, shown_by)
+    }
+
+    async fn release_media(&self, claim_id: &str) -> Result<()> {
+        self.release(claim_id)
+    }
+
     async fn media_usage(&self, community: Option<&CommunityRef>) -> Result<MediaUsage> {
         self.usage(community)
     }
@@ -1425,5 +1508,17 @@ impl ServerApi for FakeServerApi {
 
     async fn submit_report(&self, report: &NewReport) -> Result<ReportReceipt> {
         self.submit(report)
+    }
+
+    async fn suspension(&self) -> Result<Option<Suspension>> {
+        self.as_account(|state, _, user, _| Ok(state.suspensions.get(user).cloned()))
+    }
+
+    async fn closing(&self, space_id: &RoomId) -> Result<Option<Closing>> {
+        self.told(space_id)
+    }
+
+    async fn deletion(&self, room_id: &RoomId, event_id: &EventId) -> Result<Option<Deletion>> {
+        self.why_deleted(room_id, event_id)
     }
 }

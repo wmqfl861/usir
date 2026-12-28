@@ -157,7 +157,7 @@ async fn assert_sends_nothing(account: &TestAccount, room: &RoomId, what: &str) 
     );
 }
 
-/// A whole key rotation (C7 `identity.md`, steps 2 to 5.7), on a phone that
+/// A whole key rotation (C7 `identity.md`, steps 2 to 5.6), on a phone that
 /// recovered the keys but not the room keys. In step 2 the new key gets the
 /// transition secret alone; it becomes the default with nothing else under
 /// it; then come the new cross-signing keys, next to the old ones, and only
@@ -208,16 +208,16 @@ pub async fn key_rotations_leave_only_what_is_new(harness: &dyn MatrixHarness) {
         assert_copies(harness, &alice, &CROSS_SIGNING_SECRETS, &both, "next to the old ones").await;
         assert_copies(harness, &alice, &IN_USE[3..], &[&old_id], "after step 5.1").await;
     }
+    crypto.reset_key_backup(&new).await.expect("a new key backup");
     crypto
         .discard_outbound_room_keys()
         .await
         .expect("discard the room keys");
-    crypto.reset_key_backup(&new).await.expect("a new key backup");
     crypto
         .set_secret(&new, RECORD_KEY, &secret_bytes("new record key"))
         .await
         .expect("store the new record key");
-    assert_copies(harness, &alice, &IN_USE[3..], &[&new_id], "after step 5.3").await;
+    assert_copies(harness, &alice, &IN_USE[3..], &[&new_id], "after step 5.2").await;
     crypto.resume_after_key_rotation().await.expect("resume");
     let new_backup = harness.key_backup(&alice, None).await.expect("the new version");
     assert_ne!(new_backup.version, old_backup.version);
@@ -241,7 +241,7 @@ pub async fn key_rotations_leave_only_what_is_new(harness: &dyn MatrixHarness) {
         harness.account_data(&alice, &description_type(&old_id)).await,
         Some(json!({}))
     );
-    assert_eq!(recovery_state(&alice).await, RecoveryState::Enabled);
+    assert_eq!(recovery_state(&phone).await, RecoveryState::Enabled);
     assert_eq!(
         crypto.finish_key_rotation(&new).await.expect("once again"),
         OldKeyBackups::Missing
@@ -409,7 +409,7 @@ pub async fn paused_devices_hold_back_what_is_new(harness: &dyn MatrixHarness) {
     );
     let value = secret_bytes("a value");
     let refused = [
-        ("enable recovery", alice.crypto.enable_recovery(&new).await),
+        ("enable recovery", alice.crypto.enable_recovery(&new).await.map(drop)),
         (
             "change the secret",
             alice
@@ -435,7 +435,7 @@ pub async fn paused_devices_hold_back_what_is_new(harness: &dyn MatrixHarness) {
     let made = reset_cross_signing(harness, &alice).await;
     assert_sends_nothing(&alice, &room, "a message after the reset").await;
     for (what, result) in [
-        ("enable recovery", alice.crypto.enable_recovery(&new).await),
+        ("enable recovery", alice.crypto.enable_recovery(&new).await.map(drop)),
         (
             "change the secret",
             alice
@@ -917,6 +917,22 @@ pub async fn a_default_key_can_be_made_anew(harness: &dyn MatrixHarness) {
         second.crypto.recover(&secret).await.expect("recover"),
         RecoveryOutcome::Complete
     );
+
+    // One from a passphrase: what is stored with the key itself, the
+    // passphrase opens too.
+    let typed = passphrase("correct horse battery staple");
+    let made_into = crypto.create_default_recovery_key(&typed).await;
+    let made_into = RecoverySecret::Key(made_into.expect("a key from a passphrase"));
+    assert_ne!(default_key_id(harness, &alice).await, key_id, "another key");
+    crypto
+        .store_cross_signing_keys(&made_into, &made)
+        .await
+        .expect("store the keys once more");
+    let third = harness.new_device(&alice).await;
+    assert_eq!(
+        third.crypto.recover(&typed).await.expect("recover with the passphrase"),
+        RecoveryOutcome::WithoutKeyBackup
+    );
 }
 
 /// The end of a rotation waits until all room keys of this device are in the
@@ -1176,7 +1192,7 @@ pub async fn first_cross_signing_keys_need_no_verification(harness: &dyn MatrixH
 }
 
 /// After a key rotation the device drops its outbound Megolm sessions
-/// (C7 `identity.md`, step 5.2): the next message starts a new session,
+/// (C7 `identity.md`, step 5.3): the next message starts a new session,
 /// which the members still get.
 pub async fn outbound_room_keys_can_be_discarded(harness: &dyn MatrixHarness) {
     let (alice, bob, room) = shared_encrypted_room(harness).await;

@@ -8,18 +8,24 @@ use usir_community::HistoryAccess;
 use usir_community::Role;
 use usir_community::view::{SettingsView, SinceJoinedReason};
 use usir_testkit::clock::ManualClock;
-use usir_types::archive::{ConversationKind, ConversationRecord, Marks, Mutation, RecalledBy, Unreadable};
-use usir_types::error::codes::{INVALID_INPUT, NO_SESSION, NOT_FOUND};
+use usir_types::archive::{ConversationKind, ConversationRecord, Doubt, Marks, Mutation, RecalledBy, Unreadable};
+use usir_types::error::codes::{INVALID_INPUT, NO_SESSION, NOT_FOUND, UNSUPPORTED};
 use usir_types::{JoinMode, Timestamp};
 
 use super::*;
 use crate::api::chats::PreviewKind;
 use crate::api::communities::{CommunitiesApi, NewCommunity};
-use crate::api::community::{ChannelAccess as Access, Community, CommunityChange, CommunityView as Page};
-use crate::api::conversation::{QuotedMessage, UnreadableReason, UnvouchedReason};
+use crate::api::community::{
+    ChannelAccess as Access, Community, CommunityChange, CommunityState as State, CommunityView as Page,
+    JoinMode as Join,
+};
+use crate::api::conversation::{
+    NewContent, NewMessage, QuotedMessage, UnprovenReason, UnreadableReason, UnvouchedReason,
+};
 use crate::conversation::tests::Pane;
 use crate::session::tests::{Phone as TestPhone, Screen, World};
 
+mod files;
 mod flows;
 
 /// An app with somebody logged in.
@@ -46,10 +52,14 @@ impl App {
 
     /// Creates a community, whose ID this gives.
     async fn creates(&self, name: &str) -> String {
+        self.creates_for(name, Join::Approval).await
+    }
+
+    async fn creates_for(&self, name: &str, join_mode: Join) -> String {
         let new = NewCommunity {
             name: name.to_owned(),
             description: None,
-            join_mode: crate::api::community::JoinMode::Approval,
+            join_mode,
             retention_days: None,
         };
         self.api.create_community(new).await.unwrap()
@@ -93,15 +103,24 @@ impl App {
         present.archive().unwrap().clone()
     }
 
-    /// Has these in the archive.
+    /// Has these in the archive, of which the user has seen all but the last
+    /// `unread` of others.
     async fn has(&self, channel: &Channel, messages: Vec<MessageRecord>, unread: u32) {
         let id = &channel.place.id;
+        let counts = |message: &&MessageRecord| channels::counts_as_unread(message, &self.user);
+        let unseen = messages.iter().rev().filter(counts).take(unread as usize).last();
+        let read = match (unseen, messages.last()) {
+            (Some(first), _) => first.timestamp.as_millis() - 1,
+            (None, last) => last.map_or(0, |last| last.timestamp.as_millis()),
+        };
         let conversation = ConversationRecord {
             id: id.clone(),
             kind: ConversationKind::Channel,
             room_id: None,
             last_activity: Timestamp::from_millis(0),
-            data: json!({}),
+            // Without it the phone would take all of them for seen as soon as
+            // the next event of the channel comes, such as a nickname.
+            data: json!({ "read": read }),
         };
         let mut all = vec![Mutation::PutConversation(conversation)];
         all.extend(messages.into_iter().map(Mutation::PutMessage));
@@ -148,9 +167,20 @@ fn says(body: &str) -> MessageContent {
     }
 }
 
+/// What the app hands over when the user writes that.
+fn write(body: &str) -> NewMessage {
+    NewMessage {
+        content: NewContent::Text {
+            text: body.to_owned(),
+            mentions: Vec::new(),
+        },
+        reply_to: None,
+    }
+}
+
 #[tokio::test]
 async fn messages_show_with_who_wrote_them_and_what_the_user_may_do() {
-    use MessageAction::{Delete, Forward, Quote as Answer, Recall, Report};
+    use MessageAction::{Delete, Forward, Quote as Answer, Recall, Report, SendNow};
     let world = World::new();
     let (alice, bob) = (App::of(&world, "alice").await, App::of(&world, "bob").await);
     let id = alice.creates("读书会").await;
@@ -195,6 +225,7 @@ async fn messages_show_with_who_wrote_them_and_what_the_user_may_do() {
         quote: None,
         mentions_me: false,
         unproven: None,
+        deleted_by_operator: false,
         sending: None,
         path: None,
         actions: vec![Answer, Forward, Delete, Report],
@@ -266,7 +297,10 @@ async fn messages_show_with_who_wrote_them_and_what_the_user_may_do() {
         (&fine.quote, fine.unproven),
         (&Some(quote), Some(UnprovenReason::OldBackup))
     );
-    assert_eq!(unsent.actions, [Forward, Recall]);
+    // This phone has never tried to send it, so it came with a backup.
+    let reason = WaitReason::FromBackup;
+    assert_eq!(unsent.sending, Some(SendState::Waiting { reason }));
+    assert_eq!(unsent.actions, [SendNow, Forward, Recall]);
     let gap = TimelineItem::Gap {
         id: "$6".to_owned(),
         state: GapState::Open,
@@ -285,6 +319,79 @@ async fn messages_show_with_who_wrote_them_and_what_the_user_may_do() {
     assert_eq!((own.outgoing, own.actions), (true, vec![Answer, Forward, Recall]));
     let hello = pane.shows("$2", |_| true).await;
     assert_eq!((hello.outgoing, hello.actions), (false, vec![Answer, Forward, Report]));
+}
+
+/// Between the messages it says what the operator of the community's server
+/// did to the members, and what the channel has become.
+#[tokio::test]
+async fn a_channel_says_what_happened_there() {
+    use archive::TimelineNote::{Encrypted, Members, PeerLeft, Renamed};
+    let world = World::new();
+    let (alice, bob) = (App::of(&world, "alice").await, App::of(&world, "bob").await);
+    let id = alice.creates("读书会").await;
+    bob.joins(&alice, &id, "小波").await;
+    let channel = alice.channel(&id, "general").await;
+    let (nobody, service) = (UserId::new("@nobody:other.test"), UserId::new("@service:other.test"));
+    let unknown: Vec<_> = (0..200).map(|n| UserId::new(format!("@{n}:other.test"))).collect();
+    let line = |n: i64, note| {
+        let (conversation, id) = (channel.place.id.clone(), MessageId::new(format!("note/{n}")));
+        MessageRecord::of_note(conversation, id, service.clone(), Timestamp::from_millis(n), note)
+    };
+    let members = |users: &[&UserId], change| Members {
+        users: users.iter().copied().cloned().collect(),
+        change,
+        by_operator: true,
+    };
+    // The place of the second is not when it happened.
+    let marks = Marks {
+        sent_at: Some(Timestamp::from_millis(1)),
+        ..Marks::default()
+    };
+    let invited = members(&[&nobody, &bob.user, &alice.user], archive::MemberChange::Invited);
+    let strangers: Vec<_> = unknown.iter().collect();
+    let lines = vec![
+        line(1, members(&[&bob.user], archive::MemberChange::Removed)),
+        marked(line(2, invited), marks),
+        line(3, members(&[&bob.user, &nobody], archive::MemberChange::Banned)),
+        line(
+            4,
+            Renamed {
+                name: "闲聊".to_owned(),
+            },
+        ),
+        line(5, Encrypted),
+        line(6, members(&strangers, archive::MemberChange::Invited)),
+        // It names nobody, or belongs into a private chat.
+        line(7, members(&[], archive::MemberChange::Removed)),
+        line(8, PeerLeft),
+    ];
+    alice.has(&channel, lines, 0).await;
+
+    let of_members = |name: Option<&str>, others, change| TimelineNote::Member {
+        name: name.map(str::to_owned),
+        others,
+        change,
+        by_operator: true,
+    };
+    let renamed = TimelineNote::ChannelRenamed {
+        name: "闲聊".to_owned(),
+    };
+    let shown = [
+        (1, 1, of_members(Some("小波"), 0, MemberChange::Removed)),
+        (2, 1, of_members(Some("小波"), 2, MemberChange::Invited)),
+        (3, 3, of_members(Some("小波"), 1, MemberChange::Banned)),
+        (4, 4, renamed),
+        (5, 5, TimelineNote::Encrypted),
+        (6, 6, of_members(None, 199, MemberChange::Invited)),
+    ];
+    let shown = shown.map(|(n, at_ms, note)| TimelineItem::Note {
+        id: format!("note/{n}"),
+        at_ms,
+        note,
+    });
+    let mut pane = Pane::of(&channel, WindowStart::Latest).await;
+    let items = pane.items.shows(|items| items.first() == Some(&shown[0])).await;
+    assert_eq!(items, shown);
 }
 
 /// Nobody writes there any more, or deletes what others wrote; all but the
@@ -390,6 +497,60 @@ async fn a_name_that_changes_does_so_everywhere() {
     let sender = left.sender.unwrap();
     assert_eq!(sender.member_id, hi.sender.unwrap().member_id);
     assert_eq!(sender.name.as_deref(), Some("大波"));
+}
+
+/// Its page and those of its channels show the same, whichever the user
+/// changes it on.
+#[tokio::test]
+async fn a_community_is_muted_with_all_its_channels() {
+    let world = World::new();
+    let alice = App::of(&world, "alice").await;
+    let id = alice.creates_for("读书会", Join::Open).await;
+    let (community, channel) = (alice.opens(&id).await, alice.channel(&id, "general").await);
+    let (mut page, mut state) = (Screen::of(community.shown()), Screen::of(channel.state()));
+    let mut shows = async |muted, mentions| {
+        let mentions = Some(mentions);
+        let mute = MuteState { muted, mentions };
+        page.shows(|page| page.mute == Some(mute)).await;
+        state.shows(|state| state.mute == mute).await;
+    };
+    shows(false, true).await;
+    channel.set_muted(true).await.unwrap();
+    shows(true, true).await;
+    community.set_mention_alerts(false).await.unwrap();
+    shows(true, false).await;
+    // The choice stays for the next time.
+    community.set_muted(false).await.unwrap();
+    shows(false, false).await;
+    channel.set_mention_alerts(true).await.unwrap();
+    shows(false, true).await;
+
+    // There is no such choice where the servers cannot read the messages.
+    let id = alice.creates("读诗会").await;
+    let (community, channel) = (alice.opens(&id).await, alice.channel(&id, "general").await);
+    let (mut page, mut state) = (Screen::of(community.shown()), Screen::of(channel.state()));
+    for muted in [false, true] {
+        community.set_muted(muted).await.unwrap();
+        let mute = MuteState { muted, mentions: None };
+        page.shows(|page| page.mute == Some(mute)).await;
+        state.shows(|state| state.mute == mute).await;
+    }
+    for refused in [
+        community.set_mention_alerts(false).await,
+        channel.set_mention_alerts(false).await,
+    ] {
+        assert_eq!(refused.unwrap_err().code, UNSUPPORTED);
+    }
+
+    // Nor for somebody who is not a member yet.
+    let bob = App::of(&world, "bob").await;
+    bob.api.apply_to_community(id.clone(), None).await.unwrap();
+    let his = bob.opens(&id).await;
+    let page = Screen::of(his.shown()).shows(|page| page.state == State::Applied).await;
+    assert_eq!(page.mute, None);
+    for refused in [his.set_muted(true).await, his.set_mention_alerts(true).await] {
+        assert_eq!(refused.unwrap_err().code, codes::M_FORBIDDEN);
+    }
 }
 
 #[tokio::test]
@@ -567,6 +728,50 @@ async fn a_channel_stays_to_be_read() {
     assert_eq!(refused.code, NO_SESSION);
 }
 
+/// The operator of the server suspends the account of the owner.
+#[tokio::test]
+async fn a_suspended_account_reads_and_takes_back() {
+    let world = World::new();
+    let (alice, bob) = (App::of(&world, "alice").await, App::of(&world, "bob").await);
+    let id = alice.creates("读书会").await;
+    bob.joins(&alice, &id, "小波").await;
+    let hers = alice.channel(&id, "general").await;
+    let mut unsent = message(&hers, 3, &alice.user, text("Oh"));
+    unsent.event_id = None;
+    let messages = vec![
+        message(&hers, 1, &bob.user, text("Hi")),
+        message(&hers, 2, &alice.user, answer(1, "Hello")),
+        unsent,
+    ];
+    alice.has(&hers, messages, 0).await;
+    let (mut state, mut pane) = (Screen::of(hers.state()), Pane::of(&hers, WindowStart::Latest).await);
+    pane.shows("$1", |view| view.actions.len() == 4).await;
+
+    let step = Duration::from_secs(10);
+    world.suspend(&alice.user, true);
+    let read_only = Some(NoSendReason::AccountReadOnly);
+    let is_read_only = |state: &ConversationState| state.no_send == read_only && !state.may_mention_everyone;
+    world.meanwhile(step, state.shows(is_read_only)).await;
+    pane.shows("$1", |view| view.actions.is_empty()).await;
+    for own in ["$2", "$3"] {
+        let shown = pane.shows(own, |view| view.actions.len() == 1).await;
+        assert_eq!(shown.actions, [MessageAction::Recall]);
+    }
+    for refused in [
+        hers.send(write("Hey")).await.map(drop),
+        hers.send_now("$3".to_owned()).await,
+        hers.delete("$1".to_owned()).await,
+    ] {
+        assert_eq!(refused.unwrap_err().code, codes::M_USER_SUSPENDED);
+    }
+
+    world.suspend(&alice.user, false);
+    world
+        .meanwhile(step, state.shows(|state| state.no_send.is_none()))
+        .await;
+    pane.shows("$1", |view| view.actions.len() == 4).await;
+}
+
 /// The community is off the list while the page is open.
 #[tokio::test]
 async fn messages_outlast_their_community() {
@@ -580,7 +785,8 @@ async fn messages_outlast_their_community() {
         room,
     };
     let core = alice.phone.core.clone();
-    let channel = Channel { core, place };
+    let page = Mutex::default();
+    let channel = Channel { core, place, page };
     let user = |name: &str| UserId::new(format!("@{name}:other.test"));
     let messages = vec![
         message(&channel, 1, &user("ada"), text("Hi")),
@@ -613,7 +819,8 @@ async fn older_messages_wait_for_the_first_ones() {
         room,
     };
     let core = alice.phone.core.clone();
-    let channel = Channel { core, place };
+    let page = Mutex::default();
+    let channel = Channel { core, place, page };
     let messages = channel.now().await.unwrap();
     assert_eq!(messages.start().await.unwrap(), None);
     let mut older = Box::pin(messages.fetch_older());
@@ -693,58 +900,53 @@ fn marked(mut record: MessageRecord, marks: Marks) -> MessageRecord {
 
 #[tokio::test]
 async fn own_messages_say_how_far_they_are() {
+    use MessageAction::{Forward, Quote as Answer, Recall, SendNow};
     let world = World::new();
     let alice = App::of(&world, "alice").await;
     let id = alice.creates("读书会").await;
     let hers = alice.channel(&id, "general").await;
-    let sent = own(&hers, 1, &alice.user, text("Hi"));
+    let messages = hers.now().await.unwrap();
     let mut unsent = own(&hers, 2, &alice.user, text("Hello"));
     unsent.event_id = None;
-    let messages = hers.now().await.unwrap();
+    let error = UsirError::new(ErrorKind::RateLimited, codes::M_LIMIT_EXCEEDED, "too many");
+    let waits = |reason| SendState::Waiting { reason };
+    let mut taken_back = unsent.clone();
+    taken_back.recall(RecalledBy::Sender);
+    let by = crate::api::conversation::RecalledBy::Sender;
+    let (hello, gone) = (says("Hello"), MessageContent::Recalled { by });
+    for (state, shown, is_up_to_her) in [
+        (OutgoingState::Sending, SendState::Sending, false),
+        (OutgoingState::Waiting, waits(WaitReason::Network), false),
+        (OutgoingState::FromBackup, waits(WaitReason::FromBackup), true),
+        (OutgoingState::Failed(error.clone()), SendState::Failed { error }, true),
+    ] {
+        assert_eq!(send_state(Some(state)), shown);
+        let actions = |message, content| messages.actions(message, content, Some(&shown));
+        let again: &[MessageAction] = if is_up_to_her { &[SendNow] } else { &[] };
+        assert_eq!(actions(&unsent, &hello), [again, &[Forward, Recall]].concat());
+        // Nobody sends where they may not write, but they still take it back.
+        messages.may.lock().unwrap().send = false;
+        assert_eq!(actions(&unsent, &hello), [Forward, Recall]);
+        messages.look();
+        assert_eq!(actions(&taken_back, &gone), []);
+    }
+    let sent = messages.view(&own(&hers, 1, &alice.user, text("Hi")));
+    assert_eq!(
+        (sent.sending, sent.message_id.as_str()),
+        (Some(SendState::Sent), "own-1")
+    );
+    assert_eq!(sent.actions, [Answer, Forward, Recall]);
+
+    // The page looks again at those for which something is new.
     let is = |state| {
         let id = unsent.id.clone();
         messages.are_on_their_way(vec![Outgoing { id, state }])
     };
-    let shows = || {
-        let view = messages.view(&unsent);
-        (view.sending.unwrap(), view.actions)
-    };
-    let (take_back, anew) = (
-        vec![MessageAction::Forward, MessageAction::Recall],
-        vec![Anew::Message(unsent.id.clone())],
-    );
+    let anew = [Anew::Message(unsent.id.clone())];
     assert_eq!(is(OutgoingState::Sending), anew);
-    assert_eq!(shows(), (SendState::Sending, take_back.clone()));
-    assert_eq!(is(OutgoingState::Sending), [], "nothing new");
+    assert_eq!(is(OutgoingState::Sending), []);
     assert_eq!(is(OutgoingState::Waiting), anew);
-    let waits = SendState::Waiting {
-        reason: WaitReason::Network,
-    };
-    assert_eq!(shows(), (waits, take_back.clone()));
-    let error = UsirError::new(ErrorKind::RateLimited, codes::M_LIMIT_EXCEEDED, "too many");
-    assert_eq!(is(OutgoingState::Failed(error.clone())), anew);
-    let again = [&[MessageAction::SendNow][..], &take_back].concat();
-    assert_eq!(shows(), (SendState::Failed { error }, again.clone()));
-    assert_eq!(is(OutgoingState::FromBackup), anew);
-    let waits = SendState::Waiting {
-        reason: WaitReason::FromBackup,
-    };
-    assert_eq!(shows(), (waits, again));
-    let mut taken_back = unsent.clone();
-    taken_back.recall(RecalledBy::Sender);
-    assert_eq!(messages.view(&taken_back).actions, []);
-    messages.may.lock().unwrap().send = false;
-    assert_eq!(shows().1, take_back);
-    // What is not on its way has gone.
     assert_eq!(messages.are_on_their_way(Vec::new()), anew);
-    assert_eq!(shows().0, SendState::Sent);
-    messages.look();
-    let view = messages.view(&sent);
-    assert_eq!(
-        (view.sending, view.message_id.as_str()),
-        (Some(SendState::Sent), "own-1")
-    );
-    assert!(view.actions.contains(&MessageAction::Quote));
 }
 
 #[tokio::test]
@@ -775,12 +977,17 @@ async fn a_message_goes_out_as_the_user_wrote_it() {
     let at = |start, end, target| Mention { start, end, target };
     let to_bob = at(1, 4, MentionTarget::Member { member_id: bobs });
     let to_all = at(5, 9, MentionTarget::Everyone);
+    let to_send = async |messages: &Messages, message: NewMessage| {
+        let (content, file) = messages.to_send(message.content.into(), message.reply_to).await?;
+        assert!(file.is_none());
+        Ok::<Value, UsirError>(content.into())
+    };
     let her_now = hers.now().await.unwrap();
-    let sent = her_now.to_send(new(
+    let to_both = new(
         " @小波 @所有人 早 ",
         vec![to_bob.clone(), to_all.clone()],
         Some("own-2"),
-    ));
+    );
     let expected = json!({
         "msgtype": "m.text",
         "body": "@小波 @所有人 早",
@@ -791,15 +998,23 @@ async fn a_message_goes_out_as_the_user_wrote_it() {
         ]},
         "m.relates_to": { "m.in_reply_to": { "event_id": "$2" } },
     });
-    assert_eq!(sent.await.unwrap(), expected);
+    assert_eq!(to_send(&her_now, to_both).await.unwrap(), expected);
     // A quote may name it by its event.
-    let sent = her_now.to_send(new("早", vec![], Some("$2"))).await.unwrap();
+    let sent = to_send(&her_now, new("早", vec![], Some("$2"))).await.unwrap();
     assert_eq!(sent[RELATES], expected[RELATES]);
-    let plain = her_now.to_send(new("早", vec![], None)).await.unwrap();
+    let plain = to_send(&her_now, new("早", vec![], None)).await.unwrap();
     assert_eq!(plain, json!({ "msgtype": "m.text", "body": "早", "m.mentions": {} }));
+    // Nor does a file mention anybody, whatever its name.
+    let file = NewContent::File {
+        path: "copy".to_owned(),
+        name: "@小波".to_owned(),
+    };
+    let (content, file) = her_now.to_send(file.into(), None).await.unwrap();
+    assert_eq!(Value::from(content), json!({ "m.mentions": {} }));
+    assert!(file.is_some());
 
     let refused = async |messages: &Messages, message: NewMessage| {
-        let refusal = messages.to_send(message).await.unwrap_err();
+        let refusal = to_send(messages, message).await.unwrap_err();
         refusal.code
     };
     // What the server does not have yet cannot be answered.
@@ -814,16 +1029,8 @@ async fn a_message_goes_out_as_the_user_wrote_it() {
         INVALID_INPUT
     );
     assert_eq!(refused(&her_now, new(" ", vec![], None)).await, INVALID_INPUT);
-    let file = NewMessage {
-        content: NewContent::File {
-            path: "/a".to_owned(),
-            name: "a".to_owned(),
-        },
-        reply_to: None,
-    };
-    assert_eq!(refused(&her_now, file).await, codes::UNSUPPORTED);
     let his_now = his.now().await.unwrap();
-    assert_eq!(his_now.to_send(new("早", vec![], None)).await.unwrap(), plain);
+    assert_eq!(to_send(&his_now, new("早", vec![], None)).await.unwrap(), plain);
     let to_all = at(0, 4, MentionTarget::Everyone);
     assert_eq!(
         refused(&his_now, new("@所有人", vec![to_all], None)).await,
@@ -935,6 +1142,7 @@ async fn nobody_is_named_when_nobody_vouches_for_it() {
         quote: None,
         mentions_me: false,
         unproven: None,
+        deleted_by_operator: false,
         sending: None,
         path: None,
         actions: vec![MessageAction::Delete],
@@ -1090,6 +1298,7 @@ fn community(role: Role, actions: &[Action]) -> CommunityView {
         reason: None,
         role,
         nickname: None,
+        own_avatar: None,
         join_mode: Some(JoinMode::Open),
         settings: Some(SettingsView {
             retention_days: 30,
@@ -1164,7 +1373,8 @@ fn only_those_who_can_send_mention_everyone() {
         (Role::Admin, read_only, false),
         (Role::Member, None, false),
     ] {
-        let now = state(Some(&community(role, &[])), no_send, (0, 0));
+        let quiet = QuietRooms::default();
+        let now = state(Some(&community(role, &[])), no_send, (0, 0), &quiet);
         assert_eq!((now.may_mention_everyone, now.no_send), (may, no_send));
     }
 }

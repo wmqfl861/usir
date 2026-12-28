@@ -6,11 +6,11 @@ use usir_types::crypto::MessageKey;
 use usir_types::matrix::{CreateRoom, EventEncryption, KeyRule, RoomEvent, StateEvent};
 use usir_types::server_api::reports::{MAX_COMMENT, MAX_EVIDENCE};
 use usir_types::server_api::{
-    DirectMessage, Evidence, EvidenceResult, NewCommunity, NewReport, OperatorKind, ReportOperator, ReportTarget,
+    DirectMessage, Evidence, EvidenceResult, NewReport, OperatorKind, ReportOperator, ReportTarget,
 };
-use usir_types::{EventId, JoinMode, ReportReason, RoomId, Timestamp};
+use usir_types::{EventId, ReportReason, RoomId, Timestamp};
 
-use super::communities::{at_last, book_club, change, somebody};
+use super::communities::{at_last, book_club, change, channel, open_community, somebody};
 use super::*;
 
 fn report_of(target: &ReportTarget, evidence: Vec<Evidence>) -> NewReport {
@@ -49,24 +49,6 @@ fn operator(kind: OperatorKind, server_name: &str) -> ReportOperator {
 
 fn kinds(operators: &[ReportOperator]) -> Vec<OperatorKind> {
     operators.iter().map(|operator| operator.kind).collect()
-}
-
-fn open_community() -> NewCommunity {
-    NewCommunity {
-        join_mode: JoinMode::Open,
-        ..book_club()
-    }
-}
-
-/// The room of the channel `key` of a community that `device` is in.
-async fn channel(device: &Device, community: &CommunityRef, key: &str) -> RoomId {
-    device.matrix.sync_once(Duration::ZERO).await.unwrap();
-    let status = device
-        .matrix
-        .state(&community.space_id, "org.usir.community.status", "")
-        .await;
-    let status = status.unwrap().expect("the status of the community");
-    RoomId::new(status["channels"][key].as_str().expect("the channel"))
 }
 
 /// `device` writes a message in `room`, for which it has a key rule.

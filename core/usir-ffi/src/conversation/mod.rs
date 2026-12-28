@@ -8,14 +8,17 @@
 //!
 //! [`Timeline`]: timeline::Timeline
 
+use std::sync::Arc;
+
 use async_trait::async_trait;
 use futures::stream::BoxStream;
 #[cfg(doc)]
 use usir_core::Online;
-use usir_types::UsirError;
 use usir_types::archive::MessageRecord;
+use usir_types::{Archive, ConversationId, UsirError};
 
-use crate::api::conversation::{ConversationState, Draft, FileRoute, NewMessage, WindowStart};
+use crate::api::conversation::{ConversationState, Draft, FileRoute, MessageDeletion, NewMessage, WindowStart};
+use crate::conversation::files::ToSend;
 use crate::conversation::window::Window;
 
 pub(crate) mod archived;
@@ -23,14 +26,17 @@ mod channel;
 mod chat;
 mod content;
 mod draft;
+pub(crate) mod files;
 mod forward;
 mod mentions;
+mod on_screen;
 pub(crate) mod timeline;
 pub(crate) mod window;
 
 pub(crate) use self::channel::{Channel, Messages, Phone, Place, until_answered};
 pub(crate) use self::chat::Chat;
 pub(crate) use self::forward::forward;
+pub(crate) use self::on_screen::OnScreen;
 
 /// What there is behind a [`Conversation`] of one kind, whose documentation
 /// says what each of these does and how it fails. A message goes by the ID
@@ -39,7 +45,8 @@ pub(crate) use self::forward::forward;
 /// It lasts for as long as the page is open, whoever logs in or out in the
 /// meantime. So it keeps nothing of the account: a call goes through
 /// [`Online::with`], and a stream through [`Online::follow`]. What has to be
-/// there while the page is open ends when this is dropped.
+/// there while the page is open ends with [`Self::close`], or when this is
+/// dropped.
 ///
 /// [`Conversation`]: crate::api::conversation::Conversation
 #[async_trait]
@@ -56,6 +63,18 @@ pub(crate) trait Backend: Send + Sync {
     /// The draft that [`draft::read`] gives.
     async fn draft(&self) -> Result<Option<Draft>, UsirError>;
 
+    /// The page closes. This may last longer, for as long as a call runs.
+    fn close(&self) {}
+
+    /// The conversation in its archive.
+    fn conversation(&self) -> &ConversationId;
+
+    /// The archive that it is in, if that is what a backup file holds, with the
+    /// files. Otherwise it is in that of the account.
+    fn backup(&self) -> Option<&Arc<dyn Archive>> {
+        None
+    }
+
     // What is in a backup file stays as it is.
 
     /// Keeps the draft with [`draft::write`].
@@ -70,7 +89,13 @@ pub(crate) trait Backend: Send + Sync {
     }
 
     async fn send(&self, message: NewMessage) -> Result<String, UsirError> {
-        let _ = message;
+        self.post(message.content.into(), message.reply_to).await
+    }
+
+    /// Sends `what`, as an answer to the message `reply_to` if there is one.
+    /// Gives the ID of the new message.
+    async fn post(&self, what: ToSend, reply_to: Option<String>) -> Result<String, UsirError> {
+        let _ = (what, reply_to);
         Err(not_here())
     }
 
@@ -98,6 +123,11 @@ pub(crate) trait Backend: Send + Sync {
     async fn delete(&self, message_id: String) -> Result<(), UsirError> {
         let _ = message_id;
         Err(not_here())
+    }
+
+    async fn deletion(&self, message_id: String) -> Result<Option<MessageDeletion>, UsirError> {
+        let _ = message_id;
+        Ok(None)
     }
 
     async fn set_mention_alerts(&self, enabled: bool) -> Result<(), UsirError> {

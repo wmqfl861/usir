@@ -29,6 +29,7 @@ class AnnouncementsPage extends StatelessWidget {
     return UsirPage(
       title: texts.accountAnnouncements,
       children: [
+        const OperatorNeeds(),
         for (final announcement in announcements)
           AnnouncementCard(announcement: announcement),
       ],

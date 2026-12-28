@@ -82,6 +82,13 @@ impl PushKeys {
         })
     }
 
+    /// Whether `device`, which this phone is, has any: the app makes them when
+    /// it registers for push.
+    #[cfg(any(target_os = "android", test))]
+    pub(crate) async fn are_of(secrets: &dyn SecretStore, device: &DeviceId) -> Result<bool> {
+        Ok(Self::find(secrets).await?.is_some_and(|keys| keys.device == *device))
+    }
+
     /// Nobody is logged in on this phone any more.
     pub(crate) async fn forget(secrets: &dyn SecretStore) -> Result<()> {
         secrets.delete(SECRET_NAME).await

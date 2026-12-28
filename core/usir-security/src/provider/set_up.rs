@@ -7,12 +7,12 @@
 
 use serde::{Deserialize, Serialize};
 use usir_types::crypto::{RecoveryOutcome, RecoverySecret, RecoveryState};
-use usir_types::identity::{IdentityProvider as _, OwnDeclaration, codes};
+use usir_types::identity::{OwnDeclaration, codes};
 use usir_types::matrix::codes as matrix_codes;
-use usir_types::{ErrorKind, Result, Timestamp, UsirError};
+use usir_types::{ErrorKind, MasterKey, Result, Timestamp, UsirError};
 
 use super::record_key::{Owner, not_held};
-use super::{DeviceIdentity, is_not_readable, master_key_bytes};
+use super::{DeviceIdentity, Opener, is_not_readable, master_key_bytes, rotation_under_way};
 use crate::declaration::DAY_MS;
 use crate::own::Own;
 use crate::{b64, contacts};
@@ -33,7 +33,8 @@ pub enum SetUp {
     /// This key identity replaced its key before, and secret storage does not
     /// show an identity made since then, or somebody with a replaced key holds
     /// the private keys of the present one: the replacement goes on from step
-    /// 4 (`identity.md`, "更换密钥的做法"), without asking.
+    /// 4 (`identity.md`, "更换密钥的做法"), without asking
+    /// ([`DeviceIdentity::set_up_with`]).
     NotReset,
 }
 
@@ -48,6 +49,10 @@ struct Done {
     stored: Option<i64>,
     /// The room keys of the key backup were fetched.
     room_keys: bool,
+    /// Whatever a replacement of the key had left to do was looked for, and is
+    /// done, unless only a later version of the app can do it.
+    #[serde(default)]
+    rotation: bool,
 }
 
 impl Done {
@@ -93,6 +98,11 @@ impl DeviceIdentity {
     /// does not have the key identity of the account.
     pub async fn set_up(&self) -> Result<SetUp> {
         let _one = self.setting_up.lock().await;
+        self.set_up_once(&Opener::default()).await
+    }
+
+    /// [`Self::set_up`] once it is its turn. `opener` is for the present key.
+    pub(super) async fn set_up_once(&self, opener: &Opener) -> Result<SetUp> {
         self.check_not_rotating()?;
         // What follows is for the new identity then, and would mix the two.
         self.go_on_with_reset().await?;
@@ -100,14 +110,14 @@ impl DeviceIdentity {
             Some(_) => Some(self.own_session().await?),
             None => None,
         };
-        let recovered = match self.hold_identity(own.as_deref()).await? {
+        let recovered = match self.hold_identity(own.as_deref(), opener).await? {
             Holding::Before => None,
             Holding::Recovered(outcome) => Some(outcome),
             Holding::Not(set_up) => {
                 if own.is_some() {
                     // What somebody else signed is noted all the same. What
                     // cannot be asked now is asked the next time.
-                    let _ = self.check_own_declaration().await;
+                    let _ = self.check_own(opener).await;
                 }
                 return Ok(set_up);
             }
@@ -119,28 +129,29 @@ impl DeviceIdentity {
         let mut done = self.done(&owner).await?;
         let mut set_up = Ok(SetUp::Ready);
         if let Some(own) = &own {
-            set_up = match self.check_own_declaration().await {
+            set_up = match self.check_own(opener).await {
                 Ok(OwnDeclaration::NotReset) => return Ok(SetUp::NotReset),
                 Ok(OwnDeclaration::NotHeld | OwnDeclaration::NoCrossSigning) => return Ok(SetUp::NotHeld),
                 Ok(OwnDeclaration::Foreign { names_master_key: true }) => Ok(SetUp::NotReset),
-                Ok(found) => self.declare(own, found, recovered, &mut done).await,
+                Ok(found) => self.declare(own, found, recovered, &mut done, opener).await,
                 // Nobody knows whose it is, so nothing is written.
                 Err(error) => Err(error),
             };
         }
         let fetched = self.fetch_room_keys(&mut done).await;
-        set_up.and_then(|set_up| fetched.map(|()| set_up))
+        let finished = match &own {
+            Some(own) if set_up == Ok(SetUp::Ready) => self.finish_rotation(own, &mut done, opener).await,
+            _ => Ok(()),
+        };
+        set_up.and_then(|set_up| fetched.and(finished).map(|()| set_up))
     }
 
+    /// Fails while a key rotation pauses this device.
     pub(super) fn check_not_rotating(&self) -> Result<()> {
-        if !self.crypto.paused_for_key_rotation()? {
-            return Ok(());
+        match self.crypto.paused_for_key_rotation()? {
+            true => Err(rotation_under_way()),
+            false => Ok(()),
         }
-        Err(UsirError::new(
-            ErrorKind::Unavailable,
-            matrix_codes::KEY_ROTATION_UNDER_WAY,
-            "a key rotation is under way and makes everything anew",
-        ))
     }
 
     /// Makes sure that the backup of the key identity `own` brings back
@@ -152,15 +163,16 @@ impl DeviceIdentity {
         found: OwnDeclaration,
         recovered: Option<RecoveryOutcome>,
         done: &mut Done,
+        opener: &Opener,
     ) -> Result<SetUp> {
         // Whoever rotated the current key holds the seed too, so nothing new
         // goes where that leads.
         let filled = match self.notes().await?.is_leaked(&own.chain.current_key()) {
             true => Ok(()),
-            false => self.fill_secret_storage(own, recovered, done).await,
+            false => self.fill_secret_storage(own, recovered, done, opener).await,
         };
         if found != OwnDeclaration::Published {
-            match self.publish_declaration().await {
+            match self.publish_unless_suspended(opener).await {
                 // What somebody else signed was said first.
                 Err(error) if error.code == codes::CROSS_SIGNING_NOT_RESET => return Ok(SetUp::NotReset),
                 Err(error) if error.code == codes::CROSS_SIGNING_NOT_HELD => return Ok(SetUp::NotHeld),
@@ -172,9 +184,15 @@ impl DeviceIdentity {
 
     /// Makes sure that this device holds the account's cross-signing identity,
     /// where that needs nobody else. `own` is its key identity.
-    async fn hold_identity(&self, own: Option<&Own>) -> Result<Holding> {
+    async fn hold_identity(&self, own: Option<&Own>, opener: &Opener) -> Result<Holding> {
         let is_rotated = own.is_some_and(Own::is_rotated);
-        let missing = Holding::Not(if is_rotated { SetUp::NotReset } else { SetUp::NotHeld });
+        // A phone in use has held one: it does not make another because the
+        // server hides that one, and the user hears of it.
+        let is_in_use = is_rotated && self.crypto.last_held_master_key().await?.is_some();
+        let missing = match is_rotated && !is_in_use {
+            true => Holding::Not(SetUp::NotReset),
+            false => Holding::Not(SetUp::NotHeld),
+        };
         let mut shown = self.crypto.own_cross_signing().await?;
         let is_new = shown.master_key.is_none();
         // Only a device that holds the identity fills secret storage. A server
@@ -195,15 +213,10 @@ impl DeviceIdentity {
         if shown.has_private_keys {
             return Ok(Holding::Before);
         }
-        // Not when the account shows another identity than the one that this
-        // device held: the user may have reset it on another phone, and the
-        // server may have brought back the one from before a reset, whose keys
-        // are under the same seed.
-        let last = self.crypto.last_held_master_key().await?;
-        if own.is_none() || last.is_some() && last != shown.master_key {
+        if own.is_none() || self.held_another_than(shown.master_key.as_ref()).await? {
             return Ok(Holding::Not(SetUp::NotHeld));
         }
-        let recovery = self.recovery_secret().await?;
+        let recovery = self.opened_with(opener).await?;
         // One that does not open may do so the next moment.
         for _ in 0..2 {
             if let Some(outcome) = self.recover(&recovery).await? {
@@ -213,9 +226,19 @@ impl DeviceIdentity {
         Ok(missing)
     }
 
+    /// Whether this device held another identity of the account than `shown`,
+    /// which the server shows. A key identity's device takes none back then:
+    /// the user may have reset it on another phone, and the server may have
+    /// brought back the one from before a reset, whose keys are under the same
+    /// seed.
+    pub(super) async fn held_another_than(&self, shown: Option<&MasterKey>) -> Result<bool> {
+        let last = self.crypto.last_held_master_key().await?;
+        Ok(last.is_some() && last.as_ref() != shown)
+    }
+
     /// What this device takes from secret storage with `recovery`; `None`
     /// when that does not open what the account needs.
-    async fn recover(&self, recovery: &RecoverySecret) -> Result<Option<RecoveryOutcome>> {
+    pub(super) async fn recover(&self, recovery: &RecoverySecret) -> Result<Option<RecoveryOutcome>> {
         match self.crypto.recover(recovery).await {
             Err(error) if is_not_readable(&error) => Ok(None),
             outcome => outcome.map(Some),
@@ -225,12 +248,18 @@ impl DeviceIdentity {
     /// Makes sure once a day that the key which the seed opens in secret
     /// storage has all that the backup of the key identity `own` brings back.
     /// `recovered` is what was there just now.
-    async fn fill_secret_storage(&self, own: &Own, recovered: Option<RecoveryOutcome>, done: &mut Done) -> Result<()> {
+    async fn fill_secret_storage(
+        &self,
+        own: &Own,
+        recovered: Option<RecoveryOutcome>,
+        done: &mut Done,
+        opener: &Opener,
+    ) -> Result<()> {
         let now = self.clock.now();
         if recovered.is_none() && done.is_stored(now) {
             return Ok(());
         }
-        let recovery = self.recovery_secret().await?;
+        let recovery = self.opened_with(opener).await?;
         let mut there = match recovered {
             Some(outcome) => Some(outcome),
             None => self.recover(&recovery).await?,
@@ -249,9 +278,35 @@ impl DeviceIdentity {
         if outcome == RecoveryOutcome::WithoutKeyBackup {
             self.crypto.reset_key_backup(&recovery).await?;
         }
-        self.make_record_key(None).await?;
+        self.make_record_key(&recovery).await?;
+        self.store_chain(own, &recovery).await?;
         done.stored = Some(now.as_millis());
         self.keep_done(done).await
+    }
+
+    /// Looks once whether another phone has replaced the key of `own` and
+    /// stopped before the end, and does the rest. Again at every start while
+    /// only a later version of the app can.
+    async fn finish_rotation(&self, own: &Own, done: &mut Done, opener: &Opener) -> Result<()> {
+        if !own.is_rotated() || done.rotation && !self.news().await?.needs_update {
+            return Ok(());
+        }
+        if self.notes().await?.is_leaked(&own.chain.current_key()) {
+            return Ok(());
+        }
+        let recovery = self.opened_with(opener).await?;
+        self.finish_rotation_of_another(&recovery).await?;
+        done.rotation = true;
+        self.keep_done(done).await
+    }
+
+    /// Whether this device has done that within a day, for the identity that it
+    /// holds: then it has all that secret storage has for it.
+    pub(super) async fn has_filled_secret_storage(&self) -> Result<bool> {
+        let Some(owner) = self.account().await?.owner() else {
+            return Ok(false);
+        };
+        Ok(self.done(&owner).await?.is_stored(self.clock.now()))
     }
 
     /// Fetches the room keys of the key backup, once.
@@ -295,6 +350,7 @@ impl DeviceIdentity {
         let owner = self.account().await?.owner().ok_or_else(not_held)?;
         let mut done = self.done(&owner).await?;
         done.room_keys = true;
+        done.rotation = true;
         done.stored = owner.current_key.map(|_| self.clock.now().as_millis());
         self.keep_done(&done).await
     }
@@ -307,6 +363,7 @@ impl DeviceIdentity {
             keys: b64::encode(&owner.keys()),
             stored: None,
             room_keys: false,
+            rotation: false,
         };
         let kept = self.archive.record(super::MODULE, SET_UP_RECORD).await?;
         let kept = kept.and_then(|kept| serde_json::from_slice::<Done>(&kept).ok());

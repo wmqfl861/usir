@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! Requests to the homeserver without the SDK's client, of what works beside
-//! the app ([`crate::MatrixReader`], [`crate::MatrixWatch`]), and any others
+//! Requests to the homeserver without the SDK's client: files
+//! ([`crate::media`]), what works beside the app ([`crate::MatrixReader`],
+//! [`crate::MatrixWatch`], [`crate::MatrixPushers`]), and any others
 //! ([`Requests`]).
 
 use std::time::Duration;
 
 use matrix_sdk::reqwest::header::CONTENT_TYPE;
-use matrix_sdk::reqwest::{Client, Error, Method, RequestBuilder, Url, redirect, tls};
+use matrix_sdk::reqwest::{Client, Error, Method, RequestBuilder, Response, Url, redirect, tls};
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
 use usir_types::{Result, UsirError};
@@ -29,15 +30,8 @@ pub struct Requests {
 impl Requests {
     /// With the login that `access_token` is of, or without one.
     pub fn new(homeserver_url: &str, access_token: Option<&str>) -> Result<Self> {
-        let http = Client::builder()
-            .user_agent("usir")
-            .min_tls_version(tls::Version::TLS_1_2)
-            .timeout(WITHIN)
-            .redirect(redirect::Policy::none())
-            .build()
-            .map_err(|_| UsirError::internal("requests: no client"))?;
         Ok(Self {
-            http,
+            http: client(WITHIN)?,
             homeserver_url: homeserver_url.to_owned(),
             access_token: access_token.map(str::to_owned),
         })
@@ -59,7 +53,7 @@ impl Requests {
     }
 
     async fn ask(&self, method: Method, path: &[&str], query: &[(&str, &str)], body: Option<&Value>) -> Result<Value> {
-        let url = address(&self.homeserver_url, "v3", path, query)?;
+        let url = address(&self.homeserver_url, ["client", "v3"], path, query)?;
         let mut request = self.http.request(method, url);
         if let Some(token) = &self.access_token {
             request = request.bearer_auth(token);
@@ -72,14 +66,26 @@ impl Requests {
     }
 }
 
-/// Where `path` is in this version of the client API of a homeserver.
-pub(crate) fn address(homeserver_url: &str, version: &str, path: &[&str], query: &[(&str, &str)]) -> Result<Url> {
+/// Gives up an answer that takes longer than `within`.
+pub(crate) fn client(within: Duration) -> Result<Client> {
+    Client::builder()
+        .user_agent("usir")
+        .min_tls_version(tls::Version::TLS_1_2)
+        .timeout(within)
+        .redirect(redirect::Policy::none())
+        .build()
+        .map_err(|_| UsirError::internal("requests: no client"))
+}
+
+/// Where `path` is in one of the APIs of a homeserver, in this version of it.
+pub(crate) fn address(homeserver_url: &str, api: [&str; 2], path: &[&str], query: &[(&str, &str)]) -> Result<Url> {
     let no_address = || UsirError::invalid_input("not the address of a homeserver");
     let mut url = Url::parse(homeserver_url).map_err(|_| no_address())?;
     url.path_segments_mut()
         .map_err(|()| no_address())?
         .pop_if_empty()
-        .extend(["_matrix", "client", version])
+        .push("_matrix")
+        .extend(api)
         .extend(path);
     if !query.is_empty() {
         url.query_pairs_mut().extend_pairs(query);
@@ -90,8 +96,25 @@ pub(crate) fn address(homeserver_url: &str, version: &str, path: &[&str], query:
 /// Sends `request` and reads at most `most` bytes of the answer. Errors name
 /// `step`.
 pub(crate) async fn answer<T: DeserializeOwned>(step: &str, request: RequestBuilder, most: usize) -> Result<T> {
-    let mut response = request.send().await.map_err(|e| failed(step, &e))?;
+    let body = read(step, begin(step, request, most).await?, most).await?;
+    serde_json::from_slice(&body).map_err(|_| unreadable(step))
+}
+
+/// Sends `request` and returns when the answer begins to come, unless the
+/// server refuses: then its reason stands in at most `most` bytes.
+pub(crate) async fn begin(step: &str, request: RequestBuilder, most: usize) -> Result<Response> {
+    let response = request.send().await.map_err(|e| failed(step, &e))?;
     let status = response.status().as_u16();
+    if status == 200 {
+        return Ok(response);
+    }
+    // The status alone says a lot already.
+    let body = read(step, response, most).await.unwrap_or_default();
+    let fields: Map<String, Value> = serde_json::from_slice(&body).unwrap_or_default();
+    Err(UsirError::from_answer(step, status, &fields))
+}
+
+async fn read(step: &str, mut response: Response, most: usize) -> Result<Vec<u8>> {
     let mut body = Vec::new();
     while let Some(chunk) = response.chunk().await.map_err(|e| failed(step, &e))? {
         if body.len() + chunk.len() > most {
@@ -99,15 +122,11 @@ pub(crate) async fn answer<T: DeserializeOwned>(step: &str, request: RequestBuil
         }
         body.extend_from_slice(&chunk);
     }
-    if status != 200 {
-        let fields: Map<String, Value> = serde_json::from_slice(&body).unwrap_or_default();
-        return Err(UsirError::from_answer(step, status, &fields));
-    }
-    serde_json::from_slice(&body).map_err(|_| unreadable(step))
+    Ok(body)
 }
 
 /// The error text can name the server, so it stays out.
-fn failed(step: &str, err: &Error) -> UsirError {
+pub(crate) fn failed(step: &str, err: &Error) -> UsirError {
     UsirError::network(format!(
         "{step}: request failed (timeout: {}, connect: {})",
         err.is_timeout(),

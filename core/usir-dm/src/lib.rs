@@ -45,7 +45,9 @@ pub mod codes {
     /// register the peer by. Kind `NotFound`.
     pub const PEER_UNAVAILABLE: &str = "USIR_CHAT_PEER_UNAVAILABLE";
     /// The peer's identity changed since this phone last accepted it, and
-    /// the user has to confirm it first. Kind `Conflict`.
+    /// the user has to confirm it first; or the user has to say first who
+    /// the peer is, in a chat that came back from the server only. Kind
+    /// `Conflict`.
     pub const IDENTITY_UNCONFIRMED: &str = "USIR_CHAT_IDENTITY_UNCONFIRMED";
     /// The peer is changing its identity: its declaration still names its
     /// former master key, which takes the peer's app seconds to mend. When
@@ -56,6 +58,12 @@ pub mod codes {
     /// declares none; only verifying it in person lets it through. Kind
     /// `Forbidden`.
     pub const IDENTITY_REFUSED: &str = "USIR_CHAT_IDENTITY_REFUSED";
+    /// The only way to the peer's phone now is through relays, and those of
+    /// the two servers do not take a file this large. Its message goes by
+    /// itself once the two phones reach each other without them. Kind
+    /// `Conflict`, with the largest size that goes in
+    /// [`ErrorParams::max_bytes`](usir_types::ErrorParams::max_bytes).
+    pub const FILE_TOO_LARGE: &str = "USIR_CHAT_FILE_TOO_LARGE";
 
     /// Every code of this module.
     pub const ALL: &[&str] = &[
@@ -67,6 +75,7 @@ pub mod codes {
         IDENTITY_UNCONFIRMED,
         IDENTITY_UPDATING,
         IDENTITY_REFUSED,
+        FILE_TOO_LARGE,
     ];
 
     #[cfg(test)]

@@ -4,37 +4,60 @@
 //! and [`NewPhone`] takes it; and what either does when it is not the
 //! account's other phone that is at the other end.
 
-use futures::stream::{BoxStream, StreamExt as _};
-use tokio::sync::Semaphore;
+use std::collections::HashSet;
+
+use futures::stream::BoxStream;
+use tokio::sync::{Semaphore, watch};
 use usir_testkit::transport::{FakeLocalNetwork, LoopbackLink};
-use usir_types::archive::{ArchiveRow, ImportSource, ModuleImport, ModuleImported};
+use usir_types::ConversationId;
+use usir_types::archive::{ArchiveRow, ConversationKind, FileRole, ImportSource, ModuleImport, ModuleImported};
 use usir_types::transport::{LocalChannel, LocalConnector, LocalInvite, LocalListening, codes as transport_codes};
 use zeroize::Zeroizing;
 
+use super::files::{COUNTED, FILES, SPARE, bytes, contents, fill_with_files, known, memory, owner, put};
 use super::moving::{
-    ALL, Chats, Old, backup_of, fill, is_of_contacts, lock, message, next_phone, old_phone, private_keys, record,
-    restored, room_keys, rows, send,
+    ALL, Chats, Old, backup_of, conversation, fill, is_of_contacts, lock, message, next_phone, old_phone, private_keys,
+    record, restored, room_keys, rows, send,
 };
 use super::*;
+use crate::backup::body::{BackupReader, BackupWriter, Entry};
+use crate::backup::codes as backup_codes;
+use crate::backup::files::{FileName, OwnFiles, PIECE_BYTES, Unproven};
 use crate::backup::import::Imported;
 use crate::links::{Link, MigrationCode, Site};
-use crate::migration::frame::{Frame, MAX_DATA_BYTES, StopReason};
+use crate::migration::frame::{Frame, MAX_DATA_BYTES, MAX_NAMES, StopReason};
 use crate::migration::hello::{Hello, Role};
 use crate::migration::{Migration, NewPhone, OldPhone, Rest, Stage, State, codes as migration_codes, digits};
 
 type TestSetup<'a> = Setup<'a, RealIdentityHarness>;
 type Outcome = Result<Imported, (ErrorKind, String)>;
 
-/// Everything else on the old phone. It notes what it is told.
+/// Everything else on a phone. It notes what it is told.
 #[derive(Default)]
 struct Others {
     told: Mutex<Vec<&'static str>>,
     does_not_stop: bool,
+    /// It takes until the test says so to stop.
+    is_slow: watch::Sender<bool>,
+    /// Why the phone cannot go on, once that is so.
+    over: watch::Sender<Option<UsirError>>,
 }
 
 impl Others {
     fn told(&self) -> Vec<&'static str> {
         lock(&self.told).clone()
+    }
+
+    /// Waits until it is told to stop.
+    async fn is_told(&self) {
+        while self.told().is_empty() {
+            tokio::task::yield_now().await;
+        }
+    }
+
+    /// The phone cannot go on from now on.
+    fn end(&self) {
+        self.over.send_replace(Some(UsirError::closed("the login is over")));
     }
 }
 
@@ -42,6 +65,8 @@ impl Others {
 impl Rest for Others {
     async fn stop(&self) -> Result<()> {
         lock(&self.told).push("stop");
+        let mut is_slow = self.is_slow.subscribe();
+        is_slow.wait_for(|is_slow| !is_slow).await.unwrap();
         if self.does_not_stop {
             return Err(UsirError::internal("it does not stop"));
         }
@@ -50,6 +75,12 @@ impl Rest for Others {
 
     async fn go_on(&self) {
         lock(&self.told).push("go on");
+    }
+
+    async fn over(&self) -> UsirError {
+        let mut over = self.over.subscribe();
+        let why = over.wait_for(Option::is_some).await.unwrap().clone();
+        why.unwrap()
     }
 }
 
@@ -86,7 +117,9 @@ struct Nearby {
     clock: Arc<ManualClock>,
     old: Arc<DeviceIdentity>,
     new: Arc<DeviceIdentity>,
+    /// The rest of the old phone, and of the new one.
     others: Arc<Others>,
+    others_on_new: Arc<Others>,
 }
 
 impl Nearby {
@@ -98,6 +131,7 @@ impl Nearby {
             old: Arc::new(restarted(old)),
             new,
             others: Arc::default(),
+            others_on_new: Arc::default(),
         }
     }
 
@@ -111,6 +145,7 @@ impl Nearby {
             connector: Arc::new(self.network.connector()),
             identity: self.new.clone(),
             direct_chats,
+            rest: self.others_on_new.clone(),
             site: Site::OFFICIAL,
         };
         assert_eq!(format!("{new_phone:?}"), "NewPhone");
@@ -251,6 +286,16 @@ impl Shown {
         outcome
     }
 
+    /// What it showed of how far it was: the bytes that were there, of how
+    /// many, and with what.
+    fn progress(&self) -> Vec<(u64, Option<u64>, Stage)> {
+        let shown = self.seen.iter().filter_map(|state| match state {
+            State::Transferring { done, total, stage } => Some((*done, *total, *stage)),
+            _ => None,
+        });
+        shown.collect()
+    }
+
     /// Whether the user had anything to do with digits.
     fn had_digits(&self) -> bool {
         let digits = |state: &State| matches!(state, State::ShowDigits { .. } | State::EnterDigits);
@@ -314,6 +359,11 @@ fn interrupted() -> Outcome {
     failed(ErrorKind::Network, migration_codes::INTERRUPTED)
 }
 
+/// This phone cannot go on.
+fn closed() -> Outcome {
+    Err(code(UsirError::closed("the login is over")))
+}
+
 fn refused() -> Outcome {
     failed(ErrorKind::Conflict, migration_codes::REFUSED)
 }
@@ -365,6 +415,21 @@ async fn is_all_there(nearby: &Nearby) {
     assert_eq!(sealed_with(new).await, sealed_with(old).await);
 }
 
+/// What the conversations of [`fill`] are.
+fn kind_of(conversation: &ConversationId) -> ConversationKind {
+    match conversation.as_str() {
+        "c-chat" => ConversationKind::Direct,
+        _ => ConversationKind::Channel,
+    }
+}
+
+/// A backup of the account with its key and nothing else.
+async fn backup_of_nothing(nearby: &Nearby) -> Vec<u8> {
+    let user_id = nearby.old.this_device().unwrap().user_id;
+    let front = nearby.old.backup_front(&user_id).await.unwrap();
+    BackupWriter::to_body(&front).finish().to_vec()
+}
+
 /// Whether the new phone has nothing of it.
 async fn is_nothing_there(nearby: &Nearby) {
     assert_eq!(rows(&*nearby.new.archive).await, []);
@@ -385,10 +450,13 @@ fn a_key_identity_moves_from_phone_to_phone() {
         let mut old = nearby.send(new.code().await);
         assert_eq!((old.end().await, new.end().await), (Ok(ALL), Ok(ALL)));
         assert!(!old.had_digits() && !new.had_digits());
+        // One that shows a QR code after that says that something went wrong.
+        assert!(matches!(new.seen[0], State::ShowCode { .. }), "{:?}", new.seen);
         is_all_there(&nearby).await;
         assert_eq!(chats.source(), Some(ImportSource::OldPhone));
         // The new phone goes on from here.
         assert_eq!(nearby.others.told(), ["stop"]);
+        assert_eq!(nearby.others_on_new.told(), ["stop", "go on"]);
         assert!(!nearby.network.links()[0].is_open());
     });
 }
@@ -468,7 +536,7 @@ fn three_times_wrong_digits_end_it() {
         assert!(new.migration.enter_digits(&digits).is_err());
         assert_eq!((old.end().await, new.end().await), (refused(), refused()));
         is_nothing_there(&nearby).await;
-        assert!(nearby.others.told().is_empty());
+        assert!(nearby.others.told().is_empty() && nearby.others_on_new.told().is_empty());
     });
 }
 
@@ -614,7 +682,8 @@ fn the_old_phone_gives_nothing_to_another_phone() {
                 let expected: Vec<_> = expected.into_iter().map(Frame::Stop).collect();
                 assert_eq!(heard, expected, "{says:?}");
                 assert_eq!(old.end().await, end, "{says:?}");
-                assert!(!old.had_digits());
+                // Its page shows that from the start, and nothing after it.
+                assert_eq!(old.seen[..old.seen.len() - 1], [State::Connecting], "{says:?}");
             }
 
             // The code itself says that it is another account, and nobody
@@ -846,7 +915,10 @@ fn only_a_backup_of_the_account_is_taken() {
         let of_carol = backup_of(&carol).await;
         for nearby in [key_identity, regular] {
             let start = || Frame::Start { about_bytes: 0 };
-            let end = || Frame::End { left_out: 0 };
+            let end = || Frame::End {
+                left_out: 0,
+                skipped: 0,
+            };
             // The beginning says whose it is.
             let data = |bytes: &[u8]| Frame::Data(Zeroizing::new(bytes[..bytes.len().min(MAX_DATA_BYTES)].to_vec()));
             for (sent, reason, outcome) in [
@@ -966,6 +1038,127 @@ fn stopping_on_either_phone_stops_both() {
     });
 }
 
+/// A phone that is logged out, or whose app is leaving, ends it wherever it
+/// is. The other one hears no more than that.
+#[test]
+fn a_phone_that_cannot_go_on_ends_it() {
+    let harness = RealIdentityHarness::new();
+    let setup = Setup::new(&harness);
+    block_on(async {
+        // While the QR code is there, and before that.
+        let mut nearby = of_regular_account(&harness, &setup, 1140).await;
+        let mut new = nearby.receive();
+        let code = new.code().await;
+        nearby.others_on_new.end();
+        assert_eq!(new.end().await, closed());
+        assert_eq!(nearby.send(code).end().await, not_nearby());
+        assert_eq!(nearby.receive().end().await, closed());
+
+        // While the user looks at the digits.
+        for on_the_new_phone in [true, false] {
+            (nearby.others, nearby.others_on_new) = <_>::default();
+            let mut new = nearby.receive();
+            let mut old = nearby.send(new.code().await);
+            old.digits().await;
+            new.asks().await;
+            let expected = if on_the_new_phone {
+                nearby.others_on_new.end();
+                (interrupted(), closed())
+            } else {
+                nearby.others.end();
+                (closed(), interrupted())
+            };
+            assert_eq!((old.end().await, new.end().await), expected);
+            assert!(nearby.others.told().is_empty() && nearby.others_on_new.told().is_empty());
+        }
+
+        // In the middle.
+        let mut nearby = of_key_identity(&harness, &setup, 1160).await;
+        for on_the_new_phone in [true, false] {
+            (nearby.others, nearby.others_on_new) = <_>::default();
+            let (mut old, mut new, held) = nearby.halfway().await;
+            let expected = if on_the_new_phone {
+                nearby.others_on_new.end();
+                (interrupted(), closed())
+            } else {
+                nearby.others.end();
+                nearby.old_phone_stops().await;
+                held.let_go();
+                (closed(), interrupted())
+            };
+            assert_eq!((old.end().await, new.end().await), expected);
+            assert_eq!(nearby.others.told(), ["stop", "go on"]);
+            assert_eq!(nearby.others_on_new.told(), ["stop", "go on"]);
+        }
+    });
+}
+
+/// Nothing comes to the new phone before everything there has stopped, and the
+/// old one, which stops after it, is not kept waiting for that afterwards.
+#[test]
+fn the_new_phone_stops_first_and_goes_on_first() {
+    let harness = RealIdentityHarness::new();
+    let setup = Setup::new(&harness);
+    block_on(async {
+        let alice = regular_with_everything(&setup, "alice", 1180).await;
+        let backup = backup_of(&alice).await;
+        let new = next_phone(&setup, &alice.user_id(), 1190).await;
+        let nearby = Nearby::new(&harness, &alice.identity, new);
+        nearby.others_on_new.is_slow.send_replace(true);
+        let mut new = nearby.receive();
+        let stranger = nearby.stranger(&new.code().await).await;
+        stranger.hears_hello().await;
+        let handshake = stranger.channel.handshake_hash;
+        let commit = digits::commitment(&handshake, &[1; 32]);
+        let hello = nearby.old.sign_hello(Role::Old, &handshake, Some(commit)).await;
+        stranger.say(Frame::Hello(hello.unwrap())).await;
+        let Some(Frame::Nonce(of_new)) = stranger.hears().await else {
+            panic!("the number of the new phone");
+        };
+        stranger.say(Frame::Nonce([1; 32])).await;
+        new.asks().await;
+        assert!(nearby.others_on_new.told().is_empty());
+        let shown = digits::digits(&handshake, &[1; 32], &of_new);
+        assert!(new.migration.enter_digits(&shown).unwrap());
+        nearby.others_on_new.is_told().await;
+        for _ in 0..1000 {
+            tokio::task::yield_now().await;
+        }
+        let link = nearby.network.links()[0].clone();
+        assert_eq!(
+            link.stats(0).sent + link.stats(1).sent,
+            4,
+            "a hello and a number of each"
+        );
+        // The digits are right, and the page does not ask for them any more.
+        new.until(|state| (*state == State::Connecting).then_some(())).await;
+        nearby.others_on_new.is_slow.send_replace(false);
+        assert_eq!(stranger.hears().await, Some(Frame::Ready));
+
+        stranger.say(Frame::Start { about_bytes: 0 }).await;
+        for bytes in backup.chunks(MAX_DATA_BYTES) {
+            stranger.say(Frame::Data(Zeroizing::new(bytes.to_vec()))).await;
+        }
+        assert_eq!(nearby.others_on_new.told(), ["stop"]);
+        stranger
+            .say(Frame::End {
+                left_out: 0,
+                skipped: 0,
+            })
+            .await;
+        loop {
+            match stranger.hears().await {
+                Some(Frame::Taken(_)) => {}
+                Some(Frame::Done(imported)) => break assert_eq!(imported, ALL),
+                other => panic!("not done: {other:?}"),
+            }
+        }
+        assert_eq!(nearby.others_on_new.told(), ["stop", "go on"]);
+        stranger.channel.transport.close().await;
+        assert_eq!(new.end().await, Ok(ALL));
+    });
+}
+
 /// The phones lose each other in the middle.
 #[test]
 fn a_break_in_the_middle_leaves_the_rest_for_the_next_time() {
@@ -1001,9 +1194,23 @@ fn an_old_phone_that_does_not_stop_sends_nothing() {
         });
         let mut new = nearby.receive();
         let mut old = nearby.send(new.code().await);
-        assert_eq!(old.end().await, failed(ErrorKind::Internal, client_codes::INTERNAL));
-        assert_eq!(new.end().await, interrupted());
+        let does_not_stop = failed(ErrorKind::Internal, client_codes::INTERNAL);
+        assert_eq!(
+            (old.end().await, new.end().await),
+            (does_not_stop.clone(), interrupted())
+        );
         assert_eq!(nearby.others.told(), ["stop", "go on"]);
+        is_nothing_there(&nearby).await;
+
+        // Nor does it when the new one is not ready for it.
+        std::mem::swap(&mut nearby.others, &mut nearby.others_on_new);
+        lock(&nearby.others_on_new.told).clear();
+        nearby.others = Arc::default();
+        let mut new = nearby.receive();
+        let mut old = nearby.send(new.code().await);
+        assert_eq!((old.end().await, new.end().await), (interrupted(), does_not_stop));
+        assert_eq!(nearby.others_on_new.told(), ["stop", "go on"]);
+        assert!(nearby.others.told().is_empty());
         is_nothing_there(&nearby).await;
     });
 }
@@ -1033,6 +1240,7 @@ fn phones_that_do_not_reach_each_other_say_so() {
             connector: Arc::new(Elsewhere),
             identity: nearby.new.clone(),
             direct_chats: Chats::new(&nearby.new.archive),
+            rest: nearby.others_on_new.clone(),
             site: Site::OFFICIAL,
         };
         assert_eq!(Shown::of(elsewhere.receive()).end().await, not_nearby());
@@ -1104,6 +1312,7 @@ fn whoever_gets_through_when_the_user_stops_is_sent_away() {
             connector: Arc::new(JustThen(nearby.network.clone())),
             identity: nearby.new.clone(),
             direct_chats: Chats::new(&nearby.new.archive),
+            rest: nearby.others_on_new.clone(),
             site: Site::OFFICIAL,
         };
         let mut new = Shown::of(new_phone.receive());
@@ -1234,27 +1443,338 @@ fn both_phones_show_how_far_it_is() {
         let all = Imported { messages: 4700, ..ALL };
         assert_eq!((old.end().await, new.end().await), (Ok(all), Ok(all)));
         for phone in [&old, &new] {
-            let progress: Vec<_> = phone
-                .seen
-                .iter()
-                .filter_map(|state| match state {
-                    State::Transferring { done, total, stage } => {
-                        assert_eq!(*total, None, "nobody knows");
-                        Some((*done, *stage))
-                    }
-                    _ => None,
-                })
-                .collect();
+            let progress = phone.progress();
             assert!(progress.len() > 3, "{progress:?}");
-            assert_eq!(progress[0], (0, Stage::Keys));
-            assert_eq!(progress[progress.len() - 1].1, Stage::Messages, "{progress:?}");
+            assert_eq!(progress[0], (0, None, Stage::Keys));
+            assert_eq!(progress[progress.len() - 1].2, Stage::Messages, "{progress:?}");
             assert!(progress.is_sorted_by(|a, b| a.0 < b.0), "{progress:?}");
-            let stages = progress.iter().map(|(_, stage)| *stage);
-            assert!(
-                stages.is_sorted_by_key(|stage| stage == Stage::Messages),
-                "{progress:?}"
-            );
+            assert!(progress.is_sorted_by_key(|shown| shown.2 as u8), "{progress:?}");
+            assert!(progress.iter().all(|shown| shown.1.is_none()), "nobody knows");
         }
+    });
+}
+
+/// The files come last, when every message is there. How many bytes they are
+/// is known before.
+#[test]
+fn the_files_come_after_the_messages() {
+    let harness = RealIdentityHarness::new();
+    let setup = Setup::new(&harness);
+    block_on(async {
+        let nearby = of_key_identity(&harness, &setup, 1400).await;
+        fill_with_files(&*nearby.old.archive).await;
+        let mut new = nearby.receive();
+        let mut old = nearby.send(new.code().await);
+        let all = Imported { files: COUNTED, ..ALL };
+        assert_eq!((old.end().await, new.end().await), (Ok(all), Ok(all)));
+        is_all_there(&nearby).await;
+        assert!(contents(&*nearby.new.archive).await == contents(&*nearby.old.archive).await);
+        for phone in [&old, &new] {
+            let progress = phone.progress();
+            assert!(progress.is_sorted_by(|a, b| a.0 < b.0), "{progress:?}");
+            assert!(progress.is_sorted_by_key(|shown| shown.2 as u8), "{progress:?}");
+            let (before, files) = progress.split_at(progress.partition_point(|shown| shown.2 != Stage::Files));
+            assert!(before.iter().all(|shown| shown.1.is_none()), "{progress:?}");
+            // Three MiB of them, and it was right about how many bytes there
+            // are: the last ones do not show any more.
+            assert!(files.len() > 8, "{progress:?}");
+            assert!(files.iter().all(|shown| shown.1 == files[0].1), "{progress:?}");
+            let &(done, Some(total), _) = files.last().unwrap() else {
+                panic!("no total: {progress:?}");
+            };
+            assert!(done <= total && total - done < 256 * 1024, "{progress:?}");
+        }
+    });
+}
+
+/// The next time only the files come that are missing, and every message.
+#[test]
+fn what_the_new_phone_has_does_not_come_again() {
+    let harness = RealIdentityHarness::new();
+    let setup = Setup::new(&harness);
+    block_on(async {
+        let nearby = of_key_identity(&harness, &setup, 1420).await;
+        fill_with_files(&*nearby.old.archive).await;
+        let all = Imported { files: COUNTED, ..ALL };
+        // The phone has no space for the last long one.
+        let archive = harness.archive(&nearby.new);
+        memory(&archive).set_space(Some(SPARE + 2 * PIECE_BYTES as u64 + 710));
+        let mut new = nearby.receive();
+        let mut old = nearby.send(new.code().await);
+        let is_full = failed(ErrorKind::Conflict, backup_codes::FILES_DO_NOT_FIT);
+        assert_eq!((old.end().await, new.end().await), (interrupted(), is_full));
+        assert_eq!(nearby.others.told(), ["stop", "go on"]);
+        let there = contents(&*nearby.new.archive).await;
+        assert_eq!(there.len(), 3);
+        let messages = async |identity: &DeviceIdentity| {
+            let rows = rows(&*identity.archive).await.into_iter();
+            rows.filter(|row| matches!(row, ArchiveRow::Message(_))).count()
+        };
+        assert_eq!(messages(&nearby.new).await, messages(&nearby.old).await);
+
+        memory(&archive).set_space(None);
+        let bytes = |shown: &Shown| shown.progress().last().unwrap().0;
+        let mut taken = Vec::new();
+        for _ in 0..2 {
+            let mut new = nearby.receive();
+            let mut old = nearby.send(new.code().await);
+            assert_eq!((old.end().await, new.end().await), (Ok(all), Ok(all)));
+            assert!(contents(&*nearby.new.archive).await == contents(&*nearby.old.archive).await);
+            taken.push(bytes(&new));
+        }
+        // The first time one long file and small ones, then none.
+        let piece = PIECE_BYTES as u64;
+        assert!((piece..2 * piece).contains(&taken[0]) && taken[1] < piece, "{taken:?}");
+    });
+}
+
+/// The new phone has a made-up message with a made-up picture, from a backup
+/// from before a change of the key, or one that a server gave it. The old
+/// phone has the message itself, and that comes with its own picture.
+#[test]
+fn what_the_new_phone_is_not_certain_of_comes_again() {
+    let harness = RealIdentityHarness::new();
+    let setup = Setup::new(&harness);
+    block_on(async {
+        let nearby = of_key_identity(&harness, &setup, 1430).await;
+        let old = &*nearby.old.archive;
+        for n in 1..4 {
+            put(old, "c-chat", &format!("{n:06}"), FileRole::Picture, b"its own").await;
+        }
+        let new = &*nearby.new.archive;
+        let mut there = vec![conversation("c-chat", ConversationKind::Direct, json!({}))];
+        for (n, why) in [(1, Unproven::OldBackup), (2, Unproven::Doubt)] {
+            let Mutation::PutMessage(mut message) = known("c-chat", n, Some(why)) else {
+                unreachable!("a message");
+            };
+            message.content["body"] = json!("made up");
+            there.push(Mutation::PutMessage(message));
+        }
+        // This one is the same, so its picture is as well.
+        there.push(known("c-chat", 3, Some(Unproven::Doubt)));
+        new.commit(there).await.unwrap();
+        for (n, content) in [(1, b"made up"), (2, b"made up"), (3, b"its own")] {
+            put(new, "c-chat", &format!("{n:06}"), FileRole::Picture, content).await;
+        }
+        let mut new = nearby.receive();
+        let mut old = nearby.send(new.code().await);
+        let all = Imported { files: 3, ..ALL };
+        assert_eq!((old.end().await, new.end().await), (Ok(all), Ok(all)));
+        assert!(contents(&*nearby.new.archive).await == contents(&*nearby.old.archive).await);
+    });
+}
+
+/// The new phone says which files it has, as often as it takes, and hears how
+/// many bytes the others are.
+#[test]
+fn the_old_phone_leaves_out_what_it_is_told() {
+    let harness = RealIdentityHarness::new();
+    let setup = Setup::new(&harness);
+    block_on(async {
+        let nearby = of_key_identity(&harness, &setup, 1440).await;
+        fill_with_files(&*nearby.old.archive).await;
+        let mut own = OwnFiles::of(nearby.old.archive.clone());
+        let mut files = Vec::new();
+        while let Some(file) = own.next().await.unwrap() {
+            files.push((file.name(), file.item.bytes_in_backup()));
+        }
+        assert_eq!(files.len() as u64, FILES);
+        let meets = async || {
+            let (old, stranger) = nearby.send_to(&nearby.new.this_device().unwrap()).await;
+            stranger.hears_hello().await;
+            let handshake = stranger.channel.handshake_hash;
+            let hello = nearby.new.sign_hello(Role::New, &handshake, None).await.unwrap();
+            stranger.say(Frame::Hello(hello)).await;
+            (old, stranger)
+        };
+
+        let (mut old, stranger) = meets().await;
+        let (there, others) = files.split_at(7);
+        let names = |files: &[(FileName, u64)]| files.iter().map(|(name, _)| *name).collect::<Vec<_>>();
+        // Some that this phone does not know, and one twice.
+        stranger.say(Frame::Have(names(&there[..4]))).await;
+        stranger
+            .say(Frame::Have([names(&there[3..]), vec![[7; 16]]].concat()))
+            .await;
+        stranger.say(Frame::Ready).await;
+        let about_bytes = others.iter().map(|(_, bytes)| bytes).sum();
+        assert_eq!(stranger.hears().await, Some(Frame::Start { about_bytes }));
+        let mut body = Vec::new();
+        let (left_out, skipped) = loop {
+            match stranger.hears().await {
+                Some(Frame::Data(bytes)) => body.extend_from_slice(&bytes),
+                Some(Frame::End { left_out, skipped }) => break (left_out, skipped),
+                other => panic!("not the backup: {other:?}"),
+            }
+        };
+        // One of them is the small one of a picture.
+        assert_eq!((left_out, skipped), (0, 6));
+        stranger.say(Frame::Done(ALL)).await;
+        assert_eq!(old.end().await, Ok(ALL));
+        let there: HashSet<_> = names(there).into_iter().collect();
+        let mut reader = BackupReader::from_body();
+        reader.push(&body);
+        reader.end();
+        let mut came = Vec::new();
+        while let Some(entry) = reader.next_entry().unwrap() {
+            match entry {
+                Entry::File(file) => came.push(file.name(kind_of(&file.conversation))),
+                Entry::End => break,
+                _ => {}
+            }
+        }
+        assert_eq!(came, names(others));
+        assert!(came.iter().all(|name| !there.contains(name)));
+
+        // Not after it is ready, and not without end.
+        let (mut old, stranger) = meets().await;
+        stranger.say(Frame::Ready).await;
+        stranger.say(Frame::Have(vec![[7; 16]])).await;
+        assert_eq!(
+            stranger.hears_all().await.last(),
+            Some(&Frame::Stop(StopReason::Failed))
+        );
+        assert_eq!(old.end().await, interrupted());
+        let (mut old, stranger) = meets().await;
+        let says = async {
+            for n in 0..=1_000_000 / MAX_NAMES as u128 {
+                let names = (0..MAX_NAMES as u128).map(|m| (n * MAX_NAMES as u128 + m).to_be_bytes());
+                let have = Frame::Have(names.collect()).encode().unwrap();
+                // It may stop listening before the last one.
+                let _ = stranger.channel.transport.send(have).await;
+            }
+        };
+        let (heard, ()) = futures::future::join(stranger.hears_all(), says).await;
+        assert_eq!(heard, [Frame::Stop(StopReason::Failed)]);
+        assert_eq!(old.end().await, interrupted());
+    });
+}
+
+/// It has so many that one frame cannot name them.
+#[test]
+fn the_new_phone_names_every_file_that_it_has() {
+    let harness = RealIdentityHarness::new();
+    let setup = Setup::new(&harness);
+    block_on(async {
+        let nearby = of_key_identity(&harness, &setup, 1460).await;
+        let messages = MAX_NAMES as i64 / 2 + 1;
+        let archive = &*nearby.new.archive;
+        let mut there = vec![conversation("c-chat", ConversationKind::Direct, json!({}))];
+        there.extend((0..messages).map(|n| message("c-chat", n)));
+        for n in 0..messages {
+            for role in [FileRole::Voice, FileRole::Small] {
+                let mut writer = archive.create_file(None).await.unwrap();
+                writer.finish().await.unwrap();
+                let owner = owner("c-chat", &format!("{n:06}"), role);
+                there.push(Mutation::PutFile {
+                    id: writer.id().clone(),
+                    owner,
+                });
+            }
+        }
+        archive.commit(there).await.unwrap();
+        let mut new = nearby.receive();
+        let stranger = nearby.stranger(&new.code().await).await;
+        stranger.hears_hello().await;
+        let handshake = stranger.channel.handshake_hash;
+        let hello = nearby.old.sign_hello(Role::Old, &handshake, None).await.unwrap();
+        stranger.say(Frame::Hello(hello)).await;
+        let mut named = Vec::new();
+        let frames = loop {
+            match stranger.hears().await {
+                Some(Frame::Have(names)) => named.push(names),
+                Some(Frame::Ready) => break named.iter().map(Vec::len).collect::<Vec<_>>(),
+                other => panic!("not what it has: {other:?}"),
+            }
+        };
+        assert_eq!(frames, [MAX_NAMES, 2]);
+        let named: HashSet<_> = named.concat().into_iter().collect();
+        assert_eq!(named.len(), MAX_NAMES + 2);
+        let mut own = OwnFiles::of(nearby.new.archive.clone());
+        while let Some(file) = own.next().await.unwrap() {
+            assert!(named.contains(&file.name()));
+        }
+        // What it has counts as brought over, and nothing else is wrong.
+        let backup = backup_of_nothing(&nearby).await;
+        stranger.say(Frame::Start { about_bytes: 0 }).await;
+        stranger.say(Frame::Data(Zeroizing::new(backup))).await;
+        stranger
+            .say(Frame::End {
+                left_out: 1,
+                skipped: 9,
+            })
+            .await;
+        let expected = Imported {
+            files: 9,
+            left_out: 1,
+            ..Imported::default()
+        };
+        assert_eq!(stranger.hears().await, Some(Frame::Done(expected)));
+        stranger.channel.transport.close().await;
+        assert_eq!(new.end().await, Ok(expected));
+    });
+}
+
+/// The old phone may have so many files that it looks for a while for what is
+/// missing on the new one, longer than either waits for a phone that is gone.
+#[test]
+fn the_old_phone_can_take_long_before_it_starts() {
+    let harness = RealIdentityHarness::new();
+    let setup = Setup::new(&harness);
+    block_on(async {
+        let nearby = of_key_identity(&harness, &setup, 1500).await;
+        let mut new = nearby.receive();
+        let stranger = nearby.stranger(&new.code().await).await;
+        stranger.hears_hello().await;
+        let handshake = stranger.channel.handshake_hash;
+        let hello = nearby.old.sign_hello(Role::Old, &handshake, None).await.unwrap();
+        stranger.say(Frame::Hello(hello)).await;
+        assert_eq!(stranger.hears().await, Some(Frame::Ready));
+        for _ in 0..24 {
+            nearby.pass(2, 5).await;
+            stranger.say(Frame::Alive).await;
+            // It goes on as well, and is still there.
+            let heard = stranger.channel.transport.recv().await.unwrap().unwrap();
+            assert_eq!(Frame::decode(heard), Some(Frame::Alive));
+        }
+        let backup = backup_of_nothing(&nearby).await;
+        stranger.say(Frame::Start { about_bytes: 0 }).await;
+        stranger.say(Frame::Data(Zeroizing::new(backup))).await;
+        let end = Frame::End {
+            left_out: 0,
+            skipped: 0,
+        };
+        stranger.say(end).await;
+        assert_eq!(stranger.hears().await, Some(Frame::Done(Imported::default())));
+        stranger.channel.transport.close().await;
+        assert_eq!(new.end().await, Ok(Imported::default()));
+    });
+}
+
+/// Files that the old phone cannot read: the new one sees only that some are
+/// not whole, and the user hears of each once.
+#[test]
+fn files_that_cannot_be_read_stay_on_the_old_phone() {
+    let harness = RealIdentityHarness::new();
+    let setup = Setup::new(&harness);
+    block_on(async {
+        let nearby = of_key_identity(&harness, &setup, 1480).await;
+        let archive = harness.archive(&nearby.old);
+        let long = bytes(3 * PIECE_BYTES);
+        let one = put(&*archive, "c-chat", "000001", FileRole::Picture, b"one").await;
+        let two = put(&*archive, "c-chat", "000002", FileRole::Picture, &long).await;
+        put(&*archive, "c-chat", "000003", FileRole::Picture, b"three").await;
+        memory(&archive).damage_file(&one);
+        memory(&archive).damage_file_from(&two, 2 * PIECE_BYTES as u64);
+        let mut new = nearby.receive();
+        let mut old = nearby.send(new.code().await);
+        let all = Imported {
+            files: 1,
+            left_out: 2,
+            ..ALL
+        };
+        assert_eq!((old.end().await, new.end().await), (Ok(all), Ok(all)));
+        assert_eq!(contents(&*nearby.new.archive).await.len(), 1);
     });
 }
 

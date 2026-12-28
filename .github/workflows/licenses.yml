@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 #
 # Pipeline for the licenses of the app's dependencies (tools/ci/app_licenses.py):
-# the Dart packages, the CocoaPods and what Gradle puts into the Android
+# the Dart packages, the Swift packages and what Gradle puts into the Android
 # packages. Called from ci.yml when one of the files changes that say which they
 # are (tools/ci/pipelines.yaml).
 
@@ -35,8 +35,8 @@ jobs:
         run: flutter pub get
       - name: Dart packages
         run: python3 tools/ci/app_licenses.py dart
-      - name: CocoaPods
-        run: python3 tools/ci/app_licenses.py pods
+      - name: Swift packages
+        run: python3 tools/ci/app_licenses.py swift
       - uses: actions/cache/restore@v6
         # Saved by mobile-build on main; what is not in it is downloaded.
         with:
@@ -48,15 +48,8 @@ jobs:
       - name: Google's mirror of Maven Central for Gradle
         run: mkdir -p ~/.gradle/init.d && cp tools/ci/maven-mirror.init.gradle ~/.gradle/init.d/
       - name: Gradle runtime dependencies
-        working-directory: app
         run: |
-          flutter build apk --config-only --release --target-platform android-arm64,android-x64
-          dependencies() {
-            (cd android && ./gradlew -q :app:dependencies --configuration releaseRuntimeClasspath \
-              -Ptarget-platform=android-arm64,android-x64 "$@")
-          }
-          dependencies >"$RUNNER_TEMP/store.txt"
-          python3 ../tools/ci/app_licenses.py gradle --store "$RUNNER_TEMP/store.txt"
+          tools/ci/gradle-dependencies.sh "$RUNNER_TEMP"
+          python3 tools/ci/app_licenses.py gradle --store "$RUNNER_TEMP/store.txt"
           # The app from the website, which has no closed parts.
-          dependencies -Pdart-defines="$(printf USIR_WEBSITE=true | base64)" >"$RUNNER_TEMP/website.txt"
-          python3 ../tools/ci/app_licenses.py gradle "$RUNNER_TEMP/website.txt"
+          python3 tools/ci/app_licenses.py gradle "$RUNNER_TEMP/website.txt"

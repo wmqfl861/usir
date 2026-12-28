@@ -3,9 +3,8 @@
 // BackupApi against the core library built for this machine (`cargo build
 // -p usir-ffi` in core/ first), without an account and without a server: a
 // file is opened, read and written once more. What only an account can do
-// has its tests in core/usir-ffi/ and core/usir-core/. What is not
-// implemented yet says so, and the streams of its tasks cannot be reached
-// before that. A key file is opened in security_test.dart.
+// has its tests in core/usir-ffi/ and core/usir-core/. A key file is opened
+// in security_test.dart.
 @Tags(['host-core'])
 library;
 
@@ -30,15 +29,16 @@ final _vectors = File('../contracts/testvectors/backup/file.json');
 const _user = '@krimxj7okfvp6ybt7wjz2nqrmze2p2eia:hs1.usir.test';
 const _created = 1797465600000;
 
+/// The QR code of a new phone, one of those in the test vectors of links.
+const _migrationCode =
+    'usir://m#1/@uavoakkg7ukj2yunv:hs2.usir.test/ZYXWVUTSRQPONMLK/'
+    'mGWPHkXub8zI7gx_sj3vc-QG9H2niutEZL-MpXRoS0Q/'
+    'P-1urrCSQcTvsxcx5C_hRmMg4eA-r5uLFfv_OOwuZZc/BAoAAAfHOA';
+
 Matcher _fails(String code, ErrorKind kind) => throwsA(
   isA<UsirError>()
       .having((e) => e.code, 'code', code)
       .having((e) => e.kind, 'kind', kind),
-);
-
-final _throwsUnsupported = _fails(
-  'USIR_CLIENT_UNSUPPORTED',
-  ErrorKind.unsupported,
 );
 
 /// What the messages of a conversation of [archive] say.
@@ -57,6 +57,31 @@ Future<List<MessageContent>> _contents(
     for (final item in (first.single as TimelineDiff_Reset).items)
       if (item case TimelineItem_Message(:final message)) message.content,
   ];
+}
+
+/// How many bytes the files of messages in a conversation of [archive] have, as
+/// the user saves them to [dir]; null for those that are not there.
+Future<List<int?>> _saved(
+  ReadOnlyArchive archive,
+  String conversationId,
+  Directory dir,
+) async {
+  final conversation = await archive.openConversation(
+    conversationId: conversationId,
+  );
+  final sizes = <int?>[];
+  for (final id in ['m1', 'm2']) {
+    final file = File('${dir.path}/saved');
+    try {
+      await conversation.exportAttachment(messageId: id, path: file.path);
+      sizes.add(await file.length());
+      await file.delete();
+    } on UsirError catch (error) {
+      expect(error.kind, ErrorKind.notFound);
+      sizes.add(null);
+    }
+  }
+  return sizes;
 }
 
 void main() {
@@ -101,9 +126,14 @@ void main() {
       canLogIn: true,
     );
     expect(file.info(), info);
+    // It takes an account to import it, and to tell whose it is.
     await expectLater(
       file.importIntoAccount(acceptDamaged: false),
-      _throwsUnsupported,
+      _fails('USIR_BACKUP_NOT_OWN', ErrorKind.forbidden),
+    );
+    await expectLater(
+      file.checkOrigin(),
+      _fails('USIR_CLIENT_NO_SESSION', ErrorKind.unauthorized),
     );
 
     final archive = await (await file.openReadOnly()).wait().timeout(_wait);
@@ -121,21 +151,39 @@ void main() {
     ];
     expect(await _contents(archive, chat.conversationId), contents);
 
+    // The app deletes its copy of what the user chose.
+    await File(path).delete();
+    expect(await _saved(archive, chat.conversationId, dir), [7, 5]);
+
     final copy = '${dir.path}/copy.usir';
+    Future<TransferTask> export(String password, {bool withFiles = true}) =>
+        archive.exportAgain(
+          path: copy,
+          password: password,
+          withFiles: withFiles,
+        );
     await expectLater(
-      archive.exportAgain(path: copy, password: '123456789012'),
+      export('123456789012'),
       _fails('USIR_SECURITY_PASSWORD_WEAK', ErrorKind.invalidInput),
     );
-    final writing = await archive.exportAgain(path: copy, password: _password);
-    final report = await writing.wait().timeout(_wait);
-    expect((report.conversations, report.messages), (1, 2));
+    for (final (withFiles, sizes) in [
+      (true, [7, 5]),
+      (false, [null, null]),
+    ]) {
+      final writing = await export(_password, withFiles: withFiles);
+      final report = await writing.wait().timeout(_wait);
+      expect((report.conversations, report.messages), (1, 2));
+      expect(report.files, withFiles ? 2 : 0);
 
-    final written = await backup.openBackup(path: copy, password: _password);
-    expect(written.info().userId, _user);
-    // It can only be read.
-    expect(written.info().canLogIn, isFalse);
-    final again = await (await written.openReadOnly()).wait().timeout(_wait);
-    expect(await _contents(again, chat.conversationId), contents);
+      final written = await backup.openBackup(path: copy, password: _password);
+      expect(written.info().userId, _user);
+      // It can only be read.
+      expect(written.info().canLogIn, isFalse);
+      final again = await (await written.openReadOnly()).wait().timeout(_wait);
+      expect(await _contents(again, chat.conversationId), contents);
+      expect(await _saved(again, chat.conversationId, dir), sizes);
+      await File(copy).delete();
+    }
   });
 
   test('the other functions fail as the caller can catch', () async {
@@ -144,17 +192,32 @@ void main() {
       backup.openBackup(path: path, password: _password),
       _fails('USIR_CLIENT_NOT_FOUND', ErrorKind.notFound),
     );
+    // One after the other: an error that nobody waits for yet ends the test.
+    for (final needsAccount in <Future<Object?> Function()>[
+      () =>
+          backup.exportBackup(path: path, password: _password, withFiles: true),
+      backup.backupHasKeys,
+      () => backup.exportContacts(
+        path: path,
+        words: const ContactsWords(title: '', contacts: '', communities: ''),
+      ),
+      () => backup.restoreFromServer(secret: _password),
+      () => backup.sendToNewPhone(link: _migrationCode),
+    ]) {
+      await expectLater(
+        needsAccount(),
+        _fails('USIR_CLIENT_NO_SESSION', ErrorKind.unauthorized),
+      );
+    }
+    // This phone is taking no account over.
     await expectLater(
-      backup.exportBackup(path: path, password: _password),
-      _fails('USIR_CLIENT_NO_SESSION', ErrorKind.unauthorized),
+      backup.receiveFromOldPhone(),
+      _fails('USIR_CLIENT_INVALID_INPUT', ErrorKind.invalidInput),
     );
-    await expectLater(backup.receiveFromOldPhone(), _throwsUnsupported);
     await expectLater(
       backup.sendToNewPhone(link: 'usir://m#'),
-      _throwsUnsupported,
+      _fails('USIR_LINK_MALFORMED', ErrorKind.invalidInput),
     );
-    await expectLater(backup.restoreFromServer(), _throwsUnsupported);
-    await expectLater(backup.exportContacts(path: path), _throwsUnsupported);
     expect(File(path).existsSync(), isFalse);
   });
 }

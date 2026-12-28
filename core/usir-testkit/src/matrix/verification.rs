@@ -288,10 +288,12 @@ impl Verifications {
         sent: Timestamp,
     ) {
         let is_busy = !self.asked.is_empty() || self.flow.as_ref().is_some_and(|flow| !flow.is_over());
+        let account = server.accounts.get(&me.0);
+        let device = account.and_then(|account| account.devices.get(&from));
         let request = VerificationRequest {
             id,
+            display_name: device.and_then(|device| device.name.clone()),
             device_id: from,
-            display_name: None,
         };
         self.asked.push(Asked { request, sent });
         if is_busy {

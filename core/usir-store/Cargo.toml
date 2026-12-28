@@ -11,10 +11,13 @@ publish.workspace = true
 [dependencies]
 usir-types.workspace = true
 async-trait.workspace = true
+# The files of messages: XChaCha20-Poly1305, a chunk at a time.
+chacha20poly1305.workspace = true
 futures.workspace = true
 # Platform switches such as the vendored OpenSSL on Android are set in
 # usir-ffi; Cargo features add up, so this crate needs none.
 rusqlite.workspace = true
+rustix.workspace = true
 # What is written must be equal when it is read again, floats too.
 serde_json = { workspace = true, features = ["float_roundtrip"] }
 zeroize.workspace = true

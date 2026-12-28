@@ -29,7 +29,8 @@ abstract final class ChatErrorCodes {
   /// No such account, or one that has not set up encryption yet.
   static const peerUnavailable = 'USIR_CHAT_PEER_UNAVAILABLE';
 
-  /// The peer's identity changed, and the user has not confirmed it.
+  /// The user has to confirm the peer first: its identity changed, or the chat
+  /// came back from the server without the phone's own records.
   static const identityUnconfirmed = 'USIR_CHAT_IDENTITY_UNCONFIRMED';
 
   /// The peer is changing its identity key.
@@ -49,7 +50,7 @@ String chatErrorText(BuildContext context, UsirError error) {
     ChatErrorCodes.wrongState => texts.messagesErrorState,
     ChatErrorCodes.peerBlocked => texts.messagesErrorBlocked,
     ChatErrorCodes.peerUnavailable => texts.messagesErrorUnavailable,
-    ChatErrorCodes.identityUnconfirmed => texts.messagesErrorIdentityChanged,
+    ChatErrorCodes.identityUnconfirmed => texts.messagesErrorUnconfirmed,
     ChatErrorCodes.identityUpdating => texts.messagesErrorIdentityUpdating(
       wait(const Duration(minutes: 1)),
     ),
@@ -67,12 +68,20 @@ String chatErrorText(BuildContext context, UsirError error) {
   };
 }
 
+/// Whom a private chat is with.
+extension ChatPeer on ChatSummary {
+  /// Whether the user has not said yet which account the peer is. Until then
+  /// there is nobody to block or to report.
+  bool get isUnchosen => alerts.contains(ChatAlert.peerChoiceNeeded);
+}
+
 /// What the app calls the peer of [chat]: its name, or its account where it
 /// has none.
-String chatName(BuildContext context, ChatSummary chat) =>
-    nameLine(chat.peerName) ??
-    chat.peerUserId ??
-    MessagesLocalizations.of(context).messagesNameless;
+String chatName(BuildContext context, ChatSummary chat) {
+  final texts = MessagesLocalizations.of(context);
+  if (chat.isUnchosen) return texts.messagesUnchosen;
+  return nameLine(chat.peerName) ?? chat.peerUserId ?? texts.messagesNameless;
+}
 
 /// The account of the peer of [chat], for below what [chatName] gives: names
 /// can be alike. `null` where that is the account already.

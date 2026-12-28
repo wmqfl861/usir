@@ -3,7 +3,9 @@
 
 from __future__ import annotations
 
-import re
+import ast
+import contextlib
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -14,9 +16,15 @@ from synapse.api.errors import SynapseError
 from usir_synapse import UsirModule
 from usir_synapse.common import constants
 from usir_synapse.common.router import ADMIN_SESSION_COOKIE, AdminSession, Group
-from usir_synapse.common.testing import FakeAdminApi, FakeModuleApi, FakeRequest, resolve
+from usir_synapse.common.testing import (
+    FakeAdminApi,
+    FakeModuleApi,
+    FakeRequest,
+    SqliteDatabase,
+    resolve,
+)
 from usir_synapse.governance import Governance
-from usir_synapse.governance.actions import PAGE_SIZE
+from usir_synapse.governance.actions import ACTION_RE, PAGE_SIZE, ActionLog
 
 MODULE = Path(__file__).resolve().parents[2] / "usir_synapse"
 CONTRACT = Path(__file__).resolve().parents[4] / "contracts/http/admin-governance.yaml"
@@ -188,10 +196,64 @@ def test_what_the_server_did_not_give_out_is_refused(log: Log, query: dict[str, 
     assert log.read(**query) == (400, {"errcode": "M_INVALID_PARAM"})
 
 
+class Repeating:
+    """The database when another transaction is in the way: as Synapse does, it undoes the
+    first try and runs it again."""
+
+    def __init__(self, db: SqliteDatabase) -> None:
+        self.db = db
+
+    async def run_db_interaction(self, desc: str, func: Any, *args: Any) -> Any:
+        def undone(txn: Any) -> None:
+            func(txn, *args)
+            raise LookupError
+
+        with contextlib.suppress(LookupError):
+            self.db.run(desc, undone)
+        return self.db.run(desc, func, *args)
+
+
+def test_a_change_that_is_run_twice_is_logged_once(
+    log: Log, caplog: pytest.LogCaptureFixture
+) -> None:
+    actions = ActionLog(Repeating(log.api.db), lambda: 5)
+    log.api.db.conn.execute("CREATE TABLE things (name TEXT)")
+    tries: list[str] = []
+
+    def add(txn: Any, name: str) -> str:
+        tries.append(name)
+        txn.execute("INSERT INTO things VALUES (?)", (name,))
+        return f"{name}{len(tries)}.example"
+
+    along = actions.along("ak", lambda made: [("server.block", made, "why")])
+    with caplog.at_level("INFO"):
+        assert resolve(along.run_db_interaction("add", add, "a")) == "a2.example"
+    assert log.api.db.query("SELECT name FROM things") == [("a",)]
+    [item] = log.read()[1]["items"]
+    assert (item["ts"], item["actor"], item["note"]) == (5, "ak", "why")
+    assert (item["action"], item["target"]) == ("server.block", "a2.example")
+    said = [r.getMessage() for r in caplog.records if "server.block" in r.getMessage()]
+    assert said == ["admin ak: server.block a2.example"]
+
+
 def test_the_log_needs_a_session(log: Log) -> None:
     log.record("account.suspend", "@a:hs1.usir.test")
     assert log.read(cookie=None) == (401, {"errcode": "USIR_ADMIN_SESSION_REQUIRED"})
     assert log.read(cookie="made-up") == (401, {"errcode": "USIR_ADMIN_SESSION_INVALID"})
+
+
+def names_in(code: str) -> Iterator[str]:
+    """What the code calls an action: in the calls of ``record``, and first in an ``Entry``."""
+    for node in ast.walk(ast.parse(code)):
+        parts: list[ast.expr] = []
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+            parts = node.args if node.func.attr in ("record", "_record") else []
+        elif isinstance(node, ast.Tuple) and len(node.elts) == 3:
+            parts = node.elts[:1]
+        for part in parts:
+            for leaf in ast.walk(part):
+                if isinstance(leaf, ast.Constant) and ACTION_RE.fullmatch(str(leaf.value)):
+                    yield str(leaf.value)
 
 
 def test_the_contract_names_every_action_of_governance() -> None:
@@ -199,11 +261,9 @@ def test_the_contract_names_every_action_of_governance() -> None:
     clients take them from, and the contract names no other. Those of ``auth`` come through
     a hook and are WP1's."""
     recorded: set[str] = set()
-    for part, record in (("governance", r"_log\.record"), ("auth", r"self\._record")):
+    for part in ("governance", "auth"):
         for path in (MODULE / part).glob("*.py"):
-            calls = re.findall(record + r"\((.*?)\)\n", path.read_text("utf-8"), re.DOTALL)
-            for call in calls:
-                recorded.update(re.findall(r'"([a-z]+\.[a-z_]+)"', call))
+            recorded.update(names_in(path.read_text("utf-8")))
     assert len(recorded) >= 25 and {"server.block", "community.note", "config.set"} <= recorded
     schema = yaml.safe_load(CONTRACT.read_text("utf-8"))["components"]["schemas"]["Action"]
     assert recorded == set(schema["properties"]["action"]["examples"])

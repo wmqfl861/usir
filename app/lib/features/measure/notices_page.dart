@@ -254,6 +254,14 @@ class _NoticesPageState extends State<NoticesPage> {
         helper: texts.measurePhoneSettingsHelper,
         enabled: !_working.running,
       ),
+      if (push.ways.value.maker != null)
+        UsirButton(
+          key: const Key('measure.makersSettings'),
+          label: texts.measurePhoneSettingsOpen,
+          rank: ButtonRank.plain,
+          expand: false,
+          onPressed: push.openMakersSettings,
+        ),
       InviteCodeField(controller: _inviteCode, enabled: !_working.running),
       ..._error(),
       UsirButton(

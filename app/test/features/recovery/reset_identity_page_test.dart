@@ -220,6 +220,15 @@ void main() {
     }
   });
 
+  testWidgets('a suspended account can do it, too', (tester) async {
+    final phone = _phone()..suspend(MockPhone.suspension());
+    await _start(tester, phone);
+    await resetWithPassword(tester);
+    await _giveCode(tester);
+    _expectNew(phone, RecoveryState.password);
+    expect(_done, findsOneWidget);
+  });
+
   group('for a key identity', () {
     testWidgets('it is done once the user says so', (tester) async {
       final phone = _phone(isKeyIdentity: true);
@@ -274,6 +283,18 @@ void main() {
       await tapOn(tester, key('alert.replaceKey'));
       expect(find.byType(ReplaceKeyPage), findsOneWidget);
       expect(find.byType(ResetIdentityPage), findsNothing);
+    });
+
+    testWidgets('it waits for the end of a suspension', (tester) async {
+      final phone = _phone(isKeyIdentity: true)
+        ..suspend(MockPhone.suspension());
+      await _start(tester, phone);
+      expect(find.text('重新设置加密'), findsOneWidget);
+      expect(find.textContaining('账号暂停的时候，服务器不让改'), findsOneWidget);
+      expect(key('reset.go'), findsNothing);
+      phone.suspend(null);
+      await settle(tester);
+      expect(key('reset.go'), findsOneWidget);
     });
 
     testWidgets('it takes another key once the key was replaced', (

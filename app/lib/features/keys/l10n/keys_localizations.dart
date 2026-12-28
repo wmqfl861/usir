@@ -426,16 +426,22 @@ abstract class KeysLocalizations {
   /// **'这个账号换过密钥，这份备份已经作废，要用换密钥时做的新备份。要是你没有换过，那就是别人换的：账号已经被人接管，谁也收不回来。'**
   String get keysErrorSuperseded;
 
+  /// Error when the 12 words are those of a new key of an account, and its server has nothing that shows whose key it is.
+  ///
+  /// In zh, this message translates to:
+  /// **'这 12 个词没有错。它们的账号换过密钥，{server} 上却没有更换的记录，这台手机核对不了是哪个账号，所以没有登录。请用换密钥以后存的密钥文件或者备份文件登录。'**
+  String keysErrorHistoryMissing(String server);
+
   /// Error when the clock of the phone is wrong.
   ///
   /// In zh, this message translates to:
   /// **'手机的时间差得太多，服务器不接受。请在系统设置里打开自动设置时间，然后再试一次。'**
   String get keysErrorClock;
 
-  /// Error when the account of the key was deleted.
+  /// Error when the account of the key was deleted, or closed by the operator: the server does not say which.
   ///
   /// In zh, this message translates to:
-  /// **'这个账号已经注销。它的密钥以后也不能再注册。'**
+  /// **'这个账号已经注销，或者被服务器的运营者停用了。它的密钥以后也不能再注册。'**
   String get keysErrorDeleted;
 
   /// Error when the server takes no new accounts with a key.
@@ -870,6 +876,12 @@ abstract class KeysLocalizations {
   /// **'没有换，还是原来的密钥'**
   String get keysReplaceDropped;
 
+  /// Error: the phone has lost the new key before the server heard of it. {drop} is the button that drops it, keysReplaceDrop
+  ///
+  /// In zh, this message translates to:
+  /// **'这台手机上，新的那把密钥坏了，用不了。点“{drop}”，再重新生成一把。'**
+  String keysReplaceLost(String drop);
+
   /// Heading: the backup of the new key is good, and now it can go in place
   ///
   /// In zh, this message translates to:
@@ -888,10 +900,10 @@ abstract class KeysLocalizations {
   /// **'原来的备份再留一会儿'**
   String get keysReplaceKeepOld;
 
-  /// Before the user puts the new key in place
+  /// Below keysReplaceKeepOld: the old backup may still be the one that logs in until the new key is in place
   ///
   /// In zh, this message translates to:
-  /// **'换到一半的时候，说不准哪一份能登录。等这里说换好了，再把原来的销毁。'**
+  /// **'换完以前，说不准哪一份能登录。等手机说换好了，再把原来的销毁。'**
   String get keysReplaceKeepOldText;
 
   /// Button: puts the new key in place, for good
@@ -906,10 +918,10 @@ abstract class KeysLocalizations {
   /// **'正在换密钥'**
   String get keysReplacing;
 
-  /// Below keysReplacing
+  /// On the page that shows how far replacing the key has come: the user may leave it, because the phone goes on by itself and says so when it is done; what waits until then
   ///
   /// In zh, this message translates to:
-  /// **'可能要几分钟。请连着网，不要关掉 App。换完以前，这台手机发不了加密的消息。'**
+  /// **'可能要几分钟，请连着网。可以离开这一页，手机会自己接着换，换好了告诉你。换完以前，加密的消息先等着，新的和原来的备份都要留着。'**
   String get keysReplacingText;
 
   /// What goes on: the server is told about the new key
@@ -930,28 +942,16 @@ abstract class KeysLocalizations {
   /// **'正在把以前的消息转到新的密钥下'**
   String get keysReplacingMessages;
 
-  /// Button: stops replacing the key for now
+  /// Error: the phone has lost the new key, which the server may have by now. Which of the two backups logs in says whether it has
   ///
   /// In zh, this message translates to:
-  /// **'先停下'**
-  String get keysReplacePause;
+  /// **'这台手机上，新的那把密钥坏了，没法接着换。请退出登录，再用新的备份登录。登录不了的话，用原来的那一份。'**
+  String get keysReplacingLost;
 
-  /// Heading: replacing the key has stopped half way
+  /// Button that leads to the page that shows how far replacing the key has come
   ///
   /// In zh, this message translates to:
-  /// **'密钥换到一半'**
-  String get keysReplaceHalf;
-
-  /// Below keysReplaceHalf
-  ///
-  /// In zh, this message translates to:
-  /// **'服务器可能已经收到了，所以不能撤回，只能接着换完。换完以前，这台手机发不了加密的消息；新的和原来的备份都要留着。'**
-  String get keysReplaceHalfText;
-
-  /// Button: goes on replacing the key
-  ///
-  /// In zh, this message translates to:
-  /// **'接着换'**
+  /// **'看看换到哪里了'**
   String get keysReplaceGoOn;
 
   /// Heading: the new key is in place
@@ -1050,10 +1050,10 @@ abstract class KeysLocalizations {
   /// **'还没换上'**
   String get keysReplaceRowWaiting;
 
-  /// Beside keysReplace: it has stopped half way
+  /// Value of the row that leads to replacing the key: the phone is putting the new one in place
   ///
   /// In zh, this message translates to:
-  /// **'换到一半'**
+  /// **'正在换'**
   String get keysReplaceRowHalf;
 
   /// After keysBackupEarlier, keysBackupOtherWords or keysBackupOtherFile, on a phone that can read its key.

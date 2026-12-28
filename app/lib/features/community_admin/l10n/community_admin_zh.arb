@@ -93,7 +93,7 @@
   "@adminReason": {
     "description": "Label of the field for why the user turns down or takes out somebody."
   },
-  "adminReasonSeen": "对方看得到。理由不加密，经手的服务器也看得到。",
+  "adminReasonSeen": "对方看得到。理由不加密，社群里别的人和经手的服务器也可能看到。",
   "@adminReasonSeen": {
     "description": "Below the field adminReason."
   },
@@ -711,7 +711,7 @@
   "@adminQuestionNone": {
     "description": "On the row adminQuestion while there is no question."
   },
-  "adminQuestionText": "申请加入的人会看到这个问题，回答随申请一起送来，审核的时候看得到。问题和回答都不加密。",
+  "adminQuestionText": "申请加入的人会看到这个问题，回答随申请一起送来，审核的时候看得到。问题和回答都不加密，社群里别的人也可能看到。申请处理完或者撤回以后，回答就删掉。",
   "@adminQuestionText": {
     "description": "On the page adminQuestion."
   },
@@ -1099,9 +1099,61 @@
   "@adminDissolveText": {
     "description": "Below adminDissolveOver."
   },
+  "adminDissolveAppeal": "想申诉的话，先不要自己解散：解散以后，申诉成功也恢复不了。",
+  "@adminDissolveAppeal": {
+    "description": "On the page adminDissolve, while the operator of the server is closing the community. Below the title communitiesClosing."
+  },
   "adminDissolveKnow": "我知道解散以后不能恢复",
   "@adminDissolveKnow": {
     "description": "Next to a tick on the page adminDissolve, without which the button does nothing."
+  },
+  "adminClosingTitle": "为什么被关闭",
+  "@adminClosingTitle": {
+    "description": "Title of the page for the owner of a community that the operator of its server is closing. The name of the community stands below it."
+  },
+  "adminClosingSince": "开始关闭的时间",
+  "@adminClosingSince": {
+    "description": "Row: when the operator began to close the community."
+  },
+  "adminClosingAppeal": "可以申诉",
+  "@adminClosingAppeal": {
+    "description": "Title of the note about appealing against the closing of a community."
+  },
+  "adminClosingAppealOfficial": "请在 {until} 以前写信来申诉，过了就解散，不能恢复。申诉成立的，社群恢复原样。地址和要写的内容都在官网上。",
+  "@adminClosingAppealOfficial": {
+    "description": "How the owner of a community on the official server appeals, and until when: a date and a time.",
+    "placeholders": {
+      "until": {
+        "type": "String",
+        "example": "2026-12-31 18:00"
+      }
+    }
+  },
+  "adminClosingAppealOwn": "这台服务器不是我们运营的，请在 {until} 以前直接找它的运营者，过了就解散，不能恢复。申诉成立的，社群恢复原样。",
+  "@adminClosingAppealOwn": {
+    "description": "How the owner of a community on a self-hosted server appeals, and until when: a date and a time.",
+    "placeholders": {
+      "until": {
+        "type": "String",
+        "example": "2026-12-31 18:00"
+      }
+    }
+  },
+  "adminClosingAppealKeep": "在那以前不要自己解散社群：解散以后，申诉成功也恢复不了。",
+  "@adminClosingAppealKeep": {
+    "description": "After adminClosingAppealOfficial and adminClosingAppealOwn: what not to do while the owner can still appeal."
+  },
+  "adminAppealHow": "看理由和申诉的办法",
+  "@adminAppealHow": {
+    "description": "Button, where a community is being closed or was taken off the directory: opens the page about reasons and appeals on the website."
+  },
+  "adminClosingOver": "不再关闭了",
+  "@adminClosingOver": {
+    "description": "On the page adminClosingTitle, once the operator has called it off."
+  },
+  "adminClosingOverText": "服务器的运营者撤销了关闭，社群照常能用。",
+  "@adminClosingOverText": {
+    "description": "Below adminClosingOver."
   },
   "adminUnconfirmed": "改动已经发给社群所在的服务器，它还没有确认，所以现在还没有生效。确认以后这里会自己更新，不用等在这一页。",
   "@adminUnconfirmed": {

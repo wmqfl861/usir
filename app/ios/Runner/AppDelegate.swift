@@ -31,6 +31,7 @@ import UserNotifications
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
     let registrar = engineBridge.applicationRegistrar
     let messenger = registrar.messenger()
+    CoreChannel.register(with: messenger)
     PhoneChannel.register(with: messenger)
     SystemChannel.register(with: messenger)
     LinksChannel.shared.register(with: messenger)

@@ -30,6 +30,11 @@ abstract interface class FileHost {
   /// Names it among all conversations.
   String get conversationId;
 
+  /// Whether it is in an archive ([NoSendReason.archive]). What the archive
+  /// does not have may still be elsewhere, such as on the phone that it comes
+  /// from.
+  bool get inArchive;
+
   /// What to tell the user about an error.
   String describe(BuildContext context, UsirError error);
 
@@ -80,6 +85,10 @@ abstract interface class ConversationHost implements FileHost {
 
   /// Shows what the user can do with [message].
   void openMenu(MessageView message);
+
+  /// Says why the operator of a server deleted a message of the user; `null`
+  /// where nobody knows.
+  ValueChanged<MessageView>? get onWhyDeleted;
 
   /// Shows an image as large as the screen.
   void openImage(MessageView message);

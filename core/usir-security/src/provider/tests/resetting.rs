@@ -6,9 +6,8 @@
 //! wherever it was interrupted.
 
 use futures::poll;
-use usir_testkit::identity::conformance::{declared, valid};
-use usir_types::MatrixGateway as _;
-use usir_types::crypto::ReauthCredential;
+use usir_testkit::identity::conformance::declared;
+use usir_types::crypto::{ReauthCredential, RecoveryOutcome};
 use usir_types::identity::{ChainComparison, IdentityVerdict, MasterKeyBinding};
 
 use super::recovering::{
@@ -23,25 +22,25 @@ use crate::backup::codes::PASSWORD_WEAK;
 const NEXT: &str = "what Alice takes after that";
 
 /// A phone of an account with everything, and what there is before a reset.
-struct Before<'a> {
-    phone: Real<'a>,
+pub(super) struct Before<'a> {
+    pub(super) phone: Real<'a>,
     /// What this phone has written, all in one room.
-    messages: Vec<Message>,
-    master_key: MasterKey,
+    pub(super) messages: Vec<Message>,
+    pub(super) master_key: MasterKey,
     /// The version of the key backup.
-    backup: String,
+    pub(super) backup: String,
     /// The ID of the record key.
-    record_key: Json,
+    pub(super) record_key: Json,
 }
 
 /// The version of the key backup of `phone`.
-fn backup(setup: &Setup<'_, RealIdentityHarness>, phone: &Real<'_>) -> String {
+pub(super) fn backup(setup: &Setup<'_, RealIdentityHarness>, phone: &Real<'_>) -> String {
     let backup = setup.server.key_backup(&phone.user_id(), None);
     backup.expect("a key backup").version
 }
 
 /// The phone of a key identity, or of a regular account with a password.
-async fn with_everything<'a>(setup: &Setup<'a, RealIdentityHarness>, is_key: bool, seed: u64) -> Before<'a> {
+pub(super) async fn with_everything<'a>(setup: &Setup<'a, RealIdentityHarness>, is_key: bool, seed: u64) -> Before<'a> {
     let phone = if is_key {
         let phone = registered(setup, seed).await;
         phone.client.sync_once(Duration::ZERO).await.unwrap();
@@ -118,9 +117,20 @@ async fn breaks_after(harness: &RealIdentityHarness, phone: &Real<'_>, verified:
 
 /// `phone` after the app was closed and started again. What its client had
 /// only in memory is gone.
-async fn opened_again<'a>(setup: &Setup<'a, RealIdentityHarness>, phone: &Real<'_>) -> Real<'a> {
+pub(super) async fn opened_again<'a>(setup: &Setup<'a, RealIdentityHarness>, phone: &Real<'_>) -> Real<'a> {
     let client = setup.server.client();
     client.restore_session(phone.client.session().unwrap()).await.unwrap();
+    client.sync_once(Duration::ZERO).await.unwrap();
+    on_the_same_phone(setup, phone, client)
+}
+
+/// `phone` after the server has logged it out, and the user has logged in on it
+/// again: it is a new device with all that the app had stored there.
+pub(super) async fn logged_in_again<'a>(setup: &Setup<'a, RealIdentityHarness>, phone: &Real<'_>) -> Real<'a> {
+    let client = setup
+        .server
+        .logged_in_client(phone.user_id().localpart().unwrap())
+        .await;
     client.sync_once(Duration::ZERO).await.unwrap();
     on_the_same_phone(setup, phone, client)
 }
@@ -146,7 +156,7 @@ fn on_the_same_phone<'a>(
 }
 
 /// Whether the account has another identity than `before`.
-fn is_another(setup: &Setup<'_, RealIdentityHarness>, before: &Before<'_>) -> bool {
+pub(super) fn is_another(setup: &Setup<'_, RealIdentityHarness>, before: &Before<'_>) -> bool {
     let shown = setup.server.shown_identity(&before.phone.user_id());
     setup.harness.network.master_key(&shown.expect("an identity")) != before.master_key
 }
@@ -182,7 +192,7 @@ async fn has_started_over(setup: &Setup<'_, RealIdentityHarness>, phone: &Real<'
 }
 
 /// Nothing has changed since `before`.
-async fn is_as_before(setup: &Setup<'_, RealIdentityHarness>, before: &Before<'_>, what: &str) {
+pub(super) async fn is_as_before(setup: &Setup<'_, RealIdentityHarness>, before: &Before<'_>, what: &str) {
     assert!(!is_another(setup, before), "{what}");
     let phone = &before.phone;
     assert_eq!(phone.identity.set_up().await.expect(what), SetUp::Ready, "{what}");
@@ -803,6 +813,60 @@ fn the_keys_of_messages_go_along() {
             }
         }
         panic!("the key backup was not asked");
+    });
+}
+
+/// Making a key from a password is slow by design, and the user waits for
+/// it: it happens once to look whether the new password opens the old
+/// identity, and once for the new one.
+#[test]
+fn the_new_password_is_seldom_made_into_a_key() {
+    let harness = RealIdentityHarness::new();
+    let setup = Setup::new(&harness);
+    block_on(async {
+        let before = with_everything(&setup, false, 1735).await;
+        let derived = setup.server.derivations();
+        let verified = verified(&setup, &before.phone, given(false)).await.unwrap();
+        assert_eq!(setup.server.derivations() - derived, 1);
+        let finishing = before
+            .phone
+            .identity
+            .finish_reset(&verified.pending, &verified.credential);
+        finishing.await.unwrap();
+        assert_eq!(setup.server.derivations() - derived, 2);
+        has_started_over(&setup, &before.phone, &before, "with the key").await;
+    });
+}
+
+/// Another app of the user may remove the key that this phone has just made.
+/// The password opens the one that comes in its place, too.
+#[test]
+fn the_password_opens_a_key_that_is_made_in_the_end() {
+    let harness = RealIdentityHarness::new();
+    let setup = Setup::new(&harness);
+    block_on(async {
+        let before = with_everything(&setup, false, 1736).await;
+        let phone = &before.phone;
+        let verified = verified(&setup, phone, given(false)).await.unwrap();
+        // Who gets the new record key is what it asks before the last step.
+        harness.network.slow_down("devices");
+        let removing = async {
+            harness.network.slow_request().await;
+            let made = phone.client.default_recovery_key_id().await.unwrap().unwrap();
+            let description = format!("m.secret_storage.key.{made}");
+            let removed = setup
+                .server
+                .set_account_data(&phone.user_id(), &description, Some(json!({})));
+            removed.unwrap();
+            made
+        };
+        let finishing = phone.identity.finish_reset(&verified.pending, &verified.credential);
+        let (finished, made) = join(finishing, removing).await;
+        finished.unwrap();
+        assert_ne!(phone.client.default_recovery_key_id().await.unwrap(), Some(made));
+        let new = new_phone(&setup, phone, 1737).await;
+        let recovered = new.client.recover(&typed(NEXT, &new)).await.unwrap();
+        assert_eq!(recovered, RecoveryOutcome::Complete);
     });
 }
 

@@ -15,8 +15,9 @@ that tells who had a chat with whom, from when until when. So the whole room goe
 - A phone that was off learns from it how the chat ended. One that was off for longer finds
   the room gone, and takes that for the end (``GET /joined_rooms``).
 
-The rooms of communities stay (``copies``). So does what became of an application to one, or
-of an invitation there: a phone learns from nothing else that it was refused.
+The rooms of communities stay (``copies``). So does what became of an application to one, but
+for the answer in it (``community.knocks``), or of an invitation there: a phone learns from
+nothing else that it was refused.
 
 Not part of the module API: pinned together with Synapse (requirements-dev.txt).
 """

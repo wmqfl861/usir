@@ -43,12 +43,15 @@ class FakePhone implements Phone {
   }
 }
 
-/// Ways to hear of messages for the tests to change: a phone with Google's
-/// services, where the user has chosen nothing.
+/// Ways to hear of messages for the tests to change: a phone of Xiaomi with
+/// Google's services, where the user has chosen nothing.
 class FakePush implements PhonePush {
   @override
   final ValueNotifier<NoticeWays> ways = ValueNotifier(
-    const NoticeWays(possible: [NoticeWay.google, NoticeWay.ownConnection]),
+    const NoticeWays(
+      possible: [NoticeWay.google, NoticeWay.ownConnection],
+      maker: PhoneMaker.xiaomi,
+    ),
   );
 
   @override
@@ -57,9 +60,15 @@ class FakePush implements PhonePush {
   /// Whether the phone was to ask the user.
   bool askedToWorkAsleep = false;
 
+  /// How many times the page of the phone's maker was opened.
+  int makersSettingsOpened = 0;
+
   @override
-  Future<void> choose(NoticeWay? way) async =>
-      ways.value = NoticeWays(possible: ways.value.possible, chosen: way);
+  Future<void> choose(NoticeWay? way) async => ways.value = NoticeWays(
+    possible: ways.value.possible,
+    chosen: way,
+    maker: ways.value.maker,
+  );
 
   @override
   Future<void> askToWorkAsleep() async => askedToWorkAsleep = true;
@@ -68,7 +77,7 @@ class FakePush implements PhonePush {
   Future<void> openSettings() async {}
 
   @override
-  Future<void> openMakersSettings() async {}
+  Future<void> openMakersSettings() async => makersSettingsOpened++;
 
   @override
   Stream<String> get tapped => const Stream.empty();

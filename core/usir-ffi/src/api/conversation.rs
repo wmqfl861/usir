@@ -43,6 +43,22 @@
 //! it came in: a batch then has a `Remove` and an `Insert` with the same ID,
 //! and the app moves the message.
 //!
+//! A file is stored first, encrypted, with images cleaned and made smaller, so
+//! [`Conversation::send`] takes a moment longer for a large one. In a channel
+//! it then goes to the server before the message does, and what the user
+//! writes meanwhile does not wait for that. Only pictures and voice messages
+//! arrive in the order in which they were sent.
+//!
+//! # Messages that the operator of a server deletes
+//!
+//! The operator of a community's server can delete a message of a channel that
+//! somebody reported. One that is not encrypted shows as
+//! [`RecalledBy::Operator`] from then on, on every phone. One that is stays on
+//! the phones that have it, with [`MessageView::deleted_by_operator`]: if the
+//! word of a server were enough, that server could make any encrypted message
+//! disappear. Whoever wrote the message can ask why, in either case
+//! ([`Conversation::deletion`]).
+//!
 //! # Attachments
 //!
 //! The phone keeps attachments encrypted, so there is no path to open them
@@ -63,6 +79,9 @@
 //!   something in a conversation of a backup file;
 //! - `USIR_CLIENT_NO_SESSION`: for the same while the account can only be
 //!   read (`SessionPhase::ReadOnly`);
+//! - `M_USER_SUSPENDED`: the operator of the server suspended the account
+//!   (`SessionReason::AccountSuspended`), whose login goes on: only for what
+//!   would say something to others;
 //! - `M_FORBIDDEN`: the account may not do this in the channel (any more);
 //! - `USIR_CHAT_WRONG_STATE`, `USIR_CHAT_PEER_BLOCKED`: the private chat is
 //!   not one to send in ([`NoSendReason::ChatNotActive`],
@@ -73,11 +92,25 @@
 //! What goes wrong with a message that was stored is in its
 //! [`SendState::Failed`], and with an attachment in its
 //! [`AttachmentState::Failed`]; there the server's codes pass through, such
-//! as `USIR_MEDIA_TOO_LARGE` and `USIR_MEDIA_QUOTA_EXCEEDED`.
+//! as `USIR_MEDIA_TOO_LARGE` and `USIR_MEDIA_QUOTA_EXCEEDED`. In the first
+//! `USIR_CLIENT_NOT_FOUND` means that the message has a file that is not on
+//! this phone: it came with a backup without files. Two of them are about
+//! channels only:
+//!
+//! - `USIR_MEDIA_CLAIM_EXPIRED`: the file was on the server, but the message
+//!   could not go for days, and the server does not keep the one without the
+//!   other. [`MessageAction::SendNow`] uploads it again;
+//! - `USIR_CHANNEL_MAY_BE_SENT`: the server's answer to an earlier attempt got
+//!   lost, and since then the user has logged in again or most of a day has
+//!   gone by. The message may be in the channel, so the phone does not send
+//!   it again by itself: that is for the user to decide
+//!   ([`MessageAction::SendNow`]), and then it may be there twice. It shows as
+//!   sent when the server does bring it.
 //!
 //! The functions with a stream never fail. Their streams end when the core
 //! library closes, unless their documentation says otherwise.
 
+use std::fmt;
 use std::sync::Arc;
 
 use flutter_rust_bridge::frb;
@@ -85,7 +118,9 @@ use usir_types::UsirError;
 
 use crate::api::chats::{ChatAlert, MessagePath, PreviewKind};
 use crate::api::community::{CommunityRole, SinceJoinedReason};
+use crate::api::reports::ReportReason;
 use crate::api::task::TaskProgress;
+use crate::conversation::files::Files;
 use crate::conversation::window::Window;
 use crate::conversation::{self, Backend};
 use crate::core::Core;
@@ -157,7 +192,9 @@ pub enum NoSendReason {
     /// `ChannelView::access`).
     NotInChannel,
     /// The account can only be read on this phone
-    /// (`SessionPhase::ReadOnly`).
+    /// (`SessionPhase::ReadOnly`). While the operator of the server has
+    /// suspended it (`SessionReason::AccountSuspended`), the user can still
+    /// take back what they said.
     AccountReadOnly,
     /// The conversation is from a backup file.
     Archive,
@@ -365,12 +402,18 @@ pub enum TimelineNote {
     /// line went to the new one. So did what was still waiting then, although
     /// it stands above the line, where the time it was written puts it.
     PeerConfirmed,
-    /// Somebody joined the community, left it, or was taken out of it. In
-    /// which channel it shows is up to the core library: in one at most.
+    /// Some came into the community or went out of it, one right after the
+    /// other. The core library gives only what the operator of the
+    /// community's server did there: in a large community a line for
+    /// everybody who comes or goes would bury the messages. It shows in one
+    /// channel at most, the first chat that the account is in.
     Member {
-        /// The nickname in the community, if this phone knows it.
+        /// The nickname in the community of one of them, if this phone knows
+        /// one.
         name: Option<String>,
-        /// What happened.
+        /// How many there are besides that one. It grows while this goes on.
+        others: u32,
+        /// What happened to all of them.
         change: MemberChange,
         /// Neither the owner nor an admin nor the member is on record for
         /// it: the app adds that the operator of the community's server did
@@ -383,12 +426,15 @@ pub enum TimelineNote {
         name: String,
     },
     /// From here on the messages of the channel are end-to-end encrypted.
+    /// Before that they were not.
     Encrypted,
 }
 
 /// What happened to the membership of somebody.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MemberChange {
+    /// Was invited. The keys of the messages go to them from then on.
+    Invited,
     /// Joined.
     Joined,
     /// Left.
@@ -400,6 +446,7 @@ pub enum MemberChange {
 }
 
 /// One message as the app shows it.
+#[frb]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MessageView {
     /// Opaque; constant from the moment [`Conversation::send`] gives it.
@@ -422,6 +469,11 @@ pub struct MessageView {
     /// Why it is less certain who wrote it; `None` when this phone checked
     /// that.
     pub unproven: Option<UnprovenReason>,
+    /// The operator of the community's server deleted it there, and this
+    /// phone still has it, because it is encrypted; see "Messages that the
+    /// operator of a server deletes" above. The app says so with the message.
+    #[frb(default = false)]
+    pub deleted_by_operator: bool,
     /// How far a message of this account is; `None` for those of others, and
     /// in an archive ([`NoSendReason::Archive`]), which does not know what
     /// became of it. One that was taken back waits for nothing any more: it
@@ -450,8 +502,9 @@ pub enum UnprovenReason {
     /// backup after a change of phones. So this phone cannot check who wrote
     /// the message. All of the history from before this phone was there is
     /// like that, and the app says so once, where the messages after it
-    /// begin, not at every one. Only in the channels of encrypted
-    /// communities.
+    /// begin, not at every one. In a private chat, too, where a few of them
+    /// can stand between messages that this phone could check, because the
+    /// phone that wrote those sent them once more.
     HandedOver,
 }
 
@@ -620,8 +673,30 @@ pub enum RecalledBy {
     Sender,
     /// The owner or an admin of the community.
     Admin,
-    /// The operator of a server, for example after a report.
+    /// The operator of the community's server, after a report; see "Messages
+    /// that the operator of a server deletes" above.
     Operator,
+}
+
+/// What the operator of a server tells whoever wrote a message that they
+/// deleted ([`Conversation::deletion`]).
+#[derive(Clone, PartialEq, Eq)]
+pub struct MessageDeletion {
+    /// When they deleted it, milliseconds since the Unix epoch.
+    pub at_ms: i64,
+    /// Which rule the message broke, as the operator says; `None` when they
+    /// named none.
+    pub reason: Option<ReportReason>,
+    /// What the operator wrote to the user; `None` when they wrote nothing.
+    /// To be shown like `AccountSuspension::message`.
+    pub message: Option<String>,
+}
+
+// By hand, so that no log shows the message.
+impl fmt::Debug for MessageDeletion {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("MessageDeletion").finish_non_exhaustive()
+    }
 }
 
 /// Why this phone cannot read a message.
@@ -678,7 +753,8 @@ pub enum SendState {
     /// ([`MessageAction::SendNow`]) if that can help at all. In a channel it
     /// does not go again before that; in a private chat it also goes by
     /// itself once the peer is not blocked any more, and what a server
-    /// refused is tried again every hour.
+    /// refused is tried again every hour. What waits while the account is
+    /// suspended (`M_USER_SUSPENDED`) goes by itself after that, in either.
     Failed {
         /// Why.
         error: UsirError,
@@ -747,8 +823,9 @@ pub enum AttachmentState {
         error: UsirError,
     },
     /// Neither on this phone nor anywhere it could come from: the server
-    /// deleted it, it went from phone to phone and the user removed it here,
-    /// or the message is in an archive ([`NoSendReason::Archive`]).
+    /// deleted it, as it does with [`MessageView::deleted_by_operator`], it
+    /// went from phone to phone and the user removed it here, or the message is
+    /// in an archive ([`NoSendReason::Archive`]) that does not have it.
     Gone,
 }
 
@@ -786,8 +863,10 @@ pub enum NewContent {
         /// read any other kind, nor take out where the picture was taken, so
         /// the app turns such a one, HEIC for example, into a JPEG first.
         path: String,
-        /// Send the original instead of a smaller version. Where the picture
-        /// was taken and with what is taken out either way.
+        /// Send the original instead of a smaller version. One that moves and
+        /// one that would hardly get smaller stay as they are without this,
+        /// too. Where the picture was taken and with what is taken out either
+        /// way.
         original: bool,
         /// The name that the other side sees, as in [`NewContent::File`]:
         /// for a picture that people look for by its name, such as one among
@@ -840,7 +919,8 @@ pub struct FileRoute {
     /// the peer's phone. `None` in a channel, whose files all go through the
     /// server.
     pub path: Option<MessagePath>,
-    /// The largest file that this way takes, in bytes; `None` for no limit.
+    /// The largest file that this way takes, in bytes; `None` for no limit,
+    /// and while the phone has not heard of one.
     pub max_bytes: Option<u64>,
 }
 
@@ -857,10 +937,12 @@ pub struct Draft {
 
 /// See the module documentation.
 ///
-/// The app disposes of it when it leaves the conversation. As long as the
-/// object of a private chat exists, the core library takes the chat to be on
-/// the screen: it keeps looking for the peer's phone and holds the direct
-/// connection, so the object must not wait for the garbage collector.
+/// The core library takes the conversation to be on the screen until the app
+/// calls [`Self::close`]: no notification tells of a message there, and in a
+/// private chat it keeps looking for the peer's phone and holds the direct
+/// connection. So the app closes it when it leaves the conversation, and then
+/// disposes of it. That alone is not enough: the object lives on for as long
+/// as one of its calls runs, such as one that waits for an image.
 #[frb(opaque)]
 pub struct Conversation {
     core: Arc<Core>,
@@ -872,8 +954,20 @@ impl Conversation {
         Self { core, backend }
     }
 
-    fn not_yet(&self) -> UsirError {
-        UsirError::unsupported("this is not implemented yet")
+    fn files(&self) -> Files<'_> {
+        Files {
+            core: &self.core,
+            conversation: self.backend.conversation(),
+            backup: self.backend.backup(),
+        }
+    }
+
+    /// The page that shows it closes; see above. What the app has begun goes
+    /// on: a call that still runs, a file that is coming or a message that is
+    /// on its way.
+    #[frb(sync)]
+    pub fn close(&self) {
+        self.backend.close();
     }
 
     /// What the app shows besides the messages: the current state first,
@@ -891,18 +985,21 @@ impl Conversation {
     }
 
     /// The user has seen this message and everything before it. Nobody else
-    /// learns that.
+    /// learns that. A private chat takes it in as well when the account can
+    /// only be read.
     pub async fn mark_read(&self, message_id: String) -> Result<(), UsirError> {
         self.backend.mark_read(message_id).await
     }
 
     /// Sends a message and gives its ID; see "Sending" above. When the window
     /// does not reach the latest message, the app opens one that does. Fails,
-    /// with nothing stored or sent, with `USIR_CLIENT_INVALID_INPUT` for
-    /// anything that is not as [`NewContent`] says and for a file that cannot
-    /// be read, and with one of the codes above while
-    /// [`ConversationState::no_send`] has a reason other than
-    /// [`NoSendReason::ChatAlert`].
+    /// with nothing stored or sent,
+    ///
+    /// - with `USIR_CLIENT_INVALID_INPUT` for anything that is not as
+    ///   [`NewContent`] says, such as an image of another kind;
+    /// - with `USIR_FILE_EMPTY` for a file with nothing in it;
+    /// - with one of the codes above while [`ConversationState::no_send`] has a
+    ///   reason other than [`NoSendReason::ChatAlert`].
     pub async fn send(&self, message: NewMessage) -> Result<String, UsirError> {
         self.backend.send(message).await
     }
@@ -930,10 +1027,27 @@ impl Conversation {
         self.backend.delete(message_id).await
     }
 
+    /// Why the operator of the community's server deleted a message of this
+    /// account; see "Messages that the operator of a server deletes" above.
+    /// The app asks when the user wants to know, also while the operator has
+    /// suspended their account; nothing is pushed.
+    ///
+    /// `None` when the user's own server has nothing to say. Only the server
+    /// of the community knows why, and it tells only its own accounts, so the
+    /// app names that server then (`CommunityView::server_name`), whose
+    /// operator can be asked. `None`, too, for a message that no operator
+    /// deleted and for those of others.
+    pub async fn deletion(&self, message_id: String) -> Result<Option<MessageDeletion>, UsirError> {
+        self.backend.deletion(message_id).await
+    }
+
     /// Sends the content of a message as a new one, without the quote and
     /// without a word about where it is from. Returns once the target has
     /// stored it; an attachment that is not on this phone comes here first,
-    /// which can take a while. Fails as [`Self::send`] does in the target.
+    /// which can take a while. A picture does not tell where it was taken,
+    /// whoever has sent it, and also when it came as a file; one that the core
+    /// library cannot read goes as it is. Fails as [`Self::send`] does in the
+    /// target.
     pub async fn forward(&self, message_id: String, to: ForwardTarget) -> Result<(), UsirError> {
         conversation::forward(&self.core, &*self.backend, &message_id, to).await
     }
@@ -950,7 +1064,8 @@ impl Conversation {
     }
 
     /// Turns the notifications off or on: of the private chat, or of the
-    /// whole community that the channel is in.
+    /// whole community that the channel is in. That counts at once, also
+    /// without a network: the server gets it as soon as it can be reached.
     pub async fn set_muted(&self, muted: bool) -> Result<(), UsirError> {
         self.backend.set_muted(muted).await
     }
@@ -961,14 +1076,15 @@ impl Conversation {
         self.backend.set_mention_alerts(enabled).await
     }
 
-    /// A small version of an image for the list, at most 800 pixels a side
-    /// and upright, as the bytes of a JPEG, PNG or WebP file. Comes from the
-    /// server or the peer's phone when it is not here yet, whatever
-    /// [`AttachmentInfo::state`] says about the image itself; fails when it
-    /// cannot come now.
+    /// A small version of an image for the list, upright, as the bytes of a
+    /// JPEG, PNG or WebP file: at most 800 pixels a side, and of a long one
+    /// such as a screenshot of a whole page at most 288 by 4,096. Comes from
+    /// the server or the peer's phone when it is not here yet, whatever
+    /// [`AttachmentInfo::state`] says about the image itself. While nobody
+    /// can be reached this waits; it fails when the image does not come even
+    /// so.
     pub async fn thumbnail(&self, message_id: String) -> Result<Vec<u8>, UsirError> {
-        let _ = message_id;
-        Err(self.not_yet())
+        self.files().thumbnail(message_id).await
     }
 
     /// The bytes of an image or a voice message that is on this phone. One
@@ -978,31 +1094,28 @@ impl Conversation {
     /// is [`AttachmentState::Local`]. Fails with `USIR_CLIENT_NOT_FOUND` when
     /// it is not here, also once the message was taken back or deleted, and
     /// with `USIR_CLIENT_INVALID_INPUT` for any other file, which may be too
-    /// large for the memory: that one the app exports.
+    /// large for the memory, and for an image that is none or that no phone
+    /// can show, whatever its sender says: those the app exports.
     pub async fn media(&self, message_id: String) -> Result<Vec<u8>, UsirError> {
-        let _ = message_id;
-        Err(self.not_yet())
+        self.files().media(message_id).await
     }
 
     /// Fetches an attachment, or goes on with one that broke off. Returns at
     /// once; [`AttachmentInfo::state`] says how it goes, also when the app
-    /// leaves the conversation meanwhile. Does nothing for one that is here
-    /// or on its way.
+    /// leaves the conversation meanwhile. Without a network the attachment is
+    /// on its way as well, and comes once there is one. Does nothing for one
+    /// that is here or on its way.
     pub async fn download(&self, message_id: String) -> Result<(), UsirError> {
-        let _ = message_id;
-        Err(self.not_yet())
+        self.files().download(message_id).await
     }
 
     /// How far an attachment is on its way to or from this phone: the current
     /// progress first, then every update, about ten times a second at most.
     /// Ends when nothing is on its way (any more), at once if nothing is.
-    /// `done` and `total` count bytes. `stage` is
-    ///
-    /// - `prepare`: storing the user's file and making images smaller;
-    /// - `upload`: leaving this phone;
-    /// - `download`: coming to it.
+    /// `done` and `total` count bytes. `stage` is `upload` for one that leaves
+    /// this phone, and `download` for one that comes to it.
     pub fn transfer_progress(&self, message_id: String, sink: StreamSink<TaskProgress>) -> Result<(), UsirError> {
-        let _ = (message_id, sink);
+        self.core.forward(self.files().progress(message_id), sink);
         Ok(())
     }
 
@@ -1011,8 +1124,7 @@ impl Conversation {
     /// the user asks for it again. An own one that is on its way out the user
     /// stops with [`Self::recall`].
     pub async fn cancel_download(&self, message_id: String) -> Result<(), UsirError> {
-        let _ = message_id;
-        Err(self.not_yet())
+        self.files().cancel(message_id).await
     }
 
     /// Writes an attachment that is on this phone, decrypted, to the new file
@@ -1022,8 +1134,7 @@ impl Conversation {
     /// attachment is not here, and with `USIR_ARCHIVE_STORAGE_FULL`, with
     /// nothing left at `path`, when the phone has no space for it.
     pub async fn export_attachment(&self, message_id: String, path: String) -> Result<(), UsirError> {
-        let _ = (message_id, path);
-        Err(self.not_yet())
+        self.files().export(message_id, path).await
     }
 
     /// How a file would travel if the user sent it now, and how large it may
@@ -1048,9 +1159,14 @@ impl Conversation {
     /// [`ConversationState::other_accounts`] the peer is, for
     /// [`ChatAlert::PeerChoiceNeeded`]. The chat then goes on with that
     /// account alone. Only what the server shows speaks for it, so the app
-    /// advises to verify the peer in person first. Fails with
-    /// `USIR_CLIENT_NOT_FOUND` for an account that is not in the room (any
-    /// more), and with `USIR_CHAT_WRONG_STATE` without that alert.
+    /// advises to verify the peer in person first. One that has left the room
+    /// is among them too, and choosing it ends the chat
+    /// (`ChatState::PeerLeft`).
+    ///
+    /// Fails with `USIR_CLIENT_NOT_FOUND` for an account that is not among
+    /// them, with `USIR_CHAT_WRONG_STATE` without that alert, and with
+    /// `USIR_CHAT_PEER_UNAVAILABLE` for one that has no identity. Asks a
+    /// server for that identity, so it also fails without a network.
     pub async fn choose_peer(&self, user_id: String) -> Result<(), UsirError> {
         self.backend.choose_peer(user_id).await
     }

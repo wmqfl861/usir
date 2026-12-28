@@ -18,13 +18,20 @@
          on, and to get pushes from Google's push service. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <uses-permission android:name="com.google.android.c2dm.permission.RECEIVE"/>
+    <!-- To put the number of unread messages on the icon, on phones of Huawei,
+         Honor and vivo. -->
+    <uses-permission android:name="com.huawei.android.launcher.permission.CHANGE_BADGE"/>
+    <uses-permission android:name="com.hihonor.android.launcher.permission.CHANGE_BADGE"/>
+    <uses-permission android:name="com.vivo.notification.permission.BADGE_ICON"/>
     <!-- For the app's own connection, which the user can turn on: to stay
-         connected while the phone sleeps, also after it was started anew. -->
+         connected while the phone sleeps. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/>
     <uses-permission android:name="android.permission.WAKE_LOCK"/>
-    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"/>
+    <!-- To go on after the phone was started anew: with that connection, and
+         with keeping the phone registered for pushes. -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
     <application
         android:label="${label}"
         android:name="${applicationName}"
@@ -118,6 +125,11 @@
                 <action android:name="org.unifiedpush.android.connector.RAISE_TO_FOREGROUND"/>
             </intent-filter>
         </service>
+        <!-- Keeps the phone registered for pushes while the app is closed. -->
+        <service
+            android:name=".push.RegistrationJob"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE"/>
         <!-- The app's own connection. There is no type for it: "dataSync" ends
              after six hours a day. -->
         <service
@@ -162,6 +174,12 @@
         <intent>
             <action android:name="org.unifiedpush.android.distributor.REGISTER"/>
         </intent>
+        <!-- Browsers that show a login page over the app. -->
+        <intent>
+            <action android:name="android.support.customtabs.action.CustomTabsService"/>
+        </intent>
+        <!-- The home screens that take the number for the icon. -->
+        <provider android:authorities="com.huawei.android.launcher.settings;com.hihonor.android.launcher.settings;com.vivo.abe.provider.launcher.notification.num"/>
         <intent>
             <action android:name="android.intent.action.PROCESS_TEXT"/>
             <data android:mimeType="text/plain"/>

@@ -55,10 +55,13 @@ def test_modules_use_only_usir_types_and_the_macro() -> None:
     packages = good_packages() + [
         package("usir-p2p", deps=[("usir-types", None), ("usir-async-trait", None)]),
         package("usir-dm", deps=[("usir-p2p", None), ("usir-testkit", "dev")]),
+        package("usir-media", deps=[("usir-store", None)]),
     ]
     packages.append(package("usir-async-trait"))
-    errors = check_metadata(metadata(packages, MEMBERS + ["usir-p2p", "usir-dm", "usir-async-trait"]))
-    assert len(errors) == 1 and "usir-dm depends on usir-p2p" in errors[0]
+    members = MEMBERS + ["usir-p2p", "usir-dm", "usir-media", "usir-async-trait"]
+    errors = sorted(check_metadata(metadata(packages, members)))
+    assert len(errors) == 2
+    assert "usir-dm depends on usir-p2p" in errors[0] and "usir-media depends on usir-store" in errors[1]
 
 
 def test_exactly_one_libsqlite3_sys() -> None:

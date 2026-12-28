@@ -10,6 +10,7 @@ import '../../shell/navigation.dart';
 import '../../shell/user_action.dart';
 import '../account/account_banner.dart';
 import '../common/common.dart';
+import '../conversation/opened_conversation.dart';
 import '../reports/l10n/reports_localizations.dart';
 import '../reports/operator_report_page.dart';
 import '../reports/operator_subject.dart';
@@ -51,7 +52,7 @@ class _ChatInfoPageState extends State<ChatInfoPage> {
     try {
       await conversation.setMuted(muted: muted);
     } finally {
-      conversation.dispose();
+      conversation.letGo();
     }
   });
 
@@ -109,9 +110,9 @@ class _ChatInfoPageState extends State<ChatInfoPage> {
                 : const PageLoading(),
           );
         }
-        return ReadOnlyValue(
-          builder: (context, readOnly) =>
-              _details(context, chat, readOnly: readOnly),
+        return LoggedInValue(
+          builder: (context, loggedIn) =>
+              _details(context, chat, loggedIn: loggedIn),
         );
       },
     );
@@ -120,7 +121,7 @@ class _ChatInfoPageState extends State<ChatInfoPage> {
   Widget _details(
     BuildContext context,
     ChatSummary chat, {
-    required bool readOnly,
+    required bool loggedIn,
   }) {
     final texts = MessagesLocalizations.of(context);
     return UsirPage(
@@ -140,7 +141,7 @@ class _ChatInfoPageState extends State<ChatInfoPage> {
               title: texts.messagesContact,
               subtitle: texts.messagesContactRow,
               // It asks the servers.
-              onTap: readOnly ? null : () => openIdentity(context, chat),
+              onTap: loggedIn ? () => openIdentity(context, chat) : null,
             ),
           ],
         ),
@@ -157,7 +158,7 @@ class _ChatInfoPageState extends State<ChatInfoPage> {
                     title: texts.messagesMute,
                     subtitle: texts.messagesMuteText,
                     value: chat.muted,
-                    onChanged: readOnly ? null : _setMuted,
+                    onChanged: loggedIn ? _setMuted : null,
                   ),
                 ],
               ),
@@ -169,7 +170,7 @@ class _ChatInfoPageState extends State<ChatInfoPage> {
             stream: (core) => core.chats().chatSettings(chatId: chat.chatId),
             builder: (context, settings) => settings == null
                 ? const SizedBox.shrink()
-                : _delivery(context, chat, settings, readOnly: readOnly),
+                : _delivery(context, chat, settings, loggedIn: loggedIn),
           ),
         ],
         Column(
@@ -178,41 +179,43 @@ class _ChatInfoPageState extends State<ChatInfoPage> {
             Section(
               children: [
                 if (ReportedChat.offers(chat))
-                  SectionRow(
-                    key: const Key('info.report'),
-                    title: ReportsLocalizations.of(context).reportsReport,
-                    onTap: readOnly
-                        ? null
-                        : () => openPage<void>(
-                            context,
-                            OperatorReportPage(subject: ReportedChat(chat)),
-                          ),
+                  ReadOnlyValue(
+                    builder: (context, readOnly) => SectionRow(
+                      key: const Key('info.report'),
+                      title: ReportsLocalizations.of(context).reportsReport,
+                      onTap: readOnly
+                          ? null
+                          : () => openPage<void>(
+                              context,
+                              OperatorReportPage(subject: ReportedChat(chat)),
+                            ),
+                    ),
                   ),
                 if (chat.blocked)
                   SectionRow(
                     key: const Key('info.unblock'),
                     title: texts.messagesUnblock,
                     opens: false,
-                    onTap: readOnly
-                        ? null
-                        : () => unblockPeer(context, _chat, chat),
+                    onTap: loggedIn
+                        ? () => unblockPeer(context, _chat, chat)
+                        : null,
                   )
-                else
+                else if (!chat.isUnchosen)
                   SectionRow(
                     key: const Key('info.block'),
                     title: texts.messagesBlock,
-                    danger: !readOnly,
-                    onTap: readOnly
-                        ? null
-                        : () => blockPeer(context, _chat, chat),
+                    danger: loggedIn,
+                    onTap: loggedIn
+                        ? () => blockPeer(context, _chat, chat)
+                        : null,
                   ),
                 SectionRow(
                   key: const Key('info.delete'),
                   title: chat.state == ChatState.requested
                       ? texts.messagesWithdraw
                       : texts.messagesDelete,
-                  danger: !readOnly,
-                  onTap: readOnly ? null : () => _onDelete(chat),
+                  danger: loggedIn,
+                  onTap: loggedIn ? () => _onDelete(chat) : null,
                 ),
               ],
             ),
@@ -227,7 +230,7 @@ class _ChatInfoPageState extends State<ChatInfoPage> {
     BuildContext context,
     ChatSummary chat,
     ChatSettings settings, {
-    required bool readOnly,
+    required bool loggedIn,
   }) {
     final texts = MessagesLocalizations.of(context);
     final chats = CoreScope.of(context).chats();
@@ -248,16 +251,16 @@ class _ChatInfoPageState extends State<ChatInfoPage> {
               title: texts.messagesNeverServer,
               value: value(settings.neverServer, on: settings.neverServerOn),
               subtitle: texts.messagesNeverServerText,
-              onTap: readOnly
-                  ? null
-                  : () => _change(
+              onTap: loggedIn
+                  ? () => _change(
                       title: texts.messagesNeverServer,
                       available: true,
                       set: (value) => chats.setNeverServer(
                         chatId: chat.chatId,
                         value: value,
                       ),
-                    ),
+                    )
+                  : null,
             ),
             SectionRow(
               key: const Key('info.hideIp'),
@@ -266,14 +269,14 @@ class _ChatInfoPageState extends State<ChatInfoPage> {
               subtitle: settings.relayAvailable || settings.hideIpOn
                   ? texts.messagesHideIpText
                   : texts.messagesNoRelay,
-              onTap: readOnly
-                  ? null
-                  : () => _change(
+              onTap: loggedIn
+                  ? () => _change(
                       title: texts.messagesHideIp,
                       available: settings.relayAvailable,
                       set: (value) =>
                           chats.setHideIp(chatId: chat.chatId, value: value),
-                    ),
+                    )
+                  : null,
             ),
           ],
         ),
