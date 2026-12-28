@@ -142,7 +142,7 @@ class _NoticesPageState extends State<NoticesPage> {
   }
 
   Future<void> _lookAtIcon() async {
-    await openPage<void>(context, IconPage(kit: widget.kit, push: widget.push));
+    await openPage<void>(context, IconPage(kit: widget.kit));
     if (mounted) setState(() {});
   }
 

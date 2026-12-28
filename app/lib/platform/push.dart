@@ -197,16 +197,6 @@ class PhonePush {
   Future<void> openMakersSettings() =>
       _system.invokeMethod<void>('openMakersSettings');
 
-  /// For the measuring app, whose user looks at what the home screen makes of
-  /// it: shows a notice that stands for [number] messages, and puts that number
-  /// on the icon, as for real ones. With 0 both are gone. Returns whether the
-  /// user allows notices. Android only.
-  Future<bool> tryNumber(int number) async {
-    if (await _system.invokeMethod<bool>('allow') != true) return false;
-    await _system.invokeMethod<void>('tryNumber', number);
-    return true;
-  }
-
   /// Stops listening. The registrations stay.
   void dispose() {
     _heard.cancel();

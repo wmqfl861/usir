@@ -3,7 +3,6 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../design/design.dart';
-import '../../platform/push.dart';
 import '../../shell/user_action.dart';
 import 'l10n/measure_localizations.dart';
 import 'measure_kit.dart';
@@ -12,13 +11,10 @@ import 'measure_kit.dart';
 /// messages: every maker does that in its own way, and no app can find out
 /// what is on its icon (ADR 0037).
 class IconPage extends StatefulWidget {
-  const IconPage({super.key, required this.kit, required this.push});
+  const IconPage({super.key, required this.kit});
 
   /// What the pages work with.
   final MeasureKit kit;
-
-  /// What shows the notice, and puts the number on the icon.
-  final PhonePush push;
 
   /// For how many messages the notice stands. A home screen that counts the
   /// notices, and not what they say, comes to another number.
@@ -41,13 +37,13 @@ class _IconPageState extends State<IconPage> {
   }
 
   Future<void> _show() => _working.run(() async {
-    _allowed = await widget.push.tryNumber(IconPage.number);
+    _allowed = await widget.kit.phone.tryNumber(IconPage.number);
   });
 
   Future<void> _choose(IconShows shows) async {
     final kit = widget.kit;
     setState(() => kit.settings = kit.settings.copyWith(icon: shows));
-    await _working.run(() => widget.push.tryNumber(0));
+    await _working.run(() => kit.phone.tryNumber(0));
   }
 
   @override
