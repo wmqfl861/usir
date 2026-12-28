@@ -18,6 +18,7 @@ use crate::test_phone::{BOB, keys_phone};
 
 /// What recovers the account before, and after.
 const OLD: &str = "correct horse battery";
+const SECOND: &str = "a kite above the harbour";
 const NEW: &str = "seven boats at midnight";
 
 /// What a new secret storage needs first of all, after the server has taken
@@ -192,6 +193,39 @@ async fn a_new_phone_starts_over() {
     new.has_set_up(SetUp::Ready).await;
     all_rest().await;
     assert_eq!(heard.last(), ready);
+    new.comes_back_with(&world, NEW).await;
+}
+
+/// A password that the account had may open an identity from before. No phone
+/// takes one again: neither the one where the user set them all, nor a new one,
+/// which has only ever seen the last.
+#[tokio::test]
+async fn no_password_of_before_will_do() {
+    let world = World::new();
+    let old = App::of_careful_alice(&world).await;
+    old.online.set_recovery(SECOND).await.unwrap();
+    let old = App::open(&world, old.close().await).await;
+    old.has_set_up(SetUp::Ready).await;
+    let new = App::open(&world, Phone::new(&world)).await;
+    world.log_in(&new.account, ALICE).await.unwrap();
+    new.shows(Connection::Connected).await;
+    new.recover(SECOND).await;
+    for phone in [&old, &new] {
+        for before in [OLD, SECOND] {
+            assert_eq!(phone.refuses(Some(before)).await, codes::RECOVERY_SECRET_REUSED);
+        }
+    }
+
+    let reauth = new.starts_over(NEW).await;
+    let code = code_for(&world, &reauth).await;
+    reauth.verify_code(&code, None).await.unwrap();
+    for before in [OLD, SECOND] {
+        let refused = new.online.set_recovery(before).await.unwrap_err();
+        assert_eq!(refused.code, codes::RECOVERY_SECRET_REUSED);
+    }
+    new.online.set_recovery(NEW).await.unwrap();
+    new.account.complete_takeover().await.unwrap();
+    new.has_set_up(SetUp::Ready).await;
     new.comes_back_with(&world, NEW).await;
 }
 

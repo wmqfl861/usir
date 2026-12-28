@@ -54,44 +54,79 @@ class UsirPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final children = this.children;
+    final content =
+        body ??
+        // The list keeps clear of the phone's buttons for all that is in it.
+        _WithoutButtons(
+          child: ContentWidth(
+            child: ListView.separated(
+              padding: EdgeInsets.fromLTRB(
+                Gaps.l,
+                Gaps.s,
+                Gaps.l,
+                Gaps.xl + MediaQuery.paddingOf(context).bottom,
+              ),
+              itemCount: children!.length,
+              itemBuilder: (context, index) =>
+                  ReadInOrder(child: children[index]),
+              separatorBuilder: (context, index) =>
+                  const SizedBox(height: Gaps.xl),
+            ),
+          ),
+        );
     return SystemBars(
       child: Scaffold(
         appBar: AppBar(
           title: _Title(title: title, subtitle: subtitle),
           actions: actions,
         ),
-        body: Column(
-          children: [
-            ?banner,
-            Expanded(
-              child:
-                  body ??
-                  ContentWidth(
-                    child: ListView.separated(
-                      padding: EdgeInsets.fromLTRB(
-                        Gaps.l,
-                        Gaps.s,
-                        Gaps.l,
-                        Gaps.xl + MediaQuery.paddingOf(context).bottom,
-                      ),
-                      itemCount: children!.length,
-                      // The list keeps clear of the phone's buttons for
-                      // all that is in it.
-                      itemBuilder: (context, index) => MediaQuery.removePadding(
-                        context: context,
-                        removeBottom: true,
-                        child: ReadInOrder(child: children[index]),
-                      ),
-                      separatorBuilder: (context, index) =>
-                          const SizedBox(height: Gaps.xl),
-                    ),
-                  ),
-            ),
-          ],
-        ),
+        body: _BelowBanner(banner: banner, child: content),
       ),
     );
   }
+}
+
+/// Puts the [banner] of a page above the [child]. It gets at most two fifths
+/// of the height, and makes way while the keyboard leaves hardly any.
+class _BelowBanner extends StatelessWidget {
+  const _BelowBanner({required this.banner, required this.child});
+
+  final Widget? banner;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) => Column(
+      children: [
+        Offstage(
+          offstage: constraints.maxHeight < 3 * minTapHeight,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxHeight: constraints.maxHeight * 0.4),
+            child: banner,
+          ),
+        ),
+        Expanded(child: child),
+      ],
+    ),
+  );
+}
+
+/// Tells [child] that no buttons of the phone lie over it.
+///
+/// It goes around a list and not around everything in it. There Flutter 3.50
+/// misses some changes of what the phone says about itself, such as the size of
+/// the texts: those that come in the same frame as new colours of the app.
+class _WithoutButtons extends StatelessWidget {
+  const _WithoutButtons({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => MediaQuery.removePadding(
+    context: context,
+    removeBottom: true,
+    child: child,
+  );
 }
 
 /// The title in the bar of a page. Phones say the one that is there when the

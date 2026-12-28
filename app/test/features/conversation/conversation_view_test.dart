@@ -759,6 +759,24 @@ void main() {
       expect(key('emoji.🍎'), findsOneWidget);
     });
 
+    testWidgets('come while the keyboard slides away', (tester) async {
+      addTearDown(tester.view.reset);
+      tester.view.devicePixelRatio = 1;
+      Future<void> keyboard(double height) async {
+        tester.view.viewInsets = FakeViewPadding(bottom: height);
+        await tester.pump();
+      }
+
+      await keyboard(250);
+      await open(tester);
+      final place = tester.getRect(_field);
+      for (final height in [240.0, 200.0, 100.0, 0.0]) {
+        await keyboard(height);
+        expect(tester.getRect(_field), place);
+      }
+      expect(key('emoji.delete').hitTestable(), findsOneWidget);
+    });
+
     testWidgets('go away with the back button and for the keyboard', (
       tester,
     ) async {

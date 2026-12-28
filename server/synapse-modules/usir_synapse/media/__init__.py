@@ -239,12 +239,13 @@ class Media:
             logger.info(
                 "media expiry: %d unconfirmed claims, %d files with their messages, %d system"
                 " files, %d claims of communities no longer here, %d files of messages deleted"
-                " before",
+                " before, %d pictures that their profile no longer shows",
                 stats.unconfirmed,
                 stats.expired,
                 stats.system,
                 stats.released,
                 stats.deleted,
+                stats.replaced,
             )
         return stats
 

@@ -62,7 +62,8 @@ use ed25519_dalek::{Signature, VerifyingKey};
 use futures::{FutureExt, StreamExt};
 use serde_json::{Value, json};
 use usir_types::crypto::{
-    ReauthCredential, RecoveryKey, RecoveryOutcome, RecoveryPassphrase, RecoverySecret, RecoveryState,
+    KeyDerivation, ReauthCredential, RecoveryKey, RecoveryKeyCheck, RecoveryOutcome, RecoveryPassphrase,
+    RecoverySecret, RecoveryState,
 };
 use usir_types::error::codes::{
     INVALID_INPUT, M_BAD_STATE, M_FORBIDDEN, M_INVALID_PARAM, M_KEY_TOO_LARGE, M_NOT_FOUND, M_PROFILE_TOO_LARGE,
@@ -74,8 +75,8 @@ use usir_types::matrix::{
 };
 use usir_types::push::PushRuleKind;
 use usir_types::{
-    CryptoGateway, DeviceId, ErrorKind, EventId, MasterKey, MatrixGateway, PushRules, Pushers, RoomId, RoomKeyId,
-    SecretBytes, Timestamp, UserId, UsirError,
+    CryptoGateway, DeviceId, ErrorKind, EventId, MasterKey, MatrixGateway, MediaUri, PushRules, Pushers, RoomId,
+    RoomKeyId, SecretBytes, Timestamp, UserId, UsirError,
 };
 
 mod backup_file;
@@ -401,8 +402,10 @@ macro_rules! matrix_conformance_tests {
             room_state_lists_every_state_event,
             devices_keep_the_state_events_of_their_rooms,
             everybody_reads_the_name_of_an_account,
+            everybody_reads_the_picture_of_an_account,
             accounts_show_as_they_like_in_each_room,
             a_new_global_name_covers_the_ones_set_in_rooms,
+            a_new_global_picture_covers_what_is_set_in_rooms,
             accounts_outside_a_room_set_nothing_there,
             profile_fields_are_public,
             profile_fields_have_limits,
@@ -427,6 +430,7 @@ macro_rules! matrix_conformance_tests {
             recovery_restores_cross_signing_on_a_new_device,
             recovery_keys_open_secret_storage,
             secret_storage_needs_the_app_parameters,
+            a_recovery_secret_is_known_again,
             enabling_recovery_needs_the_private_keys,
             enabling_recovery_again_starts_over,
             changing_the_recovery_secret_moves_every_secret,
@@ -2758,6 +2762,29 @@ pub async fn everybody_reads_the_name_of_an_account(harness: &dyn MatrixHarness)
     again.expect("without a name already");
 }
 
+/// The same with a picture, wherever that is.
+pub async fn everybody_reads_the_picture_of_an_account(harness: &dyn MatrixHarness) {
+    let alice = harness.new_account().await;
+    let bob = harness.new_account().await;
+    let picture = async || {
+        let picture = bob.matrix.profile_field(&alice.user_id, "avatar_url").await;
+        picture.expect("read the picture")
+    };
+
+    assert_eq!(picture().await, None);
+    for taken in ["mxc://usir.test/worm", "mxc://usir.test/moon"] {
+        let uri = MediaUri::parse(taken).expect("an address");
+        let set = alice.matrix.set_global_avatar(Some(&uri)).await;
+        set.expect("take another picture");
+        assert_eq!(picture().await, Some(json!(taken)));
+    }
+    for _ in 0..2 {
+        let put_down = alice.matrix.set_global_avatar(None).await;
+        put_down.expect("put the picture down");
+        assert_eq!(picture().await, None);
+    }
+}
+
 /// An account shows in each room as it likes, also in one that it came into
 /// by a restricted join rule. What it does not set there is what its global
 /// profile says, and the same again makes no new event.
@@ -2862,6 +2889,40 @@ pub async fn a_new_global_name_covers_the_ones_set_in_rooms(harness: &dyn Matrix
         let shown = own_look(&alice, room, &alice.user_id).await;
         assert_eq!(shown.content["displayname"], name);
     }
+}
+
+/// The same with another picture, which covers the name set in a room, too:
+/// the server writes the whole profile there.
+pub async fn a_new_global_picture_covers_what_is_set_in_rooms(harness: &dyn MatrixHarness) {
+    let alice = harness.new_account().await;
+    take_name(&alice, "爱丽丝").await;
+    let room = plain_room(&alice, Vec::new()).await;
+    let until_shown = async |name: &str, picture: Option<&str>| {
+        let content = match picture {
+            Some(picture) => json!({ "membership": "join", "displayname": name, "avatar_url": picture }),
+            None => json!({ "membership": "join", "displayname": name }),
+        };
+        sync_until(harness, &alice, "how the account shows", |item| {
+            member_event(item, &room, &alice.user_id, "join").filter(|event| event.content == content)
+        })
+        .await;
+    };
+    until_shown("爱丽丝", None).await;
+    let there = RoomProfile {
+        displayname: Some("书虫".to_owned()),
+        avatar_url: Some("mxc://usir.test/worm".to_owned()),
+    };
+    let set = alice.matrix.set_own_room_profile(&room, &there).await;
+    set.expect("another name and picture in the room");
+    until_shown("书虫", Some("mxc://usir.test/worm")).await;
+
+    let picture = MediaUri::parse("mxc://usir.test/moon").expect("an address");
+    let set = alice.matrix.set_global_avatar(Some(&picture)).await;
+    set.expect("take a picture");
+    until_shown("爱丽丝", Some("mxc://usir.test/moon")).await;
+    let set = alice.matrix.set_global_avatar(None).await;
+    set.expect("put the picture down");
+    until_shown("爱丽丝", None).await;
 }
 
 /// Setting a name in a room lets nobody in, though the member event with it
@@ -3529,10 +3590,27 @@ async fn recovery_state(account: &TestAccount) -> RecoveryState {
     account.crypto.recovery_state().await.expect("the recovery state")
 }
 
+/// By what the default key of the account is known.
+async fn default_key(account: &TestAccount) -> Option<RecoveryKeyCheck> {
+    let key = account.crypto.default_recovery_key().await;
+    key.expect("what recovers the account")
+}
+
 /// Whether the account is recovered with a passphrase.
 async fn takes_passphrase(account: &TestAccount) -> bool {
-    let takes = account.crypto.recovery_takes_passphrase().await;
-    takes.expect("what recovers the account")
+    default_key(account).await.is_some_and(|key| key.passphrase.is_some())
+}
+
+/// Whether `secret` opens the key that `check` is of, on the device of
+/// `account`.
+async fn opens(account: &TestAccount, secret: &RecoverySecret, check: &RecoveryKeyCheck) -> bool {
+    account.crypto.opens(secret, check).await.expect("no request")
+}
+
+/// By what the device of `account` knows `secret` again.
+async fn check_for(account: &TestAccount, secret: &RecoverySecret) -> RecoveryKeyCheck {
+    let check = account.crypto.recovery_key_check(secret).await;
+    check.expect("no request")
 }
 
 /// C7 recovery with a passphrase: secret storage set up on one device gives
@@ -3676,6 +3754,82 @@ pub async fn recovery_keys_open_secret_storage(harness: &dyn MatrixHarness) {
     let own = second.crypto.own_cross_signing().await.expect("after recovery");
     assert!(own.has_private_keys);
     assert!(own.device_signed);
+}
+
+/// What is kept of a secret storage key tells what opened it from everything
+/// else, on every device and also when the account has another key by then. So
+/// does what a device makes up for a secret that opened nothing.
+pub async fn a_recovery_secret_is_known_again(harness: &dyn MatrixHarness) {
+    let alice = cross_signed_account(harness).await;
+    assert_eq!(default_key(&alice).await, None, "there is none");
+    let secret = passphrase("correct horse battery staple");
+    let key = alice.crypto.enable_recovery(&secret).await.expect("enable recovery");
+    let first = default_key(&alice).await.expect("the default key");
+    let iterations = first.passphrase.as_ref().map(|how| how.iterations);
+    assert_eq!(iterations, Some(500_000));
+    // It takes no other description than the one that the server has.
+    assert_eq!(check_for(&alice, &secret).await, first);
+    let description = description_type(&default_key_id(harness, &alice).await);
+    let description = harness
+        .account_data(&alice, &description)
+        .await
+        .expect("its description");
+    assert_eq!(
+        [&json!(first.iv), &json!(first.mac)],
+        ["iv", "mac"].map(|field| &description[field])
+    );
+    let new = new_recovery_key(&alice);
+    let changed = alice.crypto.change_recovery_secret(&secret, &new).await;
+    changed.expect("another recovery secret");
+    let second = default_key(&alice).await.expect("the default key");
+    assert_eq!(second.passphrase, None);
+
+    let phone = harness.new_device(&alice).await;
+    let [typed, wrong] = ["correct horse battery staple", "wrong horse battery staple"].map(passphrase);
+    for (secret, opened) in [
+        (&typed, [true, false]),
+        (&RecoverySecret::Key(key), [true, false]),
+        (&wrong, [false, false]),
+        (&new, [false, true]),
+        (&new_recovery_key(&alice), [false, false]),
+    ] {
+        for (check, opened) in [&first, &second].into_iter().zip(opened) {
+            assert_eq!(opens(&phone, secret, check).await, opened, "{secret:?} {check:?}");
+        }
+    }
+
+    // One that has opened nothing is known by a key of its own.
+    let own = check_for(&phone, &wrong).await;
+    assert!(own != first && own.passphrase.is_some());
+    assert!(opens(&alice, &passphrase("wrong horse battery staple"), &own).await);
+    assert!(!opens(&alice, &secret, &own).await);
+    let own = check_for(&phone, &new).await;
+    assert!(own.passphrase.is_none() && opens(&alice, &new, &own).await);
+    assert!(!opens(&alice, &wrong, &own).await);
+
+    // Nothing opens what the app would not open either.
+    for iterations in [0, 1_000_001, u64::MAX] {
+        let salt = "salt".to_owned();
+        let check = RecoveryKeyCheck {
+            passphrase: Some(KeyDerivation { salt, iterations }),
+            ..first.clone()
+        };
+        assert!(!opens(&phone, &typed, &check).await, "{iterations}");
+    }
+    for field in ["", "AAAA", "no base64!"] {
+        for (iv, mac) in [(field, first.mac.as_str()), (&first.iv, field)] {
+            let check = RecoveryKeyCheck {
+                iv: iv.to_owned(),
+                mac: mac.to_owned(),
+                passphrase: None,
+            };
+            assert!(!opens(&phone, &new, &check).await, "{check:?}");
+        }
+    }
+    let no_key = RecoverySecret::Key(RecoveryKey::new("not a recovery key".to_owned()));
+    let refused = phone.crypto.recovery_key_check(&no_key).await;
+    let code = codes::RECOVERY_KEY_MALFORMED;
+    assert_refused(refused, ErrorKind::InvalidInput, code, "text that is no recovery key");
 }
 
 /// A server cannot make a device derive a key with parameters the app does

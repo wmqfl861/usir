@@ -98,12 +98,19 @@ impl DeviceIdentity {
                 Err(_) => return Err(self.why_no_password_opens().await?),
             },
         };
-        let outcome = match (self.crypto.recover(&secret).await, &secret) {
+        let secret = self.typed_again(secret);
+        let recovered = self.crypto.recover(&secret).await;
+        if recovered.is_err() {
+            // Why it did not work matters more to the user.
+            let _ = self.remember_typed(&secret).await;
+        }
+        let outcome = match (recovered, &secret) {
             (Err(error), RecoverySecret::Passphrase(_)) if error.code == matrix_codes::RECOVERY_SECRET_WRONG => {
                 return Err(self.why_no_password_opens().await?);
             }
             (recovered, _) => recovered?,
         };
+        self.remember_restored(&secret).await?;
         let has_record_key = match self.read_record_key(&secret).await {
             // A newer version of the app has put it there.
             Err(error) if error.code == codes::RECORD_KEY_PENDING => true,
@@ -121,7 +128,7 @@ impl DeviceIdentity {
         let (kind, code, message) = if self.crypto.recovery_state().await? == RecoveryState::Disabled {
             let message = "the account has neither a recovery key nor a password";
             (ErrorKind::Conflict, matrix_codes::RECOVERY_DISABLED, message)
-        } else if self.crypto.recovery_takes_passphrase().await? {
+        } else if self.takes_password().await? {
             let message = "this is not the password of the account";
             (ErrorKind::InvalidInput, matrix_codes::RECOVERY_SECRET_WRONG, message)
         } else {
@@ -129,6 +136,11 @@ impl DeviceIdentity {
             (ErrorKind::InvalidInput, matrix_codes::RECOVERY_KEY_MALFORMED, message)
         };
         Ok(UsirError::new(kind, code, message))
+    }
+
+    async fn takes_password(&self) -> Result<bool> {
+        let key = self.crypto.default_recovery_key().await?;
+        Ok(key.is_some_and(|key| key.passphrase.is_some()))
     }
 
     async fn restore_with_seed(&self) -> Result<RecoveryOutcome> {

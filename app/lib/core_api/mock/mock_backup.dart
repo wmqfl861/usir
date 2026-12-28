@@ -766,7 +766,10 @@ class MockBackupApi with MockOpaque implements BackupApi {
     String plain(String text) => security.recovery == RecoveryState.key
         ? text.replaceAll(RegExp(r'\s'), '')
         : text.trim();
-    if (plain(secret) == plain(expected)) return;
+    if (plain(secret) == plain(expected)) {
+      return phone.knownSecrets.addAll(phone.account?.knownSecrets ?? const {});
+    }
+    phone.knownSecrets.putIfAbsent(MockPhone.plainSecret(secret), () => 0);
     throw security.recovery == RecoveryState.key &&
             plain(secret).length != plain(expected).length
         ? MockBackupErrors.recoveryKeyMalformed

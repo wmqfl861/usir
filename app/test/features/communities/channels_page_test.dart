@@ -442,6 +442,63 @@ void main() {
     expect(find.byType(TextField), findsOneWidget);
   });
 
+  testWidgets('has room for all that is wrong on the smallest phone', (
+    tester,
+  ) async {
+    tester.view
+      ..devicePixelRatio = 1
+      ..physicalSize = smallPhone
+      ..padding = const FakeViewPadding(top: 47, bottom: 34);
+    tester.platformDispatcher.textScaleFactorTestValue = largeText;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearAllTestValues);
+    final now = communities(
+      hints: const [
+        CommunityHint.serverUnreachable(),
+        CommunityHint.serviceDevice(),
+      ],
+    );
+    close(now.inside, dissolvesAtMs: dissolution);
+    await pumpPage(tester, signedIn(now), page);
+
+    // The next one shows that there is more, and the others come by scrolling.
+    final below = tester.getTopLeft(find.byType(ChannelTabs)).dy;
+    double top(String name) => tester.getTopLeft(key('channels.$name')).dy;
+    expect(top('serverDown'), lessThan(below - Gaps.l));
+    await tester.drag(key('channels.closing'), const Offset(0, -400));
+    await settle(tester);
+    expect(top('serviceDevice'), lessThan(below - Gaps.l));
+    await tester.tap(key('channels.serviceDevice'));
+    await settle(tester);
+    expect(find.textContaining('App 不给它密钥'), findsOneWidget);
+  });
+
+  testWidgets('keeps the open channel in sight when the phone turns', (
+    tester,
+  ) async {
+    tester.view
+      ..devicePixelRatio = 1
+      ..physicalSize = const Size(780, 360);
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearAllTestValues);
+    await pumpPage(tester, signedIn(communities()), page);
+    await tapOn(tester, key('channel.files'));
+    void inSight() => expect(
+      tester
+          .getRect(find.byType(ChannelTabs))
+          .intersect(tester.getRect(key('channel.files'))),
+      tester.getRect(key('channel.files')),
+    );
+    inSight();
+    tester.view.physicalSize = smallPhone;
+    await settle(tester);
+    inSight();
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    await settle(tester);
+    inSight();
+    expect(messageIn('files'), findsOneWidget);
+  });
+
   testWidgets('warns of accounts that are only in a channel', (tester) async {
     final accounts = [for (var i = 1; i <= 12; i++) '@stranger$i:hs.test'];
     final now = communities(

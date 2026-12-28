@@ -9,7 +9,7 @@ use base64::Engine;
 use base64::alphabet::STANDARD;
 use base64::engine::general_purpose::NO_PAD;
 use base64::engine::{DecodePaddingMode, GeneralPurpose};
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 use crate::archive::FileRole;
 
@@ -35,6 +35,14 @@ pub const MAX_IMAGE_PIXELS: u64 = 110_000_000;
 /// The field with the SHA-256 of a file, before it is encrypted for a server.
 /// It is among what the message says about the file.
 pub const SHA256: &str = "org.usir.sha256";
+
+/// The fields of a message with where on a server its own file is, and how to
+/// read it there: the first if it is not encrypted, and otherwise the other.
+const PLACES: [&str; 2] = ["url", "file"];
+
+/// The same for the small version of its image, among what the message says
+/// about that.
+const SMALL_PLACES: [&str; 2] = ["thumbnail_url", "thumbnail_file"];
 
 /// The kinds of images that the app shows.
 const IMAGE_TYPES: [&str; 4] = ["image/jpeg", "image/png", "image/webp", "image/gif"];
@@ -77,6 +85,27 @@ pub fn role_of(content: &Value) -> Option<FileRole> {
         "m.audio" | "m.file" => Some(FileRole::Document),
         _ => None,
     }
+}
+
+/// What a message says, but for where on a server its files are. That is all
+/// in which the copies of one message differ: each one there has its own
+/// files, and one that did not come from there says nothing about it.
+pub fn without_places(content: Map<String, Value>) -> Map<String, Value> {
+    without(content, &PLACES, &SMALL_PLACES)
+}
+
+/// The same, but it still says where those are that are encrypted. In a chat
+/// where all of them have to be, the others are nothing that anybody sent.
+pub fn without_open_places(content: Map<String, Value>) -> Map<String, Value> {
+    without(content, &PLACES[..1], &SMALL_PLACES[..1])
+}
+
+fn without(mut content: Map<String, Value>, own: &[&str], small: &[&str]) -> Map<String, Value> {
+    content.retain(|key, _| !own.contains(&key.as_str()));
+    if let Some(Value::Object(info)) = content.get_mut("info") {
+        info.retain(|key, _| !small.contains(&key.as_str()));
+    }
+    content
 }
 
 /// Whether the file of a message is an image, and one that the app can show.

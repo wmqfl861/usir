@@ -50,7 +50,10 @@ impl FakeServerApi {
             if !is_a_community || declaration.size == 0 || media_type.chars().count() > 255 {
                 return Err(invalid_param());
             }
-            self.server.matrix.declare_file(user, declaration, state.file_limits)
+            let largest = state.info.limits.file_bytes.unwrap_or(LARGEST_FILE);
+            self.server
+                .matrix
+                .declare_file(user, declaration, largest, state.file_limits)
         })
     }
 

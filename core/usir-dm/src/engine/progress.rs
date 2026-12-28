@@ -13,13 +13,13 @@ use usir_types::{ConversationId, MessageId, UsirError};
 use super::Engine;
 use super::calls::peer_blocked;
 use super::files::{FileState, too_large};
-use super::messages::peer_never_server;
+use super::messages::{may_use_server, peer_never_server};
 use super::state::Core;
 use super::tasks::{Task, Trouble};
 use crate::chat::{Chat, ChatState, Standing};
 #[cfg(doc)]
 use crate::delivery::Delivery;
-use crate::delivery::{OutgoingState, Path};
+use crate::delivery::{OutgoingState, Path, Unconfirmed};
 
 /// A message of this side that the peer's phone has not confirmed
 /// ([`Engine::progress`]).
@@ -54,8 +54,9 @@ pub enum Progress {
     NotReceived,
     /// It does not go as things are: the chat is not active, the user blocked
     /// the peer, the account is suspended, the relays do not take a file that
-    /// large, or the server refuses it. When it is the server,
-    /// [`Engine::send_now`] tries again.
+    /// large and it may not go through the server, or the server refuses the
+    /// message or its file. When it is the server, [`Engine::send_now`] tries
+    /// again.
     Failed(UsirError),
 }
 
@@ -149,10 +150,14 @@ impl Core {
         let limit = line.file_limit();
         let messages = line.unconfirmed().map(|message| MessageProgress {
             progress: match message.status.state {
-                OutgoingState::Pending => match limit.filter(|limit| message.largest_file > Some(*limit)) {
-                    Some(limit) => Progress::Failed(too_large(limit)),
-                    None => self.on_this_phone(chat, message.exception),
-                },
+                OutgoingState::Pending => {
+                    let is_too_large =
+                        |limit: &u64| message.largest_file > Some(*limit) && !may_use_server(chat, message.exception);
+                    match limit.filter(is_too_large) {
+                        Some(limit) => Progress::Failed(too_large(limit)),
+                        None => self.on_this_phone(chat, &message),
+                    }
+                }
                 OutgoingState::FromBackup => match self.nothing_goes(chat) {
                     Some(error) => Progress::Failed(error),
                     None => Progress::Waits(WaitsFor::FromBackup),
@@ -177,9 +182,8 @@ impl Core {
         active.and_then(|()| self.unless_suspended()).err()
     }
 
-    /// What keeps a message on this phone. `exception` is what the user said
-    /// to whether it may go through the server.
-    fn on_this_phone(&self, chat: &Chat, exception: Option<bool>) -> Progress {
+    /// What keeps a message on this phone.
+    fn on_this_phone(&self, chat: &Chat, message: &Unconfirmed) -> Progress {
         let id = chat.id();
         if let Some(error) = self.nothing_goes(chat) {
             return Progress::Failed(error);
@@ -199,13 +203,16 @@ impl Core {
             Some(phones) => phones.devices.is_empty(),
         };
         let peer_never = peer_never_server(chat).filter(|_| !no_phone);
-        match (chat.policy.never_server, peer_never, exception) {
+        match (chat.policy.never_server, peer_never, message.exception) {
             (_, None, _) => Progress::Waits(WaitsFor::PeerChoiceUnknown),
             (true, Some(true), _) => Progress::Waits(WaitsFor::BothChoices),
             (false, Some(true), _) => Progress::Waits(WaitsFor::PeerChoice),
             (true, Some(false), None) => Progress::AsksForServer,
             (true, Some(false), Some(false)) => Progress::Waits(WaitsFor::MyChoice),
-            (true, Some(false), Some(true)) | (false, Some(false), _) => self.gets_on(&Task::Post(id)),
+            (true, Some(false), Some(true)) | (false, Some(false), _) => self.gets_on(&match message.needs_upload {
+                true => Task::Upload(id, message.id.clone()),
+                false => Task::Post(id),
+            }),
         }
     }
 

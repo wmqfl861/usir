@@ -90,7 +90,7 @@ class BackupLocalizationsEn extends BackupLocalizations {
 
   @override
   String get backupErrorSecretReused =>
-      'This is the recovery password you have now. Choose a new one.';
+      'You have used this password before, or tried it to get your account back. Choose a new one.';
 
   @override
   String get backupTitle => 'Chat backup and transfer';

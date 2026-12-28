@@ -24,10 +24,13 @@
 use std::fmt;
 use std::time::Duration;
 
+use async_trait::async_trait;
 use futures::stream::BoxStream;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
-use crate::{CommunityRef, Result};
+use crate::archive::Mutation;
+use crate::{CommunityRef, ConversationId, EventId, MessageId, Result, RoomId};
 
 const SCHEME: &str = "mxc://";
 
@@ -157,6 +160,69 @@ pub struct MediaDownload {
     pub size: Option<u64>,
     /// The bytes.
     pub bytes: MediaStream,
+}
+
+/// Takes the files of direct chats to the account's server, always encrypted.
+///
+/// A message of a direct chat can go there more than once, for one because the
+/// peer has a new phone, and each event that shows it has files of its own:
+/// the server keeps a file for as long as the event. The archive has with the
+/// files how far they are on their way, so that this can end anywhere, also
+/// with the app.
+#[async_trait]
+pub trait Uploads: Send + Sync {
+    /// Has the files of a message of the user on the server, and gives the
+    /// content of the message with where they are. The archive has to have
+    /// that before the message goes out.
+    ///
+    /// This goes on from where it was the last time. It can be dropped
+    /// anywhere, but not be there twice for the same message.
+    ///
+    /// # Errors
+    ///
+    /// - `NotFound` when the message or its file is not on this phone any
+    ///   more;
+    /// - what the server refuses it with ([`ServerApi::declare_media`]);
+    /// - what the archive fails with.
+    ///
+    /// [`ServerApi::declare_media`]: crate::ServerApi::declare_media
+    async fn upload(&self, conversation: &ConversationId, message: &MessageId) -> Result<Value>;
+
+    /// What [`Self::upload`] gives when it has nothing to do any more; `None`
+    /// when it has, also because the server does not keep the files any
+    /// longer without an event that shows them. Never waits for the network.
+    ///
+    /// # Errors
+    ///
+    /// `NotFound` when the message or its file is not on this phone any more,
+    /// and what the archive fails with.
+    async fn uploaded(&self, conversation: &ConversationId, message: &MessageId) -> Result<Option<Value>>;
+
+    /// What notes that `event` in `room` shows the files that the server has
+    /// of a message: for the commit that notes the same about the message.
+    /// The next [`Self::upload`] begins anew.
+    ///
+    /// # Errors
+    ///
+    /// When the archive cannot be read.
+    async fn shown(
+        &self,
+        conversation: &ConversationId,
+        message: &MessageId,
+        room: &RoomId,
+        event: &EventId,
+    ) -> Result<Vec<Mutation>>;
+
+    /// What has the server delete what it has of the files of a message, and
+    /// no event shows: the message got to the peer in another way, or goes
+    /// nowhere any more. For the commit that says so about the message.
+    /// Whoever was at [`Self::upload`] with it has dropped that before. The
+    /// next one begins anew.
+    ///
+    /// # Errors
+    ///
+    /// When the archive cannot be read.
+    async fn let_go(&self, conversation: &ConversationId, message: &MessageId) -> Result<Vec<Mutation>>;
 }
 
 #[cfg(test)]

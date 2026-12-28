@@ -17,6 +17,7 @@ use usir_types::{Archive, ErrorKind, Result, SecretBytes, SecretStore, Timestamp
 use zeroize::Zeroizing;
 
 use super::standing::STANDING_RECORD;
+use super::storage_keys::STORAGE_KEYS_RECORD;
 use super::{
     DECLARED_TS_RECORD, DeviceIdentity, MODULE, accepted_record, check_record, in_person_record, last_signed,
     master_key_bytes, no_key_identity, put_changed, read_stored, root_record, scan_record,
@@ -30,6 +31,7 @@ use crate::own::{Own, OwnKey};
 use crate::record_key::{BoundRecordKey, RecordKeyError};
 use crate::signing::PublicKey;
 use crate::standing::Notes;
+use crate::storage_keys::StorageKeys;
 use crate::stored_key::{StoredKey, key_identity_exists};
 
 /// How many contacts are put together with those of a backup at a time.
@@ -357,6 +359,10 @@ impl DeviceIdentity {
                 && let Ok(theirs) = serde_json::from_slice::<Notes>(value)
             {
                 self.note(|notes| notes.join(theirs)).await?;
+            } else if key == STORAGE_KEYS_RECORD
+                && let Ok(theirs) = serde_json::from_slice::<StorageKeys>(value)
+            {
+                self.remember_keys(|keys| keys.join(theirs)).await?;
             } else if read_contact(&mut contacts, key, value, created.as_millis()).is_none() {
                 unreadable += 1;
             }

@@ -28,11 +28,13 @@ use usir_dm::engine::{
 use usir_dm::events::{self, Note, Request};
 use usir_dm::view::{self, ChatRow, ChatView};
 use usir_dm::{Engine, Runner};
+use usir_media::{Expected, Media, Parts};
 use usir_p2p::MatrixSignaling;
 use usir_testkit::clock::ManualClock;
 use usir_testkit::identity::{FakeIdentity, FakeIdentityNetwork};
-use usir_testkit::matrix::{FakeMatrix, FakeMatrixClient};
+use usir_testkit::matrix::{FakeMatrix, FakeMatrixClient, LARGEST_FILE};
 use usir_testkit::platform::{ManualConnectivity, ManualLifecycle, SeededRng};
+use usir_testkit::server_api::FakeServer;
 use usir_testkit::transport::{FAKE_SDP, FakeP2p, LinkConditions, LoopbackLink};
 use usir_types::archive::{
     ArchiveRow, ConversationKind, ConversationRecord, ImportSource, MessageRecord, ModuleImport, ModuleImported,
@@ -45,7 +47,7 @@ use usir_types::matrix::{DeviceTarget, KeyRule, MatrixGateway, Session, SyncItem
 use usir_types::signaling::{HandshakeNonce, SessionDescription, SessionId, SignalBody, SignalingConfig};
 use usir_types::{
     Archive, Clock, Connectivity, ConversationId, CryptoGateway, DeviceKey, ErrorKind, EventId, MasterKey, MessageId,
-    NetworkState, Result, RoomId, Signaling, Timestamp, UserId,
+    NetworkState, Result, RoomId, ServerApi, Signaling, Timestamp, UserId,
 };
 
 use crate::network::{Disk, LoggedOut, Network, Replaced};
@@ -63,6 +65,8 @@ pub struct World {
     pool: LocalPool,
     pub clock: ManualClock,
     pub server: FakeMatrix,
+    /// What stands beside it.
+    pub modules: FakeServer,
     /// The network between the phones.
     pub p2p: FakeP2p,
     pub identities: FakeIdentityNetwork,
@@ -71,6 +75,8 @@ pub struct World {
     /// How large a file the relay of the server of each account takes, in
     /// bytes.
     relay_limits: BTreeMap<UserId, Arc<AtomicU64>>,
+    /// The same for the server itself, as it says it.
+    file_limit: Arc<AtomicU64>,
     logged_out: LoggedOut,
     replaced: Replaced,
     phones: u64,
@@ -102,6 +108,10 @@ struct App {
     /// Dropped, it takes the engine with it wherever it is. `None` until it
     /// runs.
     runner: Option<RemoteHandle<Result<()>>>,
+    /// Takes the files of messages to the server, and brings them from there.
+    media: Media,
+    /// The same for that.
+    carrier: Option<RemoteHandle<()>>,
     list: RefCell<List>,
     /// The syncs that the engine has not stored yet, the oldest first.
     unstored: RefCell<VecDeque<(SyncPosition, BoxFuture<'static, bool>)>>,
@@ -212,14 +222,17 @@ impl World {
         let run = given.for_each_concurrent(None, |task| task);
         pool.spawner().spawn_local(run).unwrap();
         let spawn = move |task| tasks.unbounded_send(task).expect("the pool runs");
+        let server = FakeMatrix::with_clock("hs1.usir.test", Arc::new(clock.clone()));
         Self {
             pool,
             p2p: FakeP2p::with_spawner(Arc::new(clock.clone()), Arc::new(SeededRng::new(0)), spawn),
-            server: FakeMatrix::with_clock("hs1.usir.test", Arc::new(clock.clone())),
+            modules: FakeServer::new(&server),
+            server,
             clock,
             identities: FakeIdentityNetwork::new(),
             recovery: BTreeMap::new(),
             relay_limits: BTreeMap::new(),
+            file_limit: Arc::new(AtomicU64::new(LARGEST_FILE)),
             logged_out: LoggedOut::default(),
             replaced: Replaced::default(),
             phones: 0,
@@ -463,8 +476,9 @@ impl World {
             let (provider, secret) = (identity.clone(), self.recovery[&session.user_id].clone());
             self.call(async move { provider.set_up_record_key(Some(&secret)).await.unwrap() });
         }
+        let modules = Arc::new(self.modules.api(Some(&session.access_token)));
         let (logged_out, replaced) = (self.logged_out.clone(), self.replaced.clone());
-        let network = Network::new(client.clone(), identity.clone(), logged_out, replaced);
+        let network = Network::new(client.clone(), identity.clone(), modules, logged_out, replaced);
         let mut phone = Phone {
             user: session.user_id.clone(),
             session,
@@ -529,11 +543,21 @@ impl World {
         let clock = Arc::new(self.clock.clone());
         let config = SignalingConfig::default();
         let signaling = Arc::new(MatrixSignaling::new(phone.network.clone(), clock.clone(), config));
+        let parts = Parts {
+            matrix: phone.network.clone(),
+            server: phone.network.clone(),
+            archive: phone.disk.clone(),
+            clock: clock.clone(),
+            rng: phone.rng.clone(),
+            connectivity: phone.connectivity.clone(),
+        };
+        let media = Media::new(parts, Expected::default());
         let (engine, runner) = Engine::new(Deps {
             matrix: phone.network.clone(),
             push_rules: phone.network.clone(),
             identity: phone.network.clone(),
             archive: phone.disk.clone(),
+            uploads: Arc::new(media.clone()),
             clock: clock.clone(),
             rng: phone.rng.clone(),
             connectivity: phone.connectivity.clone(),
@@ -545,6 +569,10 @@ impl World {
                     let has = relay.load(Ordering::SeqCst);
                     has.then(|| limit.load(Ordering::SeqCst))
                 })
+            },
+            server_file_limit: {
+                let limit = self.file_limit.clone();
+                Arc::new(move || Some(limit.load(Ordering::SeqCst)))
             },
             signaling,
             delivery: DeliveryConfig::default(),
@@ -565,6 +593,8 @@ impl World {
         phone.app = Some(App {
             engine,
             runner: None,
+            media,
+            carrier: None,
             list,
             unstored: RefCell::default(),
         });
@@ -572,8 +602,10 @@ impl World {
     }
 
     pub fn run_app(&mut self, phone: &mut Phone, runner: Runner) {
-        let runner = self.pool.spawner().spawn_local_with_handle(runner.run()).unwrap();
-        phone.app.as_mut().expect("the app is there").runner = Some(runner);
+        let app = phone.app.as_mut().expect("the app is there");
+        let (spawner, media) = (self.pool.spawner(), app.media.clone());
+        app.carrier = Some(spawner.spawn_local_with_handle(media.run()).unwrap());
+        app.runner = Some(spawner.spawn_local_with_handle(runner.run()).unwrap());
     }
 
     /// The app ends right now, in the middle of whatever it does, and opens
@@ -873,10 +905,22 @@ impl World {
         self.call(async move { engine.accept(&chat, true).await })
     }
 
+    /// How many bytes the server keeps in files of the account of `phone`.
+    pub fn space_of(&mut self, phone: &Phone) -> u64 {
+        let modules = self.modules.api(Some(&phone.session.access_token));
+        self.call(async move { modules.media_usage(None).await.unwrap().account.used })
+    }
+
     /// How large the files can be that go through the relay of the server of
     /// `phone`, in bytes: 200 MiB at first.
     pub fn set_relay_limit(&mut self, phone: &Phone, limit: u64) {
         self.relay_limit(&phone.user).store(limit, Ordering::SeqCst);
+    }
+
+    /// The server takes only files that are not larger.
+    pub fn set_file_limit(&mut self, limit: u64) {
+        self.modules.set_info(|info| info.limits.file_bytes = Some(limit));
+        self.file_limit.store(limit, Ordering::SeqCst);
     }
 
     fn relay_limit(&mut self, user: &UserId) -> Arc<AtomicU64> {
@@ -1222,6 +1266,11 @@ impl World {
 impl Phone {
     pub fn engine(&self) -> Engine {
         self.app.as_ref().expect("the app is open").engine.clone()
+    }
+
+    /// What takes its files to the server, and brings others from there.
+    pub fn media(&self) -> Media {
+        self.app.as_ref().expect("the app is open").media.clone()
     }
 
     pub fn client(&self) -> Arc<FakeMatrixClient> {

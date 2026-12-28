@@ -102,6 +102,16 @@ fn shown(file: &FileRecord, room: &RoomId, event: &EventId) -> Result<Vec<Mutati
     Ok(mutations)
 }
 
+/// Notes that nothing will show `file`. Nothing more has to happen for that
+/// then.
+fn unshown(file: &FileRecord) -> Result<Vec<Mutation>> {
+    let mut mutations = vec![note(file.id.clone(), None)];
+    if let Some(claim) = Address::of(file).and_then(|at| at.claim) {
+        mutations.push(release(&claim)?);
+    }
+    Ok(mutations)
+}
+
 fn record(key: String, word: Option<Word>) -> Result<Mutation> {
     let value = word.map(|word| serde_json::to_vec(&word)).transpose();
     Ok(Mutation::SetRecord {
@@ -137,14 +147,16 @@ impl Media {
         Ok(mutations?.concat())
     }
 
-    /// What has the server delete the files of a message that never went out:
-    /// for the commit that deletes it. The server hears of it from
-    /// [`Self::run`].
+    /// What has the server delete the files of a message that no event shows:
+    /// it never went out, or got to the others in another way. For the commit
+    /// that deletes it, or says so about it. The server hears of it from
+    /// [`Self::run`], and from then on [`Self::upload`] uploads everything
+    /// anew.
     ///
     /// When somebody is still at [`Self::upload`] with it this stops them
-    /// first, and nobody may begin with that anew. It waits until they have
-    /// heard, so whoever drives the upload has to go on with that meanwhile,
-    /// or drop it before.
+    /// first, and nobody may begin with that anew before the commit. It waits
+    /// until they have heard, so whoever drives the upload has to go on with
+    /// that meanwhile, or drop it before.
     ///
     /// # Errors
     ///
@@ -152,8 +164,8 @@ impl Media {
     pub async fn let_go(&self, conversation: &ConversationId, message: &MessageId) -> Result<Vec<Mutation>> {
         self.expected.stop_upload(conversation, message).await;
         let files = self.noted(conversation, message).await?;
-        let claims = files.iter().filter_map(|file| Address::of(file)?.claim);
-        claims.map(|claim| release(&claim)).collect()
+        let mutations: Result<Vec<_>> = files.iter().map(unshown).collect();
+        Ok(mutations?.concat())
     }
 
     /// The files of a message with which something is still to be done.

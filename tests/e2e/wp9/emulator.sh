@@ -6,7 +6,11 @@
 # shellcheck disable=SC2034,SC2154
 
 adb="${ANDROID_HOME:+$ANDROID_HOME/platform-tools/}adb"
-package=org.usir.app
+# shellcheck source=tests/e2e/wp9/names.sh
+. "$(dirname "${BASH_SOURCE[0]}")/names.sh"
+package="$app_id"
+# What the icon opens. The names of the classes stay when the app gets another id.
+activity="$package/org.usir.app.MainActivity"
 
 # Runs one line of shell on the emulator.
 shell() { timeout 60 "$adb" -s "$serial" shell "$1" </dev/null | tr -d '\r'; }
@@ -193,7 +197,7 @@ crash_log() { shell 'logcat -d -b crash'; }
 
 # push <room> <event without its $>: has a push about it arrive.
 push() {
-  shell "am broadcast -n $package/.PushStandIn --es room_id '$1' --es event_id '\$$2'" >/dev/null
+  shell "am broadcast -n $package/org.usir.app.PushStandIn --es room_id '$1' --es event_id '\$$2'" >/dev/null
 }
 
 # Whether the system shows a notification of the app that there are new messages, or the one of

@@ -26,8 +26,9 @@
 //! What this device does on its own after the login is in
 //! `provider/set_up.rs`; what it found out about its own identity that the
 //! user has to hear in `provider/standing.rs`; the recovery key or password
-//! of a regular account in `provider/recovery.rs`; what a new phone gets back
-//! from the server in `provider/restore.rs`; how it starts over with a new
+//! of a regular account in `provider/recovery.rs`, and by what this device
+//! knows an earlier one again in `provider/storage_keys.rs`; what a new phone
+//! gets back from the server in `provider/restore.rs`; how it starts over with a new
 //! cross-signing identity in `provider/reset.rs`; what goes into a backup
 //! besides the archive, and what comes from one, in `provider/backup.rs`; how
 //! the account's two phones know each other face to face in
@@ -90,6 +91,7 @@ mod restore;
 mod rotation_notice;
 mod set_up;
 mod standing;
+mod storage_keys;
 mod verification;
 
 pub use backup::KeyInBackup;
@@ -137,13 +139,18 @@ pub struct DeviceIdentity {
     record_key: AsyncMutex<RecordKeyMemory>,
     /// One at a time: [`Self::set_up`].
     setting_up: AsyncMutex<()>,
-    /// One at a time: a change of what [`Self::standing`] goes by.
+    /// One at a time: a change of what [`Self::standing`] goes by, or of the
+    /// keys that this device remembers.
     noting: AsyncMutex<()>,
     /// One at a time: asking what recovers the account, and setting it. Taken
     /// after [`Self::setting_up`].
     recovering: AsyncMutex<()>,
     /// The new identity of a reset that is not finished.
     resetting: Mutex<Option<NewIdentity>>,
+    /// What the user typed last to restore the account, while that has not
+    /// worked. They often try the same once more: it still remembers then what
+    /// it was tried on, and is noted once.
+    typed_last: Mutex<Option<RecoverySecret>>,
     /// The current key, when it replaced another one and the profile showed
     /// its declaration at the last look since this app started.
     declared: Mutex<Option<PublicKey>>,
@@ -210,6 +217,7 @@ impl DeviceIdentity {
             noting: AsyncMutex::default(),
             recovering: AsyncMutex::default(),
             resetting: Mutex::default(),
+            typed_last: Mutex::default(),
             declared: Mutex::default(),
             subscribers: Mutex::default(),
         }

@@ -68,8 +68,8 @@ use matrix_sdk_base::{BaseClient, EncryptionState};
 use serde_json::{Map, Value, json};
 use usir_types::clock::timeout;
 use usir_types::crypto::{
-    CrossSigningKeys, KeyBackupKey, OwnCrossSigning, PrivateKeys, RecoveryKey, RecoveryOutcome, RecoverySecret,
-    RecoveryState, SECRET_NAMES_EVENT_TYPE, Tried, is_secret_name,
+    CrossSigningKeys, KeyBackupKey, KeyDerivation, OwnCrossSigning, PrivateKeys, RecoveryKey, RecoveryKeyCheck,
+    RecoveryOutcome, RecoverySecret, RecoveryState, SECRET_NAMES_EVENT_TYPE, Tried, is_secret_name,
 };
 use usir_types::error::codes as client_codes;
 use usir_types::key_rotation::KEY_ROTATION_SECRET;
@@ -93,6 +93,9 @@ const PBKDF2: &str = "m.pbkdf2";
 const MAX_PBKDF2_ITERATIONS: u64 = 1_000_000;
 const PBKDF2_BITS: u64 = 256;
 const MAX_SALT_BYTES: usize = 256;
+/// The lengths of the check value of a key.
+const IV_BYTES: usize = 16;
+const MAC_BYTES: usize = 32;
 
 const DEFAULT_KEY: &str = "m.secret_storage.default_key";
 pub(crate) const KEY_PREFIX: &str = "m.secret_storage.key.";
@@ -284,18 +287,20 @@ async fn set_default_key(client: &Client, key_id: &str) -> Result<()> {
 /// The description of key `key_id`, checked; `None` when there is none or
 /// it was emptied.
 async fn description(client: &Client, key_id: &str) -> Result<Option<SecretStorageKeyEventContent>> {
-    let event_type = format!("{KEY_PREFIX}{key_id}");
-    let Some(content) = get(client, &event_type).await? else {
+    let Some(content) = get(client, &format!("{KEY_PREFIX}{key_id}")).await? else {
         return Ok(None);
     };
     if content.as_object().is_some_and(Map::is_empty) {
         return Ok(None);
     }
-    check_description(&content)?;
-    let raw = serde_json::value::to_raw_value(&content).map_err(|e| store_error("read a key description", e))?;
-    SecretStorageKeyEventContent::from_parts(&event_type, &raw)
-        .map(Some)
-        .map_err(|_| rejected("format"))
+    read_description(key_id, &content).map(Some)
+}
+
+/// The description `content` of key `key_id`, checked.
+fn read_description(key_id: &str, content: &Value) -> Result<SecretStorageKeyEventContent> {
+    check_description(content)?;
+    let raw = serde_json::value::to_raw_value(content).map_err(|e| store_error("read a key description", e))?;
+    SecretStorageKeyEventContent::from_parts(&format!("{KEY_PREFIX}{key_id}"), &raw).map_err(|_| rejected("format"))
 }
 
 /// Refuses a description with parameters the app does not open, before the
@@ -544,6 +549,61 @@ fn open_with_key(mut content: SecretStorageKeyEventContent, key: &RecoveryKey) -
     Ok(Vault { key })
 }
 
+/// By what a device knows the key of `content` again. `None` when its check
+/// value has not the length of one, so that nothing opens it.
+fn check_of(content: &SecretStorageKeyEventContent) -> Option<RecoveryKeyCheck> {
+    let SecretStorageEncryptionAlgorithm::V1AesHmacSha2(properties) = &content.algorithm else {
+        return None;
+    };
+    let (iv, mac) = (properties.iv.as_ref()?, properties.mac.as_ref()?);
+    if (iv.as_bytes().len(), mac.as_bytes().len()) != (IV_BYTES, MAC_BYTES) {
+        return None;
+    }
+    let derivation = content.passphrase.as_ref().map(|passphrase| KeyDerivation {
+        salt: passphrase.salt.clone(),
+        iterations: passphrase.iterations.into(),
+    });
+    Some(RecoveryKeyCheck {
+        iv: iv.encode(),
+        mac: mac.encode(),
+        passphrase: derivation,
+    })
+}
+
+/// Whether `secret` opens the key that `check` is of.
+pub(crate) async fn opens(secret: &RecoverySecret, check: &RecoveryKeyCheck) -> Result<bool> {
+    let mut content = json!({ "algorithm": ALGORITHM, "iv": check.iv, "mac": check.mac });
+    if let Some(KeyDerivation { salt, iterations }) = &check.passphrase {
+        content["passphrase"] = json!({ "algorithm": PBKDF2, "salt": salt, "iterations": iterations });
+    }
+    let opened = match read_description("", &content) {
+        Ok(content) => open_key(content, secret).await,
+        Err(error) => Err(error),
+    };
+    match opened {
+        Ok(_) => Ok(true),
+        Err(error) if try_next(&error) => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
+/// By what to know `secret` again later: a key that it is remembered to open,
+/// or else a new one that is stored nowhere.
+pub(crate) async fn check_for(secret: &RecoverySecret) -> Result<RecoveryKeyCheck> {
+    let known = match secret {
+        RecoverySecret::Passphrase(passphrase) => passphrase.opened(),
+        RecoverySecret::Key(_) => None,
+    };
+    let content = match known {
+        Some(known) => {
+            let known = serde_json::from_str(&known).map_err(|e| store_error("read a key description", e))?;
+            read_description("", &known)?
+        }
+        None => make_key(secret).await?.key.event_content().clone(),
+    };
+    check_of(&content).ok_or_else(|| rejected("check value"))
+}
+
 /// The first of the keys `candidates` that `secret` opens. Otherwise the
 /// error of the first key with a description, or `disabled` when none has
 /// one; other errors than [`try_next`] ones end the search.
@@ -579,9 +639,8 @@ pub(crate) async fn opened_by(
     }
 }
 
-/// A new key made from `secret`, with its description uploaded; not yet the
-/// default.
-pub(crate) async fn create_key(client: &Client, secret: &RecoverySecret) -> Result<Vault> {
+/// A new key made from `secret`, which the account does not have yet.
+async fn make_key(secret: &RecoverySecret) -> Result<Vault> {
     let key = match secret {
         RecoverySecret::Passphrase(passphrase) => {
             let input = Zeroizing::new(passphrase.expose().to_owned());
@@ -590,11 +649,17 @@ pub(crate) async fn create_key(client: &Client, secret: &RecoverySecret) -> Resu
         RecoverySecret::Key(key) => key_from_recovery_key(key.expose())?,
     };
     let vault = Vault { key };
-    let description = vault.description()?;
     if let RecoverySecret::Passphrase(passphrase) = secret {
-        passphrase.remember(description.to_string(), Tried::Opens(vault.recovery_key()));
+        passphrase.remember(vault.description()?.to_string(), Tried::Opens(vault.recovery_key()));
     }
-    put(client, &format!("{KEY_PREFIX}{}", vault.id()), &description).await?;
+    Ok(vault)
+}
+
+/// A new key made from `secret`, with its description uploaded; not yet the
+/// default.
+pub(crate) async fn create_key(client: &Client, secret: &RecoverySecret) -> Result<Vault> {
+    let vault = make_key(secret).await?;
+    put(client, &format!("{KEY_PREFIX}{}", vault.id()), &vault.description()?).await?;
     Ok(vault)
 }
 
@@ -1058,9 +1123,11 @@ impl Recovery<'_> {
         }
     }
 
-    pub(crate) async fn takes_passphrase(&self) -> Result<bool> {
+    /// By what a device knows the default key again; `None` without one that
+    /// the app can use.
+    pub(crate) async fn default_key_check(&self) -> Result<Option<RecoveryKeyCheck>> {
         let key = self.usable_default_key().await?;
-        Ok(key.is_some_and(|(_, description)| description.passphrase.is_some()))
+        Ok(key.and_then(|(_, description)| check_of(&description)))
     }
 
     pub(crate) async fn state(&self) -> Result<RecoveryState> {
@@ -1898,6 +1965,8 @@ impl Recovery<'_> {
 
 #[cfg(test)]
 mod tests {
+    use usir_types::crypto::RecoveryPassphrase;
+
     use super::*;
 
     fn description_with(passphrase: Value) -> Value {
@@ -1973,6 +2042,29 @@ mod tests {
         assert!(passphrase.get("bits").is_none_or(|bits| *bits == PBKDF2_BITS));
         assert_eq!(passphrase["salt"].as_str().map(str::len), Some(32));
         check_description(&content).unwrap();
+    }
+
+    /// The keys of `contracts/testvectors/identity/storage-keys.json`, which
+    /// another implementation has made.
+    #[tokio::test]
+    async fn secrets_open_the_keys_of_the_test_vectors() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../contracts/testvectors/identity/storage-keys.json"
+        );
+        let vectors: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let cases = vectors["opens"].as_array().unwrap();
+        assert!(cases.len() > 9);
+        for case in cases {
+            let text = |name: &str| case[name].as_str().map(str::to_owned);
+            let secret = match text("password") {
+                Some(password) => RecoverySecret::Passphrase(RecoveryPassphrase::new(password).unwrap()),
+                None => RecoverySecret::Key(RecoveryKey::new(text("recovery_key").unwrap())),
+            };
+            let key = serde_json::from_value(case["key"].clone()).unwrap();
+            let opened = opens(&secret, &key).await.unwrap();
+            assert_eq!(opened, case["opens"].as_bool().unwrap(), "{}", case["id"]);
+        }
     }
 
     #[test]

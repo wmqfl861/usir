@@ -29,7 +29,6 @@
 //!   an account on that server.
 
 use usir_types::MediaUri;
-use usir_types::error_codes::{USIR_MEDIA_CLAIM_EXPIRED, USIR_MEDIA_CLAIM_NOT_FOUND};
 use usir_types::media::InCommunity;
 
 use super::*;
@@ -244,7 +243,7 @@ impl Engine {
         {
             Ok(()) => self.set_stage(space, claim_id, Stage::Confirmed),
             // It comes too late: the server has deleted the file.
-            Err(e) if is_gone(&e) => {
+            Err(e) if e.is_file_gone() => {
                 if self.names_own(space, claim_id).await? {
                     self.show_as(space, ProfileChange::Picture(None)).await?;
                     self.lock().unsaved.insert(space.clone());
@@ -264,7 +263,7 @@ impl Engine {
             return Ok(());
         }
         match self.server.release_media(claim_id).await {
-            Err(e) if !is_gone(&e) => Err(e),
+            Err(e) if !e.is_file_gone() => Err(e),
             _ => {
                 self.forget_picture(space, claim_id);
                 Ok(())
@@ -333,7 +332,7 @@ impl Engine {
                     continue;
                 }
                 match self.server.release_media(&file.claim_id).await {
-                    Err(e) if !is_gone(&e) => return Err(e),
+                    Err(e) if !e.is_file_gone() => return Err(e),
                     _ => {}
                 }
             }
@@ -344,9 +343,4 @@ impl Engine {
         }
         Ok(())
     }
-}
-
-/// The server does not have the file any more.
-fn is_gone(e: &UsirError) -> bool {
-    [USIR_MEDIA_CLAIM_EXPIRED, USIR_MEDIA_CLAIM_NOT_FOUND].contains(&&*e.code)
 }

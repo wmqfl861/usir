@@ -78,11 +78,11 @@
 //! [`PLAIN_TO_DEVICE_TYPES`]: usir_types::matrix::PLAIN_TO_DEVICE_TYPES
 //!
 //! Each account has a profile of the fields written with
-//! `set_profile_field`, with Synapse's limits. Of the two fields that show
-//! in rooms, `set_global_name` sets the name, and so does
-//! [`FakeMatrix::set_global_name`] for another app of the account. The fake
-//! server writes it into the member events as Synapse does; there is no
-//! global picture.
+//! `set_profile_field`, with Synapse's limits. The two fields that show in
+//! rooms are set with `set_global_name` and `set_global_avatar`, and for
+//! another app of the account with [`FakeMatrix::set_global_name`] and
+//! [`FakeMatrix::set_global_avatar`]. The fake server writes them into the
+//! member events as Synapse does.
 //!
 //! Secret storage keeps the real client's account data and steps, with
 //! made-up cryptography (`secrets.rs`): a device holds the private
@@ -160,8 +160,8 @@ use tokio::sync::Notify;
 use usir_types::canonical_json;
 use usir_types::crypto::{
     CrossSigningReset, KeyRotationChain, KeyRotationPrepared, MessageKey, OldKeyBackups, OwnCrossSigning,
-    PeerCrossSigning, PrivateKeys, ReauthCredential, RecoveryKey, RecoveryOutcome, RecoverySecret, RecoveryState,
-    RoomKeysImported,
+    PeerCrossSigning, PrivateKeys, ReauthCredential, RecoveryKey, RecoveryKeyCheck, RecoveryOutcome, RecoverySecret,
+    RecoveryState, RoomKeysImported,
 };
 use usir_types::error::codes;
 use usir_types::error_codes::USIR_AUTH_LOGIN_NOT_ALLOWED;
@@ -350,8 +350,8 @@ struct Server {
     gaps_refused: u64,
     /// Test control: see [`FakeMatrix::fail_gaps`].
     gaps_fail: Option<UsirError>,
-    /// Test control: see [`FakeMatrix::fix_names`].
-    names_are_fixed: bool,
+    /// Test control: see [`FakeMatrix::fix_profiles`].
+    profiles_are_fixed: bool,
     /// Test control: see [`FakeMatrix::withhold_identity`].
     withheld_identities: BTreeSet<UserId>,
     /// Test control: see [`FakeMatrix::set_suspended`].
@@ -382,6 +382,8 @@ struct Account {
     profile: BTreeMap<String, Value>,
     /// The name of the global profile ([`FakeMatrix::set_global_name`]).
     name: Option<String>,
+    /// Its picture ([`FakeMatrix::set_global_avatar`]).
+    avatar: Option<String>,
     /// The registrations for push, each with the device that made it.
     pushers: Vec<(DeviceId, Pusher)>,
     /// The push rules of the app, and whether each is on.
@@ -2498,14 +2500,29 @@ impl Server {
         if matches!(membership, Membership::Leave | Membership::Ban) {
             return content;
         }
-        let global = self.accounts.get(user).and_then(|account| account.name.as_ref());
-        if let Some(name) = profile.displayname.as_ref().or(global) {
+        let global = self.accounts.get(user);
+        let name = global.and_then(|account| account.name.as_ref());
+        if let Some(name) = profile.displayname.as_ref().or(name) {
             content["displayname"] = json!(name);
         }
-        if let Some(picture) = &profile.avatar_url {
-            content["avatar_url"] = json!(picture);
+        let avatar = global.and_then(|account| account.avatar.as_ref());
+        if let Some(avatar) = profile.avatar_url.as_ref().or(avatar) {
+            content["avatar_url"] = json!(avatar);
         }
         content
+    }
+
+    /// Fails when the server lets nobody change what `is_set` finds in the
+    /// global profile of `user`.
+    fn may_change(&self, user: &UserId, is_set: impl FnOnce(&Account) -> bool) -> Result<()> {
+        if self.profiles_are_fixed && self.accounts.get(user).is_some_and(is_set) {
+            return Err(UsirError::new(
+                ErrorKind::Forbidden,
+                codes::M_FORBIDDEN,
+                "profiles do not change on this server",
+            ));
+        }
+        Ok(())
     }
 
     /// Writes the member event of `user`, who is in `room`, anew. The same
@@ -2574,7 +2591,7 @@ impl FakeMatrix {
                 lost_rooms: BTreeSet::new(),
                 gaps_refused: 0,
                 gaps_fail: None,
-                names_are_fixed: false,
+                profiles_are_fixed: false,
                 withheld_identities: BTreeSet::new(),
                 suspended: BTreeSet::new(),
                 derivations: Cell::new(0),
@@ -2719,10 +2736,11 @@ impl FakeMatrix {
         Ok(())
     }
 
-    /// Test control: from now on the server lets no account that has a name
-    /// change it (Synapse's `enable_set_displayname: false`).
-    pub fn fix_names(&self) {
-        self.lock().names_are_fixed = true;
+    /// Test control: from now on the server lets no account that has a name or
+    /// a picture change that (Synapse's `enable_set_displayname: false` and
+    /// `enable_set_avatar_url: false`).
+    pub fn fix_profiles(&self) {
+        self.lock().profiles_are_fixed = true;
     }
 
     /// Test control: how often the devices made a secret storage key from a
@@ -2943,9 +2961,30 @@ impl FakeMatrix {
     /// the account's member events in all rooms it is in, also where
     /// [`MatrixGateway::set_own_room_profile`] set another name.
     pub fn set_global_name(&self, user: &UserId, name: Option<&str>) -> Result<()> {
+        self.change_profile(user, |account| account.name = name.map(ToOwned::to_owned))
+    }
+
+    /// The name in the global profile of `user` as the server keeps it.
+    pub fn global_name(&self, user: &UserId) -> Option<String> {
+        self.lock().accounts.get(user)?.name.clone()
+    }
+
+    /// Sets the picture in the global profile of `user`, with another app of
+    /// the account, the same way.
+    pub fn set_global_avatar(&self, user: &UserId, uri: Option<&str>) -> Result<()> {
+        self.change_profile(user, |account| account.avatar = uri.map(ToOwned::to_owned))
+    }
+
+    /// The picture in the global profile of `user` as the server keeps it.
+    pub fn global_avatar(&self, user: &UserId) -> Option<String> {
+        self.lock().accounts.get(user)?.avatar.clone()
+    }
+
+    /// Does `change` to what shows of `user` in their rooms.
+    fn change_profile(&self, user: &UserId, change: impl FnOnce(&mut Account)) -> Result<()> {
         let mut server = self.lock();
         server.account(user)?;
-        server.accounts.entry(user.clone()).or_default().name = name.map(ToOwned::to_owned);
+        change(server.accounts.entry(user.clone()).or_default());
         let rooms = server.rooms.iter();
         let is_in = rooms.filter(|(_, room)| room.members.get(user) == Some(&Membership::Join));
         let rooms: Vec<RoomId> = is_in.map(|(room, _)| room.clone()).collect();
@@ -2953,11 +2992,6 @@ impl FakeMatrix {
             server.show_member(&room, user, &RoomProfile::default())?;
         }
         Ok(())
-    }
-
-    /// The name in the global profile of `user` as the server keeps it.
-    pub fn global_name(&self, user: &UserId) -> Option<String> {
-        self.lock().accounts.get(user)?.name.clone()
     }
 
     /// Global account data `event_type` of `user` as the server keeps it:
@@ -4224,17 +4258,16 @@ impl MatrixGateway for FakeMatrixClient {
         }
         let name = name.filter(|name| !name.is_empty());
         self.server.over_network(|| {
-            let server = self.server.lock();
-            let has_name = server.accounts.get(&me).is_some_and(|account| account.name.is_some());
-            if server.names_are_fixed && has_name {
-                return Err(UsirError::new(
-                    ErrorKind::Forbidden,
-                    codes::M_FORBIDDEN,
-                    "names do not change on this server",
-                ));
-            }
-            drop(server);
+            self.server.lock().may_change(&me, |account| account.name.is_some())?;
             self.server.set_global_name(&me, name)
+        })
+    }
+
+    async fn set_global_avatar(&self, uri: Option<&MediaUri>) -> Result<()> {
+        let (me, _) = self.in_good_standing(&self.server.lock())?;
+        self.server.over_network(|| {
+            self.server.lock().may_change(&me, |account| account.avatar.is_some())?;
+            self.server.set_global_avatar(&me, uri.map(MediaUri::as_str))
         })
     }
 
@@ -4246,6 +4279,7 @@ impl MatrixGateway for FakeMatrixClient {
         let account = server.accounts.get(user);
         Ok(account.and_then(|account| match field {
             "displayname" => account.name.as_ref().map(|name| json!(name)),
+            "avatar_url" => account.avatar.as_ref().map(|avatar| json!(avatar)),
             _ => account.profile.get(field).cloned(),
         }))
     }
@@ -4457,10 +4491,10 @@ impl CryptoGateway for FakeMatrixClient {
         Ok(server.recovery_state(&me, &device))
     }
 
-    async fn recovery_takes_passphrase(&self) -> Result<bool> {
+    async fn default_recovery_key(&self) -> Result<Option<RecoveryKeyCheck>> {
         let server = self.server.lock();
         let (me, _) = self.me(&server)?;
-        Ok(server.recovery_takes_passphrase(&me))
+        Ok(server.default_recovery_key(&me))
     }
 
     async fn default_recovery_key_id(&self) -> Result<Option<String>> {
@@ -4473,6 +4507,14 @@ impl CryptoGateway for FakeMatrixClient {
         let server = self.server.lock();
         let (me, _) = self.me(&server)?;
         server.opens_recovery_key(&me, secret)
+    }
+
+    async fn opens(&self, secret: &RecoverySecret, check: &RecoveryKeyCheck) -> Result<bool> {
+        self.server.lock().opens(secret, check)
+    }
+
+    async fn recovery_key_check(&self, secret: &RecoverySecret) -> Result<RecoveryKeyCheck> {
+        self.server.lock().check_for(secret)
     }
 
     async fn enable_recovery(&self, secret: &RecoverySecret) -> Result<RecoveryKey> {

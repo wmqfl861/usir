@@ -27,6 +27,7 @@ use usir_types::content::{SaidFile, files_of};
 use usir_types::{ConversationId, ErrorKind, ErrorParams, FileId, MessageId, Result, Transport, UsirError};
 
 use super::giving::{self, Order};
+use super::messages::may_use_server;
 use super::state::{Core, Entry, Kept};
 use super::taking::{Fate, News, Taker, Wanted};
 use crate::chat::ChatState;
@@ -174,11 +175,21 @@ impl Core {
             self.wants.insert(key.clone(), Want { open, ..want });
             self.see_whether_all_is_here(&key);
         }
-        for key in self.not_given() {
-            for file in self.files_in(&key).await? {
+        let given = self.not_given().into_iter().filter(|key| self.may_come(&key.0));
+        let not_given: BTreeSet<Key> = given.collect();
+        for key in &not_given {
+            for file in self.files_in(key).await? {
                 if !file.notes.contains_key(RECORD_MODULE) {
                     self.write(&key.0, [note(&file.id, Some(true))]);
                 }
+            }
+        }
+        // Nobody could tell before whether an event shows the files of these.
+        for file in self.deps.archive.noted_files(RECORD_MODULE).await? {
+            if let FileOwner::Message { conversation, id, .. } = file.owner
+                && !not_given.contains(&(conversation.clone(), id.clone()))
+            {
+                self.unsaved.insert(Kept::Given(conversation, id));
             }
         }
         Ok(())
@@ -355,6 +366,32 @@ impl Core {
         }
     }
 
+    /// Whether files of a message are to come.
+    pub fn has_want(&self, key: &Key) -> bool {
+        self.wants.get(key).is_some_and(Want::is_open)
+    }
+
+    /// Something changed about messages in the archive. A file that was to
+    /// come from the peer's phone may be here now, from the server.
+    pub async fn on_updated(&mut self, messages: Vec<Key>) {
+        for key in messages
+            .into_iter()
+            .filter(|key| self.has_want(key))
+            .collect::<Vec<_>>()
+        {
+            let message = self.message(&key.0, &key.1).await.ok().flatten();
+            let content = message.map(|message| message.content).unwrap_or_default();
+            // When the archive cannot tell now, the file comes once more.
+            let Ok(open) = self.lacks(&key, &content).await else {
+                continue;
+            };
+            if let Some(want) = self.wants.get_mut(&key) {
+                want.open.retain(|file| open.contains(file));
+            }
+            self.see_whether_all_is_here(&key);
+        }
+    }
+
     /// Something became of a file that was to come.
     pub fn on_file(&mut self, news: News) {
         let file = news.wanted.file;
@@ -473,8 +510,7 @@ impl Core {
         self.lines.iter().flat_map(of_line).collect()
     }
 
-    /// The peer has the files of a message, or does without them. The user
-    /// may clear them from now on.
+    /// Has the user clear the files of a message again.
     pub async fn unnote(&self, id: &ConversationId, message: &MessageId) -> Result<Vec<Mutation>> {
         let files = self.files_in(&(id.clone(), message.clone())).await?;
         Ok(files.iter().map(|file| note(&file.id, None)).collect())
@@ -571,17 +607,25 @@ impl Core {
         }
     }
 
-    /// How large the files can be that go to the peer now; `None` while there
-    /// is no limit, or may be none.
+    /// How large the files can be that go to the peer now, whichever way; `None`
+    /// while there is no limit, or may be none.
     fn file_limit(&self, id: &ConversationId) -> Option<u64> {
-        let line = self.lines.get(id)?;
+        let (line, chat) = (self.lines.get(id)?, self.chats.get(id)?);
         let is_relayed = match line.channel() {
             Some(path) => path == Path::Relayed,
-            None => self.chats.get(id)?.hides_ip(),
+            None => chat.hides_ip(),
         };
+        if !is_relayed {
+            return None;
+        }
         let connection = self.connections.get(id);
         let told = connection.and_then(|connection| connection.relay_file_limit());
-        self.relay_file_limit(told).filter(|_| is_relayed)
+        let relays = self.relay_file_limit(told);
+        if !may_use_server(chat, None) {
+            return relays;
+        }
+        let server = (self.deps.server_file_limit)()?;
+        Some(server.max(relays.unwrap_or_default()))
     }
 }
 
@@ -620,9 +664,9 @@ pub(super) fn with_notes(mut mutations: Vec<Mutation>, said: &[SaidFile]) -> Res
     Ok(mutations)
 }
 
-/// A file is larger than `limit`, which the relays take.
+/// A file is larger than `limit`, and nothing that there is takes that.
 pub(super) fn too_large(limit: u64) -> UsirError {
-    let message = "the file is too large for the relay";
+    let message = "the file is too large for every way that there is now";
     UsirError::new(ErrorKind::Conflict, codes::FILE_TOO_LARGE, message).with_params(ErrorParams {
         max_bytes: i64::try_from(limit).ok(),
         ..ErrorParams::default()

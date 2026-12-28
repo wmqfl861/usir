@@ -17,7 +17,7 @@ import 'reports.dart';
 import 'task.dart';
 part 'community.freezed.dart';
 
-// These functions are ignored because they are not marked as `pub`: `files`, `not_yet`, `open`, `shown`, `space`, `start`
+// These functions are ignored because they are not marked as `pub`: `files`, `open`, `shown`, `space`, `start`
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<Community>>
 abstract class Community implements RustOpaqueInterface {

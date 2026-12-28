@@ -1,42 +1,60 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Files in the property tests: messages with files among the others, users
-//! who ask for them, stop them and clear them, and channels that break in the
-//! middle.
+//! who ask for them, stop them and clear them, channels that break in the
+//! middle, and a server that does not take every file or is slow with them.
 //!
 //! Along the way:
 //!
 //! - a phone has as the file of a message only what its writer sent;
 //! - no phone gets a receipt for a message before the other one has had its
-//!   files, or was told that they do not come;
+//!   files, or was told that they do not come, unless the message came
+//!   through the server;
 //! - the writer's phone keeps the files until then, even if its user clears
 //!   them;
-//! - a large file comes only once the user asks for it, and no file goes
-//!   through relays that do not take it, nor through the server;
+//! - over a channel, a large file comes only once the user asks for it, and
+//!   no file goes through relays that do not take it;
+//! - none is on its way to the server whose message may not go there, and no
+//!   message goes there before its files;
 //! - the app hears of every file that is to come or did not, and why.
 //!
-//! Once everything works again and the users ask for whatever they lack,
-//! every file is there that the phone of its writer still has.
+//! Once everything works again:
+//!
+//! - every file is there that the users ask for and the phone of its writer
+//!   still has;
+//! - one goes through the server when the phones do not meet;
+//! - the server has no file that no message shows, and no phone has anything
+//!   left to tell it.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::time::Duration;
 
 use proptest::prelude::*;
 use proptest::sample::Index;
+use serde_json::Value;
 use usir_dm::codes;
 use usir_dm::delivery::{OutgoingState, OutgoingStatus, Path};
 use usir_dm::engine::{ChatState, FileState};
 use usir_dm::view::ChatView;
 use usir_testkit::transport::LoopbackLink;
-use usir_types::archive::MessageRecord;
-use usir_types::{Archive, ConversationId, FileId, MessageId, UserId};
+use usir_types::archive::{FileRole, MessageRecord};
+use usir_types::media::MediaUri;
+use usir_types::{Archive, ConversationId, ErrorKind, FileId, MessageId, UserId};
 
 use super::{Run, Sent, peer_of, phone};
 use crate::files::{self, Attached};
+use crate::uploads;
 use crate::world::FollowingFiles;
 
 /// How large a file the relay of the second user's server takes, in bytes.
 /// The others take any that is in these tests.
 const RELAY_LIMIT: u64 = 1 << 20;
+
+/// How large a file the server takes when it does not take all of them.
+const SERVER_LIMIT: u64 = 2 << 20;
+
+/// What it takes otherwise.
+const LARGEST: u64 = 100 << 20;
 
 /// The files of a message.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -61,8 +79,17 @@ pub(super) enum FileOp {
     Cancel(usize, Index, Index),
     /// The user clears the files of a chat.
     Clear(usize, Index),
-    /// The network between the first two goes away for a moment.
+    /// The user wants the file of any message from the server.
+    Fetch(usize, Index, Index),
+    /// The first two both have the app open for a moment.
+    Meet,
+    /// The network between them goes away for a moment.
     Cut,
+    /// From now on the server takes small files only, or all of them.
+    Limit(bool),
+    /// From now on files stop on their way to the server and from it, or they
+    /// go on.
+    Stop(bool),
 }
 
 pub(super) fn op() -> impl Strategy<Value = FileOp> {
@@ -74,11 +101,15 @@ pub(super) fn op() -> impl Strategy<Value = FileOp> {
         1 => Just(Kind::Wrong),
     ];
     prop_oneof![
-        8 => (chat(), kind).prop_map(|((i, chat), kind)| FileOp::Send(i, chat, kind)),
+        12 => (chat(), kind).prop_map(|((i, chat), kind)| FileOp::Send(i, chat, kind)),
         3 => (chat(), any::<Index>()).prop_map(|((i, chat), message)| FileOp::Download(i, chat, message)),
         2 => (chat(), any::<Index>()).prop_map(|((i, chat), message)| FileOp::Cancel(i, chat, message)),
         2 => chat().prop_map(|(i, chat)| FileOp::Clear(i, chat)),
+        4 => (chat(), any::<Index>()).prop_map(|((i, chat), message)| FileOp::Fetch(i, chat, message)),
+        3 => Just(FileOp::Meet),
         4 => Just(FileOp::Cut),
+        1 => any::<bool>().prop_map(FileOp::Limit),
+        3 => any::<bool>().prop_map(FileOp::Stop),
     ]
 }
 
@@ -93,6 +124,15 @@ pub(super) struct Known {
     wanted: [BTreeSet<MessageId>; 3],
     /// The files of each phone that the test has looked into.
     seen: [BTreeSet<FileId>; 3],
+    /// The messages of others that came to each phone through the server.
+    from_server: [BTreeSet<MessageId>; 3],
+    /// Where the files of each message were on the server when a phone gave
+    /// it that message.
+    places: BTreeMap<MessageId, BTreeSet<MediaUri>>,
+    /// Those whose writer got a file from there that the phone had no longer.
+    brought_back: BTreeSet<MessageId>,
+    /// Whether the server takes no large files now.
+    is_limited: bool,
     /// The messages whose writer has another phone since, which has none of
     /// their files.
     left_behind: BTreeSet<MessageId>,
@@ -110,11 +150,20 @@ impl Known {
         let Some((kind, _)) = self.attached.get(message) else {
             return true;
         };
+        if self.from_server[i].contains(message) {
+            return true;
+        }
         match kind {
             Kind::Image | Kind::Document => self.arrived[i].contains(message) || self.left_behind.contains(message),
             Kind::Large => self.wanted[i].contains(message),
             Kind::Wrong => true,
         }
+    }
+
+    /// Whether the phone of its writer may have the files of a message no
+    /// longer.
+    pub fn is_left_behind(&self, message: &MessageId) -> bool {
+        self.left_behind.contains(message)
     }
 
     pub fn restarted(&mut self, i: usize) {
@@ -133,6 +182,19 @@ impl Known {
 impl Run {
     pub(super) fn set_relay_limits(&mut self) {
         self.world.set_relay_limit(&self.phones[1], RELAY_LIMIT);
+    }
+
+    /// From now on the server takes small files only, or all of them.
+    fn limit_files(&mut self, on: bool) {
+        self.known.is_limited = on;
+        self.world.set_file_limit(if on { SERVER_LIMIT } else { LARGEST });
+    }
+
+    /// The server takes every file and gives it out.
+    pub(super) fn heal_files(&mut self) {
+        self.limit_files(false);
+        self.world.server.stop_files_after(None);
+        self.world.run();
     }
 
     /// Whether the relays between user `i` and `peer` do not take a file of so
@@ -165,6 +227,7 @@ impl Run {
             }
             FileOp::Cancel(i, index, message) => {
                 if let Some((chat, message)) = self.pick_attached(i, index, message) {
+                    self.phones[i].media().cancel(&chat, &message);
                     let result = files::cancel(&mut self.world, &self.phones[i], &chat, &message);
                     assert!(result.is_ok() || self.full[i], "{result:?}");
                 }
@@ -174,20 +237,69 @@ impl Run {
                     files::clear(&mut self.world, &self.phones[i], &chat.id);
                 }
             }
+            FileOp::Fetch(i, index, message) => {
+                let Some(chat) = self.pick(i, index) else {
+                    return;
+                };
+                let mut messages = self.world.archived(&self.phones[i], &chat.id);
+                messages.retain(|message| self.known.is_attached(&message.id) && message.recalled_by().is_none());
+                if !messages.is_empty() {
+                    self.fetch(i, message.get(&messages));
+                }
+            }
+            FileOp::Meet => {
+                for i in 0..2 {
+                    self.shown[i] = true;
+                    self.world.show_app(&self.phones[i], true);
+                }
+                for _ in 0..3 {
+                    self.sync_all();
+                    self.world.pass(Duration::from_secs(1));
+                }
+            }
             FileOp::Cut => {
                 for link in self.world.channels_between(&self.phones[0], &self.phones[1]) {
                     link.disconnect();
                 }
                 self.world.run();
             }
+            FileOp::Limit(on) => self.limit_files(on),
+            FileOp::Stop(on) => {
+                self.world.server.stop_files_after(on.then_some(2));
+                self.world.run();
+            }
         }
     }
 
+    /// Phone `i` gets the file of a message from the server, if the message
+    /// says that it is there.
+    fn fetch(&mut self, i: usize, message: &MessageRecord) {
+        let (media, chat, id) = (self.phones[i].media(), message.conversation.clone(), message.id.clone());
+        let asked = self.world.call(async move { media.fetch(&chat, &id).await });
+        match asked {
+            Ok(()) => {
+                if message.sender == self.phones[i].user {
+                    self.known.brought_back.insert(message.id.clone());
+                }
+                self.world.run();
+            }
+            Err(error) => {
+                assert_eq!(error.kind, ErrorKind::NotFound, "{error}");
+                assert!(message.content.get("file").is_none(), "{error}");
+            }
+        }
+    }
+
+    /// The user of phone `i` sends an image.
+    pub(super) fn attach_an_image(&mut self, i: usize, chat: &ChatView) -> Option<MessageId> {
+        self.attach(i, chat, Kind::Image)
+    }
+
     /// The user of phone `i` sends a message with files.
-    fn attach(&mut self, i: usize, chat: &ChatView, kind: Kind) {
+    fn attach(&mut self, i: usize, chat: &ChatView, kind: Kind) -> Option<MessageId> {
         if self.full[i] {
             // The app cannot take them in.
-            return;
+            return None;
         }
         self.written += 1;
         let text = format!("message {}", self.written);
@@ -205,12 +317,61 @@ impl Run {
                 self.texts.insert(id.clone(), text.clone());
                 self.known.attached.insert(id.clone(), (kind, attached));
                 let (by, chat) = (i, chat.id.clone());
-                self.sent.insert(text, Sent { by, chat, id });
+                self.sent.insert(
+                    text,
+                    Sent {
+                        by,
+                        chat,
+                        id: id.clone(),
+                    },
+                );
+                return Some(id);
             }
             Err(error) if error.code == codes::FILE_TOO_LARGE => {
                 assert!(self.is_too_large(i, peer_of(chat), attached.largest()), "{error}");
+                let takes_it = !self.known.is_limited || attached.largest() <= SERVER_LIMIT;
+                let is_let = self.lets_through(i, chat, None) && chat.alerts.is_empty();
+                assert!(!(takes_it && is_let), "{error}");
             }
             Err(error) => assert!(chat.blocked || self.phones[i].suspended, "{error}"),
+        }
+        None
+    }
+
+    /// Whether a message in a chat of phone `i` may go through the server, as
+    /// far as the app shows.
+    fn lets_through(&self, i: usize, chat: &ChatView, message: Option<&MessageId>) -> bool {
+        let settings = &chat.settings;
+        let is_exception = message.is_some_and(|message| self.allowed[i].contains_key(message));
+        let is_active = chat.state == ChatState::Active && !chat.blocked && !self.phones[i].suspended;
+        is_active && settings.peer_never_server == Some(false) && (!settings.never_server_on || is_exception)
+    }
+
+    /// Before phone `i` gives the server a message, the files of that are
+    /// there.
+    pub(super) fn check_posted_files(&mut self, i: usize) {
+        for content in self.phones[i].network.take_messages() {
+            self.check_post_with_files(i, &content);
+        }
+    }
+
+    fn check_post_with_files(&mut self, i: usize, content: &Value) {
+        let id = MessageId::new(content["org.usir.dm"]["id"].as_str().expect("the ID of the message"));
+        let Some((_, attached)) = self.known.attached.get(&id) else {
+            return;
+        };
+        let places = attached.files.keys().map(|role| match role {
+            FileRole::Small => &content["info"]["thumbnail_file"],
+            _ => &content["file"],
+        });
+        for place in places {
+            assert!(
+                uploads::is_there(&self.world, place),
+                "{} posts a message before its file",
+                self.phones[i].user
+            );
+            let places = self.known.places.entry(id.clone()).or_default();
+            places.insert(uploads::uri_in(place));
         }
     }
 
@@ -261,12 +422,25 @@ impl Run {
         let (kind, attached) = &self.known.attached[&message.id];
         let (phone, chat) = (&self.phones[i], &message.conversation);
         let complete = files::complete(&mut self.world, phone, chat, &message.id);
-        if message.sender != phone.user {
+        let place = message.content.get("file");
+        if let Some(place) = place {
+            let places = self.known.places.get(&message.id);
             assert!(
-                complete.is_empty() || matches!(kind, Kind::Image | Kind::Document),
+                places.is_some_and(|places| places.contains(&uploads::uri_in(place))),
+                "{} has another place for a file",
+                phone.user
+            );
+        }
+        if message.sender != phone.user {
+            // Nobody but the phone of the writer says what is on the server.
+            assert!(
+                complete.is_empty() || matches!(kind, Kind::Image | Kind::Document) || place.is_some(),
                 "{} has a file that is not what the message says",
                 phone.user
             );
+            if place.is_some() {
+                self.known.from_server[i].insert(message.id.clone());
+            }
             if complete.keys().eq(attached.files.keys()) {
                 self.known.arrived[i].insert(message.id.clone());
             }
@@ -289,9 +463,12 @@ impl Run {
             return;
         };
         let phone = &self.phones[i];
+        // An app shows less than its engine knows when there was no room to
+        // write it down.
+        let leaves = uploads::is_leaving(phone, &chat.id, message) && !self.was_full[i];
         assert!(
-            !status.paths.contains(&Path::Server),
-            "{} gives files to the server",
+            !leaves || self.lets_through(i, chat, Some(message)),
+            "{} gives files to the server that are to stay off it",
             phone.user
         );
         assert!(
@@ -310,14 +487,26 @@ impl Run {
         }
     }
 
+    /// Whether there is a channel for a chat of phone `i`. The phones may not
+    /// have noticed yet that nothing comes through any more.
+    fn is_connected(&self, i: usize, chat: &ChatView) -> bool {
+        let peer = self.place(peer_of(chat));
+        let [own, other] = [i, peer].map(|i| self.phones[i].target());
+        let links = self.world.p2p.links_between(&own, &other);
+        links.iter().any(LoopbackLink::is_open)
+    }
+
+    /// Whether a message of phone `i` may be with the peer whose user has yet
+    /// to ask for its file.
+    pub(super) fn can_wait_for_the_peer(&self, i: usize, chat: &ChatView, message: &MessageId) -> bool {
+        self.known.is_attached(message) && self.is_connected(i, chat)
+    }
+
     /// What the app of phone `i` shows of the files of a chat fits what the
     /// two phones have.
     pub(super) fn check_file_states(&mut self, i: usize, chat: &ChatView) {
-        let peer = self.place(peer_of(chat));
-        let (phone, other) = (&self.phones[i], &self.phones[peer]);
-        // It may not have noticed yet that nothing comes through.
-        let links = self.world.p2p.links_between(&phone.target(), &other.target());
-        let is_connected = links.iter().any(LoopbackLink::is_open);
+        let is_connected = self.is_connected(i, chat);
+        let (phone, other) = (&self.phones[i], &self.phones[self.place(peer_of(chat))]);
         let shown = self.world.follow_files(phone, &chat.id).files();
         for (message, state) in shown {
             let (kind, attached) = &self.known.attached[&message];
@@ -332,7 +521,9 @@ impl Run {
                 FileState::Failed(_) => self.was_full[i],
                 FileState::Gone => {
                     let left = files::complete(&mut self.world, other, &chat.id, &message);
-                    *kind == Kind::Large || !left.keys().eq(attached.files.keys()) || chat.state != ChatState::Active
+                    let was_there =
+                        left.keys().eq(attached.files.keys()) && !self.known.brought_back.contains(&message);
+                    *kind == Kind::Large || !was_there || chat.state != ChatState::Active
                 }
             };
             assert!(fits, "{} shows {state:?} for a file: {kind:?}", phone.user);
@@ -363,7 +554,8 @@ impl Run {
     }
 
     /// Phone `i` has every file of the peer's messages in a chat that the
-    /// phone of the peer still has.
+    /// phone of the peer still has. The app gets the small version of an image
+    /// that is on the server when it shows it.
     pub(super) fn check_files_there(&mut self, i: usize, chat: &ChatView) {
         let peer = self.place(peer_of(chat));
         for message in self.attached_to(i, chat) {
@@ -373,8 +565,11 @@ impl Run {
             }
             let [here, there] =
                 [i, peer].map(|i| files::complete(&mut self.world, &self.phones[i], &chat.id, &message));
+            let is_on_server = self.known.from_server[i].contains(&message);
+            let mut roles = attached.files.keys();
+            let has_all = roles.all(|role| here.contains_key(role) || (is_on_server && *role == FileRole::Small));
             assert!(
-                here.keys().eq(attached.files.keys()) || !there.keys().eq(attached.files.keys()),
+                has_all || !there.keys().eq(attached.files.keys()),
                 "{} lacks a file that {} has",
                 self.phones[i].user,
                 self.phones[peer].user
@@ -382,10 +577,49 @@ impl Run {
         }
     }
 
-    /// Nothing is left of files that came to nothing.
-    pub(super) fn check_no_files_left(&self) {
-        for phone in &self.phones {
+    /// Phone `i` gets the files from the server that are still there. Those of
+    /// `last` are.
+    pub(super) fn fetch_from_server(&mut self, i: usize, chat: &ChatView, last: &BTreeSet<MessageId>) {
+        let messages = self.world.archived(&self.phones[i], &chat.id).into_iter();
+        let of_peer = messages.filter(|message| message.sender == *peer_of(chat) && message.recalled_by().is_none());
+        let attached: Vec<_> = of_peer.filter(|message| self.known.is_attached(&message.id)).collect();
+        for message in attached {
+            let place = message.content.get("file");
+            let is_there = place.is_some_and(|place| uploads::is_there(&self.world, place));
+            assert!(is_there || !last.contains(&message.id), "{} is not there", message.id);
+            if !is_there {
+                continue;
+            }
+            self.fetch(i, &message);
+            let complete = files::complete(&mut self.world, &self.phones[i], &chat.id, &message.id);
+            let has_it = complete.keys().any(|role| *role != FileRole::Small);
+            assert!(has_it, "{} lacks a file that the server has", self.phones[i].user);
+        }
+    }
+
+    /// Nothing is left of files that came to nothing: on no phone, and not on
+    /// the server.
+    pub(super) fn check_no_files_left(&mut self) {
+        for i in 0..self.phones.len() {
+            // The app looks after what nobody will ever tell it about when it
+            // opens.
+            self.restart(i);
+            let phone = &self.phones[i];
             assert_eq!(phone.disk.archive.files_of_nobody(), 0, "{}", phone.user);
+            assert_eq!(uploads::noted(&mut self.world, phone), [0, 0], "{}", phone.user);
+            let own = self.sent.values().filter(|sent| sent.by == i);
+            let places = own.filter_map(|sent| self.known.places.get(&sent.id)).flatten();
+            let there = places.filter_map(|uri| self.world.server.file_at(uri));
+            let shown: u64 = there.map(|(_, file)| file.len() as u64).sum();
+            assert_eq!(self.world.space_of(phone), shown, "{}", phone.user);
+        }
+    }
+
+    /// The files of a message went from the server with its copies.
+    pub(super) fn check_places_empty(&self, message: &MessageId) {
+        for uri in self.known.places.get(message).into_iter().flatten() {
+            let file = self.world.server.file_at(uri);
+            assert!(file.is_none(), "the server still has a file of {message}");
         }
     }
 }

@@ -27,7 +27,8 @@ pub(super) struct Outgoing {
     /// The number in the current epoch, once a path got it in that epoch.
     pub seq: Option<u64>,
     pub slot: Slot,
-    /// When the server took the current copy.
+    /// When the server took the last copy with the number above, as long as
+    /// that may still come across.
     pub posted: Option<Timestamp>,
     pub what: What,
 }
@@ -59,6 +60,9 @@ pub(super) struct Message {
     /// [`super::Unconfirmed::largest_file`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub largest_file: Option<u64>,
+    /// The server has its files for the next post, and `content` says where.
+    #[serde(default)]
+    pub is_uploaded: bool,
 }
 
 /// Where a message or a recall is.
@@ -109,12 +113,17 @@ impl Outgoing {
         matches!(self.slot, Slot::Posting { .. } | Slot::OnChannel(_) | Slot::OnServer)
     }
 
-    /// Whether the server may take it. It takes no files yet.
+    /// Whether the server may take it, once it has its files.
     pub fn is_for(&self, server: ServerUse) -> bool {
         match &self.what {
-            What::Message(message) => !self.has_files() && server.takes(message.exception == Some(true)),
+            What::Message(message) => server.takes(message.exception == Some(true)),
             What::Recall { .. } => server >= ServerUse::Recalls,
         }
+    }
+
+    /// Whether the server has the files that it goes there with, if any.
+    pub fn is_ready(&self) -> bool {
+        !self.has_files() || self.message().is_some_and(|message| message.is_uploaded)
     }
 
     /// Whether it is a message with files.
@@ -130,6 +139,11 @@ impl Outgoing {
     pub fn goes_on(&self, channel: &Channel) -> bool {
         self.largest_file()
             .is_none_or(|size| channel.file_limit.is_some_and(|limit| size <= limit))
+    }
+
+    /// Whether `channel` takes it as far as this phone knows by now.
+    pub fn may_go_on(&self, channel: &Channel) -> bool {
+        channel.file_limit.is_none() || self.goes_on(channel)
     }
 
     /// Whether it is the recall of a message, and neither the server nor a
@@ -149,18 +163,24 @@ impl Outgoing {
     }
 
     /// Gives up the way that it is on: it waits for a path again. Nobody will
-    /// say what became of a post that is under way.
+    /// say what became of a post that is under way. Another copy on the server
+    /// costs nothing, but for one with files: the copy that is there does.
     pub fn wait_again(&mut self) {
         let under_way = self.is_under_way();
         if let Some(message) = self.message_mut().filter(|_| under_way) {
             message.paths.insert(Path::Server);
         }
-        self.slot = Slot::Pending;
+        self.slot = if self.has_files() && self.posted.is_some() {
+            Slot::OnServer
+        } else {
+            Slot::Pending
+        };
     }
 
     /// The same, and it has no number in the epoch that begins.
     pub fn number_anew(&mut self) {
         self.seq = None;
+        self.posted = None;
         if let What::Recall { message_seq } = &mut self.what {
             *message_seq = None;
         }
@@ -181,7 +201,7 @@ impl Outgoing {
         Some(OutgoingStatus {
             state: match self.slot {
                 Slot::Pending | Slot::Posting { .. } => OutgoingState::Pending,
-                Slot::OnChannel(_) if self.has_files() => OutgoingState::Transferring,
+                Slot::OnChannel(_) if self.has_files() && self.posted.is_none() => OutgoingState::Transferring,
                 Slot::OnChannel(_) | Slot::OnServer => OutgoingState::Sent,
                 Slot::NotReceived => OutgoingState::NotReceived,
                 Slot::FromBackup => OutgoingState::FromBackup,

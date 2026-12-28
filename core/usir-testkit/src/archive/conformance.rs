@@ -1001,16 +1001,21 @@ pub async fn imports_know_who_wrote_a_message(harness: &dyn ArchiveHarness) {
         let archive = harness.open().await;
         let here = |id| message("a", id, 5, "here");
         let comes = |id| message("a", id, 4, "in the backup");
+        let better = |here, comes: MessageRecord| (here, comes.clone(), comes);
+        let no_better = |here: MessageRecord, comes| (here.clone(), comes, here);
         let all = [
-            (handed_over(here("1")), comes("1"), true),
-            (from_old_backup(here("2")), comes("2"), true),
-            (sealed(here("3")), comes("3"), true),
-            (handed_over(here("4")), taken_back(comes("4")), true),
-            (here("5"), comes("5"), false),
-            (taken_back(handed_over(here("6"))), comes("6"), false),
-            (handed_over(here("7")), handed_over(comes("7")), false),
-            (handed_over(here("8")), from_old_backup(comes("8")), false),
-            (sealed(here("9")), sealed(comes("9")), false),
+            better(handed_over(here("1")), comes("1")),
+            better(from_old_backup(here("2")), comes("2")),
+            better(sealed(here("3")), comes("3")),
+            better(handed_over(here("4")), taken_back(comes("4"))),
+            better(taken_back(handed_over(here("5"))), taken_back(comes("5"))),
+            // It stays taken back.
+            (taken_back(handed_over(here("6"))), comes("6"), taken_back(comes("6"))),
+            no_better(here("7"), comes("7")),
+            no_better(taken_back(here("8")), comes("8")),
+            no_better(handed_over(here("9")), handed_over(comes("9"))),
+            no_better(handed_over(here("a")), from_old_backup(comes("a"))),
+            no_better(sealed(here("b")), sealed(comes("b"))),
         ];
         let a = conversation("a", 1);
         let mut mutations = vec![Mutation::PutConversation(ConversationRecord { kind, ..a })];
@@ -1022,19 +1027,16 @@ pub async fn imports_know_who_wrote_a_message(harness: &dyn ArchiveHarness) {
             .iter()
             .map(|(_, comes, _)| ArchiveRow::Message(comes.clone()))
             .collect();
-        let added = all.iter().filter(|(.., is_better)| *is_better).count() as u64;
         assert_eq!(
             archive.import(rows.clone()).await.unwrap(),
-            Imported { added, skipped: 0 }
+            Imported { added: 6, skipped: 0 }
         );
-        let (id, latest) = (ConversationId::new("a"), Window::Latest { limit: 9 });
+        let (id, latest) = (ConversationId::new("a"), Window::Latest { limit: 99 });
         let mut now = archive.messages(&id, latest).await.unwrap();
         now.sort_by(|one, other| one.id.cmp(&other.id));
-        let expected = all
-            .iter()
-            .map(|(here, comes, is_better)| if *is_better { comes } else { here });
+        let expected = all.iter().map(|(.., now)| now);
         assert_eq!(now.iter().collect::<Vec<_>>(), expected.collect::<Vec<_>>());
-        let updated = ["1", "2", "3", "4"].map(|message| ArchiveChange::MessageUpdated {
+        let updated = ["1", "2", "3", "4", "5", "6"].map(|message| ArchiveChange::MessageUpdated {
             conversation: id.clone(),
             id: MessageId::new(message),
         });

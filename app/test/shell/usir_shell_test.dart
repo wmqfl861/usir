@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:usir_app/core_api/generated/api/app.dart';
 import 'package:usir_app/core_api/generated/api/auth.dart';
+import 'package:usir_app/core_api/generated/api/settings.dart';
 import 'package:usir_app/core_api/mock/mock_security.dart';
 import 'package:usir_app/core_api/mock/mock_server.dart';
 import 'package:usir_app/core_api/mock/mock_usir_app.dart';
@@ -24,6 +25,7 @@ import '../scenarios/google_sign_up.dart';
 import '../scenarios/key_sign_up.dart';
 import '../scenarios/log_out.dart';
 import '../scenarios/login_passphrase.dart';
+import '../scenarios/make_room.dart';
 import '../scenarios/move_face_to_face.dart';
 import '../scenarios/replace_key.dart';
 import '../scenarios/see_own_account.dart';
@@ -34,6 +36,7 @@ import '../support/core_harness.dart';
 import '../support/fake_system.dart';
 import '../support/mock_browser.dart';
 import '../support/phone_screen.dart';
+import '../support/pictures.dart';
 import '../support/second_phone.dart';
 
 /// Runs [scenario] as on the emulators, where it runs as well: with the ways of
@@ -63,14 +66,22 @@ void main() {
   });
 
   _onPhones('signs up, uses the app and logs out', (tester) async {
+    final core = MockUsirApp();
+    final system = FakeSystem(core);
     Future<String> code() async => MockCodeCheck.code;
     await emailSignUp(
       tester,
-      MockUsirApp(),
+      core,
       address: 'me@example.org',
       code: code,
+      system: system,
     );
     await seeOwnAccount(tester);
+    const green = Color(0xff3d7a4f);
+    final picture = await plainPicture(tester, green);
+    system.picture = picture;
+    core.pictures['mxc://usir.test/avatar1'] = picture;
+    await takePicture(tester, color: green);
     await changeSettings(tester);
     await changeLoginPassphrase(tester, code: code);
     await logOutAndDelete(tester);
@@ -132,6 +143,27 @@ void main() {
     );
     await backUpAfterLogOut(tester, read: read);
     await writeContacts(tester, contacts: 5, communities: 2);
+  });
+
+  _onPhones('makes room on the phone', (tester) async {
+    const community = '读书会';
+    final core = MockUsirApp(phone: MockPhone.regular());
+    core.settingsApi.storage = const StorageUse(
+      messagesBytes: 4096,
+      conversations: [
+        ConversationStorage(
+          conversationId: 'files',
+          kind: StoredKind.channel,
+          name: '群文件',
+          communityName: community,
+          picturesBytes: 0,
+          filesBytes: 1024,
+        ),
+      ],
+      cacheBytes: 2048,
+    );
+    await tester.pumpWidget(UsirShell(core: core, locale: const Locale('zh')));
+    await makeRoom(tester, community: community);
   });
 
   _onPhones('signs up with a Google account, starts over and deletes it', (

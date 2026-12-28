@@ -354,6 +354,7 @@ impl Core {
             self.align_phone(&id);
             self.schedule_due(&id);
         }
+        self.stop_uploads();
     }
 
     pub fn align_line(&mut self, id: &ConversationId) {
@@ -441,7 +442,7 @@ impl Core {
     }
 
     /// Schedules what a chat owes the network, unless it is scheduled.
-    fn schedule_due(&mut self, id: &ConversationId) {
+    pub fn schedule_due(&mut self, id: &ConversationId) {
         let now = self.now();
         if let Some(gap) = self.next_gap(id).cloned() {
             self.tasks.ensure(Task::FillGap(id.clone(), gap), now);
@@ -492,6 +493,7 @@ impl Core {
         if self.due_receipt(id).is_some() {
             self.tasks.ensure(Task::SendReceipt(id.clone()), now);
         }
+        self.schedule_uploads(id);
     }
 
     /// The phone that has to say when the app of the peer opens: messages or
@@ -502,7 +504,8 @@ impl Core {
         // With the settings, messages may turn out to go through the server.
         let may = self.is_live(chat) && !self.settings_due && !self.deps.suspended;
         let line = self.lines.get(id)?;
-        let waits = line.waits_for_peer() || (line.channel().is_none() && self.waits_for_giver(id));
+        let has_files = || self.waits_for_giver(id) || self.tasks.has_refused_upload(id);
+        let waits = line.waits_for_peer() || (line.channel().is_none() && has_files());
         self.phone(id).filter(|_| may && waits && !self.waits_for_channel(id))
     }
 
@@ -536,16 +539,25 @@ impl Core {
         chat.is_open() && self.talks_in(chat)
     }
 
-    /// What of a chat may go through the server now. Nothing, unless both are
-    /// in it, this phone knows whom it sends to, and nothing waits for a
-    /// channel; and only that the user took a message back, unless nothing
-    /// stands against the peer and this phone knows what both sides want. No
-    /// messages while the account is suspended.
+    /// What of a chat may go through the server now: nothing while it waits
+    /// for a channel.
     pub fn server_use(&self, id: &ConversationId) -> ServerUse {
+        if self.waits_for_channel(id) {
+            return ServerUse::Nothing;
+        }
+        self.server_use_without_channel(id)
+    }
+
+    /// The same, whether or not there may soon be a channel. Nothing, unless
+    /// both are in the chat and this phone knows whom it sends to; and only
+    /// that the user took a message back, unless nothing stands against the
+    /// peer and this phone knows what both sides want. No messages while the
+    /// account is suspended.
+    pub fn server_use_without_channel(&self, id: &ConversationId) -> ServerUse {
         let Some(chat) = self.chats.get(id).filter(|chat| chat.is_open()) else {
             return ServerUse::Nothing;
         };
-        if self.waits_for_channel(id) || self.phone(id).is_none() {
+        if self.phone(id).is_none() {
             return ServerUse::Nothing;
         }
         let ready = self.is_live(chat) && !self.settings_due && !self.rules_due.contains(id);
@@ -775,7 +787,8 @@ impl Core {
         }
         let (peer, now) = (self.may_send(id)?.peer.clone(), self.now());
         self.deliver(id, |line, _| line.let_go(message));
-        for task in [Task::FindPhones(peer), Task::Post(id.clone())] {
+        let upload = Task::Upload(id.clone(), message.clone());
+        for task in [Task::FindPhones(peer), upload, Task::Post(id.clone())] {
             if !self.tasks.is_running(&task) {
                 self.tasks.start_over(&task, now);
             }
@@ -953,6 +966,11 @@ impl Core {
         }
         let (is_news, message) = (self.is_news(id, &msg, known.as_ref()), msg.id.clone());
         let known = known.filter(|_| !is_replaced);
+        if path == Path::Server {
+            // Its files are where the last copy says.
+            let anew = known.as_ref().and_then(|known| msg.with_its_places(known));
+            self.write(id, anew.map(Mutation::PutMessage));
+        }
         let files = self.comes_without(id, &msg, path, known.as_ref()).await;
         if files.is_empty() {
             self.deliver(id, |line, now| line.on_msg(msg, path, now));
@@ -1434,6 +1452,14 @@ impl Core {
 pub(super) fn peer_never_server(chat: &Chat) -> Option<bool> {
     let known = chat.peer_policy.as_ref().filter(|_| chat.told.is_none());
     known.map(|policy| policy.never_server)
+}
+
+/// Whether a message of a chat may go through the server, as far as this
+/// phone knows what both sides want. `exception` is what the user said to
+/// that.
+pub(super) fn may_use_server(chat: &Chat, exception: Option<bool>) -> bool {
+    let own = !chat.policy.never_server || exception == Some(true);
+    own && peer_never_server(chat) != Some(true)
 }
 
 /// The settings that `note` tells, if it does.

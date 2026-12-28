@@ -40,7 +40,7 @@ async fn download(device: &Device, uri: &MediaUri) -> Result<Vec<u8>> {
 
 /// A picture that has nothing to see, and as many bytes as pixels: no format
 /// makes it smaller.
-fn noise(width: u32, height: u32) -> Vec<u8> {
+pub(super) fn noise(width: u32, height: u32) -> Vec<u8> {
     let mut samples = vec![0; (width * height) as usize];
     OsRng.fill_bytes(&mut samples);
     let mut file = Vec::new();

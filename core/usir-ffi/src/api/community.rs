@@ -1356,11 +1356,6 @@ impl Community {
         self.files.get_or_init(open)
     }
 
-    fn not_yet(&self) -> UsirError {
-        let _ = &self.core;
-        UsirError::unsupported("communities are not implemented yet")
-    }
-
     /// The view: the current one first, then every change. Never fails. A
     /// community that goes off the list shows as left, and nothing follows.
     pub fn view(&self, sink: StreamSink<CommunityView>) -> Result<(), UsirError> {
@@ -1514,9 +1509,8 @@ impl Community {
     /// Changes nothing twice: for what is so already, it gives
     /// [`ChangeEffect::Applied`] at once.
     pub async fn change(&self, change: CommunityChange) -> Result<ChangeEffect, UsirError> {
-        let (space, change) = (self.space(), communities::change(change)?);
-        let effect = communities::ask(&self.core, |engine| async move { engine.change(&space, change).await });
-        Ok(effect.await?.into())
+        let effect = communities::change(&self.core, &self.community, change).await?;
+        Ok(effect.into())
     }
 
     /// What the directory makes of the community's listing
@@ -1580,12 +1574,7 @@ impl Community {
     /// of their global profile again. See "Pictures" above; otherwise as
     /// [`Self::set_nickname`].
     pub async fn set_avatar(&self, path: Option<String>) -> Result<(), UsirError> {
-        if path.is_some() {
-            return Err(self.not_yet());
-        }
-        let space = self.space();
-        let none = |engine: InUse| async move { Ok(((), engine.set_avatar(&space, None).await?)) };
-        communities::act(&self.core, none).await
+        communities::set_avatar(&self.core, &self.community, path.as_deref()).await
     }
 
     /// Who gets a report of `target`: the owner and the admins, the owner

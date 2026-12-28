@@ -4,9 +4,16 @@
 
 use futures::StreamExt;
 use futures::stream::BoxStream;
+use usir_media::picture::{Kind, Picture};
+use usir_types::ErrorKind;
+use usir_types::error_codes::USIR_MEDIA_NOT_ALLOWED;
 
 use super::*;
+use crate::api::app::UsirApp;
 use crate::api::settings::{AppLanguage, NotificationContent, OwnProfile, Settings, SettingsApi};
+
+/// A photo of 33 by 21 pixels on its side.
+const PHOTO: &[u8] = include_bytes!("../../../../usir-media/tests/files/pictures/camera.jpg");
 
 /// Waits until `shown` brings `expected`.
 pub(super) async fn shows<T: PartialEq + std::fmt::Debug>(shown: &mut BoxStream<'static, T>, expected: T) {
@@ -94,6 +101,49 @@ async fn the_app_sets_and_shows_the_name() {
     shows(&mut shown, named(Some("爱丽丝"))).await;
     api.set_name(None).await.unwrap();
     shows(&mut shown, named(None)).await;
+}
+
+#[tokio::test]
+async fn the_app_sets_and_shows_the_picture() {
+    let world = World::new();
+    let phone = world.phone().await;
+    let api = SettingsApi::new(phone.core.clone());
+    phone.log_in(&world, "alice@mail.test").await;
+    let own = phone.core.online.own_profile();
+    let mut shown = own.map(|own| own.unwrap().avatar.is_some()).boxed();
+    shows(&mut shown, false).await;
+    let dir = tempfile::tempdir().unwrap();
+    let chosen = |file: &[u8]| {
+        let path = dir.path().join("chosen");
+        std::fs::write(&path, file).unwrap();
+        Some(path.into_os_string().into_string().unwrap())
+    };
+    for file in [&b""[..], b"%PDF-1.7 and so on"] {
+        let refused = api.set_avatar(chosen(file)).await.unwrap_err();
+        let unsupported = "USIR_SETTINGS_PICTURE_UNSUPPORTED";
+        assert_eq!((refused.kind, &*refused.code), (ErrorKind::InvalidInput, unsupported));
+    }
+    let not_allowed = UsirError::new(ErrorKind::Forbidden, USIR_MEDIA_NOT_ALLOWED, "no");
+    world.matrix.refuse_uploads([not_allowed.clone()]);
+    assert_eq!(api.set_avatar(chosen(PHOTO)).await.unwrap_err(), not_allowed);
+    let own = async || phone.core.online.own_profile().next().await.unwrap().unwrap();
+    assert_eq!(own().await.avatar, None);
+
+    api.set_avatar(chosen(PHOTO)).await.unwrap();
+    shows(&mut shown, true).await;
+    let app = UsirApp {
+        core: phone.core.clone(),
+    };
+    let picture = app.picture(own().await.avatar.unwrap(), 96).await.unwrap();
+    // Upright, as it was taken.
+    let upright = Picture {
+        kind: Kind::Jpeg,
+        width: 21,
+        height: 33,
+    };
+    assert_eq!(Picture::of(&picture), Some(upright));
+    api.set_avatar(None).await.unwrap();
+    shows(&mut shown, false).await;
 }
 
 #[tokio::test]

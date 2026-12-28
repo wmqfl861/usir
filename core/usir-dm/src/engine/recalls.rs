@@ -18,6 +18,7 @@ use futures::FutureExt;
 use futures::future::BoxFuture;
 use serde::{Deserialize, Serialize};
 use usir_types::archive::{MessageRecord, Mutation};
+use usir_types::content::files_of;
 use usir_types::matrix::{RoomEvent, ToDeviceEvent};
 use usir_types::{ConversationId, EventId, MasterKey, MessageId, Result, RoomId, UserId, UsirError};
 
@@ -92,7 +93,15 @@ impl Core {
         if step.mutations.iter().any(is_gone) {
             self.read_no_further(id, message).await?;
         }
-        self.deps.archive.commit(step.mutations).await?;
+        let mut mutations = Vec::new();
+        if !files_of(&record.content).is_empty() {
+            // Nobody is to get these any more, whether an event shows them or
+            // not.
+            self.tasks.cancel(&Task::Upload(id.clone(), message.clone()));
+            mutations = self.deps.uploads.let_go(id, message).await?;
+        }
+        mutations.extend(step.mutations);
+        self.deps.archive.commit(mutations).await?;
         self.lines.insert(id.clone(), line);
         self.send_frames(id, step.actions);
         self.stop_giving(id, message);
@@ -157,6 +166,9 @@ impl Core {
         if self.lines.contains_key(id)
             && let Ok(message) = IncomingMsg::from_room_event(event)
         {
+            let at = event.origin_server_ts.min(self.now());
+            self.deliver(id, |line, _| line.on_own_msg(&message, at));
+            self.on_shown(id, &message, &event.event_id).await;
             self.on_copy(id, &message.id, &event.event_id).await;
         }
     }
@@ -167,6 +179,7 @@ impl Core {
     /// to do for the messages that the user took back.
     pub fn end_line(&mut self, id: &ConversationId) -> Option<TakenBack> {
         self.part(id);
+        self.no_more_files(id);
         let mut rest = self.lines.remove(id)?.end();
         let chat = self.chats.get(id)?;
         if chat.state != ChatState::Active || chat.registration.is_none() {

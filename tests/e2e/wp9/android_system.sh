@@ -168,10 +168,10 @@ is_unlocked() { ! is_locked; }
 # screen has settled, which takes some seconds on a slow machine.
 is_stopped() {
   if [ "$api" -ge 26 ]; then
-    grep -q 'mStopped=true' <<<"$(shell "dumpsys activity $package/.MainActivity")"
+    grep -q 'mStopped=true' <<<"$(shell "dumpsys activity $activity")"
   else
     # Asked for one activity, Android 7 looks only among those on the screen.
-    shell 'dumpsys activity activities' | sed -n "/ Hist .* $package\/.MainActivity /,/ state=/p" | grep ' state=STOPPED ' >/dev/null
+    shell 'dumpsys activity activities' | sed -n "/ Hist .* $package\/[a-z.]*\.MainActivity /,/ state=/p" | grep ' state=STOPPED ' >/dev/null
   fi
 }
 
@@ -258,7 +258,7 @@ do_step() {
       # The system opens a website's links in the app only once the website has
       # said so. Here nobody asks it: there is none.
       if [ "$api" -ge 31 ]; then
-        shell "pm set-app-links --package $package 1 usir.example"
+        shell "pm set-app-links --package $package 1 $website_domain"
       else
         shell "pm set-app-link $package always"
       fi
@@ -267,7 +267,7 @@ do_step() {
       sleep 2
       open_link 'usir://oidc' "--es fragment 'state=a&id_token=b%2Bc'"
       sleep 2
-      open_link 'https://usir.example/c#two'
+      open_link "https://$website_domain/c#two"
       sleep 2
       ;;
     see-browser)
@@ -279,12 +279,12 @@ do_step() {
       echo "the login page: $(front)"
       ;;
     change-browser)
-      shell "am broadcast -n '$package/.BrowserStandIn\$Switch' --ez on true" >/dev/null
+      shell "am broadcast -n '$package/org.usir.app.BrowserStandIn\$Switch' --ez on true" >/dev/null
       browsers_off >/dev/null
       ;;
     change-browser-back)
       browsers_on >/dev/null
-      shell "am broadcast -n '$package/.BrowserStandIn\$Switch'" >/dev/null
+      shell "am broadcast -n '$package/org.usir.app.BrowserStandIn\$Switch'" >/dev/null
       ;;
     see-settings)
       until_true 30 in_front com.android.settings || fail 'no settings'
@@ -431,7 +431,7 @@ do_step() {
       # Coming back to the app is not reading.
       shell 'input keyevent HOME'
       until_true 20 not_in_front "$package/" || fail 'the home screen does not open'
-      shell "am start -n $package/.MainActivity" >/dev/null
+      shell "am start -n $activity" >/dev/null
       until_true 20 in_front "$package/" || fail 'the app does not open'
       sleep 5
       has_notice || fail 'the notification is gone before the user has read the message'

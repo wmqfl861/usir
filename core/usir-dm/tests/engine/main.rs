@@ -30,4 +30,5 @@ mod settings;
 mod suspended;
 mod timeline;
 mod trust;
+mod uploads;
 mod world;

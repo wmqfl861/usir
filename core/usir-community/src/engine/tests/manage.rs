@@ -673,6 +673,12 @@ async fn only_whom_the_roles_allow_makes_a_change() {
     let stranger = c.member("stranger").await;
     let change = stranger.engine.change(&c.space, Change::MuteAll(true)).await;
     assert_eq!(change.unwrap_err().code, codes::NOT_FOUND);
+
+    // They can know it before.
+    let allowed = |app: &Member| app.engine.check_allowed(&c.space, Action::MuteAll);
+    assert_eq!(allowed(&admin), Ok(()));
+    assert_eq!(allowed(&dave).unwrap_err().code, codes::M_FORBIDDEN);
+    assert_eq!(allowed(&stranger).unwrap_err().code, codes::NOT_FOUND);
 }
 
 #[tokio::test]

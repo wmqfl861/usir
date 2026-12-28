@@ -2,8 +2,8 @@
 """WP4's test vector files: contracts/testvectors/identity/, links/, sealed/, backup/ and
 migration/.
 
-generate.py picks up GENERATORS from here. The expected outputs come from
-identity_ref.py, links_ref.py, sealed_ref.py, backup_ref.py and migration_ref.py; the cases
+generate.py picks up GENERATORS from here. The expected outputs come from identity_ref.py,
+storage_ref.py, links_ref.py, sealed_ref.py, backup_ref.py and migration_ref.py; the cases
 are listed below, those of backup/ in backup_vectors.py and those of migration/ in
 migration_vectors.py. All seeds, keys and addresses are public test values, never to be used
 for anything real.
@@ -24,6 +24,7 @@ from wp4 import identity_ref as idref
 from wp4 import links_ref as lref
 from wp4 import migration_vectors
 from wp4 import sealed_ref as sref
+from wp4 import storage_ref as stref
 
 SPEC = "contracts/formats/identity.md"
 T0 = 1797465600000  # 2026-12-17T00:00:00Z
@@ -1125,6 +1126,108 @@ def identity_own_chain() -> dict[str, Any]:
 
 
 # ---------------------------------------------------------------------------
+# identity/storage-keys.json
+
+
+def identity_storage_keys() -> dict[str, Any]:
+    password, salt = "correct horse battery", "a salt of Matrix has 32 letters."
+    iv, other_iv = bytes(range(16)), bytes(range(16, 32))
+    random_key = hashlib.sha256(b"usir test vector: alice recovery key").digest()
+    other_key = hashlib.sha256(b"usir test vector: another recovery key").digest()
+
+    def base64_text(data: bytes) -> str:
+        return base64.b64encode(data).decode().rstrip("=")
+
+    def described(key: bytes, key_iv: bytes, iterations: int | None = None, key_salt: str = salt) -> dict[str, Any]:
+        check = {"iv": base64_text(key_iv), "mac": base64_text(stref.check_value(key, key_iv))}
+        return check if iterations is None else {**check, "passphrase": {"salt": key_salt, "iterations": iterations}}
+
+    from_password = stref.password_key(password, salt, 500_000)
+    of_password, of_random = described(from_password, iv, 500_000), described(random_key, other_iv)
+    changed = bytearray(stref.check_value(random_key, other_iv))
+    changed[-1] ^= 1
+    too_slow = stref.MAX_ITERATIONS + 1
+    # (id, what the user has, the key, whether it opens it, note)
+    opens = [
+        ("password", {"password": password}, of_password, True, "As a new recovery password is set up."),
+        ("another-password", {"password": password + "!"}, of_password, False, None),
+        ("another-salt", {"password": password}, {**of_password, "passphrase": {"salt": salt[1:], "iterations": 500_000}}, False, None),
+        ("another-count", {"password": password}, {**of_password, "passphrase": {"salt": salt, "iterations": 499_999}}, False, None),
+        ("one-iteration", {"password": password}, described(stref.password_key(password, "", 1), iv, 1, ""), True, None),
+        ("too-many-iterations", {"password": password}, described(stref.password_key(password, salt, too_slow), iv, too_slow),
+         False, "The app does not try more than 1000000: it opens no such key."),
+        ("recovery-key", {"recovery_key": stref.recovery_key_text(random_key)}, of_random, True, None),
+        ("another-recovery-key", {"recovery_key": stref.recovery_key_text(other_key)}, of_random, False, None),
+        ("recovery-key-of-the-password", {"recovery_key": stref.recovery_key_text(from_password)}, of_password, True,
+         "What the password is made into, written as a recovery key."),
+        ("password-for-a-recovery-key", {"password": password}, described(from_password, iv), False,
+         "Nothing says how to make a password into this key."),
+        ("changed-check-value", {"recovery_key": stref.recovery_key_text(random_key)},
+         {**of_random, "mac": base64_text(bytes(changed))}, False, None),
+    ]
+
+    now, before = (sref.master_key_text(key) for key in (MASTER_KEY, OTHER_MASTER_KEY))
+    used = {**of_password, "from": "used", "identity": now}
+    shown = {**of_random, "from": "shown", "identity": before}
+    unknown = {**of_random, "from": "shown"}
+    good = stref.storage_keys_secret(used, shown, unknown)
+
+    def secret(**changes: Any) -> str:
+        return _canonical_text({"v": 1, "keys": [used], **changes})
+
+    def one(**changes: Any) -> str:
+        return secret(keys=[{name: value for name, value in {**used, **changes}.items() if value is not None}])
+
+    # (id, text, note)
+    texts = [
+        ("three-keys", good, "The example of storage-keys-secret.schema.json."),
+        ("no-keys", secret(keys=[]), None),
+        ("used-with-two-identities", secret(keys=[used, {**used, "identity": before}]), "One for each identity."),
+        ("not-in-canonical-form", json.dumps(json.loads(good), indent=1), "Read in any form."),
+        ("fields-of-a-later-version", _canonical_text({"v": 1, "keys": [{**used, "since": 1}], "since": 1}),
+         "What a reader does not know does not matter."),
+        ("version-2", _canonical_text({"v": 2, "keys": "in another way"}), "A later version, whatever it holds: not written over."),
+        ("empty-text", "", None),
+        ("not-json", good[:-1], None),
+        ("not-an-object", _canonical_text([used]), None),
+        ("missing-v", _canonical_text({"keys": [used]}), None),
+        ("version-0", secret(v=0), None),
+        ("version-text", secret(v="1"), None),
+        ("missing-keys", _canonical_text({"v": 1}), None),
+        ("keys-not-an-array", secret(keys=used), None),
+        ("a-key-not-an-object", secret(keys=["used"]), None),
+        ("missing-iv", one(iv=None), None),
+        ("missing-mac", one(mac=None), None),
+        ("missing-from", one(**{"from": None}), None),
+        ("used-without-an-identity", one(identity=None), None),
+        ("from-something-else", one(**{"from": "seen"}), "A new way to know a key needs a new version."),
+        ("salt-not-text", one(passphrase={"salt": 1, "iterations": 1}), None),
+        ("missing-iterations", one(passphrase={"salt": salt}), None),
+        ("iterations-negative", one(passphrase={"salt": salt, "iterations": -1}), None),
+    ]
+
+    def case_of(case_id: str, note: str | None, **fields: Any) -> dict[str, Any]:
+        return {"id": case_id, **({"note": note} if note else {}), **fields}
+
+    read = []
+    for case_id, text, note in texts:
+        got = stref.read_storage_keys_secret(text)
+        result = {"result": got} if isinstance(got, str) else {"result": "valid", "keys": got}
+        read.append(case_of(case_id, note, text=text, **result))
+    return vector_file(
+        "identity/storage-keys",
+        SPEC,
+        "By what a device knows the recovery keys and recovery passwords of a regular account again. opens: whether "
+        "what the user has opens the key of Matrix secret storage that this is of, a recovery_key or a password, "
+        "which is already normalized. secret: the JSON text of the secret org.usir.storage_keys, already decrypted, "
+        "with the result and, when valid, its keys without fields that a reader does not know. A result other than "
+        "valid means there is no such secret, but one with unsupported_version is not rewritten.",
+        opens=[case_of(case_id, note, **has, key=key, opens=result) for case_id, has, key, result, note in opens],
+        secret=read,
+    )
+
+
+# ---------------------------------------------------------------------------
 # oidc-nonce/reauth.json
 
 
@@ -2012,6 +2115,7 @@ GENERATORS = {
     "identity/key-reauth.json": identity_key_reauth,
     "identity/rotation-proof.json": identity_rotation_proof,
     "identity/own-chain.json": identity_own_chain,
+    "identity/storage-keys.json": identity_storage_keys,
     "oidc-nonce/reauth.json": oidc_reauth,
     "links/links.json": links_links,
     "sealed/sealed.json": sealed_sealed,

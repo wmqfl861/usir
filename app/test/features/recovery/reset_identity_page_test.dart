@@ -165,7 +165,7 @@ void main() {
     await tapOn(tester, key('reset.ownPassword'));
     await _typePassword(tester, _present);
     await tapOn(tester, key('recovery.set'));
-    expect(find.text('这是现在用着的恢复密码，要换一个新的。'), findsOneWidget);
+    expect(find.text('这个密码以前用过，或者恢复时试过，不能再用。换一个新的。'), findsOneWidget);
     expect(find.byType(CodeReauthPage), findsNothing);
     _expectAsBefore(phone);
 

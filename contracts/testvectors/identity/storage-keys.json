@@ -1,0 +1,345 @@
+{
+  "format": "usir-testvectors-v1",
+  "generated_by": "tools/testvectors/generate.py",
+  "license": "AGPL-3.0-only",
+  "name": "identity/storage-keys",
+  "spec": "contracts/formats/identity.md",
+  "description": "By what a device knows the recovery keys and recovery passwords of a regular account again. opens: whether what the user has opens the key of Matrix secret storage that this is of, a recovery_key or a password, which is already normalized. secret: the JSON text of the secret org.usir.storage_keys, already decrypted, with the result and, when valid, its keys without fields that a reader does not know. A result other than valid means there is no such secret, but one with unsupported_version is not rewritten.",
+  "opens": [
+    {
+      "id": "password",
+      "note": "As a new recovery password is set up.",
+      "password": "correct horse battery",
+      "key": {
+        "iv": "AAECAwQFBgcICQoLDA0ODw",
+        "mac": "AJHFKucisA3jFprKd0j5oyBUY/So1x1si9RFJRjJQwo",
+        "passphrase": {
+          "salt": "a salt of Matrix has 32 letters.",
+          "iterations": 500000
+        }
+      },
+      "opens": true
+    },
+    {
+      "id": "another-password",
+      "password": "correct horse battery!",
+      "key": {
+        "iv": "AAECAwQFBgcICQoLDA0ODw",
+        "mac": "AJHFKucisA3jFprKd0j5oyBUY/So1x1si9RFJRjJQwo",
+        "passphrase": {
+          "salt": "a salt of Matrix has 32 letters.",
+          "iterations": 500000
+        }
+      },
+      "opens": false
+    },
+    {
+      "id": "another-salt",
+      "password": "correct horse battery",
+      "key": {
+        "iv": "AAECAwQFBgcICQoLDA0ODw",
+        "mac": "AJHFKucisA3jFprKd0j5oyBUY/So1x1si9RFJRjJQwo",
+        "passphrase": {
+          "salt": " salt of Matrix has 32 letters.",
+          "iterations": 500000
+        }
+      },
+      "opens": false
+    },
+    {
+      "id": "another-count",
+      "password": "correct horse battery",
+      "key": {
+        "iv": "AAECAwQFBgcICQoLDA0ODw",
+        "mac": "AJHFKucisA3jFprKd0j5oyBUY/So1x1si9RFJRjJQwo",
+        "passphrase": {
+          "salt": "a salt of Matrix has 32 letters.",
+          "iterations": 499999
+        }
+      },
+      "opens": false
+    },
+    {
+      "id": "one-iteration",
+      "password": "correct horse battery",
+      "key": {
+        "iv": "AAECAwQFBgcICQoLDA0ODw",
+        "mac": "ccwB4Lm4Ony/QQRHhFbXWzZ5RpuAKbOiWOBHLfar2j0",
+        "passphrase": {
+          "salt": "",
+          "iterations": 1
+        }
+      },
+      "opens": true
+    },
+    {
+      "id": "too-many-iterations",
+      "note": "The app does not try more than 1000000: it opens no such key.",
+      "password": "correct horse battery",
+      "key": {
+        "iv": "AAECAwQFBgcICQoLDA0ODw",
+        "mac": "ykO9AMjf2jcz9a3+9elNX1oWGqU4aWLwpRWAq5wC23w",
+        "passphrase": {
+          "salt": "a salt of Matrix has 32 letters.",
+          "iterations": 1000001
+        }
+      },
+      "opens": false
+    },
+    {
+      "id": "recovery-key",
+      "recovery_key": "EsT8 iLMd EBcW RDqG 7nS8 9kJF 6d2o vx9J 7biX eYtS cfiX wU9J",
+      "key": {
+        "iv": "EBESExQVFhcYGRobHB0eHw",
+        "mac": "Zi8S43DR8vseZTd8LIDp8RfFkBMtdSw6LOXDEi1cOVo"
+      },
+      "opens": true
+    },
+    {
+      "id": "another-recovery-key",
+      "recovery_key": "EsTB iMDy eJ3B JC1A RZQD 1ZL2 Z4gw CqNL Cik6 Wujs wvwH jm33",
+      "key": {
+        "iv": "EBESExQVFhcYGRobHB0eHw",
+        "mac": "Zi8S43DR8vseZTd8LIDp8RfFkBMtdSw6LOXDEi1cOVo"
+      },
+      "opens": false
+    },
+    {
+      "id": "recovery-key-of-the-password",
+      "note": "What the password is made into, written as a recovery key.",
+      "recovery_key": "EsTJ f3jJ Snf1 56LR WudM x9ZF 2vQb akET bTSf iJLp uMwx j9cW",
+      "key": {
+        "iv": "AAECAwQFBgcICQoLDA0ODw",
+        "mac": "AJHFKucisA3jFprKd0j5oyBUY/So1x1si9RFJRjJQwo",
+        "passphrase": {
+          "salt": "a salt of Matrix has 32 letters.",
+          "iterations": 500000
+        }
+      },
+      "opens": true
+    },
+    {
+      "id": "password-for-a-recovery-key",
+      "note": "Nothing says how to make a password into this key.",
+      "password": "correct horse battery",
+      "key": {
+        "iv": "AAECAwQFBgcICQoLDA0ODw",
+        "mac": "AJHFKucisA3jFprKd0j5oyBUY/So1x1si9RFJRjJQwo"
+      },
+      "opens": false
+    },
+    {
+      "id": "changed-check-value",
+      "recovery_key": "EsT8 iLMd EBcW RDqG 7nS8 9kJF 6d2o vx9J 7biX eYtS cfiX wU9J",
+      "key": {
+        "iv": "EBESExQVFhcYGRobHB0eHw",
+        "mac": "Zi8S43DR8vseZTd8LIDp8RfFkBMtdSw6LOXDEi1cOVs"
+      },
+      "opens": false
+    }
+  ],
+  "secret": [
+    {
+      "id": "three-keys",
+      "note": "The example of storage-keys-secret.schema.json.",
+      "text": "{\"keys\":[{\"from\":\"used\",\"identity\":\"/wg3ohbk/D4qUffqaJXCzjkB8QSRSPJxBcq9AtVO6cc\",\"iv\":\"AAECAwQFBgcICQoLDA0ODw\",\"mac\":\"AJHFKucisA3jFprKd0j5oyBUY/So1x1si9RFJRjJQwo\",\"passphrase\":{\"iterations\":500000,\"salt\":\"a salt of Matrix has 32 letters.\"}},{\"from\":\"shown\",\"identity\":\"r7oBFukikvqPD4+tkYKEe3KyMQO45zoYUeWjMWYjPQM\",\"iv\":\"EBESExQVFhcYGRobHB0eHw\",\"mac\":\"Zi8S43DR8vseZTd8LIDp8RfFkBMtdSw6LOXDEi1cOVo\"},{\"from\":\"shown\",\"iv\":\"EBESExQVFhcYGRobHB0eHw\",\"mac\":\"Zi8S43DR8vseZTd8LIDp8RfFkBMtdSw6LOXDEi1cOVo\"}],\"v\":1}",
+      "result": "valid",
+      "keys": [
+        {
+          "iv": "AAECAwQFBgcICQoLDA0ODw",
+          "mac": "AJHFKucisA3jFprKd0j5oyBUY/So1x1si9RFJRjJQwo",
+          "passphrase": {
+            "iterations": 500000,
+            "salt": "a salt of Matrix has 32 letters."
+          },
+          "from": "used",
+          "identity": "/wg3ohbk/D4qUffqaJXCzjkB8QSRSPJxBcq9AtVO6cc"
+        },
+        {
+          "iv": "EBESExQVFhcYGRobHB0eHw",
+          "mac": "Zi8S43DR8vseZTd8LIDp8RfFkBMtdSw6LOXDEi1cOVo",
+          "from": "shown",
+          "identity": "r7oBFukikvqPD4+tkYKEe3KyMQO45zoYUeWjMWYjPQM"
+        },
+        {
+          "iv": "EBESExQVFhcYGRobHB0eHw",
+          "mac": "Zi8S43DR8vseZTd8LIDp8RfFkBMtdSw6LOXDEi1cOVo",
+          "from": "shown"
+        }
+      ]
+    },
+    {
+      "id": "no-keys",
+      "text": "{\"keys\":[],\"v\":1}",
+      "result": "valid",
+      "keys": []
+    },
+    {
+      "id": "used-with-two-identities",
+      "note": "One for each identity.",
+      "text": "{\"keys\":[{\"from\":\"used\",\"identity\":\"/wg3ohbk/D4qUffqaJXCzjkB8QSRSPJxBcq9AtVO6cc\",\"iv\":\"AAECAwQFBgcICQoLDA0ODw\",\"mac\":\"AJHFKucisA3jFprKd0j5oyBUY/So1x1si9RFJRjJQwo\",\"passphrase\":{\"iterations\":500000,\"salt\":\"a salt of Matrix has 32 letters.\"}},{\"from\":\"used\",\"identity\":\"r7oBFukikvqPD4+tkYKEe3KyMQO45zoYUeWjMWYjPQM\",\"iv\":\"AAECAwQFBgcICQoLDA0ODw\",\"mac\":\"AJHFKucisA3jFprKd0j5oyBUY/So1x1si9RFJRjJQwo\",\"passphrase\":{\"iterations\":500000,\"salt\":\"a salt of Matrix has 32 letters.\"}}],\"v\":1}",
+      "result": "valid",
+      "keys": [
+        {
+          "iv": "AAECAwQFBgcICQoLDA0ODw",
+          "mac": "AJHFKucisA3jFprKd0j5oyBUY/So1x1si9RFJRjJQwo",
+          "passphrase": {
+            "iterations": 500000,
+            "salt": "a salt of Matrix has 32 letters."
+          },
+          "from": "used",
+          "identity": "/wg3ohbk/D4qUffqaJXCzjkB8QSRSPJxBcq9AtVO6cc"
+        },
+        {
+          "iv": "AAECAwQFBgcICQoLDA0ODw",
+          "mac": "AJHFKucisA3jFprKd0j5oyBUY/So1x1si9RFJRjJQwo",
+          "passphrase": {
+            "iterations": 500000,
+            "salt": "a salt of Matrix has 32 letters."
+          },
+          "from": "used",
+          "identity": "r7oBFukikvqPD4+tkYKEe3KyMQO45zoYUeWjMWYjPQM"
+        }
+      ]
+    },
+    {
+      "id": "not-in-canonical-form",
+      "note": "Read in any form.",
+      "text": "{\n \"keys\": [\n  {\n   \"from\": \"used\",\n   \"identity\": \"/wg3ohbk/D4qUffqaJXCzjkB8QSRSPJxBcq9AtVO6cc\",\n   \"iv\": \"AAECAwQFBgcICQoLDA0ODw\",\n   \"mac\": \"AJHFKucisA3jFprKd0j5oyBUY/So1x1si9RFJRjJQwo\",\n   \"passphrase\": {\n    \"iterations\": 500000,\n    \"salt\": \"a salt of Matrix has 32 letters.\"\n   }\n  },\n  {\n   \"from\": \"shown\",\n   \"identity\": \"r7oBFukikvqPD4+tkYKEe3KyMQO45zoYUeWjMWYjPQM\",\n   \"iv\": \"EBESExQVFhcYGRobHB0eHw\",\n   \"mac\": \"Zi8S43DR8vseZTd8LIDp8RfFkBMtdSw6LOXDEi1cOVo\"\n  },\n  {\n   \"from\": \"shown\",\n   \"iv\": \"EBESExQVFhcYGRobHB0eHw\",\n   \"mac\": \"Zi8S43DR8vseZTd8LIDp8RfFkBMtdSw6LOXDEi1cOVo\"\n  }\n ],\n \"v\": 1\n}",
+      "result": "valid",
+      "keys": [
+        {
+          "iv": "AAECAwQFBgcICQoLDA0ODw",
+          "mac": "AJHFKucisA3jFprKd0j5oyBUY/So1x1si9RFJRjJQwo",
+          "passphrase": {
+            "iterations": 500000,
+            "salt": "a salt of Matrix has 32 letters."
+          },
+          "from": "used",
+          "identity": "/wg3ohbk/D4qUffqaJXCzjkB8QSRSPJxBcq9AtVO6cc"
+        },
+        {
+          "iv": "EBESExQVFhcYGRobHB0eHw",
+          "mac": "Zi8S43DR8vseZTd8LIDp8RfFkBMtdSw6LOXDEi1cOVo",
+          "from": "shown",
+          "identity": "r7oBFukikvqPD4+tkYKEe3KyMQO45zoYUeWjMWYjPQM"
+        },
+        {
+          "iv": "EBESExQVFhcYGRobHB0eHw",
+          "mac": "Zi8S43DR8vseZTd8LIDp8RfFkBMtdSw6LOXDEi1cOVo",
+          "from": "shown"
+        }
+      ]
+    },
+    {
+      "id": "fields-of-a-later-version",
+      "note": "What a reader does not know does not matter.",
+      "text": "{\"keys\":[{\"from\":\"used\",\"identity\":\"/wg3ohbk/D4qUffqaJXCzjkB8QSRSPJxBcq9AtVO6cc\",\"iv\":\"AAECAwQFBgcICQoLDA0ODw\",\"mac\":\"AJHFKucisA3jFprKd0j5oyBUY/So1x1si9RFJRjJQwo\",\"passphrase\":{\"iterations\":500000,\"salt\":\"a salt of Matrix has 32 letters.\"},\"since\":1}],\"since\":1,\"v\":1}",
+      "result": "valid",
+      "keys": [
+        {
+          "iv": "AAECAwQFBgcICQoLDA0ODw",
+          "mac": "AJHFKucisA3jFprKd0j5oyBUY/So1x1si9RFJRjJQwo",
+          "passphrase": {
+            "iterations": 500000,
+            "salt": "a salt of Matrix has 32 letters."
+          },
+          "from": "used",
+          "identity": "/wg3ohbk/D4qUffqaJXCzjkB8QSRSPJxBcq9AtVO6cc"
+        }
+      ]
+    },
+    {
+      "id": "version-2",
+      "note": "A later version, whatever it holds: not written over.",
+      "text": "{\"keys\":\"in another way\",\"v\":2}",
+      "result": "unsupported_version"
+    },
+    {
+      "id": "empty-text",
+      "text": "",
+      "result": "malformed"
+    },
+    {
+      "id": "not-json",
+      "text": "{\"keys\":[{\"from\":\"used\",\"identity\":\"/wg3ohbk/D4qUffqaJXCzjkB8QSRSPJxBcq9AtVO6cc\",\"iv\":\"AAECAwQFBgcICQoLDA0ODw\",\"mac\":\"AJHFKucisA3jFprKd0j5oyBUY/So1x1si9RFJRjJQwo\",\"passphrase\":{\"iterations\":500000,\"salt\":\"a salt of Matrix has 32 letters.\"}},{\"from\":\"shown\",\"identity\":\"r7oBFukikvqPD4+tkYKEe3KyMQO45zoYUeWjMWYjPQM\",\"iv\":\"EBESExQVFhcYGRobHB0eHw\",\"mac\":\"Zi8S43DR8vseZTd8LIDp8RfFkBMtdSw6LOXDEi1cOVo\"},{\"from\":\"shown\",\"iv\":\"EBESExQVFhcYGRobHB0eHw\",\"mac\":\"Zi8S43DR8vseZTd8LIDp8RfFkBMtdSw6LOXDEi1cOVo\"}],\"v\":1",
+      "result": "malformed"
+    },
+    {
+      "id": "not-an-object",
+      "text": "[{\"from\":\"used\",\"identity\":\"/wg3ohbk/D4qUffqaJXCzjkB8QSRSPJxBcq9AtVO6cc\",\"iv\":\"AAECAwQFBgcICQoLDA0ODw\",\"mac\":\"AJHFKucisA3jFprKd0j5oyBUY/So1x1si9RFJRjJQwo\",\"passphrase\":{\"iterations\":500000,\"salt\":\"a salt of Matrix has 32 letters.\"}}]",
+      "result": "malformed"
+    },
+    {
+      "id": "missing-v",
+      "text": "{\"keys\":[{\"from\":\"used\",\"identity\":\"/wg3ohbk/D4qUffqaJXCzjkB8QSRSPJxBcq9AtVO6cc\",\"iv\":\"AAECAwQFBgcICQoLDA0ODw\",\"mac\":\"AJHFKucisA3jFprKd0j5oyBUY/So1x1si9RFJRjJQwo\",\"passphrase\":{\"iterations\":500000,\"salt\":\"a salt of Matrix has 32 letters.\"}}]}",
+      "result": "malformed"
+    },
+    {
+      "id": "version-0",
+      "text": "{\"keys\":[{\"from\":\"used\",\"identity\":\"/wg3ohbk/D4qUffqaJXCzjkB8QSRSPJxBcq9AtVO6cc\",\"iv\":\"AAECAwQFBgcICQoLDA0ODw\",\"mac\":\"AJHFKucisA3jFprKd0j5oyBUY/So1x1si9RFJRjJQwo\",\"passphrase\":{\"iterations\":500000,\"salt\":\"a salt of Matrix has 32 letters.\"}}],\"v\":0}",
+      "result": "malformed"
+    },
+    {
+      "id": "version-text",
+      "text": "{\"keys\":[{\"from\":\"used\",\"identity\":\"/wg3ohbk/D4qUffqaJXCzjkB8QSRSPJxBcq9AtVO6cc\",\"iv\":\"AAECAwQFBgcICQoLDA0ODw\",\"mac\":\"AJHFKucisA3jFprKd0j5oyBUY/So1x1si9RFJRjJQwo\",\"passphrase\":{\"iterations\":500000,\"salt\":\"a salt of Matrix has 32 letters.\"}}],\"v\":\"1\"}",
+      "result": "malformed"
+    },
+    {
+      "id": "missing-keys",
+      "text": "{\"v\":1}",
+      "result": "malformed"
+    },
+    {
+      "id": "keys-not-an-array",
+      "text": "{\"keys\":{\"from\":\"used\",\"identity\":\"/wg3ohbk/D4qUffqaJXCzjkB8QSRSPJxBcq9AtVO6cc\",\"iv\":\"AAECAwQFBgcICQoLDA0ODw\",\"mac\":\"AJHFKucisA3jFprKd0j5oyBUY/So1x1si9RFJRjJQwo\",\"passphrase\":{\"iterations\":500000,\"salt\":\"a salt of Matrix has 32 letters.\"}},\"v\":1}",
+      "result": "malformed"
+    },
+    {
+      "id": "a-key-not-an-object",
+      "text": "{\"keys\":[\"used\"],\"v\":1}",
+      "result": "malformed"
+    },
+    {
+      "id": "missing-iv",
+      "text": "{\"keys\":[{\"from\":\"used\",\"identity\":\"/wg3ohbk/D4qUffqaJXCzjkB8QSRSPJxBcq9AtVO6cc\",\"mac\":\"AJHFKucisA3jFprKd0j5oyBUY/So1x1si9RFJRjJQwo\",\"passphrase\":{\"iterations\":500000,\"salt\":\"a salt of Matrix has 32 letters.\"}}],\"v\":1}",
+      "result": "malformed"
+    },
+    {
+      "id": "missing-mac",
+      "text": "{\"keys\":[{\"from\":\"used\",\"identity\":\"/wg3ohbk/D4qUffqaJXCzjkB8QSRSPJxBcq9AtVO6cc\",\"iv\":\"AAECAwQFBgcICQoLDA0ODw\",\"passphrase\":{\"iterations\":500000,\"salt\":\"a salt of Matrix has 32 letters.\"}}],\"v\":1}",
+      "result": "malformed"
+    },
+    {
+      "id": "missing-from",
+      "text": "{\"keys\":[{\"identity\":\"/wg3ohbk/D4qUffqaJXCzjkB8QSRSPJxBcq9AtVO6cc\",\"iv\":\"AAECAwQFBgcICQoLDA0ODw\",\"mac\":\"AJHFKucisA3jFprKd0j5oyBUY/So1x1si9RFJRjJQwo\",\"passphrase\":{\"iterations\":500000,\"salt\":\"a salt of Matrix has 32 letters.\"}}],\"v\":1}",
+      "result": "malformed"
+    },
+    {
+      "id": "used-without-an-identity",
+      "text": "{\"keys\":[{\"from\":\"used\",\"iv\":\"AAECAwQFBgcICQoLDA0ODw\",\"mac\":\"AJHFKucisA3jFprKd0j5oyBUY/So1x1si9RFJRjJQwo\",\"passphrase\":{\"iterations\":500000,\"salt\":\"a salt of Matrix has 32 letters.\"}}],\"v\":1}",
+      "result": "malformed"
+    },
+    {
+      "id": "from-something-else",
+      "note": "A new way to know a key needs a new version.",
+      "text": "{\"keys\":[{\"from\":\"seen\",\"identity\":\"/wg3ohbk/D4qUffqaJXCzjkB8QSRSPJxBcq9AtVO6cc\",\"iv\":\"AAECAwQFBgcICQoLDA0ODw\",\"mac\":\"AJHFKucisA3jFprKd0j5oyBUY/So1x1si9RFJRjJQwo\",\"passphrase\":{\"iterations\":500000,\"salt\":\"a salt of Matrix has 32 letters.\"}}],\"v\":1}",
+      "result": "malformed"
+    },
+    {
+      "id": "salt-not-text",
+      "text": "{\"keys\":[{\"from\":\"used\",\"identity\":\"/wg3ohbk/D4qUffqaJXCzjkB8QSRSPJxBcq9AtVO6cc\",\"iv\":\"AAECAwQFBgcICQoLDA0ODw\",\"mac\":\"AJHFKucisA3jFprKd0j5oyBUY/So1x1si9RFJRjJQwo\",\"passphrase\":{\"iterations\":1,\"salt\":1}}],\"v\":1}",
+      "result": "malformed"
+    },
+    {
+      "id": "missing-iterations",
+      "text": "{\"keys\":[{\"from\":\"used\",\"identity\":\"/wg3ohbk/D4qUffqaJXCzjkB8QSRSPJxBcq9AtVO6cc\",\"iv\":\"AAECAwQFBgcICQoLDA0ODw\",\"mac\":\"AJHFKucisA3jFprKd0j5oyBUY/So1x1si9RFJRjJQwo\",\"passphrase\":{\"salt\":\"a salt of Matrix has 32 letters.\"}}],\"v\":1}",
+      "result": "malformed"
+    },
+    {
+      "id": "iterations-negative",
+      "text": "{\"keys\":[{\"from\":\"used\",\"identity\":\"/wg3ohbk/D4qUffqaJXCzjkB8QSRSPJxBcq9AtVO6cc\",\"iv\":\"AAECAwQFBgcICQoLDA0ODw\",\"mac\":\"AJHFKucisA3jFprKd0j5oyBUY/So1x1si9RFJRjJQwo\",\"passphrase\":{\"iterations\":-1,\"salt\":\"a salt of Matrix has 32 letters.\"}}],\"v\":1}",
+      "result": "malformed"
+    }
+  ]
+}

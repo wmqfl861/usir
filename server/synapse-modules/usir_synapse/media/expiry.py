@@ -13,6 +13,8 @@
 - A system-category file goes ``media.system_days`` after its upload.
 - A file goes when the message it was sent with is deleted, at once or, when that went
   unnoticed, with one of the next runs (``deletions``).
+- The picture of a profile goes within a day once the profile shows another one, or none.
+  The app gives it up at once itself (``release``), but a new phone may not know of it.
 - The pictures of a deleted account, in its profile and in single communities, count as
   not confirmed from then on, and go like those of the first point.
 - Every claim of a community that was dissolved is released as soon as this server knows
@@ -41,6 +43,8 @@ logger = logging.getLogger(__name__)
 
 DAY_MS = 86_400_000
 BATCH = 200
+#: Profiles that one run looks at, each about once a day.
+PROFILES = 1000
 #: Instead of the days that a channel states: it is gone.
 GONE = 0
 CREATE = "m.room.create"
@@ -53,6 +57,8 @@ class _Api(Protocol):
     async def get_room_state(
         self, room_id: str, event_filter: Iterable[tuple[str, str | None]] | None = None
     ) -> Mapping[tuple[str, str], Any]: ...
+
+    async def get_profile_for_user(self, localpart: str) -> Any: ...
 
 
 class _Admin(Protocol):
@@ -79,6 +85,8 @@ class ExpiryStats:
     released: int = 0
     #: Files of messages whose deletion went unnoticed until this run.
     deleted: int = 0
+    #: Pictures that their profile no longer shows.
+    replaced: int = 0
 
 
 def stated_days(state: Mapping[tuple[str, str], Any]) -> int | None:
@@ -131,6 +139,7 @@ class Expiry:
         await self._unconfirmed(now - periods.claim_ttl_ms, stats)
         await self._by_retention(now, periods, stats)
         await self._system(now - periods.system_days * periods.day_ms, stats)
+        await self._replaced_pictures(now - periods.day_ms, stats)
         await self._gone_communities(stats)
         await self._store.forget_system_days(now - 2 * periods.day_ms)
         return stats
@@ -183,6 +192,29 @@ class Expiry:
                 stats.system += 1
             if len(media_ids) < BATCH:
                 return
+
+    async def _replaced_pictures(self, checked_before: int, stats: ExpiryStats) -> None:
+        due = await self._store.checked_before(checked_before, PROFILES, of_profiles=True)
+        for claim in due:
+            if await self._is_replaced(claim):
+                await self.delete_file(claim)
+                stats.replaced += 1
+            else:
+                await self._store.mark_checked(claim.claim_id, self._clock_ms())
+
+    async def _is_replaced(self, claim: st.Claim) -> bool:
+        """Whether the profile shows no picture, or another one that stays."""
+        localpart = claim.user_id[1:].split(":", 1)[0]
+        shown = (await self._api.get_profile_for_user(localpart)).avatar_url
+        here = f"mxc://{self._api.server_name}/"
+        if shown is None or not shown.startswith(here):
+            return True
+        # While the other one is not confirmed the app may still have to go back to this one
+        # (docs/adr/0038-files-of-messages.md, point 18), also when it has expired already.
+        other = await self._store.claim_for_media(shown.removeprefix(here))
+        return (
+            other is not None and other.state == st.CONFIRMED and other.claim_id != claim.claim_id
+        )
 
     async def _gone_communities(self, stats: ExpiryStats) -> None:
         for space_id in await self._store.spaces():

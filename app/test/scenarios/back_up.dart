@@ -7,6 +7,7 @@
 // (integration_test/).
 
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -34,6 +35,18 @@ class FilesOnPhone extends NoSystemServices {
   /// The file that the user kept last, as a text.
   String get keptText => _kept!.readAsStringSync();
 
+  /// The file of the picture that the user chooses; without one they close
+  /// the picker.
+  Uint8List? picture;
+
+  /// The picture that the user has added to their photos last.
+  Uint8List? photo;
+
+  /// Has the user keep a file [name] with [text] in it that comes from
+  /// elsewhere.
+  void keepText(String name, String text) =>
+      _kept = File('${_dir.path}/$name')..writeAsStringSync(text);
+
   @override
   Future<String> newFile() async => '${_dir.path}/new-${++_newFiles}';
 
@@ -53,6 +66,37 @@ class FilesOnPhone extends NoSystemServices {
   Future<String?> pickFile({required String to, int? limit}) async {
     final kept = _kept?.copySync(to);
     return kept == null ? null : _kept!.uri.pathSegments.last;
+  }
+
+  @override
+  Future<Uint8List?> pickPicture({required int limit}) async => picture;
+
+  @override
+  Future<ChosenPictures> pickPictures({required int most}) async =>
+      switch (picture) {
+        null => const ChosenPictures(),
+        final bytes => ChosenPictures(
+          pictures: [
+            ChosenPicture(
+              path: await writeFile(bytes),
+              bytes: bytes.length,
+              image: MemoryImage(bytes),
+            ),
+          ],
+        ),
+      };
+
+  @override
+  Future<bool> savePicture(String path, {required String name}) async {
+    photo = File(path).readAsBytesSync();
+    return true;
+  }
+
+  @override
+  Future<String> writeFile(Uint8List bytes) async {
+    final path = await newFile();
+    File(path).writeAsBytesSync(bytes);
+    return path;
   }
 }
 

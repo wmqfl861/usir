@@ -25,6 +25,7 @@
 //! | [`IdentityProvider`] | `identity.rs` | WP4 |
 //! | [`SecretStore`] | `secret_store.rs` | WP3 (Linux), WP9 (native) |
 //! | [`Pushers`], [`PushRules`] | `push.rs` | WP9 |
+//! | [`Uploads`] | `media.rs` | WP5; WP8 implements it |
 //! | [`Clock`], [`Rng`], [`Connectivity`], [`AppLifecycle`] | `clock.rs`, `rng.rs`, `connectivity.rs`, `lifecycle.rs` | WP3 |
 //!
 //! Each interface only has the methods its definer needs to start; the
@@ -81,7 +82,7 @@ pub use identity::IdentityProvider;
 pub use ids::{ConversationId, DeviceId, EventId, FileId, MessageId, RoomId, RoomKeyId, UserId};
 pub use lifecycle::{AppLifecycle, LifecycleState};
 pub use matrix::{Devices, MatrixGateway};
-pub use media::MediaUri;
+pub use media::{MediaUri, Uploads};
 pub use push::{PushRules, Pushers};
 pub use report::ReportReason;
 pub use rng::Rng;

@@ -2,9 +2,9 @@
 """Independent checks of WP4's C7 test vectors (contracts/testvectors/identity/, links/,
 sealed/, backup/, migration/ and oidc-nonce/reauth.json).
 
-tools/testvectors/wp4/identity_ref.py, links_ref.py, sealed_ref.py, backup_ref.py and
+tools/testvectors/wp4/identity_ref.py, storage_ref.py, links_ref.py, sealed_ref.py, backup_ref.py and
 migration_ref.py produce these vectors with PyNaCl and the standard library. The tests here work them out
-another way: HKDF, Argon2id, Ed25519 and ChaCha20-Poly1305 from `cryptography` (OpenSSL)
+another way: HKDF, PBKDF2, Argon2id, Ed25519 and ChaCha20-Poly1305 from `cryptography` (OpenSSL)
 with HChaCha20 written out here, BIP-39 from the bit string, the known answers of the
 BIP-39 reference implementation, a strict JSON reader built on the hooks of the json
 module, a second verifier written from contracts/formats/identity.md, a second link reader
@@ -33,9 +33,12 @@ import pytest
 from cryptography.exceptions import InvalidSignature, InvalidTag
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
+from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from cryptography.hazmat.primitives.ciphers.aead import ChaCha20Poly1305
+from cryptography.hazmat.primitives.hmac import HMAC
 from cryptography.hazmat.primitives.kdf.argon2 import Argon2id
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -54,6 +57,7 @@ CHECKED_FILES = [
     "identity/key-reauth.json",
     "identity/rotation-proof.json",
     "identity/own-chain.json",
+    "identity/storage-keys.json",
     "links/links.json",
     "migration/digits.json",
     "migration/files.json",
@@ -945,6 +949,66 @@ def test_oidc_nonces_only_for_server_names_in_lower_case() -> None:
     for case in refused:
         assert _SERVER_NAME.fullmatch(case["server_name"]) is None, case["id"]
         assert _unb64url(case["reauth_id"]) == bytes(32), case["id"]
+
+
+# ---------------------------------------------------------------------------
+# identity/storage-keys.json, against the Matrix specification and the schema
+
+_BASE58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+
+
+def _secret_storage_key(case: dict[str, Any]) -> bytes | None:
+    """The key that the user's recovery key is, or their password is made into for case["key"]."""
+    if "password" in case:
+        derivation = case["key"].get("passphrase")
+        if derivation is None or derivation["iterations"] > 1_000_000:
+            return None
+        salt = derivation["salt"].encode()
+        kdf = PBKDF2HMAC(algorithm=hashes.SHA512(), length=32, salt=salt, iterations=derivation["iterations"])
+        return kdf.derive(case["password"].encode())
+    number = 0
+    for letter in case["recovery_key"].replace(" ", ""):
+        number = number * 58 + _BASE58.index(letter)
+    raw, parity = number.to_bytes(35, "big"), 0
+    for byte in raw:
+        parity ^= byte
+    assert raw[:2] == bytes([0x8B, 0x01]) and parity == 0, case["id"]
+    return raw[2:34]
+
+
+def test_what_opens_a_key_agrees_with_the_matrix_specification() -> None:
+    cases = _load("identity/storage-keys.json")["opens"]
+    for case in cases:
+        iv, mac = (base64.b64decode(case["key"][name] + "==") for name in ("iv", "mac"))
+        assert (len(iv), len(mac)) == (16, 32), case["id"]
+        opens = False
+        if (key := _secret_storage_key(case)) is not None:
+            keys = HKDF(algorithm=hashes.SHA256(), length=64, salt=bytes(32), info=b"").derive(key)
+            encryptor = Cipher(algorithms.AES(keys[:32]), modes.CTR(iv)).encryptor()
+            check = HMAC(keys[32:], hashes.SHA256())
+            check.update(encryptor.update(bytes(32)) + encryptor.finalize())
+            opens = check.finalize() == mac
+        assert opens == case["opens"], case["id"]
+    assert {case["opens"] for case in cases} == {True, False}
+
+
+def test_storage_keys_secrets_agree_with_their_schema() -> None:
+    schema = _load_schema("formats/storage-keys-secret.schema.json")
+    validator = _schema_validator("formats/storage-keys-secret.schema.json")
+    cases = _load("identity/storage-keys.json")["secret"]
+    for case in cases:
+        secret = _strict_json(case["text"])
+        version = secret.get("v") if isinstance(secret, dict) else None
+        if type(version) is int and version > 1:
+            result = "unsupported_version"
+        else:
+            result = "valid" if secret is not NOT_JSON and validator.is_valid(secret) else "malformed"
+        assert result == case["result"], case["id"]
+        if result == "valid":
+            known = schema["properties"]["keys"]["items"]["properties"].keys()
+            assert [{name: key[name] for name in key.keys() & known} for key in secret["keys"]] == case["keys"], case["id"]
+    assert schema["examples"] == [json.loads(cases[0]["text"])]
+    assert {case["result"] for case in cases} == {"valid", "malformed", "unsupported_version"}
 
 
 # ---------------------------------------------------------------------------

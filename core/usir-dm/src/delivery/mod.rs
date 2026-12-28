@@ -32,13 +32,20 @@
 //!   no content, so that the transport settings do not keep it. The copies
 //!   on the server are deleted besides ([`Delivery::owed_redaction`]), but
 //!   the peer goes by the recall alone: a server could make up a deletion.
-//! - The files of a message go beside it, over the channel alone, when the
-//!   peer asks for them. A channel takes a message with files once both sides
-//!   said how large those may be ([`Delivery::set_file_limit`]). The peer has
-//!   the message at once and shows it, but confirms it only when it has the
-//!   files too, or does without them ([`Delivery::on_files`]). So the message
-//!   goes again on the next channel when this one breaks, and the peer goes
-//!   on with the files from where they were.
+//! - The files of a message go beside it over a channel, when the peer asks
+//!   for them. A channel takes a message with files once both sides said how
+//!   large those may be ([`Delivery::set_file_limit`]). The peer has the
+//!   message at once and shows it, but confirms it only when it has the files
+//!   too, or does without them ([`Delivery::on_files`]). So the message goes
+//!   again on the next channel when this one breaks, and the peer goes on with
+//!   the files from where they were.
+//! - The server gets the files first ([`Delivery::to_upload`]), and then the
+//!   message, which says where they are ([`Delivery::uploaded`]). The messages
+//!   behind it do not wait for that. The peer confirms it at once: it gets the
+//!   files from there when it wants them. The files go with that copy, and the
+//!   next one needs them there once more. So while there is one that can still
+//!   come across, the message does not go to the server again when a channel
+//!   breaks.
 //! - Receipts go back on the channel when it is open, otherwise as an
 //!   encrypted to-device message once the server may be used, otherwise with
 //!   the summary of the next channel. What came through the server gets its
@@ -89,7 +96,7 @@ use crate::events::Note;
 use crate::frame::{Ack, Body, Summary};
 use outgoing::{Message, Numbers, Outgoing, Slot, What, largest_file, note_copy};
 use timeline::Ends;
-use wire::{MAX_JSON_INT, Numbered, check_content, check_reply_to, dm_fields, with_fields};
+use wire::{MAX_JSON_INT, Numbered, check_content, check_reply_to, dm_fields, split_fields, with_fields};
 
 /// The module name of the archive records of direct chats.
 pub const RECORD_MODULE: &str = "dm";
@@ -257,6 +264,9 @@ pub struct Unconfirmed {
     pub exception: Option<bool>,
     /// How large its largest file is, in bytes, if it has any.
     pub largest_file: Option<u64>,
+    /// It has files, and the server needs them before the message can go
+    /// there ([`Delivery::to_upload`]).
+    pub needs_upload: bool,
 }
 
 /// A message on its way to the server.
@@ -625,6 +635,70 @@ impl Delivery {
         })
     }
 
+    /// The messages whose files the server is to have next, when it may be
+    /// used for as much as `server`: none that a channel takes, or may take.
+    /// Report each with [`Delivery::uploaded`].
+    pub fn to_upload(&self, server: ServerUse) -> impl Iterator<Item = &MessageId> {
+        let channel = self.channel;
+        let may_go_on = move |entry: &Outgoing| channel.is_some_and(|channel| entry.may_go_on(&channel));
+        let begin = self.without_upload(server).filter(move |entry| !may_go_on(entry));
+        begin.map(|entry| &entry.id)
+    }
+
+    /// Whether this is a message with files that the peer has not confirmed.
+    pub fn has_files(&self, id: &MessageId) -> bool {
+        let mut entries = self.state.outgoing.iter();
+        entries.any(|entry| entry.id == *id && entry.has_files())
+    }
+
+    /// Whether the files of a message, which are on their way to the server
+    /// since [`Delivery::to_upload`], still have to go there. They go on for
+    /// as long as nobody knows whether the channel takes them.
+    pub fn is_to_upload(&self, id: &MessageId, server: ServerUse) -> bool {
+        self.without_upload(server).any(|entry| entry.id == *id)
+    }
+
+    /// The messages that no channel has, and that the server can only have
+    /// after their files.
+    fn without_upload(&self, server: ServerUse) -> impl Iterator<Item = &Outgoing> {
+        let hold = self.state.hold;
+        let waits =
+            move |entry: &&Outgoing| entry.slot == Slot::Pending && entry.is_for(server) && !entry.is_ready() && !hold;
+        self.state.outgoing.iter().filter(waits)
+    }
+
+    /// The server has the files of a message for its next copy there, and
+    /// deletes them if that takes too long ([`Delivery::not_uploaded`]).
+    /// `content` is that of the message in the archive, with where they are.
+    /// The archive itself gets it with [`Delivery::post_begins`]: from then on
+    /// somebody may see them.
+    pub fn uploaded(&mut self, id: &MessageId, content: &Value) -> Step {
+        let mut step = Step::default();
+        let mut entries = self.state.outgoing.iter_mut();
+        let entry = entries.find(|entry| entry.id == *id);
+        if let Some(message) = entry.and_then(Outgoing::message_mut)
+            && let Some((_, _, said)) = split_fields(content)
+        {
+            (message.content, message.is_uploaded) = (said, true);
+            self.flush(&mut step, false);
+            self.finish(&mut step);
+        }
+        step
+    }
+
+    /// The server does not have the files of a message any more that has not
+    /// gone there since [`Delivery::uploaded`]: they have to go there again.
+    pub fn not_uploaded(&mut self, id: &MessageId) -> Step {
+        let mut step = Step::default();
+        let mut entries = self.state.outgoing.iter_mut();
+        if let Some(message) = entries.find(|e| e.id == *id).and_then(Outgoing::message_mut) {
+            message.is_uploaded = false;
+            self.flush(&mut step, false);
+            self.finish(&mut step);
+        }
+        step
+    }
+
     /// Whether the post `attempt`, of a message or a recall, is under way:
     /// since [`Delivery::post_begins`] and until its report.
     pub fn has_begun(&self, attempt: u64) -> bool {
@@ -748,6 +822,7 @@ impl Delivery {
                 status: entry.status()?,
                 exception: message.exception,
                 largest_file: message.largest_file,
+                needs_upload: !entry.is_ready(),
             })
         })
     }
@@ -853,6 +928,7 @@ impl Delivery {
                 events: Vec::new(),
                 had_elsewhere: false,
                 largest_file,
+                is_uploaded: false,
             }),
         });
         self.flush(&mut step, false);
@@ -947,6 +1023,38 @@ impl Delivery {
         step
     }
 
+    /// A sync brought a message of this account, which the server has since
+    /// `at`. When it is what this phone posts now, or did without hearing
+    /// what became of that, this is the answer: the message does not go there
+    /// again, and its files go with this copy. Any other copy is one for
+    /// [`Delivery::on_copy`].
+    pub fn on_own_msg(&mut self, msg: &IncomingMsg, at: Timestamp) -> Step {
+        let mut step = Step::default();
+        let is_current = msg.epoch == self.state.epoch;
+        let mut entries = self.state.outgoing.iter_mut();
+        let entry = entries.find(|entry| is_current && entry.id == msg.id && entry.seq == Some(msg.seq));
+        let (Some(entry), Some(event)) = (entry, &msg.event_id) else {
+            return step;
+        };
+        let mut message = entry.message_mut();
+        // The server has let go of the files of one that says something else.
+        let Some(message) = message.as_mut().filter(|message| message.content == msg.content) else {
+            return step;
+        };
+        if !note_copy(&mut message.paths, &mut message.events, event) {
+            return step;
+        }
+        message.is_uploaded = false;
+        self.touched.insert(msg.id.clone());
+        match entry.slot {
+            Slot::Pending | Slot::Posting { .. } => self.has_taken(&msg.id, at, &mut step),
+            Slot::OnChannel(_) => entry.posted = Some(at),
+            Slot::OnServer | Slot::NotReceived | Slot::FromBackup => {}
+        }
+        self.finish(&mut step);
+        step
+    }
+
     /// The copy `event` is not on the server any more.
     pub fn redacted(&mut self, event: &EventId) -> Step {
         let mut step = Step::default();
@@ -988,6 +1096,7 @@ impl Delivery {
         let mut step = Step::default();
         if let Some(channel) = &mut self.channel {
             channel.file_limit = Some(limit);
+            self.bring_along();
             self.flush(&mut step, true);
             self.finish(&mut step);
         }
@@ -995,7 +1104,7 @@ impl Delivery {
     }
 
     /// The channel closed: what was on it and not confirmed goes on the next
-    /// path.
+    /// path, but for the messages with files that the server has all the same.
     pub fn channel_closed(&mut self) -> Step {
         if self.channel.is_none() {
             return Step::default();
@@ -1014,7 +1123,7 @@ impl Delivery {
         };
         for entry in &mut self.state.outgoing {
             if entry.slot == Slot::OnChannel(channel.id) {
-                entry.slot = Slot::Pending;
+                entry.wait_again();
                 self.touched.insert(entry.id.clone());
             }
         }
@@ -1144,26 +1253,51 @@ impl Delivery {
         if let Some(message) = self.posted_as(attempt).and_then(Outgoing::message_mut) {
             note_copy(&mut message.paths, &mut message.events, event);
         }
-        self.taken(attempt, now)
+        self.has_answered(attempt, now)
     }
 
     /// The same for a recall: the server has it for the peer's phone.
     pub fn recall_sent(&mut self, attempt: u64, now: Timestamp) -> Step {
-        self.taken(attempt, now)
+        self.has_answered(attempt, now)
     }
 
-    fn taken(&mut self, attempt: u64, now: Timestamp) -> Step {
+    fn has_answered(&mut self, attempt: u64, now: Timestamp) -> Step {
         let mut step = Step::default();
-        let resend = self.channel.is_some_and(|channel| channel.peer_summary);
-        if let Some(entry) = self.posted_as(attempt) {
-            entry.slot = if resend { Slot::Pending } else { Slot::OnServer };
-            entry.posted = Some(now);
-            let id = entry.id.clone();
-            self.touched.insert(id);
-            self.flush(&mut step, false);
+        if let Some(id) = self.posted_as(attempt).map(|entry| entry.id.clone()) {
+            self.has_taken(&id, now, &mut step);
             self.finish(&mut step);
         }
         step
+    }
+
+    /// The server has the message `id`, or its recall, since `at`.
+    fn has_taken(&mut self, id: &MessageId, at: Timestamp, step: &mut Step) {
+        if let Some(entry) = self.state.outgoing.iter_mut().find(|entry| entry.id == *id) {
+            (entry.slot, entry.posted) = (Slot::OnServer, Some(at));
+            if let Some(message) = entry.message_mut() {
+                // Its files go with that copy.
+                message.is_uploaded = false;
+            }
+            self.touched.insert(id.clone());
+            self.bring_along();
+            self.flush(step, false);
+        }
+    }
+
+    /// The peer is here, and its summary did not have what is on the server:
+    /// the copy may be lost (a crash after the sync, a copy that it cannot
+    /// decrypt), or was not there yet. It goes on the channel too, if that
+    /// takes it; the peer keeps it once.
+    fn bring_along(&mut self) {
+        let Some(channel) = self.channel.filter(|channel| channel.peer_summary) else {
+            return;
+        };
+        for entry in &mut self.state.outgoing {
+            if entry.slot == Slot::OnServer && entry.goes_on(&channel) {
+                entry.slot = Slot::Pending;
+                self.touched.insert(entry.id.clone());
+            }
+        }
     }
 
     /// The receipt `content` went to the server. What came in since still
@@ -1185,8 +1319,8 @@ impl Delivery {
         let mut step = Step::default();
         let retention = self.config.server_retention;
         for entry in &mut self.state.outgoing {
-            let dropped = |posted: Timestamp| posted.saturating_add(retention) < now;
-            if entry.slot == Slot::OnServer && entry.posted.is_some_and(dropped) {
+            let dropped = |posted: &mut Timestamp| posted.saturating_add(retention) < now;
+            if entry.posted.take_if(dropped).is_some() && entry.slot == Slot::OnServer {
                 entry.slot = Slot::NotReceived;
                 self.touched.insert(entry.id.clone());
             }
@@ -1219,15 +1353,7 @@ impl Delivery {
             if let Some(received) = &summary.received {
                 self.apply_ack(received, now, &mut step);
             }
-            // The peer is here and has not got what is on the server: the
-            // copy may be lost (a crash after the sync, a copy it cannot
-            // decrypt). Send it on the channel too; the peer keeps it once.
-            for entry in &mut self.state.outgoing {
-                if entry.slot == Slot::OnServer {
-                    entry.slot = Slot::Pending;
-                    self.touched.insert(entry.id.clone());
-                }
-            }
+            self.bring_along();
         }
         self.flush(&mut step, true);
         self.finish(&mut step);
@@ -1440,8 +1566,8 @@ impl Delivery {
             let resend_after = self.config.resend_after;
             for entry in &mut self.state.outgoing {
                 let skipped = entry.seq.is_some_and(|seq| seq < ack.max_seq);
-                let long_ago = |posted: Timestamp| posted.saturating_add(resend_after) <= now;
-                if entry.slot == Slot::OnServer && skipped && entry.posted.is_some_and(long_ago) {
+                let long_ago = |posted: &mut Timestamp| posted.saturating_add(resend_after) <= now;
+                if entry.slot == Slot::OnServer && skipped && entry.posted.take_if(long_ago).is_some() {
                     entry.slot = Slot::Pending;
                     self.touched.insert(entry.id.clone());
                 }
@@ -1549,11 +1675,16 @@ impl Delivery {
     /// the server dropped: the peer is online.
     fn flush(&mut self, step: &mut Step, resume: bool) {
         let (open, server, hold) = (self.channel, self.server, self.state.hold);
+        // Not when the channel takes it, or may do so in a moment.
+        let may_post = |entry: &Outgoing| {
+            let may_go_on = open.is_some_and(|channel| entry.may_go_on(&channel));
+            entry.is_for(server) && entry.is_ready() && !may_go_on && !hold
+        };
         for entry in &mut self.state.outgoing {
             // A post that is not under way does not begin when there is a
             // better way, or when this one is closed.
             let idle = matches!(entry.slot, Slot::Posting { begun: false, .. });
-            if idle && (hold || open.is_some() || !entry.is_for(server)) {
+            if idle && !may_post(entry) {
                 entry.slot = Slot::Pending;
                 self.touched.insert(entry.id.clone());
             }
@@ -1582,7 +1713,7 @@ impl Delivery {
                 What::Message(_) => &mut post_next,
                 What::Recall { .. } => &mut recall_next,
             };
-            if channel.is_none() && !std::mem::take(next) {
+            if channel.is_none() && !(may_post(entry) && std::mem::take(next)) {
                 continue;
             }
             if let Some(Channel { id, path, .. }) = channel {

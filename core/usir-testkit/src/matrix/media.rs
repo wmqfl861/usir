@@ -293,11 +293,15 @@ impl Server {
         room.map(Some).ok_or_else(|| refused(USIR_MEDIA_NOT_ALLOWED, json!({})))
     }
 
-    /// Whether the event of that room shows the file of `claim`.
+    /// Whether the event of that room shows the file of `claim`, or the
+    /// global profile where that is its place.
     fn is_shown(&self, claim: &Claim, by: Option<(&RoomId, &EventId)>) -> bool {
         let uri = claim.uri.as_str();
-        // Nothing here sets the picture of a global profile.
-        let Some((room, event)) = by.filter(|_| claim.used_for != MediaUse::Profile) else {
+        if claim.used_for == MediaUse::Profile {
+            let account = self.accounts.get(&claim.user);
+            return account.and_then(|account| account.avatar.as_deref()) == Some(uri);
+        }
+        let Some((room, event)) = by else {
             return false;
         };
         let found = self.rooms.get(room).and_then(|room| {
@@ -496,10 +500,12 @@ impl FakeMatrix {
         server.files.space_of(server.clock.now(), |claim| claim.user == *user)
     }
 
+    /// `largest` is the size of the largest file that the server takes.
     pub(crate) fn declare_file(
         &self,
         user: &UserId,
         declaration: &MediaDeclaration,
+        largest: u64,
         limits: FileLimits,
     ) -> Result<MediaClaim> {
         let mut server = self.lock();
@@ -509,8 +515,8 @@ impl FakeMatrix {
         } = declaration;
         let invalid = || refused(USIR_MEDIA_ADDRESS_INVALID, json!({}));
         let room = server.room_for_file(user, used_for)?;
-        if *size > LARGEST_FILE {
-            return Err(refused(USIR_MEDIA_TOO_LARGE, json!({ "max_bytes": LARGEST_FILE })));
+        if *size > largest {
+            return Err(refused(USIR_MEDIA_TOO_LARGE, json!({ "max_bytes": largest })));
         }
         let known = server.files.claims(now).find(|(_, claim)| claim.uri == *uri);
         if let Some((id, claim)) = known {

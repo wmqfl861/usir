@@ -46,7 +46,7 @@ case "$1" in
       bar 'network -e wifi show -e level 4 -e fully true'
       bar 'network -e mobile hide'
       bar 'notifications -e visible false'
-      shell "am start -W -n $package/.MainActivity" >/dev/null
+      shell "am start -W -n $activity" >/dev/null
     }
     shown() { shell "run-as $package cat cache/shown" 2>/dev/null; }
     go_on() { shell "run-as $package rm cache/shown"; }
@@ -57,7 +57,7 @@ case "$1" in
     simulator="$2"
     # shellcheck source=tests/e2e/wp9/simulator.sh
     . "$here/simulator.sh"
-    app=org.usir.app
+    app="$app_id"
     file=
     cleanup() {
       xcrun simctl status_bar "$simulator" clear || true

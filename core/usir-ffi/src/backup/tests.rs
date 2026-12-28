@@ -203,7 +203,7 @@ fn code<T>(result: Result<T, UsirError>) -> String {
     result.err().expect("an error").code
 }
 
-fn conversation(id: &ConversationId, kind: ConversationKind, data: Value) -> Mutation {
+pub(crate) fn conversation(id: &ConversationId, kind: ConversationKind, data: Value) -> Mutation {
     Mutation::PutConversation(ConversationRecord {
         id: id.clone(),
         kind,
@@ -213,7 +213,7 @@ fn conversation(id: &ConversationId, kind: ConversationKind, data: Value) -> Mut
     })
 }
 
-fn message(conversation: &ConversationId, at: i64) -> Mutation {
+pub(crate) fn message(conversation: &ConversationId, at: i64) -> Mutation {
     Mutation::PutMessage(MessageRecord {
         conversation: conversation.clone(),
         id: MessageId::new(format!("m{at}")),
