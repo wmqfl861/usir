@@ -208,6 +208,9 @@ class MeLocalizationsZh extends MeLocalizations {
   String get meOpenSource => 'U社 是开源的，源代码按 AGPL-3.0 许可公开。';
 
   @override
+  String get meSourceCode => '源代码';
+
+  @override
   String get meLicences => '用到的开源软件';
 
   @override
@@ -238,6 +241,9 @@ class MeLocalizationsZh extends MeLocalizations {
 
   @override
   String get meStorageCacheText => '头像、社群的图片这些，要用时会再取。';
+
+  @override
+  String get meStorageCacheLoggedOut => '头像、社群的图片这些，登录以后才会再取。';
 
   @override
   String get meStorageClearCache => '清掉';
@@ -283,7 +289,14 @@ class MeLocalizationsZh extends MeLocalizations {
 
   @override
   String get meClearSureText =>
-      '服务器上还留着的，以后点开可以再取。两台手机直接传的，和服务器已经删掉的，清理以后就没有了。要留的，先存到别的地方。';
+      '服务器上还留着的，以后点开可以再取。两台手机直接传的，和服务器已经删掉的，清理以后就没有了，要留的先存到别的地方。还没有发出去的会留着。';
+
+  @override
+  String get meClearSureLoggedOut =>
+      '账号在这台手机上没有登录。清理掉的，要重新登录才能再取，而且只有服务器上还留着的取得回来。别的就没有了，要留的先存到别的地方。';
+
+  @override
+  String get meClearSureGone => '账号已经没有了，清理掉的再也取不回来。要留的，先存到别的地方。';
 
   @override
   String get meClearConfirm => '清理';

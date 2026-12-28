@@ -456,6 +456,12 @@ abstract class MeLocalizations {
   /// **'U社 是开源的，源代码按 AGPL-3.0 许可公开。'**
   String get meOpenSource;
 
+  /// On the page about the app: opens the web page with the source code. The address is below it
+  ///
+  /// In zh, this message translates to:
+  /// **'源代码'**
+  String get meSourceCode;
+
   /// Opens the licences of the packages in the app
   ///
   /// In zh, this message translates to:
@@ -515,6 +521,12 @@ abstract class MeLocalizations {
   /// In zh, this message translates to:
   /// **'头像、社群的图片这些，要用时会再取。'**
   String get meStorageCacheText;
+
+  /// The same on a phone that is not logged in to the account any more
+  ///
+  /// In zh, this message translates to:
+  /// **'头像、社群的图片这些，登录以后才会再取。'**
+  String get meStorageCacheLoggedOut;
 
   /// Small button beside the size of the cache: deletes it
   ///
@@ -591,8 +603,20 @@ abstract class MeLocalizations {
   /// Text of that question
   ///
   /// In zh, this message translates to:
-  /// **'服务器上还留着的，以后点开可以再取。两台手机直接传的，和服务器已经删掉的，清理以后就没有了。要留的，先存到别的地方。'**
+  /// **'服务器上还留着的，以后点开可以再取。两台手机直接传的，和服务器已经删掉的，清理以后就没有了，要留的先存到别的地方。还没有发出去的会留着。'**
   String get meClearSureText;
+
+  /// The same on a phone that is not logged in to the account any more, when the user can log in again
+  ///
+  /// In zh, this message translates to:
+  /// **'账号在这台手机上没有登录。清理掉的，要重新登录才能再取，而且只有服务器上还留着的取得回来。别的就没有了，要留的先存到别的地方。'**
+  String get meClearSureLoggedOut;
+
+  /// The same when nobody can log in to the account any more: it is deleted, or closed by the operator of the server
+  ///
+  /// In zh, this message translates to:
+  /// **'账号已经没有了，清理掉的再也取不回来。要留的，先存到别的地方。'**
+  String get meClearSureGone;
 
   /// Button of that question: delete them now
   ///

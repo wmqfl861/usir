@@ -26,6 +26,11 @@ enum WebsitePage {
   help,
 }
 
+/// Where the source code of the app, the servers and the website is. The
+/// website (`web/site/tools/pages.ts`) and the installer of the servers
+/// (`server/deploy/install.sh`) name the same place.
+const sourceAddress = 'https://github.com/wmqfl861/usir';
+
 /// The address of [page] in the language of the app.
 String websiteAddress(BuildContext context, WebsitePage page) {
   final chinese = Localizations.localeOf(context).languageCode == 'zh';
