@@ -3,7 +3,7 @@
 //! The phone with which the tests get and send files.
 
 use std::cell::Cell;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 use aes::Aes256;
@@ -15,6 +15,7 @@ use futures::stream::BoxStream;
 use futures::task::LocalSpawnExt;
 use futures::{FutureExt, StreamExt};
 use serde_json::{Value, json};
+use tokio::runtime::{Builder, Runtime};
 use usir_media::{Expected, Media, Parts, State, here};
 use usir_testkit::archive::MemoryArchive;
 use usir_testkit::clock::ManualClock;
@@ -28,6 +29,10 @@ use usir_types::server_api::NewCommunity;
 use usir_types::{
     Archive, Clock, ConversationId, JoinMode, MatrixGateway, MessageId, Result, RoomId, ServerApi, UserId, UsirError,
 };
+
+/// Files of the app are read, and pictures are unpacked, on threads of their
+/// own.
+static THREADS: LazyLock<Runtime> = LazyLock::new(|| Builder::new_current_thread().build().unwrap());
 
 /// A phone that is logged in, with one conversation: a channel of a community
 /// that its account has made. Everything on it happens in [`Self::settle`],
@@ -136,6 +141,7 @@ impl Phone {
 
     /// Lets everything go on until all of it waits for something.
     pub fn settle(&mut self) {
+        let _inside = THREADS.enter();
         self.pool.run_until_stalled();
     }
 
@@ -228,6 +234,19 @@ impl<T> Begun<T> {
     /// What came of it, unless it is still going on.
     pub fn now(&mut self) -> Option<Result<T>> {
         (&mut self.0).now_or_never()
+    }
+
+    /// The same once it has come to an end, for work that has threads of its
+    /// own.
+    pub fn end(mut self, phone: &mut Phone) -> Result<T> {
+        for _ in 0..10_000 {
+            if let Some(end) = self.now() {
+                return end;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+            phone.settle();
+        }
+        panic!("it does not end");
     }
 }
 

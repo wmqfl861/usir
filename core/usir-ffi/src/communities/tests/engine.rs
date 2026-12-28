@@ -7,6 +7,7 @@ mod files;
 mod forget;
 mod notices;
 mod operators;
+mod pictures;
 mod pinned;
 mod reports;
 mod unread;
@@ -18,7 +19,7 @@ use futures::StreamExt;
 use futures::stream::BoxStream;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
-use usir_community::events::{PROFILE, SETTINGS, STATUS};
+use usir_community::events::{SETTINGS, STATUS};
 use usir_core::SystemClock;
 use usir_core::online::{Connection, Modules};
 use usir_testkit::matrix::FakeMatrixClient;
@@ -405,28 +406,6 @@ async fn what_the_user_does_shows_at_once() {
     assert_eq!(refused.code, M_FORBIDDEN);
 }
 
-/// The picture that the user has in a community from another phone. Nothing
-/// else changes there when they take it away.
-#[tokio::test]
-async fn the_user_has_a_picture_in_a_community() {
-    let world = World::new();
-    let alice = App::of(&world, "alice").await;
-    let id = alice.creates("读书会", JoinMode::Open).await;
-    let (uri, name) = ("mxc://hs1.usir.test/worm", "群主");
-    let profile = json!({ "v": 1, "displayname": name, "avatar_url": uri, "avatar_claim_id": "mc_1" });
-    let (space, matrix) = (named(&id).unwrap().space_id, alice.modules().await.login.device.matrix);
-    matrix.set_room_account_data(&space, PROFILE, profile).await.unwrap();
-    let shown = |view: &CommunityView| (view.own_avatar.clone(), view.nickname.clone());
-    let view = alice.sees(&id, |view| view.own_avatar.is_some()).await;
-    assert_eq!(shown(&view), (Some(uri.to_owned()), Some(name.to_owned())));
-
-    let page = alice.opens(&id).await;
-    let refused = page.set_avatar(Some("/picture.jpg".to_owned())).await.unwrap_err();
-    assert_eq!(refused.kind, ErrorKind::Unsupported);
-    page.set_avatar(None).await.unwrap();
-    assert_eq!(shown(&alice.shows(&id).await), (None, Some(name.to_owned())));
-}
-
 #[tokio::test]
 async fn those_come_first_that_the_user_is_a_member_of() {
     let world = World::new();
@@ -623,10 +602,6 @@ async fn a_change_waits_for_the_server() {
     views.until(|view| days(view) == 7).await;
     // It is so already.
     assert_eq!(page.change(week).await.unwrap(), ChangeEffect::Applied);
-
-    let path = Some("/picture.jpg".to_owned());
-    let refused = page.change(CommunityChange::Picture { path }).await.unwrap_err();
-    assert_eq!(refused.kind, ErrorKind::Unsupported);
 }
 
 /// What the app calls a change is what the engine makes.
@@ -670,8 +645,14 @@ fn the_engine_makes_the_change_that_the_app_asks_for() {
         (Asked::Dissolve, Change::Dissolve),
     ];
     for (asked, expected) in changes {
-        assert_eq!(change(asked).unwrap(), expected);
+        assert_eq!(for_engine(asked, None), expected);
     }
+    let picture = usir_community::Picture {
+        uri: usir_types::MediaUri::parse("mxc://hs1.usir.test/picture").unwrap(),
+        claim_id: text("mc_1"),
+    };
+    let asked = Asked::Picture { path: Some(name()) };
+    assert_eq!(for_engine(asked, Some(picture.clone())), Change::Avatar(Some(picture)));
 }
 
 /// What only the owner and the admins may do.

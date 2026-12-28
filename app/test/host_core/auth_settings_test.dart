@@ -187,7 +187,7 @@ void main() {
     expect(await again.settings().settings().first.timeout(_wait), both);
   });
 
-  test('the settings and the name of an account need one', () async {
+  test('the settings and the pictures of an account need one', () async {
     final settings = core.settings();
     for (final call in <Future<void> Function()>[
       () => settings.setNeverServer(value: true),
@@ -199,6 +199,7 @@ void main() {
       ),
       () => settings.markAnnouncementRead(announcementId: 'x', updatedAtMs: 1),
       () => settings.setName(name: 'x'),
+      () => core.picture(uri: 'mxc://$_server/a', size: 64),
     ]) {
       await expectLater(
         call(),
@@ -225,7 +226,6 @@ void main() {
   test('the other functions fail as the caller can catch', () async {
     final settings = core.settings();
     for (final call in <Future<Object?> Function()>[
-      () => core.picture(uri: 'mxc://$_server/a', size: 64),
       () async => settings.setAvatar(path: 'x'),
       settings.storageUse,
       () => settings.clearFiles(

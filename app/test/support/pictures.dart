@@ -79,6 +79,11 @@ class PictureData {
     final codec = await ui.instantiateImageCodec(file);
     final picture = (await codec.getNextFrame()).image;
     codec.dispose();
+    return ofImage(picture);
+  }
+
+  /// Reads [picture] and disposes of it. Needs `tester.runAsync` in a test.
+  static Future<PictureData> ofImage(ui.Image picture) async {
     final size = Size(picture.width.toDouble(), picture.height.toDouble());
     final pixels = await picture.toByteData();
     picture.dispose();

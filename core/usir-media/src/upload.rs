@@ -41,7 +41,7 @@ const PIECE: usize = 64 << 10;
 
 /// How long the server has for its answer once the network has taken the end
 /// of a file: some of it may still be on its way through a slow one.
-const LAST_BYTES: Duration = Duration::from_secs(180);
+pub(crate) const LAST_BYTES: Duration = Duration::from_secs(180);
 
 /// Where on the server a file is, or is to go. Notes of the archive have this.
 #[derive(Clone, Serialize, Deserialize)]

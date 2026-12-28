@@ -27,6 +27,17 @@ const LONGEST_WAIT: Duration = Duration::from_secs(60);
 /// past the older ones long ago.
 const FOR_LISTS_WAITING: usize = 60;
 
+/// How long until a file is asked for again that did not come so many times,
+/// the last time because of `error`. `None` when it counts as failed.
+pub(crate) fn wait_after(failures: u32, error: &UsirError) -> Option<Duration> {
+    if !error.is_retryable() || failures >= TRIES {
+        return None;
+    }
+    let doubled = FIRST_WAIT.saturating_mul(1 << failures.saturating_sub(1));
+    let asked = Duration::from_millis(error.retry_after_ms.unwrap_or_default());
+    Some(doubled.max(asked).min(LONGEST_WAIT))
+}
+
 /// One of the two files of a message.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Which {
@@ -455,13 +466,13 @@ impl Files {
         coming.failures += 1;
         coming.at_work = None;
         let missing = match outcome {
-            Outcome::Failed(error) if error.is_retryable() && coming.failures < TRIES => {
-                let doubled = FIRST_WAIT.saturating_mul(1 << (coming.failures - 1));
-                let asked = Duration::from_millis(error.retry_after_ms.unwrap_or_default());
-                coming.from = Some(now.saturating_add(doubled.max(asked).min(LONGEST_WAIT)));
-                return true;
+            Outcome::Failed(error) => {
+                if let Some(wait) = wait_after(coming.failures, &error) {
+                    coming.from = Some(now.saturating_add(wait));
+                    return true;
+                }
+                Some(State::Failed(error))
             }
-            Outcome::Failed(error) => Some(State::Failed(error)),
             Outcome::Gone => Some(State::Gone),
             Outcome::Done => None,
         };

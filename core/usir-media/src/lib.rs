@@ -15,6 +15,7 @@
 //!   nobody needs to show it, [`orientation`] knows how it has to be turned,
 //!   and [`pixels`] makes it smaller.
 
+mod avatar;
 pub mod bare;
 pub mod cipher;
 mod claims;
@@ -30,6 +31,7 @@ pub mod picture;
 pub mod pixels;
 mod upload;
 
+pub use self::avatar::Avatar;
 pub use self::expected::{Expected, Progress, State};
 pub use self::intake::{NewFile, TakenIn, VOICE_TYPE};
 pub use self::media::{Media, Parts};

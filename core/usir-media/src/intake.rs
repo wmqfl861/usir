@@ -337,7 +337,7 @@ fn delete(id: FileId) -> Mutation {
 }
 
 /// Opens a file of the app that has something in it.
-fn open(path: &Path) -> Result<File> {
+pub(crate) fn open(path: &Path) -> Result<File> {
     let file = File::open(path).map_err(unreadable)?;
     match file.metadata().map_err(unreadable)?.len() {
         0 => Err(empty()),
@@ -351,12 +351,12 @@ fn empty() -> UsirError {
 
 /// Runs `work`, which waits for the disk or takes long, where that holds
 /// nothing up.
-async fn blocking<T: Send + 'static>(work: impl FnOnce() -> Result<T> + Send + 'static) -> Result<T> {
+pub(crate) async fn blocking<T: Send + 'static>(work: impl FnOnce() -> Result<T> + Send + 'static) -> Result<T> {
     let done = spawn_blocking(work).await;
     done.map_err(|_| UsirError::internal("read a file of the app: stopped"))?
 }
 
-fn unreadable(error: io::Error) -> UsirError {
+pub(crate) fn unreadable(error: io::Error) -> UsirError {
     // What the archive says about a file of its own.
     let error = match error.downcast() {
         Ok(error) => return error,

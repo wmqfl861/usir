@@ -31486,10 +31486,14 @@ class UsirAppImpl extends RustOpaque implements UsirApp {
 
   /// The picture behind `uri`, an `mxc://` URI such as
   /// `CommunitySummary::avatar` or `OwnProfile::avatar`: the bytes of an
-  /// image file, at least `size` pixels wide and high where the original
-  /// is. From this phone where it is here already, else from the account's
-  /// server. Fails with `USIR_CLIENT_NOT_FOUND` when there is none (any
-  /// more): the app shows what it shows without a picture.
+  /// image file that does not move, at least `size` pixels wide and high
+  /// where the original is, but no side longer than 512. From this phone
+  /// where it is here already, else from the account's server. While that
+  /// cannot be reached this waits. Fails with `USIR_CLIENT_NOT_FOUND` when
+  /// there is none (any more), or none that the app can show: it shows what
+  /// it shows without a picture. Fails with `USIR_CLIENT_CANCELLED` when it
+  /// has asked for many others since, and may ask again when it shows this
+  /// one again.
   Future<Uint8List> picture({required String uri, required int size}) => RustLib
       .instance
       .api
