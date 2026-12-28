@@ -110,7 +110,9 @@ impl DeviceIdentity {
         master_key: Option<&PublicKey>,
     ) -> Result<()> {
         let key = own.chain.current_key();
-        self.note(|notes| notes.found(found, &key, master_key)).await
+        self.note(|notes| notes.found(found, &key, master_key)).await?;
+        self.note_declared(found, own);
+        Ok(())
     }
 
     /// Changes the notes with `change`.

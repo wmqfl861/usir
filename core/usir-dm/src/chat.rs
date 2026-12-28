@@ -337,8 +337,8 @@ impl Place {
     }
 }
 
-fn is_zero(number: &u64) -> bool {
-    *number == 0
+fn is_zero<N: Default + PartialEq>(number: &N) -> bool {
+    *number == N::default()
 }
 
 /// A direct chat.
@@ -452,6 +452,10 @@ pub(crate) struct Chat {
     /// The peer's asked this phone the same, and has no answer yet.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub watcher: Option<Watcher>,
+    /// How many replacements of this account's key the peer's phone was told
+    /// of, or knew of when it got the request.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub rotations_told: u32,
     /// What the server has of the room's timeline and this phone does not,
     /// the latest part last.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -526,6 +530,7 @@ impl Chat {
             told: None,
             watch: None,
             watcher: None,
+            rotations_told: 0,
             gaps: Vec::new(),
             nudged: Vec::new(),
             read_to: None,

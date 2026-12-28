@@ -34,14 +34,11 @@
 //! `provider/migration.rs`; how an old phone that verifies a new one hands
 //! over the record key as well in `provider/verification.rs`; how the user
 //! replaces the key of a key identity in `provider/replace.rs`, and what makes
-//! the account anew for the new key in `provider/renew.rs`.
-//!
-//! Not here yet: logging in with nothing but the mnemonic of a key that has
-//! replaced another one, whose chain comes from the server; and the rotation
-//! notice.
+//! the account anew for the new key in `provider/renew.rs`; how contacts hear
+//! of that in `provider/rotation_notice.rs`.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use async_trait::async_trait;
@@ -59,8 +56,8 @@ use usir_types::crypto::{OwnCrossSigning, RecoverySecret};
 use usir_types::error::codes as client_codes;
 use usir_types::identity::{
     IdentityCheck, IdentityEvent, IdentityProvider, IdentityPublicKey, IdentityVerdict, Mnemonic, MnemonicLanguage,
-    NewKeyIdentity, OwnDeclaration, OwnKeyIdentity, ReauthPurpose, RecordOutcome, RecordedIdentity, ScannedIdentity,
-    ShownIdentity, Unsealed, codes,
+    NewKeyIdentity, OwnDeclaration, OwnKeyIdentity, ROTATION_NOTICE, ReauthPurpose, RecordOutcome, RecordedIdentity,
+    RotationNotice, ScannedIdentity, ShownIdentity, Unsealed, codes,
 };
 use usir_types::matrix::{SyncItem, codes as matrix_codes};
 use usir_types::{
@@ -90,6 +87,7 @@ mod renew;
 mod replace;
 mod reset;
 mod restore;
+mod rotation_notice;
 mod set_up;
 mod standing;
 mod verification;
@@ -134,9 +132,7 @@ pub struct DeviceIdentity {
     publishing: AsyncMutex<()>,
     /// One at a time: reading what is remembered, deciding and writing it.
     remembering: AsyncMutex<()>,
-    /// One check of an account at a time, so that what was fetched first is
-    /// also applied first.
-    checking: Mutex<HashMap<UserId, Arc<AsyncMutex<()>>>>,
+    checking: Mutex<HashMap<UserId, Arc<Checks>>>,
     /// Held while the record key is read or changes.
     record_key: AsyncMutex<RecordKeyMemory>,
     /// One at a time: [`Self::set_up`].
@@ -148,6 +144,9 @@ pub struct DeviceIdentity {
     recovering: AsyncMutex<()>,
     /// The new identity of a reset that is not finished.
     resetting: Mutex<Option<NewIdentity>>,
+    /// The current key, when it replaced another one and the profile showed
+    /// its declaration at the last look since this app started.
+    declared: Mutex<Option<PublicKey>>,
     subscribers: Mutex<Vec<UnboundedSender<IdentityEvent>>>,
 }
 
@@ -167,6 +166,15 @@ impl Opener {
     async fn is(&self, recovery: RecoverySecret) {
         self.0.lock().await.get_or_insert(recovery);
     }
+}
+
+/// The checks of one account that run or wait right now.
+#[derive(Default)]
+struct Checks {
+    /// One at a time, so that what was fetched first is also applied first.
+    one: AsyncMutex<()>,
+    /// How often the account has said meanwhile that it replaced its key.
+    heard: AtomicU32,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -202,23 +210,30 @@ impl DeviceIdentity {
             noting: AsyncMutex::default(),
             recovering: AsyncMutex::default(),
             resetting: Mutex::default(),
+            declared: Mutex::default(),
             subscribers: Mutex::default(),
         }
     }
 
     /// Takes one item of the sync loop: a record key that another device of
-    /// the account hands over, or that the devices of an account changed
+    /// the account hands over, the notice of a contact that it has replaced
+    /// its key, or that the devices of an account changed
     /// ([`IdentityEvent::DevicesChanged`]). With any item this device also
     /// looks whether a record key that came too early can be used by now: call
     /// this with every one.
     ///
     /// Fails when the device's storage cannot be read or written; the item
-    /// is lost then, and the record key comes with the recovery key or the
-    /// recovery password.
+    /// is lost then: the record key comes with the recovery key or the
+    /// recovery password, and the next check of the contact finds its new
+    /// key.
     pub async fn handle(&self, item: &SyncItem) -> Result<()> {
         let whose_devices = match item {
             SyncItem::ToDevice(event) if event.event_type == RECORD_KEY_MESSAGE => {
                 return self.on_record_key(event).await;
+            }
+            SyncItem::ToDevice(event) if event.event_type == ROTATION_NOTICE => {
+                self.on_rotation_notice(event).await?;
+                None
             }
             SyncItem::PeerDevices { user_id } => Some(user_id.clone()),
             SyncItem::OwnDevices => Some(self.session_user()?),
@@ -308,17 +323,17 @@ impl DeviceIdentity {
     }
 
     /// Changes what is remembered about `user` with `change`, in one
-    /// transaction, and then sends the event it gives. Nothing changes when
+    /// transaction, and then sends the events it gives. Nothing changes when
     /// it fails.
-    async fn remember<T>(
+    async fn remember<T, E: IntoIterator<Item = IdentityEvent>>(
         &self,
         user: &UserId,
-        change: impl FnOnce(&mut Contact) -> Result<(T, Option<IdentityEvent>)> + Send,
+        change: impl FnOnce(&mut Contact) -> Result<(T, E)> + Send,
     ) -> Result<T> {
         let _one = self.remembering.lock().await;
         let before = self.contact(user).await?;
         let mut after = before.clone();
-        let (result, event) = change(&mut after)?;
+        let (result, events) = change(&mut after)?;
         let mut mutations = Vec::new();
         if let Some(root) = contacts::root_id(user) {
             put_changed(&mut mutations, root_record(root), &before.root, &after.root);
@@ -336,7 +351,7 @@ impl DeviceIdentity {
         if !mutations.is_empty() {
             self.archive.commit(mutations).await?;
         }
-        if let Some(event) = event {
+        for event in events {
             self.send(event);
         }
         Ok(result)
@@ -707,9 +722,9 @@ impl DeviceIdentity {
         Ok(self.contact(user).await?.is_overdue())
     }
 
-    fn check_lock(&self, user: &UserId) -> Arc<AsyncMutex<()>> {
+    fn checks(&self, user: &UserId) -> Arc<Checks> {
         let mut checking = lock(&self.checking);
-        checking.retain(|_, lock| Arc::strong_count(lock) > 1);
+        checking.retain(|_, checks| Arc::strong_count(checks) > 1);
         checking.entry(user.clone()).or_default().clone()
     }
 
@@ -725,7 +740,7 @@ impl DeviceIdentity {
         let is_key_identity = contacts::root_id(user).is_some();
         if is_key_identity && let Some(json) = self.published(user).await? {
             declaration = read_declaration(&json, user, peer.master_key.as_ref());
-            if declaration == invalid(DeclarationError::MasterKeyMismatch) {
+            if declaration == Declared::of_another_key() {
                 // It may have changed between the two requests.
                 peer = self.crypto.fetch_peer_cross_signing(user).await?;
                 declaration = read_declaration(&json, user, peer.master_key.as_ref());
@@ -739,13 +754,34 @@ impl DeviceIdentity {
         })
     }
 
-    /// One account's check, without checking other accounts first.
-    async fn check_account(&self, user: &UserId, others_rechecked: bool) -> Result<IdentityCheck> {
-        let one = self.check_lock(user);
-        let _one = one.lock().await;
-        let fetched = self.fetch(user, others_rechecked).await?;
-        let now = self.clock.now();
-        self.remember(user, |contact| Ok(contact.check(fetched, now))).await
+    /// One account's check, without checking other accounts first, and what
+    /// `then` makes of it.
+    async fn check_account<T>(
+        &self,
+        user: &UserId,
+        others_rechecked: bool,
+        then: impl Fn(&mut Contact, IdentityCheck) -> (T, Option<IdentityEvent>) + Send + Sync,
+    ) -> Result<T> {
+        let checks = self.checks(user);
+        let _one = checks.one.lock().await;
+        loop {
+            let heard = checks.heard.load(Ordering::Relaxed);
+            let fetched = self.fetch(user, others_rechecked).await?;
+            let now = self.clock.now();
+            let checked = self.remember(user, |contact| {
+                // What was fetched can be from before the replacement that the
+                // account speaks of, and would look like a retired key.
+                if checks.heard.load(Ordering::Relaxed) != heard {
+                    return Ok((None, Vec::new()));
+                }
+                let (check, changed) = contact.check(fetched, now);
+                let (result, more) = then(contact, check);
+                Ok((Some(result), Vec::from_iter(changed.into_iter().chain(more))))
+            });
+            if let Some(result) = checked.await? {
+                return Ok(result);
+            }
+        }
     }
 }
 
@@ -869,14 +905,15 @@ impl IdentityProvider for DeviceIdentity {
         // warning, does not count as checked again. Read once all were
         // checked: what one shows changes how the others read, whichever
         // answers first.
-        let checks = join_all(others.iter().map(|other| self.check_account(other, true))).await;
+        let as_it_is = |_: &mut Contact, check| (check, None);
+        let checks = join_all(others.iter().map(|other| self.check_account(other, true, as_it_is))).await;
         let mut rechecked = checks.iter().all(Result::is_ok);
         for other in &others {
             // What cannot be read of another account does not stop this one.
             let check = self.last_check(other).await.ok().flatten();
             rechecked &= check.is_some_and(|check| check.verdict() != IdentityVerdict::Warning);
         }
-        self.check_account(user, rechecked).await
+        self.check_account(user, rechecked, as_it_is).await
     }
 
     async fn last_check(&self, user: &UserId) -> Result<Option<IdentityCheck>> {
@@ -906,17 +943,14 @@ impl IdentityProvider for DeviceIdentity {
             }
             _ => {}
         }
-        let one = self.check_lock(user);
-        let _one = one.lock().await;
-        let fetched = self.fetch(user, true).await?;
         // The check counts, also when the scan does not fit it.
-        let now = self.clock.now();
-        self.remember(user, |contact| Ok(contact.check(fetched, now))).await?;
-        self.remember(user, |contact| {
-            let (check, event) = contact.verify_in_person(scanned)?;
-            Ok((check, Some(event)))
+        self.check_account(user, true, |contact, _| {
+            contact.verify_in_person(scanned).map_or_else(
+                |mismatch| (Err(mismatch), None),
+                |(check, confirmed)| (Ok(check), Some(confirmed)),
+            )
         })
-        .await
+        .await?
     }
 
     async fn remember_peer_record(&self, user: &UserId, record: &RecordedIdentity) -> Result<RecordOutcome> {
@@ -965,6 +999,10 @@ impl IdentityProvider for DeviceIdentity {
             Err(OpenError::OtherRecordKey) if !in_use.current => Unsealed::OtherRecordKey,
             Err(_) => Unsealed::Unreadable,
         })
+    }
+
+    async fn rotation_notice(&self) -> Result<Option<RotationNotice>> {
+        self.own_notice().await
     }
 
     fn subscribe(&self) -> BoxStream<'static, IdentityEvent> {
@@ -1030,8 +1068,8 @@ fn put_changed<T: PartialEq + Serialize>(
 // ---------------------------------------------------------------------------
 // Declarations and master keys
 
-/// A declaration in the own profile that checks out, whatever master key it
-/// names.
+/// A declaration that checks out, whatever master key it names: one in the
+/// own profile, or in the notice of a contact.
 struct Shown {
     value: Value,
     says: VerifiedDeclaration,
@@ -1046,32 +1084,28 @@ impl Shown {
     }
 }
 
-fn invalid(error: DeclarationError) -> Declared {
-    Declared::Invalid {
-        reason: error.code().to_owned(),
-    }
-}
-
 /// What the declaration `json` in the profile of `user` shows, whose
 /// account uses `master_key`.
 fn read_declaration(json: &Json, user: &UserId, master_key: Option<&MasterKey>) -> Declared {
     let Some(value) = Value::from_json(json) else {
-        return invalid(DeclarationError::Malformed);
+        return Declared::invalid(DeclarationError::Malformed);
     };
     match declaration::verify_but_master_key(&value, user.as_str()) {
-        Err(error) => invalid(error),
+        Err(error) => Declared::invalid(error),
         Ok(declaration) if master_key.and_then(master_key_bytes) != Some(declaration.cross_signing_master_key) => {
-            invalid(DeclarationError::MasterKeyMismatch)
+            Declared::of_another_key()
         }
         Ok(declaration) => Declared::Valid {
-            chain: declaration
-                .keys
-                .iter()
-                .map(|key| IdentityPublicKey::new(b64::encode(key)))
-                .collect(),
+            chain: keys_of(&declaration),
             ts: declaration.ts.as_millis(),
         },
     }
+}
+
+/// The keys of the chain in `declaration`, as contacts are remembered with.
+fn keys_of(declaration: &VerifiedDeclaration) -> Vec<IdentityPublicKey> {
+    let keys = declaration.keys.iter();
+    keys.map(|key| IdentityPublicKey::new(b64::encode(key))).collect()
 }
 
 /// The 32 bytes of a cross-signing master key, which Matrix writes in

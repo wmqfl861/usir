@@ -128,6 +128,13 @@
 //!   it hears of later too. The peer's phone goes by what this phone says,
 //!   never by the server. An account that the user blocked is told as well,
 //!   but only once. A chat that the user deletes is left when both are done.
+//! - Once this account has another key, this phone tells the peers of its
+//!   chats and those whom the user asked for one, so that they look at the
+//!   account at once. Nobody else hears of it: no account that the user
+//!   blocked, and none that asked and waits for an answer. A peer with a new
+//!   identity of its own hears of it once the user confirmed that. When such
+//!   a notice comes in, nothing changes here: what counts is what the
+//!   identity provider says then.
 //! - While the operator of the account's server has suspended the account
 //!   ([`Deps::suspended`]), nothing that the user says goes to a peer: no
 //!   message, no request and no answer to one, no nudge. The server refuses
@@ -165,6 +172,7 @@ mod peers;
 mod progress;
 mod recalls;
 mod rooms;
+mod rotation;
 mod state;
 mod taking;
 mod tasks;

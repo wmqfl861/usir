@@ -997,6 +997,32 @@ fn a_chat_from_before_the_first_record_key_gets_its_record_once_the_peer_is_conf
     assert_eq!(record["peer_master_key"], written(&world.master_key(&bob.user)));
 }
 
+/// Alice's phone found the chat without its record, and she moves on before
+/// she has confirmed who the peer is.
+#[test]
+fn a_chat_from_a_backup_gets_its_record_once_the_peer_is_confirmed() {
+    for syncs_first in [false, true] {
+        let (mut world, alice, bob, chat) = talking();
+        put_record(&world, &alice.user, &chat, None);
+        let alice = world.blank_phone(alice, &[&bob]);
+        world.sync(&alice);
+        let rows = world.backup(&alice);
+        let mut alice = world.blank_phone(alice, &[&bob]);
+        if syncs_first {
+            world.sync(&alice);
+        }
+        world.import(&mut alice, &rows, ImportSource::File);
+        world.sync(&alice);
+        assert_eq!(alerts(&alice, &chat), [ChatAlert::PeerUnconfirmed]);
+        // The page where she does that checks it.
+        world.check_elsewhere(&alice, &bob.user);
+        world.confirm(&alice, &bob.user);
+        assert_eq!(alerts(&alice, &chat), []);
+        let record = world.peer_record(&alice, &chat).expect("a peer record");
+        assert_eq!(record["peer_master_key"], written(&world.master_key(&bob.user)));
+    }
+}
+
 /// The account has nowhere to keep a record key, so nobody has to wait for
 /// one.
 #[test]

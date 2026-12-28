@@ -216,6 +216,8 @@ impl Core {
                         let mut chat = Chat::new(room, peer.clone(), state, registration, request, policy);
                         chat.name = start.name;
                         chat.record_due = true;
+                        // Whoever gets the request looks at this account then.
+                        chat.rotations_told = self.rotations;
                         let id = self.add(chat).await;
                         self.started.insert(id.clone());
                         Ok(id)
