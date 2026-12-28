@@ -2,13 +2,16 @@
 
 //! Everything at once, in any order.
 
-use std::collections::{BTreeSet, VecDeque};
-use std::{fmt, mem, thread};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::{fmt, mem, slice, thread};
 
-use futures::future::BoxFuture;
+use futures::future::{BoxFuture, join};
+use usir_media::NewFile;
+use usir_media::content::file_of;
 use usir_types::Rng;
 use usir_types::matrix::SyncPosition;
 
+use super::files::bytes;
 use super::*;
 
 /// How many lives there are, and how much happens in each.
@@ -17,6 +20,10 @@ const EVENTS: usize = 40;
 
 /// How long a message waits after a failure.
 const PAUSE: Duration = Duration::from_secs(1);
+
+/// How large the files are that alice sends: the server gets them in one
+/// piece, or in two.
+const FILES: [usize; 3] = [1, 1000, 70_000];
 
 struct Dice(SeededRng);
 
@@ -35,7 +42,7 @@ impl Dice {
     }
 }
 
-/// What becomes of messages on their way.
+/// What becomes of messages and files on their way.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Weather {
     Fine,
@@ -48,12 +55,15 @@ enum Weather {
     Refuses,
     /// It takes them, and nobody hears of that.
     LosesAnswers,
+    /// Files do not get far.
+    Slow,
 }
 
 /// The app of alice from when it is opened until it ends.
 struct App {
     phone: Phone,
-    /// Has the messages go out, whatever else happens.
+    /// Has the messages go out, and the server hear which files they show,
+    /// whatever else happens.
     sending: BoxFuture<'static, ()>,
     /// What syncs have brought, until it is taken in.
     unheard: VecDeque<(SyncPosition, Vec<SyncItem>)>,
@@ -62,9 +72,10 @@ struct App {
 impl App {
     fn of(phone: Phone, unheard: VecDeque<(SyncPosition, Vec<SyncItem>)>) -> Self {
         let (channels, clock) = (phone.channels.clone(), phone.clock.clone());
+        let telling = phone.media.clone().run();
         let sending = async move {
             let pause = |(), _, _| clock.sleep(PAUSE);
-            channels.keep_sending(|| (), pause).await;
+            join(channels.keep_sending(|| (), pause), telling).await;
         };
         Self {
             phone,
@@ -87,6 +98,12 @@ struct Life {
     said: usize,
     /// What alice has written on this phone, and not taken back.
     written: Vec<String>,
+    /// How large the files are that went along with that: such a message does
+    /// not hold up others, and is overtaken by them.
+    files: BTreeMap<String, usize>,
+    /// Those of them that had reached the server hours before the phone could
+    /// tell it to keep the file. It deletes one after a day without that.
+    late: BTreeSet<String>,
     /// Those that did not go for some reason, and so may go later than others.
     failed: BTreeSet<String>,
     /// Opens the copy of the room keys on the server.
@@ -153,6 +170,8 @@ impl Life {
             bob,
             said: 0,
             written: Vec::new(),
+            files: BTreeMap::new(),
+            late: BTreeSet::new(),
             failed: BTreeSet::new(),
             recovery,
             story: Story(seed, Vec::new()),
@@ -170,6 +189,14 @@ impl Life {
             _ => None,
         });
         server.lose_answers_to_messages(weather == Weather::LosesAnswers);
+        server.fail_files(match weather {
+            Weather::Unwell => Some(unwell()),
+            Weather::Odd => Some(UsirError::internal("odd")),
+            Weather::Refuses => Some(forbidden()),
+            _ => None,
+        });
+        server.cut_off_uploads(weather == Weather::LosesAnswers);
+        server.stop_files_after((weather == Weather::Slow).then_some(1));
     }
 
     /// Something happens, and sometimes the app ends in the middle of it.
@@ -185,7 +212,7 @@ impl Life {
                 self.others_talk().await;
                 true
             }
-            12..=13 => self.time_passes(),
+            12..=13 => self.time_passes().await,
             14..=15 => self.weather_changes(),
             16 => self.reads(steps).await,
             17..=18 => self.scrolls_up(steps).await,
@@ -201,10 +228,25 @@ impl Life {
     async fn writes(&mut self, steps: usize) -> bool {
         self.said += 1;
         let body = format!("a{}", self.said);
-        self.story.tell(format!("writes {body}, {steps} steps"));
+        let file = self.dice.once_in(3).then(|| *self.dice.pick(&FILES).unwrap());
+        self.story
+            .tell(format!("writes {body}, with a file of {file:?} bytes, {steps} steps"));
         self.community.clock.advance(SECOND);
         let App { phone, sending, .. } = &mut self.app;
-        let writing = phone.channels.send(&phone.room, text(&body));
+        let (content, with) = match file {
+            Some(size) => {
+                let name = body.clone();
+                let taken = phone.takes_in(NewFile::Other { name }, &bytes(size)).await;
+                (taken.content.clone(), Some(taken))
+            }
+            None => (text(&body), None),
+        };
+        let chat = phone.conversation();
+        let files = |id: &MessageId| match with {
+            Some(taken) => [taken.belong_to(&chat, id), taken.to_upload()].concat(),
+            None => Vec::new(),
+        };
+        let writing = phone.channels.send_with(&phone.room, content, files);
         let written = meanwhile(sending, writing, &self.dice, steps).await;
         let is_there = match &written {
             Some(Ok(_)) => true,
@@ -216,6 +258,7 @@ impl Life {
             None => phone.messages().await.iter().any(|message| says(message) == body),
         };
         if is_there {
+            self.files.extend(file.map(|size| (body.clone(), size)));
             self.written.push(body);
         }
         written.is_some()
@@ -261,24 +304,36 @@ impl Life {
         self.becomes(weather);
     }
 
-    fn time_passes(&mut self) -> bool {
+    async fn time_passes(&mut self) -> bool {
         let time = match self.dice.below(6) {
             0 => HOUR * 25,
             1 => HOUR * 5,
             _ => SECOND * u32::try_from(self.dice.below(100)).unwrap(),
         };
         self.story.tell(format!("{time:?} pass"));
+        if time > HOUR {
+            let there = self.on_the_server().await;
+            let phone = &self.app.phone;
+            for message in phone.messages().await {
+                let body = says(&message);
+                let has_file = self.files.contains_key(&body) && there.contains(&body);
+                if has_file && !has_told_of(phone, &message).await {
+                    self.late.insert(body);
+                }
+            }
+        }
         self.community.clock.advance(time);
         true
     }
 
     fn weather_changes(&mut self) -> bool {
-        let weather = match self.dice.below(10) {
+        let weather = match self.dice.below(11) {
             0..=1 => Weather::NoNetwork,
             2 => Weather::Unwell,
             3 => Weather::Odd,
             4 => Weather::Refuses,
             5..=6 => Weather::LosesAnswers,
+            7 => Weather::Slow,
             _ => Weather::Fine,
         };
         self.story.tell(format!("{weather:?}"));
@@ -348,6 +403,7 @@ impl Life {
         };
         if is_gone {
             self.written.retain(|written| *written != body);
+            self.files.remove(&body);
         }
         taken_back.is_some()
     }
@@ -512,10 +568,9 @@ impl Life {
         }
         let is_unplaced = |message: &MessageRecord| message.marks().unplaced;
         assert!(!phone.messages().await.iter().any(is_unplaced));
-        let went = there
-            .iter()
-            .filter(|body| body.starts_with('a') && !self.failed.contains(*body));
-        let in_order = self.written.iter().filter(|body| !self.failed.contains(*body));
+        let waits = |body: &&String| !self.failed.contains(*body) && !self.files.contains_key(*body);
+        let went = there.iter().filter(|body| body.starts_with('a')).filter(waits);
+        let in_order = self.written.iter().filter(waits);
         assert!(went.eq(in_order), "in another order: {there:?}");
 
         // Whoever else is there has them all as well, each once.
@@ -529,6 +584,31 @@ impl Life {
                 .unwrap();
         }
         assert_eq!(all_of(&self.bob).await, there);
+        self.files_are_there().await;
+    }
+
+    /// The server keeps the files that messages show, and no others.
+    async fn files_are_there(&self) {
+        let phone = &self.app.phone;
+        phone.media.settle_all().await.unwrap();
+        assert_eq!(phone.archive.noted_files("media").await.unwrap(), []);
+        assert_eq!(phone.archive.records("media", "").await.unwrap(), []);
+        self.community.clock.advance(DAY * 2);
+        let mut used = 0;
+        for message in self.bob.messages().await {
+            let body = says(&message);
+            let Some(size) = self.files.get(&body) else {
+                continue;
+            };
+            let uri = file_of(&message.content).unwrap().uri;
+            let is_there = self.community.server.file_at(&uri).is_some();
+            assert!(is_there || self.late.contains(&body), "the file of {body} is gone");
+            if is_there {
+                assert_eq!(self.bob.opens_file(&message.id).await, bytes(*size));
+                used += size;
+            }
+        }
+        assert_eq!(self.community.used(phone).await, used as u64);
     }
 }
 
@@ -538,6 +618,19 @@ async fn all_of(phone: &Phone) -> Vec<String> {
 
 fn says(message: &MessageRecord) -> String {
     message.content["body"].as_str().unwrap_or("?").to_owned()
+}
+
+/// Whether the server has heard from `phone` which event shows the file of
+/// `message`.
+async fn has_told_of(phone: &Phone, message: &MessageRecord) -> bool {
+    let Some(event) = &message.event_id else {
+        return false;
+    };
+    let ids = slice::from_ref(&message.id);
+    let files = phone.archive.files_of(&phone.conversation(), ids).await.unwrap();
+    let untold = phone.archive.records("media", "shown/").await.unwrap();
+    let is_about = |word: &[u8]| String::from_utf8_lossy(word).contains(event.as_str());
+    files.iter().all(|file| file.notes.is_empty()) && !untold.iter().any(|(_, word)| is_about(word))
 }
 
 /// Why the own `message` did not go.

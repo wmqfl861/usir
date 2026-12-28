@@ -15,7 +15,7 @@ use super::*;
 
 impl Community {
     /// The user of `phone` deletes it there.
-    async fn is_deleted_from(&self, phone: &Phone) -> Result<()> {
+    pub(super) async fn is_deleted_from(&self, phone: &Phone) -> Result<()> {
         let delete = async |changes: Vec<Mutation>| {
             let changes = [changes, vec![self.record(None)]].concat();
             phone.archive.commit(changes).await.map(drop)
@@ -98,6 +98,7 @@ async fn nothing_of_its_channels_stays() {
         device: here.device.clone(),
         tried: None,
         failed: None,
+        file: None,
     };
     let more = vec![
         Mutation::PutConversation(conversation(&other, &community.space)),

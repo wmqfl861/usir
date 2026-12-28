@@ -95,6 +95,23 @@ fn a_file_stays_once_its_message_is_out() {
     assert_eq!(phone.used(), SIZES.iter().sum::<usize>() as u64);
 }
 
+/// The user takes a wrong picture back at once. The server hears that until it
+/// answers.
+#[test]
+fn the_files_of_a_deleted_event_go() {
+    let mut phone = Phone::new();
+    let image = phone.sends_image();
+    let says = phone.uploads(&image, true);
+    let event = phone.sends_event(&says);
+    phone.pool.run_until(phone.client.redact(&phone.room, &event)).unwrap();
+    phone.modules.lose_answer_after(2);
+    phone.hears_of_event(&image, says.clone(), &event);
+    assert_eq!((phone.told(), phone.left()), ((twice(&event), 2), 1));
+    assert_eq!((phone.has_both(&says), phone.used()), (false, 0));
+    phone.wait(SECOND);
+    assert_eq!((phone.told(), phone.left()), ((times(0, &event), 1), 0));
+}
+
 #[test]
 fn without_a_network_nobody_is_told() {
     let mut phone = Phone::new();
@@ -146,23 +163,26 @@ fn what_was_not_heard_is_told_again() {
 }
 
 #[test]
-fn one_that_nobody_wants_to_hear_of_holds_up_no_other() {
+fn one_that_was_not_heard_holds_up_no_other() {
     let mut phone = Phone::new();
     let image = phone.sends_image();
     let says = phone.uploads(&image, true);
-    let nowhere = EventId::new("$nobody-said-this");
+    let event = phone.sends_event(&says);
+    phone.modules.set_reachable(false);
     let begun = phone.clock.now();
-    phone.hears_of_event(&image, says.clone(), &nowhere);
+    phone.hears_of_event(&image, says.clone(), &event);
     (0..10).for_each(|_| phone.wait(SECOND));
     // At once, one second later, and two and four seconds after that.
-    assert_eq!(phone.told(), (times(4 * 2, &nowhere), 0));
+    assert_eq!(phone.told(), (times(4 * 2, &event), 0));
 
+    phone.modules.set_reachable(true);
     let image = phone.sends_image();
     let others = phone.uploads(&image, true);
-    let event = phone.has_sent(&image, others.clone());
-    assert_eq!((phone.told(), phone.left()), ((twice(&event), 0), 2));
+    let other = phone.has_sent(&image, others.clone());
+    assert_eq!((phone.told(), phone.left()), ((twice(&other), 0), 2));
+    phone.modules.set_reachable(false);
     phone.wait(5 * SECOND);
-    assert_eq!(phone.told(), (twice(&nowhere), 0));
+    assert_eq!(phone.told(), (twice(&event), 0));
 
     // Until the server would not keep the files any longer.
     let day = 24 * HOUR - phone.clock.now().saturating_duration_since(begun);
@@ -170,7 +190,7 @@ fn one_that_nobody_wants_to_hear_of_holds_up_no_other() {
     assert_eq!(phone.left(), 2);
     phone.told();
     phone.wait(HOUR);
-    assert_eq!((phone.told(), phone.left()), ((twice(&nowhere), 0), 0));
+    assert_eq!((phone.told(), phone.left()), ((twice(&event), 0), 0));
     assert_eq!((phone.has_both(&says), phone.has_both(&others)), (false, true));
 }
 

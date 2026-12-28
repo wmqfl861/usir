@@ -30,6 +30,7 @@ mod queue;
 mod stamp;
 #[cfg(test)]
 pub(crate) mod tests;
+mod uploads;
 mod work;
 
 use std::collections::{BTreeSet, HashMap};
@@ -42,7 +43,8 @@ use serde_json::Value;
 use tokio::sync::{OwnedRwLockWriteGuard, watch};
 use usir_community::events::{ChannelKind, parse_origin};
 use usir_community::view::SinceJoinedReason;
-use usir_types::archive::{Marks, MessageRecord, Window};
+use usir_media::Media;
+use usir_types::archive::{Marks, MessageRecord, Mutation, Window};
 use usir_types::matrix::{EventEncryption, RoomEvent, codes};
 use usir_types::room_creation::RoomCreation;
 use usir_types::server_api::ServerInfo;
@@ -72,6 +74,7 @@ struct Inner {
     matrix: Arc<dyn MatrixGateway>,
     archive: Arc<dyn Archive>,
     people: Arc<dyn People>,
+    media: Media,
     clock: Arc<dyn Clock>,
     rng: Arc<dyn Rng>,
     /// What the account's server says about itself.
@@ -99,6 +102,8 @@ struct Inner {
 struct Channel {
     /// The space of its community.
     space: RoomId,
+    /// Which one of that it is.
+    key: String,
     kind: ChannelKind,
     /// The account of the server that created both.
     creator: UserId,
@@ -111,6 +116,8 @@ pub(crate) struct Parts {
     pub(crate) matrix: Arc<dyn MatrixGateway>,
     pub(crate) archive: Arc<dyn Archive>,
     pub(crate) people: Arc<dyn People>,
+    /// Takes the files of messages to the server.
+    pub(crate) media: Media,
     pub(crate) clock: Arc<dyn Clock>,
     pub(crate) rng: Arc<dyn Rng>,
     pub(crate) server: watch::Receiver<Option<ServerInfo>>,
@@ -180,6 +187,7 @@ impl Channels {
             matrix,
             archive,
             people,
+            media,
             clock,
             rng,
             server,
@@ -191,6 +199,7 @@ impl Channels {
             matrix,
             archive,
             people,
+            media,
             clock,
             rng,
             server,
@@ -310,7 +319,22 @@ impl Channels {
     /// encrypted as it is, with `NotFound` when this phone does not know the
     /// channel, and with `M_USER_SUSPENDED` while the account is suspended.
     pub async fn send(&self, room: &RoomId, content: Value) -> Result<MessageId> {
-        self.inner.send(room, content).await
+        self.send_with(room, content, |_| Vec::new()).await
+    }
+
+    /// Sends a message as [`Self::send`] does, with the files that `files`
+    /// gives to the message with this ID ([`usir_media::TakenIn`]): the
+    /// archive gets both at once, or nothing.
+    ///
+    /// The files go to the server first, and what the user writes meanwhile
+    /// does not wait for that. `content` need not say where they are.
+    pub async fn send_with(
+        &self,
+        room: &RoomId,
+        content: Value,
+        files: impl FnOnce(&MessageId) -> Vec<Mutation>,
+    ) -> Result<MessageId> {
+        self.inner.send(room, content, files).await
     }
 
     /// Sends an own message again that did not go, or that came with a backup
@@ -445,6 +469,7 @@ fn created_as(creation: RoomCreation) -> Option<Channel> {
     let marker = origin.channel?;
     Some(Channel {
         space: marker.space_id,
+        key: marker.key,
         kind: marker.kind,
         creator: creation.creator,
         encrypted: origin.encrypted,
