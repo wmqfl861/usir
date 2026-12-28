@@ -337,6 +337,30 @@ void main() {
     expect(FocusManager.instance.primaryFocus, same(focus));
   });
 
+  testWidgets('makes way for the keyboard on a phone that lies', (
+    tester,
+  ) async {
+    tester.view
+      ..devicePixelRatio = 1
+      ..physicalSize = const Size(568, 320);
+    addTearDown(tester.view.reset);
+    await _start(tester, _core(), home: const Scaffold(body: TextField()));
+    expect(_strip, findsOneWidget);
+    await tester.enterText(find.byType(TextField), '写到一半');
+    final focus = FocusManager.instance.primaryFocus;
+
+    tester.view.viewInsets = const FakeViewPadding(bottom: 180);
+    await settle(tester);
+    expect(_strip, findsNothing);
+    expect(FocusManager.instance.primaryFocus, same(focus));
+
+    tester.view.viewInsets = FakeViewPadding.zero;
+    await settle(tester);
+    expect(_strip, findsOneWidget);
+    expect(find.text('写到一半'), findsOneWidget);
+    expect(FocusManager.instance.primaryFocus, same(focus));
+  });
+
   testWidgets('keeps the top of the screen free for the system', (
     tester,
   ) async {

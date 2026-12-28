@@ -71,6 +71,13 @@ class _ChannelTabsState extends State<ChannelTabs>
     return Material(
       color: colors.page,
       child: TabBar(
+        // It has the chosen tab in sight when it opens, and does not see to
+        // that later on: so another one opens when the phone turns or its
+        // texts change their size.
+        key: ValueKey((
+          MediaQuery.sizeOf(context).width,
+          MediaQuery.textScalerOf(context),
+        )),
         controller: _tabs,
         isScrollable: true,
         tabAlignment: TabAlignment.start,

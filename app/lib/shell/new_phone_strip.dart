@@ -22,7 +22,8 @@ import 'navigation.dart';
 /// everything from this one ([AllSent]).
 ///
 /// A tap opens [NewPhonePage] or [VerificationRequestPage], which say the
-/// same, and then this makes room.
+/// same, and then this makes room. It also does while the keyboard leaves
+/// hardly any to the pages.
 ///
 /// It goes around the navigator and inside the app lock.
 class NewPhoneStrip extends StatefulWidget {
@@ -81,13 +82,22 @@ class _NewPhoneStripState extends State<NewPhoneStrip> {
     }
   }
 
+  /// The height above the keyboard.
+  static double _heightOf(BuildContext context) =>
+      MediaQuery.sizeOf(context).height -
+      MediaQuery.viewInsetsOf(context).bottom;
+
+  /// From which height on there is room for the strip, the title bar and what
+  /// the user is writing.
+  static const double _enough = 5 * minTapHeight;
+
   @override
   Widget build(BuildContext context) => CoreValue(
     stream: (core) => core.sessionState(),
     builder: (context, session) => CoreValue(
       stream: (core) => core.security().verificationRequests(),
       builder: (context, requests) {
-        final strip = _isRequestOpen
+        final strip = _isRequestOpen || _heightOf(context) < _enough
             ? null
             : _strip(context, session, requests);
         return Column(
@@ -150,7 +160,11 @@ class _NewPhoneStripState extends State<NewPhoneStrip> {
     color: tone.panel(UsirColors.of(context)),
     child: SafeArea(
       bottom: false,
-      child: StatusBanner(key: key, tone: tone, text: text, onTap: onTap),
+      child: ConstrainedBox(
+        // The pages below have banners of their own.
+        constraints: BoxConstraints(maxHeight: _heightOf(context) / 4),
+        child: StatusBanner(key: key, tone: tone, text: text, onTap: onTap),
+      ),
     ),
   );
 }
