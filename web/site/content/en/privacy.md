@@ -29,7 +29,7 @@ Other people can run U社 servers too. The operator of the server that your acco
 | What | What for | How long |
 | --- | --- | --- |
 | An email address, a phone number, or a Google or Apple account, whichever you signed up with. A key identity needs none | To find your account when you sign in. The server keeps only a hash made with a key, not the thing itself | Until you delete your account |
-| Your account ID, your name and your picture. You can leave out the name and the picture | So that others find you and know you | The name and the picture until you remove them or delete your account. The account ID stays, so that nobody can sign up with it again |
+| Your account ID, your name and your picture. You can leave out the name and the picture | So that others find you and know you | The name and the picture until you change or remove them or delete your account, the file of the picture for one more day at most. The account ID stays, so that nobody can sign up with it again |
 | The phones that are signed in: an ID, whether it is an Android phone or an iPhone, when it was last used, and its push token | To sign in and to notify you, and so that you know it in “Logged-in devices” | Until it is signed out. The time of last use for one more day at most |
 | The communities you are in, and with whom you have private chats | To deliver messages | See [How long messages are kept](#retention) |
 | What you muted, and in which communities you go by another name and picture | To do as you set it, also on your next phone | Until you change it or delete your account |
@@ -94,7 +94,7 @@ Even with end-to-end encryption, the operators of the servers can still see:
 - whether you are online;
 - when messages are sent and received, and from which IP address;
 - whose picture you looked at, and that of which community. If it is not on your phone yet, the app gets it from your server when it is to show, and then keeps it there. If the picture is on another server, that one only sees which server asks for it. The app does not get the picture of a community that you are invited to before you accept;
-- how large each picture, voice message and file is that goes through a server, who sent it where and when, and who fetched it when. The app does not tell the server what it is called or what kind of file it is.
+- how large each picture, voice message and file is that goes through a server, who sent it where and when, and who fetched it when. In a private chat that includes what the app began to send through the server before the two phones were connected directly. The app does not tell the server what it is called or what kind of file it is.
 
 There are no read receipts and no “typing” notices in the first version, so servers cannot see those either.
 
