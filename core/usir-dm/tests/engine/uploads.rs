@@ -15,7 +15,7 @@ use usir_types::archive::MessageRecord;
 use usir_types::error_codes::{USIR_MEDIA_QUOTA_EXCEEDED, USIR_MEDIA_TOO_LARGE};
 use usir_types::matrix::{MatrixGateway, SyncItem};
 use usir_types::media::MediaUri;
-use usir_types::{Archive, ConversationId, ErrorKind, MessageId, UsirError};
+use usir_types::{Archive, ConversationId, ErrorKind, MessageId, Timestamp, UsirError};
 
 use crate::channels::{HOUR, MINUTE, SECOND, apps_open, signals};
 use crate::files::{
@@ -98,9 +98,18 @@ fn own_copy(world: &mut World, phone: &Phone, chat: &ConversationId) -> SyncItem
     SyncItem::Timeline(world.call(async move { client.event(&room, &event).await.unwrap() }))
 }
 
-/// Whether the file of a message is on its way to the server.
+/// Whether the file of a message is on its way to the server, also when the
+/// message itself has gone.
 pub fn is_leaving(phone: &Phone, chat: &ConversationId, message: &MessageId) -> bool {
-    phone.media().state(chat, message) == Some(State::Leaving)
+    let message = MessageRecord {
+        conversation: chat.clone(),
+        id: message.clone(),
+        sender: phone.user.clone(),
+        timestamp: Timestamp::UNIX_EPOCH,
+        event_id: None,
+        content: Value::Null,
+    };
+    phone.media().state(&message) == Some(State::Leaving)
 }
 
 // --- The way through the server -------------------------------------------------

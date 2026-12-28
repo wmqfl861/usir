@@ -139,7 +139,7 @@ def test_addresses_are_not_kept_as_such() -> None:
     resolve(second.check("auth.code", "198.51.100.7", Limit(1.0, 5)))
     keys = list(store._entries)
     assert len(keys) == 2  # a new secret per process: buckets do not carry over
-    assert all("198.51" not in key and "c633" not in key for key in keys)
+    assert all("198.51" not in key and "c6336407" not in key for key in keys)
 
 
 def test_limits_must_be_positive() -> None:

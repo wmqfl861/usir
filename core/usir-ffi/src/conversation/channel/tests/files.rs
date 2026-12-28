@@ -194,6 +194,25 @@ async fn the_file_of_what_the_operator_deleted_is_gone() {
     reader.finds(2, AttachmentState::Local).await;
 }
 
+/// The server has not kept a file, and then the same message comes again with
+/// one that it has.
+#[tokio::test]
+async fn a_file_that_was_gone_can_be_elsewhere() {
+    let mut reader = Reader::new().await;
+    reader.hears(1, "m.file", "mxc://other.test/first", json!({})).await;
+    reader.files().download(id(1)).await.unwrap();
+    reader.finds(1, AttachmentState::Gone).await;
+    let files = reader.files();
+    let comes = reader.world.meanwhile(Duration::from_millis(50), files.here(id(1)));
+    assert_eq!(code(comes.await), NOT_FOUND);
+
+    let mut message = reader.channel.message(&id(1)).await.unwrap();
+    message.content["url"] = json!(reader.upload("second", b"what is in it"));
+    reader.alice.has(&reader.channel, vec![message], 0).await;
+    reader.finds(1, AttachmentState::Remote).await;
+    reader.gets(1).await;
+}
+
 #[tokio::test]
 async fn an_image_comes_when_the_user_opens_it() {
     let mut reader = Reader::new().await;

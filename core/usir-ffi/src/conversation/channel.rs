@@ -673,7 +673,7 @@ impl Messages {
         let state = heard.or_else(|| channels.state_of(&self.place.room, record));
         // Once the server has it, nothing from before that counts.
         let state = state.filter(|state| !is_there || matches!(state, OutgoingState::NotRecalled(_)));
-        let file = self.media().and_then(|media| media.state(&self.place.id, &record.id));
+        let file = self.media().and_then(|media| media.state(record));
         match (state, file) {
             // It waited after the last attempt, but its file is on its way
             // again, which can take a while.
