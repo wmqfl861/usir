@@ -584,6 +584,42 @@ async fn a_notice_that_cannot_be_read_does_not_show() {
     assert_eq!(bob.channels.waiting().await.unwrap(), []);
 }
 
+/// A server can leave out by what a phone without the key knows a notice. Then
+/// it looks like a message until the key comes.
+#[tokio::test]
+async fn a_notice_that_looks_like_a_message_is_one_all_the_same() {
+    let community = Community::with_admins(true, &["carol"]).await;
+    let (alice, bob) = (community.member("alice").await, community.member("bob").await);
+    let carol = community.member("carol").await;
+    let one = alice.writes("one").await;
+    assert_eq!(alice.sends_out().await, []);
+    for phone in [&bob, &carol] {
+        phone.sync().await;
+    }
+    community.server.delay_room_keys(&community.room, &bob.me).unwrap();
+    let id = MessageId::of_event(&alice.event_of(&one).await);
+    carol.deletes(&id).await.unwrap();
+    assert_eq!(carol.sends_out().await, []);
+
+    let mut keys = bob.matrix.room_keys();
+    let mut items = bob.matrix.sync_once(Duration::ZERO).await.unwrap();
+    for item in &mut items {
+        if let SyncItem::Timeline(event) = item
+            && event.encryption == EventEncryption::UnableToDecrypt
+        {
+            let relation = event.content.as_object_mut().unwrap().remove("m.relates_to");
+            assert!(relation.is_some());
+        }
+    }
+    bob.hear(&items).await;
+    assert_eq!(bob.shows().await, ["one", "KeyMissing"]);
+    community.server.deliver_room_keys(&community.room, &bob.me).unwrap();
+    bob.opens(&mut keys).await;
+    assert_eq!(bob.shows().await, ["recalled by Admin"]);
+    assert_eq!(bob.stands().await.1, 0);
+    assert_eq!(bob.channels.waiting().await.unwrap(), []);
+}
+
 /// A server keeps messages only so long, and the phones have them for good.
 /// Somebody who may delete any message does not hear from the server that it
 /// has none.

@@ -9,6 +9,7 @@ use usir_types::{ConversationId, Result, RoomId, RoomKeyId};
 
 use super::Inner;
 use super::kept::Waiting;
+use super::recalls::is_recall;
 use super::work::{Work, is_message};
 
 impl Inner {
@@ -101,7 +102,10 @@ impl Work<'_> {
             // It never was a message.
             self.drop_message(message);
             self.change(waiting.ends()?);
-            return Ok(());
+            return match is_recall(seen) {
+                true => self.hear_of_recall(seen, message.timestamp).await,
+                false => Ok(()),
+            };
         };
         record.id = message.id.clone();
         if message.marks().deleted_by_operator {

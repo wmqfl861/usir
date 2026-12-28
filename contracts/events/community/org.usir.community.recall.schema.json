@@ -63,6 +63,7 @@
     {
       "v": 1,
       "event_id": "$Rqnc-F-dvnEYJTyHq_iKxU2bZ1CI92-kuZq3a5lr5Zg",
+      "stamp": "eVydikxfoSc",
       "sender": "@bob:hs2.usir.test",
       "m.relates_to": {
         "rel_type": "m.replace",
