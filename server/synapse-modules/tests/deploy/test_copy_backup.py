@@ -344,6 +344,21 @@ def test_the_storage_names_its_region(cb: ModuleType, cloud: CloudStorage, stora
     assert not cloud.objects
 
 
+def test_a_storage_that_names_another_region_each_time(cb: ModuleType, storage: Open) -> None:
+    bucket = storage()
+    asked = []
+
+    def ask(*_: object) -> tuple[int, dict[str, str], bytes]:
+        asked.append(bucket.region)
+        more = f"<Region>region-{len(asked)}</Region>"
+        return 400, {}, f"<Error><Code>AuthorizationHeaderMalformed</Code>{more}</Error>".encode()
+
+    bucket._ask = ask
+    with pytest.raises(cb.StorageError, match="--backup-copy-region"):
+        cb.check(bucket, DOMAIN)
+    assert len(asked) == cb.TRIES
+
+
 @pytest.mark.parametrize(
     "answer",
     [

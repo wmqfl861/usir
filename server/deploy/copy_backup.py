@@ -257,7 +257,11 @@ class Storage:
                 if status in (200, 204):
                     return headers, data
                 problem = refusal(status, data)
-                if problem.code == "AuthorizationHeaderMalformed" and self._learn_region(data):
+                if (
+                    problem.code == "AuthorizationHeaderMalformed"
+                    and tries < self._tries
+                    and self._learn_region(data)
+                ):
                     continue
             if not problem.again or tries == self._tries:
                 raise problem
