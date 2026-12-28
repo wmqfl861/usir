@@ -173,6 +173,9 @@ class MeLocalizationsZh extends MeLocalizations {
   String get meServerChannels => '每个社群的频道';
 
   @override
+  String get meServerFile => '经服务器发的文件';
+
+  @override
   String get meServerRelayFile => '经中继发的文件';
 
   @override

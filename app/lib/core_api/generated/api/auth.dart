@@ -759,11 +759,15 @@ class ServerLimits {
   /// Channels of one community, announcements and group files included.
   final int? channels;
 
+  /// The size of one file that goes through the server, in bytes.
+  final PlatformInt64? fileBytes;
+
   const ServerLimits({
     this.ownedCommunities,
     this.joinedCommunities,
     this.members,
     this.channels,
+    this.fileBytes,
   });
 
   @override
@@ -771,7 +775,8 @@ class ServerLimits {
       ownedCommunities.hashCode ^
       joinedCommunities.hashCode ^
       members.hashCode ^
-      channels.hashCode;
+      channels.hashCode ^
+      fileBytes.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -781,7 +786,8 @@ class ServerLimits {
           ownedCommunities == other.ownedCommunities &&
           joinedCommunities == other.joinedCommunities &&
           members == other.members &&
-          channels == other.channels;
+          channels == other.channels &&
+          fileBytes == other.fileBytes;
 }
 
 /// How long a server keeps messages, in days. It says nothing about the

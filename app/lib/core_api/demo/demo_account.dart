@@ -85,6 +85,7 @@ List<MockServer> demoServers() => [
       joinedCommunities: 50,
       members: 500,
       channels: 10,
+      fileBytes: 20 * 1024 * 1024,
     ),
     relay: false,
   ),
