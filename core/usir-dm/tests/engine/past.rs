@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use usir_dm::delivery::{MSG, OutgoingState};
 use usir_dm::engine::{ChatAlert, ChatState};
 use usir_dm::events::RECEIPT;
-use usir_types::archive::{Doubt, ImportSource, ModuleImported};
+use usir_types::archive::{ArchiveRow, Doubt, ImportSource, ModuleImported, RecalledBy};
 use usir_types::matrix::{EventEncryption, MatrixGateway, RoomEvent, SyncItem};
 use usir_types::{Clock, ConversationId, DeviceId, EventId, RoomKeyId, Timestamp, UserId};
 
@@ -293,6 +293,41 @@ fn what_nobody_has_seen_is_news_also_when_the_last_message_is_gone() {
     world.sync_all(&[&bob, &alice]);
     let talk = [("alice", "Hello"), ("bob", "Hello Alice"), ("bob", "Where are you?")];
     assert_eq!(shown(&mut world, &alice, &chat), said(&talk));
+    assert_eq!(world.unread(&alice, &chat), 1);
+}
+
+/// She took back what she had seen last, but the server has it still, and
+/// gives it to the new phone. An import that ended before the messages came
+/// says that it is taken back, but not that all came that she had seen.
+#[test]
+fn what_nobody_has_seen_is_news_after_an_import_in_two_parts() {
+    let (mut world, alice, bob, chat) = talking();
+    world.set_online(&bob, false);
+    world.send(&bob, &chat, "Where are you?").unwrap();
+    world.pass(MINUTE);
+    let last = world.send(&alice, &chat, "I had no network").unwrap();
+    world.mark_read(&alice, &chat).unwrap();
+    world.set_online(&alice, false);
+    world.recall(&alice, &chat, &last).unwrap();
+    let (rows, keys) = (world.backup(&alice), room_keys(&mut world, &alice));
+    let mut alice = world.blank_phone(alice, &[]);
+    take_room_keys(&mut world, &alice, keys);
+    world.sync(&alice);
+    let is_message = |row: &ArchiveRow| matches!(row, ArchiveRow::Message(_));
+    let messages = rows.iter().position(is_message).unwrap();
+    for (rows, vouched) in [(&rows[..messages], false), (&rows, true)] {
+        world.import(&mut alice, rows, ImportSource::File);
+        let last = world.archived(&alice, &chat).pop().unwrap();
+        assert_eq!(last.recalled_by(), Some(RecalledBy::Sender));
+        assert_eq!(!last.is_unproven(), vouched);
+    }
+    bob.identity.devices_changed(&alice.user);
+    world.set_online(&bob, true);
+    world.pass(MINUTE);
+    world.sync_all(&[&bob, &alice]);
+    let shown = shown(&mut world, &alice, &chat);
+    let talk = [("bob", "Where are you?"), ("alice", RECALLED)];
+    assert_eq!(shown[shown.len() - 2..], said(&talk));
     assert_eq!(world.unread(&alice, &chat), 1);
 }
 

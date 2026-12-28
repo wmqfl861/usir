@@ -496,10 +496,12 @@ impl FakeMatrix {
         server.files.space_of(server.clock.now(), |claim| claim.user == *user)
     }
 
+    /// `largest` is the size of the largest file that the server takes.
     pub(crate) fn declare_file(
         &self,
         user: &UserId,
         declaration: &MediaDeclaration,
+        largest: u64,
         limits: FileLimits,
     ) -> Result<MediaClaim> {
         let mut server = self.lock();
@@ -509,8 +511,8 @@ impl FakeMatrix {
         } = declaration;
         let invalid = || refused(USIR_MEDIA_ADDRESS_INVALID, json!({}));
         let room = server.room_for_file(user, used_for)?;
-        if *size > LARGEST_FILE {
-            return Err(refused(USIR_MEDIA_TOO_LARGE, json!({ "max_bytes": LARGEST_FILE })));
+        if *size > largest {
+            return Err(refused(USIR_MEDIA_TOO_LARGE, json!({ "max_bytes": largest })));
         }
         let known = server.files.claims(now).find(|(_, claim)| claim.uri == *uri);
         if let Some((id, claim)) = known {

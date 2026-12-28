@@ -447,7 +447,6 @@ impl Core {
         self.rules_due.remove(id);
         self.lines.remove(id);
         self.writes.remove(id);
-        self.no_more_files(id);
         for (id, event) in keys_where(&self.later, |later| later.chat == *id) {
             self.forget_later(&id, &event);
         }

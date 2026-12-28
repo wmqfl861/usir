@@ -7,8 +7,13 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
+use futures::FutureExt;
+use futures::future::BoxFuture;
 use usir_types::matrix::TimelineGap;
-use usir_types::{ConversationId, ErrorKind, EventId, RoomId, Timestamp, UserId, UsirError};
+use usir_types::{ConversationId, ErrorKind, EventId, MessageId, RoomId, Timestamp, UserId, UsirError};
+
+use super::jobs::{Finding, Outcome};
+use super::stopper::Stopper;
 
 /// The wait after the first failure; it doubles with every further one.
 const FIRST_WAIT: Duration = Duration::from_secs(5);
@@ -19,9 +24,13 @@ const LONGEST_FETCH_WAIT: Duration = Duration::from_secs(6 * 60 * 60);
 /// How often a task is tried when it fails for a reason that waiting does
 /// not seem to mend.
 const MAX_REFUSALS: u32 = 5;
+/// The same for a [`Task::Upload`]: the server says at once which files it
+/// does not take, and the user waits to hear that.
+const MAX_REFUSED_UPLOADS: u32 = 1;
 /// How many failures in a row may be a matter of moments.
 const PASSING: u32 = 2;
-/// How many tasks run at the same time.
+/// How many tasks run at the same time. Uploads do not count: they can take
+/// minutes, and what brings them has its own limits.
 const MAX_RUNNING: usize = 4;
 /// How many of them get something from before, such as messages, or tell every
 /// peer the same: there may be hundreds, and what the user sends does not wait
@@ -52,6 +61,9 @@ pub(super) enum Task {
     Leave(RoomId),
     /// Ask which devices the identity of a peer vouches for.
     FindPhones(UserId),
+    /// Have the files of a message on the server, which gets the message
+    /// after them.
+    Upload(ConversationId, MessageId),
     /// Give the server the message of a chat whose turn it is.
     Post(ConversationId),
     /// Tell the peer's phone of the next message of a chat that the user
@@ -78,6 +90,11 @@ pub(super) enum Task {
 }
 
 impl Task {
+    /// Whether it can be stopped in the middle ([`Tasks::cancel`]).
+    fn is_upload(&self) -> bool {
+        matches!(self, Self::Upload(..))
+    }
+
     fn is_fetch(&self) -> bool {
         matches!(
             self,
@@ -149,6 +166,8 @@ struct Entry {
     given_up: bool,
     /// The number of the run under way.
     running: Option<u64>,
+    /// What stops that run when the entry goes.
+    stopper: Option<Stopper<Outcome<Finding>>>,
     /// Asked for again while it ran, and for when.
     again: Option<Timestamp>,
 }
@@ -162,6 +181,7 @@ impl Entry {
             error: None,
             given_up: false,
             running: None,
+            stopper: None,
             again: None,
         }
     }
@@ -212,7 +232,7 @@ impl Tasks {
     /// What the task needs is there now, or it is for something else now: if
     /// there is such a task, it is due at `now` as if it had never failed,
     /// but not before the time the server asked to wait for. A run under way
-    /// counts no more.
+    /// counts no more, and an upload ends.
     pub fn start_over(&mut self, task: &Task, now: Timestamp) {
         if let Some(entry) = self.entries.get_mut(task) {
             let not_before = entry.not_before;
@@ -224,7 +244,7 @@ impl Tasks {
     }
 
     /// Forgets the task. When it runs now, that run is told apart from a
-    /// later one of the same task.
+    /// later one of the same task; an upload ends with this.
     pub fn cancel(&mut self, task: &Task) {
         self.entries.remove(task);
     }
@@ -259,7 +279,7 @@ impl Tasks {
     fn waiting(&self) -> impl Iterator<Item = (&Task, &Entry)> {
         let (mut all, mut fetches) = (0, 0);
         for (task, _) in self.entries.iter().filter(|(_, entry)| entry.running.is_some()) {
-            all += 1;
+            all += usize::from(!task.is_upload());
             fetches += usize::from(task.is_fetch());
         }
         let may_run = move |task: &Task| all < MAX_RUNNING && !(task.is_fetch() && fetches >= MAX_FETCHES);
@@ -281,6 +301,37 @@ impl Tasks {
             attempt: None,
             number: self.runs,
         })
+    }
+
+    /// `step` is what `run`, which begins now, does. Gives the same in a way
+    /// that ends when the task is forgotten or starts over, if it is one that
+    /// can.
+    pub fn follow(
+        &mut self,
+        run: &Run,
+        step: BoxFuture<'static, Outcome<Finding>>,
+    ) -> BoxFuture<'static, Outcome<Finding>> {
+        let Some(entry) = self.current(run).filter(|_| run.task.is_upload()) else {
+            return step;
+        };
+        let (stopper, goes_on) = Stopper::new(step);
+        entry.stopper = Some(stopper);
+        goes_on.map(|outcome| outcome.unwrap_or_else(Outcome::stopped)).boxed()
+    }
+
+    /// The uploads that are under way, or tried again later.
+    pub fn uploads(&self) -> impl Iterator<Item = (&ConversationId, &MessageId)> {
+        self.entries.keys().filter_map(|task| match task {
+            Task::Upload(chat, message) => Some((chat, message)),
+            _ => None,
+        })
+    }
+
+    /// Whether the server took the files of a message in this chat not at
+    /// all, so that they need a channel.
+    pub fn has_refused_upload(&self, id: &ConversationId) -> bool {
+        let is_one = |task: &Task| matches!(task, Task::Upload(chat, _) if chat == id);
+        self.entries.iter().any(|(task, entry)| entry.given_up && is_one(task))
     }
 
     /// The entry of the task that `run` is the current run of.
@@ -308,9 +359,13 @@ impl Tasks {
         let Some(entry) = self.current(run) else {
             return Failed::Cancelled;
         };
-        entry.running = None;
+        (entry.running, entry.stopper) = (None, None);
         entry.failures += 1;
-        if !error.is_retryable() && entry.failures >= MAX_REFUSALS {
+        let refusals = match run.task.is_upload() {
+            true => MAX_REFUSED_UPLOADS,
+            false => MAX_REFUSALS,
+        };
+        if !error.is_retryable() && entry.failures >= refusals {
             self.entries.remove(&run.task);
             return Failed::GivenUp;
         }
@@ -513,6 +568,20 @@ mod tests {
         }
         assert_eq!(waits[..3], [5, 10, 20]);
         assert_eq!(waits[10..], [5_120, 10_240, 20_480, 21_600, 21_600]);
+    }
+
+    #[test]
+    fn uploads_take_no_place_from_the_others() {
+        let upload = |n: u32| Task::Upload(ConversationId::new("dm/!1:s"), MessageId::new(format!("m{n}")));
+        let mut tasks = Tasks::default();
+        for n in 0..=MAX_RUNNING as u32 {
+            tasks.schedule(upload(n), at(0));
+            tasks.schedule(leave(n), at(1));
+        }
+        let runs: Vec<_> = std::iter::from_fn(|| tasks.start_next(at(1))).collect();
+        assert_eq!(runs.len(), MAX_RUNNING + 1 + MAX_RUNNING);
+        assert_eq!(tasks.uploads().count(), MAX_RUNNING + 1);
+        assert!(!tasks.is_running(&leave(MAX_RUNNING as u32)));
     }
 
     #[test]

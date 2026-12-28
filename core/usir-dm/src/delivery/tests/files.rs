@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! Messages with files: when they go, and when they have arrived.
+//! Messages with files: when they go on a channel, and when they have
+//! arrived.
 
 use super::*;
 
@@ -10,7 +11,7 @@ const MIB: u64 = 1 << 20;
 const SMALL: u64 = 100;
 
 /// The content of an image of `size` bytes, with a small version.
-fn image(size: u64) -> Map<String, Value> {
+pub(super) fn image(size: u64) -> Map<String, Value> {
     let hash = "n4bQgYhMfWWaL+qgxVrQFaO/TxsrC4Is0V1sFbDwCgg";
     let Value::Object(content) = json!({
         "msgtype": "m.image",
@@ -26,7 +27,7 @@ fn image(size: u64) -> Map<String, Value> {
     content
 }
 
-fn send_image(delivery: &mut Delivery, size: u64, now: Timestamp, rng: &SeededRng) -> (MessageId, Step) {
+pub(super) fn send_image(delivery: &mut Delivery, size: u64, now: Timestamp, rng: &SeededRng) -> (MessageId, Step) {
     delivery.send(image(size), None, now, rng).expect("valid content")
 }
 
@@ -45,7 +46,7 @@ fn message_in(step: &Step, to: &Delivery) -> IncomingMsg {
     IncomingMsg::from_frame(&msg, &peer_device(to)).expect("a valid Msg")
 }
 
-fn state_of(delivery: &Delivery, id: &MessageId) -> OutgoingState {
+pub(super) fn state_of(delivery: &Delivery, id: &MessageId) -> OutgoingState {
     status(delivery, id).expect("nobody has confirmed it").state
 }
 
@@ -90,22 +91,6 @@ fn a_message_waits_for_a_channel_that_takes_its_files() {
         Some(status_with(OutgoingState::Transferring, &[Path::Relayed]))
     );
     assert!(!alice.has_waiting());
-}
-
-#[test]
-fn messages_with_files_keep_off_the_server() {
-    let rng = SeededRng::new(41);
-    let mut alice = alice();
-    alice.set_server_use(ServerUse::Everything);
-    let (picture, step) = send_image(&mut alice, 1, at(1), &rng);
-    assert!(step.actions.is_empty());
-    assert!(alice.waits_for_peer(), "only a channel helps");
-    let step = alice.set_exception(&picture, true);
-    assert!(step.actions.is_empty());
-    // It does not hold up the others.
-    let (text, step) = send(&mut alice, "later", at(2), &rng);
-    let [(posted, ..)] = posts(&step).try_into().expect("one post");
-    assert_eq!(posted, text);
 }
 
 #[test]

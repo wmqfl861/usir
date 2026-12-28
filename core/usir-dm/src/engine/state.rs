@@ -135,6 +135,8 @@ pub(super) enum Kept {
     Known(UserId),
     Later(ConversationId, EventId),
     Want(ConversationId, MessageId),
+    /// This event shows the files of the message that the server has.
+    Shown(ConversationId, MessageId, EventId),
     /// The peer has the files of this message, which were noted until then.
     Given(ConversationId, MessageId),
     Found(RoomId),
@@ -448,7 +450,8 @@ impl Core {
                     let name = format!("{id}/{message}");
                     mutations.push(record(&name, self.wants.get(&key).filter(|want| want.is_open())));
                 }
-                Kept::Given(id, message) => mutations.extend(self.unnote(id, message).await?),
+                Kept::Shown(id, message, event) => mutations.extend(self.note_shown(id, message, event).await?),
+                Kept::Given(id, message) => mutations.extend(self.note_given(id, message).await?),
                 Kept::Found(room) => mutations.push(record(room, self.found.get(room))),
                 Kept::Device => {
                     let this = ThisDevice {
@@ -544,6 +547,7 @@ impl Core {
             identity: self.deps.identity.clone(),
             signaling: self.deps.signaling.clone(),
             push_rules: self.deps.push_rules.clone(),
+            uploads: self.deps.uploads.clone(),
         }
     }
 
@@ -564,17 +568,44 @@ impl Core {
         while self.is_saved()
             && let Some(mut run) = self.tasks.start_next(self.now())
         {
-            let Some(step) = self.step(&run.task) else {
-                // What it was for is gone.
-                self.tasks.cancel(&run.task);
-                continue;
-            };
-            match self.post_begins(&mut run).await {
-                Ok(()) => jobs.push(step.map(move |outcome| Done::Task(run, outcome)).boxed()),
+            match self.take_up(&mut run).await {
+                Ok(Some(step)) => jobs.push(step.map(move |outcome| Done::Task(run, outcome)).boxed()),
+                Ok(None) => {}
                 Err(error) => drop(self.tasks.failed(&run, &error, self.now())),
             }
         }
         jobs
+    }
+
+    /// Gives what `run` does; `None` when there is nothing to do for it now.
+    async fn take_up(&mut self, run: &mut Run) -> Result<Option<BoxFuture<'static, Outcome<Finding>>>> {
+        if !self.goes_with_files(run).await? {
+            return Ok(None);
+        }
+        let Some(step) = self.step(&run.task) else {
+            // What it was for is gone.
+            self.tasks.cancel(&run.task);
+            return Ok(None);
+        };
+        self.post_begins(run).await?;
+        Ok(Some(self.tasks.follow(run, step)))
+    }
+
+    /// Whether the server has the files of the message that goes there with
+    /// `run`, if it is for one. When it has not, `run` is over: they go there
+    /// again, and the message after that.
+    async fn goes_with_files(&mut self, run: &Run) -> Result<bool> {
+        let Task::Post(id) = &run.task else {
+            return Ok(true);
+        };
+        if self.has_its_files_there(id).await? {
+            return Ok(true);
+        }
+        self.tasks.cancel(&run.task);
+        self.schedule_due(id);
+        // What cannot be saved now is tried again soon.
+        drop(self.save().await);
+        Ok(false)
     }
 
     /// Notes in the archive that the server may have a message from now on:
@@ -691,6 +722,7 @@ impl Core {
                 let registered = self.registered(peer)?.master_key;
                 remote.find_phones(peer.clone(), registered).boxed()
             }
+            Task::Upload(id, message) => remote.upload(id.clone(), message.clone()).boxed(),
             Task::Post(id) => {
                 let line = self.lines.get(id)?;
                 let post = line.posting()?;
@@ -833,10 +865,13 @@ impl Core {
             }
             (Task::Leave(room), Finding::Recalled | Finding::Redacted(_)) => self.go_on_leaving(room),
             (Task::FindPhones(peer), Finding::Phones(phones)) => self.found_phones(peer, phones).await,
+            (Task::Upload(id, message), Finding::Uploaded(content)) => {
+                self.deliver(id, |line, _| line.uploaded(message, &content));
+            }
             (Task::Post(id), Finding::Posted { message, event }) => {
                 let begun = |attempt: &u64| self.lines.get(id).is_some_and(|line| line.has_begun(*attempt));
                 match run.attempt.filter(begun) {
-                    Some(attempt) => self.deliver(id, |line, now| line.server_sent(attempt, &event, now)),
+                    Some(attempt) => self.on_posted(id, attempt, message, event),
                     // The user took it back meanwhile, for example.
                     None => self.on_copy(id, &message, &event).await,
                 }
@@ -1011,6 +1046,7 @@ fn stays_owed(task: &Task) -> bool {
     let others = matches!(
         task,
         Task::Leave(_)
+            | Task::Upload(..)
             | Task::Redact(_)
             | Task::WriteRecord(_)
             | Task::ReadRecord(_)

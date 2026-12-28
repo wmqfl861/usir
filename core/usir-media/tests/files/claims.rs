@@ -1,15 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use futures::FutureExt;
 use serde_json::{Value, json};
 use usir_media::State;
-use usir_testkit::matrix::FileRequest::{Confirm, Release};
+use usir_testkit::matrix::FileRequest::{Confirm, Declare, Release};
 use usir_types::archive::{ConversationKind, ConversationRecord, Mutation};
 use usir_types::media::MediaUse;
 use usir_types::{
-    Archive, Clock, ConversationId, ErrorKind, EventId, MatrixGateway, MessageId, NetworkState, ServerApi,
+    Archive, Clock, ConversationId, ErrorKind, EventId, MatrixGateway, MessageId, NetworkState, ServerApi, Uploads,
 };
 
 use crate::phone::{Phone, now};
@@ -57,6 +58,21 @@ impl Phone {
     fn left(&self) -> usize {
         let files = now(self.archive.noted_files("media")).unwrap();
         files.len() + now(self.archive.records("media", "")).unwrap().len()
+    }
+
+    /// Everything happens in a direct chat from now on, in the same room.
+    /// Gives the channel in which it did before.
+    fn turns_to_a_direct_chat(&mut self) -> ConversationId {
+        let channel = std::mem::replace(&mut self.chat, ConversationId::of_direct_chat(&self.room));
+        self.used_for = MediaUse::DirectChat;
+        self.commit(Mutation::PutConversation(ConversationRecord {
+            id: self.chat.clone(),
+            kind: ConversationKind::Direct,
+            room_id: Some(self.room.clone()),
+            last_activity: self.clock.now(),
+            data: json!({}),
+        }));
+        channel
     }
 
     /// Whether the server still has both files of an image.
@@ -272,7 +288,8 @@ fn a_message_that_is_taken_back_stops_its_upload() {
     let file = phone.sends_file(1);
     drop(phone.begin_upload(&file, true));
     phone.settle();
-    assert_eq!(now(phone.media.let_go(&phone.chat, &file)).unwrap().len(), 1);
+    let let_go = now(phone.media.let_go(&phone.chat, &file)).unwrap();
+    assert_eq!(let_go.len(), 2);
 }
 
 /// Whoever takes the message back does that after its upload has ended, also
@@ -297,7 +314,7 @@ fn an_upload_ends_before_its_files_go() {
         assert_eq!(error.kind, ErrorKind::Cancelled);
         phone.settle();
         let released = let_go.now().unwrap().unwrap();
-        assert_eq!(released.len(), usize::from(is_begun));
+        assert_eq!(released.len(), 1 + usize::from(is_begun));
         phone.commit_all(released);
         phone.settle();
         assert_eq!((phone.told(), phone.used()), ((vec![], usize::from(is_begun)), 0));
@@ -309,15 +326,7 @@ fn an_upload_ends_before_its_files_go() {
 #[test]
 fn a_file_goes_anew_for_each_event_of_a_direct_chat() {
     let mut phone = Phone::new();
-    let channel = std::mem::replace(&mut phone.chat, ConversationId::of_direct_chat(&phone.room));
-    phone.used_for = MediaUse::DirectChat;
-    phone.commit(Mutation::PutConversation(ConversationRecord {
-        id: phone.chat.clone(),
-        kind: ConversationKind::Direct,
-        room_id: Some(phone.room.clone()),
-        last_activity: phone.clock.now(),
-        data: json!({}),
-    }));
+    let channel = phone.turns_to_a_direct_chat();
     let image = phone.sends_image();
     let mut all_of_them = Vec::new();
     for _ in 0..2 {
@@ -344,6 +353,53 @@ fn a_file_goes_anew_for_each_event_of_a_direct_chat() {
     assert_ne!(first["file"]["url"], second["file"]["url"]);
     assert_ne!(first["file"]["key"], second["file"]["key"]);
     assert_eq!(now(phone.archive.message(&channel, &image)).unwrap(), None);
+}
+
+/// The other phone has got it over a channel between the two.
+#[test]
+fn a_file_that_got_there_in_another_way_goes_from_the_server() {
+    let mut phone = Phone::new();
+    phone.turns_to_a_direct_chat();
+    let image = phone.sends_image();
+    let media: Arc<dyn Uploads> = Arc::new(phone.media.clone());
+    let (chat, id) = (phone.chat.clone(), image.clone());
+    let upload = |phone: &mut Phone| {
+        let (media, chat, id) = (media.clone(), chat.clone(), id.clone());
+        let upload = phone.begin(async move { media.upload(&chat, &id).await });
+        { upload }.now().expect("an end").unwrap()
+    };
+    let begins = |phone: &Phone| {
+        let requests = phone.requests().into_iter();
+        let declared = requests.filter_map(|request| match request {
+            Declare(declaration) => Some((declaration.used_for, declaration.media_type)),
+            _ => None,
+        });
+        declared.collect::<Vec<_>>()
+    };
+    let first = upload(&mut phone);
+    assert_eq!(begins(&phone), vec![(MediaUse::DirectChat, None); 2]);
+    assert_eq!(now(media.uploaded(&chat, &id)).unwrap().as_ref(), Some(&first));
+    phone.commit(Mutation::PutMessage(phone.record(&image, first.clone())));
+
+    let let_go = now(media.let_go(&chat, &id)).unwrap();
+    phone.commit_all(let_go);
+    phone.settle();
+    assert_eq!((phone.told(), phone.left(), phone.used()), ((vec![], 2), 0, 0));
+    assert!(!phone.has_both(&first));
+    assert_eq!(now(media.uploaded(&chat, &id)).unwrap(), None);
+    assert_eq!(now(media.let_go(&chat, &id)).unwrap(), [], "that is said once");
+
+    // The message has to go to the server after all.
+    let second = upload(&mut phone);
+    assert_eq!(begins(&phone).len(), 2);
+    assert_ne!(first["file"]["url"], second["file"]["url"]);
+    assert_ne!(first["file"]["key"], second["file"]["key"]);
+    assert!(phone.has_both(&second));
+    let event = phone.sends_event(&second);
+    let shown = now(media.shown(&chat, &id, &phone.room, &event)).unwrap();
+    phone.commit_all(shown);
+    phone.settle();
+    assert_eq!((phone.told(), phone.left()), ((twice(&event), 0), 0));
 }
 
 /// Before the phone goes to sleep, or the account to another one.

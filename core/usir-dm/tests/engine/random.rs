@@ -258,7 +258,9 @@ fn op(swaps: bool) -> impl Strategy<Value = Op> {
     let call = prop::sample::select(vec![
         Call::CheckContact,
         Call::CompleteMembers,
+        Call::ConfirmFile,
         Call::CreateRoom,
+        Call::DeclareFile,
         Call::Devices,
         Call::Event,
         Call::FillGap,
@@ -269,9 +271,11 @@ fn op(swaps: bool) -> impl Strategy<Value = Op> {
         Call::ReadPushRule,
         Call::ReadRecord,
         Call::Redact,
+        Call::ReleaseFile,
         Call::RemovePushRule,
         Call::SendMessage,
         Call::SendToDevice,
+        Call::UploadFile,
         Call::WritePushRule,
         Call::WriteRecord,
     ]);
@@ -447,23 +451,48 @@ fn way() -> impl Strategy<Value = Duration> {
     prop_oneof![Just(0), 1..2_000u64].prop_map(Duration::from_millis)
 }
 
-/// The first two have the apps open most of the time, and send each other
-/// files over channels that break.
+/// The first two send each other files, over channels that break or do not
+/// come, and through the server.
 fn talk_and_files() -> impl Strategy<Value = Op> {
     let chat = || (phone(), any::<Index>());
-    let pass = prop_oneof![1..2_000u64, 2_000..60_000u64].prop_map(Duration::from_millis);
-    let route = prop_oneof![2 => Just(FakeRoute::Open), 1 => Just(FakeRoute::RelayOnly)];
+    let pass = prop_oneof![
+        4 => 1..2_000u64,
+        4 => 2_000..60_000u64,
+        1 => 60_000..7_200_000u64,
+    ];
+    let pass = pass.prop_map(Duration::from_millis);
+    let route = prop_oneof![
+        2 => Just(FakeRoute::Open),
+        1 => Just(FakeRoute::RelayOnly),
+        1 => Just(FakeRoute::Blocked),
+    ];
+    let call = prop::sample::select(vec![
+        Call::ConfirmFile,
+        Call::DeclareFile,
+        Call::DownloadFile,
+        Call::Redact,
+        Call::ReleaseFile,
+        Call::ReserveFile,
+        Call::SendMessage,
+        Call::UploadFile,
+    ]);
     prop_oneof![
-        20 => files::op().prop_map(Op::Files),
+        36 => files::op().prop_map(Op::Files),
         3 => chat().prop_map(|(i, chat)| Op::Send(i, chat)),
-        2 => (chat(), prop::option::of(any::<Index>()))
+        4 => (chat(), prop::option::of(any::<Index>()))
             .prop_map(|((i, chat), message)| Op::Recall(i, chat, message)),
         8 => Just(Op::SyncAll),
         12 => pass.prop_map(Op::Pass),
         3 => way().prop_map(|way| Op::Slow(Duration::ZERO, way)),
-        2 => route.prop_map(|route| Op::Route(0, 1, route)),
+        3 => route.prop_map(|route| Op::Route(0, 1, route)),
+        6 => (phone(), call, failure()).prop_map(|(i, call, failure)| Op::Break(i, call, failure)),
+        3 => Just(Op::Release),
+        2 => (chat(), prop::option::of(any::<bool>()))
+            .prop_map(|((i, chat), choice)| Op::SetNeverServer(i, chat, choice)),
+        2 => (chat(), any::<Index>(), prop::bool::weighted(0.7))
+            .prop_map(|((i, chat), message, allow)| Op::Allow(i, chat, message, allow)),
         2 => phone().prop_map(Op::Restart),
-        2 => (phone(), prop::bool::weighted(0.7)).prop_map(|(i, shown)| Op::ShowApp(i, shown)),
+        5 => (phone(), prop::bool::weighted(0.7)).prop_map(|(i, shown)| Op::ShowApp(i, shown)),
         1 => (phone(), any::<bool>()).prop_map(|(i, online)| Op::SetOnline(i, online)),
         2 => (phone(), any::<bool>()).prop_map(|(i, full)| Op::SetFull(i, full)),
         1 => chat().prop_map(|(i, chat)| Op::Open(i, chat)),
@@ -804,9 +833,14 @@ impl Run {
 
     /// The same among the active ones.
     fn pick_active(&self, i: usize, index: Index) -> Option<ChatView> {
+        let chats = self.active_chats(i);
+        (!chats.is_empty()).then(|| index.get(&chats).clone())
+    }
+
+    fn active_chats(&self, i: usize) -> Vec<ChatView> {
         let mut chats = self.phones[i].chats();
         chats.retain(|chat| chat.state == ChatState::Active);
-        (!chats.is_empty()).then(|| index.get(&chats).clone())
+        chats
     }
 
     /// A message of phone `i` in an active chat that has not arrived yet, as
@@ -1224,6 +1258,7 @@ impl Run {
     fn replace(&mut self, i: usize, to: Move) {
         // What the phone could not keep does not move along.
         self.restart(i);
+        self.check_posted_files(i);
         let now = self.back_up(i);
         let mut backup = self.last_backup(i, &now).unwrap_or(now);
         let ids: Vec<_> = backup.chats.iter().map(|(id, _)| id.clone()).collect();
@@ -1703,9 +1738,8 @@ impl Run {
             let incoming = chats.into_iter().filter(|chat| chat.state == ChatState::Incoming);
             self.incoming[i].extend(incoming.map(|chat| chat.id));
         }
-        for i in 0..PEOPLE.len() {
-            self.check_file_contents(i);
-        }
+        (0..PEOPLE.len()).for_each(|i| self.check_posted_files(i));
+        (0..PEOPLE.len()).for_each(|i| self.check_file_contents(i));
         for i in 0..PEOPLE.len() {
             self.check_posts(i);
             self.check_signals(i);
@@ -1779,8 +1813,6 @@ impl Run {
             };
             assert!(may, "{} posts {message} in {room}", phone.user);
             assert!(!phone.suspended, "{} posts {message} while suspended", phone.user);
-            let has_files = self.known.is_attached(&message);
-            assert!(!has_files, "{} posts {message}, which has files", phone.user);
             let taken_back = self.unsaid[i].contains(&message);
             assert!(!taken_back, "{} posts {message}, which was taken back", phone.user);
         }
@@ -1965,8 +1997,7 @@ impl Run {
                     let allowed = self.allowed[i].get(&message.id) == Some(&true);
                     let fits = match &message.progress {
                         Progress::Sent | Progress::NotReceived => true,
-                        // It could go through the server, if those took files.
-                        Progress::Leaving => self.known.is_attached(&message.id),
+                        Progress::Leaving => self.can_wait_for_the_peer(i, &chat, &message.id),
                         Progress::AsksForServer | Progress::Waits(WaitsFor::MyChoice) => {
                             own && peer == Some(false) && !allowed
                         }
@@ -1981,7 +2012,8 @@ impl Run {
                             codes::PEER_BLOCKED => chat.blocked,
                             codes::WRONG_STATE => chat.state != ChatState::Active,
                             codes::FILE_TOO_LARGE => self.has_too_large_a_file(i, &chat, &message.id),
-                            _ => false,
+                            // Its file is not here.
+                            _ => error.kind == ErrorKind::NotFound && self.known.is_left_behind(&message.id),
                         },
                     };
                     assert!(fits, "{message:?} of {} in {chat:?}", self.phones[i].user);
@@ -2234,6 +2266,7 @@ impl Run {
     /// Everything works again, and the users do again what failed.
     fn heal(&mut self) {
         self.release();
+        self.heal_files();
         for i in 0..PEOPLE.len() {
             self.suspend(i, false, true);
             self.full[i] = false;
@@ -2288,16 +2321,23 @@ impl Run {
             }
         }
         // What the server deleted goes again once the other one is heard of.
+        let mut with_files = BTreeSet::new();
         for _ in 0..2 {
             for i in 0..PEOPLE.len() {
-                let chats = self.phones[i].chats();
-                for chat in chats.iter().filter(|chat| chat.state == ChatState::Active) {
-                    self.write(i, chat);
+                for chat in self.active_chats(i) {
+                    self.write(i, &chat);
+                    with_files.extend(self.attach_an_image(i, &chat));
                 }
             }
             self.rest();
             self.rest();
         }
+        for i in 0..PEOPLE.len() {
+            for chat in self.active_chats(i) {
+                self.fetch_from_server(i, &chat, &with_files);
+            }
+        }
+        self.check();
     }
 
     /// Every phone gets all keys that there are. It shows what the server has
@@ -2485,7 +2525,6 @@ impl Run {
             }
         }
 
-        self.check_no_files_left();
         for i in 0..PEOPLE.len() {
             self.check_told(i);
             self.check_copies(i);
@@ -2530,6 +2569,8 @@ impl Run {
                 assert!(expected, "{} still has {key}", self.phones[i].user);
             }
         }
+        // The apps start anew for that.
+        self.check_no_files_left();
     }
 
     /// Both sides of an active chat have all its messages, except those that
@@ -2578,8 +2619,9 @@ impl Run {
         }
     }
 
-    /// The server has no copy left of what user `i` took back.
+    /// The server has no copy left of what user `i` took back, nor the files.
     fn check_copies(&mut self, i: usize) {
+        let mut gone = self.taken_back.clone();
         for copy in self.copies_of(i) {
             let given_up = [&self.gone, &self.revived]
                 .iter()
@@ -2592,6 +2634,7 @@ impl Run {
             let unknown = !self.known_copies.contains(&copy.event);
             let missed = is_gone || self.missed_copies.contains(&copy.event);
             if unknown && (missed || !self.can_read(i, &copy)) {
+                gone.remove(&copy.message);
                 continue;
             }
             for phone in &self.phones {
@@ -2602,6 +2645,12 @@ impl Run {
                 let (client, room, event) = (phone.client(), copy.room.clone(), copy.event.clone());
                 let found = self.world.call(async move { client.event(&room, &event).await });
                 assert!(found.is_err(), "the server still has {}", self.texts[&copy.message]);
+            }
+        }
+        for message in gone.iter().filter(|message| self.sent[&self.texts[*message]].by == i) {
+            let given_up = [&self.gone, &self.revived].iter().any(|some| some.contains(message));
+            if !given_up {
+                self.check_places_empty(message);
             }
         }
     }
@@ -2708,9 +2757,10 @@ proptest! {
 
     #[test]
     fn files_arrive_whatever_comes_in_between(
+        shown in any::<bool>(),
         ops in prop::collection::vec(talk_and_files(), 1..40),
     ) {
-        let mut run = Run::new(true);
+        let mut run = Run::new(shown);
         run.talk();
         for op in ops {
             run.step(op);

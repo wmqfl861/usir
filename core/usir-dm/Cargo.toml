@@ -24,6 +24,8 @@ usir-testkit = { workspace = true, features = ["devlogin"] }
 # the server for its relay through usir-core.
 usir-core.workspace = true
 usir-p2p.workspace = true
+# What takes the files of messages to the server.
+usir-media.workspace = true
 proptest.workspace = true
 # tests/devserver: the first adversarial test on the real client, and the
 # engine on it with WP4's provider, against the development environment.

@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use serde_json::{Value, json};
+use usir_types::error::codes::CANCELLED;
 use usir_types::identity::{self, IdentityCheck, ROTATION_NOTICE, Unsealed, codes as identity_codes};
 use usir_types::matrix::{
     DeviceInfo, DeviceTarget, GapPage, KeyRule, MatrixGateway, Member, Membership, RoomEvent, TimelineGap,
@@ -16,7 +17,7 @@ use usir_types::matrix::{
 use usir_types::signaling::{SignalBody, Signaling};
 use usir_types::{
     CommunityRef, ConversationId, DeviceKey, ErrorKind, EventId, IdentityProvider, MasterKey, MessageId, PushRules,
-    Result, RoomId, Timestamp, UserId, UsirError,
+    Result, RoomId, Timestamp, Uploads, UserId, UsirError,
 };
 
 use super::gaps::PAGE;
@@ -52,6 +53,17 @@ pub(super) struct Outcome<T> {
     /// `None` for a step that does not, or when the check failed.
     pub check: Option<IdentityCheck>,
     pub result: Result<T>,
+}
+
+impl<T> Outcome<T> {
+    /// Nobody wanted what it was for any more.
+    pub fn stopped() -> Self {
+        let error = UsirError::new(ErrorKind::Cancelled, CANCELLED, "it was stopped");
+        Self {
+            check: None,
+            result: Err(error),
+        }
+    }
 }
 
 /// What a task found or did.
@@ -90,6 +102,9 @@ pub(super) enum Finding {
     Left,
     /// `Task::FindPhones`.
     Phones(Phones),
+    /// `Task::Upload`: the server has the files of the message, whose content
+    /// this is with where they are.
+    Uploaded(Value),
     /// `Task::Post`: the server has this message, as this event.
     Posted { message: MessageId, event: EventId },
     /// `Task::SendRecall`, and `Task::Leave` before the room is left: the
@@ -145,6 +160,7 @@ pub(super) struct Remote {
     pub identity: Arc<dyn IdentityProvider>,
     pub signaling: Arc<dyn Signaling>,
     pub push_rules: Arc<dyn PushRules>,
+    pub uploads: Arc<dyn Uploads>,
 }
 
 impl Remote {
@@ -438,6 +454,11 @@ impl Remote {
             }))
         })
         .await
+    }
+
+    /// Has the files of a message on the server.
+    pub async fn upload(self, chat: ConversationId, message: MessageId) -> Outcome<Finding> {
+        unchecked(async { Ok(Finding::Uploaded(self.uploads.upload(&chat, &message).await?)) }).await
     }
 
     /// Gives a message to the server. The gateway encrypts it for the
