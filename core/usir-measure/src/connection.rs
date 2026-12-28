@@ -513,10 +513,16 @@ mod tests {
         );
     }
 
+    /// A name that does not exist. No name server is asked, and none can take too long to say
+    /// so: a part of a name has at most 63 letters.
+    fn nobody() -> String {
+        "a".repeat(64) + ".invalid"
+    }
+
     #[tokio::test]
     async fn a_name_that_does_not_exist() {
         let mut stand = stand("localhost").await;
-        stand.server.name = "nowhere.invalid".to_owned();
+        stand.server.name = nobody();
         assert_eq!(
             stand.measure().await,
             [
@@ -531,7 +537,7 @@ mod tests {
     #[tokio::test]
     async fn rounds_are_numbered() {
         let mut stand = stand("localhost").await;
-        stand.server.name = "nowhere.invalid".to_owned();
+        stand.server.name = nobody();
         let mut numbers = Vec::new();
         let rng = SeededRng::new(1);
         rounds(

@@ -475,7 +475,8 @@ mod tests {
     fn a_connection_is_measured_round_by_round() {
         let runtime = runtime();
         let _runtime = runtime.enter();
-        let server = Server::new("https://nowhere.invalid").unwrap();
+        // It does not exist, and no name server is asked: a part of a name has at most 63 letters.
+        let server = Server::new(&format!("https://{}.invalid", "a".repeat(64))).unwrap();
         let task = Measurements::default().connection(server, 2, Duration::ZERO).unwrap();
         block_on(task.wait()).unwrap();
         let results = task.results_so_far();
