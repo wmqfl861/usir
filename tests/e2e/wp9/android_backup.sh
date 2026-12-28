@@ -27,7 +27,9 @@ fi
 serial="$1"
 apk="$2"
 adb="${ANDROID_HOME:+$ANDROID_HOME/platform-tools/}adb"
-package=org.usir.app
+# shellcheck source=tests/e2e/wp9/names.sh
+. "$(dirname "$0")/names.sh"
+package="$app_id"
 transport=com.android.localtransport/.LocalTransport
 marker="usir-backup-test-$RANDOM$RANDOM"
 
@@ -70,7 +72,7 @@ limit=120
 on_device install -r -t "$apk" >/dev/null
 limit=30
 step="opening the app"
-shell am start -W -n "$package/.MainActivity" >/dev/null
+shell am start -W -n "$package/org.usir.app.MainActivity" >/dev/null
 shell input keyevent HOME
 [[ "$(shell dumpsys package "$package")" == *" stopped=false "* ]]
 step="ending the app"

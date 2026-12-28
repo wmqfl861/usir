@@ -25,6 +25,7 @@ import 'package:usir_app/core_api/generated/api/error.dart';
 import 'package:usir_app/core_api/generated/api/selfcheck.dart';
 import 'package:usir_app/core_api/library.dart';
 import 'package:usir_app/core_api/mock/mock_usir_app.dart';
+import 'package:usir_app/generated/usir_constants.g.dart';
 import 'package:usir_app/platform/data_directory.dart';
 import 'package:usir_app/platform/network.dart';
 import 'package:usir_app/platform/phone_services.dart';
@@ -75,7 +76,7 @@ void main() {
     expect(await nextLink(), 'usir://u#%E4%B8%80');
     // The website hands this over in two parts.
     expect(await nextLink(), 'usir://oidc#state=a&id_token=b%2Bc');
-    expect(await nextLink(), 'https://usir.example/c#two');
+    expect(await nextLink(), 'https://${UsirConstants.websiteDomain}/c#two');
     expect(await nextLink(), 'usir://u#done');
   });
 
@@ -98,7 +99,10 @@ void main() {
         system.openLoginPage('https://login.example/$page');
     expect(await open('closed'), LoginPage.closed);
     expect(await open('done'), LoginPage.opened);
-    expect(await nextLink(), 'https://usir.example/oidc#state=auth-tab');
+    expect(
+      await nextLink(),
+      'https://${UsirConstants.websiteDomain}/oidc#state=auth-tab',
+    );
     // When it cannot tell that the website is this app's, a tab is the way.
     expect(await open('not-ours'), LoginPage.opened);
     expect(await nextLink(), 'usir://oidc#state=tab');

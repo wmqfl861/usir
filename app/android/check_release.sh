@@ -55,6 +55,7 @@ if [ $# -eq 0 ]; then
 fi
 apkanalyzer="${ANDROID_HOME:+$ANDROID_HOME/cmdline-tools/latest/bin/}apkanalyzer"
 
+app_id="$(sed -n 's/^APP_ID = //p' "$(dirname "$0")/../ios/Flutter/Constants.xcconfig")"
 permissions=(
   android.permission.INTERNET
   android.permission.ACCESS_NETWORK_STATE
@@ -81,7 +82,7 @@ permissions=(
   # That goes on after a start of the phone, and so does the registration for pushes.
   android.permission.RECEIVE_BOOT_COMPLETED
   # The app's own, with which androidx.core keeps others from talking to it.
-  org.usir.app.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION
+  "$app_id.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
 )
 if [ "$website" = no ]; then
   # From Google's component for the login, for Android 8 and older.
