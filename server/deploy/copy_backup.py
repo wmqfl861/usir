@@ -92,7 +92,7 @@ MEANINGS = {
     "AuthorizationHeaderMalformed": "区域不对（--backup-copy-region）",
 }
 NOT_S3 = "它的回答不是 S3 接口的：看看 --backup-copy-url 是不是桶在 S3 接口上的地址"
-NOT_REMOVED = "云存储不让从这里删除，要在那边设成自动删除"
+NOT_REMOVED = "云存储不让删除，要在那边设成自动删除（只锁定几天的不用管）"
 
 
 class StorageError(Exception):
@@ -416,7 +416,7 @@ def check(storage: Storage, domain: str) -> None:
     said = "还没有，下一次备份时存过去"
     if there:
         said = f"有 {len(there)} 个，最新的是 {day_of(there[-1])}做的"
-    say(f"{said}。较早的不会自己删掉：{why}" if why else said)
+    say(f"{said}。以后较早的删不掉：{why}" if why else said)
 
 
 def stop(*_: object) -> None:

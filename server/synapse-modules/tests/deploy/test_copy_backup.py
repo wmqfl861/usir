@@ -275,13 +275,13 @@ def test_a_storage_that_does_not_let_delete(
     cb.send(storage(), folder, DOMAIN, 3)
     assert stored(cloud) == [name_of(day) for day in (1, 2, 3, 4, 5)]
     assert capsys.readouterr().out.splitlines()[-1] == (
-        "那里较早的 2 个没有删掉：云存储不让从这里删除，要在那边设成自动删除"
+        "那里较早的 2 个没有删掉：云存储不让删除，要在那边设成自动删除（只锁定几天的不用管）"
     )
     for _ in range(2):  # which leaves something there, under a name of its own
         cb.check(storage(), DOMAIN)
         assert capsys.readouterr().out == (
-            "有 5 个，最新的是 2026-12-05 03:30（UTC）做的。较早的不会自己删掉："
-            "云存储不让从这里删除，要在那边设成自动删除\n"
+            "有 5 个，最新的是 2026-12-05 03:30（UTC）做的。以后较早的删不掉："
+            "云存储不让删除，要在那边设成自动删除（只锁定几天的不用管）\n"
         )
 
 

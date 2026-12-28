@@ -118,13 +118,15 @@ def test_the_closing_notes_say_where_the_backups_go() -> None:
 # -- bin/backup -------------------------------------------------------------------------------
 
 
-def docker(calls: Path, *, sends: str = "return 0", busy: bool = False) -> str:
+def docker(calls: Path, *, sends: str = "return 0", busy: bool | None = None) -> str:
     """docker as backup.sh calls it by itself: one argument a line. ``sends``: what comes of
-    sending; ``busy``: the last time is not over yet."""
+    sending; ``busy``: whether the last time is not over yet, or only its container left."""
+    left = "return 1" if busy is None else f"echo {str(busy).lower()}"
     return f"""
 docker() {{
   case "$1 $2" in
-    "container inspect") return {0 if busy else 1} ;;
+    "container inspect") {left} ;;
+    "rm -f") echo "$3" >"{calls}.removed" ;;
     "run --rm") printf '%s\\n' "$@" >"{calls}"; {sends} ;;
     *) echo "unexpected: docker $*" >&2; return 1 ;;
   esac
@@ -184,6 +186,15 @@ def test_as_many_stay_there_as_here_unless_told_otherwise(
     assert f"\nUSIR_COPY_KEEP={keep}\n" in calls.read_text(encoding="utf-8")
 
 
+def test_what_a_crash_left_is_not_in_the_way(tmp_path: Path, fake_age: Path) -> None:
+    home, calls = with_bucket(tmp_path / "usir"), tmp_path / "docker"
+    done, _ = run_backup(tmp_path, fake_age, home=home, then=docker(calls, busy=False))
+    assert done.returncode == 0, done.stderr
+    arguments = calls.read_text(encoding="utf-8").splitlines()
+    removed = Path(f"{calls}.removed").read_text(encoding="utf-8").strip()
+    assert removed == arguments[arguments.index("--name") + 1]
+
+
 def test_a_backup_for_another_directory_does_not(tmp_path: Path, fake_age: Path) -> None:
     """Such as the one before an upgrade."""
     home, calls = with_bucket(tmp_path / "usir"), tmp_path / "docker"
@@ -198,11 +209,12 @@ def test_a_backup_that_did_not_get_there_is_a_backup_all_the_same(
     tmp_path: Path, fake_age: Path, busy: bool
 ) -> None:
     home, calls = with_bucket(tmp_path / "usir"), tmp_path / "docker"
-    fails = docker(calls, sends="echo 它回答 403 >&2; return 1", busy=busy)
+    fails = docker(calls, sends="echo 它回答 403 >&2; return 1", busy=busy or None)
     done, statements = run_backup(tmp_path, fake_age, home=home, then=fails)
     (_, new) = made(home / "backups")
     assert f"备份写好了：{new}" in done.stdout
     assert calls.exists() is not busy
+    assert not (busy and Path(f"{calls}.removed").exists())
     assert ("上一次的还没有存完" if busy else "它回答 403\n注意：备份做好了") in done.stderr
     (statement,) = noted(statements)
     assert COPY not in statement

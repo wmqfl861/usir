@@ -709,14 +709,17 @@ copy_tool() {
 copy_away() {
   local name=usir-backup-copy
   say "再存一份到 $(copy_host)"
-  if docker container inspect "$name" >/dev/null 2>&1; then
+  if [ "$(docker container inspect -f '{{.State.Running}}' "$name" 2>/dev/null)" = true ]; then
     warn "上一次的还没有存完。这一个等下次备份的时候再存过去"
-  elif copy_tool send --name "$name" --mount "type=bind,source=$DEST,target=/backups,readonly"; then
+    return "$NOT_COPIED"
+  fi
+  # What is left of one in the middle of which the machine went down.
+  docker rm -f "$name" >/dev/null 2>&1 || true
+  if copy_tool send --name "$name" --mount "type=bind,source=$DEST,target=/backups,readonly"; then
     note backup_copy "$1"
     return
-  else
-    warn "备份做好了，只是没有存到那里去，原因见上面。下次备份的时候再存过去"
   fi
+  warn "备份做好了，只是没有存到那里去，原因见上面。下次备份的时候再存过去"
   return "$NOT_COPIED"
 }
 
