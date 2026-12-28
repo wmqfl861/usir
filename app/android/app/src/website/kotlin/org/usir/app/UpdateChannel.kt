@@ -53,12 +53,15 @@ internal class UpdateChannel(private val activity: Activity, messenger: BinaryMe
      * a phone that lets nobody install apps.
      *
      * That is a task of its own: the system ends the app when it puts the new one in its place, and
-     * Android 8 would take away the rest of the task, before the user has read that it is done.
+     * Android 8 would take away the rest of the task, before the user has read that it is done. And
+     * a new one each time: on Android 7 who has left that setting without going back would see it
+     * again in place of the question.
      */
     private fun install(apk: File): Boolean {
         val intent = Intent(Intent.ACTION_VIEW)
             .setDataAndType(SharedFiles.addressOf(apk, activity), "application/vnd.android.package-archive")
-            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
         return try {
             activity.startActivity(intent)
             true

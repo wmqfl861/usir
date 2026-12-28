@@ -208,7 +208,7 @@ def test_gradle_asks_the_mirror_of_maven_central_first() -> None:
     assert found == [
         ("advisories.yml", "packages"),
         ("e2e-nightly.yml", "app"),
-        ("e2e-nightly.yml", "android-7"),
+        ("e2e-nightly.yml", "older-android"),
         ("licenses.yml", "app"),
         ("mobile-build.yml", "android"),
         ("store-pictures.yml", "android"),

@@ -55,8 +55,8 @@ cleanup() {
 trap cleanup EXIT
 
 wake_up() {
-  shell "dumpsys deviceidle unforce; dumpsys battery reset; input keyevent WAKEUP
-    su 0 sh -c 'echo usir-test >/sys/power/wake_unlock' 2>/dev/null" >/dev/null
+  shell 'dumpsys deviceidle unforce; dumpsys battery reset; input keyevent WAKEUP' >/dev/null
+  stay_awake_no_more
 }
 outcome() { shell 'logcat -d -v raw -s usir-push:I' | grep -v '^-' || true; }
 # All but the list of crashes, which the end of this test looks at.
@@ -90,8 +90,8 @@ for versions in notices.values():
         print("|".join(version.get(name, "") for name in ["title", "subText", "text", "number"]))
 ' "$1" | LC_ALL=C sort
 }
-# number <number>: how `notices` has it. Android 8 does not tell.
-number() { [ "$api" -lt 30 ] || echo "$1"; }
+# number <number>: how `notices` has it. Android 9 and older do not tell.
+number() { [ "$api" -lt 29 ] || echo "$1"; }
 # say <private|public> <line>...: whether they say just this.
 say() { [ "$(notices "$1")" = "$(printf '%s\n' "${@:2}" | LC_ALL=C sort)" ]; }
 leave() {
@@ -169,8 +169,11 @@ finds_phone_at() {
   until_true 20 has_ended || fail 'the app does not end'
   stand_in "--es address https://ntfy.sh/$1"
 }
-# The one that asks for the address again (Registrar.kt), if it is there.
-runs_daily_job() { grep -q 'Running job' <<<"$(shell "cmd jobscheduler run -f $package 1" 2>&1)"; }
+# runs_job <its number in Registrar.kt>: has the system do it now, if it is there. Now and
+# then `cmd` ends at once on Android 7, without a word.
+runs_job() { grep -q 'Running job' <<<"$(run_job "$1")"; }
+has_no_job() { grep -q 'Could not find job' <<<"$(run_job "$1")"; }
+run_job() { shell "cmd jobscheduler run -f $package $1" 2>&1; }
 
 log_in false
 finds_phone_at first
@@ -184,23 +187,26 @@ shell "am broadcast -a org.unifiedpush.android.connector.NEW_ENDPOINT -n $packag
 to_homeserver -X POST "http://127.0.0.1:$port/test/forget" >/dev/null
 [ "$(registered)" = '[]' ] || fail 'the homeserver has not forgotten the phone'
 until_true 20 has_ended || fail 'the app does not end'
-runs_daily_job || connection_fails 'nothing looks after the registration'
+until_true 10 runs_job 1 || connection_fails 'nothing looks after the registration'
 gets_registered 30 second 'after the homeserver had forgotten it'
 
 to_homeserver -X POST "http://127.0.0.1:$port/test/fail?times=1" >/dev/null
 finds_phone_at third
-# The system tries again when it likes to, after 30 seconds at the earliest.
-gets_registered 240 third 'although the homeserver failed at first'
+# The system tries again when it likes to: after 30 seconds at the earliest, and only after
+# some minutes while the phone is short of memory. Here it does so at once.
+tries_again() { runs_job 2 && until_true 5 is_registered_at third; }
+until_true 60 tries_again || connection_fails "not registered although the homeserver failed at first, but: $(registered)"
+echo 'registered although the homeserver failed at first'
 grep -q strangers "$homeserver_log" && fail 'any app can say where pushes find the phone'
 
 stand_in '--ez withdraw true'
-until_true 20 eval '! runs_daily_job' || connection_fails 'something still looks after the registration'
+until_true 20 has_no_job 1 || connection_fails 'something still looks after the registration'
 
 # The account may be on another phone by now, and this one with somebody else.
 finds_phone_at first
 gets_registered 30 first 'once more'
 log_in false ended
-until_true 60 eval '! runs_daily_job' || connection_fails 'the homeserver still hears of a login that is over'
+until_true 60 has_no_job 1 || connection_fails 'the homeserver still hears of a login that is over'
 echo 'nothing looks after a login that is over'
 log_in false
 
@@ -211,6 +217,7 @@ forget_log
 
 asked() { to_homeserver "http://127.0.0.1:$port/test/asked"; }
 asks_again() { [ "$(asked)" -gt "$asked" ]; }
+asks_twice() { [ "$(asked)" -gt $((asked + 1)) ]; }
 has_told() { [ "$(outcome | grep -cxF "$expected")" -ge "$messages" ]; }
 messages=0
 # message <when>: one comes, and the phone tells the user.
@@ -250,6 +257,8 @@ until_true 20 has_ended || fail 'the app does not end'
 
 reconnects 'turning it on' stand_in '--ez connect true'
 until_true 20 has_connection_notice || connection_fails 'no notification of the connection'
+# The first answer only says where to begin: what is there by then is nothing new.
+until_true 20 asks_twice || connection_fails 'the phone does not go on asking'
 message 'while the phone is awake'
 until_true 20 say private "Garden|Birds|New message|$(number 1)" ||
   connection_fails 'no notification of the message'
@@ -258,9 +267,7 @@ until_true 20 say private "Garden|Birds|New message|$(number 1)" "Garden|Birds|S
   connection_fails 'no notification of its own for the mention'
 
 falls_asleep() { grep -q 'orced in to deep idle' <<<"$(shell 'dumpsys deviceidle force-idle')"; }
-# Only Android is to sleep. When the processor of an emulator with Android 7 does too, no
-# message wakes it up, and the computer does not get through to it any more.
-shell "su 0 sh -c 'echo usir-test >/sys/power/wake_lock'"
+stay_awake
 # Android without Google's part does not fall asleep like that by itself.
 shell 'dumpsys deviceidle enable deep; dumpsys battery unplug; input keyevent SLEEP' >/dev/null
 until_true 30 falls_asleep || fail 'the phone does not fall asleep'
@@ -285,7 +292,8 @@ message 'after that'
 
 start_phone() {
   shell "am force-stop $package"
-  is_running && fail 'the app does not end'
+  # Android 9 still lists the process for a moment.
+  until_true 20 eval '! is_running' || fail 'the app does not end'
   # To this app only, with the flag that it takes for one that was stopped by force.
   shell "su 0 am broadcast -f 0x20 -a android.intent.action.BOOT_COMPLETED -p $package" >/dev/null
 }
@@ -312,7 +320,7 @@ notices private
 
 to_homeserver -X POST "http://127.0.0.1:$port/test/end" >/dev/null
 until_true 20 has_no_connection_notice || connection_fails 'the connection does not end with the login'
-until_true 20 eval '! runs_daily_job' || connection_fails 'something starts the connection again'
+until_true 20 has_no_job 1 || connection_fails 'something starts the connection again'
 echo 'the connection ended with the login'
 tap_notice 叫你上线
 until_true 30 in_front "$package/" || fail 'the notification does not open the app'

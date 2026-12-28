@@ -40,8 +40,6 @@ void main() {
   // As in the app itself: it draws again when the system asks for it, as
   // Android 8 does after the app has been away.
   binding.framePolicy = LiveTestWidgetsFlutterBindingFramePolicy.fullyLive;
-  // What never happens fails the test.
-  binding.defaultTestTimeout = const Timeout(Duration(minutes: 5));
 
   final system = PhoneServices();
   final links = StreamIterator(system.openedLinks);

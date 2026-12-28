@@ -9,7 +9,8 @@
 # opens the back end of a server that the one-step script set up, the
 # two-servers jobs run that script on fresh machines, the app job runs the
 # whole app on an Android emulator against a dev environment of its own, and the
-# android-7 job tries the app on the oldest Android that it is for.
+# older-android jobs try the app on the oldest Android that it is for and on one
+# of those since then, each night another one.
 
 name: e2e-nightly
 
@@ -533,15 +534,19 @@ jobs:
         if: always()
         run: tools/ci/android-emulator.sh stop
 
-  # The oldest Android that the app is for, 7.0 (WP9): the app starts, the core library
-  # checks itself and keeps its secrets in the keystore of that time, notices come while the
-  # app is closed, and HTTPS works with the certificates and the kernel of that time
-  # (docs/adr/0016-android-certificate-checks.md). mobile-build.yml has the same tests on
-  # Android 16.
-  android-7:
-    name: the app on Android 7
+  # The versions of Android before that of mobile-build.yml, 16, which has the same tests
+  # (WP9): the oldest that the app is for, 7.0, with the keystore, the certificates and the
+  # kernel of that time (docs/adr/0016-android-certificate-checks.md), and one of those since
+  # then, each night another one. Much of what the app asks the phone for has changed in
+  # between, and each version has mistakes of its own.
+  older-android:
+    name: the app on Android ${{ matrix.version }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        version: ["7", "8 to 15"]
     env:
       CARGO_TERM_COLOR: always
       CARGO_INCREMENTAL: "0"
@@ -576,13 +581,23 @@ jobs:
       - name: dependencies
         working-directory: app
         run: flutter pub get
-      - name: start the emulator
-        timeout-minutes: 20
+      - name: the version of Android
         env:
-          ANDROID_EMULATOR_API: "24"
-          ANDROID_EMULATOR_IMAGE: default
-          EMULATOR_MEMORY: "2048"
-        run: tools/ci/android-emulator.sh start
+          VERSION: ${{ matrix.version }}
+        run: |
+          if [ "$VERSION" = 7 ]; then
+            printf '%s\n' ANDROID_EMULATOR_API=24 ANDROID_EMULATOR_IMAGE=default EMULATOR_MEMORY=2048
+          else
+            # Another one each night, and the same one when this job runs again.
+            others=(26 28 29 30 31 33 34 35)
+            echo "ANDROID_EMULATOR_API=${others[GITHUB_RUN_NUMBER % ${#others[@]}]}"
+          fi | tee -a "$GITHUB_ENV" "$GITHUB_STEP_SUMMARY"
+      - name: start the emulator
+        # Its camera looks at a QR code.
+        timeout-minutes: 20
+        run: |
+          tests/e2e/wp9/pictures.py code >"$RUNNER_TEMP/code.png"
+          EMULATOR_POSTER="$RUNNER_TEMP/code.png" tools/ci/android-emulator.sh start
       - name: self-check
         timeout-minutes: 30
         working-directory: app
@@ -591,16 +606,31 @@ jobs:
         timeout-minutes: 15
         working-directory: app
         run: ../tools/ci/device-test.sh emulator-5554 integration_test/smoke_test.dart "$RUNNER_TEMP/smoke.log"
+      - name: backup test
+        # The older systems have no transport for tests.
+        if: env.ANDROID_EMULATOR_API >= 29
+        timeout-minutes: 10
+        run: tests/e2e/wp9/android_backup.sh emulator-5554 app/build/app/outputs/flutter-apk/app-debug.apk
       - name: notice test
         timeout-minutes: 15
         run: tests/e2e/wp9/android_notice.sh emulator-5554
-      # The last one: it adds certificate authorities.
+      - name: measuring app
+        timeout-minutes: 15
+        working-directory: app
+        run: ../tools/ci/device-test.sh emulator-5554 integration_test/measure_test.dart "$RUNNER_TEMP/measure.log"
+      - name: what the phone does for the pages
+        timeout-minutes: 20
+        run: tests/e2e/wp9/android_system.sh emulator-5554 "$RUNNER_TEMP/system.log"
+      # The last two: they add certificate authorities.
       - name: HTTPS test
         timeout-minutes: 15
         run: tests/e2e/wp9/android_https.sh emulator-5554 "$RUNNER_TEMP/https.log"
+      - name: update from the website
+        timeout-minutes: 15
+        run: tests/e2e/wp9/android_update.sh emulator-5554
       - name: test logs
         if: always()
-        run: tools/ci/device-test-log.sh "${{ job.status }}" "$RUNNER_TEMP/selfcheck.log" "$RUNNER_TEMP/smoke.log" "$RUNNER_TEMP/https.log"
+        run: tools/ci/device-test-log.sh "${{ job.status }}" "$RUNNER_TEMP/selfcheck.log" "$RUNNER_TEMP/smoke.log" "$RUNNER_TEMP/measure.log" "$RUNNER_TEMP/system.log" "$RUNNER_TEMP/https.log"
       - name: emulator log
         if: failure() || cancelled()
         run: tools/ci/android-emulator.sh log
@@ -610,13 +640,13 @@ jobs:
 
   report:
     name: report
-    needs: [devserver, resources, installed, two-servers, app, android-7]
+    needs: [devserver, resources, installed, two-servers, app, older-android]
     # A job that ran into its time limit ends as cancelled, not failed.
     if: >-
       ${{ !cancelled() && github.event_name == 'schedule' && (needs.devserver.result != 'success'
       || needs.resources.result != 'success' || needs.installed.result != 'success'
       || needs.two-servers.result != 'success' || needs.app.result != 'success'
-      || needs.android-7.result != 'success') }}
+      || needs.older-android.result != 'success') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
