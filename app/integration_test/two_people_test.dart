@@ -22,6 +22,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:usir_app/core_api/generated/api/app.dart';
+import 'package:usir_app/core_api/generated/api/chats.dart';
 import 'package:usir_app/core_api/generated/api/community.dart';
 import 'package:usir_app/core_api/generated/api/reports.dart';
 import 'package:usir_app/core_api/library.dart';
@@ -124,13 +125,16 @@ void main() {
     await acceptRequest(tester, name: '小本', note: note);
 
     // They write to each other, from phone to phone.
-    const invitation = '周六去爬山吗？';
     const reply = '去，几点出发？';
     const mistake = '这条写错了';
     await _show(tester, guest);
     await enterChat(tester);
-    await writeMessage(tester, invitation);
-    await findMarks(tester, invitation, ['直连', '已送达']);
+    final invitation = await writeMessageBy(
+      tester,
+      path: MessagePath.direct,
+      texts: const ['周六去爬山吗？', '爬完一起吃饭', '下雨就改天', '去不去都说一声'],
+    );
+    await findMarks(tester, invitation, ['已送达']);
 
     await _show(tester, owner);
     await enterChat(tester);
@@ -145,10 +149,13 @@ void main() {
     await findTakenBack(tester, line: '对方撤回了一条消息');
 
     // Then through a relay, which the owner does not learn the address from.
-    const relayed = '八点，在南门见';
     await hideAddress(tester);
-    await writeMessage(tester, relayed);
-    await findMarks(tester, relayed, ['经中继', '已送达']);
+    final relayed = await writeMessageBy(
+      tester,
+      path: MessagePath.relayed,
+      texts: const ['八点，在南门见', '穿好走路的鞋', '早饭吃了再来', '到了打个招呼'],
+    );
+    await findMarks(tester, relayed, ['已送达']);
 
     // While the phone of the owner is off, the servers keep a message.
     const kept = '记得带水';
@@ -175,7 +182,7 @@ void main() {
     // The owner keeps a backup file and reads the chat in it, then once more
     // after logging out. They can still write down whom to find again.
     Future<void> read() =>
-        readChat(tester, name: '小本', messages: const [relayed, kept]);
+        readChat(tester, name: '小本', messages: [relayed, kept]);
     final files = FilesOnPhone(await _newDirectory());
     await _show(tester, owner, system: files);
     await backUp(tester, read: read);
