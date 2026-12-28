@@ -23,6 +23,7 @@ use usir_testkit::matrix::conformance::{MatrixHarness, TestAccount};
 use usir_testkit::matrix::{FakeDevices, FakeMatrix, FakeMatrixHarness};
 use usir_testkit::platform::{ManualConnectivity, MemorySecretStore, SeededRng};
 use usir_testkit::server_api::{FakeServer, FakeServers};
+use usir_types::constants::{APP_ID, PUSH_GATEWAY_URL};
 use usir_types::error::codes::{INVALID_INPUT, M_UNKNOWN_TOKEN};
 use usir_types::matrix::{Device, Devices};
 use usir_types::push::{Pusher, codes};
@@ -60,11 +61,15 @@ fn known_keys() -> MemorySecretStore {
 const KNOWN_PUBLIC_KEY: &str =
     "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4";
 
-/// The examples in the contract: web push, Apple.
+/// The examples in the contract: web push, Apple. The gateway in them is made up.
 fn examples() -> [Value; 2] {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../contracts/events/push/pusher-data.schema.json");
     let schema: Value = serde_json::from_slice(&std::fs::read(path).expect("the contract")).expect("JSON");
-    serde_json::from_value(schema["examples"].clone()).expect("two examples")
+    let mut examples: [Value; 2] = serde_json::from_value(schema["examples"].clone()).expect("two examples");
+    for example in &mut examples {
+        *example.get_mut("url").expect("a gateway") = PUSH_GATEWAY_URL.into();
+    }
+    examples
 }
 
 #[test]
@@ -83,7 +88,7 @@ fn registrations_are_as_agreed() {
         (apple(&token, true), "ios.sandbox", encoded, &of_apple),
     ] {
         let made = block_on(pusher(&gateway, &device, &target, &secrets)).expect("a registration");
-        assert_eq!(made.app_id, format!("org.usir.app.{app}"));
+        assert_eq!(made.app_id, format!("{APP_ID}.{app}"));
         assert_eq!(made.pushkey, pushkey);
         assert_eq!(Value::Object(made.data), *data);
         assert_eq!(made.profile_tag.as_deref(), Some("PHONE"));

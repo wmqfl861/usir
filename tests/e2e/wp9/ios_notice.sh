@@ -30,11 +30,11 @@ fi
 simulator="$1"
 here="$(cd "$(dirname "$0")" && pwd)"
 root="$here/../../.."
-app=org.usir.app
 # NOTICE_NEW_MESSAGE in app/ios/Runner/en.lproj/Localizable.strings.
 notice='New message'
 # shellcheck source=tests/e2e/wp9/simulator.sh
 . "$here/simulator.sh"
+app="$app_id"
 
 cleanup() {
   stop_robot
