@@ -464,11 +464,12 @@ x-usir-server-info:
   limits:
     type: object
     description: >
-      The keys WP2 puts into ServerInfo.limits. They are named like the `limit` values of
-      USIR_COMMUNITY_LIMIT_EXCEEDED and hold the server's current maximum, which the
-      operator can change without a restart. New accounts of the key identity have lower
-      ones of the two that count per account, owned_communities and joined_communities,
-      for their first days; `max` of the error is the one that applies to the account.
+      The keys WP2 puts into ServerInfo.limits. All but max_file_bytes are named like the
+      `limit` values of USIR_COMMUNITY_LIMIT_EXCEEDED. They hold the server's current
+      maximum, which the operator can change without a restart. New accounts of the key
+      identity have lower ones of the two that count per account, owned_communities and
+      joined_communities, for their first days; `max` of the error is the one that applies
+      to the account.
     required: [owned_communities, joined_communities, members, channels]
     properties:
       owned_communities:
@@ -497,6 +498,12 @@ x-usir-server-info:
         description: >
           Members of one community who may be muted at the same time. Absent on a server from
           before this limit.
+      max_file_bytes:
+        type: integer
+        minimum: 1
+        description: >
+          The largest file an account of this server may declare, in bytes; what is larger
+          gets USIR_MEDIA_TOO_LARGE. Absent on a server from before it said so.
   retention:
     type: object
     description: >

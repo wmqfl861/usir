@@ -10,6 +10,7 @@ use tempfile::TempDir;
 use usir_core::backup_files::BackupFile;
 use usir_media::codes::NOT_AS_SENT;
 use usir_testkit::matrix::FakeMatrix;
+use usir_types::archive::Marks;
 use usir_types::error::codes::CLOSED;
 use usir_types::media::MediaUri;
 
@@ -106,6 +107,31 @@ fn id(n: i64) -> String {
 
 fn code<T>(result: Result<T, UsirError>) -> String {
     result.err().expect("an error").code
+}
+
+/// The operator of the server deletes messages that the phone keeps. Their
+/// files are not on the server any more, so there is nothing to try.
+#[tokio::test]
+async fn the_file_of_what_the_operator_deleted_is_gone() {
+    let mut reader = Reader::new().await;
+    for n in [1, 2] {
+        let uri = reader.upload(&id(n)[1..], b"what is in it");
+        reader.hears(n, "m.file", &uri, json!({})).await;
+        reader.finds(n, AttachmentState::Remote).await;
+    }
+    reader.gets(2).await;
+    let mut deleted = Vec::new();
+    for n in [1, 2] {
+        let mut message = reader.channel.message(&id(n)).await.unwrap();
+        assert!(message.set_marks(&Marks {
+            deleted_by_operator: true,
+            ..message.marks()
+        }));
+        deleted.push(message);
+    }
+    reader.alice.has(&reader.channel, deleted, 0).await;
+    reader.finds(1, AttachmentState::Gone).await;
+    reader.finds(2, AttachmentState::Local).await;
 }
 
 #[tokio::test]

@@ -4,23 +4,26 @@
 //! gets of them. [`Media`] brings them. Those in a backup file that the user
 //! reads are there or not.
 
+use std::fs;
 use std::future::ready;
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use futures::stream::{BoxStream, empty, once, pending};
 use futures::{FutureExt, StreamExt};
+use serde_json::{Map, Value};
 use tokio::sync::watch;
+use tokio::task::spawn_blocking;
 use usir_core::files::export;
 use usir_core::online::{Connection, Modules, Present};
 use usir_media::content::{self as said, MAX_SHOWN_BYTES};
 use usir_media::picture::Picture;
-use usir_media::{Media, Progress, State, here};
-use usir_types::archive::{Archive, FileRecord, MessageRecord};
+use usir_media::{Media, NewFile, Progress, State, TakenIn, here};
+use usir_types::archive::{Archive, FileRecord, MessageRecord, Mutation};
 use usir_types::{ConversationId, MessageId, UsirError};
 
 use super::content::{content, file_of};
-use crate::api::conversation::{AttachmentState, MessageContent};
+use crate::api::conversation::{AttachmentState, Mention, MessageContent, NewContent};
 use crate::api::task::TaskProgress;
 use crate::core::Core;
 
@@ -184,6 +187,76 @@ async fn small(
     }
 }
 
+/// What the user sends.
+pub(super) enum ToSend {
+    Text { text: String, mentions: Vec<Mention> },
+    File(Chosen),
+}
+
+impl From<NewContent> for ToSend {
+    fn from(content: NewContent) -> Self {
+        let (path, what) = match content {
+            NewContent::Text { text, mentions } => return Self::Text { text, mentions },
+            NewContent::Image { path, original, name } => (path, NewFile::Image { original, name }),
+            NewContent::Voice {
+                path,
+                duration_ms,
+                waveform,
+            } => (path, NewFile::Voice { duration_ms, waveform }),
+            NewContent::File { path, name } => (path, NewFile::Other { name }),
+        };
+        let copy = path.into();
+        Self::File(Chosen { copy, what })
+    }
+}
+
+/// A file that the user sends, of which the app has made a copy for that.
+pub(super) struct Chosen {
+    copy: PathBuf,
+    what: NewFile,
+}
+
+impl Chosen {
+    /// Puts it into the archive.
+    pub(super) async fn take_in(self, media: &Media) -> Result<Attached, UsirError> {
+        let Self { copy, what } = self;
+        let taken = media.take_in(&copy, what).await?;
+        Ok(Attached { copy, taken })
+    }
+}
+
+/// The same once it is in the archive, where it belongs to nobody yet.
+pub(super) struct Attached {
+    copy: PathBuf,
+    taken: TakenIn,
+}
+
+impl Attached {
+    /// What the message says about it.
+    pub(super) fn says(&self) -> Map<String, Value> {
+        self.taken.content.as_object().cloned().unwrap_or_default()
+    }
+
+    /// Gives it to the new message `id`, in the same commit.
+    pub(super) fn belongs_to(&self, conversation: &ConversationId, id: &MessageId) -> Vec<Mutation> {
+        [self.taken.belong_to(conversation, id), self.taken.to_upload()].concat()
+    }
+
+    /// Clears away what nobody needs any more when the message is `sent`: the
+    /// copy of the app, or else what is in the archive.
+    pub(super) async fn settle<T>(self, archive: &dyn Archive, sent: Result<T, UsirError>) -> Result<T, UsirError> {
+        let Self { copy, taken } = self;
+        // When that fails, the app clears its cache, and the archive what
+        // belongs to nobody, when they are opened next.
+        if sent.is_ok() {
+            let _ = spawn_blocking(move || fs::remove_file(copy)).await;
+        } else {
+            let _ = archive.commit(taken.throw_away()).await;
+        }
+        sent
+    }
+}
+
 fn closes() -> UsirError {
     UsirError::closed("the app is closing")
 }
@@ -223,6 +296,8 @@ pub(super) async fn locate(
         let is_leaving = state == Some(State::Leaving);
         file.state = match state {
             Some(State::Coming | State::Leaving) => AttachmentState::Transferring,
+            // Its server has deleted the file along with the message.
+            _ if record.marks().deleted_by_operator => AttachmentState::Gone,
             Some(State::Failed(error)) => AttachmentState::Failed { error },
             Some(State::Gone) => AttachmentState::Gone,
             None if said::file_of(&record.content).is_some() => AttachmentState::Remote,

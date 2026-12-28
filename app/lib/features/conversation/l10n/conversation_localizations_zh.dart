@@ -375,9 +375,6 @@ class ConversationLocalizationsZh extends ConversationLocalizations {
   String get conversationStopDownload => '停止下载';
 
   @override
-  String get conversationPreparing => '正在处理';
-
-  @override
   String conversationProgress(String done, String total) {
     return '$done，共 $total';
   }
@@ -411,6 +408,15 @@ class ConversationLocalizationsZh extends ConversationLocalizations {
 
   @override
   String get conversationFileUnreadable => '读不了这个文件。它可能只存在网盘里，先下载到手机上再试。';
+
+  @override
+  String get conversationFileEmpty => '这个文件是空的，没有内容可以发。';
+
+  @override
+  String get conversationFileExpired => '这条消息几天都没有发出去，服务器不再留着它的文件。再发一次会重新上传。';
+
+  @override
+  String get conversationFileNotHere => '它的文件不在这台手机上，所以发不出去。';
 
   @override
   String conversationSpaceCommunity(String limit) {

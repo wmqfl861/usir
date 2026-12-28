@@ -92,6 +92,10 @@ class InputBarState extends State<InputBar> with WidgetsBindingObserver {
   final _attaching = UserAction();
   AttachSource? _source;
 
+  /// The file that the user sends is being taken in. A large one takes a
+  /// moment until it is among the messages.
+  bool _takesIn = false;
+
   /// Which way a file would go, as of when the user last wanted to send one.
   Future<FileRoute?>? _route;
 
@@ -308,6 +312,11 @@ class InputBarState extends State<InputBar> with WidgetsBindingObserver {
 
   Future<void> _attachFile() async {
     final system = SystemScope.of(context);
+    final send = _sender();
+    void takesIn(bool now) {
+      if (mounted) setState(() => _takesIn = now);
+    }
+
     await _attaching.run(() async {
       final route = await _route;
       await sendChosenFile(
@@ -315,7 +324,14 @@ class InputBarState extends State<InputBar> with WidgetsBindingObserver {
         limit: route?.maxBytes?.toInt(),
         agrees: (name, {required asItIs}) async =>
             mounted && await _agreesToSend(name, route, asItIs: asItIs),
-        send: _sender(),
+        send: (content) async {
+          takesIn(true);
+          try {
+            await send(content);
+          } finally {
+            takesIn(false);
+          }
+        },
       );
     });
   }
@@ -555,6 +571,7 @@ class InputBarState extends State<InputBar> with WidgetsBindingObserver {
                     icon: sources
                         ? Icons.keyboard_outlined
                         : Icons.add_circle_outline,
+                    busy: _takesIn,
                     onPressed: sources ? focus : _showSources,
                   )
                 else
@@ -592,6 +609,7 @@ class InputBarState extends State<InputBar> with WidgetsBindingObserver {
     required String label,
     required IconData icon,
     Color? ink,
+    bool busy = false,
     required VoidCallback? onPressed,
   }) => Padding(
     padding: const EdgeInsets.only(bottom: Gaps.xs),
@@ -599,8 +617,17 @@ class InputBarState extends State<InputBar> with WidgetsBindingObserver {
       key: Key(key),
       tooltip: label,
       color: ink,
-      icon: Icon(icon),
-      onPressed: onPressed,
+      icon: busy
+          ? SizedBox.square(
+              dimension: 24,
+              child: CircularProgressIndicator(
+                strokeWidth: 2,
+                semanticsLabel: ConversationLocalizations.of(context)
+                    .conversationReading,
+              ),
+            )
+          : Icon(icon),
+      onPressed: busy ? null : onPressed,
     ),
   );
 
