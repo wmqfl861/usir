@@ -376,6 +376,8 @@ async fn the_operator_deletes_a_message_that_is_not_encrypted() {
     let id = alice.creates_for("读书会", Join::Open).await;
     let hers = alice.channel(&id, "general").await;
     let mut to_her = Pane::of(&hers, WindowStart::Latest).await;
+    // Before a sync has brought the channel, the phone does not send there.
+    to_her.window.load_older().await;
     let one = hers.send(write("one")).await.unwrap();
     // The phone knows what the others call it.
     let has_a_name = |view: &MessageView| view.actions.contains(&MessageAction::Quote);

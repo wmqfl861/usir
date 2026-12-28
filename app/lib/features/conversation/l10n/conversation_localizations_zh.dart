@@ -155,7 +155,7 @@ class ConversationLocalizationsZh extends ConversationLocalizations {
   String get conversationDeletedOwnByOperator => '服务器运营者删除了你的一条消息，点这里看为什么';
 
   @override
-  String get conversationDeletedStillHere => '服务器运营者删除了这条消息，这部手机上还留着';
+  String get conversationDeletedStillHere => '服务器运营者删除了这条消息，这台手机上还留着';
 
   @override
   String get conversationWhyDeleted => '看为什么';
