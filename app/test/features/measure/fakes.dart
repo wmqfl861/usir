@@ -28,6 +28,7 @@ class FakePhone implements Phone {
     model: 'Example One',
     system: 'Android 14 (UKQ1.230917.001)',
     kernel: '5.15.123-android13',
+    keyInHardware: true,
   );
 
   @override

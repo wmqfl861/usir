@@ -70,6 +70,26 @@ void main() {
     expect((summary.inTime, summary.attempts), (2, 4));
   });
 
+  test('says where the phone keeps the key, if the phone does', () {
+    Object? key(bool? inHardware) {
+      final label = 'phone $inHardware';
+      final phone = PhoneModel(
+        model: _phone.model,
+        system: _phone.system,
+        kernel: _phone.kernel,
+        keyInHardware: inHardware,
+      );
+      log.add(label, _results, phone: phone);
+      final file = File(log.file(label)!.path);
+      final first = jsonDecode(file.readAsLinesSync().first) as Map;
+      return first.containsKey('key_in_hardware')
+          ? first['key_in_hardware']
+          : 'nothing';
+    }
+
+    expect([key(true), key(false), key(null)], [true, false, 'nothing']);
+  });
+
   test('writes the lines that the report reads', () {
     log
       ..add(_network, _results.sublist(0, 1), phone: _phone)

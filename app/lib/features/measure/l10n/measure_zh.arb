@@ -78,6 +78,18 @@
   "@measureKernel": {
     "description": "Name of the row with the version of the system kernel."
   },
+  "measureKey": "密钥放在",
+  "@measureKey": {
+    "description": "Name of the row that says where the phone keeps the key that the app's data on it is encrypted with."
+  },
+  "measureKeyInHardware": "安全硬件里",
+  "@measureKeyInHardware": {
+    "description": "In the row about the key: a chip of the phone made for that keeps it."
+  },
+  "measureKeyInSoftware": "系统的软件里",
+  "@measureKeyInSoftware": {
+    "description": "In the row about the key: this phone has no such chip, and the system keeps it."
+  },
   "measureServer": "服务器地址",
   "@measureServer": {
     "description": "Label of the field for the address of the server to measure."

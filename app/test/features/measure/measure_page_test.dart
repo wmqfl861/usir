@@ -69,6 +69,12 @@ void main() {
     expect(CoreScope.of(scrolling), isNot(same(core)));
   });
 
+  testWidgets('says where the phone keeps the key', (tester) async {
+    await pumpPage(tester, MockUsirApp(), MeasurePage(kit: newKit()));
+    await tester.scrollUntilVisible(find.text('密钥放在'), 200);
+    expect(find.text('安全硬件里'), findsOneWidget);
+  });
+
   testWidgets('shares and deletes results', (tester) async {
     final phone = FakePhone();
     final kit = newKit(phone: phone);

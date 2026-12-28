@@ -50,6 +50,7 @@
 验证：
 
 - `app/integration_test/selfcheck_test.dart` 在 Android 和 iOS 的模拟器上做自检：经核心库存、换、删一个秘密，在两级之间来回换，每次读回来核对。自检还在两级各留一个不怕人知道的秘密，下次自检先看它们还在不在、对不对，这样在测试者的手机上能看出系统升级、换锁屏密码以后有没有丢。
+- 各种 Android 手机上钥匙是不是真的由安全硬件保管，问系统（`KeyInfo.isInsideSecureHardware`）：测量 App 的第一页写着，测试者交出来的每个结果文件的第一行也写着（`key_in_hardware`），收齐以后用 `grep -h '"step":"phone"' *.jsonl` 一起看。iPhone 的系统不说。
 - `tests/e2e/wp9/android_backup.sh` 在 Android 模拟器上往四个默认会备份的目录里各放一个文件，再让系统做一次云备份和一次换机迁移，两边都没有这些文件。
 - 两样都在 mobile-build 里，每次合并到主干后都跑。
 - 2026-12-23 在 Android 15 的模拟器上去掉清单里的设置对照过：只写 `allowBackup="false"` 时，云备份不做，换机迁移照样把四个文件带走；两样都不写时，云备份也带走。所以第 2 条的两样都要有。
