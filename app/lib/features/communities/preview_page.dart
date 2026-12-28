@@ -155,6 +155,7 @@ class _CommunityPreviewPageState extends State<CommunityPreviewPage> {
                 communityId: widget.communityId,
                 serverName: widget.serverName,
                 card: widget.card,
+                community: community,
                 readOnly: readOnly,
                 builder: (context, preview) =>
                     _wayIn(context, community, preview, readOnly: readOnly),
@@ -366,6 +367,7 @@ class _Preview extends StatefulWidget {
     required this.communityId,
     required this.serverName,
     required this.card,
+    required this.community,
     required this.readOnly,
     required this.builder,
   });
@@ -373,6 +375,9 @@ class _Preview extends StatefulWidget {
   final String communityId;
   final String serverName;
   final DirectoryCard? card;
+
+  /// What this phone knows of it from before.
+  final CommunityView? community;
   final bool readOnly;
   final List<Widget> Function(BuildContext context, CommunityPreview preview)
   builder;
@@ -417,7 +422,7 @@ class _PreviewState extends State<_Preview> {
     builder: (context, _) {
       final texts = CommunitiesLocalizations.of(context);
       final preview = _preview;
-      final card = widget.card;
+      final _Preview(:card, :community) = widget;
       final name = preview?.name ?? card?.name;
       final description = card?.description?.trim() ?? '';
       return Column(
@@ -472,12 +477,14 @@ class _PreviewState extends State<_Preview> {
             )
           else
             const SizedBox(height: 120, child: PageLoading()),
-          if (name != null)
+          if (community != null || name != null)
             ReportCommunityButton(
-              subject: ReportedCommunity(
-                communityId: widget.communityId,
-                name: name,
-              ),
+              subject: community != null
+                  ? ReportedCommunity.of(community)
+                  : ReportedCommunity(
+                      communityId: widget.communityId,
+                      name: name,
+                    ),
               readOnly: widget.readOnly,
             ),
         ],

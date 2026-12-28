@@ -176,14 +176,25 @@ void main() {
       expect(subject.hasMessages, isFalse);
     });
 
-    testWidgets('are for those whom it keeps out', (tester) async {
-      const state = CommunityState.banned(byOperator: false);
-      final communities = TestCommunities(
-        views: [communityIn(state, wasIn: true)],
-      );
-      await open(tester, signedIn(communities), _preview);
-      await tapOn(tester, key('report.community'));
-      expect((opened(tester).subject as ReportedCommunity).view?.state, state);
+    testWidgets('are for those who come back by a link', (tester) async {
+      for (final (state, error) in const [
+        (CommunityState.dissolved(), null),
+        (CommunityState.banned(byOperator: false), null),
+        (CommunityState.banned(byOperator: false), offline),
+        (CommunityState.left(), null),
+        (CommunityState.removed(byOperator: false), null),
+      ]) {
+        final communities = TestCommunities(
+          views: [communityIn(state, wasIn: true)],
+          preview: previewOf(),
+          error: error,
+        );
+        await open(tester, signedIn(communities), _preview);
+        await tapOn(tester, key('report.community'));
+        final subject = opened(tester).subject as ReportedCommunity;
+        expect(subject.view?.state, state);
+        expect(subject.hasMessages, isTrue, reason: '$state');
+      }
     });
   });
 
