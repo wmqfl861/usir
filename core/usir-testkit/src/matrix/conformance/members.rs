@@ -205,6 +205,12 @@ pub async fn the_list_of_a_room_that_comes_as_new_again_does_too(harness: &dyn M
     comes_to(harness, &carol, &room, &alice).await;
     much_goes_on(&alice, &room, "meanwhile").await;
     alice.matrix.ban(&room, &dave.user_id, None).await.expect("ban");
+    // A sync gives nothing yet that came after an event, of any room, that the
+    // server is still writing.
+    sync_until(harness, &alice, "the ban", |item| {
+        membership_event(item, &room, &dave.user_id, "ban")
+    })
+    .await;
     // For two minutes Synapse gives the answer from before to who asks just
     // the same. The app was closed for longer than that.
     let otherwise = harness.sync_timeout() + Duration::from_millis(1);
