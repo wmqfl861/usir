@@ -3,6 +3,8 @@
 package org.usir.app
 
 import android.app.Activity
+import android.app.ActivityManager
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -109,6 +111,12 @@ internal class SystemChannel(private val activity: Activity, messenger: BinaryMe
     private fun hide(done: () -> Unit) {
         val apart = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
         if (apart) activity.setRecentsScreenshotEnabled(!hiddenInRecentApps)
+        // Android 7 goes on showing the picture that it has of the app when it may not take
+        // another one, so there the app leaves the list as a whole.
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+            val system = activity.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+            system.appTasks.forEach { it.setExcludeFromRecents(hiddenInRecentApps) }
+        }
         // Before Android 13 there is one switch for both.
         val secure = screenHidden || (hiddenInRecentApps && !apart)
         val flag = WindowManager.LayoutParams.FLAG_SECURE

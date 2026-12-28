@@ -101,7 +101,7 @@ iPhone 的那一半也写好了，真的从苹果收到一条要等开发者账�
 App 的页面要用的手机功能有了，就是和 WP7 商定的 `SystemServices`（见下面），`UsirApp` 也知道手机用的是哪种网络了。Dart 的一半在 `app/lib/platform/` 的 `phone_services.dart` 和 `network.dart`，原生的一半在两个平台的 `SystemChannel`、`Links`、`FileDialogs`、`NetworkChannel`，另有 Android 的 `OwnerDialog.kt` 和 iOS 的 `ScreenCover.swift`。
 
 - 点开的链接：Android 上先由没有界面的 `LinkActivity` 接，再转给唯一的 `MainActivity`。直接交给 `MainActivity` 的话，在浏览器里点一次链接就多开一个，两份核心库同时开同一份数据。iOS 上 `usir://` 和官网的链接都接。官网的域名在编译时从常量写进 App 的权限文件（`app/ios/Flutter/Constants.xcconfig`）；要有正式的域名，安装包又是用苹果的开发者账号签的，系统才会把官网的链接交给 App，所以这一半还没有在手机上试过。
-- 藏起画面：Android 13 起截屏和最近任务分开设。更早的系统只有一个开关，在最近任务里藏起来，也就不能截屏了。iOS 不让 App 挡住截屏，只能在最近任务里、有人录屏或投屏时盖住画面；录屏时写明为什么看不到。
+- 藏起画面：Android 13 起截屏和最近任务分开设。更早的系统只有一个开关，在最近任务里藏起来，也就不能截屏了；安卓 7 上整个 App 不列在最近任务里（原因见下面“有些毛病是系统自己的”）。iOS 不让 App 挡住截屏，只能在最近任务里、有人录屏或投屏时盖住画面；录屏时写明为什么看不到。
 - 用谷歌或苹果登录：iOS 上的苹果登录和安卓商店版上的谷歌登录用手机自己的登录窗口（`AppleLogin.swift`，`src/store/` 里的 `GoogleLogin.kt`），别的走网页；窗口给不出令牌时也走网页。官网版里没有谷歌的窗口，它是闭源的。做法和理由见 [ADR 0034](../adr/0034-logging-in-with-the-phones-dialogs.md)。
 - 登录网页：iOS 用系统的登录窗口。安卓的浏览器支持 Auth Tab 时，回调直接还给 App（`LoginPage.kt`）；这两种，用户关掉时 App 都知道。安卓别的浏览器用标签页，用户关掉时没有人告诉 App。
 - 复制的密码：iOS 不同步到别的设备，五分钟后清掉。Android 标成机密；系统到 13 才在一小时后自己清掉，而有些 App 一打开就读剪贴板，所以用户去过密码管理器再回到 App 时就拿掉，没有离开过就过五分钟。用户后来复制的别的东西不动（`SecretClip.kt`）。
@@ -144,6 +144,15 @@ App 离开屏幕以后，iOS 冻住它之前，核心库先写完、停下，不
 - 包名只写在 `contracts/constants.yaml` 的 `app_id`，安卓和 iOS 的工程、权限文件、Swift 和核心库都从生成的文件里取，改一处就都改了。端到端测试的脚本里还写着 `org.usir.app`，换了包名就要一起改。
 
 模拟器上的测试在两版安卓上跑（`tools/ci/android-emulator.sh`）：平时是安卓 16，App 是照它编的（Flutter 的 `targetSdkVersion`），系统有些新规矩只对这样的 App、在这一版以上才执行；每晚在安卓 7.0 上再跑一部分，App 支持的最低一版。安卓 8、11、15 上也试过。内存页是 16 KB 的安卓 16 上（镜像 `google_apis_ps16k`）整套测试过了一遍，它要的内存多，模拟器给 6 GB 才够，4 GB 时系统会结束 App；平时不用它，由 `app/android/check_release.sh` 核对每个安装包能在那种手机上打开。安卓 17 的模拟器还用不了：2026-12-24 试的那份系统镜像，自己的画面程序每半分钟退一次，换哪种画图方式都一样，和装了什么 App 无关。
+
+有些毛病是系统自己的，只在个别版本、个别厂家的手机上才有。用 AndroidX 的 App 由它绕开，它的发行说明里写着哪一版上怎样错；我们直接用系统的接口，要自己绕。2026-12-25 对着说明看了一遍，又在安卓 7 到 15 的模拟器上逐版试，绕开了这几处：
+
+- 安卓 7：不许拍 App 的画面以后，最近任务里不是空白，而是留着上一次拍到的那张，打开 App 锁以前的内容还看得见。现在 App 藏起来时整个不列在里面。
+- 安卓 10：没有指纹硬件的手机上，系统的指纹对话框[转不到输密码](https://developer.android.com/jetpack/androidx/releases/biometric)，根本不出来，`confirmOwner` 总是不成。安卓 11 起才用它，更早的打开系统的锁屏密码页面。
+- 安卓 11：App 启动时手机的代理设置正好在变，系统会从此[不让它看网络的变化](https://issuetracker.google.com/issues/175055271)，一问就抛出错误，App 自己的那条连接就一启动便闪退。现在当作有网，连不上时它自己会再试。
+- 安卓 9：相机比较旧的手机开着“勿扰”时，打开相机会抛出[没有写在接口文档里的错误](https://developer.android.com/jetpack/androidx/releases/camera)，一扫码就闪退。现在凡是打不开都告诉用户。
+- 有些厂家的手机上，系统的作业服务会抛出错误，见 ADR 0027；安全硬件忙，或者偶尔出错时，过一会儿再试，见 ADR 0018。
+- 录音时手机的声音服务正好崩溃，就当作录音结束。
 
 “关于”里的开源许可页列出了核心库里的第三方代码（R15-02）：三百多个 Rust 组件，SQLCipher、OpenSSL 和 AWS-LC，Rust 的标准库，和安卓那一半用到的库。原来只有 Flutter 和 Dart 的包。
 
