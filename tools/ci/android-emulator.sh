@@ -129,6 +129,9 @@ start() {
   if [ -n "${EMULATOR_POSTER:-}" ]; then
     hang_poster
     camera=(-camera-back virtualscene)
+    # Without this the emulator itself ends ("Unknown format: 0x18") as soon as an app on
+    # Android 9 reads what the camera sees.
+    [ "$API" != 28 ] || camera+=(-feature -YUV420888toNV21)
   fi
 
   nohup "$EMULATOR" -avd usir -port "$PORT" -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics \
