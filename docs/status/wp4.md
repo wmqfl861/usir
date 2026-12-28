@@ -102,8 +102,8 @@
   - 只凭新的助记词恢复更换过的身份由 WP7 写（`core/usir-security/src/key_history.rs`）：先按服务器说的账号登录，再从只有本人写得出的几处取回自己的链来核对。
 - 更换密钥以后通知私聊过的人（`org.usir.identity.rotated`，[identity.md](../../contracts/formats/identity.md)“更换通知”）：
   - 收的一头在 `usir-security`（`provider/rotation_notice.rs`、`contacts.rs`）：只理记得的账号，链要由接受的那把密钥签名。收到以后马上核对，不等用户打开会话；核对完之前显示“对方正在更新”，不加密给他。服务器还拿更换之前的声明和主公钥给人看，联系人马上看到警告，原来看不出来。通知只说明见过，接受什么仍然问用户。
-  - 发的一头在 WP5 的私聊引擎里（`usir-dm` 的 `engine/rotation.rs`，WP4 写，WP5 评审）：谈着的私聊的对方和用户请求过的人各发一次；拉黑的、还没有回答的不发。没有网、对方没有手机、App 关掉了，以后都接着发。
-  - 测试：替身和真实实现共用的五条，收的一头另有单独的和随机的；引擎里 13 条单独的，随机走法多了“更换密钥”一步，每一步都查没有发给不该发的人，最后该知道的都知道；整个 App 三条（`core/usir-core/src/online/tests/replacing.rs`），真的 Synapse 上对方的手机收得到（`core/usir-core/tests/devserver/replacing.rs`）。
+  - 发的一头在 WP5 的私聊引擎里（`usir-dm` 的 `engine/rotation.rs`，WP4 写，WP5 评审）：谈着的私聊的对方和用户请求过的人各发一次；拉黑的、还没有回答的不发。没有网、对方没有手机、App 关掉了，以后都接着发；对方有了别的手机，或者自己又换了一次密钥，马上再发，不等下一次重试（最长一小时）。
+  - 测试：替身和真实实现共用的五条，收的一头另有单独的和随机的；引擎里 15 条单独的，随机走法多了“更换密钥”一步，每一步都查没有发给不该发的人，最后该知道的都知道；整个 App 三条（`core/usir-core/src/online/tests/replacing.rs`），真的 Synapse 上对方的手机收得到（`core/usir-core/tests/devserver/replacing.rs`）。
   - 威胁模型 `wp4-identity.md` 加 T43，`wp5-dm.md` 的 T12 写了发给谁。
 - C7 的备份文件 `usir-backup-v1`（`contracts/formats/backup.md`）写到字节，附参考实现、测试向量和 Rust 实现，照审核线程的两次评审（草稿的重要 2 条、一般 5 条、建议 12 条，第二版的 2 处）改过：
   - 格式：文件头 71 字节，密码规范化之后用 Argon2id 和 HKDF 派生，正文分块加密；解密之后是一个普通的 tar，别人照说明写得出读取工具。一处内容坏了只丢那一处：消息的内容由发它的人定，原来一条嵌套太深的消息就能让整份备份打不开。
