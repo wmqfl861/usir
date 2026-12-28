@@ -605,7 +605,8 @@ class _Below extends StatelessWidget {
   }
 }
 
-/// Why an own message has not arrived, and what the user can do about it.
+/// Why an own message has not arrived or is still there, and what the user can
+/// do about it.
 class _Next extends StatelessWidget {
   const _Next({
     required this.row,
@@ -660,7 +661,10 @@ class _Next extends StatelessWidget {
         if (text != null)
           _Below(
             text: text,
-            tone: sending is SendState_Failed ? Tone.danger : null,
+            tone: switch (sending) {
+              SendState_Failed() || SendState_NotRecalled() => Tone.danger,
+              _ => null,
+            },
           ),
         if (buttons.isNotEmpty) Wrap(children: buttons),
         if (host.onNudge case final onNudge? when row.lastToWait)

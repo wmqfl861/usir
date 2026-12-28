@@ -7,6 +7,7 @@
 mod files;
 mod places;
 mod random;
+mod recalls;
 mod writing;
 
 use std::future::pending;
@@ -15,10 +16,12 @@ use std::task::Poll;
 use futures::future::{Either, select};
 use futures::poll;
 use usir_testkit::matrix::MESSAGE_IDS_KEPT;
+use usir_types::archive::{ArchiveChange, TimelineNote};
 use usir_types::crypto::RecoverySecret;
 use usir_types::error::codes::{M_FORBIDDEN, M_UNKNOWN, M_UNKNOWN_TOKEN};
 use usir_types::matrix::TimelineGap;
 
+use super::super::queue::{Back, Out};
 use super::super::stamp::NUMBER;
 use super::*;
 
@@ -63,6 +66,14 @@ impl Phone {
         self.channels.send(&self.room, text(body)).await.unwrap()
     }
 
+    async fn takes_back(&self, id: &MessageId) -> Result<()> {
+        self.channels.recall(&self.room, id).await
+    }
+
+    async fn sends_again(&self, id: &MessageId) -> Result<()> {
+        self.channels.send_again(&self.room, id).await
+    }
+
     /// The engine of the communities has said who gets the keys, before the
     /// first sync.
     async fn has_its_rule(&self) {
@@ -91,7 +102,7 @@ impl Phone {
     /// of the user that the server has not confirmed how far they are.
     async fn shows(&self) -> Vec<String> {
         let messages = self.messages().await;
-        let on_their_way = self.channels.outgoing(&self.room).next().await.unwrap();
+        let mut on_their_way = self.channels.outgoing(&self.room).next().await.unwrap();
         let (mut shown, mut seen) = (Vec::new(), Vec::new());
         for message in &messages {
             let what = in_words(message);
@@ -111,9 +122,17 @@ impl Phone {
                     }),
             );
         }
+        // Those that go do that in their order.
+        for all in [&mut on_their_way, &mut seen] {
+            all.sort_by_key(|one| matches!(one.state, OutgoingState::NotRecalled(_)).then(|| one.id.clone()));
+        }
         assert_eq!(on_their_way, seen, "whoever shows one hears the same");
-        let kept = self.archive.records("channel", "out/").await.unwrap();
-        assert_eq!(kept.len(), seen.len(), "the archive has nothing else on its way");
+        let mut kept = kept::read_all::<Out>(&*self.archive, "out/").await.unwrap();
+        kept.retain(|out| out.taken_back.is_none());
+        let mut refused = kept::read_all::<Back>(&*self.archive, "back/").await.unwrap();
+        refused.retain(|back| back.failed.is_some());
+        let count = kept.len() + refused.len();
+        assert_eq!(count, seen.len(), "the archive has nothing else on its way");
         if let Some(read) = read_up_to(&*self.archive, &self.room).await.unwrap() {
             let unread = messages.iter().filter(|message| message.timestamp > read);
             let unread = unread.filter(|message| counts_as_unread(message, &self.me)).count();
@@ -131,6 +150,7 @@ fn how_far(state: &OutgoingState) -> &str {
         OutgoingState::Waiting => "waiting",
         OutgoingState::Failed(error) => &error.code,
         OutgoingState::FromBackup => "from a backup",
+        OutgoingState::NotRecalled(_) => "not recalled",
     }
 }
 

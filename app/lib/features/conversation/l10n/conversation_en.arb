@@ -76,6 +76,8 @@
   "conversationAsks": "Your call",
   "conversationNotReceived": "Not received",
   "conversationFailed": "Failed",
+  "conversationNotRecalled": "Not recalled",
+  "conversationNotRecalledText": "Not recalled: everybody can still see it. {reason}",
   "conversationWaitsForNetwork": "The server cannot be reached. The message goes by itself once it can.",
   "conversationWaitsByMyChoice": "They cannot be reached now, and this one waits on your phone. It goes by itself once they open the app.",
   "conversationWaitsByPeerChoice": "They cannot be reached now and chose “never through the server”. The message waits on your phone and goes by itself once they open the app.",

@@ -40,7 +40,7 @@ impl Inner {
     /// Whoever writes that has the queue forget it as well.
     pub(super) async fn without(&self, room: &RoomId) -> Result<Vec<Mutation>> {
         // Nobody reads there later what is not in the archive any more.
-        let outs = self.queue.of(&*self.archive, room).await?;
+        let (outs, _) = self.queue.of(&*self.archive, room).await?;
         let id = ConversationId::of_channel(room);
         let mut changes = Vec::new();
         for out in outs.iter().filter(|out| out.tried.is_none()) {

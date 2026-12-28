@@ -555,6 +555,18 @@ abstract class ConversationLocalizations {
   /// **'发送失败'**
   String get conversationFailed;
 
+  /// How far a message is: the user wanted to recall it, and the server refused. Everybody can still see it.
+  ///
+  /// In zh, this message translates to:
+  /// **'没有撤回'**
+  String get conversationNotRecalled;
+
+  /// Below a message, or a group file, that the user wanted to recall. The reason is a whole sentence of its own.
+  ///
+  /// In zh, this message translates to:
+  /// **'没有撤回，大家还看得到。{reason}'**
+  String conversationNotRecalledText(String reason);
+
   /// Below a message that waits.
   ///
   /// In zh, this message translates to:

@@ -9,6 +9,7 @@ use usir_types::{ConversationId, Result, RoomId, RoomKeyId};
 
 use super::Inner;
 use super::kept::Waiting;
+use super::recalls::is_recall;
 use super::work::{Work, is_message};
 
 impl Inner {
@@ -26,6 +27,8 @@ impl Inner {
         let id = ConversationId::of_channel(room);
         let mut work = Work::on(self, room, Some(channel)).await?;
         work.look_around().await?;
+        let (notices, all_waiting): (Vec<_>, Vec<_>) =
+            all_waiting.into_iter().partition(|waiting| waiting.notice.is_some());
         let mut messages = Vec::new();
         for waiting in all_waiting {
             let message = self.archive.message(&id, &waiting.message).await?;
@@ -40,6 +43,11 @@ impl Inner {
             let seen = self.matrix.look_again(&event).await?;
             if seen != event {
                 work.see_again(&message, &seen, &waiting).await?;
+            }
+        }
+        for waiting in &notices {
+            if let Some(notice) = &waiting.notice {
+                work.hear_again(waiting, notice).await?;
             }
         }
         work.finish().await
@@ -87,15 +95,17 @@ impl Work<'_> {
             // One of the user, of which nobody knew whether it had gone.
             self.drop_message(message);
             self.change(waiting.ends()?);
-            self.put_at(own, seen, message.timestamp);
-            return Ok(());
+            return self.put_at(own, seen, message.timestamp);
         }
         let record = Some(seen).filter(|seen| is_message(seen));
         let Some((mut record, waits_for)) = record.and_then(|seen| self.record(seen, message.timestamp)) else {
             // It never was a message.
             self.drop_message(message);
             self.change(waiting.ends()?);
-            return Ok(());
+            return match is_recall(seen) {
+                true => self.hear_of_recall(seen, message.timestamp).await,
+                false => Ok(()),
+            };
         };
         record.id = message.id.clone();
         if message.marks().deleted_by_operator {

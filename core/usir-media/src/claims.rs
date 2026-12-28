@@ -127,9 +127,10 @@ impl Media {
     /// server hears of it from [`Self::run`].
     ///
     /// Only for messages whose event the archive does not have, as in a
-    /// direct chat, where one can go out as several. It does not take long to
-    /// find out about the others. From then on [`Self::upload`] uploads
-    /// everything anew.
+    /// direct chat, where one can go out as several, and for one that its user
+    /// takes back, whose files go from the archive with that. It does not take
+    /// long to find out about the others. From then on [`Self::upload`]
+    /// uploads everything anew.
     ///
     /// # Errors
     ///

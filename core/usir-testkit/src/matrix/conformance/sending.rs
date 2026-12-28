@@ -5,6 +5,8 @@
 //! take none any more.
 
 use usir_types::MessageId;
+use usir_types::error::codes::M_UNKNOWN;
+use usir_types::room_creation::creation_event;
 
 use super::gaps::timeline_of;
 use super::*;
@@ -117,6 +119,49 @@ pub async fn a_device_knows_its_messages_again(harness: &dyn MatrixHarness) {
             assert_eq!(found.sent_as, None, "{}", other.device_id());
         }
     }
+}
+
+/// A message can only relate to an event that the server has, and everybody in
+/// a room has the event that created it. What replaces that one comes as what
+/// it says, and not as a change of it. A device that cannot read it learns
+/// what it replaces.
+pub async fn a_message_can_relate_to_the_creation_of_its_room(harness: &dyn MatrixHarness) {
+    let (alice, bob, room) = shared_encrypted_room(harness).await;
+    let creation = creation_event(&room).expect("the ID of the room is a hash");
+    let unknown = EventId::new("$AIhupsPu-3uczvYLKFPYh3SgCCpqWaBP-fh_oNYG_UM");
+    let replacing = |event: &EventId| {
+        let relation = json!({ "rel_type": "m.replace", "event_id": event });
+        json!({ "v": 1, "m.relates_to": relation })
+    };
+    let event_type = "org.usir.community.recall";
+    let refused = alice.matrix.send_message(&room, event_type, replacing(&unknown)).await;
+    let what = "a relation to nothing";
+    assert_refused(refused, ErrorKind::InvalidInput, M_UNKNOWN, what);
+
+    let sent = alice.matrix.send_message(&room, event_type, replacing(&creation)).await;
+    let sent = sent.expect("a relation to the creation of the room");
+    for device in [&alice, &bob] {
+        let found = sees(harness, device, &sent).await;
+        assert_eq!(
+            (found.event_type.as_str(), &found.content),
+            (event_type, &replacing(&creation))
+        );
+        assert!(
+            matches!(found.encryption, EventEncryption::Decrypted { .. }),
+            "{found:?}"
+        );
+    }
+    let created = bob.matrix.room_creation(&room).await.expect("the creation");
+    assert!(created.is_some());
+
+    let tablet = harness.new_device(&bob).await;
+    first_items_of(harness, &tablet, &room).await;
+    let found = tablet.matrix.event(&room, &sent).await.expect("the event");
+    assert_eq!(found.encryption, EventEncryption::UnableToDecrypt);
+    assert_eq!(
+        (found.event_type.as_str(), &found.content["m.relates_to"]),
+        ("m.room.encrypted", &replacing(&creation)["m.relates_to"])
+    );
 }
 
 /// A room that the account has left takes nothing from it: the same whether

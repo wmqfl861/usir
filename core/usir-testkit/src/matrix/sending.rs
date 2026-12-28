@@ -8,14 +8,15 @@
 use std::time::Duration;
 
 use serde_json::Value;
+use usir_types::error::codes::M_UNKNOWN;
 use usir_types::matrix::{KeyRule, Membership, SentMessage, check_encryptable, codes as matrix_codes};
 use usir_types::{
     DeviceId, ErrorKind, EventId, MatrixGateway, MessageId, Result, RoomId, RoomKeyId, Timestamp, UserId, UsirError,
 };
 
 use super::{
-    FakeMatrix, FakeMatrixClient, Outgoing, Room, Server, key_rule_missing, outside_community, peer_key_changed,
-    room_not_encrypted, secrets,
+    FakeMatrix, FakeMatrixClient, Outgoing, Room, Server, forbidden, key_rule_missing, not_found, outside_community,
+    peer_key_changed, room_not_encrypted, secrets,
 };
 
 /// How long the server remembers the ID of a message; Synapse takes up to five
@@ -31,6 +32,8 @@ pub(super) struct Mishaps {
     answers_get_lost: bool,
     /// See [`FakeMatrix::hold_answers_to_messages`].
     answers_wait: bool,
+    /// See [`FakeMatrix::name_in_answers`].
+    named: Option<EventId>,
 }
 
 impl FakeMatrix {
@@ -47,10 +50,17 @@ impl FakeMatrix {
         self.lock().mishaps.answers_get_lost = lost;
     }
 
-    /// Test control: from now on whoever sends a message waits for the answer
-    /// until this is over. The server has looked at the message by then.
+    /// Test control: from now on whoever sends or deletes a message waits for
+    /// the answer until this is over. The server has looked at it by then.
     pub fn hold_answers_to_messages(&self, held: bool) {
         self.lock().mishaps.answers_wait = held;
+    }
+
+    /// Test control: from now on the server answers that each message is
+    /// `event`, whatever it has made of it, as a dishonest one could. With
+    /// `None` it tells the truth again.
+    pub fn name_in_answers(&self, event: Option<EventId>) {
+        self.lock().mishaps.named = event;
     }
 
     async fn lets_answers_go(&self) {
@@ -101,6 +111,20 @@ impl Server {
             true => Err(UsirError::network("the answer was lost")),
             false => Ok(()),
         }
+    }
+
+    /// Refuses a message that relates to an event which this server does not
+    /// have in the room, as Synapse does.
+    fn has_what_it_relates_to(&self, room: &RoomId, content: &Value) -> Result<()> {
+        let relation = &content["m.relates_to"];
+        let (Some(_), Some(event)) = (relation["rel_type"].as_str(), relation["event_id"].as_str()) else {
+            return Ok(());
+        };
+        if self.room(room)?.positions.contains_key(&EventId::new(event)) {
+            return Ok(());
+        }
+        let text = "it relates to an event that the server does not have";
+        Err(UsirError::new(ErrorKind::InvalidInput, M_UNKNOWN, text))
     }
 }
 
@@ -184,6 +208,7 @@ impl FakeMatrixClient {
             Some(event) => event,
             None => {
                 server.require_good_standing(me)?;
+                server.has_what_it_relates_to(room, &content)?;
                 server.require_joined(room, me)?;
                 // Without an ID of the caller the client makes one up, which
                 // the server gives back all the same.
@@ -200,6 +225,49 @@ impl FakeMatrixClient {
         };
         server.answers_message()?;
         let room_key = server.room(room)?.room_key_of(&event_id);
+        let event_id = server.mishaps.named.clone().unwrap_or(event_id);
         Ok(SentMessage { event_id, room_key })
+    }
+
+    /// Deletes a message ([`MatrixGateway::redact`]).
+    pub(super) async fn delete(&self, room: &RoomId, event: &EventId) -> Result<()> {
+        let answer = self.delete_there(room, event);
+        self.server.lets_answers_go().await;
+        answer
+    }
+
+    fn delete_there(&self, room: &RoomId, event: &EventId) -> Result<()> {
+        let mut server = self.server.lock();
+        let me = self.me(&server)?;
+        server.require_known(room, &me.0, &me.1)?;
+        server.takes_messages()?;
+        server.require_joined(room, &me.0)?;
+        let standing = server.require_good_standing(&me.0);
+        let may_any = server.power_level(room, &me.0) >= server.required_level(room, "redact");
+        let message = match server.room(room)?.positions.get(event) {
+            Some(&position) => &mut server.room_mut(room)?.timeline[position],
+            // Like Synapse, which does not look it up then.
+            None if may_any => return server.answers_message(),
+            None => return Err(not_found("event not found")),
+        };
+        if message.state_key.is_some() {
+            return Err(UsirError::invalid_input("only messages can be deleted"));
+        }
+        if message.sender != me.0 {
+            standing?;
+            if !may_any {
+                return Err(forbidden(format!(
+                    "{} may not delete a message of {}",
+                    me.0, message.sender
+                )));
+            }
+        }
+        if !message.deleted_by.insert(me.clone()) {
+            // The server knows the repetition.
+            return server.answers_message();
+        }
+        let sent_as = (me.1.clone(), MessageId::new(format!("redact-{event}")));
+        server.take_down(room, event, &me.0, Some(sent_as))?;
+        server.answers_message()
     }
 }

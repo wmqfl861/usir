@@ -5,7 +5,10 @@ import '../../core_api/generated/api/error.dart';
 
 /// Whether the user sends [message] from this phone and it has not left yet.
 bool isLeaving(MessageView message) => switch (message.sending) {
-  null || SendState_Sent() || SendState_Delivered() => false,
+  null ||
+  SendState_Sent() ||
+  SendState_Delivered() ||
+  SendState_NotRecalled() => false,
   SendState_Sending() ||
   SendState_Waiting() ||
   SendState_AsksForServer() ||

@@ -133,9 +133,10 @@ abstract class Conversation implements RustOpaqueInterface {
   /// Takes a message of this account back. One that never left this phone
   /// goes away without a trace. Any other shows as
   /// [`MessageContent::Recalled`] from now on, and the other phones and the
-  /// servers are told as soon as they can be reached. The app says that this
-  /// binds only the official app: who has seen or kept the message still
-  /// has it.
+  /// servers are told as soon as they can be reached. The server of a
+  /// channel can refuse that ([`SendState::NotRecalled`]). The app says that
+  /// this binds only the official app: who has seen or kept the message
+  /// still has it.
   Future<void> recall({required String messageId});
 
   /// Keeps what the user has begun to write, on this phone only; `None`
@@ -1084,8 +1085,8 @@ sealed class SendState with _$SendState {
   const factory SendState.asksForServer() = SendState_AsksForServer;
 
   /// It left this phone, all of its file too. In a channel it is on the
-  /// server, and this is the last state; in a private chat the peer's phone
-  /// has not confirmed it yet.
+  /// server, and nothing else comes unless the user takes it back; in a
+  /// private chat the peer's phone has not confirmed it yet.
   const factory SendState.sent() = SendState_Sent;
 
   /// Private chats: the peer's phone has it. Whether the peer has read it
@@ -1107,6 +1108,15 @@ sealed class SendState with _$SendState {
     /// Why.
     required UsirError error,
   }) = SendState_Failed;
+
+  /// Channels: the user took it back, and the server refused to delete it.
+  /// So it stands again, on this phone as with everybody else, and nothing
+  /// more happens by itself. The user can try it again
+  /// ([`MessageAction::Recall`]) if that can help at all.
+  const factory SendState.notRecalled({
+    /// Why.
+    required UsirError error,
+  }) = SendState_NotRecalled;
 }
 
 @freezed

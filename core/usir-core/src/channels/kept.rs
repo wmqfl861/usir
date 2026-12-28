@@ -13,7 +13,8 @@ use usir_types::{
 };
 
 use super::outgoing::Number;
-use super::queue::Out;
+use super::queue::{Back, Out};
+use super::recalls::WAS;
 use super::work::is_message;
 use super::{Start, counts_as_unread, is_copy, read_up_to};
 use crate::content::{names, names_everyone};
@@ -167,11 +168,28 @@ pub(super) fn begun(device: &DeviceId) -> Result<Mutation> {
 
 /// A message that this phone cannot read, or of which it does not know whose
 /// it is, before something more is known about its key.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(super) struct Waiting {
     pub(super) room: RoomId,
     pub(super) key: RoomKeyId,
     pub(super) message: MessageId,
+    /// The event, when it takes a message back instead of being one: nothing
+    /// else in the archive has it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) notice: Option<Held>,
+}
+
+/// An event that takes a message back (`recalls.rs`), as this phone sees it so
+/// far.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(super) struct Held {
+    pub(super) sender: UserId,
+    /// Its type, that of all encrypted events while this phone cannot read it.
+    #[serde(rename = "type")]
+    pub(super) event_type: String,
+    pub(super) content: Value,
+    /// Where it is among the messages.
+    pub(super) place: Timestamp,
 }
 
 impl Waiting {
@@ -207,10 +225,36 @@ impl Waiting {
     }
 }
 
+/// A record of what is still to do with a message, which the archive has for
+/// as long as that is so.
+pub(super) trait ToDo: PartialEq + Serialize {
+    /// What the keys of all of them begin with.
+    const ALL: &'static str;
+
+    /// The room of the channel, and the message.
+    fn of(&self) -> (&RoomId, &MessageId);
+
+    fn key(&self) -> String {
+        let (room, message) = self.of();
+        format!("{}{room}/{message}", Self::ALL)
+    }
+}
+
+/// What makes the records that were `before` in the archive those that are
+/// there `now`.
+pub(super) fn changes<T: ToDo>(before: &[T], now: &[T]) -> Result<Vec<Mutation>> {
+    let is_there = |record: &&T| now.iter().any(|other| other.of() == record.of());
+    let gone = before.iter().filter(|record| !is_there(record));
+    let changed = now.iter().filter(|record| !before.contains(record));
+    let gone = gone.map(|record| write(record.key(), None::<&T>));
+    gone.chain(changed.map(|record| write(record.key(), Some(record))))
+        .collect()
+}
+
 /// What takes the records about the channel `room` out of the archive.
 pub(super) async fn without(archive: &dyn Archive, room: &RoomId) -> Result<Vec<Mutation>> {
     let mut keys = vec![Here::key(room), Number::key(room)];
-    for of_messages in [Waiting::ALL, Out::ALL] {
+    for of_messages in [Waiting::ALL, Out::ALL, Back::ALL, WAS] {
         let records = archive.records(MODULE, &format!("{of_messages}{room}/")).await?;
         keys.extend(records.into_iter().map(|(key, _)| key));
     }
@@ -302,6 +346,7 @@ mod tests {
             room: RoomId::new(ROOM),
             key: RoomKeyId::new(key),
             message: MessageId::new(message),
+            notice: None,
         };
         let one = waiting("a/b", "$one");
         let begins = one.begins().unwrap();

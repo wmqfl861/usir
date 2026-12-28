@@ -1841,6 +1841,7 @@ class MockCommunity with MockOpaque implements Community {
         SendState_Sent() ||
         SendState_Delivered() ||
         SendState_NotReceived() ||
+        SendState_NotRecalled() ||
         null => true,
       };
 

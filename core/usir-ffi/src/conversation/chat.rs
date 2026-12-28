@@ -295,7 +295,8 @@ fn actions(says: &MessageContent, sending: Option<&SendState>, may_send: bool) -
         return Vec::new();
     }
     let has_left = match sending {
-        None | Some(SendState::Sent | SendState::Delivered | SendState::NotReceived) => true,
+        None
+        | Some(SendState::Sent | SendState::Delivered | SendState::NotReceived | SendState::NotRecalled { .. }) => true,
         Some(SendState::Sending | SendState::Waiting { .. } | SendState::AsksForServer | SendState::Failed { .. }) => {
             false
         }

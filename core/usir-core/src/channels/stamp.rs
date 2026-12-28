@@ -75,6 +75,11 @@ impl<'a> Suspect<'a> {
     }
 }
 
+/// What tells what a message said from everything else, without saying it.
+pub(super) fn digest(said: &Value) -> String {
+    b64::encode(&Sha256::digest(said.to_string()))
+}
+
 /// What the sender wrote, without the marks of this phone.
 pub(super) fn said(message: &MessageRecord) -> Value {
     let mut message = message.clone();
@@ -116,6 +121,21 @@ mod tests {
         ] {
             assert!(other.is_some() && other != first);
         }
+    }
+
+    /// The server gives a message back as it likes to write it.
+    #[test]
+    fn a_digest_does_not_depend_on_the_order() {
+        let digest = |json: &str| digest(&serde_json::from_str(json).unwrap());
+        let one = digest(r#"{ "msgtype": "m.text", "body": "hi", "more": { "b": [1, 2], "a": null } }"#);
+        assert_eq!(
+            one,
+            digest(r#"{"more":{"a":null,"b":[1,2]},"body":"\u0068i","msgtype":"m.text"}"#)
+        );
+        assert_ne!(
+            one,
+            digest(r#"{"more":{"a":null,"b":[2,1]},"body":"hi","msgtype":"m.text"}"#)
+        );
     }
 
     #[test]

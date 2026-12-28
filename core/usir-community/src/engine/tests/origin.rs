@@ -138,6 +138,7 @@ async fn a_direct_chat_listed_as_a_channel_keeps_its_rule() {
         c.server.force_join(&chat, &spy.id).unwrap();
         bob.settle().await;
         let secret = send_text(&bob, &chat, "只给你看").await;
+        spy.client.sync_once(Duration::ZERO).await.unwrap();
         assert!(!readable(&spy, &chat, &secret).await, "{mode}");
 
         // Nor does the engine set one of its own before WP5 sets it again,

@@ -305,6 +305,14 @@ class ConversationLocalizationsEn extends ConversationLocalizations {
   String get conversationFailed => 'Failed';
 
   @override
+  String get conversationNotRecalled => 'Not recalled';
+
+  @override
+  String conversationNotRecalledText(String reason) {
+    return 'Not recalled: everybody can still see it. $reason';
+  }
+
+  @override
   String get conversationWaitsForNetwork =>
       'The server cannot be reached. The message goes by itself once it can.';
 

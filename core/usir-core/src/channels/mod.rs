@@ -28,6 +28,7 @@ mod notes;
 mod outgoing;
 mod places;
 mod queue;
+mod recalls;
 mod stamp;
 #[cfg(test)]
 pub(crate) mod tests;
@@ -157,7 +158,8 @@ pub enum Start {
     Joined(SinceJoinedReason),
 }
 
-/// How far an own message is that the server has not confirmed yet.
+/// How far an own message is that the server has not confirmed yet, or did not
+/// delete.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Outgoing {
     /// The message.
@@ -180,6 +182,9 @@ pub enum OutgoingState {
     /// It came with a backup in which it had not gone yet: it goes with
     /// [`Channels::send_again`] if the user wants that.
     FromBackup,
+    /// The server has it, and did not delete it when the user took it back
+    /// ([`Channels::recall`]). So it stands as before, for everyone.
+    NotRecalled(UsirError),
 }
 
 impl Channels {
@@ -361,39 +366,48 @@ impl Channels {
     }
 
     /// Takes an own message back: at once on this phone, and on the others
-    /// and the servers as soon as they can be reached. One that never went
-    /// out goes away.
+    /// and the servers as soon as they can be reached, also after a restart of
+    /// the app and while the account is suspended. One that never went out goes
+    /// away, and so does one, once that is known, of which the server had never
+    /// got anything. When the server refuses to delete a message, that stands
+    /// again ([`OutgoingState::NotRecalled`]).
     ///
     /// Fails with `NotFound` when the archive does not have the message.
     pub async fn recall(&self, room: &RoomId, message: &MessageId) -> Result<()> {
         self.inner.recall(room, message).await
     }
 
-    /// Deletes a message of another member for everyone, as the owner or an
-    /// admin. Waits for the server.
+    /// Deletes a message for everyone, as the owner or an admin. Waits for the
+    /// server; the phones of the others hear of it as soon as they can be
+    /// reached. A message of the user is taken back instead
+    /// ([`Self::recall`]).
+    ///
+    /// Fails with `NotFound` when the archive does not have the message, or no
+    /// server does, with `M_USER_SUSPENDED` while the account is suspended, and
+    /// with `Forbidden` when the server does not let the user.
     pub async fn delete(&self, room: &RoomId, message: &MessageId) -> Result<()> {
-        let _ = (room, message);
-        Err(UsirError::unsupported("delete"))
+        self.inner.delete(room, message).await
     }
 
     /// How far the own messages of a channel are that the server has not
-    /// confirmed: all of them first, and again whenever that changes. One that
-    /// is not among them is sent.
+    /// confirmed, or did not delete: all of them first, and again whenever that
+    /// changes. One that is not among them is sent, or taken back.
     pub fn outgoing(&self, room: &RoomId) -> BoxStream<'static, Vec<Outgoing>> {
         self.inner.clone().outgoing(room.clone())
     }
 
     /// How far the own `message` of a channel is, as the archive has it;
-    /// `None` when the server has it. For whoever shows a message, and has
-    /// had the first of [`Self::outgoing`].
+    /// `None` when the server has it, or the user has taken it back. For
+    /// whoever shows a message, and has had the first of [`Self::outgoing`].
     pub fn state_of(&self, room: &RoomId, message: &MessageRecord) -> Option<OutgoingState> {
         self.inner.state_of(room, message)
     }
 
-    /// Sends the messages that wait, for as long as somebody polls this, unless
-    /// the account is suspended. After an attempt that failed, the next one in
-    /// that channel waits for what `pause` gives for what `look` saw when the
-    /// attempt began, for the error, and for how many failed in a row.
+    /// Sends the messages that wait, unless the account is suspended, and
+    /// deletes those that were taken back, for as long as somebody polls this.
+    /// After an attempt that failed, the next one in that channel waits for
+    /// what `pause` gives for what `look` saw when the attempt began, for the
+    /// error, and for how many failed in a row.
     pub(crate) async fn keep_sending<T, F>(&self, look: impl Fn() -> T, pause: impl Fn(T, UsirError, u32) -> F)
     where
         F: Future<Output = ()>,

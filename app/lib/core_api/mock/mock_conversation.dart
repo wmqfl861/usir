@@ -374,6 +374,7 @@ class MockConversation with MockOpaque implements Conversation {
         case SendState_Sent() ||
             SendState_Delivered() ||
             SendState_NotReceived() ||
+            SendState_NotRecalled() ||
             null:
           _blank(index, RecalledBy.sender);
       }
@@ -449,7 +450,10 @@ class MockConversation with MockOpaque implements Conversation {
         _attachment(messageId).state is AttachmentState_Local ||
         // The user sends it, and it has not left yet.
         switch (message(messageId)!.sending) {
-          null || SendState_Sent() || SendState_Delivered() => false,
+          null ||
+          SendState_Sent() ||
+          SendState_Delivered() ||
+          SendState_NotRecalled() => false,
           _ => true,
         };
     if (!isHere) throw MockErrors.notFound;
@@ -1090,8 +1094,14 @@ List<MessageAction> mockActions(SendState sending) => switch (sending) {
     MessageAction.recall,
   ],
   SendState_Waiting() => const [MessageAction.recall],
-  SendState_Sent() || SendState_Delivered() || SendState_NotReceived() =>
-    const [MessageAction.quote, MessageAction.forward, MessageAction.recall],
+  SendState_Sent() ||
+  SendState_Delivered() ||
+  SendState_NotReceived() ||
+  SendState_NotRecalled() => const [
+    MessageAction.quote,
+    MessageAction.forward,
+    MessageAction.recall,
+  ],
 };
 
 /// What an answer to [message] shows of it; `null` for one that nobody
