@@ -515,6 +515,12 @@ jobs:
         if: ${{ !cancelled() && steps.emulator.outcome == 'success' }}
         timeout-minutes: 30
         run: tests/e2e/wp8/android_app.sh emulator-5554 "$RUNNER_TEMP/two-people.log"
+      # As at the end of integration.yml, where the app runs without a phone.
+      - name: what the app never tells a server
+        if: ${{ !cancelled() && steps.emulator.outcome == 'success' }}
+        run: |
+          docker compose -f server/deploy/dev/compose.yaml logs --no-color hs1 hs2 |
+            python3 tools/ci/app_requests.py
       - name: test logs
         if: always()
         run: tools/ci/device-test-log.sh "${{ job.status }}" "$RUNNER_TEMP/app.log" "$RUNNER_TEMP/two-people.log"

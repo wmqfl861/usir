@@ -8,6 +8,7 @@
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:usir_app/core_api/generated/api/chats.dart';
 import 'package:usir_app/features/conversation/message_text.dart';
 
 import '../support/core_harness.dart';
@@ -17,6 +18,34 @@ Future<void> writeMessage(WidgetTester tester, String text) async {
   await typeWhenFound(tester, find.byType(TextField), text);
   await _tap(tester, 'input.send');
   await findMessage(tester, text);
+}
+
+/// Writes one of [texts] after the other until one takes [path], and gives
+/// that one. A message waits only a few seconds for two phones that have just
+/// begun to connect, and goes through the server then; one of the next finds
+/// them connected.
+Future<String> writeMessageBy(
+  WidgetTester tester, {
+  required MessagePath path,
+  required List<String> texts,
+}) async {
+  for (final text in texts) {
+    await writeMessage(tester, text);
+    Finder took(bool Function(String key) which) => find.descendant(
+      of: _bubble(text),
+      matching: find.byWidgetPredicate(
+        (widget) => switch (widget.key) {
+          ValueKey<String>(:final value) => which(value),
+          _ => false,
+        },
+      ),
+    );
+    await pumpUntilFound(tester, took((key) => key.startsWith('path.')));
+    if (took((key) => key == 'path.${path.name}').evaluate().isNotEmpty) {
+      return text;
+    }
+  }
+  fail('none of the messages took the path ${path.name}');
 }
 
 /// Finds the message that says [text].

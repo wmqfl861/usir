@@ -47,8 +47,9 @@ class _TwoPeople {
   final ada = _Person('@ada:usir.test', peer: '小本');
   final ben = _Person('@ben:other.test', peer: '小艾');
 
-  /// The way it takes.
+  /// The way it takes, and the one that all after it take.
   var path = MessagePath.direct;
+  MessagePath? then;
 
   void _connect(
     MockConversation from,
@@ -71,6 +72,7 @@ class _TwoPeople {
       ),
     );
     from.setSending(messageId, const SendState.delivered(), path: path);
+    path = then ?? path;
   };
 }
 
@@ -139,12 +141,15 @@ void main() {
     const question = '周六去爬山吗？';
     const answer = '去，几点出发？';
     const mistake = '这条写错了';
-    const relayed = '八点，在南门见';
+    const relayed = ['八点，在南门见', '穿好走路的鞋'];
     final people = _TwoPeople();
     final _TwoPeople(:ada, :ben) = people;
     await _show(tester, ada.app);
     await enterChat(tester);
-    await writeMessage(tester, question);
+    expect(
+      await writeMessageBy(tester, path: MessagePath.direct, texts: [question]),
+      question,
+    );
     await findMarks(tester, question, ['直连', '已送达']);
 
     await _show(tester, ben.app);
@@ -161,9 +166,17 @@ void main() {
     await findAnswer(tester, to: question, text: answer);
     await findTakenBack(tester, line: '对方撤回了一条消息');
 
+    // The first one does not wait until they are connected.
     await hideAddress(tester);
-    people.path = MessagePath.relayed;
-    await writeMessage(tester, relayed);
-    await findMarks(tester, relayed, ['经中继', '已送达']);
+    people.path = MessagePath.server;
+    people.then = MessagePath.relayed;
+    final found = await writeMessageBy(
+      tester,
+      path: MessagePath.relayed,
+      texts: relayed,
+    );
+    expect(found, relayed.last);
+    await findMarks(tester, relayed.first, ['经服务器', '已送达']);
+    await findMarks(tester, relayed.last, ['经中继', '已送达']);
   });
 }
