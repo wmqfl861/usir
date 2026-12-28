@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import '../../generated/usir_constants.g.dart';
 import '../generated/api/app.dart';
 import '../generated/api/auth.dart';
 import '../generated/api/security.dart';
@@ -59,7 +60,7 @@ List<AccountDevice> demoDevices() => [
 /// runs: it asks new accounts for an invite code, `demo`, and has no relay.
 List<MockServer> demoServers() => [
   MockServer(
-    name: 'usir.example',
+    name: UsirConstants.officialServerName,
     accounts: {
       demoIdentity: MockAccount(
         DemoPerson.me.id,

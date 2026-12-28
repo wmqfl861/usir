@@ -4,7 +4,7 @@
 // development environment's values, and the values that stop a build.
 
 import { describe, expect, it } from "vitest";
-import { OFFICIAL_SERVER_NAME } from "../../shared/constants.ts";
+import { APP_ID, OFFICIAL_SERVER_NAME } from "../../shared/constants.ts";
 import {
   AUTHORIZE,
   androidFromEnv,
@@ -57,7 +57,7 @@ describe("the configuration of a build", () => {
       appStore: "https://apps.apple.com/app/id6451234567",
     });
     expect(configFromEnv({ USIR_SITE_GOOGLE_PLAY: "yes" }).downloads).toEqual({
-      googlePlay: "https://play.google.com/store/apps/details?id=org.usir.app",
+      googlePlay: `https://play.google.com/store/apps/details?id=${APP_ID}`,
     });
   });
 

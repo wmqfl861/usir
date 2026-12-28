@@ -80,8 +80,9 @@
 项目方定名字，集成值守改。
 
 - 在 `contracts/constants.yaml` 里填上 `official_server_name`、`website_domain` 和 `push_gateway_url`，确认 `app_id` 和 `namespace`，去掉这五项的 `placeholder`，运行 `tools/gen.sh`。
-- 有几处测试和样例写着占位的域名，同一个 PR 里改：App 的几条测试，每晚在安卓模拟器上跑的 `tests/e2e/wp9/android_system.sh`，还有 `contracts/events/push/pusher-data.schema.json` 的样例。改完常量，CI 会指出来。官网和服务器的测试不用改。
-- 定下来的 `app_id` 不是 `org.usir.app` 时，还有六个脚本写着它：`tests/e2e/wp9/` 里的 `emulator.sh`、`android_backup.sh`、`ios_system.sh`、`ios_notice.sh` 和 `store_pictures.sh`；`app/android/check_release.sh` 的权限表里有一条以它开头，以 `DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION` 结尾。PR 的检查不跑它们，合并前手动跑一次 mobile-build，连安装包（`packages`）一起。
+- App 的页面样图上印着服务器的名字，重新生成（只在 Linux 上，命令见[字体的说明](../app/test/fonts/README.md)第 3 步），把变了的逐张看一遍。用编的名字试过，变 46 张，应当只有名字、跟着换行的文字、二维码和头像的颜色不一样（颜色由账号 ID 算出来）。正式的名字比 `usir.example` 长得多时，看看有没有挤坏的地方。
+- 每晚在安卓模拟器上跑的 `tests/e2e/wp9/android_system.sh` 和 `app/integration_test/system_test.dart`，还有 `contracts/events/push/pusher-data.schema.json` 的样例，写着占位的域名，同一个 PR 里改。别的测试都从常量取名字，不用改。
+- 定下来的 `app_id` 不是 `org.usir.app` 时，`server/deploy/install.sh` 里也写着它（默认值和帮助），`server/deploy/README.md` 里是 `--push-app-id` 那一行，漏了 CI 会指出来；本文别的几步里也写着。还有 `tests/e2e/wp9/` 里的 `emulator.sh`、`android_backup.sh`、`ios_system.sh`、`ios_notice.sh` 和 `store_pictures.sh`，`app/android/check_release.sh` 的权限表里以 `DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION` 结尾的一条。类的名字不跟着变，所以脚本里打开 App 的 `$package/.MainActivity` 要写成 `$package/org.usir.app.MainActivity`。PR 的检查不跑这些脚本，合并前手动跑一次 mobile-build，连安装包（`packages`）一起。
 
 做完的样子：`python3 tools/gen_constants.py --release` 列出来的只剩第 6 步才有的几项。
 

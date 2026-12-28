@@ -2,28 +2,33 @@
 
 import 'package:clock/clock.dart';
 
+import '../../generated/usir_constants.g.dart';
+
 /// The people of the demo data, all of them invented. Their account IDs have
-/// the shape of real ones (contracts/formats/account-id.md) on servers that
-/// cannot exist (RFC 2606).
+/// the shape of real ones (contracts/formats/account-id.md) on the official
+/// server and on one that cannot exist (RFC 2606).
 enum DemoPerson {
   /// The account that is signed in.
-  me('@uujzdegxdncf32epf:usir.example', '林小满'),
-  yuan('@u3dhodzdocis2jhtl:usir.example', '周予安'),
+  me('@uujzdegxdncf32epf:${UsirConstants.officialServerName}', '林小满'),
+  yuan('@u3dhodzdocis2jhtl:${UsirConstants.officialServerName}', '周予安'),
   ada('@ugmxgedn73u55xtpl:community.example', 'Ada Ellis'),
-  jiaming('@upft7v4seh2kvj72c:usir.example', '陈家明'),
-  shuqing('@ueuvw75efr6edt4sy:usir.example', '沈书晴'),
-  gu('@uwb5wkh7dnsipzz7f:usir.example', '老顾'),
-  hemiao('@uk4zri3r2wyojfljo:usir.example', '何苗'),
+  jiaming('@upft7v4seh2kvj72c:${UsirConstants.officialServerName}', '陈家明'),
+  shuqing('@ueuvw75efr6edt4sy:${UsirConstants.officialServerName}', '沈书晴'),
+  gu('@uwb5wkh7dnsipzz7f:${UsirConstants.officialServerName}', '老顾'),
+  hemiao('@uk4zri3r2wyojfljo:${UsirConstants.officialServerName}', '何苗'),
   tomas('@uoa7lqsaj2xuid5zz:community.example', 'Tomás Rey'),
-  zhiyuan('@uzzg6zdmen4khvdga:usir.example', '许知远'),
+  zhiyuan('@uzzg6zdmen4khvdga:${UsirConstants.officialServerName}', '许知远'),
   mika('@u66tfjgvq6kbnxjbt:community.example', 'Mika'),
-  songci('@ufqxkwovompzom7wb:usir.example', '宋词'),
-  yelan('@ubr6qmw4wxfogo6mv:usir.example', '叶兰'),
+  songci('@ufqxkwovompzom7wb:${UsirConstants.officialServerName}', '宋词'),
+  yelan('@ubr6qmw4wxfogo6mv:${UsirConstants.officialServerName}', '叶兰'),
   noor('@ui3mnbqnspuq2idw5:community.example', 'Noor'),
-  xiaotang('@udpmrcg4be4umr46p:usir.example', '小唐'),
+  xiaotang('@udpmrcg4be4umr46p:${UsirConstants.officialServerName}', '小唐'),
 
   /// Two with a key identity.
-  fangxiao('@kqm4i2hz4uep3enthjxjqi5ogz7kok3zv:usir.example', '方晓'),
+  fangxiao(
+    '@kqm4i2hz4uep3enthjxjqi5ogz7kok3zv:${UsirConstants.officialServerName}',
+    '方晓',
+  ),
   qiao('@krdl3erbfqfoeqh5av2ricphkqdlmttns:community.example', '乔'),
 
   /// One without a name.

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import '../../generated/usir_constants.g.dart';
 import '../generated/api/community.dart';
 import '../generated/api/directory.dart';
 import '../mock/mock_directory.dart';
@@ -115,7 +116,9 @@ List<DirectoryCard> demoCards() => [
       category: category,
       tags: tags,
       joinMode: index.isEven ? JoinMode.open : JoinMode.approval,
-      server: index % 3 == 0 ? 'community.example' : 'usir.example',
+      server: index % 3 == 0
+          ? 'community.example'
+          : UsirConstants.officialServerName,
       members: 4200 ~/ (index + 1),
     ),
 ];
@@ -127,7 +130,7 @@ DirectoryCard _card(
   required String category,
   required List<String> tags,
   JoinMode joinMode = JoinMode.open,
-  String server = 'usir.example',
+  String server = UsirConstants.officialServerName,
   required int members,
 }) => DirectoryCard(
   communityId: id,
