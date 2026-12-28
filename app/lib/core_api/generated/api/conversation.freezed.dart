@@ -2667,8 +2667,10 @@ class NewContent_Image extends NewContent {
 /// read any other kind, nor take out where the picture was taken, so
 /// the app turns such a one, HEIC for example, into a JPEG first.
  final  String path;
-/// Send the original instead of a smaller version. Where the picture
-/// was taken and with what is taken out either way.
+/// Send the original instead of a smaller version. One that moves and
+/// one that would hardly get smaller stay as they are without this,
+/// too. Where the picture was taken and with what is taken out either
+/// way.
  final  bool original;
 /// The name that the other side sees, as in [`NewContent::File`]:
 /// for a picture that people look for by its name, such as one among

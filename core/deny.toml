@@ -59,6 +59,10 @@ exceptions = [
     # own code (MIT). All of them are permissive; only this crate may use
     # blessing and WTFPL.
     { crate = "sqlcipher-src", allow = ["MIT", "BSD-3-Clause", "blessing", "WTFPL"] },
+    # A part of it comes from libjpeg. The licence of the Independent JPEG Group
+    # is permissive: whoever has the app has to be told of them, which the
+    # licences page does (app/licenses/notices.py).
+    { crate = "jpeg-encoder", allow = ["IJG"] },
 ]
 
 [licenses.private]

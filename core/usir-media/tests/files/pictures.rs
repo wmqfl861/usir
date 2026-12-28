@@ -4,7 +4,7 @@
 //! pixels; those named `moves` have three frames.
 
 use usir_media::content::MAX_IMAGE_PIXELS;
-use usir_media::picture::{Kind, Picture, SMALL_SIDE};
+use usir_media::picture::{Kind, Most, Picture};
 
 const PLAIN_JPEG: &[u8] = include_bytes!("pictures/plain.jpg");
 const GREY_PNG: &[u8] = include_bytes!("pictures/grey.png");
@@ -157,7 +157,7 @@ fn a_file_that_does_not_say_its_size_has_none() {
 
 /// The beginning of a JPEG, what comes between that and its first scan, piece
 /// by piece, and the rest.
-fn segments(file: &[u8]) -> Vec<Vec<u8>> {
+pub fn segments(file: &[u8]) -> Vec<Vec<u8>> {
     let mut segments = vec![file[..2].to_vec()];
     let mut at = 2;
     while file[at + 1] != 0xda {
@@ -215,6 +215,37 @@ fn a_jpeg_has_one_size_before_its_first_scan() {
 }
 
 #[test]
+fn a_long_picture_stays_as_wide_as_it_can() {
+    let most = Most {
+        long: 1600,
+        short: 1080,
+        side: 16_000,
+    };
+    for (old, new) in [
+        ((1600, 1600), (1600, 1600)),
+        ((1, 1), (1, 1)),
+        // By the long side, and by the short one.
+        ((4000, 3000), (1600, 1200)),
+        ((4000, 2000), (2160, 1080)),
+        ((12_000, 1080), (12_000, 1080)),
+        ((3200, 1440), (2400, 1080)),
+        // Not even so.
+        ((20_000, 1000), (16_000, 800)),
+        ((u32::MAX, 1), (16_000, 1)),
+        ((u32::MAX, u32::MAX), (1600, 1600)),
+        // To the nearest pixel.
+        ((1601, 1500), (1600, 1499)),
+        ((1601, 1601), (1600, 1600)),
+        ((3203, 2001), (1729, 1080)),
+    ] {
+        assert_eq!(most.fit(old), new);
+        assert_eq!(most.fit((old.1, old.0)), (new.1, new.0));
+        assert_eq!(most.holds(old), old == new);
+        assert!(most.holds(new));
+    }
+}
+
+#[test]
 fn the_app_shows_only_so_much() {
     let picture = |kind, width, height| Picture { kind, width, height };
     let wide = u32::try_from(MAX_IMAGE_PIXELS / 10_000).unwrap();
@@ -223,9 +254,16 @@ fn the_app_shows_only_so_much() {
     assert!(!picture(Kind::Jpeg, u32::MAX, u32::MAX).is_bearable());
 
     for kind in [Kind::Jpeg, Kind::Png, Kind::WebP] {
-        assert!(picture(kind, SMALL_SIDE, SMALL_SIDE).is_small());
-        assert!(!picture(kind, SMALL_SIDE + 1, 1).is_small());
-        assert!(!picture(kind, 1, SMALL_SIDE + 1).is_small());
+        for (long, short, is_small) in [
+            (800, 800, true),
+            (801, 288, true),
+            (801, 289, false),
+            (4096, 288, true),
+            (4097, 1, false),
+        ] {
+            assert_eq!(picture(kind, long, short).is_small(), is_small);
+            assert_eq!(picture(kind, short, long).is_small(), is_small);
+        }
     }
     // One in a list does not move.
     assert!(!picture(Kind::Gif, 1, 1).is_small());

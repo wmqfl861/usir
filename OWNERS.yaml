@@ -786,6 +786,8 @@ paths:
     owner: wp5
   - pattern: docs/threat-models/wp6-*
     owner: wp6
+  - pattern: docs/threat-models/wp8-*
+    owner: wp8
   - pattern: docs/threat-models/wp9-*
     owner: wp9
   - pattern: docs/threat-models/wp10-*
