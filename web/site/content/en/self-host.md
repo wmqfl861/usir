@@ -95,6 +95,8 @@ Only the first installation needs this. When you upgrade later, the release that
 | `--operator-email EMAIL` | The server writes to this address when a security update is missing, when there are new reports, and when the disk is filling up, a backup is overdue or a certificate was not renewed, see [Hearing of new versions](#updates), [Hearing of new reports](#report-emails) and [Disk, backups and certificates](#condition). At the end of the installation it gets one email to try it. It needs a mail server |
 | `--backup-daily HH:MM` | Make a backup every day at this time, in the server's time zone; none by default, see [Backups](#backup) |
 | `--backup-keep N` | How many of the daily backups to keep, 7 by default |
+| `--backup-copy-url URL` | Store each backup in the cloud as well; give it together with `--backup-copy-key-id` and `--backup-copy-secret-file`. Not by default, see [Storing them in the cloud](#backup-copies) |
+| `--backup-copy-keep N` | How many to keep there, by default as many as with `--backup-keep` |
 | `--update-check no` | Do not look for new versions; `yes` by default |
 | `--directory-url URL` | The community directory. Only with it can people search for communities in the app and list their own, see [Not there yet](#not-yet). The console's page Communities says whether the directory took the listed ones |
 | `--google-client-ids app` | People can sign up with a Google account; you need not register anything with Google. The server has to reach Google, which it usually cannot from mainland China |
@@ -268,6 +270,7 @@ When the disk is full, the database stops and nobody can use the server any more
 
 - The disk is filling up: less than 15% of it is left, and less than 20 GB. Once the old backups are copied to another machine, you can delete them. If files and messages take up the space, get a larger disk, or lower the storage limits and shorten how long things are kept in the console. With less than 2 GB left, your people can no longer open pictures and files from other servers that yours has not fetched yet.
 - `/opt/usir/bin/backup` has not made a backup for 3 days, or never since the installation. For how to make one every day, see [Backups](#backup).
+- Backups are being made, but for 3 days none has got to the [cloud storage](#backup-copies). Only if you have set one up.
 - A certificate was not renewed when it should have been. Usually it renews itself. Run the [self-check](#selfcheck); it says why not. Often the A record of the domain has changed, or the firewall does not let TCP 80 and 443 through. When you have fixed it, run `docker compose restart ingress` in `/opt/usir` to try again at once; otherwise it can take up to six hours.
 
 If you back up in another way, such as with snapshots of your provider, the first command stops the reminders about backups. The second stops all of these emails:
@@ -405,7 +408,7 @@ sudo /opt/usir/bin/backup
 sudo /opt/usir/bin/backup --to /mnt/backup --keep 7
 ```
 
-The server keeps running. Each run makes one encrypted file with everything needed to restore the server: the database, uploaded files, settings, certificates, and all keys except the one described below. Without options it goes to `/opt/usir/backups`; `--to` names another directory, and `--keep 7` keeps only the newest 7. A backup that stays on this machine is lost with it, so copy it to another one.
+The server keeps running. Each run makes one encrypted file with everything needed to restore the server: the database, uploaded files, settings, certificates, and all keys except the one described below. Without options it goes to `/opt/usir/backups`; `--to` names another directory, and `--keep 7` keeps only the newest 7. A backup that stays on this machine is lost with it, so copy it to another one, or [store it in the cloud](#backup-copies).
 
 **Right after installing, store a copy of the backup key somewhere else**, in a password manager for example. It is `/opt/usir/secrets/backup_key`; it is not in the backups, and nobody can open them without it. Anyone who has both a backup and this key can read everything on the server, so keep the two apart.
 
@@ -417,6 +420,37 @@ sudo usir-admin upgrade --backup-daily 03:30
 
 The time is in the server's time zone, which `timedatectl` shows. On many cloud servers it is UTC.
 
+### Storing them in the cloud {#backup-copies}
+
+The server can store each backup in `/opt/usir/backups` in the cloud as well, where it is still there when the server is lost. Any provider will do that speaks S3, the protocol that Amazon started and most others have. Create a private bucket there, and a key for that bucket alone that may list, write and delete. Better not at the company that you rent the server from.
+
+Each provider writes the address of a bucket its own way. Put the bucket's name for `BUCKET`, the region that it is in for `REGION`, and the ID of your account for `ACCOUNT`:
+
+| Provider | The bucket's address |
+| --- | --- |
+| Amazon S3 | `https://BUCKET.s3.REGION.amazonaws.com` |
+| Cloudflare R2 | `https://ACCOUNT.r2.cloudflarestorage.com/BUCKET` |
+| Backblaze B2 | `https://BUCKET.s3.REGION.backblazeb2.com` |
+| Hetzner | `https://BUCKET.REGION.your-objectstorage.com` |
+| Alibaba Cloud OSS | `https://BUCKET.s3.oss-REGION.aliyuncs.com`; with `-internal` after the region if your server is there too, in the same region. For buckets in mainland China, accounts opened since 20 March 2025 can use only that, or a domain of their own that points at the bucket |
+| Tencent Cloud COS | `https://BUCKET.cos.REGION.myqcloud.com`; the bucket's name includes the digits at its end |
+
+Save the key itself (the secret access key) in a file on the server, then run:
+
+```sh
+sudo usir-admin upgrade --backup-copy-url https://my-backups.s3.eu-central-1.amazonaws.com \
+  --backup-copy-key-id <key ID> --backup-copy-secret-file <file with the key>
+```
+
+The self-check tries it at once. If it does not work, it says why; when you have fixed it, try again with `sudo /opt/usir/bin/backup --copy-check`. There, too, only the newest 7 are kept. The provider cannot open the backups. It sees their names, sizes and times, and the address of your server. The backup key is not stored there, so you still have to keep a copy of it somewhere else.
+
+Whoever gets into your server also has this key. So that they cannot delete the backups there, turn on one of these two at the provider:
+
+- Versioning, with a key that may not delete old versions or change the bucket's settings. Cloudflare R2 has no versioning, and at Hetzner a key can delete old versions, too, unless you restrict it: use the other one there.
+- A lock of 14 days. Where there are two kinds, take “compliance”: whoever has the permission can lift “governance” early. At Hetzner, turn it on when you create the bucket.
+
+If the bucket keeps old versions, also add a rule that deletes them after 14 days. Without it, the backups that were deleted stay, and you keep paying for them. That is so with versioning, with the lock at Amazon and Hetzner, and in every bucket at Backblaze B2.
+
 ### Restoring from a backup {#restore}
 
 When the server is broken, when you move to another machine, or to go back to a backup: point the domain at the new machine, download the installer as described under [Installing](#install), and run:
@@ -424,6 +458,8 @@ When the server is broken, when you move to another machine, or to go back to a 
 ```sh
 sudo bash install.sh --restore <backup file> --backup-key <backup key>
 ```
+
+If the backup is in the cloud, first download it from the provider's website. If it is too large for that, create a temporary download link there and run `curl -fo <backup file> '<link>'` on the new machine.
 
 The server name and the settings come from the backup, and the server name cannot be changed. The installer restores only into an empty installation directory: on the same machine, first run `docker compose down` in `/opt/usir`, then rename that directory.
 
@@ -433,7 +469,7 @@ Afterwards, look at the console's page Overview. For the communities that were b
 
 Whatever else you did in the console after the backup has to be done again too: accounts that you suspended can write again, servers that you blocked can connect again, files that you quarantined or deleted can be opened again, and messages that you deleted can be read again.
 
-The daily backup moves with the server: on another machine there is nothing to set up again.
+The daily backup moves with the server, and so does storing it in the cloud: on another machine there is nothing to set up again. If the old server is still in use and you only want to try a restore somewhere else, add `--backup-daily "" --backup-copy-url ""` to the command. Otherwise both store their backups in the same bucket, and each deletes those of the other as old ones.
 
 ### The database or a backup got into other hands {#leak}
 
@@ -441,7 +477,7 @@ If it is only a backup and not its key, there is nothing to do: nobody can open 
 
 1. Make every device sign in again: run `sudo /opt/usir/bin/logout-all`. It says how many devices there are and goes on only after you type the server name. The database holds the access token of every device, and whoever has one can act as that device: change the profile, send messages that are not encrypted, manage communities. Everyone signs in once more the usual way. As on a new phone, the old encrypted messages on the server can be read only after verifying with the recovery key, the recovery password or the identity backup. Whoever no longer receives the codes cannot sign in, and that account is lost. Ask everyone not to uninstall the app, because their messages are still on the phone. The console needs a new sign-in link, too.
 2. Revoke the invite codes that still work, because the database holds them in the clear: `usir-admin invite list` lists them all and `usir-admin invite revoke <code>` revokes one. Then send new ones to the people you want to invite.
-3. Replace the server's keys: run `sudo usir-admin upgrade --new-secrets`, which also installs a newer version if there is one. From then on only the new key opens new backups, so store a copy of it elsewhere at once. The password of the mail server comes from someone else: have it revoked there, then give the same command the new one with `--smtp-password-file`.
+3. Replace the server's keys: run `sudo usir-admin upgrade --new-secrets`, which also installs a newer version if there is one. From then on only the new key opens new backups, so store a copy of it elsewhere at once. The password of the mail server and the key of the cloud storage come from someone else: have them revoked there, then give the same command the new ones with `--smtp-password-file`, `--backup-copy-key-id` and `--backup-copy-secret-file`.
 4. Make a new backup and delete the old ones you do not need. If you ever have to restore an old one, add `--logout-all` to the command, and `--new-secrets` as well if you replaced the keys.
 5. Tell your users what may have been seen: which accounts there are, their profiles, who is in which community, who has a direct chat with whom and when they wrote, the messages in communities that anyone can join, and the answers in requests to join (gone a day after a request is settled). What was written in direct chats, and in communities that need approval or an invitation, cannot be read, except where a recovery password is too simple: the key backup it locks is in the database too, and passwords can be tried one by one. If the server's keys are gone as well, phone numbers and email addresses that are easy to guess can be found by trying, and login passphrases can be tried slowly, so everyone who has a passphrase should change it, and change it wherever else they use it. In many places the law also requires telling the authorities soon; follow the rules where you are.
 

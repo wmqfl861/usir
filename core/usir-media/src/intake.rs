@@ -14,10 +14,10 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tokio::task::spawn_blocking;
 use usir_types::archive::{FileOwner, FileRole, FileWriter, Mutation};
+use usir_types::content::SHA256;
 use usir_types::{ConversationId, ErrorKind, FileId, MessageId, Result, UsirError};
 
 use crate::codes::EMPTY;
-use crate::content::SHA256;
 use crate::image::Image;
 use crate::media::Media;
 use crate::names::{media_type, of_picture};

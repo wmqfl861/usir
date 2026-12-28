@@ -12,6 +12,7 @@ use serde_json::json;
 use tempfile::TempDir;
 use usir_security::backup::body::LineKind;
 use usir_security::backup::codes;
+use usir_security::backup::import::Imported;
 use usir_security::mnemonic::{self, Language};
 use usir_security::seed::IdentitySeed;
 use usir_security::stored_key::StoredKey;
@@ -375,14 +376,34 @@ async fn the_pictures_come_last() {
         assert!(total >= progress.done && is_about_right, "{progress:?}: {size}");
     }
 
-    // Who reads it has the messages, and not the pictures yet.
+    // Who reads it has the messages in an archive, and the pictures from the
+    // file.
     let file = open(&path).await.unwrap();
     file.check(|_| Ok(())).await.unwrap();
-    let read = file.read(dir.path(), Arc::new(SeededRng::new(2)), |_| Ok(()));
+    let heard = Mutex::new(Vec::new());
+    let step = |progress: Progress| {
+        assert_eq!(progress.total, Some(size));
+        heard.lock().unwrap().push((progress.stage, progress.done));
+        Ok(())
+    };
+    let read = file.read(dir.path(), Arc::new(SeededRng::new(2)), step);
     let read = read.await.unwrap();
-    assert_eq!((read.imported().messages, read.imported().files), (2_000, 0));
-    assert_eq!((read.imported().left_out, read.imported().damaged), (0, false));
+    let imported = Imported {
+        conversations: 1,
+        messages: 2_000,
+        files: 2,
+        ..Imported::default()
+    };
+    assert_eq!(read.imported(), imported);
+    let heard = heard.into_inner().unwrap();
+    assert!(heard.is_sorted_by_key(|(_, done)| *done));
+    assert!(heard.is_sorted_by_key(|(stage, _)| *stage == Stage::Files));
+    assert_eq!(heard.last(), Some(&(Stage::Files, size)));
     assert!(read.archive().message_files(None, 10).await.unwrap().is_empty());
+    let pictures = read.with_files().message_files(None, 10).await.unwrap();
+    let mut sizes: Vec<_> = pictures.iter().filter_map(|file| file.size).collect();
+    sizes.sort_unstable();
+    assert_eq!(sizes, [900, 900, 3 << 20, 5 << 20]);
 }
 
 /// The user hears it before the disk is full, and can leave them out.
@@ -480,21 +501,39 @@ async fn nothing_stays_of_what_was_stopped() {
     drop(left);
     eventually(|| !is_there()).await;
 
-    let path = write(&dir, &key_file(), 3_000);
+    put_file(&*archive, &chat(), "message 7", FileRole::Picture, &vec![7; 3 << 20]).await;
+    write_all(path.clone(), archive, usize::MAX).await.unwrap();
     let file = open(&path).await.unwrap();
     let phone = tempfile::tempdir().unwrap();
     let is_empty = || !phone.path().join("reading").exists() || names_in(&phone.path().join("reading")).is_empty();
-    for steps in 0..3 {
+    let stopped_at = Mutex::new(Vec::new());
+    for steps in 0.. {
         let left = Mutex::new(steps);
-        let step = |_| {
+        let step = |progress: Progress| {
             let mut left = left.lock().unwrap();
-            *left = usize::checked_sub(*left, 1).ok_or_else(|| UsirError::closed("enough"))?;
+            let Some(fewer) = usize::checked_sub(*left, 1) else {
+                stopped_at.lock().unwrap().push(progress.stage);
+                return Err(UsirError::closed("enough"));
+            };
+            *left = fewer;
             Ok(())
         };
-        let stopped = file.read(phone.path(), Arc::new(SeededRng::new(5)), step).await;
-        assert_eq!(stopped.err().unwrap().message, "enough", "{steps}");
+        let read = file.read(phone.path(), Arc::new(SeededRng::new(5)), step).await;
+        let read = read.map(|read| read.imported().files);
         eventually(is_empty).await;
+        match read {
+            Err(stopped) => assert_eq!(stopped.message, "enough", "{steps}"),
+            Ok(files) => {
+                assert_eq!(files, 1);
+                break;
+            }
+        }
     }
+    let stopped_at = stopped_at.into_inner().unwrap();
+    assert!(
+        stopped_at.ends_with(&[Stage::Messages, Stage::Messages, Stage::Files]),
+        "{stopped_at:?}"
+    );
     let rng: Arc<dyn Rng> = Arc::new(SeededRng::new(6));
     let mut left = Box::pin(file.read(phone.path(), rng.clone(), |_| Ok(())));
     while is_empty() {

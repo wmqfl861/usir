@@ -63,6 +63,7 @@ on:
       - .github/workflows/mobile-build.yml
       - tools/ci/install-flutter.sh
       - tools/ci/android-emulator.sh
+      - tools/ci/phone_log.py
       - tools/ci/ios_simulator.py
       - tools/ci/device-test.sh
       - tools/ci/device-test-log.sh
@@ -192,7 +193,7 @@ jobs:
         run: tools/ci/device-test-log.sh "${{ job.status }}" "$RUNNER_TEMP/selfcheck.log" "$RUNNER_TEMP/smoke.log" "$RUNNER_TEMP/measure.log" "$RUNNER_TEMP/system.log" "$RUNNER_TEMP/https.log"
       - name: emulator log
         if: failure() || cancelled()
-        run: tail -n 200 "$RUNNER_TEMP/emulator.log" || true
+        run: tools/ci/android-emulator.sh log
       - uses: actions/upload-artifact@v6
         if: failure() || cancelled()
         with:
@@ -209,8 +210,10 @@ jobs:
       - name: stop the emulator
         if: always()
         run: tools/ci/android-emulator.sh stop
-      - name: release packages
-        if: env.PACKAGES == 'true'
+      # The packages say something of their own, so they are built also when a test above has failed.
+      - id: packages
+        name: release packages
+        if: ${{ !cancelled() && env.PACKAGES == 'true' && steps.gradle.outcome == 'success' }}
         working-directory: app
         run: |
           start=$(date +%s)
@@ -222,7 +225,7 @@ jobs:
           echo "- bundle for Google Play: $(( $(date +%s) - start )) s" >> "$GITHUB_STEP_SUMMARY"
           ls -l build/app/outputs/flutter-apk/
       - name: what the core library needs in the packages
-        if: env.PACKAGES == 'true'
+        if: ${{ !cancelled() && steps.packages.outcome == 'success' }}
         timeout-minutes: 5
         run: |
           app/android/check_release.sh --bundle app/build/app/outputs/bundle/release/app-release.aab \
@@ -230,13 +233,13 @@ jobs:
           mkdir "$RUNNER_TEMP/packages"
           cp app/build/app/outputs/flutter-apk/app-*-release.apk "$RUNNER_TEMP/packages/"
       - uses: actions/upload-artifact@v6
-        if: env.PACKAGES == 'true'
+        if: ${{ !cancelled() && steps.packages.outcome == 'success' }}
         with:
           name: android-packages
           path: app/build/app/outputs/flutter-apk/app-*-release.apk
           retention-days: 14
       - name: package for the website
-        if: env.PACKAGES == 'true'
+        if: ${{ !cancelled() && steps.packages.outcome == 'success' }}
         # It brings its own updates. Those for the stores may not, and the
         # check above looks for that as well.
         timeout-minutes: 15
@@ -246,8 +249,9 @@ jobs:
           echo "- package for the website (arm64-v8a): $(( $(date +%s) - start )) s" >> "$GITHUB_STEP_SUMMARY"
           app/android/check_release.sh --website app/build/app/outputs/flutter-apk/app-release.apk
           cp app/build/app/outputs/flutter-apk/app-release.apk "$RUNNER_TEMP/packages/website-arm64-v8a.apk"
-      - name: measuring app
-        if: env.PACKAGES == 'true'
+      - id: measuring
+        name: measuring app
+        if: ${{ !cancelled() && steps.packages.outcome == 'success' }}
         # For the testers, so for real phones only. After the upload above: it
         # takes the place of the app's package for arm64.
         timeout-minutes: 15
@@ -258,14 +262,15 @@ jobs:
           mv build/app/outputs/flutter-apk/app-arm64-v8a-release.apk "$RUNNER_TEMP/usir-measure-arm64-v8a.apk"
           echo "- measuring app (arm64-v8a): $(( $(date +%s) - start )) s" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v6
-        if: env.PACKAGES == 'true'
+        if: ${{ !cancelled() && steps.measuring.outcome == 'success' }}
         with:
           name: measuring-app
           path: ${{ runner.temp }}/usir-measure-arm64-v8a.apk
           if-no-files-found: error
           retention-days: 14
-      - name: the packages on the emulator
-        if: env.PACKAGES == 'true'
+      - id: opened
+        name: the packages on the emulator
+        if: ${{ !cancelled() && steps.measuring.outcome == 'success' }}
         # All the tests above open debug builds. The builds in between need the
         # memory, so the emulator starts anew. Android translates the packages
         # for arm64, which are the ones for real phones.
@@ -277,6 +282,9 @@ jobs:
             "$RUNNER_TEMP"/packages/*.apk "$RUNNER_TEMP/usir-measure-arm64-v8a.apk"
           tools/ci/android-emulator.sh stop
           echo "- the packages on the emulator: $(( $(date +%s) - start )) s" >> "$GITHUB_STEP_SUMMARY"
+      - name: emulator log with the packages
+        if: ${{ !cancelled() && steps.opened.outcome == 'failure' }}
+        run: tools/ci/android-emulator.sh log
       - id: prune
         name: prune target
         if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
@@ -388,11 +396,12 @@ jobs:
         if: (failure() || cancelled()) && env.SIMULATOR != ''
         run: |
           # The app's own log lines (the VM service's address among them,
-          # when the app printed it) and its crash reports, if any.
+          # when the app printed it) and its crash reports, if any. Only
+          # members of the repository can download the file.
           xcrun simctl spawn "$SIMULATOR" log show --last 60m --style compact --predicate 'process == "Runner"' \
             >"$RUNNER_TEMP/simulator.log" || true
           grep -i -E 'vm service|dart vm|flutter:' "$RUNNER_TEMP/simulator.log" | tail -n 40 || true
-          tail -n 80 "$RUNNER_TEMP/simulator.log" || true
+          tail -n 8000 "$RUNNER_TEMP/simulator.log" | cut -c 1-300 || true
           reports=~/Library/Logs/DiagnosticReports
           find "$reports" -maxdepth 1 -type f -mmin -60 -print 2>/dev/null || true
           crash=$(find "$reports" -maxdepth 1 -name 'Runner*' -mmin -60 2>/dev/null | head -n 1 || true)
@@ -408,15 +417,18 @@ jobs:
             ${{ runner.temp }}/simulator.log
           if-no-files-found: ignore
           retention-days: 7
-      - name: simulator package
-        if: env.PACKAGES == 'true'
+      # Also when a test above has failed, as on Android.
+      - id: package
+        name: simulator package
+        if: ${{ !cancelled() && env.PACKAGES == 'true' && env.SIMULATOR != '' }}
         working-directory: app
         run: |
           unset OPENSSL_DIR OPENSSL_LIB_DIR OPENSSL_INCLUDE_DIR
           flutter build ios --simulator --debug
           ditto -c -k --keepParent build/ios/iphonesimulator/Runner.app "$RUNNER_TEMP/Runner-simulator.zip"
-      - name: archive without signing
-        if: env.PACKAGES == 'true'
+      - id: archive
+        name: archive without signing
+        if: ${{ !cancelled() && env.PACKAGES == 'true' && env.SIMULATOR != '' }}
         working-directory: app
         # What the store gets is made out of it.
         run: |
@@ -426,25 +438,25 @@ jobs:
           echo "APP=app/build/ios/archive/Runner.xcarchive/Products/Applications/Runner.app" >> "$GITHUB_ENV"
           echo "- unsigned archive: $(( $(date +%s) - start )) s" >> "$GITHUB_STEP_SUMMARY"
       - name: what the app for the store has and asks for
-        if: env.PACKAGES == 'true'
+        if: ${{ !cancelled() && steps.archive.outcome == 'success' }}
         run: app/ios/check_release.py "$APP"
       - name: the reasons for what Apple wants to know about
-        if: env.PACKAGES == 'true'
+        if: ${{ !cancelled() && steps.archive.outcome == 'success' }}
         # App Store Connect refuses an app that calls a function of its list and does not say why.
         # An update of the core library's dependencies can bring in one more of them.
         run: app/ios/check_privacy.py "$APP"
       - uses: actions/setup-python@v6
-        if: env.PACKAGES == 'true'
+        if: ${{ !cancelled() && steps.archive.outcome == 'success' }}
         with:
           python-version: "3.13"
       - name: licenses of the Swift packages
-        if: env.PACKAGES == 'true'
+        if: ${{ !cancelled() && steps.archive.outcome == 'success' }}
         # Now with those that others need in turn: Xcode has fetched them.
         run: |
           pip install -r tools/requirements.txt
           python3 tools/ci/app_licenses.py swift
       - uses: actions/upload-artifact@v6
-        if: env.PACKAGES == 'true'
+        if: ${{ !cancelled() && steps.package.outcome == 'success' }}
         with:
           name: ios-simulator-package
           path: ${{ runner.temp }}/Runner-simulator.zip

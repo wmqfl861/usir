@@ -13,6 +13,9 @@
 # test is stopped and started again, at most three attempts in all. The log
 # file keeps every attempt.
 #
+# A test that has failed is printed at once. GitHub writes the time before it,
+# with which tools/ci/failed_steps.py finds it in the phone's own log.
+#
 # With DEVICE_TEST_RELEASE=android-arm64 or android-x64, on an Android emulator
 # only, the app is built for this platform as its packages for users are, see
 # in_release.
@@ -32,6 +35,16 @@ stop_app() {
   if [ -f "$plist" ] && command -v xcrun >/dev/null; then
     xcrun simctl terminate "$device" "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$plist")" \
       >/dev/null 2>&1 || true
+  fi
+}
+
+# The tests of this attempt that have failed since it was last asked.
+tell_failed() {
+  local failed
+  failed=$(tail -n "+$first" "$log" | grep ' \[E\]$' || true)
+  if [ -n "$failed" ]; then
+    tail -n "+$((told + 1))" <<<"$failed"
+    told=$(wc -l <<<"$failed")
   fi
 }
 
@@ -91,8 +104,10 @@ for attempt in $(seq "$attempts"); do
   set +m
 
   waited=0
+  told=0
   while kill -0 "$pid" 2>/dev/null; do
     sleep 5
+    tell_failed
     this=$(tail -n "+$first" "$log")
     if grep -q 'Waiting for VM Service port' <<<"$this" && ! grep -q 'VM Service URL on device' <<<"$this"; then
       waited=$((waited + 5))
@@ -103,6 +118,7 @@ for attempt in $(seq "$attempts"); do
   if [ "$waited" -lt "$limit" ]; then
     status=0
     wait "$pid" || status=$?
+    tell_failed
     exit "$status"
   fi
   kill -TERM -- "-$pid" 2>/dev/null || true

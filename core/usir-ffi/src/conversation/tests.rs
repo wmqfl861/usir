@@ -59,3 +59,11 @@ impl Pane {
         find(&items).unwrap()
     }
 }
+
+/// A PNG that has a size and nothing to see.
+pub(super) fn png(width: u32, height: u32) -> Vec<u8> {
+    let mut file = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR".to_vec();
+    file.extend([width, height].map(u32::to_be_bytes).concat());
+    file.extend(b"\x08\x06\0\0\0.CRC\0\0\0\0IEND.CRC");
+    file
+}

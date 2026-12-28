@@ -8,7 +8,7 @@ use usir_types::archive::{Archive, ConversationKind, FileOwner, FileRole, FileWr
 use usir_types::{ErrorKind, Result};
 
 use super::BYTES;
-use crate::backup::files::{FileItem, Unproven, counted};
+use crate::backup::files::{FileItem, Unproven, counted, may_have};
 
 /// How many files go to their messages at a time, unless they have [`BYTES`]
 /// together before that.
@@ -60,10 +60,7 @@ impl Files {
         let Some(message) = message_of(&file, &*self.archive).await? else {
             return Ok(());
         };
-        // It may be made up where nobody vouches for the message, and on this
-        // phone nothing would say so.
-        let is_more_certain = Unproven::of(&message) < file.unproven.max(self.at_least);
-        if message.recalled_by().is_some() || is_more_certain {
+        if !may_have(&message, file.unproven.max(self.at_least)) {
             return Ok(());
         }
         if has_file(&message, file.role, &*self.archive).await? {

@@ -22,6 +22,9 @@ its certificate has not been renewed
 [subject_backup_late]
 no backup for days
 
+[subject_copy_late]
+no backup went to the cloud storage for days
+
 [disk_full]
 The disk of ${server_name} has only ${free} left of ${total} and is almost full. Once it is full, the database stops and nobody can use the server any more. Please deal with it today.
 
@@ -91,9 +94,28 @@ To make one every day, run this with the time that suits you, in the server's ti
 
 sudo usir-admin upgrade --backup-daily 03:30
 
-The backups are in /opt/usir/backups on the server itself, so copy them to another machine, too. If you back up in another way, such as with snapshots of your provider, run this to hear no more about backups:
+The backups are in /opt/usir/backups on the server itself, and are lost if it breaks: copy them to another machine, too, or have the server store each one in cloud storage (see “Storing them in the cloud” in “Run your own U社 server” on the U社 website). If you back up in another way, such as with snapshots of your provider, run this to hear no more about backups:
 
 usir-admin config set governance.backup_days=0
+
+[copy_late]
+${server_name} makes its backups, but none has gone to the cloud storage for ${copy_days} days. The last one there is from ${copied} (UTC). If the server itself breaks, only what is there can be brought back.
+
+[copy_never]
+${server_name} makes its backups, but none has ever gone to the cloud storage. If the server itself breaks, only what is there can be brought back.
+
+[copy_help]
+Run this on the server, and it says why:
+
+sudo /opt/usir/bin/backup --copy-check
+
+Often the key has expired, or there is a bill to pay. To change the key, write the new one to a file and run:
+
+sudo usir-admin upgrade --backup-copy-key-id <key ID> --backup-copy-secret-file <file>
+
+Once that is put right, the next backup takes those of the last days along. To have that now, make one:
+
+sudo /opt/usir/bin/backup
 
 [closing]
 This server sent the email itself. The overview of the web console shows the same. It writes again every week about what still needs you. To stop these emails, run this on the server:

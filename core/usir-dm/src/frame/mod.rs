@@ -15,12 +15,15 @@ use prost::Message;
 use usir_types::{Result, UsirError};
 
 pub use v1::frame::Body;
-pub use v1::{Ack, Bye, Frame, Gap, Hello, Msg, MsgKind, Ping, Policy, Pong, Recall, Summary};
+pub use v1::{
+    Ack, Bye, FileChunk, FileGet, FilePart, FileStop, FilesTaken, Frame, Gap, Hello, Msg, MsgKind, Ping, Policy, Pong,
+    Recall, Summary,
+};
 
 /// The version of the protocol in [`Hello::protocol_version`].
 pub const PROTOCOL_VERSION: u32 = 1;
 
-/// The bytes of one frame, as sent on the control channel.
+/// The bytes of one frame, as sent on a channel.
 pub fn encode(body: Body) -> Vec<u8> {
     Frame { body: Some(body) }.encode_to_vec()
 }

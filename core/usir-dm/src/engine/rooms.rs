@@ -343,6 +343,7 @@ impl Core {
     /// user deletes it.
     pub fn over(&mut self, id: &ConversationId, state: ChatState, at: Timestamp) {
         self.part(id);
+        self.no_more_files(id);
         if let Some(chat) = self.chats.get_mut(id) {
             chat.state = state;
             self.tasks.cancel(&Task::SendRequest(id.clone()));
@@ -446,6 +447,7 @@ impl Core {
         self.rules_due.remove(id);
         self.lines.remove(id);
         self.writes.remove(id);
+        self.no_more_files(id);
         for (id, event) in keys_where(&self.later, |later| later.chat == *id) {
             self.forget_later(&id, &event);
         }

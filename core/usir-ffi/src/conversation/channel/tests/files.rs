@@ -18,6 +18,7 @@ use crate::api::conversation::{AttachmentState, Conversation};
 use crate::api::task::TaskProgress;
 use crate::backup::tests::PASSWORD;
 use crate::conversation::files::Files;
+use crate::conversation::tests::png;
 
 /// Somebody with a channel open, and somewhere for the files that they save.
 struct Reader {
@@ -47,7 +48,8 @@ impl Reader {
     fn files(&self) -> Files<'_> {
         Files {
             core: &self.alice.phone.core,
-            conversation: self.channel.has_files_of().unwrap(),
+            conversation: self.channel.conversation(),
+            backup: None,
         }
     }
 
@@ -104,14 +106,6 @@ fn id(n: i64) -> String {
 
 fn code<T>(result: Result<T, UsirError>) -> String {
     result.err().expect("an error").code
-}
-
-/// A PNG that has a size and nothing to see.
-fn png(width: u32, height: u32) -> Vec<u8> {
-    let mut file = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR".to_vec();
-    file.extend([width, height].map(u32::to_be_bytes).concat());
-    file.extend(b"\x08\x06\0\0\0.CRC\0\0\0\0IEND.CRC");
-    file
 }
 
 #[tokio::test]

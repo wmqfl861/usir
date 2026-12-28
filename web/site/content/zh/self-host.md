@@ -80,6 +80,8 @@ echo "{install_sha256}  install.sh" | sha256sum --check &&
 | `--operator-email EMAIL` | 缺安全更新、有新的举报，或者磁盘快满、备份没有做成、证书没有续上时，服务器给这个地址发邮件，见[怎样知道有新版本](#updates)、[怎样知道有新的举报](#report-emails)和[磁盘、备份和证书](#condition)。装完先往那里寄一封试试。要先设邮件服务器 |
 | `--backup-daily HH:MM` | 每天这个钟点自动备份一次，按服务器的时区，默认不做，见[备份](#backup) |
 | `--backup-keep N` | 自动备份留最新的几个，默认 7 |
+| `--backup-copy-url URL` | 备份做好以后再存一份到云存储，要和 `--backup-copy-key-id`、`--backup-copy-secret-file` 一起给，默认不存，见[存到云存储](#backup-copies) |
+| `--backup-copy-keep N` | 那里留最新的几个，默认和 `--backup-keep` 一样 |
 | `--update-check no` | 不查有没有新版本，默认 `yes` |
 | `--directory-url URL` | 社群目录的地址。给了才能在 App 里搜索社群、把社群上架，见[还没有的部分](#not-yet)。目录有没有收下上架的社群，在后台的“社群”页看 |
 | `--google-client-ids app` | 开放用 Google 账号注册，不用自己去 Google 登记。服务器要连得上 Google，中国大陆的多半连不上 |
@@ -253,6 +255,7 @@ usir-admin config set governance.report_emails=false
 
 - 磁盘快满了：只剩不到 15%，而且不到 20 GB。旧的备份复制到别的机器上以后可以删掉；文件和消息多的，加大磁盘，或者在后台把存储额度改小、把保存期改短。剩不到 2 GB 时，你的用户已经打不开别的服务器上还没取过的图片和文件。
 - 3 天没有用 `/opt/usir/bin/backup` 做成备份，装好以后一次也没有做过的也算。怎样每天自动做见[备份](#backup)。
+- 备份照常在做，可是 3 天没有一个[存到云存储](#backup-copies)。设过云存储的才看。
 - 证书该续的时候没有续上。平时它自己会续。运行[自检](#selfcheck)，它会说出为什么不成，多半是域名的 A 记录改了，或者防火墙没有放行 TCP 80 和 443。改好以后在 `/opt/usir` 里运行 `docker compose restart ingress`，马上再申请一次，不然最久要等六小时。
 
 用别的办法备份的，比如云服务商的快照，用第一条让它不再提醒备份；这三样的信都不想收，用第二条：
@@ -390,7 +393,7 @@ sudo /opt/usir/bin/backup
 sudo /opt/usir/bin/backup --to /mnt/backup --keep 7
 ```
 
-不用停服务器。每次得到一个加密的文件，恢复一台服务器要用的都在里面：数据库、上传的文件、设置、证书，以及下面说的那个密钥以外的全部密钥。不带选项时写到 `/opt/usir/backups`；`--to` 换一个目录，`--keep 7` 只留最新的 7 个。备份留在这台机器上，机器坏了就和它一起没了，所以要复制到另一台机器上。
+不用停服务器。每次得到一个加密的文件，恢复一台服务器要用的都在里面：数据库、上传的文件、设置、证书，以及下面说的那个密钥以外的全部密钥。不带选项时写到 `/opt/usir/backups`；`--to` 换一个目录，`--keep 7` 只留最新的 7 个。备份留在这台机器上，机器坏了就和它一起没了，所以要复制到另一台机器上，或者[存到云存储](#backup-copies)。
 
 **装好以后，马上把备份的密钥另外存一份**，比如放进密码管理器。它是 `/opt/usir/secrets/backup_key`，不在备份里，没有它谁也解不开备份。同时拿到备份和这个密钥的人能读到服务器上的一切，所以两样分开存放。
 
@@ -402,6 +405,37 @@ sudo usir-admin upgrade --backup-daily 03:30
 
 钟点按服务器的时区，`timedatectl` 看得到。有的云服务器用 UTC，那里的 03:30 是北京时间 11:30；要换成北京时间，运行 `sudo timedatectl set-timezone Asia/Shanghai`。
 
+### 存到云存储 {#backup-copies}
+
+写到 `/opt/usir/backups` 的备份，做好以后可以自己再存一份到云存储里，服务器坏了它们还在。有 S3 接口的都能用，这是亚马逊定的接口，各家多半都有。先在那里建一个私有的桶，再要一把只管这个桶的密钥，要能列出、写入和删除。最好不是出租服务器的那一家。
+
+桶的地址各家写法不同。`BUCKET` 换成桶的名字，`REGION` 换成桶所在的区域，`ACCOUNT` 换成账号的 ID：
+
+| 服务商 | 桶的地址 |
+| --- | --- |
+| 亚马逊 S3 | `https://BUCKET.s3.REGION.amazonaws.com` |
+| Cloudflare R2 | `https://ACCOUNT.r2.cloudflarestorage.com/BUCKET` |
+| Backblaze B2 | `https://BUCKET.s3.REGION.backblazeb2.com` |
+| Hetzner | `https://BUCKET.REGION.your-objectstorage.com` |
+| 阿里云 OSS | `https://BUCKET.s3.oss-REGION.aliyuncs.com`，服务器也在那里、又在同一个区域的，区域后面加上 `-internal`。2025 年 3 月 20 日起新开通的账号，中国内地的桶只能这样用，或者绑定一个自己的域名 |
+| 腾讯云 COS | `https://BUCKET.cos.REGION.myqcloud.com`，桶的名字连后面的那串数字 |
+
+把密钥本身（Secret Access Key）存成服务器上的一个文件，然后运行：
+
+```sh
+sudo usir-admin upgrade --backup-copy-url https://my-backups.s3.eu-central-1.amazonaws.com \
+  --backup-copy-key-id <密钥的 ID> --backup-copy-secret-file <存着密钥的文件>
+```
+
+自检当场试一次，存不进去会说出原因，改好以后用 `sudo /opt/usir/bin/backup --copy-check` 再试。那里也只留最新的 7 个。云存储的服务商打不开备份，只看得到文件名、大小、时间和你的服务器的地址。备份的密钥不会存过去，还是要自己另外存一份。
+
+进了你的服务器的人也拿得到这把密钥。要让他删不掉那里的备份，在云存储那边打开下面两样中的一样：
+
+- 版本控制，并且这把密钥没有删除旧版本和改桶的设置的权限。Cloudflare R2 没有版本控制，Hetzner 的密钥默认连旧的版本也删得掉，这两家用下面一样。
+- 锁定 14 天。分“合规”和“治理”两种的，选合规：治理的，有权限就能提前解开。Hetzner 要在建桶的时候打开。
+
+只要桶里留着旧的版本，就再加一条规则，让它们过 14 天自动删掉，不然删掉的备份一直在，也一直收费。打开了版本控制就是这样，亚马逊和 Hetzner 的锁定也是，Backblaze B2 的桶本来就是。
+
 ### 从备份恢复 {#restore}
 
 服务器坏了、换一台机器，或者要回到某个备份时，把域名指向新的机器，照[安装](#install)一节下载安装脚本，然后运行：
@@ -409,6 +443,8 @@ sudo usir-admin upgrade --backup-daily 03:30
 ```sh
 sudo bash install.sh --restore <备份的文件> --backup-key <备份的密钥>
 ```
+
+备份在云存储里的，先从它的网页上下载。太大的，在那里生成一个临时的下载链接，在新的机器上运行 `curl -fo <备份的文件> '<链接>'`。
 
 服务器名和设置都取自备份，服务器名不能换。脚本只往空的安装目录里恢复：在原来的机器上恢复时，先在 `/opt/usir` 里运行 `docker compose down`，再给这个目录改名。
 
@@ -418,7 +454,7 @@ sudo bash install.sh --restore <备份的文件> --backup-key <备份的密钥>
 
 备份以后你在后台做过的别的事也要再做一次：暂停的账号又能发言，屏蔽的服务器又连得上，隔离和删除的文件又打得开，删除的消息又看得到。
 
-换了机器的，每天自动备份也跟着过去，不用再设。
+换了机器的，每天自动备份和存到云存储也跟着过去，不用再设。原来的服务器还在用，只是在别处试一试恢复的，在恢复的命令后面加上 `--backup-daily "" --backup-copy-url ""`，不然两台往同一个桶里存，会把对方的当成旧的删掉。
 
 ### 数据库或备份落到别人手里 {#leak}
 
@@ -426,7 +462,7 @@ sudo bash install.sh --restore <备份的文件> --backup-key <备份的密钥>
 
 1. 让所有设备重新登录：运行 `sudo /opt/usir/bin/logout-all`，它先说明有多少台设备，输入服务器名以后才做。数据库里有每台设备的访问令牌，拿着它就能冒充那台设备，改资料，发不加密的消息，管理社群。每个人要用原来的方式再登录一次，和换手机一样，用恢复密钥、恢复密码或者身份备份验证以后，才读得了服务器上加密的旧消息。收不到验证码的人登录不了，账号就回不来了。请告诉大家不要卸载 App，聊天记录还在手机上。后台也要用新的登录链接。
 2. 撤销还能用的邀请码，数据库里的邀请码是明文：`usir-admin invite list` 列出全部，`usir-admin invite revoke <邀请码>` 撤销，再给要请的人发新的。
-3. 换掉服务器的密钥：运行 `sudo usir-admin upgrade --new-secrets`，有新版本时会一起升级。以后的备份只有新的密钥解得开，马上把它另外存一份。邮件服务器的密码是别家发的，在那家作废，再用同一条命令的 `--smtp-password-file` 换上新的。
+3. 换掉服务器的密钥：运行 `sudo usir-admin upgrade --new-secrets`，有新版本时会一起升级。以后的备份只有新的密钥解得开，马上把它另外存一份。邮件服务器的密码和云存储的密钥是别家发的，在那家作废，再用同一条命令的 `--smtp-password-file`、`--backup-copy-key-id` 和 `--backup-copy-secret-file` 换上新的。
 4. 做一个新的备份，不需要的旧备份删掉。以后不得不用旧的恢复时，在恢复的命令后面加上 `--logout-all`，换过密钥的再加上 `--new-secrets`。
 5. 告诉用户哪些可能被人看到了：有哪些账号，资料，谁在哪些社群里，谁和谁有私聊、什么时候发过消息，自由加入的社群里的消息，加入申请的答案（有了结果的，一天以后就没有了）。私聊和要审核、要邀请的社群里的消息内容看不到，只有恢复密码太简单的人例外：用它锁着的密钥备份也在数据库里，可以一个一个地试。服务器的密钥也丢了的，还能试出大家的手机号和猜得到的邮箱，也能慢慢试登录保护口令，请设了口令的人换一个，别处用了同一个口令的也要换。很多地方的法律还要求尽快报告主管部门，按你所在的地方的规定做。
 

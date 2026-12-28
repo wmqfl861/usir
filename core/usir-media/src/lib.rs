@@ -36,9 +36,8 @@ pub use self::media::{Media, Parts};
 
 /// Error codes of this crate.
 pub mod codes {
-    /// What came from the server is not the file that the message is about.
-    /// Asking again helps when it got damaged on its way only.
-    pub const NOT_AS_SENT: &str = "USIR_FILE_NOT_AS_SENT";
+    pub use usir_types::content::codes::NOT_AS_SENT;
+
     /// The user has chosen a file without anything in it. No server takes it.
     pub const EMPTY: &str = "USIR_FILE_EMPTY";
 }

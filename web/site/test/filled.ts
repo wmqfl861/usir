@@ -11,6 +11,7 @@ export const FILLED_FILE = {
   operator_place: { zh: "甲国", en: "Country A" },
   server_place: { zh: "乙国", en: "Country B" },
   server_host: "Example Hosting",
+  backup_storage: "Example Storage",
   mail: MAIL,
   mail_host: { zh: "某家公司的邮箱", en: "Example Mail" },
   mail_sender: "Example Sender",

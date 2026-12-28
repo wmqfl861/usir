@@ -3,8 +3,9 @@
 end shows, when a letter goes out and what it says.
 
 That ``auth`` notes down how sending the codes goes is in tests/auth/test_deliveries.py, that
-``bin/backup`` notes down what it made in tests/deploy/test_backup.py, that install.sh has the
-module watch the machine in tests/deploy/test_official.py.
+``bin/backup`` notes down what it made in tests/deploy/test_backup.py, and what it stored in the
+cloud in tests/deploy/test_backup_copies.py, that install.sh has the module watch the machine in
+tests/deploy/test_official.py.
 """
 
 from __future__ import annotations
@@ -41,6 +42,7 @@ from usir_synapse.governance.condition import (
     BACKUP_DAYS,
     BACKUP_LATE,
     CERTIFICATE_LATE,
+    COPY_LATE,
     DAY_MS,
     DISK_FULL,
     DISK_LOW,
@@ -86,7 +88,7 @@ class Server:
     """One that install.sh set up, on a machine that a test makes up. It sends codes by email
     and SMS, as ``auth`` does."""
 
-    def __init__(self, *, address: bool = True) -> None:
+    def __init__(self, *, address: bool = True, copies: bool = False) -> None:
         self.world = World()
         self.ctx = self.world.module.ctx
         self.operator = Operator()
@@ -98,6 +100,7 @@ class Server:
         self.disk: Disk | None = Disk(60 * GB, 100 * GB)
         self.condition = self.world.governance.condition
         self.condition.see = self.see
+        self.condition.copies = copies
         deliveries = self.ctx.deliveries
         self.mail = deliveries.mail = Outbox(self.ctx.clock_ms)
         self.sms = deliveries.sms = Outbox(self.ctx.clock_ms)
@@ -117,14 +120,16 @@ class Server:
     def wait(self, ms: int) -> None:
         self.world.api.clock.advance(ms)
 
-    def backup(self, made_ts: int | None = None) -> None:
-        """What ``bin/backup`` writes down (server/deploy/backup.sh)."""
+    def backup(self, made_ts: int | None = None, *, copy: bool = False) -> None:
+        """What ``bin/backup`` writes down (server/deploy/backup.sh). ``copy``: the backup is
+        in the cloud too."""
         value = json.dumps({"made_ts": self.now if made_ts is None else made_ts})
-        self.world.api.db.query(
-            "INSERT INTO usir_governance_meta (name, value) VALUES ('backup', ?)"
-            " ON CONFLICT (name) DO UPDATE SET value = excluded.value",
-            (value,),
-        )
+        for name in ("backup", "backup_copy") if copy else ("backup",):
+            self.world.api.db.query(
+                "INSERT INTO usir_governance_meta (name, value) VALUES (?, ?)"
+                " ON CONFLICT (name) DO UPDATE SET value = excluded.value",
+                (name, value),
+            )
 
     def set(self, key: str, value: Any) -> None:
         resolve(self.ctx.tunables.update({key: value}))
@@ -150,8 +155,9 @@ class Server:
             letters += self.look()
         return letters
 
-    def restart(self) -> None:
-        """The same database, and nothing else of what the process knew."""
+    def restart(self, *, copies: bool = False) -> None:
+        """The same database, and nothing else of what the process knew. ``copies``: whether
+        install.sh has set up cloud storage for the backups."""
         self.condition = Condition(
             HERE,
             self.ctx.hooks.write_to_operator,
@@ -160,6 +166,7 @@ class Server:
             self.see,
             self.ctx.deliveries,
             self.ctx.clock_ms,
+            copies,
         )
 
     def shown(self) -> dict[str, Any]:
@@ -311,6 +318,44 @@ def test_a_backup_from_a_wrong_clock_does_not_count_for_years() -> None:
     assert server.shown()["backup"]["made_ts"] == server.now
 
 
+def test_backups_that_do_not_get_into_the_cloud_need_the_operator() -> None:
+    """There is one every night, but only on the server itself."""
+    server = Server(copies=True)
+    server.look()
+    server.backup()
+    assert server.shown()["backup"] == {"made_ts": server.now, "days": 3, "copy": {}}
+    server.backup(copy=True)
+    made_ts = server.now
+    for days in range(1, 5):
+        server.wait(DAY_MS)
+        server.backup()
+        assert server.shown()["needs"] == ([COPY_LATE] if days == 4 else [])
+    assert server.shown()["backup"]["copy"] == {"made_ts": made_ts}
+    server.wait(4 * DAY_MS)  # then none at all: that comes first
+    assert server.shown()["needs"] == [BACKUP_LATE]
+    server.set(BACKUP_DAYS, 0)
+    assert server.shown()["needs"] == []
+
+
+def test_the_first_copy_has_as_long_from_the_day_on_which_it_was_set_up() -> None:
+    server = Server()
+    assert server.hours(30 * 24) == 0
+    assert "copy" not in server.shown()["backup"]
+    for _ in range(2):  # and the same once more, when it was given up for a while
+        server.restart(copies=True)
+        assert server.hours(3 * 24) == 0
+        assert server.hours(2) == 1
+        assert "一个也没有存过去" in server.operator.letters[-1][1]
+        server.restart()
+        assert server.hours(8 * 24) == 0
+    server.restart(copies=True)
+    server.look()
+    server.restart(copies=True)  # which is not another beginning
+    server.wait(3 * DAY_MS + 1)
+    server.backup()
+    assert server.look() == 1
+
+
 def test_codes_that_do_not_get_out_need_the_operator_after_three_in_a_row() -> None:
     server = Server()
     for outbox, need in ((server.mail, MAIL_FAILING), (server.sms, SMS_FAILING)):
@@ -435,6 +480,28 @@ def test_a_server_that_never_had_a_backup_reads_how_to_make_one_every_day() -> N
         (daily,) = re.findall(r"^.* --backup-daily .*$", part, re.MULTILINE)
         assert f"\n{daily}\n" in readme
         assert "usir-admin config set governance.backup_days=0" in part
+
+
+def test_a_letter_about_the_cloud_storage_says_how_to_find_out_why() -> None:
+    server = Server(copies=True)
+    server.look()
+    server.backup(copy=True)
+    assert server.hours(3 * 24) == 0
+    assert server.hours(1) == 1
+    subject, text = server.operator.letters[0]
+    assert subject == (
+        "U社 服务器要你处理：备份好几天没有存到云存储 / "
+        "Your U社 server needs you: no backup went to the cloud storage for days"
+    )
+    chinese, english = text.split("\n\n\n")
+    assert "可是 3 天没有存到云存储去了，那里最新的一个是 2026-01-01（UTC）做的" in chinese
+    assert "for 3 days. The last one there is from 2026-01-01 (UTC)" in english
+    install = (ROOT / "server/deploy/install.sh").read_text(encoding="utf-8")
+    for part in (chinese, english):
+        assert "\nsudo /opt/usir/bin/backup --copy-check\n" in part
+        (upgrade,) = re.findall(r"^sudo usir-admin upgrade .*$", part, re.MULTILINE)
+        for option in re.findall(r"--[a-z-]+", upgrade):
+            assert f"{option} " in install
 
 
 def test_codes_by_sms_that_do_not_go_out_bring_a_letter() -> None:
@@ -706,7 +773,7 @@ def test_the_console_has_the_same_commands(language: str) -> None:
     """Whoever reads the letter and whoever reads the overview are told the same."""
     texts = [part.template for part in _TEXTS[language].values()]
     given = re.findall(r"^(?:sudo|30 3) .*$", "\n".join(texts), re.M)
-    assert len(given) == 5
+    assert len(given) == 8
     shown = (ROOT / f"web/admin/src/texts/{language}.ts").read_text(encoding="utf-8")
     for command in given:
         assert f'"{command}"' in shown, command

@@ -48,10 +48,11 @@ impl Core {
                 chat,
                 content,
                 reply_to,
+                files,
                 reply,
             } => {
                 // Nobody waits any more when the caller gave up.
-                let _ = reply.send(self.send(&chat, content, reply_to).await);
+                let _ = reply.send(self.send(&chat, content, reply_to, files).await);
             }
             Command::MarkRead(id, last, reply) => {
                 let result = self.mark_read(&id, &last).await;
@@ -102,6 +103,15 @@ impl Core {
             }
             Command::ChoosePeer(id, peer, reply) => self.choose_peer(id, peer, reply),
             Command::Follow(id, watcher) => self.follow(id, watcher),
+            Command::FollowFiles(id, watcher) => self.follow_files(id, watcher),
+            Command::Download(id, message, reply) => {
+                let result = self.download(&id, &message).await;
+                self.answers.push(Answer::Unit(reply, result));
+            }
+            Command::CancelDownload(id, message, reply) => {
+                let result = self.cancel_download(&id, &message);
+                self.answers.push(Answer::Unit(reply, result));
+            }
         }
     }
 

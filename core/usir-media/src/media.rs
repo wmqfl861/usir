@@ -14,6 +14,7 @@ use serde_json::Value;
 use tokio::sync::{Semaphore, SemaphorePermit, watch};
 use usir_types::archive::{Archive, ArchiveChange, FileOwner, FileRole, MessageRecord, Mutation};
 use usir_types::clock::timeout;
+use usir_types::content::{MAX_SHOWN_BYTES, MAX_SMALL_BYTES, is_shown_image, role_of};
 use usir_types::error::codes::CANCELLED;
 use usir_types::media::MediaDownload;
 use usir_types::{
@@ -22,9 +23,9 @@ use usir_types::{
 
 use crate::cipher::Decryption;
 use crate::codes::NOT_AS_SENT;
-use crate::content::{MAX_SHOWN_BYTES, RemoteFile, file_of, is_shown_image, role_of, small_of};
+use crate::content::{RemoteFile, file_of, small_of};
 use crate::expected::{Asks, Expected, Files, Job, Lane, Outcome, Progress, State, Which};
-use crate::here::{self, MAX_SMALL_BYTES};
+use crate::here;
 use crate::picture::{Picture, SMALL};
 
 /// How large a file is at most whose message does not say it: what a server

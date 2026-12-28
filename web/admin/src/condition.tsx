@@ -106,6 +106,21 @@ export function ConditionNotice({ read }: { read: Read<ServerCondition> }) {
                 </Steps>
               </div>
             );
+          case "copy_late":
+            return (
+              <div key={need} data-need={need}>
+                <p>
+                  <strong>{T.copyLate}</strong> {lastCopy(backup)}
+                </p>
+                <p>{T.copyWhy}</p>
+                <Steps run={T.copyRun} command={T.copyCommand}>
+                  <p>{T.copyChange}</p>
+                  <pre>{T.copyChangeCommand}</pre>
+                  <p>{T.copyAgain}</p>
+                  <pre>{T.copyAgainCommand}</pre>
+                </Steps>
+              </div>
+            );
           default:
             return (
               <p key={need} data-need={need}>
@@ -201,6 +216,7 @@ function Facts({ condition: { disk, backup, certificates = [] } }: { condition: 
         )}
         <li>
           {lastBackup(backup)}
+          {backup?.copy !== undefined && <> {lastCopy(backup)}</>}
           {backup?.days === 0 && <> {T.backupUnwatched}</>}
         </li>
         {certificates.map(({ name, expires_ts, late }) => (
@@ -214,6 +230,11 @@ function Facts({ condition: { disk, backup, certificates = [] } }: { condition: 
 
 function lastBackup(backup: ServerCondition["backup"]): string {
   return backup?.made_ts === undefined ? T.backupNever : T.backup(formatTime(backup.made_ts));
+}
+
+function lastCopy(backup: ServerCondition["backup"]): string {
+  const made_ts = backup?.copy?.made_ts;
+  return made_ts === undefined ? T.copyNever : T.copy(formatTime(made_ts));
 }
 
 function Steps({

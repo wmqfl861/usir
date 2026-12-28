@@ -301,12 +301,14 @@ def test_what_gradle_downloads_is_cached_when_it_is_new() -> None:
     assert _condition(steps[save]) == f"steps.{before['id']}.outputs.new == 'true'"
 
 
-def test_a_test_that_fails_on_a_phone_costs_no_cache() -> None:
-    """Otherwise the runs after it compile and download the same things again until one passes.
-    That can take a day, and an hour of a machine that is hard to get each time."""
-    for job in ("android", "ios"):
+def test_a_test_that_fails_on_a_phone_costs_no_package_and_no_cache() -> None:
+    """Otherwise nobody hears that night whether the packages can be built, and the runs after it
+    compile and download the same things again until one passes. That can take a day, and an hour
+    of a machine that is hard to get each time."""
+    for job, package in (("android", "packages"), ("ios", "package")):
         steps = _mobile_build()[job]["steps"]
-        first = next(i for i, step in enumerate(steps) if step.get("id") == "prune")
+        first = next(i for i, step in enumerate(steps) if step.get("id") == package)
+        assert "prune" in [step.get("id") for step in steps[first:]]
         assert all(step["if"].startswith("${{ !cancelled() && ") for step in steps[first:])
 
 

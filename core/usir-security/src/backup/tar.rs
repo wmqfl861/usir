@@ -169,6 +169,16 @@ impl Reader {
         }
     }
 
+    /// Passes over what is left of the content, for whoever goes on with what
+    /// follows it instead: how many bytes that is.
+    pub fn pass(&mut self) -> u64 {
+        let State::Content(left) = self.state else {
+            return 0;
+        };
+        self.state = self.after_content(0);
+        left
+    }
+
     /// The file has no more bytes: whether this is where it ends.
     pub fn end(&self) -> Result<(), BackupError> {
         match self.state {

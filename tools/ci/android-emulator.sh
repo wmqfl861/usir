@@ -4,6 +4,8 @@
 # A headless Android emulator on a GitHub Linux runner (x86_64 with KVM):
 #
 #   tools/ci/android-emulator.sh start   install the system image, create the AVD, boot it
+#   tools/ci/android-emulator.sh log     when a test has failed: what the emulator said last, and
+#                                        what the phone logged about our apps (phone_log.py)
 #   tools/ci/android-emulator.sh stop
 #
 # The emulator is emulator-5554. Its log goes to $EMULATOR_LOG (default
@@ -146,18 +148,39 @@ start() {
   for setting in window_animation_scale transition_animation_scale animator_duration_scale; do
     on_device 60 settings put global "$setting" 0
   done
+  # Android ends an app that hangs or crashes at once, without a window about
+  # it. Nobody taps on that window here, and it covers the app that a test
+  # looks at: the system UI itself hangs at times when it has just started.
+  # Android 7 does not know this setting.
+  on_device 60 settings put global hide_error_dialogs 1
+  # Holds what log and stop print at the end of a long run.
+  on_device 60 logcat -G 16M || true
+  on_device 60 logcat -b events -G 8M || true
   echo "$SERIAL booted in about ${waited}s: Android $(on_device 60 getprop ro.build.version.release) (API $API)"
 }
 
+# Only members of the repository can download the files that a run keeps. Its log anybody reads.
+log() {
+  local here app
+  here="$(cd "$(dirname "$0")" && pwd)"
+  app="$(sed -n "s/.* appId = '\(.*\)';/\1/p" "$here/../../app/lib/generated/usir_constants.g.dart")"
+  tail -n 200 "$LOG" || true
+  on_device 120 logcat -d -v threadtime | "$here/phone_log.py" "$app" || true
+}
+
+# Prints which apps hung or crashed since the start, a line each.
 stop() {
+  echo "hung (am_anr) or crashed (am_crash) meanwhile:"
+  on_device 30 logcat -b events -d -v time -s am_anr:V am_crash:V | grep -v '^-' | cut -c1-300 || true
   "$ADB" -s "$SERIAL" emu kill >/dev/null 2>&1 || true
 }
 
 case "${1:-}" in
   start) start ;;
+  log) log ;;
   stop) stop ;;
   *)
-    echo "usage: $0 start|stop" >&2
+    echo "usage: $0 start|log|stop" >&2
     exit 2
     ;;
 esac

@@ -4,7 +4,8 @@
 //! a channel that loses what is in flight when it breaks, and a server with
 //! the direct-chat room (kept for the retention period, unless the sender
 //! deletes a message) and to-device messages. Everything runs on one
-//! simulated clock, driven by [`Op`]s.
+//! simulated clock, driven by [`Op`]s. A message may have a file, which its
+//! receiver fetches from its sender while a channel is up.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
@@ -25,12 +26,19 @@ use usir_types::{Archive, ConversationId, DeviceId, EventId, MessageId, RoomId, 
 pub const T0: i64 = 1_797_465_600_000;
 /// The server's retention period for direct-chat messages.
 const RETENTION_MS: i64 = 3 * 24 * 60 * 60 * 1000;
+/// How large files a relayed channel takes.
+pub const RELAY_LIMIT: u64 = 1000;
 
 /// One thing that happens.
 #[derive(Clone, Debug)]
 pub enum Op {
     /// The user of phone `i` sends a message.
     Send(usize),
+    /// The same with a file of so many bytes.
+    SendFile(usize, u64),
+    /// Phone `i` gets the file of the `n`th message that waits for one, if a
+    /// channel is up. It does without when the peer does not have it any more.
+    Fetch(usize, u8),
     /// A channel comes up on this path.
     Connect(Path),
     /// The channel breaks; what is in flight is lost.
@@ -186,6 +194,14 @@ struct Link {
     queues: [VecDeque<Body>; 2],
 }
 
+/// How large the files of a message on a channel of this kind may be.
+fn file_limit(path: Path) -> u64 {
+    match path {
+        Path::Relayed => RELAY_LIMIT,
+        _ => u64::MAX,
+    }
+}
+
 enum Crash {
     AfterCommit,
     BeforeCommit,
@@ -225,6 +241,8 @@ struct Phone {
     /// Something of the peer came through the server, and no receipt went
     /// since.
     server_brought: bool,
+    /// The messages whose files this phone has.
+    files: BTreeSet<MessageId>,
 }
 
 /// The data of an archive, to put into a new one.
@@ -235,6 +253,8 @@ struct Snapshot {
     /// [`Phone::server_brought`] at that time: whoever restores it knows of
     /// no receipt since.
     server_brought: bool,
+    /// [`Phone::files`]; a backup leaves them out.
+    files: BTreeSet<MessageId>,
 }
 
 /// What the network did, for the properties.
@@ -253,6 +273,14 @@ pub struct Traffic {
     pub gone: BTreeMap<MessageId, (usize, i64)>,
     /// How often each message was handed to a path.
     pub copies: BTreeMap<MessageId, u32>,
+    /// The messages with files, and how large those are.
+    pub files: BTreeMap<MessageId, u64>,
+    /// Those of them whose receiver had the file at some time, and those for
+    /// which nobody had it any more.
+    pub files_there: BTreeSet<MessageId>,
+    pub files_gone: BTreeSet<MessageId>,
+    /// Those of them that had to wait while a channel was up.
+    pub files_too_large: BTreeSet<MessageId>,
     /// What each number of a device's epoch stood for, once it left.
     numbers: BTreeMap<(DeviceId, u64, u64), (MessageId, bool)>,
     /// What happened, for the coverage figures of the report.
@@ -299,6 +327,13 @@ pub struct Events {
     pub copies_from_syncs: u64,
     /// Posts that never began: a channel came first, or a new epoch.
     pub posts_withdrawn: u64,
+    /// Files that arrived, those that nobody had any more, and messages that
+    /// came once more while their files were still to come.
+    pub files: u64,
+    pub files_gone: u64,
+    pub again_without_files: u64,
+    /// Messages whose files were too large for a channel that was up.
+    pub files_too_large: u64,
 }
 
 impl Events {
@@ -327,6 +362,10 @@ impl Events {
         self.redactions += other.redactions;
         self.copies_from_syncs += other.copies_from_syncs;
         self.posts_withdrawn += other.posts_withdrawn;
+        self.files += other.files;
+        self.files_gone += other.files_gone;
+        self.again_without_files += other.again_without_files;
+        self.files_too_large += other.files_too_large;
     }
 }
 
@@ -365,6 +404,10 @@ fn other(i: usize) -> usize {
     1 - i
 }
 
+fn has_files(message: &Unconfirmed) -> bool {
+    message.largest_file.is_some()
+}
+
 impl World {
     /// Two phones that both have the chat; `never` says who keeps their
     /// messages off the server, and `skew` shifts each phone's clock.
@@ -391,6 +434,7 @@ impl World {
             limit: ServerUse::Everything,
             exceptions: BTreeMap::new(),
             server_brought: false,
+            files: BTreeSet::new(),
         };
         let mut world = Self {
             now: 0,
@@ -481,7 +525,11 @@ impl World {
     /// Runs one operation.
     pub fn run(&mut self, op: &Op) {
         match *op {
-            Op::Send(i) => self.send(i),
+            Op::Send(i) => self.send(i, None),
+            Op::SendFile(i, size) => self.send(i, Some(size)),
+            Op::Fetch(i, n) => {
+                self.fetch(i, n.into());
+            }
             Op::Connect(path) => self.connect(path),
             Op::Disconnect => self.disconnect(),
             Op::Deliver(i, n) => {
@@ -511,7 +559,13 @@ impl World {
                     self.start(i);
                 }
             }
-            Op::Backup(i) => self.phones[i].backup = Some(self.snapshot(i)),
+            Op::Backup(i) => {
+                let files = BTreeSet::new();
+                self.phones[i].backup = Some(Snapshot {
+                    files,
+                    ..self.snapshot(i)
+                });
+            }
             Op::Restore(i, stale) => self.restore(i, stale),
             // The channel that is up counts no more for this phone, but
             // closes only later; the peer still sends on it.
@@ -538,6 +592,7 @@ impl World {
                 }
             }
         }
+        self.note_too_large();
     }
 
     /// Applies `input` to phone `i`'s delivery, if it runs, checks the
@@ -579,11 +634,11 @@ impl World {
             self.violations
                 .push(format!("phone {i} counts on a channel while holding for an identity"));
         }
-        if held && !step.actions.is_empty() {
-            self.violations.push(format!(
-                "phone {i} sent {:?} while holding for an identity",
-                step.actions
-            ));
+        // That one stays here.
+        let mut sent = step.actions.iter().filter(|a| !matches!(a, Action::FilesArrived(_)));
+        if let Some(sent) = sent.next().filter(|_| held) {
+            self.violations
+                .push(format!("phone {i} sent {sent:?} while holding for an identity"));
         }
         let after: BTreeSet<MessageId> = delivery.unconfirmed().map(|message| message.id).collect();
         let recalls_after: BTreeSet<MessageId> = delivery.unconfirmed_recalls().cloned().collect();
@@ -622,10 +677,34 @@ impl World {
             let recalls = recalls_before.difference(&recalls_after).cloned();
             self.phones[i].recalls_confirmed.extend(recalls);
             if kind != Input::Recall {
+                self.check_confirmed(i, &confirmed, &step);
                 self.phones[i].confirmed.extend(confirmed);
             }
         }
         self.apply(i, step);
+    }
+
+    /// Phone `i` takes a message for confirmed only when the peer has its
+    /// file, or does without, and says that nobody needs it here any more.
+    fn check_confirmed(&mut self, i: usize, confirmed: &[MessageId], step: &Step) {
+        let traffic = &self.traffic;
+        let with_files: Vec<_> = confirmed.iter().filter(|id| traffic.files.contains_key(*id)).collect();
+        for id in &with_files {
+            if !traffic.files_there.contains(*id) && !traffic.files_gone.contains(*id) {
+                self.violations
+                    .push(format!("phone {i} saw {id} confirmed before the peer had its file"));
+            }
+        }
+        let arrived = step.actions.iter().filter_map(|action| match action {
+            Action::FilesArrived(id) => Some(id),
+            _ => None,
+        });
+        let (arrived, with_files): (BTreeSet<_>, BTreeSet<_>) = (arrived.collect(), with_files.into_iter().collect());
+        if arrived != with_files {
+            self.violations.push(format!(
+                "phone {i} saw {with_files:?} confirmed, and says so of {arrived:?}"
+            ));
+        }
     }
 
     /// Commits a step and carries out its actions, or crashes on the way.
@@ -692,6 +771,7 @@ impl World {
                 let offered = self.phones[i].delivery.as_ref().and_then(Delivery::recalling);
                 assert!(offered.is_none_or(|offered| offered == post), "one recall at a time");
             }
+            Action::FilesArrived(_) => {}
             Action::SendAck(content) => {
                 let phone = &mut self.phones[i];
                 let server = phone.server;
@@ -776,6 +856,11 @@ impl World {
 
     /// The message `id` of phone `i` leaves on `path`.
     fn note_path(&mut self, i: usize, id: &MessageId, path: Path) {
+        let file = self.traffic.files.get(id).copied();
+        if file.is_some_and(|size| path == Path::Server || size > file_limit(path)) {
+            self.violations
+                .push(format!("phone {i} sent {id} with a file of {file:?} bytes on {path:?}"));
+        }
         self.phones[i].left.insert(id.clone());
         *self.traffic.copies.entry(id.clone()).or_default() += 1;
         self.traffic.paths.entry(id.clone()).or_default().insert(path);
@@ -794,13 +879,21 @@ impl World {
         }
     }
 
-    fn send(&mut self, i: usize) {
+    /// The user of phone `i` sends a message, with a file of `file` bytes.
+    fn send(&mut self, i: usize, file: Option<u64>) {
         if !self.alive(i) {
             return;
         }
         self.counter += 1;
         let body = format!("message {}", self.counter);
-        let Value::Object(content) = json!({ "msgtype": "m.text", "body": body }) else {
+        let content = match file {
+            None => json!({ "msgtype": "m.text", "body": body }),
+            Some(size) => {
+                let hash = "n4bQgYhMfWWaL+qgxVrQFaO/TxsrC4Is0V1sFbDwCgg";
+                json!({ "msgtype": "m.file", "body": body, "info": { "size": size, "org.usir.sha256": hash } })
+            }
+        };
+        let Value::Object(content) = content else {
             unreachable!()
         };
         let now = self.time(i);
@@ -812,8 +905,35 @@ impl World {
                 .push(format!("phone {i} sent {id} while holding for an identity"));
         }
         self.traffic.bodies.insert(id.clone(), body);
+        if let Some(size) = file {
+            self.traffic.files.insert(id.clone(), size);
+            self.phones[i].files.insert(id.clone());
+        }
         self.traffic.sent_at.entry(id).or_insert(self.now);
         self.apply(i, step);
+    }
+
+    /// Phone `i` gets the file of the `n`th message that waits for one, or
+    /// hears that there is none. Says whether there was such a message.
+    fn fetch(&mut self, i: usize, n: usize) -> bool {
+        let delivery = self.phones[i].delivery.as_ref().filter(|d| d.channel().is_some());
+        let Some(id) = delivery.and_then(|d| d.coming().nth(n).cloned()) else {
+            return false;
+        };
+        let peer = &self.phones[other(i)];
+        if self.link.is_none() || peer.delivery.as_ref().is_none_or(Delivery::is_held) {
+            return false; // it answers nobody
+        }
+        if peer.files.contains(&id) {
+            self.traffic.events.files += 1;
+            self.traffic.files_there.insert(id.clone());
+            self.phones[i].files.insert(id.clone());
+        } else {
+            self.traffic.events.files_gone += 1;
+            self.traffic.files_gone.insert(id.clone());
+        }
+        self.with(i, Input::Channel, |d| d.on_files(&id));
+        true
     }
 
     /// The user of phone `i` takes back the `n`th message from the end of
@@ -887,6 +1007,9 @@ impl World {
         });
         for i in 0..2 {
             self.with(i, Input::PeerShowsUp, |d| d.channel_opened(path));
+            if path == Path::Direct {
+                self.with(i, Input::PeerShowsUp, |d| d.set_file_limit(file_limit(path)));
+            }
             if self.link.is_none() {
                 // A crash on the way broke it again.
                 return;
@@ -916,6 +1039,10 @@ impl World {
         let now = self.time(to);
         match body {
             Body::Hello(hello) => {
+                // It says how large the files on a relay may be.
+                if path == Path::Relayed {
+                    self.with(to, Input::PeerShowsUp, |d| d.set_file_limit(file_limit(path)));
+                }
                 let summary = hello.summary.unwrap_or_default();
                 self.with(to, Input::PeerShowsUp, |d| d.on_summary(&summary, now));
             }
@@ -923,7 +1050,15 @@ impl World {
             Body::Msg(msg) => {
                 let device = self.phones[from].device.clone();
                 let msg = IncomingMsg::from_frame(&msg, &device).expect("a valid Msg");
-                self.with(to, Input::Channel, |d| d.on_msg(msg, path, now));
+                let phone = &self.phones[to];
+                if self.traffic.files.contains_key(&msg.id) && !phone.files.contains(&msg.id) {
+                    let known = phone.delivery.as_ref();
+                    let again = known.is_some_and(|d| d.coming().any(|id| *id == msg.id));
+                    self.traffic.events.again_without_files += u64::from(again);
+                    self.with(to, Input::Channel, |d| d.on_msg_without_files(msg, path, now));
+                } else {
+                    self.with(to, Input::Channel, |d| d.on_msg(msg, path, now));
+                }
             }
             Body::Recall(recall) => {
                 let device = self.phones[from].device.clone();
@@ -1126,6 +1261,12 @@ impl World {
         let peer_device = self.phones[other(i)].device.clone();
         self.phones[i].peer_device = Some(peer_device.clone());
         self.with(i, Input::Local, |d| d.set_peer_device(peer_device, now));
+        // It died between the last piece of these and the receipt.
+        let coming = self.phones[i].delivery.iter().flat_map(Delivery::coming);
+        let whole: Vec<MessageId> = coming.filter(|id| self.phones[i].files.contains(id)).cloned().collect();
+        for id in whole {
+            self.with(i, Input::Local, |d| d.on_files(&id));
+        }
         self.phones[i].crash = crash;
     }
 
@@ -1137,6 +1278,7 @@ impl World {
             messages,
             records,
             server_brought: self.phones[i].server_brought,
+            files: self.phones[i].files.clone(),
         }
     }
 
@@ -1164,6 +1306,7 @@ impl World {
         debug_assert!(lost.iter().all(|id| before.contains(id)));
         self.phones[i].lost_by_restore.extend(lost);
         self.phones[i].server_brought = snapshot.server_brought;
+        self.phones[i].files = snapshot.files;
         if stale {
             self.phones[i].stale_restore_at = Some(self.now);
             // An older state does not know what was confirmed since, nor
@@ -1226,7 +1369,8 @@ impl World {
     /// Whatever the sides keep off the server, without a channel the recalls
     /// come across. Then a side that keeps its messages off it, while the
     /// peer does not, makes an exception for each, which has to be enough. In
-    /// the end both let everything through.
+    /// the end both let everything through. Then only messages with files are
+    /// left, and a channel comes up for them.
     pub fn settle(&mut self, channel: bool) {
         if !channel {
             self.disconnect();
@@ -1261,7 +1405,7 @@ impl World {
                 self.except(i, &id, true);
             }
             self.confirm_all(false);
-            if let [message, ..] = self.unconfirmed()[i].as_slice() {
+            if let Some(message) = self.unconfirmed()[i].iter().find(|message| !has_files(message)) {
                 self.violations
                     .push(format!("phone {i}: the exception did not bring {message:?} across"));
             }
@@ -1270,12 +1414,23 @@ impl World {
             self.set_never(i, false);
         }
         self.confirm_all(false);
+        let unconfirmed = self.unconfirmed().into_iter().flatten();
+        let (with_files, others): (Vec<_>, Vec<_>) = unconfirmed.partition(has_files);
+        if !others.is_empty() {
+            self.violations
+                .push(format!("the server did not bring these across: {others:?}"));
+        }
+        if !with_files.is_empty() {
+            self.confirm_all(true);
+        }
     }
 
-    /// See [`World::settle`]: until everything is confirmed.
+    /// See [`World::settle`]: until everything is confirmed, without a channel
+    /// all but the messages with files.
     fn confirm_all(&mut self, channel: bool) {
         self.confirm(channel, |world| {
-            world.unconfirmed().iter().all(Vec::is_empty) && world.recalls().iter().all(BTreeSet::is_empty)
+            let mut unconfirmed = world.unconfirmed().into_iter().flatten();
+            unconfirmed.all(|message| !channel && has_files(&message)) && world.recalls().iter().all(BTreeSet::is_empty)
         });
     }
 
@@ -1333,12 +1488,45 @@ impl World {
                     self.deliver_one(i);
                     moved = true;
                 }
+                while self.fetch(i, 0) {
+                    moved = true;
+                }
             }
+            moved |= self.find_a_better_channel();
             if !moved {
                 return;
             }
         }
         self.violations.push("the network did not settle".to_owned());
+    }
+
+    /// Counts the messages whose files the channel that is up does not take.
+    fn note_too_large(&mut self) {
+        if self.link.as_ref().is_none_or(|link| link.path != Path::Relayed) {
+            return;
+        }
+        for message in self.unconfirmed().into_iter().flatten() {
+            let too_large = message.largest_file.is_some_and(|size| size > RELAY_LIMIT);
+            if too_large && self.traffic.files_too_large.insert(message.id) {
+                self.traffic.events.files_too_large += 1;
+            }
+        }
+    }
+
+    /// Replaces a channel that does not take the files that wait. Says whether
+    /// it did.
+    fn find_a_better_channel(&mut self) -> bool {
+        let Some(limit) = self.link.as_ref().map(|link| file_limit(link.path)) else {
+            return false;
+        };
+        let unconfirmed = self.unconfirmed().into_iter().flatten();
+        let largest = unconfirmed.filter_map(|message| message.largest_file).max();
+        let too_large = largest.is_some_and(|size| size > limit);
+        if too_large {
+            self.disconnect();
+            self.connect(Path::Direct);
+        }
+        too_large
     }
 
     fn check_first_round(&mut self) {
@@ -1413,6 +1601,11 @@ impl World {
     /// The user of phone `i`.
     pub fn user(&self, i: usize) -> &UserId {
         &self.phones[i].user
+    }
+
+    /// Whether phone `i` has the file of a message, if it has one.
+    pub fn has_file(&self, i: usize, id: &MessageId) -> bool {
+        !self.traffic.files.contains_key(id) || self.phones[i].files.contains(id)
     }
 
     /// The status record of one of phone `i`'s messages.

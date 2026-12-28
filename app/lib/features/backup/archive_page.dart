@@ -4,11 +4,13 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core_api/generated/api/backup.dart';
 import '../../core_api/generated/api/conversation.dart';
+import '../../core_api/generated/api/error.dart';
 import '../../design/design.dart';
 import '../../shell/navigation.dart';
 import '../../shell/user_action.dart';
 import '../common/common.dart';
 import '../conversation/conversation_view.dart';
+import '../conversation/message_texts.dart';
 import 'backup_texts.dart';
 import 'export_backup_page.dart';
 import 'l10n/backup_localizations.dart';
@@ -26,6 +28,15 @@ class ArchivePage extends StatefulWidget {
 }
 
 class _ArchivePageState extends State<ArchivePage> {
+  /// How many archives the app has opened.
+  static int _opened = 0;
+
+  /// Tells the conversations of this archive from those of the account and of
+  /// other archives. They can have the same IDs, and so can the messages:
+  /// whoever wrote the file chose them. The app keeps small pictures by these
+  /// names, and must not show one of an archive in the account.
+  final _name = 'archive ${_opened++}';
+
   final _load = UserAction();
   late final _info = widget.archive.info();
   late final _missing = widget.archive.missing();
@@ -168,6 +179,7 @@ class _ArchivePageState extends State<ArchivePage> {
         context,
         _ArchivedConversationPage(
           archive: widget.archive,
+          archiveName: _name,
           info: _info,
           conversation: conversation,
         ),
@@ -188,11 +200,13 @@ class _ArchivePageState extends State<ArchivePage> {
 class _ArchivedConversationPage extends StatelessWidget {
   const _ArchivedConversationPage({
     required this.archive,
+    required this.archiveName,
     required this.info,
     required this.conversation,
   });
 
   final ReadOnlyArchive archive;
+  final String archiveName;
   final BackupInfo info;
   final ArchivedConversation conversation;
 
@@ -208,15 +222,23 @@ class _ArchivedConversationPage extends StatelessWidget {
       banner: _ArchiveBanner(info: info),
       body: ConversationView(
         key: ValueKey(id),
-        id: id,
+        id: '$archiveName/$id',
         open: (_) => archive.openConversation(conversationId: id),
         start: const WindowStart.latest(),
         showsSenders: conversation.kind == ArchivedKind.channel,
+        describe: _describe,
         writes: false,
       ),
     );
   }
 }
+
+/// What to tell the user about an error with a message of an archive. Nothing
+/// brings a damaged file once more.
+String _describe(BuildContext context, UsirError error) =>
+    error.code == CoreErrorCodes.archiveFileDamaged
+    ? BackupLocalizations.of(context).backupArchiveFileDamaged
+    : fileErrorText(context, error);
 
 /// Stands on every page of an archive: that it is one, of which account, and
 /// from when. A tap says what that means.

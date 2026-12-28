@@ -7,10 +7,11 @@
 # server, with the community directory (docs/adr/0024-official-directory.md), which
 # the second uses without being told of it, and the website
 # (docs/adr/0025-official-website.md), whose operator then puts something on it. The
-# second has a mail server, so that people sign up there with an address. The machine of
-# the first restarts, and all of it is back without anyone's doing. Then the second
-# server moves to a third fresh machine from its backup, where one is made every day as
-# before, and the first comes back from one on its own machine, goes on without its
+# second has a mail server, so that people sign up there with an address, and stores its
+# backups in the cloud too. The machine of the first restarts, and all of it is back without
+# anyone's doing. Then the second server moves to a third fresh machine from the backup in
+# the cloud, where one is made every day as before, also while the cloud takes none, and
+# the first comes back from one on its own machine, goes on without its
 # directory and with the website under its own name, and at last with the directory again,
 # without a website and with its back end for one address only
 # (docs/adr/0007-admin-console.md). All of this is installed from a release with the
@@ -24,7 +25,7 @@
 # curl fetches install.sh, which fetches the newest release and checks its signature,
 # installs Docker from Docker's apt repository, pulls and builds the images, has a
 # certificate issued and checks itself. It and the operator's other commands run in a
-# terminal, as when someone types them (typed below). Four things around the machines are
+# terminal, as when someone types them (typed below). Five things around the machines are
 # stand-ins, the first two in one container ("internet"), which the test's network finds
 # under their names:
 #
@@ -41,6 +42,8 @@
 #   container (trust_the_test_root below). No file of the product is changed;
 # - mail.usir.test is Mailpit, set up like a mail server that one rents: it wants STARTTLS,
 #   for which it has a certificate of that root, a user and a password;
+# - storage.usir.test is cloud storage, with one bucket for a key that this run makes
+#   (server/synapse-modules/tests/deploy/cloud_storage.py, with "internet" in front of it);
 # - the addresses are public ones, as Synapse and coturn refuse to connect to private
 #   and documentation addresses: 44.128.0.0/16 belongs to the network of the radio
 #   amateurs, which keeps it for tests and never routes it.
@@ -81,7 +84,7 @@ subnet=44.128.7.0/24
 # directory of the first machine is the one that a server finds which was told nothing.
 official=usir.test directory=directory.usir.test
 hs1=hs1.usir.test hs2=hs2.usir.test site=www.usir.test
-mail=mail.usir.test
+mail=mail.usir.test storage=storage.usir.test
 # What README.md of server/deploy gives as the least, for the second and the third
 # machine: one core and 2 GB of memory. No swap.
 least=(--cpus 1 --memory 2g --memory-swap 2g)
@@ -213,6 +216,11 @@ release-assets.githubusercontent.com {
 mail.usir.test {
 	tls internal
 }
+# start_storage
+storage.usir.test {
+	tls internal
+	reverse_proxy 44.128.7.4:9000
+}
 EOF
   chmod -R a+rX "$site"
   docker run -d --name "$name-internet" --label "$name=internet" \
@@ -221,7 +229,7 @@ EOF
     --network-alias codeload.github.com --network-alias github.com \
     --network-alias release-assets.githubusercontent.com \
     --network-alias acme-v02.api.letsencrypt.org \
-    --network-alias acme-staging-v02.api.letsencrypt.org \
+    --network-alias acme-staging-v02.api.letsencrypt.org --network-alias "$storage" \
     -v "$site/Caddyfile:/etc/caddy/Caddyfile:ro" -v "$site:/srv:ro" "$caddy_image" >/dev/null
   local authority=/data/caddy/pki/authorities/local/root.crt
   for _ in $(seq 60); do
@@ -253,6 +261,27 @@ start_mail() {
     -e MP_SMTP_BIND_ADDR=0.0.0.0:587 -e MP_SMTP_REQUIRE_STARTTLS=true \
     -e MP_SMTP_TLS_CERT=/mail/crt -e MP_SMTP_TLS_KEY=/mail/key -e MP_SMTP_AUTH_FILE=/mail/users \
     -e MP_SMTP_DISABLE_RDNS=true -e MP_DISABLE_VERSION_CHECK=true "$mail_image" >/dev/null
+}
+
+# start_storage KEY: the bucket "backups" for this key, with what is in it already, in
+# storage/. Started again with another key it is what an operator meets whose key has expired.
+start_storage() {
+  docker rm -f "$name-storage" >/dev/null 2>&1 || true
+  docker run -d --name "$name-storage" --label "$name=storage" --user 0:0 \
+    --network "$name" --ip 44.128.7.4 -e PYTHONDONTWRITEBYTECODE=1 \
+    -v "$root/server:/server:ro" -v "$work/storage:/objects" --entrypoint python \
+    "$synapse_image" /server/synapse-modules/tests/deploy/cloud_storage.py \
+    9000 backups usir "$1" /objects >/dev/null
+}
+
+# in_the_cloud NUMBER: so many backups are there, and nothing else.
+in_the_cloud() {
+  local -a there
+  mapfile -t there < <(ls "$work/storage")
+  [ "${#there[@]}" = "$1" ] || fail "云存储里应当有 $1 个备份：${there[*]}"
+  for file in "${there[@]}"; do
+    [[ $file == "usir-backup-$hs2-"*.tar.age ]] || fail "云存储里有不是备份的东西：$file"
+  done
 }
 
 # ---- The machines -----------------------------------------------------------------
@@ -489,16 +518,21 @@ make_releases
 release "$work/releases/first"
 start_internet
 start_mail
+mkdir "$work/storage"
+openssl rand -hex 16 >"$work/storage-key"
+start_storage "$(cat "$work/storage-key")"
 start_machine m1 "${systems[0]}" "$hs1 $directory $site" 44.128.7.11
 start_machine m2 "${systems[1]}" "$hs2" 44.128.7.12 "${least[@]}"
 
-say "两台各运行一条命令：sudo bash install.sh --domain <域名>，第一台带着社群目录和官网，第二台没有说用哪个目录，自己找到它，有发邮件的服务器"
+say "两台各运行一条命令：sudo bash install.sh --domain <域名>，第一台带着社群目录和官网，第二台没有说用哪个目录，自己找到它，有发邮件的服务器，备份再存一份到云存储"
 docker exec -i "$name-m2" sh -c 'umask 077 && cat >/root/smtp-password' <"$work/mail/password"
+docker exec -i "$name-m2" sh -c 'umask 077 && cat >/root/storage-key' <"$work/storage-key"
 run_install m1 --domain "$hs1" --directory-domain "$directory" --site-domain "$site" &
 first=$!
 run_install m2 --domain "$hs2" --smtp-host "$mail" --smtp-user usir \
   --smtp-password-file smtp-password --mail-from "usir@$hs2" --operator-email operator@example.test \
-  --backup-daily 03:30 &
+  --backup-daily 03:30 --backup-copy-url "https://$storage/backups" --backup-copy-key-id usir \
+  --backup-copy-secret-file storage-key &
 second=$!
 wait "$first" || fail "$hs1 没有装好"
 wait "$second" || fail "$hs2 没有装好"
@@ -506,6 +540,9 @@ grep -qx '通过  官网的注销页管的是这台服务器的账号' "$work/ou
 grep -qx '    别的服务器不用设置就连它' "$work/out/m1.txt" || fail "$hs1 没有说它装的是官方的目录"
 grep -qx '    给 operator@example.test 寄了一封，邮件服务器收下了。' "$work/out/m2.txt" ||
   fail "$hs2 没有说给运营者试试的信寄出去了"
+grep -qx "通过  备份再存一份到 $storage：还没有，下一次备份时存过去" "$work/out/m2.txt" ||
+  fail "$hs2 的自检没有试云存储"
+in_the_cloud 0
 for machine in m1 m2; do has_release "$machine" "$work/releases/first"; done
 # What people with a server of their own compare install.sh with before they run it.
 docker exec "$name-m1" grep -rq "$(sha256sum "$work/releases/first/install.sh" | cut -d' ' -f1)" \
@@ -524,21 +561,32 @@ restart m1
 check_again m1
 outside published
 
-say "把 $hs2 搬到第三台全新的机器：备份，旧机器不在了，在新机器上从备份恢复"
-typed m2 backup sudo /opt/usir/bin/backup || fail "$hs2 的备份没有做成"
-backup=$(docker exec "$name-m2" sh -c 'ls /opt/usir/backups/usir-backup-*.tar.age')
-docker cp -q "$name-m2:$backup" "$work/${backup##*/}"
+say "把 $hs2 搬到第三台全新的机器：备份，旧机器不在了，在新机器上从云存储里的那一份恢复"
+typed m2 backup sudo /opt/usir/bin/backup || fail "$hs2 的备份没有做成，或者没有存到云存储"
+in_the_cloud 1
+backup=$(ls "$work/storage")
+grep -qxF "  SHA-256 $(sha256sum "$work/storage/$backup" | cut -d' ' -f1)" "$work/out/backup.txt" ||
+  fail "云存储里的不是 $hs2 刚做的那个备份"
 docker cp -q "$name-m2:/opt/usir/secrets/backup_key" "$work/backup_key"
 docker rm -f -v "$name-m2" >/dev/null
 outside away
 start_machine m3 "${systems[1]}" "$hs2" 44.128.7.13 "${least[@]}"
-docker cp -q "$work/${backup##*/}" "$name-m3:/root/"
+docker cp -q "$work/storage/$backup" "$name-m3:/root/"
 docker cp -q "$work/backup_key" "$name-m3:/root/"
-run_install m3 --restore "${backup##*/}" --backup-key backup_key || fail "$hs2 没有恢复"
+run_install m3 --restore "$backup" --backup-key backup_key || fail "$hs2 没有恢复"
 outside moved
+
+say "云存储换了密钥，存不进去：每天的自动备份照做，自检说出原因；换回来以后，一起存过去"
+start_storage another
 daily_backup m3
+in_the_cloud 1
 check_again m1 m3
 grep -qx '通过  每天 03:30 自动备份' "$work/out/m3-again.txt" || fail "$hs2 的自检没有说它每天自动备份"
+grep -qx "注意  备份现在存不到 $storage 去" "$work/out/m3-again.txt" ||
+  fail "$hs2 的自检没有说备份存不到云存储"
+start_storage "$(cat "$work/storage-key")"
+typed m3 backup-again sudo /opt/usir/bin/backup || fail "$hs2 的备份没有存到云存储"
+in_the_cloud 3
 
 say "在原来的机器上从备份恢复 $hs1 和它的社群目录、官网；去掉目录，官网换到服务器的域名，这一次装没有签名的 main；再从签好的那一版装，装回目录，去掉官网，后台只让一个地址打开"
 typed m1 backup sh -c '

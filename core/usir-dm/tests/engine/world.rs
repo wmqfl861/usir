@@ -10,7 +10,7 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::rc::Rc;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use futures::channel::mpsc;
@@ -22,8 +22,8 @@ use futures::{FutureExt, StreamExt};
 use serde_json::{Map, Value, json};
 use usir_dm::delivery::{Delivery, DeliveryConfig, OutgoingState, OutgoingStatus, Path};
 use usir_dm::engine::{
-    BackupImport, Block, ChatAlert, ChatState, Deps, LinkConfig, MessageProgress, OpenChat, Progress, Registered,
-    StartChat,
+    BackupImport, Block, ChatAlert, ChatState, Deps, FileState, LinkConfig, MessageProgress, OpenChat, Progress,
+    Registered, StartChat,
 };
 use usir_dm::events::{self, Note, Request};
 use usir_dm::view::{self, ChatRow, ChatView};
@@ -68,6 +68,9 @@ pub struct World {
     pub identities: FakeIdentityNetwork,
     /// What opens the secret storage of each account.
     recovery: BTreeMap<UserId, RecoverySecret>,
+    /// How large a file the relay of the server of each account takes, in
+    /// bytes.
+    relay_limits: BTreeMap<UserId, Arc<AtomicU64>>,
     logged_out: LoggedOut,
     phones: u64,
 }
@@ -131,16 +134,29 @@ impl Lets {
     }
 }
 
-/// The messages of a chat as the app follows them ([`Engine::progress`]).
-pub struct Following {
-    changes: BoxStream<'static, Vec<MessageProgress>>,
-    last: Option<Vec<MessageProgress>>,
+/// Something of a chat as the app follows it.
+pub struct Following<T> {
+    changes: BoxStream<'static, T>,
+    last: Option<T>,
     over: bool,
 }
 
-impl Following {
+/// How far the messages are ([`Engine::progress`]).
+pub type FollowingMessages = Following<Vec<MessageProgress>>;
+/// Which files are to come ([`Engine::files`]).
+pub type FollowingFiles = Following<BTreeMap<MessageId, FileState>>;
+
+impl<T: PartialEq> Following<T> {
+    fn new(changes: BoxStream<'static, T>) -> Self {
+        Self {
+            changes,
+            last: None,
+            over: false,
+        }
+    }
+
     /// What it says by now.
-    pub fn messages(&mut self) -> &[MessageProgress] {
+    fn latest(&mut self) -> Option<&T> {
         while !self.over
             && let Some(change) = self.changes.next().now_or_never()
         {
@@ -150,17 +166,29 @@ impl Following {
                 None => self.over = true,
             }
         }
-        self.last.as_deref().unwrap_or_default()
+        self.last.as_ref()
+    }
+
+    pub fn is_over(&mut self) -> bool {
+        self.latest();
+        self.over
+    }
+}
+
+impl FollowingMessages {
+    pub fn messages(&mut self) -> &[MessageProgress] {
+        self.latest().map(Vec::as_slice).unwrap_or_default()
     }
 
     /// The same without the names of the messages.
     pub fn now(&mut self) -> Vec<Progress> {
         self.messages().iter().map(|message| message.progress.clone()).collect()
     }
+}
 
-    pub fn is_over(&mut self) -> bool {
-        self.messages();
-        self.over
+impl FollowingFiles {
+    pub fn files(&mut self) -> BTreeMap<MessageId, FileState> {
+        self.latest().cloned().unwrap_or_default()
     }
 }
 
@@ -190,6 +218,7 @@ impl World {
             clock,
             identities: FakeIdentityNetwork::new(),
             recovery: BTreeMap::new(),
+            relay_limits: BTreeMap::new(),
             logged_out: LoggedOut::default(),
             phones: 0,
         }
@@ -506,9 +535,12 @@ impl World {
             connectivity: phone.connectivity.clone(),
             lifecycle: phone.lifecycle.clone(),
             connector: Arc::new(self.p2p.connector(phone.target(), signaling.clone())),
-            has_relay: {
-                let relay = phone.relay.clone();
-                Arc::new(move || relay.load(Ordering::SeqCst))
+            relay_file_limit: {
+                let (relay, limit) = (phone.relay.clone(), self.relay_limit(&phone.user));
+                Arc::new(move || {
+                    let has = relay.load(Ordering::SeqCst);
+                    has.then(|| limit.load(Ordering::SeqCst))
+                })
             },
             signaling,
             delivery: DeliveryConfig::default(),
@@ -761,14 +793,17 @@ impl World {
     }
 
     /// The app follows how far the messages of a chat are.
-    pub fn follow(&mut self, phone: &Phone, chat: &ConversationId) -> Following {
+    pub fn follow(&mut self, phone: &Phone, chat: &ConversationId) -> FollowingMessages {
         let changes = phone.engine().progress(chat);
         self.run();
-        Following {
-            changes,
-            last: None,
-            over: false,
-        }
+        Following::new(changes)
+    }
+
+    /// The app follows which files of a chat are to come.
+    pub fn follow_files(&mut self, phone: &Phone, chat: &ConversationId) -> FollowingFiles {
+        let changes = phone.engine().files(chat);
+        self.run();
+        Following::new(changes)
     }
 
     /// How far the messages of `phone` are that the peer has not confirmed.
@@ -827,6 +862,17 @@ impl World {
     pub fn accept_hidden(&mut self, phone: &Phone, chat: &ConversationId) -> Result<()> {
         let (engine, chat) = (phone.engine(), chat.clone());
         self.call(async move { engine.accept(&chat, true).await })
+    }
+
+    /// How large the files can be that go through the relay of the server of
+    /// `phone`, in bytes: 200 MiB at first.
+    pub fn set_relay_limit(&mut self, phone: &Phone, limit: u64) {
+        self.relay_limit(&phone.user).store(limit, Ordering::SeqCst);
+    }
+
+    fn relay_limit(&mut self, user: &UserId) -> Arc<AtomicU64> {
+        let limit = self.relay_limits.entry(user.clone());
+        limit.or_insert_with(|| Arc::new(AtomicU64::new(200 << 20))).clone()
     }
 
     /// Whether the server of `phone` has a relay. It has at first.

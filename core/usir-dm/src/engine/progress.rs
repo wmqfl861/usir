@@ -4,7 +4,7 @@
 //! they wait for. The [`Delivery`] of a chat knows where each message is, and
 //! the engine what keeps those that are still on this phone.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use futures::channel::mpsc;
 use usir_types::{ConversationId, MessageId, UsirError};
@@ -12,6 +12,7 @@ use usir_types::{ConversationId, MessageId, UsirError};
 #[cfg(doc)]
 use super::Engine;
 use super::calls::peer_blocked;
+use super::files::{FileState, too_large};
 use super::messages::peer_never_server;
 use super::state::Core;
 use super::tasks::{Task, Trouble};
@@ -52,8 +53,9 @@ pub enum Progress {
     /// again by itself once the peer is back.
     NotReceived,
     /// It does not go as things are: the chat is not active, the user blocked
-    /// the peer, the account is suspended, or the server refuses it. When it
-    /// is the server, [`Engine::send_now`] tries again.
+    /// the peer, the account is suspended, the relays do not take a file that
+    /// large, or the server refuses it. When it is the server,
+    /// [`Engine::send_now`] tries again.
     Failed(UsirError),
 }
 
@@ -82,41 +84,60 @@ pub enum WaitsFor {
     FromBackup,
 }
 
-/// Somebody who follows the messages of a chat.
-pub(super) struct Follower {
+/// Somebody who follows the messages of a chat, or its files.
+pub(super) struct Follower<T> {
     chat: ConversationId,
-    to: mpsc::UnboundedSender<Vec<MessageProgress>>,
+    to: mpsc::UnboundedSender<T>,
     /// What it heard last.
-    last: Vec<MessageProgress>,
+    last: T,
+}
+
+impl<T: Clone + PartialEq> Follower<T> {
+    /// Tells `to` how it is `now`; `None` when nobody listens.
+    fn new(chat: ConversationId, to: mpsc::UnboundedSender<T>, now: T) -> Option<Self> {
+        to.unbounded_send(now.clone()).ok()?;
+        Some(Self { chat, to, last: now })
+    }
+
+    /// Tells what changed. `false` when nobody listens any more, or the chat
+    /// is not there.
+    fn tell(&mut self, core: &Core, now: impl FnOnce(&Core, &ConversationId) -> T) -> bool {
+        if self.to.is_closed() || !core.chats.contains_key(&self.chat) {
+            return false;
+        }
+        let now = now(core, &self.chat);
+        if now != self.last {
+            // Nobody listens any more when that fails.
+            let _ = self.to.unbounded_send(now.clone());
+            self.last = now;
+        }
+        true
+    }
 }
 
 impl Core {
     /// Tells `to` how far the messages of a chat are, now and after every
     /// change.
     pub fn follow(&mut self, chat: ConversationId, to: mpsc::UnboundedSender<Vec<MessageProgress>>) {
-        let last = self.progress(&chat);
-        if to.unbounded_send(last.clone()).is_ok() {
-            self.followers.push(Follower { chat, to, last });
-        }
+        let now = self.progress(&chat);
+        self.followers.extend(Follower::new(chat, to, now));
+    }
+
+    /// The same for the files that are to come.
+    pub fn follow_files(&mut self, chat: ConversationId, to: mpsc::UnboundedSender<BTreeMap<MessageId, FileState>>) {
+        let now = self.files(&chat);
+        self.file_followers.extend(Follower::new(chat, to, now));
     }
 
     /// Tells what changed, and lets go of who follows a chat that is not
     /// there.
     pub fn show_progress(&mut self) {
         let mut followers = std::mem::take(&mut self.followers);
-        followers.retain_mut(|follower| {
-            if follower.to.is_closed() || !self.chats.contains_key(&follower.chat) {
-                return false;
-            }
-            let now = self.progress(&follower.chat);
-            if now != follower.last {
-                // Nobody listens any more when that fails.
-                let _ = follower.to.unbounded_send(now.clone());
-                follower.last = now;
-            }
-            true
-        });
+        followers.retain_mut(|follower| follower.tell(self, Self::progress));
         self.followers = followers;
+        let mut followers = std::mem::take(&mut self.file_followers);
+        followers.retain_mut(|follower| follower.tell(self, Self::files));
+        self.file_followers = followers;
     }
 
     /// How far the messages of a chat are that the peer's phone has not
@@ -125,13 +146,19 @@ impl Core {
         let (Some(chat), Some(line)) = (self.chats.get(id), self.lines.get(id)) else {
             return Vec::new();
         };
+        let limit = line.file_limit();
         let messages = line.unconfirmed().map(|message| MessageProgress {
             progress: match message.status.state {
-                OutgoingState::Pending => self.on_this_phone(chat, message.exception),
+                OutgoingState::Pending => match limit.filter(|limit| message.largest_file > Some(*limit)) {
+                    Some(limit) => Progress::Failed(too_large(limit)),
+                    None => self.on_this_phone(chat, message.exception),
+                },
                 OutgoingState::FromBackup => match self.nothing_goes(chat) {
                     Some(error) => Progress::Failed(error),
                     None => Progress::Waits(WaitsFor::FromBackup),
                 },
+                // Not all of its files have left this phone.
+                OutgoingState::Transferring => Progress::Leaving,
                 OutgoingState::Sent | OutgoingState::Delivered => Progress::Sent,
                 OutgoingState::NotReceived => Progress::NotReceived,
             },
