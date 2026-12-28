@@ -4,6 +4,7 @@
 //! those that the owner and the admins delete. In an encrypted channel whoever
 //! does that tells the others with a notice that nobody gets to see.
 
+use std::collections::BTreeMap;
 use std::future::ready;
 
 use usir_media::content::file_of;
@@ -17,15 +18,16 @@ use super::*;
 const NOTHING: [&str; 0] = [];
 
 impl Community {
-    /// With `admin`, who can delete the messages of others.
-    async fn with_admin(encrypted: bool, admin: &str) -> Self {
-        let levels = json!({ "users": { user(admin).as_str(): 50 }, "users_default": 0 });
+    /// With `admins`, who can delete the messages of others.
+    pub(super) async fn with_admins(encrypted: bool, admins: &[&str]) -> Self {
+        let admins: BTreeMap<_, _> = admins.iter().map(|admin| (user(admin), 50)).collect();
+        let levels = json!({ "users": admins, "users_default": 0 });
         let levels = StateEvent::new("m.room.power_levels", levels);
         Self::with(encrypted, "chat", vec![levels]).await
     }
 
     /// The notices in the channel, as the server has them for `reader`.
-    async fn notices(&self, reader: &Phone) -> Vec<RoomEvent> {
+    pub(super) async fn notices(&self, reader: &Phone) -> Vec<RoomEvent> {
         let all = TimelineGap::whole_timeline();
         let page = reader.matrix.fill_gap(&self.room, &all, 1000).await.unwrap();
         let all = page.events.into_iter();
@@ -409,7 +411,7 @@ async fn a_copy_of_what_was_taken_back_goes_as_well() {
 #[tokio::test]
 async fn an_admin_can_delete_the_message_of_somebody_else() {
     for encrypted in [false, true] {
-        let community = Community::with_admin(encrypted, "carol").await;
+        let community = Community::with_admins(encrypted, &["carol"]).await;
         let (alice, bob) = (community.member("alice").await, community.member("bob").await);
         let carol = community.member("carol").await;
         let one = alice.writes("one").await;
@@ -458,7 +460,7 @@ async fn an_admin_can_delete_the_message_of_somebody_else() {
 #[tokio::test]
 async fn nobody_else_can_take_a_message_back() {
     for encrypted in [false, true] {
-        let community = Community::with_admin(encrypted, "carol").await;
+        let community = Community::with_admins(encrypted, &["carol"]).await;
         let (alice, bob) = (community.member("alice").await, community.member("bob").await);
         let carol = community.member("carol").await;
         let one = alice.writes("one").await;
@@ -547,7 +549,7 @@ async fn a_notice_in_doubt_waits() {
 /// The user hears nothing of it, and once its key is here it counts.
 #[tokio::test]
 async fn a_notice_that_cannot_be_read_does_not_show() {
-    let community = Community::with_admin(true, "carol").await;
+    let community = Community::with_admins(true, &["carol"]).await;
     let (alice, bob) = (community.member("alice").await, community.member("bob").await);
     let carol = community.member("carol").await;
     let one = alice.writes("one").await;
@@ -588,7 +590,7 @@ async fn a_notice_that_cannot_be_read_does_not_show() {
 #[tokio::test]
 async fn a_message_that_the_server_has_no_more_can_be_taken_back() {
     for (encrypted, by) in [(false, "alice"), (false, "carol"), (true, "alice"), (true, "carol")] {
-        let community = Community::with_admin(encrypted, "carol").await;
+        let community = Community::with_admins(encrypted, &["carol"]).await;
         let (alice, bob) = (community.member("alice").await, community.member("bob").await);
         let carol = community.member("carol").await;
         let mut old = community.text("old", "alice");
@@ -679,7 +681,7 @@ async fn what_was_taken_back_goes_on_after_a_new_login() {
 #[tokio::test]
 async fn a_suspended_account_takes_back_only_its_own() {
     for encrypted in [false, true] {
-        let community = Community::with_admin(encrypted, "carol").await;
+        let community = Community::with_admins(encrypted, &["carol"]).await;
         let (alice, bob) = (community.member("alice").await, community.member("bob").await);
         let carol = community.member("carol").await;
         let one = alice.writes("one").await;
@@ -801,7 +803,7 @@ async fn a_message_that_the_server_does_not_delete_stands_again() {
 #[tokio::test]
 async fn what_somebody_else_has_deleted_does_not_stand_again() {
     for encrypted in [false, true] {
-        let community = Community::with_admin(encrypted, "carol").await;
+        let community = Community::with_admins(encrypted, &["carol"]).await;
         let (alice, carol) = (community.member("alice").await, community.member("carol").await);
         let one = alice.writes("one").await;
         assert_eq!(alice.sends_out().await, []);
@@ -823,7 +825,7 @@ async fn what_somebody_else_has_deleted_does_not_stand_again() {
 
 #[tokio::test]
 async fn what_is_no_message_cannot_be_deleted() {
-    let community = Community::with_admin(true, "alice").await;
+    let community = Community::with_admins(true, &["alice"]).await;
     let alice = community.member("alice").await;
     alice.says("one").await;
     // A new phone does not have everything.
