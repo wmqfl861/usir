@@ -6,9 +6,11 @@
 use futures::{StreamExt as _, TryStreamExt as _, stream};
 use usir_community::Role;
 use usir_core::files::export;
-use usir_media::here;
+use usir_media::{Media, NewFile, here};
+use usir_types::archive::{MessageRecord, Mutation};
+use usir_types::clock::timeout;
 use usir_types::media::{InCommunity, MediaUri, MediaUse};
-use usir_types::{Archive as _, ConversationId, ErrorKind, MessageId};
+use usir_types::{Archive as _, ConversationId, ErrorKind, MessageId, Timestamp};
 
 use super::account::Phone;
 use super::apps::eventually;
@@ -38,21 +40,32 @@ async fn download(device: &Device, uri: &MediaUri) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
-/// A PNG of `size` bytes that has nothing to see.
-fn png(width: u32, height: u32, size: usize) -> Vec<u8> {
-    let mut file = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR".to_vec();
-    file.extend([width, height].map(u32::to_be_bytes).concat());
-    file.extend(b"\x08\x06\0\0\0.CRC\0\0\0\0IEND.CRC");
-    let begun = file.len();
-    file.resize(size, 0);
-    OsRng.fill_bytes(&mut file[begun..]);
+/// A picture that has nothing to see, and as many bytes as pixels: no format
+/// makes it smaller.
+fn noise(width: u32, height: u32) -> Vec<u8> {
+    let mut samples = vec![0; (width * height) as usize];
+    OsRng.fill_bytes(&mut samples);
+    let mut file = Vec::new();
+    let mut encoder = png::Encoder::new(&mut file, width, height);
+    encoder.set_color(png::ColorType::Grayscale);
+    encoder.set_compression(png::Compression::NoCompression);
+    let mut writer = encoder.write_header().unwrap();
+    writer.write_image_data(&samples).unwrap();
+    writer.finish().unwrap();
     file
 }
 
-/// What somebody on another server sends to a channel: the small version of
-/// an image comes when somebody looks at it, and the image when they ask.
+/// The media of a phone that is online.
+async fn media_of(app: &App) -> Media {
+    let media = app.online.with(|modules| async move { Ok(modules.media) });
+    media.await.unwrap()
+}
+
+/// What somebody sends to a channel gets to a phone on another server: the
+/// small version of an image when somebody looks at it, and the image when
+/// they ask.
 #[test]
-fn an_image_in_a_channel_comes_to_the_phone() {
+fn an_image_goes_from_phone_to_phone() {
     usir_testkit::block_on(async {
         let first = Arc::new(SynapseHarness::new().await);
         let second = Arc::new(SynapseHarness::with(DevServer::second_from_env()).await);
@@ -67,62 +80,76 @@ fn an_image_in_a_channel_comes_to_the_phone() {
         bob.join(&community).await;
         bob.has_community(&community, Role::Member).await;
         let chat = &ConversationId::of_channel(room);
-        let archive = &bob.account.state().archive.unwrap();
+        let [hers, his] = &[&alice, &bob].map(|app| app.account.state().archive.unwrap());
         // What is said before that comes only once somebody scrolls back.
-        let is_in = async || archive.conversation(chat).await.unwrap().is_some();
-        eventually("the other phone is in the channel", is_in).await;
-
-        let login = alice.account.state().login.unwrap();
-        let (small, whole) = (png(300, 200, 40_000), png(3000, 2000, 9_000_000));
-        let (mut addresses, mut claims) = (Vec::new(), Vec::new());
-        for file in [&small, &whole] {
-            let uri = login.device.matrix.reserve_media().await.unwrap();
-            let declaration = MediaDeclaration {
-                uri: uri.clone(),
-                used_for: MediaUse::Community(community.clone(), InCommunity::Channel("general".to_owned())),
-                size: file.len() as u64,
-                media_type: Some("image/png".to_owned()),
-            };
-            claims.push(login.server.declare_media(&declaration).await.unwrap().id);
-            upload(&login.device, &uri, Some("image/png"), file).await.unwrap();
-            addresses.push(uri.as_str().to_owned());
-        }
-        let content = json!({
-            "msgtype": "m.image",
-            "body": "a.png",
-            "url": addresses[1],
-            "info": {
-                "mimetype": "image/png",
-                "size": whole.len(),
-                "w": 3000,
-                "h": 2000,
-                "thumbnail_url": addresses[0],
-                "thumbnail_info": { "mimetype": "image/png", "size": small.len(), "w": 300, "h": 200 },
-            },
-        });
-        let sent = alice.writes(room, content).await;
-        for claim in &claims {
-            login.server.confirm_media(claim, Some((room, &sent))).await.unwrap();
+        for archive in [hers, his] {
+            let is_in = async || archive.conversation(chat).await.unwrap().is_some();
+            eventually("the phone is in the channel", is_in).await;
         }
 
-        let message = &MessageId::of_event(&sent);
-        let is_there = async || archive.message(chat, message).await.unwrap().is_some();
-        eventually("the message comes", is_there).await;
-        let media = bob
-            .online
-            .with(|modules| async move { Ok(modules.media) })
-            .await
-            .unwrap();
-        assert!(media.small(chat, message).await.unwrap() == small);
-        assert_eq!(here::file(&**archive, chat, message).await.unwrap(), None);
-        media.fetch(chat, message).await.unwrap();
-        let is_here = async || here::file(&**archive, chat, message).await.unwrap().is_some();
-        eventually("the image comes", is_here).await;
-        let file = here::file(&**archive, chat, message).await.unwrap().unwrap();
+        let (sends, gets) = (media_of(&alice).await, media_of(&bob).await);
+        let used_for = MediaUse::Community(community.clone(), InCommunity::Channel("general".to_owned()));
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("a.png");
-        export(&**archive, &file, path.clone()).await.unwrap();
-        assert!(std::fs::read(path).unwrap() == whole);
+        let chosen = dir.path().join("chosen");
+        for is_encrypted in [false, true] {
+            std::fs::write(&chosen, noise(3000, 2000)).unwrap();
+            let (original, name) = (true, None);
+            let taken_in = sends.take_in(&chosen, NewFile::Image { original, name }).await.unwrap();
+            let own = &MessageId::new(format!("own-{is_encrypted}"));
+            let message = MessageRecord {
+                conversation: chat.clone(),
+                id: own.clone(),
+                sender: alice.user(),
+                timestamp: Timestamp::from_millis(0),
+                event_id: None,
+                content: taken_in.content.clone(),
+            };
+            let mut mutations = vec![Mutation::InsertMessage(message)];
+            mutations.extend(taken_in.belong_to(chat, own));
+            mutations.extend(taken_in.to_upload());
+            hers.commit(mutations).await.unwrap();
+
+            // The way breaks off somewhere, and whoever sends it begins again.
+            let upload = || sends.upload(chat, own, &used_for, is_encrypted);
+            for moment in [20, 80, 200] {
+                let _ = timeout(&SystemClock, Duration::from_millis(moment), upload()).await;
+            }
+            let content = loop {
+                match upload().await {
+                    Err(error) if error.is_retryable() => SystemClock.sleep(Duration::from_millis(200)).await,
+                    content => break content.unwrap(),
+                }
+            };
+            let sent = alice.writes(room, content).await;
+            let shown = sends.shown(chat, own, room, &sent).await.unwrap();
+            hers.commit(shown).await.unwrap();
+            // The server hears that it is to keep both files.
+            let server = &alice.account.state().login.unwrap().server;
+            let are_kept = async || {
+                let files = server.community_media(&community, None).await.unwrap().files;
+                let with_it = files.iter().filter(|file| file.event_id.as_ref() == Some(&sent));
+                with_it.count() == 2
+            };
+            eventually("the files stay with their message", are_kept).await;
+
+            let message = &MessageId::of_event(&sent);
+            let is_there = async || his.message(chat, message).await.unwrap().is_some();
+            eventually("the message comes", is_there).await;
+            let small = gets.small(chat, message).await.unwrap();
+            assert!(small == sends.small(chat, own).await.unwrap());
+            assert_eq!(here::file(&**his, chat, message).await.unwrap(), None);
+            gets.fetch(chat, message).await.unwrap();
+            let is_here = async || here::file(&**his, chat, message).await.unwrap().is_some();
+            eventually("the image comes", is_here).await;
+            let [there, here] = [("there", hers, own), ("here", his, message)].map(async |(name, archive, message)| {
+                let file = here::file(&**archive, chat, message).await.unwrap().unwrap();
+                let path = dir.path().join(format!("{name}-{is_encrypted}"));
+                export(&**archive, &file, path.clone()).await.unwrap();
+                std::fs::read(path).unwrap()
+            });
+            let (there, here) = tokio::join!(there, here);
+            assert!(there == here && here.len() > 6_000_000);
+        }
     });
 }
 

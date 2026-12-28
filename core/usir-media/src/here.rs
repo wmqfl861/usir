@@ -54,7 +54,7 @@ pub(crate) async fn find(
 
 /// The message whose file this is, or the small version of whose image, if
 /// all of it is here.
-fn message_of(file: &FileRecord, is_small: bool) -> Option<&MessageId> {
+pub(crate) fn message_of(file: &FileRecord, is_small: bool) -> Option<&MessageId> {
     match &file.owner {
         FileOwner::Message { id, role, .. } => {
             (file.size.is_some() && (*role == FileRole::Small) == is_small).then_some(id)

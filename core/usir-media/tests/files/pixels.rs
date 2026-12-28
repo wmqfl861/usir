@@ -527,6 +527,9 @@ fn a_picture_that_is_too_large_is_not_unpacked() {
         // size, or line by line.
         ("grey", grey(22_000, 10_000), grey(22_000, 10_001)),
         ("by line", by_line(22_000, 10_000), by_line(22_000, 10_001)),
+        // Few pixels, of which one side has nearly all.
+        ("high", by_line(1, 1_000_000), by_line(1, 1_000_001)),
+        ("wide", by_line(1_000_000, 1), by_line(1_000_001, 1)),
         // Two bytes for each number of the colours, of which there are half
         // as many as in one that comes whole, until the last step.
         ("in steps", in_steps(9459, 9459), in_steps(9460, 9460)),

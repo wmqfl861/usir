@@ -26,6 +26,7 @@ use crate::core::Core;
 
 /// What the progress of a file is at that comes to this phone.
 const DOWNLOAD: &str = "download";
+const UPLOAD: &str = "upload";
 
 /// The files of a conversation that is in the archive of the account. What
 /// each of these does says [`Conversation`].
@@ -134,11 +135,12 @@ impl Files<'_> {
 
 impl From<Progress> for TaskProgress {
     fn from(progress: Progress) -> Self {
-        let Progress { done, total } = progress;
+        let Progress { done, total, leaves } = progress;
+        let stage = if leaves { UPLOAD } else { DOWNLOAD };
         Self {
             done,
             total,
-            stage: DOWNLOAD.to_owned(),
+            stage: stage.to_owned(),
         }
     }
 }
@@ -190,19 +192,24 @@ pub(super) async fn locate(
     conversation: &ConversationId,
     shown: Vec<(&MessageRecord, &mut MessageContent)>,
 ) -> Result<(), UsirError> {
-    let elsewhere = |record: &MessageRecord| match media.and_then(|media| media.state(conversation, &record.id)) {
-        Some(State::Coming) => AttachmentState::Transferring,
-        Some(State::Failed(error)) => AttachmentState::Failed { error },
-        Some(State::Gone) => AttachmentState::Gone,
-        None if said::file_of(&record.content).is_some() => AttachmentState::Remote,
-        None => AttachmentState::Gone,
-    };
     let (mut messages, mut files) = (Vec::new(), Vec::new());
     for (record, content) in shown {
-        if let Some(file) = file_of(content) {
-            // Before the look into the archive, which has a file before that
-            // is not coming any more.
-            file.state = elsewhere(record);
+        let Some(file) = file_of(content) else {
+            continue;
+        };
+        // Before the look into the archive, which has a file before that is
+        // not coming any more.
+        let state = media.and_then(|media| media.state(conversation, &record.id));
+        // One that leaves is here as well, which goes without saying.
+        let is_leaving = state == Some(State::Leaving);
+        file.state = match state {
+            Some(State::Coming | State::Leaving) => AttachmentState::Transferring,
+            Some(State::Failed(error)) => AttachmentState::Failed { error },
+            Some(State::Gone) => AttachmentState::Gone,
+            None if said::file_of(&record.content).is_some() => AttachmentState::Remote,
+            None => AttachmentState::Gone,
+        };
+        if !is_leaving {
             messages.push(record.id.clone());
             files.push(file);
         }

@@ -18,6 +18,10 @@ pub const MAX_SHOWN_BYTES: u64 = 50 << 20;
 /// part of one or a smaller one can be shown.
 pub const MAX_IMAGE_PIXELS: u64 = 110_000_000;
 
+/// The field with the SHA-256 of a file, before it is encrypted for a server.
+/// It is among what the message says about the file.
+pub(crate) const SHA256: &str = "org.usir.sha256";
+
 /// The kinds of images that the app shows.
 const IMAGE_TYPES: [&str; 4] = ["image/jpeg", "image/png", "image/webp", "image/gif"];
 
@@ -52,7 +56,7 @@ pub fn files_of(content: &Value) -> Vec<SaidFile> {
         Some(SaidFile {
             role,
             size: info["size"].as_u64()?,
-            sha256: sha256(&info["org.usir.sha256"])?,
+            sha256: sha256(&info[SHA256])?,
         })
     };
     let info = &content["info"];

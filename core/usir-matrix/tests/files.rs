@@ -4,9 +4,9 @@
 //! test: what the client asks for, that only a whole file goes there, that
 //! the bytes come as the server sends them, and what becomes of refusals and
 //! connections that break. Last, that `usir-media` opens what the SDK
-//! encrypts, as other clients do.
+//! encrypts, and the other way round, as other clients do.
 
-use std::io::{self, BufRead, BufReader, Read, Write};
+use std::io::{self, BufRead, BufReader, Cursor, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
@@ -14,10 +14,12 @@ use std::thread;
 use std::time::Duration;
 
 use futures::{StreamExt, TryStreamExt, stream};
-use matrix_sdk_base::crypto::AttachmentEncryptor;
-use serde_json::{json, to_value};
+use matrix_sdk_base::crypto::{AttachmentDecryptor, AttachmentEncryptor};
+use matrix_sdk_base::ruma::events::room::EncryptedFile;
+use serde_json::{from_value, json, to_value};
 use usir_matrix::{MatrixClient, MatrixConfig};
-use usir_media::cipher::{Decryption, Secret};
+use usir_media::cipher::{Decryption, Encryption, Key, Secret};
+use usir_testkit::platform::SeededRng;
 use usir_types::error::codes::{M_LIMIT_EXCEEDED, M_NOT_FOUND, M_UNKNOWN, NO_SESSION};
 use usir_types::matrix::Session;
 use usir_types::media::MediaStream;
@@ -366,5 +368,26 @@ fn what_the_sdk_encrypts_can_be_read() {
         }
         assert!(decryption.is_right());
         assert_eq!(encrypted, file);
+    }
+}
+
+#[test]
+fn the_sdk_can_read_what_this_app_encrypts() {
+    for length in [160_000_u64, 100_007, 1, 0] {
+        let file: Vec<u8> = (0..length).map(|number| (number * number % 251) as u8).collect();
+        let key = Key::generate(&SeededRng::new(length));
+        let mut encryption = Encryption::new(Some(&key));
+        let mut encrypted = file.clone();
+        // They go as they come from the disk.
+        for piece in encrypted.chunks_mut(10_007) {
+            encryption.seal(piece);
+        }
+        let says: EncryptedFile = from_value(key.file(&uri(), &encryption.sha256())).unwrap();
+
+        let mut encrypted = Cursor::new(encrypted);
+        let mut decryptor = AttachmentDecryptor::new(&mut encrypted, says.into()).unwrap();
+        let mut decrypted = Vec::new();
+        decryptor.read_to_end(&mut decrypted).unwrap();
+        assert_eq!(decrypted, file);
     }
 }
