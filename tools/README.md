@@ -21,6 +21,7 @@
 | `ci/doc_links.py` | 文档之间的链接指到的文件和标题都要在，用“文件::测试名”写的测试也要在（只讲过去的进度页和验证报告不查测试名）；别的网站的链接不查，官网的页面（`web/site/content/`）由官网自己的测试查 |
 | `ci/doc_tables.py` | 文档里的表格在 GitHub 上看得全：每一行都在表格里（空行会把表格断开），格子不比表头多（多出来的不显示，多半是文字里的竖线没有写成 `\|`） |
 | `ci/upstreams.py` | 服务器上跑的 Synapse、Caddy 等程序，还有编 App 的 Rust 和 Flutter，它们的作者有没有公布我们还没有的安全更新或修正版；`check` 去问，不带参数只列出钉了哪些版本 |
+| `ci/rebuilt_images.py` | 服务器用的镜像，作者有没有用同一个标签重做过，里面换了哪几个系统包：我们按摘要钉着，不换摘要就一直是旧的。每天查一次，发布服务器的一版之前也跑一次 |
 | `ci/advisories.py` | 锁文件里的 npm、Dart 和 Python 包，Synapse 和 Sygnal 镜像里的 Python 包，GitHub 的公告库里有没有它们的安全公告；用法同上 |
 | `ci/trace_table.py` | 需求追踪表 `docs/trace/` 的格式检查（`validate`）和按牵头工作包的统计（`report`，闸口时加 `--gate g1` 或 `--gate g3`） |
 | `ci/pathmatch.py` | 上面几个脚本共用的路径模式 |
