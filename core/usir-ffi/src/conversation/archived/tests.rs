@@ -5,6 +5,7 @@
 use std::fs;
 use std::time::Duration;
 
+use futures::FutureExt as _;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use usir_community::KeptCommunities;
@@ -244,6 +245,11 @@ async fn the_pictures_come_from_the_file() {
     let reader = Reader::of(&world, &alice).await;
     // The app deletes its copy of the file.
     fs::remove_file(alice.file("a.usir")).unwrap();
+    // Whatever becomes of the same files in an account.
+    drop(present);
+    alice.core.set_foreground(false);
+    let rests = alice.core.online.rest_in_background();
+    world.meanwhile(Duration::from_millis(100), rests).await;
     let not_here = Err(ErrorKind::NotFound);
     for id in [&chat, &channel] {
         let page = reader.opens(id).await.unwrap();
@@ -255,11 +261,12 @@ async fn the_pictures_come_from_the_file() {
             assert_eq!(&file_of(&mut view.content).unwrap().state, state, "{n}");
         }
         let files = Files {
-            core: &reader.phone.core,
+            core: &alice.core,
             conversation: page.conversation(),
             backup: page.backup(),
         };
-        assert_eq!(files.progress("$1".to_owned()).count().await, 0);
+        let mut progress = files.progress("$1".to_owned());
+        assert_eq!(progress.next().now_or_never(), Some(None));
 
         let page = Conversation::new(reader.phone.core.clone(), page);
         let kind_of = |error: UsirError| error.kind;

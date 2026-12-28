@@ -48,7 +48,7 @@ App 没有打开时，手机也知道推送说的是什么消息了，通知写�
 - `core/usir-notify`：取回消息，对照房间的规则看发的人可不可信，再定通知里写什么。怎样都有答案，读不到时说停在哪一步。
 - 写什么：默认只有会话的名称，私聊是对方的名字，频道下面还有社群的名称。用户在设置里打开以后，才写谁发的和消息的开头。自己发的、看过的、撤回的、拉黑的人发的都不提醒。对方叫你上线时写“叫你上线”，名字用手机上登记的（R07-23）。一段会话一条通知；安卓的锁屏隐藏私密内容时，锁屏上只说有新消息。
 - 会话的名称、规则和用户的设置从存档里读，用 `core/usir-store` 的 `SqlArchive::open_to_read`：在旁边只读地打开一份，看完就关，App 开着、在写也不碍事，也不替 App 建文件、升级表。怎样做的、什么时候答“没有”见 [ADR 0014](../adr/0014-local-archive.md)。
-- iOS：通知扩展在 `app/ios/NotificationService/`。核心库自成一个框架 `UsirCore`，App 和扩展用同一份。
+- iOS：通知扩展在 `app/ios/NotificationService/`。核心库自成一个框架 `UsirCore`（`app/ios/UsirCore/`，App 的 Xcode 工程里的一个目标），App 和扩展用同一份。
 - Android：`app/rust_builder/android/` 的 `Notices.kt`，不经过 Flutter；收推送的代码调用它。
 - 测试：`core/usir-notify/src/notice/tests.rs` 是写什么、不写什么；`tests/e2e/wp9/android_notice.sh` 在模拟器上结束 App，再有消息来，核对系统里通知的每一行字，每次手机编译都跑，登录和会话由调试包里的替身（`stand_in.rs`）写进手机。iOS 的扩展在模拟器上手动试过，在自己的进程里问得到核心库；系统收到推送时叫不叫得起它，要有苹果的开发者账号才能测。
 
@@ -101,7 +101,7 @@ iPhone 的那一半也写好了，真的从苹果收到一条要等开发者账�
 App 的页面要用的手机功能有了，就是和 WP7 商定的 `SystemServices`（见下面），`UsirApp` 也知道手机用的是哪种网络了。Dart 的一半在 `app/lib/platform/` 的 `phone_services.dart` 和 `network.dart`，原生的一半在两个平台的 `SystemChannel`、`Links`、`FileDialogs`、`NetworkChannel`，另有 Android 的 `OwnerDialog.kt` 和 iOS 的 `ScreenCover.swift`。
 
 - 点开的链接：Android 上先由没有界面的 `LinkActivity` 接，再转给唯一的 `MainActivity`。直接交给 `MainActivity` 的话，在浏览器里点一次链接就多开一个，两份核心库同时开同一份数据。iOS 上 `usir://` 和官网的链接都接。官网的域名在编译时从常量写进 App 的权限文件（`app/ios/Flutter/Constants.xcconfig`）；要有正式的域名，安装包又是用苹果的开发者账号签的，系统才会把官网的链接交给 App，所以这一半还没有在手机上试过。
-- 藏起画面：Android 13 起截屏和最近任务分开设。更早的系统只有一个开关，在最近任务里藏起来，也就不能截屏了。iOS 不让 App 挡住截屏，只能在最近任务里、有人录屏或投屏时盖住画面；录屏时写明为什么看不到。
+- 藏起画面：Android 13 起截屏和最近任务分开设。更早的系统只有一个开关，在最近任务里藏起来，也就不能截屏了；安卓 7 上整个 App 不列在最近任务里（原因见下面“有些毛病是系统自己的”）。iOS 不让 App 挡住截屏，只能在最近任务里、有人录屏或投屏时盖住画面；录屏时写明为什么看不到。
 - 用谷歌或苹果登录：iOS 上的苹果登录和安卓商店版上的谷歌登录用手机自己的登录窗口（`AppleLogin.swift`，`src/store/` 里的 `GoogleLogin.kt`），别的走网页；窗口给不出令牌时也走网页。官网版里没有谷歌的窗口，它是闭源的。做法和理由见 [ADR 0034](../adr/0034-logging-in-with-the-phones-dialogs.md)。
 - 登录网页：iOS 用系统的登录窗口。安卓的浏览器支持 Auth Tab 时，回调直接还给 App（`LoginPage.kt`）；这两种，用户关掉时 App 都知道。安卓别的浏览器用标签页，用户关掉时没有人告诉 App。
 - 复制的密码：iOS 不同步到别的设备，五分钟后清掉。Android 标成机密；系统到 13 才在一小时后自己清掉，而有些 App 一打开就读剪贴板，所以用户去过密码管理器再回到 App 时就拿掉，没有离开过就过五分钟。用户后来复制的别的东西不动（`SecretClip.kt`）。
@@ -126,6 +126,8 @@ App 的页面要用的手机功能有了，就是和 WP7 商定的 `SystemServic
 
 苹果收安装包时要核对的隐私清单有了，App、通知扩展和核心库各一份 `PrivacyInfo.xcprivacy`：收集哪些数据，苹果列出的那几类函数用了哪些、为什么用。收集哪些照[两个商店的隐私问卷](../stores/privacy.md)写，那里也有问卷里每一项怎样答。`app/ios/check_privacy.py` 核对编好的 App 调用的函数都写明了；核心库升级以后多用了哪一类，它会说出来。
 
+交给苹果的那一份 App 里有什么，每晚由 `app/ios/check_release.py` 核对：只给 iPhone 用；向用户要的权限不多不少，每一样都用中英文写明做什么用；通知扩展和 App 的版本一样；核心库只有一份，只露出 Dart 和 Swift 要用的函数；没有哪个程序被拿掉了 Swift 的名字，苹果的工具拿掉它们时可能弄坏程序，App 在哪台 iPhone 上都打不开（`app/ios/Flutter/Release.xcconfig` 的 `STRIP_SWIFT_SYMBOLS`）。
+
 安卓的发布流水线有了第一稿（`.github/workflows/app-release.yml`）：编译和签名分成两个任务，签名的密钥在 GitHub 的受保护环境里，编译时跑的代码碰不到；官网版的版本清单由项目方在自己的电脑上签。做法和理由见 [ADR 0035](../adr/0035-releases-of-the-app.md)，每一步谁做什么见[发布 App](../../app/release/README.md)。用临时密钥在 GitHub 上试过；真的发一版，要等项目方的密钥，和 `contracts/constants.yaml` 里正式的名字、签名的公钥、安装包的证书指纹。
 
 正式的安装包每晚在模拟器上打开一次：商店版、官网版和测量 App（`tests/e2e/wp9/android_release.sh`）。别的测试开的都是调试版，而且是给电脑的芯片（x86_64）编的；正式版里 R8 删掉、改名了一部分代码，Dart 也提前编成了手机芯片（arm64）的机器码，模拟器能翻译着跑。再用同样的编法跑一遍自检和 HTTPS 测试，看核心库按名字找的 Kotlin 代码、手机的安全存储和证书检查在正式版里真的能用。2026-12-24 第一次打开就查出 arm64 的包打不开，是 Rust 1.98 以前的编译器的错（`core/rust-toolchain.toml`）。
@@ -144,6 +146,15 @@ App 离开屏幕以后，iOS 冻住它之前，核心库先写完、停下，不
 - 包名只写在 `contracts/constants.yaml` 的 `app_id`，安卓和 iOS 的工程、权限文件、Swift 和核心库都从生成的文件里取，改一处就都改了。端到端测试的脚本里还写着 `org.usir.app`，换了包名就要一起改。
 
 模拟器上的测试在两版安卓上跑（`tools/ci/android-emulator.sh`）：平时是安卓 16，App 是照它编的（Flutter 的 `targetSdkVersion`），系统有些新规矩只对这样的 App、在这一版以上才执行；每晚在安卓 7.0 上再跑一部分，App 支持的最低一版。安卓 8、11、15 上也试过。内存页是 16 KB 的安卓 16 上（镜像 `google_apis_ps16k`）整套测试过了一遍，它要的内存多，模拟器给 6 GB 才够，4 GB 时系统会结束 App；平时不用它，由 `app/android/check_release.sh` 核对每个安装包能在那种手机上打开。安卓 17 的模拟器还用不了：2026-12-24 试的那份系统镜像，自己的画面程序每半分钟退一次，换哪种画图方式都一样，和装了什么 App 无关。
+
+有些毛病是系统自己的，只在个别版本、个别厂家的手机上才有。用 AndroidX 的 App 由它绕开，它的发行说明里写着哪一版上怎样错；我们直接用系统的接口，要自己绕。2026-12-25 对着说明看了一遍，又在安卓 7 到 15 的模拟器上逐版试，绕开了这几处：
+
+- 安卓 7：不许拍 App 的画面以后，最近任务里不是空白，而是留着上一次拍到的那张，打开 App 锁以前的内容还看得见。现在 App 藏起来时整个不列在里面。
+- 安卓 10：没有指纹硬件的手机上，系统的指纹对话框[转不到输密码](https://developer.android.com/jetpack/androidx/releases/biometric)，根本不出来，`confirmOwner` 总是不成。安卓 11 起才用它，更早的打开系统的锁屏密码页面。
+- 安卓 11：App 启动时手机的代理设置正好在变，系统会从此[不让它看网络的变化](https://issuetracker.google.com/issues/175055271)，一问就抛出错误，App 自己的那条连接就一启动便闪退。现在当作有网，连不上时它自己会再试。
+- 安卓 9：相机比较旧的手机开着“勿扰”时，打开相机会抛出[没有写在接口文档里的错误](https://developer.android.com/jetpack/androidx/releases/camera)，一扫码就闪退。现在凡是打不开都告诉用户。
+- 有些厂家的手机上，系统的作业服务会抛出错误，见 ADR 0027；安全硬件忙，或者偶尔出错时，过一会儿再试，见 ADR 0018。
+- 录音时手机的声音服务正好崩溃，就当作录音结束。
 
 “关于”里的开源许可页列出了核心库里的第三方代码（R15-02）：三百多个 Rust 组件，SQLCipher、OpenSSL 和 AWS-LC，Rust 的标准库，和安卓那一半用到的库。原来只有 Flutter 和 Dart 的包。
 
@@ -222,7 +233,7 @@ App 的页面要用的手机功能，接口是 `app/lib/shell/system_services.da
 ## 没有解决的问题
 
 - 要在真机上才能核对的，等有了测试用的手机一起走查：Android 上那把密钥确实在安全硬件里；各厂商手机的换机工具不带走 App 的数据；用电脑备份一次 iPhone，备份里没有 App 的数据；iPhone 卸载再装，原来的密钥不在了；Android 7 的手机连得上用 Let's Encrypt 证书的服务器。
-- 编 iOS 的 App 时 Flutter 提醒：`usir_rust_builder` 只支持 CocoaPods，不支持 Swift Package Manager，以后的 Flutter 会当作错误。升级 Flutter 之前要改。
+- Android 的编译工具 AGP 10 [去掉了 `applicationVariants`](https://developer.android.com/build/releases/gradle-plugin-roadmap)，什么时候出来还没有定。cargokit 的 Gradle 插件用着它，升级之前要改用 `androidComponents`，再去掉 `app/android/gradle.properties` 里 `android.newDsl` 和 `android.builtInKotlin` 两行。
 
 ## 正在等什么
 

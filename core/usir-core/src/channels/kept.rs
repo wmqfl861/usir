@@ -12,6 +12,8 @@ use usir_types::{
     Archive, ConversationId, DeviceId, MessageId, Result, RoomId, RoomKeyId, Timestamp, UserId, UsirError,
 };
 
+use super::outgoing::Number;
+use super::queue::Out;
 use super::work::is_message;
 use super::{Start, counts_as_unread, is_copy, read_up_to};
 use crate::content::{names, names_everyone};
@@ -185,7 +187,7 @@ impl Waiting {
 
     /// Those that wait for `key`.
     pub(super) async fn for_key(archive: &dyn Archive, room: &RoomId, key: &RoomKeyId) -> Result<Vec<Self>> {
-        let mut waiting = Self::with(archive, &Self::of(room, key)).await?;
+        let mut waiting: Vec<Self> = read_all(archive, &Self::of(room, key)).await?;
         // Whatever the names are made of.
         waiting.retain(|waiting| waiting.room == *room && waiting.key == *key);
         Ok(waiting)
@@ -193,13 +195,7 @@ impl Waiting {
 
     /// All of them.
     pub(super) async fn all(archive: &dyn Archive) -> Result<Vec<Self>> {
-        Self::with(archive, Self::ALL).await
-    }
-
-    async fn with(archive: &dyn Archive, prefix: &str) -> Result<Vec<Self>> {
-        let records = archive.records(MODULE, prefix).await?;
-        let read = |(_, record): (String, Vec<u8>)| serde_json::from_slice(&record).ok();
-        Ok(records.into_iter().filter_map(read).collect())
+        read_all(archive, Self::ALL).await
     }
 
     pub(super) fn begins(&self) -> Result<Mutation> {
@@ -213,17 +209,28 @@ impl Waiting {
 
 /// What takes the records about the channel `room` out of the archive.
 pub(super) async fn without(archive: &dyn Archive, room: &RoomId) -> Result<Vec<Mutation>> {
-    let waiting = archive.records(MODULE, &format!("{}{room}/", Waiting::ALL)).await?;
-    let keys = waiting.into_iter().map(|(key, _)| key).chain([Here::key(room)]);
-    keys.map(|key| write(key, None::<&()>)).collect()
+    let mut keys = vec![Here::key(room), Number::key(room)];
+    for of_messages in [Waiting::ALL, Out::ALL] {
+        let records = archive.records(MODULE, &format!("{of_messages}{room}/")).await?;
+        keys.extend(records.into_iter().map(|(key, _)| key));
+    }
+    keys.into_iter().map(|key| write(key, None::<&()>)).collect()
 }
 
-async fn read<T: DeserializeOwned>(archive: &dyn Archive, key: &str) -> Result<Option<T>> {
+pub(super) async fn read<T: DeserializeOwned>(archive: &dyn Archive, key: &str) -> Result<Option<T>> {
     let record = archive.record(MODULE, key).await?;
     Ok(record.and_then(|record| serde_json::from_slice(&record).ok()))
 }
 
-fn write<T: Serialize>(key: String, value: Option<&T>) -> Result<Mutation> {
+/// All records whose keys begin with `prefix`, except for those that cannot be
+/// read.
+pub(super) async fn read_all<T: DeserializeOwned>(archive: &dyn Archive, prefix: &str) -> Result<Vec<T>> {
+    let records = archive.records(MODULE, prefix).await?;
+    let read = |(_, record): (String, Vec<u8>)| serde_json::from_slice(&record).ok();
+    Ok(records.into_iter().filter_map(read).collect())
+}
+
+pub(super) fn write<T: Serialize>(key: String, value: Option<&T>) -> Result<Mutation> {
     let value = value.map(serde_json::to_vec).transpose().map_err(not_written)?;
     Ok(Mutation::SetRecord {
         module: MODULE.to_owned(),

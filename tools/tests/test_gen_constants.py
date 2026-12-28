@@ -32,7 +32,7 @@ def test_xcode_and_swift_get_only_what_the_app_uses_there() -> None:
     values = {c.name: c.value for c in load(ROOT / gen_constants.SOURCE)}
     outputs = generate(ROOT)
     xcode = outputs[Path("app/ios/Flutter/Constants.xcconfig")]
-    swift = outputs[Path("app/rust_builder/ios/Core/Constants.swift")]
+    swift = outputs[Path("app/ios/UsirCore/Constants.swift")]
     assert [line for line in xcode.splitlines() if "=" in line] == [
         f"WEBSITE_DOMAIN = {values['website_domain']}",
         f"APP_ID = {values['app_id']}",

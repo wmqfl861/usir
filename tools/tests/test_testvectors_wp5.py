@@ -207,14 +207,18 @@ def test_sessions(case: dict[str, Any]) -> None:
     assert i.h == r.h
     assert i.h.hex() == case["handshake_hash_hex"]
     sides = {"initiator": (i.keys(), r.keys()), "responder": (r.keys(), i.keys())}
-    counts = {"initiator": 0, "responder": 0}
-    for message in case["transport"]:
-        (send, _), (_, receive) = sides[message["from"]]
-        assert message["nonce"] == counts[message["from"]]
-        counts[message["from"]] += 1
-        frame, wire = bytes.fromhex(message["frame_hex"]), bytes.fromhex(message["message_hex"])
-        assert _seal(send, message["nonce"], b"", frame) == wire
-        assert _open(receive, message["nonce"], b"", wire) == frame
+    # Only a WebRTC channel has one for files; its nonces are decimal strings.
+    assert ("files" in case) == (case["id"] == "webrtc")
+    files = [{**message, "nonce": int(message["nonce"])} for message in case.get("files", [])]
+    for messages, first in ((case["transport"], 0), (files, 2**63)):
+        counts = {"initiator": first, "responder": first}
+        for message in messages:
+            (send, _), (_, receive) = sides[message["from"]]
+            assert message["nonce"] == counts[message["from"]]
+            counts[message["from"]] += 1
+            frame, wire = bytes.fromhex(message["frame_hex"]), bytes.fromhex(message["message_hex"])
+            assert _seal(send, message["nonce"], b"", frame) == wire
+            assert _open(receive, message["nonce"], b"", wire) == frame
 
 
 def test_every_bound_part_has_a_mismatch() -> None:
@@ -262,8 +266,18 @@ def test_rejections(case: dict[str, Any]) -> None:
     i.read_2(m2)
     receiver = i if case["to"] == "initiator" else r
     _, receive = receiver.keys()
+    nonce = {"transport": case["nonce"], "files": int(case["nonce"])}[case["stage"]]
     with pytest.raises(Rejected):
-        _open(receive, case["nonce"], b"", message)
+        _open(receive, nonce, b"", message)
+
+
+def test_a_message_moved_between_the_channels_is_rejected() -> None:
+    (session,) = (case for case in HANDSHAKE["sessions"] if "files" in case)
+    moved = {case["message_hex"]: case for case in HANDSHAKE["rejections"] if case["stage"] in ("transport", "files")}
+    assert moved[session["files"][0]["message_hex"]]["stage"] == "transport"
+    first = session["transport"][0]["message_hex"]
+    cases = [case for case in HANDSHAKE["rejections"] if case["message_hex"] == first and case["stage"] == "files"]
+    assert [case["nonce"] for case in cases] == [session["files"][0]["nonce"]]
 
 
 # ---------------------------------------------------------------------------

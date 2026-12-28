@@ -10,8 +10,10 @@ use serde_json::json;
 use tempfile::TempDir;
 use usir_security::backup::body::{BackupSecrets, BackupWriter, Front};
 use usir_security::backup::export::Exported;
+use usir_security::backup::file::FileWriter;
 use usir_security::backup::files::{FileItem, PIECE_BYTES, Unproven};
 use usir_security::backup::rows::to_line;
+use usir_security::backup::tar;
 use usir_security::password::{KdfParams, Password};
 use usir_testkit::platform::SeededRng;
 use usir_types::archive::{ConversationKind, RecalledBy};
@@ -69,14 +71,23 @@ impl Desk {
 
     /// Writes a backup with these messages and files, whatever they are.
     fn writes(&self, messages: Vec<MessageRecord>, files: &[(FileItem, Vec<u8>)]) -> PathBuf {
+        self.writes_also(messages, files, &[])
+    }
+
+    /// The same with other items after that, by their names.
+    fn writes_also(
+        &self,
+        messages: Vec<MessageRecord>,
+        files: &[(FileItem, Vec<u8>)],
+        others: &[(&str, &[u8])],
+    ) -> PathBuf {
         let front = Front {
             user_id: UserId::new("@uaaaaaaaaaaaaaaaa:fake.usir.test"),
             created: Timestamp::from_millis(1_800_000_000_000),
             identity: None,
             secrets: BackupSecrets::default(),
         };
-        let (password, params) = (Password::new(PASSWORD), KdfParams::new(19_456, 2).unwrap());
-        let mut writer = BackupWriter::to_file(&front, &password, params, &*self.rng).unwrap();
+        let mut writer = BackupWriter::to_body(&front);
         let conversation = ConversationRecord {
             id: chat(),
             kind: ConversationKind::Direct,
@@ -93,8 +104,20 @@ impl Desk {
             assert!(writer.file(file));
             content.chunks(PIECE_BYTES).for_each(|piece| writer.piece(piece));
         }
+        let mut body = writer.finish().to_vec();
+        body.truncate(body.len() - tar::END.len());
+        for (name, content) in others {
+            let size = content.len() as u64;
+            body.extend([&tar::header(name, size), *content, &vec![0; tar::padding(size)]].concat());
+        }
+        body.extend(tar::END);
+        let (password, params) = (Password::new(PASSWORD), KdfParams::new(19_456, 2).unwrap());
+        let mut written = Vec::new();
+        let mut file = FileWriter::new(&password, params, &*self.rng, &mut written).unwrap();
+        file.write(&body, &mut written);
+        file.finish(&mut written);
         let path = self.path("a.usir");
-        fs::write(&path, writer.finish()).unwrap();
+        fs::write(&path, written).unwrap();
         path
     }
 
@@ -326,6 +349,37 @@ async fn a_damaged_picture_costs_only_itself() {
                 ("3".to_owned(), files[2].1.clone())
             ]
     );
+}
+
+/// The user hears that not all of it is there, and why.
+#[tokio::test]
+async fn it_says_what_is_missing() {
+    let desk = Desk::new();
+    let (unfinished, _) = file("2", FileRole::Voice, b"her voice");
+    let files = [(unfinished, Vec::new()), file("1", FileRole::Voice, b"her voice")];
+    let later: &[(&str, &[u8])] = &[("attachments/index.bin", b"?")];
+    for (others, needs_update) in [(&[][..], false), (later, true)] {
+        let path = desk.writes_also(["1", "2"].map(message).to_vec(), &files, others);
+        let imported = desk.reads(&path).await.imported();
+        assert_eq!((imported.messages, imported.files, imported.left_out), (2, 1, 1));
+        assert_eq!((imported.needs_update, imported.damaged), (needs_update, false));
+    }
+}
+
+/// They are looked up some at a time.
+#[tokio::test]
+async fn a_backup_can_have_many_files() {
+    let desk = Desk::new();
+    let ids: Vec<_> = (0..=FILES).map(|n| n.to_string()).collect();
+    let files: Vec<_> = ids.iter().map(|id| file(id, FileRole::Voice, b"voice")).collect();
+    let path = desk.writes(ids.iter().map(|id| message(id)).collect(), &files);
+    let read = desk.reads(&path).await;
+    let archive = &**read.with_files();
+    let space = archive.file_space().await.unwrap();
+    let many = files.len() as u64;
+    assert_eq!((space.len(), space[0].files, space[0].bytes), (1, many, 5 * many));
+    let there = all_files(archive, usize::MAX).await;
+    assert!(there.iter().map(|(id, ..)| id).eq(&ids));
 }
 
 /// The files come last in a backup, so they are what a cut costs first.

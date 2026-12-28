@@ -362,7 +362,7 @@ class BackupLocalizationsZh extends BackupLocalizations {
 
   @override
   String get backupImportedUnsentText =>
-      '它们在各自的聊天里等着。看一眼再发：可能已经过时，也可能旧手机后来已经发出去了。';
+      '它们在各自的聊天和频道里等着。看一眼再发：可能已经过时，也可能旧手机后来已经发出去了。';
 
   @override
   String get backupReading => '正在打开';

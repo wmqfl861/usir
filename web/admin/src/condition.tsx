@@ -102,7 +102,7 @@ export function ConditionNotice({ read }: { read: Read<ServerCondition> }) {
                 <p>{T.backupWhy}</p>
                 <Steps run={T.backupRun} command={T.backupCommand} hint={T.backupHint}>
                   <p>{T.backupDaily}</p>
-                  <pre>{T.backupCron}</pre>
+                  <pre>{T.backupDailyCommand}</pre>
                 </Steps>
               </div>
             );

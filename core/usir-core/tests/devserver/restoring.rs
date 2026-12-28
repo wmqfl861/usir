@@ -21,7 +21,7 @@ use usir_types::{ErrorKind, RoomId};
 
 use super::account::{Phone, stands};
 use super::apps::{STEP, eventually};
-use super::channels::numbered;
+use super::channels::text;
 use super::keys::logins;
 use super::online::App;
 use super::reset::log_in;
@@ -49,17 +49,23 @@ async fn has_written(app: &App, server: &SynapseHarness) -> (CommunityRef, RoomI
     let community = app.create_community(JoinMode::Approval).await;
     app.has_community(&community, Role::Owner).await;
     let room = app.general(&community).await;
-    app.writes(&room, numbered("one", 1)).await;
-    app.writes(&room, numbered("two", 2)).await;
+    app.writes(&room, text("one")).await;
+    app.writes(&room, text("two")).await;
     app.comes_to(&room, &["one", "two"], 0).await;
     let login = app.account.state().login.unwrap();
     let token = login.device.matrix.session().unwrap().access_token;
+    has_backed_up(server, &token).await;
+    (community, room)
+}
+
+/// Waits until the key backup of the account that `token` belongs to has the
+/// key of its messages, all of which are in one room.
+pub(super) async fn has_backed_up(server: &SynapseHarness, token: &str) {
     eventually("the key of the messages is not in the key backup", async || {
-        let backup = server.dev.get_json("/_matrix/client/v3/room_keys/version", &token);
+        let backup = server.dev.get_json("/_matrix/client/v3/room_keys/version", token);
         backup.await.unwrap()["count"] == 1
     })
     .await;
-    (community, room)
 }
 
 /// Gives the emoji that a phone shows, once it is done.
@@ -191,6 +197,6 @@ fn a_backup_file_opens_the_messages() {
         new.comes_to(&room, &["…", "one", "two"], 0).await;
         // The keys of the account came along.
         new.has_set_up().await;
-        new.writes(&room, numbered("three", 3)).await;
+        new.writes(&room, text("three")).await;
     });
 }

@@ -29,7 +29,13 @@ internal class NetworkChannel(context: Context, messenger: BinaryMessenger) : Ev
         events: EventChannel.EventSink,
     ) {
         onCancel(null)
-        watching = Watching(events).also(connectivity::registerDefaultNetworkCallback)
+        try {
+            watching = Watching(events).also(connectivity::registerDefaultNetworkCallback)
+        } catch (e: SecurityException) {
+            // Android 11 can take this app for the system itself, by a mistake of its own, and then
+            // tells it nothing until it is started anew (https://issuetracker.google.com/issues/175055271).
+            events.success("unknown")
+        }
     }
 
     override fun onCancel(arguments: Any?) {

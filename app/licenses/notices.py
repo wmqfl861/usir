@@ -8,8 +8,8 @@
 The app's licence page shows what Flutter finds in the packages. The Rust core is one package to
 Flutter (app/rust_builder), so the file NOTICES there speaks for all that goes into the core: the
 crates, the C libraries that some of them bring along, and Rust's own library. The libraries of
-the Android app are in it as well (gradle.yaml). The pods of the iOS app are Flutter's own and
-those of Dart packages.
+the Android app are in it as well (gradle.yaml). The Swift packages of the iOS app are Flutter's
+own and those of Dart packages.
 
 What may be used under the Apache License stands together above one copy of it: that is all it asks
 for. Everything else brings its own text. No versions are named, so the file changes when something
@@ -67,6 +67,7 @@ MARKS = {
     "CC0-1.0": r"cc0 1\.0 universal",
     "Unlicense": "this is free and unencumbered software released into the public domain",
     LLVM: r"llvm exceptions to the apache 2\.0 license",
+    "IJG": "this software is based in part on the work of the independent jpeg group",
 }
 #: How long the copyright line of a file can be that has nothing else besides a licence's text.
 BESIDES = 200

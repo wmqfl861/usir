@@ -183,6 +183,7 @@ fn event(room: &str, sender: &str, event_type: &str, content: Value, encryption:
         content,
         encryption,
         replaces: None,
+        sent_as: None,
     }
 }
 

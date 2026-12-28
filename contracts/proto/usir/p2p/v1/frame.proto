@@ -3,8 +3,9 @@
 // C5: frames of the U社 direct-connection protocol, version 1.
 // Owner: WP5. Status: draft (0A initial version; WP5 completes the fields in phase 1).
 //
-// Layers: signalling (C4 to-device messages org.usir.p2p.*), channel (one reliable,
-// ordered control channel plus one file channel per file in transfer) and frames.
+// Layers: signalling (C4 to-device messages org.usir.p2p.*), channel (a reliable,
+// ordered control channel, and beside it one for the contents of all files, so that
+// no message waits for a file) and frames.
 // After the channel is up both sides run a Noise handshake, frozen after the G1
 // security review: Noise_NNpsk0_25519_ChaChaPoly_SHA256 on WebRTC channels, and
 // Noise_NKpsk0_25519_ChaChaPoly_SHA256 on face-to-face channels, whose listening

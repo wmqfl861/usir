@@ -359,7 +359,10 @@ fn a_backup_cut_short_has_the_files_before() {
     let reader = FileReader::of_a_test();
     let file = reader.seal(&tar_of(&in_three_chunks()));
     let mut counts = BTreeSet::new();
-    for len in (HEADER_BYTES..file.len()).step_by(9973).chain([file.len() - 1]) {
+    // Also between two chunks.
+    let whole_chunks = [1, 2].map(|chunks| HEADER_BYTES + sealed_len(chunks * CHUNK_BYTES as u64) as usize);
+    let cuts = (HEADER_BYTES..file.len()).step_by(9973).chain(whole_chunks);
+    for len in cuts.chain([file.len() - 1]) {
         let found = look_into(&reader, &file[..len]);
         assert!(found.damaged, "{len}");
         if let Some(through) = read_through(&reader, &file[..len]) {
@@ -368,6 +371,12 @@ fn a_backup_cut_short_has_the_files_before() {
         }
     }
     assert_eq!(counts, BTreeSet::from([5, 6]));
+    let nothing = look_into(&reader, &reader.seal(&tar::END));
+    let damaged = Found {
+        damaged: true,
+        ..Found::default()
+    };
+    assert_eq!(nothing, damaged);
 }
 
 /// What is not asked for is not read. So it takes no longer to find the files

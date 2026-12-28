@@ -1,6 +1,0 @@
-// What the flutter tool and CocoaPods write.
-#include "../Flutter/Generated.xcconfig"
-#include? "../Pods/Target Support Files/Pods-NotificationService/Pods-NotificationService.release.xcconfig"
-
-// The core library is only there for Apple silicon (UsirCore.podspec).
-EXCLUDED_ARCHS[sdk=iphonesimulator*] = i386 x86_64

@@ -533,7 +533,9 @@ async fn an_import_pauses_while_the_system_suspends_the_app() {
         let mut import = goes_on.unwrap();
         let there = (how_far(), has().await);
         SystemClock.sleep(Duration::from_millis(500)).await;
-        assert!(import.as_mut().now_or_never().is_none());
+        if let Some(ended) = import.as_mut().now_or_never() {
+            panic!("{stage:?}: {ended:?}");
+        }
         assert_eq!((how_far(), has().await), there);
         assert_eq!(there.0.unwrap().stage, stage);
         assert!(stage == Stage::Keys || there.1 != after);

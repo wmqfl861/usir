@@ -89,6 +89,16 @@ logger = logging.getLogger(__name__)
 OWNER = "wp2"
 #: The periodic full pass checks every this often whether one is due.
 FULL_PASS_TICK_MS = 60_000
+#: A look at every community keeps Synapse from its users, and what it reads takes the place of
+#: what Synapse has in memory for them. So with those that have no unfinished work it pauses
+#: after each, for so many times as long as that one took: after a start, when all phones
+#: connect again, at most half of the time goes into it, and later a twentieth. A server with
+#: few communities does not notice; one with thousands looks at each less often than
+#: ``community.full_pass_interval_s`` says.
+START_PAUSE = 1
+PERIODIC_PAUSE = 19
+#: Never longer than this: a pass that took long mostly waited for something.
+MAX_PAUSE_MS = 10_000
 #: How long the rooms of channels stay once they are over, for the phones that are
 #: syncing. The servers of the members delete theirs at about the same time (``retention``).
 ENDED_CHANNEL_MS = 600_000
@@ -198,7 +208,11 @@ class Community:
         t.define(
             "community.full_pass_interval_s",
             1800,
-            doc="How often the reconciler checks every community in full, in seconds.",
+            doc=(
+                "How often the reconciler checks every community in full, in seconds. With"
+                " thousands of communities a round takes longer than that, and the next one"
+                " follows it."
+            ),
             minimum=60,
             maximum=86400,
         )
@@ -426,15 +440,16 @@ class Community:
             # Right after start-up, outside it: the gate opens without waiting for it.
             self.ctx.tasks.later("community_start", 0, self.full_passes)
 
-    async def full_passes(self) -> None:
+    async def full_passes(self, pause: int = START_PAUSE) -> None:
         """A full pass of every local community, one after another: first those with
-        unfinished work (a pass stopped by a restart), the longest waiting first."""
+        unfinished work (a pass stopped by a restart), the longest waiting first. After each
+        of the others it waits ``pause`` times as long as that one took."""
         started = self.ctx.clock_ms()
         self._last_full_pass_ms = started
         pending = [s for s in await self.store.pending_spaces() if s in self.reconciler.spaces]
         rest = sorted(self.reconciler.spaces - set(pending))
-        slowest = 0
-        for space_id in [*pending, *rest]:
+        slowest = paused = 0
+        for number, space_id in enumerate([*pending, *rest]):
             begin = self.ctx.clock_ms()
             try:
                 # Whoever is to be let in somewhere follows in the background: the next
@@ -442,21 +457,27 @@ class Community:
                 await self.reconciler.run_full(space_id, arrivals=False)
             except Exception:
                 logger.exception("full reconciler pass failed for a community")
-            slowest = max(slowest, self.ctx.clock_ms() - begin)
+            took = max(0, self.ctx.clock_ms() - begin)
+            slowest = max(slowest, took)
+            if number >= len(pending):
+                pause_ms = min(took * pause, MAX_PAUSE_MS)
+                paused += pause_ms
+                await self.ctx.api.sleep(pause_ms / 1000)
         logger.info(
-            "full reconciler pass of %d communities (%d with unfinished work) took %d ms,"
-            " the slowest %d ms",
+            "full reconciler pass of %d communities (%d with unfinished work) took %d ms, the"
+            " slowest %d ms, with pauses of %d ms in all",
             len(pending) + len(rest),
             len(pending),
-            self.ctx.clock_ms() - started,
+            self.ctx.clock_ms() - started - paused,
             slowest,
+            paused,
         )
 
     async def full_pass_tick(self) -> None:
         interval_ms = int(self.ctx.tunables.get("community.full_pass_interval_s")) * 1000
         last = self._last_full_pass_ms
         if last is None or self.ctx.clock_ms() - last >= interval_ms:
-            await self.full_passes()
+            await self.full_passes(PERIODIC_PAUSE)
 
     async def delete_ended(self) -> None:
         """Delete the rooms that have been over for long enough."""

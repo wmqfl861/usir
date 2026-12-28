@@ -152,9 +152,10 @@ abstract class Conversation implements RustOpaqueInterface {
   /// then every change.
   Stream<ConversationState> state();
 
-  /// A small version of an image for the list, at most 800 pixels a side
-  /// and upright, as the bytes of a JPEG, PNG or WebP file. Comes from the
-  /// server or the peer's phone when it is not here yet, whatever
+  /// A small version of an image for the list, upright, as the bytes of a
+  /// JPEG, PNG or WebP file: at most 800 pixels a side, and of a long one
+  /// such as a screenshot of a whole page at most 288 by 4,096. Comes from
+  /// the server or the peer's phone when it is not here yet, whatever
   /// [`AttachmentInfo::state`] says about the image itself. While nobody
   /// can be reached this waits; it fails when the image does not come even
   /// so.
@@ -790,8 +791,10 @@ sealed class NewContent with _$NewContent {
     /// the app turns such a one, HEIC for example, into a JPEG first.
     required String path,
 
-    /// Send the original instead of a smaller version. Where the picture
-    /// was taken and with what is taken out either way.
+    /// Send the original instead of a smaller version. One that moves and
+    /// one that would hardly get smaller stay as they are without this,
+    /// too. Where the picture was taken and with what is taken out either
+    /// way.
     required bool original,
 
     /// The name that the other side sees, as in [`NewContent::File`]:
@@ -1044,7 +1047,8 @@ sealed class SendState with _$SendState {
   /// ([`MessageAction::SendNow`]) if that can help at all. In a channel it
   /// does not go again before that; in a private chat it also goes by
   /// itself once the peer is not blocked any more, and what a server
-  /// refused is tried again every hour.
+  /// refused is tried again every hour. What waits while the account is
+  /// suspended (`M_USER_SUSPENDED`) goes by itself after that, in either.
   const factory SendState.failed({
     /// Why.
     required UsirError error,

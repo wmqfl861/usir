@@ -3,7 +3,7 @@
 - 负责方：wp4
 - 范围：备份文件 `usir-backup-v1` 的导出、打开、导入和只读打开，和不加密的联系人和社群清单（T26、R9）。密钥身份的密钥文件是只有清单和种子两项的备份文件，下面说备份文件的地方都包括它。面对面迁移传的是同一份正文，导入的规则也一样；两台手机怎样互相认出来、旧手机上的六位数字和逐步的做法见 [wp4-migration.md](../protocol/wp4-migration.md)，它们的威胁在 [wp4-links.md](wp4-links.md) 的 T4 到 T7、T20 到 T24。
 - 依据：C7 的 [backup.md](../../contracts/formats/backup.md)、[identity.md](../../contracts/formats/identity.md)、[sealed-record.md](../../contracts/formats/sealed-record.md)；C2 的存档和各模块的导入（`core/usir-types/src/archive.rs`）；审核线程 2026-12-22 的两次评审：对草稿的（重要 2 条、一般 5 条、建议 12 条），连同它只照文字另写的一套读写程序和两个测试；对第二版的（2 处）。
-- 日期：2026-12-25
+- 日期：2026-12-28
 
 ## 要保护的资产
 

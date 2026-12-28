@@ -52,6 +52,9 @@ internal object SecretFiles {
     private const val NONCE_BYTES = 12
     private const val TAG_BITS = 128
 
+    /** How long [keyWork] waits before it tries again. */
+    private val PAUSES_MS = longArrayOf(30, 100, 300)
+
     /** When a secret can be read: each has a key of its own. */
     private enum class Access(
         val mark: Byte,
@@ -179,21 +182,29 @@ internal object SecretFiles {
         }
     }
 
-    /** Runs [work] with the key for [access], and tells apart why it fails. */
+    /**
+     * Runs [work] with the key for [access], and tells apart why it fails. The secure hardware can be
+     * busy with what other apps want of it, and some phones' fails at times for no reason at all: a
+     * moment later it works.
+     */
     private inline fun <T> keyWork(
         context: Context,
         access: Access,
         work: () -> T,
     ): T {
-        if (access.isLocked(context)) throw failure(LOCKED, "it was before")
-        try {
-            return work()
-        } catch (e: Exception) {
-            throw when {
-                access.isLocked(context) || needsUser(e) -> failure(LOCKED, e)
-                isForGood(e) -> failure(LOST, e)
-                else -> e
+        val pauses = PAUSES_MS.iterator()
+        while (true) {
+            if (access.isLocked(context)) throw failure(LOCKED, "it was before")
+            try {
+                return work()
+            } catch (e: Exception) {
+                when {
+                    access.isLocked(context) || needsUser(e) -> throw failure(LOCKED, e)
+                    isForGood(e) -> throw failure(LOST, e)
+                    !pauses.hasNext() -> throw e
+                }
             }
+            Thread.sleep(pauses.nextLong())
         }
     }
 

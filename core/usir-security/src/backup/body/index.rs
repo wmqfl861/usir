@@ -246,7 +246,6 @@ impl<F: ReadAt> Indexing<F> {
 
     /// The files that it has come past.
     pub fn finish(mut self) -> Indexed<F> {
-        self.leave_open_one();
         self.index.by_message.sort_unstable();
         let left_out = &self.items.left_out;
         Indexed {
@@ -263,7 +262,7 @@ impl<F: ReadAt> Indexing<F> {
             Some(end) => end,
             None => self.find_end()?,
         };
-        if self.at == end {
+        if self.at >= end {
             self.tar.end()?;
             self.items.end()?;
             return Ok(false);
@@ -306,19 +305,13 @@ impl<F: ReadAt> Indexing<F> {
         Ok(end)
     }
 
-    /// `len` bytes from where it is on.
-    fn read(&mut self, len: usize) -> Result<Vec<u8>, Stopped> {
-        let bytes = self.index.body.read(self.at, len, &mut self.last)?;
-        if bytes.len() == len {
-            Ok(bytes)
-        } else {
-            Err(Stopped::Damaged)
-        }
+    /// `len` bytes from where it is on, or what is left of the body.
+    fn read(&mut self, len: usize) -> io::Result<Vec<u8>> {
+        self.index.body.read(self.at, len, &mut self.last)
     }
 
     /// A file begins. The item at `header` says which one, in `size` bytes.
-    fn begin(&mut self, header: u64, size: usize) -> Result<(), Stopped> {
-        self.leave_open_one();
+    fn begin(&mut self, header: u64, size: usize) -> io::Result<()> {
         let description = self.read(size)?;
         self.open = self.items.file(&description).map(|file| {
             let kept = Kept {
@@ -333,27 +326,19 @@ impl<F: ReadAt> Indexing<F> {
         Ok(())
     }
 
-    /// The file whose pieces came is not whole, if there is one.
-    fn leave_open_one(&mut self) {
-        if let Some((kept, _)) = self.open.take() {
-            self.index.pieces.truncate(kept.piece as usize);
-        }
-    }
-
     /// The file whose pieces come gets into the index once all are there.
     fn keep_when_whole(&mut self) {
-        if !self.items.is_whole() {
+        let Some((kept, message)) = self.open.take_if(|_| self.items.is_whole()) else {
+            return;
+        };
+        if self.index.files.len() == self.most {
+            self.index.pieces.truncate(kept.piece as usize);
+            self.beyond += 1;
             return;
         }
-        if self.index.files.len() == self.most {
-            self.beyond += u64::from(self.open.is_some());
-            self.leave_open_one();
-        }
-        if let Some((kept, message)) = self.open.take() {
-            self.index.by_message.push((message, self.index.files.len() as u32));
-            self.index.files.push(kept);
-            self.files += counted(kept.role);
-        }
+        self.index.by_message.push((message, self.index.files.len() as u32));
+        self.index.files.push(kept);
+        self.files += counted(kept.role);
     }
 }
 

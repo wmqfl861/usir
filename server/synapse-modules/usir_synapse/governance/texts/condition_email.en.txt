@@ -87,9 +87,9 @@ Run this on the server to make one. If it cannot, it says why:
 
 sudo /opt/usir/bin/backup --keep 7
 
-To make one every day, create the file /etc/cron.d/usir-backup with this line:
+To make one every day, run this with the time that suits you, in the server's time zone:
 
-30 3 * * * root /opt/usir/bin/backup --keep 7 >>/var/log/usir-backup.log
+sudo usir-admin upgrade --backup-daily 03:30
 
 The backups are in /opt/usir/backups on the server itself, so copy them to another machine, too. If you back up in another way, such as with snapshots of your provider, run this to hear no more about backups:
 

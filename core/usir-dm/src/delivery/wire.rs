@@ -472,6 +472,7 @@ mod tests {
                 room_key: RoomKeyId::new("session"),
             },
             replaces: None,
+            sent_as: None,
         }
     }
 

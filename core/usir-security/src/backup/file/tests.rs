@@ -114,6 +114,12 @@ fn a_cut_costs_the_last_chunk_that_is_there() {
             Err(error) => assert!(is_damage(&error), "{sealed}: {error}"),
         }
     }
+    // Somebody cuts it after it was opened.
+    let body = reader.body(file[..HEADER_BYTES + SEALED_BYTES + 5].to_vec(), file.len() as u64);
+    let mut last = LastChunk::default();
+    assert!(body.read(0, CHUNK_BYTES, &mut last).unwrap() == content[..CHUNK_BYTES]);
+    let error = body.read(CHUNK_BYTES as u64, 1, &mut last).unwrap_err();
+    assert!(is_damage(&error), "{error}");
 }
 
 /// An error of the disk is none of the file: it can go away.
