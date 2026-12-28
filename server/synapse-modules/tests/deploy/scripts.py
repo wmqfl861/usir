@@ -14,14 +14,18 @@ MODULES = Path(__file__).resolve().parents[2]
 DEPLOY = MODULES.parent / "deploy"
 ROOT = MODULES.parents[1]
 BASH = shutil.which("bash")
-#: What load_update_settings, load_backup_settings, load_admin_from, load_official_settings,
-#: load_push_settings, load_directory_settings and load_site_settings of install.sh leave when
-#: none of their options is given.
+#: What load_update_settings, load_backup_settings, load_backup_copy_settings, load_admin_from,
+#: load_official_settings, load_push_settings, load_directory_settings and load_site_settings of
+#: install.sh leave when none of their options is given.
 NO_OFFICIAL_SETTINGS = {
     "OPERATOR_EMAIL": "",
     "UPDATE_CHECK": "yes",
     "BACKUP_DAILY": "",
     "BACKUP_KEEP": "",
+    "BACKUP_COPY_URL": "",
+    "BACKUP_COPY_KEY_ID": "",
+    "BACKUP_COPY_KEEP": "",
+    "BACKUP_COPY_REGION": "",
     "DELAYED_EVENTS": "",
     "ADMIN_FROM": "",
     "GOOGLE_CLIENT_IDS": "",
@@ -75,6 +79,7 @@ CONSTANTS = {
         "MARGIN_KB",
         "BEFORE_UPGRADE_DAYS",
         "LOCK_WAIT",
+        "NOT_COPIED",
         "KNOWN_OWNERS",
         "KNOWN_GROUPS",
         "RESTORE_MARK",
@@ -180,6 +185,7 @@ SETTINGS = (
     "email_address",
     "load_update_settings",
     "load_backup_settings",
+    "load_backup_copy_settings",
     "valid_ipv4",
     "ip_range",
     "load_admin_from",
@@ -228,7 +234,7 @@ SETTINGS = (
 _OTHER_SETTINGS = f"""
 declare -A ARG=()
 CHECK_ONLY=0 NO_SMTP=0 NO_BACKUP=0 LOGOUT_ALL=0 NEW_SECRETS=0
-RESTORE_FILE="" BACKUP_KEY="" SMS_TOKEN_FILE=""
+RESTORE_FILE="" BACKUP_KEY="" SMS_TOKEN_FILE="" BACKUP_COPY_SECRET_FILE=""
 DOMAIN=hs1.example.org TLS=acme PUBLIC_IP=203.0.113.7 RELAY_IP=203.0.113.7 IMAGE=i REVISION=r
 SMTP_HOST="" SMTP_PORT="" SMTP_SECURITY="" SMTP_USER="" SMTP_PASSWORD_FILE="" MAIL_FROM=""
 POSTGRES_UID=70 here={DEPLOY} root={ROOT} DIRECTORY_IMAGE="" SITE_IMAGE="" BUILD_PROXY=()
@@ -267,8 +273,9 @@ def configure(
         "install.sh",
         SETTINGS,
         f"{_OTHER_SETTINGS}\nSMTP_HOST='{smtp_host}' root='{source}'\nparse_args {quoted}\n"
-        "load_update_settings\nload_backup_settings\nload_admin_from\nload_official_settings\n"
-        "load_push_settings\nload_directory_settings\nload_site_settings\nensure_secrets\n"
+        "load_update_settings\nload_backup_settings\nload_backup_copy_settings\n"
+        "load_admin_from\nload_official_settings\nload_push_settings\n"
+        "load_directory_settings\nload_site_settings\nensure_secrets\n"
         "build_directory_image\nbuild_site_image\nwrite_server_yaml\nwrite_push_config\n"
         "write_directory_config\nwrite_site_config\nwrite_env\n"
         'if [ -n "$PUSH_DOMAIN" ]; then push_summary; fi',

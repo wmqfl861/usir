@@ -42,7 +42,7 @@ from tests.deploy.scripts import (
     constants,
     functions,
 )
-from usir_synapse.governance.condition import _get_txn
+from usir_synapse.governance.condition import Made, _get_txn
 
 TAR = shutil.which("tar") or "tar"
 DOMAIN = "hs1.example.org"
@@ -431,7 +431,10 @@ BACKUP_FUNCTIONS = (
     "write_archive",
     "backups_in",
     "prune",
-    "note_backup",
+    "note",
+    "copy_host",
+    "copy_tool",
+    "copy_away",
     "backup",
 )
 
@@ -560,9 +563,10 @@ def test_the_server_is_told_when_the_last_backup_is_from(tmp_path: Path, fake_ag
         db.executescript(table.read_text(encoding="utf-8"))
         for _ in range(2):  # the next one takes its place
             db.execute(statement)
-        backup_ts, told = _get_txn(db.cursor())
+        last, told = _get_txn(db.cursor())
     assert told is None
-    assert backup_ts == datetime.datetime.fromisoformat(created).timestamp() * 1000
+    made_ts = int(datetime.datetime.fromisoformat(created).timestamp() * 1000)
+    assert last == Made(backup_ts=made_ts, copy_ts=None)
 
 
 def test_a_backup_that_the_server_is_not_told_of_counts_all_the_same(
@@ -1374,6 +1378,7 @@ def test_a_backup_made_and_opened_with_the_real_age(tmp_path: Path) -> None:
         ("--unpack f --keep 2", "--to 和 --keep 只用于做备份"),
         ("--key k", "--key 只和 --verify 或 --unpack 一起用"),
         ("--into d", "--into 只和 --unpack 一起用"),
+        ("--copy-check --keep 2", "--copy-check 不和别的选项一起用"),
         ("--to", "--to 后面要跟一个值"),
         ("--restore f", "不认识的选项 --restore"),
     ],
@@ -1382,7 +1387,8 @@ def test_backup_options(args: str, message: str) -> None:
     done = bash(
         "backup.sh",
         ("usage", "parse_args"),
-        f"DEST='' KEEP='' VERIFY='' UNPACK='' INTO='' KEY='' HOME_DIR=/opt/usir\nparse_args {args}",
+        "DEST='' KEEP='' VERIFY='' UNPACK='' INTO='' KEY='' COPY_CHECK=0 HOME_DIR=/opt/usir\n"
+        f"parse_args {args}",
     )
     assert done.returncode == 2
     assert message in done.stderr
@@ -2550,13 +2556,15 @@ def test_the_closing_notes_after_new_secrets(tmp_path: Path) -> None:
     assert "现在就做一个新的：/opt/usir/bin/backup" in made
     assert "这些是别家给的" not in made and "目录" not in made
     # What a provider issued is named with its option, if there is any.
-    for name in ("synapse/smtp_password", "synapse/sms_token", "push/apns_key.p8"):
+    given = ("synapse/smtp_password", "synapse/sms_token", "push/apns_key.p8")
+    for name in (*given, "backup_copy_secret"):
         (tmp_path / "secrets" / name).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / "secrets" / name).write_text("x")
     made = closing_notes(NEW_SECRETS="1", LOGOUT_ALL="1", HOME_DIR=str(tmp_path))
     assert (
         "再把新的交给 sudo usir-admin upgrade：SMTP 密码（--smtp-password-file）、"
-        "短信网关的令牌（--sms-token-file）、苹果推送的密钥（--push-apns-key-file）\n"
+        "短信网关的令牌（--sms-token-file）、苹果推送的密钥（--push-apns-key-file）、"
+        "云存储的密钥（--backup-copy-secret-file）\n"
     ) in made
     assert "旧的密钥解得开" not in made and "logout-all" not in made
     assert "换掉了" not in closing_notes()

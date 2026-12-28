@@ -22,6 +22,9 @@
     USIR_CHECK_BACKUP_DAILY, USIR_CHECK_BACKUP_TIMER, USIR_CHECK_BACKUP_RESULT
                           where a backup is made every day: at what time, whether its timer
                           runs, and how the last one ended, both as systemd puts it
+    USIR_CHECK_COPY_TO, USIR_CHECK_COPY_WORKS, USIR_CHECK_COPY_SAYS
+                          where the backups are stored in the cloud too: the host, "yes" when
+                          it took something just now, and what bin/backup said about it
     USIR_CHECK_REFUSALS   what the ingress proxy last logged about certificates it did not
                           get, one JSON object a line
 
@@ -49,7 +52,7 @@ the addresses that the app registers, and be about this server.
 Room on the disk and the days of the certificates are judged as the backend's overview
 judges them, and so are the letters to the operator (usir_synapse/governance/condition.py).
 What needs somebody there is a note: the server works today. So is a daily backup that has
-stopped or failed.
+stopped or failed, and cloud storage that does not take the backups.
 
 Services meant for this host alone (Caddy's health check, PostgreSQL, Synapse, the
 relay's statistics and command line, the push gateway, the directory) must answer on
@@ -124,6 +127,9 @@ ADMIN_FROM = os.environ.get("USIR_CHECK_ADMIN_FROM", "").split()
 BACKUP_DAILY = os.environ.get("USIR_CHECK_BACKUP_DAILY", "")
 BACKUP_TIMER = os.environ.get("USIR_CHECK_BACKUP_TIMER", "")
 BACKUP_RESULT = os.environ.get("USIR_CHECK_BACKUP_RESULT", "")
+COPY_TO = os.environ.get("USIR_CHECK_COPY_TO", "")
+COPY_WORKS = os.environ.get("USIR_CHECK_COPY_WORKS", "") == "yes"
+COPY_SAYS = os.environ.get("USIR_CHECK_COPY_SAYS", "")
 #: This host has it too, but the ingress proxy lets only 127.0.0.1 in as "this host".
 STRANGER = "127.0.0.2"
 
@@ -488,6 +494,18 @@ def backup_check() -> None:
         note("看为什么：sudo journalctl -u usir-backup -n 20")
     else:
         report(True, f"每天 {BACKUP_DAILY} 自动备份")
+
+
+def copy_check() -> None:
+    """The cloud storage for the backups (install.sh --backup-copy-url), which bin/backup has
+    just tried."""
+    if COPY_TO and COPY_WORKS:
+        report(True, f"备份再存一份到 {COPY_TO}：{COPY_SAYS}")
+    elif COPY_TO:
+        mention(f"备份现在存不到 {COPY_TO} 去")
+        for line in filter(None, (COPY_SAYS or "没有等到回答").splitlines()):
+            note(line)
+        note("改好以后，在安装目录里运行 sudo bin/backup --copy-check 再试一次")
 
 
 #: Synapse's files, the uploads among them (compose.yaml).
@@ -1381,6 +1399,7 @@ def main(argv: list[str]) -> int:
     else:
         report(False, "没有拿到各容器的日志：请用 selfcheck.sh 运行")
     backup_check()
+    copy_check()
     condition_checks()
     if failures:
         # Again at the end: the list is long.

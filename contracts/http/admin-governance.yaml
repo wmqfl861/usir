@@ -5,7 +5,7 @@
 openapi: 3.1.0
 info:
   title: U社 admin API - governance
-  version: 0.16.0
+  version: 0.17.0
   license:
     name: AGPL-3.0-only
     identifier: AGPL-3.0-only
@@ -1583,7 +1583,18 @@ components:
               maximum: 365
               description: >
                 The tunable governance.backup_days: for how many days the server may be
-                without a new one. With 0 it never says that one is missing.
+                without a new one, here and in copy. With 0 it never says that one is missing.
+            copy:
+              type: object
+              description: >
+                Only where bin/backup is to store each backup in the cloud too: those are what
+                is left when the server itself is lost.
+              properties:
+                made_ts:
+                  $ref: 'common.yaml#/components/schemas/TsMs'
+                  description: >
+                    When the newest of them was made. Absent when there is none that this
+                    server knows of.
         certificates:
           type: array
           description: >
@@ -1610,7 +1621,9 @@ components:
             disk_low: less than 15% of the disk is left, and less than 20 GB. certificate_late:
             one of the certificates is late. backup_late: the last backup is more than
             backup.days ago, and so is the day on which this server first looked, counted anew
-            after a restore. New values may be added.
+            after a restore. copy_late: the last backup is not late, but the last one that
+            backup.copy is about is, and so is the day on which that was set up. New values may
+            be added.
           items:
             type: string
             pattern: '^[a-z][a-z_]{0,31}$'
@@ -1622,6 +1635,7 @@ components:
               - disk_low
               - certificate_late
               - backup_late
+              - copy_late
     Sending:
       type: object
       description: >

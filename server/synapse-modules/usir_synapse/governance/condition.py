@@ -9,7 +9,9 @@ Four things that go well for months, and end badly if nobody is told when they d
   used up what was paid for, and nobody can log in by email or phone any more, or register.
   ``auth`` notes down how sending them goes (``ctx.deliveries``);
 - the backups: one that fails every night, or that was never set up, is missed on the day
-  on which it is needed. ``bin/backup`` notes down when it made the last one (``BACKUP``);
+  on which it is needed. ``bin/backup`` notes down when it made the last one (``BACKUP``)
+  and, where they are stored in the cloud as well, from when the newest there is (``COPY``):
+  should the machine itself be lost, only those are left;
 - the certificates: the ingress proxy renews them in good time by itself. When it cannot,
   because a name leads elsewhere by now, say, all apps lose the server, or on the official
   one the community directory or the push gateway, on the day on which one expires.
@@ -24,11 +26,11 @@ can tell: a server whose emails do not go out says so on the overview, in the lo
 ``bin/selfcheck`` runs.
 
 The tunable ``governance.condition_emails`` turns the letters off, and
-``governance.backup_days`` says for how many days a server may be without a new backup, 0
-that its operator makes them in another way. What they were told is kept in
-``usir_governance_meta``, so that a restart does not repeat it, and in memory for the day on
-which the database cannot take it down: a full disk stops the database first, and no letter
-matters more than that one.
+``governance.backup_days`` says for how many days a server may be without a new backup, and
+without a new one in the cloud, 0 that its operator makes them in another way. What they
+were told is kept in ``usir_governance_meta``, so that a restart does not repeat it, and in
+memory for the day on which the database cannot take it down: a full disk stops the database
+first, and no letter matters more than that one.
 
 The codes are watched on every server. The rest is about one that install.sh set up, which
 says so with the option ``watch_host``, the names that the ingress proxy has certificates
@@ -46,7 +48,7 @@ import shutil
 import socket
 import ssl
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -109,6 +111,7 @@ SMS_SPENT = "sms_spent"
 DISK_LOW = "disk_low"
 CERTIFICATE_LATE = "certificate_late"
 BACKUP_LATE = "backup_late"
+COPY_LATE = "copy_late"
 
 NEEDS = (
     DISK_FULL,
@@ -118,11 +121,13 @@ NEEDS = (
     DISK_LOW,
     CERTIFICATE_LATE,
     BACKUP_LATE,
+    COPY_LATE,
 )
 
-#: In ``usir_governance_meta``: the last backup, which ``bin/backup`` writes there
-#: (server/deploy/backup.sh), and what the operator was told.
+#: In ``usir_governance_meta``: the last backup and the last one that is in the cloud too,
+#: which ``bin/backup`` writes there (server/deploy/backup.sh), and what the operator was told.
 BACKUP = "backup"
+COPY = "backup_copy"
 META = "condition"
 
 
@@ -140,7 +145,10 @@ def define_tunables(tunables: Tunables) -> None:
         3,
         minimum=0,
         maximum=365,
-        doc="几天没有用 bin/backup 做成备份就提醒运营者；备份另有办法的设成 0，就不看",
+        doc=(
+            "几天没有用 bin/backup 做成备份，或者设置过云存储却几天没有存过去，就提醒运营者；"
+            "备份另有办法的设成 0，就不看"
+        ),
     )
 
 
@@ -252,6 +260,10 @@ class Machine:
     #: (server/deploy/postgres/after-restore.sql). It has as long from then on for its next
     #: backup as after one.
     since_ts: int
+    #: Where bin/backup stores each backup in the cloud too: since when this server knows
+    #: that, and of when the newest there is, None if there is none that it knows of.
+    copies_since_ts: int | None = None
+    copy_ts: int | None = None
 
     def needs(self, now: int) -> set[str]:
         needs, disk = set(), self.seen.disk
@@ -259,10 +271,16 @@ class Machine:
             needs.add(DISK_FULL if disk.left(FULL) < 1 else DISK_LOW)
         if self.late(now):
             needs.add(CERTIFICATE_LATE)
-        last_ts = max(self.backup_ts or 0, self.since_ts)
-        if self.backup_days > 0 and now - last_ts > self.backup_days * DAY_MS:
+        if self._missed(self.backup_ts, self.since_ts, now):
             needs.add(BACKUP_LATE)
+        elif self._missed(self.copy_ts, self.copies_since_ts, now):
+            needs.add(COPY_LATE)
         return needs
+
+    def _missed(self, last_ts: int | None, since_ts: int | None, now: int) -> bool:
+        if since_ts is None or self.backup_days == 0:
+            return False
+        return now - max(last_ts or 0, since_ts) > self.backup_days * DAY_MS
 
     def late(self, now: int) -> dict[str, Certificate]:
         return {
@@ -275,6 +293,8 @@ class Machine:
         backup: dict[str, Any] = {"days": self.backup_days}
         if self.backup_ts is not None:
             backup["made_ts"] = self.backup_ts
+        if self.copies_since_ts is not None:
+            backup["copy"] = {} if self.copy_ts is None else {"made_ts": self.copy_ts}
         late = self.late(now)
         body: dict[str, Any] = {
             "backup": backup,
@@ -363,7 +383,10 @@ WHAT_TO_DO = {
     DISK_LOW: "disk_help",
     CERTIFICATE_LATE: "certificate_help",
     BACKUP_LATE: "backup_help",
+    COPY_LATE: "copy_help",
 }
+#: What it says about a need when there has never been one, by the value that it lacks then.
+NEVER = {BACKUP_LATE: ("made", "backup_never"), COPY_LATE: ("copied", "copy_never")}
 
 
 def letter(server_name: str, state: State) -> tuple[str, str]:
@@ -376,6 +399,9 @@ def letter(server_name: str, state: State) -> tuple[str, str]:
     if machine is not None and machine.backup_ts is not None:
         values["made"] = day_of(machine.backup_ts)
         values["days"] = (state.now - machine.backup_ts) // DAY_MS
+    if machine is not None and machine.copy_ts is not None:
+        values["copied"] = day_of(machine.copy_ts)
+        values["copy_days"] = (state.now - machine.copy_ts) // DAY_MS
     if state.sms_day is not None:
         values["sms_budget"] = state.sms_day.budget
     if failure is not None:
@@ -383,8 +409,8 @@ def letter(server_name: str, state: State) -> tuple[str, str]:
     needs = [need for need in state.needs if need in WHAT_TO_DO]
     names: list[str] = []
     for need in needs:
-        never = need == BACKUP_LATE and "made" not in values
-        names += ["backup_never" if never else need, WHAT_TO_DO[need]]
+        value, never = NEVER.get(need, ("server_name", ""))
+        names += [need if value in values else never, WHAT_TO_DO[need]]
     subjects, texts = [], []
     for language in LANGUAGES:
         parts = _TEXTS[language]
@@ -419,11 +445,22 @@ def size(count: int) -> str:
 
 
 @dataclass(frozen=True)
+class Made:
+    """What ``bin/backup`` has noted down: of when the last backup is, and the newest that is in
+    the cloud too. None: there is none that this server knows of."""
+
+    backup_ts: int | None = None
+    copy_ts: int | None = None
+
+
+@dataclass(frozen=True)
 class Noted:
     """When this server first looked, and when it last wrote about what."""
 
     since_ts: int
     told: Mapping[str, int] = field(default_factory=dict)
+    #: When it first saw that the backups are to be stored in the cloud too.
+    copies_since_ts: int | None = None
 
 
 class Condition:
@@ -436,8 +473,10 @@ class Condition:
         see: Callable[[], Awaitable[Seen]] | None,
         deliveries: Deliveries,
         clock_ms: Callable[[], int],
+        copies: bool = False,
     ) -> None:
-        """``see``: None where nobody said that there is a machine to watch (``watch_host``)."""
+        """``see``: None where nobody said that there is a machine to watch (``watch_host``).
+        ``copies``: whether bin/backup is to store the backups in the cloud too."""
         self._server_name = server_name
         self._write = write
         self._tunables = tunables
@@ -445,8 +484,9 @@ class Condition:
         self.see = see
         self._deliveries = deliveries
         self._clock_ms = clock_ms
+        self.copies = copies
         #: What the last look found in the database, or put there.
-        self._backup_ts: int | None = None
+        self._made = Made()
         self._noted: Noted | None = None
         #: The last letter of this process that the mail server did not take.
         self._failed_ts: int | None = None
@@ -459,18 +499,21 @@ class Condition:
         tasks.every(TASK, TICK_MS, self.run)
 
     async def get(self, call: Call) -> tuple[int, dict[str, Any]]:
-        backup_ts, noted = await self._db.run_db_interaction("usir_governance_condition", _get_txn)
+        made, stored = await self._db.run_db_interaction("usir_governance_condition", _get_txn)
         now = self._clock_ms()
-        since_ts = noted.since_ts if noted is not None else now
-        return 200, (await self._look(now, backup_ts, since_ts)).as_json()
+        return 200, (await self._look(now, made, self._since(stored, now))).as_json()
 
-    async def _look(self, now: int, backup_ts: int | None, since_ts: int) -> State:
+    async def _look(self, now: int, made: Made, noted: Noted) -> State:
         machine, ways = None, self._deliveries
         if self.see is not None:
-            # One made later than now: the clock was wrong then, or is now.
-            made_ts = None if backup_ts is None else min(backup_ts, now)
-            days = self._tunables.get(BACKUP_DAYS)
-            machine = Machine(await self.see(), made_ts, days, since_ts)
+            machine = Machine(
+                await self.see(),
+                _by_now(made.backup_ts, now),
+                self._tunables.get(BACKUP_DAYS),
+                noted.since_ts,
+                noted.copies_since_ts,
+                _by_now(made.copy_ts, now),
+            )
         return State(
             now,
             machine,
@@ -485,7 +528,7 @@ class Condition:
         day is enough."""
         now = self._clock_ms()
         noted = await self._recall(now)
-        state = await self._look(now, self._backup_ts, noted.since_ts)
+        state = await self._look(now, self._made, noted)
         needs = state.needs
         if not needs:
             return
@@ -512,25 +555,32 @@ class Condition:
         told |= dict.fromkeys(tell, now)
         if DISK_FULL in needs:
             told[DISK_LOW] = now  # no news once there is a little more room
-        await self._note(Noted(noted.since_ts, told))
+        await self._note(replace(noted, told=told))
 
     async def _recall(self, now: int) -> Noted:
         """What the database holds, if it answers, and what this process has told since: it
         may not have been able to take that down."""
         told = self._noted.told if self._noted is not None else {}
         try:
-            self._backup_ts, stored = await self._db.run_db_interaction(
+            self._made, stored = await self._db.run_db_interaction(
                 "usir_governance_condition", _get_txn
             )
         except Exception as e:
             logger.warning("cannot read what the operator was told: %s", type(e).__name__)
             return self._noted or Noted(now)
-        if stored is None or stored.since_ts > now:
-            noted = Noted(now, told)
+        known = self._since(stored, now)
+        noted = self._noted = replace(known, told={**known.told, **told})
+        if known != stored:
             await self._note(noted)
-        else:
-            noted = self._noted = Noted(stored.since_ts, {**stored.told, **told})
         return noted
+
+    def _since(self, stored: Noted | None, now: int) -> Noted:
+        """``stored``, where what is missing begins now: the time that this server has for its
+        first backup, and for the first in the cloud."""
+        if stored is None or stored.since_ts > now:
+            stored = Noted(now)
+        copies_ts = _by_now(stored.copies_since_ts, now) or now
+        return replace(stored, copies_since_ts=copies_ts if self.copies else None)
 
     async def _note(self, noted: Noted) -> None:
         self._noted = noted
@@ -546,14 +596,23 @@ def _within(span_ms: int, since: int | None, now: int) -> bool:
     return since is not None and 0 <= now - since < span_ms
 
 
-def _get_txn(txn: Any) -> tuple[int | None, Noted | None]:
-    """When the last backup was made, and what the operator was told."""
-    txn.execute("SELECT name, value FROM usir_governance_meta WHERE name IN (?, ?)", (BACKUP, META))
+def _by_now(ts: int | None, now: int) -> int | None:
+    """With a time later than now, the clock was wrong then, or is now."""
+    return None if ts is None else min(ts, now)
+
+
+def _get_txn(txn: Any) -> tuple[Made, Noted | None]:
+    txn.execute(
+        "SELECT name, value FROM usir_governance_meta WHERE name IN (?, ?, ?)",
+        (BACKUP, COPY, META),
+    )
     found = {str(name): json.loads(value) for name, value in txn.fetchall()}
-    backup, noted = found.get(BACKUP), found.get(META)
-    return (
-        int(backup["made_ts"]) if backup is not None else None,
-        Noted(noted["since_ts"], noted["told"]) if noted is not None else None,
+    made = (int(found[name]["made_ts"]) if name in found else None for name in (BACKUP, COPY))
+    noted = found.get(META)
+    return Made(*made), (
+        Noted(noted["since_ts"], noted["told"], noted.get("copies_since_ts"))
+        if noted is not None
+        else None
     )
 
 
@@ -561,5 +620,5 @@ def _put_txn(txn: Any, noted: Noted) -> None:
     txn.execute(
         "INSERT INTO usir_governance_meta (name, value) VALUES (?, ?)"
         " ON CONFLICT (name) DO UPDATE SET value = excluded.value",
-        (META, json.dumps({"since_ts": noted.since_ts, "told": dict(noted.told)})),
+        (META, json.dumps(asdict(noted))),
     )
