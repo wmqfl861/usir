@@ -1058,7 +1058,7 @@ mod tests {
     #[test]
     fn the_login_pages_ask_for_a_token_after_the_hash() {
         let query = |service| {
-            let page = Site::OFFICIAL.login_page(service, "the-nonce", "the-state");
+            let page = SITE.login_page(service, "the-nonce", "the-state");
             let page = url::Url::parse(&page).unwrap();
             let host = page.host_str().unwrap().to_owned();
             assert!(!page.query().unwrap().contains('+'), "{page}");

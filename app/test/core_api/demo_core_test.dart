@@ -14,14 +14,17 @@ import 'package:usir_app/core_api/generated/api/security.dart';
 import 'package:usir_app/core_api/generated/api/settings.dart';
 import 'package:usir_app/core_api/list_changes.dart';
 import 'package:usir_app/core_api/mock/mock_conversation.dart';
+import 'package:usir_app/generated/usir_constants.g.dart';
 
-/// The account IDs that U社 gives out (contracts/formats/account-id.md).
+/// The account IDs that U社 gives out (contracts/formats/account-id.md), on the
+/// servers of the demo: the official one and one that cannot exist.
 final _account = RegExp(
-  r'^@(u[a-z2-7]{16}|k[a-z2-7]{32}):(usir|community)\.example$',
+  r'^@(u[a-z2-7]{16}|k[a-z2-7]{32}):'
+  '(${RegExp.escape(UsirConstants.officialServerName)}|community\\.example)\$',
 );
 
 void main() {
-  test('the accounts have the shape of real ones, on reserved servers', () {
+  test('the accounts have the shape of real ones', () {
     final people = DemoPerson.values.map((person) => person.id);
     final members = demoCommunities()
         .expand((community) => community.memberList)
@@ -210,7 +213,7 @@ void main() {
       ),
       LinkTarget.community(
         communityId: DemoCommunity.film.id,
-        serverName: 'usir.example',
+        serverName: UsirConstants.officialServerName,
         askFirst: false,
       ),
     );

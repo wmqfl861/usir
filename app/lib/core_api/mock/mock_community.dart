@@ -2,6 +2,7 @@
 
 import 'dart:async';
 
+import '../../generated/usir_constants.g.dart';
 import '../../generated/usir_error_codes.g.dart';
 import '../generated/api/community.dart';
 import '../generated/api/conversation.dart';
@@ -1967,7 +1968,7 @@ class MockCommunity with MockOpaque implements Community {
   /// The link of the community of [view], in the shape of
   /// `contracts/formats/links.md`.
   static String linkOf(CommunityView view) =>
-      'https://usir.example/c#${view.serverName}/${view.communityId}';
+      'https://${UsirConstants.websiteDomain}/c#${view.serverName}/${view.communityId}';
 
   /// An account joins: its entry goes into the member list by role and
   /// nickname, with what the user may do to it. One who was invited keeps
