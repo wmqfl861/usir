@@ -7,6 +7,7 @@
 use std::future::ready;
 
 use usir_media::content::file_of;
+use usir_types::archive::RecalledBy;
 
 use super::super::super::recalls::{RECALL, empty_notice};
 use super::super::keys::{numbered, opened};
@@ -219,6 +220,26 @@ async fn a_message_can_be_taken_back_while_it_goes() {
             }
         }
     }
+}
+
+/// The app can end at any time. What the server has deleted by then is taken
+/// back here as well.
+#[tokio::test]
+async fn the_server_deletes_only_what_is_taken_back_here() {
+    let community = Community::new(true).await;
+    let (alice, bob) = (community.member("alice").await, community.member("bob").await);
+    let one = alice.writes("one").await;
+    assert_eq!(alice.sends_out().await, []);
+    alice.archive.take_turns();
+    let mut sending = Box::pin(alice.channels.keep_sending(|| (), |(), _, _| pending()));
+    let mut back = Box::pin(alice.takes_back(&one));
+    let mut is_over = false;
+    while community.has(&bob).await != NOTHING {
+        assert!(!is_over, "nothing goes to the server");
+        is_over = goes_on(&mut back, 1).await.is_some();
+        assert_eq!(goes_on(&mut sending, 20).await, None);
+    }
+    assert_eq!(alice.message(&one).await.recalled_by(), Some(RecalledBy::Sender));
 }
 
 /// A sync brings it before the phone has asked once more. The server says

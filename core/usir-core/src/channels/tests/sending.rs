@@ -102,7 +102,7 @@ impl Phone {
     /// of the user that the server has not confirmed how far they are.
     async fn shows(&self) -> Vec<String> {
         let messages = self.messages().await;
-        let on_their_way = self.channels.outgoing(&self.room).next().await.unwrap();
+        let mut on_their_way = self.channels.outgoing(&self.room).next().await.unwrap();
         let (mut shown, mut seen) = (Vec::new(), Vec::new());
         for message in &messages {
             let what = in_words(message);
@@ -121,6 +121,10 @@ impl Phone {
                         state,
                     }),
             );
+        }
+        // Those that go do that in their order.
+        for all in [&mut on_their_way, &mut seen] {
+            all.sort_by_key(|one| matches!(one.state, OutgoingState::NotRecalled(_)).then(|| one.id.clone()));
         }
         assert_eq!(on_their_way, seen, "whoever shows one hears the same");
         let mut kept = kept::read_all::<Out>(&*self.archive, "out/").await.unwrap();

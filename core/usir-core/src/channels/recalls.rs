@@ -264,7 +264,14 @@ impl Inner {
         // A new device does not know any room before its first sync.
         let mut heard = self.heard.subscribe();
         let _ = heard.wait_for(|heard| *heard).await;
-        let Some(back) = self.queue.next_back(room, self.suspended) else {
+        let next = {
+            // Whoever writes has it in the queue before the archive has it. If
+            // the app ended in between, the server would have deleted what
+            // stands here again.
+            let _writing = self.writing.lock().await;
+            self.queue.next_back(room, self.suspended)
+        };
+        let Some(back) = next else {
             return Ok(false);
         };
         let step = match (&back.says, back.is_deleted) {
