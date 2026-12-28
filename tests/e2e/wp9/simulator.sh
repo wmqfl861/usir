@@ -9,6 +9,8 @@
 # `stop_robot` belongs into the script's cleanup.
 
 : "${simulator:?}"
+# shellcheck source=tests/e2e/wp9/names.sh
+. "$(dirname "${BASH_SOURCE[0]}")/names.sh"
 robot_project="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/ios_robot/Robot.xcodeproj"
 robot=
 desk=
