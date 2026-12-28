@@ -5055,7 +5055,6 @@ dependencies = [
  "usir-async-trait",
  "usir-core",
  "usir-matrix",
- "usir-media",
  "usir-p2p",
  "usir-security",
  "usir-testkit",

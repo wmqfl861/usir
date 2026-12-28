@@ -17,8 +17,8 @@ use futures::lock::Mutex;
 use futures::stream::StreamExt;
 use futures::{FutureExt, select_biased};
 use sha2::{Digest, Sha256};
-use usir_media::content::SaidFile;
 use usir_types::archive::{FileOwner, FileWriter, Mutation, codes};
+use usir_types::content::SaidFile;
 use usir_types::{Archive, ConversationId, ErrorKind, FileId, MessageId, Result, Transport, UsirError};
 
 use super::files::{part_in, part_of};

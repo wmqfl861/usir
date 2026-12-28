@@ -542,7 +542,7 @@ impl Engine {
     /// Sends a message with files that the archive has, which nothing owns
     /// yet: an image, a voice message or any other file. `content` says how
     /// large each is and what its hash is, as
-    /// [`files_of`](usir_media::content::files_of) reads it. `files` gives
+    /// [`files_of`](usir_types::content::files_of) reads it. `files` gives
     /// what makes them the message's ([`Mutation::PutFile`]), once it has its
     /// ID; that is one commit with the message.
     ///

@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use usir_media::content::files_of;
+use usir_types::content::files_of;
 use usir_types::{EventId, MessageId, Timestamp};
 
 use super::{Channel, OutgoingState, OutgoingStatus, Path, ServerUse};

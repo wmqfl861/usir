@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use usir_types::Rng;
+use usir_types::content::sha256;
 use usir_types::media::MediaUri;
 
 /// What a file is encrypted with.
@@ -121,11 +122,6 @@ impl Secret {
             sha256: sha256(&file["hashes"]["sha256"])?,
         })
     }
-}
-
-/// The SHA-256 that a message says.
-pub(crate) fn sha256(value: &Value) -> Option<[u8; 32]> {
-    bytes(value, &STANDARD)
 }
 
 /// So many bytes in base64, however the sender ended it.

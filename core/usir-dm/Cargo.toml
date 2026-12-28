@@ -10,8 +10,6 @@ publish.workspace = true
 
 [dependencies]
 usir-types.workspace = true
-# What the content of a message says about its files.
-usir-media.workspace = true
 async-trait.workspace = true
 futures.workspace = true
 prost.workspace = true

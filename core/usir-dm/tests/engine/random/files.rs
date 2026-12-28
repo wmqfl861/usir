@@ -318,7 +318,9 @@ impl Run {
                 // before it has written down what it knows.
                 FileState::Coming => is_connected || self.was_full[i],
                 FileState::Paused => true,
-                FileState::Failed(error) if error.code == usir_media::codes::NOT_AS_SENT => *kind == Kind::Wrong,
+                FileState::Failed(error) if error.code == usir_types::content::codes::NOT_AS_SENT => {
+                    *kind == Kind::Wrong
+                }
                 FileState::Failed(_) => self.was_full[i],
                 FileState::Gone => {
                     let left = files::complete(&mut self.world, other, &chat.id, &message);

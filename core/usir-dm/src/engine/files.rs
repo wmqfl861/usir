@@ -21,9 +21,9 @@ use futures::channel::mpsc;
 use futures::lock::Mutex;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use usir_media::codes::NOT_AS_SENT;
-use usir_media::content::{SaidFile, files_of};
 use usir_types::archive::{FileOwner, FileReader, FileRecord, FileRole, MessageRecord, Mutation};
+use usir_types::content::codes::NOT_AS_SENT;
+use usir_types::content::{SaidFile, files_of};
 use usir_types::{ConversationId, ErrorKind, ErrorParams, FileId, MessageId, Result, Transport, UsirError};
 
 use super::giving::{self, Order};

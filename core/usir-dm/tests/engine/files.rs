@@ -522,7 +522,7 @@ fn a_file_that_is_not_what_the_message_says_is_thrown_away() {
         let Some(FileState::Failed(error)) = shown.get(&message) else {
             panic!("{shown:?}");
         };
-        assert_eq!(error.code, usir_media::codes::NOT_AS_SENT);
+        assert_eq!(error.code, usir_types::content::codes::NOT_AS_SENT);
         assert!(records(&mut world, &bob, &chat, &message).is_empty());
         // The message is there all the same, and does not come again.
         assert_eq!(world.outgoing(&alice, &chat, &message), delivered(Path::Direct));
