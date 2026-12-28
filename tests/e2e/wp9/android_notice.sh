@@ -76,7 +76,7 @@ import re, sys
 notices, versions, number = {}, [], ""
 for line in sys.stdin:
     if "NotificationRecord(" in line:
-        notice = re.search(r"pkg=org\.usir\.app .*\bid=([13] tag=\S+)", line)
+        notice = re.search(rf"pkg={re.escape(sys.argv[2])} .*\bid=([13] tag=\S+)", line)
         versions = notices.setdefault(notice[1], []) if notice else []
     elif found := re.fullmatch(r"\s*number=(\d+)\s*", line):
         number = found[1]
@@ -88,7 +88,7 @@ for line in sys.stdin:
 for versions in notices.values():
     for version in versions[1:] if sys.argv[1] == "public" else versions[:1]:
         print("|".join(version.get(name, "") for name in ["title", "subText", "text", "number"]))
-' "$1" | LC_ALL=C sort
+' "$1" "$package" | LC_ALL=C sort
 }
 # number <number>: how `notices` has it. Android 9 and older do not tell.
 number() { [ "$api" -lt 29 ] || echo "$1"; }
