@@ -1464,12 +1464,10 @@ impl Run {
         let rows = &backup.rows;
         if synced {
             self.world.sync(&self.phones[i]);
-            for chat in self.phones[i].chats() {
-                // Until the backup is in, the phone does not know whom the
-                // user blocked, nor that they want no requests through
-                // communities.
-                self.incoming[i].insert(chat.id);
-            }
+            // Until the backup is in, the phone does not know whom the user
+            // blocked, nor that they want no requests through communities.
+            self.were_wanted[i].extend(wanted_peers(&self.phones[i]));
+            self.incoming[i].extend(self.phones[i].chats().into_iter().map(|chat| chat.id));
         }
         take_room_keys(&mut self.world, &self.phones[i], backup.room_keys.clone());
         if let Some(ended) = ended {
@@ -1923,12 +1921,7 @@ impl Run {
     /// another key who was not to.
     fn check_notices(&mut self, i: usize) {
         let phone = &self.phones[i];
-        let wanted = |chat: &ChatView| {
-            let doubtful = chat.alerts.iter().any(|alert| *alert != ChatAlert::ExtraAccount);
-            matches!(chat.state, ChatState::Requested | ChatState::Active) && !chat.blocked && !doubtful
-        };
-        let chats = phone.chats().into_iter().filter(wanted);
-        let mut wanted: BTreeSet<_> = chats.filter_map(|chat| chat.peer).collect();
+        let mut wanted = wanted_peers(phone);
         let were_wanted = std::mem::take(&mut self.were_wanted[i]);
         let notices = phone.network.take_notices();
         for Notice { to, .. } in &notices {
@@ -2707,6 +2700,16 @@ fn memberships(world: &mut World, phone: &Phone, room: &RoomId, peer: Option<&Us
     let members = world.call(async move { client.members(&room).await.unwrap_or_default() });
     let of = |user: &UserId| members.iter().find(|m| m.user_id == *user).map(|m| m.membership);
     [of(&phone.user), peer.and_then(of)]
+}
+
+/// Whom the user of `phone` wants to hear from, as far as it knows.
+fn wanted_peers(phone: &Phone) -> BTreeSet<UserId> {
+    let is_wanted = |chat: &ChatView| {
+        let doubtful = chat.alerts.iter().any(|alert| *alert != ChatAlert::ExtraAccount);
+        matches!(chat.state, ChatState::Requested | ChatState::Active) && !chat.blocked && !doubtful
+    };
+    let chats = phone.chats().into_iter().filter(is_wanted);
+    chats.filter_map(|chat| chat.peer).collect()
 }
 
 /// 128 cases per property in CI; `PROPTEST_CASES` asks for more.
