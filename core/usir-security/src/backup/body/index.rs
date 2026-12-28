@@ -79,7 +79,8 @@ struct Kept {
 pub struct FileIndex<F> {
     body: Body<F>,
     files: Vec<Kept>,
-    /// Their numbers by their messages, sorted.
+    /// The numbers of those that [`Self::files_of`] has, by their messages,
+    /// sorted.
     by_message: Vec<(MessageKey, u32)>,
     /// Where the content of each piece begins, file after file.
     pieces: Vec<u64>,
@@ -88,7 +89,7 @@ pub struct FileIndex<F> {
 impl<F: ReadAt> FileIndex<F> {
     /// How many there are.
     pub fn count(&self) -> u32 {
-        self.by_message.len() as u32
+        self.files.len() as u32
     }
 
     /// The one with this number.
@@ -102,7 +103,12 @@ impl<F: ReadAt> FileIndex<F> {
         })
     }
 
-    /// Those of a message, in the order of the backup.
+    /// Those that a message may get, in the order of the backup.
+    ///
+    /// It gets one small file and one other, each the first that it may have.
+    /// Which ones it may have depends only on how certain they are, so these
+    /// are the first two of each certainty: six at most, however many somebody
+    /// has made up for one message.
     pub fn files_of(&self, conversation: &ConversationId, message: &MessageId) -> Vec<IndexedFile> {
         let key = key(conversation, message);
         let first = self.by_message.partition_point(|(other, _)| *other < key);
@@ -158,6 +164,18 @@ impl<F: ReadAt> FileIndex<F> {
             offset += wanted;
         }
         Ok(content)
+    }
+
+    /// Makes [`Self::files_of`] find what it says.
+    fn sort_by_message(&mut self) {
+        let files = &self.files;
+        let class = |(message, number): &(MessageKey, u32)| {
+            let file = &files[*number as usize];
+            (*message, file.role == FileRole::Small, file.unproven)
+        };
+        self.by_message.sort_unstable_by_key(|of| (class(of), of.1));
+        self.by_message.dedup_by_key(|of| class(of));
+        self.by_message.sort_unstable();
     }
 }
 
@@ -246,7 +264,7 @@ impl<F: ReadAt> Indexing<F> {
 
     /// The files that it has come past.
     pub fn finish(mut self) -> Indexed<F> {
-        self.index.by_message.sort_unstable();
+        self.index.sort_by_message();
         let left_out = &self.items.left_out;
         Indexed {
             files: self.files,

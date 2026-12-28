@@ -40,6 +40,7 @@ mod resetting;
 mod restoring;
 mod setting_up;
 mod standing;
+mod storage_keys;
 mod verifying;
 mod whose_key;
 

@@ -62,7 +62,8 @@ use ed25519_dalek::{Signature, VerifyingKey};
 use futures::{FutureExt, StreamExt};
 use serde_json::{Value, json};
 use usir_types::crypto::{
-    ReauthCredential, RecoveryKey, RecoveryOutcome, RecoveryPassphrase, RecoverySecret, RecoveryState,
+    KeyDerivation, ReauthCredential, RecoveryKey, RecoveryKeyCheck, RecoveryOutcome, RecoveryPassphrase,
+    RecoverySecret, RecoveryState,
 };
 use usir_types::error::codes::{
     INVALID_INPUT, M_BAD_STATE, M_FORBIDDEN, M_INVALID_PARAM, M_KEY_TOO_LARGE, M_NOT_FOUND, M_PROFILE_TOO_LARGE,
@@ -426,6 +427,7 @@ macro_rules! matrix_conformance_tests {
             recovery_restores_cross_signing_on_a_new_device,
             recovery_keys_open_secret_storage,
             secret_storage_needs_the_app_parameters,
+            a_recovery_secret_is_known_again,
             enabling_recovery_needs_the_private_keys,
             enabling_recovery_again_starts_over,
             changing_the_recovery_secret_moves_every_secret,
@@ -3528,10 +3530,27 @@ async fn recovery_state(account: &TestAccount) -> RecoveryState {
     account.crypto.recovery_state().await.expect("the recovery state")
 }
 
+/// By what the default key of the account is known.
+async fn default_key(account: &TestAccount) -> Option<RecoveryKeyCheck> {
+    let key = account.crypto.default_recovery_key().await;
+    key.expect("what recovers the account")
+}
+
 /// Whether the account is recovered with a passphrase.
 async fn takes_passphrase(account: &TestAccount) -> bool {
-    let takes = account.crypto.recovery_takes_passphrase().await;
-    takes.expect("what recovers the account")
+    default_key(account).await.is_some_and(|key| key.passphrase.is_some())
+}
+
+/// Whether `secret` opens the key that `check` is of, on the device of
+/// `account`.
+async fn opens(account: &TestAccount, secret: &RecoverySecret, check: &RecoveryKeyCheck) -> bool {
+    account.crypto.opens(secret, check).await.expect("no request")
+}
+
+/// By what the device of `account` knows `secret` again.
+async fn check_for(account: &TestAccount, secret: &RecoverySecret) -> RecoveryKeyCheck {
+    let check = account.crypto.recovery_key_check(secret).await;
+    check.expect("no request")
 }
 
 /// C7 recovery with a passphrase: secret storage set up on one device gives
@@ -3675,6 +3694,82 @@ pub async fn recovery_keys_open_secret_storage(harness: &dyn MatrixHarness) {
     let own = second.crypto.own_cross_signing().await.expect("after recovery");
     assert!(own.has_private_keys);
     assert!(own.device_signed);
+}
+
+/// What is kept of a secret storage key tells what opened it from everything
+/// else, on every device and also when the account has another key by then. So
+/// does what a device makes up for a secret that opened nothing.
+pub async fn a_recovery_secret_is_known_again(harness: &dyn MatrixHarness) {
+    let alice = cross_signed_account(harness).await;
+    assert_eq!(default_key(&alice).await, None, "there is none");
+    let secret = passphrase("correct horse battery staple");
+    let key = alice.crypto.enable_recovery(&secret).await.expect("enable recovery");
+    let first = default_key(&alice).await.expect("the default key");
+    let iterations = first.passphrase.as_ref().map(|how| how.iterations);
+    assert_eq!(iterations, Some(500_000));
+    // It takes no other description than the one that the server has.
+    assert_eq!(check_for(&alice, &secret).await, first);
+    let description = description_type(&default_key_id(harness, &alice).await);
+    let description = harness
+        .account_data(&alice, &description)
+        .await
+        .expect("its description");
+    assert_eq!(
+        [&json!(first.iv), &json!(first.mac)],
+        ["iv", "mac"].map(|field| &description[field])
+    );
+    let new = new_recovery_key(&alice);
+    let changed = alice.crypto.change_recovery_secret(&secret, &new).await;
+    changed.expect("another recovery secret");
+    let second = default_key(&alice).await.expect("the default key");
+    assert_eq!(second.passphrase, None);
+
+    let phone = harness.new_device(&alice).await;
+    let [typed, wrong] = ["correct horse battery staple", "wrong horse battery staple"].map(passphrase);
+    for (secret, opened) in [
+        (&typed, [true, false]),
+        (&RecoverySecret::Key(key), [true, false]),
+        (&wrong, [false, false]),
+        (&new, [false, true]),
+        (&new_recovery_key(&alice), [false, false]),
+    ] {
+        for (check, opened) in [&first, &second].into_iter().zip(opened) {
+            assert_eq!(opens(&phone, secret, check).await, opened, "{secret:?} {check:?}");
+        }
+    }
+
+    // One that has opened nothing is known by a key of its own.
+    let own = check_for(&phone, &wrong).await;
+    assert!(own != first && own.passphrase.is_some());
+    assert!(opens(&alice, &passphrase("wrong horse battery staple"), &own).await);
+    assert!(!opens(&alice, &secret, &own).await);
+    let own = check_for(&phone, &new).await;
+    assert!(own.passphrase.is_none() && opens(&alice, &new, &own).await);
+    assert!(!opens(&alice, &wrong, &own).await);
+
+    // Nothing opens what the app would not open either.
+    for iterations in [0, 1_000_001, u64::MAX] {
+        let salt = "salt".to_owned();
+        let check = RecoveryKeyCheck {
+            passphrase: Some(KeyDerivation { salt, iterations }),
+            ..first.clone()
+        };
+        assert!(!opens(&phone, &typed, &check).await, "{iterations}");
+    }
+    for field in ["", "AAAA", "no base64!"] {
+        for (iv, mac) in [(field, first.mac.as_str()), (&first.iv, field)] {
+            let check = RecoveryKeyCheck {
+                iv: iv.to_owned(),
+                mac: mac.to_owned(),
+                passphrase: None,
+            };
+            assert!(!opens(&phone, &new, &check).await, "{check:?}");
+        }
+    }
+    let no_key = RecoverySecret::Key(RecoveryKey::new("not a recovery key".to_owned()));
+    let refused = phone.crypto.recovery_key_check(&no_key).await;
+    let code = codes::RECOVERY_KEY_MALFORMED;
+    assert_refused(refused, ErrorKind::InvalidInput, code, "text that is no recovery key");
 }
 
 /// A server cannot make a device derive a key with parameters the app does

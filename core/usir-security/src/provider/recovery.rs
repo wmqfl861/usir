@@ -15,7 +15,7 @@ use usir_types::matrix::codes as matrix_codes;
 use usir_types::{ErrorKind, Result, Timestamp, UsirError};
 
 use super::record_key::not_held;
-use super::{DeviceIdentity, MODULE, is_not_readable};
+use super::{DeviceIdentity, MODULE};
 use crate::backup::codes::PASSWORD_WEAK;
 use crate::contacts;
 use crate::password::Password;
@@ -132,25 +132,28 @@ impl DeviceIdentity {
         }
         let half_set = self.half_set().await?;
         // What the server has during a reset is from before that.
-        let has = match half_set.is_some() || self.taken_reset().await?.is_some() {
+        let has = match self.taken_reset().await?.is_some() {
             true => Recovery::Missing,
             false => self.shown_recovery().await?,
         };
+        let has = half_set.as_ref().map_or(has, |_| Recovery::Missing);
         self.keep_recovery(has, half_set).await
     }
 
-    /// What the server shows.
+    /// What the server shows. Remembers the key that it has for it.
     async fn shown_recovery(&self) -> Result<Recovery> {
         let brings_them_back = match self.crypto.recovery_state().await? {
+            RecoveryState::Disabled => return Ok(Recovery::Missing),
             RecoveryState::Enabled => true,
             // On a new phone it brings back all but the messages from before.
             RecoveryState::WithoutKeyBackup => self.held_identity().await?.is_none(),
-            RecoveryState::Disabled | RecoveryState::Incomplete => false,
+            RecoveryState::Incomplete => false,
         };
-        Ok(match brings_them_back {
-            true if self.crypto.recovery_takes_passphrase().await? => Recovery::Password,
-            true => Recovery::Key,
-            false => Recovery::Missing,
+        let key = self.look_at_default_key().await?;
+        Ok(match key.filter(|_| brings_them_back) {
+            Some(key) if key.passphrase.is_some() => Recovery::Password,
+            Some(_) => Recovery::Key,
+            None => Recovery::Missing,
         })
     }
 
@@ -180,11 +183,11 @@ impl DeviceIdentity {
     /// unless nothing has changed yet.
     ///
     /// Fails with `InvalidInput` for a password that will not do
-    /// ([`PASSWORD_WEAK`]) and for what still opens the identity that the
-    /// account had before a reset ([`codes::RECOVERY_SECRET_REUSED`]), with
-    /// `Conflict` ([`codes::CROSS_SIGNING_NOT_HELD`]) while this device does
-    /// not hold the account's identity, and with `Unsupported` for a key
-    /// identity.
+    /// ([`PASSWORD_WEAK`]) and for what has opened the identity that the
+    /// account had before a reset, or may have, as far as this device can tell
+    /// ([`codes::RECOVERY_SECRET_REUSED`]), with `Conflict`
+    /// ([`codes::CROSS_SIGNING_NOT_HELD`]) while this device does not hold the
+    /// account's identity, and with `Unsupported` for a key identity.
     pub async fn set_recovery(&self, secret: &str) -> Result<()> {
         let _one = self.recovering.lock().await;
         if contacts::root_id(&self.session_user()?).is_some() {
@@ -233,20 +236,6 @@ impl DeviceIdentity {
         Ok(kept.is_none_or(|kept| kept.has.is_none_or(|has| has == Recovery::Missing)))
     }
 
-    /// Fails for a `secret` that opens the private keys of an identity from
-    /// before the one that this device holds.
-    pub(super) async fn check_not_replaced(&self, secret: &RecoverySecret) -> Result<()> {
-        match self.crypto.cross_signing_master_secret(secret).await {
-            Err(error) if error.code == matrix_codes::CROSS_SIGNING_MISMATCH => {
-                // Unless it is this device's that the server has replaced.
-                self.held_identity().await?.ok_or_else(not_held)?;
-                Err(reused())
-            }
-            Err(error) if is_not_readable(&error) => Ok(()),
-            checked => checked.map(drop),
-        }
-    }
-
     /// What the user has to recover the account with from now on. A password
     /// is normalized, so that it opens however it is typed.
     pub(super) fn new_secret(&self, text: &str) -> Result<RecoverySecret> {
@@ -263,9 +252,14 @@ impl DeviceIdentity {
 
     /// Has `secret`, and nothing else, open all that a new phone needs.
     async fn put_under(&self, secret: &RecoverySecret) -> Result<RecoveryOutcome> {
-        let key = RecoverySecret::Key(self.crypto.enable_recovery(secret).await?);
+        let enabled = self.crypto.enable_recovery(secret).await;
+        // Also when it broke off: the server may have the key and all that is
+        // under it.
+        self.remember_used(secret).await?;
+        let key = RecoverySecret::Key(enabled?);
         // That leaves the record key where it was, for the one from before.
         self.put_record_key_under(&key).await?;
+        self.hand_on_storage_keys(&key).await?;
         // Only when it lacks the key of the backup: a new backup has none of
         // the room keys that this device never had.
         let outcome = self.crypto.recover(&key).await?;
@@ -287,6 +281,8 @@ impl DeviceIdentity {
 
     /// Keeps that setting it begins, before anything changes.
     async fn begin_setting(&self) -> Result<()> {
+        // It may be of another phone, and is about to go.
+        self.look_at_default_key().await?;
         let default_key = self.crypto.default_recovery_key_id().await?;
         let _one = self.remembering.lock().await;
         let mut kept = self.kept_recovery().await?.unwrap_or(Kept {
@@ -379,11 +375,12 @@ impl DeviceIdentity {
     }
 }
 
-/// What is to recover a new identity opens what is there from another one.
+/// What is to recover a new identity opens what is there from another one, or
+/// may have.
 pub(super) fn reused() -> UsirError {
     UsirError::new(
         ErrorKind::InvalidInput,
         codes::RECOVERY_SECRET_REUSED,
-        "this opens what is there from the identity before",
+        "this may open what there was of an identity before",
     )
 }

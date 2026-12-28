@@ -18,7 +18,6 @@ use usir_types::identity::IdentityProvider as _;
 use usir_types::matrix::codes as matrix_codes;
 use usir_types::{ErrorKind, MasterKey, Result, UsirError};
 
-use super::recovery::reused;
 use super::{DeviceIdentity, MODULE, lock};
 use crate::contacts;
 
@@ -102,7 +101,8 @@ impl DeviceIdentity {
     /// for a key identity with one, with
     /// [`PASSWORD_WEAK`](crate::backup::codes::PASSWORD_WEAK) for a password
     /// that will not do, and with [`RECOVERY_SECRET_REUSED`] when `secret`
-    /// opens what is there now; as [`recovery_secret`] does when this device
+    /// opens what is there now, or this device remembers it from earlier
+    /// ([`Self::set_recovery`]); as [`recovery_secret`] does when this device
     /// cannot read the seed of the key identity; with `Unsupported` for a key
     /// identity that has replaced its key, which comes with a new identity,
     /// and for one whose key somebody else has, as that opens the new identity
@@ -137,10 +137,8 @@ impl DeviceIdentity {
             self.complete(reset).await?;
             return Ok(ResetStarted::Done);
         }
-        if let Some(secret) = &secret
-            && self.crypto.opens_recovery_key(secret).await?
-        {
-            return Err(reused());
+        if let Some(secret) = &secret {
+            self.check_is_new(secret).await?;
         }
         self.fetch_last_room_keys().await?;
 
@@ -284,6 +282,10 @@ impl DeviceIdentity {
             self.keep_that_recovery_is_gone().await?;
         }
         let key = RecoverySecret::Key(self.crypto.create_default_recovery_key(&secret).await?);
+        if is_known && is_regular {
+            // Before anything of the new identity is under it.
+            self.remember_used(&secret).await?;
+        }
         if is_known {
             // First of all, in case the phone is lost now.
             self.crypto.store_cross_signing_keys(&key, &reset.master_key).await?;
@@ -303,7 +305,10 @@ impl DeviceIdentity {
             // as a way back. Another app of the user may have removed the key
             // from above by now: this then makes one that has to open with
             // `secret` as well.
-            self.crypto.enable_recovery(&secret).await?;
+            let key = RecoverySecret::Key(self.crypto.enable_recovery(&secret).await?);
+            if is_regular {
+                self.hand_on_storage_keys(&key).await?;
+            }
         }
 
         self.write_record(RESET_RECORD.to_owned(), None).await?;

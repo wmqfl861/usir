@@ -66,6 +66,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use async_trait::async_trait;
 use futures::StreamExt;
 use futures::stream::{self, BoxStream};
+use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
 use zeroize::Zeroizing;
 
@@ -174,6 +175,14 @@ impl RecoveryPassphrase {
         known.map(|(_, tried)| tried.clone())
     }
 
+    /// The description of a key that it opens, the last one that it was found
+    /// to; `None` when it remembers none.
+    pub fn opened(&self) -> Option<String> {
+        let tried = self.tried.lock().unwrap_or_else(PoisonError::into_inner);
+        let opened = tried.iter().rfind(|(_, came)| matches!(came, Tried::Opens(_)));
+        opened.map(|(description, _)| description.clone())
+    }
+
     /// Remembers what came of it for the key with this description.
     pub fn remember(&self, description: String, came: Tried) {
         let mut tried = self.tried.lock().unwrap_or_else(PoisonError::into_inner);
@@ -235,6 +244,37 @@ pub enum RecoverySecret {
     Passphrase(RecoveryPassphrase),
     /// A recovery key: the key itself, no derivation.
     Key(RecoveryKey),
+}
+
+/// By what a device knows a secret storage key again, and so the secret that
+/// opens it, without anything that is under the key and also when the server
+/// has it no more ([`CryptoGateway::opens`]): what the server has as the
+/// description of the key (`m.secret_storage.key.<ID>`).
+///
+/// It gives nobody the key. But whoever has it can try passphrases on it, each
+/// as slow as opening the key: it is for the server that has it anyway, and for
+/// places as private as the app's archive.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RecoveryKeyCheck {
+    /// The initialization vector of the check value: 16 bytes in unpadded
+    /// base64.
+    pub iv: String,
+    /// The check value: 32 bytes in unpadded base64.
+    pub mac: String,
+    /// How a passphrase is made into the key; `None` when only a recovery key
+    /// opens it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub passphrase: Option<KeyDerivation>,
+}
+
+/// How a passphrase is made into a secret storage key: PBKDF2 with
+/// HMAC-SHA-512 into 256 bits.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeyDerivation {
+    /// At most 256 bytes.
+    pub salt: String,
+    /// 1 to 1000000.
+    pub iterations: u64,
 }
 
 /// Whether the account's secret storage can restore its keys, from what is
@@ -663,12 +703,13 @@ pub trait CryptoGateway: Send + Sync {
         Err(UsirError::unsupported("recovery_state"))
     }
 
-    /// Whether a passphrase opens the account's default secret storage key,
-    /// as its description says; otherwise only a recovery key does. Asked of
-    /// the server. `false` as well without a key that this app can use
+    /// What the account's default secret storage key is known by, asked of the
+    /// server: a passphrase opens it when that says how to make one into the
+    /// key ([`RecoveryKeyCheck::passphrase`]), and otherwise only a recovery key
+    /// does. `None` without a key that this app can use
     /// ([`RecoveryState::Disabled`]).
-    async fn recovery_takes_passphrase(&self) -> Result<bool> {
-        Err(UsirError::unsupported("recovery_takes_passphrase"))
+    async fn default_recovery_key(&self) -> Result<Option<RecoveryKeyCheck>> {
+        Err(UsirError::unsupported("default_recovery_key"))
     }
 
     /// The ID of the account's default secret storage key, asked of the
@@ -688,6 +729,23 @@ pub trait CryptoGateway: Send + Sync {
     async fn opens_recovery_key(&self, secret: &RecoverySecret) -> Result<bool> {
         let _ = secret;
         Err(UsirError::unsupported("opens_recovery_key"))
+    }
+
+    /// Whether `secret` opens the key that `check` is of, wherever that key is
+    /// by now. `false` for one with parameters that the app does not open.
+    /// Makes no request; as slow as opening a key for a passphrase that has not
+    /// been tried on this one before.
+    async fn opens(&self, secret: &RecoverySecret, check: &RecoveryKeyCheck) -> Result<bool> {
+        let _ = (secret, check);
+        Err(UsirError::unsupported("opens"))
+    }
+
+    /// By what to know `secret` again later ([`Self::opens`]): a key that a
+    /// passphrase remembers to open, or else one made up for this, which
+    /// nothing is under and no server has. Makes no request.
+    async fn recovery_key_check(&self, secret: &RecoverySecret) -> Result<RecoveryKeyCheck> {
+        let _ = secret;
+        Err(UsirError::unsupported("recovery_key_check"))
     }
 
     /// Sets up secret storage with a new default key made from `secret`, and
@@ -1307,11 +1365,15 @@ mod tests {
             assert_eq!(passphrase.tried("one"), Some(opens.clone()));
             assert_eq!(passphrase.tried("another"), Some(Tried::Wrong));
             assert_eq!(passphrase.tried("a third"), None);
+            assert_eq!(passphrase.opened().as_deref(), Some("one"));
         }
+        passphrase.remember("a third".to_owned(), opens.clone());
+        passphrase.remember("one".to_owned(), Tried::Wrong);
+        assert_eq!(clone.opened().as_deref(), Some("a third"));
         // Another one with the same text is the same passphrase, and has not
         // been tried yet.
         assert_eq!(passphrase, new());
-        assert_eq!(new().tried("one"), None);
+        assert_eq!((new().tried("one"), new().opened()), (None, None));
         assert!(!format!("{passphrase:?} {opens:?}").contains("1234"));
     }
 

@@ -9,7 +9,7 @@ use usir_core::account::Phase;
 use usir_core::login::Logins;
 use usir_testkit::block_on;
 use usir_types::crypto::{RecoveryPassphrase, RecoverySecret};
-use usir_types::identity::DeclarationStatus;
+use usir_types::identity::{DeclarationStatus, codes as identity_codes};
 use usir_types::matrix::codes;
 use usir_types::{IdentityProvider, MasterKey};
 
@@ -19,7 +19,8 @@ use super::keys::{logins, new_key};
 use super::online::App;
 use super::*;
 
-/// What recovers the account before, and after.
+/// What recovers the account before, one after the other, and after.
+const FIRST: &str = "a kite above the harbour";
 const OLD: &str = "a boat on the lake";
 const NEW: &str = "seven boats at midnight";
 
@@ -36,6 +37,14 @@ impl App {
         let login = self.account.state().login.unwrap();
         login.device.crypto.recover(&secret).await?;
         Ok(self.holds().await)
+    }
+
+    /// Nobody starts over here with any of the `secrets`.
+    async fn takes_none_of(&self, logins: &Logins, secrets: &[&str]) {
+        for secret in secrets {
+            let refused = self.online.reset_identity(logins, Some(secret)).await;
+            assert_eq!(refused.err().unwrap().code, identity_codes::RECOVERY_SECRET_REUSED);
+        }
     }
 
     /// The identity that this phone sees of `user`, and the key that they
@@ -71,8 +80,10 @@ fn a_regular_account_starts_over_once_the_user_is_verified() {
         let on_app = logins(&app.account, &server);
         log_in(&server, &on_app, &person).await;
         app.has_set_up().await;
+        app.online.set_recovery(FIRST).await.unwrap();
         app.online.set_recovery(OLD).await.unwrap();
         let before = app.holds().await;
+        app.takes_none_of(&on_app, &[FIRST, OLD]).await;
 
         let reauth = app.online.reset_identity(&on_app, Some(NEW)).await.unwrap();
         let reauth = reauth.expect("a second verification");
@@ -86,11 +97,16 @@ fn a_regular_account_starts_over_once_the_user_is_verified() {
         // On a new phone what recovered the account before opens nothing any
         // more. What the user gave now brings the new identity.
         let new = App::open(&new_phone).await;
-        log_in(&server, &logins(&new.account, &server), &person).await;
+        let on_new = logins(&new.account, &server);
+        log_in(&server, &on_new, &person).await;
         assert_eq!(stands(&new.account.state()).0, Phase::TakeoverPending);
         let refused = new.recovers(OLD).await.unwrap_err();
         assert_eq!(refused.code, codes::RECOVERY_SECRET_WRONG);
         assert_eq!(new.recovers(NEW).await.unwrap(), after);
+
+        // It also brings by what a phone knows all the others again.
+        new.online.restore_from_server(Some(NEW)).await.unwrap().await.unwrap();
+        new.takes_none_of(&on_new, &[FIRST, OLD, NEW]).await;
     });
 }
 

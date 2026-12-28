@@ -234,6 +234,51 @@ void main() {
     expect(keyIdentity.phone.encryptionIdentity, 2);
   });
 
+  test('a recovery password of before does not come back', () async {
+    const second = 'a kite above the harbour', typed = 'from elsewhere, maybe';
+    final core = MockUsirApp(phone: MockPhone.regular());
+    final security = core.security();
+    // Two that take turns are as good as any while nothing was reset.
+    for (final secret in [_password, second, _password, second]) {
+      await security.setRecovery(secret: secret);
+    }
+
+    // A new phone knows them by the present one, and what did not work.
+    await core.auth().logOut(keepMessages: false);
+    expect(core.phone.knownSecrets, isEmpty);
+    await core.auth().sendLoginCode(
+      server: 'usir.test',
+      to: switch (MockPhone.defaultIdentity) {
+        LoginIdentity_Email(:final address) => CodeAddress.email(
+          address: address,
+        ),
+        _ => throw StateError('the mock logs in with an email address'),
+      },
+    );
+    await core.auth().logInWithCode(code: MockCodeCheck.code);
+    await expectLater(
+      core.backup().restoreFromServer(secret: typed),
+      _throwsUsir('USIR_MATRIX_RECOVERY_SECRET_WRONG', ErrorKind.invalidInput),
+    );
+    await (await core.backup().restoreFromServer(secret: second)).wait();
+    final isReused = _throwsUsir(
+      'USIR_SECURITY_RECOVERY_SECRET_REUSED',
+      ErrorKind.invalidInput,
+    );
+    const before = [_password, second, typed];
+    for (final secret in before) {
+      await expectLater(security.resetIdentity(secret: secret), isReused);
+    }
+
+    const next = 'another horse battery';
+    await security.resetIdentity(secret: next);
+    await core.securityApi.reauths.single.verified();
+    for (final secret in before) {
+      await expectLater(security.setRecovery(secret: secret), isReused);
+    }
+    await security.setRecovery(secret: next);
+  });
+
   test('a suspended account stays logged in', () async {
     const other = NewPhone(deviceId: 'NEW', name: 'Galaxy S26');
     final core = MockUsirApp(phone: MockPhone.regular());
