@@ -144,8 +144,11 @@ class CommunityAdminLocalizationsEn extends CommunityAdminLocalizations {
   String get adminGoOn => 'Go on';
 
   @override
+  String get adminIdentityChanged => 'Their encryption identity does not match';
+
+  @override
   String get adminIdentityChangedText =>
-      'They may have a new phone, or have set up encryption anew. Somebody may also be posing as them. Ask them in person or by phone first. Until you confirm, nothing of the community is handed to them.';
+      'The identity that the servers show is not the one that this phone remembers. They may have a new phone, or have set up encryption anew. Somebody may also be posing as them. Ask them in person or by phone first. Until you confirm, nothing of the community is handed to them.';
 
   @override
   String get adminIdentityLostText =>
@@ -280,7 +283,7 @@ class CommunityAdminLocalizationsEn extends CommunityAdminLocalizations {
 
   @override
   String get adminWaitingChanged =>
-      'Their encryption identity changed, so this phone stopped and leaves it to you.';
+      'Their encryption identity does not match, so this phone stopped and leaves it to you.';
 
   @override
   String get adminWaitingSend => 'Send the rest';

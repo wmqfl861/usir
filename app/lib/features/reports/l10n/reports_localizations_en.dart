@@ -445,7 +445,7 @@ class ReportsLocalizationsEn extends ReportsLocalizations {
 
   @override
   String get reportsIdentityChanged =>
-      'Their encryption identity changed. They may have a new phone or have set up encryption again, or somebody may be posing as them. Find out first: they get the report once you confirm that it is them.';
+      'Their encryption identity is not the one that this phone remembers. They may have a new phone or have set up encryption again, or somebody may be posing as them. Find out first: they get the report once you confirm that it is them.';
 
   @override
   String get reportsIdentityLost =>

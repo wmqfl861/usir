@@ -147,7 +147,7 @@ void main() {
     final community = communities.inside;
     await pumpPage(tester, signedIn(communities), _page);
     expect(
-      _in(songci, find.textContaining('对方的加密身份变了，所以这台手机停了下来')),
+      _in(songci, find.textContaining('对方的加密身份对不上，所以这台手机停了下来')),
       findsOneWidget,
     );
     await tapOn(tester, _completeSongci);
@@ -155,7 +155,7 @@ void main() {
     await tapOn(tester, agree);
     // That was about the member, and not about their identity.
     expect(community.waitingList, contains(_songcis));
-    expect(_in(songci, find.text('对方的加密身份变了')), findsOneWidget);
+    expect(_in(songci, find.text('对方的加密身份对不上')), findsOneWidget);
     expect(_in(songci, find.textContaining('不用你做什么')), findsNothing);
 
     await tapOn(tester, _in(songci, key('invite.confirm')));
@@ -171,7 +171,7 @@ void main() {
     await pumpPage(tester, signedIn(communities), _page);
     await _complete(tester, _completeNoor);
     expect(community.waitingList.single.identityChanged, isTrue);
-    expect(_in(noor, find.text('对方的加密身份变了')), findsOneWidget);
+    expect(_in(noor, find.text('对方的加密身份对不上')), findsOneWidget);
     expect(_in(noor, key('invite.confirm')), findsOneWidget);
     expect(_in(noor, find.textContaining('不用你做什么')), findsNothing);
   });

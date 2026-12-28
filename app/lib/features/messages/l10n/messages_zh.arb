@@ -98,11 +98,11 @@
   "@messagesExtraAccountText": {
     "description": "Explains messagesExtraAccount on the page of the chat."
   },
-  "messagesIdentityChanged": "对方的身份变了，确认之前不能发送",
+  "messagesIdentityChanged": "对方的身份对不上，确认之前不能发送",
   "@messagesIdentityChanged": {
-    "description": "Short alert of a private chat: the peer's encryption identity changed."
+    "description": "Short alert of a private chat: the peer's encryption identity is not the one that this phone remembers. It changed, or the user scanned another one on the peer's phone."
   },
-  "messagesIdentityChangedText": "对方可能换了手机，或者重置了加密，也可能有人在冒充。最好先当面或者打电话问一问，不要在这个聊天里问。确认之前，什么都不会发给对方。",
+  "messagesIdentityChangedText": "服务器给出的身份，和这台手机记着的不是同一个。对方可能换了手机，或者重置了加密，也可能有人在冒充。最好先当面或者打电话问一问，不要在这个聊天里问。确认之前，什么都不会发给对方。",
   "@messagesIdentityChangedText": {
     "description": "Explains messagesIdentityChanged on the page of the chat."
   },
@@ -176,7 +176,7 @@
   "@messagesNoticeReportUnanswered": {
     "description": "Kind of notice: for a week no phone of the owner or an admin of a community has confirmed that it has the user's report."
   },
-  "messagesNoticeIdentity": "对方的身份变了",
+  "messagesNoticeIdentity": "对方的身份对不上",
   "@messagesNoticeIdentity": {
     "description": "Kind of notice: the encryption identity of a contact changed."
   },
@@ -374,9 +374,9 @@
   "@messagesErrorUnavailable": {
     "description": "Error: the peer does not exist or cannot be written to yet; the two look the same."
   },
-  "messagesErrorUnconfirmed": "要先确认对方是本人：对方的身份变了，或者你们的私聊是从服务器恢复的。请打开和对方的私聊确认。什么都没有发出去。",
+  "messagesErrorUnconfirmed": "要先确认对方是本人：对方的身份对不上，或者你们的私聊是从服务器恢复的。请打开和对方的私聊确认。什么都没有发出去。",
   "@messagesErrorUnconfirmed": {
-    "description": "Error: the user has to confirm the other person first. Their identity changed since the user last accepted it, or the chat with them came back from the server without what the phone knew. The page of that chat says which, and leads to where the user can confirm."
+    "description": "Error: the user has to confirm the other person first. Their identity is not the one that the user last accepted or scanned, or the chat with them came back from the server without what the phone knew. The page of that chat says which, and leads to where the user can confirm."
   },
   "messagesErrorIdentityUpdating": "对方正在更换身份密钥，一般几秒钟就好。请 {wait}后再试。",
   "@messagesErrorIdentityUpdating": {

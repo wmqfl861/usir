@@ -112,7 +112,7 @@
   "reportsHasIt": "Their phone has it",
   "reportsHeldBack": "Held back",
   "reportsHeldBackFrom": "Held back from {name}",
-  "reportsIdentityChanged": "Their encryption identity changed. They may have a new phone or have set up encryption again, or somebody may be posing as them. Find out first: they get the report once you confirm that it is them.",
+  "reportsIdentityChanged": "Their encryption identity is not the one that this phone remembers. They may have a new phone or have set up encryption again, or somebody may be posing as them. Find out first: they get the report once you confirm that it is them.",
   "reportsIdentityLost": "You had a private chat with them, but this phone does not remember their identity from then, for example because the chats were restored from the server. Find out first: they get the report once you confirm that it is them.",
   "reportsIdentityNotSetUp": "They have not set up encryption yet and cannot get reports. Once they have, this phone sends it by itself.",
   "reportsIdentityUpdating": "They are changing their key, which usually takes a few seconds. After that this phone sends it by itself.",

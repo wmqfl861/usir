@@ -291,10 +291,16 @@ abstract class CommunityAdminLocalizations {
   /// **'接着发'**
   String get adminGoOn;
 
-  /// Why somebody is not invited: this phone knows another encryption identity of theirs.
+  /// Title above adminIdentityChangedText.
   ///
   /// In zh, this message translates to:
-  /// **'可能是对方换了手机，或者重新设置了加密，也可能有人在冒充。先当面或者打电话问一问。你确认之前，社群的内容不会交给对方。'**
+  /// **'对方的加密身份对不上'**
+  String get adminIdentityChanged;
+
+  /// Why somebody is not invited: this phone knows another encryption identity of theirs, or the user scanned another one on their phone.
+  ///
+  /// In zh, this message translates to:
+  /// **'服务器给出的身份，和这台手机记着的不是同一个。可能是对方换了手机，或者重新设置了加密，也可能有人在冒充。先当面或者打电话问一问。你确认之前，社群的内容不会交给对方。'**
   String get adminIdentityChangedText;
 
   /// Why somebody is not invited: this phone lost whom the private chat was with.
@@ -492,7 +498,7 @@ abstract class CommunityAdminLocalizations {
   /// On a member whom this phone was inviting.
   ///
   /// In zh, this message translates to:
-  /// **'对方的加密身份变了，所以这台手机停了下来，等你决定。'**
+  /// **'对方的加密身份对不上，所以这台手机停了下来，等你决定。'**
   String get adminWaitingChanged;
 
   /// Button: sends a member the invitations that are missing.
