@@ -95,6 +95,7 @@ impl Core {
         self.deps.archive.commit(step.mutations).await?;
         self.lines.insert(id.clone(), line);
         self.send_frames(id, step.actions);
+        self.stop_giving(id, message);
         // The next message does not wait for what this one failed for.
         let post = Task::Post(id.clone());
         if !self.tasks.is_running(&post) {
@@ -203,6 +204,7 @@ impl Core {
             if let Some(message) = known.as_ref().filter(counts) {
                 self.unread_no_more(id, message).await;
             }
+            self.forget_want(id, &recall.id);
             // Nobody vouches for whose message that is.
             let known = known.filter(|message| !message.is_unproven());
             self.deliver(id, |line, now| line.on_recall(recall, path, known.as_ref(), now));

@@ -57,7 +57,14 @@
 //   larger. seq restarts at 1. Messages the peer acknowledged are not resent; the
 //   others are renumbered in the new epoch, in their order, and resent with their
 //   original message_id and clock.
-// - Relayed file transfers use the smaller of the two relay limits from Hello.
+// - The contents of files go on the channel for files, in pieces, and only because
+//   the receiver of the message asks for them (FileGet): it says from which byte on,
+//   so a transfer that broke off goes on from there, on whichever channel comes next.
+//   A message counts as received once all its files are there and their hashes right,
+//   or once its receiver does without them: until then it has no receipt.
+// - A file goes through relays when it is no larger than the relay limits of both
+//   sides from Hello; a side without a relay has none. Otherwise its message is not
+//   sent on a relayed channel at all.
 
 syntax = "proto3";
 
@@ -71,10 +78,10 @@ message Frame {
     Summary summary = 4;
     Recall recall = 5;
     Policy policy = 6;
-    FileOffer file_offer = 7;
-    FileAccept file_accept = 8;
-    FileDone file_done = 9;
-    FileCancel file_cancel = 10;
+    FileGet file_get = 7;
+    FileChunk file_chunk = 8;     // on the channel for files, and nothing else is there
+    FileStop file_stop = 9;
+    FilesTaken files_taken = 10;
     Ping ping = 11;
     Pong pong = 12;
     Bye bye = 13;
@@ -150,28 +157,52 @@ message Policy {
   uint64 clock = 3;
 }
 
-message FileOffer {
-  string file_id = 1;             // UUIDv7
-  string message_id = 2;          // the message the file belongs to
-  string name = 3;
-  uint64 size = 4;
-  string media_type = 5;
-  bytes sha256 = 6;
-  bytes thumbnail = 7;            // optional, small
+// Which file of a message. The content of the message says how large each is and
+// its SHA-256: info.size and info["org.usir.sha256"] for the whole one, and the same
+// two in info.thumbnail_info for the small one, the hash in base64 without padding.
+enum FilePart {
+  FILE_PART_UNSPECIFIED = 0;
+  FILE_PART_WHOLE = 1;            // the image, the voice or the file itself
+  FILE_PART_SMALL = 2;            // the small version of the image
 }
 
-message FileAccept {
-  string file_id = 1;
-  uint64 offset = 2;              // resume from this byte
+// Asks for a file of a message that the other side sent, from one byte on to its
+// end. Whoever asks for a file again gets it from the new offset on; what is still
+// on the way from before can come first. One side asks for 16 files at a time at
+// most, and for the next one when all of a file is there.
+message FileGet {
+  string message_id = 1;
+  FilePart part = 2;
+  uint64 offset = 3;
 }
 
-message FileDone {
-  string file_id = 1;
+// A piece of a file that the other side asked for, in their order. Senders put 16 KiB
+// in each but the last, so that a frame on the other channel never waits for long;
+// receivers take pieces of any size. One that does not begin where the receiver is,
+// and one of a file that it did not ask for, is skipped.
+message FileChunk {
+  string message_id = 1;
+  FilePart part = 2;
+  uint64 offset = 3;
+  bytes data = 4;
 }
 
-message FileCancel {
-  string file_id = 1;
-  string reason = 2;
+// No more of a file on this channel. From the side that asked for it: it does not
+// want it now. From the side that has the message: it cannot give it. With gone it
+// never can, because the message or the file is not there any more; without, asking
+// again on another channel may help.
+message FileStop {
+  string message_id = 1;
+  FilePart part = 2;
+  bool gone = 3;
+}
+
+// How many frames the sender of this has taken from the channel for files since that
+// opened, whatever was in them. The other side has at most 128 on the way that are
+// not taken, so that no frame on the control channel waits for them. Goes at least
+// with every 32nd.
+message FilesTaken {
+  uint64 frames = 1;
 }
 
 message Ping {

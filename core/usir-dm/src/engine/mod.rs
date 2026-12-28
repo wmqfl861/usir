@@ -136,13 +136,24 @@
 //!   the suspension. What the peers write comes in meanwhile, and they get
 //!   receipts, settings and the word on what the user takes back.
 //!
-//! Still to come: files, and the block list on the server (C2 has no call for
-//! it yet).
+//! - The files of a message go over the channel as well, on one of their own,
+//!   so that no message waits for them. The message comes first and shows at
+//!   once; the phone that lacks its files asks for them, and goes on from
+//!   where it was when the channel broke off. Until all of them are here, and
+//!   just what the message says, the peer gets no receipt. Small ones come by
+//!   themselves, the others once the user asks ([`Engine::download`]).
+//!   Through relays go only those that the relays of both sides take; a
+//!   larger one waits for a channel without them.
+//!
+//! Still to come: files through the server, and the block list on the server
+//! (C2 has no call for it yet).
 
 mod calls;
 mod channels;
+mod files;
 mod found;
 mod gaps;
+mod giving;
 mod import;
 mod incoming;
 mod jobs;
@@ -155,8 +166,10 @@ mod progress;
 mod recalls;
 mod rooms;
 mod state;
+mod taking;
 mod tasks;
 
+use std::collections::BTreeMap;
 use std::future::{pending, ready};
 use std::pin::pin;
 use std::sync::Arc;
@@ -167,9 +180,9 @@ use futures::stream::{BoxStream, Fuse, FuturesUnordered, StreamExt};
 use futures::{FutureExt, select_biased};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use usir_types::archive::ArchiveChange;
 #[cfg(doc)]
 use usir_types::archive::MessageRecord;
+use usir_types::archive::{ArchiveChange, Mutation};
 use usir_types::identity::{self, IdentityEvent};
 use usir_types::lifecycle::LifecycleState;
 use usir_types::matrix::SyncItem;
@@ -187,10 +200,13 @@ use crate::delivery::DeliveryConfig;
 #[cfg(doc)]
 use crate::delivery::{Delivery, MAX_CONTENT_LEN};
 use channels::{ChannelStep, Happened};
+use files::Files;
 use jobs::Done;
 use state::Core;
+use taking::News;
 
 pub use crate::chat::{ChatAlert, ChatRequest, ChatState, OtherAccount};
+pub use files::FileState;
 pub use import::BackupImport;
 pub use link::LinkConfig;
 pub use progress::{MessageProgress, Progress, WaitsFor};
@@ -236,9 +252,10 @@ pub struct Deps {
     pub signaling: Arc<dyn Signaling>,
     /// Sets up the channels, over the same signaling.
     pub connector: Arc<dyn Connector>,
-    /// Whether the account's server has a relay, as its `server_info` says.
-    /// Without one "hide IP" cannot be turned on.
-    pub has_relay: Arc<dyn Fn() -> bool + Send + Sync>,
+    /// How large a file can be that goes through the relay of the account's
+    /// server, in bytes, as its `server_info` says; `None` when it has none.
+    /// Then "hide IP" cannot be turned on.
+    pub relay_file_limit: Arc<dyn Fn() -> Option<u64> + Send + Sync>,
     /// The values of the delivery protocol; how long the homeserver keeps
     /// messages is in its `server_info`.
     pub delivery: DeliveryConfig,
@@ -334,6 +351,7 @@ enum Command {
         chat: ConversationId,
         content: Map<String, Value>,
         reply_to: Option<MessageId>,
+        files: Files,
         reply: Reply<MessageId>,
     },
     AnswerServerQuestion {
@@ -358,6 +376,9 @@ enum Command {
     Registered(UserId, Reply<Registered>),
     ChoosePeer(ConversationId, UserId, Reply<()>),
     Follow(ConversationId, mpsc::UnboundedSender<Vec<MessageProgress>>),
+    FollowFiles(ConversationId, mpsc::UnboundedSender<BTreeMap<MessageId, FileState>>),
+    Download(ConversationId, MessageId, Reply<()>),
+    CancelDownload(ConversationId, MessageId, Reply<()>),
 }
 
 /// A chat that is on the screen ([`Engine::open`]), until this is dropped.
@@ -390,6 +411,7 @@ impl Engine {
         let session = deps.matrix.session().ok_or_else(UsirError::no_session)?;
         let (commands, received) = mpsc::unbounded();
         let (syncs, synced) = mpsc::unbounded();
+        let (news, files) = mpsc::unbounded();
         let runner = Runner {
             commands: received,
             settings: settings_changes(deps.archive.as_ref()).fuse(),
@@ -401,8 +423,9 @@ impl Engine {
             network: deps.connectivity.subscribe().fuse(),
             lifecycle: deps.lifecycle.subscribe().fuse(),
             jobs: FuturesUnordered::new(),
+            files,
             channels: FuturesUnordered::new(),
-            core: Core::new(deps, session),
+            core: Core::new(deps, session, news),
         };
         Ok((Self { commands, syncs }, runner))
     }
@@ -505,21 +528,81 @@ impl Engine {
     /// [`codes::WRONG_STATE`] for a chat that is not active, with
     /// [`codes::PEER_BLOCKED`], with `M_USER_SUSPENDED` while the account is
     /// suspended, and with `USIR_CLIENT_INVALID_INPUT` for content that is no
-    /// message, that is too long, or of which the server could read
-    /// something.
+    /// message, that is too long, of which the server could read something, or
+    /// that says it has files ([`Engine::send_files`]).
     pub async fn send(
         &self,
         chat: &ConversationId,
         content: Map<String, Value>,
         reply_to: Option<MessageId>,
     ) -> Result<MessageId> {
+        self.send_files(chat, content, reply_to, |_, _| Vec::new()).await
+    }
+
+    /// Sends a message with files that the archive has, which nothing owns
+    /// yet: an image, a voice message or any other file. `content` says how
+    /// large each is and what its hash is, as
+    /// [`files_of`](usir_media::content::files_of) reads it. `files` gives
+    /// what makes them the message's ([`Mutation::PutFile`]), once it has its
+    /// ID; that is one commit with the message.
+    ///
+    /// The peer's phone gets them from the archive, whenever there is a
+    /// channel. They have to stay until it has them, so they bear a note
+    /// meanwhile, and the user's clearing leaves them.
+    ///
+    /// Fails as [`Engine::send`] does, with `USIR_CLIENT_INVALID_INPUT` when
+    /// `files` and what the message says do not go together, and with
+    /// [`codes::FILE_TOO_LARGE`] when the two phones reach each other only
+    /// through relays now, and those do not take a file that large. Whatever
+    /// it fails with, the files are the caller's to delete.
+    pub async fn send_files(
+        &self,
+        chat: &ConversationId,
+        content: Map<String, Value>,
+        reply_to: Option<MessageId>,
+        files: impl FnOnce(&ConversationId, &MessageId) -> Vec<Mutation> + Send + 'static,
+    ) -> Result<MessageId> {
         self.call(|reply| Command::Send {
             chat: chat.clone(),
             content,
             reply_to,
+            files: Box::new(files),
             reply,
         })
         .await
+    }
+
+    /// The files of the peer's messages in a chat that come to this phone, or
+    /// that did not come: now, and again after every change. This is about
+    /// the image, the voice message or the other file itself; the small
+    /// version of an image comes by itself. One that is not on this phone and
+    /// that this does not name comes once the user asks for it
+    /// ([`Engine::download`]). Ends when the chat is gone.
+    pub fn files(&self, chat: &ConversationId) -> BoxStream<'static, BTreeMap<MessageId, FileState>> {
+        let (sender, receiver) = mpsc::unbounded();
+        // Without a runner the stream ends at once.
+        let _ = self.commands.unbounded_send(Command::FollowFiles(chat.clone(), sender));
+        receiver.boxed()
+    }
+
+    /// The user asks for the file of a message that the peer sent. It comes
+    /// from the peer's phone as soon as there is a channel, goes on from where
+    /// it was when it broke off, and [`Engine::files`] says how it goes. Does
+    /// nothing for one that is here.
+    ///
+    /// Fails with `USIR_CLIENT_NOT_FOUND` for anything but a message of the
+    /// peer with a file.
+    pub async fn download(&self, chat: &ConversationId, message: &MessageId) -> Result<()> {
+        self.call(|reply| Command::Download(chat.clone(), message.clone(), reply))
+            .await
+    }
+
+    /// The user does not want the file of a message now. What came of it
+    /// stays, for when the user asks for it again. Does nothing for one that
+    /// is not to come.
+    pub async fn cancel_download(&self, chat: &ConversationId, message: &MessageId) -> Result<()> {
+        self.call(|reply| Command::CancelDownload(chat.clone(), message.clone(), reply))
+            .await
     }
 
     /// The messages of this side that the peer's phone has not confirmed, in
@@ -699,6 +782,7 @@ pub struct Runner {
     network: Fuse<BoxStream<'static, NetworkState>>,
     lifecycle: Fuse<BoxStream<'static, LifecycleState>>,
     jobs: FuturesUnordered<Job>,
+    files: mpsc::UnboundedReceiver<News>,
     channels: FuturesUnordered<ChannelStep>,
 }
 
@@ -712,6 +796,8 @@ enum Input {
     /// Room keys came, from wherever.
     Keys(Vec<(RoomId, RoomKeyId)>),
     Signal(Box<IncomingSignal>),
+    /// Something became of a file that was to come.
+    File(News),
     /// Something happened to a channel, or a step that nobody waits for is
     /// over.
     Channel(Option<Happened>),
@@ -747,6 +833,7 @@ impl Runner {
                 Input::Item(item) => self.core.on_item(item).await,
                 Input::Keys(keys) => self.core.on_room_keys(keys),
                 Input::Signal(signal) => self.core.on_signal(*signal).await,
+                Input::File(news) => self.core.on_file(news),
                 Input::Channel(happened) => {
                     if let Some(happened) = happened {
                         self.core.on_channel(happened).await;
@@ -800,6 +887,8 @@ impl Runner {
             // An offer of the peer comes before the answer that it gave
             // later, which the connector takes in.
             signal = self.signals.select_next_some() => Input::Signal(Box::new(signal)),
+            // Before the end of the channel that it came on.
+            news = self.files.select_next_some() => Input::File(news),
             happened = self.channels.select_next_some() => Input::Channel(happened),
             // After the items that the sync brought.
             saved = self.syncs.select_next_some() => Input::Synced(saved),

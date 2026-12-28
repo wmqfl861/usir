@@ -1,14 +1,14 @@
 # WP5 威胁模型：私聊的三级传送、直连和中继、私聊只有两个人
 
 - 负责方：wp5（配合：wp3、wp4、wp1）
-- 范围：牵线（C4 第三组的设备间消息）、直连和中继的通道（webrtc-rs 的数据通道和局域网 TCP）、会话层的握手和帧（C5）、送达协议（确认、补发、纪元）、传送设置（“绝不使用服务器”和“隐藏 IP”）、私聊只有两个人的密钥规则和对方记录。私聊请求和拉黑的威胁也写在这里，请求、同意和登记对方已经实现（`core/usir-dm/src/engine/`）。文件还没有实现，应对按计划写，标为“计划”。登录和服务器一侧的检查见 [WP1 的威胁模型](wp1-login.md)，身份声明、更换链和对方记录的封装见 [WP4 的威胁模型](wp4-identity.md)。
+- 范围：牵线（C4 第三组的设备间消息）、直连和中继的通道（webrtc-rs 的数据通道和局域网 TCP）、会话层的握手和帧（C5）、送达协议（确认、补发、纪元）、传送设置（“绝不使用服务器”和“隐藏 IP”）、私聊只有两个人的密钥规则和对方记录。私聊请求和拉黑的威胁也写在这里，请求、同意和登记对方已经实现（`core/usir-dm/src/engine/`）。文件直接在两部手机之间传的部分（直连和经中继）在里面，经服务器走的还没有实现。登录和服务器一侧的检查见 [WP1 的威胁模型](wp1-login.md)，身份声明、更换链和对方记录的封装见 [WP4 的威胁模型](wp4-identity.md)。
 - 依据：
   - 协议：`docs/protocol/wp5-session.md`、`docs/protocol/wp5-delivery.md`
   - C2：`core/usir-types/src/signaling.rs`、`core/usir-types/src/transport.rs`、`core/usir-types/src/matrix.rs` 的 `KeyRule`
   - WP3 的决定记录 `docs/adr/0008-key-recipient-rules.md`
   - 验证报告 10（送达确认和补发）和 11（中继）
   - 开发计划“技术方案”页的“私聊三级传送的实现”一节
-- 日期：2026-12-22
+- 日期：2026-12-28
 
 ## 要保护的资产
 
@@ -93,6 +93,9 @@ Rust 的测试在 `core/usir-p2p`（`src/webrtc/tests.rs`、`src/session/tests.r
 | T29 | 只从服务器恢复的新手机上，服务器换掉对方：删掉、弄坏或者调换对方记录，往房间里多加账号，把别的房间说成私聊；或者趁用户还没有确认，让手机去查、去发，由此知道些什么 | A | 见下文“必须写明的三点”第二点。记录绑定房间、账号和用途，读不到的先问用户，问过之前不发、不查历史、不写记录。对方建的房间只认建房的账号，自己建的房间里多于一个别人时由用户选。只有新手机第一次同步带来的房间和读得出记录的房间才算私聊。还没有确认的对方，之后发来的请求、和他新发起的私聊，也都先问。确认过的写回记录，里面写明用户确认过，下次恢复不用再问 | `tests/engine/restored.rs::chats_go_on_by_their_records`、`an_identity_that_the_record_does_not_name_gets_nothing`、`without_its_record_a_chat_does_nothing_before_the_user_confirmed_the_peer`、`a_chat_without_its_record_asks_the_server_for_nothing_else`、`every_new_phone_asks_until_the_user_confirmed_the_peer`、`with_several_others_in_a_room_of_this_account_the_user_says_who_the_peer_is`、`in_a_room_of_another_account_only_that_one_can_be_the_peer`、`a_record_that_cannot_be_right_does_not_count`、`what_only_looks_like_a_chat_stays_out`、`a_phone_in_use_takes_in_no_room_without_a_record`、`a_chat_without_its_record_asks_although_another_one_knows_the_account`、`a_request_of_a_peer_that_nobody_confirmed_waits_for_that_too`；随机测试 `tests/engine/random.rs`：只从服务器恢复以后，有记录的私聊都在，对方和他的身份与恢复之前一样；第二组对抗测试 `core/usir-core/tests/devserver/operator.rs::peers_that_nobody_vouches_for_wait_for_the_user`（两台真实的开发服务器、整个 App；说成私聊的四种房间也在里面） |
 | T30 | 运营者暂停了一个骚扰别人的账号，它却经两部手机之间的通道接着说：那些消息不经过服务器，服务器拦不住 | C、D | 官方 App 知道自己的账号被暂停以后，不建通道，开着的也关掉；消息、请求、接受和提醒都不发，等着的留到暂停解除以后。它每几分钟问一次服务器，有一样被服务器用 `M_USER_SUSPENDED` 拒绝时马上问，问到的记在存档里，所以没有网络、关掉重开时也算数。改过的客户端可以不理会，对方拉黑它，马上就收不到了，见 [wp10-governance](wp10-governance.md) 的 R9 | `tests/engine/suspended.rs::a_suspended_account_says_nothing`、`nothing_goes_past_the_server`、`nobody_is_asked_for_a_channel`、`what_waits_goes_once_the_suspension_is_over`、`the_app_hears_what_the_server_refuses`；随机测试 `tests/engine/random.rs`；`usir-core` 的 `src/online/tests/standing.rs` |
 | T31 | 服务器让新手机上出现没有说过的话：自己写一条消息，把它的密钥添进账号的密钥备份（添一条只要公钥），说成是换手机以前对方或者用户自己写的；抢先用真消息的编号，占住它的位置；或者借它让手机当作请求已经接受、去回执、去查谁 | A | 密钥不是由对方的设备直接发来的消息，只有换手机以前的才显示，都标着“核实不了是谁写的”，用户自己的也一样。别的都不凭它们：不回执，不算接受了请求，不算未读，不再发，也不去查是哪台设备写的。换手机以前的，是服务器说收到的时间不晚于私聊来到这部手机之后 5 分钟的，而且只在来到之后的 3 天里收，以后冒出来的不显示。没有加密的不收。同一条消息有人担保的来了就顶替它：对方的手机再发一遍的，备份文件和旧手机交来的（频道里也一样，C2 `MessageRecord::better_copy`）。对方还没有登记的（T29）和拉黑了的，这些一条也不显示 | `tests/engine/past.rs::messages_that_the_server_made_up_do_nothing`、`messages_that_the_server_made_up_accept_no_request`、`only_what_is_from_before_comes_without_a_phone_that_wrote_it`、`what_the_peer_sends_again_takes_the_place_of_what_nobody_vouched_for`、`a_backup_that_comes_later_says_who_wrote_the_messages`、`what_is_from_before_shows_once_the_user_confirmed_the_peer`、`what_a_blocked_account_wrote_before_shows_once_it_is_not_blocked`、`who_wrote_a_message_can_take_it_back_whatever_the_server_says`；存档的共用测试 `usir-testkit` 的 `src/archive/conformance.rs::imports_know_who_wrote_a_message`；从 App 的接口看到标记：`usir-ffi` 的 `src/conversation/chat/tests.rs::a_new_phone_shows_what_was_said_before`；随机测试 `tests/engine/random.rs` 的第三组 |
+| T32 | 用文件塞满手机、耗光流量：不停地发文件，说得小、给得大，或者往传文件的通道上倒没有要过的东西 | C | 文件都由收的一方来要，要之前私聊已经得到同意；拉黑、撤回、私聊结束，正在来的马上停。自己来的每个不超过 20 MiB，用户没有在看的私聊里合起来不超过 200 MiB，别的都等用户点。一次最多要 16 个，写到消息里说的大小为止，再多就停下，全部扔掉；没有要过的、接不上的块都略过。放不下的不开始写，手机上总留着 64 MB。一段私聊里最多 32 条消息等着用户决定要不要文件，多了的照样算收到，不让回执写不下 | `tests/engine/files.rs::nobody_fills_up_the_phone_of_somebody_who_is_away`、`a_large_file_waits_for_the_user`、`a_file_waits_for_space`、`a_phone_asks_only_for_so_much_at_once`、`pieces_count_only_where_they_belong`、`only_so_many_messages_wait_for_the_user`、`nothing_comes_from_somebody_who_is_blocked` |
+| T33 | 用户收到的不是消息里说的那个文件：给一个别的，断开以后接上另一个文件的后半截；或者服务器抢先编一条同样编号的旧消息（T31），让真消息的文件换成它说的 | A、C | 收齐以后核对消息里写的 SHA-256，连断开以前收下的那一段一起算，对不上就全部扔掉，告诉用户没有取到，也不自己再试。没有人担保的消息说的文件，在有人担保的那一份来了以后就不算了，正在来的停下。文件没有到齐，消息不算收到，发的一方不会以为送到了，也不清理自己那一份 | `tests/engine/files.rs::a_file_that_is_not_what_the_message_says_is_thrown_away`、`a_part_that_nobody_can_read_is_fetched_again`、`what_nobody_vouches_for_says_nothing_about_files`、`files_stay_until_the_other_phone_has_them`；随机测试 `tests/engine/random/files.rs` |
+| T34 | 用要文件的那几种帧问出手机上有什么，或者拿走不是给他的：别的会话里的消息、对方自己的、撤回了的；说自己的中继没有上限，让用户那边的中继转很大的文件 | C | 只给这段私聊里用户自己发的、没有撤回的消息的文件，别的一律答同样的“没有了”，不说有没有那条消息。同时最多发 16 个，对方没有收下的最多 128 帧。经中继时双方各守各的上限，对方说多大都不算 | `tests/engine/files.rs::the_other_phone_gets_only_files_of_messages_to_it`、`a_message_taken_back_takes_its_files_along`、`only_so_many_files_go_at_once`、`a_phone_keeps_to_what_its_relay_takes_whatever_the_other_one_does` |
 
 ## 必须写明的三点
 
@@ -184,9 +187,11 @@ Rust 的测试在 `core/usir-p2p`（`src/webrtc/tests.rs`、`src/session/tests.r
   - 反过来，撤回也带走证据：对方在被举报之前撤回，收到的人手机上没有了内容，服务器也核对不了那一份（结果是 `redacted`）。举报的核对在提交时当场做完，之后才撤回的不受影响。服务器一天之内本来还取得到原文，但是那样运营者会看到发送的人已经删掉的内容，现在不做，要做先问项目方（[ADR 0003](../adr/0003-report-evidence-decryption.md)）。
 - R18 从旧的备份导入以后，备份之后做的几件事会倒回去：取消的拉黑又生效；没有发出去过就撤回的消息不留痕迹，备份会把它带回来，和别的一样等用户决定；对方在备份之后撤回、旧手机已经回执过的消息，备份里还是原文，会重新出现，对方的手机不会再说一遍；这台手机上删掉的私聊又出现，但是已经结束，只能看。先登录、后导入的，在导入之前新手机不知道旧手机上拉黑了谁、是不是不接受同社群成员的请求，所以这样的请求会显示出来；导入以后，拉黑了的标明已拉黑，别的留给用户回答。对方在备份之后才打开“绝不使用服务器”的，他的手机要看到新手机才会说出来，在那之前新手机还照旧的来，和 R15 一样。
 - R19 只从服务器恢复以后，换手机以前那几天的消息都是服务器给的：有几条是它编的，或者少了几条，用户都看不出来，只有那句“核实不了是谁写的”提醒他（T31）。要核对，只有问对方，或者看原来的手机和备份文件。这几天里自己发的消息显示“已发出”，对方到底有没有收到，只有原来的手机知道，新手机不会再发。对方撤回过、原来的手机也已经知道的，服务器上那一份要是还在（对方的手机还没来得及删，或者服务器没有照办），会重新出现。
+- R20 已经同意的对方可以反复要同一个文件，让用户的手机一遍遍地发：手机分不出他是断了重来，还是故意的。他也可以不停地发上限以内的文件（T32），或者往开着的通道上倒没有要过的东西，手机收下才知道没有用。这些都费流量和电，要停下只能拉黑他。
+- R21 大文件要用户点了，才从对方的手机上来，所以对方看得出用户什么时候点的。发很多文件给用户的，还能从哪些不再自己来，看出用户有没有打开过这段私聊。不超过 20 MiB 的自己来，看不出用户看没看。
 
 ## 第一阶段之内补进来的部分
 
-- 私聊引擎：请求和同意、登记和写对方记录、经服务器收发消息、传送设置的交换、在线探测、直连和经中继、撤回、从备份文件和旧手机导入、只从服务器恢复时按对方记录登记和取回最近几天的消息，都已经有了，测试写在上面的表里。
+- 私聊引擎：请求和同意、登记和写对方记录、经服务器收发消息、传送设置的交换、在线探测、直连和经中继、撤回、从备份文件和旧手机导入、只从服务器恢复时按对方记录登记和取回最近几天的消息、直连和经中继传文件，都已经有了，测试写在上面的表里。
 - 与 WP3 的第一组对抗测试：告警变成会话的状态在 `core/usir-dm/tests/devserver/apps.rs`。用备份文件恢复后登记和恢复前一致：`tests/engine/backup.rs::a_backup_file_brings_the_chats_back_as_they_were`。只从服务器恢复时按对方记录登记：`tests/engine/restored.rs`。G1 的部分在 `core/usir-dm/tests/devserver/main.rs`：邀请由这一方自己的客户端发出，和服务器以它的名义编出的事件相同。开发环境不给测试管理员账号，管理接口也只能再加一个账号进来，所以不用它。
-- 第二组对抗测试（只从服务器恢复，G3 之前）的每一条在 `tests/engine/restored.rs` 里都有，对着假的服务器跑；和 WP3、WP4 一起，用整个 App 在两台真的服务器上又走了一遍（`core/usir-core/tests/devserver/operator.rs`），包括这一条：私聊的房间里一条消息都没有，又读不到对方记录，核对的结论是“没有异议”，发送之前仍然先问用户。文件、服务器上的忽略名单的威胁，随它们的实现补进来。
+- 第二组对抗测试（只从服务器恢复，G3 之前）的每一条在 `tests/engine/restored.rs` 里都有，对着假的服务器跑；和 WP3、WP4 一起，用整个 App 在两台真的服务器上又走了一遍（`core/usir-core/tests/devserver/operator.rs`），包括这一条：私聊的房间里一条消息都没有，又读不到对方记录，核对的结论是“没有异议”，发送之前仍然先问用户。文件经服务器走、服务器上的忽略名单的威胁，随它们的实现补进来。

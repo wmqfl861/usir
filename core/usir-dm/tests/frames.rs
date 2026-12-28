@@ -11,7 +11,7 @@ use base64::engine::general_purpose::STANDARD;
 use prost::Message as _;
 use serde_json::{Map, Value as Json, json};
 use usir_dm::frame::v1::frame::Body;
-use usir_dm::frame::v1::{Ack, Frame, MsgKind, Policy, Summary};
+use usir_dm::frame::v1::{Ack, FilePart, Frame, MsgKind, Policy, Summary};
 use usir_dm::frame::{decode, encode};
 
 fn load(rel: &str) -> Json {
@@ -121,6 +121,12 @@ fn summary(summary: &Summary) -> Json {
         .done()
 }
 
+/// A field with one of the names of an enum, which the default has none of.
+fn part(part: i32) -> Option<Json> {
+    let part = FilePart::try_from(part).expect("a known part");
+    (part != FilePart::Unspecified).then(|| json!(part.as_str_name()))
+}
+
 fn to_json(frame: &Frame) -> Json {
     let (name, value) = match frame.body.as_ref().expect("a body") {
         Body::Hello(h) => (
@@ -162,33 +168,32 @@ fn to_json(frame: &Frame) -> Json {
                 .done(),
         ),
         Body::Policy(p) => ("policy", policy(p)),
-        Body::FileOffer(f) => (
-            "file_offer",
+        Body::FileGet(f) => (
+            "file_get",
             Object::default()
-                .text("file_id", &f.file_id)
                 .text("message_id", &f.message_id)
-                .text("name", &f.name)
-                .u64("size", f.size)
-                .text("media_type", &f.media_type)
-                .bytes("sha256", &f.sha256)
-                .bytes("thumbnail", &f.thumbnail)
-                .done(),
-        ),
-        Body::FileAccept(f) => (
-            "file_accept",
-            Object::default()
-                .text("file_id", &f.file_id)
+                .object("part", part(f.part))
                 .u64("offset", f.offset)
                 .done(),
         ),
-        Body::FileDone(f) => ("file_done", Object::default().text("file_id", &f.file_id).done()),
-        Body::FileCancel(f) => (
-            "file_cancel",
+        Body::FileChunk(f) => (
+            "file_chunk",
             Object::default()
-                .text("file_id", &f.file_id)
-                .text("reason", &f.reason)
+                .text("message_id", &f.message_id)
+                .object("part", part(f.part))
+                .u64("offset", f.offset)
+                .bytes("data", &f.data)
                 .done(),
         ),
+        Body::FileStop(f) => (
+            "file_stop",
+            Object::default()
+                .text("message_id", &f.message_id)
+                .object("part", part(f.part))
+                .bool("gone", f.gone)
+                .done(),
+        ),
+        Body::FilesTaken(f) => ("files_taken", Object::default().u64("frames", f.frames).done()),
         Body::Ping(p) => ("ping", Object::default().u64("nonce", p.nonce).done()),
         Body::Pong(p) => ("pong", Object::default().u64("nonce", p.nonce).done()),
         Body::Bye(b) => ("bye", Object::default().text("reason", &b.reason).done()),

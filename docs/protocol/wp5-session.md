@@ -118,6 +118,7 @@ U社 App 的实现是 `core/usir-p2p/src/webrtc/`（webrtc-rs 0.21.4）。别的
 - 不认识的字段跳过。`Frame` 里没有这个版本认识的内容（更新的版本加的帧），或者字节不是合法的 Protobuf，接收方丢掉这一帧。
 - 纪元、序号和时钟不超过 2⁵³ − 1，因为经服务器的同一条消息用 JSON 数字表示它们。
 - 每种帧的用法见 `frame.proto` 的注释和 [wp5-delivery.md](wp5-delivery.md)。
+- 传文件的那条数据通道上只有 `FileChunk`，别的帧都在传消息的那条上。走错了的不理。
 
 ## 8. 面对面迁移
 

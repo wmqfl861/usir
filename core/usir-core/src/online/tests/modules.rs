@@ -9,6 +9,7 @@ use futures::future::{pending, ready};
 use futures::stream::{self, once};
 use serde_json::Value;
 use usir_community::Role;
+use usir_dm::codes::FILE_TOO_LARGE;
 use usir_dm::delivery::Path;
 use usir_dm::engine::{ChatState, MessageProgress, StartChat};
 use usir_dm::view::{self, ChatRow};
@@ -336,6 +337,33 @@ async fn two_accounts_chat_with_each_other() {
     in_time(&world, || async { bob.says(&chat).await == ["one", "two"] }).await;
     bob.send(&chat, "three").await;
     in_time(&world, || async { alice.says(&chat).await == ["one", "two", "three"] }).await;
+}
+
+/// Alice hides her address, so the files that she sends go through the relay of
+/// her server. That says how large they can be, or they can be as large as the
+/// plan has it.
+#[tokio::test]
+async fn a_file_fits_through_the_relay_of_the_server() {
+    for (says, limit) in [(None, 200 << 20), (Some(1000), 1000)] {
+        let world = World::new();
+        world.server.set_info(|info| info.relay_max_file_bytes = says);
+        let alice = App::set_up(&world, ALICE).await;
+        let bob = App::set_up(&world, BOB).await;
+        let chat = start_chat(&alice, &bob).await;
+        let chats = alice.modules().await.chats;
+        chats.set_hide_ip(&chat, Some(true)).await.unwrap();
+        let send = async |size: i64| {
+            let info = json!({ "size": size, "org.usir.sha256": "A".repeat(43) });
+            let content = json!({ "msgtype": "m.file", "body": "a file", "info": info });
+            let content = content.as_object().unwrap().clone();
+            chats.send_files(&chat, content, None, |_, _| Vec::new()).await
+        };
+        let refused = send(limit + 1).await.unwrap_err();
+        assert_eq!(refused.code, FILE_TOO_LARGE);
+        assert_eq!(refused.params.unwrap().max_bytes, Some(limit));
+        // It would fit, if the message had it.
+        assert_eq!(send(limit).await.unwrap_err().code, error::codes::INVALID_INPUT);
+    }
 }
 
 /// Bob has not answered yet when he goes on with a new phone. The two are in a

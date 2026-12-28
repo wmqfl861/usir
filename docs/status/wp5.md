@@ -1,7 +1,7 @@
 # WP5 私聊引擎与直连
 
-- 阶段：第三阶段，做完了四种传送设置、逐条询问和对某个人的“隐藏 IP”，向自己的服务器要中继，撤回，来源社群，叫对方上线，从备份文件和旧手机导入私聊（先登录、后导入的，中间漏掉的也补上），只从服务器恢复时按对方记录登记对方，最近几天的消息也看得到；第 18 条的两组对抗测试都在两台真实服务器上通过。C1 的私聊列表和会话页都接上了真的引擎，免打扰由 WP9 接上（#1215），第二阶段的都做完了。第一阶段还差验证 2 的真实网络数据
-- 更新时间：2026-12-24
+- 阶段：第三阶段，做完了四种传送设置、逐条询问和对某个人的“隐藏 IP”，向自己的服务器要中继，撤回，来源社群，叫对方上线，从备份文件和旧手机导入私聊（先登录、后导入的，中间漏掉的也补上），只从服务器恢复时按对方记录登记对方，最近几天的消息也看得到；第 18 条的两组对抗测试都在两台真实服务器上通过。C1 的私聊列表和会话页都接上了真的引擎，免打扰由 WP9 接上（#1215），第二阶段的都做完了。直连和经中继传文件，引擎这一层做好了，还没有接进 C1。第一阶段还差验证 2 的真实网络数据
+- 更新时间：2026-12-28
 
 ## 做到哪一步
 
@@ -278,7 +278,7 @@
 
 整个 App 的场景，结束前要等关掉的 App 收完尾（`apps::run`）：直连的通道在后台关，来不及关的，中继的端口要占 10 分钟，而开发环境的中继每台只有 40 个。
 
-第三阶段的第十部分：直连传文件（验收标准第 12 条）。先做好的是通道这一层，分块、续传和核对接着做：
+第三阶段的第十部分：直连传文件（验收标准第 12 条）的通道这一层：
 
 - 每条 WebRTC 通道除了传消息的数据通道，另有一条只传文件的内容（C2 的 `Transport::files`）。它同样逐帧加密，用同一把密钥、另一半随机数，一条上的帧搬到另一条上就认证不过。两条一起打开、一起关闭。规则写在 `docs/protocol/wp5-session.md` 第 2.1 节和第 5 节，测试向量在 `handshake.json` 的 `files`。
 - 两条轮流发，所以短消息不用等排在前面的几兆字节。对方还没有说收下的帧最多 128 个（`FILE_WINDOW`）：传输库替每条数据通道最多存 256 条，多了就两条都不往下读。假的通道照着做，超过了就让测试失败。
@@ -299,6 +299,17 @@
 把该管住的规则各改坏一次，都有测试认得出来：两条先来先发，两条用同样的随机数，其实只开了一条。
 
 证据：`core/usir-p2p/src/webrtc/channel/tests.rs::a_message_does_not_wait_for_a_file`（一条慢的网络上，64 块排着队，消息在一半之前就到），`webrtc/tests.rs::the_channel_for_files_goes_along_with_the_other`，`session/tests.rs::the_channel_for_files_has_nonces_of_its_own`，`core/usir-p2p/tests/vectors.rs::the_channels_carry_the_messages_of_the_vectors`，`core/usir-testkit/src/transport/mod.rs`。
+
+第三阶段的第十一部分：直连和经中继传文件，分块、续传、核对和大小上限（`engine/files.rs` 决定要什么、给什么，`engine/taking.rs` 收，`engine/giving.rs` 发，送达那一层在 `delivery/mod.rs`；规则写在 `docs/protocol/wp5-delivery.md` 第 16 节）。还没有接进 C1，所以 App 里还发不了文件：
+
+- 消息先到，马上显示；缺的文件由收的一方要，写明从第几个字节起。通道断了，App 被杀掉了，已经写下的都留着，下一条通道上接着来，从直连换到经中继也一样。收齐以后核对消息里写的 SHA-256，对不上就扔掉，答 `USIR_FILE_NOT_AS_SENT`。
+- 消息和它的文件都到了，对方才给回执，所以“已送达”说的是两样都到了，在那之前显示“正在发送”。
+- 小图总是自己来，别的不超过 20 MiB 的自己来，更大的等用户点（`Engine::download`），用户也可以不要（`cancel_download`）。用户没有在看的私聊里，自己来的合起来最多 200 MiB，这一条是 WP8 提的。`Engine::files` 说还没有来的各走到哪一步：正在来，等对方的手机，没有取到和为什么，对方也没有了。
+- 经中继的，不能超过双方中继的上限里小的一个（`Hello.relay_file_limit`）。用户发送时只能经中继而放不下的，当场答 `USIR_CHAT_FILE_TOO_LARGE`，带着上限；已经在等的那几条显示同样的原因，直连通了自己走。
+- 要发的文件在对方收到之前记着，用户清理时不动（C2 `SetFileNote`）；从备份来的消息，引擎启动时补记。对方收到了、不要了，或者私聊结束了，就去掉。
+- 只给这段私聊里自己发的、没有撤回的消息的文件，问别的一律答“没有了”。撤回、拉黑、私聊结束，正在传的马上停。
+
+证据：两台真实服务器上的两部手机，直连和经中继各传一个 16 MiB 的文件，传到一半对方关掉 App，再打开以后接着传完，内容一样，服务器上没有多出事件（`core/usir-dm/tests/devserver/apps.rs`）；`core/usir-dm/tests/engine/files.rs`（43 个场景），`core/usir-dm/src/delivery/tests/files.rs`；送达层的性质测试里，消息有的带着文件（[验证 10](../verification/10-delivery-ack.md)）；整个引擎另有一组带文件的随机测试 `core/usir-dm/tests/engine/random/files.rs`，跑过 2800 次。逐条拿掉过这一部分的 118 条规则，看测试发不发现：49 条起先没有，其中十几条是多余的，去掉了，其余补了测试。现在只剩一条，要等文件经服务器走时才测得到：服务器已经删掉的消息，等通道说了收多大的文件，才在通道上再发。
 
 验证 16（点对点版 Matrix 的进展）有了结论：通过（已经查明）。报告是 `docs/verification/16-p2p-matrix.md`：
 
@@ -323,7 +334,7 @@ C1 的 `ChatsApi`（`core/usir-ffi/src/api/chats.rs`）接上了真的引擎，�
 - “消息”页的通知（`UsirApp::notices`）：有人发来私聊请求，对方的身份变了。一段私聊最多一条，带着是什么时候的事；用户回答了请求、拉黑了对方或者确认了新的身份，它就没有了。别的告警不另外通知，列表里看得到。只能看的账号什么也处理不了，所以没有通知。它们和社群的通知合成一个列表，最近的在前（`core/usir-ffi/src/notices.rs`），从接口走一遍的测试是 `core/usir-ffi/src/session/tests/chats.rs::what_waits_in_the_chats_is_among_the_notices`。
 - 流的函数不出错，什么时候结束写在各自的说明里：私聊列表和拉黑名单只在核心库关闭时结束；传送设置对不在列表里的私聊不给值就结束，私聊离开列表时也结束。flutter_rust_bridge 2.13 里流的函数返回错误时，Dart 的流直接结束，错误成了谁也接不住的异步错误，所以 C1 的流不能用错误表示“没有这个东西”（写进 `api/mod.rs` 归 WP3，#383）。
 - 安全告警 `ChatAlert`：房间里多出的账号、对方身份变了、对方正在更新、对方身份核对不过、要用户选定对方、对方没有经过本机确认。除了第一种都什么也不发：“对方正在更新”自己会过去，一分钟后还对不上就变成核对不过；其余的等用户确认、当面核对或选定（项目方 2026-12-17 定的：只从服务器恢复、读不到对方记录的私聊先确认对方再发）；确认由 WP4 的 `SecurityApi` 管，`Conversation` 和 `ChatsApi` 不再另设：引擎听身份提供者的事件，用户一确认就换登记、接着发（和 WP4 商定，#601）；多出账号时选定对方是 `Conversation` 的操作。
-- 客户端的错误码在 `usir_dm::codes`，八个：`USIR_CHAT_NOTE_UNCONFIRMED`、`USIR_CHAT_NO_RELAY`、`USIR_CHAT_WRONG_STATE`、`USIR_CHAT_PEER_BLOCKED`、`USIR_CHAT_PEER_UNAVAILABLE`、`USIR_CHAT_IDENTITY_UNCONFIRMED`、`USIR_CHAT_IDENTITY_UPDATING`、`USIR_CHAT_IDENTITY_REFUSED`，单元测试保证不和服务器的 `USIR_DM_*` 重叠。
+- 客户端的错误码在 `usir_dm::codes`，九个：`USIR_CHAT_NOTE_UNCONFIRMED`、`USIR_CHAT_NO_RELAY`、`USIR_CHAT_WRONG_STATE`、`USIR_CHAT_PEER_BLOCKED`、`USIR_CHAT_PEER_UNAVAILABLE`、`USIR_CHAT_IDENTITY_UNCONFIRMED`、`USIR_CHAT_IDENTITY_UPDATING`、`USIR_CHAT_IDENTITY_REFUSED`、`USIR_CHAT_FILE_TOO_LARGE`，单元测试保证不和服务器的 `USIR_DM_*` 重叠。
 - Mock 在 `app/lib/core_api/mock/mock_chats.dart`，用内存里的数据实现每个函数，测试可以扮演对方（发来请求、接受或拒绝、退出），也可以让某个账号答身份的错误。测试是 `app/test/mock_core/mock_chats_test.dart`，34 个；故意改坏 Mock 的 49 处都能被测出来。
 
 会话页要用的两样放进了引擎：
@@ -355,15 +366,15 @@ C1 的 `Conversation`（`core/usir-ffi/src/api/conversation.rs`）接上了真�
 
 证据：`core/usir-ffi/src/conversation/chat/tests.rs`（两部手机从接口走的 14 个场景：双方看到的一样、等什么、未读、多出的账号、结束和删除、免打扰、退出登录以后、账号被暂停时、没有人担保的、不能发的、页面关掉以后不再找对方、只从服务器恢复以后接着聊、看得到换手机以前的消息、由用户选定对方；送达状态、能做什么、为什么不能发各列成一张表来测），`core/usir-dm/tests/engine/peers.rs::an_account_that_the_server_adds_shows_as_an_alert`，`core/usir-dm/tests/engine/timeline.rs::the_app_knows_whether_the_beginning_of_a_chat_is_there`。
 
-需求追踪表（`docs/trace/`）：WP5 牵头的 52 行首版都填了。40 行已经有测试或验证报告；12 行做到了一部分，剩下的写成计划，其中文件只有界面，在第三阶段做。
+需求追踪表（`docs/trace/`）：WP5 牵头的 52 行首版都填了。40 行已经有测试或验证报告；12 行做到了一部分，剩下的写成计划，其中文件还没有接进 App，经服务器的那一半也还没有，在第三阶段做。
 
 ## 下一步
 
-1. 会话页还差图片、语音和文件：存的一半（#1153、#1183）和在手机与服务器之间传的一半（#1213）由 WP8 做好了，私聊接上它们，直连的文件续传一起做。
+1. 会话页还差图片、语音和文件：在手机上存（#1153、#1183）、下载（#1213）、收下要发的和上传（#1340）由 WP8 做好了，直连和经中继传由引擎做好了（第十一部分）。接着做两件：带着文件的消息经服务器走；C1 的 `Conversation` 接上发送、下载、进度和大小上限，再在真实的服务器上实测 1 GB、中途断开三次。
 2. 引擎由 WP3 组装（ADR 0029，#887）：连接器的地址来源是 `OwnRelay`，同步循环每次同步之后调 `Engine::synced`，等它完成再丢掉这一批。换手机等接管的时候，引擎先建好、不运行，接管完成并导入之后再运行。等的时候 App 被系统结束也不丢什么：一次同步带来的，要等各模块都存好才算收下（WP3 的 #933），没有存好的下次打开时再给一次。所以同一样东西可能给两次，引擎认得出来。
 
    引擎还缺的几处，在第三阶段做：服务器上的忽略名单（等 C2 的接口；Synapse 对名单里的人发来的频道邀请也会丢掉，写之前先和 WP6 定）。牵线消息经 Matrix 的耗时接进 App 以后测，写进验证 2。
-3. 第三阶段的其余部分：文件续传、服务器上的忽略名单、服务器从备份恢复以后自己重新进私聊（#969）。
+3. 第三阶段的其余部分：服务器上的忽略名单、服务器从备份恢复以后自己重新进私聊（#969）。
 4. 验证 2：测量 App 的数据回来以后，对照两个门槛写出第一批的结论。
 
 ## 已经达到的验收标准
@@ -393,7 +404,7 @@ C1 的 `Conversation`（`core/usir-ffi/src/api/conversation.rs`）接上了真�
 ## 正在等什么
 
 - WP3：C1 里流的函数不返回错误，写进 `api/mod.rs`（#383）；`usir-matrix` 把带 `retry_in_ms` 的 `USIR_` 码读成 `RateLimited` 并带上重试时间（#384）；网关的忽略名单（拉黑用）。
-- WP4 的 `IdentityProvider` 已合并（#205），私聊的登记和身份事件对着 `FakeIdentity` 做；WP3 的附件通路到位之前，文件部分用假实现。
+- WP4 的 `IdentityProvider` 已合并（#205），私聊的登记和身份事件对着 `FakeIdentity` 做。用户更换密钥以后通知私聊过的联系人，收和发都由 WP4 写，WP5 评审（2026-12-28 商定）。
 - WP9 的测量 App：真实手机网络下的第一批直连数据，其中要有两端都在大陆的网络（验证 2 在 G1 之前要用）。
 
 ## 需要的真实凭据

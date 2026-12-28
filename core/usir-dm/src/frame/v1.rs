@@ -26,13 +26,14 @@ pub mod frame {
         #[prost(message, tag = "6")]
         Policy(super::Policy),
         #[prost(message, tag = "7")]
-        FileOffer(super::FileOffer),
+        FileGet(super::FileGet),
+        /// on the channel for files, and nothing else is there
         #[prost(message, tag = "8")]
-        FileAccept(super::FileAccept),
+        FileChunk(super::FileChunk),
         #[prost(message, tag = "9")]
-        FileDone(super::FileDone),
+        FileStop(super::FileStop),
         #[prost(message, tag = "10")]
-        FileCancel(super::FileCancel),
+        FilesTaken(super::FilesTaken),
         #[prost(message, tag = "11")]
         Ping(super::Ping),
         #[prost(message, tag = "12")]
@@ -152,45 +153,55 @@ pub struct Policy {
     #[prost(uint64, tag = "3")]
     pub clock: u64,
 }
+/// Asks for a file of a message that the other side sent, from one byte on to its
+/// end. Whoever asks for a file again gets it from the new offset on; what is still
+/// on the way from before can come first. One side asks for 16 files at a time at
+/// most, and for the next one when all of a file is there.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
-pub struct FileOffer {
-    /// UUIDv7
+pub struct FileGet {
     #[prost(string, tag = "1")]
-    pub file_id: ::prost::alloc::string::String,
-    /// the message the file belongs to
-    #[prost(string, tag = "2")]
     pub message_id: ::prost::alloc::string::String,
-    #[prost(string, tag = "3")]
-    pub name: ::prost::alloc::string::String,
-    #[prost(uint64, tag = "4")]
-    pub size: u64,
-    #[prost(string, tag = "5")]
-    pub media_type: ::prost::alloc::string::String,
-    #[prost(bytes = "vec", tag = "6")]
-    pub sha256: ::prost::alloc::vec::Vec<u8>,
-    /// optional, small
-    #[prost(bytes = "vec", tag = "7")]
-    pub thumbnail: ::prost::alloc::vec::Vec<u8>,
-}
-#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
-pub struct FileAccept {
-    #[prost(string, tag = "1")]
-    pub file_id: ::prost::alloc::string::String,
-    /// resume from this byte
-    #[prost(uint64, tag = "2")]
+    #[prost(enumeration = "FilePart", tag = "2")]
+    pub part: i32,
+    #[prost(uint64, tag = "3")]
     pub offset: u64,
 }
+/// A piece of a file that the other side asked for, in their order. Senders put 16 KiB
+/// in each but the last, so that a frame on the other channel never waits for long;
+/// receivers take pieces of any size. One that does not begin where the receiver is,
+/// and one of a file that it did not ask for, is skipped.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
-pub struct FileDone {
+pub struct FileChunk {
     #[prost(string, tag = "1")]
-    pub file_id: ::prost::alloc::string::String,
+    pub message_id: ::prost::alloc::string::String,
+    #[prost(enumeration = "FilePart", tag = "2")]
+    pub part: i32,
+    #[prost(uint64, tag = "3")]
+    pub offset: u64,
+    #[prost(bytes = "vec", tag = "4")]
+    pub data: ::prost::alloc::vec::Vec<u8>,
 }
+/// No more of a file on this channel. From the side that asked for it: it does not
+/// want it now. From the side that has the message: it cannot give it. With gone it
+/// never can, because the message or the file is not there any more; without, asking
+/// again on another channel may help.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
-pub struct FileCancel {
+pub struct FileStop {
     #[prost(string, tag = "1")]
-    pub file_id: ::prost::alloc::string::String,
-    #[prost(string, tag = "2")]
-    pub reason: ::prost::alloc::string::String,
+    pub message_id: ::prost::alloc::string::String,
+    #[prost(enumeration = "FilePart", tag = "2")]
+    pub part: i32,
+    #[prost(bool, tag = "3")]
+    pub gone: bool,
+}
+/// How many frames the sender of this has taken from the channel for files since that
+/// opened, whatever was in them. The other side has at most 128 on the way that are
+/// not taken, so that no frame on the control channel waits for them. Goes at least
+/// with every 32nd.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct FilesTaken {
+    #[prost(uint64, tag = "1")]
+    pub frames: u64,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct Ping {
@@ -241,6 +252,40 @@ impl MsgKind {
             "MSG_KIND_AUDIO" => Some(Self::Audio),
             "MSG_KIND_FILE" => Some(Self::File),
             "MSG_KIND_VIDEO" => Some(Self::Video),
+            _ => None,
+        }
+    }
+}
+/// Which file of a message. The content of the message says how large each is and
+/// its SHA-256: info.size and info\["org.usir.sha256"\] for the whole one, and the same
+/// two in info.thumbnail_info for the small one, the hash in base64 without padding.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+#[repr(i32)]
+pub enum FilePart {
+    Unspecified = 0,
+    /// the image, the voice or the file itself
+    Whole = 1,
+    /// the small version of the image
+    Small = 2,
+}
+impl FilePart {
+    /// String value of the enum field names used in the ProtoBuf definition.
+    ///
+    /// The values are not transformed in any way and thus are considered stable
+    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+    pub fn as_str_name(&self) -> &'static str {
+        match self {
+            Self::Unspecified => "FILE_PART_UNSPECIFIED",
+            Self::Whole => "FILE_PART_WHOLE",
+            Self::Small => "FILE_PART_SMALL",
+        }
+    }
+    /// Creates an enum from field names used in the ProtoBuf definition.
+    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+        match value {
+            "FILE_PART_UNSPECIFIED" => Some(Self::Unspecified),
+            "FILE_PART_WHOLE" => Some(Self::Whole),
+            "FILE_PART_SMALL" => Some(Self::Small),
             _ => None,
         }
     }

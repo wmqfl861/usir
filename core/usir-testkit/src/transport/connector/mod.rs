@@ -38,7 +38,7 @@ use usir_types::signaling::{
 use usir_types::transport::{ConnectAttempt, ConnectRequest, ConnectTimings, Connector, codes};
 use usir_types::{Clock, ConnectionKind, ErrorKind, MasterKey, Result, Rng, RoomId, Timestamp, Transport, UsirError};
 
-use super::{LoopbackLink, loopback_pair};
+use super::{LinkConditions, LoopbackLink, loopback_pair};
 
 /// The connection description the fake sends in offers and answers.
 pub const FAKE_SDP: &str = "v=0\r\no=- 0 0 IN IP4 0.0.0.0\r\ns=usir-fake\r\nt=0 0\r\n";
@@ -73,6 +73,9 @@ pub struct FakeP2pConfig {
     /// How long an attempt may take from its start until the channel is
     /// up: 30 seconds.
     pub attempt_lifetime: Duration,
+    /// How long each frame is on its way, on a channel paired from now on
+    /// ([`LinkConditions::delay`]). Zero by default.
+    pub delay: Duration,
 }
 
 impl Default for FakeP2pConfig {
@@ -82,6 +85,7 @@ impl Default for FakeP2pConfig {
             relay_time: Duration::ZERO,
             blocked_time: Duration::ZERO,
             attempt_lifetime: Duration::from_secs(30),
+            delay: Duration::ZERO,
         }
     }
 }
@@ -292,6 +296,10 @@ impl FakeP2p {
         };
         let (a, b, link) = loopback_pair(self.shared.clock.clone(), self.shared.rng.clone());
         link.set_connection_kind(kind);
+        link.set_conditions(LinkConditions {
+            delay: state.config.delay,
+            ..LinkConditions::default()
+        });
         session.link = Some(link.clone());
         let due = now.saturating_add(delay);
         offerer.plan(
