@@ -94,7 +94,7 @@ sudo /opt/usir/bin/backup --keep 7
 
 sudo usir-admin upgrade --backup-daily 03:30
 
-做好的备份在这台服务器的 /opt/usir/backups 里，服务器坏了就和它一起没了：还要复制到别的机器上，或者让服务器每次再存一份到云存储（部署说明的“存到云存储”）。用别的办法备份的，比如云服务商的快照，运行下面这条，就不再提醒备份：
+做好的备份在这台服务器的 /opt/usir/backups 里，服务器坏了就和它一起没了：还要复制到别的机器上，或者让服务器每次再存一份到云存储（做法在 U社 官网的“自建 U社 服务器”里，见“存到云存储”）。用别的办法备份的，比如云服务商的快照，运行下面这条，就不再提醒备份：
 
 usir-admin config set governance.backup_days=0
 

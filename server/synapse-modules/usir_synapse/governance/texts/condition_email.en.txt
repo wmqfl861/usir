@@ -94,7 +94,7 @@ To make one every day, run this with the time that suits you, in the server's ti
 
 sudo usir-admin upgrade --backup-daily 03:30
 
-The backups are in /opt/usir/backups on the server itself, and are lost if it breaks: copy them to another machine, too, or have the server store each one in cloud storage (see the deployment guide). If you back up in another way, such as with snapshots of your provider, run this to hear no more about backups:
+The backups are in /opt/usir/backups on the server itself, and are lost if it breaks: copy them to another machine, too, or have the server store each one in cloud storage (see “Storing them in the cloud” in “Run your own U社 server” on the U社 website). If you back up in another way, such as with snapshots of your provider, run this to hear no more about backups:
 
 usir-admin config set governance.backup_days=0
 

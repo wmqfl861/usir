@@ -444,7 +444,12 @@ sudo usir-admin upgrade --backup-copy-url https://my-backups.s3.eu-central-1.ama
 
 The self-check tries it at once. If it does not work, it says why; when you have fixed it, try again with `sudo /opt/usir/bin/backup --copy-check`. There, too, only the newest 7 are kept. The provider cannot open the backups. It sees their names, sizes and times, and the address of your server. The backup key is not stored there, so you still have to keep a copy of it somewhere else.
 
-Whoever gets into your server also has this key. So that they cannot delete the backups there, turn on versioning, with a rule that deletes old versions after 14 days, or lock what is in the bucket for 14 days. At Backblaze B2 every bucket keeps old versions, so there you need that rule in any case: without it, what was deleted stays, and you keep paying for it.
+Whoever gets into your server also has this key. So that they cannot delete the backups there, turn on one of these two at the provider:
+
+- Versioning, with a key that may not delete old versions or change the bucket's settings. Cloudflare R2 has no versioning, and at Hetzner a key can delete old versions, too, unless you restrict it: use the other one there.
+- A lock of 14 days. Where there are two kinds, take “compliance”: whoever has the permission can lift “governance” early. At Hetzner, turn it on when you create the bucket.
+
+If the bucket keeps old versions, also add a rule that deletes them after 14 days. Without it, the backups that were deleted stay, and you keep paying for them. That is so with versioning, with the lock at Amazon and Hetzner, and in every bucket at Backblaze B2.
 
 ### Restoring from a backup {#restore}
 

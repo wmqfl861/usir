@@ -789,7 +789,7 @@ export const CONDITION_TEXT = {
     "To make one every day, run this with the time that suits you, in the server's time zone:",
   backupDailyCommand: "sudo usir-admin upgrade --backup-daily 03:30",
   backupHint:
-    "The backups are in /opt/usir/backups on the server itself, and are lost if it breaks: copy them to another machine, too, or have the server store each one in cloud storage (see the deployment guide). If you back up in another way, such as with snapshots of your provider, set governance.backup_days to 0 on the “Settings” page to hear no more about backups.",
+    "The backups are in /opt/usir/backups on the server itself, and are lost if it breaks: copy them to another machine, too, or have the server store each one in cloud storage (see “Storing them in the cloud” in “Run your own U社 server” on the U社 website). If you back up in another way, such as with snapshots of your provider, set governance.backup_days to 0 on the “Settings” page to hear no more about backups.",
   copy: (time: string) => `The last one in the cloud storage was made ${time}.`,
   copyNever: "None has gone to the cloud storage yet.",
   copyLate: "No backup went to the cloud storage for days.",

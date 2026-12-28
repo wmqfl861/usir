@@ -667,7 +667,7 @@ export const CONDITION_TEXT = {
   backupDaily: "要每天自动做，运行下面这条，写明几点，按服务器的时区：",
   backupDailyCommand: "sudo usir-admin upgrade --backup-daily 03:30",
   backupHint:
-    "做好的备份在这台服务器的 /opt/usir/backups 里，服务器坏了就和它一起没了：还要复制到别的机器上，或者让服务器每次再存一份到云存储（部署说明的“存到云存储”）。用别的办法备份的，比如云服务商的快照，在“可调数值”页把 governance.backup_days 改成 0，就不再提醒。",
+    "做好的备份在这台服务器的 /opt/usir/backups 里，服务器坏了就和它一起没了：还要复制到别的机器上，或者让服务器每次再存一份到云存储（做法在 U社 官网的“自建 U社 服务器”里，见“存到云存储”）。用别的办法备份的，比如云服务商的快照，在“可调数值”页把 governance.backup_days 改成 0，就不再提醒。",
   copy: (time: string) => `存在云存储那边的，最新的是 ${time} 做的。`,
   copyNever: "云存储那边还没有存过。",
   copyLate: "备份好几天没有存到云存储。",
