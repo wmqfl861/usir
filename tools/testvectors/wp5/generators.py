@@ -30,7 +30,6 @@ MESSAGE_IDS = [
     "019b2a4e-7c1d-7a3b-9f2e-5d4c3b2a1f01",
     "019b2a4e-7c1d-7a3b-9f2e-5d4c3b2a1f02",
 ]
-FILE_ID = "019b2a4e-7c1d-7a3b-9f2e-5d4c3b2a1f03"
 
 
 def test_bytes(label: str, length: int = 32) -> bytes:
@@ -367,6 +366,16 @@ FRAMES: list[tuple[str, str, dict[str, Any]]] = [
     ("hello-first-contact", "Nothing sent or received yet: zeros and empty fields are left out.", {
         "hello": {"protocol_version": 1, "session_id": SESSION, "epoch": T0, "policy": {}, "summary": {"epoch": T0}}
     }),
+    ("hello-messages-only", "The sender's relay takes no files. Without a relay the limit would be left out.", {
+        "hello": {
+            "protocol_version": 1,
+            "session_id": SESSION,
+            "epoch": T0,
+            "policy": {},
+            "relay_file_limit": 0,
+            "summary": {"epoch": T0},
+        }
+    }),
     ("msg-text-reply", "", {
         "msg": {
             "message_id": MESSAGE_IDS[1],
@@ -412,20 +421,27 @@ FRAMES: list[tuple[str, str, dict[str, Any]]] = [
         "recall": {"message_id": MESSAGE_IDS[0], "seq": 1, "epoch": T0 + 86_400_000, "clock": T0 + 1_500}
     }),
     ("policy", "", {"policy": {"never_server": True, "hide_ip": False, "clock": T0 + 60_000}}),
-    ("file-offer", "", {
-        "file_offer": {
-            "file_id": FILE_ID,
+    ("file-get", "The whole file of the message, from its beginning: offset is left out.", {
+        "file_get": {"message_id": MESSAGE_IDS[1], "part": "FILE_PART_WHOLE"}
+    }),
+    ("file-get-resume", "A channel broke: the file goes on from byte 3 GiB.", {
+        "file_get": {"message_id": MESSAGE_IDS[1], "part": "FILE_PART_WHOLE", "offset": 3 * 1024 * 1024 * 1024}
+    }),
+    ("file-chunk", "On the channel for files. Its last piece can be as short as this one.", {
+        "file_chunk": {
             "message_id": MESSAGE_IDS[1],
-            "name": "照片.jpg",
-            "size": 3 * 1024 * 1024 * 1024,
-            "media_type": "image/jpeg",
-            "sha256": base64.b64encode(test_bytes("file contents")).decode(),
-            "thumbnail": base64.b64encode(bytes(range(64))).decode(),
+            "part": "FILE_PART_SMALL",
+            "offset": 16_384,
+            "data": base64.b64encode(test_bytes("file contents")).decode(),
         }
     }),
-    ("file-accept-resume", "", {"file_accept": {"file_id": FILE_ID, "offset": 1_048_576}}),
-    ("file-done", "", {"file_done": {"file_id": FILE_ID}}),
-    ("file-cancel", "", {"file_cancel": {"file_id": FILE_ID, "reason": "cancelled"}}),
+    ("file-stop", "The one who asked does not want it now.", {
+        "file_stop": {"message_id": MESSAGE_IDS[1], "part": "FILE_PART_WHOLE"}
+    }),
+    ("file-stop-gone", "The one who has the message has the file no more.", {
+        "file_stop": {"message_id": MESSAGE_IDS[1], "part": "FILE_PART_WHOLE", "gone": True}
+    }),
+    ("files-taken", "", {"files_taken": {"frames": 32}}),
     ("ping-largest-nonce", "", {"ping": {"nonce": 2**64 - 1}}),
     ("pong", "", {"pong": {"nonce": 1}}),
     ("bye", "", {"bye": {"reason": "closing"}}),
@@ -472,7 +488,7 @@ def p2p_frames() -> dict[str, Any]:
     return vector_file(
         "p2p/frames",
         SPEC,
-        "The frames of the control channel (contracts/proto/usir/p2p/v1/frame.proto), each the "
+        "The frames of the two channels (contracts/proto/usir/p2p/v1/frame.proto), each the "
         "plaintext of one transport message. frames: a frame in the proto3 JSON mapping (field "
         "names as in the .proto, 64-bit numbers as strings, bytes in standard base64, enums by "
         "name, default values left out) and its bytes; encoding the frame must give the bytes, "

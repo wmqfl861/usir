@@ -9,6 +9,7 @@ mod channels;
 mod choices;
 mod communities;
 mod faults;
+mod files;
 mod gaps;
 mod list;
 mod messages;

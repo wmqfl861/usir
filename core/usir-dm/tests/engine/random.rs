@@ -9,7 +9,8 @@
 //! before they come, some phones do not reach each other but through relays
 //! or not at all, or have no relay, users put the app away or move to new
 //! phones, the server's operator suspends accounts, and apps end in the
-//! middle of whatever they do.
+//! middle of whatever they do. Some messages have files; [`files`] says what
+//! holds of those.
 //!
 //! Along the way:
 //!
@@ -65,6 +66,8 @@
 //! confirmed since, and no phone shows what another one wrote or believes it
 //! that a message was taken back.
 
+mod files;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::Duration;
@@ -93,12 +96,13 @@ use usir_types::{
     MessageId, Result, RoomId, Signaling, Timestamp, UserId, UsirError,
 };
 
+use self::files::{FileOp, Known};
 use crate::backup::{room_keys, take_room_keys};
 use crate::communities::Service;
 use crate::network::{Call, Disk, Fault, Gate};
 use crate::world::{
-    Begun, Following, Lets, Phone, World, body_of, peer_of, raw_offer, room_of, start_with, status_of, through_server,
-    written,
+    Begun, FollowingMessages, Lets, Phone, World, body_of, peer_of, raw_offer, room_of, start_with, status_of,
+    through_server, written,
 };
 
 const PEOPLE: [&str; 3] = ["alice", "bob", "carol"];
@@ -157,8 +161,9 @@ enum Op {
     /// The operator of the server suspends an account, or lifts that, and the
     /// app hears of it or does not.
     Suspend(usize, bool, bool),
-    /// How long a direct path takes from now on.
-    Slow(Duration),
+    /// How long a direct path takes from now on until it is there, and each
+    /// frame on the channels that come.
+    Slow(Duration, Duration),
     SetFull(usize, bool),
     /// The next such call goes wrong.
     Break(usize, Call, Failure),
@@ -186,6 +191,7 @@ enum Op {
     Forge(usize),
     /// The user confirms the identity that the phone last found.
     Confirm(usize, usize),
+    Files(FileOp),
 }
 
 /// What a new phone gets. A backup is the last one, if that has the same chats.
@@ -387,7 +393,9 @@ fn op(swaps: bool) -> impl Strategy<Value = Op> {
         ),
         (
             1,
-            (0..6u64).prop_map(|secs| Op::Slow(Duration::from_secs(secs))).boxed(),
+            (0..6u64, way())
+                .prop_map(|(secs, way)| Op::Slow(Duration::from_secs(secs), way))
+                .boxed(),
         ),
         (
             2,
@@ -416,12 +424,44 @@ fn op(swaps: bool) -> impl Strategy<Value = Op> {
         ),
     ];
     ops.push((6, new_phones().boxed()));
+    ops.push((12, files::op().prop_map(Op::Files).boxed()));
     if swaps {
         ops.push((3, phone().prop_map(Op::Swap).boxed()));
         ops.push((4, phone().prop_map(Op::Forge).boxed()));
         ops.push((3, pair().prop_map(|(i, j)| Op::Confirm(i, j)).boxed()));
     }
     Union::new_weighted(ops)
+}
+
+/// How long a frame is on its way.
+fn way() -> impl Strategy<Value = Duration> {
+    prop_oneof![Just(0), 1..2_000u64].prop_map(Duration::from_millis)
+}
+
+/// The first two have the apps open most of the time, and send each other
+/// files over channels that break.
+fn talk_and_files() -> impl Strategy<Value = Op> {
+    let chat = || (phone(), any::<Index>());
+    let pass = prop_oneof![1..2_000u64, 2_000..60_000u64].prop_map(Duration::from_millis);
+    let route = prop_oneof![2 => Just(FakeRoute::Open), 1 => Just(FakeRoute::RelayOnly)];
+    prop_oneof![
+        20 => files::op().prop_map(Op::Files),
+        3 => chat().prop_map(|(i, chat)| Op::Send(i, chat)),
+        2 => (chat(), prop::option::of(any::<Index>()))
+            .prop_map(|((i, chat), message)| Op::Recall(i, chat, message)),
+        8 => Just(Op::SyncAll),
+        12 => pass.prop_map(Op::Pass),
+        3 => way().prop_map(|way| Op::Slow(Duration::ZERO, way)),
+        2 => route.prop_map(|route| Op::Route(0, 1, route)),
+        2 => phone().prop_map(Op::Restart),
+        2 => (phone(), prop::bool::weighted(0.7)).prop_map(|(i, shown)| Op::ShowApp(i, shown)),
+        1 => (phone(), any::<bool>()).prop_map(|(i, online)| Op::SetOnline(i, online)),
+        2 => (phone(), any::<bool>()).prop_map(|(i, full)| Op::SetFull(i, full)),
+        1 => chat().prop_map(|(i, chat)| Op::Open(i, chat)),
+        1 => pair().prop_map(|(i, j)| Op::Block(i, j)),
+        1 => pair().prop_map(|(i, j)| Op::Unblock(i, j)),
+        2 => new_phones(),
+    ]
 }
 
 /// The users move to new phones, which learn what the ones before knew.
@@ -530,7 +570,7 @@ struct Run {
     /// The chat on the screen of each phone.
     open: [Option<OpenChat>; 3],
     /// The one that its app follows the messages of.
-    followed: [Option<(ConversationId, Following)>; 3],
+    followed: [Option<(ConversationId, FollowingMessages)>; 3],
     shown: [bool; 3],
     /// The chats with accounts that each phone's user had blocked at the
     /// last check.
@@ -632,6 +672,7 @@ struct Run {
     /// By which identities a phone may take an account: that of their first
     /// chat and those the user confirmed.
     trusted: BTreeMap<(usize, UserId), BTreeSet<MasterKey>>,
+    known: Known,
 }
 
 impl Run {
@@ -647,7 +688,7 @@ impl Run {
             // one from before it.
             world.sync(phone);
         }
-        Self {
+        let mut run = Self {
             world,
             phones,
             community,
@@ -698,7 +739,10 @@ impl Run {
             expires: [false; 3],
             impostors: Vec::new(),
             trusted: BTreeMap::new(),
-        }
+            known: Known::default(),
+        };
+        run.set_relay_limits();
+        run
     }
 
     /// The first two have a chat.
@@ -792,6 +836,7 @@ impl Run {
                         Ok(open) => {
                             self.open[i] = Some(open);
                             let followed = self.world.follow(&self.phones[i], &chat.id);
+                            self.follow_files_of(i, &chat.id);
                             self.followed[i] = Some((chat.id, followed));
                         }
                         // The list still has a chat that is gone when there is
@@ -897,14 +942,22 @@ impl Run {
                 let [a, b] = [i, j].map(|i| self.phones[i].target());
                 self.world.p2p.set_route(&a, &b, route);
             }
-            Op::Slow(direct_time) => self.world.p2p.set_config(FakeP2pConfig {
+            Op::Slow(direct_time, delay) => self.world.p2p.set_config(FakeP2pConfig {
                 direct_time,
+                delay,
                 ..FakeP2pConfig::default()
             }),
             Op::SetFull(i, full) => {
                 self.full[i] = full;
                 self.was_full[i] |= full;
                 self.phones[i].disk.set_full(full);
+                match full {
+                    true => self.phones[i].disk.archive.fill_up(),
+                    false => self.phones[i].disk.archive.make_room(),
+                }
+                // Whatever happens next, the app first writes down what it
+                // knows.
+                self.world.progress(&self.phones[i], &ConversationId::new("dm/nothing"));
             }
             Op::Break(i, call, failure) => {
                 let network = &self.phones[i].network;
@@ -948,6 +1001,7 @@ impl Run {
             }
             Op::Forge(i) => self.forge(i),
             Op::Confirm(i, j) => self.confirm(i, j),
+            Op::Files(op) => self.step_files(op),
         }
     }
 
@@ -1056,6 +1110,7 @@ impl Run {
     fn restart(&mut self, i: usize) {
         self.open[i] = None;
         self.followed[i] = None;
+        self.known.restarted(i);
         let asked = self.asked.iter().filter(|(_, asker)| **asker == i);
         let asked: Vec<_> = asked.map(|(id, _)| id.clone()).collect();
         // Which rooms there are a new phone learns with its first sync.
@@ -1097,7 +1152,7 @@ impl Run {
             }
         });
         let of_messages = |key: &str| {
-            ["delivery/", "in/", "later/", "out/"]
+            ["delivery/", "files/", "in/", "later/", "out/"]
                 .iter()
                 .any(|kind| key.starts_with(kind))
         };
@@ -1172,6 +1227,8 @@ impl Run {
         self.world.show_app(&new, self.shown[i]);
         self.phones.insert(i, new);
         self.moved_on[i] = Some(self.world.clock.now());
+        let own = self.sent.values().filter(|sent| sent.by == i);
+        self.known.moved(i, own.map(|sent| &sent.id));
         self.locked[i] = locked;
         self.refused[i] = false;
         self.unsaid_before[i] = self.unsaid[i].clone();
@@ -1621,13 +1678,18 @@ impl Run {
             self.incoming[i].extend(incoming.map(|chat| chat.id));
         }
         for i in 0..PEOPLE.len() {
+            self.check_file_contents(i);
+        }
+        for i in 0..PEOPLE.len() {
             self.check_posts(i);
             self.check_signals(i);
             self.check_choices(i);
             for chat in self.phones[i].chats() {
                 self.check_messages(i, &chat);
+                self.check_file_states(i, &chat);
             }
             self.check_followed(i);
+            self.check_followed_files(i);
             self.check_unsaid(i);
         }
         self.check_traceless();
@@ -1690,6 +1752,8 @@ impl Run {
             };
             assert!(may, "{} posts {message} in {room}", phone.user);
             assert!(!phone.suspended, "{} posts {message} while suspended", phone.user);
+            let has_files = self.known.is_attached(&message);
+            assert!(!has_files, "{} posts {message}, which has files", phone.user);
             let taken_back = self.unsaid[i].contains(&message);
             assert!(!taken_back, "{} posts {message}, which was taken back", phone.user);
         }
@@ -1825,7 +1889,8 @@ impl Run {
                     let allowed = self.allowed[i].get(&message.id) == Some(&true);
                     let fits = match &message.progress {
                         Progress::Sent | Progress::NotReceived => true,
-                        Progress::Leaving => false,
+                        // It could go through the server, if those took files.
+                        Progress::Leaving => self.known.is_attached(&message.id),
                         Progress::AsksForServer | Progress::Waits(WaitsFor::MyChoice) => {
                             own && peer == Some(false) && !allowed
                         }
@@ -1839,6 +1904,7 @@ impl Run {
                         Progress::Failed(error) => match &*error.code {
                             codes::PEER_BLOCKED => chat.blocked,
                             codes::WRONG_STATE => chat.state != ChatState::Active,
+                            codes::FILE_TOO_LARGE => self.known.is_too_large(&message.id),
                             _ => false,
                         },
                     };
@@ -1942,7 +2008,8 @@ impl Run {
                 } else if status.state != OutgoingState::Delivered {
                     on_their_way.push((message.id.clone(), status.clone()));
                 }
-                let kept = there.contains(&message.id) || !there_at_all || self.gone.contains(&message.id);
+                let kept = there.contains(&message.id) && self.known.can_be_confirmed(peer, &message.id);
+                let kept = kept || !there_at_all || self.gone.contains(&message.id);
                 assert!(
                     status.state != OutgoingState::Delivered || kept || self.impostors.iter().any(trusts),
                     "{} takes {text:?} for delivered",
@@ -1964,6 +2031,12 @@ impl Run {
             );
         }
         self.check_lines(i, chat);
+        let own = self.phones[i].user.clone();
+        let own = messages.iter().filter(|message| message.sender == own);
+        for message in own.filter(|message| message.recalled_by().is_none()) {
+            let status = self.world.outgoing(&self.phones[i], &chat.id, &message.id);
+            self.check_own_files(i, chat, &message.id, &status);
+        }
         if !self.was_full[i] {
             self.check_progress(i, &chat.id, on_their_way);
         }
@@ -2002,16 +2075,17 @@ impl Run {
     /// archive says.
     fn check_progress(&mut self, i: usize, chat: &ConversationId, mut expected: Vec<(MessageId, OutgoingStatus)>) {
         let mut followed = self.world.follow(&self.phones[i], chat);
-        let from_backup = |id: &MessageId| {
+        let is = |id: &MessageId, state: OutgoingState| {
             let status = expected.iter().find(|(message, _)| message == id);
-            status.is_some_and(|(_, status)| status.state == OutgoingState::FromBackup)
+            status.is_some_and(|(_, status)| status.state == state)
         };
         let states = followed.messages().iter().map(|message| {
             let state = match message.progress {
                 Progress::Sent => OutgoingState::Sent,
                 Progress::NotReceived => OutgoingState::NotReceived,
                 Progress::Waits(WaitsFor::FromBackup) => OutgoingState::FromBackup,
-                Progress::Failed(_) if from_backup(&message.id) => OutgoingState::FromBackup,
+                Progress::Failed(_) if is(&message.id, OutgoingState::FromBackup) => OutgoingState::FromBackup,
+                Progress::Leaving if is(&message.id, OutgoingState::Transferring) => OutgoingState::Transferring,
                 _ => OutgoingState::Pending,
             };
             (message.id.clone(), status_of(state, message.paths.clone()))
@@ -2089,6 +2163,7 @@ impl Run {
             self.full[i] = false;
             let phone = &self.phones[i];
             phone.disk.set_full(false);
+            phone.disk.archive.make_room();
             phone.network.clear_faults();
             phone.network.bring_keys();
             phone.network.expire_messages(false);
@@ -2223,11 +2298,17 @@ impl Run {
             }
             self.world.show_app(phone, true);
         }
-        for _ in 0..50 {
+        self.shown = [true; 3];
+        for round in 0..50 {
+            if round == 25 {
+                self.meet_without_relays();
+            }
             self.sync_all();
             self.world.pass(Duration::from_secs(10));
+            if round % 10 == 5 {
+                self.ask_for_all();
+            }
         }
-        self.shown = [true; 3];
         self.check();
         self.check_channels();
         for i in 0..PEOPLE.len() {
@@ -2242,6 +2323,23 @@ impl Run {
             self.world.show_app(phone, false);
         }
         self.shown = [false; 3];
+    }
+
+    /// Relays do not take every file: nobody insists on them any more.
+    fn meet_without_relays(&mut self) {
+        self.check_channels();
+        for phone in &self.phones {
+            self.world.set_default(phone, HIDE_IP, false);
+            for chat in phone.chats() {
+                self.world.set_hide_ip(phone, &chat.id, None).unwrap();
+            }
+        }
+        // Those that there are would stay.
+        for phone in &self.phones {
+            for link in self.world.channels(phone) {
+                link.disconnect();
+            }
+        }
     }
 
     /// Both sides of every chat know what the other one's settings are.
@@ -2311,6 +2409,7 @@ impl Run {
             }
         }
 
+        self.check_no_files_left();
         for i in 0..PEOPLE.len() {
             self.check_copies(i);
             let wanted = self.setting(i, ACCEPT_NUDGES) != Some(false);
@@ -2383,6 +2482,7 @@ impl Run {
             let status = self.world.outgoing(&self.phones[i], &chat.id, &sent.id);
             assert_eq!(status.state, OutgoingState::Delivered, "{text}");
         }
+        self.check_files_there(i, chat);
     }
 
     /// Phone `i` has nothing in a chat that the peer took back, even if the
@@ -2520,6 +2620,20 @@ proptest! {
         ops in prop::collection::vec(talk_and_moves(), 1..40),
     ) {
         let mut run = Run::new(false);
+        run.talk();
+        for op in ops {
+            run.step(op);
+            run.check();
+        }
+        run.heal();
+        run.check_the_end();
+    }
+
+    #[test]
+    fn files_arrive_whatever_comes_in_between(
+        ops in prop::collection::vec(talk_and_files(), 1..40),
+    ) {
+        let mut run = Run::new(true);
         run.talk();
         for op in ops {
             run.step(op);

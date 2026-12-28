@@ -840,7 +840,7 @@ fn the_app_says_what_keeps_the_user_from_sending() {
 
 #[test]
 fn the_app_says_how_far_a_message_is() {
-    use OutgoingState::{Delivered, FromBackup, NotReceived, Pending, Sent};
+    use OutgoingState::{Delivered, FromBackup, NotReceived, Pending, Sent, Transferring};
     let waits_for = |what| Some(Progress::Waits(what));
     for (kept, progress, goes, shown) in [
         (None, None, true, SendState::Sent),
@@ -849,6 +849,9 @@ fn the_app_says_how_far_a_message_is() {
         (Some(Pending), None, true, SendState::Sending),
         // It goes once somebody is logged in.
         (Some(Pending), None, false, waits(WaitReason::Network)),
+        // The peer has it already, but not its file.
+        (Some(Transferring), None, true, SendState::Sending),
+        (Some(Transferring), None, false, waits(WaitReason::Network)),
         // This one does not, before the user says so.
         (Some(FromBackup), None, true, waits(WaitReason::FromBackup)),
         (Some(FromBackup), None, false, waits(WaitReason::FromBackup)),

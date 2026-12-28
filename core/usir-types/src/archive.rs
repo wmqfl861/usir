@@ -122,6 +122,7 @@ pub const RECORD_KINDS: &[RecordKind] = &[
     record("dm", "declined/", false),
     record("dm", "delivery/", true),
     record("dm", "device", false),
+    record("dm", "files/", false),
     record("dm", "found/", false),
     record("dm", "in/", true),
     record("dm", "invite/", true),
