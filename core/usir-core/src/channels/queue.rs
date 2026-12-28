@@ -109,6 +109,8 @@ pub(super) struct Row {
     outs: Vec<Out>,
     /// How the last attempts went to send the first one that could go.
     tries: Tries,
+    /// Which one that was at the last of them.
+    tried: Option<MessageId>,
     /// How far the files are of those that have some.
     uploads: HashMap<MessageId, Upload>,
     /// The last ones that are not among them any more. Whoever has read a
@@ -316,11 +318,19 @@ impl Queue {
         self.change(room, |row| row.tries.failures += 1);
     }
 
-    /// An attempt with the first one in `room` has ended with `error`. Whether
-    /// that was the last one.
-    pub(super) fn has_failed(&self, room: &RoomId, error: &UsirError) -> bool {
+    /// An attempt with `message`, the first one in `room` that could go, has
+    /// ended with `error`. Whether that was the last one.
+    pub(super) fn has_failed(&self, room: &RoomId, message: &MessageId, error: &UsirError) -> bool {
         let mut is_over = false;
-        self.change(room, |row| is_over = row.tries.have_failed(error));
+        self.change(room, |row| {
+            // One that waited for its files can have come before the one that
+            // was tried last, and has nothing to do with how that was refused.
+            if row.tried.as_ref() != Some(message) {
+                row.tried = Some(message.clone());
+                row.tries.refusals = 0;
+            }
+            is_over = row.tries.have_failed(error);
+        });
         is_over
     }
 

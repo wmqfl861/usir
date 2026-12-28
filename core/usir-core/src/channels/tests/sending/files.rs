@@ -445,6 +445,29 @@ async fn an_odd_answer_to_a_file_is_not_the_last_word() {
     assert_eq!(alice.shows().await, ["plan.pdf"]);
 }
 
+/// How often the server has refused what was written after a file says nothing
+/// about the file, which goes first once it is there.
+#[tokio::test]
+async fn a_file_has_all_its_attempts() {
+    let community = Community::new(true).await;
+    let alice = community.member("alice").await;
+    let odd = || UsirError::internal("odd");
+    alice.sends_file("plan.pdf", LARGE).await;
+    alice.writes("one").await;
+    community.server.refuse_messages(Some(odd()));
+    for is_held_up in [true, true, true, false] {
+        community.holds_large_files(is_held_up);
+        assert_eq!(alice.sends_out().await, [odd()]);
+    }
+    for _ in 0..4 {
+        assert_eq!(alice.sends_out().await, [odd()]);
+        assert_eq!(alice.shows().await, ["plan.pdf (waiting)", "one (waiting)"]);
+    }
+    community.server.refuse_messages(None);
+    assert_eq!(alice.sends_out().await, []);
+    assert_eq!(alice.shows().await, ["plan.pdf", "one"]);
+}
+
 /// Nothing of it stays on the server, whatever was going on with it.
 #[tokio::test]
 async fn what_is_taken_back_does_not_go() {
