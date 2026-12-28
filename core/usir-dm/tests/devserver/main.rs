@@ -29,18 +29,15 @@
 //! Needs the development environment: `tools/dev/env.sh up`, then in
 //! `core/` `cargo test --workspace --features usir-matrix/devserver --test devserver`.
 //! `USIR_DEV_HOMESERVER` and `USIR_DEV_SECOND_HOMESERVER` point the tests at
-//! other servers. The switch of the DM rules (`contracts/http/dev.yaml`)
-//! holds for the whole first server: the tests of this file take turns, and
-//! each puts back what it found, also when it fails.
+//! other servers. The rule of two accounts holds for the whole first server:
+//! the tests that turn it off take turns ([`DevServer::dm_rule`]).
 
 mod apps;
 
-use std::panic::{AssertUnwindSafe, resume_unwind};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use futures::FutureExt;
 use serde_json::{Map, Value, json};
 use usir_dm::delivery::{Action, Chat, Delivery, DeliveryConfig, MAX_CONTENT_LEN, MSG, ServerUse};
 use usir_matrix::{MatrixClient, MatrixConfig};
@@ -58,18 +55,11 @@ const STEP: Duration = Duration::from_secs(90);
 /// How long one sync waits for news.
 const SYNC_TIMEOUT: Duration = Duration::from_millis(500);
 
-/// The switch of the development server's DM rules (`contracts/http/dev.yaml`).
-const DM_RULES: &str = "/_usir/client/v1/auth/dev/dm_rules";
-
 /// What WP1's rules answer to a third account in a direct chat.
 const THIRD_ACCOUNT: &str = "USIR_DM_THIRD_ACCOUNT";
 
-/// The tests of this file switch the rules of the first server in turn.
-static OPERATOR: Mutex<()> = Mutex::new(());
-
 #[test]
 fn a_third_account_gets_nothing_when_both_sides_share_the_server() {
-    let _turn = OPERATOR.lock().unwrap_or_else(PoisonError::into_inner);
     usir_testkit::block_on(async {
         let world = World::new();
         third_account_gets_nothing(&world, &world.first).await;
@@ -81,7 +71,6 @@ fn a_third_account_gets_nothing_when_both_sides_share_the_server() {
 /// account out here.
 #[test]
 fn a_third_account_gets_nothing_when_the_peer_is_on_another_server() {
-    let _turn = OPERATOR.lock().unwrap_or_else(PoisonError::into_inner);
     usir_testkit::block_on(async {
         let world = World::new();
         third_account_gets_nothing(&world, &world.second).await;
@@ -102,8 +91,9 @@ async fn third_account_gets_nothing(world: &World, peer_server: &DevServer) {
 
     // An honest server keeps the direct chat to two accounts.
     let operator = carol.token();
+    let rule = world.first.dm_rule(&operator);
     assert!(
-        two_person(&world.first, &operator).await,
+        rule.is_on().await,
         "the first server lets a third account into direct chats: a test left its rule off"
     );
     let refused = alice
@@ -115,8 +105,7 @@ async fn third_account_gets_nothing(world: &World, peer_server: &DevServer) {
 
     // The operator turns the rule off, invites carol in alice's name and
     // has her join; the rule is back on once she is in.
-    set_two_person(&world.first, &operator, false).await;
-    let operated = AssertUnwindSafe(async {
+    let operated = rule.off(async {
         alice
             .matrix
             .invite(&room, &carol.id)
@@ -130,13 +119,9 @@ async fn third_account_gets_nothing(world: &World, peer_server: &DevServer) {
         for side in [&alice, &bob] {
             side.alerted(&room, &carol.id, Membership::Join).await;
         }
-    })
-    .catch_unwind()
-    .await;
-    set_two_person(&world.first, &operator, true).await;
-    if let Err(panic) = operated {
-        resume_unwind(panic);
-    }
+    });
+    operated.await;
+    drop(rule);
 
     // Neither side sends carol a room key; the two still read each other.
     let late_alice = alice.say(&room, "from alice, after").await;
@@ -487,21 +472,6 @@ fn joined(item: &SyncItem, room: &RoomId, user: &UserId) -> Option<()> {
         }
         _ => None,
     }
-}
-
-/// Whether the first server keeps direct chats to two accounts now.
-async fn two_person(server: &DevServer, token: &str) -> bool {
-    let rules = server.get_json(DM_RULES, token).await.expect("read the DM rules");
-    rules["two_person"].as_bool().expect("two_person in the DM rules")
-}
-
-/// Turns the rule of two accounts on or off, as the operator can.
-async fn set_two_person(server: &DevServer, token: &str, on: bool) {
-    let rules = server
-        .put_json(DM_RULES, token, &json!({ "v": 1, "two_person": on }))
-        .await
-        .expect("switch the DM rules");
-    assert_eq!(rules["two_person"], on, "the switch took");
 }
 
 /// Percent-encodes everything but the unreserved characters.
