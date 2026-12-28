@@ -33,6 +33,11 @@ Future<void> _show(
   );
 }
 
+/// The [text] on the screen.
+RenderParagraph _drawn(WidgetTester tester, String text) => tester.renderObject(
+  find.descendant(of: find.text(text), matching: find.byType(RichText)),
+);
+
 /// A phone that makes small texts grow more, as new versions of Android do.
 class _GrowsUnevenly extends TextScaler {
   const _GrowsUnevenly();
@@ -220,12 +225,7 @@ void main() {
       banner: StatusBanner(text: text),
       children: [Text('Page')],
     );
-    double size(String text) => tester
-        .renderObject<RenderParagraph>(
-          find.descendant(of: find.text(text), matching: find.byType(RichText)),
-        )
-        .textScaler
-        .scale(10);
+    double size(String text) => _drawn(tester, text).textScaler.scale(10);
 
     for (final (factor, banner, content) in [
       (1.0, 10.0, 10.0),
@@ -240,5 +240,84 @@ void main() {
         greaterThan(smallPhone.height / 2),
       );
     }
+  });
+
+  group('where there is little room', () {
+    const lying = Size(568, 320);
+    const text =
+        'Replacing the key. Encrypted messages wait until that is done';
+
+    testWidgets('a banner gets smaller', (tester) async {
+      await _show(
+        tester,
+        UsirPage(
+          title: 'Chats',
+          banner: StatusBanner(text: text, onTap: () {}),
+          children: const [Text('Page')],
+        ),
+        size: const Size(320, 420),
+      );
+      final banner = _drawn(tester, text);
+      expect(banner.textScaler.scale(10), inExclusiveRange(12, 20));
+      expect(banner.textSize.height, banner.size.height);
+      expect(
+        tester.getSize(find.byType(StatusBanner)).height,
+        lessThan(tester.getSize(find.byType(ListView)).height),
+      );
+    });
+
+    testWidgets('a banner makes way for the keyboard', (tester) async {
+      await _show(
+        tester,
+        const UsirPage(
+          title: 'Chats',
+          banner: StatusBanner(text: text),
+          children: [TextField()],
+        ),
+        size: lying,
+      );
+      expect(find.text(text), findsOneWidget);
+      await tester.enterText(find.byType(TextField), 'half a message');
+      final focus = FocusManager.instance.primaryFocus;
+
+      tester.view.viewInsets = const FakeViewPadding(bottom: 180);
+      await tester.pump();
+      expect(find.text(text), findsNothing);
+      expect(tester.getTopLeft(find.byType(ListView)).dy, kToolbarHeight);
+      expect(FocusManager.instance.primaryFocus, same(focus));
+
+      tester.view.viewInsets = FakeViewPadding.zero;
+      await tester.pump();
+      expect(find.text(text), findsOneWidget);
+      expect(find.text('half a message'), findsOneWidget);
+      expect(FocusManager.instance.primaryFocus, same(focus));
+    });
+
+    testWidgets('several banners show that there are more', (tester) async {
+      const last = 'Its server cannot be reached';
+      const page = UsirPage(
+        title: 'Walks',
+        banner: StatusBanners(
+          children: [
+            StatusBanner(text: text),
+            StatusBanner(text: last),
+          ],
+        ),
+        children: [Text('Page')],
+      );
+      double endOfBanners() => tester.getTopLeft(find.byType(ListView)).dy;
+      double end(String text) => tester.getBottomLeft(find.text(text)).dy;
+
+      await _show(tester, page, factor: 1);
+      expect(end(last), lessThan(endOfBanners()));
+
+      await _show(tester, page);
+      expect(end(text), lessThan(endOfBanners()));
+      expect(tester.getTopLeft(find.text(last)).dy, lessThan(endOfBanners()));
+      expect(end(last), greaterThan(endOfBanners()));
+      await tester.drag(find.text(text), const Offset(0, -300));
+      await settle(tester);
+      expect(end(last), lessThan(endOfBanners()));
+    });
   });
 }

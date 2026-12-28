@@ -98,7 +98,8 @@ class _Actions extends StatelessWidget {
 
 /// A line under the title bar about the state of the whole app, such as "no
 /// network" or "read only". It is always there, so its text gets at most
-/// twice as large: more would leave no room for the page.
+/// twice as large, and only as large as fits in the height that the page has
+/// for it: more would leave no room for the page.
 class StatusBanner extends StatelessWidget {
   const StatusBanner({
     super.key,
@@ -133,9 +134,10 @@ class StatusBanner extends StatelessWidget {
             Expanded(
               child: MediaQuery.withClampedTextScaling(
                 maxScaleFactor: 2,
-                child: Text(
+                child: WholeText(
                   text,
                   style: Theme.of(context).textTheme.bodyMedium,
+                  fitsHeight: true,
                 ),
               ),
             ),
@@ -157,4 +159,36 @@ class StatusBanner extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Several [StatusBanner]s, the most important one first. Where there is
+/// little room it leaves some to the next, so that the user sees that there is
+/// more, and they scroll.
+class StatusBanners extends StatelessWidget {
+  const StatusBanners({super.key, required this.children});
+
+  /// The banners.
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) => switch (children) {
+    [] => const SizedBox.shrink(),
+    [final only] => only,
+    _ => LayoutBuilder(
+      builder: (context, constraints) => SingleChildScrollView(
+        primary: false,
+        child: Column(
+          children: [
+            for (final child in children)
+              ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxHeight: constraints.maxHeight * 0.6,
+                ),
+                child: child,
+              ),
+          ],
+        ),
+      ),
+    ),
+  };
 }

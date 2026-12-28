@@ -22,9 +22,8 @@ Future<bool> confirm(
 }) async {
   final confirmed = await showDialog<bool>(
     context: context,
-    builder: (context) => AlertDialog(
-      insetPadding: _insets(context),
-      title: WholeText(title),
+    builder: (context) => _Dialog(
+      title: title,
       content: switch ((text, details)) {
         (null, null) => null,
         (final text?, null) => Text(text),
@@ -36,9 +35,6 @@ Future<bool> confirm(
           children: [Text(text), details],
         ),
       },
-      // Long texts scroll together with the title.
-      scrollable: true,
-      actionsOverflowButtonSpacing: Gaps.xs,
       actions: [
         UsirButton(
           label:
@@ -69,11 +65,9 @@ Future<void> tell(
   String? okLabel,
 }) => showDialog<void>(
   context: context,
-  builder: (context) => AlertDialog(
-    insetPadding: _insets(context),
-    title: WholeText(title),
+  builder: (context) => _Dialog(
+    title: title,
     content: text == null ? null : Text(text),
-    scrollable: true,
     actions: [
       UsirButton(
         key: const Key('dialog.ok'),
@@ -85,10 +79,56 @@ Future<void> tell(
   ),
 );
 
-/// What a dialog leaves of the page around it: little when large text needs
-/// the space, and as much as Material does otherwise.
-EdgeInsets? _insets(BuildContext context) =>
-    TextSizes.areLarge(context) ? const EdgeInsets.all(Gaps.l) : null;
+/// A [title] with the [content] below it, which scroll together where they
+/// are long, and the buttons.
+class _Dialog extends StatelessWidget {
+  const _Dialog({
+    required this.title,
+    required this.content,
+    required this.actions,
+  });
+
+  final String title;
+  final Widget? content;
+  final List<Widget> actions;
+
+  @override
+  Widget build(BuildContext context) {
+    // The buttons stay in sight, unless only a few lines fit on the screen:
+    // they would leave no room for what they are about.
+    final isLow =
+        MediaQuery.sizeOf(context).height <
+        10 * MediaQuery.textScalerOf(context).scale(16);
+    return AlertDialog(
+      // Little is left of the page around it when large text needs the space,
+      // and as much as Material leaves otherwise.
+      insetPadding: TextSizes.areLarge(context)
+          ? const EdgeInsets.all(Gaps.l)
+          : null,
+      title: WholeText(title),
+      content: isLow
+          ? Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              spacing: Gaps.l,
+              children: [
+                ?content,
+                OverflowBar(
+                  alignment: MainAxisAlignment.end,
+                  spacing: Gaps.s,
+                  overflowAlignment: OverflowBarAlignment.end,
+                  overflowSpacing: Gaps.xs,
+                  children: actions,
+                ),
+              ],
+            )
+          : content,
+      scrollable: true,
+      actionsOverflowButtonSpacing: Gaps.xs,
+      actions: isLow ? null : actions,
+    );
+  }
+}
 
 /// One entry of [choose].
 class Choice<T> {

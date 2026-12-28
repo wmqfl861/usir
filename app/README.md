@@ -42,7 +42,7 @@ U社的手机 App（Flutter）。Flutter 和 Dart 的版本写在 `.flutter-vers
 - **文件**：要交给用户的文件先写到 `SystemServices.newFile()` 给的路径，再用 `keepFile` 让用户选地方存，页面关掉时 `deleteFile`；读用户的文件用 `PickedFile` 和 `FileField`，它们只读一份复制件，关掉页面就删；知道这种文件最大多少的给 `limit`，更大的不复制，直接说不是。要发出去的图片用 `pickPictures` 选，一次可以选几张，每张一份复制件；核心库没有接手的，页面自己删，显示时用 `ResizeImage` 缩小了再解码。给文件设密码用 `NewPassword` 和 `NewPasswordFields`，可以自己设，也可以让 App 生成。打开一个有密码的文件用 `OpenFilePage`，打开以后它接着给出 `next` 做的那一页，两页都关掉才放开文件；关掉以后还要用的，拿着那个 `OpenedBackup` 调 `hold()`，用完 `release()`。这几个在 `lib/features/backup/`，密钥文件和备份文件共用。
 - **颜色和间距**：只用 `UsirColors.of(context)` 和 `Gaps`，不写颜色的数值。提示的轻重用 `Tone`。
 - **屏幕的边上**：页面铺满整个屏幕，顶上的时间和底下的返回键浮在页面上面。`UsirPage` 和 `StepPage` 已经照顾到：滚到底时最后一行在按键上面，时间和按键跟着页面的深浅变色。自己写 `Scaffold`、列表或者固定在底部的东西时，底下留出 `MediaQuery.paddingOf(context).bottom`；深浅和主题相反的页面，外面套一层 `SystemBars`（`lib/design/system_bars.dart`）。
-- **大字体**：手机上把字调大以后，页面照样要读得完、点得到。组件已经照顾到的：标题比别的字少放大一些；一行只放得下几个字的时候（`TextSizes.areLarge`），图标和头像放到文字上面；一直在屏幕上的提示条最多放大一倍。写页面时要注意三件事：
+- **大字体**：手机上把字调大以后，页面照样要读得完、点得到。组件已经照顾到的：标题比别的字少放大一些；一行只放得下几个字的时候（`TextSizes.areLarge`），图标和头像放到文字上面；一直在屏幕上的提示条最多放大一倍，也不超过页面高度的四成（字小到放得下为止），键盘弹出来、剩下的地方很少时先让开。写页面时要注意三件事：
   - 标题、名字和按钮上的字用 `WholeText`，有一个词放不下时字小一点，不把词拆成两行。
   - 输入框外面套一层 `LabeledField`，不用 `labelText`：名称在框里放不下时写到框的上面，不会切掉。
   - 固定在屏幕上、不跟着滚动的部分，如底部的按钮，限定最多占多高，超过了自己滚动。

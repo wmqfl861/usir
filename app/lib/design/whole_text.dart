@@ -10,6 +10,9 @@ import 'package:material_ui/material_ui.dart';
 /// as large as fits. With [onOneLine] that goes for the whole text. Chinese
 /// may start a new line after any character.
 ///
+/// With [fitsHeight] it also gets only as large as fits in the height that it
+/// may take.
+///
 /// It never gets smaller than on a phone that does not ask for large text.
 /// A text that does not fit then either breaks, or loses its end.
 class WholeText extends StatelessWidget {
@@ -19,6 +22,7 @@ class WholeText extends StatelessWidget {
     this.style,
     this.textAlign,
     this.onOneLine = false,
+    this.fitsHeight = false,
   });
 
   /// The text.
@@ -33,6 +37,9 @@ class WholeText extends StatelessWidget {
   /// Whether it may not take more than one line.
   final bool onOneLine;
 
+  /// Whether all its lines have to fit in the height.
+  final bool fitsHeight;
+
   @override
   Widget build(BuildContext context) {
     final whole = Text(
@@ -45,7 +52,12 @@ class WholeText extends StatelessWidget {
     final scaler = MediaQuery.textScalerOf(context);
     return scaler.scale(1) <= 1
         ? whole
-        : _Fitting(asked: scaler, onOneLine: onOneLine, child: whole);
+        : _Fitting(
+            asked: scaler,
+            onOneLine: onOneLine,
+            fitsHeight: fitsHeight,
+            child: whole,
+          );
   }
 }
 
@@ -54,28 +66,38 @@ class _Fitting extends SingleChildRenderObjectWidget {
   const _Fitting({
     required this.asked,
     required this.onOneLine,
+    required this.fitsHeight,
     required Text super.child,
   });
 
   final TextScaler asked;
   final bool onOneLine;
+  final bool fitsHeight;
 
   @override
-  _RenderFitting createRenderObject(BuildContext context) =>
-      _RenderFitting(asked: asked, onOneLine: onOneLine);
+  _RenderFitting createRenderObject(BuildContext context) => _RenderFitting(
+    asked: asked,
+    onOneLine: onOneLine,
+    fitsHeight: fitsHeight,
+  );
 
   @override
   void updateRenderObject(BuildContext context, _RenderFitting renderObject) =>
       renderObject
         ..asked = asked
-        ..onOneLine = onOneLine;
+        ..onOneLine = onOneLine
+        ..fitsHeight = fitsHeight;
 }
 
-/// Finds the size of the text when it learns its width. A `LayoutBuilder`
-/// could do so too, but not on pages that ask for the height of their
-/// content in advance.
+/// Finds the size of the text when it learns how much room there is. A
+/// `LayoutBuilder` could do so too, but not on pages that ask for the height
+/// of their content in advance.
 class _RenderFitting extends RenderProxyBox {
-  _RenderFitting({required this._asked, required this._onOneLine});
+  _RenderFitting({
+    required this._asked,
+    required this._onOneLine,
+    required this._fitsHeight,
+  });
 
   TextScaler get asked => _asked;
   TextScaler _asked;
@@ -90,6 +112,14 @@ class _RenderFitting extends RenderProxyBox {
   set onOneLine(bool value) {
     if (value == _onOneLine) return;
     _onOneLine = value;
+    markNeedsLayout();
+  }
+
+  bool get fitsHeight => _fitsHeight;
+  bool _fitsHeight;
+  set fitsHeight(bool value) {
+    if (value == _fitsHeight) return;
+    _fitsHeight = value;
     markNeedsLayout();
   }
 
@@ -152,18 +182,34 @@ class _RenderFitting extends RenderProxyBox {
         : _paragraph.text.toPlainText().split(_lineEnd).join('\n'),
   );
 
-  /// The text sizes to use where the text gets [width].
-  TextScaler _scalerFor(double width) {
-    final needed = _needed(asked);
-    if (needed <= width) return asked;
+  /// The text sizes to use where the text has to keep to [constraints].
+  TextScaler _scalerFor(BoxConstraints constraints) {
+    final BoxConstraints(maxWidth: width, maxHeight: height) = constraints;
     final size = _paragraph.text.style?.fontSize ?? kDefaultFontSize;
-    // A little less than fits, for what gets lost in rounding.
-    final fits = asked.scale(size) / size * width / needed * 0.99;
-    return TextScaler.linear(math.max(1, fits));
+    var factor = asked.scale(size) / size;
+    var scaler = asked;
+    final needed = _needed(asked);
+    if (needed > width) {
+      // A little less than fits, for what gets lost in rounding.
+      factor = math.max(1, factor * width / needed * 0.99);
+      scaler = TextScaler.linear(factor);
+    }
+    if (!fitsHeight || !constraints.hasBoundedHeight) return scaler;
+    while (factor > 1 && _heightFor(width, scaler) > height) {
+      factor = math.max(1, factor - 0.05);
+      scaler = TextScaler.linear(factor);
+    }
+    return scaler;
   }
 
+  double _heightFor(double width, TextScaler scaler) =>
+      _measure(scaler, (painter) {
+        painter.layout(maxWidth: width);
+        return painter.height;
+      });
+
   Size _sizeFor(BoxConstraints constraints) =>
-      _measure(_scalerFor(constraints.maxWidth), (painter) {
+      _measure(_scalerFor(constraints), (painter) {
         painter.layout(
           minWidth: constraints.minWidth,
           maxWidth: constraints.maxWidth,
@@ -173,7 +219,7 @@ class _RenderFitting extends RenderProxyBox {
 
   @override
   void performLayout() {
-    final scaler = _scalerFor(constraints.maxWidth);
+    final scaler = _scalerFor(constraints);
     invokeLayoutCallback<BoxConstraints>(
       (constraints) => _paragraph.textScaler = scaler,
     );
@@ -187,7 +233,7 @@ class _RenderFitting extends RenderProxyBox {
   double? computeDryBaseline(
     BoxConstraints constraints,
     TextBaseline baseline,
-  ) => _measure(_scalerFor(constraints.maxWidth), (painter) {
+  ) => _measure(_scalerFor(constraints), (painter) {
     painter.layout(
       minWidth: constraints.minWidth,
       maxWidth: constraints.maxWidth,
