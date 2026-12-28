@@ -2059,6 +2059,12 @@ impl Server {
         Ok(first.is_some_and(|first| *first <= megolm.index))
     }
 
+    pub(super) fn has_app_secret(&self, user: &UserId, name: &str) -> Result<bool> {
+        check_secret_name(name)?;
+        let key = self.usable_default_key(user);
+        Ok(key.is_some_and(|(key_id, _)| self.copies(user, name).contains_key(&key_id)))
+    }
+
     pub(super) fn app_secret(&self, user: &UserId, secret: &RecoverySecret, name: &str) -> Result<Option<SecretBytes>> {
         check_secret_name(name)?;
         // As in a recovery, not only the default key.

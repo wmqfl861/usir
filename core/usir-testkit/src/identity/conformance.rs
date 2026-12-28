@@ -640,6 +640,10 @@ impl CryptoGateway for Seen {
         self.home.secret(recovery, name).await
     }
 
+    async fn has_secret(&self, name: &str) -> Result<bool> {
+        self.home.has_secret(name).await
+    }
+
     async fn set_secret(&self, recovery: &RecoverySecret, name: &str, value: &SecretBytes) -> Result<()> {
         self.home.set_secret(recovery, name, value).await
     }

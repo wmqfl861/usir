@@ -4656,6 +4656,13 @@ impl CryptoGateway for FakeMatrixClient {
         server.app_secret(&me, recovery, name)
     }
 
+    async fn has_secret(&self, name: &str) -> Result<bool> {
+        let server = self.server.lock();
+        server.network.reach()?;
+        let (me, _) = self.me(&server)?;
+        server.has_app_secret(&me, name)
+    }
+
     async fn set_secret(&self, recovery: &RecoverySecret, name: &str, value: &SecretBytes) -> Result<()> {
         let mut server = self.server.lock();
         let (me, device) = self.me(&server)?;

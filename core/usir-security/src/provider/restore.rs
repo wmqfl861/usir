@@ -117,9 +117,20 @@ impl DeviceIdentity {
             Err(error) if error.code == codes::NO_RECORD_KEY || is_not_readable(&error) => false,
             read => read.map(|()| true)?,
         };
-        match outcome {
-            RecoveryOutcome::Complete if has_record_key => Ok(outcome),
-            RecoveryOutcome::Complete | RecoveryOutcome::WithoutKeyBackup => self.replace_recovery(&secret).await,
+        let is_all = outcome == RecoveryOutcome::Complete && has_record_key;
+        if !is_all || !self.opens_default_key(&secret).await? {
+            return self.replace_recovery(&secret).await;
+        }
+        self.keep_that_it_recovers(&secret).await?;
+        Ok(outcome)
+    }
+
+    /// Whether `secret` opens the account's default key. Setting another one
+    /// may have broken off, and left that as the default without the keys.
+    async fn opens_default_key(&self, secret: &RecoverySecret) -> Result<bool> {
+        match self.crypto.default_recovery_key().await? {
+            Some(check) => self.crypto.opens(secret, &check).await,
+            None => Ok(false),
         }
     }
 

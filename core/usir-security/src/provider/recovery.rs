@@ -19,6 +19,7 @@ use super::{DeviceIdentity, MODULE};
 use crate::backup::codes::PASSWORD_WEAK;
 use crate::contacts;
 use crate::password::Password;
+use crate::record_key::RECORD_KEY_SECRET;
 
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 /// How long the user can go without before they are reminded.
@@ -142,12 +143,15 @@ impl DeviceIdentity {
 
     /// What the server shows. Remembers the key that it has for it.
     async fn shown_recovery(&self) -> Result<Recovery> {
-        let brings_them_back = match self.crypto.recovery_state().await? {
+        let state = self.crypto.recovery_state().await?;
+        let brings_them_back = match state {
             RecoveryState::Disabled => return Ok(Recovery::Missing),
-            RecoveryState::Enabled => true,
-            // On a new phone it brings back all but the messages from before.
-            RecoveryState::WithoutKeyBackup => self.held_identity().await?.is_none(),
             RecoveryState::Incomplete => false,
+            // It brings a new phone the identity, and that makes the rest anew.
+            _ if self.held_identity().await?.is_none() => true,
+            RecoveryState::WithoutKeyBackup => false,
+            // The phone before this one may have set it only by half.
+            RecoveryState::Enabled => self.crypto.has_secret(RECORD_KEY_SECRET).await?,
         };
         let key = self.look_at_default_key().await?;
         Ok(match key.filter(|_| brings_them_back) {

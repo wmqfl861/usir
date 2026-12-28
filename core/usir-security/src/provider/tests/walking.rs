@@ -23,9 +23,7 @@ use futures::poll;
 use usir_types::crypto::RecoveryOutcome;
 
 use super::moving::{backup_of, front_of, take};
-use super::recovering::{
-    Message, Real, alices_phone, brings_back, brings_back_the_keys, known, opens_nothing, typed,
-};
+use super::recovering::{Message, Real, alices_phone, brings_back, brings_back_the_keys, known, opens_nothing, typed};
 use super::resetting::{opened_again, reused};
 use super::setting_up::{DAY, reads_message, write_message};
 use super::verification::TIME_TO_HAND_OVER;
@@ -39,12 +37,20 @@ enum Breaks {
     Nothing,
     /// The connection does at the request that comes after `answered` others.
     /// The server has `heard` of it or not.
-    Connection { answered: usize, heard: bool },
+    Connection {
+        answered: usize,
+        heard: bool,
+    },
     /// The phone cannot write something down after `written` others, and it
     /// `is_there` all the same or not.
-    Storage { written: usize, is_there: bool },
+    Storage {
+        written: usize,
+        is_there: bool,
+    },
     /// The app is closed after so many turns.
-    App { turns: usize },
+    App {
+        turns: usize,
+    },
 }
 
 /// How something ended that a phone did.
@@ -234,7 +240,13 @@ impl<'a> Walk<'a> {
     /// Whether a reset on the phone has not come to its end, as far as that
     /// knows.
     async fn is_resetting(&self) -> bool {
-        self.phone.identity.archive.record(MODULE, "reset").await.unwrap().is_some()
+        self.phone
+            .identity
+            .archive
+            .record(MODULE, "reset")
+            .await
+            .unwrap()
+            .is_some()
     }
 
     async fn holds(&self) -> bool {
@@ -289,12 +301,18 @@ impl<'a> Walk<'a> {
         let network = &self.setup.harness.network;
         let [first, then] = breaks;
         let identity = &self.phone.identity;
-        let (started, has_broken) = first.during(network, identity.start_reset(Some(&self.secrets[n].text))).await;
+        let (started, has_broken) = first
+            .during(network, identity.start_reset(Some(&self.secrets[n].text)))
+            .await;
         self.note(format!("  {started:?}"));
         let mut is_done = self.is_done(&started, has_broken, may, has_to);
         if let Ended::Done(ResetStarted::NeedsReauth(pending)) = &started {
             let user = self.phone.user_id();
-            let credential = self.setup.server.reauth_credential(&user, &pending.uia_session).unwrap();
+            let credential = self
+                .setup
+                .server
+                .reauth_credential(&user, &pending.uia_session)
+                .unwrap();
             let finish = self.phone.identity.finish_reset(pending, &credential);
             let (ended, has_broken) = then.during(network, finish).await;
             self.note(format!("  {ended:?}"));
@@ -575,7 +593,10 @@ impl<'a> Walk<'a> {
         if std::env::var("LOOK").is_ok() {
             let kept = phone.identity.archive.record(MODULE, "recovery").await.unwrap();
             let kept = kept.map(|kept| String::from_utf8(kept).unwrap());
-            println!("{kept:?} {:?} {has:?}", phone.client.default_recovery_key_id().await.unwrap());
+            println!(
+                "{kept:?} {:?} {has:?}",
+                phone.client.default_recovery_key_id().await.unwrap()
+            );
         }
         if has == Recovery::Missing {
             assert_eq!(self.is_set, None, "{what}: it works");

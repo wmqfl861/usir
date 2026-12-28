@@ -1914,6 +1914,15 @@ impl Recovery<'_> {
         Err(UsirError::internal("the room keys did not all reach the key backup"))
     }
 
+    /// Whether the app's secret `name` has a copy under the default key.
+    pub(crate) async fn has_app_secret(&self, name: &str) -> Result<bool> {
+        check_secret_name(name)?;
+        let Some((key_id, _)) = self.usable_default_key().await? else {
+            return Ok(false);
+        };
+        Ok(copies(self.client, name).await?.contains_key(&key_id))
+    }
+
     pub(crate) async fn app_secret(&self, recovery: &RecoverySecret, name: &str) -> Result<Option<SecretBytes>> {
         check_secret_name(name)?;
         // As in a recovery, not only the default key.

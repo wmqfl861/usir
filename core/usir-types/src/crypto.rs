@@ -961,6 +961,17 @@ pub trait CryptoGateway: Send + Sync {
         Err(UsirError::unsupported("secret"))
     }
 
+    /// Whether what opens the account's default secret storage key brings the
+    /// app's secret `name` (as in [`Self::secret`]) back as well, which
+    /// [`Self::recovery_state`] does not tell: whether that has a copy under
+    /// the key, asked of the server. It opens nothing, so it does not say
+    /// whether the copy is good. `false` without a key that the app can use
+    /// ([`RecoveryState::Disabled`]).
+    async fn has_secret(&self, name: &str) -> Result<bool> {
+        let _ = name;
+        Err(UsirError::unsupported("has_secret"))
+    }
+
     /// Stores the app's secret `name` (as in [`Self::secret`]) under the
     /// current default key opened with `recovery`, replacing earlier
     /// values and removing its copies under other keys. The value is UTF-8

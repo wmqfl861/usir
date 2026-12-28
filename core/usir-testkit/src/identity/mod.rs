@@ -1662,9 +1662,8 @@ impl FakeIdentity {
                 Ok(RecordKey { user, key, current })
             }
             None if let Some(error) = failed => Err(error),
-            None if account.current_key.is_none() && self.crypto.recovery_state().await? == RecoveryState::Disabled => {
-                Err(no_record_key())
-            }
+            // It would have come together with the identity.
+            None if account.current_key.is_none() => Err(no_record_key()),
             None => Err(record_key_pending()),
         }
     }

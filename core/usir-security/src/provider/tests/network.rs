@@ -261,10 +261,7 @@ impl Network {
     /// since that was asked for.
     pub(super) fn mend(&self) -> bool {
         let mut inner = self.lock();
-        let left = [
-            inner.breaks.take().is_some(),
-            inner.write_fails.take().is_some(),
-        ];
+        let left = [inner.breaks.take().is_some(), inner.write_fails.take().is_some()];
         left == [false; 2]
     }
 
@@ -755,6 +752,11 @@ impl CryptoGateway for Keys {
             self.device.secret(recovery, name).await
         };
         self.network.request("secret", secret).await
+    }
+
+    async fn has_secret(&self, name: &str) -> Result<bool> {
+        let has = self.device.has_secret(name);
+        self.network.request("has_secret", has).await
     }
 
     async fn set_secret(&self, recovery: &RecoverySecret, name: &str, value: &SecretBytes) -> Result<()> {
