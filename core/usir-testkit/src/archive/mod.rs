@@ -667,6 +667,7 @@ impl Archive for MemoryArchive {
             role: FileRole::Picture,
             files: 1,
             bytes,
+            begun_bytes: 0,
         });
         Ok(inner.data.files.space().into_iter().chain(claimed).collect())
     }

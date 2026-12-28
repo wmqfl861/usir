@@ -222,18 +222,29 @@ void main() {
     }
   });
 
+  test('without an account nothing takes up space', () async {
+    final settings = core.settings();
+    for (final call in <Future<Object?> Function()>[
+      settings.storageUse,
+      () async => (await settings.clearFiles(
+        conversationIds: ['x'],
+        pictures: true,
+        files: true,
+      )).wait(),
+      () async => settings.clearCache(),
+    ]) {
+      await expectLater(
+        call(),
+        _fails(ErrorKind.unauthorized, 'USIR_CLIENT_NO_SESSION'),
+      );
+    }
+  });
+
   test('the other functions fail as the caller can catch', () async {
     final settings = core.settings();
     for (final call in <Future<Object?> Function()>[
       () => core.picture(uri: 'mxc://$_server/a', size: 64),
       () async => settings.setAvatar(path: 'x'),
-      settings.storageUse,
-      () => settings.clearFiles(
-        conversationIds: ['x'],
-        pictures: true,
-        files: true,
-      ),
-      () async => settings.clearCache(),
     ]) {
       await expectLater(call(), _fails(ErrorKind.unsupported));
     }

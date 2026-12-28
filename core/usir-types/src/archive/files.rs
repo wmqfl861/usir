@@ -91,10 +91,12 @@ pub struct FileSpace {
     pub conversation: ConversationId,
     /// The role.
     pub role: FileRole,
-    /// How many there are.
+    /// How many there are that are complete.
     pub files: u64,
-    /// How many bytes they have together.
+    /// How many bytes those have together.
     pub bytes: u64,
+    /// How many bytes have come of the others, about.
+    pub begun_bytes: u64,
 }
 
 /// Writes a file of an archive, from its beginning to its end.

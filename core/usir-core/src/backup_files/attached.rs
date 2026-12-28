@@ -249,6 +249,7 @@ impl Archive for WithFiles {
                 role,
                 files,
                 bytes,
+                begun_bytes: 0,
             });
             Ok(spaces.collect())
         };

@@ -266,6 +266,7 @@ async fn any_part_of_a_file_can_be_read() {
         role,
         files,
         bytes: bytes as u64,
+        begun_bytes: 0,
     };
     assert_eq!(
         space,

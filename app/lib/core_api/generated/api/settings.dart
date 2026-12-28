@@ -22,10 +22,12 @@ abstract class SettingsApi implements RustOpaqueInterface {
 
   /// Deletes the pictures and videos (`pictures`) and the other files
   /// (`files`) of these conversations from this phone. The messages stay
-  /// and say that the file was cleared. The app asks first and says that
-  /// only what the server still keeps can be fetched again: what went
-  /// from phone to phone is gone. The progress counts files; `stage` is
-  /// `files`.
+  /// and say that the file was cleared. Files that the core library still
+  /// has to do something with stay, such as a picture that is being sent.
+  /// The app asks first and says that only what the server still keeps can
+  /// be fetched again: what went from phone to phone is gone. The progress
+  /// counts files; `stage` is `files`. Cancelled, it stops between two
+  /// conversations, or between the pictures and the files of one.
   Future<TaskHandle> clearFiles({
     required List<String> conversationIds,
     required bool pictures,
@@ -110,7 +112,7 @@ abstract class SettingsApi implements RustOpaqueInterface {
   Stream<Settings> settings();
 
   /// What takes up space on this phone. Can take seconds when there is a
-  /// lot.
+  /// lot. Fails with `USIR_CLIENT_NO_SESSION` when there is no account.
   Future<StorageUse> storageUse();
 }
 
@@ -123,7 +125,8 @@ enum AppLanguage {
   english,
 }
 
-/// What the pictures and files of one conversation take up.
+/// What the pictures and files of one conversation take up, those of which
+/// only a part has come so far included.
 class ConversationStorage {
   /// Opaque, for [`SettingsApi::clear_files`].
   final String conversationId;
@@ -280,7 +283,9 @@ class Settings {
 /// the user says so.
 class StorageUse {
   /// The messages and everything that belongs to them except pictures,
-  /// videos and files, in bytes.
+  /// videos and files, in bytes: voice messages, the small versions of
+  /// images, the communities, and the keys. What was deleted can take a
+  /// moment until it is not among them any more.
   final PlatformInt64 messagesBytes;
 
   /// The conversations that have pictures, videos or files here, the one

@@ -600,15 +600,15 @@ pub async fn copies_go_the_oldest_first(harness: &dyn ArchiveHarness) {
     assert_eq!(names(&*archive, "c", "m1").await, [of_a_message]);
 }
 
-/// What the complete files of messages take, and which ones a backup takes
-/// along.
+/// What the files of messages take, and which ones a backup takes along: those
+/// that are complete.
 pub async fn files_take_space(harness: &dyn ArchiveHarness) {
-    let archive = with_messages(harness, &["c", "d"]).await;
+    let archive = with_messages(harness, &["c", "d", "e"]).await;
     let mut there = Vec::new();
     for (conversation, message, role, len) in [
         ("c", "m1", FileRole::Picture, 100),
-        ("c", "m2", FileRole::Picture, 10),
         ("c", "m2", FileRole::Small, 1),
+        ("c", "m3", FileRole::Picture, 10),
         ("d", "m1", FileRole::Picture, 0),
         ("d", "m2", FileRole::Voice, 1000),
     ] {
@@ -620,27 +620,47 @@ pub async fn files_take_space(harness: &dyn ArchiveHarness) {
         there.push(id);
     }
     let copied = written(&*archive, &content(5)).await;
-    let half = archive.create_file(None).await.unwrap();
+    // Two that are not complete, next to one that is.
+    let begun = 10 * 65_536;
+    let mut halves = Vec::new();
+    for message in ["m1", "m2"] {
+        let mut half = archive.create_file(None).await.unwrap();
+        half.write(&content(begun)).await.unwrap();
+        archive
+            .commit(vec![put(half.id(), of("e", message, FileRole::Document))])
+            .await
+            .unwrap();
+        halves.push(half);
+    }
+    let whole = written(&*archive, &content(7)).await;
     let rest = vec![
+        put(&whole, of("e", "m3", FileRole::Document)),
         put(&copied, copy("one")),
-        put(half.id(), of("c", "m3", FileRole::Document)),
         note(&there[0], "media", Some(json!("on its way"))),
     ];
     archive.commit(rest).await.unwrap();
+    there.push(whole);
 
     let space = |conversation: &str, role, files, bytes| FileSpace {
         conversation: ConversationId::new(conversation),
         role,
         files,
         bytes,
+        begun_bytes: 0,
     };
     let mut spaces = archive.file_space().await.unwrap();
     spaces.sort_by_key(|space| (space.conversation.clone(), space.role));
+    // It may take a little more than what is in it, and the last of it may
+    // not be there yet.
+    let half_there = std::mem::take(&mut spaces[4].begun_bytes);
+    let begun = 2 * begun as u64;
+    assert!((begun * 3 / 4..begun * 11 / 10).contains(&half_there), "{half_there}");
     let expected = [
         space("c", FileRole::Picture, 2, 110),
         space("c", FileRole::Small, 1, 1),
         space("d", FileRole::Picture, 1, 0),
         space("d", FileRole::Voice, 1, 1000),
+        space("e", FileRole::Document, 1, 7),
     ];
     assert_eq!(spaces, expected);
     assert_eq!(archive.copied_bytes().await.unwrap(), 5);

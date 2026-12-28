@@ -126,15 +126,21 @@ impl Files {
     pub(super) fn space(&self) -> Vec<FileSpace> {
         let mut spaces: BTreeMap<_, FileSpace> = BTreeMap::new();
         for file in self.all.values() {
-            if let Some(((conversation, _, role), size)) = file.of_message().zip(file.size) {
+            if let Some((conversation, _, role)) = file.of_message() {
                 let space = spaces.entry((conversation.clone(), role)).or_insert_with(|| FileSpace {
                     conversation: conversation.clone(),
                     role,
                     files: 0,
                     bytes: 0,
+                    begun_bytes: 0,
                 });
-                space.files += 1;
-                space.bytes += size;
+                match file.size {
+                    Some(size) => {
+                        space.files += 1;
+                        space.bytes += size;
+                    }
+                    None => space.begun_bytes += lock(&file.content).len() as u64,
+                }
             }
         }
         spaces.into_values().collect()
