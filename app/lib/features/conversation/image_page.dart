@@ -264,7 +264,11 @@ class _MessageImagePageState extends State<MessageImagePage> {
       return problem(error, state is AttachmentState_Local ? _open : _fetch);
     }
     return switch (state) {
-      AttachmentState_Gone() => NoticeCard(text: texts.conversationImageGone),
+      AttachmentState_Gone() => NoticeCard(
+        text: widget.host.inArchive
+            ? texts.conversationArchiveOnlySmall
+            : texts.conversationImageGone,
+      ),
       AttachmentState_Paused() => NoticeCard(text: texts.conversationPaused),
       _ => const SizedBox.shrink(),
     };

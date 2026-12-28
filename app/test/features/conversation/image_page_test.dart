@@ -170,11 +170,17 @@ void main() {
   });
 
   testWidgets('says why there is only the small version', (tester) async {
-    for (final (state, text) in [
-      (const AttachmentState.gone(), '图片已经不在了'),
-      (const AttachmentState.paused(), '已暂停，对方打开 App 以后自动继续'),
+    const here = MockConversation.openState;
+    for (final (state, place, text) in [
+      (const AttachmentState.gone(), here, '图片已经不在了'),
+      (
+        const AttachmentState.gone(),
+        closed(const NoSendReason.archive()),
+        '备份文件里只有这张小图',
+      ),
+      (const AttachmentState.paused(), here, '已暂停，对方打开 App 以后自动继续'),
     ]) {
-      final conversation = _conversation(state);
+      final conversation = _conversation(state)..current = place;
       await pumpPage(tester, conversationPage(conversation));
       await _open(tester);
       expect(find.text(text), findsOneWidget);

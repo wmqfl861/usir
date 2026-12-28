@@ -30,6 +30,11 @@ abstract interface class FileHost {
   /// Names it among all conversations.
   String get conversationId;
 
+  /// Whether it is in an archive ([NoSendReason.archive]). What the archive
+  /// does not have may still be elsewhere, such as on the phone that it comes
+  /// from.
+  bool get inArchive;
+
   /// What to tell the user about an error.
   String describe(BuildContext context, UsirError error);
 

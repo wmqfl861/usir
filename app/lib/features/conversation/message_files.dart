@@ -106,7 +106,13 @@ class _MessageImageState extends State<MessageImage> {
                           child: child,
                         ),
                   errorBuilder: (context, error, stack) => switch (error) {
-                    _ when gone => _NoImage(texts.conversationImageGone),
+                    _ when gone => _NoImage(
+                      goneText(
+                        context,
+                        widget.content,
+                        inArchive: host.inArchive,
+                      ),
+                    ),
                     _ when hasNoPreview(error) => _NoImage(
                       texts.conversationImageNoPreview,
                       key: const Key('message.imageOpen'),
@@ -290,7 +296,10 @@ class MessageVoice extends StatelessWidget {
         texts.conversationVoiceBroken,
         true,
       ),
-      AttachmentState_Gone() => (texts.conversationVoiceGone, false),
+      AttachmentState_Gone() => (
+        goneText(context, content, inArchive: host.inArchive),
+        false,
+      ),
       AttachmentState_Paused() => (texts.conversationPaused, false),
       AttachmentState_Failed(:final error) when !comes => (
         downloadFailedText(context, error),
@@ -468,7 +477,10 @@ class MessageFile extends StatelessWidget {
         _download(texts),
       ),
       AttachmentState_Gone() => (
-        Text(texts.conversationFileGone, style: small),
+        Text(
+          goneText(context, message.content, inArchive: host.inArchive),
+          style: small,
+        ),
         null,
       ),
     };

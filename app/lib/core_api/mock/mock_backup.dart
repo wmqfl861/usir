@@ -404,6 +404,16 @@ class MockReadOnlyArchive with MockOpaque implements ReadOnlyArchive {
   /// before are in it, such as one with pictures.
   final Map<String, MockConversation> opened = {};
 
+  /// Every conversation: the user can only read it, and has read everything.
+  static const _readable = ConversationState(
+    noSend: NoSendReason.archive(),
+    unread: 0,
+    unreadMentions: 0,
+    mute: MuteState(muted: false),
+    mayMentionEveryone: false,
+    otherAccounts: [],
+  );
+
   @override
   BackupInfo info() => _info;
 
@@ -428,7 +438,11 @@ class MockReadOnlyArchive with MockOpaque implements ReadOnlyArchive {
     if (!known) throw MockErrors.notFound;
     return opened.putIfAbsent(
       conversationId,
-      () => MockConversation(conversationId),
+      () => MockConversation(
+        conversationId,
+        state: _readable,
+        start: const HistoryStart.archive(),
+      ),
     );
   }
 

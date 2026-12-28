@@ -431,6 +431,21 @@ class ConversationLocalizationsEn extends ConversationLocalizations {
   String get conversationFileGone => 'The file is gone';
 
   @override
+  String get conversationArchiveNoImage =>
+      'This image is not in the backup file';
+
+  @override
+  String get conversationArchiveNoVoice =>
+      'This voice message is not in the backup file';
+
+  @override
+  String get conversationArchiveNoFile => 'This file is not in the backup file';
+
+  @override
+  String get conversationArchiveOnlySmall =>
+      'The backup file has only this small version';
+
+  @override
   String conversationFileTooLarge(String limit) {
     String _temp0 = intl.Intl.selectLogic(limit, {
       'none': 'This file is too large.',

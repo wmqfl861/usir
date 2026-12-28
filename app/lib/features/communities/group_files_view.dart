@@ -139,6 +139,9 @@ class _GroupFilesState extends State<_GroupFiles>
   @override
   String get conversationId => widget.view.channel.roomId ?? '';
 
+  @override
+  bool get inArchive => false;
+
   CommunityView get _community => widget.view.community;
 
   bool get _member => _community.state is CommunityState_Member;

@@ -771,6 +771,30 @@ abstract class ConversationLocalizations {
   /// **'文件已经不在了'**
   String get conversationFileGone;
 
+  /// In place of an image that a backup file does not have.
+  ///
+  /// In zh, this message translates to:
+  /// **'备份文件里没有这张图片'**
+  String get conversationArchiveNoImage;
+
+  /// On a voice message that a backup file does not have.
+  ///
+  /// In zh, this message translates to:
+  /// **'备份文件里没有这条语音'**
+  String get conversationArchiveNoVoice;
+
+  /// Below the name of a file that a backup file does not have.
+  ///
+  /// In zh, this message translates to:
+  /// **'备份文件里没有这个文件'**
+  String get conversationArchiveNoFile;
+
+  /// Below the small version of an image, on the page that is there to show all of it.
+  ///
+  /// In zh, this message translates to:
+  /// **'备份文件里只有这张小图'**
+  String get conversationArchiveOnlySmall;
+
   /// Why a file did not go. The limit is none where the app does not know it.
   ///
   /// In zh, this message translates to:

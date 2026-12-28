@@ -52,6 +52,24 @@ const _notAsSent = 'USIR_FILE_NOT_AS_SENT';
 /// There is nothing in the file that is to go (`usir_media`).
 const fileEmpty = 'USIR_FILE_EMPTY';
 
+/// What to say in place of the file of a message that says [content] when it
+/// is gone, or when only the archive that the message is in does not have it.
+String goneText(
+  BuildContext context,
+  MessageContent content, {
+  required bool inArchive,
+}) {
+  final texts = ConversationLocalizations.of(context);
+  return switch (content) {
+    MessageContent_Image() when inArchive => texts.conversationArchiveNoImage,
+    MessageContent_Image() => texts.conversationImageGone,
+    MessageContent_Voice() when inArchive => texts.conversationArchiveNoVoice,
+    MessageContent_Voice() => texts.conversationVoiceGone,
+    _ when inArchive => texts.conversationArchiveNoFile,
+    _ => texts.conversationFileGone,
+  };
+}
+
 /// What the core library does not find on this phone.
 const _notHere = 'USIR_CLIENT_NOT_FOUND';
 
