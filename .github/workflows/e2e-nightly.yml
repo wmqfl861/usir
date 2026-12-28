@@ -9,7 +9,8 @@
 # opens the back end of a server that the one-step script set up, the
 # two-servers jobs run that script on fresh machines, the app job runs the
 # whole app on an Android emulator against a dev environment of its own, and the
-# android-7 job tries the app on the oldest Android that it is for.
+# older-android jobs try the app on the oldest Android that it is for and on one
+# of those since then, each night another one.
 
 name: e2e-nightly
 
@@ -532,10 +533,15 @@ jobs:
   # app is closed, and HTTPS works with the certificates and the kernel of that time
   # (docs/adr/0016-android-certificate-checks.md). mobile-build.yml has the same tests on
   # Android 16.
-  android-7:
-    name: the app on Android 7
+  older-android:
+    name: the app on Android ${{ matrix.version }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        # mobile-build.yml has Android 16.
+        version: ["7", "8 to 15"]
     env:
       CARGO_TERM_COLOR: always
       CARGO_INCREMENTAL: "0"
@@ -570,13 +576,19 @@ jobs:
       - name: dependencies
         working-directory: app
         run: flutter pub get
+      - name: the version of Android
+        env:
+          VERSION: ${{ matrix.version }}
+        run: |
+          if [ "$VERSION" = 7 ]; then
+            printf '%s\n' ANDROID_EMULATOR_API=24 ANDROID_EMULATOR_IMAGE=default EMULATOR_MEMORY=2048
+          else
+            others=(26 28 29 30 31 33 34 35)
+            echo "ANDROID_EMULATOR_API=${others[$(date -u +%s) / 86400 % ${#others[@]}]}"
+          fi | tee -a "$GITHUB_ENV" "$GITHUB_STEP_SUMMARY"
       - name: start the emulator
         # Its camera looks at a QR code.
         timeout-minutes: 20
-        env:
-          ANDROID_EMULATOR_API: "24"
-          ANDROID_EMULATOR_IMAGE: default
-          EMULATOR_MEMORY: "2048"
         run: |
           tests/e2e/wp9/pictures.py code >"$RUNNER_TEMP/code.png"
           EMULATOR_POSTER="$RUNNER_TEMP/code.png" tools/ci/android-emulator.sh start
@@ -617,13 +629,13 @@ jobs:
 
   report:
     name: report
-    needs: [devserver, resources, installed, two-servers, app, android-7]
+    needs: [devserver, resources, installed, two-servers, app, older-android]
     # A job that ran into its time limit ends as cancelled, not failed.
     if: >-
       ${{ !cancelled() && github.event_name == 'schedule' && (needs.devserver.result != 'success'
       || needs.resources.result != 'success' || needs.installed.result != 'success'
       || needs.two-servers.result != 'success' || needs.app.result != 'success'
-      || needs.android-7.result != 'success') }}
+      || needs.older-android.result != 'success') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
