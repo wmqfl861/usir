@@ -179,19 +179,25 @@ is_stopped() {
 # screen: opened from the app, the list shows the app itself, still running, and not the
 # picture that the system keeps of it.
 recent_apps() {
+  # On Android 7 the app leaves the list while it hides there (SystemChannel.kt), and a list
+  # that loses its last app closes itself at once. So the settings are in it too.
+  local without_app=
+  if [ "$1" = nothing ] && [ "$api" -lt 26 ]; then
+    without_app=1
+    shell 'am start -W -a android.settings.SETTINGS' >/dev/null
+  fi
   shell 'input keyevent HOME'
-  until_true 20 not_in_front "$package/" || fail 'the home screen does not open'
+  until_true 20 not_in_front "($package|com.android.settings)/" || fail 'the home screen does not open'
   sleep 2
   shell 'input keyevent APP_SWITCH'
-  if [ "$1" = green ] || [ "$api" -ge 26 ]; then
-    until_true 20 lists_app || fail 'the app is not in the list of recent apps'
+  if [ -n "$without_app" ]; then
+    until_true 20 lists_settings || fail 'the settings are not in the list of recent apps'
   else
-    # On Android 7 the app leaves the list while it hides there (SystemChannel.kt).
-    until_true 20 in_front com.android.systemui/ || fail 'the list of recent apps does not open'
-    sleep 2
+    until_true 20 lists_app || fail 'the app is not in the list of recent apps'
   fi
   sleep 1
 }
+lists_settings() { in_front com.android.systemui/ && shows Settings; }
 # Android 11 shows no names there, only what can be done with the app that was
 # used last. Android 9 and 10 have nothing but the pictures of the apps, and the
 # one that was used last is in front.
