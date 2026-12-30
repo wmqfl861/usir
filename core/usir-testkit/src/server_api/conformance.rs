@@ -156,6 +156,7 @@ macro_rules! server_conformance_tests {
             other_operators_get_a_report_only_if_the_user_wants,
             only_what_is_there_can_be_reported,
             a_message_of_a_chat_opens_with_its_own_key,
+            whoever_reported_sees_their_own,
             reports_need_a_login,
         );
     };

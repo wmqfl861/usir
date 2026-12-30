@@ -17,6 +17,14 @@ part 'reports.freezed.dart';
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<ReportsApi>>
 abstract class ReportsApi implements RustOpaqueInterface {
+  /// The reports that the user handed in, a page at a time, and what came
+  /// of them. Keep asking with `next_cursor` while it is set. An account
+  /// that the operator suspended may ask as well.
+  ///
+  /// `None` when the account's server is too old to tell. Its operator can
+  /// be asked, with the number of the report.
+  Future<HandedInPage?> handedIn({String? cursor});
+
   /// Who would get a report of `target`, the operator of the account's own
   /// server first; the messages in it do not matter here. The app asks
   /// again when the user turns `forward` on or off. Asks the account's
@@ -108,6 +116,127 @@ enum EvidenceResult {
   unverified,
 }
 
+/// A page of the reports that the user handed in to the operators.
+class HandedInPage {
+  /// The reports, the newest first.
+  final List<HandedInReport> items;
+
+  /// Set while there is more: the `cursor` of the next page.
+  final String? nextCursor;
+
+  const HandedInPage({required this.items, this.nextCursor});
+
+  @override
+  int get hashCode => items.hashCode ^ nextCursor.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is HandedInPage &&
+          runtimeType == other.runtimeType &&
+          items == other.items &&
+          nextCursor == other.nextCursor;
+}
+
+/// A report that the user handed in to the operators, as the account's
+/// server has it.
+class HandedInReport {
+  /// As in [`OperatorReceipt::report_id`].
+  final String reportId;
+
+  /// What it is about.
+  final HandedInSubject subject;
+
+  /// Why.
+  final ReportReason reason;
+
+  /// When the server took it, milliseconds since the Unix epoch.
+  final PlatformInt64 atMs;
+
+  /// As in [`OperatorReceipt::recipients`].
+  final List<OperatorRecipient> recipients;
+
+  /// What the operator of the account's server decided. `None` as long as
+  /// they have not, and again when they take it up once more.
+  final OperatorDecision? decision;
+
+  const HandedInReport({
+    required this.reportId,
+    required this.subject,
+    required this.reason,
+    required this.atMs,
+    required this.recipients,
+    this.decision,
+  });
+
+  @override
+  int get hashCode =>
+      reportId.hashCode ^
+      subject.hashCode ^
+      reason.hashCode ^
+      atMs.hashCode ^
+      recipients.hashCode ^
+      decision.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is HandedInReport &&
+          runtimeType == other.runtimeType &&
+          reportId == other.reportId &&
+          subject == other.subject &&
+          reason == other.reason &&
+          atMs == other.atMs &&
+          recipients == other.recipients &&
+          decision == other.decision;
+}
+
+@freezed
+sealed class HandedInSubject with _$HandedInSubject {
+  const HandedInSubject._();
+
+  /// A community.
+  const factory HandedInSubject.community({
+    /// The community. This phone may know nothing of it: the user never
+    /// was in it, or has deleted it from the phone.
+    required String communityId,
+
+    /// The name of the server that it is on, to show.
+    required String serverName,
+  }) = HandedInSubject_Community;
+
+  /// What somebody did in a private chat or by the request for one.
+  const factory HandedInSubject.chat({
+    /// The chat; `None` when this phone does not have it any more. The
+    /// app then says no more than that it was a private chat: it must
+    /// not show the account of somebody whom the user only knew from the
+    /// member list of a community (`ChatSummary::peer_user_id`).
+    String? chatId,
+  }) = HandedInSubject_Chat;
+}
+
+/// What the operator of the account's server decided about a report.
+class OperatorDecision {
+  /// What.
+  final OperatorOutcome outcome;
+
+  /// When, milliseconds since the Unix epoch.
+  final PlatformInt64 atMs;
+
+  const OperatorDecision({required this.outcome, required this.atMs});
+
+  @override
+  int get hashCode => outcome.hashCode ^ atMs.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is OperatorDecision &&
+          runtimeType == other.runtimeType &&
+          outcome == other.outcome &&
+          atMs == other.atMs;
+}
+
 /// What an operator who gets a report runs.
 enum OperatorKind {
   /// The server of the user's account.
@@ -123,6 +252,18 @@ enum OperatorKind {
   /// The public directory, which the project runs: it can take the
   /// community off.
   directory,
+}
+
+/// What came of a report to the operators.
+enum OperatorOutcome {
+  /// They did something about it.
+  actionTaken,
+
+  /// They found nothing wrong.
+  nothingWrong,
+
+  /// They have looked at it. This version does not know the rest.
+  other,
 }
 
 /// What became of a report to the operators.

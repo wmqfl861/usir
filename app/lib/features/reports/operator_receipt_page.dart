@@ -14,11 +14,12 @@ import '../messages/l10n/messages_localizations.dart';
 import '../messages/lookups.dart';
 import 'l10n/reports_localizations.dart';
 import 'operator_subject.dart';
-import 'report_texts.dart';
+import 'report_parts.dart';
 
 /// What became of a report to the operators of servers: its number, who got
 /// it, and what the server found of the messages that went with it. The app
-/// does not keep any of that.
+/// does not keep any of that; what the operator decides is on
+/// `HandedInReportsPage`.
 class OperatorReceiptPage extends StatelessWidget {
   const OperatorReceiptPage({
     super.key,
@@ -47,7 +48,7 @@ class OperatorReceiptPage extends StatelessWidget {
     final texts = ReportsLocalizations.of(context);
     return StepPage(
       heading: texts.reportsSubmitted,
-      intro: texts.reportsSubmittedText,
+      intro: texts.reportsSubmittedText(texts.reportsOperators),
       actions: [
         UsirButton(
           key: const Key('receipt.done'),
@@ -67,19 +68,7 @@ class OperatorReceiptPage extends StatelessWidget {
           ],
         ),
         if (chat != null) _StillThere(chat: chat),
-        Section(
-          title: texts.reportsWentTo,
-          children: [
-            for (final OperatorRecipient(:kind, :serverName)
-                in receipt.recipients)
-              SectionRow(
-                key: Key('receipt.to.${kind.name}'),
-                title: kind.label(context),
-                // Nobody has to name the server of the directory.
-                subtitle: serverName.isEmpty ? null : serverName,
-              ),
-          ],
-        ),
+        OperatorsSection(page: 'receipt', recipients: receipt.recipients),
         if (receipt.messages.isNotEmpty)
           Section(
             title: texts.reportsIncluded,

@@ -6,6 +6,8 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:usir_app/generated/usir_constants.g.dart';
+
 /// The first of its two servers.
 const devServer = 'hs1.usir.test';
 
@@ -89,6 +91,28 @@ Future<void> suspend(
 Future<void> endSuspension(String userId) =>
     _operate('DELETE', _suspensionOf(userId));
 
+/// The operator decides about the report [reportId]: [outcome] (`ReportOutcome`
+/// of contracts/http/admin-governance.yaml).
+Future<void> decide(String reportId, {required String outcome}) => _operate(
+  'PUT',
+  'reports/${Uri.encodeComponent(reportId)}/resolution',
+  {'v': 1, 'outcome': outcome},
+);
+
+/// The link of a community [name] that somebody new makes on [devServer], which
+/// anybody can join and where nothing is encrypted
+/// (contracts/formats/links.md).
+Future<String> linkOfOthersCommunity(String name) async {
+  final ask = await _somebodyNew();
+  final made = await ask('POST', '/_usir/client/v1/communities', {
+    'v': 1,
+    'name': name,
+    'join_mode': 'open',
+  });
+  return 'https://${UsirConstants.websiteDomain}/c#$devServer/'
+      '${made['space_id']}';
+}
+
 /// Somebody new comes into the community [communityId], which anybody can join
 /// and where nothing is encrypted, and reports the message there that says
 /// [text]. The operator deletes it, which gives the same to whoever wrote it.
@@ -99,24 +123,8 @@ Future<void> deleteMessage(
   required String message,
 }) async {
   final space = _spaceOf(communityId);
-  final somebody = 'witness${DateTime.now().millisecondsSinceEpoch}';
-  final login = await _ask('POST', '$_home/_usir/client/v1/auth/dev/login', {
-    'v': 1,
-    'localpart': somebody,
-  });
-  final session = await _ask('POST', '$_home/_matrix/client/v3/login', {
-    'type': 'm.login.token',
-    'token': login['login_token'],
-  });
-  final headers = {
-    HttpHeaders.authorizationHeader: 'Bearer ${session['access_token']}',
-  };
+  final ask = await _somebodyNew();
   String of(String room) => Uri.encodeComponent(room);
-  Future<Map<String, Object?>> ask(
-    String method,
-    String path, [
-    Object? body,
-  ]) => _ask(method, '$_home$path', body, headers);
 
   await ask('POST', '/_matrix/client/v3/join/${of(space)}', const {});
   final inside = await ask(
@@ -200,6 +208,30 @@ Future<void> _operate(String method, String path, [Object? body]) {
   return _ask(method, '$_console/$path', body, {
     HttpHeaders.cookieHeader: 'usir_admin_session=$session',
   });
+}
+
+/// Somebody new on [devServer]: what the server answers them at a path, if it
+/// does what they ask.
+Future<
+  Future<Map<String, Object?>> Function(
+    String method,
+    String path, [
+    Object? body,
+  ])
+>
+_somebodyNew() async {
+  final login = await _ask('POST', '$_home/_usir/client/v1/auth/dev/login', {
+    'v': 1,
+    'localpart': 'somebody${DateTime.now().millisecondsSinceEpoch}',
+  });
+  final session = await _ask('POST', '$_home/_matrix/client/v3/login', {
+    'type': 'm.login.token',
+    'token': login['login_token'],
+  });
+  final headers = {
+    HttpHeaders.authorizationHeader: 'Bearer ${session['access_token']}',
+  };
+  return (method, path, [body]) => _ask(method, '$_home$path', body, headers);
 }
 
 /// What the server answers at [url], if it does what it is asked to.

@@ -32,9 +32,9 @@ use usir_types::media::{MediaClaim, MediaDeclaration};
 use usir_types::server_api::{
     Challenge, ChallengeAnswer, Closing, CodeAddress, CodeSent, CodeSession, CommunityMedia, CommunityPreview,
     Deletion, DirectoryCategory, DirectoryPage, DirectoryQuery, FoundServer, KeyChallenge, KeyLogin, ListingStatus,
-    LoginGuard, LoginMethod, LoginResult, LoginService, MediaUsage, NewCommunity, NewReport, Reachability, ReauthProof,
-    ReauthScope, ReauthSigner, ReauthStarted, Reauthenticated, RelayCredentials, ReportOperator, ReportReceipt,
-    ReportTarget, ServerAddress, ServerInfo, ServiceLogin, ServiceNonce, Suspension, Takeover, codes,
+    LoginGuard, LoginMethod, LoginResult, LoginService, MediaUsage, NewCommunity, NewReport, OwnReports, Reachability,
+    ReauthProof, ReauthScope, ReauthSigner, ReauthStarted, Reauthenticated, RelayCredentials, ReportOperator,
+    ReportReceipt, ReportTarget, ServerAddress, ServerInfo, ServiceLogin, ServiceNonce, Suspension, Takeover, codes,
 };
 use usir_types::{
     Clock, CommunityRef, ErrorKind, EventId, Result, RoomId, ServerApi, Servers, Timestamp, UserId, UsirError,
@@ -605,6 +605,19 @@ impl ServerApi for HttpServer {
         let answer = self.send_as_account(Method::POST, "reports", Some(body)).await?;
         let receipt: reports::Receipt = answer.read()?;
         receipt.check(&answer, &self.address, report)
+    }
+
+    async fn own_reports(&self, cursor: Option<&str>) -> Result<Option<OwnReports>> {
+        let step = "reports";
+        let mut url = self.url(step)?;
+        if let Some(cursor) = cursor {
+            url.query_pairs_mut().append_pair("cursor", cursor);
+        }
+        match self.look_up::<reports::Reported, _>(step, url, MAX_ANSWER_BYTES).await {
+            // The server is older than this interface.
+            Err(error) if error.code == M_UNRECOGNIZED => Ok(None),
+            reports => reports.map(Some),
+        }
     }
 
     async fn suspension(&self) -> Result<Option<Suspension>> {
