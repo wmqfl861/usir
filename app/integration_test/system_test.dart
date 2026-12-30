@@ -467,6 +467,11 @@ void main() {
     expect(await problem(), 'USIR_SECRET_STORE_LOST');
     expect(await problem(), isNull);
   });
+
+  // The last one: it looks at all that was done until here.
+  phoneTest('what is left open', (tester) async {
+    await user('look-for-leaks');
+  });
 }
 
 Matcher _throwsCode(String code) =>

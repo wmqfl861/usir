@@ -113,14 +113,14 @@ App 的页面要用的手机功能有了，就是和 WP7 商定的 `SystemServic
 - 录音和放语音：录成单声道的 AAC，一分钟约 240 KB，每十分之一秒告诉页面一次有多响。来电话、App 到了后台、手机快满时录音自己停下，录到的留着。放的时候只在内存里，不写成文件。同一时间只有一个在录或在放，别的 App 先安静，完了再接着响。
 - 把图片存进相册：放在相册里自己的一格，App 看不到别的照片。Android 10 起不用权限；更早的 Android 和 iOS 第一次由系统问用户。
 - 打开收到的文件：Android 交给能打开它的 App，只让它读这一个文件；没有这样的 App 时告诉页面，安装包一律不交。iOS 用系统的预览，预览不了的给出分享菜单。
-- 测试：`tests/e2e/wp9/android_system.sh` 在模拟器上点链接、看截屏和最近任务、输密码、选图、把图片存进相册、存取文件、打开文件、扫码、录一段再放出来、断网，每次手机编译都跑，模拟器的相机对着 `pictures.py` 画的二维码。`tests/e2e/wp9/ios_system.sh` 在 iOS 模拟器上试链接、录音、存进相册、剪贴板、网络和打开文件。`app/test/platform/` 里是 Dart 的一半。
+- 测试：`tests/e2e/wp9/android_system.sh` 在模拟器上点链接、按返回键一页页退回直到离开 App、看截屏和最近任务、输密码、选图、把图片存进相册、存取文件、打开文件、扫码、录一段再放出来、断网，每次手机编译都跑，模拟器的相机对着 `pictures.py` 画的二维码。`tests/e2e/wp9/ios_system.sh` 在 iOS 模拟器上试链接、录音、存进相册、剪贴板、网络和打开文件。`app/test/platform/` 里是 Dart 的一半。
 
 从官网安装的安卓 App 会自己检查和安装更新了（R08-15），页面由 WP7 做。做法和理由见 [ADR 0032](../adr/0032-updates-of-the-website-app.md)，威胁和剩下的风险见 [wp9-updates](../threat-models/wp9-updates.md)。
 
 - 编译时写了 `--dart-define=USIR_WEBSITE=true` 的是官网版；不写的是商店版，里面没有这段代码，也没有安装应用的权限，由 `app/android/check_release.sh` 核对。
 - 核心库的 `core/usir-update` 每天看一次官网上签过名的[版本清单](../../contracts/formats/android-release.md)，下载新的安装包，断了接着下，核对过才交出去。官网的构建和它读同一份测试向量。
 - Dart 的一半是 `app/lib/platform/updates.dart` 的 `AppUpdates`，给页面用的有：有没有新版本（`newest`），现在就看一次（`look`），下载并安装（`update`），下载了多少（`progress`）。原生的一半是 `app/android/app/src/website/` 里的 `UpdateChannel.kt`，只把 U社 自己的安装包交给系统。
-- 仓库里的发布公钥是占位的，它的私钥谁都算得出来，测试用它签清单。换成正式的以后，`android_update.sh` 要先把常量换回占位的再编。
+- 仓库里的发布公钥是占位的，它的私钥谁都算得出来，测试用它签清单。换成正式的以后，`android_update.sh` 编那两个版本以前自己换回占位的，收尾时还原。
 - 测试：`tests/e2e/wp9/android_update.sh` 在模拟器上从版本 1 更新到版本 2，中途断一次；另外试两个冒充的包，换了包名的 App 不交，换了签名的系统不收。
 
 两个商店的规定对着现在的 App 看过一遍了（R15-32），写在[验证报告 15](../verification/15-app-store-review.md)。要确认的四种做法里，只有“密钥身份只在 App 里注销”照 Google Play 写的过不了。报告里还有最可能被退回的六处，和提交前要准备什么、由谁准备。真的提交要等两个商店的开发者账号。
@@ -162,6 +162,8 @@ iOS 的模拟器平时是 Xcode 自带的那一版（2026 年 12 月是 iOS 26.5
 - 录音时手机的声音服务正好崩溃，就当作录音结束。
 
 旧系统上没有的函数，多半只在出了错的时候才用到，模拟器上的测试走不到。安卓自带的检查工具（lint）看得出来：`app/android/lint.sh`，`mobile-build` 编安装包之前跑一遍，商店版和官网版都查，查出来的都算错。2026-12-30 第一次跑就有一处：把文件另存到存储卡、最后写盘失败时，安卓 10 和更旧的手机上 App 会闪退，不会说没有存好。
+
+App 漏关的文件、漏掉的页面和服务，也由安卓自己报告：调试版打开它的 StrictMode（`StrictStandIn.kt`），`android_system.sh` 把手机功能都用过一遍以后，先故意漏一处，确认安卓会说，再看有没有别的（`left_open.py`）。2026-12-30 第一次看，安卓 16 和 10 上都没有。
 
 “关于”里的开源许可页列出了核心库里的第三方代码（R15-02）：三百多个 Rust 组件，SQLCipher、OpenSSL 和 AWS-LC，Rust 的标准库，和安卓那一半用到的库。原来只有 Flutter 和 Dart 的包。
 
