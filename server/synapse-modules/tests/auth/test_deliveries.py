@@ -1,21 +1,33 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""What the login part notes of the codes that it sends, for the operator to be told
-(governance/condition.py), and the hourly look at the mail server."""
+"""What the login part notes of the codes that it sends and of the keys of Google and Apple,
+for the operator to be told (governance/condition.py), and the hourly look at the mail
+server and at those keys."""
 
 from __future__ import annotations
 
 import pytest
 
 from tests.auth.harness import EMAIL, IDENTITY_KEY, Server, make_server
+from usir_synapse.auth import oidc
 from usir_synapse.auth.mail import DeliveryFailedError
 from usir_synapse.auth.service import (
+    KEYS_CHECK_TASK,
     MAIL_CHECK_MS,
     MAIL_CHECK_TASK,
     RESEND_AFTER_MS,
     SMS_DAILY_BUDGET,
 )
 from usir_synapse.auth.sms import DAY_MS
-from usir_synapse.common.deliveries import CONNECT, LOGIN, MESSAGE, Outbox, Sending, SmsDay
+from usir_synapse.common.deliveries import (
+    CONNECT,
+    LOGIN,
+    MESSAGE,
+    Failure,
+    Outbox,
+    Sending,
+    SigningKeys,
+    SmsDay,
+)
 from usir_synapse.common.testing import resolve
 
 ALICE = "alice@example.org"
@@ -61,7 +73,8 @@ def test_a_server_that_sends_no_codes_has_nothing_to_note() -> None:
     server = make_server()
     deliveries = server.module.ctx.deliveries
     assert (deliveries.mail, deliveries.sms, deliveries.sms_day) == (None, None, None)
-    assert MAIL_CHECK_TASK not in server.module.ctx.tasks._periodic
+    assert deliveries.oidc is None
+    assert not {MAIL_CHECK_TASK, KEYS_CHECK_TASK} & server.module.ctx.tasks._periodic.keys()
 
 
 def test_each_code_by_email_is_noted(server: Server) -> None:
@@ -173,6 +186,110 @@ def test_an_unknown_error_of_the_check_is_one_of_the_mail_server(server: Server)
     hour(server)
     failure = mails(server).failure
     assert failure is not None and failure.step == CONNECT
+
+
+# -- the keys of Google and Apple --------------------------------------------------------------
+
+GOOGLE, APPLE = "www.googleapis.com", "appleid.apple.com"
+
+
+@pytest.fixture
+def providers() -> Server:
+    return make_server(oidc=True)
+
+
+def keys(server: Server) -> dict[str, SigningKeys]:
+    states = server.module.ctx.deliveries.oidc
+    assert states is not None
+    return dict(states())
+
+
+def fetch(server: Server, wait_ms: int = oidc.KEYS_CHECK_MS) -> None:
+    """The task runs ``wait_ms`` later."""
+    server.api.clock.advance(wait_ms)
+    resolve(server.module.ctx.tasks.run_now(KEYS_CHECK_TASK))
+
+
+def fetched(server: Server, host: str, failure: Failure | None = None) -> SigningKeys:
+    """Just now, or before those that failed."""
+    now = server.api.clock.now_ms if failure is None else failure.since_ts - oidc.KEYS_CHECK_MS
+    return SigningKeys(host, now, now + oidc.KEYS_MAX_STALE_MS, failure)
+
+
+def test_the_keys_are_fetched_every_hour_also_when_nobody_logs_in(providers: Server) -> None:
+    assert keys(providers) == {"google": SigningKeys(GOOGLE), "apple": SigningKeys(APPLE)}
+    for count in (1, 2, 3):
+        fetch(providers)
+        assert len(providers.jwks.fetches) == 2 * count
+        assert keys(providers) == {
+            "google": fetched(providers, GOOGLE),
+            "apple": fetched(providers, APPLE),
+        }
+    # Whoever logs in now does not wait for them.
+    providers.oidc_login("google")
+    assert len(providers.jwks.fetches) == 6
+
+
+def test_keys_that_a_login_has_just_fetched_are_new_enough(providers: Server) -> None:
+    providers.oidc_login("google")
+    fetch(providers, oidc.KEYS_CHECK_MS // 2 - 1)
+    assert [url.split("/")[2] for url in providers.jwks.fetches] == [GOOGLE, APPLE]
+    fetch(providers, 1)
+    assert [url.split("/")[2] for url in providers.jwks.fetches] == [GOOGLE, APPLE, GOOGLE]
+
+
+@pytest.mark.parametrize(
+    ("status", "body", "step", "detail"),
+    [
+        (0, None, CONNECT, "ConnectionRefusedError"),
+        (503, None, MESSAGE, "HTTP 503"),
+        # The page of a network that lets nobody out before they have logged in.
+        (200, b"<html>", MESSAGE, "HTTP 200"),
+    ],
+)
+def test_keys_that_cannot_be_fetched_are_noted_with_those_at_hand(
+    providers: Server, status: int, body: bytes | None, step: str, detail: str
+) -> None:
+    fetch(providers)
+    if body is None:
+        providers.jwks.fail, providers.jwks.status = 1000, status
+    providers.jwks.body = body
+    since_ts = providers.api.clock.now_ms + oidc.KEYS_CHECK_MS
+    for count in range(1, 24):
+        fetch(providers)
+        failure = Failure(step, detail, since_ts, providers.api.clock.now_ms, count)
+        assert keys(providers)["apple"] == fetched(providers, APPLE, failure)
+    # A day after the last ones came, they serve no longer.
+    fetch(providers)
+    failure = Failure(step, detail, since_ts, providers.api.clock.now_ms, 24)
+    assert keys(providers)["apple"] == SigningKeys(APPLE, failure=failure)
+    providers.jwks.fail, providers.jwks.body = 0, None
+    fetch(providers)
+    assert keys(providers)["apple"] == fetched(providers, APPLE)
+
+
+def test_a_login_that_waited_for_the_keys_in_vain_counts_as_well(providers: Server) -> None:
+    providers.jwks.fail = 1000
+    body = providers.oidc_body("google")
+    for _ in range(3):
+        assert providers.fails("POST", "/auth/oidc/google", body).code == 502
+    # At most one fetch a minute, also by the task.
+    fetch(providers, oidc.REFETCH_SPACING_MS - 1)
+    failure = keys(providers)["google"].failure
+    assert failure is not None and failure.count == 1
+    fetch(providers, 1)
+    failure = keys(providers)["google"].failure
+    assert failure is not None and failure.count == 2
+
+
+def test_one_that_is_out_of_reach_does_not_keep_the_other_away(providers: Server) -> None:
+    providers.jwks.fail = 1  # Google is the first
+    fetch(providers)
+    now = providers.api.clock.now_ms
+    assert keys(providers) == {
+        "google": SigningKeys(GOOGLE, failure=Failure(MESSAGE, "HTTP 503", now, now, 1)),
+        "apple": fetched(providers, APPLE),
+    }
 
 
 # -- the daily budget -----------------------------------------------------------------------

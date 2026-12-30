@@ -208,6 +208,11 @@ def day_of(ts: int) -> str:
     return datetime.datetime.fromtimestamp(ts / 1000, datetime.UTC).date().isoformat()
 
 
+def time_of(ts: int) -> str:
+    """The same with the minute: 2027-01-31 08:05."""
+    return f"{datetime.datetime.fromtimestamp(ts / 1000, datetime.UTC):%Y-%m-%d %H:%M}"
+
+
 # ---- When one goes out ---------------------------------------------------------------------
 
 

@@ -879,6 +879,32 @@ export const CODES_TEXT = {
     "If you do not usually have so many sign-ins, somebody is probably making your server send text messages, and you pay for each one: raise auth.pow_difficulty_phone by 2 on the “Settings” page, and a phone has to work 4 times as long for a code, which slows them down. If it really was that many people, raise auth.sms_daily_budget.",
 } as const;
 
+/** Whether the server gets the keys with which it checks who logs in with Google or Apple
+ * (condition.tsx). What to do is also in the letter to the operator
+ * (usir_synapse/governance/texts/condition_email.en.txt). */
+export const OIDC_TEXT = {
+  title: "Sign-in with Google and Apple",
+  hint: "When somebody signs in with such an account, the server checks it with keys that Google or Apple publishes, and fetches these once an hour. When three tries in a row fail, the top of this page says so, and the server writes to the email address given at the installation. It counts from when the server last started.",
+  line: (provider: string, how: string) => `${provider}: ${how}`,
+  works: (time: string) => `the server last got the keys ${time}.`,
+  untried: "keys not fetched since the server started. It does so within the hour.",
+  steps: {
+    connect: (host: string, detail: string) => `${host} cannot be reached (${detail}).`,
+    message: (host: string, detail: string) =>
+      `${host} answered with something else than keys (${detail}).`,
+  },
+  until: (provider: string, time: string) =>
+    `The keys that it got before serve until ${time} at the latest. After that, nobody can sign in or register with ${provider}.`,
+  none: (provider: string) => `Nobody can sign in or register with ${provider} now.`,
+  failing: "The server cannot get the keys for sign-in with Google or Apple.",
+  failingWhy:
+    "When somebody signs in with such an account, it checks that with keys that Google or Apple publishes.",
+  run: "Wait a little first: they may have a fault there. The server tries again every hour, and once it gets the keys, this notice goes away. If it never does, the network that the server is in probably does not reach them, or a firewall is in the way. When you have fixed that, run the self-check, which connects at once:",
+  command: "sudo /opt/usir/bin/selfcheck",
+  off: "If they stay out of reach, turn this kind of sign-in off, so that nobody tries in vain. Those who have registered that way stay signed in on the phone they use, but cannot change phones or delete their account until it is on again. This is for Google; for Apple, use --apple-client-ids:",
+  offCommand: 'sudo usir-admin upgrade --google-client-ids ""',
+} as const;
+
 /** Who is logged in to the backend, and the end of every login (logins.tsx). */
 export const LOGINS_TEXT = {
   title: "Signed in to the console",
