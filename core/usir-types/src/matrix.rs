@@ -898,6 +898,10 @@ pub struct GapPage {
     /// The events, oldest first. They come right before those that this
     /// device had after the gap.
     pub events: Vec<RoomEvent>,
+    /// The messages in this part that are deleted by now, for whoever has had
+    /// them for longer and compares what they have. `events` leaves them out.
+    /// That they are deleted, and by whom, can come only with a later sync.
+    pub deleted: Vec<EventId>,
     /// What is still missing before `events`, in the place of the gap that
     /// was asked for; `None` when nothing is. Servers often say that only
     /// with one more page, which has no events then.
@@ -1508,8 +1512,9 @@ pub trait MatrixGateway: Send + Sync {
     /// asked of the server with one request: at most `limit`, which counts as
     /// between 1 and 1000. They are as in a sync, state events included; what
     /// the room's history visibility hides from the account does not come,
-    /// nor do deleted messages ([`Self::redact`]). The gap is one of a sync,
-    /// what was left of one, or [`TimelineGap::whole_timeline`].
+    /// nor do deleted messages ([`Self::redact`]), of which there is only the
+    /// ID ([`GapPage::deleted`]). The gap is one of a sync, what was left of
+    /// one, or [`TimelineGap::whole_timeline`].
     ///
     /// There can be fewer than `limit`, or none, with more still missing
     /// ([`GapPage::left`]). Some may be events that this device already has:
@@ -1525,13 +1530,24 @@ pub trait MatrixGateway: Send + Sync {
     }
 
     /// One gap in place of two in the same room, `earlier` and `later`, for
-    /// whoever has nothing to show between them: it stands for what is
-    /// missing at both and for the events between them, which come once
-    /// more. `earlier` can be [`TimelineGap::whole_timeline`] too. `None` for
-    /// a text that is no gap of a sync.
+    /// whoever has nothing to show between them: it goes back as far as
+    /// `earlier` does, and stands for what is missing at both from there on,
+    /// and for the events between them, which come once more. `earlier` can be
+    /// [`TimelineGap::whole_timeline`] too. `None` for a text that is no gap
+    /// of a sync.
     fn join_gaps(&self, earlier: &TimelineGap, later: &TimelineGap) -> Option<TimelineGap> {
         let _ = (earlier, later);
         None
+    }
+
+    /// Whether at `gap` everything is missing that the room had up to there,
+    /// as after the first sync that brings it to a device. Its pages have
+    /// whatever stands there in the room, so that whoever has some of that
+    /// already can tell where the rest belongs. At any other gap only what
+    /// reached the server between two syncs is missing, whatever its place in
+    /// the room: the pages leave out what is there besides.
+    fn goes_to_the_beginning(&self, gap: &TimelineGap) -> bool {
+        *gap == TimelineGap::whole_timeline()
     }
 
     /// The creation of `room`, as the ID of the room proves it: which

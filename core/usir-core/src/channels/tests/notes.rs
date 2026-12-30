@@ -16,7 +16,7 @@ const MINUTE: Duration = Duration::from_secs(60);
 impl Community {
     /// Has the operator of the server change where `name` is, a second after
     /// the last thing.
-    fn done(&self, name: &str, change: MemberChange) -> ByOperator {
+    pub(super) fn done(&self, name: &str, change: MemberChange) -> ByOperator {
         self.clock.advance(SECOND);
         ByOperator {
             channel: self.room.clone(),
@@ -43,7 +43,7 @@ impl Community {
 }
 
 impl Phone {
-    async fn notes(&self, done: &[ByOperator]) {
+    pub(super) async fn notes(&self, done: &[ByOperator]) {
         self.channels.note(&self.room, done).await.unwrap();
     }
 
@@ -59,7 +59,7 @@ impl Phone {
     }
 
     /// Hears of `events`, before which something is missing.
-    async fn hears(&self, gap: TimelineGap, events: &[&RoomEvent]) {
+    pub(super) async fn hears(&self, gap: TimelineGap, events: &[&RoomEvent]) {
         let gap = SyncItem::Gap {
             room_id: self.room.clone(),
             gap,
@@ -390,10 +390,10 @@ async fn a_line_that_comes_again_stays_where_it_is() {
     let shown = [&shown[..], &["two", "Renamed: Movies"]].concat();
     assert_eq!(alice.stands().await, stand(&shown, 2, None));
     let all = alice.messages().await;
+    alice.hears(TimelineGap::new("gap"), &events.each_ref()).await;
+    assert_eq!(alice.messages().await, all);
     for from in 0..3 {
         let again: Vec<_> = events[from..].iter().collect();
-        alice.hears(TimelineGap::new("another"), &again).await;
-        assert_eq!(alice.messages().await, all, "{from}");
         alice.hear_of(&again).await;
         assert_eq!(alice.messages().await, all, "{from}");
     }
@@ -414,7 +414,8 @@ async fn a_line_that_comes_again_stays_where_it_is() {
     assert_eq!(alice.stands().await, stand(&shown, 3, None));
 }
 
-/// What is missing behind a line goes no further back than to there.
+/// What is missing behind a line goes no further back than to there, and what
+/// comes from before that is missing elsewhere.
 #[tokio::test]
 async fn nothing_is_asked_for_twice_because_of_a_line() {
     let name = |name: &str| StateEvent::new("m.room.name", json!({ "name": name }));
@@ -436,8 +437,8 @@ async fn nothing_is_asked_for_twice_because_of_a_line() {
 
     let gap = alice.messages().await.remove(3).id;
     alice.channels.fill_gap(&community.room, &gap).await.unwrap();
-    let shown = ["…", "one", "Renamed: Books", "two", "three"];
-    assert_eq!(alice.stands().await, stand(&shown, 3, None));
+    let shown = ["one", "Renamed: Books", "two", "three"];
+    assert_eq!(alice.stands().await, stand(&shown, 3, Some(Start::Beginning)));
     let asked = community.server.pages_of(&community.room, &alice.me).unwrap();
     assert_eq!(asked.len(), 1);
 }

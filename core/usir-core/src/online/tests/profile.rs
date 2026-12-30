@@ -314,7 +314,8 @@ async fn a_new_picture_shows_at_once_and_the_server_keeps_it() {
     let kept = asked(FileRequest::Confirm(third_claim, None)).unwrap();
     assert!(asked(FileRequest::Release(second_claim)).unwrap() > kept);
 
-    // It stays, and the phone asks for nothing more.
+    // It stays, and the phone asks for nothing more once it has noted all that.
+    eventually(|| world.clock.pending_sleeps() == 1).await;
     let before = server.file_requests();
     time_goes_by(&world, 2 * DAY).await;
     let phone = app.close().await;

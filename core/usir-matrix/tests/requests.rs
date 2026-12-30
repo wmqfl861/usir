@@ -1624,7 +1624,7 @@ fn what_a_new_room_lacks_is_all_that_its_sync_did_not_give() {
             let answer = json!({ "start": "s", "end": end, "chunk": events });
             test.page.gets(200, answer.to_string());
             let page = test.client.fill_gap(&Members::room(), gap, 100).await;
-            let GapPage { events, left } = page.expect("fill the gap");
+            let GapPage { events, left, .. } = page.expect("fill the gap");
             let asked = test.page.asked.lock().expect("the pages");
             let url = asked.last().expect("a page");
             let of_url = |name: &str| {

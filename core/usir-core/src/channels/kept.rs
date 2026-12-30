@@ -9,7 +9,7 @@ use usir_community::KeptCommunity;
 use usir_types::archive::{ConversationKind, ConversationRecord, Mutation};
 use usir_types::matrix::{KeyRule, RoomEvent};
 use usir_types::{
-    Archive, ConversationId, DeviceId, MessageId, Result, RoomId, RoomKeyId, Timestamp, UserId, UsirError,
+    Archive, ConversationId, DeviceId, EventId, MessageId, Result, RoomId, RoomKeyId, Timestamp, UserId, UsirError,
 };
 
 use super::outgoing::Number;
@@ -128,14 +128,17 @@ impl KeptChannel {
     }
 }
 
-/// Since when this phone is in a channel. Another device of the account starts
-/// anew with that, also on the same phone.
+/// Since when this phone is in a channel, and what the last sync brought.
+/// Another device of the account starts anew with that, also on the same phone.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(super) struct Here {
     pub(super) device: DeviceId,
     /// The keys of messages after this place come from the phones that wrote
     /// them, and those of earlier ones from whoever handed them over.
     pub(super) since: Timestamp,
+    /// The last events that a sync brought, the latest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) latest: Vec<EventId>,
 }
 
 impl Here {

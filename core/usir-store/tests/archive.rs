@@ -203,11 +203,13 @@ fn an_archive_is_open_once_in_a_process() {
 fn a_commit_nobody_waits_for_still_happens() {
     block_on(async {
         let place = TestArchive::new();
-        let archive = place.open().await.unwrap();
+        let archive = Arc::new(place.open().await.unwrap());
         let mut changes = archive.changes();
+        let paused = archive.pause().await.unwrap();
         let commit = archive.commit(vec![Mutation::PutConversation(conversation("c", 5))]);
         // Polled once, then dropped.
         assert!(futures::poll!(commit).is_pending());
+        drop(paused);
         let seen = changes.next().await.expect("the commit");
         assert_eq!(
             seen,
@@ -268,7 +270,7 @@ async fn write_a_long_one(archive: &SqlArchive, id: &str) -> Vec<Value> {
 }
 
 /// What was deleted does not take space for ever. It goes in steps, and an app
-/// that was closed in between goes on the next time.
+/// that was ended in between goes on the next time.
 #[test]
 fn what_a_deleted_conversation_took_goes_back_to_the_phone() {
     let megabytes = |place: &TestArchive| fs::metadata(place.file()).unwrap().len() >> 20;
@@ -285,7 +287,7 @@ fn what_a_deleted_conversation_took_goes_back_to_the_phone() {
     };
     block_on(async {
         let place = TestArchive::new();
-        let archive = place.open().await.unwrap();
+        let archive = Arc::new(place.open().await.unwrap());
         write_a_long_one(&archive, "a").await;
         write_a_long_one(&archive, "b").await;
         let stays = write_a_long_one(&archive, "c").await;
@@ -295,8 +297,10 @@ fn what_a_deleted_conversation_took_goes_back_to_the_phone() {
         archive.commit(delete("a")).await.unwrap();
         shrinks_to(&archive, &place, 26).await;
 
-        archive.commit(delete("b")).await.unwrap();
-        drop(archive);
+        let (deleted, paused) = futures::join!(archive.commit(delete("b")), archive.pause());
+        deleted.unwrap();
+        let place = place.copy().await;
+        drop((archive, paused));
         assert!(megabytes(&place) > 13, "all of it went at once");
         let archive = place.open().await.unwrap();
         shrinks_to(&archive, &place, 13).await;

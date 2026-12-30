@@ -226,6 +226,51 @@ async fn what_was_missing_stays_so_when_the_account_comes_back() {
     assert_eq!(alice.stands().await, stand(&["one", "two", "three"], 2, NO_KEYS));
 }
 
+/// Why there is nothing before the first message: that the account came back
+/// says so only where nothing is left of the time before.
+#[tokio::test]
+async fn how_the_account_came_back_does_not_matter_behind_older_messages() {
+    for (first, start) in [(Some("one"), Some(Start::Beginning)), (None, HISTORY_OFF)] {
+        let community = Community::with(false, "chat", history_off()).await;
+        community.let_in("alice");
+        let alice = community.phone("alice").await;
+        alice.matrix.sync_once(Duration::ZERO).await.unwrap();
+        alice.channels.has_begun().await.unwrap();
+        let hears = async |events: &[RoomEvent]| alice.hear_of(&events.iter().collect::<Vec<_>>()).await;
+        let creation = RoomEvent {
+            state_key: Some(String::new()),
+            ..community.event("creation", "bob", "m.room.create", json!({}))
+        };
+        let mut events = vec![creation, community.alice_moves("came", "leave", "join")];
+        events.extend(first.map(|body| community.text(body, "bob")));
+        hears(&events).await;
+        let mut has: Vec<&str> = first.into_iter().collect();
+        let begins = Some(Start::Beginning);
+        assert_eq!(alice.stands().await, stand(&has, has.len() as u32, begins));
+
+        let left = community.alice_moves("left", "join", "leave");
+        let is_back = community.alice_moves("is back", "leave", "join");
+        hears(&[left, is_back, community.text("two", "bob")]).await;
+        has.push("two");
+        assert_eq!(alice.stands().await, stand(&has, has.len() as u32, start));
+    }
+}
+
+impl Community {
+    /// The membership of alice was `was` and is `is` from now on.
+    fn alice_moves(&self, id: &str, was: &str, is: &str) -> RoomEvent {
+        let event = self.event(id, "alice", "m.room.member", json!({ "membership": is }));
+        RoomEvent {
+            state_key: Some(event.sender.to_string()),
+            replaces: Some(ReplacedState {
+                event_id: EventId::new(format!("$before {id}")),
+                content: Some(json!({ "membership": was })),
+            }),
+            ..event
+        }
+    }
+}
+
 /// For a while after the account came into a channel its server may take it
 /// for new there once more, and gives it the last events again: also how the
 /// account was out of the channel before.
@@ -243,14 +288,7 @@ async fn how_the_account_came_can_come_again() {
         let alice = community.phone("alice").await;
         alice.matrix.sync_once(Duration::ZERO).await.unwrap();
         alice.channels.has_begun().await.unwrap();
-        let own = |id: &str, was: &str, is: &str| RoomEvent {
-            state_key: Some(alice.me.to_string()),
-            replaces: Some(ReplacedState {
-                event_id: EventId::new(format!("$before {id}")),
-                content: Some(json!({ "membership": was })),
-            }),
-            ..community.event(id, "alice", "m.room.member", json!({ "membership": is }))
-        };
+        let own = |id: &str, was: &str, is: &str| community.alice_moves(id, was, is);
         let says = |body: &str| arrived(community.text(body, "bob"), encrypted, Some("BOB"));
         let hears = async |gap: &str, events: &[&RoomEvent]| {
             let gap = SyncItem::Gap {
@@ -320,10 +358,9 @@ async fn whoever_comes_back_goes_on_where_they_were() {
     alice.sync().await;
     assert_eq!(alice.stands().await, stand(&["…", "one", "…", "three"], 1, None));
 
+    // The server gives what was before "one" along with "two".
     let gap = alice.gap_after("one").await;
     alice.channels.fill_gap(&community.room, &gap).await.unwrap();
-    assert_eq!(alice.stands().await, stand(&["…", "one", "two", "three"], 2, None));
-    alice.channels.fetch_older(&community.room).await.unwrap();
     let all = stand(&["one", "two", "three"], 2, Some(Start::Beginning));
     assert_eq!(alice.stands().await, all);
 }
