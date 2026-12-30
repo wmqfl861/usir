@@ -561,11 +561,17 @@ abstract class ConversationLocalizations {
   /// **'没有撤回'**
   String get conversationNotRecalled;
 
-  /// Below a message, or a group file, that the user wanted to recall. The reason is a whole sentence of its own.
+  /// Below a message that the user wanted to recall. The reason is a whole sentence of its own.
   ///
   /// In zh, this message translates to:
   /// **'没有撤回，大家还看得到。{reason}'**
   String conversationNotRecalledText(String reason);
+
+  /// Button below a message that says conversationNotRecalledText. It does not ask again whether the user is sure.
+  ///
+  /// In zh, this message translates to:
+  /// **'再撤回一次'**
+  String get conversationRecallAgain;
 
   /// Below a message that waits.
   ///
@@ -1400,6 +1406,12 @@ abstract class ConversationLocalizations {
   /// In zh, this message translates to:
   /// **'找不到这条消息了'**
   String get conversationMessageGone;
+
+  /// Shown for a moment when the user chooses something from the menu of a message that went while the menu was open, and on the page with all of a long one that went.
+  ///
+  /// In zh, this message translates to:
+  /// **'这条消息已经被撤回或者删除了'**
+  String get conversationGoneMeanwhile;
 
   /// Shown for a moment after a tap on a quote, on a phone that is not logged in any more: nothing comes to it.
   ///

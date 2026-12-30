@@ -1425,6 +1425,24 @@ abstract class CommunitiesLocalizations {
   /// **'已经删除'**
   String get communitiesFilesDeleted;
 
+  /// Below a group file of the user that they wanted to delete: the server refused. The reason is a whole sentence of its own.
+  ///
+  /// In zh, this message translates to:
+  /// **'没有删掉，大家还看得到。{reason}'**
+  String communitiesFilesNotDeleted(String reason);
+
+  /// What the user can do with such a file. It does not ask again whether they are sure.
+  ///
+  /// In zh, this message translates to:
+  /// **'再删除一次'**
+  String get communitiesFilesDeleteAgain;
+
+  /// Shown for a moment when the user chooses something from the menu of a group file that was deleted while the menu was open.
+  ///
+  /// In zh, this message translates to:
+  /// **'这个文件已经被删除了'**
+  String get communitiesFilesGoneMeanwhile;
+
   /// How much of the space for the files of a community is taken.
   ///
   /// In zh, this message translates to:

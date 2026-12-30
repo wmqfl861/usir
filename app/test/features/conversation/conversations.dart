@@ -86,6 +86,13 @@ const offline = UsirError(
   message: 'mock error for tests',
 );
 
+/// The server has problems of its own.
+const unwell = UsirError(
+  kind: ErrorKind.unavailable,
+  code: 'M_UNKNOWN',
+  message: 'mock error for tests',
+);
+
 /// The server gave another file than the message tells of.
 const notAsSent = UsirError(
   kind: ErrorKind.internal,

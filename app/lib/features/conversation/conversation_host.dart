@@ -118,6 +118,10 @@ abstract interface class ConversationHost implements FileHost {
   /// Sends a message that waits for the user, or failed.
   void sendNow(MessageView message);
 
+  /// Takes a message of the user back once more that the server has not
+  /// deleted. They were sure before.
+  void recallAgain(MessageView message);
+
   /// Asks the peer of a private chat to open the app, for the messages that
   /// wait for that; `null` where the user cannot.
   VoidCallback? get onNudge;

@@ -779,6 +779,17 @@ class CommunitiesLocalizationsZh extends CommunitiesLocalizations {
   String get communitiesFilesDeleted => '已经删除';
 
   @override
+  String communitiesFilesNotDeleted(String reason) {
+    return '没有删掉，大家还看得到。$reason';
+  }
+
+  @override
+  String get communitiesFilesDeleteAgain => '再删除一次';
+
+  @override
+  String get communitiesFilesGoneMeanwhile => '这个文件已经被删除了';
+
+  @override
   String communitiesFilesSpace(String used, String limit) {
     return '已用 $used，共 $limit';
   }

@@ -39,11 +39,8 @@ class Composer extends ChangeNotifier {
   String? get replyTo => _replyTo;
   String? _replyTo;
 
-  /// That message as it is now; `null` when it is not loaded.
-  MessageView? get answered => switch (_replyTo) {
-    null => null,
-    final id => find(id) ?? _answered,
-  };
+  /// That message as it was last found; `null` when it never was.
+  MessageView? get answered => _answered;
   MessageView? _answered;
 
   /// Why the last message did not go; it is back in the field.
@@ -82,6 +79,24 @@ class Composer extends ChangeNotifier {
 
   /// Whether there is something to send.
   bool get ready => !isEmpty && over == 0 && tooMany == 0;
+
+  /// The messages have changed: the one that the text answers may say
+  /// something else now, or nothing any more.
+  void look() {
+    if (_find()) notifyListeners();
+  }
+
+  /// Looks for the message that the text answers. Whether it is another one
+  /// than before.
+  bool _find() {
+    final now = switch (_replyTo) {
+      null => null,
+      final id => find(id),
+    };
+    if (now == null || now == _answered) return false;
+    _answered = now;
+    return true;
+  }
 
   /// The text answers [message] from now on.
   void answer(MessageView message) {
@@ -148,6 +163,7 @@ class Composer extends ChangeNotifier {
       if (_disposed) return false;
       _replyTo ??= replyTo;
       _answered ??= answered;
+      _find();
       // The user may have gone on writing.
       text.putBack(written, mentions);
       _error = error;
@@ -177,6 +193,7 @@ class Composer extends ChangeNotifier {
       // The user may have been faster.
       if (_disposed || draft == null || text.text.isNotEmpty) return;
       _replyTo ??= draft.replyTo;
+      _find();
       text.putBack(draft.text, draft.mentions);
       // Two lists are only the same when they are one.
       _saved = Draft(
