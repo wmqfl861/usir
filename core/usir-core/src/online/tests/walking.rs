@@ -51,6 +51,10 @@ const MINUTE: Duration = Duration::from_secs(60);
 const HOUR: Duration = Duration::from_secs(60 * 60);
 const DAY: Duration = HOUR.saturating_mul(24);
 
+/// How long a walk takes at most by the clock on the wall, however much else
+/// the machine has to do.
+const PATIENCE: Duration = Duration::from_secs(120);
+
 /// Who somebody is for the server, and what they have written down. While they
 /// change that, the new one comes first, and any may be the one that counts.
 enum Is {
@@ -460,9 +464,21 @@ impl<'a> Walk<'a> {
     }
 
     async fn connects(&self, app: &App) {
-        let shown = app.online.connection();
-        self.within("a connection", HOUR, async |_| *shown.borrow() == Connection::Connected)
-            .await;
+        assert!(self.gets_through(app).await, "{:?}", stands(&app.account));
+    }
+
+    /// Waits until the app is connected, and answers `false` when its login is
+    /// over before that: another phone may have the account, or a new key for
+    /// it that the server gets only now, which shuts out whoever has come with
+    /// the one before.
+    async fn gets_through(&self, app: &App) -> bool {
+        let (shown, phase) = (app.online.connection(), stands(&app.account).0);
+        let is_over = || stands(&app.account).0 != phase;
+        self.within("a word of the server", HOUR, async |_| {
+            is_over() || *shown.borrow() == Connection::Connected
+        })
+        .await;
+        !is_over()
     }
 
     // -----------------------------------------------------------------------
@@ -559,22 +575,14 @@ impl<'a> Walk<'a> {
             let mut now = trouble.take_if(|_| after == 0);
             after = after.saturating_sub(1);
             let went = match stands(&app.account).0 {
-                Phase::SignedIn => {
-                    // It may not have heard yet that another phone has it.
-                    let shown = app.online.connection();
-                    let is_over = || stands(&app.account).0 != Phase::SignedIn;
-                    self.within("a word of the server", HOUR, async |_| {
-                        is_over() || *shown.borrow() == Connection::Connected
-                    })
-                    .await;
-                    if !is_over() {
-                        return app;
-                    }
-                    Some(Ok(()))
-                }
+                // It may not have heard yet that another phone has it.
+                Phase::SignedIn if self.gets_through(&app).await => return app,
+                Phase::SignedIn => Some(Ok(())),
                 Phase::SignedOut | Phase::ReadOnly => self.logs_in(n, &app, &mut now).await,
                 Phase::TakeoverPending if along != Along::Nothing && (is_along_first || !restores_first) => {
-                    self.connects(&app).await;
+                    if !self.gets_through(&app).await {
+                        continue;
+                    }
                     let went = match along {
                         Along::File(which) => self.takes_in(n, &app, which, &mut now).await,
                         _ => self.hands_over(n, &app, &mut now).await.map(|went| went.map(|()| None)),
@@ -587,8 +595,10 @@ impl<'a> Walk<'a> {
                     went.map(|went| went.map(drop))
                 }
                 Phase::TakeoverPending if restores_first => {
+                    if !self.gets_through(&app).await {
+                        continue;
+                    }
                     restores_first = false;
-                    self.connects(&app).await;
                     self.restores(n, &app, &mut now).await
                 }
                 Phase::TakeoverPending => self.tries(&app, &mut now, app.account.complete_takeover()).await,
@@ -898,13 +908,13 @@ impl<'a> Walk<'a> {
         let new = opens_on(self.world, Phone::new(self.world)).await;
         self.is_well(&new);
         for _ in 0..4 {
-            if let Some(Ok(())) = self.logs_in(n, &new, &mut None).await {
+            let went = self.logs_in(n, &new, &mut None).await;
+            if matches!(went, Some(Ok(()))) && self.gets_through(&new).await {
                 break;
             }
             self.passes(SECOND * 5).await;
         }
         assert_eq!(stands(&new.account).0, Phase::TakeoverPending);
-        self.connects(&new).await;
         let along = self.along(n);
         let went = match along {
             Along::Nothing => Some(Ok(())),
@@ -1415,14 +1425,23 @@ impl Drop for Walk<'_> {
 async fn walks(seed: u64, steps: u64) -> BTreeMap<String, usize> {
     let world = World::new();
     let mut walk = Walk::new(&world, seed).await;
-    for n in 1..=steps {
-        walk.step().await;
-        if n.is_multiple_of(5) {
-            walk.is_right().await;
+    let goes = async {
+        for n in 1..=steps {
+            walk.step().await;
+            if n.is_multiple_of(5) {
+                walk.is_right().await;
+            }
+        }
+        walk.is_right().await;
+    };
+    tokio::select! {
+        biased;
+        () = goes => mem::take(&mut walk.did),
+        () = SystemClock.sleep(PATIENCE) => {
+            let (sleeps, next) = (world.clock.pending_sleeps(), world.clock.next_deadline());
+            panic!("somebody waits for what does not come: {sleeps} sleep, until {next:?} at the earliest");
         }
     }
-    walk.is_right().await;
-    mem::take(&mut walk.did)
 }
 
 fn number(name: &str, otherwise: u64) -> u64 {
