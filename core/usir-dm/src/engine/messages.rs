@@ -17,7 +17,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use usir_types::archive::{ConversationRecord, MessageRecord, Mutation, Window};
-use usir_types::content::files_of;
+use usir_types::content::{files_of, has_place};
 use usir_types::matrix::{DeviceTarget, EventEncryption, RoomEvent, ToDeviceEvent, check_encryptable};
 use usir_types::signaling::IncomingSignal;
 use usir_types::{
@@ -355,6 +355,7 @@ impl Core {
             self.schedule_due(&id);
         }
         self.stop_uploads();
+        self.fetch_files();
     }
 
     pub fn align_line(&mut self, id: &ConversationId) {
@@ -973,13 +974,15 @@ impl Core {
             // Its files are where the last copy says.
             let anew = known.as_ref().and_then(|known| msg.with_its_places(known));
             self.write(id, anew.map(Mutation::PutMessage));
+            self.came_from_server(id, &msg);
         }
+        let on_server = known.as_ref().is_some_and(|known| has_place(&known.content));
         let files = self.comes_without(id, &msg, path, known.as_ref()).await;
         if files.is_empty() {
             self.deliver(id, |line, now| line.on_msg(msg, path, now));
         } else {
             self.deliver(id, |line, now| line.on_msg_without_files(msg, path, now));
-            self.want(id, &message, files);
+            self.want(id, &message, files, on_server);
         }
         if !is_news {
             return;

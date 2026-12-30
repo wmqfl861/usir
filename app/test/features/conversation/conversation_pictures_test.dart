@@ -166,7 +166,7 @@ void main() {
         ],
       ),
     ),
-    size: const Size(360, 1080),
+    size: const Size(360, 1160),
   );
 
   // A backup brought the first one to this phone. The next ones the server

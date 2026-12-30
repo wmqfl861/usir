@@ -136,17 +136,23 @@ void main() {
     expect(quota('server', gigabyte), texts.conversationSpaceUnknown);
     expect(quota(null, null), texts.conversationSpaceUnknown);
 
-    String tooLarge(int? limit) => fileErrorText(
-      context,
-      UsirError(
-        kind: ErrorKind.invalidInput,
-        code: UsirErrorCodes.mediaTooLarge,
-        message: 'mock error for tests',
-        params: ErrorParams(maxBytes: limit),
-      ),
-    );
-    expect(tooLarge(100 * 1024 * 1024), '文件太大了，最大只能 100 MB。');
-    expect(tooLarge(null), '文件太大了。');
+    for (final code in [
+      UsirErrorCodes.mediaTooLarge,
+      'USIR_CHAT_FILE_TOO_LARGE',
+    ]) {
+      String tooLarge(int? limit) => fileErrorText(
+        context,
+        UsirError(
+          kind: ErrorKind.invalidInput,
+          code: code,
+          message: 'mock error for tests',
+          params: ErrorParams(maxBytes: limit),
+        ),
+      );
+      expect(tooLarge(100 * 1024 * 1024), '文件太大了，最大只能 100 MB。');
+      expect(tooLarge(null), '文件太大了。');
+      expect(tooLarge(0), texts.conversationRouteNoFiles);
+    }
     expect(
       fileErrorText(
         context,

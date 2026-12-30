@@ -603,6 +603,18 @@ abstract class ConversationLocalizations {
   /// **'对方的身份还没有确认。确认以后自动发出。'**
   String get conversationWaitsForIdentity;
 
+  /// Below a message with a file that waits.
+  ///
+  /// In zh, this message translates to:
+  /// **'对方现在连不上，文件又超过了服务器能收的大小。这一条留在手机上等，对方打开 App 以后自动发出。'**
+  String get conversationWaitsForLargeFile;
+
+  /// Below a message with a file that the other phone has yet to ask for.
+  ///
+  /// In zh, this message translates to:
+  /// **'对方收到了这一条，还没有下载文件。对方点下载以后，文件才发过去。'**
+  String get conversationWaitsForDownload;
+
   /// Below a message that waits for the user, with a button that sends it.
   ///
   /// In zh, this message translates to:
@@ -1052,6 +1064,12 @@ abstract class ConversationLocalizations {
   /// In zh, this message translates to:
   /// **'文件经服务器发送{limit, select, none{} other{，最大 {limit}}}。'**
   String conversationRouteServer(String limit);
+
+  /// Why no file can go in a private chat now, before the user chooses one and in place of an error.
+  ///
+  /// In zh, this message translates to:
+  /// **'现在只能经中继连上对方，而中继只转发消息，不转发文件。'**
+  String get conversationRouteNoFiles;
 
   /// How a file would travel in a private chat: not yet.
   ///

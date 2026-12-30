@@ -94,7 +94,7 @@ impl Core {
                 self.answers.push(Answer::Unit(reply, result));
             }
             Command::Unblock(user, reply) => {
-                self.unblock(user);
+                self.unblock(user).await;
                 self.answers.push(Answer::Unit(reply, Ok(())));
             }
             Command::Registered(user, reply) => {
@@ -112,6 +112,11 @@ impl Core {
                 let result = self.cancel_download(&id, &message);
                 self.answers.push(Answer::Unit(reply, result));
             }
+            Command::Look(id, message, reply) => self.look(id, message, reply).await,
+            Command::FileRoute(id, reply) => match self.chat(&id) {
+                Ok(_) => self.asks.push((id, reply)),
+                Err(error) => drop(reply.send(Err(error))),
+            },
         }
     }
 
@@ -350,7 +355,7 @@ impl Core {
         Ok(())
     }
 
-    fn unblock(&mut self, user: UserId) {
+    async fn unblock(&mut self, user: UserId) {
         if self.blocks.remove(&user).is_none() {
             return;
         }
@@ -362,6 +367,7 @@ impl Core {
             self.tell_settings(&id);
             self.take_up_later(&id);
             self.deliver(&id, |line, _| line.take_up_recalls());
+            self.ask_server_again(&id).await;
         }
         self.look_again(&user);
     }

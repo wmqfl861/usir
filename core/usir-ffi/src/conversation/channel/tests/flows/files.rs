@@ -4,9 +4,8 @@
 //! the others get.
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-use tempfile::TempDir;
 use usir_media::codes::EMPTY;
 use usir_types::archive::FileRole;
 use usir_types::error_codes::USIR_MEDIA_QUOTA_EXCEEDED;
@@ -14,11 +13,8 @@ use usir_types::error_codes::USIR_MEDIA_QUOTA_EXCEEDED;
 use super::*;
 use crate::api::conversation::{AttachmentInfo, AttachmentState, FileRoute};
 use crate::api::task::TaskProgress;
-use crate::conversation::files::Files;
-
-/// An image of one pixel. As one that could move it has a small version.
-const DOT: &[u8] =
-    b"GIF89a\x01\0\x01\0\x80\0\0\0\0\0\xff\xff\xff!\xf9\x04\x01\0\0\0\0,\0\0\0\0\x01\0\x01\0\0\x02\x02D\x01\0;";
+use crate::conversation::files::{Files, Origin};
+use crate::conversation::tests::{Copies, DOT, file_of, is_here, kept_in, plain};
 
 /// A photo with everything in it that cameras and programs write besides the
 /// picture, such as the place. Each such thing says `hidden` somewhere.
@@ -27,60 +23,12 @@ const PHOTO: &[u8] = include_bytes!("../../../../../../usir-media/tests/files/pi
 /// More than goes to the server in one piece.
 const LARGE: usize = 200_000;
 
-/// Where the app makes its copies.
-struct Copies(TempDir);
-
-impl Copies {
-    fn new() -> Self {
-        Self(tempfile::tempdir().unwrap())
-    }
-
-    fn of(&self, file: &[u8]) -> String {
-        let path = self.0.path().join("copy");
-        fs::write(&path, file).unwrap();
-        path.to_string_lossy().into_owned()
-    }
-
-    fn are_gone(&self) -> bool {
-        fs::read_dir(&self.0).unwrap().next().is_none()
-    }
-
-    fn file(&self, name: &str, file: &[u8]) -> NewMessage {
-        plain(NewContent::File {
-            path: self.of(file),
-            name: name.to_owned(),
-        })
-    }
-}
-
-fn plain(content: NewContent) -> NewMessage {
-    let reply_to = None;
-    NewMessage { content, reply_to }
-}
-
 fn files<'a>(app: &'a App, channel: &'a Channel) -> Files<'a> {
     Files {
         core: &app.phone.core,
         conversation: channel.conversation(),
-        backup: None,
+        origin: Origin::Server,
     }
-}
-
-fn file_of(view: &MessageView) -> &AttachmentInfo {
-    match &view.content {
-        MessageContent::Image { file, .. } | MessageContent::Voice { file, .. } | MessageContent::File { file } => file,
-        other => panic!("{other:?}"),
-    }
-}
-
-/// How many files the archive has below `dir`, whoever they belong to.
-fn kept_in(dir: &Path) -> usize {
-    let there = fs::read_dir(dir).unwrap().map(|entry| entry.unwrap().path());
-    let counts = |path: PathBuf| match path.is_dir() {
-        true => kept_in(&path),
-        false => usize::from(dir.ends_with("files")),
-    };
-    there.map(counts).sum()
 }
 
 fn last(items: &[TimelineItem]) -> &MessageView {
@@ -109,10 +57,6 @@ impl Two {
         his.export(id, path.to_string_lossy().into_owned()).await.unwrap();
         (shown, fs::read(path).unwrap())
     }
-}
-
-fn is_here(view: &MessageView) -> bool {
-    file_of(view).state == AttachmentState::Local
 }
 
 #[tokio::test]
@@ -223,7 +167,7 @@ async fn what_cannot_go_stays_with_the_app() {
         })
     };
     assert_eq!(refused(image()).await, INVALID_INPUT);
-    assert_eq!(fs::read(copies.0.path().join("copy")).unwrap(), b"no image");
+    assert_eq!(fs::read(copies.path()).unwrap(), b"no image");
     assert_eq!(refused(copies.file("a.txt", b"")).await, EMPTY);
     assert_eq!(
         refused(copies.file("a".repeat(50_000).as_str(), b"Hi")).await,
@@ -366,6 +310,43 @@ async fn what_somebody_has_got_goes_on() {
         assert_eq!(refused.unwrap_err().code, codes::M_FORBIDDEN);
         assert_eq!(kept_in(data), before);
     }
+}
+
+/// From a channel to a private chat, and from there to a channel.
+#[tokio::test]
+async fn what_somebody_has_got_goes_on_in_private() {
+    let two = Two::meet().await;
+    let chat_id = two.talk_in_private().await;
+    let mut to_him = Pane::of(&two.his, WindowStart::Latest).await;
+    let hers = Chat::open(two.alice.phone.core.clone(), chat_id.clone()).await.unwrap();
+    let mut to_her = Pane::of(&hers, WindowStart::Latest).await;
+    let copies = Copies::new();
+    let image = NewContent::Image {
+        path: copies.of(DOT),
+        original: true,
+        name: Some("Dot.GIF".to_owned()),
+    };
+    two.hers.send(plain(image)).await.unwrap();
+    let (there, _) = two.bob_gets(&mut to_him, 1).await;
+    let private = ForwardTarget::Chat { chat_id };
+    let goes = forward(&two.bob.phone.core, &two.his, &there.message_id, private);
+    goes.await.unwrap();
+
+    let is_image = |item: &TimelineItem| match item {
+        TimelineItem::Message { message } => matches!(message.content, MessageContent::Image { .. }),
+        _ => false,
+    };
+    let came = to_her.items.shows(|items| items.last().is_some_and(is_image));
+    let came = last(&two.meanwhile(came).await).message_id.clone();
+    let channel = ForwardTarget::Channel {
+        community_id: two.hers.place.community.id(),
+        key: two.hers.place.key.clone(),
+    };
+    let goes = forward(&two.alice.phone.core, &hers, &came, channel);
+    two.meanwhile(goes).await.unwrap();
+    assert_eq!(to_her.shows(&came, is_here).await.content, there.content);
+    let (shown, file) = two.bob_gets(&mut to_him, 2).await;
+    assert_eq!((shown.content, &file[..]), (there.content, DOT));
 }
 
 /// The user does not have to wait until the server has it.

@@ -225,6 +225,29 @@ pub trait Uploads: Send + Sync {
     async fn let_go(&self, conversation: &ConversationId, message: &MessageId) -> Result<Vec<Mutation>>;
 }
 
+/// Brings the files of direct chats that a server has: what [`Uploads`] has
+/// taken there.
+#[async_trait]
+pub trait Downloads: Send + Sync {
+    /// Has the file of a message come to this phone, and returns once the
+    /// archive has it: the image itself, the voice message or any other file.
+    /// Without a network this waits for one. The file comes as well when this
+    /// is dropped.
+    ///
+    /// # Errors
+    ///
+    /// - `NotFound` when it does not come from there, however often anybody
+    ///   asks: the message does not say where it is, no server has it any more,
+    ///   or what is there is not what the message says;
+    /// - `Cancelled` when it need not come any more: after [`Self::cancel`],
+    ///   and when the message went;
+    /// - what kept it from coming otherwise. It can help to ask again later.
+    async fn download(&self, conversation: &ConversationId, message: &MessageId) -> Result<()>;
+
+    /// The file of a message need not come any more.
+    fn cancel(&self, conversation: &ConversationId, message: &MessageId);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

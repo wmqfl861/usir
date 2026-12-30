@@ -81,6 +81,17 @@ impl Two {
         let new = request(by_id(self.alice.user.as_str()), "Hello");
         self.bob.phone.chats().start_chat(new).await.unwrap()
     }
+
+    /// The two have a private chat, whose ID this gives.
+    async fn talk_in_private(&self) -> String {
+        let id = self.bob_asks_for_a_chat().await;
+        self.alice.phone.list().shows(|list| !list.is_empty()).await;
+        let accepted = self.alice.phone.chats().accept_request(id.clone(), false).await;
+        accepted.unwrap();
+        let mut list = self.bob.phone.list();
+        list.shows(|list| list[0].state == ChatState::Active).await;
+        id
+    }
 }
 
 impl App {
@@ -596,13 +607,7 @@ async fn a_message_opens_once_its_key_is_there() {
 #[tokio::test]
 async fn a_message_goes_on_to_other_conversations() {
     let two = Two::meet().await;
-    let id = two.bob_asks_for_a_chat().await;
-    two.alice.phone.list().shows(|list| !list.is_empty()).await;
-    let accepted = two.alice.phone.chats().accept_request(id.clone(), false).await;
-    accepted.unwrap();
-    let mut list = two.bob.phone.list();
-    list.shows(|list| list[0].state == ChatState::Active).await;
-
+    let id = two.talk_in_private().await;
     let mut to_him = Pane::of(&two.his, WindowStart::Latest).await;
     let event = two.alice_sends(text("Hi")).await;
     to_him.shows(event.as_str(), |_| true).await;

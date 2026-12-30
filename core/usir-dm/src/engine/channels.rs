@@ -25,7 +25,8 @@ use usir_types::matrix::DeviceTarget;
 use usir_types::signaling::{ByeReason, IncomingSignal, SessionId, SignalBody};
 use usir_types::transport::{ConnectAttempt, ConnectRequest, codes};
 use usir_types::{
-    Clock, ConnectionKind, ConversationId, DeviceKey, MasterKey, NetworkState, Result, Timestamp, Transport, UsirError,
+    Clock, ConnectionKind, ConversationId, DeviceKey, MasterKey, MessageId, NetworkState, Result, Timestamp, Transport,
+    UsirError,
 };
 
 use super::files::Carriers;
@@ -200,10 +201,11 @@ impl Core {
     }
 
     /// Whether a chat wants a channel: it is on the screen, or messages or
-    /// files wait in it.
+    /// files wait in it, or somebody asks whether there is one.
     pub fn wants_channel(&self, id: &ConversationId) -> bool {
         let waits = self.lines.get(id).is_some_and(|line| line.has_waiting());
-        waits || self.waits_for_giver(id) || self.on_screen.contains_key(id)
+        let is_asked = || self.asks.iter().any(|(chat, _)| chat == id);
+        waits || self.waits_for_giver(id) || self.on_screen.contains_key(id) || is_asked()
     }
 
     /// Whether the messages of a chat wait for the channel that is being
@@ -583,6 +585,22 @@ impl Core {
     /// What carries the files of a chat, if there is a channel that does.
     pub fn carriers(&mut self, id: &ConversationId) -> Option<&mut Carriers> {
         self.connections.get_mut(id)?.channel()?.carriers.as_mut()
+    }
+
+    /// Whether the peer has a message of this side and has not asked for its
+    /// file, as its phone said on the channel that there is.
+    pub fn is_left(&self, id: &ConversationId, message: &MessageId) -> bool {
+        let current = self
+            .connections
+            .get(id)
+            .and_then(|connection| connection.current.as_ref());
+        match current.map(|current| &current.stage) {
+            Some(Stage::Channel(Channel {
+                carriers: Some(carriers),
+                ..
+            })) => carriers.is_left(message),
+            _ => false,
+        }
     }
 
     /// Sends a frame, if there is a channel.
