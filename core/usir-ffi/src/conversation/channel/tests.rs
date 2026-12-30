@@ -10,7 +10,7 @@ use usir_community::view::{SettingsView, SinceJoinedReason};
 use usir_testkit::clock::ManualClock;
 use usir_types::archive::{ConversationKind, ConversationRecord, Doubt, Marks, Mutation, RecalledBy, Unreadable};
 use usir_types::error::codes::{INVALID_INPUT, NO_SESSION, NOT_FOUND, UNSUPPORTED};
-use usir_types::{JoinMode, Timestamp};
+use usir_types::{JoinMode, MatrixGateway, Timestamp};
 
 use super::*;
 use crate::api::chats::PreviewKind;
@@ -75,6 +75,21 @@ impl App {
         self.is_in(id, "general").await;
         let page = self.opens(id).await;
         page.set_nickname(Some(nickname.to_owned())).await.unwrap();
+        // The phone writes it into the channel later. That is an event there
+        // as well, which is not to come among the messages of a test.
+        let (matrix, room) = (self.matrix(), self.channel(id, "general").await.place.room);
+        let is_named = async || {
+            let members = matrix.members(&room).await.unwrap();
+            let mut names = members.iter().filter(|member| member.user_id == self.user);
+            names.any(|member| member.display_name.as_deref() == Some(nickname))
+        };
+        while !is_named().await {
+            tokio::task::yield_now().await;
+        }
+    }
+
+    fn matrix(&self) -> Arc<dyn MatrixGateway> {
+        self.phone.core.account.state().login.unwrap().device.matrix
     }
 
     async fn opens(&self, id: &str) -> Community {

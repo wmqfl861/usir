@@ -4,7 +4,6 @@
 //! app shows on the other.
 
 use usir_core::online::Connection;
-use usir_types::MatrixGateway;
 
 use super::*;
 use crate::api::app::NetworkKind;
@@ -95,10 +94,6 @@ impl Two {
 }
 
 impl App {
-    fn matrix(&self) -> Arc<dyn MatrixGateway> {
-        self.phone.core.account.state().login.unwrap().device.matrix
-    }
-
     /// The phone has a network again, or loses it.
     pub(super) async fn has_network(&self, has: bool) {
         let core = &self.phone.core;
