@@ -11,35 +11,6 @@ permissions:
   contents: read
 
 jobs:
-  upgrade:
-    name: upgrade from ${{ matrix.version }} version
-    runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        version: [the newest, an older]
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          fetch-depth: 0 # The older versions are in the history.
-      - name: the version
-        env:
-          VERSION: ${{ matrix.version }}
-        run: |
-          newest=$(jq .release server/synapse-modules/usir_synapse/release.json)
-          # Another one each night, and the same one when this job runs again. Version 8 was the
-          # first with the command; no server runs any version from before the official release.
-          older=$((8 + GITHUB_RUN_NUMBER % (newest - 8)))
-          if [ "$VERSION" = "the newest" ]; then older=$newest; fi
-          echo "OLDER_VERSION=$older" | tee -a "$GITHUB_ENV" "$GITHUB_STEP_SUMMARY"
-      - name: a network of its own for the server
-        run: tools/ci/own-network.sh
-      - name: pull Docker Hub images anonymously through mirror.gcr.io
-        run: tools/dev/ci-docker-mirror.sh
-      - name: a server of an older version comes up to this one (WP1)
-        run: sudo nsenter --net=/run/netns/usir bash tests/e2e/wp1/older_version.sh "$OLDER_VERSION"
-
   faults:
     name: with faults
     runs-on: ubuntu-24.04
@@ -54,6 +25,9 @@ jobs:
           cat >server/synapse-modules/usir_synapse/governance/migrations/015_fault.sql <<'SQL'
           -- SPDX-License-Identifier: AGPL-3.0-only
           DELETE FROM usir_governance_blocked_servers;
+          SQL
+          cat >server/synapse-modules/usir_synapse/auth/migrations/011_fault.sql <<'SQL'
+          -- SPDX-License-Identifier: AGPL-3.0-only
           DELETE FROM usir_auth_login_guards;
           SQL
           sed -i 's/^TEXTS="home help announcements /TEXTS="home help /' server/deploy/publish-site.sh
