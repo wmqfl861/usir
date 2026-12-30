@@ -346,7 +346,8 @@ impl Network {
         }
     }
 
-    /// The same network once the app opens again.
+    /// The same network once the app opens again. Nobody has looked yet at the
+    /// last of what the app gave to the server.
     pub fn after(before: &Self, matrix: Arc<FakeMatrixClient>, identity: Arc<FakeIdentity>) -> Self {
         Self {
             knows_time: AtomicBool::new(false),
@@ -358,6 +359,9 @@ impl Network {
             copies: before.copies.clone(),
             notices: before.notices.clone(),
             waits_for_record_key: AtomicBool::new(before.waits_for_record_key.load(Ordering::Relaxed)),
+            in_rooms: Mutex::new(before.take_in_rooms()),
+            posts: Mutex::new(before.take_posts()),
+            early: Mutex::new(before.take_early()),
             ..Self::new(
                 before.server.clone(),
                 matrix,

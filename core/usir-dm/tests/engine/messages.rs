@@ -196,6 +196,7 @@ fn deleted_by_the_server(writes: bool) {
     assert_eq!(world.outgoing(&alice, &chat, &id), lost);
     world.restart(&mut alice);
     alice.network.take_calls();
+    alice.network.take_posts();
     world.pass(30 * DAY);
     assert_eq!(world.outgoing(&alice, &chat, &id), lost);
     // The peer is not there. His phone is to say when he opens the app.

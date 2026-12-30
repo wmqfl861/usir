@@ -1305,12 +1305,13 @@ impl World {
     }
 
     /// The records of the engine in the archive of `phone` under `prefix`,
-    /// but for the two about the phone itself.
+    /// but for those about the phone itself.
     pub fn kept(&mut self, phone: &Phone, prefix: &str) -> Vec<String> {
         let (disk, prefix) = (phone.disk.clone(), prefix.to_owned());
         let records = self.call(async move { disk.records("dm", &prefix).await.unwrap() });
         let keys = records.into_iter().map(|(key, _)| key);
-        keys.filter(|key| key != "device" && key != "record_key").collect()
+        let of_phone = ["device", "record_key", "clock_lead"];
+        keys.filter(|key| !of_phone.contains(&&**key)).collect()
     }
 
     /// The one of them under `key`.

@@ -23,7 +23,7 @@ use usir_types::{
 };
 
 use super::channels::{Connection, Happened};
-use super::clock::Reading;
+use super::clock::{Lead, Reading};
 use super::fetching::Look;
 use super::files::{FileState, Key, Turn, Want};
 use super::found::{FoundRoom, RecordKey, ThisDevice};
@@ -147,6 +147,7 @@ pub(super) enum Kept {
     /// [`ThisDevice`].
     Device,
     RecordKey,
+    Lead,
 }
 
 /// The answer to a call, given once what it did is saved.
@@ -283,6 +284,8 @@ pub(super) struct Core {
     /// The record key that the peer records are sealed with, as far as this
     /// phone knows.
     pub record_key: Option<RecordKey>,
+    /// By how much the clock was ahead when the server last said the time.
+    pub lead: Lead,
     /// This phone has the account's record key, or found that there is none.
     pub reads_records: bool,
     /// How often this account has replaced its key, as far as there is a
@@ -344,6 +347,7 @@ impl Core {
             found: BTreeMap::new(),
             awaits_first_sync: true,
             record_key: None,
+            lead: Lead::default(),
             reads_records: false,
             rotations: 0,
         }
@@ -382,6 +386,7 @@ impl Core {
             self.known.insert(known.user.clone(), known);
         }
         self.record_key = self.read::<RecordKey>().await?.pop();
+        self.lead = self.read::<Lead>().await?.pop().unwrap_or_default();
         self.cap_times();
         self.fit_together();
         for chat in self.chats.values() {
@@ -488,6 +493,7 @@ impl Core {
                     mutations.push(record("", Some(&this)));
                 }
                 Kept::RecordKey => mutations.push(record("", self.record_key.as_ref())),
+                Kept::Lead => mutations.push(record("", Some(&self.lead))),
             }
         }
         // A chat has to be there before its messages.

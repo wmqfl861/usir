@@ -1022,7 +1022,12 @@ impl Run {
             }
             Op::SyncAll => self.sync_all(),
             Op::Pass(duration) => self.world.pass(duration),
-            Op::SetClock(i, minutes) => self.world.set_clock(&self.phones[i], minutes),
+            Op::SetClock(i, minutes) => {
+                self.world.set_clock(&self.phones[i], minutes);
+                // Back from the settings, the user does something in the app.
+                let me = self.user(i);
+                self.call(i, async move |engine| engine.unblock(me).await);
+            }
             Op::Restart(i) => self.restart(i),
             Op::SetOnline(i, online) => self.world.set_online(&self.phones[i], online),
             Op::ChangeNetwork(i) => self.world.change_network(&self.phones[i]),

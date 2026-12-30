@@ -6,6 +6,9 @@
 //! - What stands beside a message, and orders the chats, goes by the clock of
 //!   the phone unless that is ahead of the server's ([`Core::time`]).
 //! - What the server still has goes by the server's ([`Core::server_now`]).
+//! - When the app opens, the server has not said yet what time it is, and
+//!   without a network it does not. Until then the clock of the phone counts
+//!   as ahead by as much as it was before ([`Core::note_lead`]).
 //! - What the engine does later is due at some time by the clock of the phone.
 //!   When the user sets it, all of that moves along ([`Core::mind_the_clock`]),
 //!   or a try would wait for as much longer as the clock was set back.
@@ -16,9 +19,10 @@
 use std::cmp::Reverse;
 use std::time::Duration;
 
+use serde::{Deserialize, Serialize};
 use usir_types::{Clock, ConversationId, Moment, Timestamp};
 
-use super::state::{Core, Kept};
+use super::state::{Core, Entry, Kept};
 
 /// By how many milliseconds the clock may be off without anything to do. The
 /// system corrects it by so little now and then.
@@ -53,6 +57,21 @@ impl Reading {
     }
 }
 
+/// By how many milliseconds the clock of the phone is ahead of the server's,
+/// or behind it when that is negative. Zero when that is little.
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
+pub(super) struct Lead {
+    ahead: i64,
+}
+
+impl Entry for Lead {
+    const PREFIX: &'static str = "clock_lead";
+
+    fn suffix(&self) -> String {
+        String::new()
+    }
+}
+
 /// The time `at`, by a clock that was set ahead by so many milliseconds.
 pub(super) fn moved(at: Timestamp, by: i64) -> Timestamp {
     Timestamp::from_millis(at.as_millis().saturating_add(by))
@@ -81,12 +100,13 @@ impl Core {
         self.deps.clock.now()
     }
 
-    /// The same with what the account's server says.
+    /// The same with what the account's server says. As long as that is
+    /// nothing, a clock that was ahead before is put right by as much.
     pub fn moment(&self) -> Moment {
-        Moment {
-            phone: self.now(),
-            server: (self.deps.server_time)(),
-        }
+        let (now, server) = (self.now(), (self.deps.server_time)());
+        let ahead = self.lead.ahead.max(0);
+        let phone = if server.is_some() { now } else { moved(now, -ahead) };
+        Moment { phone, server }
     }
 
     /// The time on the account's server, as far as this phone knows.
@@ -117,6 +137,7 @@ impl Core {
     pub fn mind_the_clock(&mut self) {
         let reading = Reading::of(&*self.deps.clock);
         let by = std::mem::replace(&mut self.reading, reading).set_by(&reading);
+        self.note_lead(by);
         if by.unsigned_abs() < SLACK {
             return;
         }
@@ -126,6 +147,22 @@ impl Core {
         }
         if by < 0 {
             self.cap_times();
+        }
+    }
+
+    /// Notes by how much the clock is ahead of the server's, now that the user
+    /// has set it ahead `by` so many milliseconds since the last time. What the
+    /// server says is a little off, so only a notable change counts.
+    fn note_lead(&mut self, by: i64) {
+        let ahead = match (self.deps.server_time)() {
+            Some(server) => self.reading.now.as_millis().saturating_sub(server.as_millis()),
+            None => self.lead.ahead.saturating_add(by),
+        };
+        let little = u64::try_from(self.deps.delivery.max_own_lead.as_millis()).unwrap_or(u64::MAX);
+        let ahead = if ahead.unsigned_abs() > little { ahead } else { 0 };
+        if ahead.abs_diff(self.lead.ahead) > little {
+            self.lead = Lead { ahead };
+            self.unsaved.insert(Kept::Lead);
         }
     }
 

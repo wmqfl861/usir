@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use usir_dm::delivery::OutgoingState;
 use usir_dm::engine::{COMMUNITY_REQUESTS, ChatAlert, ChatState, NEVER_SERVER};
-use usir_types::UsirError;
+use usir_types::{Clock, UsirError};
 
 use crate::channels::{MINUTE, SECOND, apps_open, clear, offers_in, signals};
 use crate::communities::{Service, ask};
@@ -435,5 +435,70 @@ fn a_message_without_a_key_is_not_forgotten_early() {
         bob.network.bring_keys();
         world.pass(HOUR * 6);
         assert_eq!(world.messages(&bob, &chat), said(&[("alice", "Hello")]), "{minutes:?}");
+    }
+}
+
+// --- Before the server says what time it is ---------------------------------
+
+/// The app begins without a network, so the server does not say what time it
+/// is. The clock is ahead by as much as it was before, or as the user sets it
+/// now.
+#[test]
+fn a_phone_that_begins_knows_that_its_clock_is_ahead() {
+    for (before, now) in [(60, 60), (0, 60), (60, 120), (60, 0), (-60, 60)] {
+        let (mut world, mut alice, bob, chat) = talking();
+        world.set_clock(&alice, before);
+        world.sync(&alice);
+        world.set_online(&alice, false);
+        world.restart(&mut alice);
+        world.pass(MINUTE);
+        world.set_clock(&alice, now);
+        world.send(&alice, &chat, "How are you?").unwrap();
+        let written = world.archived(&alice, &chat).pop().unwrap().timestamp;
+        assert_eq!(written, world.clock.now(), "{before} {now}");
+
+        world.pass(SECOND);
+        world.send(&bob, &chat, "Are you there?").unwrap();
+        world.set_online(&alice, true);
+        world.sync_all(&[&alice, &bob, &alice]);
+        let both = said(&[("alice", "How are you?"), ("bob", "Are you there?")]);
+        for phone in [&alice, &bob] {
+            assert_eq!(world.messages(phone, &chat), both, "{before} {now}: {}", phone.user);
+        }
+    }
+}
+
+/// The user sets the clock right while the app is closed. What the phone
+/// writes before it hears of that may say that it is older than it is, but
+/// never that it is from later, and is in its place all the same.
+#[test]
+fn a_clock_that_was_set_right_is_soon_trusted_again() {
+    for before in [60, -60] {
+        let (mut world, mut alice, bob, chat) = talking();
+        world.set_clock(&alice, before);
+        world.send(&alice, &chat, "one").unwrap();
+        world.set_online(&alice, false);
+        world.close(&mut alice);
+        world.set_clock(&alice, 0);
+        world.open(&mut alice);
+        world.pass(SECOND);
+        world.send(&alice, &chat, "two").unwrap();
+        let written = world.archived(&alice, &chat).pop().unwrap().timestamp;
+        assert!(written <= world.clock.now(), "{before}");
+        world.set_online(&alice, true);
+        world.sync_all(&[&bob, &alice]);
+        world.pass(SECOND);
+        // From now on the phone goes by its clock, also when it begins anew.
+        world.set_online(&alice, false);
+        world.restart(&mut alice);
+        world.send(&alice, &chat, "three").unwrap();
+        let written = world.archived(&alice, &chat).pop().unwrap().timestamp;
+        assert_eq!(written, world.clock.now(), "{before}");
+        world.set_online(&alice, true);
+        world.sync_all(&[&alice, &bob]);
+        let all = said(&[("alice", "one"), ("alice", "two"), ("alice", "three")]);
+        for phone in [&alice, &bob] {
+            assert_eq!(world.messages(phone, &chat), all, "{before}: {}", phone.user);
+        }
     }
 }
