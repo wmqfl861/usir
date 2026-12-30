@@ -648,9 +648,7 @@ class _Next extends StatelessWidget {
       if (actions.contains(MessageAction.sendNow))
         _button(
           key: 'message.sendNow',
-          label: sending is SendState_Failed
-              ? CommonLocalizations.of(context).commonRetry
-              : texts.conversationSendNow,
+          label: sending.sendLabel(context),
           onPressed: () => host.sendNow(message),
         ),
       if (sending is SendState_NotRecalled &&
@@ -668,10 +666,7 @@ class _Next extends StatelessWidget {
         if (text != null)
           _Below(
             text: text,
-            tone: switch (sending) {
-              SendState_Failed() || SendState_NotRecalled() => Tone.danger,
-              _ => null,
-            },
+            tone: sending.tone == Tone.danger ? Tone.danger : null,
           ),
         if (buttons.isNotEmpty) Wrap(children: buttons),
         if (host.onNudge case final onNudge? when row.lastToWait)
