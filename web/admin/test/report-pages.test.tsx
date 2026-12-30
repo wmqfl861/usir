@@ -918,6 +918,22 @@ describe("resolving a report", () => {
     expect(root.querySelector(".resolution")).toBeNull();
   });
 
+  // Of a report from another server, and once the retention is over, this server does not
+  // know who reported.
+  it.each([
+    [true, R.resolveHint, R.resolveHintUntold],
+    [false, R.resolveHintUntold, R.resolveHint],
+  ])("says who learns the outcome: reporter known %s", async (known, said, unsaid) => {
+    const server = new FakeServer();
+    const { reporter: _, ...unnamed } = report();
+    server.answer("GET", REPORT, 200, { v: 1, report: known ? report() : unnamed });
+    show(server, { about: ID });
+    await vi.waitFor(() => expect(buttons()).toContain(C.resolve));
+    click(button(C.resolve));
+    await shows(said);
+    expect(root.textContent).not.toContain(unsaid);
+  });
+
   it("sends no note when there is none", async () => {
     const server = new FakeServer();
     server.answer("GET", `${API}/reports?state=open`, 200, page([summary()]));

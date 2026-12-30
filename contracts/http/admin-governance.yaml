@@ -5,7 +5,7 @@
 openapi: 3.1.0
 info:
   title: U社 admin API - governance
-  version: 0.17.0
+  version: 0.17.1
   license:
     name: AGPL-3.0-only
     identifier: AGPL-3.0-only
@@ -140,8 +140,12 @@ paths:
       operationId: resolveReport
       summary: Record the outcome of a report; it moves to resolved
       description: >
-        Replaces an earlier resolution. Nothing is sent to the reporter or to other
-        servers. Recorded in the governance log (report.resolve, with the note).
+        Replaces an earlier resolution. Whoever made the report on this server can see in
+        the app whether something was done, and when it was resolved, for as long as this
+        server knows who they are: not the note, and invalid reads as no_action
+        (listOwnReports in client-governance.yaml). Nothing is sent to other servers, so the
+        reporter of an inbound report learns nothing of it. Recorded in the governance log
+        (report.resolve, with the note).
       parameters:
         - $ref: '#/components/parameters/ReportId'
       requestBody:

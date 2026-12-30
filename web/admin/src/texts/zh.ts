@@ -115,8 +115,11 @@ export const REPORT_TEXT = {
   viewed: (time: string) => `上次查看证据内容：${time}`,
   outcome: "处理结果",
   resolvedAt: (time: string) => `${time} 处理`,
+  /** The reporter has an account here, and their app shows what was decided. */
   resolveHint:
-    "处理结果只记在这台服务器上，不通知举报人，也不告诉别的服务器。备注一直留着，里面不要写举报人是谁。",
+    "举报人在 App 里看得到处理了没有、有没有采取措施，看不到备注。选“举报不实或滥用举报”的，举报人看到的和“没有发现问题”一样。别的服务器不会知道。备注一直留着，里面不要写举报人是谁。",
+  resolveHintUntold:
+    "处理结果只记在这台服务器上，举报人和别的服务器都不会知道。备注一直留着，里面不要写举报人是谁。",
   changeResolution: "改处理结果",
   onlyAbout: (subject: string) => `只列出关于 ${subject} 的举报。`,
   /** Buttons to the pages of what was reported follow. */
