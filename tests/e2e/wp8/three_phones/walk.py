@@ -46,7 +46,6 @@ class Message:
     """What somebody has sent, and what has become of it."""
 
     place: str
-    by: str
     #: What tells it from others: its kind and its text, its size or its name.
     says: str
     #: Whether the phone has taken it in. One that was killed before it answered may have.
@@ -319,7 +318,7 @@ class Walk:
             self._send(phone, place, f"text {text}", f"writes {text}", kind="text", text=text)
 
     def _send(self, phone: Phone, place: Place, says: str, what: str, **content: Any) -> None:
-        message = Message(place.name, phone.name, says)
+        message = Message(place.name, says)
         self.messages.append(message)
 
         def then(outcome: str) -> None:
@@ -339,7 +338,7 @@ class Walk:
         if found is None:
             return
         (place, item), to = found, self._any(phone, files=False)
-        message = Message(to.name, phone.name, _says(item))
+        message = Message(to.name, _says(item))
         self.messages.append(message)
 
         def then(outcome: str) -> None:
@@ -368,16 +367,15 @@ class Walk:
         if (found := self._find(phone, _has(how))) is None:
             return
         place, item = found
-        # Which one of several with the same content does not matter: they are counted.
-        message = next(
-            (
-                it
-                for it in self.messages
-                if (it.place, it.says, it.is_gone) == (place.name, _says(item), "no")
-                and (not item["mine"] or it.by == phone.name)
-            ),
-            Message(place.name, phone.name, _says(item)),
-        )
+        # They are counted, so which one of several with the same content this is does not
+        # matter. One that may never have gone out comes last, or one too many had to be there.
+        same = [
+            it
+            for it in self.messages
+            if (it.place, it.says, it.is_gone) == (place.name, _says(item), "no")
+        ]
+        nobody = Message(place.name, _says(item))
+        message = max(same, key=lambda it: it.is_sure, default=nobody)
         message.is_gone = "perhaps"
 
         def then(outcome: str) -> None:
