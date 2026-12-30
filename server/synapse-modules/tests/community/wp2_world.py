@@ -90,13 +90,16 @@ class Server:
 
 
 class Phone:
-    """An app that makes its rooms only from what its syncs say."""
+    """An app that makes its rooms only from what its syncs say. Like ours it keeps what it knew
+    of a room when its user leaves, and goes on from there when they come back."""
 
     def __init__(self, user: User) -> None:
         self._user = user
         self._since: str | None = None
         #: The event IDs of the state of each room that the user is in.
         self.rooms: dict[str, dict[tuple[str, str], str]] = {}
+        #: The same of those that they have left.
+        self._left: dict[str, dict[tuple[str, str], str]] = {}
         #: Where they are invited or applied.
         self.waits: dict[str, str] = {}
 
@@ -116,13 +119,14 @@ class Phone:
         rooms = body.get("rooms", {})
         for part in ("leave", "invite", "knock"):
             for room_id in rooms.get(part, {}):
-                self.rooms.pop(room_id, None)
+                if room_id in self.rooms:
+                    self._left[room_id] = self.rooms.pop(room_id)
                 self.waits.pop(room_id, None)
                 if part != "leave":
                     self.waits[room_id] = part
         for room_id, news in rooms.get("join", {}).items():
             self.waits.pop(room_id, None)
-            known = self.rooms.setdefault(room_id, {})
+            known = self.rooms.setdefault(room_id, self._left.pop(room_id, {}))
             for event in news["state_after"]["events"]:
                 known[(event["type"], event["state_key"])] = event["event_id"]
         return self._since != since
@@ -132,6 +136,13 @@ class Phone:
         ours += " AND state_key = ?"
         is_ = dict(server.rows(ours, MEMBER, self._user.user_id))
         waits = {room_id: is_[room_id] for room_id in is_ if is_[room_id] in ("invite", "knock")}
+        # An invitation is void whose author just then lost the right to invite. Nobody tells the
+        # app of whoever was invited.
+        newest = "SELECT room_id, membership, MAX(event_stream_ordering) FROM room_memberships"
+        newest += " WHERE user_id = ? GROUP BY room_id"
+        for room_id, membership, _ in server.rows(newest, self._user.user_id):
+            if membership == self.waits.get(room_id) == "invite":
+                waits[room_id] = membership
         joined = {room_id for room_id in is_ if is_[room_id] == "join"}
         found = [] if self.waits == waits else [f"it shows {self.waits}, not {waits}"]
         found += [f"it shows {room_id}" for room_id in self.rooms.keys() - joined]
@@ -193,6 +204,9 @@ class Community:
         self.unsure: set[Key] = set()
         #: What several people did in the same moment: each of these can hold.
         self.together: dict[Key, list[Any]] = {}
+        #: Whether an admin removed the one to whom the owner had just handed it. Until the
+        #: reconciler looks they have no more rights than before; then the owner stays.
+        self.not_handed_on = False
         #: Whether one of them perhaps made it encrypted, or dissolved it.
         self.perhaps_encrypted = self.perhaps_dissolved = False
         #: Whether the server was killed before it answered.
@@ -255,6 +269,7 @@ class Community:
         """Whoever comes into the space comes into every channel."""
         self["member", user_id] = membership
         if membership != "join":
+            self.not_handed_on |= user_id == self.owner
             self.is_out(user_id)
         for key in [key for key in self._holds if key[:2] == ("out", user_id)]:
             self[key] = None
@@ -313,6 +328,8 @@ class Community:
             return [*can_hold, None]
         if kind == "member" and self.together and len(self.members()) >= self.seats:
             return [*can_hold, "leave"]  # one too many came in the same moment
+        if kind == "member" and key in self.unsure:
+            return [*can_hold, None]  # undone, and what it was before as well
         return can_hold
 
     def compare(self, said: dict[Key, Any]) -> list[str]:
@@ -431,9 +448,12 @@ def _in_the_space(
     muted = [user_id for user_id in c.of("mute") if c.level(user_id)]
     if muted:
         yield f"{muted} have a role, and are muted"
-    rows = server.rows("SELECT user_id FROM usir_community_joined WHERE space_id = ?", c.space_id)
-    if {user_id for (user_id,) in rows} != set(c.members()):
-        yield f"by the table of the communities of an account, {rows} are in it"
+    sql = "SELECT user_id FROM usir_community_joined WHERE space_id = ?"
+    rows, members = {user_id for (user_id,) in server.rows(sql, c.space_id)}, set(c.members())
+    # Whose join was undone in the same moment is looked at again when it matters.
+    perhaps = {key[1] for key in c.unsure | c.together.keys() if key[0] == "member"}
+    if members - rows or rows - members - perhaps:
+        yield f"by the table of the communities of an account, {sorted(rows)} are in it"
 
 
 def _in_a_channel(
