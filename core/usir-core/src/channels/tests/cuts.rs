@@ -414,6 +414,38 @@ async fn what_came_late_does_not_say_where_older_ones_go() {
     assert_eq!(alice.stands().await, stand(&shown, 3, Some(Start::Beginning)));
 }
 
+/// What the user has sent while the servers did not reach each other comes to
+/// their own server before some that are older. It goes between those, although
+/// it is missing further back.
+#[tokio::test]
+async fn an_own_message_goes_among_those_that_came_late() {
+    let community = Community::new(false).await;
+    let (alice, bob) = (community.member("alice").await, community.member("bob").await);
+    bob.says("0").await;
+    alice.sync().await;
+    community.cuts_off(&bob);
+    community.clock.advance(60 * SECOND);
+    bob.says("late").await;
+    alice.writes("mine").await;
+    assert_eq!(alice.sends_out().await, []);
+    community.reconnects();
+    let last: Vec<_> = (1..10).map(|n| n.to_string()).collect();
+    let last: Vec<_> = last.iter().map(String::as_str).collect();
+    for body in &last {
+        bob.says(body).await;
+    }
+    alice.sync().await;
+    let shown = [&["…", "0", "…", "late"], &last[..], &["mine"]].concat();
+    assert_eq!(alice.stands().await, stand(&shown, 10, None));
+
+    let alice = community.log_in_again(alice).await;
+    bob.says("10").await;
+    alice.sync().await;
+    alice.fills(&alice.gap_after("mine").await).await;
+    let shown = [&["0", "late", "mine"], &last[..], &["10"]].concat();
+    assert_eq!(alice.stands().await, stand(&shown, 11, Some(Start::Beginning)));
+}
+
 /// The first sync of a login begins with one that came late, where something is
 /// missing already. More can be missing there by now.
 #[tokio::test]

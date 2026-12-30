@@ -305,7 +305,7 @@ impl Phone {
 
     /// What an old backup has of `event`, which is of `sender`: that it says
     /// `body`, and stands behind everything that is here.
-    fn from_old_backup(&self, event: &EventId, sender: &Self, body: &str) -> MessageRecord {
+    fn in_old_backup(&self, event: &EventId, sender: &Self, body: &str) -> MessageRecord {
         let mut record = MessageRecord {
             conversation: self.conversation(),
             id: MessageId::of_event(event),
@@ -660,7 +660,7 @@ async fn says_what_the_server_has(unplaced: bool) {
     let (one, two, three) = (bob.says("one").await, bob.says("two").await, bob.says("three").await);
     let alice = community.phone("alice").await;
     let record = |event: &EventId, body| {
-        let mut record = alice.from_old_backup(event, &bob, body);
+        let mut record = alice.in_old_backup(event, &bob, body);
         let marks = Marks {
             unplaced,
             ..Marks::default()

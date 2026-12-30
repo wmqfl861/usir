@@ -779,7 +779,7 @@ async fn what_is_not_from_the_server_does_not_say_what_the_phone_had() {
                 alice.hear(&items).await;
             }
             _ => {
-                let old = alice.from_old_backup(&EventId::new("$old"), &bob, "old");
+                let old = alice.in_old_backup(&EventId::new("$old"), &bob, "old");
                 alice.restores([old]).await;
                 bob.says("0").await;
                 alice.sync().await;
@@ -811,7 +811,7 @@ async fn something_can_be_missing_before_what_an_old_backup_has() {
     }
     let three = bob.says("three").await;
     let alice = community.phone("alice").await;
-    alice.restores([alice.from_old_backup(&three, &bob, "forged")]).await;
+    alice.restores([alice.in_old_backup(&three, &bob, "forged")]).await;
     alice.matrix.sync_once(Duration::ZERO).await.unwrap();
     bob.says("four").await;
     let mut latest = community.server.everything_in(&community.room, &alice.matrix).unwrap();
