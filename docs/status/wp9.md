@@ -238,7 +238,6 @@ App 的页面要用的手机功能，接口是 `app/lib/shell/system_services.da
 ## 没有解决的问题
 
 - 要在真机上才能核对的，等有了测试用的手机一起走查：Android 上那把密钥确实在安全硬件里（看测量 App 的结果）；各厂商手机的换机工具不带走 App 的数据；用电脑备份一次 iPhone，备份里没有 App 的数据；iPhone 卸载再装，原来的密钥不在了；Android 7 的手机连得上用 Let's Encrypt 证书的服务器。
-- Android 的编译工具 AGP 10 [去掉了 `applicationVariants`](https://developer.android.com/build/releases/gradle-plugin-roadmap)，什么时候出来还没有定。cargokit 的 Gradle 插件用着它，升级之前要改用 `androidComponents`，再去掉 `app/android/gradle.properties` 里 `android.newDsl` 和 `android.builtInKotlin` 两行。
 
 ## 正在等什么
 

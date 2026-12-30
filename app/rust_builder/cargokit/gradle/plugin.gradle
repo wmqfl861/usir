@@ -51,22 +51,21 @@ abstract class CargoKitBuildTask extends DefaultTask {
     @Input
     List<String> targetPlatforms
 
+    // U社: these came from `project` while the task ran, which version 10 of
+    // Gradle does not allow any more.
+    @Input
+    String manifestDir
+
+    @Input
+    String rootProjectDir
+
+    @Input
+    String features
+
     @TaskAction
     def build() {
-        if (project.cargokit.manifestDir == null) {
-            throw new GradleException("Property 'manifestDir' must be set on cargokit extension");
-        }
-
-        if (project.cargokit.libname == null) {
-            throw new GradleException("Property 'libname' must be set on cargokit extension");
-        }
-
         def executableName = Os.isFamily(Os.FAMILY_WINDOWS) ? "run_build_tool.cmd" : "run_build_tool.sh"
         def path = Paths.get(new File(pluginFile).parent, "..", executableName);
-
-        def manifestDir = Paths.get(project.buildscript.sourceFile.parent, project.cargokit.manifestDir)
-
-        def rootProjectDir = project.rootProject.projectDir
 
         if (!Os.isFamily(Os.FAMILY_WINDOWS)) {
             execOperations.exec {
@@ -89,7 +88,7 @@ abstract class CargoKitBuildTask extends DefaultTask {
             environment "CARGOKIT_MIN_SDK_VERSION", minSdkVersion
             environment "CARGOKIT_TARGET_PLATFORMS", targetPlatforms.join(",")
             environment "CARGOKIT_JAVA_HOME", System.properties['java.home']
-            environment "CARGOKIT_CARGO_FEATURES", project.cargokit.features // U社
+            environment "CARGOKIT_CARGO_FEATURES", features // U社
         }
     }
 }
@@ -152,6 +151,14 @@ class CargoKitPlugin implements Plugin<Project> {
             // build nothing (an IDE sync, `dependencies`) still work.
             def unsupported = platforms.findAll { !(it in ["android-arm64", "android-x64"]) }
 
+            if (project.cargokit.manifestDir == null) {
+                throw new GradleException("Property 'manifestDir' must be set on cargokit extension");
+            }
+
+            if (project.cargokit.libname == null) {
+                throw new GradleException("Property 'libname' must be set on cargokit extension");
+            }
+
             if (app.android.ndkVersion == null) {
                 throw new GradleException("Please set 'android.ndkVersion' in 'app/build.gradle'.")
             }
@@ -166,6 +173,9 @@ class CargoKitPlugin implements Plugin<Project> {
                 compileSdkVersion = app.android.compileSdk
                 targetPlatforms = platforms
                 pluginFile = CargoKitPlugin.file
+                manifestDir = project.file(project.cargokit.manifestDir).path
+                rootProjectDir = project.rootProject.projectDir.path
+                features = project.cargokit.features
                 // Cargo knows what has changed, Gradle does not.
                 outputs.upToDateWhen { false }
                 if (!unsupported.isEmpty()) {
