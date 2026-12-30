@@ -20,10 +20,10 @@ use tokio::sync::{oneshot, watch};
 use usir_types::archive::{FileReader, FileRecord, FileRole, Mutation};
 use usir_types::clock::{Elapsed, timeout};
 use usir_types::content::{is_shown_image, role_of};
-use usir_types::error::codes::{CANCELLED, M_CANNOT_OVERWRITE_MEDIA, M_NOT_YET_UPLOADED, TIMEOUT};
+use usir_types::error::codes::{CANCELLED, M_CANNOT_OVERWRITE_MEDIA, M_NOT_YET_UPLOADED, NETWORK, TIMEOUT};
 use usir_types::error_codes::USIR_MEDIA_ADDRESS_INVALID;
 use usir_types::media::{MediaDeclaration, MediaStream, MediaUri, MediaUse};
-use usir_types::{Clock, ConversationId, ErrorKind, FileId, MessageId, Result, Timestamp, UsirError};
+use usir_types::{Clock, Connectivity, ConversationId, ErrorKind, FileId, MessageId, Result, Timestamp, UsirError};
 
 use crate::cipher::{Encryption, Key};
 use crate::claims::{Claim, release};
@@ -40,8 +40,11 @@ pub(crate) const MODULE: &str = "media";
 const PIECE: usize = 64 << 10;
 
 /// How long the server has for its answer once the network has taken the end
-/// of a file: some of it may still be on its way through a slow one.
-pub(crate) const LAST_BYTES: Duration = Duration::from_secs(180);
+/// of a file, all of which may still be on its way: this, and what a slow
+/// network needs for so many bytes in a second, up to the longest.
+const LAST_BYTES: Duration = Duration::from_secs(20);
+const BYTES_PER_SECOND: u64 = 12 << 10;
+const LONGEST_LAST_BYTES: Duration = Duration::from_secs(180);
 
 /// Where on the server a file is, or is to go. Notes of the archive have this.
 #[derive(Clone, Serialize, Deserialize)]
@@ -455,9 +458,11 @@ impl Media {
         let media_type = trip.load.media_type().unwrap_or(ANYTHING);
         let upload = parts.matrix.upload_media(&at.uri, media_type, size, bytes);
         let stalls = pin!(stalls(&*parts.clock, progress.subscribe(), size));
-        match select(upload, stalls).await {
+        let changes = pin!(changes(&*parts.connectivity));
+        match select(upload, select(stalls, changes)).await {
             Either::Left((taken, _)) => taken?,
-            Either::Right((elapsed, _)) => return Err(elapsed.into()),
+            Either::Right((Either::Left((elapsed, _)), _)) => return Err(elapsed.into()),
+            Either::Right((Either::Right((error, _)), _)) => return Err(error),
         }
         let early = |_| UsirError::internal("the server took a file before it had all of it");
         sha256.await.map_err(early)
@@ -506,12 +511,29 @@ fn pieces(
     (try_unfold((0, Some(begin)), next).boxed(), sha256)
 }
 
+/// Ends when the phone has another network than it had at first, or none. What
+/// is on its way over the last one may never get there, and nothing says so.
+async fn changes(connectivity: &dyn Connectivity) -> UsirError {
+    let mut later = connectivity.subscribe().skip(1);
+    if later.next().await.is_none() {
+        pending::<()>().await;
+    }
+    UsirError::new(ErrorKind::Network, NETWORK, "the phone has another network")
+}
+
+/// How long after the network has taken the end of a file of so many bytes the
+/// server has to have answered.
+pub(crate) fn last_bytes_within(size: u64) -> Duration {
+    let all = LAST_BYTES.saturating_add(Duration::from_secs(size / BYTES_PER_SECOND));
+    all.min(LONGEST_LAST_BYTES)
+}
+
 /// Ends when a file of so many bytes does not go on any more.
 async fn stalls(clock: &dyn Clock, mut progress: watch::Receiver<Progress>, size: u64) -> Elapsed {
     loop {
         let within = match progress.borrow_and_update().done < size {
             true => NO_MORE_BYTES,
-            false => LAST_BYTES,
+            false => last_bytes_within(size),
         };
         match timeout(clock, within, progress.changed()).await {
             Ok(Ok(())) => {}
