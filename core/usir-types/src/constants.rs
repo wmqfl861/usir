@@ -33,9 +33,9 @@ pub const APP_ID: &str = "org.usir.app";
 /// Where homeservers send the push signals for the app: the project's push gateway, for self-hosted servers too (ADR 0012). A placeholder.
 pub const PUSH_GATEWAY_URL: &str = "https://push.usir.example/_matrix/push/v1/notify";
 
-/// VAPID public key of the push gateway, to which the web push addresses of Android phones are bound; install.sh prints it. A placeholder.
+/// VAPID public key of the push gateway, to which the web push addresses of Android phones are bound; install.sh prints it.
 pub const PUSH_VAPID_PUBLIC_KEY: &str =
-    "BPLACEHOLDER-not-the-key-of-the-gateway-0000agjfZwMV8bAhFtzAIZyhwqtcdUkwcmN1rN4LUKTgrSY";
+    "BB9XR-jzLXD2sknvX3QIn1FihkFcMrm6w9WYXEHRYrp32h3Z2uAFwcSJEYrQFs1RRyJg_nLuO3UyOhmJG3bd_F4";
 
 /// Hosts of the web push services that the push gateway sends to; it drops what is for any other (install.sh --push-endpoints).
 pub const PUSH_SERVICES: &[&str] = &[
@@ -45,14 +45,23 @@ pub const PUSH_SERVICES: &[&str] = &[
     "up.conversations.im",
 ];
 
-/// Ed25519 public key that the project signs the list of Android versions on the website with (contracts/formats/android-release.md). A placeholder.
-pub const ANDROID_RELEASE_KEY: &str = "TESTV08_p9Hl7CzS1-XAI10ZVftzYG5_IKKSIMk8dlw";
+/// Ed25519 public key that the project signs the list of Android versions on the website with (contracts/formats/android-release.md).
+pub const ANDROID_RELEASE_KEY: &str = "WGyyBSfHJPZ82OUMV18KUqahXfChAe0NEH-HBNzRWX0";
 
-/// Client ID of the project's web client at Google. The app logs in with it on Google's page in the browser, on every server, which has to take the tokens made out to it (install.sh --google-client-ids). A placeholder.
-pub const GOOGLE_WEB_CLIENT_ID: &str = "dev-web.apps.googleusercontent.com";
+/// SHA-256 of the certificates that the Android packages are signed with.
+pub const ANDROID_CERT_SHA256: &[&str] = &[
+    "DB:5D:0B:0A:38:82:98:7E:92:25:CE:A1:F2:2E:D6:68:E6:8F:19:9F:80:D9:F0:05:9D:89:57:00:C7:C8:C0:F2",
+    "3A:45:C1:32:58:93:32:59:0E:C7:CB:F3:24:4C:0D:E4:B9:A0:2C:16:E8:05:2B:C7:DC:9D:9E:2D:E4:DA:35:D7",
+];
 
-/// Services ID of the project at Apple, for Apple's page in the browser as google_web_client_id is for Google's (install.sh --apple-client-ids). A placeholder.
-pub const APPLE_SERVICES_ID: &str = "org.usir.dev.web";
+/// Team ID of the project's developer account at Apple.
+pub const APPLE_TEAM_ID: &str = "A1B2C3D4E5";
+
+/// Client ID of the project's web client at Google. The app logs in with it on Google's page in the browser, on every server, which has to take the tokens made out to it (install.sh --google-client-ids).
+pub const GOOGLE_WEB_CLIENT_ID: &str = "123456789012-rehearsal.apps.googleusercontent.com";
+
+/// Services ID of the project at Apple, for Apple's page in the browser as google_web_client_id is for Google's (install.sh --apple-client-ids).
+pub const APPLE_SERVICES_ID: &str = "example.official.app.web";
 
 /// Parent domain of development homeservers, under the reserved .test TLD; usir_synapse_dev refuses to load on any other server name.
 pub const DEV_DOMAIN: &str = "usir.test";
