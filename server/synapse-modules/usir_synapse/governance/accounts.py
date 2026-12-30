@@ -32,7 +32,8 @@ again, and nothing of it is missed then.
 
 The owner asks with ``GET /_usir/client/v1/account/standing`` (client-governance.yaml):
 since when, until when they can appeal, and what they were told. The note is for the
-operators alone.
+operators alone. The app asks every few minutes, so the answer also says when an operator
+last decided about a report of theirs (``reports``).
 """
 
 from __future__ import annotations
@@ -41,7 +42,7 @@ import base64
 import binascii
 import logging
 import re
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, Protocol
 
@@ -442,10 +443,14 @@ class Accounts:
 class AccountsAdmin:
     """The routes: ``GET /accounts``, ``GET /accounts/{user_id}``, ``PUT`` and ``DELETE
     /accounts/{user_id}/suspension``, ``POST /accounts/{user_id}/deactivation``, and for the
-    owner of an account ``GET /_usir/client/v1/account/standing``."""
+    owner of an account ``GET /_usir/client/v1/account/standing``. ``decided_for`` says when
+    an operator last decided about a report that an account made."""
 
-    def __init__(self, accounts: Accounts) -> None:
+    def __init__(
+        self, accounts: Accounts, decided_for: Callable[[str], Awaitable[int | None]]
+    ) -> None:
         self._accounts = accounts
+        self._decided_for = decided_for
 
     def register(self, router: Router) -> None:
         for method, path, handler in (
@@ -468,7 +473,11 @@ class AccountsAdmin:
     async def standing(self, call: Call) -> tuple[int, dict[str, Any]]:
         if call.user_id is None:  # the router checked the token: Access.USER
             raise SynapseError(401, "not logged in", Codes.MISSING_TOKEN)
-        return 200, {"v": 1, **await self._accounts.standing(call.user_id)}
+        answer: dict[str, Any] = {"v": 1, **await self._accounts.standing(call.user_id)}
+        decided_ts = await self._decided_for(call.user_id)
+        if decided_ts is not None:
+            answer["report_decided_ts"] = decided_ts
+        return 200, answer
 
     async def list(self, call: Call) -> tuple[int, dict[str, Any]]:
         state = call.query("state")

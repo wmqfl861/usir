@@ -4,7 +4,7 @@
 //! being closed, and of its messages that the operator deleted.
 
 use usir_types::server_api::standing::MAX_OPERATOR_MESSAGE;
-use usir_types::server_api::{Closing, Deletion, Suspension};
+use usir_types::server_api::{Closing, Deletion, Standing, Suspension};
 use usir_types::{EventId, ReportReason, RoomId};
 
 use super::*;
@@ -12,14 +12,19 @@ use super::*;
 const SINCE: i64 = 1_766_000_000_000;
 const UNTIL: i64 = 1_768_592_000_000;
 
-/// What the app has of `standing` in the answer of a server.
-async fn read(standing: Value) -> Result<Option<Suspension>> {
+/// What the app has of `standing`, the answer of a server.
+async fn read_all(standing: Value) -> Result<Standing> {
     let server = TestServer::always(reply(200, standing)).await;
-    let suspension = server.api(Some("s3cret")).suspension().await;
+    let standing = server.api(Some("s3cret")).standing().await;
     assert_eq!(server.lines(), ["GET /_usir/client/v1/account/standing"]);
     let received = server.received();
     assert_eq!(received[0].authorization.as_deref(), Some("Bearer s3cret"));
-    suspension
+    standing
+}
+
+/// What it has of the suspension in there.
+async fn read(standing: Value) -> Result<Option<Suspension>> {
+    read_all(standing).await.map(|standing| standing.suspension)
 }
 
 /// What the app has of the text of an operator.
@@ -73,6 +78,36 @@ async fn the_server_says_whether_the_account_is_suspended() {
     assert_eq!(read(json!({ "v": 1, "suspension": null })).await, Ok(None));
 }
 
+#[tokio::test]
+async fn the_server_says_when_it_last_decided_about_a_report() {
+    let decided = |at: i64| Standing {
+        suspension: None,
+        report_decided: Some(Timestamp::from_millis(at)),
+    };
+    assert_eq!(
+        read_all(json!({ "v": 1, "report_decided_ts": SINCE })).await,
+        Ok(decided(SINCE))
+    );
+    // Whether the account is suspended has nothing to do with that.
+    let suspended = json!({ "since_ts": SINCE, "appeal_until_ts": UNTIL });
+    let both = json!({ "v": 1, "suspension": suspended, "report_decided_ts": UNTIL });
+    let both = read_all(both).await.unwrap();
+    assert!(both.suspension.is_some());
+    assert_eq!(both.report_decided, decided(UNTIL).report_decided);
+
+    for nothing in [json!({ "v": 1 }), json!({ "v": 1, "report_decided_ts": null })] {
+        assert_eq!(read_all(nothing).await, Ok(Standing::default()));
+    }
+    let never = read_all(json!({ "v": 1, "report_decided_ts": i64::MAX }))
+        .await
+        .unwrap();
+    assert_eq!(never.report_decided, Some(Timestamp::LAST_DATE));
+    assert_eq!(
+        failure(read_all(json!({ "v": 1, "report_decided_ts": "today" })).await),
+        unwell()
+    );
+}
+
 /// The page shows the operator's words as they are, and the times as dates.
 #[tokio::test]
 async fn nothing_of_it_can_do_harm_on_the_page() {
@@ -113,9 +148,9 @@ async fn an_answer_that_cannot_be_read_says_nothing() {
 async fn a_server_that_does_not_tell_knows_of_no_suspension() {
     let answered = async |reply: Reply| {
         let server = TestServer::always(reply).await;
-        server.api(Some("s3cret")).suspension().await
+        server.api(Some("s3cret")).standing().await
     };
-    assert_eq!(answered(refusal(404, "M_UNRECOGNIZED")).await, Ok(None));
+    assert_eq!(answered(refusal(404, "M_UNRECOGNIZED")).await, Ok(Standing::default()));
 
     // Anything else is no answer: a page of somebody in between, a server
     // that is not well, a login that is over.
@@ -128,7 +163,7 @@ async fn a_server_that_does_not_tell_knows_of_no_suspension() {
     assert_eq!(failure(answered(refusal(401, "M_UNKNOWN_TOKEN")).await), over);
 
     let server = TestServer::always(reply(200, json!({ "v": 1 }))).await;
-    let nobody = server.api(None).suspension().await;
+    let nobody = server.api(None).standing().await;
     assert_eq!(nobody, Err(UsirError::no_session()));
     assert_eq!(server.received().len(), 0);
 }

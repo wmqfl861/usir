@@ -19,6 +19,7 @@ mod backups;
 mod channels;
 mod communities;
 mod contacts;
+mod decisions;
 mod devices;
 mod importing;
 mod key_backup;

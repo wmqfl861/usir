@@ -300,7 +300,7 @@ abstract class MessagesLocalizations {
   /// Below messagesNoNotices.
   ///
   /// In zh, this message translates to:
-  /// **'私聊请求、入群申请、举报、身份变化和运营者的公告会出现在这里。'**
+  /// **'私聊请求、入群申请、举报、举报的结果和身份变化会出现在这里。'**
   String get messagesNoNoticesHint;
 
   /// Kind of notice: somebody asks for a private chat.
@@ -333,11 +333,11 @@ abstract class MessagesLocalizations {
   /// **'对方的身份对不上'**
   String get messagesNoticeIdentity;
 
-  /// Kind of notice: the operator of the user's server announced something.
+  /// Kind of notice: the operator of the user's server has decided about something that the user reported to them, maybe that nothing was wrong. It opens the page of reportsOperators, which has the outcome
   ///
   /// In zh, this message translates to:
-  /// **'服务器公告'**
-  String get messagesNoticeAnnouncement;
+  /// **'运营者处理了你的举报'**
+  String get messagesNoticeReportDecided;
 
   /// A notice on one line: what kind it is, then the person or community it is about. Also a person and the note of their request for a private chat.
   ///

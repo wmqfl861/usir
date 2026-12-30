@@ -24,6 +24,7 @@
 //! | [`Settings::notification_content`] | `privacy.notification_content` | `name_only` or `sender_and_text` |
 //! | `AuthApi::login_identity` | `device.login_identity` | |
 //! | `Announcement::unread` | `device.read_announcements` | the ones that the user has seen: the time of each by its ID |
+//! | `NoticeKind::ReportDecided` | `device.read_report_decision` | the time of the latest decision that the user has seen |
 //! | [`Settings::language`] | not in the archive | |
 //! | [`Settings::app_lock`] | not in the archive | |
 //!
@@ -270,8 +271,7 @@ impl SettingsApi {
     /// The account's server: what this phone last heard of it first, then
     /// every change; `None` without an account, or before it has heard
     /// anything. The core library asks the server when the app comes to the
-    /// foreground, at most every few minutes. An announcement that the user
-    /// has not seen is also a notice (`NoticeKind::OperatorAnnouncement`).
+    /// foreground, at most every few minutes.
     pub fn server(&self, sink: StreamSink<Option<ServerInfo>>) -> Result<(), UsirError> {
         let says = self.core.online.server_info().map(|info| info.map(Into::into));
         self.core.forward(says, sink);

@@ -5,7 +5,7 @@
 openapi: 3.1.0
 info:
   title: U社 client API - reports, directory, suspension, closing, deletion and own data
-  version: 0.13.1
+  version: 0.14.0
   license:
     name: AGPL-3.0-only
     identifier: AGPL-3.0-only
@@ -146,8 +146,9 @@ paths:
         governance.report_retention_days after it was resolved (a tunable, 90 by default),
         when who reported is deleted (decryptReportEvidence in admin-governance.yaml). A
         suspended account may ask too. Nothing is pushed: the app asks when it shows the
-        reports. A server that does not have this operation answers 405 M_UNRECOGNIZED; the
-        app then says that the operator can be asked, with the number that submitReport gave.
+        reports, and getAccountStanding tells it that there is something new. A server that
+        does not have this operation answers 405 M_UNRECOGNIZED; the app then says that the
+        operator can be asked, with the number that submitReport gave.
       parameters:
         - $ref: 'common.yaml#/components/parameters/Cursor'
       responses:
@@ -374,12 +375,18 @@ paths:
   /_usir/client/v1/account/standing:
     get:
       operationId: getAccountStanding
-      summary: Whether the operator has suspended this account, and what they say about it
+      summary: >
+        Whether the operator has suspended this account, what they say about it, and whether
+        they have decided about its reports
       description: >
         What a suspended account can still do is written at suspendAccount of
         admin-governance.yaml; everything else is refused with 403 M_USER_SUSPENDED, which
         says neither why nor until when. This operation does, and a suspended account may
         ask. The answer never says who reported the account.
+
+        It also says when the operator last decided about a report that this account made
+        (report_decided_ts), so that whoever reported something hears of it without looking
+        for it. What was decided is in listOwnReports.
 
         Nothing is pushed: the app asks now and then while it is in contact with the
         server, and at once when something was refused with M_USER_SUSPENDED. While the
@@ -448,6 +455,13 @@ components:
         suspension:
           description: Absent while the account is in good standing.
           $ref: '#/components/schemas/Suspension'
+        report_decided_ts:
+          description: >
+            The latest resolution of the reports in listOwnReports. Absent while the
+            operator has decided about none of them. The app tells the user when it is later
+            than the ones that they have seen; a report that the operator opened again and
+            decided about anew counts anew.
+          $ref: 'common.yaml#/components/schemas/TsMs'
     Suspension:
       type: object
       required: [since_ts, appeal_until_ts]
