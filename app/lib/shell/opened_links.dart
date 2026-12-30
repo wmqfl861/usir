@@ -22,10 +22,9 @@ class OpenedLinks extends StatefulWidget {
   final Widget child;
 
   /// The answers of the login service that the user is logging in to in the
-  /// browser. An error is a [UsirError]: the service sent the user back
-  /// without letting them in. What comes while nobody listens is lost; the
-  /// core library knows which answers belong to a login that is under way.
-  static Stream<LinkTarget_LoginCallback> loginAnswersOf(BuildContext context) {
+  /// browser. The core library knows which ones belong to a login that is
+  /// under way.
+  static LoginAnswers loginAnswersOf(BuildContext context) {
     final scope = context.dependOnInheritedWidgetOfExactType<_LinksScope>();
     assert(scope != null, 'no OpenedLinks above this widget');
     return scope!.loginAnswers;
@@ -44,7 +43,7 @@ class OpenedLinks extends StatefulWidget {
 }
 
 class _OpenedLinksState extends State<OpenedLinks> {
-  final _loginAnswers = StreamController<LinkTarget_LoginCallback>.broadcast();
+  final _loginAnswers = LoginAnswers._();
   final _waiting = ValueNotifier<String?>(null);
   SystemServices? _system;
   StreamSubscription<String>? _links;
@@ -62,7 +61,7 @@ class _OpenedLinksState extends State<OpenedLinks> {
   @override
   void dispose() {
     _links?.cancel();
-    _loginAnswers.close();
+    _loginAnswers._heard.close();
     _waiting.dispose();
     super.dispose();
   }
@@ -77,7 +76,7 @@ class _OpenedLinksState extends State<OpenedLinks> {
       if (!mounted) return;
       switch (target) {
         case LinkTarget_LoginCallback():
-          _loginAnswers.add(target);
+          _loginAnswers._add(target);
         // Nobody logs in with it (any more).
         case LinkTarget_NotHere(kind: LinkKind.loginCallback):
           break;
@@ -87,7 +86,7 @@ class _OpenedLinksState extends State<OpenedLinks> {
     } on UsirError catch (error) {
       if (!mounted) return;
       if (error.code == LoginErrorCodes.serviceFailed) {
-        _loginAnswers.addError(error);
+        _loginAnswers._addError(error);
       } else {
         // Whoever follows it says what is wrong.
         _waiting.value = link;
@@ -97,10 +96,38 @@ class _OpenedLinksState extends State<OpenedLinks> {
 
   @override
   Widget build(BuildContext context) => _LinksScope(
-    loginAnswers: _loginAnswers.stream,
+    loginAnswers: _loginAnswers,
     waiting: _waiting,
     child: widget.child,
   );
+}
+
+/// What the login services answer ([OpenedLinks.loginAnswersOf]). An error is
+/// a [UsirError]: the service sent the user back without letting them in.
+class LoginAnswers {
+  LoginAnswers._();
+
+  final _heard = StreamController<LinkTarget_LoginCallback>.broadcast();
+  Future<LinkTarget_LoginCallback>? _missed;
+
+  /// Those that come from now on.
+  Stream<LinkTarget_LoginCallback> get stream => _heard.stream;
+
+  /// The last one that came while no page listened, if there is one, and only
+  /// once. It may be what has started the app, for the page that goes on with
+  /// a login from before that. For any other page it is an old one.
+  Future<LinkTarget_LoginCallback>? takeMissed() {
+    final missed = _missed;
+    _missed = null;
+    return missed;
+  }
+
+  void _add(LinkTarget_LoginCallback answer) =>
+      _heard.hasListener ? _heard.add(answer) : _missed = Future.value(answer);
+
+  void _addError(UsirError error) => _heard.hasListener
+      ? _heard.addError(error)
+      : _missed = (Future.error(error)..ignore());
 }
 
 class _LinksScope extends InheritedWidget {
@@ -110,7 +137,7 @@ class _LinksScope extends InheritedWidget {
     required super.child,
   });
 
-  final Stream<LinkTarget_LoginCallback> loginAnswers;
+  final LoginAnswers loginAnswers;
   final ValueNotifier<String?> waiting;
 
   @override

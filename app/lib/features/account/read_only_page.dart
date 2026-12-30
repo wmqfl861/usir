@@ -22,9 +22,9 @@ import '../keys/key_texts.dart';
 import '../reports/report_texts.dart';
 import '../security/l10n/security_localizations.dart';
 import '../security/remove_account_page.dart';
-import 'code_page.dart';
 import 'human_check.dart';
 import 'l10n/account_localizations.dart';
+import 'log_in_code_page.dart';
 import 'login_draft.dart';
 import 'login_texts.dart';
 import 'service_page.dart';
@@ -99,13 +99,11 @@ class _ReadOnlyPageState extends State<ReadOnlyPage> {
       LoginIdentity_Email(:final address) => _sendCode(
         server,
         LoginMethod.email,
-        address,
         CodeAddress.email(address: address),
       ),
       LoginIdentity_Phone(:final number) => _sendCode(
         server,
         LoginMethod.phone,
-        number,
         CodeAddress.phone(number: number),
       ),
       LoginIdentity_Google() => _open(
@@ -127,7 +125,6 @@ class _ReadOnlyPageState extends State<ReadOnlyPage> {
   Future<void> _sendCode(
     String server,
     LoginMethod method,
-    String address,
     CodeAddress to,
   ) async {
     final auth = _core!.auth();
@@ -136,25 +133,14 @@ class _ReadOnlyPageState extends State<ReadOnlyPage> {
         () => _humanCheck = HumanCheck(_core!, server: server, method: method),
       );
     }
-    Future<CodeSent> send() =>
-        auth.sendLoginCode(server: server, to: to, inviteCode: null);
     late CodeSent sent;
-    if (!await _logIn.run(() async => sent = await send()) || !mounted) return;
-    final texts = AccountLocalizations.of(context);
+    final went = await _logIn.run(
+      () async => sent = await auth.sendLoginCode(server: server, to: to),
+    );
+    if (!went || !mounted) return;
     await openPage<void>(
       context,
-      CodePage(
-        method: method,
-        address: address,
-        sent: sent,
-        send: send,
-        action: texts.accountLogIn,
-        submit: (code, loginGuard) =>
-            auth.logInWithCode(code: code, loginGuard: loginGuard),
-        describe: (context, error) =>
-            logInAgainErrorText(context, error, method),
-        guardForgotten: texts.accountGuardForgotText(server),
-      ),
+      LogInCodePage.again(server: server, to: to, sent: sent),
     );
   }
 

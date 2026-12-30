@@ -87,13 +87,16 @@ void main() {
     await logOutAndDelete(tester);
   });
 
-  testWidgets('signs up on a self-hosted server', (tester) async {
+  _onPhones('signs up on a self-hosted server, with the app closed in '
+      'between', (tester) async {
+    final core = MockUsirApp();
     await emailSignUp(
       tester,
-      MockUsirApp(),
+      core,
       server: 'usir.test',
       address: 'me@example.org',
       code: () async => MockCodeCheck.code,
+      reopen: () async => core,
     );
     await tapWhenFound(tester, find.byKey(const Key('tab.me')));
     await pumpUntilFound(tester, find.text('账号在 usir.test'));
@@ -175,11 +178,15 @@ void main() {
     await makeRoom(tester, communities: [reading, family]);
   });
 
-  _onPhones('signs up with a Google account, starts over and deletes it', (
-    tester,
-  ) async {
+  _onPhones('signs up with a Google account, with the app closed in between, '
+      'starts over and deletes it', (tester) async {
     final core = MockUsirApp();
-    await googleSignUp(tester, core, browser: mockBrowser(core));
+    await googleSignUp(
+      tester,
+      core,
+      browser: mockBrowser(core),
+      reopen: () async => core,
+    );
     final password = await startOver(tester);
     final other = secondPhone(core);
     final phones = TwoPhones(

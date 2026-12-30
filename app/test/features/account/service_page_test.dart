@@ -5,15 +5,20 @@ library;
 
 import 'dart:async';
 
+import 'package:clock/clock.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:usir_app/core_api/generated/api/app.dart';
 import 'package:usir_app/core_api/generated/api/auth.dart';
+import 'package:usir_app/core_api/mock/mock_security.dart';
 import 'package:usir_app/core_api/mock/mock_server.dart';
 import 'package:usir_app/core_api/mock/mock_usir_app.dart';
+import 'package:usir_app/core_api/session.dart';
 import 'package:usir_app/features/account/new_account_page.dart';
 import 'package:usir_app/features/account/service_page.dart';
 import 'package:usir_app/features/account/welcome_page.dart';
 import 'package:usir_app/features/moving/bring_over_page.dart';
+import 'package:usir_app/shell/home_tabs.dart';
 import 'package:usir_app/shell/system_services.dart';
 
 import '../../support/fake_system.dart';
@@ -276,6 +281,113 @@ void main() {
       await _comeBack(tester, _refusal);
       expect(find.byType(WelcomePage), findsOneWidget);
       expect(core.session.value.phase, SessionPhase.signedOut);
+    });
+  });
+
+  group('when the app is closed while the user is there', () {
+    /// The user is at the service. The system ends the app, and [link] starts
+    /// it once more, or else they do.
+    Future<void> startAgain(
+      WidgetTester tester,
+      MockUsirApp core, {
+      String? link,
+    }) async {
+      final system = systemOf(tester);
+      expect(key('service.openAgain'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+      if (link != null) system.openLink(link);
+      await startApp(tester, core, system: system);
+    }
+
+    /// The same from the first page on.
+    Future<void> comeBack(
+      WidgetTester tester,
+      MockUsirApp core, {
+      String? link,
+    }) async {
+      await startApp(tester, core);
+      await withClock(Clock.fixed(pictureTime), () => _openBrowser(tester));
+      await startAgain(tester, core, link: link);
+    }
+
+    testWidgets('the answer starts it', (tester) async {
+      final core = _phone();
+      await comeBack(tester, core, link: _answer);
+      expect(find.text(address), findsOneWidget);
+      expect(find.text(official), findsOneWidget);
+      expect(core.session.value.phase, SessionPhase.signedOut);
+      await tapOn(tester, key('service.logIn'));
+      expect(find.byType(NewAccountPage), findsOneWidget);
+    });
+
+    testWidgets('it still waits for the answer', (tester) async {
+      await comeBack(tester, _phone());
+      expect(find.textContaining('请在打开的网页上登录 Google'), findsOneWidget);
+      await tapOn(tester, key('service.openAgain'));
+      final [first, second] = systemOf(tester).loginPages;
+      expect(second, first);
+      await _comeBack(tester);
+      await tapOn(tester, key('service.logIn'));
+      expect(find.byType(NewAccountPage), findsOneWidget);
+    });
+
+    testWidgets('a refusal starts it', (tester) async {
+      await comeBack(tester, _phone(), link: _refusal);
+      expect(find.textContaining('Google 没有让你登录'), findsOneWidget);
+      await tapOn(tester, key('service.go'));
+      expect(systemOf(tester).loginPages, hasLength(2));
+      await _comeBack(tester);
+      expect(find.text(address), findsOneWidget);
+    });
+
+    testWidgets('the server asks for an invite code when it needs one', (
+      tester,
+    ) async {
+      final core = _phone();
+      core.phone.servers[official]!.inviteCodes = {'U7K2'};
+      await comeBack(tester, core, link: _answer);
+      expect(key('login.inviteCode'), findsNothing);
+      await tapOn(tester, key('service.logIn'));
+      expect(find.textContaining('注册新账号要邀请码'), findsOneWidget);
+      // The same answer will do.
+      await typeInto(tester, key('login.inviteCode'), 'U7K2');
+      await tapOn(tester, key('service.logIn'));
+      expect(find.byType(NewAccountPage), findsOneWidget);
+    });
+
+    testWidgets('another way is as near as ever', (tester) async {
+      await comeBack(tester, _phone());
+      await tapOn(tester, key('service.otherWay'));
+      expect(find.byType(ServicePage), findsNothing);
+      expect(find.byType(WelcomePage), findsOneWidget);
+      // What comes now is for a login that the user has left.
+      await _comeBack(tester);
+      await tapOn(tester, key('welcome.google'));
+      expect(find.text(address), findsNothing);
+      expect(key('service.go'), findsOneWidget);
+    });
+
+    testWidgets('an account logs in again there, too', (tester) async {
+      final phone = MockPhone.regular(
+        loginIdentity: const LoginIdentity.google(email: address),
+      )..endSession(SessionReason.deviceGone);
+      final core = MockUsirApp(
+        phone: phone,
+        links: {_answer: const LinkTarget.loginCallback(email: address)},
+      );
+      await startApp(tester, core);
+      systemOf(tester).components.clear();
+      await tapOn(tester, key('banner.readOnly'));
+      await tapOn(tester, key('readOnly.logIn'));
+      await withClock(
+        Clock.fixed(pictureTime),
+        () => tapOn(tester, key('service.go')),
+      );
+      await startAgain(tester, core, link: _answer);
+      expect(key('login.inviteCode'), findsNothing);
+      await tapOn(tester, key('service.logIn'));
+      expect(phone.session.value.isLoggedIn, isTrue);
+      expect(find.byType(HomeTabs), findsOneWidget);
     });
   });
 
