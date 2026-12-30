@@ -36,6 +36,7 @@ import {
   reasonLabel,
   STATUS_LABELS,
 } from "./strings.ts";
+import { ToldForm, ToldNote, type Written } from "./told.tsx";
 import { Failure, NoteForm, ReasonFilter, useFailure as useNotice } from "./ui.tsx";
 
 const MAX_ITEM = 255;
@@ -124,17 +125,6 @@ function actionsFor(status: ListingStatus): Action[] {
     default:
       return ["remove", "note"];
   }
-}
-
-/** The request's `listed`: false keeps a removed entry removed, true leaves others as they are. */
-function listedFor(action: Action, status: ListingStatus): boolean {
-  if (action === "remove") {
-    return false;
-  }
-  if (action === "note") {
-    return status !== "removed";
-  }
-  return true;
 }
 
 function listingPath(entry: { server_name: string; space_id: string }): string {
@@ -336,11 +326,12 @@ function Entry({
   onGo,
 }: Omit<EntryListProps, "items" | "none"> & { entry: ListingEntry }) {
   const [acting, setActing] = useState<Action | null>(null);
+  const labelOf = (action: Action) =>
+    action === "note" && entry.status === "removed" ? D.editRemoval : ACTION_LABELS[action];
+  /** What is off, or goes off now: its owner may be told why. */
+  const removing = acting === "remove" || (acting === "note" && entry.status === "removed");
   const submit = async (action: Action, note: string) => {
-    const body: { v: 1; listed: boolean; note?: string } = {
-      v: 1,
-      listed: listedFor(action, entry.status),
-    };
+    const body: { v: 1; listed: true; note?: string } = { v: 1, listed: true };
     if (note !== "" || action === "note") {
       body.note = note;
     }
@@ -360,7 +351,7 @@ function Entry({
         <p class="actions">
           {actionsFor(entry.status).map((action) => (
             <button key={action} type="button" onClick={() => setActing(action)}>
-              {ACTION_LABELS[action]}
+              {labelOf(action)}
             </button>
           ))}
           <CommunityLinks
@@ -369,6 +360,19 @@ function Entry({
             onGo={(to, what) => onGo(to, what, entry)}
           />
         </p>
+      ) : removing ? (
+        <RemovalForm
+          entry={entry}
+          label={labelOf(acting)}
+          directory={directory}
+          onDone={(changed) => {
+            onChanged(changed);
+            setActing(null);
+            clear();
+          }}
+          fail={fail}
+          onCancel={() => setActing(null)}
+        />
       ) : (
         <NoteForm
           label={ACTION_LABELS[acting]}
@@ -378,6 +382,44 @@ function Entry({
         />
       )}
     </article>
+  );
+}
+
+/** Takes a community off, or changes what is written about one that is off already: what its
+ * owner is told about why, and the note. */
+function RemovalForm({
+  entry,
+  label,
+  directory,
+  onDone,
+  fail,
+  onCancel,
+}: {
+  entry: ListingEntry;
+  label: string;
+  directory: DirectoryApi;
+  onDone: (entry: ListingEntry) => void;
+  fail: (error: unknown) => void;
+  onCancel: () => void;
+}) {
+  const isOff = entry.status === "removed";
+  const submit = async (written: Written) => {
+    // What is left out stays as it is, so what was written before and is empty now is sent.
+    const body = { listed: false, ...(isOff && { note: "", told: {} }), ...written };
+    try {
+      onDone(await directory.call<ListingEntry>("PATCH", listingPath(entry), body));
+    } catch (error) {
+      fail(error);
+    }
+  };
+  return (
+    <ToldForm
+      about="listing"
+      label={label}
+      written={isOff ? entry : {}}
+      onSubmit={submit}
+      onCancel={onCancel}
+    />
   );
 }
 
@@ -440,6 +482,12 @@ function ListingSummary({ entry }: { entry: ListingEntry }) {
       {entry.review_reason !== undefined && <p>{D.reviewReason(entry.review_reason)}</p>}
       {entry.last_error !== undefined && <p>{D.lastError(entry.last_error)}</p>}
       {entry.approved === true && <p>{D.approved}</p>}
+      {entry.status === "removed" && <ToldNote about="listing" told={entry.told ?? {}} />}
+      {entry.told !== undefined && (
+        <p class="hint">
+          {entry.heard_ts === undefined ? D.notHeard : D.heard(formatTime(entry.heard_ts))}
+        </p>
+      )}
       {entry.note !== undefined && entry.note !== "" && <p class="note">{D.note(entry.note)}</p>}
     </Fragment>
   );
@@ -615,37 +663,26 @@ function ReportEntry({
     note: D.editNote,
     remove: D.removeCommunity,
   };
-  const submit = async (action: ReportAction, note: string) => {
+  const done = (changed: DirectoryReport) => {
+    onChanged(changed);
+    setActing(null);
+    clear();
+  };
+  const submit = async (action: Exclude<ReportAction, "remove">, note: string) => {
+    const body: { v: 1; state: "open" | "resolved"; note?: string } = {
+      v: 1,
+      state: action === "resolve" ? "resolved" : action === "reopen" ? "open" : report.state,
+    };
+    if (note !== "" || action === "note") {
+      body.note = note;
+    }
     try {
-      if (action === "remove" && listing !== undefined) {
-        const body: { v: 1; listed: false; note?: string } = { v: 1, listed: false };
-        if (note !== "") {
-          body.note = note;
-        }
-        const entry = await directory.call<ListingEntry>("PATCH", listingPath(listing), body);
-        onChanged({ ...report, listing: entry });
-      } else {
-        const body: { v: 1; state: "open" | "resolved"; note?: string } = {
-          v: 1,
-          state: action === "resolve" ? "resolved" : action === "reopen" ? "open" : report.state,
-        };
-        if (note !== "" || action === "note") {
-          body.note = note;
-        }
-        const updated = await directory.call<DirectoryReport>(
-          "PUT",
-          `/reports/${segment(report.id)}`,
-          body,
-        );
-        // The answer has the entry as the directory has it now; keep the old one otherwise.
-        onChanged(
-          updated.listing === undefined && listing !== undefined
-            ? { ...updated, listing }
-            : updated,
-        );
-      }
-      setActing(null);
-      clear();
+      const path = `/reports/${segment(report.id)}`;
+      const updated = await directory.call<DirectoryReport>("PUT", path, body);
+      // The answer has the entry as the directory has it now; keep the old one otherwise.
+      done(
+        updated.listing === undefined && listing !== undefined ? { ...updated, listing } : updated,
+      );
     } catch (error) {
       fail(error);
     }
@@ -695,6 +732,17 @@ function ReportEntry({
             </button>
           )}
         </p>
+      ) : acting === "remove" ? (
+        listing !== undefined && (
+          <RemovalForm
+            entry={listing}
+            label={D.removeCommunity}
+            directory={directory}
+            onDone={(entry) => done({ ...report, listing: entry })}
+            fail={fail}
+            onCancel={() => setActing(null)}
+          />
+        )
       ) : (
         <NoteForm
           label={labels[acting]}

@@ -273,6 +273,14 @@ export const TOLD_TEXT = {
     words: (words: string) => `写给发消息的人的话：${words}`,
     nothing: "没有告诉发消息的人为什么删除。",
   },
+  listing: {
+    reason: "告诉群主：违反了哪一条",
+    message: "写给群主的话（App 里看得到，最多 1000 字）",
+    hint: "群主在 App 里看得到社群被目录的运营者下架了，还有上面这两项，最晚一天以后。社群所在服务器的运营者也看得到，别人都看不到。写明因为什么内容，想申诉的话怎样找到你。不要写是谁举报的，也不要写让人猜得出是谁的话。",
+    why: (rule: string) => `告诉群主的理由：${rule}`,
+    words: (words: string) => `写给群主的话：${words}`,
+    nothing: "没有告诉群主为什么下架。",
+  },
 } as const;
 
 export const COMMUNITY_TEXT = {
@@ -340,6 +348,11 @@ export const LISTED_TEXT = {
   answered: (time: string) => `目录上次回答：${time}`,
   neverAnswered: "目录还没有回答过",
   next: (time: string) => `下次告诉目录：${time}`,
+  /** What the operators of the directory told the owner of one that they took off. */
+  removedAt: (time: string) => `目录的运营者 ${time} 下架的。`,
+  why: (rule: string) => `他们告诉群主的理由：${rule}`,
+  words: (words: string) => `他们写给群主的话：${words}`,
+  noWords: "他们没有说为什么。",
 } as const;
 
 /** What the directory said last about a listed community: DirectoryListingState of
@@ -738,6 +751,30 @@ export const CODES_TEXT = {
     "平时没有这么多人登录的，多半是有人在刷短信，每一条都要你付钱：在“可调数值”页把 auth.pow_difficulty_phone 加 2，要一条短信就得先多算 4 倍的题，刷的人就慢下来。真的是来的人多，就把 auth.sms_daily_budget 改大。",
 } as const;
 
+/** Whether the server gets the keys with which it checks who logs in with Google or Apple
+ * (condition.tsx). What to do is also in the letter to the operator
+ * (usir_synapse/governance/texts/condition_email.zh.txt). */
+export const OIDC_TEXT = {
+  title: "Google 和 Apple 登录",
+  hint: "有人用这样的账号登录时，服务器要用那边公布的公钥核对，每小时取一次。连着三次取不到，会写在这一页的最上面，还会给安装时留的邮箱发一封邮件。服务器重启以后从头记起。",
+  line: (provider: string, how: string) => `${provider}：${how}`,
+  works: (time: string) => `最近一次是 ${time} 取到的公钥。`,
+  untried: "服务器启动以后还没有取过公钥，一小时以内会取一次。",
+  steps: {
+    connect: (host: string, detail: string) => `连不上 ${host}（${detail}）。`,
+    message: (host: string, detail: string) => `${host} 回答的不是公钥（${detail}）。`,
+  },
+  until: (provider: string, time: string) =>
+    `以前取到的最晚用到 ${time}，那以后，用 ${provider} 账号的人登录不了，也注册不了。`,
+  none: (provider: string) => `用 ${provider} 账号的人现在登录不了，也注册不了。`,
+  failing: "取不到 Google 或者 Apple 登录要用的公钥。",
+  failingWhy: "有人用这样的账号登录时，服务器要用那边公布的公钥核对。",
+  run: "先等一等：可能是那边一时出了故障，服务器每小时再取一次，取得到了，这个提示就没有了。一直取不到的，多半是服务器所在的网络连不上那边，或者防火墙挡住了。改好以后运行自检，它马上再连一次：",
+  command: "sudo /opt/usir/bin/selfcheck",
+  off: "那边一直连不上的，就关掉这种登录，免得有人在那里白试。已经用它注册的人，登录着的手机照常用；换手机、注销账号要等再开放了才行。Google 的是这样，Apple 的用 --apple-client-ids：",
+  offCommand: 'sudo usir-admin upgrade --google-client-ids ""',
+} as const;
+
 /** Who is logged in to the backend, and the end of every login (logins.tsx). */
 export const LOGINS_TEXT = {
   title: "登录着后台的",
@@ -944,6 +981,11 @@ export const DIRECTORY_TEXT = {
   restore: "恢复",
   approve: "通过审核",
   editNote: "改备注",
+  /** Of one that is off already. */
+  editRemoval: "改理由和备注",
+  heard: (time: string) => `社群的服务器 ${time} 取到了这些，群主看得到了。`,
+  notHeard:
+    "社群的服务器还没有来取，最晚一天。版本太旧的服务器不会来取，那里的群主只看得到社群被下架了。",
   removeCommunity: "下架这个社群",
   reviewReason: (word: string) => `命中关键词：${word}`,
   lastError: (word: string) => `原因：${word}`,
@@ -1017,6 +1059,7 @@ export const DIRECTORY_ACTION_LABELS: Readonly<Record<string, string>> = {
   "listing.restore": "恢复社群",
   "listing.approve": "通过社群的审核",
   "listing.note": "改社群的备注",
+  "listing.tell": "告诉群主为什么下架社群",
   "report.resolve": "处理完一条举报",
   "report.reopen": "重新打开一条举报",
   "report.note": "改举报的备注",

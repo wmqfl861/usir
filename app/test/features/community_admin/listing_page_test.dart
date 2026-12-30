@@ -12,11 +12,13 @@ import 'package:usir_app/core_api/generated/api/app.dart';
 import 'package:usir_app/core_api/generated/api/community.dart';
 import 'package:usir_app/core_api/generated/api/directory.dart';
 import 'package:usir_app/core_api/generated/api/error.dart';
+import 'package:usir_app/core_api/generated/api/reports.dart';
 import 'package:usir_app/core_api/mock/mock_community.dart';
 import 'package:usir_app/core_api/mock/mock_directory.dart';
 import 'package:usir_app/core_api/mock/mock_support.dart';
 import 'package:usir_app/core_api/mock/mock_usir_app.dart';
 import 'package:usir_app/design/design.dart';
+import 'package:usir_app/features/common/common.dart';
 import 'package:usir_app/features/community_admin/listing_answer.dart';
 import 'package:usir_app/features/community_admin/listing_page.dart';
 import 'package:usir_app/features/directory/categories.dart';
@@ -116,11 +118,38 @@ TestCommunities _answered(
   DirectoryListing listing = _listed,
   Duration? since,
   String server = elsewhere,
+  String? directory,
+  ListingRemoval? removal,
 }) => _owned(listing, server: server)
   ..inside.directoryAnswer = ListingStatus(
     state: answer,
     sinceMs: since == null ? null : before(since),
+    removal: removal,
+    directory: directory,
   );
+
+const _removed = ListingState.refused(reason: ListingRefusal.communityRemoved);
+
+/// What the operator of a directory may write, with a line break.
+const _words = '名字和头像用的是市登山协会的，加入的人都以为是协会办的。\n换成你们自己的，再请我们看一次。';
+
+/// [_owned], which the operator of [directory] removed two days ago.
+TestCommunities _takenOff({
+  ReportReason? reason,
+  String? message,
+  String directory = 'directory.example.org',
+  DirectoryListing listing = _listed,
+}) => _answered(
+  _removed,
+  listing: listing,
+  since: const Duration(days: 1),
+  directory: directory,
+  removal: ListingRemoval(
+    removedAtMs: before(const Duration(days: 2)),
+    reason: reason,
+    message: message,
+  ),
+);
 
 /// What the page says about the answer of the directory; null for nothing.
 ({String? title, String text})? _answer(WidgetTester tester) {
@@ -154,20 +183,13 @@ void main() {
     core: () => _core(_owned(_never), categories: const []),
   );
 
+  TestCommunities takenOff() =>
+      _takenOff(reason: ReportReason.impersonation, message: _words);
   pageGolden(
     'listing_refused',
-    page: () => _page(
-      _answered(
-        const ListingState.refused(reason: ListingRefusal.communityRemoved),
-        since: const Duration(days: 2),
-      ),
-    ),
-    core: () => _core(
-      _answered(
-        const ListingState.refused(reason: ListingRefusal.communityRemoved),
-        since: const Duration(days: 2),
-      ),
-    ),
+    size: Size(phone.width, 1000),
+    page: () => _page(takenOff()),
+    core: () => _core(takenOff()),
   );
   pageGolden(
     'listing_unreachable',
@@ -398,11 +420,7 @@ void main() {
         '目录取不到社群的资料',
         '服务器会自己再试，不用重新上架。一直这样的话，请告诉服务器的运营者。',
       ),
-      (
-        const ListingState.refused(reason: ListingRefusal.communityRemoved),
-        '目录不收这个社群',
-        '目录的运营者把它去掉了，在目录里搜不到它。要问原因，请找服务器的运营者。',
-      ),
+      (_removed, '目录不收这个社群', '目录的运营者把它去掉了，在目录里搜不到它。要问原因，请找服务器的运营者。'),
       (
         const ListingState.refused(reason: ListingRefusal.serverRefused),
         '目录不收这个社群',
@@ -454,22 +472,87 @@ void main() {
       });
     }
 
+    testWidgets('says why its operator took the community out of it', (
+      tester,
+    ) async {
+      await _open(
+        tester,
+        _takenOff(reason: ReportReason.impersonation, message: _words),
+      );
+      expect(_answer(tester)?.text, contains('从 2026年6月29日 14:30 起'));
+      final rule = find.byWidgetPredicate(
+        (widget) =>
+            widget is SectionRow &&
+            (widget.title, widget.subtitle) == ('理由', '冒充别人'),
+      );
+      expect(rule, findsOneWidget);
+      // Their words are by themselves, below a title that says whose they are.
+      final said = find.descendant(
+        of: key('why.words'),
+        matching: find.byType(NoticeCard),
+      );
+      final card = tester.widget<NoticeCard>(said);
+      expect((card.title, card.text), ('运营者写给你的话', _words));
+      expect(card.actions, isEmpty);
+      // Before them the app says in its own what no operator needs.
+      final needs = find.byType(OperatorNeeds);
+      expect(
+        tester.getBottomLeft(needs).dy,
+        lessThan(tester.getTopLeft(said).dy),
+      );
+
+      final asksThem = find.text('运营者没有写明，可以去问。');
+      await _open(tester, _takenOff(message: _words));
+      expect(find.text('理由'), findsNothing);
+      expect(asksThem, findsNothing);
+      expect(said, findsOneWidget);
+      await _open(tester, _takenOff());
+      expect(asksThem, findsOneWidget);
+      expect(said, findsNothing);
+
+      // Nobody claims that they gave none before the server knows.
+      await _open(tester, _answered(_removed, directory: 'a.example'));
+      expect(find.text('理由'), findsNothing);
+      // The owner has taken it out as well.
+      await _open(tester, _takenOff(message: _words, listing: _never));
+      expect(_answer(tester), isNull);
+      expect(key('listing.why'), findsNothing);
+    });
+
     testWidgets('leads to whoever took the community out of it', (
       tester,
     ) async {
-      const removed = ListingState.refused(
-        reason: ListingRefusal.communityRemoved,
-      );
       final appeal = key('listing.appeal');
-      await _open(tester, _answered(removed, server: _official));
+      const ours = 'directory.$_official';
+      const text = '目录的运营者把它去掉了，在目录里搜不到它。';
+      for (final (directory, server, whom, isOurs) in [
+        (ours, _official, '', true),
+        // Other servers use the official directory, too.
+        (ours, elsewhere, '', true),
+        (
+          'directory.example.org',
+          elsewhere,
+          '觉得不对，或者已经改好了，可以请 directory.example.org 的运营者再看一次。'
+              '不知道怎样找到他们，就问服务器的运营者。',
+          false,
+        ),
+        // A server that is too old to say which directory it is.
+        (null, _official, '要问原因，请找服务器的运营者。', true),
+        (null, elsewhere, '要问原因，请找服务器的运营者。', false),
+      ]) {
+        await _open(
+          tester,
+          _answered(_removed, server: server, directory: directory),
+        );
+        final reason = '$directory for $server';
+        expect(_answer(tester)?.text, '$text$whom', reason: reason);
+        expect(appeal, isOurs ? findsOneWidget : findsNothing, reason: reason);
+      }
+      await _open(tester, _takenOff(directory: ours));
       await tapOn(tester, appeal);
       expect(systemOf(tester).opened, [
         'https://${UsirConstants.websiteDomain}/appeals',
       ]);
-      // Whoever runs another server knows which directory it goes to.
-      await _open(tester, _answered(removed, server: elsewhere));
-      expect(_answer(tester)?.text, contains('请找服务器的运营者'));
-      expect(appeal, findsNothing);
       // There is nobody to ask about these.
       for (final state in const [
         ListingState.refused(reason: ListingRefusal.inviteOnly),
@@ -554,6 +637,47 @@ void main() {
       expect(_answer(tester)?.title, '目录收下了');
       await tester.pump(const Duration(minutes: 5));
       expect(community.listingAsked, 1);
+    });
+
+    testWidgets('is asked for again when it is old', (tester) async {
+      final communities = _answered(const ListingState.taken());
+      final community = communities.inside;
+      ListingStatus from(ListingState state, Duration ago) =>
+          ListingStatus(state: state, answeredAtMs: before(ago));
+      const old = Duration(hours: 5);
+      Future<void> asks(List<int> pauses) async {
+        for (final seconds in pauses) {
+          final asked = community.listingAsked;
+          await tester.pump(Duration(seconds: seconds - 1));
+          expect(community.listingAsked, asked, reason: 'before $seconds s');
+          await tester.pump(const Duration(seconds: 1));
+          expect(community.listingAsked, asked + 1, reason: '$seconds s');
+        }
+      }
+
+      // The server asks the directory again meanwhile, which may be out of
+      // reach.
+      community.directoryAnswer = from(const ListingState.taken(), old);
+      await _open(tester, communities);
+      await asks([3, 6, 12]);
+      await tester.pump(const Duration(minutes: 5));
+      expect(community.listingAsked, 4);
+      expect(_answer(tester)?.title, '目录收下了');
+
+      community
+        ..listingAsked = 0
+        ..directoryAnswer = from(const ListingState.taken(), old);
+      await _open(tester, communities);
+      await asks([3]);
+      community.directoryAnswer = from(_removed, Duration.zero);
+      await asks([6]);
+      await settle(tester);
+      expect(_answer(tester)?.title, '目录不收这个社群');
+      // Screen readers say so: the user has read something else.
+      final notice = tester.widget<NoticeCard>(key('listing.answer'));
+      expect(notice.announce, isTrue);
+      await tester.pump(const Duration(minutes: 5));
+      expect(community.listingAsked, 3);
     });
 
     testWidgets('is asked for again until the server notices the listing', (

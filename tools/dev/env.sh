@@ -35,6 +35,8 @@
 # running; `up` starts it when run as root. See README.md for the details.
 
 set -euo pipefail
+# [a-z] is not every letter in every language: Turkish leaves out "i".
+export LC_ALL=C
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 DEV_DIR="$ROOT/server/deploy/dev"

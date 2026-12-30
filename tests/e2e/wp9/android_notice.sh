@@ -17,7 +17,8 @@
 #   3. The app keeps a connection of its own to that homeserver, also after one
 #      that was over before it had begun. Messages come while the phone is
 #      awake and while it sleeps, after it was without a network, after the
-#      system has ended the app, and after the phone was started anew.
+#      system has ended the app, after the phone was started anew, and after
+#      the app was updated.
 #   4. Each conversation has one notification with its name, and another one
 #      when somebody mentions the user. They say for how many messages they
 #      stand. Who wrote what is there only if the user wants that. A lock
@@ -25,9 +26,11 @@
 #      message. The words are in the language of the app.
 #   5. When the homeserver ends the login, so does the app the connection. All
 #      notifications go when the app opens: without a login nothing is unread.
+#   6. The user closes the app in the list of recent apps, and its connection
+#      keeps the process. The app opens again in there, more than once.
 #
-# The app may not crash on the way, which nobody would see in the background.
-# At the end the app is gone again.
+# The app may not crash on the way, which nobody would see in the background,
+# and it leaves nothing open (left_open.py). At the end the app is gone again.
 
 set -euo pipefail
 
@@ -48,7 +51,7 @@ homeserver_log="$(mktemp)"
 python3 "$here/homeserver.py" "$port" a-token >"$homeserver_log" 2>&1 &
 homeserver=$!
 cleanup() {
-  kill "$homeserver" || true
+  kill "$homeserver" ${other_homeserver:-} || true
   wake_up || true
   timeout 10 "$adb" -s "$serial" uninstall "$package" </dev/null >/dev/null || true
 }
@@ -101,8 +104,11 @@ leave() {
 
 (cd "$root/app" && flutter build apk --debug --target-platform "$platform")
 # With every permission that a user could give it: to show notifications.
-timeout 120 "$adb" -s "$serial" install -r -t -g "$root/app/build/app/outputs/flutter-apk/app-debug.apk" \
-  </dev/null >/dev/null || fail 'the app is not installed'
+install_app() {
+  timeout 120 "$adb" -s "$serial" install -r -t -g "$root/app/build/app/outputs/flutter-apk/app-debug.apk" \
+    </dev/null >/dev/null
+}
+install_app || fail 'the app is not installed'
 shell "am start -W -n $activity" >/dev/null
 leave
 until_true 20 has_ended || fail 'the app does not end'
@@ -218,8 +224,10 @@ forget_log
 asked() { to_homeserver "http://127.0.0.1:$port/test/asked"; }
 asks_again() { [ "$(asked)" -gt "$asked" ]; }
 asks_twice() { [ "$(asked)" -gt $((asked + 1)) ]; }
-has_told() { [ "$(outcome | grep -cxF "$expected")" -ge "$messages" ]; }
 messages=0
+# So many of them came before the log was made empty.
+forgotten=0
+has_told() { [ "$(outcome | grep -cxF "$expected")" -ge $((messages - forgotten)) ]; }
 # message <when>: one comes, and the phone tells the user.
 message() {
   messages=$((messages + 1))
@@ -300,6 +308,12 @@ start_phone() {
 reconnects 'a start of the phone' start_phone
 message 'after that'
 
+# The system ends the app to put a new version in its place, and tells it so afterwards. The
+# user need not open it for messages to reach them again.
+install_app || fail 'the app is not updated'
+until_true 60 is_running || connection_fails 'nothing starts the app after its update'
+message 'after an update of the app'
+
 echo '== what a notification says'
 log_in true
 push '!channel:a.usir.test' event-2
@@ -330,6 +344,57 @@ echo 'the notifications are gone'
 for number in $(seq "$messages"); do
   is_noted "message-$number" || fail "the time of message $number is not written down"
 done
+
+echo '== closed, and opened again'
+# The connection keeps the process when the user closes the app in the list of recent
+# apps. The app then starts a second time in there, on the same core library and the same
+# messages. The other homeserver has not ended the login.
+leave
+until_true 20 has_ended || fail 'the app does not end'
+port=$((port + 1))
+python3 "$here/homeserver.py" "$port" a-token >"$homeserver_log" 2>&1 &
+other_homeserver=$!
+to_homeserver --retry 10 --retry-connrefused --retry-delay 1 "http://127.0.0.1:$port/test/asked" >/dev/null
+log_in false
+forget_log
+forgotten=$messages
+asked=0
+stand_in '--ez connect true'
+until_true 20 asks_twice || connection_fails 'the phone does not go on asking'
+
+process() { shell "pidof $package"; }
+# The number of the task's stack, which on newer Androids is that of the task.
+task() {
+  shell 'am stack list' | awk -v app=" $package/" '
+    match($0, /[Ii]d=[0-9]+ bounds/) && !/taskId/ { id = substr($0, RSTART + 3) + 0 }
+    index($0, app) { print id; exit }'
+}
+has_no_page() { [ -z "$(task)" ]; }
+# The chat with Bob, out of the messages that the phone keeps.
+shows_messages() { grep -q 'Bob' <<<"$(screen_text)"; }
+before="$(process)"
+# opens <when>: the app, in the process that is there.
+opens() {
+  local start
+  start="$(date +%s%3N)"
+  shell "am start -n $activity" >/dev/null
+  until_true 60 shows_messages || fail "the app does not show the messages $1"
+  echo "the messages are there $1: after $(($(date +%s%3N) - start)) ms"
+  [ "$(process)" = "$before" ] || fail "another process $1: $before, $(process)"
+}
+opens 'the first time'
+for time in second third; do
+  page="$(task)"
+  [ -n "$page" ] || fail "the app has no task: $(shell 'am stack list')"
+  shell "am stack remove $page"
+  until_true 20 has_no_page || fail 'the app is not closed'
+  sleep 2
+  [ "$(process)" = "$before" ] || fail "the process has ended with the page: $before, $(process)"
+  message 'after the app was closed'
+  opens "the $time time"
+done
+# Such as the page that was closed.
+nothing_left_open
 
 [ "$(crashes)" = "$crashed_before" ] || {
   crash_log | tail -n 60 >&2

@@ -136,6 +136,8 @@ When a chat request comes in, the app first checks who sent it. The other server
 | Through relays | Both servers, and the relay of each. A relay sees only the IP address on its own side, and when there is traffic | Only on the two phones. Relays keep nothing |
 | Through the servers | Both servers | As ciphertext on both servers, until it expires |
 
+Pictures, voice messages and files travel in the same ways. The app downloads those of up to 20 MB by itself, and the other person cannot tell whether you have looked at them. A larger one is only downloaded when you tap it, so the other person can tell when you did, and until then their app says that you have not downloaded it. When many come at once, the app downloads up to 200 MB by itself and the rest once you open the chat, which may tell the other person whether you have opened it. When you scroll back to a picture that neither your phone nor the server has any more, the app asks the other person's phone for it, and they can tell that you are looking at it.
+
 ### “Hide IP” {#hide-ip}
 
 With this on, private chats go through the relay of your server. Only your own server sees your IP address. The other person and their server do not, and neither does the owner of a community, unless your account is on the owner's server. It cannot be turned on if your server has no relay.
@@ -326,7 +328,7 @@ You choose whether the messages on your phone stay or go. If you signed up with 
 
 ### The community directory {#directory}
 
-Your server passes on your searches in the directory, so the directory does not see your IP address. Its database and its logs contain no accounts or addresses of users, and what you search for is not kept. The name, the description, the picture, the tags and the number of members of a listed community can be seen by anybody.
+Your server passes on your searches in the directory, so the directory does not see your IP address. Its database and its logs contain no accounts or addresses of users, and what you search for is not kept. The name, the description, the picture, the tags and the number of members of a listed community can be seen by anybody. When we take a community off the directory, we can say why and write a few words to its owner. Only the owner and the operator of the community's server can read them.
 
 ### This website {#website}
 

@@ -101,6 +101,15 @@ def about(job: Json) -> str | None:
     return f"- [{job['name']}]({job['html_url']})：{'，'.join(what)}"
 
 
+def not_passed(run: str) -> list[Json]:
+    """The jobs of a run that did not pass. `run`: where GitHub's API has it."""
+    jobs = json.loads(ask(f"{run}/jobs?per_page=100"))["jobs"]
+    # How that one went is all that counts, once it has a machine.
+    again = {job["name"].removesuffix(AGAIN) for job in jobs if job["name"].endswith(AGAIN) and job["runner_id"]}
+    jobs = [job for job in jobs if job["name"] not in again or job["runner_id"]]
+    return [job for job in jobs if job["name"] != SUMMARY and about(job)]
+
+
 def lines_of(log: str) -> list[Line]:
     """The lines of a job's log, each with its time. One without belongs to the line before it."""
     lines: list[Line] = []
@@ -205,11 +214,7 @@ def main(argv: list[str] | None = None) -> int:
         parser.error(f"not a run: {args.run}")
     actions = f"repos/{run[1] or REPOSITORY}/actions"
 
-    jobs = json.loads(ask(f"{actions}/runs/{run[2]}/jobs?per_page=100"))["jobs"]
-    # How that one went is all that counts, once it has a machine.
-    again = {job["name"].removesuffix(AGAIN) for job in jobs if job["name"].endswith(AGAIN) and job["runner_id"]}
-    jobs = [job for job in jobs if job["name"] not in again or job["runner_id"]]
-    jobs = [job for job in jobs if job["name"] != SUMMARY and about(job)]
+    jobs = not_passed(f"{actions}/runs/{run[2]}")
     print("\n".join(line for job in jobs if (line := about(job))) or "没有失败的步骤")
     if args.log or args.phone:
         for job in jobs:

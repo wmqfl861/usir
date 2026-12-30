@@ -5,8 +5,9 @@ import 'package:material_ui/material_ui.dart';
 import '../../design/design.dart';
 import 'l10n/common_localizations.dart';
 
-/// What the operator of a server wrote to the user, by itself below a title
-/// that says whose words these are: the app vouches for none of them.
+/// What the operator of a server or of the directory wrote to the user, by
+/// itself below a title that says whose words these are: the app vouches for
+/// none of them.
 class OperatorWords extends StatelessWidget {
   const OperatorWords({super.key, required this.text});
 

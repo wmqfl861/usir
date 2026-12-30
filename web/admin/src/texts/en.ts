@@ -290,6 +290,14 @@ export const TOLD_TEXT = {
     words: (words: string) => `To whoever wrote it: ${words}`,
     nothing: "Whoever wrote it is not told why it was deleted.",
   },
+  listing: {
+    reason: "Tell the owner which rule the community broke",
+    message: "To the owner, who reads it in the app (up to 1000 characters)",
+    hint: "Within a day the owner sees in the app that an operator of the directory took the community off, and these two. The operators of the community's server see them too, and nobody else does. Say which content it is about and how to reach you for an appeal. Do not say who reported it, or anything that gives them away.",
+    why: (rule: string) => `The owner is told why: ${rule}`,
+    words: (words: string) => `To the owner: ${words}`,
+    nothing: "The owner is not told why the community was taken off.",
+  },
 } as const;
 
 export const COMMUNITY_TEXT = {
@@ -364,6 +372,11 @@ export const LISTED_TEXT = {
   answered: (time: string) => `the directory last answered ${time}`,
   neverAnswered: "the directory has not answered yet",
   next: (time: string) => `it will be told again ${time}`,
+  /** What the operators of the directory told the owner of one that they took off. */
+  removedAt: (time: string) => `The operators of the directory took it off ${time}.`,
+  why: (rule: string) => `They told the owner why: ${rule}`,
+  words: (words: string) => `They wrote to the owner: ${words}`,
+  noWords: "They did not say why.",
 } as const;
 
 /** What the directory said last about a listed community: DirectoryListingState of
@@ -866,6 +879,32 @@ export const CODES_TEXT = {
     "If you do not usually have so many sign-ins, somebody is probably making your server send text messages, and you pay for each one: raise auth.pow_difficulty_phone by 2 on the “Settings” page, and a phone has to work 4 times as long for a code, which slows them down. If it really was that many people, raise auth.sms_daily_budget.",
 } as const;
 
+/** Whether the server gets the keys with which it checks who logs in with Google or Apple
+ * (condition.tsx). What to do is also in the letter to the operator
+ * (usir_synapse/governance/texts/condition_email.en.txt). */
+export const OIDC_TEXT = {
+  title: "Sign-in with Google and Apple",
+  hint: "When somebody signs in with such an account, the server checks it with keys that Google or Apple publishes, and fetches these once an hour. When three tries in a row fail, the top of this page says so, and the server writes to the email address given at the installation. It counts from when the server last started.",
+  line: (provider: string, how: string) => `${provider}: ${how}`,
+  works: (time: string) => `the server last got the keys ${time}.`,
+  untried: "keys not fetched since the server started. It does so within the hour.",
+  steps: {
+    connect: (host: string, detail: string) => `${host} cannot be reached (${detail}).`,
+    message: (host: string, detail: string) =>
+      `${host} answered with something else than keys (${detail}).`,
+  },
+  until: (provider: string, time: string) =>
+    `The keys that it got before serve until ${time} at the latest. After that, nobody can sign in or register with ${provider}.`,
+  none: (provider: string) => `Nobody can sign in or register with ${provider} now.`,
+  failing: "The server cannot get the keys for sign-in with Google or Apple.",
+  failingWhy:
+    "When somebody signs in with such an account, it checks that with keys that Google or Apple publishes.",
+  run: "Wait a little first: they may have a fault there. The server tries again every hour, and once it gets the keys, this notice goes away. If it never does, the network that the server is in probably does not reach them, or a firewall is in the way. When you have fixed that, run the self-check, which connects at once:",
+  command: "sudo /opt/usir/bin/selfcheck",
+  off: "If they stay out of reach, turn this kind of sign-in off, so that nobody tries in vain. Those who have registered that way stay signed in on the phone they use, but cannot change phones or delete their account until it is on again. This is for Google; for Apple, use --apple-client-ids:",
+  offCommand: 'sudo usir-admin upgrade --google-client-ids ""',
+} as const;
+
 /** Who is logged in to the backend, and the end of every login (logins.tsx). */
 export const LOGINS_TEXT = {
   title: "Signed in to the console",
@@ -1078,6 +1117,11 @@ export const DIRECTORY_TEXT = {
   restore: "Restore",
   approve: "Approve",
   editNote: "Edit the note",
+  /** Of one that is off already. */
+  editRemoval: "Edit the reason and the note",
+  heard: (time: string) => `The community's server fetched this ${time}, so the owner can see it.`,
+  notHeard:
+    "The community's server has not fetched this yet, which it does within a day. A server of a version that is too old does not: the owner there only sees that the community was taken off.",
   removeCommunity: "Take this community off",
   reviewReason: (word: string) => `It has the keyword: ${word}`,
   lastError: (word: string) => `Reason: ${word}`,
@@ -1160,6 +1204,7 @@ export const DIRECTORY_ACTION_LABELS: Readonly<Record<string, string>> = {
   "listing.restore": "Restored a community",
   "listing.approve": "Approved a community",
   "listing.note": "Changed the note on a community",
+  "listing.tell": "Told an owner why the community was taken off",
   "report.resolve": "Resolved a report",
   "report.reopen": "Reopened a report",
   "report.note": "Changed the note on a report",

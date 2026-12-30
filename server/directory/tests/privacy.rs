@@ -6,7 +6,8 @@
 //! messages and nobody else: never the reporter, and neither the message keys
 //! nor the pickup token are kept or logged. The operators' decisions are kept
 //! with their backend session, but the log has neither the assertions nor the
-//! operators' notes. The service can tell whether the database's own log takes
+//! operators' notes and what they tell an owner. The secret with which a server
+//! asks is neither kept nor logged. The service can tell whether the database's own log takes
 //! values. One test per binary, because it installs the global log subscriber.
 
 mod common;
@@ -50,7 +51,7 @@ async fn no_accounts_or_addresses_in_database_or_log() {
     let mut spaces = Vec::new();
     for seed in 0..4 {
         let s = space("hs1.usir.test", 300 + seed);
-        hs1.list(
+        hs1.list_asking(
             &s,
             card(
                 &s,
@@ -60,6 +61,7 @@ async fn no_accounts_or_addresses_in_database_or_log() {
                 &["读书"],
                 10,
             ),
+            &ask(7).1,
         );
         assert_eq!(dir.submit("hs1.usir.test", &s.id).await.0, 202);
         spaces.push(s);
@@ -111,9 +113,15 @@ async fn no_accounts_or_addresses_in_database_or_log() {
     let resolve = json!({"v": 1, "state": "resolved", "note": "备注一：已核实"});
     let path = format!("/admin/v1/reports/{id}");
     assert_eq!(dir.admin("PUT", &path, Some(resolve)).await.0, 200);
-    let remove = json!({"v": 1, "listed": false, "note": "备注二：群主骂人"});
+    let remove = json!({"v": 1, "listed": false, "note": "备注二：群主骂人",
+        "told": {"reason": "harassment", "message": "写给群主的话"}});
     let path = format!("/admin/v1/listings/hs1.usir.test/{}", spaces[1].id);
     assert_eq!(dir.admin("PATCH", &path, Some(remove)).await.0, 200);
+    let (secret_ask, _) = ask(7);
+    let (_, refused) = dir
+        .submit_asking("hs1.usir.test", &spaces[1].id, &secret_ask)
+        .await;
+    assert_eq!(refused["removal"]["message"], json!("写给群主的话"));
     let auth = format!("Bearer {forged}");
     let headers = [("authorization", auth.as_str())];
     let refused = dir
@@ -165,6 +173,7 @@ async fn no_accounts_or_addresses_in_database_or_log() {
     );
     for (what, text) in [("database", &dump), ("log", &log)] {
         for needle in [
+            secret_ask.as_str(),
             "@usir-service",
             "@owner-",
             "@spammer",
@@ -195,6 +204,7 @@ async fn no_accounts_or_addresses_in_database_or_log() {
         "群主在频道里骂人",
         "备注一",
         "备注二",
+        "写给群主的话",
         token.as_str(),
         forged.as_str(),
         sig,

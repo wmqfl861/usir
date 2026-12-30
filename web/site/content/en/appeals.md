@@ -49,7 +49,9 @@ Do not send identity papers, passwords, recovery keys or recovery words. We neve
 
 If a community on the official server was closed, write to the same address, with the name of the community and your account ID. Its owner can read in the app which rule and which content it is about, and when it will be dissolved: open the community and tap the notice above the channels. It is frozen for 7 days first and then dissolved, which cannot be undone, so please write within these days, and we will answer before it is dissolved. Do not dissolve it yourself before then: once it is dissolved, it cannot be brought back even if your appeal succeeds.
 
-You can also write if a community was taken out of the community directory, or if we deleted a message or a file that you had posted. Tap the message or the file in the app to see why we did. What was deleted cannot be brought back, but if the appeal succeeds, you can post it again.
+You can also write if we took your community out of the community directory, whichever server it is on. Include the name of the community and your account ID. Its owner can read in the app which rule and which content it is about: open the profile of the community, tap “Manage community” and then “Public directory”. If the appeal succeeds, or what was wrong has been put right, we let the community back into the directory.
+
+The same goes for a message or a file of yours that we deleted. Tap it in the app to see why we did. What was deleted cannot be brought back, but if the appeal succeeds, you can post it again.
 
 You can write as well if you reported something to us and are not satisfied with the outcome. Include the number of the report, and say why you think that the outcome is wrong. The number is in the app under “Me”, “Reports to operators”: open the report. We will look at it again and answer you.
 

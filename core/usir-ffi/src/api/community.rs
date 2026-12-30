@@ -638,6 +638,34 @@ pub struct ListingStatus {
     /// When the directory last answered about the community; `None` before
     /// it did for the first time.
     pub answered_at_ms: Option<i64>,
+    /// What the directory's operators tell the owner, only with
+    /// [`ListingRefusal::CommunityRemoved`]. `None` while the server does not
+    /// know it, also because the server or the directory is too old.
+    pub removal: Option<ListingRemoval>,
+    /// The host name of the directory: whoever runs it decides about the
+    /// listing. `None` when the server is too old to say.
+    pub directory: Option<String>,
+}
+
+/// What the directory's operators tell the owner of a community that they
+/// removed from it ([`ListingStatus::removal`]).
+#[derive(Clone, PartialEq, Eq)]
+pub struct ListingRemoval {
+    /// When they did, milliseconds since the Unix epoch.
+    pub removed_at_ms: i64,
+    /// Which rule the community broke, as they say; `None` when they named
+    /// none.
+    pub reason: Option<ReportReason>,
+    /// What they wrote to the owner; `None` when they wrote nothing. To be
+    /// shown like `AccountSuspension::message`.
+    pub message: Option<String>,
+}
+
+// By hand, so that no log shows the message.
+impl fmt::Debug for ListingRemoval {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ListingRemoval").finish_non_exhaustive()
+    }
 }
 
 /// Where the listing of a community stands with the directory.
@@ -1520,9 +1548,11 @@ impl Community {
     /// being closed ([`CommunityView::dissolves_at_ms`]) is out of the
     /// directory meanwhile, whatever its settings say.
     ///
-    /// Says what the community's server knows, without asking the directory.
-    /// Nothing is pushed: the app asks when it shows the listing, and again
-    /// some seconds after a change or when the owner wants to know.
+    /// Says what the community's server knows, without waiting for the
+    /// directory. When the directory's last answer is more than ten minutes
+    /// old, the server asks it again meanwhile. Nothing is pushed: the app
+    /// asks when it shows the listing, and again some seconds later, also
+    /// after a change.
     ///
     /// For the owner; anyone else gets `M_FORBIDDEN`. Fails with
     /// `USIR_DIRECTORY_UNAVAILABLE` (`Unavailable`) when the server has no

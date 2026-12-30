@@ -94,43 +94,64 @@ class _WhyOperatorState extends State<WhyOperator>
             ),
           ],
         ),
-        null when _isAnswered => _why(context),
+        null when _isAnswered => OperatorTold(
+          _told,
+          at: widget.at,
+          unknown: widget.unknown,
+        ),
         null => ProgressLine(
           label: ReportsLocalizations.of(context).reportsWhyAsking,
         ),
       },
     );
   }
+}
 
-  Widget _why(BuildContext context) {
+/// What an operator [told] the user: when they did it, which rule that
+/// broke, and their words.
+class OperatorTold extends StatelessWidget {
+  const OperatorTold(this.told, {super.key, this.at, this.unknown});
+
+  /// What the server says; `null` when it has nothing to say.
+  final ToldByOperator? told;
+
+  /// The title of when the operator did it; `null` where the page says that
+  /// itself.
+  final String? at;
+
+  /// What stands for the reason while [told] is `null`; `null` for the same
+  /// as when the operator gave none.
+  final String? unknown;
+
+  @override
+  Widget build(BuildContext context) {
     final texts = ReportsLocalizations.of(context);
-    final told = _told;
+    final told = this.told;
     final message = told?.message;
     final reason =
         told?.reason?.label(context) ??
         switch (told) {
-          null => widget.unknown ?? texts.reportsWhyNone,
+          null => unknown ?? texts.reportsWhyNone,
           _ when message == null => texts.reportsWhyNone,
           _ => null,
         };
+    final rows = [
+      if (at case final at? when told != null)
+        SectionRow(
+          title: at,
+          subtitle: fullTime(
+            context,
+            DateTime.fromMillisecondsSinceEpoch(told.atMs),
+          ),
+        ),
+      if (reason != null)
+        SectionRow(title: texts.reportsWhyReason, subtitle: reason),
+    ];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       spacing: Gaps.xl,
       children: [
-        Section(
-          children: [
-            if (told != null)
-              SectionRow(
-                title: widget.at,
-                subtitle: fullTime(
-                  context,
-                  DateTime.fromMillisecondsSinceEpoch(told.atMs),
-                ),
-              ),
-            if (reason != null)
-              SectionRow(title: texts.reportsWhyReason, subtitle: reason),
-          ],
-        ),
+        if (rows.isNotEmpty) Section(children: rows),
         if (message != null)
           OperatorWords(key: const Key('why.words'), text: message),
       ],

@@ -7,13 +7,14 @@
 import { useEffect, useState } from "preact/hooks";
 import type { AdminApi } from "./api.ts";
 import { Foreign } from "./foreign.tsx";
-import type { ListedCommunities as Answer, ListedCommunity } from "./governance.ts";
+import type { ListedCommunities as Answer, ListedCommunity, Removal } from "./governance.ts";
 import {
   adminNotice,
   COMMON_TEXT as C,
   formatTime,
   LISTED_TEXT as L,
   listingState,
+  reasonLabel,
   refusal,
 } from "./strings.ts";
 import { Failure, useFailure } from "./ui.tsx";
@@ -133,7 +134,7 @@ export function ListedCommunities({
 }
 
 function Entry({ community }: { community: ListedCommunity }) {
-  const { space_id, name, state, reason, since_ts, answered_ts, next_ts } = community;
+  const { space_id, name, state, reason, removal, since_ts, answered_ts, next_ts } = community;
   const { label, hint } = listingState(state);
   return (
     <article class="entry">
@@ -143,11 +144,24 @@ function Entry({ community }: { community: ListedCommunity }) {
         {since_ts === undefined ? label : L.since(label, formatTime(since_ts))}
       </p>
       {state === "refused" && <p>{refusal(reason)}</p>}
+      {removal !== undefined && <WhyRemoved removal={removal} />}
       {hint !== undefined && <p class="hint">{hint}</p>}
       <p class="meta">
         {answered_ts === undefined ? L.neverAnswered : L.answered(formatTime(answered_ts))}
         {next_ts !== undefined && ` · ${L.next(formatTime(next_ts))}`}
       </p>
     </article>
+  );
+}
+
+/** What the owner reads about it in the app, who may ask this server's operator. */
+function WhyRemoved({ removal: { removed_ts, reason, message } }: { removal: Removal }) {
+  return (
+    <>
+      <p>{L.removedAt(formatTime(removed_ts))}</p>
+      {reason !== undefined && <p class="note">{L.why(reasonLabel(reason))}</p>}
+      {message !== undefined && <p class="note">{L.words(message)}</p>}
+      {reason === undefined && message === undefined && <p>{L.noWords}</p>}
+    </>
   );
 }

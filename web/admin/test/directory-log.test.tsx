@@ -225,7 +225,7 @@ describe("the directory's log", () => {
       "utf8",
     );
     const named = [...contract.matchAll(/^ {12}- ([a-z_]+\.[a-z_]+)$/gm)].map((m) => m[1] ?? "");
-    expect(named).toHaveLength(11);
+    expect(named).toHaveLength(12);
     expect(Object.keys(ACTION_LABELS).sort()).toEqual([...named].sort());
   });
 });

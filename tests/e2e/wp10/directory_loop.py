@@ -80,7 +80,8 @@ need("create the community", st, created)
 space = created["space_id"]
 time.sleep(1)
 said = directory_said(HS1, alice, space, "not_listed")
-check("hs1 tells alice that it is not listed yet", said == {"v": 1, "state": "not_listed"}, said)
+unlisted = {"v": 1, "state": "not_listed", "directory": "directory"}
+check("hs1 tells alice that it is not listed yet", said == unlisted, said)
 
 listing = {"v": 1, "listed": True, "category": "games", "tags": ["桌游", "周末"], "lang": "zh-Hans"}
 st, res = put_state(HS1, alice, space, LISTING, listing)
@@ -178,7 +179,7 @@ st, res = put_state(HS1, alice, space, LISTING, {"v": 1, "listed": False})
 check("alice delists the community", st == 200, (st, res))
 check("the search no longer finds it", card_of(HS1, alice, space, present=False) is None, word)
 said = directory_said(HS1, alice, space, "not_listed")
-check("hs1 tells alice that the directory knows", said == {"v": 1, "state": "not_listed"}, said)
+check("hs1 tells alice that the directory knows", said == unlisted, said)
 st, served = req(HS1, "GET", f"/_usir/public/v1/listing/{q(space)}")
 check(
     "hs1's listing endpoint answers 404 once delisted",

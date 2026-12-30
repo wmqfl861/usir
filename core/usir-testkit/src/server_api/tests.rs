@@ -13,7 +13,7 @@ use usir_types::matrix::{CreateRoom, Device, KeyRule, RoomEvent, Session, StateE
 use usir_types::media::{InCommunity, MediaDeclaration, MediaUri, MediaUse};
 use usir_types::server_api::{
     CommunityCard, CommunityPreview, DirectoryCategory, DirectoryQuery, ListingRefusal, ListingState, NewCommunity,
-    NewReport, OperatorKind, ReportOperator, ReportTarget,
+    NewReport, OperatorKind, Removal, ReportOperator, ReportTarget,
 };
 use usir_types::{Clock as _, CommunityRef, JoinMode, MatrixGateway as _, ReportReason, RoomId};
 
@@ -1010,8 +1010,14 @@ fn a_listing_stands_as_the_test_says() {
             state: ListingState::Refused(ListingRefusal::Removed),
             since: Some(Timestamp::from_millis(1)),
             answered: Some(Timestamp::from_millis(2)),
+            removal: Some(Removal {
+                at: Timestamp::from_millis(1),
+                reason: Some(ReportReason::Scam),
+                message: Some("写给群主的话".to_owned()),
+            }),
+            directory: Some("directory.example.org".to_owned()),
         };
-        h.server.set_listing_status(&space, Some(removed));
+        h.server.set_listing_status(&space, Some(removed.clone()));
         assert_eq!(server.listing_status(&space).await.unwrap(), removed);
         h.server.set_listing_status(&space, None);
 

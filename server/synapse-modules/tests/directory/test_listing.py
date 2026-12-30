@@ -3,14 +3,17 @@
 
 from __future__ import annotations
 
+import hashlib
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from wp10_directory_fakes import SERVER, Server, listing, space_id
+from wp10_directory_fakes import DIRECTORY_URL, SERVER, Server, listing, space_id
 
 from usir_synapse.common.router import Group
+from usir_synapse.common.signing import b64url
 from usir_synapse.common.testing import resolve
+from usir_synapse.directory.asks import Asks
 from usir_synapse.directory.listing import (
     AVATAR,
     DISSOLVED,
@@ -176,6 +179,23 @@ def test_listing_endpoint_serves_card_and_create_event() -> None:
     assert body["card"]["server_name"] == SERVER
     assert body["card"]["member_count"] == 7
     assert body["card"]["join_mode"] == "open"
+
+
+def test_the_listing_shows_whose_the_submissions_are() -> None:
+    """The directory tells more to whoever submits with the secret behind this hash."""
+    server = Server()
+    one, other = server.community(1), server.community(2)
+    hashes = [server.get(Group.PUBLIC, f"/listing/{sid}")[1]["ask_sha256"] for sid in (one, other)]
+    asks = [resolve(server.directory.asks.of(sid)) for sid in (one, other)]  # type: ignore[union-attr]
+    assert [b64url(hashlib.sha256(ask.encode()).digest()) for ask in asks] == hashes
+    assert len({*asks, *hashes}) == 4
+
+    # The same after a restart, another one at another directory, and on another server.
+    again = Asks(server.api, DIRECTORY_URL)  # type: ignore[arg-type]
+    assert resolve(again.of(one)) == asks[0]
+    moved = Asks(server.api, "https://directory.elsewhere.test")  # type: ignore[arg-type]
+    assert resolve(moved.of(one)) not in asks
+    assert resolve(Server().directory.asks.of(one)) not in asks  # type: ignore[union-attr]
 
 
 def test_listing_endpoint_answers_404_for_everything_else() -> None:

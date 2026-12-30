@@ -98,7 +98,7 @@ Only the first installation needs this. When you upgrade later, the release that
 | `--backup-copy-url URL` | Store each backup in the cloud as well; give it together with `--backup-copy-key-id` and `--backup-copy-secret-file`. Not by default, see [Storing them in the cloud](#backup-copies) |
 | `--backup-copy-keep N` | How many to keep there, by default as many as with `--backup-keep` |
 | `--update-check no` | Do not look for new versions; `yes` by default |
-| `--directory-url URL` | The community directory. Only with it can people search for communities in the app and list their own, see [Not there yet](#not-yet). The console's page Communities says whether the directory took the listed ones |
+| `--directory-url URL` | The community directory. Only with it can people search for communities in the app and list their own, see [Not there yet](#not-yet). The console's page Communities says whether the directory took the listed ones, and why not |
 | `--google-client-ids app` | People can sign up with a Google account; you need not register anything with Google. The server has to reach Google, which it usually cannot from mainland China |
 | `--apple-client-ids app` | People can sign up with an Apple account; you need not register anything with Apple either |
 | `--ref REF` | Installs a version that is not signed: a branch, tag or commit, for development and testing only |
@@ -300,6 +300,18 @@ usir-admin test-email you@example.org
 ```
 
 It goes the same way as the codes. When one person says that no codes arrive while others get theirs, try it like this, too: send one to an address of your own with the same email provider, and see whether it ends up among the spam.
+
+### When nobody can sign in with Google or Apple {#accounts-elsewhere}
+
+If you allow these accounts, the server checks each sign-in with keys that Google and Apple publish, and fetches them every hour. When it cannot, those that it got before serve for 24 hours at most. After that, people cannot sign in with such an account on a new phone, and nobody new can sign up with one. After three failures in a row the console's page Overview says at the top which of the two it is and how long the keys still serve, and if you left an address, you also get an email. How it is at any other time is on that page under Sign-in with Google and Apple.
+
+They may have a fault there that is over in an hour or two. If it lasts, usually the network that the server is in does not reach them, or the firewall does not let `www.googleapis.com` and `appleid.apple.com` through. When you have fixed it, run the [self-check](#selfcheck), which connects again at once.
+
+If they stay out of reach, turn this kind of sign-in off, so that nobody tries in vain. People who have signed up with it stay signed in on the phone they use, but cannot change phones or delete their account until it is on again. This is for Google; for Apple, use `--apple-client-ids`:
+
+```sh
+sudo usir-admin upgrade --google-client-ids ""
+```
 
 ### Blocking servers, and other Matrix servers {#blocking}
 

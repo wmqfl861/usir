@@ -22,15 +22,60 @@ import 'service_visit.dart';
 /// Signs up or logs in with a Google or Apple account: with the component
 /// that this phone has for the service, or else on the service's page in the
 /// browser. When there is neither, it says to use another way, unless the
-/// account has no other ([LoginDraft.isAgain]).
+/// account has no other ([isAgain]).
 class ServicePage extends StatefulWidget {
-  const ServicePage({super.key, required this.draft, required this.service});
+  ServicePage({super.key, required LoginDraft draft, required this.service})
+    : server = draft.server.serverName,
+      isAgain = draft.isAgain,
+      inviteCode = draft.inviteCode,
+      asksForInviteCode = draft.asksForInviteCode,
+      onLoggedIn = draft.onLoggedIn,
+      url = null;
 
-  /// The login.
-  final LoginDraft draft;
+  /// Goes on where the user was when the app was closed: on the page [url] of
+  /// the service ([AuthApi.loginUnderWay]).
+  const ServicePage.goOn({
+    super.key,
+    required this.server,
+    required this.service,
+    required String this.url,
+    required ValueChanged<LoggedIn> this.onLoggedIn,
+  }) : isAgain = false,
+       inviteCode = null,
+       asksForInviteCode = false;
+
+  /// The same for the account that was on this phone, which logs in again.
+  const ServicePage.goOnAgain({
+    super.key,
+    required this.server,
+    required this.service,
+    required String this.url,
+  }) : isAgain = true,
+       inviteCode = null,
+       asksForInviteCode = false,
+       onLoggedIn = null;
+
+  /// The name of the server.
+  final String server;
 
   /// Google or Apple.
   final LoginService service;
+
+  /// See [LoginDraft.isAgain].
+  final bool isAgain;
+
+  /// See [LoginDraft.inviteCode]. Without it the page keeps its own.
+  final TextEditingController? inviteCode;
+
+  /// Whether the server is known to want an invite code. Otherwise it says so
+  /// when it turns out that the account is new.
+  final bool asksForInviteCode;
+
+  /// See [LoginDraft.onLoggedIn].
+  final ValueChanged<LoggedIn>? onLoggedIn;
+
+  /// The page of the service that the user is on already.
+  final String? url;
 
   @override
   State<ServicePage> createState() => _ServicePageState();
@@ -39,22 +84,25 @@ class ServicePage extends StatefulWidget {
 class _ServicePageState extends State<ServicePage> {
   late final _visit = ServiceVisit(
     service: widget.service,
-    begin: () => CoreScope.of(context).auth().startServiceLogin(
-      server: widget.draft.server.serverName,
-      service: widget.service,
-    ),
+    begin: () =>
+        CoreScope.of(context)
+            .auth()
+            .startServiceLogin(server: widget.server, service: widget.service),
     takesAnswers: () => !_logIn.running && !_loggedIn,
+    url: widget.url,
   );
   final _logIn = UserAction();
+  final _ownInviteCode = TextEditingController();
   HumanCheck? _humanCheck;
   bool _loggedIn = false;
+  late bool _asksForInviteCode = widget.asksForInviteCode;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     _humanCheck ??= HumanCheck(
       CoreScope.of(context),
-      server: widget.draft.server.serverName,
+      server: widget.server,
       method: serviceMethod(widget.service),
     );
     _visit.listenTo(OpenedLinks.loginAnswersOf(context));
@@ -64,9 +112,12 @@ class _ServicePageState extends State<ServicePage> {
   void dispose() {
     _visit.dispose();
     _logIn.dispose();
+    _ownInviteCode.dispose();
     _humanCheck?.dispose();
     super.dispose();
   }
+
+  TextEditingController get _inviteCode => widget.inviteCode ?? _ownInviteCode;
 
   Future<void> _start() async {
     final idToken = await _visit.go(SystemScope.of(context));
@@ -76,22 +127,28 @@ class _ServicePageState extends State<ServicePage> {
   /// Logs in with [idToken], or with the answer that came with a link.
   Future<void> _go(String? idToken) async {
     final auth = CoreScope.of(context).auth();
-    final draft = widget.draft;
+    final onLoggedIn = widget.onLoggedIn;
+    final inviteCode = _asksForInviteCode ? inviteCodeIn(_inviteCode) : null;
     final went = await _logIn.run(() async {
       final outcome = await auth.logInWithService(
         idToken: idToken,
-        inviteCode: draft.givenInviteCode,
+        inviteCode: inviteCode,
       );
-      draft.onLoggedIn(LoggedIn(outcome));
+      onLoggedIn?.call(LoggedIn(outcome));
     });
     if (!mounted) return;
     final error = _logIn.error;
     if (error != null && _needsNewAnswer.contains(error.code)) {
       _logIn.clear();
       _visit.progress = ServiceNext(error);
-    } else {
-      setState(() => _loggedIn = went);
+      return;
     }
+    setState(() {
+      _loggedIn = went;
+      if (error?.code == UsirErrorCodes.authInviteCodeRequired) {
+        _asksForInviteCode = !widget.isAgain;
+      }
+    });
   }
 
   /// The errors after which the user has to go to the service again, or
@@ -112,7 +169,7 @@ class _ServicePageState extends State<ServicePage> {
       final texts = AccountLocalizations.of(context);
       final name = serviceName(context, widget.service);
       final method = serviceMethod(widget.service);
-      final isAgain = widget.draft.isAgain;
+      final isAgain = widget.isAgain;
       final progress = _visit.progress;
       return StepPage(
         heading: progress is ServiceAnswered
@@ -142,10 +199,7 @@ class _ServicePageState extends State<ServicePage> {
                     title: loginMethodName(context, method),
                     subtitle: email,
                   ),
-                SectionRow(
-                  title: texts.accountServer,
-                  subtitle: widget.draft.server.serverName,
-                ),
+                SectionRow(title: texts.accountServer, subtitle: widget.server),
               ],
             ),
             NoticeCard(
@@ -155,11 +209,12 @@ class _ServicePageState extends State<ServicePage> {
                   : texts.accountServiceAsk,
             ),
           ],
-          if (widget.draft.asksForInviteCode &&
+          if (_asksForInviteCode &&
               progress is! ServiceInBrowser &&
               progress is! ServiceNoWay)
             InviteCodeField(
-              draft: widget.draft,
+              server: widget.server,
+              code: _inviteCode,
               enabled: !_busy,
               onChanged: _logIn.clear,
             ),
@@ -201,7 +256,7 @@ class _ServicePageState extends State<ServicePage> {
 
   List<Widget> _actions(AccountLocalizations texts, ServiceProgress progress) =>
       switch (progress) {
-        ServiceNoWay() when !widget.draft.isAgain => [
+        ServiceNoWay() when !widget.isAgain => [
           _otherWay(texts, ButtonRank.primary),
         ],
         ServiceNext() || ServiceNoWay() => [
@@ -220,7 +275,7 @@ class _ServicePageState extends State<ServicePage> {
             busy: _busy,
             onPressed: () => _visit.openAgain(SystemScope.of(context), url),
           ),
-          if (!widget.draft.isAgain) _otherWay(texts, ButtonRank.plain),
+          if (!widget.isAgain) _otherWay(texts, ButtonRank.plain),
         ],
         ServiceGaveToken(:final idToken) => [
           UsirButton(

@@ -4,21 +4,24 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../design/design.dart';
 import 'l10n/account_localizations.dart';
-import 'login_draft.dart';
 
 /// The field for the invite code, on the pages of every way to sign up at a
 /// server that asks for one.
 class InviteCodeField extends StatelessWidget {
   const InviteCodeField({
     super.key,
-    required this.draft,
+    required this.server,
+    required this.code,
     this.enabled = true,
     this.onChanged,
     this.onSubmitted,
   });
 
-  /// The login that keeps the code.
-  final LoginDraft draft;
+  /// The name of the server.
+  final String server;
+
+  /// Keeps what is typed.
+  final TextEditingController? code;
 
   /// Whether it can be changed now.
   final bool enabled;
@@ -37,14 +40,14 @@ class InviteCodeField extends StatelessWidget {
       label: texts.accountInviteLabel,
       field: (label) => TextField(
         key: const Key('login.inviteCode'),
-        controller: draft.inviteCode,
+        controller: code,
         enabled: enabled,
         autocorrect: false,
         enableSuggestions: false,
         textInputAction: TextInputAction.done,
         decoration: InputDecoration(
           label: label,
-          helperText: texts.accountInviteHelper(draft.server.serverName),
+          helperText: texts.accountInviteHelper(server),
         ),
         onChanged: (_) => onChanged?.call(),
         onSubmitted: (_) => onSubmitted?.call(),

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import 'dart:async';
+import 'dart:math' show max;
 
 import 'package:clock/clock.dart';
 import 'package:material_ui/material_ui.dart';
@@ -134,7 +135,8 @@ class _CodePageState extends State<CodePage> {
       heading: texts.accountCodeHeading,
       intro: texts.accountCodeIntro(
         widget.address,
-        Duration(milliseconds: _sent.validMs).inMinutes,
+        // Less than a minute is left of one from before the app was closed.
+        max(1, Duration(milliseconds: _sent.validMs).inMinutes),
       ),
       actions: [
         UsirButton(

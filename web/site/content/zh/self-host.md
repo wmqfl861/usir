@@ -83,7 +83,7 @@ echo "{install_sha256}  install.sh" | sha256sum --check &&
 | `--backup-copy-url URL` | 备份做好以后再存一份到云存储，要和 `--backup-copy-key-id`、`--backup-copy-secret-file` 一起给，默认不存，见[存到云存储](#backup-copies) |
 | `--backup-copy-keep N` | 那里留最新的几个，默认和 `--backup-keep` 一样 |
 | `--update-check no` | 不查有没有新版本，默认 `yes` |
-| `--directory-url URL` | 社群目录的地址。给了才能在 App 里搜索社群、把社群上架，见[还没有的部分](#not-yet)。目录有没有收下上架的社群，在后台的“社群”页看 |
+| `--directory-url URL` | 社群目录的地址。给了才能在 App 里搜索社群、把社群上架，见[还没有的部分](#not-yet)。目录有没有收下上架的社群，不收的是为什么，在后台的“社群”页看 |
 | `--google-client-ids app` | 开放用 Google 账号注册，不用自己去 Google 登记。服务器要连得上 Google，中国大陆的多半连不上 |
 | `--apple-client-ids app` | 开放用 Apple 账号注册，也不用自己登记 |
 | `--ref REF` | 安装没有签名的某一版：分支、标签或提交，只给开发和测试用 |
@@ -285,6 +285,18 @@ usir-admin test-email you@example.org
 ```
 
 它和验证码走的是同一条路。别人都收得到，只有一个人说收不到验证码的，也这样试：寄给你自己在同一家的邮箱，看看是不是进了垃圾邮件。
+
+### 用 Google 或者 Apple 的账号登录不了 {#accounts-elsewhere}
+
+开放了这两种登录的，服务器用 Google 和 Apple 公布的公钥核对每一次登录，每小时去取一次。取不到的时候，以前取到的最多再用 24 小时；再往后，用那边账号的人在新手机上登录不了，新的人也注册不了。连着三次没有取到，后台“概况”页的最上面就写明是哪一家、最晚用到什么时候，留了邮箱的还会收到一封信；平时在那一页的“Google 和 Apple 登录”一栏看。
+
+可能是那边一时出了故障，过一两个小时自己就好。一直取不到的，多半是服务器所在的网络连不上那边，或者防火墙没有放行 `www.googleapis.com` 和 `appleid.apple.com`。改好以后运行[自检](#selfcheck)，它马上再连一次。
+
+一直连不上的，就关掉这种登录，免得有人在那里白试。已经用它注册的人，登录着的手机照常用；换手机、注销账号要等再开放了才行。Google 的这样关，Apple 的用 `--apple-client-ids`：
+
+```sh
+sudo usir-admin upgrade --google-client-ids ""
+```
 
 ### 屏蔽服务器和互通 {#blocking}
 

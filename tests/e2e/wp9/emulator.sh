@@ -195,6 +195,22 @@ lead_here_no_more() {
 crashes() { grep -cE "Process: $package(,|$)|>>> $package <<<" <<<"$(crash_log)" || true; }
 crash_log() { shell 'logcat -d -b crash'; }
 
+# nothing_left_open: fails when the app has left something open or behind so far, as Android
+# itself sees it (StrictStandIn.kt, in debug builds).
+nothing_left_open() {
+  local left
+  # What was used a moment ago may still be in use the first time.
+  for _ in 1 2; do
+    shell "am broadcast -n '$package/org.usir.app.StrictStandIn\$Leak'" >/dev/null
+    sleep 3
+  done
+  # Without the file that is left open on purpose nothing is proven.
+  grep -q 'StrictStandIn\.kt' <<<"$(strict_log)" || fail 'Android does not say what is left open'
+  left="$(strict_log | python3 "$(dirname "${BASH_SOURCE[0]}")/left_open.py")" || fail "the app leaves something behind:
+$left"
+}
+strict_log() { shell 'logcat -d -v threadtime -s StrictMode:V'; }
+
 # push <room> <event without its $>: has a push about it arrive.
 push() {
   shell "am broadcast -n $package/org.usir.app.PushStandIn --es room_id '$1' --es event_id '\$$2'" >/dev/null

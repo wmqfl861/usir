@@ -76,7 +76,7 @@ We cannot see what is said in private chats and in communities that people join 
 - if the account or the community is on another server, block that community or that server;
 - report it to an authority: harm to minors, a threat to somebody's life or safety, and what the law tells us to report.
 
-A person confirms and decides each case. No program bans accounts by itself.
+A person confirms and decides each case. No program bans accounts by itself. When we delete a message, take a community out of the directory, close it or suspend an account, its owner can read in the app why we did, and can [appeal](/en/appeals#appeal).
 
 ## Asking us to remove something {#removal}
 

@@ -30,6 +30,7 @@ use url::Url;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use ed25519_dalek::{Signer, SigningKey};
+use sha2::{Digest, Sha256};
 use usir_directory::admin::ASSERTION_CTX;
 use usir_directory::api::{self, AppState};
 use usir_directory::canonical;
@@ -362,6 +363,28 @@ impl FakeHomeserver {
     pub fn list(&self, space: &Space, card: Value) {
         self.answer(&space.id, listed(space, card));
     }
+
+    /// [`FakeHomeserver::list`] of a server that can show that a submission is its own:
+    /// its listing has this as the hash of its secret, see [`ask`].
+    pub fn list_asking(&self, space: &Space, card: Value, ask_sha256: &str) {
+        self.answer(
+            &space.id,
+            Answer::Json(json!({
+                "v": 1,
+                "card": card,
+                "create_event": space.create_event,
+                "ask_sha256": ask_sha256,
+            })),
+        );
+    }
+}
+
+/// The secret of a server for one of its communities, and its hash, both as the
+/// contracts write them.
+pub fn ask(seed: u8) -> (String, String) {
+    let ask = URL_SAFE_NO_PAD.encode([seed; 32]);
+    let hash = URL_SAFE_NO_PAD.encode(Sha256::digest(ask.as_bytes()));
+    (ask, hash)
 }
 
 /// The answer for a listed community.
@@ -557,6 +580,17 @@ impl TestDirectory {
     /// `POST /v1/submit`; returns the status and the JSON body ([`result`] in a 202).
     pub async fn submit(&self, server_name: &str, space_id: &str) -> (u16, Value) {
         let body = json!({"v": 1, "server_name": server_name, "space_id": space_id});
+        self.post("/v1/submit", body).await
+    }
+
+    /// [`TestDirectory::submit`] with the secret of the server that asks.
+    pub async fn submit_asking(
+        &self,
+        server_name: &str,
+        space_id: &str,
+        ask: &str,
+    ) -> (u16, Value) {
+        let body = json!({"v": 1, "server_name": server_name, "space_id": space_id, "ask": ask});
         self.post("/v1/submit", body).await
     }
 

@@ -53,8 +53,12 @@ class LoginDraft {
 
   /// The invite code for the core library: `null` where nobody asks for one,
   /// or the user gave none because they have an account.
-  String? get givenInviteCode {
-    final code = inviteCode?.text.trim() ?? '';
-    return asksForInviteCode && code.isNotEmpty ? code : null;
-  }
+  String? get givenInviteCode =>
+      asksForInviteCode ? inviteCodeIn(inviteCode) : null;
+}
+
+/// The invite code in [field]; `null` when the user gave none.
+String? inviteCodeIn(TextEditingController? field) {
+  final code = field?.text.trim() ?? '';
+  return code.isEmpty ? null : code;
 }

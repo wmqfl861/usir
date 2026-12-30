@@ -54,6 +54,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
+
 # Without waiting (-W): Android 8 waits for ever for an activity that only
 # passes the link on.
 open_link() { shell "am start -a android.intent.action.VIEW -c android.intent.category.BROWSABLE -d '$1' ${2:-}" >/dev/null; }
@@ -350,6 +351,7 @@ do_step() {
       file="$(printf selfcheck.while_unlocked | sha256sum | cut -d ' ' -f 1)"
       shell "run-as $package sh -c 'echo >>no_backup/secrets/$file'"
       ;;
+    look-for-leaks) nothing_left_open ;;
     type-pin)
       until_true 30 not_in_front "$package/" || fail 'no dialog'
       echo "the dialog: $(front)"
@@ -417,6 +419,16 @@ do_step() {
     leave-app)
       shell 'input keyevent HOME'
       until_true 30 is_stopped || fail 'the app does not hear that nobody sees it'
+      sleep 1
+      ;;
+    press-back)
+      shell 'input keyevent BACK'
+      sleep 2
+      in_front "$package/" || fail 'the app is gone, and had a page to go back to'
+      ;;
+    leave-by-back)
+      shell 'input keyevent BACK'
+      until_true 10 not_in_front "$package/" || fail 'the app is still there, and has nothing to go back to'
       sleep 1
       ;;
     take-a-call)

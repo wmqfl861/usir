@@ -7,13 +7,17 @@ import { AdminApi } from "../src/api.ts";
 import { DirectoryApi, type DirectoryReport, type ListingEntry } from "../src/directory.ts";
 import { DirectoryPage, validCategories } from "../src/directory-pages.tsx";
 import type { EvidenceItem } from "../src/evidence.tsx";
+import type { Told } from "../src/governance.ts";
 import type { DirectoryPath } from "../src/routes.ts";
 import {
   DIRECTORY_TEXT as D,
   EVIDENCE_LABELS,
   FILE_TEXT as F,
   failureLabel,
+  formatTime,
+  reasonLabel,
   STATUS_LABELS,
+  TOLD_TEXT,
 } from "../src/strings.ts";
 import { FakeServer } from "./fake.ts";
 
@@ -23,6 +27,8 @@ const A = `${DIRECTORY}/admin/v1`;
 const SPACE = `!${"a".repeat(43)}`;
 const OTHER = `!${"b".repeat(43)}`;
 const LISTING = `${A}/listings/hs1.usir.test/${SPACE}`;
+/** What the owner of a community that is taken down reads about it. */
+const TOLD = { reason: "scam", message: "转卖别人的账号。\n申诉请写信到 ops@example.org" };
 
 let root: HTMLElement;
 /** Servers whose test sets the answer to POST directory_assertion itself. */
@@ -125,8 +131,10 @@ function type(field: Element | null | undefined, value: string): void {
   });
 }
 
-function choose(value: string): void {
-  const select = root.querySelector("select") as HTMLSelectElement;
+function choose(value: string, select = root.querySelector("select")): void {
+  if (select === null) {
+    throw new Error("nothing to choose from");
+  }
   act(() => {
     select.value = value;
     select.dispatchEvent(new Event("change", { bubbles: true }));
@@ -135,10 +143,29 @@ function choose(value: string): void {
 
 /** Submits the open note form with this note. */
 async function note(text: string): Promise<void> {
-  await vi.waitFor(() => expect(root.querySelector("form.note-form textarea")).not.toBeNull());
-  type(root.querySelector("form.note-form textarea"), text);
+  const field = "form.note-form textarea[name=note]";
+  await vi.waitFor(() => expect(root.querySelector(field)).not.toBeNull());
+  type(root.querySelector(field), text);
   click(root.querySelector<HTMLButtonElement>("form.note-form button[type=submit]"));
 }
+
+/** What the open form has for the owner: the rule and the words. */
+const toldFields = () =>
+  [
+    root.querySelector("form.note-form select[name=reason]"),
+    root.querySelector("form.note-form textarea[name=message]"),
+  ] as [HTMLSelectElement | null, HTMLTextAreaElement | null];
+
+/** Writes into the open form what the owner of the community reads about why it is off. */
+async function tell({ reason, message }: Told): Promise<void> {
+  await vi.waitFor(() => expect(toldFields()).not.toContain(null));
+  const [rule, words] = toldFields();
+  choose(reason ?? "", rule);
+  type(words, message ?? "");
+}
+
+/** The lines on the page with what operators wrote, in order. */
+const notes = () => [...root.querySelectorAll("article .note")].map((note) => note.textContent);
 
 async function called(server: FakeServer, method: string, url: string, times = 1) {
   await vi.waitFor(() => expect(server.callsTo(method, url)).toHaveLength(times));
@@ -194,12 +221,71 @@ describe("the communities the directory knows", () => {
     await note("  广告  ");
     expect(await called(server, "PATCH", LISTING)).toEqual({ v: 1, listed: false, note: "广告" });
     await shows(STATUS_LABELS.removed);
-    expect(root.textContent).toContain(D.note("广告"));
+    expect(notes()).toEqual([D.note("广告")]);
+    expect(root.textContent).toContain(TOLD_TEXT.listing.nothing);
+    expect(root.textContent).not.toContain(D.notHeard);
 
     click(button(D.restore));
     await note("");
     expect(await called(server, "PATCH", LISTING, 2)).toEqual({ v: 1, listed: true });
     await shows(STATUS_LABELS.pending);
+  });
+
+  it("tell the owner why they were taken down, once their server asks", async () => {
+    const server = new FakeServer();
+    server.answer("GET", `${A}/listings`, 200, { v: 1, items: [entry()] });
+    const off = entry({ status: "removed", note: "三个人举报", told: TOLD });
+    server.queue(
+      "PATCH",
+      LISTING,
+      { status: 503, body: { errcode: "M_UNKNOWN" } },
+      { status: 200, body: off },
+      { status: 200, body: entry({ status: "removed", told: { reason: "spam" } }) },
+    );
+    show("directory", server);
+    await shows("夜跑团");
+
+    click(button(D.remove));
+    await tell({ ...TOLD, message: ` ${TOLD.message}\n` });
+    expect(root.textContent).toContain(TOLD_TEXT.listing.hint);
+    await note("三个人举报");
+    const sent = { v: 1, listed: false, note: "三个人举报", told: TOLD };
+    expect(await called(server, "PATCH", LISTING)).toEqual(sent);
+    // What was typed is still there when it could not be stored.
+    await vi.waitFor(() => expect(root.querySelector(".notice")).not.toBeNull());
+    expect(toldFields().map((field) => field?.value.trim())).toEqual([TOLD.reason, TOLD.message]);
+    click(root.querySelector<HTMLButtonElement>("form.note-form button[type=submit]"));
+    expect(await called(server, "PATCH", LISTING, 2)).toEqual(sent);
+    await shows(D.notHeard);
+    const T = TOLD_TEXT.listing;
+    expect(notes()).toEqual([
+      T.why(reasonLabel(TOLD.reason)),
+      T.words(TOLD.message),
+      D.note("三个人举报"),
+    ]);
+    expect(root.querySelector(".notice")).toBeNull();
+
+    // Of one that is off, both can be changed; what is left empty is taken back.
+    expect(buttons()).not.toContain(D.editNote);
+    click(button(D.editRemoval));
+    await vi.waitFor(() =>
+      expect(toldFields().map((field) => field?.value)).toEqual([TOLD.reason, TOLD.message]),
+    );
+    await tell({ reason: "spam" });
+    await note("");
+    const changed = { v: 1, listed: false, note: "", told: { reason: "spam" } };
+    expect(await called(server, "PATCH", LISTING, 3)).toEqual(changed);
+    await vi.waitFor(() => expect(notes()).toEqual([T.why(reasonLabel("spam"))]));
+  });
+
+  it("say since when the community's server knows why", async () => {
+    const server = new FakeServer();
+    const heard_ts = 1_765_000_200_000;
+    const items = [entry({ status: "removed", told: { reason: "scam" }, heard_ts })];
+    server.answer("GET", `${A}/listings`, 200, { v: 1, items });
+    show("directory", server);
+    await shows(D.heard(formatTime(heard_ts)));
+    expect(root.textContent).not.toContain(D.notHeard);
   });
 
   it("change only the note, without changing the state", async () => {
@@ -219,13 +305,13 @@ describe("the communities the directory knows", () => {
     await note("新的");
     expect(await called(server, "PATCH", LISTING)).toEqual({ v: 1, listed: true, note: "新的" });
 
-    click(button(D.editNote, removed));
-    await vi.waitFor(() =>
-      expect(removed?.querySelector<HTMLTextAreaElement>("textarea")?.value).toBe("旧的"),
-    );
+    click(button(D.editRemoval, removed));
+    const written = () => removed?.querySelector<HTMLTextAreaElement>("textarea[name=note]");
+    await vi.waitFor(() => expect(written()?.value).toBe("旧的"));
     await note("");
     // A removed community stays removed; an empty note clears the old one.
-    expect(await called(server, "PATCH", removedPath)).toEqual({ v: 1, listed: false, note: "" });
+    const cleared = { v: 1, listed: false, note: "", told: {} };
+    expect(await called(server, "PATCH", removedPath)).toEqual(cleared);
   });
 
   it("of a refused server cannot be changed here", async () => {
@@ -495,14 +581,17 @@ describe("the directory's reports", () => {
   it("let the operator take the community down from the report", async () => {
     const server = new FakeServer();
     server.answer("GET", `${A}/reports?state=open`, 200, { v: 1, items: [report()] });
-    server.answer("PATCH", LISTING, 200, entry({ status: "removed", note: "诈骗" }));
+    server.answer("PATCH", LISTING, 200, entry({ status: "removed", note: "诈骗", told: TOLD }));
     show("directory/reports", server);
     await shows(`${D.comment}骗钱`);
 
     click(button(D.removeCommunity));
+    await tell(TOLD);
     await note("诈骗");
-    expect(await called(server, "PATCH", LISTING)).toEqual({ v: 1, listed: false, note: "诈骗" });
+    const sent = { v: 1, listed: false, note: "诈骗", told: TOLD };
+    expect(await called(server, "PATCH", LISTING)).toEqual(sent);
     await shows(STATUS_LABELS.removed);
+    expect(root.textContent).toContain(TOLD_TEXT.listing.words(TOLD.message));
     expect(buttons()).not.toContain(D.removeCommunity);
   });
 

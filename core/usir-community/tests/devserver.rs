@@ -1431,6 +1431,14 @@ fn a_picture_is_kept_for_as_long_as_it_shows() {
         let known = |view: &CommunityView| view.avatar.as_deref() == Some(picture.uri.as_str());
         far.until(space, "the picture of the community", known).await;
         assert_eq!(far.loads(&picture).await.expect("the picture"), b"of the next owner");
+        // The transfer and far's avatar change above run at the same time, and
+        // on the two servers they can cross: the community's server takes
+        // near's ownership back for a moment and at once puts it right, and a
+        // sync of near's may catch that moment. Wait until near is the owner
+        // again before the owner-only change, as a phone's own view would
+        // settle before it offered the action.
+        near.until(space, "to be the owner once more", |v| v.role == Role::Owner)
+            .await;
         near.changes(space, Change::Avatar(None)).await;
         near.until_kept(&community, &InCommunity::Picture, &[]).await;
         far.until(space, "no picture", |v| v.avatar.is_none()).await;

@@ -15,6 +15,11 @@ const devServer = 'hs1.usir.test';
 const _home = 'http://127.0.0.1:8008';
 const _console = '$_home/_usir/admin/v1';
 
+/// Where the operator of the second one answers: the directory takes that
+/// server for the official one, and has its own answers here.
+const _officialConsole = 'http://127.0.0.1:8009/_usir/admin/v1';
+const _directory = 'http://127.0.0.1:8092/admin/v1';
+
 /// Where its mail ends up (Mailpit).
 const _inbox = 'http://127.0.0.1:8025/api/v1';
 
@@ -190,6 +195,34 @@ Future<void> closeCommunity(
 /// The operator takes that back.
 Future<void> endClosing(String communityId) =>
     _operate('DELETE', _closureOf(communityId));
+
+/// The operator of the directory removes the community [communityId] from it,
+/// which gives the same to its owner. `USIR_DEV_DIRECTORY_OPERATOR` has the
+/// session of theirs on the official server.
+Future<void> removeFromDirectory(
+  String communityId, {
+  required String reason,
+  required String message,
+}) async {
+  final session = Platform.environment['USIR_DEV_DIRECTORY_OPERATOR'];
+  final issued = await _ask(
+    'POST',
+    '$_officialConsole/directory_assertion',
+    {'v': 1},
+    {HttpHeaders.cookieHeader: 'usir_admin_session=$session'},
+  );
+  final space = Uri.encodeComponent(_spaceOf(communityId));
+  await _ask(
+    'PATCH',
+    '$_directory/listings/$devServer/$space',
+    {
+      'v': 1,
+      'listed': false,
+      'told': {'reason': reason, 'message': message},
+    },
+    {HttpHeaders.authorizationHeader: 'Bearer ${issued['assertion']}'},
+  );
+}
 
 String _suspensionOf(String userId) =>
     'accounts/${Uri.encodeComponent(userId)}/suspension';

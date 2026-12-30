@@ -13,8 +13,10 @@ import 'package:usir_app/shell/code_camera.dart';
 import 'package:usir_app/shell/system_services.dart';
 import 'package:usir_app/shell/voice.dart';
 
+import 'phone_links.dart';
+
 /// A phone that has everything, and remembers what the app asked it for.
-class FakeSystem implements SystemServices {
+class FakeSystem with PhoneLinks implements SystemServices {
   /// [core] is the mock core library on this phone, which keeps the files
   /// that the app reads and writes; without it there are none.
   FakeSystem([MockUsirApp? core]) : files = core?.phone.files ?? {};
@@ -39,10 +41,6 @@ class FakeSystem implements SystemServices {
   /// What comes of the next login page, on a phone that knows when the user
   /// closes it: the page stays open until this is completed.
   Completer<LoginPage>? loginWindow;
-
-  /// The links for the app that shows now, and those that no app has taken.
-  StreamController<String>? _links;
-  final _waitingLinks = <String>[];
 
   /// Whether the screen is hidden from screenshots now.
   bool screenHidden = false;
@@ -185,21 +183,6 @@ class FakeSystem implements SystemServices {
     loginPages.add(url);
     return await loginWindow?.future ?? LoginPage.opened;
   }
-
-  @override
-  Stream<String> get openedLinks {
-    // The app may be shown anew, on the same phone.
-    final links = _links = StreamController<String>();
-    _waitingLinks.forEach(links.add);
-    _waitingLinks.clear();
-    return links.stream;
-  }
-
-  /// The user opens [link] somewhere outside of the app.
-  void openLink(String link) => switch (_links) {
-    final links? when links.hasListener => links.add(link),
-    _ => _waitingLinks.add(link),
-  };
 
   @override
   Future<void> hideScreen({required bool hide}) async {

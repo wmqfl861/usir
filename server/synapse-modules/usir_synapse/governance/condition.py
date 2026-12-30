@@ -1,13 +1,16 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """What stops a server some day unless somebody looks after it (R10-11).
 
-Four things that go well for months, and end badly if nobody is told when they do not:
+Five things that go well for months, and end badly if nobody is told when they do not:
 
 - the disk: the uploads and the database grow, and on a full one the database stops, and
   the server with it;
 - the codes: an account with a mail provider that has expired, or an SMS gateway that has
   used up what was paid for, and nobody can log in by email or phone any more, or register.
   ``auth`` notes down how sending them goes (``ctx.deliveries``);
+- the signing keys of Google and Apple, where people log in with an account there: this
+  server fetches them once an hour, and a network that does not let it leaves those people
+  out. ``auth`` notes that down as well;
 - the backups: one that fails every night, or that was never set up, is missed on the day
   on which it is needed. ``bin/backup`` notes down when it made the last one (``BACKUP``)
   and, where they are stored in the cloud as well, from when the newest there is (``COPY``):
@@ -32,11 +35,11 @@ were told is kept in ``usir_governance_meta``, so that a restart does not repeat
 memory for the day on which the database cannot take it down: a full disk stops the database
 first, and no letter matters more than that one.
 
-The codes are watched on every server. The rest is about one that install.sh set up, which
-says so with the option ``watch_host``, the names that the ingress proxy has certificates
-for: only there is it known that the proxy is on this machine, that the container's own files
-and the uploads are on its disks, and that ``bin/backup`` makes the backups. A database on a
-disk of its own is not seen from here.
+The codes and the keys are watched on every server. The rest is about one that install.sh
+set up, which says so with the option ``watch_host``, the names that the ingress proxy has
+certificates for: only there is it known that the proxy is on this machine, that the
+container's own files and the uploads are on its disks, and that ``bin/backup`` makes the
+backups. A database on a disk of its own is not seen from here.
 """
 
 from __future__ import annotations
@@ -47,6 +50,7 @@ import logging
 import shutil
 import socket
 import ssl
+import string
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
@@ -54,10 +58,17 @@ from typing import TYPE_CHECKING, Any
 
 from cryptography import x509
 
-from usir_synapse.common.deliveries import CONNECT, Deliveries, Sending, SmsDay
+from usir_synapse.common.deliveries import (
+    CONNECT,
+    Deliveries,
+    Failure,
+    Sending,
+    SigningKeys,
+    SmsDay,
+)
 from usir_synapse.common.router import Access, Call, Group
 from usir_synapse.governance.admin import OWNER
-from usir_synapse.governance.letters import LANGUAGES, day_of, parts_of
+from usir_synapse.governance.letters import LANGUAGES, day_of, parts_of, time_of
 
 if TYPE_CHECKING:
     from synapse.module_api import ModuleApi
@@ -108,6 +119,7 @@ DISK_FULL = "disk_full"
 MAIL_FAILING = "mail_failing"
 SMS_FAILING = "sms_failing"
 SMS_SPENT = "sms_spent"
+OIDC_FAILING = "oidc_failing"
 DISK_LOW = "disk_low"
 CERTIFICATE_LATE = "certificate_late"
 BACKUP_LATE = "backup_late"
@@ -118,6 +130,7 @@ NEEDS = (
     MAIL_FAILING,
     SMS_FAILING,
     SMS_SPENT,
+    OIDC_FAILING,
     DISK_LOW,
     CERTIFICATE_LATE,
     BACKUP_LATE,
@@ -136,8 +149,9 @@ def define_tunables(tunables: Tunables) -> None:
         EMAILS,
         True,
         doc=(
-            "磁盘快满了、短信验证码发不出去、几天没有做成备份、证书没有续上时，给运营者的邮箱"
-            "发一封信（安装时用 --operator-email 留的那个），没有处理的每周再提醒一次"
+            "磁盘快满了、短信验证码发不出去、取不到 Google 和 Apple 登录要用的公钥、几天没有做成"
+            "备份、证书没有续上时，给运营者的邮箱发一封信（安装时用 --operator-email 留的那个），"
+            "没有处理的每周再提醒一次"
         ),
     )
     tunables.define(
@@ -318,26 +332,38 @@ class State:
     mail: Sending | None = None
     sms: Sending | None = None
     sms_day: SmsDay | None = None
+    #: By provider; none where nobody logs in with an account elsewhere.
+    oidc: Mapping[str, SigningKeys] = field(default_factory=dict)
 
     @property
     def needs(self) -> tuple[str, ...]:
         """What the operator has to do something about, the most urgent first."""
         needs = self.machine.needs(self.now) if self.machine is not None else set()
-        if self._failing(self.mail):
+        if self.mail is not None and self._failing(self.mail.failure):
             needs.add(MAIL_FAILING)
-        if self._failing(self.sms):
+        if self.sms is not None and self._failing(self.sms.failure):
             needs.add(SMS_FAILING)
+        if self.without_keys:
+            needs.add(OIDC_FAILING)
         if self.sms_day is not None and _within(DAY_MS, self.sms_day.spent_ts, self.now):
             needs.add(SMS_SPENT)
         return tuple(need for need in NEEDS if need in needs)
 
-    def began(self, need: str) -> int:
-        """Since when it has been so, of codes by SMS; 0 of anything else, which nobody knows."""
-        failure = self.sms.failure if self.sms is not None and need == SMS_FAILING else None
-        return failure.since_ts if failure is not None else 0
+    @property
+    def without_keys(self) -> dict[str, SigningKeys]:
+        """The providers whose keys the operator has to do something about."""
+        return {name: keys for name, keys in self.oidc.items() if self._failing(keys.failure)}
 
-    def _failing(self, sending: Sending | None) -> bool:
-        failure = sending.failure if sending is not None else None
+    def began(self, need: str) -> int:
+        """Since when it has been so, of codes by SMS and of the keys: of those of the last
+        provider, if there are more. 0 of anything else, which nobody knows."""
+        failures = {
+            SMS_FAILING: [self.sms.failure] if self.sms is not None else [],
+            OIDC_FAILING: [keys.failure for keys in self.without_keys.values()],
+        }.get(need, [])
+        return max((failure.since_ts for failure in failures if failure is not None), default=0)
+
+    def _failing(self, failure: Failure | None) -> bool:
         return (
             failure is not None
             and failure.count >= FAILED_TRIES
@@ -357,7 +383,17 @@ class State:
                 "used_today": self.sms_day.used,
                 "daily_budget": self.sms_day.budget,
             }
+        if self.oidc:
+            failing = self.without_keys
+            body["oidc"] = [
+                {"provider": name, **_keys_json(keys), "failing": name in failing}
+                for name, keys in self.oidc.items()
+            ]
         return body
+
+
+def _keys_json(keys: SigningKeys) -> dict[str, Any]:
+    return {name: value for name, value in asdict(keys).items() if value is not None}
 
 
 def _sending_json(sending: Sending) -> dict[str, Any]:
@@ -380,11 +416,14 @@ WHAT_TO_DO = {
     DISK_FULL: "disk_help",
     SMS_FAILING: "sms_failing_help",
     SMS_SPENT: "sms_spent_help",
+    OIDC_FAILING: "oidc_help",
     DISK_LOW: "disk_help",
     CERTIFICATE_LATE: "certificate_help",
     BACKUP_LATE: "backup_help",
     COPY_LATE: "copy_help",
 }
+#: What it calls them.
+PROVIDERS = {"google": "Google", "apple": "Apple"}
 #: What it says about a need when there has never been one, by the value that it lacks then.
 NEVER = {BACKUP_LATE: ("made", "backup_never"), COPY_LATE: ("copied", "copy_never")}
 
@@ -427,9 +466,29 @@ def letter(server_name: str, state: State) -> tuple[str, str]:
         if failure is not None:
             why = "sms_unreachable" if failure.step == CONNECT else "sms_refused"
             values["sms_why"] = parts[why].substitute(detail=failure.detail)
+        values["oidc_lines"] = "\n\n".join(
+            _about_keys(parts, PROVIDERS.get(name, name), keys, keys.failure)
+            for name, keys in state.without_keys.items()
+            if keys.failure is not None
+        )
         written = [parts[name].substitute(values) for name in (*names, "closing")]
         texts.append("\n\n".join(written))
     return " / ".join(subjects), "\n\n\n".join(texts) + "\n"
+
+
+def _about_keys(
+    parts: Mapping[str, string.Template], name: str, keys: SigningKeys, failure: Failure
+) -> str:
+    why = parts["oidc_unreachable" if failure.step == CONNECT else "oidc_no_keys"]
+    values = {
+        "provider": name,
+        "since": time_of(failure.since_ts),
+        "tries": failure.count,
+        "why": why.substitute(host=keys.host, detail=failure.detail),
+    }
+    if keys.serve_until_ts is None:
+        return parts["oidc_none"].substitute(values)
+    return parts["oidc_until"].substitute(values, until=time_of(keys.serve_until_ts))
 
 
 def size(count: int) -> str:
@@ -520,12 +579,13 @@ class Condition:
             ways.mail.now if ways.mail is not None else None,
             ways.sms.now if ways.sms is not None else None,
             ways.sms_day() if ways.sms_day is not None else None,
+            ways.oidc() if ways.oidc is not None else {},
         )
 
     async def run(self) -> None:
         """Every hour (``TICK_MS``): write if something needs the operator that they were not
-        told of in the last week. Codes that went out again since then and now do not: another
-        day is enough."""
+        told of in the last week. Codes that went out again since then and now do not, and
+        keys that this server got again: another day is enough."""
         now = self._clock_ms()
         noted = await self._recall(now)
         state = await self._look(now, self._made, noted)

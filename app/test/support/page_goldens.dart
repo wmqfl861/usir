@@ -58,6 +58,10 @@ const _tabs = {
 /// machine is.
 final pictureTime = DateTime(2026, 7, 1, 14, 30);
 
+/// When all that the pages tell of is long ago. Dates then have the year: no
+/// time in a list is wider.
+final _longAfter = pictureTime.copyWith(year: pictureTime.year + 1);
+
 /// The space between the phones in a picture, which has one pixel per
 /// logical pixel: enough to see everything, and small enough to keep a
 /// picture of every page in the repository.
@@ -97,7 +101,9 @@ void setUpGoldens() {
 /// - screen readers say the name of the page when it opens;
 /// - on a small phone with the largest text, in both languages, nothing
 ///   overflows, from the top of the page to its end, and nothing of it stays
-///   behind the clock or the phone's buttons.
+///   behind the clock or the phone's buttons, also a year later, when the
+///   dates have the year; not then if the page [ends], such as one about
+///   somebody who is muted for a day.
 void pageGolden(
   String name, {
   required Widget Function() page,
@@ -106,40 +112,48 @@ void pageGolden(
   AppUpdates Function()? updates,
   Future<void> Function(WidgetTester tester)? act,
   bool opened = true,
+  bool ends = false,
   Size size = phone,
 }) {
-  Future<void> show(WidgetTester tester, Locale locale, ThemeMode mode) =>
-      withClock(Clock.fixed(pictureTime), () async {
-        // The app has started long ago, so the phone also shows a page that is
-        // still loading.
-        await tester.pumpWidget(const SizedBox.shrink());
-        final app = core?.call() ?? MockUsirApp();
-        await tester.pumpWidget(
-          UsirShell(
-            // A new state every time.
-            key: UniqueKey(),
-            core: app,
-            system: FakeSystem(app is MockUsirApp ? app : null),
-            push: push?.call(),
-            updates: updates?.call(),
-            locale: locale,
-            themeMode: mode,
-            home: opened ? const SizedBox.shrink() : page(),
-          ),
-        );
-        if (opened) {
-          // Out of sight until the app knows that it is not locked.
-          final navigator = find.byType(Navigator, skipOffstage: false).first;
-          tester
-              .state<NavigatorState>(navigator)
-              .push(MaterialPageRoute<void>(builder: (context) => page()));
-        }
-        await settle(tester);
-        if (act != null) {
-          await act(tester);
-          await settle(tester);
-        }
-      });
+  Future<void> show(
+    WidgetTester tester,
+    Locale locale,
+    ThemeMode mode, {
+    DateTime? now,
+  }) => withClock(Clock.fixed(now ?? pictureTime), () async {
+    // The app has started long ago, so the phone also shows a page that is
+    // still loading.
+    await tester.pumpWidget(const SizedBox.shrink());
+    final app = withClock(
+      Clock.fixed(pictureTime),
+      () => core?.call() ?? MockUsirApp(),
+    );
+    await tester.pumpWidget(
+      UsirShell(
+        // A new state every time.
+        key: UniqueKey(),
+        core: app,
+        system: FakeSystem(app is MockUsirApp ? app : null),
+        push: push?.call(),
+        updates: updates?.call(),
+        locale: locale,
+        themeMode: mode,
+        home: opened ? const SizedBox.shrink() : page(),
+      ),
+    );
+    if (opened) {
+      // Out of sight until the app knows that it is not locked.
+      final navigator = find.byType(Navigator, skipOffstage: false).first;
+      tester
+          .state<NavigatorState>(navigator)
+          .push(MaterialPageRoute<void>(builder: (context) => page()));
+    }
+    await settle(tester);
+    if (act != null) {
+      await act(tester);
+      await settle(tester);
+    }
+  });
 
   testWidgets('picture of $name', (tester) async {
     addTearDown(tester.view.reset);
@@ -189,19 +203,28 @@ void pageGolden(
       ..padding = _bars
       ..viewPadding = _bars;
     tester.platformDispatcher.textScaleFactorTestValue = largeText;
-    for (final locale in supportedLocales) {
-      // Whatever overflows reports an error, which fails the test, but only
-      // once it is on the screen.
-      await show(tester, locale, ThemeMode.light);
-      final reason = '$name in ${locale.languageCode}';
-      expect(textsBehindBars(tester, top: _bars.top), isEmpty, reason: reason);
-      if (await _readToTheEnd(tester) && !_tabs.contains(name)) {
-        expect(
-          textsBehindBars(tester, bottom: _bars.bottom),
-          isEmpty,
-          reason: reason,
-        );
-      }
+    for (final now in [pictureTime, if (!ends) _longAfter]) {
+      // What comes onto the screen while it scrolls asks for the time too.
+      await withClock(Clock.fixed(now), () async {
+        for (final locale in supportedLocales) {
+          // Whatever overflows reports an error, which fails the test, but
+          // only once it is on the screen.
+          await show(tester, locale, ThemeMode.light, now: now);
+          final reason = '$name in ${locale.languageCode}, ${now.year}';
+          expect(
+            textsBehindBars(tester, top: _bars.top),
+            isEmpty,
+            reason: reason,
+          );
+          if (await _readToTheEnd(tester) && !_tabs.contains(name)) {
+            expect(
+              textsBehindBars(tester, bottom: _bars.bottom),
+              isEmpty,
+              reason: reason,
+            );
+          }
+        }
+      });
     }
   });
 }

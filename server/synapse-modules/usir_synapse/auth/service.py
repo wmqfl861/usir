@@ -26,9 +26,10 @@ Routes (C3, contracts/http/client-auth.yaml), all under /_usir/client/v1:
 It also fills ``registration`` of ``server_info``, offers ``Logins`` to
 ``usir_synapse_dev`` (``registry.LOGIN_ISSUER``) and, with ``auth.operator_email``, writes
 to the operator for the other sub-packages (``hooks.write_to_operator``). What becomes of
-the emails and SMS goes into ``ctx.deliveries``, for ``governance`` to show to the operator;
-once an hour it tries whether the mail server still lets this server log in, for otherwise
-only those who wait for a code would find out that it does not.
+the emails and SMS goes into ``ctx.deliveries``, for ``governance`` to show to the operator,
+and so does whether the signing keys of Google and Apple can be fetched. Once an hour it
+tries whether the mail server still lets this server log in, and fetches those keys, for
+otherwise only those who want to log in would find out that it cannot.
 
 Endpoints before login are limited per client address in memory (common.ratelimit);
 registrations have their own, tunable, limit per address on top. Codes actually sent
@@ -143,6 +144,7 @@ COUNTRY_ALERT_MS = 60 * 60 * 1000
 #: either: some providers lock an account after a few logins with a wrong password.
 MAIL_CHECK_MS = 60 * 60 * 1000
 MAIL_CHECK_TASK = "auth_mail_check"
+KEYS_CHECK_TASK = "auth_oidc_keys"
 _CODE_RE = re.compile(rf"[0-9]{{{CODE_DIGITS}}}")
 
 INVITE_REQUIRED = "auth.invite_code_required"
@@ -382,6 +384,9 @@ class AuthService:
             ctx.deliveries.sms_day = lambda: self.sms_budget.today(
                 int(self._tunable(SMS_DAILY_BUDGET))
             )
+        if self.oidc.providers:
+            ctx.deliveries.oidc = self.oidc.keys
+            ctx.tasks.every(KEYS_CHECK_TASK, oidc.KEYS_CHECK_MS, self.oidc.renew_keys)
 
     def _require_https(self, option: str, url: str) -> None:
         if url.startswith("http://") and not _is_dev_server(self.ctx.api.server_name):

@@ -4,6 +4,17 @@
 
 use std::net::{IpAddr, Ipv6Addr};
 
+/// Whether a text has only the characters of base64url, without padding.
+pub fn is_b64url(s: &str) -> bool {
+    s.bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+/// 32 bytes as unpadded base64url: how the contracts write secrets and hashes.
+pub fn is_b64url_32(s: &str) -> bool {
+    s.len() == 43 && is_b64url(s)
+}
+
 /// Maximum length of a server name, as in the Matrix grammar.
 pub const MAX_SERVER_NAME_LEN: usize = 255;
 

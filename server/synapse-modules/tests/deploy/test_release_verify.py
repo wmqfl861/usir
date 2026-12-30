@@ -45,13 +45,14 @@ _VERIFY = (
 _BOOTSTRAP = ("fetch", "bootstrap_signed", "release_tail_int", "release_hex", "release_size")
 
 
-def accepts(text: str, trusted: list[str]) -> bool:
+def accepts(text: str, trusted: list[str], *, env: dict[str, str] | None = None) -> bool:
     keys = " ".join(f"'{key}'" for key in trusted)
     result = bash(
         "install.sh",
         _VERIFY,
         f'RELEASE_KEYS=({keys})\nm=$(cat)\nif verify_manifest "$m"; then echo OK; else echo NO; fi',
         stdin=text,
+        env=env,
     )
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() in {"OK", "NO"}, result.stdout

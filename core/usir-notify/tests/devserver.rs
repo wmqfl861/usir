@@ -12,7 +12,7 @@ use usir_notify::push::{Gateway, PushTarget, keep, pusher};
 use usir_testkit::block_on;
 use usir_testkit::devlogin::{DevClock, DevServer, PUSH_GATEWAY};
 use usir_testkit::platform::MemorySecretStore;
-use usir_types::matrix::{CreateRoom, KeyRule};
+use usir_types::matrix::{CreateRoom, KeyRule, SyncItem};
 use usir_types::push::Pusher;
 use usir_types::{Clock, DeviceId, EventId, MatrixGateway, RoomId, UserId};
 
@@ -43,6 +43,19 @@ async fn say(phone: &Phone, room: &RoomId, text: &str) -> EventId {
     let content = json!({ "msgtype": "m.text", "body": text });
     let sent = phone.client.send_message(room, "m.room.message", content);
     sent.await.expect("send")
+}
+
+/// Syncs until `event` has come. By then the server is through with it, and
+/// with everything that it began to write before, in any room.
+async fn seen(phone: &Phone, event: &EventId) {
+    for _ in 0..10 {
+        let items = phone.client.sync_once(Duration::from_secs(5)).await.expect("sync");
+        let is_it = |item: &SyncItem| matches!(item, SyncItem::Timeline(it) if it.event_id == *event);
+        if items.iter().any(is_it) {
+            return;
+        }
+    }
+    panic!("the message has not come");
 }
 
 /// The signal about `event`, once it has reached the gateway, and all others
@@ -113,6 +126,9 @@ fn signals_name_the_event_and_nothing_else() {
 
         register(None).await;
         let missed = say(&alice, &room, "second").await;
+        // A registration begins after everything that the server is through
+        // with. While it still writes something older, that is less.
+        seen(&bob, &missed).await;
         register(Some(&wanted)).await;
         let third = say(&alice, &room, "third").await;
         let signals = signals_until(&server, &wanted.pushkey, &third).await;

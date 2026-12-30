@@ -5,7 +5,7 @@
 openapi: 3.1.0
 info:
   title: U社 admin API - governance
-  version: 0.17.1
+  version: 0.19.0
   license:
     name: AGPL-3.0-only
     identifier: AGPL-3.0-only
@@ -1076,19 +1076,21 @@ paths:
   /_usir/admin/v1/condition:
     get:
       operationId: getServerCondition
-      summary: Whether the server's codes, disk, backups and certificates need the operator
+      summary: Whether logins, the disk, backups and certificates need the operator
       description: >
         What stops a server some day unless somebody looks after it, as it is now: whether
-        codes by email and SMS go out, how much room is left on the disk, when bin/backup made
-        the last backup, and until when the certificates are good that the ingress proxy
-        shows. The server can put none of them right by itself. needs names those that the
-        operator has to do something about; the server writes to the operator about the same
-        ones (the tunable governance.condition_emails), but not that its emails do not go out.
+        codes by email and SMS go out, whether the server gets the signing keys of Google and
+        Apple, how much room is left on the disk, when bin/backup made the last backup, and
+        until when the certificates are good that the ingress proxy shows. The server can put
+        none of them right by itself. needs names those that the operator has to do something
+        about; the server writes to the operator about the same ones (the tunable
+        governance.condition_emails), but not that its emails do not go out.
 
-        mail and sms are there on every server that sends such codes. Only a server that
-        install.sh set up watches the rest (governance option watch_host); any other leaves it
-        out. What the server could not read is missing from the answer, and needs nobody. A
-        database that is on a disk of its own is not seen from here.
+        mail and sms are there on every server that sends such codes, and oidc on every one
+        that lets people log in with Google or Apple. Only a server that install.sh set up
+        watches the rest (governance option watch_host); any other leaves it out. What the
+        server could not read is missing from the answer, and needs nobody. A database that
+        is on a disk of its own is not seen from here.
       responses:
         '200':
           description: The condition.
@@ -1221,7 +1223,8 @@ components:
     Told:
       type: object
       description: >
-        What the owner of a suspended account, or of a community that is being closed, or
+        What the owner of a suspended account, or of a community that is being closed or that
+        an operator of the directory removed (adminUpdateListing in directory.yaml), or
         whoever wrote a message that an operator deleted, reads in the app about why, both
         optional: the rule that was broken, which the app says in the user's language, and
         the operator's own words, for example about which content it is and where to write
@@ -1428,6 +1431,11 @@ components:
           description: The community's name now, if it has one; U+FFFD stands for U+0000.
         state: {$ref: 'client-governance.yaml#/components/schemas/DirectoryListingState'}
         reason: {$ref: 'client-governance.yaml#/components/schemas/DirectoryRefusal'}
+        removal:
+          description: >
+            As in DirectoryListing of client-governance.yaml: what the directory's operators
+            tell the owner, who may ask this server's operator about it.
+          $ref: 'directory.yaml#/components/schemas/Removal'
         since_ts:
           description: Since when, as in DirectoryListing of client-governance.yaml.
           $ref: 'common.yaml#/components/schemas/TsMs'
@@ -1560,6 +1568,43 @@ components:
                   description: >
                     The tunable auth.sms_daily_budget: how many it is given in a day at most.
                     With 0 none go out at all.
+        oidc:
+          type: array
+          description: >
+            The signing keys that Google and Apple publish, one entry for each of the two that
+            this server is set up with. It checks the identity token of a login with them, and
+            fetches them once an hour. Absent without either.
+          items:
+            type: object
+            required: [provider, host, failing]
+            properties:
+              provider:
+                type: string
+                pattern: '^[a-z][a-z_]{0,31}$'
+                examples: [google, apple]
+                description: As in client-auth.yaml's paths. New values may be added.
+              host:
+                type: string
+                maxLength: 253
+                description: Where they are published.
+              fetched_ts:
+                $ref: 'common.yaml#/components/schemas/TsMs'
+                description: >
+                  When the ones at hand were fetched. Absent when there are none, or none that
+                  still serve: then nobody can log in or register that way.
+              serve_until_ts:
+                $ref: 'common.yaml#/components/schemas/TsMs'
+                description: >
+                  Until when those serve if the server gets no others; no longer after a
+                  restart, which forgets them.
+              failure:
+                $ref: '#/components/schemas/Failure'
+                description: The fetches that failed in a row. Absent while the last one worked.
+              failing:
+                type: boolean
+                description: >
+                  At least 3 in a row have failed, the last one within a day: this is what
+                  oidc_failing in needs is about.
         disk:
           type: object
           description: >
@@ -1622,12 +1667,12 @@ components:
             disk is left, and less than 5 GB. mail_failing and sms_failing: at least 3 tries in
             a row have failed, the last one within a day. sms_spent: within a day, somebody got
             no code because daily_budget was used up, and it has not been raised since.
-            disk_low: less than 15% of the disk is left, and less than 20 GB. certificate_late:
-            one of the certificates is late. backup_late: the last backup is more than
-            backup.days ago, and so is the day on which this server first looked, counted anew
-            after a restore. copy_late: the last backup is not late, but the last one that
-            backup.copy is about is, and so is the day on which that was set up. New values may
-            be added.
+            oidc_failing: one of oidc is failing. disk_low: less than 15% of the disk is left,
+            and less than 20 GB. certificate_late: one of the certificates is late. backup_late:
+            the last backup is more than backup.days ago, and so is the day on which this server
+            first looked, counted anew after a restore. copy_late: the last backup is not late,
+            but the last one that backup.copy is about is, and so is the day on which that was
+            set up. New values may be added.
           items:
             type: string
             pattern: '^[a-z][a-z_]{0,31}$'
@@ -1636,6 +1681,7 @@ components:
               - mail_failing
               - sms_failing
               - sms_spent
+              - oidc_failing
               - disk_low
               - certificate_late
               - backup_late
@@ -1653,34 +1699,37 @@ components:
             When it last worked: a message was taken, or the mail server let this server log
             in, which the server tries once an hour. Absent if it has not yet.
         failure:
-          type: object
+          $ref: '#/components/schemas/Failure'
           description: The tries that failed in a row. Absent while the last one worked.
-          required: [step, detail, since_ts, last_ts, count]
-          properties:
-            step:
-              type: string
-              pattern: '^[a-z][a-z_]{0,31}$'
-              examples: [connect, login, sender, message]
-              description: >
-                Where the last one failed. connect: the mail server or the gateway could not be
-                reached, or not in an encrypted way. login: the mail server refused the user
-                name and the password. sender: it does not let this server write as the sender
-                that it is set up with. message: it did not take the message. New values may be
-                added.
-            detail:
-              type: string
-              pattern: '^[A-Za-z0-9_ ]{1,64}$'
-              examples: [TimeoutError, SMTP 535, HTTP 402]
-              description: The status that the last one was answered with, or the kind of error.
-            since_ts: {$ref: 'common.yaml#/components/schemas/TsMs'}
-            last_ts: {$ref: 'common.yaml#/components/schemas/TsMs'}
-            count: {type: integer, minimum: 1}
         refused:
           type: integer
           minimum: 0
           description: >
             How many recipients were refused in a row since a message was last taken. Most
             often they are mistyped, so this is in no needs.
+    Failure:
+      type: object
+      description: Tries that failed one after another.
+      required: [step, detail, since_ts, last_ts, count]
+      properties:
+        step:
+          type: string
+          pattern: '^[a-z][a-z_]{0,31}$'
+          examples: [connect, login, sender, message]
+          description: >
+            Where the last one failed. connect: the other server could not be reached, did not
+            answer in time, or not in an encrypted way. login: the mail server refused the user
+            name and the password. sender: it does not let this server write as the sender that
+            it is set up with. message: it or the gateway did not take the message, or what
+            came instead of keys is none. New values may be added.
+        detail:
+          type: string
+          pattern: '^[A-Za-z0-9_ ]{1,64}$'
+          examples: [TimeoutError, SMTP 535, HTTP 402]
+          description: The status that the last one was answered with, or the kind of error.
+        since_ts: {$ref: 'common.yaml#/components/schemas/TsMs'}
+        last_ts: {$ref: 'common.yaml#/components/schemas/TsMs'}
+        count: {type: integer, minimum: 1}
     Action:
       type: object
       description: An entry of the governance log.

@@ -14,8 +14,8 @@ errors:
     doc: 社群没有上架
   - code: USIR_DIRECTORY_REJECTED
     http: 403
-    doc: 目录拒收这个社群，或者不收这台服务器的任何东西（社群和举报），原因在参数 reason 里，例如建房事件与空间编号不符、建房者不属于这台服务器、服务器在拒收名单上，取值见 http/directory.yaml 的 Rejected
-    params: [reason]
+    doc: 目录拒收这个社群，或者不收这台服务器的任何东西（社群和举报），原因在参数 reason 里，例如建房事件与空间编号不符、建房者不属于这台服务器、服务器在拒收名单上，取值见 http/directory.yaml 的 Rejected；运营者下架了的社群，社群自己的服务器来问时还有 removal，是什么时候下架的和运营者写给群主的话
+    params: [reason, removal]
   - code: USIR_DIRECTORY_ASSERTION_INVALID
     http: 401
     doc: 治理后台的身份断言签名不对或已过期
