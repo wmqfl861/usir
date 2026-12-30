@@ -248,6 +248,7 @@ impl AtWork {
             identity: identity.clone(),
             archive: archive.clone(),
             uploads: Arc::new(media.clone()),
+            downloads: Arc::new(media.clone()),
             clock: clock.clone(),
             rng: rng.clone(),
             connectivity: host.clone(),

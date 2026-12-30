@@ -463,6 +463,18 @@ fn peers_that_nobody_vouches_for_wait_for_the_user() {
             // The note of a request is not on the server.
             alice.says(chat, &["are you there?", "yes"]).await;
         }
-        mallory.has_nothing_of(&me, &room_of(&with_erin), 1).await;
+
+        // What has waited for Erin may have gone past the server. With her
+        // phone off again this goes where Mallory gets it as well.
+        let room = room_of(&with_erin);
+        let there = async || {
+            messages_of(&first, &mallory.session.access_token, &room, &me)
+                .await
+                .len()
+        };
+        let before = there().await;
+        alice.send(&with_erin, "good night").await;
+        eventually("nothing goes through the server", async || there().await > before).await;
+        mallory.has_nothing_of(&me, &room, before + 1).await;
     });
 }

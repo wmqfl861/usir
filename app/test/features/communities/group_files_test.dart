@@ -119,6 +119,12 @@ void main() {
           state: const AttachmentState.failed(error: offline),
         ),
         ownFile(
+          'stays',
+          '身份证.jpg',
+          ago: const Duration(minutes: 20),
+          sending: const SendState.notRecalled(error: talk.unwell),
+        ),
+        ownFile(
           'failed',
           '保险单.pdf',
           ago: const Duration(minutes: 4),
@@ -136,7 +142,7 @@ void main() {
       return now.core;
     },
     page: () => page,
-    size: const Size(360, 1080),
+    size: const Size(360, 1200),
     act: (tester) async {
       await settle(tester);
       await shown.download(messageId: 'coming');
@@ -260,9 +266,13 @@ void main() {
     now.files.receive(talk.incoming('text', '大家好'));
     await settle(tester);
     expect(find.text('大家好'), findsNothing);
+    await tapOn(tester, find.text('北线路线图.pdf'));
     now.files.recallByOther('map');
     await settle(tester);
     expect(find.text('还没有群文件'), findsOneWidget);
+    // Its menu is still open.
+    await tapOn(tester, find.text('下载'));
+    expect(find.text('这个文件已经被删除了'), findsOneWidget);
   });
 
   testWidgets('downloads a file, says how far it is, and stops', (
@@ -565,6 +575,28 @@ void main() {
     // Nobody had it yet: nothing to ask.
     expect(find.text('下山路线.gpx'), findsNothing);
     expect(now.files.items, isEmpty);
+  });
+
+  testWidgets('says that a file is still there, and deletes it again', (
+    tester,
+  ) async {
+    const sending = SendState.notRecalled(error: talk.unwell);
+    final now = withFiles([ownFile('stays', '身份证.jpg', sending: sending)]);
+    await open(tester, now.core);
+    expect(find.textContaining('没有删掉，大家还看得到。服务器'), findsOneWidget);
+    // Once is enough to offer it.
+    expect(await menuOf(tester, 'stays'), isNot(contains('删除')));
+    // The user was sure before.
+    await tapOn(tester, button('deleteAgain'));
+    expect(row('stays'), findsNothing);
+
+    // Whoever cannot write there any more cannot delete anything there.
+    now.files.receive(
+      ownFile('muted', '身份证.jpg', sending: sending).copy(actions: const []),
+    );
+    await settle(tester);
+    expect(row('muted'), findsOneWidget);
+    expect(button('deleteAgain'), findsNothing);
   });
 
   testWidgets('says when an upload is not on this phone', (tester) async {

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use base64::Engine;
@@ -13,7 +14,7 @@ use usir_media::{Progress, State, codes, here};
 use usir_testkit::matrix::FakeMatrix;
 use usir_types::archive::{FileOwner, FileRole, FileWriter, Mutation, RecalledBy, codes as archive_codes};
 use usir_types::media::MediaUri;
-use usir_types::{Archive, ConversationId, ErrorKind, MessageId, NetworkState, Result, RoomId, UsirError};
+use usir_types::{Archive, ConversationId, Downloads, ErrorKind, MessageId, NetworkState, Result, RoomId, UsirError};
 
 use crate::images::{is_bare, is_the_photo, photo, picture};
 use crate::phone::{Begun, Phone, all, bytes, encrypt, network};
@@ -81,6 +82,13 @@ impl Phone {
         let id = writer.id().clone();
         self.commit(Mutation::PutFile { id, owner });
         writer
+    }
+
+    /// Begins to fetch the file of `message` as the direct chats do.
+    fn download(&mut self, message: &MessageId) -> Begun<()> {
+        let media: Arc<dyn Downloads> = Arc::new(self.media.clone());
+        let (chat, message) = (self.chat.clone(), message.clone());
+        self.begin(async move { media.download(&chat, &message).await })
     }
 
     /// Another message with the same name takes the place of `message`.
@@ -157,6 +165,74 @@ fn a_file_comes_once() {
     assert_eq!(phone.state(&file), None);
     phone.settle();
     assert_eq!(phone.asked(), ["notes"]);
+}
+
+/// A direct chat hears when the file of its message is here, or why it does
+/// not come.
+#[test]
+fn a_direct_chat_waits_for_its_file() {
+    let mut phone = Phone::new();
+    let file = phone.hears_of_file("notes", 25_000);
+    phone.server.stop_files_after(Some(1));
+    let (mut first, mut second) = (phone.download(&file), phone.download(&file));
+    phone.wait(SECOND);
+    assert_eq!((first.now(), second.now()), (None, None));
+    phone.server.stop_files_after(None);
+    phone.settle();
+    assert_eq!((first.now(), second.now()), (Some(Ok(())), Some(Ok(()))));
+    assert_eq!(phone.kept(&file), Some((FileRole::Document, bytes(25_000))));
+    // It is here already.
+    assert_eq!(phone.download(&file).now(), Some(Ok(())));
+    assert_eq!(phone.asked(), ["notes"]);
+
+    // It can come another time.
+    let file = phone.hears_of_file("later", 100);
+    phone.server.fail_files(Some(network()));
+    let mut download = phone.download(&file);
+    for wait in [1, 2, 4, 8] {
+        assert_eq!(download.now(), None);
+        phone.wait(wait * SECOND);
+    }
+    assert_eq!(download.now(), Some(Err(network())));
+    phone.server.fail_files(None);
+    assert_eq!(phone.download(&file).now(), Some(Ok(())));
+
+    // It cannot, from no server.
+    let (gone, other) = (phone.hears_of_file("gone", 100), phone.hears_of_file("other", 100));
+    phone.server.lose_file(&MediaUri::parse(&address("gone")).unwrap());
+    phone.upload("other", &bytes(200));
+    let nowhere = phone.hears(json!({ "msgtype": "m.file", "info": { "size": 100 } }));
+    let nobody = phone.next();
+    for message in [gone, other, nowhere, nobody] {
+        let error = phone.download(&message).now().unwrap().unwrap_err();
+        assert_eq!(error.kind, ErrorKind::NotFound, "{error}");
+    }
+}
+
+/// It need not come any more, says the chat or whoever takes the message
+/// back.
+#[test]
+fn a_direct_chat_does_without_a_file() {
+    let mut phone = Phone::new();
+    phone.server.stop_files_after(Some(1));
+    let stops: [fn(&Phone, &MessageId); 2] = [
+        |phone, file| Downloads::cancel(&phone.media, &phone.chat, file),
+        |phone, file| {
+            phone.commit(Mutation::DeleteMessage {
+                conversation: phone.chat.clone(),
+                id: file.clone(),
+            });
+        },
+    ];
+    for stop in stops {
+        let file = phone.hears_of_file("notes", 25_000);
+        let mut download = phone.download(&file);
+        assert_eq!(download.now(), None);
+        stop(&phone, &file);
+        phone.settle();
+        assert_eq!(download.now().unwrap().unwrap_err().kind, ErrorKind::Cancelled);
+        assert_eq!((phone.state(&file), phone.left_over()), (None, 0));
+    }
 }
 
 #[test]

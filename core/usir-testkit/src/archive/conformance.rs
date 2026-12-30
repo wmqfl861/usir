@@ -1045,13 +1045,15 @@ pub async fn imports_know_who_wrote_a_message(harness: &dyn ArchiveHarness) {
     }
 
     // What this account sent has another ID on the phone that sent it. The
-    // stamp still tells it from what a server sends around again, and that an
-    // operator has deleted it since is news to that phone.
+    // stamp still tells it from what a server sends around again, and who has
+    // deleted it since is news to that phone.
     let archive = harness.open().await;
     let marks = Marks {
         stamp: Some("s".to_owned()),
         doubt: Some(Doubt::HandedOver),
         deleted_by_operator: true,
+        deleted_by: vec![UserId::new("@one:usir.test")],
+        claimed_by: vec![UserId::new("@another:usir.test")],
         ..Marks::default()
     };
     let from_server = with(event_message("a", "$1", 5, "$1"), marks.clone());
@@ -1067,6 +1069,27 @@ pub async fn imports_know_who_wrote_a_message(harness: &dyn ArchiveHarness) {
         ..own
     };
     assert_eq!(now, [with(own, Marks { doubt: None, ..marks })]);
+
+    // An admin has deleted it. The old phone has that from them, and this one
+    // from the server.
+    let archive = harness.open().await;
+    let admin = vec![UserId::new("@admin:usir.test")];
+    let marks = Marks {
+        doubt: Some(Doubt::HandedOver),
+        deleted_by: admin.clone(),
+        ..Marks::default()
+    };
+    let insert = Mutation::InsertMessage(with(event_message("a", "$1", 5, "$1"), marks));
+    archive.commit(vec![put.clone(), insert]).await.unwrap();
+    let marks = Marks {
+        claimed_by: admin,
+        ..Marks::default()
+    };
+    let there = with(event_message("a", "own", 4, "$1"), marks);
+    archive.import(vec![ArchiveRow::Message(there)]).await.unwrap();
+    let now = archive.messages(&id, Window::Latest { limit: 9 }).await.unwrap();
+    let by: Vec<_> = now.iter().map(MessageRecord::recalled_by).collect();
+    assert_eq!(by, [Some(RecalledBy::Admin)]);
 
     // The old phone had not heard yet where the server has it.
     let archive = harness.open().await;

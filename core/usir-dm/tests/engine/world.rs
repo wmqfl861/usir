@@ -574,6 +574,7 @@ impl World {
             identity: phone.network.clone(),
             archive: phone.disk.clone(),
             uploads: Arc::new(media.clone()),
+            downloads: Arc::new(media.clone()),
             clock: clock.clone(),
             rng: phone.rng.clone(),
             connectivity: phone.connectivity.clone(),

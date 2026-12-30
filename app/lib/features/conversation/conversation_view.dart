@@ -397,10 +397,13 @@ class _OpenedState extends State<_Opened>
         return;
       }
       _window?.dispose();
-      _window = window?..addListener(voices.look);
+      _window = window
+        ?..addListener(voices.look)
+        ..addListener(_composer.look);
       _list = GlobalKey();
     });
     voices.look();
+    _composer.look();
     if (failure != null) {
       final gone =
           start is WindowStart_Message && failure.kind == ErrorKind.notFound;
@@ -495,15 +498,21 @@ class _OpenedState extends State<_Opened>
       widget.view.describe(context, error);
 
   @override
-  Future<void> openMenu(MessageView message) async {
+  Future<void> openMenu(MessageView asked) async {
     final choice = await chooseForMessage(
       context,
-      message,
+      asked,
       forwards: onForward != null,
       reports: widget.view.onReport != null,
-      more: widget.view.commands?.call(context, message) ?? const [],
+      more: widget.view.commands?.call(context, asked) ?? const [],
     );
     if (!mounted || choice == null) return;
+    // As it is now: it may have gone while the menu was open.
+    final message = _window?.message(asked.messageId) ?? asked;
+    if (message.content is MessageContent_Recalled) {
+      final texts = ConversationLocalizations.of(context);
+      return toast(context, texts.conversationGoneMeanwhile);
+    }
     if (choice is MessageCommand) return _do(choice.run);
     switch (choice as MessageChoice) {
       case MessageChoice.copy:
@@ -528,8 +537,7 @@ class _OpenedState extends State<_Opened>
       case MessageChoice.allowServer:
         answer(message, allow: true);
       case MessageChoice.recall:
-        if (!await confirmRecall(context, message)) return;
-        _do(() => conversation.recall(messageId: message.messageId));
+        if (await confirmRecall(context, message)) _recall(message);
       case MessageChoice.delete:
         if (!await confirmDelete(context)) return;
         _do(() => conversation.delete(messageId: message.messageId));
@@ -560,6 +568,12 @@ class _OpenedState extends State<_Opened>
   @override
   void sendNow(MessageView message) =>
       _do(() => conversation.sendNow(messageId: message.messageId));
+
+  @override
+  void recallAgain(MessageView message) => _recall(message);
+
+  void _recall(MessageView message) =>
+      _do(() => conversation.recall(messageId: message.messageId));
 
   @override
   VoidCallback? get onNudge {
@@ -609,8 +623,10 @@ class _OpenedState extends State<_Opened>
   void fillGap(String gapId) => _window?.fillGap(gapId);
 
   @override
-  void openText(MessageView message) =>
-      openPage<void>(context, MessageTextPage(message: message));
+  void openText(MessageView message) => openPage<void>(
+    context,
+    MessageTextPage(message: message, messages: _window),
+  );
 
   @override
   void openImage(MessageView message) {

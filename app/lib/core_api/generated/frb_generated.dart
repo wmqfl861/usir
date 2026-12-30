@@ -29850,8 +29850,11 @@ class ConversationImpl extends RustOpaque implements Conversation {
 
   /// How a file would travel if the user sent it now, and how large it may
   /// be; the app says so before it sends one. In a private chat this looks
-  /// for the peer's phone, which can take a few seconds. A file above the
-  /// limit is not sent: the message ends as [`SendState::Failed`].
+  /// for the peer's phone, which can take a few seconds. The app does not
+  /// send a file above the limit, and says why. One that it sends all the
+  /// same ends as [`SendState::Failed`] in a channel; in a private chat
+  /// [`Self::send`] fails, or the file waits for the peer's phone if that
+  /// may still be reached directly ([`WaitReason::LargeFile`]).
   Future<FileRoute> fileRoute() => RustLib.instance.api
       .crateApiConversationConversationFileRoute(that: this);
 
@@ -29861,7 +29864,9 @@ class ConversationImpl extends RustOpaque implements Conversation {
   /// which can take a while. A picture does not tell where it was taken,
   /// whoever has sent it, and also when it came as a file; one that the core
   /// library cannot read goes as it is. Fails as [`Self::send`] does in the
-  /// target.
+  /// target, and with what keeps the attachment from coming: while that is
+  /// [`AttachmentState::Paused`] with `USIR_CLIENT_NETWORK`, and it still
+  /// comes by itself.
   Future<void> forward({
     required String messageId,
     required ForwardTarget to,
@@ -29921,6 +29926,9 @@ class ConversationImpl extends RustOpaque implements Conversation {
   /// - with `USIR_CLIENT_INVALID_INPUT` for anything that is not as
   ///   [`NewContent`] says, such as an image of another kind;
   /// - with `USIR_FILE_EMPTY` for a file with nothing in it;
+  /// - in a private chat with `USIR_CHAT_FILE_TOO_LARGE` for a file that is
+  ///   larger than every way takes that there is now;
+  ///   `ErrorParams::max_bytes` is what [`FileRoute::max_bytes`] would be;
   /// - with one of the codes above while [`ConversationState::no_send`] has a
   ///   reason other than [`NoSendReason::ChatAlert`].
   Future<String> send({required NewMessage message}) => RustLib.instance.api
@@ -31175,10 +31183,12 @@ class SettingsApiImpl extends RustOpaque implements SettingsApi {
   /// (`files`) of these conversations from this phone. The messages stay
   /// and say that the file was cleared. Files that the core library still
   /// has to do something with stay, such as a picture that is being sent.
-  /// The app asks first and says that only what the server still keeps can
-  /// be fetched again: what went from phone to phone is gone. The progress
-  /// counts files; `stage` is `files`. Cancelled, it stops between two
-  /// conversations, or between the pictures and the files of one.
+  /// The app asks first and says what can be fetched again: what the server
+  /// still keeps, and in a private chat that goes on also what the peer
+  /// sent from phone to phone, as long as the peer keeps it. What the user
+  /// sent that way is gone. The progress counts files; `stage` is `files`.
+  /// Cancelled, it stops between two conversations, or between the pictures
+  /// and the files of one.
   Future<TaskHandle> clearFiles({
     required List<String> conversationIds,
     required bool pictures,

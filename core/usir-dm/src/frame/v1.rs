@@ -181,10 +181,13 @@ pub struct FileChunk {
     #[prost(bytes = "vec", tag = "4")]
     pub data: ::prost::alloc::vec::Vec<u8>,
 }
-/// No more of a file on this channel. From the side that asked for it: it does not
-/// want it now. From the side that has the message: it cannot give it. With gone it
-/// never can, because the message or the file is not there any more; without, asking
-/// again on another channel may help.
+/// No more of a file on this channel. From the side that is to get it: it does
+/// without it for now, because its user has to ask for the file first, has stopped it,
+/// or the phone cannot keep it. That side says so once on every channel, also of a file
+/// that it has not asked for there, so that the app of the other side can show why the
+/// message does not count as received; a FileGet takes it back. From the side that has
+/// the message: it cannot give it. With gone it never can, because the message or the
+/// file is not there any more; without, asking again on another channel may help.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct FileStop {
     #[prost(string, tag = "1")]

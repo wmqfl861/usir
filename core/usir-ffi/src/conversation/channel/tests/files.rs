@@ -19,7 +19,7 @@ use super::*;
 use crate::api::conversation::{AttachmentState, Conversation, ForwardTarget};
 use crate::api::task::TaskProgress;
 use crate::backup::tests::PASSWORD;
-use crate::conversation::files::Files;
+use crate::conversation::files::{Files, Origin};
 use crate::conversation::forward;
 use crate::conversation::tests::png;
 
@@ -54,7 +54,7 @@ impl Reader {
         Files {
             core: &self.alice.phone.core,
             conversation: self.channel.conversation(),
-            backup: None,
+            origin: Origin::Server,
         }
     }
 
@@ -154,7 +154,7 @@ async fn a_file_comes_before_it_goes_on() {
         let cancel = Files {
             core: &core,
             conversation: reader.channel.conversation(),
-            backup: None,
+            origin: Origin::Server,
         };
         cancel.cancel(id(1)).await.unwrap();
     };

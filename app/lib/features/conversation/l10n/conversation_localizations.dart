@@ -561,11 +561,17 @@ abstract class ConversationLocalizations {
   /// **'没有撤回'**
   String get conversationNotRecalled;
 
-  /// Below a message, or a group file, that the user wanted to recall. The reason is a whole sentence of its own.
+  /// Below a message that the user wanted to recall. The reason is a whole sentence of its own.
   ///
   /// In zh, this message translates to:
   /// **'没有撤回，大家还看得到。{reason}'**
   String conversationNotRecalledText(String reason);
+
+  /// Button below a message that says conversationNotRecalledText. It does not ask again whether the user is sure.
+  ///
+  /// In zh, this message translates to:
+  /// **'再撤回一次'**
+  String get conversationRecallAgain;
 
   /// Below a message that waits.
   ///
@@ -602,6 +608,18 @@ abstract class ConversationLocalizations {
   /// In zh, this message translates to:
   /// **'对方的身份还没有确认。确认以后自动发出。'**
   String get conversationWaitsForIdentity;
+
+  /// Below a message with a file that waits.
+  ///
+  /// In zh, this message translates to:
+  /// **'对方现在连不上，文件又超过了服务器能收的大小。这一条留在手机上等，对方打开 App 以后自动发出。'**
+  String get conversationWaitsForLargeFile;
+
+  /// Below a message with a file that the other phone has yet to ask for.
+  ///
+  /// In zh, this message translates to:
+  /// **'对方收到了这一条，还没有下载文件。对方点下载以后，文件才发过去。'**
+  String get conversationWaitsForDownload;
 
   /// Below a message that waits for the user, with a button that sends it.
   ///
@@ -1053,6 +1071,12 @@ abstract class ConversationLocalizations {
   /// **'文件经服务器发送{limit, select, none{} other{，最大 {limit}}}。'**
   String conversationRouteServer(String limit);
 
+  /// Why no file can go in a private chat now, before the user chooses one and in place of an error.
+  ///
+  /// In zh, this message translates to:
+  /// **'现在只能经中继连上对方，而中继只转发消息，不转发文件。'**
+  String get conversationRouteNoFiles;
+
   /// How a file would travel in a private chat: not yet.
   ///
   /// In zh, this message translates to:
@@ -1400,6 +1424,12 @@ abstract class ConversationLocalizations {
   /// In zh, this message translates to:
   /// **'找不到这条消息了'**
   String get conversationMessageGone;
+
+  /// Shown for a moment when the user chooses something from the menu of a message that went while the menu was open, and on the page with all of a long one that went.
+  ///
+  /// In zh, this message translates to:
+  /// **'这条消息已经被撤回或者删除了'**
+  String get conversationGoneMeanwhile;
 
   /// Shown for a moment after a tap on a quote, on a phone that is not logged in any more: nothing comes to it.
   ///

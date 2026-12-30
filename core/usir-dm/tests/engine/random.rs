@@ -1990,7 +1990,9 @@ impl Run {
                     let allowed = self.allowed[i].get(&message.id) == Some(&true);
                     let fits = match &message.progress {
                         Progress::Sent | Progress::NotReceived => true,
-                        Progress::Leaving => self.can_wait_for_the_peer(i, &chat, &message.id),
+                        Progress::Waits(WaitsFor::PeerToAsk) => self.is_for_the_peer_to_ask(i, &chat, &message.id),
+                        // The server takes every file again.
+                        Progress::Leaving | Progress::Waits(WaitsFor::LargeFile) => false,
                         Progress::AsksForServer | Progress::Waits(WaitsFor::MyChoice) => {
                             own && peer == Some(false) && !allowed
                         }
@@ -2139,7 +2141,7 @@ impl Run {
             self.check_own_files(i, chat, &message.id, &status);
         }
         if !self.was_full[i] {
-            self.check_progress(i, &chat.id, on_their_way);
+            self.check_progress(i, chat, on_their_way);
         }
     }
 
@@ -2174,8 +2176,8 @@ impl Run {
 
     /// What the app says of the messages that have not arrived is what the
     /// archive says.
-    fn check_progress(&mut self, i: usize, chat: &ConversationId, mut expected: Vec<(MessageId, OutgoingStatus)>) {
-        let mut followed = self.world.follow(&self.phones[i], chat);
+    fn check_progress(&mut self, i: usize, chat: &ChatView, mut expected: Vec<(MessageId, OutgoingStatus)>) {
+        let mut followed = self.world.follow(&self.phones[i], &chat.id);
         let is = |id: &MessageId, state: OutgoingState| {
             let status = expected.iter().find(|(message, _)| message == id);
             status.is_some_and(|(_, status)| status.state == state)
@@ -2187,6 +2189,11 @@ impl Run {
                 Progress::Waits(WaitsFor::FromBackup) => OutgoingState::FromBackup,
                 Progress::Failed(_) if is(&message.id, OutgoingState::FromBackup) => OutgoingState::FromBackup,
                 Progress::Leaving if is(&message.id, OutgoingState::Transferring) => OutgoingState::Transferring,
+                Progress::Waits(WaitsFor::PeerToAsk) => {
+                    let fits = self.is_for_the_peer_to_ask(i, chat, &message.id);
+                    assert!(fits, "{message:?} of {}", self.phones[i].user);
+                    OutgoingState::Transferring
+                }
                 _ => OutgoingState::Pending,
             };
             (message.id.clone(), status_of(state, message.paths.clone()))
@@ -2196,7 +2203,7 @@ impl Run {
         for list in [&mut states, &mut expected] {
             list.sort_by(|(a, _), (b, _)| a.cmp(b));
         }
-        assert_eq!(states, expected, "{} in {chat}", self.phones[i].user);
+        assert_eq!(states, expected, "{} in {}", self.phones[i].user, chat.id);
     }
 
     /// What holds at any time however the server lies about identities.

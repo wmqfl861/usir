@@ -525,10 +525,17 @@ impl Media {
         if state.as_ref().is_some_and(State::is_final) {
             return state;
         }
-        let mut news = self.expected.follow();
         self.expected.change(|files| files.ask(which.clone(), lane, Asks::List));
-        let files = news.wait_for(|files| !files.is_coming(&which)).await.ok()?;
-        files.state(&which, content)
+        self.outcome(&which, content).await
+    }
+
+    /// Waits until `which`, whose message says `content`, is not coming any
+    /// more. Says what became of it when it did not come, or when it is just
+    /// leaving.
+    pub(crate) async fn outcome(&self, which: &Which, content: &Value) -> Option<State> {
+        let mut news = self.expected.follow();
+        let files = news.wait_for(|files| !files.is_coming(which)).await.ok()?;
+        files.state(which, content)
     }
 
     /// The message, unless it went or was taken back.

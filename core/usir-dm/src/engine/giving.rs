@@ -16,8 +16,9 @@ use futures::stream::StreamExt;
 use futures::{FutureExt, select_biased};
 use usir_types::archive::{FileReader, codes};
 use usir_types::transport::FILE_WINDOW;
-use usir_types::{MessageId, Result, Transport, UsirError};
+use usir_types::{ConversationId, MessageId, Result, Transport, UsirError};
 
+use super::moving::{Mover, Moving, Transfer};
 use crate::frame::{self, Body, FileChunk, FilePart, FileStop};
 
 /// How many bytes of a file one frame has. The larger they are, the longer a
@@ -41,6 +42,15 @@ pub(super) enum Order {
     Taken(u64),
 }
 
+/// What gives the files of a chat on one channel.
+pub(super) struct Giver {
+    pub chat: ConversationId,
+    /// The channel beside the one for files.
+    pub messages: Arc<dyn Transport>,
+    /// Counts how much has gone.
+    pub moving: Moving,
+}
+
 /// A file on its way.
 struct Leaving {
     reader: Arc<dyn FileReader>,
@@ -48,6 +58,8 @@ struct Leaving {
     at: u64,
     /// What is read of it from there on.
     read: Vec<u8>,
+    /// Hears how far it is, unless it is the small version of an image.
+    mover: Option<Mover>,
 }
 
 impl Leaving {
@@ -67,44 +79,64 @@ impl Leaving {
         let piece = std::mem::replace(&mut self.read, rest);
         let at = self.at;
         self.at += piece.len() as u64;
+        if let Some(mover) = &self.mover {
+            mover.has_done(self.at);
+        }
         Ok((at, piece))
     }
 }
 
-/// Sends what `orders` asks for on `files`, until the channel closes or
-/// nobody gives orders any more. `messages` is the channel beside it.
-pub(super) async fn give(
-    messages: Arc<dyn Transport>,
-    files: Arc<dyn Transport>,
-    mut orders: mpsc::UnboundedReceiver<Order>,
-) {
-    let mut leaving = BTreeMap::new();
-    let (mut sent, mut taken) = (0, 0);
-    // One that has begun goes to its end: both sides count them.
-    let mut frame: Fuse<BoxFuture<'_, Result<()>>> = Fuse::terminated();
-    loop {
-        if frame.is_terminated()
-            && sent - taken < FILE_WINDOW as u64
-            && let Some(piece) = next_piece(&mut leaving, &*messages).await
-        {
-            sent += 1;
-            frame = files.send(piece).fuse();
-        }
-        select_biased! {
-            order = orders.next() => match order {
-                Some(Order::Send(which, reader, at)) => {
-                    // Nobody who keeps to the protocol asks for more.
-                    if leaving.len() < AT_ONCE {
-                        leaving.insert(which, Leaving { reader, at, read: Vec::new() });
-                    }
-                }
-                Some(Order::Stop(which)) => drop(leaving.remove(&which)),
-                Some(Order::Taken(frames)) => taken = frames.min(sent),
-                None => return,
-            },
-            result = frame => if result.is_err() {
-                return;
+impl Giver {
+    /// Sends what `orders` asks for on `files`, until the channel closes or
+    /// nobody gives orders any more.
+    pub async fn run(self, files: Arc<dyn Transport>, mut orders: mpsc::UnboundedReceiver<Order>) {
+        let mut leaving = BTreeMap::new();
+        let (mut sent, mut taken) = (0, 0);
+        // One that has begun goes to its end: both sides count them.
+        let mut frame: Fuse<BoxFuture<'_, Result<()>>> = Fuse::terminated();
+        loop {
+            if frame.is_terminated()
+                && sent - taken < FILE_WINDOW as u64
+                && let Some(piece) = next_piece(&mut leaving, &*self.messages).await
+            {
+                sent += 1;
+                frame = files.send(piece).fuse();
             }
+            select_biased! {
+                order = orders.next() => match order {
+                    Some(Order::Send(which, reader, at)) => {
+                        // Nobody who keeps to the protocol asks for more.
+                        if leaving.len() < AT_ONCE {
+                            let file = self.begin(&which, reader, at);
+                            leaving.insert(which, file);
+                        }
+                    }
+                    Some(Order::Stop(which)) => drop(leaving.remove(&which)),
+                    Some(Order::Taken(frames)) => taken = frames.min(sent),
+                    None => return,
+                },
+                result = frame => if result.is_err() {
+                    return;
+                }
+            }
+        }
+    }
+
+    fn begin(&self, (message, part): &Which, reader: Arc<dyn FileReader>, at: u64) -> Leaving {
+        let begins = || {
+            let transfer = Transfer {
+                done: at,
+                total: reader.size(),
+                leaves: true,
+            };
+            self.moving.begin((self.chat.clone(), message.clone()), transfer)
+        };
+        let mover = (*part == FilePart::Whole).then(begins);
+        Leaving {
+            reader,
+            at,
+            read: Vec::new(),
+            mover,
         }
     }
 }

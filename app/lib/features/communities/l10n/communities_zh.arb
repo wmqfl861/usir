@@ -1085,6 +1085,24 @@
   "@communitiesFilesDeleted": {
     "description": "Shown for a moment after a group file was deleted."
   },
+  "communitiesFilesNotDeleted": "没有删掉，大家还看得到。{reason}",
+  "@communitiesFilesNotDeleted": {
+    "description": "Below a group file of the user that they wanted to delete: the server refused. The reason is a whole sentence of its own.",
+    "placeholders": {
+      "reason": {
+        "type": "String",
+        "example": "现在不能这样做。你可能已经不在这个社群里，也可能权限变了。"
+      }
+    }
+  },
+  "communitiesFilesDeleteAgain": "再删除一次",
+  "@communitiesFilesDeleteAgain": {
+    "description": "What the user can do with such a file. It does not ask again whether they are sure."
+  },
+  "communitiesFilesGoneMeanwhile": "这个文件已经被删除了",
+  "@communitiesFilesGoneMeanwhile": {
+    "description": "Shown for a moment when the user chooses something from the menu of a group file that was deleted while the menu was open."
+  },
   "communitiesFilesSpace": "已用 {used}，共 {limit}",
   "@communitiesFilesSpace": {
     "description": "How much of the space for the files of a community is taken.",

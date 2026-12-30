@@ -21,6 +21,7 @@ import { drawing, drawingFile, ICON_FILE } from "./drawings.ts";
 import { readFacts } from "./facts.ts";
 import { type Html, html, raw } from "./html.ts";
 import { type Document, type Known, markdown } from "./markdown.ts";
+import { readPicture } from "./pictures.ts";
 import { PREVIEW_FILE } from "./rules.ts";
 
 export type ScriptName = "landing" | "oidc" | "delete-account";
@@ -242,7 +243,13 @@ export function readText(
 ): Document {
   const source = readFileSync(join(CONTENT_DIR, language, `${name}.md`), "utf8");
   const facts = config.facts ?? readFacts(join(CONTENT_DIR, FACTS_FILE), `content/${FACTS_FILE}`);
-  return markdown(source, `content/${language}/${name}.md`, knownTo(config), facts[language]);
+  return markdown(
+    source,
+    `content/${language}/${name}.md`,
+    knownTo(config),
+    facts[language],
+    (picture) => readPicture(language, picture),
+  );
 }
 
 const titles = new Map<string, string>();
@@ -371,7 +378,10 @@ const oidcPage: Page = {
 
 const BANNER = drawing(drawingFile("banner"), "banner");
 
-/** What goes with a section of the home page, by its id. */
+/** The section of the home page that shows pages of the app, with room for all of them. */
+export const HOME_LOOK = "look";
+
+/** What goes with the other sections of it, by their id. */
 export const HOME_DRAWINGS = ["communities", "privacy", "trust", "self-host"] as const;
 
 const SECTION_DRAWINGS = new Map<string, Html>(
@@ -379,8 +389,9 @@ const SECTION_DRAWINGS = new Map<string, Html>(
 );
 
 /**
- * The home page: what U社 is, the way to the download page and the banner, each section of
- * the text in a panel of its own, and the way to the download page again.
+ * The home page: what U社 is, the way to the download page and the banner, what the app
+ * looks like, each other section of the text in a panel of its own, and the way to the
+ * download page again.
  */
 function homePage(language: Language, config: SiteConfig): Page {
   const site = SITE[language];
@@ -388,7 +399,9 @@ function homePage(language: Language, config: SiteConfig): Page {
   const path = `${site.prefix}/`;
   const draft = text.draft ? html`<p class="draft">${site.draft}</p>\n` : "";
   const download = html`<p class="actions"><a class="button" href="${site.prefix}/download">${downloadTitle(language)}</a></p>`;
-  const sections = text.sections.map(
+  const look = text.sections.find(({ id }) => id === HOME_LOOK);
+  const sections = text.sections.filter((section) => section !== look);
+  const panels = sections.map(
     ({ id, body }) => html`<section>${SECTION_DRAWINGS.get(id)}
 ${body}
 </section>
@@ -402,8 +415,8 @@ ${download}
 </div>
 ${BANNER}
 </div>
-<div class="panels">
-${sections}</div>
+${look === undefined ? "" : html`<section class="look">\n${look.body}\n</section>\n`}<div class="panels">
+${panels}</div>
 ${download}`;
   return {
     file: `${language === "zh" ? "" : "en/"}index.html`,

@@ -4,9 +4,9 @@
 
 use serde_json::{Value, json};
 
-use super::MessageRecord;
-use crate::Timestamp;
+use super::{MessageRecord, RecalledBy};
 use crate::matrix::TimelineGap;
+use crate::{Timestamp, UserId};
 
 /// The field of a message's content with the [`Marks`]. There is one for all
 /// of them, also for those of later versions: a phone takes it out of what
@@ -21,6 +21,12 @@ const SEALED: &str = "sealed";
 const GAP: &str = "gap";
 const UNPLACED: &str = "unplaced";
 const DELETED_BY_OPERATOR: &str = "deleted_by_operator";
+const DELETED_BY: &str = "deleted_by";
+const CLAIMED_BY: &str = "claimed_by";
+
+/// How many accounts [`Marks::deleted_by`] and [`Marks::claimed_by`] each have
+/// at most, so that nobody fills the archive with them.
+const MOST_ACCOUNTS: usize = 10;
 
 /// What a phone notes about a message ([`MessageRecord::marks`]). It stays
 /// with the message, in backup files too, and never leaves the account's
@@ -55,6 +61,43 @@ pub struct Marks {
     /// server alone takes nothing that is encrypted off a phone, so this one
     /// still has it.
     pub deleted_by_operator: bool,
+    /// Who else deleted it there, by the word of the server: accounts that may
+    /// delete the messages of others, or might at the time. The message goes
+    /// once one of them says so as well ([`Self::claimed_by`]).
+    pub deleted_by: Vec<UserId>,
+    /// Who says in an encrypted event that they deleted it, and may not as far
+    /// as this phone could tell then. The message goes once the server says
+    /// that one of them did ([`Self::deleted_by`]).
+    pub claimed_by: Vec<UserId>,
+}
+
+impl Marks {
+    /// Notes that the server says that `user` deleted the message
+    /// ([`Self::deleted_by`]).
+    pub fn note_deletion(&mut self, user: &UserId) {
+        add(&mut self.deleted_by, user);
+    }
+
+    /// Notes that `user` says that they did ([`Self::claimed_by`]).
+    pub fn note_claim(&mut self, user: &UserId) {
+        add(&mut self.claimed_by, user);
+    }
+
+    /// Whether the server says so of somebody who says it themself.
+    pub fn is_deletion_certain(&self) -> bool {
+        self.deleted_by.iter().any(|user| self.claimed_by.contains(user))
+    }
+}
+
+/// Adds `user` to `accounts`, where the first one goes when there are enough.
+fn add(accounts: &mut Vec<UserId>, user: &UserId) {
+    if accounts.contains(user) {
+        return;
+    }
+    if accounts.len() >= MOST_ACCOUNTS {
+        accounts.remove(0);
+    }
+    accounts.push(user.clone());
 }
 
 /// Why it is not certain who wrote a message.
@@ -112,6 +155,11 @@ impl MessageRecord {
             return Marks::default();
         };
         let text = |name| marks.get(name).and_then(Value::as_str);
+        let accounts = |name| {
+            let all = marks.get(name).and_then(Value::as_array);
+            let all = all.into_iter().flatten().filter_map(Value::as_str);
+            all.take(MOST_ACCOUNTS).map(UserId::new).collect()
+        };
         let sent_at = marks.get(SENT_AT).and_then(Value::as_i64);
         Marks {
             sent_at: sent_at.map(Timestamp::from_millis).filter(|time| time.has_date()),
@@ -129,6 +177,8 @@ impl MessageRecord {
             gap: text(GAP).map(TimelineGap::new),
             unplaced: marks.get(UNPLACED) == Some(&Value::Bool(true)),
             deleted_by_operator: marks.get(DELETED_BY_OPERATOR) == Some(&Value::Bool(true)),
+            deleted_by: accounts(DELETED_BY),
+            claimed_by: accounts(CLAIMED_BY),
         }
     }
 
@@ -149,7 +199,10 @@ impl MessageRecord {
             gap,
             unplaced,
             deleted_by_operator,
+            deleted_by,
+            claimed_by,
         } = marks;
+        let accounts = |all: &Vec<UserId>| (!all.is_empty()).then(|| json!(all));
         let fields = [
             (SENT_AT, sent_at.map(|time| json!(time.as_millis()))),
             (STAMP, stamp.as_ref().map(|stamp| json!(stamp))),
@@ -159,6 +212,8 @@ impl MessageRecord {
             (GAP, gap.as_ref().map(|gap| json!(gap))),
             (UNPLACED, unplaced.then(|| json!(true))),
             (DELETED_BY_OPERATOR, deleted_by_operator.then(|| json!(true))),
+            (DELETED_BY, accounts(deleted_by)),
+            (CLAIMED_BY, accounts(claimed_by)),
         ];
         let fields: serde_json::Map<String, Value> = fields
             .into_iter()
@@ -189,8 +244,7 @@ impl MessageRecord {
     /// The copy is better when this phone cannot read the message or does not
     /// know who wrote it, and the phone that wrote the backup could and did.
     /// What that phone could not know yet is as this one says: that the
-    /// message was taken back, the place of an own one, and that an operator
-    /// deleted it.
+    /// message was taken back, the place of an own one, and who deleted it.
     pub fn better_copy(&self, mut copy: MessageRecord) -> Option<MessageRecord> {
         let is_clear = |message: &Self| !message.is_unproven() && message.marks().unreadable.is_none();
         if is_clear(self) || !is_clear(&copy) {
@@ -206,8 +260,11 @@ impl MessageRecord {
         // It tells the message from what a server sends around again.
         marks.stamp = marks.stamp.or(here.stamp);
         marks.deleted_by_operator |= here.deleted_by_operator;
+        here.deleted_by.iter().for_each(|user| marks.note_deletion(user));
+        here.claimed_by.iter().for_each(|user| marks.note_claim(user));
         let _ = copy.set_marks(&marks);
-        if let Some(by) = self.recalled_by() {
+        let by_admin = marks.is_deletion_certain().then_some(RecalledBy::Admin);
+        if let Some(by) = self.recalled_by().or(by_admin) {
             copy.recall(by);
         }
         Some(copy)
@@ -218,9 +275,8 @@ impl MessageRecord {
 mod tests {
     use std::time::Duration;
 
-    use super::super::RecalledBy;
     use super::*;
-    use crate::{ConversationId, EventId, MessageId, UserId};
+    use crate::{ConversationId, EventId, MessageId};
 
     fn message(content: Value) -> MessageRecord {
         MessageRecord {
@@ -243,6 +299,8 @@ mod tests {
             gap: Some(TimelineGap::new("g")),
             unplaced: true,
             deleted_by_operator: true,
+            deleted_by: vec![UserId::new("@b:s")],
+            claimed_by: vec![UserId::new("@c:s"), UserId::new("@d:s")],
         }
     }
 
@@ -257,6 +315,7 @@ mod tests {
         content["org.usir.local"] = json!({
             "sent_at": 3, "stamp": "s", "doubt": "handed_over", "unreadable": "key_missing",
             "sealed": { "session_id": "k" }, "gap": "g", "unplaced": true, "deleted_by_operator": true,
+            "deleted_by": ["@b:s"], "claimed_by": ["@c:s", "@d:s"],
         });
         assert_eq!(marked.content, content);
         assert_eq!((marked.marks(), marked.sent_at()), (all(), Timestamp::from_millis(3)));
@@ -294,7 +353,18 @@ mod tests {
                 (Some(Doubt::UnknownDevice), Some(Unreadable::Damaged))
             );
         }
-        let odd = json!({ "sent_at": "3", "stamp": 1, "gap": 2, "unplaced": "true", "deleted_by_operator": 1 });
+        // As it was when there was less to note.
+        let old = message(json!({ "org.usir.local": { "stamp": "s", "deleted_by_operator": true } }));
+        let expected = Marks {
+            stamp: Some("s".to_owned()),
+            deleted_by_operator: true,
+            ..Marks::default()
+        };
+        assert_eq!(old.marks(), expected);
+        let odd = json!({
+            "sent_at": "3", "stamp": 1, "gap": 2, "unplaced": "true", "deleted_by_operator": 1,
+            "deleted_by": "@b:s", "claimed_by": [7],
+        });
         let odd = message(json!({ "org.usir.local": odd }));
         assert_eq!(odd.marks(), Marks::default());
         let last = Timestamp::LAST_DATE;
@@ -303,6 +373,33 @@ mod tests {
             assert_eq!(message.sent_at(), shown, "a page can show every date, and nothing else");
         }
         assert_eq!(message(json!({ "org.usir.local": "doubt" })).marks(), Marks::default());
+    }
+
+    /// It takes the word of the server and that of the account itself.
+    #[test]
+    fn a_deletion_is_certain_when_both_name_the_same_account() {
+        let user = |n: usize| UserId::new(format!("@{n}:s"));
+        let mut marks = Marks::default();
+        for _ in 0..2 {
+            marks.note_deletion(&user(0));
+            marks.note_claim(&user(1));
+        }
+        assert_eq!((marks.deleted_by.len(), marks.claimed_by.len()), (1, 1));
+        assert!(!marks.is_deletion_certain());
+        marks.note_claim(&user(0));
+        assert!(marks.is_deletion_certain());
+
+        // Of many accounts it has those that came last.
+        for n in 1..=MOST_ACCOUNTS {
+            marks.note_deletion(&user(n));
+            marks.note_claim(&user(n + 100));
+        }
+        assert_eq!(marks.deleted_by, (1..=MOST_ACCOUNTS).map(user).collect::<Vec<_>>());
+        assert_eq!(marks.claimed_by.len(), MOST_ACCOUNTS);
+        assert!(!marks.is_deletion_certain());
+        let all: Vec<_> = (0..=MOST_ACCOUNTS).map(user).collect();
+        let written = message(json!({ "org.usir.local": { "deleted_by": all } }));
+        assert_eq!(written.marks().deleted_by, all[..MOST_ACCOUNTS]);
     }
 
     /// Whoever takes a message back leaves nothing of it, but where it is,

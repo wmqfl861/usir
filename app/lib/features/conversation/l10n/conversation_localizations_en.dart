@@ -313,6 +313,9 @@ class ConversationLocalizationsEn extends ConversationLocalizations {
   }
 
   @override
+  String get conversationRecallAgain => 'Try to recall it again';
+
+  @override
   String get conversationWaitsForNetwork =>
       'The server cannot be reached. The message goes by itself once it can.';
 
@@ -335,6 +338,14 @@ class ConversationLocalizationsEn extends ConversationLocalizations {
   @override
   String get conversationWaitsForIdentity =>
       'Their identity is not confirmed yet. The message goes by itself once it is.';
+
+  @override
+  String get conversationWaitsForLargeFile =>
+      'They cannot be reached now, and the file is larger than the server takes. The message waits on your phone and goes by itself once they open the app.';
+
+  @override
+  String get conversationWaitsForDownload =>
+      'They have the message, but not its file yet. That goes once they tap Download.';
 
   @override
   String get conversationWaitsFromBackup =>
@@ -645,6 +656,10 @@ class ConversationLocalizationsEn extends ConversationLocalizations {
   }
 
   @override
+  String get conversationRouteNoFiles =>
+      'Your phones reach each other only through a relay now, and that takes messages but no files.';
+
+  @override
   String get conversationRouteWaits =>
       'Their phone cannot be reached now. Files go once it can.';
 
@@ -910,6 +925,10 @@ class ConversationLocalizationsEn extends ConversationLocalizations {
 
   @override
   String get conversationMessageGone => 'The message cannot be found';
+
+  @override
+  String get conversationGoneMeanwhile =>
+      'The message has been recalled or deleted';
 
   @override
   String get conversationPhoneNoMessage => 'The message is not on this phone';

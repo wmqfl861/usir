@@ -1112,6 +1112,8 @@ pub struct Disk {
     slow: Mutex<Option<Gate>>,
     /// The files are on something slow.
     files_slow: Mutex<Option<Gate>>,
+    /// The list of them is.
+    lists_slow: Mutex<Option<Gate>>,
     /// The settings cannot be read.
     settings_lost: AtomicBool,
     /// The chats cannot be read.
@@ -1190,6 +1192,14 @@ impl Disk {
         gate
     }
 
+    /// Whoever asks from now on which files there are waits until the gate
+    /// opens.
+    pub fn hold_lists(&self) -> Gate {
+        let gate = Gate::default();
+        *lock(&self.lists_slow) = Some(gate.clone());
+        gate
+    }
+
     /// Whether the settings of the app cannot be read.
     pub fn lose_settings(&self, lost: bool) {
         self.settings_lost.store(lost, Ordering::Relaxed);
@@ -1212,11 +1222,16 @@ impl Disk {
         if self.full.load(Ordering::Relaxed) {
             return Err(UsirError::internal("the disk is full"));
         }
-        let gate = lock(&self.slow).clone();
-        if let Some(gate) = gate {
-            gate.pass().await;
-        }
+        pass(&self.slow).await;
         Ok(())
+    }
+}
+
+/// Waits for the gate, if there is one.
+async fn pass(gate: &Mutex<Option<Gate>>) {
+    let gate = lock(gate).clone();
+    if let Some(gate) = gate {
+        gate.pass().await;
     }
 }
 
@@ -1291,15 +1306,13 @@ impl Archive for Disk {
     }
 
     async fn open_file(&self, id: &FileId) -> Result<Arc<dyn FileReader>> {
-        let gate = lock(&self.files_slow).clone();
-        if let Some(gate) = gate {
-            gate.pass().await;
-        }
+        pass(&self.files_slow).await;
         self.archive.open_file(id).await
     }
 
     async fn files_of(&self, conversation: &ConversationId, messages: &[MessageId]) -> Result<Vec<FileRecord>> {
         self.check_readable()?;
+        pass(&self.lists_slow).await;
         self.archive.files_of(conversation, messages).await
     }
 

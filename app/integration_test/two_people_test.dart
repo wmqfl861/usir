@@ -3,9 +3,9 @@
 // Two people with accounts on two servers of the development environment
 // (tools/dev/env.sh up), each with the app on a real core library of their
 // own, meet in communities, see the picture of one, write to each other in the
-// channels, share a picture and a file there, make room on the phone, come to a
-// private chat, write to each other there, too, and report something to the
-// operators: the same scenarios as in
+// channels, share a picture and a file there and take them back, make room on
+// the phone, come to a private chat, write to each other there, too, and report
+// something to the operators: the same scenarios as in
 // test/features/communities/scenario_test.dart,
 // test/features/messages/scenario_test.dart and
 // test/features/reports/scenario_test.dart. One of them reads the chat in a
@@ -193,10 +193,22 @@ void main() {
     await enterCommunity(tester, name: hiking, mode: JoinMode.open);
     await findPicture(tester, from: '小本', color: blue);
 
-    // The owner deletes the file of the guest, who has it on the phone.
+    // The owner deletes it there, takes the first one back, and deletes the
+    // file. The guest had all of them on the phone.
+    await deletePicture(tester);
+    await _show(tester, owner);
+    await enterCommunity(tester, name: family, mode: JoinMode.invite);
+    await takePictureBack(tester);
     await _show(tester, owner);
     await enterCommunity(tester, name: reading, mode: JoinMode.approval);
     await deleteGroupFile(tester, name: list);
+
+    await _show(tester, guest);
+    await enterCommunity(tester, name: hiking, mode: JoinMode.open);
+    await findTakenBack(tester, line: '管理员删除了你的一条消息');
+    await _show(tester, guest);
+    await enterCommunity(tester, name: family, mode: JoinMode.invite);
+    await findTakenBack(tester, line: '$nameless 撤回了一条消息');
     await _show(tester, guest);
     await enterCommunity(tester, name: reading, mode: JoinMode.approval);
     await findNoGroupFile(tester);

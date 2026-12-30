@@ -264,7 +264,7 @@ async fn the_pictures_come_from_the_file() {
         let files = Files {
             core: &alice.core,
             conversation: page.conversation(),
-            backup: page.backup(),
+            origin: page.origin(),
         };
         let mut progress = files.progress("$1".to_owned());
         assert_eq!(progress.next().now_or_never(), Some(None));

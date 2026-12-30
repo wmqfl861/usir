@@ -216,6 +216,24 @@ Future<void> takeMessageBack(WidgetTester tester, String text) async {
   expect(_bubble(text), findsNothing);
 }
 
+/// Takes the only picture there, which the user has sent, back.
+Future<void> takePictureBack(WidgetTester tester) async {
+  await pumpUntilFound(tester, _picture);
+  await _chooseFor(tester, _picture, Icons.undo);
+  await _tap(tester, 'dialog.confirm');
+  await findTakenBack(tester, line: '你撤回了一条消息');
+  expect(_picture, findsNothing);
+}
+
+/// Deletes the only picture there, which somebody else has sent, for everybody:
+/// the user is the owner or an admin of the community.
+Future<void> deletePicture(WidgetTester tester) async {
+  await _chooseFor(tester, _picture, Icons.delete_outline);
+  await _tap(tester, 'dialog.confirm');
+  await findTakenBack(tester, line: '管理员删除了一条消息');
+  expect(_picture, findsNothing);
+}
+
 /// Finds the [line] that stands in the place of a message that was taken back.
 Future<void> findTakenBack(WidgetTester tester, {required String line}) async {
   await pumpUntilFound(tester, find.text(line));

@@ -235,12 +235,14 @@ void main() {
       SendState.waiting(reason: WaitReason.peerChoice),
       SendState.waiting(reason: WaitReason.bothChoices),
       SendState.waiting(reason: WaitReason.peerChoiceUnknown),
+      SendState.waiting(reason: WaitReason.largeFile),
       SendState.asksForServer(),
       SendState.notReceived(),
     ];
     const others = [
       SendState.waiting(reason: WaitReason.network),
       SendState.waiting(reason: WaitReason.peerIdentity),
+      SendState.waiting(reason: WaitReason.peerDownload),
       SendState.waiting(reason: WaitReason.fromBackup),
       SendState.sending(),
       SendState.sent(),
