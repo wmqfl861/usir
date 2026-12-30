@@ -297,12 +297,22 @@ impl<'a> Walk<'a> {
     /// The user opens the chat, and says that they know the other one when the
     /// app asks that.
     async fn answers(&mut self, n: usize) -> Vec<ChatAlert> {
+        let chat = self.chat.clone();
         let person = &self.both[n];
         let name = person.name;
-        let Some(view) = person.shown(&self.chat).await else {
-            self.note(format!("{name} has no chat"));
-            return Vec::new();
+        let modules = person.app().modules().await;
+        let _open = match modules.chats.open(&chat).await {
+            Ok(open) => open,
+            Err(error) => {
+                assert_eq!(error.kind, ErrorKind::NotFound, "{error:?}");
+                self.note(format!("{name} has no chat"));
+                return Vec::new();
+            }
         };
+        drop(modules);
+        self.passes(SECOND * 2).await;
+        let person = &self.both[n];
+        let view = person.shown(&chat).await.expect("the chat");
         if view.alerts.is_empty() {
             return Vec::new();
         }
