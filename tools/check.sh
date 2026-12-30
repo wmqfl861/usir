@@ -98,6 +98,7 @@ check_policy() {
     step "SPDX identifiers" python3 tools/ci/spdx.py "${files[@]}"
   fi
   step "decision records" python3 tools/ci/adr_numbers.py
+  step "database scripts that were released" python3 tools/ci/released_scripts.py
   step "links of the documents, and the tests that they name" python3 tools/ci/doc_links.py
   step "tables of the documents" python3 tools/ci/doc_tables.py
   step "trace table" python3 tools/ci/trace_table.py validate

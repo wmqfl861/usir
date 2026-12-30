@@ -1,11 +1,12 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """A module for the tests that closes a community the way ``governance`` does for an operator,
-which freezes it first, and takes that back:
+which freezes it first, and takes that back, or ends it:
 
     {"module": "closings.Closings", "config": {}}
 
-``POST /_test/closing`` with the ``space_id`` and when it ``dissolves_ts``, or null to take it
-back. Without an operator who has to sign in: how that goes is for tests/governance.
+``POST /_test/closing`` with the ``space_id`` and when it ``dissolves_ts``, null to take it
+back, or 0 to end it now. Without an operator who has to sign in: how that goes is for
+tests/governance.
 """
 
 from __future__ import annotations
@@ -53,6 +54,8 @@ class Closings(Resource):
             [hooks] = _made
             if asked["dissolves_ts"] is None:
                 await hooks.unfreeze_community(asked["space_id"])
+            elif asked["dissolves_ts"] == 0:
+                await hooks.close_community(asked["space_id"])
             else:
                 await hooks.freeze_community(asked["space_id"], asked["dissolves_ts"])
             request.setHeader(b"Content-Type", b"application/json")

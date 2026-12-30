@@ -34,8 +34,8 @@
 //!       [`CryptoGateway::submit_cross_signing_reset`],
 //!       [`CryptoGateway::finish_cross_signing_reset`] and
 //!       [`CryptoGateway::store_cross_signing_keys`];
-//!    2. [`CryptoGateway::discard_outbound_room_keys`];
-//!    3. [`CryptoGateway::reset_key_backup`];
+//!    2. [`CryptoGateway::reset_key_backup`];
+//!    3. [`CryptoGateway::discard_outbound_room_keys`];
 //!    4. WP4 stores the chain ([`CryptoGateway::set_secret`]) and publishes
 //!       the identity declaration; then
 //!       [`CryptoGateway::resume_after_key_rotation`];
@@ -325,9 +325,17 @@ pub enum RecoveryOutcome {
     Complete,
     /// The private cross-signing keys only: there is no key backup, or
     /// secret storage holds no key for its current version.
-    /// [`CryptoGateway::reset_key_backup`] starts a new version.
+    /// [`CryptoGateway::reset_key_backup`] starts a new version. What secret
+    /// storage does hold may be the key of an earlier one, which that takes
+    /// the place of: first restore from there
+    /// ([`CryptoGateway::restore_room_keys_with`]).
     WithoutKeyBackup,
 }
+
+/// How many versions of the key backup before the current one
+/// [`CryptoGateway::restore_room_keys_with`] looks at. There is one more
+/// after each [`CryptoGateway::reset_key_backup`] that stopped half-way.
+pub const EARLIER_KEY_BACKUPS: u64 = 10;
 
 /// The credential of a second verification for Matrix user-interactive
 /// auth: what C3 `POST /_usir/client/v1/auth/reauth/verify` answers after
@@ -941,14 +949,56 @@ pub trait CryptoGateway: Send + Sync {
         Err(UsirError::unsupported("restore_room_keys_from_backup"))
     }
 
-    /// Starts a new version of the key backup with a new key, which this
-    /// device then uploads all its room keys to, and stores the new key in
-    /// secret storage under the current default key, opened with
-    /// `recovery` (errors as [`Self::recover`]), replacing the old backup
-    /// key there. The upload runs in the background, starting with the next
-    /// sync, and goes on after a restart. Earlier versions stay on the
-    /// server; what only they hold reaches the new version only through a
-    /// device that restored it first
+    /// Restores room keys as [`Self::restore_room_keys_from_backup`] does, but
+    /// with the key that secret storage has for a key backup, under a key that
+    /// `secret` opens. This device takes neither that key nor an identity, and
+    /// uploads nothing there. For what a key backup still holds when its key is
+    /// about to go from secret storage and [`Self::recover`] does not give it
+    /// to this device:
+    ///
+    /// - the private keys next to it are not those of the account's identity
+    ///   ([`codes::CROSS_SIGNING_MISMATCH`]): a reset stopped right after the
+    ///   server had taken the new identity, and nobody has the private keys of
+    ///   that;
+    /// - it is of a version before the current one
+    ///   ([`RecoveryOutcome::WithoutKeyBackup`]): a [`Self::reset_key_backup`]
+    ///   stopped before it stored the new key, or another app of the user has
+    ///   started that version and stored its key nowhere.
+    ///
+    /// Takes the server's current version, or else the last one before it that
+    /// a key there belongs to, of at most [`EARLIER_KEY_BACKUPS`]. What it
+    /// imports does not count as backed up, so that this device uploads it to
+    /// the version that it backs up to.
+    ///
+    /// Fails with `NotFound` (`M_NOT_FOUND`) when the account has no key
+    /// backup, with `Conflict` [`codes::BACKUP_KEY_MISSING`] when no key of
+    /// one of these versions is there, or `secret` does not open it, and then
+    /// with `Conflict` [`codes::NOT_SYNCED`], as that one does.
+    async fn restore_room_keys_with(&self, secret: &RecoverySecret) -> Result<u64> {
+        let _ = secret;
+        Err(UsirError::unsupported("restore_room_keys_with"))
+    }
+
+    /// Starts a new version of the key backup with a new key, uploads all
+    /// room keys of this device to it, and then stores the new key in secret
+    /// storage under the current default key, opened with `recovery` (errors
+    /// as [`Self::recover`]), in the place of the old backup key.
+    ///
+    /// In this order, as this device may be lost in between: the old key
+    /// leads to the version before ([`Self::restore_room_keys_with`]) until
+    /// the new one, which takes its place, leads to all of it. An upload that
+    /// fails or takes more than some seconds does not hold that up: it goes
+    /// on in the background, also after a restart. Nor does the key wait for
+    /// it while a key rotation pauses this device: then the transition
+    /// secret has the old one.
+    ///
+    /// As soon as the new version is there, and before that upload, it does
+    /// what [`Self::discard_outbound_room_keys`] does: whoever has the key of
+    /// an earlier version may have the sessions in use as well, and reads
+    /// nothing that this device sends from then on.
+    ///
+    /// Earlier versions stay on the server; what only they hold reaches the
+    /// new version only through a device that restored it first
     /// ([`Self::restore_room_keys_from_backup`], or in a key rotation
     /// [`Self::finish_key_rotation`]).
     ///

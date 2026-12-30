@@ -772,7 +772,9 @@ fn failed_key_backup_uploads_delete_nothing() {
         let own = crypto.own_cross_signing().await.unwrap().master_key.unwrap();
         crypto.store_cross_signing_keys(&new, &own).await.unwrap();
         crypto.reset_key_backup(&new).await.unwrap();
+        crypto.discard_outbound_room_keys().await.unwrap();
     });
+    send(&alice, &room, "in none yet");
     let current = server.key_backup(user, None).unwrap();
     assert_ne!(current.version, old_backup.version);
 
@@ -790,7 +792,7 @@ fn failed_key_backup_uploads_delete_nothing() {
     };
     assert_eq!(block_on(crypto.finish_key_rotation(&new)).unwrap(), restored);
     assert_eq!(server.key_backup(user, Some(&old_backup.version)), None);
-    assert_eq!(server.key_backup(user, None).unwrap().count, 1);
+    assert_eq!(server.key_backup(user, None).unwrap().count, 2);
 }
 
 /// A device whose upload the server refused while another version was the

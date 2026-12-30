@@ -36,8 +36,8 @@ verification, deactivation and the login passphrase, on hs1 of ``tools/dev/env.s
    addresses, the number, the codes nor the passphrases are in hs1's database dump or
    its log.
 
-It speaks HTTP itself until ``usir-cli`` (WP3) can log in; then the login steps move to
-the command-line client, as tests/e2e/README.md describes.
+It speaks HTTP itself: this is about what the server answers, whatever the app does. The core
+library's own logins are in ``core/usir-security/tests/devserver/``.
 
 The email steps wait for the resend interval (one code a minute per address), so a
 run takes about two minutes. Each run sends six codes by email and two by SMS from the

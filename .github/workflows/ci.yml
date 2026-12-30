@@ -129,6 +129,9 @@ jobs:
       - name: numbers of the decision records
         if: success() || failure()
         run: python3 tools/ci/adr_numbers.py
+      - name: database scripts that were released
+        if: success() || failure()
+        run: python3 tools/ci/released_scripts.py
       - name: links of the documents, and the tests that they name
         if: success() || failure()
         run: python3 tools/ci/doc_links.py

@@ -291,8 +291,11 @@ abstract class SecurityApi implements RustOpaqueInterface {
   /// old one back ([`EncryptionState::NotHeld`]), or when somebody else
   /// may have it. The app explains it and asks first, as it cannot be
   /// undone: contacts see that this account has a new identity and have to
-  /// confirm it, those who verified it in person have to do so again, and
-  /// messages on the server from before can no longer be read here.
+  /// confirm it, and those who verified it in person have to do so again.
+  /// The messages on the server from before stay readable where this phone
+  /// has a way to their keys: the old identity, or the key of a key identity.
+  /// With a regular account whose old identity it does not hold
+  /// ([`EncryptionState::NotHeld`]) they can no longer be read here.
   ///
   /// It does not help a key identity whose key somebody else may have:
   /// that key opens the new identity just as well. Replacing the key does

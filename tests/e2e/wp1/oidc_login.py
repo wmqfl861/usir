@@ -36,7 +36,7 @@ new ``sub`` values. For each provider:
 
 The script computes nonces as the app does and checks itself against the C7 vectors
 (``contracts/testvectors/oidc-nonce/nonce.json`` and ``reauth.json``) first. It speaks
-HTTP itself until ``usir-cli`` (WP3) can log in with Google and Apple.
+HTTP itself.
 
 Only the standard library: the nonce is a SHA-256, the fakes' helper solves the
 puzzles. About 30 seconds, a minute when runs follow each other. Each run registers

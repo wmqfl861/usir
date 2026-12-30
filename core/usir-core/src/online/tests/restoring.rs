@@ -4,12 +4,14 @@
 
 use futures::poll;
 use usir_security::provider::{Recovery, SetUp};
+use usir_types::clock::timeout;
 use usir_types::matrix::{CreateRoom, EventEncryption, KeyRule, codes};
 use usir_types::{ErrorKind, EventId, RoomId, UsirError, error};
 
 use super::modules::{PASSWORD, SECOND, in_time, takes};
 use super::security::Heard;
 use super::*;
+use crate::SystemClock;
 use crate::account::LoginIdentity;
 use crate::test_phone::{KEY, keys_phone};
 
@@ -99,6 +101,33 @@ async fn an_account_without_a_key_backup_says_so() {
     let room_keys = new.online.restore_from_server(Some(PASSWORD)).await.unwrap();
     assert_eq!(room_keys.await.unwrap(), None);
     assert!(!new.reads(&message).await);
+}
+
+/// Another app of the user has started a key backup and stored its key nowhere.
+/// What the user types still opens the one from before, and this phone reads
+/// that before it starts another one, however quick the user is.
+#[tokio::test]
+async fn a_key_backup_that_nobody_opens_costs_no_message() {
+    let world = World::new();
+    let old = App::set_up_with_password(&world, ALICE).await;
+    let message = old.write_message(&world).await;
+    let (server, user) = (world.server.matrix(), old.modules().await.user_id);
+    let theirs = server.add_key_backup(&user).unwrap();
+
+    let new = App::open(&world, Phone::new(&world)).await;
+    // Nothing syncs here.
+    new.host.set_lifecycle(LifecycleState::Background);
+    world.log_in(&new.account, ALICE).await.unwrap();
+    let mut restoring = Box::pin(new.online.restore_from_server(Some(PASSWORD)));
+    let waits = timeout(&SystemClock, SECOND, &mut restoring).await;
+    assert!(waits.is_err());
+    assert_eq!(server.key_backup(&user, None).unwrap().version, theirs);
+    new.host.set_lifecycle(LifecycleState::Foreground);
+    let room_keys = restoring.await.unwrap();
+    assert!(new.reads(&message).await);
+    // Those of the new key backup, which has none but these.
+    assert_eq!(room_keys.await.unwrap(), Some(0));
+    assert_ne!(server.key_backup(&user, None).unwrap().version, theirs);
 }
 
 /// This phone has the account by now, and does by itself what follows from its

@@ -140,17 +140,21 @@ fn it_changes_nothing_that_works() {
 /// Where the account lacks the record key, or a key backup that opens with
 /// what the user typed, the new phone asks for that all the same, and makes
 /// one. That text brings back everything from then on, and the user hears that
-/// the room keys are lost. When they go on with the old phone after all, that
-/// backs up nowhere, and says so.
+/// the room keys are lost, unless it still opens the key backup before the
+/// present one, which another app of the user has started: then they come from
+/// there. When the user goes on with the old phone after all, that backs up
+/// nowhere, and says so.
 #[test]
 fn what_the_account_lacks_is_made_anew() {
     block_on(async {
-        for (lacks, outcome) in [
-            ("the key backup", RecoveryOutcome::WithoutKeyBackup),
-            ("its key", RecoveryOutcome::WithoutKeyBackup),
-            ("the key of a later one", RecoveryOutcome::WithoutKeyBackup),
-            ("the record key", RecoveryOutcome::Complete),
-            ("one that can be read", RecoveryOutcome::Complete),
+        let (complete, without) = (RecoveryOutcome::Complete, RecoveryOutcome::WithoutKeyBackup);
+        for (lacks, outcome, comes, on_the_old_phone) in [
+            ("the key backup", without, 0, Recovery::Missing),
+            ("its key", without, 0, Recovery::Missing),
+            // They have come before the new key backup took its place.
+            ("the key of a later one", complete, 0, Recovery::Missing),
+            ("the record key", complete, 1, Recovery::Password),
+            ("one that can be read", complete, 1, Recovery::Password),
         ] {
             let harness = RealIdentityHarness::new();
             let setup = Setup::new(&harness);
@@ -177,24 +181,19 @@ fn what_the_account_lacks_is_made_anew() {
                 outcome,
                 "{lacks}"
             );
-            let is_complete = outcome == RecoveryOutcome::Complete;
-            assert_eq!(
-                new.identity.restore_room_keys().await.unwrap(),
-                Some(u64::from(is_complete))
-            );
+            let is_complete = outcome == complete;
+            let room_keys = new.identity.restore_room_keys().await;
+            assert_eq!(room_keys.unwrap(), Some(comes), "{lacks}");
             assert_eq!(reads_message(&new, &message).await, is_complete, "{lacks}");
             assert_eq!(known(&new).await, has(Recovery::Password), "{lacks}");
-            brings_back(&setup, &new, PASSWORD, &[], lacks).await;
+            let earlier = [&message];
+            brings_back(&setup, &new, PASSWORD, &earlier[..usize::from(is_complete)], lacks).await;
 
             alice.identity.look_at_recovery().await.unwrap();
-            let still_has = match outcome {
-                RecoveryOutcome::Complete => Recovery::Password,
-                RecoveryOutcome::WithoutKeyBackup => Recovery::Missing,
-            };
-            assert_eq!(known(&alice).await.unwrap().has, still_has, "{lacks}");
+            assert_eq!(known(&alice).await.unwrap().has, on_the_old_phone, "{lacks}");
             lose_it();
             alice.identity.set_recovery(PASSWORD).await.expect(lacks);
-            brings_back(&setup, &alice, PASSWORD, &[], lacks).await;
+            brings_back(&setup, &alice, PASSWORD, &earlier, lacks).await;
         }
     });
 }
@@ -225,22 +224,32 @@ fn a_record_key_under_an_earlier_password_is_made_anew() {
     });
 }
 
-/// Wherever the connection breaks, the user types the same once more.
+/// Wherever the connection breaks, the user types the same once more. The room
+/// keys come unless the account has nothing left that opens them.
 #[test]
 fn it_goes_on_wherever_the_connection_broke() {
     block_on(async {
-        for (is_complete, heard) in [(true, false), (true, true), (false, false), (false, true)] {
+        for (lacks, heard) in ["nothing", "two secrets", "the key of a later key backup"]
+            .into_iter()
+            .flat_map(|lacks| [(lacks, false), (lacks, true)])
+        {
+            let has_messages = lacks != "two secrets";
             for answered in 0.. {
-                let what = format!("complete: {is_complete}, {answered} answered, heard: {heard}");
+                let what = format!("without {lacks}, {answered} answered, heard: {heard}");
                 let harness = RealIdentityHarness::new();
                 let setup = Setup::new(&harness);
                 let alice = alices_phone(&setup, 1615).await;
                 alice.identity.set_recovery(PASSWORD).await.unwrap();
                 let message = write_message(&alice).await;
-                if !is_complete {
-                    for secret in [RECORD_KEY_SECRET, BACKUP_SECRET] {
-                        setup.server.set_account_data(&alice.user_id(), secret, None).unwrap();
+                let user = alice.user_id();
+                match lacks {
+                    "nothing" => {}
+                    "two secrets" => {
+                        for secret in [RECORD_KEY_SECRET, BACKUP_SECRET] {
+                            setup.server.set_account_data(&user, secret, None).unwrap();
+                        }
                     }
+                    _ => drop(setup.server.add_key_backup(&user).unwrap()),
                 }
                 let mut new = new_phone(&setup, &alice, 1616).await;
                 harness.network.requests();
@@ -248,7 +257,7 @@ fn it_goes_on_wherever_the_connection_broke() {
                 let restored = restore(&new, Some(PASSWORD)).await;
                 if harness.network.is_whole() {
                     restored.unwrap();
-                    assert!(answered >= if is_complete { 3 } else { 8 }, "{what}");
+                    assert!(answered >= if lacks == "nothing" { 3 } else { 8 }, "{what}");
                     break;
                 }
                 match restored {
@@ -263,11 +272,38 @@ fn it_goes_on_wherever_the_connection_broke() {
                     new.identity = restarted(&new.identity);
                 }
                 restore(&new, Some(PASSWORD)).await.expect(&what);
-                assert_eq!(reads_message(&new, &message).await, is_complete, "{what}");
+                assert_eq!(reads_message(&new, &message).await, has_messages, "{what}");
                 let earlier = [&message];
-                brings_back(&setup, &new, PASSWORD, &earlier[..usize::from(is_complete)], &what).await;
+                let earlier = &earlier[..usize::from(has_messages)];
+                brings_back(&setup, &new, PASSWORD, earlier, &what).await;
             }
         }
+    });
+}
+
+/// A new phone does not know the rooms yet whose room keys it would fetch.
+/// Until it does, no key backup takes the place of another.
+#[test]
+fn nothing_takes_the_place_of_what_can_still_come() {
+    let harness = RealIdentityHarness::new();
+    let setup = Setup::new(&harness);
+    block_on(async {
+        let alice = alices_phone(&setup, 1617).await;
+        let user = alice.user_id();
+        alice.identity.set_recovery(PASSWORD).await.unwrap();
+        let message = write_message(&alice).await;
+        let theirs = setup.server.add_key_backup(&user).unwrap();
+        let is_there = || setup.server.key_backup(&user, None).unwrap().version;
+
+        let client = setup.server.logged_in_client(user.localpart().unwrap()).await;
+        let new = setup.phone_of(client, 1618);
+        assert_eq!(refused(&new, Some(PASSWORD)).await, conflict(matrix_codes::NOT_SYNCED));
+        assert_eq!(is_there(), theirs);
+        new.client.sync_once(Duration::ZERO).await.unwrap();
+        assert_eq!(restore(&new, Some(PASSWORD)).await.unwrap(), Some(0));
+        assert_ne!(is_there(), theirs);
+        assert!(reads_message(&new, &message).await);
+        brings_back(&setup, &new, PASSWORD, &[&message], "in the end").await;
     });
 }
 

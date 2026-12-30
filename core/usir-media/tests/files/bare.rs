@@ -235,7 +235,7 @@ fn exif(orientation: u8) -> [u8; 26] {
 fn what_the_new_file_says_itself() {
     let new = bare(JPEG).unwrap();
     let segments = segments(&new);
-    assert_eq!(segments[1], b"\xff\xe0\0\x10JFIF\0\x01\x01\0\0\x01\0\x01\0\0");
+    assert_eq!(segments[1], b"\xff\xe0\0\x10JFIF\0\x01\x02\0\0\x01\0\x01\0\0");
     assert_eq!(segments[2], [&b"\xff\xe1\0\x22Exif\0\0"[..], &exif(6)].concat());
     assert!(new.ends_with(b"\xff\xd9"));
 
