@@ -354,15 +354,21 @@
   "@reportsSubmitted": {
     "description": "Heading of the page after the user sent a report to the operators."
   },
-  "reportsSubmittedText": "运营者怎样处理，App 不会告诉你。想问结果，就把编号告诉你的服务器的运营者。",
+  "reportsSubmittedText": "处理了没有、有没有采取措施，以后在“我的”的“{page}”里看。",
   "@reportsSubmittedText": {
-    "description": "Below reportsSubmitted."
+    "description": "Below reportsSubmitted. “我的” is the name of a tab, and the page a row on it: reportsOperators.",
+    "placeholders": {
+      "page": {
+        "type": "String",
+        "example": "交给运营者的举报"
+      }
+    }
   },
   "reportsNumber": "举报编号",
   "@reportsNumber": {
     "description": "Name of the row with the number of a report to the operators. A tap copies it."
   },
-  "reportsNumberText": "App 不保存这个编号。以后可能要用的话，现在就复制下来。",
+  "reportsNumberText": "要问运营者的话，告诉他们这个编号。",
   "@reportsNumberText": {
     "description": "Below reportsNumber."
   },
@@ -437,6 +443,158 @@
   "reportsStillThereText": "不想再收到对方的消息，就拉黑对方。",
   "@reportsStillThereText": {
     "description": "Below reportsStillThere."
+  },
+  "reportsOperators": "交给运营者的举报",
+  "@reportsOperators": {
+    "description": "Row on the Me tab and title of the page that it opens: the reports that the user sent to the operators of servers, and what came of them."
+  },
+  "reportsOperatorsNoneText": "你向运营者举报以后，会列在这里，处理了没有也写在这里。",
+  "@reportsOperatorsNoneText": {
+    "description": "Below reportsMineNone on the page of reportsOperators."
+  },
+  "reportsOperatorsForgets": "处理完再过一段时间，服务器就不再记得是谁举报的，这里也不再列出来。",
+  "@reportsOperatorsForgets": {
+    "description": "Below the reports on the page of reportsOperators."
+  },
+  "reportsOperatorsTooOld": "你的服务器还说不出处理的结果",
+  "@reportsOperatorsTooOld": {
+    "description": "On the page of reportsOperators when the user's server has an old version."
+  },
+  "reportsOperatorsTooOldText": "它的版本太旧。想知道结果，就把举报编号告诉它的运营者。",
+  "@reportsOperatorsTooOldText": {
+    "description": "Below reportsOperatorsTooOld."
+  },
+  "reportsChatWith": "和“{name}”的私聊",
+  "@reportsChatWith": {
+    "description": "What a report to the operators is about, in a list of them.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "老顾"
+      }
+    }
+  },
+  "reportsChatUnknown": "一段私聊",
+  "@reportsChatUnknown": {
+    "description": "What a report to the operators is about when the phone does not have the chat any more."
+  },
+  "reportsCommunityNamed": "社群“{name}”",
+  "@reportsCommunityNamed": {
+    "description": "What a report to the operators is about, in a list of them.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "周末爬山"
+      }
+    }
+  },
+  "reportsCommunityOn": "{server} 上的社群",
+  "@reportsCommunityOn": {
+    "description": "What a report to the operators is about when the phone does not know the community.",
+    "placeholders": {
+      "server": {
+        "type": "String",
+        "example": "chat.example.org"
+      }
+    }
+  },
+  "reportsNotHere": "这台手机上已经没有了",
+  "@reportsNotHere": {
+    "description": "Below reportsChatUnknown."
+  },
+  "reportsUndecided": "还没有处理",
+  "@reportsUndecided": {
+    "description": "What came of a report to the operators: nothing so far."
+  },
+  "reportsUndecidedText": "{server} 的运营者还没有处理这份举报。处理了以后，这里会写明。",
+  "@reportsUndecidedText": {
+    "description": "Explains reportsUndecided.",
+    "placeholders": {
+      "server": {
+        "type": "String",
+        "example": "chat.example.org"
+      }
+    }
+  },
+  "reportsActed": "采取了措施",
+  "@reportsActed": {
+    "description": "What came of a report to the operators."
+  },
+  "reportsActedText": "{server} 的运营者在 {time} 处理了这份举报。具体做了什么涉及别人，所以这里不写。",
+  "@reportsActedText": {
+    "description": "Explains reportsActed.",
+    "placeholders": {
+      "server": {
+        "type": "String",
+        "example": "chat.example.org"
+      },
+      "time": {
+        "type": "String",
+        "example": "2026年1月3日 18:20"
+      }
+    }
+  },
+  "reportsNothingWrong": "没有发现问题",
+  "@reportsNothingWrong": {
+    "description": "What came of a report to the operators."
+  },
+  "reportsNothingWrongText": "{server} 的运营者在 {time} 看过这份举报，没有发现违反规则的地方。",
+  "@reportsNothingWrongText": {
+    "description": "Explains reportsNothingWrong.",
+    "placeholders": {
+      "server": {
+        "type": "String",
+        "example": "chat.example.org"
+      },
+      "time": {
+        "type": "String",
+        "example": "2026年1月3日 18:20"
+      }
+    }
+  },
+  "reportsLookedAt": "处理过了",
+  "@reportsLookedAt": {
+    "description": "What came of a report to the operators, when this version of the app does not know the outcome that the server says."
+  },
+  "reportsLookedAtText": "{server} 的运营者在 {time} 处理了这份举报。这个版本的 App 认不出结果，更新以后再看。",
+  "@reportsLookedAtText": {
+    "description": "Explains reportsLookedAt.",
+    "placeholders": {
+      "server": {
+        "type": "String",
+        "example": "chat.example.org"
+      },
+      "time": {
+        "type": "String",
+        "example": "2026年1月3日 18:20"
+      }
+    }
+  },
+  "reportsDisagree": "不满意这个结果？",
+  "@reportsDisagree": {
+    "description": "Title of the notice about what the user can do about the outcome of a report to the operators."
+  },
+  "reportsDisagreeOwn": "把举报编号告诉 {server} 的运营者，请他们再看一次。那台服务器不是我们运营的。",
+  "@reportsDisagreeOwn": {
+    "description": "Below reportsDisagree, for accounts on any other server than the official one.",
+    "placeholders": {
+      "server": {
+        "type": "String",
+        "example": "chat.example.org"
+      }
+    }
+  },
+  "reportsDisagreeOfficial": "写信告诉我们，附上举报编号，我们再看一次。地址在官网上。",
+  "@reportsDisagreeOfficial": {
+    "description": "Below reportsDisagree, for accounts on the official server. The button reportsDisagreeHow follows."
+  },
+  "reportsDisagreeHow": "看申诉的办法",
+  "@reportsDisagreeHow": {
+    "description": "Button below reportsDisagreeOfficial that opens the page of the website."
+  },
+  "reportsOthersDecide": "上面写的只是你的服务器怎样处理。别的运营者各自处理，结果不会告诉你。",
+  "@reportsOthersDecide": {
+    "description": "Below those who got a report to the operators, on the page about what came of it."
   },
   "reportsMine": "我的举报",
   "@reportsMine": {

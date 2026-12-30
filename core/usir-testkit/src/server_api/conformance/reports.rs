@@ -298,6 +298,54 @@ pub async fn a_message_of_a_chat_opens_with_its_own_key<H: ServerHarness>(h: &H)
     assert_eq!(receipt.evidence, [EvidenceResult::Verified, EvidenceResult::Failed]);
 }
 
+pub async fn whoever_reported_sees_their_own<H: ServerHarness>(h: &H) {
+    let (_, _, server) = somebody(h).await;
+    let (_, _, another) = somebody(h).await;
+    assert_eq!(server.own_reports(None).await.unwrap().unwrap().reports, []);
+    let there = ReportTarget::Community(h.community_elsewhere("在别处").await);
+    let community = server.create_community(&open_community(), "one").await.unwrap();
+    let here = ReportTarget::Community(community);
+    let earlier = server.submit_report(&report_of(&there, Vec::new())).await.unwrap();
+    let not_theirs = NewReport {
+        forward: false,
+        ..report_of(&there, Vec::new())
+    };
+    let others = another.submit_report(&not_theirs).await.unwrap();
+    // So that the server takes it later than the one before.
+    h.pass(Duration::from_millis(10)).await;
+    let later = NewReport {
+        reason: ReportReason::Minors,
+        ..report_of(&here, Vec::new())
+    };
+    let later = server.submit_report(&later).await.unwrap();
+
+    let page = server.own_reports(None).await.unwrap().expect("the server tells");
+    assert_eq!(page.next_cursor, None);
+    let said = page.reports.iter();
+    let said = said.map(|own| (&own.report_id, &own.target, own.reason, &own.operators, own.decision));
+    let expected = [
+        (&later.report_id, &here, ReportReason::Minors, &later.operators, None),
+        (
+            &earlier.report_id,
+            &there,
+            ReportReason::Harassment,
+            &earlier.operators,
+            None,
+        ),
+    ];
+    assert_eq!(said.collect::<Vec<_>>(), expected);
+    assert!(page.reports[1].at < page.reports[0].at);
+    let theirs = another
+        .own_reports(None)
+        .await
+        .unwrap()
+        .expect("the server tells")
+        .reports;
+    let ids = theirs.iter().map(|own| &own.report_id).collect::<Vec<_>>();
+    assert_eq!(ids, [&others.report_id]);
+    assert_eq!(code(server.own_reports(Some("nowhere")).await), "M_INVALID_PARAM");
+}
+
 pub async fn reports_need_a_login<H: ServerHarness>(h: &H) {
     let server = h.server();
     let target = ReportTarget::Community(CommunityRef {
@@ -307,4 +355,5 @@ pub async fn reports_need_a_login<H: ServerHarness>(h: &H) {
     assert_eq!(code(server.report_operators(&target, true).await), NO_SESSION);
     let report = report_of(&target, Vec::new());
     assert_eq!(code(server.submit_report(&report).await), NO_SESSION);
+    assert_eq!(code(server.own_reports(None).await), NO_SESSION);
 }

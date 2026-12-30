@@ -23,6 +23,7 @@ use usir_types::{Archive, Clock, ConversationId, ErrorKind, ErrorParams, FileId,
 
 use crate::channels::{self, MINUTE, RawEnd, SECOND, apps_open, connected, is_connected, over, signals};
 use crate::trust;
+use crate::uploads::noted;
 use crate::world::{Phone, World, body_of, talking, waiting};
 
 pub const KIB: usize = 1 << 10;
@@ -945,17 +946,62 @@ fn a_file_that_the_user_cleared_comes_again() {
 }
 
 #[test]
-fn a_file_that_the_user_clears_on_its_way_begins_again() {
-    let (mut world, alice, bob, chat, _shown) = far_apart();
+fn a_file_that_is_to_come_stays_when_the_user_clears_the_others() {
+    let (mut world, alice, mut bob, chat, _shown) = far_apart();
+    keep_off_the_server(&mut world, &alice, &bob, &chat);
     let document = Attached::document(9 * MIB);
     let message = send(&mut world, &alice, &chat, &document).unwrap();
     world.pass(WAY * 4);
-    assert!(part(&mut world, &bob, &chat, &message) > 0);
+    let before = part(&mut world, &bob, &chat, &message);
+    assert!(before > 0);
+    // While it comes, while it waits for the other phone, and when the app was
+    // closed.
+    clear(&mut world, &bob, &chat);
+    break_off(&mut world, &alice);
+    clear(&mut world, &bob, &chat);
+    world.restart(&mut bob);
+    clear(&mut world, &bob, &chat);
+    assert!(part(&mut world, &bob, &chat, &message) >= before);
+    connect(&mut world, &alice, &bob);
+    world.pass(WAY * 10);
+    assert_eq!(here(&mut world, &bob, &chat, &message), document.files);
+    let frames = break_off(&mut world, &alice);
+    let left = 9 * 64 - before / (16 * KIB as u64);
+    assert!(frames < left + 60, "{frames} frames for {left} pieces");
+    // Now it is one of the others.
+    assert_eq!(noted(&mut world, &bob), [0, 0]);
     clear(&mut world, &bob, &chat);
     assert!(records(&mut world, &bob, &chat, &message).is_empty());
-    world.pass(WAY * 12);
+}
+
+#[test]
+fn the_user_clears_what_is_here_of_a_file_that_they_stopped() {
+    let (mut world, alice, mut bob, chat, _shown) = far_apart();
+    keep_off_the_server(&mut world, &alice, &bob, &chat);
+    let document = Attached::document(9 * MIB);
+    let message = send(&mut world, &alice, &chat, &document).unwrap();
+    world.pass(WAY * 4);
+    for is_restarted in [false, true] {
+        cancel(&mut world, &bob, &chat, &message).unwrap();
+        let before = part(&mut world, &bob, &chat, &message);
+        assert!(before > 0);
+        // They want it after all.
+        break_off(&mut world, &alice);
+        download(&mut world, &bob, &chat, &message).unwrap();
+        clear(&mut world, &bob, &chat);
+        assert_eq!(part(&mut world, &bob, &chat, &message), before);
+        cancel(&mut world, &bob, &chat, &message).unwrap();
+        if is_restarted {
+            world.restart(&mut bob);
+        }
+        clear(&mut world, &bob, &chat);
+        assert!(records(&mut world, &bob, &chat, &message).is_empty());
+        connect(&mut world, &alice, &bob);
+        download(&mut world, &bob, &chat, &message).unwrap();
+        world.pass(WAY * 4);
+    }
+    world.pass(WAY * 10);
     assert_eq!(here(&mut world, &bob, &chat, &message), document.files);
-    assert_eq!(world.outgoing(&alice, &chat, &message), delivered(Path::Direct));
 }
 
 #[test]

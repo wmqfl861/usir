@@ -7,14 +7,14 @@ use usir_dm::delivery::{MSG, OutgoingState, Path};
 use usir_dm::engine::{ChatState, FileState, OpenChat};
 use usir_dm::frame::{self, Body, FilePart, FileStop};
 use usir_testkit::transport::FakeRoute;
-use usir_types::archive::FileRole;
+use usir_types::archive::{FileRole, Mutation};
 use usir_types::content::MAX_SMALL_BYTES;
-use usir_types::{ConversationId, ErrorKind, MessageId, Result, UsirError};
+use usir_types::{Archive, ConversationId, ErrorKind, MessageId, Result, UsirError};
 
 use crate::channels::{HOUR, MINUTE, RawEnd, SECOND, apps_open, connected};
 use crate::files::{
-    Attached, KIB, MIB, WAY, about_files, break_off, cancel, clear, clear_only, coming, connect, download, far_apart,
-    frame_of, here, lose, part, records, send, set_route,
+    Attached, KIB, MIB, WAY, about_files, break_off, cancel, clear, clear_only, coming, complete, connect, download,
+    far_apart, frame_of, here, lose, part, records, send, set_route,
 };
 use crate::network::{Call, Gate};
 use crate::restored::restored;
@@ -233,12 +233,13 @@ fn a_download_that_is_over_leaves_the_next_one_alone() {
     // The archive takes its time: the engine hears that the first one is over
     // when the user has already asked for the file again.
     let gate = bob.disk.hold_lists();
-    cancel(&mut world, &bob, &chat, &message).unwrap();
+    let (engine, of_chat, which) = (bob.engine(), chat.clone(), message.clone());
+    let stops = world.begin(async move { engine.cancel_download(&of_chat, &which).await });
     let (engine, of_chat, which) = (bob.engine(), chat.clone(), message.clone());
     let asks = world.begin(async move { engine.download(&of_chat, &which).await });
     gate.open();
     world.run();
-    assert_eq!(asks.answer(), Some(Ok(())));
+    assert_eq!([stops.answer(), asks.answer()], [Some(Ok(())), Some(Ok(()))]);
     assert_eq!(state(&mut world, &bob, &chat, &message), Some(FileState::Coming));
     world.server.stop_files_after(None);
     world.run();
@@ -628,6 +629,25 @@ fn nothing_comes_by_itself_from_the_server_of_somebody_who_is_blocked() {
         }
         assert_eq!(here(&mut world, &bob, &chat, &message), document.files);
     }
+}
+
+#[test]
+fn what_the_other_phone_has_yet_to_get_stays_while_the_rest_comes_back() {
+    let image = Attached::image(300 * KIB, 5 * KIB);
+    let (mut world, alice, _bob, chat) = talking();
+    let message = send(&mut world, &alice, &chat, &image).unwrap();
+    assert_eq!(noted(&mut world, &alice), [2, 0]);
+    // The image itself is gone, as it is in a backup without large files.
+    let files = complete(&mut world, &alice, &chat, &message);
+    let (disk, id) = (alice.disk.clone(), files[&FileRole::Picture].clone());
+    world.call(async move { disk.commit(vec![Mutation::DeleteFile { id }]).await.unwrap() });
+    download(&mut world, &alice, &chat, &message).unwrap();
+    assert_eq!(here(&mut world, &alice, &chat, &message), image.files);
+    clear_only(&mut world, &alice, &chat, &[FileRole::Small]);
+    assert_eq!(
+        roles(&mut world, &alice, &chat, &message),
+        [FileRole::Picture, FileRole::Small]
+    );
 }
 
 // --- What broke off -------------------------------------------------------------------------

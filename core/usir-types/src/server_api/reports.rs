@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! Reports to the operators of servers (C3, `submitReport` and
-//! `previewReportRecipients` of `client-governance.yaml`): of a community as
-//! such, and of harassment in a direct chat. Those of a member or a message
-//! go to the owner and the admins of the community instead, from device to
-//! device, and no server learns of them (C4 `events/report/`).
+//! Reports to the operators of servers (C3, `submitReport`,
+//! `previewReportRecipients` and `listOwnReports` of
+//! `client-governance.yaml`): of a community as such, and of harassment in a
+//! direct chat. Those of a member or a message go to the owner and the admins
+//! of the community instead, from device to device, and no server learns of
+//! them (C4 `events/report/`).
 
 use std::fmt;
 
@@ -144,6 +145,53 @@ pub enum EvidenceResult {
     /// Nobody can tell: only the account says what it was
     /// ([`Evidence::Direct`]).
     Unverified,
+}
+
+/// A page of the reports that an account handed in, the newest first.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OwnReports {
+    /// The reports.
+    pub reports: Vec<OwnReport>,
+    /// Set while there is more: where the next page begins.
+    pub next_cursor: Option<String>,
+}
+
+/// A report that the account handed in, as its server has it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OwnReport {
+    /// As in [`ReportReceipt::report_id`].
+    pub report_id: String,
+    /// What it is about.
+    pub target: ReportTarget,
+    /// Why.
+    pub reason: ReportReason,
+    /// When the server took it.
+    pub at: Timestamp,
+    /// As in [`ReportReceipt::operators`].
+    pub operators: Vec<ReportOperator>,
+    /// What the operator of the account's server decided: `None` as long as
+    /// they have not, and again when they take it up once more.
+    pub decision: Option<ReportDecision>,
+}
+
+/// What the operator of the account's server decided about a report.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ReportDecision {
+    /// What.
+    pub outcome: ReportOutcome,
+    /// When.
+    pub at: Timestamp,
+}
+
+/// What came of a report. The server never says what was done to whom.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReportOutcome {
+    /// Something was done about it.
+    ActionTaken,
+    /// Nothing wrong was found.
+    NothingWrong,
+    /// The operator has looked at it. This version does not know the rest.
+    Other,
 }
 
 impl NewReport {

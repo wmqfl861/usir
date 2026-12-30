@@ -25,7 +25,7 @@ use super::*;
 /// An app that is open.
 pub(super) struct App {
     pub(super) account: Account,
-    host: Host,
+    pub(super) host: Host,
     pub(super) online: Online,
 }
 
@@ -35,6 +35,14 @@ impl App {
         let host = Host::new(LifecycleState::Foreground, NetworkState::Wifi);
         let online = Online::start(&account, &host, Arc::new(SystemClock), Arc::new(OsRng));
         Self { account, host, online }
+    }
+
+    /// The user closes the app. When this returns nothing in it works any
+    /// more, and nobody gets an answer from it.
+    pub(super) async fn close(self) {
+        let mut connection = self.online.connection();
+        drop(self);
+        while connection.changed().await.is_ok() {}
     }
 
     pub(super) async fn shows(&self, connection: Connection) {

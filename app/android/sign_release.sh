@@ -12,9 +12,9 @@
 # password:
 #
 #   ANDROID_APP_KEY      ANDROID_APP_KEY_PASSWORD
-#   ANDROID_UPLOAD_KEY   ANDROID_UPLOAD_KEY_PASSWORD
+#   ANDROID_UPLOAD_KEY   ANDROID_UPLOAD_KEY_PASSWORD, only for an .aab
 #
-# With --trial it makes up both, and nothing that it signs is of any use.
+# With --trial it makes them up, and nothing that it signs is of any use.
 #
 # Needs a JDK and the build tools of the Android SDK. Whatever else runs where
 # this does may see the keys, so in the pipeline nothing else does.
@@ -43,15 +43,22 @@ fail() {
   exit 1
 }
 
+keys=(ANDROID_APP_KEY)
+for package in "$@"; do
+  if [[ "$package" = *.aab ]]; then
+    keys+=(ANDROID_UPLOAD_KEY)
+    break
+  fi
+done
 if [ "$trial" = yes ]; then
-  for key in ANDROID_APP_KEY ANDROID_UPLOAD_KEY; do
+  for key in "${keys[@]}"; do
     password="$(head -c 24 /dev/urandom | base64)"
     export "${key}_PASSWORD=$password"
     keytool -genkeypair -keystore "$work/$key" -storetype PKCS12 -storepass:env "${key}_PASSWORD" -alias usir \
       -keyalg RSA -keysize 4096 -sigalg SHA256withRSA -validity 36500 -dname 'CN=Trial' 2>/dev/null
   done
 else
-  for key in ANDROID_APP_KEY ANDROID_UPLOAD_KEY; do
+  for key in "${keys[@]}"; do
     [ -n "${!key:-}" ] || fail "there is no $key: see app/release/README.md"
     base64 -d <<<"${!key}" >"$work/$key" || fail "$key is not base64"
   done
@@ -64,10 +71,12 @@ certificate() {
   sed -n 's/^.*SHA256: \([0-9A-F:]*\)$/\1/p' <<<"$printed" | sort -u
 }
 app="$(certificate -list -v -keystore "$work/ANDROID_APP_KEY" -storepass:env ANDROID_APP_KEY_PASSWORD -alias usir)"
-upload="$(certificate -list -v -keystore "$work/ANDROID_UPLOAD_KEY" -storepass:env ANDROID_UPLOAD_KEY_PASSWORD -alias usir)"
-[ "$app" != "$upload" ] || fail 'the key for uploads is that of the app: whoever gets hold of it could sign updates'
 echo "the app's certificate: $app"
-echo "the one for uploads: $upload"
+if [ -f "$work/ANDROID_UPLOAD_KEY" ]; then
+  upload="$(certificate -list -v -keystore "$work/ANDROID_UPLOAD_KEY" -storepass:env ANDROID_UPLOAD_KEY_PASSWORD -alias usir)"
+  [ "$app" != "$upload" ] || fail 'the key for uploads is that of the app: whoever gets hold of it could sign updates'
+  echo "the one for uploads: $upload"
+fi
 
 for package in "$@"; do
   name="$(basename "$package")"

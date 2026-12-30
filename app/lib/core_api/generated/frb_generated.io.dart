@@ -919,6 +919,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   GapState dco_decode_box_autoadd_gap_state(dynamic raw);
 
   @protected
+  HandedInPage dco_decode_box_autoadd_handed_in_page(dynamic raw);
+
+  @protected
   HistoryAccess dco_decode_box_autoadd_history_access(dynamic raw);
 
   @protected
@@ -998,6 +1001,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   NoticePlace dco_decode_box_autoadd_notice_place(dynamic raw);
+
+  @protected
+  OperatorDecision dco_decode_box_autoadd_operator_decision(dynamic raw);
 
   @protected
   OperatorReport dco_decode_box_autoadd_operator_report(dynamic raw);
@@ -1254,6 +1260,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   GroupFilesState dco_decode_group_files_state(dynamic raw);
 
   @protected
+  HandedInPage dco_decode_handed_in_page(dynamic raw);
+
+  @protected
+  HandedInReport dco_decode_handed_in_report(dynamic raw);
+
+  @protected
+  HandedInSubject dco_decode_handed_in_subject(dynamic raw);
+
+  @protected
   HistoryAccess dco_decode_history_access(dynamic raw);
 
   @protected
@@ -1372,6 +1387,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<GroupFileListDiff> dco_decode_list_group_file_list_diff(dynamic raw);
+
+  @protected
+  List<HandedInReport> dco_decode_list_handed_in_report(dynamic raw);
 
   @protected
   List<InviteBatch> dco_decode_list_invite_batch(dynamic raw);
@@ -1604,7 +1622,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   OlderFiles dco_decode_older_files(dynamic raw);
 
   @protected
+  OperatorDecision dco_decode_operator_decision(dynamic raw);
+
+  @protected
   OperatorKind dco_decode_operator_kind(dynamic raw);
+
+  @protected
+  OperatorOutcome dco_decode_operator_outcome(dynamic raw);
 
   @protected
   OperatorReceipt dco_decode_operator_receipt(dynamic raw);
@@ -1682,6 +1706,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   FileSpace? dco_decode_opt_box_autoadd_file_space(dynamic raw);
 
   @protected
+  HandedInPage? dco_decode_opt_box_autoadd_handed_in_page(dynamic raw);
+
+  @protected
   HistoryStart? dco_decode_opt_box_autoadd_history_start(dynamic raw);
 
   @protected
@@ -1725,6 +1752,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   NoticePlace? dco_decode_opt_box_autoadd_notice_place(dynamic raw);
+
+  @protected
+  OperatorDecision? dco_decode_opt_box_autoadd_operator_decision(dynamic raw);
 
   @protected
   OwnProfile? dco_decode_opt_box_autoadd_own_profile(dynamic raw);
@@ -2794,6 +2824,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   GapState sse_decode_box_autoadd_gap_state(SseDeserializer deserializer);
 
   @protected
+  HandedInPage sse_decode_box_autoadd_handed_in_page(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   HistoryAccess sse_decode_box_autoadd_history_access(
     SseDeserializer deserializer,
   );
@@ -2901,6 +2936,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   NoticePlace sse_decode_box_autoadd_notice_place(SseDeserializer deserializer);
+
+  @protected
+  OperatorDecision sse_decode_box_autoadd_operator_decision(
+    SseDeserializer deserializer,
+  );
 
   @protected
   OperatorReport sse_decode_box_autoadd_operator_report(
@@ -3191,6 +3231,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   GroupFilesState sse_decode_group_files_state(SseDeserializer deserializer);
 
   @protected
+  HandedInPage sse_decode_handed_in_page(SseDeserializer deserializer);
+
+  @protected
+  HandedInReport sse_decode_handed_in_report(SseDeserializer deserializer);
+
+  @protected
+  HandedInSubject sse_decode_handed_in_subject(SseDeserializer deserializer);
+
+  @protected
   HistoryAccess sse_decode_history_access(SseDeserializer deserializer);
 
   @protected
@@ -3343,6 +3392,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<GroupFileListDiff> sse_decode_list_group_file_list_diff(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<HandedInReport> sse_decode_list_handed_in_report(
     SseDeserializer deserializer,
   );
 
@@ -3615,7 +3669,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   OlderFiles sse_decode_older_files(SseDeserializer deserializer);
 
   @protected
+  OperatorDecision sse_decode_operator_decision(SseDeserializer deserializer);
+
+  @protected
   OperatorKind sse_decode_operator_kind(SseDeserializer deserializer);
+
+  @protected
+  OperatorOutcome sse_decode_operator_outcome(SseDeserializer deserializer);
 
   @protected
   OperatorReceipt sse_decode_operator_receipt(SseDeserializer deserializer);
@@ -3721,6 +3781,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  HandedInPage? sse_decode_opt_box_autoadd_handed_in_page(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   HistoryStart? sse_decode_opt_box_autoadd_history_start(
     SseDeserializer deserializer,
   );
@@ -3786,6 +3851,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   NoticePlace? sse_decode_opt_box_autoadd_notice_place(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  OperatorDecision? sse_decode_opt_box_autoadd_operator_decision(
     SseDeserializer deserializer,
   );
 
@@ -5067,6 +5137,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_handed_in_page(
+    HandedInPage self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_history_access(
     HistoryAccess self,
     SseSerializer serializer,
@@ -5222,6 +5298,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_notice_place(
     NoticePlace self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_operator_decision(
+    OperatorDecision self,
     SseSerializer serializer,
   );
 
@@ -5607,6 +5689,21 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_handed_in_page(HandedInPage self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_handed_in_report(
+    HandedInReport self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_handed_in_subject(
+    HandedInSubject self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_history_access(HistoryAccess self, SseSerializer serializer);
 
   @protected
@@ -5801,6 +5898,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_group_file_list_diff(
     List<GroupFileListDiff> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_handed_in_report(
+    List<HandedInReport> self,
     SseSerializer serializer,
   );
 
@@ -6150,7 +6253,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_older_files(OlderFiles self, SseSerializer serializer);
 
   @protected
+  void sse_encode_operator_decision(
+    OperatorDecision self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_operator_kind(OperatorKind self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_operator_outcome(
+    OperatorOutcome self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_operator_receipt(
@@ -6284,6 +6399,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_box_autoadd_handed_in_page(
+    HandedInPage? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_history_start(
     HistoryStart? self,
     SseSerializer serializer,
@@ -6370,6 +6491,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_box_autoadd_notice_place(
     NoticePlace? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_operator_decision(
+    OperatorDecision? self,
     SseSerializer serializer,
   );
 

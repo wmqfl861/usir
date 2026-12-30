@@ -10,6 +10,7 @@ import 'package:usir_app/core_api/generated/api/chats.dart';
 import 'package:usir_app/core_api/generated/api/community.dart';
 import 'package:usir_app/core_api/generated/api/conversation.dart';
 import 'package:usir_app/core_api/generated/api/directory.dart';
+import 'package:usir_app/core_api/generated/api/reports.dart';
 import 'package:usir_app/core_api/generated/api/security.dart';
 import 'package:usir_app/core_api/generated/api/settings.dart';
 import 'package:usir_app/core_api/list_changes.dart';
@@ -142,6 +143,39 @@ void main() {
             demoAnnouncements().where((a) => a.unread).map((a) => a.id),
             contains(notice.subjectId),
           );
+      }
+    }
+  });
+
+  test('the reports to the operators have every outcome', () async {
+    final core = demoCore();
+    final reports = (await core.reports().handedIn())!.items;
+    expect(reports.map((report) => report.decision?.outcome).toSet(), {
+      null,
+      ...OperatorOutcome.values,
+    });
+    final times = [for (final report in reports) report.atMs];
+    expect(times, [...times]..sort((a, b) => b.compareTo(a)));
+    final cards = {for (final card in demoCards()) card.communityId: card};
+    final communities = {
+      for (final community in demoCommunities()) community.id: community,
+    };
+    for (final HandedInReport(:reportId, :subject, :atMs, :decision)
+        in reports) {
+      expect(reportId, matches(RegExp(r'^r_[A-Za-z0-9_-]{22}$')));
+      if (decision != null) expect(decision.atMs, greaterThan(atMs));
+      switch (subject) {
+        case HandedInSubject_Community(:final communityId, :final serverName):
+          expect(
+            communities[communityId]?.current.serverName ??
+                cards[communityId]?.serverName,
+            serverName,
+          );
+        case HandedInSubject_Chat(:final chatId):
+          expect([
+            null,
+            for (final chat in demoChats()) chat.chatId,
+          ], contains(chatId));
       }
     }
   });

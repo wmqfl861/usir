@@ -9,6 +9,10 @@ import 'dart:io';
 import '../../core_api/generated/api/diagnostics.dart';
 import '../../platform/phone.dart';
 
+/// The commit that the app was built from, for the results: the pipeline for
+/// testers (`.github/workflows/measuring-app.yml`) passes it.
+const measureBuild = String.fromEnvironment('USIR_MEASURE_BUILD');
+
 /// A file with results, as `tests/e2e/wp1/mainland_probe.py report` reads
 /// them: a JSON object on each line.
 class ResultFile {
@@ -147,6 +151,7 @@ class MeasurementLog {
     'kernel': phone.kernel,
     'key_in_hardware': ?phone.keyInHardware,
     'icon_shows': ?icon,
+    if (measureBuild.isNotEmpty) 'build': measureBuild,
   });
 }
 

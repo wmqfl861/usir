@@ -19,6 +19,8 @@ import '../account/read_only_page.dart';
 import '../backup/backup_page.dart';
 import '../backup/l10n/backup_localizations.dart';
 import '../common/common.dart';
+import '../reports/handed_in_reports_page.dart';
+import '../reports/l10n/reports_localizations.dart';
 import '../security/account_and_backup_page.dart';
 import '../security/app_lock_switch.dart';
 import '../security/delete_account_page.dart';
@@ -132,6 +134,15 @@ class MePage extends StatelessWidget {
                   onTap: () =>
                       openPage<void>(context, const OwnAnnouncementsPage()),
                 ),
+                // Only the server knows what came of them.
+                if (loggedIn)
+                  SectionRow(
+                    key: const Key('me.reports'),
+                    leading: const Icon(Icons.flag_outlined),
+                    title: ReportsLocalizations.of(context).reportsOperators,
+                    onTap: () =>
+                        openPage<void>(context, const HandedInReportsPage()),
+                  ),
               ],
             ),
           ),

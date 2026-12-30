@@ -1,0 +1,118 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# Builds and signs the measuring app for the testers (app/release/README.md,
+# docs/adr/0035). Started by hand, on main:
+#
+#   build  the package, as app-release.yml builds the app: from scratch, and
+#          with no key within reach
+#   sign   signs it once the project owner has approved it. The key is in the
+#          environment app-testing and is not that of the app. It is always the
+#          same one, so that a newer package goes over an older one: Android
+#          does not take it otherwise, and the results on the phone are gone
+#          with the older one
+#
+# The project owner downloads the package from the page of the run and hands it
+# to the testers. A trial does the same on any branch with a key that it makes
+# up; what comes out of it is not for testers. The app for iPhones needs Apple's
+# developer account.
+
+name: measuring-app
+
+on:
+  workflow_dispatch:
+    inputs:
+      trial:
+        description: 只试一遍：密钥临时做，不要发给测试者
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: measuring-app${{ inputs.trial && format('-trial-{0}', github.ref) || '' }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    name: build
+    if: inputs.trial || github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    outputs:
+      name: ${{ steps.package.outputs.name }}
+      sum: ${{ steps.package.outputs.sum }}
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_NET_RETRY: "10"
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: toolchains
+        timeout-minutes: 20
+        run: |
+          (cd core && rustup toolchain install && rustc -vV)
+          tools/ci/install-flutter.sh
+          java -version
+      - name: dependencies
+        run: |
+          (cd app && flutter pub get --enforce-lockfile)
+          mkdir -p ~/.gradle/init.d
+          cp tools/ci/maven-mirror.init.gradle ~/.gradle/init.d/
+      - id: package
+        name: the measuring app
+        # The results say which build they are from. It does not know the test server: everybody can
+        # read this repository and its packages, so the testers get the address with their invite.
+        run: |
+          build="${GITHUB_SHA:0:10}"
+          (cd app && flutter build apk --release --split-per-abi --target-platform android-arm64 \
+            -t lib/main_measure.dart --dart-define=USIR_MEASURE_BUILD="$build")
+          name="usir-measure-$build.apk"
+          mkdir "$RUNNER_TEMP/package"
+          mv app/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk "$RUNNER_TEMP/package/$name"
+          app/android/check_release.sh "$RUNNER_TEMP/package/$name"
+          {
+            echo "name=$name"
+            echo "sum=$(sha256sum "$RUNNER_TEMP/package/$name" | cut -d ' ' -f 1)"
+          } | tee -a "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: unsigned
+          path: ${{ runner.temp }}/package
+          if-no-files-found: error
+          # GitHub waits as long for somebody to approve the next job.
+          retention-days: 30
+
+  sign:
+    name: ${{ inputs.trial && 'sign (trial)' || 'sign' }}
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: ${{ !inputs.trial && 'app-testing' || '' }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: unsigned
+          path: ${{ runner.temp }}/unsigned
+      - name: sign
+        env:
+          NAME: ${{ needs.build.outputs.name }}
+          SUM: ${{ needs.build.outputs.sum }}
+          ANDROID_APP_KEY: ${{ secrets.ANDROID_TEST_KEY }}
+          ANDROID_APP_KEY_PASSWORD: ${{ secrets.ANDROID_TEST_KEY_PASSWORD }}
+        run: |
+          (cd "$RUNNER_TEMP/unsigned" && sha256sum --check --strict <<<"$SUM  $NAME")
+          app/android/sign_release.sh ${{ inputs.trial && '--trial' || '' }} "$RUNNER_TEMP/signed" "$RUNNER_TEMP/unsigned/$NAME"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: ${{ inputs.trial && 'trial-not-for-testers' || 'measuring-app' }}
+          path: ${{ runner.temp }}/signed
+          if-no-files-found: error
+          retention-days: ${{ inputs.trial && 7 || 90 }}

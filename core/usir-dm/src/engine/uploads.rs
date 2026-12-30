@@ -122,7 +122,7 @@ impl Core {
     /// this phone hears of it, or else for the first start of the app after the
     /// server has let go of them.
     pub async fn note_given(&self, id: &ConversationId, message: &MessageId) -> Result<Vec<Mutation>> {
-        let mut mutations = self.unnote(id, message).await?;
+        let mut mutations = self.note_all(&(id.clone(), message.clone()), false).await?;
         let is_same = |kept: &Kept| matches!(kept, Kept::Shown(chat, shown, _) if chat == id && shown == message);
         if self.unsaved.iter().any(is_same) {
             return Ok(mutations);

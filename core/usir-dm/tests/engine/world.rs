@@ -478,7 +478,8 @@ impl World {
         }
         let modules = Arc::new(self.modules.api(Some(&session.access_token)));
         let (logged_out, replaced) = (self.logged_out.clone(), self.replaced.clone());
-        let network = Network::new(client.clone(), identity.clone(), modules, logged_out, replaced);
+        let server = self.server.clone();
+        let network = Network::new(server, client.clone(), identity.clone(), modules, logged_out, replaced);
         let mut phone = Phone {
             user: session.user_id.clone(),
             session,

@@ -468,6 +468,7 @@ impl Core {
                     let key = (id.clone(), message.clone());
                     let name = format!("{id}/{message}");
                     mutations.push(record(&name, self.wants.get(&key).filter(|want| want.is_open())));
+                    mutations.extend(self.note_coming(&key).await?);
                 }
                 Kept::Shown(id, message, event) => mutations.extend(self.note_shown(id, message, event).await?),
                 Kept::Given(id, message) => mutations.extend(self.note_given(id, message).await?),

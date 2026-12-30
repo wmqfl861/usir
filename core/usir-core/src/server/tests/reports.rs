@@ -5,7 +5,8 @@
 
 use usir_types::crypto::MessageKey;
 use usir_types::server_api::{
-    DirectMessage, Evidence, EvidenceResult, NewReport, OperatorKind, ReportOperator, ReportReceipt, ReportTarget,
+    DirectMessage, Evidence, EvidenceResult, NewReport, OperatorKind, OwnReport, OwnReports, ReportDecision,
+    ReportOperator, ReportOutcome, ReportReceipt, ReportTarget,
 };
 use usir_types::{CommunityRef, EventId, ReportReason, RoomId, SecretBytes};
 
@@ -246,6 +247,95 @@ async fn every_message_has_its_result() {
     }
 }
 
+/// One of the reports of the account, as C3 has it.
+fn own(target: Value, more: Value) -> Value {
+    let mut own = json!({
+        "report_id": REPORT_ID, "created_ts": 5, "target": target, "reason": "scam",
+        "recipients": [{ "kind": "this_server" }],
+    });
+    for (name, value) in more.as_object().expect("an object") {
+        own[name] = value.clone();
+    }
+    own
+}
+
+#[tokio::test]
+async fn whoever_reported_learns_what_was_decided() {
+    let decided = |outcome: &str| {
+        own(
+            of_the_community(),
+            json!({ "resolution": { "outcome": outcome, "ts": 9 } }),
+        )
+    };
+    let both = json!([{ "kind": "this_server" }, { "kind": "peer_server", "server_name": "other.example.org" }]);
+    let items = [
+        own(of_the_chat(), json!({ "recipients": both, "reason": "a_later_one" })),
+        decided("action_taken"),
+        decided("no_action"),
+        decided("a_later_one"),
+    ];
+    let (server, api) = answering(json!({ "v": 1, "items": items, "next_cursor": "a b/c" })).await;
+    let page = api.own_reports(None).await.unwrap().unwrap();
+    let here = operator(OperatorKind::OwnServer, "example.org");
+    let of = |target: ReportTarget, reason: ReportReason| OwnReport {
+        report_id: REPORT_ID.to_owned(),
+        target,
+        reason,
+        at: Timestamp::from_millis(5),
+        operators: vec![here.clone()],
+        decision: None,
+    };
+    let as_said = |outcome: ReportOutcome| OwnReport {
+        decision: Some(ReportDecision {
+            outcome,
+            at: Timestamp::from_millis(9),
+        }),
+        ..of(community(), ReportReason::Scam)
+    };
+    let there = operator(OperatorKind::PeerServer, "other.example.org");
+    let expected = OwnReports {
+        reports: vec![
+            OwnReport {
+                operators: vec![here.clone(), there],
+                ..of(chat(), ReportReason::Other)
+            },
+            as_said(ReportOutcome::ActionTaken),
+            as_said(ReportOutcome::NothingWrong),
+            as_said(ReportOutcome::Other),
+        ],
+        next_cursor: Some("a b/c".to_owned()),
+    };
+    assert_eq!(page, expected);
+    api.own_reports(page.next_cursor.as_deref()).await.unwrap();
+    let path = "GET /_usir/client/v1/reports";
+    assert_eq!(server.lines(), [path.to_owned(), format!("{path}?cursor=a+b%2Fc")]);
+}
+
+#[tokio::test]
+async fn a_report_that_cannot_be_shown_is_left_out() {
+    let nowhere = json!({ "kind": "community", "community": { "server_name": "!", "space_id": "!books" } });
+    let no_room = json!({ "kind": "dm", "room_id": "$chat", "user_id": "@eve:other.example.org" });
+    let items = [
+        own(json!({ "kind": "a_later_one" }), json!({})),
+        own(nowhere, json!({})),
+        own(no_room, json!({})),
+        own(of_the_chat(), json!({ "report_id": "7" })),
+        json!("nothing"),
+        // Whom else it went to does not matter for the rest of it.
+        own(of_the_chat(), json!({ "recipients": [{ "kind": "a_later_one" }] })),
+    ];
+    let (_server, api) = answering(json!({ "v": 1, "items": items })).await;
+    let OwnReports { reports, next_cursor } = api.own_reports(None).await.unwrap().unwrap();
+    assert_eq!((reports.len(), next_cursor), (1, None));
+    assert_eq!((&reports[0].target, reports[0].operators.len()), (&chat(), 0));
+}
+
+#[tokio::test]
+async fn an_older_server_tells_nothing_of_reports() {
+    let server = TestServer::always(refusal(405, "M_UNRECOGNIZED")).await;
+    assert_eq!(server.api(Some("s3cret")).own_reports(None).await.unwrap(), None);
+}
+
 #[tokio::test]
 async fn a_report_needs_a_login() {
     let server = TestServer::always(refusal(403, "M_USER_SUSPENDED")).await;
@@ -258,6 +348,7 @@ async fn a_report_needs_a_login() {
     let no_session = failure::<()>(Err(UsirError::no_session()));
     assert_eq!(failure(nobody.report_operators(&community(), true).await), no_session);
     assert_eq!(failure(nobody.submit_report(&report).await), no_session);
+    assert_eq!(failure(nobody.own_reports(None).await), no_session);
     assert_eq!(server.received().len(), asked);
 }
 

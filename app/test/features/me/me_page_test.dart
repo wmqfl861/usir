@@ -22,6 +22,7 @@ import 'package:usir_app/features/me/own_server_page.dart';
 import 'package:usir_app/features/me/privacy_page.dart';
 import 'package:usir_app/features/me/profile_page.dart';
 import 'package:usir_app/features/me/storage_page.dart';
+import 'package:usir_app/features/reports/handed_in_reports_page.dart';
 import 'package:usir_app/features/security/account_and_backup_page.dart';
 import 'package:usir_app/features/security/delete_account_page.dart';
 import 'package:usir_app/features/security/devices_page.dart';
@@ -58,6 +59,7 @@ void main() {
       ('me.storage', StoragePage),
       ('me.server', OwnServerPage),
       ('me.announcements', OwnAnnouncementsPage),
+      ('me.reports', HandedInReportsPage),
       ('me.about', AboutPage),
       ('me.logOut', LogOutPage),
       ('me.delete', DeleteAccountPage),
@@ -167,8 +169,11 @@ void main() {
     phone.endSession(SessionReason.deviceGone);
     await settle(tester);
     expect(find.byType(StatusBanner), findsOneWidget);
-    // The server tells its devices only to somebody who is logged in.
+    // The server tells its devices, and what came of its reports, only to
+    // somebody who is logged in.
     expect(key('me.devices'), findsNothing);
+    await tester.scrollUntilVisible(key('me.announcements'), 100);
+    expect(key('me.reports'), findsNothing);
     // Everything can still be looked at.
     await tapOn(tester, key('me.profile'));
     expect(find.byType(ProfilePage), findsOneWidget);
@@ -201,6 +206,7 @@ void main() {
     for (final (row, page) in [
       ('banner.readOnly', ReadOnlyPage),
       ('me.devices', DevicesPage),
+      ('me.reports', HandedInReportsPage),
       ('me.logOut', LogOutPage),
       ('me.delete', DeleteAccountPage),
     ]) {

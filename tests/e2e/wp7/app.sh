@@ -11,7 +11,8 @@
 # through the three tabs, logs in again with a backup file, and on another
 # phone, which is a second app there. tests/e2e/wp10/app_suspended.py then has
 # the operator of hs1 delete a message, close a community and suspend an
-# account, whose owner finds out why.
+# account, whose owner finds out why, and act on a report, which whoever
+# reported finds out.
 #
 # Needs the environment (tools/dev/env.sh up), Flutter and the core library
 # for this machine (`cargo build -p usir-ffi` in core/, or USIR_FFI_LIBRARY).
