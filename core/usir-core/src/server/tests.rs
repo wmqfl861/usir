@@ -8,13 +8,13 @@ mod own_data;
 mod reports;
 mod standing;
 
-use std::net::SocketAddr;
+use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
-use tokio::net::{TcpListener, TcpStream};
+use tokio::net::{TcpListener, TcpSocket, TcpStream};
 use usir_testkit::clock::ManualClock;
 use usir_types::crypto::ReauthCredential;
 use usir_types::error::codes::{CERTIFICATE_DATE, M_UNKNOWN};
@@ -427,7 +427,11 @@ async fn a_certificate_that_is_not_good_today_is_told_apart() {
 
 #[tokio::test]
 async fn nothing_answers() {
-    let nobody = TcpListener::bind("127.0.0.1:0").await.unwrap().local_addr().unwrap();
+    // Nobody listens on this port, and as long as it is taken none of the other
+    // tests gets it.
+    let taken = TcpSocket::new_v4().unwrap();
+    taken.bind((Ipv4Addr::LOCALHOST, 0).into()).unwrap();
+    let nobody = taken.local_addr().unwrap();
     let network = (ErrorKind::Network, usir_types::error::codes::NETWORK.to_owned());
     assert_eq!(failure(servers().find(&nobody.to_string()).await), network);
     let address = ServerAddress {
