@@ -3,15 +3,17 @@
 // The app on the real core library and a real server, one of the
 // development environment (tools/dev/env.sh up): signs up in three ways, keeps
 // a recovery key, goes through the three tabs, looks at the account, checks
-// its backup, takes a picture, changes settings, sets up the encryption anew,
-// comes back with a backup file, changes phones, with the keys from the server,
-// or with these or everything from the phone before, replaces a key, logs out
-// and deletes accounts, the same scenarios as on the mock core in test/shell/.
+// its backup, takes a picture, changes settings, saves what the server has
+// about the account, sets up the encryption anew, comes back with a backup
+// file, changes phones, with the keys from the server, or with these or
+// everything from the phone before, replaces a key, logs out and deletes
+// accounts, the same scenarios as on the mock core in test/shell/.
 //
 // tests/e2e/wp7/ runs it, on this machine with the core library built for it
 // and on the Android emulator with the one in the package: the device must
 // find the server by its name and trust its certificate.
 
+import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' show Color;
 
@@ -34,6 +36,7 @@ import '../test/scenarios/log_out.dart';
 import '../test/scenarios/login_passphrase.dart';
 import '../test/scenarios/move_face_to_face.dart';
 import '../test/scenarios/replace_key.dart';
+import '../test/scenarios/save_own_data.dart';
 import '../test/scenarios/see_own_account.dart';
 import '../test/scenarios/start_over.dart';
 import '../test/scenarios/two_phones.dart';
@@ -83,6 +86,13 @@ void main() {
     files.picture = await plainPicture(tester, green);
     await takePicture(tester, color: green);
     await changeSettings(tester);
+    await saveOwnData(tester);
+    final own = jsonDecode(files.keptText) as Map<String, Object?>;
+    expect(own['user_id'], endsWith(':$devServer'));
+    expect(own['profile'], containsPair('name', '小鲍'));
+    // It has only a hash of the address.
+    expect(own['logins'], [containsPair('kind', 'email')]);
+    expect(files.keptText, isNot(contains(address)));
     await changeLoginPassphrase(tester, code: code);
     await logOutAndDelete(tester);
   });
