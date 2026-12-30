@@ -37,6 +37,9 @@ next goes where the preview said.
 Each account may report ``governance.reports_per_day`` times a day (429
 ``M_LIMIT_EXCEEDED``); suspended accounts cannot report (``ctx.usage``).
 
+``GET /_usir/client/v1/reports`` (``listOwnReports``) tells whoever reported what the
+operator of this server decided: whether something was done about it, and when.
+
 The admin API (admin-governance.yaml) lists reports, shows one without the content of
 its evidence, shows the content (``decrypt``, recorded in ``evidence_viewed_ts`` and in
 the governance log), records an outcome and takes it back. Of a report resolved for
@@ -131,9 +134,12 @@ BODY_MAX = 512 * 1024
 #: The preview takes only the target and forward.
 PREVIEW_BODY_MAX = 4 * 1024
 PREVIEW_LIMIT = Limit(per_second=1.0, burst=30)
+OWN_LIMIT = Limit(per_second=1.0, burst=30)
 PAGE_SIZE = 50
 CURSOR_MAX = 400
-OUTCOMES = ("no_action", "action_taken", "invalid")
+TS_DIGITS_MAX = 15
+NO_ACTION, ACTION_TAKEN = "no_action", "action_taken"
+OUTCOMES = (NO_ACTION, ACTION_TAKEN, "invalid")
 STATES = ("open", "resolved")
 ORIGINS = ("local", "inbound")
 
@@ -486,6 +492,25 @@ class Report:
             body["resolution"] = resolution
         return body
 
+    def for_reporter(self) -> dict[str, Any]:
+        """``OwnReport`` of client-governance.yaml: never the note, nor that somebody took
+        the report for false."""
+        body: dict[str, Any] = {
+            "report_id": self.report_id,
+            "created_ts": self.created_ts,
+            "target": self.target,
+            "reason": self.reason,
+            "recipients": self.all_recipients(),
+        }
+        if self.resolved_ts is not None:
+            outcome = ACTION_TAKEN if self.outcome == ACTION_TAKEN else NO_ACTION
+            body["resolution"] = {"outcome": outcome, "ts": self.resolved_ts}
+        return body
+
+    def all_recipients(self) -> list[dict[str, Any]]:
+        """``ReportRecipients`` of client-governance.yaml."""
+        return [{"kind": "this_server"}, *self.recipients]
+
 
 _SELECT = (
     "SELECT report_id, origin, from_server, source_report_id, reporter, created_ts,"
@@ -588,6 +613,14 @@ class ReportStore:
         """Newest first. ``about``: only reports with one of these, unless there is none."""
         return await self._db.run_db_interaction(
             "usir_governance_report_page", _page_txn, state, origin, reason, about, after, limit
+        )
+
+    async def page_of(
+        self, reporter: str, after: tuple[int, str] | None, limit: int
+    ) -> list[Report]:
+        """Those that this account made, the newest first, as long as it is known that it did."""
+        return await self._db.run_db_interaction(
+            "usir_governance_report_page_of", _page_of_txn, reporter, after, limit
         )
 
     async def open_reports(self, now_ms: int) -> OpenReports:
@@ -745,9 +778,21 @@ def _page_txn(
         named = (f"replace({column}, ?, '') <> {column}" for column, _ in about)
         where.append(f"({' OR '.join(named)})")
         args.extend(text for _, text in about)
+    return _newest_txn(txn, where, args, after, limit)
+
+
+def _page_of_txn(
+    txn: Any, reporter: str, after: tuple[int, str] | None, limit: int
+) -> list[Report]:
+    return _newest_txn(txn, ["reporter = ?"], [reporter], after, limit)
+
+
+def _newest_txn(
+    txn: Any, where: list[str], args: list[Any], after: tuple[int, str] | None, limit: int
+) -> list[Report]:
     if after is not None:
-        where.append("(received_ts < ? OR (received_ts = ? AND report_id < ?))")
-        args.extend([after[0], after[0], after[1]])
+        where = [*where, "(received_ts < ? OR (received_ts = ? AND report_id < ?))"]
+        args = [*args, after[0], after[0], after[1]]
     sql = _SELECT
     if where:
         sql += " WHERE " + " AND ".join(where)
@@ -809,10 +854,26 @@ def decode_cursor(cursor: str) -> tuple[int, str]:
     if (
         not received_ts.isdigit()
         or not received_ts.isascii()
+        # A longer number would be too large for the database, not only for a time.
+        or len(received_ts) > TS_DIGITS_MAX
         or not REPORT_ID_RE.fullmatch(report_id)
     ):
         raise invalid("cursor")
     return int(received_ts), report_id
+
+
+def after_of(call: Call) -> tuple[int, str] | None:
+    """Where the page asked for begins; None for the first one."""
+    cursor = call.query("cursor")
+    return decode_cursor(cursor) if cursor is not None else None
+
+
+def page_body(rows: list[Report], show: Callable[[Report], dict[str, Any]]) -> dict[str, Any]:
+    """The answer with one page of ``rows``, which has one more if there is another page."""
+    body: dict[str, Any] = {"v": 1, "items": [show(report) for report in rows[:PAGE_SIZE]]}
+    if len(rows) > PAGE_SIZE:
+        body["next_cursor"] = encode_cursor(rows[PAGE_SIZE - 1])
+    return body
 
 
 # ---- Taking reports ------------------------------------------------------------------------
@@ -971,7 +1032,7 @@ class Reports:
         return 200, {
             "v": 1,
             "report_id": report_id,
-            "recipients": [{"kind": "this_server"}, *recipients],
+            "recipients": report.all_recipients(),
             "evidence": evidence,
         }
 
@@ -1014,6 +1075,15 @@ class Reports:
                 deals = self._policy.server_allowed(other)
         recipients = self._recipients(target, listed, deals)
         return 200, {"v": 1, "recipients": [{"kind": "this_server"}, *recipients]}
+
+    async def own(self, call: Call) -> tuple[int, dict[str, Any]]:
+        """``listOwnReports``: also for a suspended account, which cannot report."""
+        reporter = call.user_id
+        if reporter is None:  # the router checked the token: Access.USER
+            raise SynapseError(401, "not logged in", Codes.MISSING_TOKEN)
+        await self._limiter.check("governance.own_reports", reporter, OWN_LIMIT)
+        rows = await self.store.page_of(reporter, after_of(call), PAGE_SIZE + 1)
+        return 200, page_body(rows, Report.for_reporter)
 
     async def _check_target(self, target: Target, reporter: str) -> bool | None:
         """``Targets``' checks; whether a community is listed (None for a private chat
@@ -1081,8 +1151,8 @@ class Reports:
 
 
 class ReportsApi:
-    """``POST /_usir/client/v1/reports`` and ``/reports/recipients``, and the reports of
-    /_usir/admin/v1."""
+    """``POST`` and ``GET /_usir/client/v1/reports``, ``POST /reports/recipients``, and the
+    reports of /_usir/admin/v1."""
 
     def __init__(
         self,
@@ -1111,11 +1181,12 @@ class ReportsApi:
         return body
 
     def register(self, router: Router) -> None:
-        for path, handler in (
-            ("/reports", self._reports.submit),
-            ("/reports/recipients", self._reports.preview),
+        for method, path, handler in (
+            ("POST", "/reports", self._reports.submit),
+            ("GET", "/reports", self._reports.own),
+            ("POST", "/reports/recipients", self._reports.preview),
         ):
-            router.add(Group.CLIENT, "POST", path, handler, access=Access.USER, owner=OWNER)
+            router.add(Group.CLIENT, method, path, handler, access=Access.USER, owner=OWNER)
         for method, path, handler in (
             ("GET", "/reports", self.list),
             ("GET", "/reports/{report_id}", self.get),
@@ -1136,13 +1207,10 @@ class ReportsApi:
             raise invalid("reason")
         subject = call.query("about")
         about = mentions(subject) if subject is not None else ()
-        cursor = call.query("cursor")
-        after = decode_cursor(cursor) if cursor is not None else None
-        rows = await self._reports.store.page(state, origin, reason, about, after, PAGE_SIZE + 1)
-        body: dict[str, Any] = {"v": 1, "items": [r.summary() for r in rows[:PAGE_SIZE]]}
-        if len(rows) > PAGE_SIZE:
-            body["next_cursor"] = encode_cursor(rows[PAGE_SIZE - 1])
-        return 200, body
+        rows = await self._reports.store.page(
+            state, origin, reason, about, after_of(call), PAGE_SIZE + 1
+        )
+        return 200, page_body(rows, Report.summary)
 
     async def get(self, call: Call) -> tuple[int, dict[str, Any]]:
         report = await self._reports.find(call.params["report_id"])

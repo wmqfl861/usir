@@ -65,6 +65,7 @@
 | T10 | 借本服务器去刷别的服务器，或者去连内网 | W | 去取以前按名字也有上限；答得出的记住一天或一小时，编的名字不会引来一次次的探测。连接经 Synapse 的联邦客户端，内网地址连不到 | `governance/test_handover.py::test_a_server_is_asked_so_often_whoever_announces`、`test_a_made_up_name_makes_this_server_ask_once`；`governance/test_servers.py::test_names_that_anyone_can_make_up_set_off_no_probe`、`test_answers_are_kept_a_day_or_an_hour` |
 | T11 | 从数据库、备份或日志里读到举报的内容 | E | 内容用单独的密钥封存（AES-256-GCM，和举报的编号绑在一起），处理完 90 天删掉；日志只有编号、种类和条数 | `governance/test_reports.py::test_the_evidence_key_binds_the_content_to_its_report`、`test_the_log_has_counts_only`；`governance/test_handover.py::test_the_log_has_report_ids_kinds_and_counts_only` |
 | T12 | 收下举报的动作本身惊动被举报的人 | R | 收下时只留本服务器上已经有的文件，不去任何别的服务器取 | `governance/test_kept.py::test_only_the_files_that_are_here_are_kept_and_no_server_is_asked` |
+| T27 | 打听别人举报过什么，或者举报以后问出对方受了什么处罚；知道自己被当成滥用举报，就换个写法再来 | F、R | 服务器只答问的这个账号自己举报过的，别的服务器转来的谁也问不到。只说有没有采取措施，不说是什么；备注不说；运营者当成滥用的，答的和“没有发现问题”一样。处理完 90 天、忘了是谁举报的以后，他自己也问不到 | `governance/test_own_reports.py::test_nobody_sees_what_others_reported`、`test_whoever_reported_sees_what_the_operator_decided`、`test_a_report_taken_for_false_reads_as_nothing_found`、`test_a_report_leaves_the_list_when_who_reported_is_forgotten` |
 
 ### 封停和关闭
 

@@ -144,7 +144,7 @@ App 离开屏幕以后，iOS 冻住它之前，核心库先写完、停下，不
 任何人都能照着文档从源码编出自己的 App 了（R15-15），步骤在 [docs/building.md](../building.md)：装什么、怎样编、怎样签名装到手机上、怎样改成自己的 App、自己编的 App 少了什么。
 
 - 安卓的一节由 `tests/e2e/wp9/building.sh` 每月照原样跑一遍，在一台什么都没装的 Ubuntu 24.04 里从取源码做到编出安装包，4 核的机器上约 17 分钟（`.github/workflows/building.yml`）。
-- 包名只写在 `contracts/constants.yaml` 的 `app_id`，安卓和 iOS 的工程、权限文件、Swift 和核心库都从生成的文件里取，改一处就都改了。端到端测试的脚本里还写着 `org.usir.app`，换了包名就要一起改。
+- 包名只写在 `contracts/constants.yaml` 的 `app_id`，安卓和 iOS 的工程、权限文件、Swift、核心库和手机上的测试脚本都从生成的文件里取，改一处就都改了。
 
 模拟器上的测试在各版安卓上跑（`tools/ci/android-emulator.sh`）：平时是安卓 16，App 是照它编的（Flutter 的 `targetSdkVersion`），系统有些新规矩只对这样的 App、在这一版以上才执行；每晚再跑两版，安卓 7.0，App 支持的最低一版，和安卓 8 到 15 里的一版，八天轮完。各版系统有自己的毛病（见下一段），只在安卓 16 上试看不出来。云备份和换机迁移从安卓 10 起才试，更早的系统镜像里没有测试用的备份接收方。内存页是 16 KB 的安卓 16 上（镜像 `google_apis_ps16k`）整套测试过了一遍，它要的内存多，模拟器给 6 GB 才够，4 GB 时系统会结束 App；平时不用它，由 `app/android/check_release.sh` 核对每个安装包能在那种手机上打开。安卓 17 的模拟器还用不了：2026-12-24 试的那份系统镜像，自己的画面程序每半分钟退一次，换哪种画图方式都一样，和装了什么 App 无关。
 
@@ -160,6 +160,8 @@ iOS 的模拟器平时是 Xcode 自带的那一版（2026 年 12 月是 iOS 26.5
 - 系统管相机的那一部分崩溃以后，有一两秒一个相机也列不出来。以前这时打开扫码的页面会说这台手机没有能用的相机，现在三秒里再看几次，还是没有才这样说。
 - 有些厂家的手机上，系统的作业服务会抛出错误，见 ADR 0027；安全硬件忙，或者偶尔出错时，过一会儿再试，见 ADR 0018。
 - 录音时手机的声音服务正好崩溃，就当作录音结束。
+
+旧系统上没有的函数，多半只在出了错的时候才用到，模拟器上的测试走不到。安卓自带的检查工具（lint）看得出来：`app/android/lint.sh`，`mobile-build` 编安装包之前跑一遍，商店版和官网版都查，查出来的都算错。2026-12-30 第一次跑就有一处：把文件另存到存储卡、最后写盘失败时，安卓 10 和更旧的手机上 App 会闪退，不会说没有存好。
 
 “关于”里的开源许可页列出了核心库里的第三方代码（R15-02）：三百多个 Rust 组件，SQLCipher、OpenSSL 和 AWS-LC，Rust 的标准库，和安卓那一半用到的库。原来只有 Flutter 和 Dart 的包。
 
@@ -185,7 +187,7 @@ iOS 的模拟器平时是 Xcode 自带的那一版（2026 年 12 月是 iOS 26.5
 ## 下一步
 
 - 图标上的数字在各家的真机上看：华为、荣耀、vivo、小米、三星、OPPO。由测试者用测量 App 看，见验证报告 12。
-- 用固定的测试签名编测量 App 的安装包，发到测试者手里：在国内的安卓手机上量提醒的三条路，数据写进验证报告 12；量直连，数据给 WP5 写进验证报告 02。
+- 把测量 App 发到测试者手里（流水线 `measuring-app.yml` 试过了，步骤见[发布 App](../../app/release/README.md#给测试者的测量-app)，等测试的签名密钥和测试服务器）：在国内的安卓手机上量提醒的三条路，数据写进验证报告 12；量直连，数据给 WP5 写进验证报告 02。
 - 相机和录音在真机上试：iPhone 的模拟器没有相机，模拟器的麦克风里只有静音。
 - iOS 的测试版和发布进流水线，等苹果开发者账号；`contracts/constants.yaml` 里也还差苹果的 Team ID。
 - 提交商店要的几样（报告 15）：`Info.plist` 里的 `ITSAppUsesNonExemptEncryption`，等项目方定要不要在法国上架；安卓前台服务的视频，等测试服务器。
@@ -238,7 +240,6 @@ App 的页面要用的手机功能，接口是 `app/lib/shell/system_services.da
 ## 没有解决的问题
 
 - 要在真机上才能核对的，等有了测试用的手机一起走查：Android 上那把密钥确实在安全硬件里（看测量 App 的结果）；各厂商手机的换机工具不带走 App 的数据；用电脑备份一次 iPhone，备份里没有 App 的数据；iPhone 卸载再装，原来的密钥不在了；Android 7 的手机连得上用 Let's Encrypt 证书的服务器。
-- Android 的编译工具 AGP 10 [去掉了 `applicationVariants`](https://developer.android.com/build/releases/gradle-plugin-roadmap)，什么时候出来还没有定。cargokit 的 Gradle 插件用着它，升级之前要改用 `androidComponents`，再去掉 `app/android/gradle.properties` 里 `android.newDsl` 和 `android.builtInKotlin` 两行。
 
 ## 正在等什么
 
@@ -251,6 +252,6 @@ App 的页面要用的手机功能，接口是 `app/lib/shell/system_services.da
 - 苹果开发者账号的 Team ID 和签名用的证书、描述文件（iOS 的测试版和发布）。账号里还要登记 App 组 `group.org.usir.app`，发布之后不能再改名；App 的编号要打开推送（Push Notifications）和“通过 Apple 登录”（Sign in with Apple）；
 - 谷歌的网页客户端编号（`contracts/constants.yaml` 的 `google_web_client_id`），和同一个项目里登记的安卓客户端：写上包名和安装包签名证书的 SHA-1。App 里只写前一个，没有登记后一个，谷歌的登录窗口打不开；
 - Android 安装包的签名密钥，和上传到 Google Play 的密钥（[发布 App](../../app/release/README.md)的“第一次”）。给版本清单签名的发布密钥不放进 GitHub，只在项目方自己的电脑上；
-- 测试版安装包的签名密钥，和正式的分开（把测量 App 发给测试者之前）。没有它，每次编出来的签名都不一样，测试者装新的一版要先卸载旧的。
+- 测量 App 的签名密钥，和正式的分开，放进环境 `app-testing`（把测量 App 发给测试者之前，约十分钟，[怎样做](../../app/release/README.md#给测试者的测量-app)）。没有它，每次编出来的签名都不一样，测试者装新的一版要先卸载旧的。
 
 推送网关用的服务器密钥（苹果的推送密钥，和网关自己的 VAPID 密钥）只留在官方服务器上，见 [wp1.md](wp1.md)。

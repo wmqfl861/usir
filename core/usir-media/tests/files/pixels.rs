@@ -8,8 +8,10 @@ use usir_media::bare::Bare;
 use usir_media::orientation::Orientation;
 use usir_media::picture::{Kind, Most, Picture};
 use usir_media::pixels::{Packed, Pixels};
+use usir_media::profile;
 
 use crate::pictures::segments;
+use crate::profile::written;
 
 /// As large as it is.
 const WHOLE: Most = most(60_000, 60_000);
@@ -605,13 +607,6 @@ fn a_picture_is_packed_again() {
 
 #[test]
 fn a_picture_keeps_what_its_colors_mean() {
-    let profile = |space: &[u8; 4], length: usize| {
-        let mut profile = vec![7; length];
-        profile[..4].copy_from_slice(&(length as u32).to_be_bytes());
-        profile[16..20].copy_from_slice(space);
-        profile[36..40].copy_from_slice(b"acsp");
-        profile
-    };
     // What a packed picture says about it.
     let says = |file: &[u8], channels: usize| {
         let pixels = unpack(file, WHOLE).unwrap();
@@ -645,25 +640,32 @@ fn a_picture_keeps_what_its_colors_mean() {
             info.icc_profile = Some(profile.to_vec().into());
         })
     };
-    let (grey, colors) = (profile(b"GRAY", 300), profile(b"RGB ", 300));
+    // As programs write them, and what goes along of them.
+    let both = |space: &[u8; 4], steps| {
+        let old = written(4, space, steps);
+        let new = profile::bare(&old, space).unwrap();
+        (old, new)
+    };
+    let (grey, colors) = (both(b"GRAY", 5), both(b"RGB ", 5));
     for channels in 1..=4 {
         let (right, wrong) = if channels < 3 {
             (&grey, &colors)
         } else {
             (&colors, &grey)
         };
-        assert_eq!(says(&file(channels, right), channels).as_ref(), Some(right));
-        assert_eq!(says(&file(channels, wrong), channels), None);
-        // What stands behind it stays behind.
-        let more = [right, &b"hidden"[..]].concat();
-        assert_eq!(says(&file(channels, &more), channels).as_ref(), Some(right));
+        assert_eq!(says(&file(channels, &right.0), channels).as_ref(), Some(&right.1));
+        assert_eq!(says(&file(channels, &wrong.0), channels), None);
     }
-    for (length, is_kept) in [(64 << 10, true), ((64 << 10) + 1, false)] {
-        let long = profile(b"RGB ", length);
-        assert_eq!(says(&file(3, &long), 3), is_kept.then_some(long));
+    let shortest = both(b"RGB ", 0).1.len();
+    for (length, is_kept) in [(64 << 10, true), ((64 << 10) + 4, false)] {
+        let (old, new) = both(b"RGB ", (length - shortest) / 2);
+        assert_eq!(new.len(), length);
+        assert_eq!(says(&file(3, &old), 3), is_kept.then_some(new));
     }
     let camera = says(include_bytes!("pictures/camera.jpg"), 3).unwrap();
     assert!(camera.starts_with(&(camera.len() as u32).to_be_bytes()));
+    // The first of January 2000, not when somebody made it.
+    assert_eq!(camera[24..30], [7, 208, 0, 1, 0, 1]);
     assert_eq!(
         says(include_bytes!("pictures/camera-lossless.webp"), 3),
         Some(camera.clone())
@@ -671,8 +673,9 @@ fn a_picture_keeps_what_its_colors_mean() {
     assert_eq!(says(include_bytes!("pictures/camera.webp"), 4), Some(camera));
     // Those for printers are about other numbers than these are.
     let mut inks = segments(include_bytes!("pictures/inks.jpg"));
-    let printer = [b"\xff\xe2\x01\x3cICC_PROFILE\0\x01\x01", &profile(b"CMYK", 300)[..]].concat();
-    inks.insert(1, printer);
+    let printer = [&b"ICC_PROFILE\0\x01\x01"[..], &written(2, b"CMYK", 5)].concat();
+    let length = (printer.len() as u16 + 2).to_be_bytes();
+    inks.insert(1, [&b"\xff\xe2"[..], &length, &printer].concat());
     assert_eq!(says(&inks.concat(), 3), None);
 }
 

@@ -105,7 +105,7 @@ android {
         }
     }
 
-    sourceSets.getByName("main").java.srcDir(if (fromWebsite) "src/website/kotlin" else "src/store/kotlin")
+    sourceSets.getByName("main").kotlin.srcDir(if (fromWebsite) "src/website/kotlin" else "src/store/kotlin")
 
     // Notices are in the language that is set in the app, which the phone need not be set to.
     // Google Play would leave such a language out
@@ -121,6 +121,17 @@ android {
         jniLibs {
             useLegacyPackaging = fromWebsite
         }
+    }
+
+    // Android's own checker, above all for what the older versions do not have: the emulators see
+    // what goes well, and this also what the app does when something goes wrong. All that it finds
+    // counts; where it is mistaken the code says why.
+    lint {
+        warningsAsErrors = true
+        textReport = true
+        // Newer versions of what the app is built with are looked for every day (docs/building.md),
+        // and the app does not have the library with the extension functions.
+        disable += setOf("AndroidGradlePluginVersion", "GradleDependency", "NewerVersionAvailable", "UseKtx")
     }
 
     buildTypes {

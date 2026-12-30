@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # C3: report and directory endpoints of /_usir/client/v1, and what an account learns
-# about its suspension, the closing of its community and the deletion of its messages by an
-# operator. Owner: WP10.
+# about its reports, its suspension, the closing of its community and the deletion of its
+# messages by an operator. Owner: WP10.
 openapi: 3.1.0
 info:
   title: U社 client API - reports, directory, suspension, closing and deletion
-  version: 0.10.0
+  version: 0.11.0
   license:
     name: AGPL-3.0-only
     identifier: AGPL-3.0-only
@@ -128,6 +128,46 @@ paths:
         '413': {$ref: 'common.yaml#/components/responses/TooLarge'}
         '429': {$ref: 'common.yaml#/components/responses/TooManyRequests'}
       x-usir-errors: [USIR_GOVERNANCE_TARGET_INVALID, USIR_GOVERNANCE_EVIDENCE_INVALID]
+    get:
+      operationId: listOwnReports
+      summary: The reports that this account made, and what the operator decided about them
+      description: >
+        Newest first, 50 on a page. The app shows them, so that whoever reported something
+        learns what came of it, and names the report by its report_id when they write to the
+        operator about it.
+
+        Only what the operator of this server decided is said (resolution): that something
+        was done, or that nothing wrong was found. What was done to whom is not said, nor
+        the operator's note, nor that they took the report for false or abusive (invalid in
+        admin-governance.yaml): that reads as no_action. The other recipients decide for
+        themselves, and nobody here learns what.
+
+        A report is in the list as long as this server knows who made it: until
+        governance.report_retention_days after it was resolved (a tunable, 90 by default),
+        when who reported is deleted (decryptReportEvidence in admin-governance.yaml). A
+        suspended account may ask too. Nothing is pushed: the app asks when it shows the
+        reports. A server that does not have this operation answers 405 M_UNRECOGNIZED; the
+        app then says that the operator can be asked, with the number that submitReport gave.
+      parameters:
+        - $ref: 'common.yaml#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: One page.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [v, items]
+                properties:
+                  v: {$ref: 'common.yaml#/components/schemas/V'}
+                  items:
+                    type: array
+                    maxItems: 50
+                    items: {$ref: '#/components/schemas/OwnReport'}
+                  next_cursor: {$ref: 'common.yaml#/components/schemas/Cursor'}
+        '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
+        '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
+        '429': {$ref: 'common.yaml#/components/responses/TooManyRequests'}
   /_usir/client/v1/reports/recipients:
     post:
       operationId: previewReportRecipients
@@ -477,6 +517,32 @@ components:
             kind: {const: dm}
             room_id: {$ref: 'common.yaml#/components/schemas/RoomId'}
             user_id: {$ref: 'common.yaml#/components/schemas/UserId'}
+    OwnReport:
+      type: object
+      description: A report, for the account that made it.
+      required: [report_id, created_ts, target, reason, recipients]
+      properties:
+        report_id: {$ref: 'public-governance.yaml#/components/schemas/ReportId'}
+        created_ts: {$ref: 'common.yaml#/components/schemas/TsMs'}
+        target: {$ref: '#/components/schemas/ReportTarget'}
+        reason: {$ref: '#/components/schemas/ReportReason'}
+        recipients: {$ref: '#/components/schemas/ReportRecipients'}
+        resolution:
+          type: object
+          description: >
+            What the operator of this server decided. Absent as long as they have not, and
+            again when they take it up once more.
+          required: [outcome, ts]
+          properties:
+            outcome:
+              type: string
+              description: >
+                no_action: nothing wrong was found. action_taken: something was done about
+                it. New values may be added; unknown values mean that the operator has
+                looked at the report.
+              pattern: '^[a-z][a-z0-9_]{0,31}$'
+              examples: [action_taken]
+            ts: {$ref: 'common.yaml#/components/schemas/TsMs'}
     ReportRecipients:
       type: array
       description: >

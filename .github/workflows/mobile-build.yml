@@ -214,6 +214,10 @@ jobs:
       - name: stop the emulator
         if: always()
         run: tools/ci/android-emulator.sh stop
+      - name: Android's own checker
+        if: ${{ !cancelled() && env.PACKAGES == 'true' && steps.gradle.outcome == 'success' }}
+        timeout-minutes: 15
+        run: app/android/lint.sh
       # The packages say something of their own, so they are built also when a test above has failed.
       - id: packages
         name: release packages

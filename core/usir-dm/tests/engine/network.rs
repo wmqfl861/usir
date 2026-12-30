@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 use usir_dm::delivery::MSG;
 use usir_testkit::archive::MemoryArchive;
 use usir_testkit::identity::FakeIdentity;
-use usir_testkit::matrix::FakeMatrixClient;
+use usir_testkit::matrix::{FakeMatrix, FakeMatrixClient};
 use usir_testkit::server_api::FakeServerApi;
 use usir_types::archive::{
     ArchiveChange, ArchiveRow, ConversationRecord, FileReader, FileRecord, FileWriter, Imported, MessageRecord,
@@ -220,6 +220,7 @@ type KeyListener = mpsc::UnboundedSender<Vec<(RoomId, RoomKeyId)>>;
 /// The gateways of one phone.
 pub struct Network {
     matrix: Arc<FakeMatrixClient>,
+    server: FakeMatrix,
     identity: Arc<FakeIdentity>,
     /// What stands beside the homeserver.
     modules: Arc<FakeServerApi>,
@@ -259,6 +260,8 @@ pub struct Network {
     to_devices: Mutex<Vec<(String, Value)>>,
     /// The messages that it gave to the server, with their rooms.
     posts: Mutex<Vec<(RoomId, MessageId)>>,
+    /// Those of them whose files were not there yet.
+    early: Mutex<Vec<MessageId>>,
     nudges: Mutex<Vec<RoomId>>,
     /// The copies that the server took of them, whatever it answered.
     copies: Arc<Mutex<Vec<(RoomId, MessageId, EventId)>>>,
@@ -292,6 +295,7 @@ fn room_of(item: &SyncItem) -> Option<&RoomId> {
 
 impl Network {
     pub fn new(
+        server: FakeMatrix,
         matrix: Arc<FakeMatrixClient>,
         identity: Arc<FakeIdentity>,
         modules: Arc<FakeServerApi>,
@@ -304,6 +308,7 @@ impl Network {
         };
         Self {
             matrix,
+            server,
             identity,
             modules,
             online: AtomicBool::new(true),
@@ -329,6 +334,7 @@ impl Network {
             in_rooms: Mutex::default(),
             to_devices: Mutex::default(),
             posts: Mutex::default(),
+            early: Mutex::default(),
             nudges: Mutex::default(),
             copies: Arc::default(),
             seals: AtomicUsize::new(0),
@@ -348,6 +354,7 @@ impl Network {
             notices: before.notices.clone(),
             waits_for_record_key: AtomicBool::new(before.waits_for_record_key.load(Ordering::Relaxed)),
             ..Self::new(
+                before.server.clone(),
                 matrix,
                 identity,
                 before.modules.clone(),
@@ -476,6 +483,11 @@ impl Network {
     /// with their rooms.
     pub fn take_posts(&self) -> Vec<(RoomId, MessageId)> {
         std::mem::take(&mut *lock(&self.posts))
+    }
+
+    /// Those that it gave to the server before their files.
+    pub fn take_early(&self) -> Vec<MessageId> {
+        std::mem::take(&mut *lock(&self.early))
     }
 
     /// How often the engine had something sealed, since the last time.
@@ -762,6 +774,11 @@ impl MatrixGateway for Network {
         self.require_known(room)?;
         lock(&self.in_rooms).push(content.clone());
         let id = MessageId::new(content["org.usir.dm"]["id"].as_str().expect("the ID of the message"));
+        let places = [&content["file"]["url"], &content["info"]["thumbnail_file"]["url"]];
+        let is_there = |url| self.server.file_at(&MediaUri::parse(url).unwrap()).is_some();
+        if !places.into_iter().filter_map(Value::as_str).all(is_there) {
+            lock(&self.early).push(id.clone());
+        }
         lock(&self.posts).push((room.clone(), id.clone()));
         let send = async {
             let event = self.matrix.send_message(room, event_type, content).await?;

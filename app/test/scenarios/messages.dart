@@ -48,18 +48,24 @@ Future<String> mentionMember(
   return '$mention$text';
 }
 
-/// Sends the picture that the user chooses on their phone, and waits until it
-/// is on the server.
-Future<void> sendPicture(WidgetTester tester) async {
+/// Sends the picture that the user chooses on their phone, and waits until the
+/// line below it says all of [marks]: how far it is, and in a private chat also
+/// how it travelled.
+Future<void> sendPicture(
+  WidgetTester tester, {
+  List<String> marks = const ['已发出'],
+}) async {
   await _tap(tester, 'input.attach');
   await _tap(tester, 'attach.pictures');
   await _tap(tester, 'pictures.send');
-  // The core library makes it smaller first, which takes a slow phone long.
-  await pumpUntilFound(
-    tester,
-    find.descendant(of: _picture, matching: find.text('已发出')),
-    attempts: _forLong,
-  );
+  for (final mark in marks) {
+    // The core library makes it smaller first, which takes a slow phone long.
+    await pumpUntilFound(
+      tester,
+      find.descendant(of: _picture, matching: find.text(mark)),
+      attempts: _forLong,
+    );
+  }
 }
 
 /// Writes one of [texts] after the other until one takes [path], and gives
@@ -118,16 +124,16 @@ Future<void> findMention(
   );
 }
 
-/// Finds the only picture in a channel, which is from [from] and has this
-/// [color] in its middle.
+/// Finds the only picture that is there, which has this [color] in its middle
+/// and in a channel is from [from].
 Future<void> findPicture(
   WidgetTester tester, {
-  required String from,
+  String? from,
   required Color color,
 }) async {
   await pumpUntilFound(tester, _picture, attempts: _forLong);
   await seePicture(tester, on: _picture, color: color);
-  expect(_nameAbove(_picture, from), findsOneWidget);
+  if (from != null) expect(_nameAbove(_picture, from), findsOneWidget);
 }
 
 /// Opens the only picture that is there, all of which comes only now, and adds
