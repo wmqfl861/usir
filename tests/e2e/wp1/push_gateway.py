@@ -13,7 +13,7 @@ gateway's signature (RFC 8292). What must hold:
 * a notification without an event (Synapse sends them with the unread count alone) goes
   nowhere, and an app the gateway does not know is rejected;
 * a subscription that has ended is rejected, so that the homeserver forgets it; a push
-  service in trouble is not taken for that;
+  service in trouble is not taken for that, and the homeserver hears that it has to try again;
 * a push service that is not on the gateway's list gets nothing, nor does anything else a
   request names: this container, the gateway's own port, addresses in private networks;
 * a subscription that no phone could have made does not stop the gateway;
@@ -230,9 +230,13 @@ def event(room_id: str | None = None) -> dict[str, Any]:
     }
 
 
-def notify(notification: dict[str, Any], *devices: dict[str, Any]) -> list[str]:
+def post(notification: dict[str, Any], *devices: dict[str, Any]) -> tuple[int, bytes]:
     body = json.dumps({"notification": {**notification, "devices": list(devices)}}).encode()
-    status, answer = request("POST", NOTIFY, body)
+    return request("POST", NOTIFY, body)
+
+
+def notify(notification: dict[str, Any], *devices: dict[str, Any]) -> list[str]:
+    status, answer = post(notification, *devices)
     check(status == 200, f"推送网关收下通知（{status}）")
     rejected: list[str] = json.loads(answer)["rejected"]
     return rejected
@@ -329,13 +333,19 @@ def main() -> None:
     passed("只带未读数的通知不往下发，不认识的 App 被退回")
 
     # 3. A subscription that has ended, and a push service in trouble.
-    for status, gone in ((410, True), (404, True), (429, False), (503, False)):
+    for status in (410, 404):
         ended = subscription(status=status)
         rejected = notify(sent(), ended.device())
         check(len(service.take(ARRIVES_S)) == 1, f"发到了答 {status} 的推送服务")
-        expected = [b64(ended.p256dh)] if gone else []
-        check(rejected == expected, f"推送服务答 {status} 时{'退回' if gone else '不退回'}推送标识")
-    passed("推送服务说手机退订了（404、410）就退回推送标识，忙或者出错（429、503）不退回")
+        check(rejected == [b64(ended.p256dh)], f"推送服务答 {status} 时退回推送标识")
+    for status in (429, 503, 403):
+        answer, _ = post(sent(), subscription(status=status).device())
+        check(len(service.take(ARRIVES_S)) == 1, f"发到了答 {status} 的推送服务")
+        check(answer == 502, f"推送服务答 {status} 时推送网关答 502（{answer}）")
+    passed(
+        "推送服务说手机退订了（404、410）就退回推送标识，"
+        "忙、出错或者不认密钥（429、503、403）就答 502，服务器过一会儿再送"
+    )
 
     # 4. Hosts that are not on the list. The gateway answers as if it had sent them.
     refused: dict[str, Callable[[Subscription], str]] = {
@@ -377,8 +387,7 @@ def main() -> None:
         device = subscription().device(**change.get("data", {}))
         device["pushkey"] = change.get("pushkey", device["pushkey"])
         names += [device["pushkey"], str(device["data"]["endpoint"])]
-        body = json.dumps({"notification": {**sent(), "devices": [device]}}).encode()
-        status, _ = request("POST", NOTIFY, body)
+        status, _ = post(sent(), device)
         check(status in (200, 500), f"登记坏了（{what}）时推送网关有应答（{status}）")
     check(service.take(STAYS_AWAY_S) == [], "登记坏了的什么也没有发出去")
     phone = subscription()

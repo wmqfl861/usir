@@ -19,6 +19,9 @@ the codes by SMS are used up
 [subject_oidc_failing]
 it cannot get the keys for logins with Google or Apple
 
+[subject_push_failing]
+no notifications reach the phones
+
 [subject_certificate_late]
 its certificate has not been renewed
 
@@ -94,6 +97,56 @@ sudo /opt/usir/bin/selfcheck
 If they stay out of reach, turn this kind of login off, so that nobody tries in vain. Those who have registered that way stay logged in on the phone they use, but cannot change phones or delete their account until it is on again. This is for Google; for Apple, use --apple-client-ids:
 
 sudo usir-admin upgrade --google-client-ids ""
+
+[push_failing]
+When there is a new message, ${server_name} asks the push gateway ${push_gateway} to wake the phone, and the gateway asks Apple, Google or another push service. Nothing wakes these phones now, and the people who use them see new messages only once they open the app:
+
+${push_lines}
+
+[push_line]
+${phones}: nothing has gone out since ${since} (UTC). People waiting: ${people}. ${why}
+
+[push_phones_ios]
+iPhones
+
+[push_phones_android]
+Android phones that Google wakes
+
+[push_phones_unifiedpush]
+Android phones with UnifiedPush
+
+[push_silent]
+This server cannot reach the push gateway (${detail}).
+
+[push_not_gateway]
+What answers there is not the push gateway (${detail}).
+
+[push_broken]
+The push gateway has a fault of its own (${detail}).
+
+[push_unknown_app]
+The push gateway does not know this app.
+
+[push_taken]
+The push gateway can be reached, but does not get them out.
+
+[push_help]
+${push_advice}
+
+You can tell everybody with an announcement in the console: until it works again, they have to open the app to see new messages. On Android, they can also open “Notifications” under “Me” and choose “The app stays connected”.
+
+[push_ours]
+The push gateway is on this server. Run the self-check first, which says whether it can be reached, and then look at the gateway's log, which has what Apple and Google answer:
+
+sudo /opt/usir/bin/selfcheck
+
+sudo docker compose -f /opt/usir/compose.yaml logs --tail 50 push
+
+[push_cut_off]
+Usually the network that the server is in does not reach the gateway, or the firewall does not let outgoing TCP 443 through. It may also be a fault there, and then you can only wait. To tell which, open ${push_gateway} in the browser of your own computer: if that cannot connect either, the fault is there, while a page that says 404 counts as connected. The server tries again within an hour, and once it gets through, you hear no more about it.
+
+[push_behind]
+There is nothing to change on this server. Whoever runs the push gateway has to put it right. The server tries again within an hour, and once it gets through, you hear no more about it.
 
 [certificate_late]
 The ingress proxy should have renewed the certificates of these names long ago, and has not. Once a certificate has expired, neither apps nor other servers can connect to its name:

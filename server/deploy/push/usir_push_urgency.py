@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Web push that asks the push service to deliver at once (ADR 0027).
+"""Web push that asks the push service to deliver at once (ADR 0027), and that says so when
+the push service does not take a push (ADR 0012).
 
 Android with Google's push service holds a push back until the phone next wakes unless it
 is marked Urgency: high. Sygnal's web push pushkin only ever writes low or normal. The two
@@ -7,8 +8,15 @@ Android app IDs — ``<app>.android`` (Google's push service, reached as web pus
 ``<app>.unifiedpush`` — use this pushkin instead, so every push asks for high and the
 priority the server wrote is not consulted. sygnal.yaml names the class.
 
-It restates the one method of Sygnal that writes the header, with that header changed.
-Recheck it against the gateway image whenever the image is bumped (ADR 0012, ADR 0027).
+When a push service is busy, has a fault or refuses the gateway's key, Sygnal's pushkin
+drops the push and answers the homeserver as if it had been delivered. Here it answers 502,
+as it does for Apple: the homeserver then tries again for up to a day, and can tell its
+operator that nothing gets through to such phones (usir_synapse/governance/pushes.py).
+
+Two methods of Sygnal are behind this: ``HttpDelayedRequest.execute``, restated here with the
+one header changed, and ``WebpushPushkin._handle_response``, whose answer is used here (true
+for 404 and 410, false for everything else, a failure included). Recheck both against the
+gateway image whenever the image is bumped (ADR 0012, ADR 0027).
 """
 
 from __future__ import annotations
@@ -16,6 +24,7 @@ from __future__ import annotations
 from io import BytesIO
 from typing import TYPE_CHECKING, Any
 
+from sygnal.exceptions import NotificationDispatchException
 from sygnal.webpushpushkin import HttpDelayedRequest, HttpRequestFactory, WebpushPushkin
 from twisted.web.client import FileBodyProducer
 from twisted.web.http_headers import Headers
@@ -70,8 +79,19 @@ class _HighUrgencyRequestFactory(HttpRequestFactory):
 
 
 class HighUrgencyWebpushPushkin(WebpushPushkin):
-    """A web push pushkin whose pushes all ask for Urgency: high; see the module docstring."""
+    """A web push pushkin whose pushes all ask for Urgency: high, and fail when the push
+    service does not take them; see the module docstring."""
 
     def __init__(self, name: str, sygnal: Sygnal, config: dict[str, Any]) -> None:
         super().__init__(name, sygnal, config)
         self.http_request_factory = _HighUrgencyRequestFactory()
+
+    def _handle_response(
+        self, response: IResponse, response_text: str, pushkey: str, endpoint_domain: str
+    ) -> bool:
+        """Whether the phone has ended its subscription (404 and 410), as Sygnal says. What is
+        neither that nor a success has not been delivered."""
+        ended: bool = super()._handle_response(response, response_text, pushkey, endpoint_domain)
+        if not ended and not 200 <= response.code < 300:
+            raise NotificationDispatchException(str(response.code))
+        return ended

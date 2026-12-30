@@ -13,7 +13,13 @@ import type { JSX } from "preact";
 import { useEffect, useState } from "preact/hooks";
 import type { AdminApi } from "./api.ts";
 import { CLOSING_PATH, ClosingNotice } from "./closing-communities.tsx";
-import { CodesSection, ConditionNotice, ConditionSection, KeysSection } from "./condition.tsx";
+import {
+  CodesSection,
+  ConditionNotice,
+  ConditionSection,
+  KeysSection,
+  RemindersSection,
+} from "./condition.tsx";
 import { type Config, INVITE_REQUIRED, METHODS } from "./config.ts";
 import { formatValue } from "./config-pages.tsx";
 import type { DirectoryApi, DirectoryWaiting } from "./directory.ts";
@@ -276,6 +282,7 @@ export function OverviewPage({
       <Logins api={api} read={sessions} onAllEnded={onAllEnded} onSessionEnded={onSessionEnded} />
       <CodesSection read={condition} />
       <KeysSection read={condition} />
+      <RemindersSection read={condition} />
       <ConditionSection read={condition} />
       <ServerVersion updates={updates} />
     </>
