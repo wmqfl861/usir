@@ -35,7 +35,7 @@ use usir_types::archive::{
     ArchiveRow, ConversationRecord, ImportSource, MessageRecord, ModuleImport, ModuleImported, Mutation, Window,
 };
 use usir_types::matrix::TimelineGap;
-use usir_types::{Archive, Clock, ConversationId, MessageId, Result, Timestamp, UserId};
+use usir_types::{Archive, Clock, ConversationId, MessageId, Moment, Result, ServerTime, Timestamp, UserId};
 
 use super::Block;
 use super::found::is_bare;
@@ -57,22 +57,32 @@ const LAST_FEW: usize = 20;
 pub struct BackupImport {
     archive: Arc<dyn Archive>,
     clock: Arc<dyn Clock>,
+    server_time: ServerTime,
 }
 
 impl BackupImport {
-    /// For the archive of the account whose backup it is.
-    pub fn new(archive: Arc<dyn Archive>, clock: Arc<dyn Clock>) -> Self {
-        Self { archive, clock }
+    /// For the archive of the account whose backup it is. `server_time` says
+    /// what time it is on the account's server.
+    pub fn new(archive: Arc<dyn Archive>, clock: Arc<dyn Clock>, server_time: ServerTime) -> Self {
+        Self {
+            archive,
+            clock,
+            server_time,
+        }
     }
 }
 
 #[async_trait]
 impl ModuleImport for BackupImport {
     async fn import(&self, rows: Vec<ArchiveRow>, from: ImportSource) -> Result<ModuleImported> {
+        let now = Moment {
+            phone: self.clock.now(),
+            server: (self.server_time)(),
+        };
         let mut import = Import {
             archive: &*self.archive,
             from,
-            now: self.clock.now(),
+            now: now.on_server(),
             records: BTreeMap::new(),
             deliveries: BTreeMap::new(),
             chats: Vec::new(),
@@ -99,6 +109,7 @@ impl ModuleImport for BackupImport {
 struct Import<'a> {
     archive: &'a dyn Archive,
     from: ImportSource,
+    /// The time on the account's server: what it still has, that says.
     now: Timestamp,
     records: BTreeMap<String, Vec<u8>>,
     /// The deliveries that it has read, with what the rows added.

@@ -15,7 +15,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::{TcpListener, TcpStream};
-use usir_testkit::clock::ManualClock;
+use usir_testkit::clock::{ManualClock, PhoneClock};
 use usir_types::crypto::ReauthCredential;
 use usir_types::error::codes::M_UNKNOWN;
 use usir_types::server_api::{
@@ -113,13 +113,16 @@ impl TestServer {
         format!("http://{}", self.address)
     }
 
-    /// Its interfaces, without looking it up.
-    fn api(&self, access_token: Option<&str>) -> Arc<dyn ServerApi> {
-        let address = ServerAddress {
+    fn address(&self) -> ServerAddress {
+        ServerAddress {
             name: "example.org".to_owned(),
             url: self.url(),
-        };
-        servers().open(&address, access_token)
+        }
+    }
+
+    /// Its interfaces, without looking it up.
+    fn api(&self, access_token: Option<&str>) -> Arc<dyn ServerApi> {
+        servers().open(&self.address(), access_token)
     }
 
     fn received(&self) -> Vec<Received> {
@@ -457,6 +460,28 @@ async fn times_are_those_of_the_server() {
     assert_eq!(challenge.valid_for, TEN_MINUTES);
     assert_eq!(challenge.salt, std::array::from_fn(|n| n as u8));
     assert_eq!(api.server_time(), Some(Timestamp::from_millis(DATE_MS)));
+
+    // It goes on by itself, whatever the user does to the clock of the phone,
+    // and a later answer sets it.
+    let passes = ManualClock::new(Timestamp::from_millis(DATE_MS));
+    let clock = PhoneClock::new(Arc::new(passes.clone()));
+    let servers = HttpServers::new(Arc::new(clock.clone())).expect("a client");
+    let api = servers.open(&server.address(), None);
+    assert_eq!(api.server_time(), None);
+    for minutes_ahead in [0, 3 * 24 * 60, -60] {
+        api.challenge(LoginMethod::Email).await.unwrap();
+        passes.advance(TEN_MINUTES);
+        clock.set_ahead(minutes_ahead);
+        let now = Timestamp::from_millis(DATE_MS).saturating_add(TEN_MINUTES);
+        assert_eq!(api.server_time(), Some(now), "{minutes_ahead}");
+        // The account that has just logged in knows it as well.
+        assert_eq!(servers.open(&server.address(), Some("syt")).server_time(), Some(now));
+    }
+    let other = ServerAddress {
+        url: "http://127.0.0.1:9".to_owned(),
+        ..server.address()
+    };
+    assert_eq!(servers.open(&other, None).server_time(), None);
 
     for date in [None, Some("yesterday")] {
         let server = TestServer::always(Reply {

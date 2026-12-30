@@ -241,7 +241,7 @@ impl LocalConnector for LanConnector {
             addresses: invite.addresses.clone(),
             key: invite.key.clone(),
         };
-        let give_up = self.clock.now().saturating_add(self.timeouts.dial);
+        let give_up = self.clock.uptime().saturating_add(self.timeouts.dial);
         let mut pause = FIRST_PAUSE;
         loop {
             let mut again = false;
@@ -280,7 +280,7 @@ impl LocalConnector for LanConnector {
             if handshake_failed {
                 return Err(connect_failed("the handshake failed"));
             }
-            if !again || self.clock.now().saturating_add(pause) > give_up {
+            if !again || self.clock.uptime().saturating_add(pause) > give_up {
                 return Err(connect_failed("no address of the invite answered"));
             }
             self.clock.sleep(pause).await;

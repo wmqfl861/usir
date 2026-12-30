@@ -286,15 +286,17 @@ fn a_message_that_never_opens_is_forgotten_with_the_servers_copy() {
 }
 
 #[test]
-fn a_message_is_not_asked_for_once_the_server_deleted_it() {
+fn a_message_is_forgotten_once_the_server_deleted_it() {
     let (mut world, alice, mut bob, chat) = talking();
     bob.network.hold_keys();
     world.send(&alice, &chat, "Hello").unwrap();
     world.sync(&bob);
     world.close(&mut bob);
     world.pass(4 * DAY);
+    // The server has yet to say what time it is.
     world.open(&mut bob);
-    assert!(!bob.network.take_calls().contains(&Call::Event));
+    assert_eq!(world.kept(&bob, "later/").len(), 1);
+    world.sync(&bob);
     assert_eq!(world.kept(&bob, "later/"), Vec::<String>::new());
 }
 

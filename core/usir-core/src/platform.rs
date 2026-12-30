@@ -5,7 +5,15 @@
 use std::time::Duration;
 
 use async_trait::async_trait;
+use rustix::time::{ClockId, clock_gettime};
 use usir_types::{Clock, Rng, Timestamp};
+
+/// The clock of the system that nobody sets and that goes on while the device
+/// sleeps. On Linux the monotonic one stops then.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+const SINCE_BOOT: ClockId = ClockId::Boottime;
+#[cfg(not(any(target_os = "linux", target_os = "android")))]
+const SINCE_BOOT: ClockId = ClockId::Monotonic;
 
 /// The system clock and tokio's timer. Needs a tokio runtime with the time
 /// driver enabled. The only code allowed to read the system clock directly.
@@ -20,6 +28,11 @@ impl Clock for SystemClock {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default();
         Timestamp::from_millis(i64::try_from(since_epoch.as_millis()).unwrap_or(i64::MAX))
+    }
+
+    fn uptime(&self) -> Duration {
+        let since_boot = Duration::try_from(clock_gettime(SINCE_BOOT)).unwrap_or_default();
+        Duration::from_millis(u64::try_from(since_boot.as_millis()).unwrap_or(u64::MAX))
     }
 
     #[allow(clippy::disallowed_methods, reason = "the one real clock")]
@@ -60,6 +73,17 @@ mod tests {
         SystemClock.sleep(Duration::from_secs(5)).await;
         assert!(before.elapsed() >= Duration::from_secs(5));
         assert!(SystemClock.now().as_millis() > 1_700_000_000_000);
+    }
+
+    #[test]
+    fn the_uptime_is_that_of_the_device() {
+        let before = SystemClock.uptime();
+        std::thread::sleep(Duration::from_millis(5));
+        let passed = SystemClock.uptime().saturating_sub(before);
+        assert!((Duration::from_millis(5)..Duration::from_secs(60)).contains(&passed));
+        // Not the time since 1970, which moves with the clock.
+        let year = Duration::from_secs(365 * 24 * 60 * 60);
+        assert!(!before.is_zero() && before < 20 * year);
     }
 
     #[test]

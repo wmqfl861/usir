@@ -166,8 +166,8 @@ impl Core {
         if self.lines.contains_key(id)
             && let Ok(message) = IncomingMsg::from_room_event(event)
         {
-            let at = event.origin_server_ts.min(self.now());
-            self.deliver(id, |line, _| line.on_own_msg(&message, at));
+            // The account's own server took it.
+            self.deliver(id, |line, _| line.on_own_msg(&message, event.origin_server_ts));
             self.on_shown(id, &message, &event.event_id).await;
             self.on_copy(id, &message.id, &event.event_id).await;
         }

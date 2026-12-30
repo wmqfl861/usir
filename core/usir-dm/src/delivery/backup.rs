@@ -70,8 +70,8 @@ impl Saved {
 
     /// Brings what a backup has of a chat, `theirs`, together with what this
     /// phone has, if anything. Of the messages in `out_of_date` this phone
-    /// knows more than the backup. Gives the records
-    /// [`Delivery::outgoing_key`] to write.
+    /// knows more than the backup. It is `now` on the server. Gives the
+    /// records [`Delivery::outgoing_key`] to write.
     pub fn merge(
         ours: Option<Self>,
         theirs: Self,

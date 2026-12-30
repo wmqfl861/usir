@@ -54,8 +54,8 @@ pub(super) struct Attempt {
     clock: Arc<dyn Clock>,
     signaling: Arc<dyn Signaling>,
     sessions: Weak<Mutex<Sessions>>,
-    /// The channel must be up by then.
-    deadline: Timestamp,
+    /// The channel must be up by this uptime of this phone.
+    deadline: Duration,
     /// Answers, candidates and byes from the peer, for the task.
     inputs: mpsc::UnboundedSender<SignalBody>,
     state: Mutex<State>,
@@ -95,8 +95,9 @@ pub(super) struct Offered {
     pub(super) own: Endpoint,
     /// This side's own wish.
     pub(super) relay_only: bool,
-    /// The offer's expiry: an answer must come by then.
-    pub(super) answer_deadline: Timestamp,
+    /// The offer's expiry, as the uptime of this phone: an answer must come by
+    /// then.
+    pub(super) answer_deadline: Duration,
     /// How long the session is remembered after the offer expired.
     pub(super) expired_memory: Duration,
 }
@@ -124,18 +125,18 @@ fn timeout(what: &str) -> UsirError {
     UsirError::new(ErrorKind::Network, common_codes::TIMEOUT, what.to_owned())
 }
 
-/// Completes once `clock` reads `wake` or later. A sleep counts its
-/// duration from its first poll, so one that starts while the clock moves
-/// on (a manual clock in tests moves at any moment, from another thread)
-/// would end late; then another one starts.
-async fn sleep_until(clock: &dyn Clock, wake: Timestamp) {
+/// Completes once the uptime is `wake` or more, whatever the user does to the
+/// clock until then. A sleep counts its duration from its first poll, so one
+/// that starts while the clock moves on (a manual clock in tests moves at any
+/// moment, from another thread) would end late; then another one starts.
+async fn sleep_until(clock: &dyn Clock, wake: Duration) {
     loop {
-        let before = clock.now();
+        let before = clock.uptime();
         if before >= wake {
             return;
         }
-        let mut sleep = pin!(clock.sleep(wake.saturating_duration_since(before)));
-        if futures::poll!(sleep.as_mut()).is_pending() && clock.now() == before {
+        let mut sleep = pin!(clock.sleep(wake.saturating_sub(before)));
+        if futures::poll!(sleep.as_mut()).is_pending() && clock.uptime() == before {
             sleep.await;
         }
     }
@@ -162,7 +163,7 @@ impl Attempt {
         peer: DeviceTarget,
         master_key: MasterKey,
         started: Timestamp,
-        deadline: Timestamp,
+        deadline: Duration,
         clock: Arc<dyn Clock>,
         signaling: Arc<dyn Signaling>,
         sessions: Weak<Mutex<Sessions>>,
@@ -283,7 +284,7 @@ impl Attempt {
     /// remember an offer of this side that expired unanswered. An offer
     /// this side accepted is always remembered, so it is accepted once.
     fn end(&self, expired: Option<Duration>) {
-        let now = self.clock.now();
+        let now = self.clock.uptime();
         let memory = match self.role {
             Role::Offerer => expired,
             Role::Answerer => Some(SESSION_MEMORY),

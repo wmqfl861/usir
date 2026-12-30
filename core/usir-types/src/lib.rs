@@ -72,7 +72,7 @@ pub mod verification;
 pub use futures::stream::BoxStream;
 
 pub use archive::Archive;
-pub use clock::Clock;
+pub use clock::{Clock, Moment, ServerTime};
 pub use community::{CommunityRef, JoinMode};
 pub use connectivity::{Connectivity, NetworkState};
 pub use conversation::ConversationBackend;

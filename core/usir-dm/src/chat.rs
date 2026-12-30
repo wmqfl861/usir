@@ -10,7 +10,7 @@ use usir_types::archive::{ConversationKind, ConversationRecord, MessageRecord};
 use usir_types::identity::{self, ChainEnd, ContactAction, DeclarationStatus, IdentityCheck, IdentityVerdict};
 use usir_types::matrix::{KeyRule, Member, Membership, TimelineGap};
 use usir_types::{
-    CommunityRef, ConversationId, DeviceId, DeviceKey, MasterKey, MessageId, Result, RoomId, Timestamp, UserId,
+    CommunityRef, ConversationId, DeviceId, DeviceKey, MasterKey, MessageId, Moment, Result, RoomId, Timestamp, UserId,
     UsirError,
 };
 
@@ -295,7 +295,7 @@ pub(crate) struct Watcher {
 /// of the keys.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Past {
-    /// When it came.
+    /// When it came, by the clock of the server.
     pub until: Timestamp,
     /// The last message that the user had seen by then, as a backup says that
     /// ended before it brought all up to that one.
@@ -316,13 +316,14 @@ impl Past {
         }
     }
 
-    /// Whether the server can still have something of that time.
-    pub fn is_on_server(&self, now: Timestamp, config: &DeliveryConfig) -> bool {
-        now <= self.until.saturating_add(config.server_retention)
+    /// Whether the server can still have something of that time. As long as it
+    /// has not said what time it is, it can.
+    pub fn is_on_server(&self, now: Moment, config: &DeliveryConfig) -> bool {
+        let last = self.until.saturating_add(config.server_retention);
+        now.server.is_none_or(|now| now <= last)
     }
 
-    /// Whether a message is of that time that came to the server `at`, by the
-    /// server's clock.
+    /// Whether a message is of that time that came to the server `at`.
     pub fn covers(&self, at: Timestamp, config: &DeliveryConfig) -> bool {
         at <= self.until.saturating_add(config.max_clock_lead)
     }
@@ -380,7 +381,8 @@ pub(crate) struct Chat {
     /// The last word on the peer's identity ([`Chat::stands`]).
     #[serde(default)]
     pub standing: Standing,
-    /// Since when the user is asked about it ([`Standing::Ask`]).
+    /// Since when the user is asked about it ([`Standing::Ask`]), as the app
+    /// shows it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub asks_since: Option<Timestamp>,
     /// When the peer's identity was last checked.
@@ -711,9 +713,25 @@ impl Chat {
         is_new
     }
 
-    /// The peer's identity stands at `standing` now.
-    pub fn stands(&mut self, standing: Standing, now: Timestamp) {
-        self.asks_since = (standing == Standing::Ask).then_some(now);
+    /// Everything in here that says when something was, by the clock of this
+    /// phone.
+    pub fn times(&mut self) -> impl Iterator<Item = &mut Timestamp> {
+        let lost = self.room_lost.as_mut().and_then(|lost| lost.unanswered.as_mut());
+        let times = [
+            self.request.as_mut().map(|request| &mut request.at),
+            Some(&mut self.checked),
+            self.updating.as_mut(),
+            self.looked.as_mut(),
+            self.watch.as_mut().map(|watch| &mut watch.at),
+            lost,
+            Some(&mut self.last_activity),
+        ];
+        times.into_iter().flatten()
+    }
+
+    /// The peer's identity stands at `standing` since `at`.
+    pub fn stands(&mut self, standing: Standing, at: Timestamp) {
+        self.asks_since = (standing == Standing::Ask).then_some(at);
         self.standing = standing;
     }
 

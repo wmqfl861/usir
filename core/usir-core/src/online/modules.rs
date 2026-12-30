@@ -207,7 +207,7 @@ impl AtWork {
 
         let host = Arc::new(work.host.clone());
         let signaling = MatrixSignaling::new(matrix.clone(), clock.clone(), SignalingConfig::default());
-        let signaling: Arc<dyn Signaling> = Arc::new(signaling);
+        let signaling: Arc<dyn Signaling> = Arc::new(signaling.with_server_time(login.server_time()));
         let relay = OwnRelay::new(login.server.clone(), &*host, clock.clone(), rng.clone());
         let this_phone = DeviceTarget {
             user_id: user_id.clone(),
@@ -250,6 +250,7 @@ impl AtWork {
             uploads: Arc::new(media.clone()),
             downloads: Arc::new(media.clone()),
             clock: clock.clone(),
+            server_time: login.server_time(),
             rng: rng.clone(),
             connectivity: host.clone(),
             lifecycle: host,

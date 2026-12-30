@@ -5,7 +5,7 @@ use std::sync::atomic::AtomicUsize;
 
 use futures::FutureExt;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use usir_testkit::clock::ManualClock;
+use usir_testkit::clock::{ManualClock, PhoneClock};
 use usir_testkit::platform::SeededRng;
 use usir_types::error::codes as client_codes;
 use usir_types::transport::{LocalPublicKey, MAX_FRAME_LEN};
@@ -368,6 +368,14 @@ async fn dial_gives_up_after_its_time_limit() {
     let (_listening, invite) = listening_on_loopback(&clock).await;
     let mut old_phone = connector(&clock, 2, vec![lo()]);
     let attempts = holding_back(&mut old_phone, usize::MAX, io::ErrorKind::TimedOut);
+    // The user sets the clock back as soon as the first round begins.
+    let shown = PhoneClock::new(clock.clone());
+    old_phone.clock = Arc::new(shown.clone());
+    let connect = old_phone.connect.clone();
+    old_phone.connect = Arc::new(move |address| {
+        shown.set_ahead(-60);
+        connect(address)
+    });
     let started = clock.now();
     let result = driving(&clock, old_phone.dial(device("NEW"), &invite)).await;
     assert_eq!(error_of(result).code, codes::CONNECT_FAILED);

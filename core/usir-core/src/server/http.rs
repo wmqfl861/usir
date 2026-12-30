@@ -52,7 +52,7 @@ pub(super) const MAX_OWN_DATA_BYTES: usize = 16 * 1024 * 1024;
 #[derive(Clone)]
 pub(super) struct Http {
     client: Client,
-    clock: Arc<dyn Clock>,
+    pub(super) clock: Arc<dyn Clock>,
 }
 
 impl Http {
@@ -80,6 +80,7 @@ impl Http {
             builder = builder.header(CONTENT_TYPE, "application/json").body(body.to_string());
         }
         let mut response = builder.send().await.map_err(|e| no_answer(step, &e))?;
+        let (received, uptime) = (self.clock.now(), self.clock.uptime());
         let header = |name| response.headers().get(name)?.to_str().ok();
         let (date, location) = (header(DATE).and_then(http_date), header(LOCATION).map(str::to_owned));
         let mut body = Vec::new();
@@ -95,7 +96,8 @@ impl Http {
             step,
             status: response.status().as_u16(),
             date,
-            received: self.clock.now(),
+            received,
+            uptime,
             location,
             body,
         })
@@ -137,20 +139,47 @@ impl Request<'_> {
     }
 }
 
+/// The clock of a server, as an answer of it had it.
+#[derive(Clone, Copy)]
+pub(super) struct ServerClock {
+    /// What it showed.
+    date: Timestamp,
+    /// How long this phone had been running then.
+    uptime: Duration,
+}
+
+impl ServerClock {
+    /// What it shows now. That does not depend on what the user did to the
+    /// `clock` of this phone since.
+    pub(super) fn now(&self, clock: &dyn Clock) -> Timestamp {
+        self.date.saturating_add(clock.uptime().saturating_sub(self.uptime))
+    }
+}
+
 /// What a server answered.
 pub(super) struct Answer {
     step: &'static str,
     pub(super) status: u16,
     /// The time on the server, if it said so.
     pub(super) date: Option<Timestamp>,
-    /// The time here when the answer came.
+    /// The time here when the answer began to come, and how long this phone
+    /// had been running then.
     received: Timestamp,
+    uptime: Duration,
     /// Where to ask instead.
     pub(super) location: Option<String>,
     body: Vec<u8>,
 }
 
 impl Answer {
+    /// The clock of the server, if it said what time it is.
+    pub(super) fn server_clock(&self) -> Option<ServerClock> {
+        Some(ServerClock {
+            date: self.date?,
+            uptime: self.uptime,
+        })
+    }
+
     /// How long something counts that ends at `end`, by the server's clock.
     pub(super) fn time_until(&self, end: i64) -> Duration {
         let now = self.date.unwrap_or(self.received);

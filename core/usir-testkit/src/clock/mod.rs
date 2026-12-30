@@ -5,6 +5,7 @@
 use std::collections::BTreeMap;
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::task::{Context, Poll, Waker};
 use std::time::Duration;
@@ -111,6 +112,48 @@ impl Clock for ManualClock {
             key: None,
         }
         .await;
+    }
+}
+
+/// The clock of a phone, which its user can set wrong. The sleeps and the
+/// uptime go by the one behind it, which is right.
+///
+/// Clones are the clock of the same phone.
+#[derive(Clone)]
+pub struct PhoneClock {
+    right: Arc<dyn Clock>,
+    ahead: Arc<AtomicI64>,
+}
+
+impl PhoneClock {
+    /// One that shows the time of `right` until somebody sets it.
+    pub fn new(right: Arc<dyn Clock>) -> Self {
+        Self {
+            right,
+            ahead: Arc::default(),
+        }
+    }
+
+    /// The user sets it to so many minutes ahead of the right time, or behind
+    /// it when `minutes` is negative.
+    pub fn set_ahead(&self, minutes: i64) {
+        self.ahead.store(minutes * 60 * 1000, Ordering::SeqCst);
+    }
+}
+
+#[async_trait]
+impl Clock for PhoneClock {
+    fn now(&self) -> Timestamp {
+        let ahead = self.ahead.load(Ordering::SeqCst);
+        Timestamp::from_millis(self.right.now().as_millis().saturating_add(ahead))
+    }
+
+    fn uptime(&self) -> Duration {
+        self.right.uptime()
+    }
+
+    async fn sleep(&self, duration: Duration) {
+        self.right.sleep(duration).await;
     }
 }
 

@@ -183,6 +183,105 @@ fn the_list_takes_no_engine() {
     assert_eq!(shown, Some(Some(blocks)));
 }
 
+/// What happened while the clock of the phone was ahead does not stay on top,
+/// neither while it still is nor once it is right again.
+#[test]
+fn a_wrong_clock_does_not_upset_the_list() {
+    let (mut world, alice, bob, with_bob) = talking();
+    let carol = world.phone("carol");
+    let with_carol = world.chat(&alice, &carol);
+    for step in 0..10 {
+        world.set_clock(&alice, 60);
+        world.pass(SECOND);
+        let other = world.phone(&format!("other{step}"));
+        let chat = match step / 2 {
+            0 => {
+                world.send(&alice, &with_bob, "Hi!").unwrap();
+                with_bob.clone()
+            }
+            1 => {
+                world.send(&bob, &with_bob, "Hi!").unwrap();
+                world.sync(&alice);
+                with_bob.clone()
+            }
+            2 => world.chat(&alice, &other),
+            3 => world.request(&alice, &other),
+            _ => world.request(&other, &alice),
+        };
+        assert_eq!(order(&alice)[0], chat, "{step}");
+        world.set_clock(&alice, 60 * (step % 2));
+        world.pass(SECOND);
+        world.send(&carol, &with_carol, "Hello").unwrap();
+        world.sync(&alice);
+        assert_eq!(order(&alice)[0], with_carol, "{step}");
+    }
+}
+
+/// The chats of the last hour stay in their order when the user sets the clock
+/// back by an hour, and what comes then is on top.
+#[test]
+fn the_list_stays_in_order_when_the_clock_is_set_back() {
+    for closed in [false, true] {
+        for bob_first in [false, true] {
+            let (mut world, mut alice, bob, with_bob) = talking();
+            let [carol, dave] = ["carol", "dave"].map(|name| world.phone(name));
+            let with_dave = world.chat(&alice, &dave);
+            world.pass(MINUTE * 90);
+            let with_carol = world.chat(&alice, &carol);
+            let mut writes = [(&bob, &with_bob), (&carol, &with_carol)];
+            if bob_first {
+                writes.reverse();
+            }
+            for (from, chat) in writes {
+                world.pass(SECOND);
+                world.send(from, chat, "Hello").unwrap();
+                world.sync(&alice);
+            }
+            let [(older, second), (_, first)] = writes;
+            let in_order = [first, second, &with_dave].map(Clone::clone);
+            assert_eq!(order(&alice), in_order);
+            if closed {
+                world.close(&mut alice);
+            }
+            world.set_clock(&alice, -60);
+            if closed {
+                world.open(&mut alice);
+            }
+            world.sync(&alice);
+            assert_eq!(order(&alice), in_order, "{closed} {bob_first}");
+            world.pass(SECOND);
+            world.send(older, second, "Hello again").unwrap();
+            world.sync(&alice);
+            let in_order = [second, first, &with_dave].map(Clone::clone);
+            assert_eq!(order(&alice), in_order, "{closed} {bob_first}");
+        }
+    }
+}
+
+/// A new phone reads what the two wrote before it was there. Its clock is
+/// behind, and what the user writes then is on top all the same.
+#[test]
+fn what_a_new_phone_reads_back_does_not_stay_on_top() {
+    let (mut world, alice, bob, with_bob) = talking();
+    let carol = world.phone("carol");
+    let with_carol = world.chat(&alice, &carol);
+    world.back_up_keys(&alice);
+    world.pass(MINUTE);
+    world.send(&bob, &with_bob, "Hi!").unwrap();
+    world.sync(&alice);
+    // Otherwise it sends that again as soon as the new phone asks.
+    world.set_online(&bob, false);
+    world.set_new_clocks(-60);
+    let alice = world.blank_phone(alice, &[&carol]);
+    world.sync(&alice);
+    world.restore_keys(&alice);
+    assert_eq!(world.messages(&alice, &with_bob).len(), 1);
+    assert_eq!(order(&alice), [with_bob.clone(), with_carol.clone()]);
+    world.pass(SECOND);
+    world.send(&alice, &with_carol, "Hello").unwrap();
+    assert_eq!(order(&alice), [with_carol, with_bob]);
+}
+
 /// The archive has the channels of the communities as well.
 #[test]
 fn a_channel_is_not_in_the_list() {

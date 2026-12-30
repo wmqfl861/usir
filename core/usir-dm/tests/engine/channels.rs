@@ -17,6 +17,7 @@ use usir_types::signaling::{SignalBody, SignalingConfig};
 use usir_types::transport::{ConnectRequest, Connector};
 use usir_types::{ConnectionKind, ConversationId, Transport, UsirError};
 
+use crate::clock::FAR;
 use crate::network::{Call, Fault};
 use crate::world::{
     NOTICED, Phone, World, raw_answer, raw_offer, room_of, said, status_of, talking, through_server, waiting,
@@ -77,7 +78,7 @@ pub fn over(path: Path, state: OutgoingState) -> OutgoingStatus {
 }
 
 /// When `phone` sends offers while `time` passes, in seconds from now.
-fn offers_in(world: &mut World, phone: &Phone, time: Duration) -> Vec<u64> {
+pub fn offers_in(world: &mut World, phone: &Phone, time: Duration) -> Vec<u64> {
     let mut offers = Vec::new();
     for second in 0..=time.as_secs() {
         if signals(phone).iter().any(|kind| kind == "offer") {
@@ -382,17 +383,21 @@ fn of_two_offers_that_cross_one_counts() {
 
 #[test]
 fn the_offer_that_crossed_counts_when_the_other_one_comes_to_nothing() {
-    let (mut world, alice, mut bob, chat) = apps_open();
-    let _alices = world.show(&alice, &chat);
-    // Bob's app ends with Alice's offer in its hands.
-    world.lose_sync(&mut bob);
-    world.pass(SECOND * 5);
-    let _bobs = world.show(&bob, &chat);
-    world.sync_all(&[&alice, &bob]);
-    assert!(!is_connected(&world, &alice));
-    world.pass(SECOND * 6);
-    world.sync_all(&[&alice, &bob]);
-    assert!(is_connected(&world, &alice));
+    // Also when she sets the clock meanwhile.
+    for minutes in [0, FAR, -FAR] {
+        let (mut world, alice, mut bob, chat) = apps_open();
+        let _alices = world.show(&alice, &chat);
+        // Bob's app ends with Alice's offer in its hands.
+        world.lose_sync(&mut bob);
+        world.pass(SECOND * 5);
+        let _bobs = world.show(&bob, &chat);
+        world.sync_all(&[&alice, &bob]);
+        assert!(!is_connected(&world, &alice));
+        world.set_clock(&alice, minutes);
+        world.pass(SECOND * 6);
+        world.sync_all(&[&alice, &bob]);
+        assert!(is_connected(&world, &alice), "{minutes}");
+    }
 }
 
 #[test]
@@ -1021,6 +1026,36 @@ fn a_blocked_peer_gets_no_answer() {
     let _shown = world.show(&alice, &chat);
     world.sync_all(&[&alice, &bob]);
     assert!(is_connected(&world, &alice));
+}
+
+/// The phones go by the clocks of their servers then. Nothing waits for
+/// something that is hours away by the clock of one of them.
+#[test]
+fn phones_connect_directly_whatever_their_clocks_say() {
+    for ahead in [(60, 0), (0, 60), (-60, 0), (0, -60), (-60, 60)] {
+        let (mut world, alice, bob, chat) = talking();
+        for (phone, minutes) in [(&alice, ahead.0), (&bob, ahead.1)] {
+            world.set_clock(phone, minutes);
+            world.show_app(phone, true);
+            world.set_never_server(phone, &chat, Some(true)).unwrap();
+        }
+        world.sync_all(&[&alice, &bob]);
+        for (from, text) in [(&alice, "one"), (&bob, "two")] {
+            let sent = world.send(from, &chat, text).unwrap();
+            world.sync_all(&[&alice, &bob]);
+            let delivered = over(Path::Direct, OutgoingState::Delivered);
+            assert_eq!(world.outgoing(from, &chat, &sent), delivered, "{ahead:?}");
+        }
+        for phone in [&alice, &bob] {
+            let mut messages = world.messages(phone, &chat);
+            assert_eq!(
+                messages.split_off(messages.len() - 2),
+                said(&[("alice", "one"), ("bob", "two")])
+            );
+        }
+        world.pass(MINUTE);
+        assert!(is_connected(&world, &alice) && is_connected(&world, &bob), "{ahead:?}");
+    }
 }
 
 /// An answer that comes after the offer expired gets a goodbye, but not from

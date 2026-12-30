@@ -15,8 +15,8 @@ license = "AGPL-3.0-only"
 usir-p2p = { path = "../../../usir-p2p" }
 usir-types = { path = "../../../usir-types" }
 usir-testkit = { path = "../../../usir-testkit" }
+async-trait = { package = "usir-async-trait", path = "../../../usir-async-trait" }
 # The same versions as the core workspace, so that the build reuses core/target.
-async-trait = "0.1.92"
 futures = "0.3.34"
 log = "0.4.35"
 serde_json = "1.0.157"

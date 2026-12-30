@@ -256,12 +256,13 @@ impl Shared {
             device.subscriptions.retain(|buffer| buffer.strong_count() > 0);
             let local_now = shifted(now, device.clock_offset_ms);
             while device.pending.front().is_some_and(|(due, _)| *due <= now) {
-                let Some((_, incoming)) = device.pending.pop_front() else {
+                let Some((_, mut incoming)) = device.pending.pop_front() else {
                     break;
                 };
-                if !incoming.signal.is_fresh(local_now, &self.config) {
+                let Some(signal) = incoming.signal.arrived(local_now, &self.config) else {
                     continue;
-                }
+                };
+                incoming.signal = signal;
                 for buffer in device.subscriptions.iter().filter_map(Weak::upgrade) {
                     lock(&buffer).push_back(incoming.clone());
                 }

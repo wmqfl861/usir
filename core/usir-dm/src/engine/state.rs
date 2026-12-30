@@ -23,6 +23,7 @@ use usir_types::{
 };
 
 use super::channels::{Connection, Happened};
+use super::clock::Reading;
 use super::fetching::Look;
 use super::files::{FileState, Key, Turn, Want};
 use super::found::{FoundRoom, RecordKey, ThisDevice};
@@ -260,6 +261,8 @@ pub(super) struct Core {
     pub moving: Moving,
     /// Where what gets the files says what became of them.
     pub news: mpsc::UnboundedSender<News>,
+    /// The clock as it was when the engine looked last.
+    pub reading: Reading,
     /// Which channel writes the files of a chat.
     pub turns: BTreeMap<ConversationId, Turn>,
     pub connections: BTreeMap<ConversationId, Connection>,
@@ -296,6 +299,7 @@ impl Core {
             on_screen: BTreeMap::new(),
             foreground: deps.lifecycle.current() == LifecycleState::Foreground,
             network: deps.connectivity.current(),
+            reading: Reading::of(&*deps.clock),
             deps,
             me: session.user_id,
             device: session.device_id,
@@ -349,10 +353,6 @@ impl Core {
         self.deps.clock.clone()
     }
 
-    pub fn now(&self) -> Timestamp {
-        self.deps.clock.now()
-    }
-
     // --- The archive -------------------------------------------------------
 
     /// Reads everything back and takes up what was under way.
@@ -381,6 +381,8 @@ impl Core {
         for known in self.read::<Known>().await? {
             self.known.insert(known.user.clone(), known);
         }
+        self.record_key = self.read::<RecordKey>().await?.pop();
+        self.cap_times();
         self.fit_together();
         for chat in self.chats.values() {
             if let Some(since) = chat.updating {
@@ -412,7 +414,6 @@ impl Core {
         for peer in self.peers() {
             self.recall(&peer).await;
         }
-        self.drop_old_later();
         for room in self.invites.keys().cloned().collect::<Vec<_>>() {
             self.look_for(&room).await;
             self.match_halves(&room).await;
@@ -518,6 +519,7 @@ impl Core {
     /// answers the calls: with the failure when it could not be saved.
     pub async fn settle(&mut self) {
         self.drop_old_requests();
+        self.drop_old_later();
         let saved = self.bring_up_to_date().await;
         match &saved {
             Ok(()) => {
@@ -584,9 +586,8 @@ impl Core {
         if !self.is_saved() || self.settings_due {
             return Some(self.now().saturating_add(SAVE_AGAIN));
         }
-        let expiries = self.lines.values().filter_map(Delivery::next_expiry);
         let others = [self.tasks.next_due(), self.requests_until(), self.next_channel_due()];
-        expiries.chain(others.into_iter().flatten()).min()
+        [self.next_expiry()].into_iter().chain(others).flatten().min()
     }
 
     /// The steps to begin now. Tasks wait until everything is saved: the
@@ -916,7 +917,7 @@ impl Core {
             }
             (Task::SendRecall(id), Finding::Recalled) => {
                 if let Some(attempt) = run.attempt {
-                    self.deliver(id, |line, now| line.recall_sent(attempt, now));
+                    self.deliver(id, |line, now| line.recall_sent(attempt, now.on_server()));
                 }
             }
             (Task::Redact(id), Finding::Redacted(copy)) => self.deliver(id, |line, _| line.redacted(&copy)),
@@ -977,7 +978,6 @@ impl Core {
                 if failed == Failed::GivenUp || error.kind == ErrorKind::NotFound {
                     self.forget_later(id, event);
                 }
-                self.drop_old_later();
             }
             (Task::FillGap(id, gap), failed) if failed == Failed::GivenUp || error.kind == ErrorKind::NotFound => {
                 self.tasks.cancel(&run.task);

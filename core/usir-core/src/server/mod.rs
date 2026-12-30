@@ -19,6 +19,7 @@ mod wire;
 #[cfg(test)]
 mod tests;
 
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use async_trait::async_trait;
@@ -42,17 +43,23 @@ use usir_types::{
 };
 use zeroize::Zeroizing;
 
-use self::http::{Answer, Http, MAX_ANSWER_BYTES, MAX_OWN_DATA_BYTES, Request};
+use self::http::{Answer, Http, MAX_ANSWER_BYTES, MAX_OWN_DATA_BYTES, Request, ServerClock};
 use self::wire::{Wire, communities, own_data, reports, standing};
 
 /// How often a server may say that its address is written down elsewhere.
 const MAX_REDIRECTS: usize = 3;
 
+/// The clocks of the servers, as their last answers had them, by the URLs of
+/// the servers.
+type ServerClocks = Arc<Mutex<BTreeMap<String, ServerClock>>>;
+
 /// Finds servers over HTTPS. One for the whole app: its connections are
-/// shared by every [`ServerApi`] that it makes.
+/// shared by every [`ServerApi`] that it makes, and so is what the servers say
+/// about the time.
 #[derive(Clone)]
 pub struct HttpServers {
     http: Http,
+    clocks: ServerClocks,
     /// `https`; tests look servers up without certificates.
     scheme: &'static str,
 }
@@ -62,6 +69,7 @@ impl HttpServers {
     pub fn new(clock: Arc<dyn Clock>) -> Result<Self> {
         Ok(Self {
             http: Http::new(clock)?,
+            clocks: ServerClocks::default(),
             scheme: "https",
         })
     }
@@ -71,7 +79,7 @@ impl HttpServers {
             http: self.http.clone(),
             address,
             access_token: access_token.map(|token| Zeroizing::new(token.to_owned())),
-            time: Mutex::new(None),
+            clocks: Arc::clone(&self.clocks),
         }
     }
 
@@ -160,7 +168,7 @@ struct HttpServer {
     http: Http,
     address: ServerAddress,
     access_token: Option<Zeroizing<String>>,
-    time: Mutex<Option<Timestamp>>,
+    clocks: ServerClocks,
 }
 
 impl HttpServer {
@@ -193,8 +201,9 @@ impl HttpServer {
     /// the server.
     async fn ask(&self, step: &'static str, request: Request<'_>) -> Result<Answer> {
         let answer = self.http.send(step, request).await?;
-        if answer.date.is_some() {
-            *self.time.lock().unwrap_or_else(PoisonError::into_inner) = answer.date;
+        if let Some(clock) = answer.server_clock() {
+            let mut clocks = self.clocks.lock().unwrap_or_else(PoisonError::into_inner);
+            clocks.insert(self.address.url.clone(), clock);
         }
         Ok(answer)
     }
@@ -294,7 +303,9 @@ impl ServerApi for HttpServer {
     }
 
     fn server_time(&self) -> Option<Timestamp> {
-        *self.time.lock().unwrap_or_else(PoisonError::into_inner)
+        let clocks = self.clocks.lock().unwrap_or_else(PoisonError::into_inner);
+        let clock = clocks.get(&self.address.url)?;
+        Some(clock.now(&*self.http.clock))
     }
 
     async fn server_info(&self) -> Result<ServerInfo> {
