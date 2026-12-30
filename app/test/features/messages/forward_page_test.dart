@@ -414,6 +414,24 @@ void main() {
     expect(keyStarting('forward.chat.'), findsNWidgets(5));
   });
 
+  testWidgets('Has room beside the keyboard of a phone on its side', (
+    tester,
+  ) async {
+    await begin(
+      tester,
+      _Places(
+        chats: [chatWith(id: 'ben', name: 'Ben Hiker', user: ben)],
+        communities: [_community()],
+      ),
+    );
+    await rooms.layOnItsSide(tester);
+    await typeInto(tester, field, 'ben');
+    await tester.drag(find.byType(CustomScrollView), const Offset(0, -90));
+    await talk.settle(tester);
+    await tapOn(tester, toBen);
+    expect(find.byType(ForwardToPage), findsOne);
+  });
+
   testWidgets('Offers the communities in which the user can write', (
     tester,
   ) async {
