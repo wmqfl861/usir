@@ -251,7 +251,7 @@ void main() {
       await open();
       expect(find.text('help@example.org'), findsNothing);
       server.error = null;
-      await tapOn(tester, key('forgottenGuard.retry'));
+      await tapOn(tester, key('contact.retry'));
       expect(find.text('help@example.org'), findsOneWidget);
       await goBack(tester);
 

@@ -177,11 +177,15 @@ class AccountLocalizationsEn extends AccountLocalizations {
 
   @override
   String get accountContactText =>
-      'The operator left this, and the app has not checked it. Keep your 12 words, keys, passphrases and codes to yourself: no operator needs them.';
+      'The operator left this, and the app has not checked it.';
+
+  @override
+  String get accountContactAsking =>
+      'Asking the server how to reach its operator';
 
   @override
   String get accountContactNone =>
-      'The operator has not left a contact. You can ask whoever gave you the invite code.';
+      'The operator has not left a contact. You can ask whoever told you about this server.';
 
   @override
   String get accountAnnouncements => 'Server announcements';

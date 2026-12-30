@@ -156,11 +156,16 @@ void main() {
   testWidgets('says how to reach the operator of the own server', (
     tester,
   ) async {
-    final core = _core(server: here);
-    core.phone.servers[here]!.update(contact: hereContact);
-    await pumpPage(tester, core, _page(_channel()));
-    await tester.scrollUntilVisible(find.text('help@usir.test'), 100);
-    expect(find.text('怎样找到 $here 的运营者'), findsOneWidget);
+    for (final words in [null, _words]) {
+      final core = _core(server: here);
+      core.phone.servers[here]!.update(contact: hereContact);
+      await pumpPage(tester, core, _page(_channel(message: words)));
+      await tester.scrollUntilVisible(find.text('help@usir.test'), 100);
+      expect(find.text('怎样找到 $here 的运营者'), findsOneWidget);
+      // What no operator needs stands there once, wherever that is.
+      final needs = find.textContaining('运营者用不着', skipOffstage: false);
+      expect(needs, findsOneWidget, reason: '$words');
+    }
 
     // That of the official one is on the website, and the phone asks no
     // other server.

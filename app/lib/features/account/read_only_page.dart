@@ -199,11 +199,10 @@ class _ReadOnlyPageState extends State<ReadOnlyPage> {
             ..._suspension(context, suspension),
             if (session.isSuspended) _appeal(context, suspension, server),
           ],
-          if (_isUpToOperator(session.reason) && !_isOfficial(server))
-            OwnOperatorContact(server: server),
+          if (_isUpToOperator(session.reason)) ?_contact(session, server),
           if (_login case final login?)
             ?_intruder(texts, session.reason, login),
-          if (canLogInAgain(session.reason)) ..._method(context, server),
+          if (canLogInAgain(session.reason)) ..._method(context, session),
         ],
       ),
     );
@@ -293,14 +292,24 @@ class _ReadOnlyPageState extends State<ReadOnlyPage> {
     ];
   }
 
-  /// Whether it is the operator who can say why, and change it. How to reach
-  /// the one of the official server is on the website.
+  /// Whether it is the operator who can say why, and change it.
   static bool _isUpToOperator(SessionReason? reason) => switch (reason) {
     SessionReason.accountSuspended ||
     SessionReason.accountStopped ||
     SessionReason.accountGone => true,
     _ => false,
   };
+
+  /// How to reach the operator of [server]. That of the official one is on
+  /// the website.
+  static Widget? _contact(SessionState session, String server) {
+    if (_isOfficial(server)) return null;
+    return OwnOperatorContact(
+      server: server,
+      // The page has done so above what the operator wrote.
+      saysNeeds: session.suspension?.message == null,
+    );
+  }
 
   /// What the user can do about that.
   static Widget _appeal(
@@ -333,8 +342,9 @@ class _ReadOnlyPageState extends State<ReadOnlyPage> {
       server == UsirConstants.officialServerName;
 
   /// How the account logs in, and what became of the last try.
-  List<Widget> _method(BuildContext context, String server) {
+  List<Widget> _method(BuildContext context, SessionState session) {
     final texts = AccountLocalizations.of(context);
+    final server = serverOfAccount(session.userId!);
     final login = _login;
     if (login == null) {
       return [
@@ -379,8 +389,8 @@ class _ReadOnlyPageState extends State<ReadOnlyPage> {
               : startAgainErrorText(context, error, method),
         ),
       if (_logIn.error?.code == UsirErrorCodes.authMethodDisabled &&
-          !_isOfficial(server))
-        OwnOperatorContact(server: server),
+          !_isUpToOperator(session.reason))
+        ?_contact(session, server),
       if (_humanCheck?.done case final done? when _logIn.running)
         ProgressLine(label: texts.accountHumanCheck, value: done),
     ];

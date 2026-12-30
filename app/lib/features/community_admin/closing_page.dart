@@ -69,8 +69,8 @@ class ClosingPage extends StatelessWidget {
             key: ValueKey(dissolvesAtMs),
             ask: _why,
             at: texts.adminClosingSince,
+            below: (told) => _appeal(context, community, dissolvesAtMs, told),
           ),
-          ..._appeal(context, community, dissolvesAtMs),
         ],
       );
     },
@@ -93,6 +93,7 @@ class ClosingPage extends StatelessWidget {
     BuildContext context,
     CommunityView community,
     int dissolvesAtMs,
+    ToldByOperator? told,
   ) {
     final texts = CommunityAdminLocalizations.of(context);
     final isOfficial = community.serverName == UsirConstants.officialServerName;
@@ -121,7 +122,11 @@ class ClosingPage extends StatelessWidget {
             ),
         ],
       ),
-      if (!isOfficial) OwnOperatorContact(server: community.serverName),
+      if (!isOfficial)
+        OwnOperatorContact(
+          server: community.serverName,
+          saysNeeds: told?.message == null,
+        ),
     ];
   }
 }

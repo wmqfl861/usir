@@ -937,7 +937,8 @@ def test_the_operators_contact(server: Server) -> None:
     support, for_clients = (f"/.well-known/matrix/{name}" for name in ("support", "client"))
     status, _, body = server.request("GET", support)
     assert (status, body["errcode"]) == (404, "M_NOT_FOUND")
-    contact = {"email": "ops@example.org", "page": "https://example.org/contact"}
+    # Not at example.org, which the accounts in here are at: none of theirs may be in the database.
+    contact = {"email": "ops@hs1.usir.test", "page": "https://hs1.usir.test/contact"}
     status, _, body = server.request(
         "PUT", "/_usir/admin/v1/contact", {"v": 1, **contact}, headers=admin_cookie(server)
     )
@@ -946,8 +947,8 @@ def test_the_operators_contact(server: Server) -> None:
     status, headers, body = server.request("GET", support)
     assert status == 200 and headers["Access-Control-Allow-Origin"] == "*"
     assert body == {
-        "contacts": [{"email_address": "ops@example.org", "role": "m.role.admin"}],
-        "support_page": "https://example.org/contact",
+        "contacts": [{"email_address": "ops@hs1.usir.test", "role": "m.role.admin"}],
+        "support_page": "https://hs1.usir.test/contact",
     }
     status, _, body = server.request("GET", for_clients)
     assert (status, body) == (200, {"m.homeserver": {"base_url": server.base + "/"}})

@@ -81,8 +81,8 @@ class DeletionPage extends StatelessWidget {
             ask: _why,
             at: texts.communitiesDeletionAt,
             unknown: texts.communitiesDeletionUnknown(server),
+            below: (told) => _appeal(context, server, told),
           ),
-          ..._appeal(context, server),
         ],
       );
     },
@@ -98,7 +98,11 @@ class DeletionPage extends StatelessWidget {
         null => null,
       };
 
-  static List<Widget> _appeal(BuildContext context, String server) {
+  static List<Widget> _appeal(
+    BuildContext context,
+    String server,
+    ToldByOperator? told,
+  ) {
     final texts = CommunitiesLocalizations.of(context);
     final isOfficial = server == UsirConstants.officialServerName;
     return [
@@ -119,7 +123,8 @@ class DeletionPage extends StatelessWidget {
             ),
         ],
       ),
-      if (!isOfficial) OwnOperatorContact(server: server),
+      if (!isOfficial)
+        OwnOperatorContact(server: server, saysNeeds: told?.message == null),
     ];
   }
 }

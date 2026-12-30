@@ -138,10 +138,12 @@ const _words = '名字和头像用的是市登山协会的，加入的人都以�
 TestCommunities _takenOff({
   ReportReason? reason,
   String? message,
+  String server = elsewhere,
   String directory = 'directory.example.org',
   DirectoryListing listing = _listed,
 }) => _answered(
   _removed,
+  server: server,
   listing: listing,
   since: const Duration(days: 1),
   directory: directory,
@@ -603,6 +605,20 @@ void main() {
           find.byType(OperatorContactSection),
           findsNothing,
           reason: '$reason for the official server',
+        );
+      }
+
+      // What no operator needs stands there once, wherever that is.
+      for (final words in [null, _words]) {
+        final communities = _takenOff(server: here, message: words);
+        final core = _core(communities);
+        core.phone.servers[here]!.update(contact: hereContact);
+        await pumpPage(tester, core, _page(communities));
+        expect(find.text('help@usir.test'), findsOneWidget);
+        expect(
+          find.textContaining('运营者用不着你的 12 个词'),
+          findsOneWidget,
+          reason: '$words',
         );
       }
     });

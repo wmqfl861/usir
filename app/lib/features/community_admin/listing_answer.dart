@@ -225,7 +225,10 @@ class _ListingAnswerState extends State<ListingAnswer>
           ?_notice(context),
           ?_whyRemoved(),
           if (own?.serverName == widget.serverName && _isUpToOperator)
-            OperatorContactSection(server: own!),
+            OperatorContactSection(
+              server: own!,
+              saysNeeds: _status?.removal?.message == null,
+            ),
           if (!_isInVain) widget.child,
         ],
       ),

@@ -207,11 +207,15 @@
   "@accountContactPage": {
     "description": "Row with the web address that the operator of a server left. A tap copies it"
   },
-  "accountContactText": "是运营者自己留的，App 没有核实过。12 个词、密钥、口令和验证码不要告诉他们，运营者用不着。",
+  "accountContactText": "是运营者自己留的，App 没有核实过。",
   "@accountContactText": {
-    "description": "Below the email address and the web page that the operator of a server left. Somebody else may have got into the operator's account and written them"
+    "description": "Below the email address and the web page that the operator of a server left. Somebody else may have got into the operator's account and written them, so commonOperatorNeeds follows on a line of its own, or stands further up on the page"
   },
-  "accountContactNone": "运营者没有留下联系方式。可以问给你邀请码的人。",
+  "accountContactAsking": "正在问服务器怎样找到运营者",
+  "@accountContactAsking": {
+    "description": "Next to a progress line, where the email address and the web page of the operator will be"
+  },
+  "accountContactNone": "运营者没有留下联系方式。可以问介绍你来这台服务器的人。",
   "@accountContactNone": {
     "description": "Below accountContactTitle when the operator of a server has left neither an email address nor a web page"
   },
