@@ -229,10 +229,11 @@ impl Core {
         }
         // Nobody could tell before whether an event shows the files of these.
         for file in self.deps.archive.noted_files(RECORD_MODULE).await? {
-            if let FileOwner::Message { conversation, id, .. } = file.owner
-                && !not_given.contains(&(conversation.clone(), id.clone()))
-            {
-                self.unsaved.insert(Kept::Given(conversation, id));
+            if let FileOwner::Message { conversation, id, .. } = file.owner {
+                let key = (conversation, id);
+                if !not_given.contains(&key) && !self.is_to_come(&key) {
+                    self.unsaved.insert(Kept::Given(key.0, key.1));
+                }
             }
         }
         Ok(())
@@ -447,6 +448,21 @@ impl Core {
         orders
     }
 
+    /// Whether the own file of a message is to come.
+    fn is_to_come(&self, key: &Key) -> bool {
+        self.wants.get(key).is_some_and(|want| want.own_file().is_some())
+    }
+
+    /// Has the user's clearing leave what is here of a message whose own file
+    /// is to come, or no longer.
+    pub async fn note_coming(&self, key: &Key) -> Result<Vec<Mutation>> {
+        if self.lines.get(&key.0).is_some_and(|line| line.has_files(&key.1)) {
+            // It leaves them until the peer has them.
+            return Ok(Vec::new());
+        }
+        self.note_all(key, self.is_to_come(key)).await
+    }
+
     /// Whether files of a message are to come.
     pub fn has_want(&self, key: &Key) -> bool {
         self.wants.get(key).is_some_and(Want::is_open)
@@ -613,10 +629,10 @@ impl Core {
         self.lines.iter().flat_map(of_line).collect()
     }
 
-    /// Has the user clear the files of a message again.
-    pub async fn unnote(&self, id: &ConversationId, message: &MessageId) -> Result<Vec<Mutation>> {
-        let files = self.files_in(&(id.clone(), message.clone())).await?;
-        Ok(files.iter().map(|file| note(&file.id, None)).collect())
+    /// Has the user's clearing leave the files of a message, or take them.
+    pub async fn note_all(&self, key: &Key, stay: bool) -> Result<Vec<Mutation>> {
+        let files = self.files_in(key).await?;
+        Ok(files.iter().map(|file| note(&file.id, stay.then_some(true))).collect())
     }
 
     /// The peer asks for a file.
@@ -722,8 +738,9 @@ fn own_file(files: &[SaidFile]) -> Option<SaidFile> {
     files.iter().find(|file| file.role != FileRole::Small).copied()
 }
 
-/// Notes on a file whether the peer still has to get it.
-fn note(id: &FileId, waits: Option<bool>) -> Mutation {
+/// Notes on a file whether the peer still has to get it, or this phone the rest
+/// of it.
+pub(super) fn note(id: &FileId, waits: Option<bool>) -> Mutation {
     Mutation::SetFileNote {
         id: id.clone(),
         module: RECORD_MODULE.to_owned(),

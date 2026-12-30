@@ -1,7 +1,7 @@
 # WP5 私聊引擎与直连
 
-- 阶段：第三阶段，做完了四种传送设置、逐条询问和对某个人的“隐藏 IP”，向自己的服务器要中继，撤回，来源社群，叫对方上线，从备份文件和旧手机导入私聊（先登录、后导入的，中间漏掉的也补上），只从服务器恢复时按对方记录登记对方，最近几天的消息也看得到；第 18 条的两组对抗测试都在两台真实服务器上通过。C1 的私聊列表和会话页都接上了真的引擎，免打扰由 WP9 接上（#1215），第二阶段的都做完了。App 里能发图片、语音和文件了，直连、经中继、经服务器都走得通，断了接着传；第 12 条还差在两台真实服务器上量 1 GB。第一阶段还差验证 2 的真实网络数据
-- 更新时间：2026-12-28
+- 阶段：第三阶段，做完了四种传送设置、逐条询问和对某个人的“隐藏 IP”，向自己的服务器要中继，撤回，来源社群，叫对方上线，从备份文件和旧手机导入私聊（先登录、后导入的，中间漏掉的也补上），只从服务器恢复时按对方记录登记对方，最近几天的消息也看得到；第 18 条的两组对抗测试都在两台真实服务器上通过。C1 的私聊列表和会话页都接上了真的引擎，免打扰由 WP9 接上（#1215），第二阶段的都做完了。App 里能发图片、语音和文件了，直连、经中继、经服务器都走得通，断了接着传；第 12 条在两台真实服务器上用 1 GB 的文件量过，达到了。第一阶段还差验证 2 的真实网络数据
+- 更新时间：2026-12-30
 
 ## 做到哪一步
 
@@ -306,10 +306,10 @@
 - 消息和它的文件都到了，对方才给回执，所以“已送达”说的是两样都到了，在那之前显示“正在发送”。
 - 小图总是自己来，别的不超过 20 MiB 的自己来，更大的等用户点（`Engine::download`），用户也可以不要（`cancel_download`）。用户没有在看的私聊里，自己来的合起来最多 200 MiB，这一条是 WP8 提的。`Engine::files` 说还没有来的各走到哪一步：正在来，等对方的手机，没有取到和为什么，对方也没有了。
 - 经中继的，不能超过双方中继的上限里小的一个（`Hello.relay_file_limit`）。用户发送时只能经中继而放不下的，当场答 `USIR_CHAT_FILE_TOO_LARGE`，带着上限；已经在等的那几条显示同样的原因，直连通了自己走。
-- 要发的文件在对方收到之前记着，用户清理时不动（C2 `SetFileNote`）；从备份来的消息，引擎启动时补记。对方收到了、不要了，或者私聊结束了，就去掉。
+- 要发的文件在对方收到之前记着，用户清理时不动（C2 `SetFileNote`）；从备份来的消息，引擎启动时补记。对方收到了、不要了，或者私聊结束了，就去掉。正在收的也记着，清理时留着已经写下的一段，通道断了、App 重开以后也一样；用户停下了的不记，照样清掉（`core/usir-dm/tests/engine/files.rs::a_file_that_is_to_come_stays_when_the_user_clears_the_others`、`the_user_clears_what_is_here_of_a_file_that_they_stopped`）。
 - 只给这段私聊里自己发的、没有撤回的消息的文件，问别的一律答“没有了”。撤回、拉黑、私聊结束，正在传的马上停。
 
-证据：两台真实服务器上的两部手机，直连和经中继各传一个 16 MiB 的文件，传到一半对方关掉 App，再打开以后接着传完，内容一样，服务器上没有多出事件（`core/usir-dm/tests/devserver/apps.rs`）；`core/usir-dm/tests/engine/files.rs`（49 个场景），`core/usir-dm/src/delivery/tests/files.rs`；送达层的性质测试里，消息有的带着文件（[验证 10](../verification/10-delivery-ack.md)）；整个引擎另有一组带文件的随机测试 `core/usir-dm/tests/engine/random/files.rs`，跑过 2800 次。逐条拿掉过这一部分的 118 条规则，看测试发不发现：49 条起先没有，其中十几条是多余的，去掉了，其余补了测试。最后一条在下一部分里补上了。
+证据：两台真实服务器上的两部手机，直连和经中继各传一个 16 MiB 的文件，传到一半对方关掉 App，再打开以后接着传完，内容一样，服务器上没有多出事件（`core/usir-dm/tests/devserver/apps.rs`）；`core/usir-dm/tests/engine/files.rs`（50 个场景），`core/usir-dm/src/delivery/tests/files.rs`；送达层的性质测试里，消息有的带着文件（[验证 10](../verification/10-delivery-ack.md)）；整个引擎另有一组带文件的随机测试 `core/usir-dm/tests/engine/random/files.rs`，跑过 2800 次。逐条拿掉过这一部分的 118 条规则，看测试发不发现：49 条起先没有，其中十几条是多余的，去掉了，其余补了测试。最后一条在下一部分里补上了。
 
 第三阶段的第十二部分：文件经服务器走（`engine/uploads.rs`；规则写在 `docs/protocol/wp5-delivery.md` 第 16 节）。上传本身是 WP8 的 `usir-media` 做的，私聊只通过 C2 的 `Uploads` 用它。接进 App 也在第十三部分：
 
@@ -329,7 +329,12 @@
 - 清理掉的文件，对方发来的再向对方的手机要，或者从服务器取；自己发的只能从服务器取，对方还没有收到的清理不掉。
 - 发不出去的（空文件、拉黑了对方、太大），App 那一份还在，存档里什么也不留。
 
-证据：从 C1 的接口走的 9 个场景 `core/usir-ffi/src/conversation/chat/tests/files.rs`（两部手机，中间是本机回环上真的 WebRTC 通道），图片从频道转发到私聊、再转发回频道 `core/usir-ffi/src/conversation/channel/tests/flows/files.rs::what_somebody_has_got_goes_on_in_private`；引擎 `core/usir-dm/tests/engine/downloads.rs`（42 个场景）、`transfers.rs`（14 个）；`core/usir-media/tests/files/downloads.rs`；App 的 `app/test/features/conversation/`。整个引擎带文件的随机测试也算上了用户下载、取消、清理，改完以后跑过一千三百多次，找到一处真的错。逐条拿掉过这一部分的 157 条规则（引擎 109 条，C1 那一层 48 条），看测试发不发现：起先有三十来条没有，其中几条是多余的，去掉了，其余补了测试；现在还有四条拿掉也看不出来，都只是少用内存、少读一次存档，或者先看哪一个都一样。补的时候又找到三处小错，都改好了：没有小图的图片，对方说过没有了、后来又有了，列表再要时要不回来；对方乱报消息的编号，手机就一直记着；传送停下的一瞬间，进度跳回零。
+证据：从 C1 的接口走的 9 个场景 `core/usir-ffi/src/conversation/chat/tests/files.rs`（两部手机，中间是本机回环上真的 WebRTC 通道），图片从频道转发到私聊、再转发回频道 `core/usir-ffi/src/conversation/channel/tests/flows/files.rs::what_somebody_has_got_goes_on_in_private`；引擎 `core/usir-dm/tests/engine/downloads.rs`（43 个场景）、`transfers.rs`（14 个）；`core/usir-media/tests/files/downloads.rs`；App 的 `app/test/features/conversation/`。整个引擎带文件的随机测试也算上了用户下载、取消、清理，改完以后跑过一千三百多次，找到一处真的错。逐条拿掉过这一部分的 157 条规则（引擎 109 条，C1 那一层 48 条），看测试发不发现：起先有三十来条没有，其中几条是多余的，去掉了，其余补了测试；现在还有四条拿掉也看不出来，都只是少用内存、少读一次存档，或者先看哪一个都一样。补的时候又找到三处小错，都改好了：没有小图的图片，对方说过没有了、后来又有了，列表再要时要不回来；对方乱报消息的编号，手机就一直记着；传送停下的一瞬间，进度跳回零。
+
+第三阶段的第十四部分：第 12 条的实测。场景是 `core/usir-core/tests/devserver/large_files.rs::a_large_file_breaks_off_three_times`：两台真实服务器、两个完整的 App、磁盘上的存档，中间是真的 WebRTC 通道。对方点了下载以后断开三次：收的一方断网，发的一方 App 关掉重开，收的一方 App 关掉重开。每次都从断的地方接着来，已经写下的最多重来一片（64 KiB）；最后把文件存到别处，算出来的 SHA-256 和原来的一样；消息标的是直连，发的一方在服务器上的文件占用是 0。
+
+- 流水线里每次用 32 MiB 的文件跑。这么大的服务器收得下，断网的时候会改走服务器，所以这段私聊选了“绝不经服务器”，和 1 GB 的一样只有直连可走。1 GB 的在本机跑（4 核，两部手机在同一个进程里，自己的代码开优化）：`USIR_DEV_LARGE_FILE_MIB=1024 CARGO_PROFILE_TEST_OPT_LEVEL=2 cargo test --features usir-matrix/devserver -p usir-core --test devserver large_files -- --nocapture`。
+- 2026-12-30 跑了三遍，哈希都一致。对方点了以后 39 到 44 秒全部到了，三次断开也算在内；网恢复以后，或者 App 打开以后，1 到 3 秒接着传。两个 App 合起来，传之前占 80 MB 内存，传的时候最多 100 MB：文件不整个读进内存。走的是本机回环，真实网络上的快慢由验证 2 量。
 
 验证 16（点对点版 Matrix 的进展）有了结论：通过（已经查明）。报告是 `docs/verification/16-p2p-matrix.md`：
 
@@ -390,12 +395,11 @@ C1 的 `Conversation`（`core/usir-ffi/src/api/conversation.rs`）接上了真�
 
 ## 下一步
 
-1. 第 12 条的实测：两台真实的服务器，直连传 1 GB，中途断开三次，核对哈希，量内存。正在从通道上收的文件也记一笔（C2 `SetFileNote`），用户清理时留着已经收下的那一半（WP8 评审 #1414 时提的）。
-2. 引擎由 WP3 组装（ADR 0029，#887）：连接器的地址来源是 `OwnRelay`，同步循环每次同步之后调 `Engine::synced`，等它完成再丢掉这一批。换手机等接管的时候，引擎先建好、不运行，接管完成并导入之后再运行。等的时候 App 被系统结束也不丢什么：一次同步带来的，要等各模块都存好才算收下（WP3 的 #933），没有存好的下次打开时再给一次。所以同一样东西可能给两次，引擎认得出来。
+1. 引擎由 WP3 组装（ADR 0029，#887）：连接器的地址来源是 `OwnRelay`，同步循环每次同步之后调 `Engine::synced`，等它完成再丢掉这一批。换手机等接管的时候，引擎先建好、不运行，接管完成并导入之后再运行。等的时候 App 被系统结束也不丢什么：一次同步带来的，要等各模块都存好才算收下（WP3 的 #933），没有存好的下次打开时再给一次。所以同一样东西可能给两次，引擎认得出来。
 
    引擎还缺的几处，在第三阶段做：服务器上的忽略名单（等 C2 的接口；Synapse 对名单里的人发来的频道邀请也会丢掉，写之前先和 WP6 定）。牵线消息经 Matrix 的耗时接进 App 以后测，写进验证 2。
-3. 第三阶段的其余部分：服务器上的忽略名单、服务器从备份恢复以后自己重新进私聊（#969）。
-4. 验证 2：测量 App 的数据回来以后，对照两个门槛写出第一批的结论。
+2. 第三阶段的其余部分：服务器从备份恢复以后自己重新进私聊（#969）、服务器上的忽略名单。
+3. 验证 2：测量 App 的数据回来以后，对照两个门槛写出第一批的结论。
 
 ## 已经达到的验收标准
 
@@ -407,7 +411,7 @@ C1 的 `Conversation`（`core/usir-ffi/src/api/conversation.rs`）接上了真�
 
 第 15 条在核心库这一层做到了：经过服务器的消息撤回后，服务器上的事件被删除，不论有几份；直连的消息在对方不在线时撤回，他上线后显示为已撤回（`core/usir-dm/tests/engine/recalls.rs::what_went_through_the_server_is_gone_there_and_on_both_phones`、`a_direct_message_is_taken_back_while_the_peer_is_away`），在两台真实服务器上也过了一遍（`core/usir-dm/tests/devserver/apps.rs`）。从 C1 的接口撤回，双方的会话页都显示已撤回，引用里也不再有原文（`core/usir-ffi/src/conversation/chat/tests.rs::what_the_two_say_shows_on_both_phones`）。
 
-第 12 条的后两句做到了。App 选好文件以后就问得到上限，超过的不发，写明原因（`app/test/features/conversation/attachments_test.dart`）。引擎自己也守着：经服务器的文件超过上限时服务器不收，消息写明在等直连（`core/usir-ffi/src/conversation/chat/tests/files.rs::a_file_that_is_too_large_for_the_server_waits`）；眼下只能经中继、文件又比中继和服务器收的都大的，发送之前就拒绝，写明上限（`core/usir-dm/tests/engine/uploads.rs::a_file_too_large_for_the_server_waits_for_the_other_phone`、`what_is_too_large_for_the_relays_goes_through_the_server`，`files.rs::relays_take_files_up_to_the_smaller_limit`）。第一句的 1 GB 接着实测。
+第 12 条达到了。直连传 1 GB，中途断开三次以后续传成功，哈希一致，见第三阶段的第十四部分。App 选好文件以后就问得到上限，超过的不发，写明原因（`app/test/features/conversation/attachments_test.dart`）。引擎自己也守着：经服务器的文件超过上限时服务器不收，消息写明在等直连（`core/usir-ffi/src/conversation/chat/tests/files.rs::a_file_that_is_too_large_for_the_server_waits`）；眼下只能经中继、文件又比中继和服务器收的都大的，发送之前就拒绝，写明上限（`core/usir-dm/tests/engine/uploads.rs::a_file_too_large_for_the_server_waits_for_the_other_phone`、`what_is_too_large_for_the_relays_goes_through_the_server`，`files.rs::relays_take_files_up_to_the_smaller_limit`）。
 
 第 17 条：协议文档公开，握手和帧的定义与实现通过同一批测试向量；随机数、账号 ID、设备 ID 和证书指纹任何一项对不上，握手都失败。真实的 WebRTC 通道上也过了一次：前言绑定的是 DTLS 连接里真实的证书指纹，双方完成握手；随机数在路上被改时双方握手失败；证书指纹被改时 DTLS 拒绝对方的证书，通道建不起来。这一条达到。
 

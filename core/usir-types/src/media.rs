@@ -237,10 +237,11 @@ pub trait Downloads: Send + Sync {
     /// # Errors
     ///
     /// - `NotFound` when it does not come from there, however often anybody
-    ///   asks: the message does not say where it is, no server has it any more,
-    ///   or what is there is not what the message says;
+    ///   asks: there is no such message, it does not say where the file is, no
+    ///   server has that any more, or what is there is not what the message
+    ///   says;
     /// - `Cancelled` when it need not come any more: after [`Self::cancel`],
-    ///   and when the message went;
+    ///   and when the message went meanwhile;
     /// - what kept it from coming otherwise. It can help to ask again later.
     async fn download(&self, conversation: &ConversationId, message: &MessageId) -> Result<()>;
 
