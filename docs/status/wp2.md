@@ -1,11 +1,19 @@
 # WP2 社群服务
 
 - 阶段：第四阶段（第一阶段已经做完，G1 还没到，先做第二到第四阶段里不依赖未定接口的部分）
-- 更新时间：2026-12-28
+- 更新时间：2026-12-30
 
 ## 做到哪一步
 
 第一阶段的三项验证都有了结论，都是通过：[验证报告 04（社群级操作的一致性）](../verification/04-community-consistency.md)、[验证报告 06（保留期、文件到期和额度）](../verification/06-retention-and-quota.md)、[验证报告 07（转让群主和解散社群）](../verification/07-transfer-and-dissolve.md)。
+
+第三十七批（第四阶段）：用随机的操作把自己查一遍，找到三处错，都改好了。
+
+- 做法：七个人在一台真的 Synapse 上随便加入、退出、拉黑、禁言、任免、转让、改频道，中途重启服务器；每次停下来，就核对空间、频道和手机上看到的是不是都照最后的决定。程序还在改，改好再放进仓库。
+- 频道删掉以后，`status.pending_invites` 里还写着有人在等它，要到下一次全面检查才去掉，最多 30 分钟。现在同一轮就去掉。
+- 改了名字或者头像、马上就退出的人，会被放回来。Synapse 在后台把新名字一个房间接一个房间地写，写法是再加入一次，没有看人还在不在。现在轮到时先看（`usir_synapse/community/new_names.py`）。
+- 群主一秒里连着撤掉一位管理员、禁言他、再任命另一位，禁言没有生效；新任命的那位马上退出的话，撤掉的又成了管理员。对账器只看得到每一种设置的最后一条，把中间的错当成不合法的改了回去。本服务器的用户写的，写入时已经查过，现在除了设置不再查第二遍（ADR 0002 第 1 条）。
+- 测试：`tests/community/test_new_names.py`、`test_rules.py`，`test_reconciler.py` 多三个，真实 Synapse 上的 `test_synapse_community.py` 多一个，在原来的代码上都失败。
 
 第三十六批（第四阶段）：换掉的头像，手机没有请服务器删的，服务器自己删（WP10 提出，隐私说明里写着头像到删掉或者注销为止）。
 
@@ -349,6 +357,7 @@
 - `community/removals.py` 换掉“别的服务器问房间的事时，它的人在不在里面”这一道检查，和答它的五个函数（补消息、单个事件、房间状态的两种问法、授权链），还换掉补发时挑事件的函数（`per_destination_queue.py` 里的 `filter_events_for_server`）。单元测试拿 Synapse 自己的补发循环查后一个；其余只由每晚的 `tests/e2e/wp2/test_missed_removals.py` 跑到；里面的 `test_a_server_gets_what_came_before_the_removal_and_nothing_else` 把能问的都问一遍，升级以后多出来的问法要加进去。
 - `community/reminders.py`：绕过发往一台服务器的队列、直接发一批事件（`TransactionManager.send_new_transaction`），按 `unsigned.replaces_state` 往回找移出。也只有上面那个文件跑得到。
 - 建了一半的房间：Synapse 先存头两个事件，再一批存下其余的初始状态，而且是先问完模块（`check_event_allowed`）才存。`community/callbacks.py` 在这时记下社群，`community/reconciler.py` 据此认出没有建成的空间。每晚的 `tests/e2e/wp2/test_restart.py` 在建社群的中途杀掉服务器，查得到。
+- `community/new_names.py` 换掉把新名字写进各个房间的后台任务（`ProfileHandler._update_join_states_task`，按 `UPDATE_JOIN_STATES_ACTION_NAME` 登记）和改成员身份的前后两步（`update_membership`、`update_membership_locked`），靠前一步把 `content` 原样交给后一步。`tests/community/test_new_names.py` 拿 Synapse 自己的任务来查，真的走一遍的是 `test_synapse_community.py::test_a_new_name_does_not_bring_back_who_leaves_meanwhile`。上游改好以后，去掉这个文件它也该通过。
 - `community/held_back.py`：等在队列里的事件（通知器的 `pending_new_room_events`）和位置空出来时的回调。`test_a_message_waits_for_its_turn_and_no_longer` 查得到；上游改好以后，去掉这个文件它也该通过。
 - 读别的服务器的回答时的大小上限：联邦客户端的 `parser` 参数和 `JsonParser.MAX_RESPONSE_SIZE`（`community/answers.py`、`retention/existence.py`）。单元测试直接用 Synapse 的读取函数查。
 - `retention/history.py`：按深度和按到达顺序翻页、找清除的截止点、`expire_event`。真实 Synapse 上的 `tests/retention/test_synapse_retention.py` 查得到。上游哪天开始核对深度，这里可以简化。

@@ -25,6 +25,7 @@ message content.
 - ``recovery``, ``catch_up``: what this server lost of its communities by going back to a backup
   comes back from the other servers in them.
 - ``held_back``: a message goes out as soon as it is its turn.
+- ``new_names``: a new name or picture brings nobody back who left meanwhile.
 - ``restricted_joins``: the service account stands for whoever joins a channel, and a join
   takes no longer the more members the channel has.
 - ``withdrawals``: tells a community's server that someone here took back an application.
@@ -55,6 +56,7 @@ from usir_synapse.common.tunables import TunableError
 from usir_synapse.community import (
     crossings,
     held_back,
+    new_names,
     reminders,
     removals,
     restricted_joins,
@@ -402,6 +404,7 @@ class Community:
         )
         withdrawals.install(ctx.api, ctx.service.user_id, ctx.policy.server_allowed)
         held_back.install(ctx.api)
+        new_names.install(ctx.api)
         removals.install(ctx.api, self.of_community)
         reminders.install(
             ctx.api,
