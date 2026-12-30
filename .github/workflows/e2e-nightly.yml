@@ -10,7 +10,8 @@
 # two-servers jobs run that script on fresh machines, the app job runs the
 # whole app on an Android emulator against a dev environment of its own, and the
 # older-android jobs try the app on the oldest Android that it is for and on one
-# of those since then, each night another one.
+# of those since then, each night another one. The random job tries new sequences
+# of the core library's random tests.
 
 name: e2e-nightly
 
@@ -647,15 +648,75 @@ jobs:
         if: always()
         run: tools/ci/android-emulator.sh stop
 
+  # The random tests of the core library (proptest), 30,000 new sequences each. A pull
+  # request takes the same 128 every time (core.yml). What fails here is a real fault,
+  # however rare: the log ends with the shortest sequence and a line "cc …" that brings it
+  # back (CONTRIBUTING.md, "CI"). Compiled for speed: that takes three minutes longer, and
+  # those of the private chats then run fourteen times as fast.
+  random:
+    name: random tests of the core library
+    runs-on: ubuntu-24.04
+    # About seven minutes to compile and thirty to run.
+    timeout-minutes: 75
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_OPT_LEVEL: "2"
+      CARGO_NET_RETRY: "10"
+      PROPTEST_CASES: "30000"
+      # Four times the cases by default, which would be hours.
+      PROPTEST_MAX_SHRINK_ITERS: "4000"
+    steps:
+      - uses: actions/checkout@v6
+      - run: tools/ci/runner-info.sh
+      - name: system libraries
+        run: dpkg -s libssl-dev pkg-config >/dev/null 2>&1 || (sudo apt-get update && sudo apt-get install -y libssl-dev pkg-config)
+      - name: toolchain
+        working-directory: core
+        run: rustup toolchain install && rustc -vV
+      # The third-party crates that core.yml's job test keeps.
+      - uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            core/target
+          key: core-test-o1-${{ hashFiles('core/rust-toolchain.toml') }}-${{ github.run_id }}
+          restore-keys: core-test-o1-${{ hashFiles('core/rust-toolchain.toml') }}-
+      - id: build
+        name: build
+        working-directory: core
+        run: cargo test --locked -p usir-dm -p usir-community -p usir-store --no-run
+      - name: how messages are delivered (WP5)
+        working-directory: core
+        run: cargo test --locked -p usir-dm --test delivery
+      - name: private chats (WP5)
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        working-directory: core
+        run: |
+          cargo test --locked -p usir-dm --test engine random::
+      - name: communities (WP6)
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        working-directory: core
+        run: |
+          cargo test --locked -p usir-community --lib random::
+      - name: the archive (WP3)
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        working-directory: core
+        env:
+          # Each opens an encrypted database twice.
+          PROPTEST_CASES: "5000"
+        run: cargo test --locked -p usir-store --test like_memory
+
   report:
     name: report
-    needs: [devserver, resources, installed, two-servers, app, older-android]
+    needs: [devserver, resources, installed, two-servers, app, older-android, random]
     # A job that ran into its time limit ends as cancelled, not failed.
     if: >-
       ${{ !cancelled() && github.event_name == 'schedule' && (needs.devserver.result != 'success'
       || needs.resources.result != 'success' || needs.installed.result != 'success'
       || needs.two-servers.result != 'success' || needs.app.result != 'success'
-      || needs.older-android.result != 'success') }}
+      || needs.older-android.result != 'success' || needs.random.result != 'success') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
