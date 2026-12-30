@@ -1,0 +1,847 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+"""One walk: three people do things at random while their phones lose the
+network and are killed, and in the end everybody has to show the same.
+"""
+
+# Chance decides what happens, and nothing here is a secret.
+# ruff: noqa: S311
+
+from __future__ import annotations
+
+import hashlib
+import itertools
+import random
+import time
+from collections import Counter, defaultdict
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import pictures
+from phones import Answer, CoreError, Killed, Phone, eventually
+from world import Place, World, is_connected
+
+#: One item of a page as app/test/three_phones/phone.dart describes it.
+Item = dict[str, Any]
+#: What everybody shows everywhere: by the name of the place and who shows it.
+Views = dict[tuple[str, str], list[Item]]
+
+MIB = 1 << 20
+#: A file up to this size comes by itself between two phones; a larger one waits for a tap
+#: (docs/protocols/direct-chat.md).
+BY_ITSELF = 20 * MIB
+#: How long everybody may take until all show the same, in seconds. A phone that could not
+#: reach the server waits up to a minute before it tries again, and a server takes some ten
+#: messages a second, from all walks together.
+SETTLES_IN = 240
+#: What the core library says when something is wrong inside of it.
+INTERNAL = "USIR_CLIENT_INTERNAL"
+#: The items that are no messages with something in them.
+EMPTY = ("note", "recalled")
+
+
+@dataclass
+class Message:
+    """What somebody has sent, and what has become of it."""
+
+    place: str
+    by: str
+    #: What tells it from others: its kind and its text, its size or its name.
+    says: str
+    #: Whether the phone has taken it in. One that was killed before it answered may have.
+    is_sure: bool = False
+    #: Whether it was taken back or deleted: "no", "yes", or "perhaps".
+    is_gone: str = "no"
+
+
+class Walk:
+    """`steps` things that chance picks, the same ones for the same `seed`: what
+    comes of them depends on the servers and the phones, too.
+    """
+
+    def __init__(self, world: World, seed: int, steps: int) -> None:
+        self.world = world
+        self.steps = steps
+        self.random = random.Random(seed)
+        self.name = f"{seed}-{time.time_ns() % 1_000_000:06}"
+        #: The first message of the walk in every place.
+        self.mark = f"walk {self.name} begins"
+        self.messages: list[Message] = []
+        self.problems: list[str] = []
+        #: What happened, one line each.
+        self.log: list[str] = []
+        self.refusals: Counter[str] = Counter()
+        self._began = time.monotonic()
+        self._count = self._bursts = 0
+        self._pending: list[tuple[str, Answer, Callable[[str], None]]] = []
+        #: The SHA-256 of what was sent, by what the message says.
+        self._hashes: dict[str, str] = {}
+        #: The copies whose sending was cut off: they are the app's to delete.
+        self._cut_off: set[str] = set()
+        #: The drafts, by the place and who has begun to write there.
+        self._drafts: dict[tuple[str, str], str] = {}
+        #: Whether an announcement is pinned, None for not sure.
+        self._pinned: dict[tuple[str, str], bool | None] = {}
+        self._steps = {
+            self._write: 40,
+            self._write_a_lot: 2,
+            self._take_back: 10,
+            self._delete: 5,
+            self._forward: 6,
+            self._download_or_stop: 9,
+            self._lose_the_network: 6,
+            self._kill: 6,
+            self._leave: 6,
+            self._read: 4,
+            self._write_draft: 4,
+            self._pin_or_unpin: 4,
+            self._make_room: 1,
+            self._open_page: 14,
+            self._move_page: 9,
+            self._set_chat: 10,
+        }
+
+    def say(self, *words: Any) -> None:
+        self.log.append(f"{time.monotonic() - self._began:6.1f} {' '.join(map(str, words))}")
+
+    def go(self) -> list[str]:
+        """Walks, and gives what was wrong in the end."""
+        try:
+            self._begin()
+            for _ in range(self.steps):
+                self._step()
+                self._look_at_answers()
+                time.sleep(self.random.choice([0, 0.05, 0.2, 0.5, 1.2]))
+            self._end()
+        except (CoreError, Killed, TimeoutError) as error:
+            self.problems.append(f"the walk broke off: {type(error).__name__} {error}")
+        for phone in self.world.phones.values():
+            self.problems += (f"{phone.name}: {line}" for line in phone.complaints())
+        return self.problems
+
+    def _places(self, who: str | None = None) -> list[Place]:
+        """All of them, or those where `who` may write."""
+        places = self.world.places.values()
+        return [place for place in places if who is None or who in place.writers]
+
+    # Walking
+
+    def _begin(self) -> None:
+        # Another walk may have broken off.
+        self._read_everything()
+        for place in self._places():
+            if not place.is_files:
+                by = place.writers[0]
+                self._phone(by).call("send", place=place.calls[by], kind="text", text=self.mark)
+        for place in self._places():
+            for who in () if place.is_files else place.calls:
+                eventually(
+                    f"{who} sees that the walk begins in {place.name}",
+                    lambda it=place, by=who: self._since(self._phone(by), it, 1000)["found"],
+                )
+        for who in ("open", "closed"):
+            community = self.world.places[f"{who} general"].community
+            for message in self._phone("ada").call("pinned", community=community):
+                self._phone("ada").call("unpin", community=community, message=message["id"])
+
+    def _phone(self, who: str) -> Phone:
+        return self.world.phones[who]
+
+    def _step(self) -> None:
+        phone = self.random.choice(list(self.world.phones.values()))
+        if phone.crashed:
+            self.problems.append(f"the app of {phone.name} has crashed")
+            phone.kill()
+        if not phone.runs:
+            self.say(phone.name, "opens the app")
+            phone.start()
+            return
+        if not phone.front:
+            # Nobody does anything in an app that is not on the screen, except for the system.
+            steps = {self._come_back: 6, self._kill: 1, self._switch_the_network: 1}
+        elif not phone.online and self.random.random() < 0.25:
+            steps = {self._switch_the_network: 1}
+        else:
+            steps = self._steps
+        [step] = self.random.choices(list(steps), list(steps.values()))
+        step(phone)
+
+    def _do(
+        self,
+        phone: Phone,
+        what: str,
+        do: str,
+        then: Callable[[str], None] = lambda _: None,
+        **arguments: Any,
+    ) -> None:
+        """Begins something. `then` gets to know what comes of it: "done",
+        "refused", or "cut off" when the phone was killed meanwhile.
+        """
+        self.say(phone.name, what)
+        self._pending.append((f"{phone.name} {what}", phone.begin(do, **arguments), then))
+
+    def _look_at_answers(self, patience: float = 0) -> None:
+        pending, self._pending = self._pending, []
+        for what, answer, then in pending:
+            try:
+                answer.get(patience)
+                then("done")
+            except TimeoutError:
+                self._pending.append((what, answer, then))
+            except Killed:
+                then("cut off")
+            except CoreError as error:
+                self.say(f"{what}: {error}"[:400])
+                self.refusals[error.code[:200]] += 1
+                if not error.code.startswith(("USIR_", "M_")) or error.code == INTERNAL:
+                    self.problems.append(f"{what}: {error}")
+                then("refused")
+
+    def _since(self, phone: Phone, place: Place, patience: int, **more: Any) -> dict[str, Any]:
+        """What the page of `place` shows from the beginning of the walk on."""
+        return phone.call(
+            "since", place=place.calls[phone.name], mark=self.mark, patience=patience, **more
+        )
+
+    def _ask(
+        self, phone: Phone, place: Place, patience: int = 0, pause: int = 0
+    ) -> Callable[[], list[Item]]:
+        """What waits for the messages and files of the walk that `phone` shows in `place`."""
+        if place.is_files:
+            files = phone.begin("group files", community=place.community, patience=patience)
+            return lambda: [it for it in files.get() if it["says"].startswith(f"{self.name}-")]
+        page = phone.begin(
+            "since",
+            place=place.calls[phone.name],
+            mark=self.mark,
+            patience=patience,
+            pause=pause,
+        )
+
+        def items() -> list[Item]:
+            found = page.get()
+            if patience and not found["found"]:
+                return [{"id": "", "kind": "no beginning", "says": found["older"]}]
+            return [item for item in found["items"] if item["kind"] != "note"][1:]
+
+        return items
+
+    def _find(
+        self,
+        phone: Phone,
+        fits: Callable[[Item], bool] = lambda _: True,
+        places: list[Place] | None = None,
+    ) -> tuple[Place, Item] | None:
+        """One of the messages of the walk that `phone` shows this moment and that `fits`."""
+        if places is None:
+            places = [place for place in self._places() if phone.name in place.calls]
+        asked = [(place, self._ask(phone, place)) for place in places]
+        found = [
+            (place, fitting)
+            for place, items in asked
+            if (fitting := [it for it in items() if it["kind"] not in ("gap", *EMPTY) and fits(it)])
+        ]
+        if not found:
+            return None
+        # Each place as often as another one, however much was written there.
+        place, items = self.random.choice(found)
+        return place, self.random.choice(items)
+
+    def _talks(self, phone: Phone) -> list[Place]:
+        """The places of `phone` that have a page with messages."""
+        places = self._places()
+        return [place for place in places if phone.name in place.calls and not place.is_files]
+
+    def _any(self, phone: Phone, *, files: bool = True) -> Place:
+        """Some place where the owner of `phone` may write."""
+        places = self._places(phone.name)
+        # A private chat has as much to go wrong as a community with its three channels.
+        weights = [0 if place.is_files and not files else 3 if place.is_chat else 1.5
+                   for place in places]  # fmt: skip
+        return self.random.choices(places, weights)[0]
+
+    # The steps
+
+    def _write(self, phone: Phone) -> None:
+        place = self._any(phone)
+        kinds = {"text": 40, "image": 22, "small file": 12, "file": 12, "voice": 8, "large file": 3}
+        if place.is_files:
+            kinds = {"small file": 3, "file": 3, "large file": 1}
+        [kind] = self.random.choices(list(kinds), list(kinds.values()))
+        self._count += 1
+        name = f"{self.name}-{self._count}"
+        copy = phone.copies / name
+        if kind == "text":
+            text = f"{phone.name} {name}"
+            is_loud = phone.name == "ada" and not place.is_chat and self.random.random() < 0.3
+            if is_loud:
+                text = f"@all {text}"
+            if self.random.random() < 0.1:
+                text += " and on" * self.random.randrange(1, 1500)
+            says, content = f"text {text}", {"text": text, "everyone": is_loud}
+        elif kind == "image":
+            width, height = 900 + self._count, 600
+            if self.random.random() < 0.3:
+                width, height = height, width
+            copy.write_bytes(pictures.png(self.random, width, height))
+            says = f"image {width}x{height}"
+            content = {"path": str(copy), "original": self.random.random() < 0.3}
+        else:
+            size = {
+                "voice": self.random.randrange(5_000, 200_000),
+                "small file": self.random.randrange(1, 60_000),
+                "file": self.random.randrange(60_000, 4_000_000),
+                "large file": BY_ITSELF + 100_000 + self._count,
+            }[kind]
+            copy.write_bytes(self.random.randbytes(size))
+            content = {"path": str(copy)}
+            if kind == "voice":
+                content["ms"] = 1000 + self._count
+                says = f"voice {content['ms']} ms"
+            else:
+                content["name"] = f"{name}.bin"
+                kind, says = "file", f"file {name}.bin {size}"
+            self._hashes[says] = _sha256(copy)
+        if self.random.random() < 0.15 and (about := self._find(phone, _has("quote"), [place])):
+            content["reply"] = about[1]["id"]
+        self._send(phone, place, says, f"writes in {place.name}: {says[:70]}", kind=kind, **content)
+
+    def _write_a_lot(self, phone: Phone) -> None:
+        """More than a phone gets at once that comes back: a gap is left, which it fills."""
+        if self._bursts == 2:
+            return  # The page of a place has room for 300 messages.
+        self._bursts += 1
+        place = self._any(phone, files=False)
+        self._count += 1
+        for line in range(self.random.randrange(55, 110)):
+            text = f"{phone.name} {self.name}-{self._count}.{line}"
+            self._send(phone, place, f"text {text}", f"writes {text}", kind="text", text=text)
+
+    def _send(self, phone: Phone, place: Place, says: str, what: str, **content: Any) -> None:
+        message = Message(place.name, phone.name, says)
+        self.messages.append(message)
+
+        def then(outcome: str) -> None:
+            message.is_sure = outcome == "done"
+            if outcome != "done" and "path" in content:
+                self._cut_off.add(Path(content["path"]).name)
+            if outcome == "refused":
+                self.messages.remove(message)
+
+        self._do(phone, what, "send", then, place=place.calls[phone.name], **content)
+
+    def _forward(self, phone: Phone) -> None:
+        # What goes on mentions nobody.
+        found = self._find(
+            phone, lambda it: "forward" in it["actions"] and "@all" not in it["says"]
+        )
+        if found is None:
+            return
+        (place, item), to = found, self._any(phone, files=False)
+        message = Message(to.name, phone.name, _says(item))
+        self.messages.append(message)
+
+        def then(outcome: str) -> None:
+            message.is_sure = outcome == "done"
+            if outcome == "refused":
+                self.messages.remove(message)
+
+        self._do(
+            phone,
+            f"forwards from {place.name} to {to.name}: {message.says[:70]}",
+            "forward",
+            then,
+            place=place.calls[phone.name],
+            message=item["id"],
+            to=to.calls[phone.name],
+        )
+
+    def _take_back(self, phone: Phone) -> None:
+        self._take_away(phone, "recall")
+
+    def _delete(self, _: Phone) -> None:
+        if (ada := self._phone("ada")).runs and ada.front:
+            self._take_away(ada, "delete")
+
+    def _take_away(self, phone: Phone, how: str) -> None:
+        if (found := self._find(phone, _has(how))) is None:
+            return
+        place, item = found
+        # Which one of several with the same content does not matter: they are counted.
+        message = next(
+            (
+                it
+                for it in self.messages
+                if (it.place, it.says, it.is_gone) == (place.name, _says(item), "no")
+                and (not item["mine"] or it.by == phone.name)
+            ),
+            Message(place.name, phone.name, _says(item)),
+        )
+        message.is_gone = "perhaps"
+
+        def then(outcome: str) -> None:
+            message.is_gone = {"done": "yes", "refused": "no", "cut off": "perhaps"}[outcome]
+
+        what = f"{how}s in {place.name}: {message.says[:70]}"
+        self._do(phone, what, how, then, place=place.calls[phone.name], message=item["id"])
+
+    def _download_or_stop(self, phone: Phone) -> None:
+        found = self._find(phone, lambda it: not it["mine"] and it.get("file", "local") != "local")
+        if found is None:
+            return
+        place, item = found
+        how = "cancel" if item["file"] in ("transferring", "paused") else "download"
+        what = f"{how}s in {place.name}: {_says(item)}, which is {item['file']}"
+        self._do(phone, what, how, place=place.calls[phone.name], message=item["id"])
+
+    def _lose_the_network(self, phone: Phone) -> None:
+        if phone.online:
+            self._switch_the_network(phone)
+
+    def _switch_the_network(self, phone: Phone) -> None:
+        phone.online = not phone.online
+        kind = self.random.choice(["wifi", "cellular"]) if phone.online else "none"
+        self._do(phone, f"has the network {kind}", "network", kind=kind)
+
+    def _kill(self, phone: Phone) -> None:
+        self.say(phone.name, "is killed")
+        phone.kill()
+        if self.random.random() < 0.6:
+            self.say(phone.name, "opens the app at once")
+            phone.start()
+
+    def _leave(self, phone: Phone) -> None:
+        phone.front = False
+        self._do(phone, "leaves the app", "background")
+
+    def _come_back(self, phone: Phone) -> None:
+        phone.front = True
+        self._do(phone, "comes back to the app", "foreground")
+
+    def _read(self, phone: Phone) -> None:
+        if (found := self._find(phone, places=self._talks(phone))) is None:
+            return
+        place, item = found
+        what = f"reads in {place.name} up to {_says(item)[:70]}"
+        self._do(phone, what, "read", place=place.calls[phone.name], message=item["id"])
+
+    def _write_draft(self, phone: Phone) -> None:
+        place = self._any(phone, files=False)
+        self._count += 1
+        text = self.random.choice(["", f"a draft {self.name}-{self._count}"])
+        self.say(phone.name, f"leaves in {place.name} {text or 'no draft'}")
+        phone.call("save the draft", place=place.calls[phone.name], text=text)
+        self._drafts[place.name, phone.name] = text
+
+    def _pin_or_unpin(self, _: Phone) -> None:
+        phone = self._phone("ada")
+        places = [self.world.places[f"{kind} announcements"] for kind in ("open", "closed")]
+        if not phone.runs or not phone.front or not (found := self._find(phone, places=places)):
+            return
+        place, item = found
+        key = place.name.split()[0], item["id"]
+        how = "unpin" if self._pinned.get(key) else "pin"
+        is_first = key not in self._pinned
+        self._pinned[key] = None
+
+        def then(outcome: str) -> None:
+            if is_first and outcome == "done":
+                self._pinned[key] = True
+
+        what = f"{how}s in {place.name}: {_says(item)[:70]}"
+        self._do(phone, what, how, then, community=place.community, message=item["id"])
+
+    def _make_room(self, phone: Phone) -> None:
+        self._do(phone, "clears the files of the channels", "clear the files of the channels")
+
+    def _open_page(self, phone: Phone) -> None:
+        at = self.random.choice(["latest", "unread", "mention", "message"])
+        place = self.random.choice(self._talks(phone))
+        if at == "message":
+            if (found := self._find(phone, places=self._talks(phone))) is None:
+                return
+            place, at = found[0], found[1]["id"]
+        name, starts = place.calls[phone.name], phone.starts
+
+        def then(outcome: str) -> None:
+            # It may have been killed after it answered.
+            if outcome == "done" and phone.starts == starts:
+                phone.pages.add(place.name)
+
+        what = f"opens the page of {place.name} at {at}"
+        self._do(phone, what, "open", then, place=name, at=at)
+
+    def _move_page(self, phone: Phone) -> None:
+        if not phone.pages:
+            return
+        place = self.world.places[self.random.choice(sorted(phone.pages))]
+        how = self.random.choice(["older", "newer", "shut"])
+        if how == "shut":
+            self._compare_page(phone, place, 0)
+            phone.pages.discard(place.name)
+        self._do(phone, f"{how} on the page of {place.name}", how, place=place.calls[phone.name])
+
+    def _set_chat(self, phone: Phone) -> None:
+        place = self.random.choice([it for it in self._places(phone.name) if it.is_chat])
+        how = self.random.choice(
+            ["block", "unblock", "unblock"] + 2 * ["never the server", "hide the address"]
+        )
+        more = {} if "block" in how else {"on": self.random.choice([True, False, None])}
+        chat = place.calls[phone.name].split("|")[1]
+        self._do(phone, f"{how} {place.name} {more.get('on', '')}", how, chat=chat, **more)
+
+    # The end
+
+    def _end(self) -> None:
+        self.say("everybody comes back")
+        for phone in self.world.phones.values():
+            if not phone.runs:
+                phone.start()
+            phone.call("network", kind="wifi")
+            phone.call("foreground")
+            phone.online = phone.front = True
+            for place in self._places(phone.name):
+                if place.is_chat:
+                    chat = place.calls[phone.name].split("|")[1]
+                    phone.call("unblock", chat=chat)
+                    phone.call("never the server", chat=chat, on=None)
+                    phone.call("hide the address", chat=chat, on=None)
+        self._look_at_answers(60)
+        self.problems += (f"no answer: {what}" for what, _, _ in self._pending)
+        self._settle()
+        self._fetch_all()
+        self._settle(20, has_files=True)
+        self._compare_pages()
+        self._compare_pinned()
+        self._count_unread()
+        self._read_everything()
+        self._look_at_lists()
+        self._compare_pages()
+        self._open_again()
+
+    def _settle(self, patience: float = SETTLES_IN, *, has_files: bool = False) -> None:
+        """Waits until everybody shows the same, as long as it should take."""
+        began = time.monotonic()
+        while True:
+            views = self._views()
+            wrong = list(self._differences(views, has_files=has_files))
+            took = time.monotonic() - began
+            if not wrong:
+                self.say(f"all show the same after {took:.0f} s")
+                return
+            if took > patience:
+                break
+            time.sleep(1)
+        self.problems += (it for it in wrong if it not in self.problems)
+        self.say("not all show the same:")
+        for (place, who), items in views.items():
+            if any(place in it for it in wrong):
+                self.say(f"  {who} in {place}:")
+                for item in items:
+                    self.say("    ", {k: v for k, v in item.items() if k != "actions"})
+
+    def _views(self) -> Views:
+        asked = {
+            (place.name, who): self._ask(self._phone(who), place, 15_000, 150)
+            for place in self._places()
+            for who in place.calls
+        }
+        return {key: items() for key, items in asked.items()}
+
+    def _differences(self, views: Views, *, has_files: bool) -> Iterator[str]:
+        for (name, who), items in views.items():
+            place, here = self.world.places[name], f"{who} in {name}"
+            for item in items:
+                yield from (f"{here}: {it}" for it in self._wrong_with(item, place, who, has_files))
+            # Nothing is missing, and nothing is there twice.
+            seen = Counter(_says(item) for item in items if item["kind"] != "recalled")
+            sent = [message for message in self.messages if message.place == name]
+            least = Counter(it.says for it in sent if it.is_sure and it.is_gone == "no")
+            most = Counter(it.says for it in sent if it.is_gone != "yes")
+            for says in seen | least:
+                if not least[says] <= seen[says] <= most[says]:
+                    yield (
+                        f"{here}: {seen[says]} times {says[:70]}, "
+                        f"which was sent {least[says]} to {most[says]} times"
+                    )
+        for place in self._places():
+            first, *others = place.calls
+            for who in others:
+                yield from self._order(place, views, first, who)
+
+    def _wrong_with(self, item: Item, place: Place, who: str, has_files: bool) -> Iterator[str]:
+        says, sending = _says(item)[:70], item.get("sending", "sent")
+        if item["kind"] in ("gap", "unreadable", "unvouched", "unknown", "no beginning"):
+            yield says
+            return
+        if "unproven" in item:
+            yield f"{says} is unproven: {item['unproven']}"
+        if sending == "asks":
+            self._phone(who).begin("allow the server", place=place.calls[who], message=item["id"])
+        is_waiting = sending in ("waiting peerDownload", "sending")
+        if is_waiting and item.get("size", 0) > BY_ITSELF and not has_files:
+            return  # Until somebody taps on it.
+        # The peer need not hear of a message that was taken back before.
+        wanted = "delivered" if place.is_chat and item["mine"] else "sent"
+        is_enough = ("sent", "delivered") if item["kind"] == "recalled" else (wanted, "delivered")
+        if sending not in is_enough:
+            yield f"{says} is {sending}"
+        if item.get("mentionsMe", False) != ("text @all " in says and not item["mine"]):
+            yield f"{says} mentions the user: {item.get('mentionsMe', False)}"
+
+    def _order(self, place: Place, views: Views, one: str, other: str) -> Iterator[str]:
+        """The same messages, in the same order: except between two servers, which
+        may get in another order what was sent at the same time.
+        """
+        # Nobody has a line for a message that was taken back before they heard of it.
+        mine, theirs = (
+            [_line(item) for item in views[place.name, who] if item["kind"] != "recalled"]
+            for who in (one, other)
+        )
+        if not place.is_chat and self._phone(one).server != self._phone(other).server:
+            mine, theirs = sorted(mine), sorted(theirs)
+        for at, (left, right) in enumerate(itertools.zip_longest(mine, theirs)):
+            if left != right:
+                yield f"{place.name}: at {at} {one} has {left} and {other} {right}"
+                return
+
+    def _fetch_all(self) -> None:
+        """Everybody gets every file, and it is the one that was sent."""
+        asked = set()
+
+        def left() -> list[str]:
+            waiting = []
+            for (name, who), items in self._views().items():
+                for item in items:
+                    if (state := item.get("file", "local")) == "local":
+                        continue
+                    waiting.append(f"{who} in {name}: {_says(item)} is {state}")
+                    key = name, who, item["id"]
+                    if state not in ("transferring", "paused") and key not in asked:
+                        asked.add(key)
+                        where = self.world.places[name].calls[who]
+                        self._phone(who).begin("download", place=where, message=item["id"])
+            return waiting
+
+        end = time.monotonic() + 120
+        while waiting := left():
+            if time.monotonic() > end:
+                self.problems += waiting
+                break
+            time.sleep(1)
+        self.say(f"{len(asked)} files were asked for")
+        self._look_into_files()
+
+    def _look_into_files(self) -> None:
+        written = []
+        for (name, who), items in self._views().items():
+            for item in items:
+                if item.get("file") != "local":
+                    continue
+                path = self.world.home / f"written-{time.time_ns()}"
+                this = {"place": self.world.places[name].calls[who], "message": item["id"]}
+                how = "export" if item["kind"] == "file" else "write"
+                answers = [self._phone(who).begin(how, path=str(path), **this)]
+                if item["kind"] == "image":
+                    answers.append(self._phone(who).begin("thumbnail", **this))
+                written.append((f"{who} in {name}", _says(item), path, answers))
+        found = defaultdict(set)
+        for here, says, path, answers in written:
+            try:
+                for answer in answers:
+                    answer.get()
+                found[says].add(_sha256(path))
+            except CoreError as error:
+                self.problems.append(f"{here}: {says} cannot be opened: {error}")
+            path.unlink(missing_ok=True)
+        for says, hashes in found.items():
+            if says in self._hashes:
+                hashes.add(self._hashes[says])
+            if len(hashes) > 1:
+                self.problems.append(f"{says} is not the same file everywhere")
+
+    def _compare_pages(self) -> None:
+        for phone in self.world.phones.values():
+            for name in sorted(phone.pages):
+                self._compare_page(phone, self.world.places[name], 15_000)
+
+    def _compare_page(self, phone: Phone, place: Place, patience: int) -> None:
+        """A page that stayed open shows what one shows that opens now."""
+        end = time.monotonic() + 6
+        while wrong := self._wrong_on_page(phone, place, patience):
+            if time.monotonic() > end:
+                self.problems.append(f"the open page of {phone.name} in {place.name}: {wrong}")
+                self.say(self.problems[-1])
+                break
+            time.sleep(0.5)
+
+    def _wrong_on_page(self, phone: Phone, place: Place, patience: int) -> str | None:
+        where = place.calls[phone.name]
+        for _ in range(40):
+            page = phone.call("shown", place=where)
+            if page["newer"] == "end":
+                break
+            phone.call("newer", place=where)
+            time.sleep(0.1)
+        now = self._since(phone, place, patience, pause=200)
+        # What the two say of a gap depends on whether they have tried to fill it.
+        old, new = (
+            [_plain(it) for it in one["items"] if it["kind"] != "gap"] for one in (page, now)
+        )
+        # The page may begin later than the walk, or long before it.
+        ids = [item["id"] for item in old]
+        begins = next((at for at, item in enumerate(new) if item["id"] in ids), None)
+        if begins is None:
+            return f"nothing of the walk: {old[-1:]}"
+        if begins > 0 and ids[0] != new[begins]["id"]:
+            return f"lacks {new[begins - 1]}"
+        old, new = old[ids.index(new[begins]["id"]) :], new[begins:]
+        pairs = itertools.zip_longest(old, new)
+        return next((f"{left} for {right}" for left, right in pairs if left != right), None)
+
+    def _compare_pinned(self) -> None:
+        for kind in ("open", "closed"):
+            place = self.world.places[f"{kind} announcements"]
+
+            def wrong(it: Place = place, name: str = kind) -> list[str]:
+                shown = {
+                    who: [_says(item) for item in phone.call("pinned", community=it.community)]
+                    for who, phone in self.world.phones.items()
+                }
+                differences = [
+                    f"{who} has other pinned announcements in the {name} community: {shown}"
+                    for who in shown
+                    if shown[who] != shown["ada"]
+                ]
+                there = {item["id"]: _says(item) for item in self._ask(self._phone("ada"), it)()}
+                for (where, message), is_pinned in self._pinned.items():
+                    if (
+                        where == name
+                        and is_pinned
+                        and message in there
+                        and not there[message].startswith("recalled")
+                        and there[message] not in shown["ada"]
+                    ):
+                        differences.append(f"{there[message]} is not pinned in {it.name}: {shown}")
+                return differences
+
+            end = time.monotonic() + 40
+            while (found := wrong()) and time.monotonic() < end:
+                time.sleep(0.5)
+            self.problems += found
+
+    def _count_unread(self) -> None:
+        """The number of unread messages fits the line above which they begin."""
+        for place in self._places():
+            for who in () if place.is_files else place.calls:
+                got = self._since(self._phone(who), place, 15_000, at="unread")
+                ids = [item["id"] for item in got["items"]]
+                first, count = got["firstUnread"], got["unread"]
+                if first is None or count == 0:
+                    if first is not None or count != 0:
+                        self.problems.append(f"{who} in {place.name}: {count} from {first} on")
+                    continue
+                if first not in ids:
+                    self.problems.append(f"{who} in {place.name}: the unread begin before the walk")
+                    continue
+                unread = [
+                    item
+                    for item in got["items"][ids.index(first) :]
+                    if item["kind"] not in ("gap", *EMPTY) and not item["mine"]
+                ]
+                mentions = sum("mentionsMe" in item for item in unread)
+                # In a private chat one that came late can lie among those that were read.
+                fits = len(unread) >= count if place.is_chat else len(unread) == count
+                if not fits or mentions != got["mentions"]:
+                    self.problems.append(
+                        f"{who} in {place.name}: {count} unread, {got['mentions']} of them "
+                        f"mentions, but {len(unread)} and {mentions} after the line"
+                    )
+
+    def _read_everything(self) -> None:
+        for place in self._places():
+            for who, where in place.calls.items():
+                self._phone(who).call("read everything", place=where)
+
+    def _look_at_lists(self) -> None:
+        """Nothing counts as unread any more, and each chat shows its last message."""
+        views = self._views()
+
+        def left() -> list[str]:
+            wrong = []
+            for who, phone in self.world.phones.items():
+                lists = phone.call("lists")
+                for chat in lists["chats"]:
+                    if chat["unread"] or chat["alerts"]:
+                        wrong.append(f"{who}: {chat} after everything was read")
+                    name = next(
+                        place.name
+                        for place in self._places(who)
+                        if place.calls[who] == f"chat|{chat['id']}"
+                    )
+                    last = (views[name, who] or [{"kind": ""}])[-1]
+                    if last["kind"] == "text" and not last["says"].startswith(chat["last"][:40]):
+                        wrong.append(f"{who} in {name}: the list shows {chat['last']} for {last}")
+                for community in lists["communities"]:
+                    for key, channel in community["channels"].items():
+                        if channel["unread"]:
+                            wrong.append(f"{who}: {community['name']} {key} has {channel} unread")
+            return wrong
+
+        end = time.monotonic() + 15
+        while (wrong := left()) and time.monotonic() < end:
+            time.sleep(0.5)
+        self.problems += wrong
+
+    def _open_again(self) -> None:
+        """All of it is still there when everybody opens the app again."""
+        before = self._views()
+        for phone in self.world.phones.values():
+            phone.kill()
+            phone.start()
+        after = self._views()
+        for key, items in before.items():
+            pairs = itertools.zip_longest(map(_plain, items), map(_plain, after[key]))
+            for left, right in pairs:
+                if left != right:
+                    self.problems.append(f"{key} after opening the app again: {right} for {left}")
+                    break
+        for (name, who), text in self._drafts.items():
+            draft = self._phone(who).call("draft", place=self.world.places[name].calls[who])
+            if (draft or "") != text:
+                self.problems.append(f"{who} in {name} has the draft {draft} and not {text}")
+        for phone in self.world.phones.values():
+            eventually(f"{phone.name} is connected", lambda it=phone: is_connected(it))
+            for copy in phone.copies.iterdir():
+                if copy.name not in self._cut_off:
+                    self.problems.append(f"{phone.name} still has the copy {copy.name}")
+                copy.unlink()
+
+
+def _has(action: str) -> Callable[[Item], bool]:
+    """Whether the menu of a message has `action`."""
+    return lambda item: action in item["actions"]
+
+
+def _says(item: Item) -> str:
+    return f"{item['kind']} {item['says']}"
+
+
+def _line(item: Item) -> str:
+    """What has to be the same on all phones."""
+    line = f"{_says(item)[:200]} at {item.get('at')}"
+    if "quote" in item:
+        quote = item["quote"] or "recalled"
+        line += f" about {'something taken back' if quote.startswith('recalled') else quote[:100]}"
+    return line
+
+
+def _plain(item: Item) -> Item:
+    """What has to be the same on all pages of a phone."""
+    return {key: value for key, value in item.items() if key != "actions"}
+
+
+def _sha256(path: Path) -> str:
+    with path.open("rb") as file:
+        return hashlib.file_digest(file, "sha256").hexdigest()
