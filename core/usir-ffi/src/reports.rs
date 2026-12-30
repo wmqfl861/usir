@@ -7,7 +7,7 @@ use usir_community::ChannelView;
 use usir_core::online::Modules;
 use usir_dm::delivery::is_copy;
 use usir_dm::engine::ChatState;
-use usir_dm::view::ChatView;
+use usir_dm::view::{ChatView, read_chat};
 use usir_types::archive::{Doubt, MessageRecord};
 use usir_types::crypto::MessageKey;
 use usir_types::error::ErrorParams;
@@ -119,6 +119,51 @@ pub(crate) async fn submit(
         report_id: receipt.report_id,
         recipients: operators(receipt.operators),
         messages: checks.filter_map(of_message).collect(),
+    })
+}
+
+/// What the user handed in, and what came of it.
+pub(crate) async fn handed_in(core: &Core, cursor: Option<String>) -> Result<Option<reports::HandedInPage>, UsirError> {
+    let asked = core.online.with(|modules| async move {
+        let Some(page) = modules.login.server.own_reports(cursor.as_deref()).await? else {
+            return Ok(None);
+        };
+        let mut items = Vec::with_capacity(page.reports.len());
+        for report in page.reports {
+            items.push(reports::HandedInReport {
+                report_id: report.report_id,
+                subject: subject(&modules, report.target).await?,
+                reason: report.reason.into(),
+                at_ms: report.at.as_millis(),
+                recipients: operators(report.operators),
+                decision: report.decision.map(|decision| reports::OperatorDecision {
+                    outcome: decision.outcome.into(),
+                    at_ms: decision.at.as_millis(),
+                }),
+            });
+        }
+        Ok(Some(reports::HandedInPage {
+            items,
+            next_cursor: page.next_cursor,
+        }))
+    });
+    asked.await
+}
+
+/// What a report was about, as the app can show it.
+async fn subject(modules: &Modules, target: server_api::ReportTarget) -> Result<reports::HandedInSubject, UsirError> {
+    Ok(match target {
+        server_api::ReportTarget::Community(community) => reports::HandedInSubject::Community {
+            community_id: community.id(),
+            server_name: community.server_name,
+        },
+        server_api::ReportTarget::Chat { room_id, .. } => {
+            let id = ConversationId::of_direct_chat(&room_id);
+            let chat = read_chat(&*modules.archive, &id).await?;
+            reports::HandedInSubject::Chat {
+                chat_id: chat.map(|chat| chat.id.to_string()),
+            }
+        }
     })
 }
 
@@ -373,6 +418,9 @@ same_names! {
     server_api::EvidenceResult => reports::EvidenceResult {
         Verified, Failed, NotFound, Unverified,
     }
+    server_api::ReportOutcome => reports::OperatorOutcome {
+        ActionTaken, NothingWrong, Other,
+    }
 }
 
 #[cfg(test)]
@@ -389,8 +437,9 @@ mod tests {
     use super::*;
     use crate::api::chats::{ChatTarget, ChatsApi, NewChat};
     use crate::api::reports::{
-        ChannelMessage, EvidenceCheck, EvidenceResult, OperatorKind, OperatorRecipient, OperatorReport,
-        OperatorReportTarget, ReportReason, ReportsApi,
+        ChannelMessage, EvidenceCheck, EvidenceResult, HandedInPage, HandedInReport, HandedInSubject, OperatorDecision,
+        OperatorKind, OperatorOutcome, OperatorRecipient, OperatorReport, OperatorReportTarget, ReportReason,
+        ReportsApi,
     };
     use crate::session::tests::{Phone, World};
 
@@ -851,5 +900,65 @@ mod tests {
             let handed_in = usir_types::ReportReason::from(reason);
             assert_eq!(format!("{handed_in:?}"), format!("{reason:?}"));
         }
+    }
+
+    /// The operator of the account's server decides, and the user sees it.
+    #[tokio::test]
+    async fn the_user_sees_what_came_of_their_reports() {
+        let chat = Asked::accepted().await;
+        let [alices, bobs] = [&chat.alice, &chat.bob].map(|phone| ReportsApi::new(phone.core.clone()));
+        let nothing = HandedInPage {
+            items: Vec::new(),
+            next_cursor: None,
+        };
+        assert_eq!(bobs.handed_in(None).await.unwrap(), Some(nothing.clone()));
+        let community = book_club(&chat.world);
+        let of_the_chat = bobs.submit(chat.report(&[], false)).await.unwrap();
+        let of_the_community = bobs.submit(about(community.id())).await.unwrap();
+        let at_ms = chat.world.clock.now().as_millis();
+        let decide = |outcome| chat.world.server.decide_report(&of_the_chat.report_id, outcome);
+        decide(Some(server_api::ReportOutcome::ActionTaken));
+
+        let on_the_community = HandedInReport {
+            report_id: of_the_community.report_id.clone(),
+            subject: HandedInSubject::Community {
+                community_id: community.id(),
+                server_name: ELSEWHERE.to_owned(),
+            },
+            reason: ReportReason::Scam,
+            at_ms,
+            recipients: of_the_community.recipients.clone(),
+            decision: None,
+        };
+        let on_the_chat = HandedInReport {
+            report_id: of_the_chat.report_id.clone(),
+            subject: HandedInSubject::Chat {
+                chat_id: Some(chat.id.clone()),
+            },
+            reason: ReportReason::Harassment,
+            at_ms,
+            recipients: of_the_chat.recipients.clone(),
+            decision: Some(OperatorDecision {
+                outcome: OperatorOutcome::ActionTaken,
+                at_ms,
+            }),
+        };
+        let shown = bobs.handed_in(None).await.unwrap().unwrap();
+        assert_eq!(shown.items, [on_the_community, on_the_chat.clone()]);
+        assert_eq!(shown.next_cursor, None);
+        // Nobody else learns of them.
+        assert_eq!(alices.handed_in(None).await.unwrap(), Some(nothing));
+
+        // The operator takes it up once more, and the chat goes from the phone.
+        decide(None);
+        let chats = ChatsApi::new(chat.bob.core.clone());
+        chats.delete_chat(chat.id.clone()).await.unwrap();
+        let shown = bobs.handed_in(None).await.unwrap().unwrap();
+        let expected = HandedInReport {
+            subject: HandedInSubject::Chat { chat_id: None },
+            decision: None,
+            ..on_the_chat
+        };
+        assert_eq!(shown.items[1], expected);
     }
 }

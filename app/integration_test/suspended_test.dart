@@ -9,6 +9,9 @@
 // the server, and asks why once the owner wants to know. Of the suspension
 // nothing tells it; it asks once the server has refused something.
 //
+// Somebody else reports a community, and finds out in the app that the operator
+// has acted on it (test/features/reports/scenario_test.dart).
+//
 // tests/e2e/wp10/app_suspended.py runs it on this machine, with a session of
 // the operator (USIR_DEV_OPERATOR).
 
@@ -25,7 +28,9 @@ import 'package:usir_app/core_api/generated/api/reports.dart';
 import '../test/scenarios/communities.dart';
 import '../test/scenarios/email_sign_up.dart';
 import '../test/scenarios/messages.dart';
+import '../test/scenarios/reports.dart';
 import '../test/scenarios/suspension.dart';
+import '../test/support/clipboard.dart';
 import '../test/support/core_harness.dart';
 import '../test/support/dev_server.dart';
 
@@ -91,6 +96,47 @@ void main() {
     );
     await pumpUntilFound(tester, find.text('没有名字'));
     expect(find.text(name), findsNothing);
+  });
+
+  testWidgets('whoever reports a community finds out what came of it', (
+    tester,
+  ) async {
+    final address =
+        'reporter${DateTime.now().millisecondsSinceEpoch}@example.org';
+    final core = (await tester.runAsync(_open))!;
+    await emailSignUp(
+      tester,
+      core,
+      server: devServer,
+      address: address,
+      code: () => codeFromMail(address),
+    );
+
+    const name = '周末拼车';
+    watchClipboard(
+      tester,
+      text: await tester.runAsync(() => linkOfOthersCommunity(name)),
+    );
+    await joinByLink(tester, name: name, asksFirst: false);
+    await reportCommunity(
+      tester,
+      reason: ReportReason.scam,
+      comment: '收了押金就不见了',
+      to: const [OperatorKind.ownServer],
+    );
+    Future<void> read(String status) => readWhatCameOfIt(
+      tester,
+      name: name,
+      reason: ReportReason.scam,
+      status: status,
+    );
+    await read('还没有处理');
+
+    final reports = await tester.runAsync(() => core.reports().handedIn());
+    await tester.runAsync(
+      () => decide(reports!.items.single.reportId, outcome: 'action_taken'),
+    );
+    await read('采取了措施');
   });
 }
 

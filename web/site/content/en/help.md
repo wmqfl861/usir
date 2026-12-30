@@ -48,7 +48,7 @@ If the update did not help, [write to us](#contact).
 
 ## Somebody harasses you, or breaks the rules {#report}
 
-The fastest way is to report it in the app; the [Rules of use](/en/rules#reports) say how. If you do not want to hear from somebody any more, block them.
+The fastest way is to report it in the app; the [Rules of use](/en/rules#reports) say how. After you report a community or a private chat, “Reports to operators” under “Me” shows whether it was dealt with. If you do not want to hear from somebody any more, block them.
 
 For harm to minors, see [Child safety standards](/en/child-safety#report). If you do not have the app and want us to remove something, see [Asking us to remove something](/en/rules#removal).
 

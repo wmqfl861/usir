@@ -63,10 +63,12 @@ void main() {
     ),
   );
 
-  testWidgets('gives the number, which the app does not keep', (tester) async {
+  testWidgets('gives the number, and says where the outcome will be', (
+    tester,
+  ) async {
     final copied = watchClipboard(tester);
     await open(tester);
-    expect(find.textContaining('App 不保存这个编号'), findsOneWidget);
+    expect(find.textContaining('以后在“我的”的“交给运营者的举报”里看'), findsOneWidget);
     await tapOn(tester, key('receipt.number'));
     expect(copied, [_number]);
   });

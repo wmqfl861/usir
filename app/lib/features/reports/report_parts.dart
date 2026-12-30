@@ -331,6 +331,40 @@ class ReportSection extends StatelessWidget {
   }
 }
 
+/// The operators who got a report, each with the name of their server.
+class OperatorsSection extends StatelessWidget {
+  const OperatorsSection({
+    super.key,
+    required this.page,
+    required this.recipients,
+    this.footer,
+  });
+
+  /// The page that this is on, for the keys of the rows.
+  final String page;
+
+  /// Who got it.
+  final List<OperatorRecipient> recipients;
+
+  /// An explanation below.
+  final String? footer;
+
+  @override
+  Widget build(BuildContext context) => Section(
+    title: ReportsLocalizations.of(context).reportsWentTo,
+    footer: footer,
+    children: [
+      for (final OperatorRecipient(:kind, :serverName) in recipients)
+        SectionRow(
+          key: Key('$page.to.${kind.name}'),
+          title: kind.label(context),
+          // Nobody has to name the server of the directory.
+          subtitle: serverName.isEmpty ? null : serverName,
+        ),
+    ],
+  );
+}
+
 /// In place of a report that is off the list.
 class ReportGone extends StatelessWidget {
   const ReportGone({super.key});

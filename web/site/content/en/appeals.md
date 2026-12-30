@@ -51,4 +51,6 @@ If a community on the official server was closed, write to the same address, wit
 
 You can also write if a community was taken out of the community directory, or if we deleted a message or a file that you had posted. Tap the message or the file in the app to see why we did. What was deleted cannot be brought back, but if the appeal succeeds, you can post it again.
 
+You can write as well if you reported something to us and are not satisfied with the outcome. Include the number of the report, and say why you think that the outcome is wrong. The number is in the app under “Me”, “Reports to operators”: open the report. We will look at it again and answer you.
+
 Only we and the company that handles our email ({{mail_host}}) see your email address and what you wrote. We delete both 90 days after the matter is closed.

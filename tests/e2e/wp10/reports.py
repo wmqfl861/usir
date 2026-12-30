@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Reports through hs1, checked against hs1's own copy of the events (AC6, R10-04, R10-05).
+"""Reports through hs1, checked against hs1's own copy of the events, and what whoever
+reported learns of them (AC6, R10-04, R10-05, R10-17).
 
     tools/dev/env.sh up
     python3 tests/e2e/wp10/reports.py

@@ -15,6 +15,311 @@ part of 'reports.dart';
 // dart format off
 T _$identity<T>(T value) => value;
 /// @nodoc
+mixin _$HandedInSubject {
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is HandedInSubject);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+    return 'HandedInSubject()';
+}
+
+
+}
+
+/// @nodoc
+class $HandedInSubjectCopyWith<$Res>  {
+$HandedInSubjectCopyWith(HandedInSubject _, $Res Function(HandedInSubject) __);
+}
+
+
+/// Adds pattern-matching-related methods to [HandedInSubject].
+extension HandedInSubjectPatterns on HandedInSubject {
+/// A variant of `map` that fallback to returning `orElse`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( HandedInSubject_Community value)?  community,TResult Function( HandedInSubject_Chat value)?  chat,required TResult orElse(),}){
+final _that = this;
+switch (_that) {
+case HandedInSubject_Community() when community != null:
+return community(_that);case HandedInSubject_Chat() when chat != null:
+return chat(_that);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// Callbacks receives the raw object, upcasted.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case final Subclass2 value:
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( HandedInSubject_Community value)  community,required TResult Function( HandedInSubject_Chat value)  chat,}){
+final _that = this;
+switch (_that) {
+case HandedInSubject_Community():
+return community(_that);case HandedInSubject_Chat():
+return chat(_that);}
+}
+/// A variant of `map` that fallback to returning `null`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( HandedInSubject_Community value)?  community,TResult? Function( HandedInSubject_Chat value)?  chat,}){
+final _that = this;
+switch (_that) {
+case HandedInSubject_Community() when community != null:
+return community(_that);case HandedInSubject_Chat() when chat != null:
+return chat(_that);case _:
+  return null;
+
+}
+}
+/// A variant of `when` that fallback to an `orElse` callback.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( String communityId,  String serverName)?  community,TResult Function( String? chatId)?  chat,required TResult orElse(),}) {final _that = this;
+switch (_that) {
+case HandedInSubject_Community() when community != null:
+return community(_that.communityId,_that.serverName);case HandedInSubject_Chat() when chat != null:
+return chat(_that.chatId);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// As opposed to `map`, this offers destructuring.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case Subclass2(:final field2):
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( String communityId,  String serverName)  community,required TResult Function( String? chatId)  chat,}) {final _that = this;
+switch (_that) {
+case HandedInSubject_Community():
+return community(_that.communityId,_that.serverName);case HandedInSubject_Chat():
+return chat(_that.chatId);}
+}
+/// A variant of `when` that fallback to returning `null`
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( String communityId,  String serverName)?  community,TResult? Function( String? chatId)?  chat,}) {final _that = this;
+switch (_that) {
+case HandedInSubject_Community() when community != null:
+return community(_that.communityId,_that.serverName);case HandedInSubject_Chat() when chat != null:
+return chat(_that.chatId);case _:
+  return null;
+
+}
+}
+
+}
+
+/// @nodoc
+
+
+class HandedInSubject_Community extends HandedInSubject {
+  const HandedInSubject_Community({required this.communityId, required this.serverName}): super._();
+  
+
+/// The community. This phone may know nothing of it: the user never
+/// was in it, or has deleted it from the phone.
+ final  String communityId;
+/// The name of the server that it is on, to show.
+ final  String serverName;
+
+/// Create a copy of HandedInSubject
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$HandedInSubject_CommunityCopyWith<HandedInSubject_Community> get copyWith => _$HandedInSubject_CommunityCopyWithImpl<HandedInSubject_Community>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is HandedInSubject_Community&&(identical(other.communityId, communityId) || other.communityId == communityId)&&(identical(other.serverName, serverName) || other.serverName == serverName));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,communityId,serverName);
+}
+
+@override
+String toString() {
+    return 'HandedInSubject.community(communityId: $communityId, serverName: $serverName)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $HandedInSubject_CommunityCopyWith<$Res> implements $HandedInSubjectCopyWith<$Res> {
+  factory $HandedInSubject_CommunityCopyWith(HandedInSubject_Community value, $Res Function(HandedInSubject_Community) _then) = _$HandedInSubject_CommunityCopyWithImpl;
+@useResult
+$Res call({
+ String communityId, String serverName
+});
+
+
+
+
+}
+/// @nodoc
+class _$HandedInSubject_CommunityCopyWithImpl<$Res>
+    implements $HandedInSubject_CommunityCopyWith<$Res> {
+  _$HandedInSubject_CommunityCopyWithImpl(this._self, this._then);
+
+  final HandedInSubject_Community _self;
+  final $Res Function(HandedInSubject_Community) _then;
+
+/// Create a copy of HandedInSubject
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? communityId = null,Object? serverName = null,}) {
+  return _then(HandedInSubject_Community(
+communityId: null == communityId ? _self.communityId : communityId // ignore: cast_nullable_to_non_nullable
+as String,serverName: null == serverName ? _self.serverName : serverName // ignore: cast_nullable_to_non_nullable
+as String,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class HandedInSubject_Chat extends HandedInSubject {
+  const HandedInSubject_Chat({this.chatId}): super._();
+  
+
+/// The chat; `None` when this phone does not have it any more. The
+/// app then says no more than that it was a private chat: it must
+/// not show the account of somebody whom the user only knew from the
+/// member list of a community (`ChatSummary::peer_user_id`).
+ final  String? chatId;
+
+/// Create a copy of HandedInSubject
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$HandedInSubject_ChatCopyWith<HandedInSubject_Chat> get copyWith => _$HandedInSubject_ChatCopyWithImpl<HandedInSubject_Chat>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is HandedInSubject_Chat&&(identical(other.chatId, chatId) || other.chatId == chatId));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,chatId);
+}
+
+@override
+String toString() {
+    return 'HandedInSubject.chat(chatId: $chatId)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $HandedInSubject_ChatCopyWith<$Res> implements $HandedInSubjectCopyWith<$Res> {
+  factory $HandedInSubject_ChatCopyWith(HandedInSubject_Chat value, $Res Function(HandedInSubject_Chat) _then) = _$HandedInSubject_ChatCopyWithImpl;
+@useResult
+$Res call({
+ String? chatId
+});
+
+
+
+
+}
+/// @nodoc
+class _$HandedInSubject_ChatCopyWithImpl<$Res>
+    implements $HandedInSubject_ChatCopyWith<$Res> {
+  _$HandedInSubject_ChatCopyWithImpl(this._self, this._then);
+
+  final HandedInSubject_Chat _self;
+  final $Res Function(HandedInSubject_Chat) _then;
+
+/// Create a copy of HandedInSubject
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? chatId = freezed,}) {
+  return _then(HandedInSubject_Chat(
+chatId: freezed == chatId ? _self.chatId : chatId // ignore: cast_nullable_to_non_nullable
+as String?,
+  ));
+}
+
+
+}
+
+/// @nodoc
 mixin _$OperatorReportTarget {
 
 

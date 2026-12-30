@@ -54,7 +54,7 @@ use usir_types::media::{MediaClaim, MediaDeclaration};
 use usir_types::server_api::{
     Challenge, ChallengeAnswer, Closing, CodeAddress, CodeSent, CodeSession, CommunityMedia, CommunityPreview,
     Deletion, DirectoryCategory, DirectoryPage, DirectoryQuery, KeyChallenge, KeyLogin, ListingStatus, LoginGuard,
-    LoginMethod, LoginResult, LoginService, MediaUsage, NewCommunity, NewReport, Reachability, ReauthProof,
+    LoginMethod, LoginResult, LoginService, MediaUsage, NewCommunity, NewReport, OwnReports, Reachability, ReauthProof,
     ReauthScope, ReauthSigner, ReauthStarted, Reauthenticated, RelayCredentials, ReportOperator, ReportReceipt,
     ReportTarget, ServerAddress, ServerInfo, ServiceLogin, ServiceNonce, Suspension, Takeover,
 };
@@ -136,6 +136,7 @@ patient! {
     async fn server_reachability(&self, server_name: &str) -> Reachability;
     async fn report_operators(&self, target: &ReportTarget, forward: bool) -> Vec<ReportOperator>;
     async fn submit_report(&self, report: &NewReport) -> ReportReceipt;
+    async fn own_reports(&self, cursor: Option<&str>) -> Option<OwnReports>;
     async fn suspension(&self) -> Option<Suspension>;
     async fn closing(&self, space_id: &RoomId) -> Option<Closing>;
     async fn deletion(&self, room_id: &RoomId, event_id: &EventId) -> Option<Deletion>;

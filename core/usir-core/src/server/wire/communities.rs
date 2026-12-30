@@ -85,7 +85,7 @@ fn is_language(tag: &str) -> bool {
 }
 
 /// Those of `entries` that are a `W` which `make` makes something of.
-fn usable<W: DeserializeOwned, T>(entries: Vec<Value>, make: impl Fn(W) -> Option<T>) -> Vec<T> {
+pub(crate) fn usable<W: DeserializeOwned, T>(entries: Vec<Value>, make: impl Fn(W) -> Option<T>) -> Vec<T> {
     let wires = entries
         .into_iter()
         .filter_map(|entry| serde_json::from_value(entry).ok());

@@ -1,14 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // How people report what somebody wrote to them, or a whole community, to the
-// operators of the servers, from the message or the community to the receipt.
-// Run against the mock core (test/) and by two people on two real servers
-// (integration_test/), after which tests/e2e/wp10/app_report.py looks at what
-// the operators have got.
+// operators of the servers, from the message or the community to the receipt,
+// and read later what came of it. Run against the mock core (test/) and by two
+// people on two real servers (integration_test/), after which
+// tests/e2e/wp10/app_report.py looks at what the operators have got; what came
+// of a report is read on one of them (suspended_test.dart).
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:usir_app/core_api/generated/api/reports.dart';
+import 'package:usir_app/design/design.dart';
+import 'package:usir_app/features/reports/report_texts.dart';
 
 import '../support/core_harness.dart';
 import 'messages.dart';
@@ -60,6 +63,46 @@ Future<void> reportCommunity(
   if (withPicture) await scrollTo(tester, find.text('1 条核对过了'));
   await _tapFurtherDown(tester, 'receipt.done');
   await pumpUntilFound(tester, _key('report.community'));
+}
+
+/// Reads what came of the report that the user sent last, which is about the
+/// community [name] and for [reason]: [status]. From wherever the app is, and
+/// back to the tabs.
+Future<void> readWhatCameOfIt(
+  WidgetTester tester, {
+  required String name,
+  required ReportReason reason,
+  required String status,
+}) async {
+  await _backToTabs(tester);
+  await _tap(tester, 'tab.me');
+  await _tap(tester, 'me.reports');
+  final reports = find.byType(ListRow);
+  await pumpUntilFound(tester, reports);
+  final report = reports.first;
+  Finder on(String text) =>
+      find.descendant(of: report, matching: find.text(text));
+  final subject = '社群“$name”';
+  final label = reason.label(tester.element(report));
+  for (final text in [subject, label, status]) {
+    expect(on(text), findsOneWidget);
+  }
+  await tapWhenFound(tester, report);
+  await pumpUntilFound(tester, _key('handedIn.status'));
+  await tester.pumpAndSettle();
+  expect(find.text(status), findsOneWidget);
+  await scrollTo(tester, _key('handedIn.subject'));
+  expect(find.text(subject), findsOneWidget);
+  await _backToTabs(tester);
+}
+
+Future<void> _backToTabs(WidgetTester tester) async {
+  // While the page on top slides in, the tabs show below it.
+  await tester.pumpAndSettle();
+  while (_key('tab.me').evaluate().isEmpty) {
+    await tapWhenFound(tester, find.byType(BackButton));
+    await tester.pumpAndSettle();
+  }
 }
 
 /// Goes on for [reason] to the page that sends the report, which says that
