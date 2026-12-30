@@ -15,7 +15,7 @@
 //! - The user can always go on: what they set or start works once nothing
 //!   breaks any more.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::pin::pin;
 use std::task::Poll;
 
@@ -122,7 +122,10 @@ struct Walk<'a> {
     /// What the phone can read.
     messages: Vec<Message>,
     backups: Vec<Backup>,
+    /// What has happened, for whoever reads that a test failed.
     what: String,
+    /// How often which kinds of things have.
+    did: BTreeMap<&'static str, usize>,
 }
 
 impl<'a> Walk<'a> {
@@ -140,6 +143,7 @@ impl<'a> Walk<'a> {
             messages: Vec::new(),
             backups: Vec::new(),
             what: format!("seed {seed}"),
+            did: BTreeMap::new(),
         };
         walk.look();
         walk
@@ -155,9 +159,10 @@ impl<'a> Walk<'a> {
 
     fn note(&mut self, step: impl std::fmt::Display) {
         self.what = format!("{}\n  {step}", self.what);
-        if std::env::var("LOOK").is_ok() {
-            println!("  {step} {:?}", self.setup.harness.network.requests());
-        }
+    }
+
+    fn counts(&mut self, what: &'static str) {
+        *self.did.entry(what).or_default() += 1;
     }
 
     /// What goes wrong next: nothing in every other step.
@@ -331,12 +336,14 @@ impl<'a> Walk<'a> {
             Some(true) => {
                 secret.used.insert(now);
                 self.is_set = Some(n);
+                self.counts("done");
             }
             Some(false) => {
                 secret.maybe.insert(now);
                 self.is_set = None;
+                self.counts("broke off");
             }
-            None => {}
+            None => self.counts("refused"),
         }
     }
 
@@ -390,6 +397,10 @@ impl<'a> Walk<'a> {
     async fn moves_to(&mut self, new: Real<'a>, typed_there: &[usize], is_whole: bool) {
         let old = std::mem::replace(&mut self.phone, new);
         old.client.log_out().await.unwrap();
+        self.counts(match self.is_set {
+            Some(_) => "moved",
+            None => "moved with nothing that recovers the account for sure",
+        });
         for (n, secret) in self.secrets.iter_mut().enumerate() {
             secret.was_typed = typed_there.contains(&n);
         }
@@ -453,6 +464,7 @@ impl<'a> Walk<'a> {
             }
         }
         // Nothing helps. They go back to the old one, if they still have it.
+        self.counts("nothing helps");
         if self.one_in(2) {
             self.note("  goes back to the old one");
             new.client.log_out().await.unwrap();
@@ -528,6 +540,7 @@ impl<'a> Walk<'a> {
         let is_taken = self.takes_the_backup(&phone, n).await;
         self.phone = phone;
         self.note(format!("  {is_taken}"));
+        self.counts(if is_taken { "imported" } else { "of an earlier identity" });
         if is_taken {
             for message in self.backups[n].messages.clone() {
                 if !self.messages.contains(&message) {
@@ -591,16 +604,9 @@ impl<'a> Walk<'a> {
         let held = phone.identity.crypto.held_master_key().await.unwrap();
         assert_eq!(held.as_ref(), Some(&self.identities[now]), "{what}");
         let has = known(phone).await.expect(&what).has;
-        if std::env::var("LOOK").is_ok() {
-            let kept = phone.identity.archive.record(MODULE, "recovery").await.unwrap();
-            let kept = kept.map(|kept| String::from_utf8(kept).unwrap());
-            println!(
-                "{kept:?} {:?} {has:?}",
-                phone.client.default_recovery_key_id().await.unwrap()
-            );
-        }
         if has == Recovery::Missing {
             assert_eq!(self.is_set, None, "{what}: it works");
+            self.counts("missing");
             return;
         }
         let opens = self.opens().await.expect(&what);
@@ -661,7 +667,7 @@ async fn opens_nothing_of_it(phone: &Real<'_>, secret: &str, what: &str) {
     }
 }
 
-async fn walks(setup: &Setup<'_, RealIdentityHarness>, seed: u64, steps: usize) {
+async fn walks(setup: &Setup<'_, RealIdentityHarness>, seed: u64, steps: u64) -> BTreeMap<&'static str, usize> {
     let mut walk = Walk::new(setup, seed).await;
     for _ in 0..steps {
         walk.step().await;
@@ -670,21 +676,35 @@ async fn walks(setup: &Setup<'_, RealIdentityHarness>, seed: u64, steps: usize) 
         }
     }
     walk.ends_well().await;
+    walk.did
 }
 
+/// `WALK_FROM`, `WALKS` and `STEPS` take it further than every run does.
 #[test]
 fn whatever_happens_the_account_comes_back() {
-    let number = |name: &str, or: u64| std::env::var(name).map_or(or, |n| n.parse().unwrap());
-    let from = number("SEED", 0);
-    let mut failed = 0;
-    let seeds = number("SEEDS", 20);
-    for seed in from..from + seeds {
-        let walk = std::panic::catch_unwind(|| {
-            let harness = RealIdentityHarness::new();
-            let setup = Setup::new(&harness);
-            block_on(walks(&setup, seed, number("STEPS", 16) as usize));
-        });
-        failed += usize::from(walk.is_err());
+    let number = |name: &str, or: u64| std::env::var(name).ok().and_then(|n| n.parse().ok()).unwrap_or(or);
+    let (from, count, steps) = (number("WALK_FROM", 0), number("WALKS", 60), number("STEPS", 16));
+    let mut did = BTreeMap::<&str, usize>::new();
+    for seed in from..from + count {
+        let harness = RealIdentityHarness::new();
+        let setup = Setup::new(&harness);
+        for (what, n) in block_on(walks(&setup, seed, steps)) {
+            *did.entry(what).or_default() += n;
+        }
     }
-    assert_eq!(failed, 0, "of {seeds}");
+    println!("{count} walks of {steps} steps: {did:#?}");
+    // Every kind of thing happened, or the walks look at nothing.
+    for what in [
+        "done",
+        "broke off",
+        "refused",
+        "moved",
+        "moved with nothing that recovers the account for sure",
+        "nothing helps",
+        "imported",
+        "of an earlier identity",
+        "missing",
+    ] {
+        assert!(did.contains_key(what), "{what} never happened");
+    }
 }
