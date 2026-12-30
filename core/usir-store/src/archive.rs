@@ -41,7 +41,7 @@ pub use self::repair::{LostMessage, Repaired};
 use crate::claim::Claim;
 use crate::connection::{self, Access, ArchiveKey, error};
 use crate::migrate::{Module, is_current, migrate};
-use crate::worker::{Handle, Occupied, Workers};
+use crate::worker::{Alarm, Handle, Occupied, Workers};
 
 /// Every module with tables in the archive.
 const MODULES: &[Module] = &[Module {
@@ -81,6 +81,7 @@ pub struct SqlArchive {
     writing: Option<Writing>,
     contents: Contents,
     subscribers: Subscribers,
+    alarm: Alarm,
     dir: PathBuf,
     /// Given up once everything is closed.
     claim: Mutex<Option<Claim>>,
@@ -130,20 +131,21 @@ impl SqlArchive {
         };
         let claim = Claim::take(dir.clone(), Access::Write, look)?;
         let key = archive_key(&path, &config.key_name, secrets, &*rng).await?;
+        let alarm = Alarm::new();
         let writer = {
             let (path, key) = (path.clone(), key.clone());
-            Workers::start("archive-write", 1, move || {
+            Workers::start("archive-write", 1, &alarm, move || {
                 let mut conn = connection::open(&path, &key, Access::Write)?;
                 migrate(&mut conn, MODULES)?;
                 Ok(conn)
             })
             .await?
         };
-        let readers = Workers::start("archive-read", READERS, move || {
+        let readers = Workers::start("archive-read", READERS, &alarm, move || {
             connection::open(&path, &key, Access::Read)
         })
         .await?;
-        let files = Workers::start("archive-files", 1, || Ok(())).await?;
+        let files = Workers::start("archive-files", 1, &alarm, || Ok(())).await?;
         let contents = Contents::new(&config.dir, files.clone());
         contents.sweep(&readers);
         // What an earlier run did not get to.
@@ -154,6 +156,7 @@ impl SqlArchive {
             writing: Some(writing),
             contents,
             subscribers: Subscribers::default(),
+            alarm,
             dir,
             claim: Mutex::new(Some(claim)),
         })
@@ -191,7 +194,9 @@ impl SqlArchive {
             .canonicalize()
             .map_err(|e| file_error("find the archive", &e))?;
         let claim = Claim::take(dir.clone(), Access::Read, || connection::check_header(&path))?;
-        let readers = Workers::start("archive-look", 1, move || connection::open(&path, &key, Access::Read)).await?;
+        let alarm = Alarm::new();
+        let open = move || connection::open(&path, &key, Access::Read);
+        let readers = Workers::start("archive-look", 1, &alarm, open).await?;
         if !readers.run(|conn| is_current(conn, MODULES)).await? {
             return Ok(None);
         }
@@ -200,9 +205,17 @@ impl SqlArchive {
             writing: None,
             contents: Contents::new(&config.dir, Handle::closed()),
             subscribers: Subscribers::default(),
+            alarm,
             dir,
             claim: Mutex::new(Some(claim)),
         }))
+    }
+
+    /// Completes with `true` as soon as something of it could not be read
+    /// because it is damaged ([`codes::UNREADABLE`]): [`Self::repair`] saves the
+    /// rest. With `false` once it is gone.
+    pub fn damage(&self) -> impl Future<Output = bool> + Send + use<> {
+        self.alarm.raised()
     }
 
     /// Where it is. For small files beside it that go with it, and that others

@@ -10,7 +10,9 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 
+use futures::FutureExt;
 use futures::channel::oneshot;
+use futures::future::Shared;
 use usir_types::archive::codes;
 use usir_types::{Result, UsirError};
 
@@ -21,6 +23,35 @@ type Job<C> = Box<dyn FnOnce(&mut C) -> bool + Send>;
 /// in the file, and SQLCipher refuses every page on it from then on.
 fn is_spent<T>(answer: &Result<T>) -> bool {
     answer.as_ref().is_err_and(|e| e.code == codes::UNREADABLE)
+}
+
+/// Raised once something of an archive could not be read because of damage.
+#[derive(Clone)]
+pub(crate) struct Alarm {
+    raise: Arc<Mutex<Option<oneshot::Sender<()>>>>,
+    raised: Shared<oneshot::Receiver<()>>,
+}
+
+impl Alarm {
+    pub(crate) fn new() -> Self {
+        let (raise, raised) = oneshot::channel();
+        Self {
+            raise: Arc::new(Mutex::new(Some(raise))),
+            raised: raised.shared(),
+        }
+    }
+
+    fn raise(&self) {
+        if let Some(raise) = self.raise.lock().unwrap_or_else(PoisonError::into_inner).take() {
+            let _ = raise.send(());
+        }
+    }
+
+    /// Completes when it is raised, with `true`, or when nobody is left who
+    /// could.
+    pub(crate) fn raised(&self) -> impl Future<Output = bool> + Send + use<> {
+        self.raised.clone().map(|raised| raised.is_ok())
+    }
 }
 
 /// Threads that take jobs from one queue, each with a connection of its own,
@@ -56,10 +87,12 @@ impl<C> Deref for Workers<C> {
 
 impl<C: 'static> Workers<C> {
     /// Starts `count` threads. Each opens its connection with `open`; fails if
-    /// one of them cannot.
+    /// one of them cannot. They raise the `alarm` for whatever damage they meet
+    /// later.
     pub(crate) async fn start(
         name: &str,
         count: usize,
+        alarm: &Alarm,
         open: impl Fn() -> Result<C> + Clone + Send + 'static,
     ) -> Result<Self> {
         let (jobs, queue) = channel();
@@ -73,13 +106,13 @@ impl<C: 'static> Workers<C> {
         let mut opened = Vec::with_capacity(count);
         for _ in 0..count {
             let (reply, answer) = oneshot::channel();
-            let (open, queue) = (open.clone(), Arc::clone(&queue));
+            let (open, queue, alarm) = (open.clone(), Arc::clone(&queue), alarm.clone());
             let thread = thread::Builder::new()
                 .name(name.to_owned())
                 .spawn(move || match open() {
                     Ok(conn) => {
                         let _ = reply.send(Ok(()));
-                        work(conn, open, &queue);
+                        work(conn, open, &queue, &alarm);
                     }
                     Err(err) => {
                         let _ = reply.send(Err(err));
@@ -175,8 +208,8 @@ impl<C> Drop for Workers<C> {
 
 /// Runs jobs until the queue is closed and empty. Gets another connection
 /// with `open` when one is spent, so that a damaged page takes nothing with
-/// it that can still be read.
-fn work<C>(mut conn: C, open: impl Fn() -> Result<C>, queue: &Mutex<Receiver<Job<C>>>) {
+/// it that can still be read. That is when it raises the `alarm`.
+fn work<C>(mut conn: C, open: impl Fn() -> Result<C>, queue: &Mutex<Receiver<Job<C>>>, alarm: &Alarm) {
     loop {
         // Only one thread waits here at a time; it lets go of the queue
         // before it runs the job.
@@ -187,8 +220,11 @@ fn work<C>(mut conn: C, open: impl Fn() -> Result<C>, queue: &Mutex<Receiver<Job
         // A job that panics rolls its transaction back and answers with
         // `stopped`; the archive goes on.
         let spent = catch_unwind(AssertUnwindSafe(|| job(&mut conn))).unwrap_or(false);
-        if spent && let Ok(fresh) = open() {
-            conn = fresh;
+        if spent {
+            alarm.raise();
+            if let Ok(fresh) = open() {
+                conn = fresh;
+            }
         }
     }
 }

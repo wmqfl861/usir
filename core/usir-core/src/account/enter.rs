@@ -186,7 +186,7 @@ impl Inner {
             _ => {
                 let place = self.places.create(Kind::Archive).await?;
                 made.push(place.clone());
-                (place.slot().clone(), self.places.open_archive(&place).await?)
+                (place.slot().clone(), self.open_archive(&place).await?)
             }
         };
 
@@ -263,6 +263,8 @@ impl Inner {
             archive: Some(archive),
             login: Some(login),
             new_phone: None,
+            is_damaged: now.is_damaged,
+            losses: now.losses,
         };
         Ok(Entered {
             entry,

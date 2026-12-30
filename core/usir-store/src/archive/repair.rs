@@ -25,13 +25,16 @@ use std::thread;
 use futures::channel::oneshot;
 use rusqlite::types::Value;
 use rusqlite::{OptionalExtension, Transaction, params, params_from_iter};
+use serde_json::Value as Json;
 use usir_types::archive::{ConversationKind, codes};
 use usir_types::{ConversationId, ErrorKind, MessageId, Result, SecretStore, Timestamp, UsirError};
 
 use self::pages::Pages;
 use self::rows::{Place, Row};
 use super::contents::{LEFT_FREE, free_space, sync_directory};
-use super::{ArchiveConfig, BESIDE, FILE_NAME, MODULES, SqlArchive, empty_log, file_error, kept_key, kind_name};
+use super::{
+    ArchiveConfig, BESIDE, FILE_NAME, MODULES, SqlArchive, empty_log, file_error, kept_key, kind_name, set_setting,
+};
 use crate::claim::Claim;
 use crate::connection::{self, Access, ArchiveKey, error};
 use crate::migrate::{migrate, too_new, version};
@@ -42,6 +45,10 @@ const COMPLETE: &str = "archive.db.repaired";
 
 /// How many pages are copied in one transaction.
 const AT_ONCE: usize = 512;
+
+/// How many pages say what is lost before it is told how far that is. It takes
+/// longer to look for what such a page names than to copy another one.
+const LOOK_AT_ONCE: usize = 32;
 
 /// What became of a damaged archive.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -75,7 +82,9 @@ pub struct LostMessage {
 impl SqlArchive {
     /// Copies all that can still be read of the archive of `config` into a new
     /// file, which takes the place of the damaged one; that one is gone then.
-    /// `progress` hears how many pages are done, and how many there are.
+    /// `progress` hears how much is done, and how much there is to do, and
+    /// stops it with an error. `note` gives a setting for the new archive that
+    /// says what has happened: the app can end before it has the answer.
     ///
     /// Nothing changes until the end: when this fails, and when it is dropped
     /// or the app ends before that, the archive stays as it is. Nobody has it
@@ -87,11 +96,13 @@ impl SqlArchive {
     /// - with [`codes::TOO_NEW`] when a newer version of the app wrote it;
     /// - with [`codes::BUSY`] while it is open;
     /// - with [`codes::STORAGE_FULL`] when there is no room for the new file;
-    /// - with `NotFound` when there is no archive at all.
+    /// - with `NotFound` when there is no archive at all;
+    /// - with the error of `progress`.
     pub async fn repair(
         config: &ArchiveConfig,
         secrets: &dyn SecretStore,
-        progress: impl Fn(u64, u64) + Send + 'static,
+        progress: impl Fn(u64, u64) -> Result<()> + Send + 'static,
+        note: impl FnOnce(&Repaired) -> Option<(String, Json)> + Send + 'static,
     ) -> Result<Repaired> {
         let dir = config.dir.canonicalize().map_err(|e| match e.kind() {
             io::ErrorKind::NotFound => UsirError::not_found("archive: there is none"),
@@ -106,7 +117,11 @@ impl SqlArchive {
         let (answer, repaired) = oneshot::channel();
         let work = move || {
             let answer: oneshot::Sender<Result<Repaired>> = answer;
-            let repaired = repair(&dir, &key, &progress, &|| answer.is_canceled());
+            let progress = |done, all| match answer.is_canceled() {
+                true => Err(UsirError::internal("archive: nobody waits for the repair any more")),
+                false => progress(done, all),
+            };
+            let repaired = repair(&dir, &key, &progress, note);
             if repaired.is_err() {
                 let _ = remove(&dir, NEW);
             }
@@ -161,14 +176,10 @@ fn remove_file(path: &Path) -> io::Result<()> {
 fn repair(
     dir: &Path,
     key: &ArchiveKey,
-    progress: &dyn Fn(u64, u64),
-    is_dropped: &dyn Fn() -> bool,
+    progress: &dyn Fn(u64, u64) -> Result<()>,
+    note: impl FnOnce(&Repaired) -> Option<(String, Json)>,
 ) -> Result<Repaired> {
     let failed = |e: &io::Error| file_error("read the damaged file", e);
-    let dropped = || match is_dropped() {
-        true => Err(UsirError::internal("archive: nobody waits for the repair any more")),
-        false => Ok(()),
-    };
     let log = dir.join(format!("{FILE_NAME}{}", BESIDE[0]));
     let pages = Pages::open(&dir.join(FILE_NAME), &log, key).map_err(|e| match e.kind() {
         io::ErrorKind::NotFound => UsirError::not_found("archive: there is none"),
@@ -187,15 +198,16 @@ fn repair(
     refer(false).map_err(|e| error("repair", &e))?;
     let mut copy = Copy::default();
     let numbers: Vec<u32> = (1..=pages.count()).collect();
+    // To find out what is lost takes up to half as long as the copying.
+    let count = u64::from(pages.count());
+    let all = count + count / 2;
     for numbers in numbers.chunks(AT_ONCE) {
-        dropped()?;
+        progress(numbers.first().map_or(0, |first| u64::from(first - 1)), all)?;
         let tx = conn.transaction().map_err(|e| error("repair", &e))?;
         for &number in numbers {
             copy.page(&tx, number, rows::rows(&pages, number).map_err(|e| failed(&e))?)?;
         }
         tx.commit().map_err(|e| error("repair", &e))?;
-        let done = numbers.last().copied().unwrap_or_default();
-        progress(u64::from(done), u64::from(pages.count()));
     }
     // With another key than the one it was written with, every page looks
     // damaged.
@@ -203,11 +215,15 @@ fn repair(
         return Err(connection::unreadable("no page of the file can be read"));
     }
     let tx = conn.transaction().map_err(|e| error("repair", &e))?;
-    let repaired = copy.finish(&tx, &pages)?;
+    let looks = |done, parts| progress(count + (all - count) * done / parts, all);
+    let repaired = copy.finish(&tx, &pages, &looks)?;
+    if let Some((key, value)) = note(&repaired) {
+        set_setting(&tx, &key, Some(&value)).map_err(|e| error("repair", &e))?;
+    }
     tx.commit().map_err(|e| error("repair", &e))?;
     empty_log(&conn).map_err(|e| error("repair", &e))?;
     conn.close().map_err(|(_, e)| error("repair", &e))?;
-    dropped()?;
+    progress(all, all)?;
     fs::rename(new, dir.join(COMPLETE)).map_err(|e| file_error("keep the repaired file", &e))?;
     // From here on it counts, also when the rest is left to the next one.
     put_in_place(dir).map_err(|e| file_error("put the repaired file in its place", &e))?;
@@ -292,20 +308,21 @@ impl Copy {
         insert(tx, table, count, row.columns)
     }
 
-    /// Puts in order what the lost pages have left, and says what is lost.
-    fn finish(self, tx: &Transaction<'_>, pages: &Pages) -> Result<Repaired> {
-        let failed = |e| error("repair", &e);
-        let unread = |e: io::Error| file_error("read the damaged file", &e);
+    /// Puts in order what the lost pages have left.
+    fn put_in_order(&self, tx: &Transaction<'_>) -> rusqlite::Result<()> {
         for (key, name) in &self.names {
+            let is_here = "SELECT 1 FROM archive_conversation WHERE key = ?1";
+            if tx.prepare_cached(is_here)?.exists([key])? {
+                continue;
+            }
             // A conversation of which there is only the name: its module puts
             // the rest there again.
             let Some((kind, room)) = of_name(name) else { continue };
             tx.prepare_cached(
                 "INSERT OR IGNORE INTO archive_conversation (key, id, kind, room_id, last_activity, data)
                  SELECT ?1, ?2, ?3, ?4, coalesce(max(timestamp), 0), '{}' FROM archive_message WHERE conversation = ?1",
-            )
-            .and_then(|mut insert| insert.execute(params![key, name, kind_name(kind), room]))
-            .map_err(failed)?;
+            )?
+            .execute(params![key, name, kind_name(kind), room])?;
         }
         // Nothing else needs those: neither the user nor a module finds them.
         tx.execute_batch(
@@ -315,10 +332,28 @@ impl Copy {
                  WHERE message.conversation = archive_file.conversation AND message.id = archive_file.message);
              DELETE FROM archive_file_note WHERE file NOT IN (SELECT key FROM archive_file);",
         )
-        .map_err(failed)?;
+    }
+
+    /// Says what is lost, and puts the rest in order. `progress` hears how much
+    /// of that is done, and how much there is to do.
+    fn finish(
+        self,
+        tx: &Transaction<'_>,
+        pages: &Pages,
+        progress: &dyn Fn(u64, u64) -> Result<()>,
+    ) -> Result<Repaired> {
+        let failed = |e| error("repair", &e);
+        let unread = |e: io::Error| file_error("read the damaged file", &e);
         let missing = pages.missing().map_err(unread)?;
         // Nobody knows what stood on a page that is not there.
-        let is_cut_off = missing != Some(0);
+        let is_cut_off = match missing {
+            Some(missing) => missing > 0,
+            None => !rows::has_its_end(pages).map_err(unread)?,
+        };
+        let is_whole = self.damaged.is_empty() && !is_cut_off;
+        if !is_whole {
+            self.put_in_order(tx).map_err(failed)?;
+        }
         let mut repaired = Repaired {
             messages: tx
                 .query_row("SELECT count(*) FROM archive_message", [], |row| row.get(0))
@@ -328,7 +363,7 @@ impl Copy {
             are_settings_lost: is_cut_off,
             ..Repaired::default()
         };
-        if self.damaged.is_empty() && !is_cut_off {
+        if is_whole {
             return Ok(repaired);
         }
         for &number in &self.damaged {
@@ -338,7 +373,9 @@ impl Copy {
                 Place::Unknown => None,
             };
             let (is_state, are_settings) = match table.map(Option::as_deref) {
-                Some(Some("archive_record" | "archive_conversation")) => (true, false),
+                Some(Some("archive_record" | "archive_conversation")) => {
+                    (!rows::leads_on(pages, number).map_err(unread)?, false)
+                }
                 Some(Some("archive_setting")) => (false, true),
                 // The rest of the file says as much as an index.
                 Some(_) => (false, false),
@@ -347,9 +384,12 @@ impl Copy {
             repaired.is_state_lost |= is_state;
             repaired.are_settings_lost |= are_settings;
         }
-        for &number in &self.index {
-            for row in rows::rows(pages, number).map_err(unread)?.unwrap_or_default() {
-                repaired.lost.extend(look_for(tx, &row).map_err(failed)?);
+        for (at, numbers) in self.index.chunks(LOOK_AT_ONCE).enumerate() {
+            progress((at * LOOK_AT_ONCE) as u64, self.index.len() as u64)?;
+            for &number in numbers {
+                for row in rows::rows(pages, number).map_err(unread)?.unwrap_or_default() {
+                    repaired.lost.extend(look_for(tx, &row).map_err(failed)?);
+                }
             }
         }
         repaired

@@ -85,6 +85,36 @@ fn is_map(number: u32) -> bool {
     number >= 2 && (number - 2).is_multiple_of(MAPPED)
 }
 
+/// Whether no page is missing at the end of the file, for one that has lost the
+/// first page, which would say so: the page that says where the last ones
+/// belong would know of more. `false` when that does not know either.
+pub(super) fn has_its_end(pages: &Pages) -> io::Result<bool> {
+    let last = pages.count();
+    let nth = last.saturating_sub(2) % MAPPED;
+    // Such a page is not the last one, and one that is full has seen no end.
+    if last <= 2 || nth == 0 || nth == MAPPED - 1 {
+        return Ok(false);
+    }
+    let map = pages.read(last - nth)?;
+    let after = 5 * nth as usize..5 * (MAPPED as usize - 1);
+    Ok(map.is_some_and(|map| map[after].iter().all(|byte| *byte == 0)))
+}
+
+/// Whether the page `number` had other ones of its table or index below it. In
+/// a table with row IDs it had no rows then.
+pub(super) fn leads_on(pages: &Pages, number: u32) -> io::Result<bool> {
+    for map in (2..=pages.count()).step_by(MAPPED as usize) {
+        let Some(says) = pages.read(map)? else { continue };
+        let entries = says[..5 * (MAPPED as usize - 1)].chunks(5);
+        // What it says of pages after the end can be from earlier.
+        let mut entries = entries.take((pages.count() - map) as usize);
+        if entries.any(|entry| entry[0] == 5 && word(entry, 1) == number) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// Where a page belongs.
 pub(super) enum Place {
     /// Nothing is there that anybody needs, or only SQLite.

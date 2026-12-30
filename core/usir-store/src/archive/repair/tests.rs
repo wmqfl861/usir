@@ -4,6 +4,7 @@
 //! the new file is one that SQLite has no complaints about. What becomes of an
 //! archive as a whole: `tests/repair.rs`.
 
+use std::cell::Cell;
 use std::os::unix::fs::FileExt;
 
 use proptest::prelude::*;
@@ -257,7 +258,7 @@ fn the_new_file_is_in_order() {
             file.write_all_at(&vec![0; 4096 * count as usize], 4096 * first)
                 .unwrap();
         }
-        let repaired = repair(dir.path(), &key, &|_, _| {}, &|| false).unwrap();
+        let repaired = repair(dir.path(), &key, &|_, _| Ok(()), |_| None).unwrap();
         assert_eq!(repaired.damaged_pages > 0, seed > 0);
         let conn = connection::open(&path, &key, Access::Write).unwrap();
         let ok = vec![vec![Value::Text("ok".to_owned())]];
@@ -287,24 +288,52 @@ fn a_newer_archive_stays_as_it_is() {
         .unwrap();
     drop(conn);
     let before = fs::read(&path).unwrap();
-    let refused = repair(dir.path(), &key, &|_, _| {}, &|| false).unwrap_err();
+    let refused = repair(dir.path(), &key, &|_, _| Ok(()), |_| None).unwrap_err();
     assert_eq!(refused.code, codes::TOO_NEW);
     assert!(fs::read(&path).unwrap() == before);
 }
 
-/// Whoever has dropped it meanwhile finds the archive as it was, also when only
-/// the last step was missing.
+/// Whoever stops it finds the archive as it was, also when only the last step
+/// was missing.
 #[test]
-fn nothing_changes_for_nobody() {
+fn what_is_stopped_changes_nothing() {
     let dir = tempfile::tempdir().unwrap();
     let key = some_key();
-    fill(dir.path(), &key, 10);
+    fill(dir.path(), &key, 50);
     let path = dir.path().join(FILE_NAME);
+    // One of the pages with messages is damaged.
+    let number = {
+        let pages = Pages::open(&path, &dir.path().join("archive.db-wal"), &key).unwrap();
+        let is_message = |row: &Row| row.id.is_none() && row.columns.len() == 6;
+        let has_messages = |number: &u32| rows::rows(&pages, *number).unwrap().unwrap().iter().any(is_message);
+        (1..=pages.count()).rfind(has_messages).unwrap()
+    };
+    let file = fs::File::options().write(true).open(&path).unwrap();
+    let place = u64::from(number - 1) * pages::PAGE as u64;
+    file.write_all_at(&[1; 100], place + 100).unwrap();
     let before = fs::read(&path).unwrap();
-    let is_done = std::cell::Cell::new(false);
-    repair(dir.path(), &key, &|done, all| is_done.set(done == all), &|| {
-        is_done.get()
-    })
-    .unwrap_err();
-    assert!(is_done.get() && fs::read(&path).unwrap() == before);
+    for steps in 0.. {
+        let told = Cell::new(0);
+        let progress = |done, all| {
+            assert!(told.get() > 0 || done == 0);
+            told.set(told.get() + 1);
+            match told.get() > steps {
+                true if done == all => Err(UsirError::internal("not in the end")),
+                true => Err(UsirError::internal("no more")),
+                false => Ok(()),
+            }
+        };
+        let stopped = match repair(dir.path(), &key, &progress, |_| None) {
+            Err(stopped) => stopped,
+            Ok(repaired) => {
+                assert!(!repaired.lost.is_empty() && fs::read(&path).unwrap() != before);
+                // While it copies, while it looks for what is lost, and before
+                // the new file counts.
+                assert_eq!(steps, 3);
+                break;
+            }
+        };
+        assert_eq!(stopped.message, if steps == 2 { "not in the end" } else { "no more" });
+        assert!(fs::read(&path).unwrap() == before);
+    }
 }

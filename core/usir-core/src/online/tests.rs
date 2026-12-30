@@ -13,6 +13,7 @@ mod notices;
 mod own_data;
 mod profile;
 mod quiet;
+mod repairing;
 mod replacing;
 mod reset;
 mod restoring;

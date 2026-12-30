@@ -22,6 +22,7 @@ mod file;
 mod key;
 mod leave;
 mod places;
+mod repair;
 mod standing;
 mod takeover;
 #[cfg(test)]
@@ -29,7 +30,7 @@ mod tests;
 
 use std::fmt;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -43,7 +44,8 @@ use usir_types::crypto::ReauthCredential;
 use usir_types::matrix::{Device, Devices};
 use usir_types::server_api::{LoginResult, ServerAddress, Suspension};
 use usir_types::{
-    Archive, Clock, DeviceId, ErrorKind, Result, Rng, SecretStore, ServerApi, Servers, Timestamp, UserId, UsirError,
+    Archive, Clock, DeviceId, ErrorKind, MatrixGateway, Result, Rng, SecretStore, ServerApi, Servers, Timestamp,
+    UserId, UsirError,
 };
 
 use self::close::Closing;
@@ -51,6 +53,8 @@ pub use self::device::{KeptLogin, kept_login};
 use self::enter::Pass;
 use self::file::{AccountFile, Held};
 use self::places::{Kind, Place, Places};
+pub use self::repair::Losses;
+use self::repair::Note;
 use crate::disk::blocking;
 
 /// The setting that has the [`LoginIdentity`]. It stays on this phone.
@@ -102,7 +106,8 @@ pub enum Reason {
     LoggedOut,
     /// The user has to log in once more, and goes on as the same phone: the
     /// server has everybody do that, or what this phone was logged in with is
-    /// damaged.
+    /// damaged, or something of the archive is lost that the login cannot go
+    /// on without ([`Account::repair_archive`]).
     LogInAgain,
     /// The server does not know this phone any more.
     DeviceGone,
@@ -169,6 +174,13 @@ pub struct State {
     /// ([`Reason::AccountStopped`], [`Reason::AccountGone`]), it is what they
     /// had said before, if this phone has heard of that.
     pub suspension: Option<Suspension>,
+    /// Something of the open archive could not be read: it is damaged, and
+    /// [`Online::repair_archive`](crate::Online::repair_archive) saves the
+    /// rest. That shows only when somebody asks for what is damaged.
+    pub is_damaged: bool,
+    /// What the archive has lost since the user last looked
+    /// ([`Account::forget_losses`]).
+    pub losses: Option<Losses>,
 }
 
 /// Another phone that has logged in to the account.
@@ -222,6 +234,8 @@ impl State {
             login: None,
             new_phone: None,
             suspension: None,
+            is_damaged: false,
+            losses: None,
         }
     }
 
@@ -234,6 +248,8 @@ impl State {
             login: None,
             new_phone: None,
             suspension: None,
+            is_damaged: false,
+            losses: None,
         }
     }
 
@@ -320,6 +336,8 @@ struct Inner {
     /// See [`Account::doubts`].
     doubts: watch::Sender<u64>,
     closing: watch::Sender<Closing>,
+    /// The client of a login that the state had last ([`Inner::let_go`]).
+    let_go_of: Mutex<Option<Weak<dyn MatrixGateway>>>,
 }
 
 impl Account {
@@ -363,6 +381,7 @@ impl Account {
             awake: Arc::default(),
             doubts: watch::Sender::default(),
             closing: watch::Sender::default(),
+            let_go_of: Mutex::default(),
         });
         let mut held = inner.file.try_lock().map_err(|_| {
             let message = "the account is about to change in this process";
@@ -625,7 +644,7 @@ impl Account {
 
 impl Inner {
     /// Opens what `file` names.
-    async fn look_at(&self, file: &AccountFile) -> Result<State> {
+    async fn look_at(self: &Arc<Self>, file: &AccountFile) -> Result<State> {
         let Some(entry) = &file.account else {
             return Ok(State::signed_out(file.ended));
         };
@@ -638,7 +657,7 @@ impl Inner {
         if !self.places.is_filled(&place).await? {
             return Ok(State::unavailable(Some(known), Reason::ArchiveDamaged));
         }
-        let archive = match self.places.open_archive(&place).await {
+        let archive = match self.open_archive(&place).await {
             Ok(archive) => archive,
             Err(e) => {
                 let reason = match e.code.as_str() {
@@ -650,6 +669,7 @@ impl Inner {
                 return Ok(State::unavailable(Some(known), reason));
             }
         };
+        let note = Note::read(&archive).await;
         let state = State {
             phase: Phase::SignedIn,
             reason: None,
@@ -658,13 +678,15 @@ impl Inner {
             archive: Some(archive),
             login: None,
             new_phone: None,
+            is_damaged: false,
+            losses: note.losses(),
         };
         if let Some(reason) = file.ended {
             return Ok(state.read_only(reason));
         }
         let login = match &entry.device {
-            Some(device) => self.open_device(&entry.server, device).await?,
-            None => None,
+            Some(device) if !note.ends(&device.id) => self.open_device(&entry.server, device).await?,
+            _ => None,
         };
         // Without its device the account is still here to read. This is not
         // written down: the next start tries again.

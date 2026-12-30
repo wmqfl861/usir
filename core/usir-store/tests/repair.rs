@@ -184,7 +184,7 @@ enum Thing {
 
 /// Repairs the archive in `place`.
 async fn repair(place: &TestArchive) -> Result<Repaired> {
-    SqlArchive::repair(&place.config(), &place.keys, |_, _| {}).await
+    SqlArchive::repair(&place.config(), &place.keys, |_, _| Ok(()), |_| None).await
 }
 
 /// The messages that `repaired` says to be lost.
@@ -207,7 +207,7 @@ fn has_changed(before: &All, after: &All, kind: fn(&Thing) -> bool) -> bool {
 
 /// Fails unless what is there `after` was there before, as it is now. Only of
 /// the row of a conversation may less be left. And unless `repaired` says what
-/// can be lost of other things than messages. `true` when nothing of that is.
+/// can be lost of other things than messages. `false` when nothing of that is.
 fn assert_nothing_new(before: &All, after: &All, repaired: &Repaired, when: &str) -> bool {
     for (thing, now) in after {
         let was = before.get(thing).unwrap_or_else(|| panic!("{when}: {thing:?} is new"));
@@ -222,7 +222,7 @@ fn assert_nothing_new(before: &All, after: &All, repaired: &Repaired, when: &str
     );
     assert!(repaired.is_state_lost || !state, "{when}: a record is lost");
     assert!(repaired.are_settings_lost || !settings, "{when}: a setting is lost");
-    (repaired.is_state_lost, repaired.are_settings_lost) != (state, settings)
+    (repaired.is_state_lost, repaired.are_settings_lost) == (state, settings)
 }
 
 /// What became of an archive with one damaged page.
@@ -230,13 +230,11 @@ struct Outcome {
     lost: Vec<Thing>,
     /// It opened all the same before it was repaired.
     has_opened: bool,
-    /// More was said to be lost than that was.
-    is_needless: bool,
 }
 
 /// Damages the page `number` of `whole`, which has all of `before`, and repairs
-/// it. Nothing is lost but what stood there, and the repair says so, as far as
-/// it says what there was.
+/// it. Nothing is lost but what stood there, and the repair says exactly that,
+/// as far as it says what there was.
 async fn without_the_page(number: usize, whole: &TestArchive, before: &All) -> Outcome {
     let when = format!("page {number}");
     let place = TestArchive::with_key_of(whole).await;
@@ -254,7 +252,10 @@ async fn without_the_page(number: usize, whole: &TestArchive, before: &All) -> O
     let archive = place.open().await.unwrap_or_else(|e| panic!("{when}: {e}"));
     let after = all_of(&archive).await.unwrap_or_else(|e| panic!("{when}: {e}"));
     assert_eq!(repaired.damaged_pages, 1, "{when}");
-    let is_needless = assert_nothing_new(before, &after, &repaired, &when);
+    assert!(
+        assert_nothing_new(before, &after, &repaired, &when),
+        "{when}: {repaired:?}"
+    );
     let is_message = |thing: &&Thing| matches!(thing, Thing::Message(..));
     let lost: Vec<_> = before
         .keys()
@@ -275,7 +276,6 @@ async fn without_the_page(number: usize, whole: &TestArchive, before: &All) -> O
     Outcome {
         lost,
         has_opened: opened.is_ok(),
-        is_needless,
     }
 }
 
@@ -303,13 +303,8 @@ fn each_damaged_page_loses_only_what_stood_on_it() {
     });
 
     assert_eq!(outcomes.len(), pages);
-    let count = |is: fn(&&Outcome) -> bool| outcomes.iter().filter(is).count();
-    assert!(
-        count(|page| !page.has_opened) > 1,
-        "without some pages nothing opens at all"
-    );
-    // The first page, and those that only lead on to the rest of a table.
-    assert_eq!(count(|page| page.is_needless), 3);
+    let unopened = outcomes.iter().filter(|page| !page.has_opened).count();
+    assert!(unopened > 1, "without some pages nothing opens at all");
     for (thing, was) in &before {
         let expected = match thing {
             // From the index of the names, if need be.
@@ -342,7 +337,10 @@ fn whatever_is_lost_the_rest_is_as_it_was() {
             let rng = SeededRng::new(seed);
             let below = |most: usize| usize::try_from(rng.next_u64() % most as u64).unwrap();
             let mut damaged = file.clone();
-            let numbers: BTreeSet<_> = (0..1 + below(40)).map(|_| 1 + below(pages)).collect();
+            let mut numbers: BTreeSet<_> = (0..1 + below(40)).map(|_| 1 + below(pages)).collect();
+            if seed.is_multiple_of(4) {
+                numbers.insert(1);
+            }
             numbers.iter().for_each(|number| damage(&mut damaged, *number));
             let mut lost = numbers.len();
             if seed.is_multiple_of(3) {
@@ -461,13 +459,22 @@ fn a_changed_start_costs_nothing() {
         assert!(!repaired.is_state_lost && !repaired.are_settings_lost);
         assert_eq!(all_of(&place.open().await.unwrap()).await.unwrap(), before);
 
-        // But for how long the file was: then it may have been longer.
+        // They also say how long the file was. Another page knows whether it
+        // was longer.
         let mut file = std::fs::read(place.file()).unwrap();
         file[24..32].fill(0);
-        std::fs::write(place.file(), &file).unwrap();
-        let repaired = repair(&place).await.unwrap();
-        assert!(repaired.is_state_lost && repaired.are_settings_lost);
-        assert_eq!(all_of(&place.open().await.unwrap()).await.unwrap(), before);
+        for is_cut_off in [false, true] {
+            let place = TestArchive::with_key_of(&place).await;
+            let end = file.len() - if is_cut_off { PAGE } else { 0 };
+            std::fs::write(place.file(), &file[..end]).unwrap();
+            let repaired = repair(&place).await.unwrap();
+            assert_eq!(
+                (repaired.is_state_lost, repaired.are_settings_lost),
+                (is_cut_off, is_cut_off)
+            );
+            let is_there = all_of(&place.open().await.unwrap()).await.unwrap() == before;
+            assert!(is_there || is_cut_off);
+        }
     });
 }
 
@@ -540,7 +547,7 @@ fn an_archive_that_nobody_can_repair_stays_as_it_is() {
         // Whoever does not wait for it any more has the archive back soon.
         place.keys.put(TestArchive::KEY, key).await.unwrap();
         let config = place.config();
-        let mut repairs = Box::pin(SqlArchive::repair(&config, &place.keys, |_, _| {}));
+        let mut repairs = Box::pin(SqlArchive::repair(&config, &place.keys, |_, _| Ok(()), |_| None));
         assert!(futures::poll!(repairs.as_mut()).is_pending());
         drop(repairs);
         let archive = loop {
@@ -569,8 +576,11 @@ fn it_says_how_far_it_is() {
         archive.commit(rows).await.unwrap();
         drop(archive);
         let (tell, told) = std::sync::mpsc::channel();
-        let progress = move |done, all| tell.send((done, all)).unwrap();
-        let repaired = SqlArchive::repair(&place.config(), &place.keys, progress)
+        let progress = move |done, all| {
+            tell.send((done, all)).unwrap();
+            Ok(())
+        };
+        let repaired = SqlArchive::repair(&place.config(), &place.keys, progress, |_| None)
             .await
             .unwrap();
         assert_eq!((repaired.messages, repaired.damaged_pages), (1500, 0));
@@ -578,5 +588,27 @@ fn it_says_how_far_it_is() {
         let all = told[0].1;
         assert!(told.len() >= 3 && told.is_sorted(), "{told:?}");
         assert!(told.iter().all(|said| said.1 == all) && told.last() == Some(&(all, all)));
+    });
+}
+
+/// What the caller wants to remember of it is in the new archive, which can be
+/// all that is left of a repair: the app may end before it hears of it.
+#[test]
+fn the_new_archive_says_what_happened() {
+    block_on(async {
+        let place = TestArchive::new();
+        let archive = place.open().await.unwrap();
+        fill(&archive).await.unwrap();
+        let earlier = Mutation::SetSetting {
+            key: "device.repair".to_owned(),
+            value: Some(json!("an earlier one")),
+        };
+        archive.commit(vec![earlier]).await.unwrap();
+        drop(archive);
+        let note = |repaired: &Repaired| Some(("device.repair".to_owned(), json!(repaired.messages)));
+        let repaired = SqlArchive::repair(&place.config(), &place.keys, |_, _| Ok(()), note).await;
+        let archive = place.open().await.unwrap();
+        let said = archive.setting("device.repair").await.unwrap();
+        assert_eq!(said, Some(json!(repaired.unwrap().messages)));
     });
 }

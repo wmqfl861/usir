@@ -32,6 +32,7 @@ mod pace;
 mod present;
 mod profile;
 mod quiet;
+mod repairing;
 mod replacement;
 mod reset;
 mod rest;

@@ -122,13 +122,14 @@ impl Inner {
     }
 
     /// The device of `entry`, logged in as before; `None` when something that
-    /// it needs is missing or damaged. Fails while the phone's secure storage
+    /// it needs is missing or damaged, and as long as somebody still has it
+    /// from before ([`Inner::let_go`]). Fails while the phone's secure storage
     /// cannot be read, and while the stores cannot be opened although nothing
     /// is wrong with them.
     pub(super) async fn open_device(&self, server: &ServerAddress, entry: &DeviceEntry) -> Result<Option<Login>> {
         let stores = Place::new(Kind::Device, &entry.stores);
         // In an empty directory this would be another device.
-        if !self.places.is_filled(&stores).await.unwrap_or_default() {
+        if !self.is_let_go() || !self.places.is_filled(&stores).await.unwrap_or_default() {
             return Ok(None);
         }
         let Some((key, session)) = Secret::kept(&*self.secrets, &stores, entry).await? else {
