@@ -5,6 +5,8 @@
 
 ## 做到哪一步
 
+登录已经结束的手机上，频道也能标成看过（PR #PRDATE；私聊在 #1203 里做了）。退出登录、换到别的手机或者账号被停以后，留在手机上的消息还能看，以前看过了也一直显示未读。写进存档的是 `core/usir-core/src/channels/seen.rs`，和登录着的时候同一套规则：自己写的、还没有排好位置的那条，不当作看到了那里。测试：`core/usir-core/src/channels/tests/sending/writing.rs` 的 `what_waits_can_be_marked_as_seen_without_a_login`，从 App 调的 `core/usir-ffi/src/conversation/channel/tests/flows.rs` 的 `what_waits_can_be_marked_as_read_when_the_login_is_over`。
+
 手机的日期差得很远时，App 说是日期的事（PR #PRDATE，WP0 提的）。没电太久的手机会回到几年前，也有人把日期设错；这时服务器的证书看起来过期了或者还没有生效，每个请求都失败，App 以前只说“连不上服务器，请检查网络”。现在登录页、出错的提示和页面顶上那一条都请用户看看日期。认得出的是证书的错误（`core/usir-types/src/tls.rs`），证书真的过期时也是同一种，所以话里两种都说到。日期改对以后自己接上，不用重开 App。测试：两种证书的真的连接 `core/usir-core/src/server/tests.rs` 和 `core/usir-matrix/tests/requests.rs` 的 `a_certificate_that_is_not_good_today_is_told_apart`，顶上那一条 `core/usir-core/src/online/tests.rs` 的 `a_wrong_date_shows_until_it_is_right`；安卓上由 `app/integration_test/https_test.dart` 每晚连一台证书过期的服务器。苹果的系统只给一句话和一个编号，照它的源码认，还没有在 iPhone 或模拟器上试过。
 
 开发计划里 WP3 的 11 条验收标准逐条对过（PR #PRNUM），证据列在[后面的表](#已经达到的验收标准)里。补了两处：传 100 MB 的文件时量内存，`UsirApp` 和 `AuthApi` 里三个还没有测试的函数。一直是空壳的命令行客户端 `usir-cli` 去掉了，它要做的由整个 App 的测试做。
@@ -286,11 +288,10 @@ matrix-sdk 升到 0.20.1（安全修复）。
 
 ## 下一步
 
-1. 登录已经结束的手机上，频道也能标成看过（私聊在 PR #1203 里做了）。
-2. “整理存档”：坏了以后把读得出的抄进新文件（ADR 0014 第 6 条）。
-3. `export_room_keys` 按房间分段读，用不着一次装下全部房间密钥。
-4. C2 的其余部分：身份变化的事件（WP4 要用；停下时不核对，写进新的私钥之前取消进行中的核对，见 ADR 0015），忽略名单。
-5. `DiagnosticsApi`（WP9 写第一版，WP3 审签名）。
+1. “整理存档”：坏了以后把读得出的抄进新文件（ADR 0014 第 6 条）。
+2. `export_room_keys` 按房间分段读，用不着一次装下全部房间密钥。
+3. C2 的其余部分：身份变化的事件（WP4 要用；停下时不核对，写进新的私钥之前取消进行中的核对，见 ADR 0015），忽略名单。
+4. `DiagnosticsApi`（WP9 写第一版，WP3 审签名）。
 
 2026-12-24 商定由 WP7 写、WP3 审的：二次验证、登录口令、注销账号、Google 和 Apple 登录，`SettingsApi` 的其余部分。
 

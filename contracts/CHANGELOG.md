@@ -51,6 +51,7 @@
 
 | 日期 | 约定 | 改动 | 使用方 | PR |
 | --- | --- | --- | --- | --- |
+| 2026-12-30 | C1 `Conversation.mark_read`：登录结束以后，频道也能标成看过 | `core/usir-ffi/src/api/conversation.rs`，签名不变。以前只有私聊能，频道答 `USIR_CLIENT_NO_SESSION` | WP8：不用改 | #PRDATE |
 | 2026-12-30 | C1 `Connection` 多一个 `WrongDate`，C2 通用的错误码多一个 `USIR_CLIENT_CERTIFICATE_DATE` | `core/usir-ffi/src/api/app.rs`、`core/usir-types/src/error.rs`。照手机的日期，服务器的证书已经过期或者还没有生效时用：多半是手机的日期不对（没电太久回到了几年前，或者手动设错），也可能是证书真的过期了，在手机上分不出来。以前是 `ServerUnreachable` 和 `USIR_CLIENT_NETWORK`，用户去查网络，什么也查不出来。错误的种类还是 `Network`：照旧隔一会儿再试，日期改对了自己就接上。按种类判断的代码不用改，按 `USIR_CLIENT_NETWORK` 判断的要多认一个 | WP7（文字）、WP8、WP9 | #PRDATE |
 | 2026-12-30 | C1 `UsirApp.open`：同一个进程里又打开时，先把前一个关掉 | `core/usir-ffi/src/api/app.rs`，签名不变。系统收走了界面、进程还在时，App 会在同一个进程里再打开一次。以前等前一个自己放手，最多 10 秒；它要是有事在等网络，就一直不放，答 `USIR_ARCHIVE_BUSY`，用户怎么再试都打不开。现在先关掉前一个，不管谁手里还有它，再打开新的，平常不到一秒，登录到一半的最多几秒。前一个还没有答完的调用以 `USIR_CLIENT_CLOSED`（`Internal`）结束，之后再调它的什么都是这个答案。`USIR_ARCHIVE_BUSY` 只剩别的进程开着，或者前一个 15 秒还关不掉时才答 | wp7、wp9：不用改 | #1577 |
 | 2026-12-30 | C2 补缺口的一页也说出其中已经删掉的消息；问得出一处缺口是不是一直到房间的开头 | `core/usir-types/src/matrix.rs`。做法见 [ADR 0033](../docs/adr/0033-messages-of-channels.md) 第 34、35 条。**`GapPage` 多一个字段 `deleted`**：这一段里已经删掉的消息的编号，`events` 里照旧没有它们。手机可能早就有这一条，要拿它和一页比，才知道别的放在哪里；谁删的，仍然由同步来说。**新函数 `MatrixGateway::goes_to_the_beginning(缺口)`**，有默认实现：这台设备第一次听说一个房间时的缺口答“是”，补回来的是那里的全部；两次同步之间的答“否”，补回来的只有这段时间里到服务器的，不论它们在房间里排第几。`fill_gap`、`join_gaps` 的行为没有变，只是 `join_gaps` 写清楚了：两处合成一处，往回到前一处的头为止，两处各缺的和它们中间的都算 | WP3 自己（频道）。WP5、WP6 的引擎不用改；自己写 `GapPage` 的地方要加上这个字段 | #1573 |

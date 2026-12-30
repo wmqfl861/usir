@@ -13,6 +13,7 @@ use usir_types::archive::{Marks, MessageRecord, Window};
 use usir_types::matrix::{EventEncryption, RoomEvent};
 use usir_types::{MessageId, Result, Timestamp};
 
+use super::seen::{is_by, place_seen};
 use super::stamp::{NUMBER, digest, is_proven, said, stamp};
 use super::work::{Work, is_message};
 use super::{messages, places};
@@ -187,30 +188,14 @@ impl Work<'_> {
     /// Whether the user has written `message`. Gaps and lines between the
     /// messages are of nobody.
     pub(super) fn is_own(&self, message: &MessageRecord) -> bool {
-        message.sender == self.inner.me && !message.is_note() && message.marks().gap.is_none()
+        is_by(&self.inner.me, message)
     }
 
     /// The user has seen `message` and everything before it.
     pub(super) async fn has_seen(&mut self, message: MessageRecord) -> Result<()> {
-        // Where the phone itself has put a message, others can still come
-        // before it.
-        let is_unplaced = |message: &MessageRecord| {
-            let has_place = message.event_id.is_some() && !message.marks().unplaced;
-            self.is_own(message) && !has_place
-        };
-        let mut page = vec![message];
-        loop {
-            if let Some(seen) = page.iter().rfind(|message| !is_unplaced(message)) {
-                return self.read_up_to(seen.timestamp).await;
-            }
-            let Some(first) = page.first() else {
-                return Ok(());
-            };
-            let window = Window::Before {
-                anchor: first.id.clone(),
-                limit: AT_ONCE,
-            };
-            page = messages(&*self.inner.archive, &self.id, window).await?;
+        match place_seen(&*self.inner.archive, &self.id, &self.inner.me, message).await? {
+            Some(place) => self.read_up_to(place).await,
+            None => Ok(()),
         }
     }
 }

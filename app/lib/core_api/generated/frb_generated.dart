@@ -30564,8 +30564,7 @@ class ConversationImpl extends RustOpaque implements Conversation {
   );
 
   /// The user has seen this message and everything before it. Nobody else
-  /// learns that. A private chat takes it in as well when the account can
-  /// only be read.
+  /// learns that. It counts as well when the account can only be read.
   Future<void> markRead({required String messageId}) =>
       RustLib.instance.api.crateApiConversationConversationMarkRead(
         that: this,
