@@ -11,7 +11,7 @@ import pytest
 from synapse.api.constants import Direction
 from synapse.types import RoomStreamToken
 
-from tests.common.history import MESSAGE, NAME, Server, down, names, to_an_end
+from tests.common.history import MESSAGE, NAME, THERE, Server, down, names, to_an_end
 
 __all__ = ["to_an_end"]
 
@@ -128,11 +128,11 @@ def test_what_changed_the_state_of_the_room_comes_in_its_place(after: int) -> No
     synced = server.now()
     last = server.say("name", server.talk("missed", 20, last, here=False), here=False, kind=NAME)
     server.say("last", server.talk("later", after, last, here=False) if after else last, here=False)
-    server.reachable = False
+    server.away = {THERE}
     server.get("last")
     server.hear_of("name")
     assert server.everything(100, to=synced) == ["last"]
-    server.reachable = True
+    server.away = set()
     missed = ["last", *down("later", after), "name", *down("missed", 20)]
     for limit in (1, 10, 100):
         assert server.everything(limit, to=synced) == missed
@@ -167,7 +167,7 @@ def test_there_can_be_two_gaps_on_a_page(limit: int) -> None:
     early, last = away(server, server.say("first"), "early")
     away(server, server.talk("between", 150, last), "late")
     assert server.everything(limit, start=early, to=0) == [*down("early", 49), "first"]
-    assert server.asked[0] == ["early49"]
+    assert server.asked[0] == (THERE, ["early49"])
 
 
 @pytest.mark.parametrize("limit", [1, 10, 100])
@@ -234,10 +234,11 @@ def test_what_cannot_be_had_holds_nothing_up(lost: bool, limit: int, to: int | N
     """The other server cannot be reached; or it has deleted what is missing."""
     server = Server()
     away(server, server.talk("before", 30))
-    server.reachable = lost
     if lost:
         for name in down("missed", 49):
             del server.all[name]
+    else:
+        server.away = {THERE}
     pages = server.pages(limit, to=to)
     assert [name for page in pages for name in page] == down("missed", 60, 50) + down("before", 30)
     if limit == 100:

@@ -40,8 +40,9 @@ Asked in vain about a room, a server is left alone about it for a while.
 Whom somebody here had asked for a private chat before the backup, and who accepted since, this
 server still takes for invited. It has the room, but sends them nothing of what is written here,
 and nobody is told. So after a restore the servers of all who are invited to a chat are asked
-whether they are in it by now (``_ask_the_invited``), and if so, are sent what was written here
-in the meantime. In the communities of this server that is up to ``community.recovery``.
+whether they are in it by now (``_ask_the_invited``), and if so, get what was written here in the
+meantime (``tell_who_came``). In the communities of this server that is up to
+``community.recovery``.
 
 Other rooms that nobody elsewhere writes in, private chats and communities, the app misses, and
 joins again. What stays lost: rooms with nobody of another server in them; the communities that
@@ -79,6 +80,7 @@ from synapse.types import UserID, create_requester, get_domain_from_id
 from synapse.util.async_helpers import concurrently_execute
 from synapse.util.json import json_decoder, json_encoder
 
+from usir_synapse.common.beginnings import take_first
 from usir_synapse.common.rooms import RoomKind
 
 if TYPE_CHECKING:
@@ -126,8 +128,12 @@ ASK_AFTER_MS = 5_000
 ASK_AGAIN_MIN_MS = 30_000
 ASK_AGAIN_MAX_MS = 3_600_000
 ASK_FOR_MS = 7 * 24 * 3_600_000
-#: How long it takes at most until what another server has shows here.
+#: How long it takes at most until what another server has shows here, and after how long
+#: Synapse has refused it.
 ACCEPTED_S = 30
+REFUSED_MS = 10_000
+#: How long after that what somebody was just writing here is stored.
+TELL_AFTER_MS = 5_000
 
 #: Who is invited to a room, by whom.
 INVITED = """
@@ -282,8 +288,8 @@ class LostRooms:
         await self._get_missing(server, room_id, event_ids)
         for _ in range(ACCEPTED_S):  # Synapse goes on with what it was given by itself
             if await self._is_in(server, room_id):
-                await tell(self._hs, room_id, [server])
                 logger.info("a private chat was accepted since a backup")
+                tell_who_came(self._hs, self._ctx.tasks.later, room_id)
                 return
             await self._ctx.api.sleep(1)
         raise ValueError("it does not show that anybody accepted")
@@ -373,13 +379,25 @@ class LostRooms:
     async def _get_missing(self, server: str, room_id: str, event_ids: list[str]) -> bool:
         """Get those of these events that are missing in a room that this server is in. Whether
         any was."""
-        here = await self._hs.get_datastores().main.have_events_in_timeline(event_ids)
-        missing = [event_id for event_id in event_ids if event_id not in here]
-        if missing:
+        if missing := await self._not_here(event_ids):
             # As if it had just sent them: Synapse goes on to get what came before.
             pdus = [await self._get_event(server, event_id) for event_id in missing]
             await self._handle(server, SimpleNamespace(pdus=pdus), self._ctx.clock_ms())
+            again = partial(self._take_first, server, room_id, missing)
+            self._ctx.tasks.later(f"take_first_{room_id}_{server}", REFUSED_MS, again)
         return bool(missing)
+
+    async def _take_first(self, server: str, room_id: str, event_ids: list[str]) -> None:
+        """Those of these events that are still missing Synapse has refused, if nobody has what
+        came before them any more."""
+        for event_id in await self._not_here(event_ids):
+            got = await self._hs.get_federation_client().get_pdu([server], event_id, ROOM_VERSION)
+            if got is not None and got.pdu.room_id == room_id:
+                await take_first(self._hs, server, got.pdu)
+
+    async def _not_here(self, event_ids: list[str]) -> list[str]:
+        here = await self._hs.get_datastores().main.have_events_in_timeline(event_ids)
+        return [event_id for event_id in event_ids if event_id not in here]
 
     async def _latest_in(self, server: str, room_id: str, user_ids: list[str]) -> list[str]:
         """The latest events in a room. A server names them to whoever wants to join, and may
@@ -511,19 +529,23 @@ class LostRooms:
         )
 
 
-async def tell(hs: Any, room_id: str, servers: Iterable[str]) -> None:
-    """Send the latest that was written here to servers that are in a room without this one having
-    known that. What came before it they ask for."""
-    if not (servers := [*servers]):
-        return
-    store = hs.get_datastores().main
-    try:
-        latest = await store.get_events(await store.get_latest_event_ids_in_room(room_id))
-        for event in latest.values():
-            if get_domain_from_id(event.sender) == hs.hostname:
-                await hs.get_federation_sender()._send_pdu(event, servers)
-    except Exception as e:  # they get it with the next one
-        logger.warning("could not send what was written meanwhile: %s", type(e).__name__)
+def tell_who_came(hs: Any, later: Callable[[str, int, Any], None], room_id: str) -> None:
+    """It has just shown that somebody of another server is in a room since the backup. What was
+    written here before that, this server has not sent them, nor what somebody is writing at this
+    moment. They ask for it once they get an event that follows it. That is the next one of this
+    server, or else one that no app is shown. Synapse does the same after a join."""
+
+    async def tell() -> None:
+        store = hs.get_datastores().main
+        try:
+            ends = await store.get_events(await store.get_latest_event_ids_in_room(room_id))
+            servers = [get_domain_from_id(event.sender) for event in ends.values()]
+            if len(servers) > 1 and hs.hostname in servers:
+                await hs.get_event_creation_handler()._send_dummy_event_after_room_join(room_id)
+        except Exception as e:  # they get it with the next one
+            logger.warning("could not send what was written meanwhile: %s", type(e).__name__)
+
+    later(f"tell_who_came_{room_id}", TELL_AFTER_MS, tell)
 
 
 def _invited(txn: Any) -> list[tuple[str, str, str]]:
