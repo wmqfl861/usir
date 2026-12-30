@@ -11,9 +11,12 @@ neither is what StrictStandIn.kt leaves open to try it."""
 import re
 import sys
 
-LINE = re.compile(r"^\S+ \S+ +(\d+) +(\d+) \w StrictMode *: ?(.*)$")
+LINE = re.compile(r"^(\S+ \S+) +(\d+) +(\d+) \w StrictMode *: ?(.*)$")
 #: The first line of each finding has no indentation, and those that belong to it are these.
 GOES_ON = re.compile(r"\s|at |Caused by|Suppressed|\.\.\. |#|java\.lang\.Throwable|android\.os\.StrictMode\$")
+#: The activity that takes the links comes and goes with each of them, dozens of times in a test, and
+#: Android can keep one that has ended a moment longer than it says is fine.
+OF_LINKS = re.compile(r"class org\.usir\.app\.LinkActivity; instances=(\d+); limit=(\d+)")
 
 
 def findings(lines):
@@ -23,17 +26,21 @@ def findings(lines):
         match = LINE.match(line.rstrip("\r\n"))
         if not match:
             continue
-        thread, text = match.group(1, 2), match[3]
+        thread, text = match.group(2, 3), match[4]
         if thread in last and GOES_ON.match(text):
             last[thread].append(text.strip())
         else:
-            last[thread] = [text.strip()]
+            last[thread] = [f"{match[1]} {text.strip()}"]
             found.append(last[thread])
     return found
 
 
 def ours(finding):
     text = "\n".join(finding)
+    # Those left behind for good would add up.
+    of_links = OF_LINKS.search(text)
+    if of_links and int(of_links[1]) <= int(of_links[2]) + 3:
+        return False
     return "org.usir." in text and "StrictStandIn" not in text
 
 
