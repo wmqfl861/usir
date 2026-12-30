@@ -26,6 +26,7 @@ Needs PyYAML; the rest is the standard library and the helpers of tests/e2e/wp10
 import argparse
 import atexit
 import collections
+import contextlib
 import copy
 import http.client
 import json
@@ -78,16 +79,19 @@ ODD = [
 ]  # fmt: skip
 #: Bodies that are no JSON object, or hardly one.
 RAW = [
-    b"", b"null", b'"x"', b"[]", b"1", b"[", b"\xff\xfe", b'\xef\xbb\xbf{"v":1}', b"[" * 100_000, b'{"a":' * 50_000,
-    b'{"v":1e999}', b'{"v":NaN}', b'{"v":Infinity}', b'{"v":1,"v":2}', b'{"v":' + b"9" * 5000 + b"}",
-    b'{"v":1}' + b" " * 200_000,
+    b"", b"null", b'"x"', b"[]", b"1", b"[", b"\xff\xfe", b'\xef\xbb\xbf{"v":1}',
+    b"[" * 100_000, b'{"a":' * 50_000, b'{"v":1}' + b" " * 200_000, b'{"v":' + b"9" * 5000 + b"}",
+    b'{"v":1e999}', b'{"v":NaN}', b'{"v":Infinity}', b'{"v":1,"v":2}',
 ]  # fmt: skip
 
 
 def places(value):
     """Every place in a JSON value: what holds it, and its key or index there."""
-    inside = value.items() if isinstance(value, dict) else enumerate(value) if isinstance(value, list) else ()
-    for key, item in list(inside):
+    if isinstance(value, dict):
+        inside = list(value.items())
+    else:
+        inside = list(enumerate(value)) if isinstance(value, list) else []
+    for key, item in inside:
         yield value, key
         yield from places(item)
 
@@ -169,8 +173,13 @@ class Contracts:
             if key in schema:
                 return self.made_up(rng, rng.choice(schema[key]), path, known, name, depth + 1)
         if "allOf" in schema:
-            parts = [self.made_up(rng, part, path, known, name, depth + 1) for part in schema["allOf"]]
-            return {k: v for part in parts if isinstance(part, dict) for k, v in part.items()} or parts[0]
+            whole = {}
+            for part in schema["allOf"]:
+                value = self.made_up(rng, part, path, known, name, depth + 1)
+                if not isinstance(value, dict):
+                    return value
+                whole |= value
+            return whole
         kind = schema.get("type")
         kind = kind[0] if isinstance(kind, list) else kind
         if kind == "object" or "properties" in schema:
@@ -181,8 +190,8 @@ class Contracts:
                 if key in wanted or rng.random() < 0.5
             }
         if kind == "array":
-            items = schema.get("items", {})
-            return [self.made_up(rng, items, path, known, name, depth + 1) for _ in range(rng.choice([1, 1, 2]))]
+            items, count = schema.get("items", {}), rng.choice([1, 1, 2])
+            return [self.made_up(rng, items, path, known, name, depth + 1) for _ in range(count)]
         if kind in ("integer", "number"):
             return rng.choice([schema.get("minimum", 1), schema.get("maximum", 5), 1])
         return rng.random() < 0.5 if kind == "boolean" else "x" * max(1, schema.get("minLength", 1))
@@ -205,9 +214,11 @@ class Requests:
         need("join", *join(HS1, bob, space, "hs1.usir.test"))
         event = send(HS1, self.alice, chat, "x")
         self.cookies = {HS1: admin_session("hs1", HS1), HS2: admin_session("hs2", HS2)}
-        # hs2 stands in for the official server: the directory takes what it says about an operator.
-        need("assertion", *(answer := req(HS2, "POST", f"{ADMIN}/directory_assertion", {"v": 1}, cookie=self.cookies[HS2])))
-        self.operator = answer[1]["assertion"]
+        # hs2 stands in for the official server, whose operators the directory knows.
+        assertion = f"{ADMIN}/directory_assertion"
+        status, answer = req(HS2, "POST", assertion, {"v": 1}, cookie=self.cookies[HS2])
+        need("assertion", status, answer)
+        self.operator = answer["assertion"]
         self.known = {
             "v": [1],
             "server_name": ["hs1.usir.test", "hs2.usir.test"],
@@ -229,16 +240,17 @@ class Requests:
         target, asked = route, []
         for parameter in parameters:
             parameter, of = self.contracts.resolved(parameter, path)
-            value = self.contracts.made_up(rng, parameter.get("schema", {}), of, known, parameter["name"])
+            schema, name = parameter.get("schema", {}), parameter["name"]
+            value = self.contracts.made_up(rng, schema, of, known, name)
             if times and rng.random() < 0.3:
                 value = rng.choice(ODD)
             value = urllib.parse.quote(str(value).encode("utf-8", "surrogatepass"), safe="")
             if times and rng.random() < 0.05:
                 value = rng.choice(["%00", "%ff", "%ed%a0%80", "%2e%2e", "%zz", "%"])
             if parameter["in"] == "path":
-                target = target.replace("{%s}" % parameter["name"], value or "x")
+                target = target.replace("{" + name + "}", value or "x")
             elif parameter["in"] == "query" and (parameter.get("required") or rng.random() < 0.5):
-                asked.append(f"{parameter['name']}={value}")
+                asked.append(f"{name}={value}")
         if asked:
             target += "?" + "&".join(asked)
         headers, body = {}, None
@@ -270,10 +282,8 @@ class Requests:
     def judge(self, name, operation, status, text, sent):
         errcode = ""
         if status >= 400:
-            try:
+            with contextlib.suppress(ValueError, AttributeError):
                 errcode = json.loads(text).get("errcode", "")
-            except (ValueError, AttributeError):
-                pass
         with self.lock:
             self.answers[name][status] += 1
             if str(status) not in operation["responses"] or (status >= 400 and not errcode):
@@ -294,11 +304,13 @@ class Requests:
         done = sum(sum(statuses.values()) for statuses in self.answers.values())
         check("every operation was asked", done == rounds * len(self.operations), done)
         for (name, status, errcode), ((target, body), text) in sorted(self.wrong.items()):
-            print(f"  {name}: {status} {errcode or text[:200]!r}\n    {target[:300]}\n    {(body or b'')[:600]!r}")
-        check(f"{done} requests to {len(self.operations)} operations: the answers are in the contract", not self.wrong)
-        got_through = sum(any(200 <= s < 300 for s in statuses) for statuses in self.answers.values())
-        print(f"  {got_through} operations did something at least once")
-        check("hs1 goes on", send(HS1, self.alice, self.known["room_id"][0], "noch da").startswith("$"))
+            print(f"  {name}: {status} {errcode or text[:200]!r}\n    {target[:300]}")
+            print(f"    {(body or b'')[:600]!r}")
+        check(f"{done} requests: the answers are in the contract", not self.wrong)
+        well = [name for name, statuses in self.answers.items() if any(s < 300 for s in statuses)]
+        print(f"  {len(well)} of {len(self.operations)} operations did something at least once")
+        still_there = send(HS1, self.alice, self.known["room_id"][0], "still there")
+        check("hs1 goes on", still_there.startswith("$"))
 
 
 RETENTION = "m.room.retention"
@@ -307,7 +319,10 @@ MATRIX_STATE = {
     "m.room.name": {"name": "x"},
     "m.room.topic": {"topic": "x"},
     "m.room.avatar": {"url": "mxc://hs3.usir.test/abc"},
-    "m.room.join_rules": {"join_rule": "restricted", "allow": [{"type": "m.room_membership", "room_id": "!a:b"}]},
+    "m.room.join_rules": {
+        "join_rule": "restricted",
+        "allow": [{"type": "m.room_membership", "room_id": "!a:b"}],
+    },
     "m.room.encryption": {"algorithm": "m.megolm.v1.aes-sha2", "rotation_period_ms": 604_800_000},
     "m.room.pinned_events": {"pinned": ["$a"]},
     RETENTION: {"max_lifetime": 86_400_000},
@@ -315,9 +330,14 @@ MATRIX_STATE = {
     "m.space.child": {"via": ["hs3.usir.test"], "order": "a", "suggested": True},
     "m.space.parent": {"via": ["hs3.usir.test"], "canonical": True},
 }
-FILE = {"msgtype": "m.image", "body": "x", "url": "mxc://hs3.usir.test/abc", "info": {"size": 5, "w": 1, "h": 1}}
+PICTURE = {
+    "msgtype": "m.image",
+    "body": "x",
+    "url": "mxc://hs3.usir.test/abc",
+    "info": {"size": 5, "w": 1, "h": 1},
+}
 MATRIX_MESSAGES = {
-    "m.room.message": [{"msgtype": "m.text", "body": "x"}, FILE],
+    "m.room.message": [{"msgtype": "m.text", "body": "x"}, PICTURE],
     "m.reaction": [{"m.relates_to": {"rel_type": "m.annotation", "event_id": "$a", "key": "x"}}],
 }
 
@@ -351,7 +371,8 @@ class Events:
         origin = {"v": 1, "encrypted": False}
         space = self.room({"type": "m.space", "org.usir.origin": origin}, "org.usir.community")
         channel = {"space_id": space, "key": "general", "kind": "chat"}
-        chat = self.room({"org.usir.origin": origin | channel}, "org.usir.channel", {"v": 1, **channel})
+        creation = {"org.usir.origin": origin | channel}
+        chat = self.room(creation, "org.usir.channel", {"v": 1, **channel})
         self.rooms = [space, chat, self.room({}, "org.usir.dm")]
         for room in self.rooms:
             for base, (token, _) in self.others.items():
@@ -362,7 +383,7 @@ class Events:
         return create_room(HS3, self.carol, creation_content=creation, initial_state=state)
 
     def here(self, rng, content):
-        """The content with some of its made-up IDs changed to those of the people and rooms here."""
+        """The content with some of its made-up IDs changed to those of who and what is here."""
         for held_by, key in list(places(content)):
             if isinstance(held_by[key], str) and rng.random() < 0.6:
                 if re.fullmatch(r"@.+:.+", held_by[key]):
@@ -394,14 +415,21 @@ class Events:
                 if status == 200:
                     said.append(answer["event_id"])
             else:
-                to = f"/_matrix/client/v3/rooms/{q(room)}/redact/{q(rng.choice(said))}/{transaction}"
-                reason = {"reason": "x", "org.usir.cause": broken(rng, self.fields["org.usir.cause"][0], times)}
-                status, _ = req(HS3, "PUT", to, reason, self.carol)
+                event, cause = (
+                    rng.choice(said),
+                    broken(rng, self.fields["org.usir.cause"][0], times),
+                )
+                to = f"/_matrix/client/v3/rooms/{q(room)}/redact/{q(event)}/{transaction}"
+                content = {"reason": "x", "org.usir.cause": cause}
+                status, _ = req(HS3, "PUT", to, content, self.carol)
             with self.lock:
                 self.answers[status] += 1
 
     def run(self, count):
-        threads = [threading.Thread(target=self.talk, args=(n, room, count)) for n, room in enumerate(self.rooms)]
+        threads = [
+            threading.Thread(target=self.talk, args=(number, room, count))
+            for number, room in enumerate(self.rooms)
+        ]
         for thread in threads:
             thread.start()
         for thread in threads:
@@ -409,13 +437,15 @@ class Events:
         print(f"  the answers of hs3 to {sum(self.answers.values())} events: {dict(self.answers)}")
         check("hs3 took most of them", self.answers[200] > sum(self.answers.values()) / 2)
         for number, room in enumerate(self.rooms):
-            # By now it may have said that messages are kept for a millisecond, and nobody sees those.
-            # Only another number takes that back, not an empty content.
-            need("keep messages", *put_state(HS3, self.carol, room, RETENTION, {"max_lifetime": 90 * 86_400_000}))
+            # By now it may have said that messages are kept for a millisecond, and nobody
+            # sees those. Only another number takes that back, not an empty content.
+            long = {"max_lifetime": 90 * 86_400_000}
+            need("keep messages", *put_state(HS3, self.carol, room, RETENTION, long))
             last = send(HS3, self.carol, room, "to the end")
             for base, (token, _) in self.others.items():
                 # hs3 sends one after the other, so this one waits for all before it.
-                check(f"room {number}: what hs3 says afterwards arrives", arrives(base, token, room, last, 360), base)
+                there = arrives(base, token, room, last, 360)
+                check(f"room {number}: what hs3 says afterwards arrives", there, base)
 
 
 def errors(service, since):
@@ -423,7 +453,7 @@ def errors(service, since):
     found = collections.Counter()
     for line in logs(service, since).splitlines():
         line = line.partition("| ")[2]
-        if re.search(r" - (ERROR|CRITICAL) - ", line) or re.match(r"[\w.]+(Error|Exception)\b", line):
+        if re.search(r" - (ERROR|CRITICAL) - |^[\w.]+(Error|Exception)\b", line):
             found[re.sub(r"[!$@][\w/+-]{20,}(:[\w.]+)?|\d+", "#", line)[:300]] += 1
     return found
 
@@ -431,8 +461,8 @@ def errors(service, since):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--seed", type=int, default=random.SystemRandom().randrange(10**6))
-    parser.add_argument("--rounds", type=int, default=30, help="how often each operation is asked")
-    parser.add_argument("--events", type=int, default=500, help="how many events go into each of the three rooms")
+    parser.add_argument("--rounds", type=int, default=30, help="questions to each operation")
+    parser.add_argument("--events", type=int, default=500, help="events in each of the three rooms")
     parser.add_argument("part", nargs="?", choices=["requests", "events"])
     options = parser.parse_args()
     print(f"--seed {options.seed}")
