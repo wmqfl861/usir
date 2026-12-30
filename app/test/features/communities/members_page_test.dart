@@ -227,6 +227,52 @@ void main() {
     expect(names(tester), ['4999']);
   });
 
+  testWidgets('finds members from the top of the list, wherever the user was', (
+    tester,
+  ) async {
+    await open(
+      tester,
+      communities(
+        members: [
+          memberIn('ada', 'Ada', role: CommunityRole.owner),
+          for (var number = 1; number < 5000; number++)
+            memberIn('$number', 'member $number'),
+        ],
+      ),
+    );
+    final field = key('members.find');
+    final list = find.byType(CustomScrollView);
+    for (var times = 0; times < 5; times++) {
+      await tester.drag(list, const Offset(0, -1000));
+    }
+    await settle(tester);
+    expect(names(tester), isNot(contains('1')));
+    expect(field.hitTestable(), findsNothing);
+
+    // The field comes back as soon as the user turns round.
+    await tester.drag(list, const Offset(0, 100));
+    await settle(tester);
+    expect(names(tester), isNot(contains('1')));
+    expect(field.hitTestable(), findsOneWidget);
+    expect(tester.getTopLeft(field).dy, lessThan(100));
+
+    await typeInto(tester, field, 'member 1');
+    expect(names(tester).take(3), ['1', '10', '11']);
+    expect(field.hitTestable(), findsOneWidget);
+  });
+
+  testWidgets('has room beside the keyboard of a phone on its side', (
+    tester,
+  ) async {
+    await pumpPage(tester, signedIn(communities()), page);
+    await layOnItsSide(tester);
+    await typeInto(tester, key('members.find'), 'cleo');
+    await tester.drag(find.byType(CustomScrollView), const Offset(0, -90));
+    await settle(tester);
+    await tapOn(tester, key('member.cleo'));
+    expect(find.byType(MemberPage), findsOneWidget);
+  });
+
   testWidgets('says why the members do not show, and tries again', (
     tester,
   ) async {

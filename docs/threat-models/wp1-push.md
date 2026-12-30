@@ -55,10 +55,10 @@
 | T5 | 偷走苹果或 VAPID 的密钥 | E、L | 两个文件只有网关的用户（992）读得到，不在配置、`.env`、镜像和仓库里；用 `--push-apns-key-file` 这样的选项给文件名，不经过命令行；备份加密；网关只挂上自己的那个目录 | `test_push.py::test_the_android_apps_are_web_push_and_apple_needs_a_key`；`tests/deploy/test_backup.py`（属主 992） |
 | T6 | 网关被攻破以后，用它攻击同一台机器上的数据库和 Synapse | X | 自己的网络、普通用户、只读的根文件系统、没有任何权能、不能再提权；要密码的数据库、Synapse 和中继的命令行它连不到 | `test_the_gateway_runs_apart_from_the_other_services` |
 | T7 | 用坏了的登记让网关停下，或者让别人的推送也发不出去 | X、U | Synapse 每个请求只带一台设备；坏的公钥、地址和 `auth` 只让那一个请求失败；失败了由服务器重试，不影响别的手机 | 端到端“登记坏了的……不影响别的手机” |
-| T8 | 手机退订以后还一直往它的地址发；推送服务一时出错，却被当成退订 | —、S | 404 和 410 才退回推送标识，服务器随之删掉登记；429 和 5xx 不退回 | 端到端“推送服务说手机退订了（404、410）就退回推送标识，忙或者出错（429、503）不退回” |
+| T8 | 手机退订以后还一直往它的地址发；推送服务一时出错，却被当成退订 | —、S | 404 和 410 才退回推送标识，服务器随之删掉登记；别的回答（403、429、5xx）不退回，网关答 502，服务器过一会儿再送，试满一天 | 端到端“推送服务说手机退订了（404、410）就退回推送标识，忙、出错或者不认密钥（429、503、403）就答 502，服务器过一会儿再送”；`test_push.py::test_a_push_that_the_push_service_does_not_take_is_tried_again` |
 | T9 | 用很大的请求占满网关 | X | 入口代理只放行一个路径，正文最多 8 KB | `test_push.py::test_the_site_of_the_gateway_has_one_path`；端到端“推送网关的域名上只有收通知的一个路径” |
 | T10 | VAPID 密钥悄悄换了，用 UnifiedPush 的手机全都收不到推送，没有人知道 | —（失误） | 只生成一次；进备份；不见了时安装脚本停下，说明怎么恢复；关掉网关时也留着 | `test_push.py::test_a_gateway_without_an_apple_key` |
-| T11 | 配错了却不知道：域名没解析、密钥过期、少了一种 App | —（失误） | 自检问网关认不认得每个 App 的编号（通知没有消息编号，不会发到任何手机），再从外面的名字问一遍；谷歌和苹果拒绝密钥时网关的日志写出它们的回答 | `tests/deploy/test_selfcheck.py::test_the_push_gateway_is_asked_without_sending_anything`、`test_whether_this_server_reaches_its_own_push_gateway`；`test_push.py::test_the_log_says_what_the_operator_has_to_know` |
+| T11 | 配错了却不知道：域名没解析、密钥过期、少了一种 App | —（失误） | 自检问网关认不认得每个 App 的编号（通知没有消息编号，不会发到任何手机），再从外面的名字问一遍；谷歌和苹果拒绝密钥时网关的日志写出它们的回答；这台服务器上有一种手机满一小时一条提醒也送不出去，就告诉运营者（ADR 0007 第 24 条） | `tests/deploy/test_selfcheck.py::test_the_push_gateway_is_asked_without_sending_anything`、`test_whether_this_server_reaches_its_own_push_gateway`；`test_push.py::test_the_log_says_what_the_operator_has_to_know`；`tests/governance/test_synapse_pushes.py::test_the_back_end_shows_whether_a_phone_is_woken` |
 | T12 | 从外面直接连网关的端口，绕过入口代理的限制 | X | 端口只开在 127.0.0.1 上，自检从本机的每个别的地址去连，连得上就不通过 | `test_selfcheck.py::test_the_push_gateway_answers_on_127_0_0_1_only` |
 | T13 | 冒充苹果、谷歌或者名单上的推送服务：拿到一个被信任的证书机构的私钥，又改得了网关出去的流量，就看得到推送标识、苹果那一路的编号，或者把推送扣下 | 能改网关出去的流量的人 | 网关信任的根证书就是 Synapse 的那一份，每次升级都换；Sygnal 的镜像自带的那一份不用，它停在镜像做出来的那一天。证书有没有被吊销，网关不查 | `test_push.py::test_the_gateway_trusts_the_certificates_that_synapse_trusts`；端到端“推送网关信任的根证书就是 Synapse 的那……个” |
 

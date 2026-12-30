@@ -445,8 +445,19 @@ async fn everything(archive: &dyn Archive) -> Vec<String> {
     answers
 }
 
+/// 64 cases in CI; `PROPTEST_CASES` asks for more.
+fn config() -> ProptestConfig {
+    let cases = std::env::var("PROPTEST_CASES")
+        .ok()
+        .and_then(|cases| cases.parse().ok());
+    ProptestConfig {
+        cases: cases.unwrap_or(64),
+        ..ProptestConfig::default()
+    }
+}
+
 proptest! {
-    #![proptest_config(ProptestConfig { cases: 64, failure_persistence: None, ..ProptestConfig::default() })]
+    #![proptest_config(config())]
 
     #[test]
     fn any_steps_give_the_same_answers(steps in prop::collection::vec(step(), 1..16)) {

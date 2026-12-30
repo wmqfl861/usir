@@ -101,8 +101,13 @@ jobs:
       - name: build
         working-directory: core
         run: cargo test --workspace --locked --no-run
+      # The random tests (proptest) take the same sequences every time here: a pull request
+      # does not fail for what a new one finds in code that it never touched. New ones come
+      # every night, 200 times as many: e2e-nightly.yml, the job random.
       - name: test
         working-directory: core
+        env:
+          PROPTEST_RNG_SEED: "1"
         run: cargo test --workspace --locked
       - id: prune
         name: prune target

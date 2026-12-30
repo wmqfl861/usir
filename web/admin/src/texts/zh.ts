@@ -775,6 +775,43 @@ export const OIDC_TEXT = {
   offCommand: 'sudo usir-admin upgrade --google-client-ids ""',
 } as const;
 
+/** Whether the phones hear of new messages (condition.tsx). What to do is also in the letter to
+ * the operator (usir_synapse/governance/texts/condition_email.zh.txt). The names of the app are
+ * those of app/lib/features/me/l10n/me_zh.arb. */
+export const PUSH_TEXT = {
+  title: "手机上的提醒",
+  hint: (gateway: string, ours: boolean) =>
+    `有新消息时，服务器请推送网关 ${gateway} 叫醒手机，网关再交给 Apple、Google 或者别的推送服务。满${ours ? "一小时" : "一天"}一条也送不出去，会写在这一页的最上面，还会给安装时留的邮箱发一封邮件。`,
+  kinds: {
+    ios: "iPhone",
+    android: "用 Google 推送的安卓手机",
+    unifiedpush: "用 UnifiedPush 的安卓手机",
+  } as Readonly<Record<string, string>>,
+  line: (phones: string, people: number, how: string) => `${phones}（${people} 个人）：${how}`,
+  works: (time: string) => `最近一次送出去是 ${time}。`,
+  untried: "还没有送过。",
+  waiting: (time: string, people: number) =>
+    `从 ${time} 起一条也没有送出去，有 ${people} 个人在等。`,
+  answers: {
+    silent: (detail: string) => `这台服务器连不上推送网关（${detail}）。`,
+    not_gateway: (detail: string) => `那里回答的不是推送网关（${detail}）。`,
+    broken: (detail: string) => `推送网关自己出了故障（${detail}）。`,
+    unknown_app: () => "推送网关不认得这个 App。",
+    taken: () => "推送网关连得上，是它没有把提醒交出去。",
+  },
+  failing: "手机上的提醒送不出去。",
+  failingWhy: (gateway: string) =>
+    `有新消息时，服务器请推送网关 ${gateway} 叫醒手机，网关再交给 Apple、Google 或者别的推送服务。下面这些手机现在叫不醒，用的人要打开 App 才看得到新消息。`,
+  ours: "推送网关就在这台服务器上。先运行自检，它说得出连不连得上；再看推送网关的日志，里面写着 Apple、Google 怎样回答：",
+  command: "sudo /opt/usir/bin/selfcheck",
+  logCommand: "sudo docker compose -f /opt/usir/compose.yaml logs --tail 50 push",
+  cutOff: (gateway: string) =>
+    `多半是服务器所在的网络连不上那边，或者防火墙没有放行往外的 TCP 443；也可能是那边出了故障，那就只能等它修好。在自己的电脑上用浏览器打开 ${gateway} 就分得出来：那里也连不上的，是那边的故障；写着 404 的算连得上。`,
+  behind: "这台服务器上没有要改的，要等推送网关的运营者修好。",
+  again: "服务器最多隔一小时再试一次，送得出去了，这个提示就没有了。",
+  tell: "可以在“公告”页发一条公告告诉大家：修好以前，要自己打开 App 才看得到新消息；安卓手机上，也可以打开“我的”里的“通知”，选“App 自己保持连接”。",
+} as const;
+
 /** Who is logged in to the backend, and the end of every login (logins.tsx). */
 export const LOGINS_TEXT = {
   title: "登录着后台的",

@@ -30,12 +30,7 @@ class MembersPage extends StatelessWidget {
           // Only the owner and the admins have the account IDs.
           byAccount: community.role != CommunityRole.member,
           builder: (context, field, fits) => ContentWidth(
-            child: Column(
-              children: [
-                field,
-                Expanded(child: _list(context, community, members.where(fits))),
-              ],
-            ),
+            child: _list(context, community, field, members.where(fits)),
           ),
         ),
       ),
@@ -45,6 +40,7 @@ class MembersPage extends StatelessWidget {
   Widget _list(
     BuildContext context,
     CommunityView community,
+    Widget field,
     Iterable<MemberEntry> members,
   ) {
     final texts = CommunitiesLocalizations.of(context);
@@ -62,6 +58,7 @@ class MembersPage extends StatelessWidget {
       group.add(member);
     }
     return MemberGroups(
+      field: field,
       groups: [
         (heading: texts.communitiesTeamCount, members: team, note: null),
         (heading: texts.communitiesOthersCount, members: others, note: null),

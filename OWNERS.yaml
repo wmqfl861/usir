@@ -719,9 +719,6 @@ paths:
     note: 由 tools/gen_constants.py 从 contracts/errors/ 生成，改错误码的工作包一并重新生成
 
   # ---- End-to-end tests (tests/e2e/) ----------------------------------------
-  - pattern: tests/e2e/g2/
-    owner: wp3
-    note: 贯通测试的框架归 WP3，各工作包的步骤文件由 WP3 建好后在这里登记
   - pattern: tests/e2e/wp1/
     owner: wp1
   - pattern: tests/e2e/wp2/

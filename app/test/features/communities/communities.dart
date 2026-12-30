@@ -4,6 +4,7 @@
 
 import 'dart:async';
 
+import 'package:flutter_test/flutter_test.dart';
 import 'package:usir_app/core_api/generated/api/app.dart';
 import 'package:usir_app/core_api/generated/api/communities.dart';
 import 'package:usir_app/core_api/generated/api/community.dart';
@@ -401,3 +402,16 @@ MockUsirApp signedIn(
   links: links,
   security: security,
 );
+
+/// The smallest phone lies on its side, with the largest letters and the
+/// keyboard open: a page has hardly any room below its title.
+Future<void> layOnItsSide(WidgetTester tester) async {
+  tester.view
+    ..devicePixelRatio = 1
+    ..physicalSize = smallPhone.flipped
+    ..viewInsets = const FakeViewPadding(bottom: 160);
+  tester.platformDispatcher.textScaleFactorTestValue = largeText;
+  addTearDown(tester.view.reset);
+  addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+  await settle(tester);
+}
