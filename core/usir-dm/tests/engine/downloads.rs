@@ -3,13 +3,14 @@
 //! The files of messages that come from the server: when the phones do not
 //! meet, or the other one does not have them any more.
 
+use serde_json::json;
 use usir_dm::delivery::{MSG, OutgoingState, Path};
 use usir_dm::engine::{ChatState, FileState, OpenChat};
-use usir_dm::frame::{self, Body, FilePart, FileStop};
+use usir_dm::frame::{self, Body, FilePart, FileStop, Msg, MsgKind};
 use usir_testkit::transport::FakeRoute;
 use usir_types::archive::{FileRole, Mutation};
 use usir_types::content::MAX_SMALL_BYTES;
-use usir_types::{Archive, ConversationId, ErrorKind, MessageId, Result, UsirError};
+use usir_types::{Archive, Clock, ConversationId, ErrorKind, MessageId, Result, UsirError};
 
 use crate::channels::{HOUR, MINUTE, RawEnd, SECOND, apps_open, connected};
 use crate::files::{
@@ -337,6 +338,38 @@ fn what_only_the_server_can_give_comes_from_there() {
         assert_eq!(here(&mut world, &bob, &chat, &message), document.files);
         assert_eq!(state(&mut world, &bob, &chat, &message), None);
         assert_eq!(downloads(&world), 1);
+    }
+}
+
+/// Alice's phone has nothing to keep for him then, so it hears that he has the
+/// message, whatever becomes of the file.
+#[test]
+fn a_message_counts_whose_file_only_the_server_can_have() {
+    for gone in [true, false] {
+        let document = Attached::document(300 * KIB);
+        let (mut world, bob, chat, message, end) = from_a_phone_without_it(&document, gone);
+        let clock = world.clock.now().as_millis() as u64;
+        let next = Msg {
+            message_id: "0193c6b8-5c00-7000-8000-000000000002".to_owned(),
+            seq: 2,
+            epoch: clock,
+            clock,
+            kind: MsgKind::Text.into(),
+            body: serde_json::to_vec(&json!({ "msgtype": "m.text", "body": "Did you get it?" })).unwrap(),
+            reply_to: String::new(),
+        };
+        end.send(&mut world, frame::encode(Body::Msg(next)));
+        let receipt = loop {
+            match end.recv(&mut world) {
+                Body::Ack(ack) if ack.max_seq == 2 => break ack,
+                _ => {}
+            }
+        };
+        assert_eq!(receipt.gaps.is_empty(), gone, "{receipt:?}");
+        // The server does not give it for now.
+        world.pass(HOUR);
+        let state = state(&mut world, &bob, &chat, &message);
+        assert!(matches!(state, Some(FileState::Failed(_))), "{state:?}");
     }
 }
 

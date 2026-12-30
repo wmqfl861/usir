@@ -373,6 +373,9 @@ struct Account {
     /// Test control: how many of the next writes of each type of global
     /// account data the server loses.
     lost_writes: BTreeMap<String, usize>,
+    /// Test control: how many times its devices still change the account data
+    /// or the key backups before the connection breaks.
+    writes_left: Option<usize>,
     /// Test control: the answer to the next upload of cross-signing keys
     /// that the server takes is lost.
     lose_next_identity_answer: bool,
@@ -1104,8 +1107,13 @@ impl Server {
         self.next
     }
 
-    fn user_id(&self, localpart: &str) -> UserId {
-        UserId::new(format!("@{localpart}:{}", self.name))
+    /// The account `name` of this server, or of the one that the name goes on
+    /// with.
+    fn user_id(&self, name: &str) -> UserId {
+        match name.contains(':') {
+            true => UserId::new(format!("@{name}")),
+            false => UserId::new(format!("@{name}:{}", self.name)),
+        }
     }
 
     fn account(&self, user: &UserId) -> Result<&Account> {
@@ -1141,17 +1149,20 @@ impl Server {
         }
     }
 
-    /// Fails as Synapse does when an account wants to get into a room that
-    /// nobody is in any more, or that it has deleted, by way of `via`. It asks
-    /// the others among them, and says the same whether they do not know the
-    /// room either or do not answer.
-    fn not_deserted(&self, room: &RoomId, via: &[String]) -> Result<()> {
-        let is_in = |membership: &Membership| *membership == Membership::Join;
-        let has_one = |room: &Room| room.members.values().any(is_in);
+    /// Fails as Synapse does when `me` wants to get into a room that it has
+    /// deleted, or that nobody is in any more whose server has not lost it, by
+    /// way of `via`. It asks the others among them, and says the same whether
+    /// they do not know the room either or do not answer.
+    fn not_deserted(&self, room: &RoomId, me: &UserId, via: &[String]) -> Result<()> {
+        let has_it = |user: &UserId| self.not_lost(room, user).is_ok();
+        let has_one = |there: &Room| {
+            let mut members = there.members.iter();
+            members.any(|(user, membership)| *membership == Membership::Join && has_it(user))
+        };
         if !self.deleted_rooms.contains_key(room) && self.rooms.get(room).is_none_or(has_one) {
             return Ok(());
         }
-        if via.iter().all(|server| *server == self.name) {
+        if via.iter().all(|server| Some(server.as_str()) == me.server_name()) {
             return Err(no_server_in_room());
         }
         Err(UsirError::new(
@@ -1872,6 +1883,19 @@ impl Server {
                 inbox.remove(index);
             }
         }
+        // The first sync of a device brings what the account keeps with its
+        // rooms, a later one only what is new.
+        if first {
+            inbox.retain(|item| !matches!(item, SyncItem::RoomAccountData { .. }));
+            let kept = self.accounts.get(user).into_iter();
+            let kept = kept.flat_map(|account| &account.room_account_data);
+            let kept = kept.filter(|((room_id, _), _)| joined.contains(room_id));
+            inbox.extend(kept.map(|((room_id, event_type), content)| SyncItem::RoomAccountData {
+                room_id: room_id.clone(),
+                event_type: event_type.clone(),
+                content: content.clone(),
+            }));
+        }
         items.extend(messages_again);
         items.append(&mut inbox);
         if let Some(device) = self.device_mut(me) {
@@ -2409,6 +2433,13 @@ impl Server {
         }
     }
 
+    /// The next message of `device` in each room starts a new session.
+    fn renew_room_keys(&mut self, device: &(UserId, DeviceId)) {
+        for room in self.rooms.values_mut() {
+            room.outbound.remove(device);
+        }
+    }
+
     /// The key bundle of a history invite from `inviter` (MSC4268): the
     /// sessions `holder` has that it saw used at or after `since`, for the
     /// invitee's cross-signed devices. Nothing while the history visibility
@@ -2687,6 +2718,10 @@ impl FakeMatrix {
     /// login token with the device ID to log in with, like a U社 login.
     /// Unlike the development login, logging in with another device ID
     /// fails, as the server's login check does.
+    ///
+    /// An account of another server is called like `bob:hs2.example.org`: the
+    /// fake is all servers at once, and knows whose a room is that it loses
+    /// ([`Self::lose_room`]).
     pub fn login_token(&self, localpart: &str) -> FakeLogin {
         let mut server = self.lock();
         let user_id = server.user_id(localpart);
@@ -2807,6 +2842,12 @@ impl FakeMatrix {
             }
         }
         Ok(())
+    }
+
+    /// Test control: whether the server of `user` has lost `room`, and the
+    /// account is not back in there yet.
+    pub fn has_lost(&self, room: &RoomId, user: &UserId) -> bool {
+        self.lock().not_lost(room, user).is_err()
     }
 
     /// Test control: from now on the server lets no account that has a name or
@@ -3089,6 +3130,17 @@ impl FakeMatrix {
         let account = server.accounts.get_mut(user).ok_or_else(unknown_token)?;
         account.lost_writes.insert(event_type.to_owned(), writes);
         Ok(())
+    }
+
+    /// Test control: the connection breaks once the devices of `user` have
+    /// written account data, or made or deleted a key backup, `writes` more
+    /// times. The next time does not reach the server: that call fails with
+    /// `Network`, half-way when it had written before. `None` takes that back.
+    /// Answers whether it was still to break.
+    pub fn break_after_writes(&self, user: &UserId, writes: Option<usize>) -> Result<bool> {
+        let mut server = self.lock();
+        let account = server.accounts.get_mut(user).ok_or_else(unknown_token)?;
+        Ok(std::mem::replace(&mut account.writes_left, writes).is_some())
     }
 
     /// Test control: the next upload of cross-signing keys that the server
@@ -3727,7 +3779,7 @@ impl MatrixGateway for FakeMatrixClient {
     async fn join(&self, room: &RoomId) -> Result<()> {
         let mut server = self.server.lock();
         let (me, device) = self.in_good_standing(&server)?;
-        server.not_deserted(room, &[])?;
+        server.not_deserted(room, &me, &[])?;
         if server.not_lost(room, &me).is_err() {
             return Err(no_server_in_room());
         }
@@ -3770,7 +3822,7 @@ impl MatrixGateway for FakeMatrixClient {
     async fn join_via(&self, room: &RoomId, via: &[String]) -> Result<()> {
         let mut server = self.server.lock();
         let (me, device) = self.in_good_standing(&server)?;
-        server.not_deserted(room, via)?;
+        server.not_deserted(room, &me, via)?;
         let lost = server.not_lost(room, &me).is_err();
         if lost && via.is_empty() {
             return Err(no_server_in_room());
@@ -3803,7 +3855,7 @@ impl MatrixGateway for FakeMatrixClient {
     async fn knock(&self, room: &RoomId, via: &[String], reason: Option<&str>) -> Result<()> {
         let mut server = self.server.lock();
         let (me, device) = self.in_good_standing(&server)?;
-        server.not_deserted(room, via)?;
+        server.not_deserted(room, &me, via)?;
         if let Some(Membership::Join | Membership::Invite | Membership::Ban) = server.membership(room, &me)? {
             return Err(forbidden(format!("{me} cannot knock on {room}")));
         }
@@ -4601,7 +4653,7 @@ impl CryptoGateway for FakeMatrixClient {
         let mut server = self.server.lock();
         server.network.reach()?;
         let (me, _) = self.me(&server)?;
-        server.set_recovery_note(&me, note);
+        server.set_recovery_note(&me, note)?;
         Ok(())
     }
 
@@ -4659,6 +4711,13 @@ impl CryptoGateway for FakeMatrixClient {
         let (me, device) = self.me(&server)?;
         server.network.reach()?;
         server.restore_room_keys(&me, &device)
+    }
+
+    async fn restore_room_keys_with(&self, secret: &RecoverySecret) -> Result<u64> {
+        let mut server = self.server.lock();
+        let (me, device) = self.me(&server)?;
+        server.network.reach()?;
+        server.restore_room_keys_with(&me, &device, secret)
     }
 
     async fn reset_key_backup(&self, recovery: &RecoverySecret) -> Result<()> {
@@ -4806,9 +4865,7 @@ impl CryptoGateway for FakeMatrixClient {
     async fn discard_outbound_room_keys(&self) -> Result<()> {
         let mut server = self.server.lock();
         let me = self.me(&server)?;
-        for room in server.rooms.values_mut() {
-            room.outbound.remove(&me);
-        }
+        server.renew_room_keys(&me);
         Ok(())
     }
 

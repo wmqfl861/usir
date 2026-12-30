@@ -41,7 +41,7 @@ use super::restoring::{PASSWORD, app_of, has_backed_up, log_out};
 use super::*;
 
 impl App {
-    fn token(&self) -> String {
+    pub(super) fn token(&self) -> String {
         self.matrix().session().unwrap().access_token
     }
 
@@ -248,7 +248,7 @@ async fn messages_of(server: &SynapseHarness, token: &str, room: &RoomId, sender
         .collect()
 }
 
-fn room_of(chat: &ConversationId) -> RoomId {
+pub(super) fn room_of(chat: &ConversationId) -> RoomId {
     chat.room_of_direct_chat().expect("a direct chat")
 }
 

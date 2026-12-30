@@ -13,6 +13,7 @@ import logging
 from dataclasses import dataclass
 from typing import Any
 
+from usir_synapse.common.deliveries import CONNECT, MESSAGE, Outbox
 from usir_synapse.common.service import HttpSender
 
 logger = logging.getLogger(__name__)
@@ -21,6 +22,9 @@ SUBMIT_PATH = "/v1/submit"
 SEARCH_PATH = "/v1/search"
 CATEGORIES_PATH = "/v1/categories"
 _JSON_HEADERS = {"Content-Type": "application/json"}
+#: What the contract has it answer: whatever else comes, with a fault of its own for one, or
+#: from somebody else who answers in its place, is none of the directory.
+_STATUSES = frozenset({200, 202, 400, 403, 413, 429})
 
 
 class DirectoryUnavailable(Exception):
@@ -48,10 +52,14 @@ class Answer:
 
 class DirectoryClient:
     """``sender`` for searches and categories, ``submit_sender`` for submissions, which
-    wait for the directory's pull and so need a longer time limit."""
+    wait for the directory's pull and so need a longer time limit. ``asked``: where what
+    becomes of each request is noted down."""
 
-    def __init__(self, base_url: str, sender: HttpSender, submit_sender: HttpSender) -> None:
+    def __init__(
+        self, base_url: str, sender: HttpSender, submit_sender: HttpSender, asked: Outbox
+    ) -> None:
         self.base_url = base_url.rstrip("/")
+        self.asked = asked
         self._sender = sender
         self._submit_sender = submit_sender
 
@@ -75,8 +83,13 @@ class DirectoryClient:
         except Exception as e:
             # Twisted's connection errors name the host and address: type only.
             logger.warning("directory %s %s failed: %s", method, path, type(e).__name__)
+            self.asked.failed(CONNECT, type(e).__name__)
             raise DirectoryUnavailable(type(e).__name__) from None
         parsed = _json_object(response.body)
+        if parsed is not None and response.code in _STATUSES:
+            self.asked.taken()
+        else:
+            self.asked.failed(MESSAGE, f"HTTP {response.code}")
         if response.code < 300 and parsed is None:
             logger.warning("directory %s %s answered %d without JSON", method, path, response.code)
             raise DirectoryUnavailable("not JSON")

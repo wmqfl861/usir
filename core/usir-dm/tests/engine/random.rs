@@ -9,8 +9,9 @@
 //! before they come, some phones do not reach each other but through relays
 //! or not at all, or have no relay, users put the app away, replace the key of
 //! their account or move to new phones, the server's operator suspends
-//! accounts, and apps end in the middle of whatever they do. Some messages
-//! have files; [`files`] says what holds of those.
+//! accounts, servers lose rooms, as when they go back to a backup, and apps end
+//! in the middle of whatever they do. Some messages have files; [`files`] says
+//! what holds of those.
 //!
 //! Along the way:
 //!
@@ -55,7 +56,10 @@
 //! - the server wakes a phone for nudges if its user wants them;
 //! - both phones agree on every chat, and with the server on who is in its
 //!   room; a request that shows on one side only is one that its receiver
-//!   blocked;
+//!   blocked, or that a server has lost: then nobody can accept or withdraw
+//!   it;
+//! - a chat goes on whose room one of the two servers has lost, and the account
+//!   is back in there;
 //! - both know the settings of the other, and have the same messages in the
 //!   same order, all of them delivered, or taken back on both sides, even if
 //!   the writer deleted the chat right after;
@@ -111,7 +115,8 @@ use crate::world::{
     through_server, written,
 };
 
-const PEOPLE: [&str; 3] = ["alice", "bob", "carol"];
+/// Bob's account is on another server than those of the other two.
+const PEOPLE: [&str; 3] = ["alice", "bob:hs2.usir.test", "carol"];
 /// How many of them, from the first on, are in the community.
 const MEMBERS: usize = 2;
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
@@ -184,6 +189,9 @@ enum Op {
     Expire(usize, bool),
     /// It does not give what earlier syncs left out any more.
     RefuseGaps,
+    /// The server of a phone loses the room of a chat, as when it goes back to
+    /// a backup from before that began.
+    LoseRoom(usize, Index),
     BackUp(usize),
     /// The user moves to a new phone.
     NewPhone(usize, Move),
@@ -312,6 +320,7 @@ fn op(swaps: bool) -> impl Strategy<Value = Op> {
                 .boxed(),
         ),
         (1, Just(Op::RefuseGaps).boxed()),
+        (3, chat().prop_map(|(i, chat)| Op::LoseRoom(i, chat)).boxed()),
         (2, chat().prop_map(|(i, chat)| Op::MarkRead(i, chat)).boxed()),
         (3, chat().prop_map(|(i, chat)| Op::Nudge(i, chat)).boxed()),
         (
@@ -478,6 +487,7 @@ fn talk_and_files() -> impl Strategy<Value = Op> {
     ]);
     prop_oneof![
         36 => files::op().prop_map(Op::Files),
+        1 => chat().prop_map(|(i, chat)| Op::LoseRoom(i, chat)),
         3 => chat().prop_map(|(i, chat)| Op::Send(i, chat)),
         4 => (chat(), prop::option::of(any::<Index>()))
             .prop_map(|((i, chat), message)| Op::Recall(i, chat, message)),
@@ -553,6 +563,7 @@ fn talk_and_moves() -> impl Strategy<Value = Op> {
         2 => (phone(), any::<bool>()).prop_map(|(i, hold)| Op::HoldKeys(i, hold)),
         3 => (phone(), call, failure()).prop_map(|(i, call, failure)| Op::Break(i, call, failure)),
         2 => Just(Op::Release),
+        2 => chat().prop_map(|(i, chat)| Op::LoseRoom(i, chat)),
         10 => new_phones(),
     ]
 }
@@ -638,6 +649,8 @@ struct Run {
     /// Rooms that the phone knew nothing of after a restart, because a full
     /// disk had kept it from saving anything about them.
     lost: BTreeSet<ConversationId>,
+    /// The rooms that the server of each phone has lost at any time.
+    lost_there: [BTreeSet<ConversationId>; 3],
     /// The chats that the invited user accepted, whether or not the call
     /// went through.
     accepted: BTreeSet<ConversationId>,
@@ -690,8 +703,8 @@ struct Run {
     /// what it knows that the peer took back.
     unsaid: [BTreeSet<MessageId>; 3],
     /// The same of the phone before, as far as the one that the user has now
-    /// did not find any of it.
-    unsaid_before: [BTreeSet<MessageId>; 3],
+    /// did not find any of it, and whether the server still had it then.
+    unsaid_before: [BTreeMap<MessageId, bool>; 3],
     backups: [Option<Backup>; 3],
     /// The messages of each phone that came with a backup file and wait for
     /// the user: whether nobody but this phone has them.
@@ -715,6 +728,8 @@ struct Run {
     known_copies: BTreeSet<EventId>,
     /// Those that the phone may never hear of.
     missed_copies: BTreeSet<EventId>,
+    /// Those that its server knows nothing of any more, but the peer's does.
+    copies_elsewhere: BTreeSet<EventId>,
     expires: [bool; 3],
     impostors: Vec<Impostor>,
     /// By which identities a phone may take an account: that of their first
@@ -757,6 +772,7 @@ impl Run {
             through: BTreeSet::new(),
             unwanted: [false; 3],
             lost: BTreeSet::new(),
+            lost_there: Default::default(),
             accepted: BTreeSet::new(),
             blocked: BTreeSet::new(),
             incoming: Default::default(),
@@ -788,6 +804,7 @@ impl Run {
             old_copies: Default::default(),
             known_copies: BTreeSet::new(),
             missed_copies: BTreeSet::new(),
+            copies_elsewhere: BTreeSet::new(),
             expires: [false; 3],
             impostors: Vec::new(),
             trusted: BTreeMap::new(),
@@ -1038,6 +1055,11 @@ impl Run {
                 self.world.server.refuse_gaps();
                 self.refused = [true; 3];
             }
+            Op::LoseRoom(i, index) => {
+                if let Some(chat) = self.pick(i, index) {
+                    self.lose_room(i, &chat.id);
+                }
+            }
             Op::BackUp(i) => self.backups[i] = Some(self.back_up(i)),
             // The server says that the account has another identity, and a new
             // phone cannot join that one.
@@ -1171,13 +1193,19 @@ impl Run {
         self.known.restarted(i);
         let asked = self.asked.iter().filter(|(_, asker)| **asker == i);
         let asked: Vec<_> = asked.map(|(id, _)| id.clone()).collect();
-        // Which rooms there are a new phone learns with its first sync.
-        let known: Vec<_> = asked.iter().map(|id| self.knows_of(i, id)).collect();
+        // Which rooms there are a new phone learns with its first sync. It
+        // leaves none that the server has lost.
+        let is_known = |id: &ConversationId| match self.lacks_room(i, id) {
+            true => self.phones[i].state(id).is_some(),
+            false => self.knows_of(i, id),
+        };
+        let known: Vec<_> = asked.iter().map(is_known).collect();
         let was_new = !self.world.has_synced(&self.phones[i]);
         self.world.restart(&mut self.phones[i]);
         for (id, was_known) in asked.into_iter().zip(known) {
             let [mine, _] = memberships(&mut self.world, &self.phones[i], &room_of(&id), None);
-            if self.knows_of(i, &id) || (was_new && !was_known) || mine != Some(Membership::Join) {
+            let need_not = was_new || self.lacks_room(i, &id);
+            if self.knows_of(i, &id) || (need_not && !was_known) || mine != Some(Membership::Join) {
                 continue;
             }
             if self.lost.insert(id.clone()) {
@@ -1254,8 +1282,35 @@ impl Run {
         })
     }
 
+    /// The server of phone `i` loses the room of the chat `id`, and so do all
+    /// its accounts.
+    fn lose_room(&mut self, i: usize, id: &ConversationId) {
+        let (room, of) = (room_of(id), self.user(i));
+        for j in 0..PEOPLE.len() {
+            let user = self.user(j);
+            if user.server_name() != of.server_name() {
+                continue;
+            }
+            self.world.server.lose_room(&room, &user).unwrap();
+            self.lost_there[j].insert(id.clone());
+            let copies = self.copies_of(j).into_iter().filter(|copy| copy.room == room);
+            self.copies_elsewhere.extend(copies.map(|copy| copy.event));
+        }
+    }
+
+    /// Whether the server of phone `i` has lost the room of `id`, and the
+    /// account is not back in there.
+    fn lacks_room(&self, i: usize, id: &ConversationId) -> bool {
+        self.world.server.has_lost(&room_of(id), &self.phones[i].user)
+    }
+
     /// The user of phone `i` moves to a new one.
     fn replace(&mut self, i: usize, to: Move) {
+        // Of a room that the server has lost only the old phone knows.
+        let lacks_any = self.lost_there[i].iter().any(|id| self.lacks_room(i, id));
+        if matches!(to, Move::Server { .. }) && lacks_any {
+            return;
+        }
         // What the phone could not keep does not move along.
         self.restart(i);
         self.check_posted_files(i);
@@ -1290,7 +1345,9 @@ impl Run {
         self.known.moved(i, own.map(|sent| &sent.id));
         self.locked[i] = locked;
         self.refused[i] = false;
-        self.unsaid_before[i] = self.unsaid[i].clone();
+        let on_server = self.on_server();
+        let unsaid = self.unsaid[i].iter();
+        self.unsaid_before[i] = unsaid.map(|id| (id.clone(), on_server.contains(id))).collect();
         self.read[i].clear();
         self.read_to[i].clear();
         self.before_import[i].clear();
@@ -1536,11 +1593,14 @@ impl Run {
     fn find_again(&mut self, i: usize) {
         for chat in self.phones[i].chats() {
             for message in self.world.archived(&self.phones[i], &chat.id) {
-                let is_again = message.marks().doubt.is_some() || self.revived.contains(&message.id);
+                let was_there = self.unsaid_before[i].get(&message.id) == Some(&true);
+                // There is no doubt about one whose key the peer's phone sent
+                // with a later one.
+                let is_again = was_there || message.marks().doubt.is_some() || self.revived.contains(&message.id);
                 if message.recalled_by().is_some() || !is_again {
                     continue;
                 }
-                if self.unsaid_before[i].remove(&message.id) {
+                if self.unsaid_before[i].remove(&message.id).is_some() {
                     self.unsaid[i].remove(&message.id);
                     self.revived.insert(message.id);
                 } else if self.taken_back.contains(&message.id) && !self.unsaid[i].contains(&message.id) {
@@ -1583,6 +1643,23 @@ impl Run {
             }));
         }
         copies
+    }
+
+    /// The messages of which the server still has a copy that says something.
+    fn on_server(&mut self) -> BTreeSet<MessageId> {
+        let copies: Vec<_> = (0..PEOPLE.len()).flat_map(|i| self.copies_of(i)).collect();
+        let clients: Vec<_> = self.phones.iter().map(Phone::client).collect();
+        self.world.call(async move {
+            let mut there = BTreeSet::new();
+            for Copy { room, message, event } in copies {
+                for client in &clients {
+                    if client.event(&room, &event).await.is_ok() {
+                        there.insert(message.clone());
+                    }
+                }
+            }
+            there
+        })
     }
 
     /// What phone `i` has not heard of by now, it may never hear of.
@@ -1777,6 +1854,7 @@ impl Run {
                         let new = !self.incoming[i].contains(&chat.id);
                         assert!(!(new && through) || wanted, "{} is not to show", chat.id);
                     }
+                    ChatState::Declined if self.lost_there[i].contains(&chat.id) => {}
                     ChatState::Declined if !self.incoming[peer].contains(&chat.id) => {
                         assert!(
                             through && are_members && self.unwanted[peer],
@@ -2289,6 +2367,8 @@ impl Run {
                 self.world.unblock(&self.phones[i], &user).unwrap();
             }
         }
+        // They hear of a new key now, also when the chat turns out to be over.
+        self.check();
         self.rest();
         // A phone finds nothing out about an account that is blocked.
         for i in 0..PEOPLE.len() {
@@ -2304,10 +2384,17 @@ impl Run {
         for i in 0..PEOPLE.len() {
             for chat in self.phones[i].chats() {
                 if chat.state == ChatState::Incoming && self.accepted.contains(&chat.id) {
-                    self.world.accept(&self.phones[i], &chat.id).unwrap();
+                    let accepted = self.world.accept(&self.phones[i], &chat.id);
+                    // The account that asked lets nobody in any more.
+                    let asker = self.place(peer_of(&chat));
+                    let [there, _] = memberships(&mut self.world, &self.phones[asker], &room_of(&chat.id), None);
+                    let is_gone = self.lacks_room(asker, &chat.id) || there != Some(Membership::Join);
+                    assert_eq!(accepted.is_err(), is_gone, "{}: {accepted:?}", chat.id);
                 }
             }
         }
+        self.rest();
+        self.find_rooms();
         self.rest();
         self.check_settings();
         for i in 0..PEOPLE.len() {
@@ -2338,6 +2425,32 @@ impl Run {
             }
         }
         self.check();
+    }
+
+    /// The phones are back in the rooms that their servers have lost, if there
+    /// is a way back. Of an accepted request whose answer went with the room
+    /// only the server hears, as soon as the peer's sends it something.
+    fn find_rooms(&mut self) {
+        for i in 0..PEOPLE.len() {
+            for id in self.lost_there[i].clone() {
+                let Some(chat) = self.phones[i].view(&id) else {
+                    continue;
+                };
+                let (user, peer) = (self.user(i), self.place(peer_of(&chat)));
+                let goes_on = self.phones[peer].state(&id) == Some(ChatState::Active);
+                match chat.state {
+                    ChatState::Active => assert!(!self.lacks_room(i, &id), "{user} is not back in {id}"),
+                    ChatState::PeerLeft => assert!(!goes_on, "{user} gave {id} up"),
+                    ChatState::Declined if goes_on => {
+                        let via = self.user(peer).server_name().unwrap().to_owned();
+                        let (client, room) = (self.phones[i].client(), room_of(&id));
+                        self.world
+                            .call(async move { client.join_via(&room, &[via]).await.unwrap() });
+                    }
+                    ChatState::Declined | ChatState::Requested | ChatState::Incoming => {}
+                }
+            }
+        }
     }
 
     /// Every phone gets all keys that there are. It shows what the server has
@@ -2412,6 +2525,10 @@ impl Run {
                     .p2p
                     .set_route(&phone.target(), &other.target(), FakeRoute::Open);
             }
+            // A channel stays as it is for as long as it works.
+            for link in self.world.channels(phone) {
+                link.disconnect();
+            }
             self.world.show_app(phone, true);
         }
         self.shown = [true; 3];
@@ -2427,6 +2544,12 @@ impl Run {
         }
         self.check();
         self.check_channels();
+        for phone in &self.phones {
+            for channel in self.world.channels(phone) {
+                let kind = channel.connection_kind();
+                assert_eq!(kind, ConnectionKind::Direct, "nobody hides from {}", phone.user);
+            }
+        }
         for i in 0..PEOPLE.len() {
             for chat in self.phones[i].chats() {
                 if chat.state == ChatState::Active {
@@ -2448,12 +2571,6 @@ impl Run {
             self.world.set_default(phone, HIDE_IP, false);
             for chat in phone.chats() {
                 self.world.set_hide_ip(phone, &chat.id, None).unwrap();
-            }
-        }
-        // Those that there are would stay.
-        for phone in &self.phones {
-            for link in self.world.channels(phone) {
-                link.disconnect();
             }
         }
     }
@@ -2483,6 +2600,8 @@ impl Run {
             self.sync_all();
             self.world.pass(DAY + DAY / 24);
         }
+        // The first sync after a break does not look for rooms that are gone.
+        self.sync_all();
         self.sync_all();
         self.check();
         self.check_channels();
@@ -2502,13 +2621,15 @@ impl Run {
             }
         }
 
-        for (id, &asker) in &self.asked {
+        for (id, &asker) in &self.asked.clone() {
             let states: Vec<_> = self.phones.iter().map(|phone| phone.state(id)).collect();
             let of_others: Vec<_> = (0..PEOPLE.len())
                 .filter(|&i| i != asker && states[i].is_some())
                 .collect();
             assert!(of_others.len() < 2, "{id} shows for all three: {states:?}");
             let other = of_others.first().and_then(|&i| states[i]);
+            let is_lost = self.lacks_room(asker, id);
+            let other_lost = of_others.first().is_some_and(|&i| self.lost_there[i].contains(id));
             match (states[asker], other) {
                 (None, None)
                 | (Some(ChatState::Requested), Some(ChatState::Incoming))
@@ -2518,9 +2639,17 @@ impl Run {
                 (Some(ChatState::Requested), None) => {
                     let peer = self.phones[asker].view(id).unwrap().peer.unwrap();
                     let peer = self.phones.iter().position(|phone| phone.user == peer).unwrap();
-                    let is_known = self.blocked.contains(&(peer, asker)) || self.found[asker].contains(id);
+                    let is_known = self.blocked.contains(&(peer, asker))
+                        || self.found[asker].contains(id)
+                        || self.lost_there[peer].contains(id);
                     assert!(is_known, "the request {id} got lost");
                 }
+                // Nobody lets the other one in any more, nor tells them.
+                (None | Some(ChatState::Declined), Some(ChatState::Incoming)) if is_lost => {}
+                // Their server knows of no request that this withdraws.
+                (None, Some(ChatState::Incoming)) if other_lost => {}
+                (Some(ChatState::Declined | ChatState::PeerLeft), Some(ChatState::PeerLeft))
+                    if is_lost && other_lost => {}
                 other => panic!("{id}: {other:?}"),
             }
         }
@@ -2539,7 +2668,8 @@ impl Run {
             for id in self.asked.keys() {
                 if !chats.iter().any(|chat| chat.id == *id) && !self.lost.contains(id) {
                     let [mine, _] = memberships(&mut self.world, &self.phones[i], &room_of(id), None);
-                    assert_ne!(mine, Some(Membership::Join), "{id} is gone but not left");
+                    let is_in = mine == Some(Membership::Join) && !self.lacks_room(i, id);
+                    assert!(!is_in, "{id} is gone but not left");
                 }
             }
             for key in self.world.kept(&self.phones[i], "") {
@@ -2551,10 +2681,9 @@ impl Run {
                 let id = ConversationId::new(format!("dm/{room}"));
                 let expected = match kind {
                     "delivery" | "in" | "out" => chats.iter().any(|chat| chat.id == id),
-                    "invite" => self
-                        .asked
-                        .get(&id)
-                        .is_none_or(|asker| self.lost.contains(&id) || self.found[*asker].contains(&id)),
+                    "invite" => self.asked.get(&id).is_none_or(|&asker| {
+                        self.lost.contains(&id) || self.found[asker].contains(&id) || self.lacks_room(asker, &id)
+                    }),
                     // A copy that came once the request was answered or
                     // withdrawn, or the invitation came while its sender was
                     // blocked.
@@ -2562,6 +2691,18 @@ impl Run {
                         let asker = self.asked[&id];
                         self.phones[asker].state(&id) != Some(ChatState::Requested)
                             || self.blocked.contains(&(i, asker))
+                    }
+                    // A request is set aside until the user answers a later
+                    // one, unless it is withdrawn. Nobody does that whose phone
+                    // has found it again, and nobody can once a server has lost
+                    // it.
+                    "leaving" => {
+                        let leaving = self.world.record(&self.phones[i], &key);
+                        let can_stay = |&asker: &usize| {
+                            let is_lost = self.lacks_room(asker, &id) || self.lacks_room(i, &id);
+                            is_lost || self.found[asker].contains(&id)
+                        };
+                        leaving["unanswered"].is_string() && self.asked.get(&id).is_some_and(can_stay)
                     }
                     "known" => true,
                     _ => false,
@@ -2629,6 +2770,10 @@ impl Run {
             if given_up || !self.taken_back.contains(&copy.message) {
                 continue;
             }
+            if self.copies_elsewhere.contains(&copy.event) {
+                gone.remove(&copy.message);
+                continue;
+            }
             let id = ConversationId::new(format!("dm/{}", copy.room));
             let is_gone = self.phones[i].view(&id).is_none();
             let unknown = !self.known_copies.contains(&copy.event);
@@ -2667,8 +2812,8 @@ impl Run {
         if chat.state == ChatState::Active {
             self.check_talk(i, chat);
         }
-        let phone = &self.phones[i];
         assert_eq!(chat.alerts, [], "{}", chat.id);
+        let phone = &self.phones[i];
         let (invite, join, leave) = (Membership::Invite, Membership::Join, Membership::Leave);
         let members = memberships(&mut self.world, phone, &room_of(&chat.id), Some(peer_of(chat)));
         let expected: &[_] = match chat.state {
@@ -2680,8 +2825,11 @@ impl Run {
             // this account accepts.
             ChatState::PeerLeft => &[[join, leave], [leave, join], [leave, leave]],
         };
+        // Nobody tells what becomes of a room that the server has lost.
+        let goes_on = matches!(chat.state, ChatState::Requested | ChatState::Active);
+        let is_lost = self.lacks_room(i, &chat.id);
         assert!(
-            expected.iter().any(|e| members == e.map(Some)),
+            expected.iter().any(|e| members == e.map(Some)) || (is_lost && !goes_on),
             "{}: {:?}, but the room has {members:?}",
             chat.id,
             chat.state

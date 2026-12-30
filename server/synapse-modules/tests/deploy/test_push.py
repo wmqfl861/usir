@@ -10,9 +10,11 @@ from __future__ import annotations
 import base64
 import json
 import re
+import runpy
 import subprocess
 import sys
 from pathlib import Path
+from types import ModuleType, SimpleNamespace
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -476,6 +478,60 @@ http.warning("[2] Got notification for unknown app ID %s", "x\\n" * 4000)
     )
     # One line, and not as long as the request was.
     assert len(lines) == 2 and len(lines[1]) < 600
+
+
+# -- what the server hears ------------------------------------------------------------
+
+
+def webpush_pushkin(monkeypatch: pytest.MonkeyPatch) -> Any:
+    """The class that install.sh names for the Android apps, on top of a made-up Sygnal whose
+    ``_handle_response`` returns what that of 0.17.0 does. tests/e2e/wp1/push_gateway.py asks
+    the real one."""
+
+    class WebpushPushkin:
+        def __init__(self, name: str, sygnal: Any, config: Any) -> None:
+            pass
+
+        def _handle_response(self, response: Any, *_: str) -> bool:
+            return response.code in (404, 410)
+
+    made_up = {
+        "sygnal": {},
+        "sygnal.exceptions": {
+            "NotificationDispatchException": type("NotificationDispatchException", (Exception,), {})
+        },
+        "sygnal.webpushpushkin": {
+            "HttpDelayedRequest": object,
+            "HttpRequestFactory": object,
+            "WebpushPushkin": WebpushPushkin,
+        },
+    }
+    for name, members in made_up.items():
+        module = ModuleType(name)
+        vars(module).update(members)
+        monkeypatch.setitem(sys.modules, name, module)
+    module_name, _, class_name = WEBPUSH.partition(".")
+    path = DEPLOY / f"push/{module_name}.py"
+    return runpy.run_path(str(path))[class_name]("the app", None, {})
+
+
+def test_a_push_that_the_push_service_does_not_take_is_tried_again(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The homeserver tries again what fails, and forgets a phone whose push key comes back."""
+    pushkin = webpush_pushkin(monkeypatch)
+
+    def says(code: int) -> bool | str:
+        answer = SimpleNamespace(code=code)
+        try:
+            return bool(pushkin._handle_response(answer, "", KEY, "push.example.net"))
+        except Exception as e:
+            return f"{type(e).__name__}: {e}"
+
+    assert [says(code) for code in (200, 201, 202)] == [False] * 3
+    assert [says(code) for code in (404, 410)] == [True] * 2
+    for code in (307, 400, 401, 403, 413, 429, 500, 503):
+        assert says(code) == f"NotificationDispatchException: {code}"
 
 
 @pytest.mark.parametrize(

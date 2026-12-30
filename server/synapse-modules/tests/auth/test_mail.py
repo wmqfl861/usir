@@ -5,12 +5,19 @@ from __future__ import annotations
 
 import logging
 import socket
+import ssl
+from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
 from email import message_from_bytes
 from email.header import decode_header, make_header
 from pathlib import Path
 from typing import Any
 
 import pytest
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.x509.oid import NameOID
 
 from tests.auth.smtp_sink import SmtpSink
 from usir_synapse.auth.mail import (
@@ -147,6 +154,81 @@ def test_starttls_is_required_when_asked_for(
     assert sink.received == []
     assert TO not in caplog.text
     assert "042917" not in caplog.text
+
+
+@pytest.fixture
+def certificate(tmp_path: Path) -> Callable[..., ssl.SSLContext]:
+    """Makes the certificate of a mail server, which is in ``trusted.pem`` afterwards."""
+
+    def make(name: str, *, days: int = 1) -> ssl.SSLContext:
+        key = ec.generate_private_key(ec.SECP256R1())
+        subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, name)])
+        end = datetime.now(UTC) + timedelta(days=days)
+        signed = (
+            x509.CertificateBuilder()
+            .subject_name(subject)
+            .issuer_name(subject)
+            .public_key(key.public_key())
+            .serial_number(x509.random_serial_number())
+            .not_valid_before(end - timedelta(days=30))
+            .not_valid_after(end)
+            .add_extension(x509.SubjectAlternativeName([x509.DNSName(name)]), critical=False)
+            .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
+            .sign(key, hashes.SHA256())
+        )
+        public = signed.public_bytes(serialization.Encoding.PEM)
+        private = key.private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.PKCS8,
+            serialization.NoEncryption(),
+        )
+        (tmp_path / "trusted.pem").write_bytes(public)
+        (tmp_path / "server.pem").write_bytes(private + public)
+        context = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
+        context.load_cert_chain(tmp_path / "server.pem")
+        return context
+
+    return make
+
+
+@pytest.mark.parametrize("security", ["tls", "starttls"])
+def test_an_encrypted_delivery(
+    certificate: Callable[..., ssl.SSLContext],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    security: str,
+) -> None:
+    """The ways that mail servers take emails from others today: neither the password nor the
+    address nor the code is readable on the way."""
+    with SmtpSink(certificate("localhost"), security) as sink:
+        monkeypatch.setenv("SSL_CERT_FILE", str(tmp_path / "trusted.pem"))
+        config = SmtpConfig("localhost", sink.port, security, "codes@hs1.usir.test", "user", "pw")
+        resolve(mailer(config).send(code_mail(TO, "042917", minutes=10, server_name="x")))
+    (envelope,) = sink.received
+    assert (envelope.helo, envelope.rcpt_to) == ("hs1.usir.test", [TO])
+    assert sink.logins == [("user", "pw")]
+    assert sink.readable == ([] if security == "tls" else ["EHLO", "STARTTLS"])
+
+
+@pytest.mark.parametrize("security", ["tls", "starttls"])
+@pytest.mark.parametrize("wrong", ["name", "issuer", "date"])
+def test_nothing_goes_to_a_mail_server_with_another_certificate(
+    certificate: Callable[..., ssl.SSLContext],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    security: str,
+    wrong: str,
+) -> None:
+    name = "other.example.org" if wrong == "name" else "localhost"
+    with SmtpSink(certificate(name, days=-1 if wrong == "date" else 1), security) as sink:
+        if wrong != "issuer":
+            monkeypatch.setenv("SSL_CERT_FILE", str(tmp_path / "trusted.pem"))
+        error = send(
+            SmtpConfig("localhost", sink.port, security, "codes@hs1.usir.test", "user", "pw")
+        )
+    assert (error.step, error.detail) == (CONNECT, "SSLCertVerificationError")
+    assert (sink.logins, sink.received) == ([], [])
+    assert set(sink.commands) <= {"EHLO", "STARTTLS"}
 
 
 def test_refused_recipients_leave_no_address_in_the_log(

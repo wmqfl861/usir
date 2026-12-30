@@ -92,7 +92,7 @@ Only the first installation needs this. When you upgrade later, the release that
 | `--invites N` | How many invite codes the first installation issues, 5 by default |
 | `--smtp-host HOST` | The mail server that sends email codes, with `--smtp-port`, `--smtp-security` (`starttls` or `tls`), `--smtp-user`, `--smtp-password-file` and `--mail-from`. Without it there is no sign-up by email; if Google and Apple below are not turned on either, only with a key identity. Keep the password in a file, not on the command line |
 | `--no-smtp` | Removes the mail server set before |
-| `--operator-email EMAIL` | The server writes to this address when a security update is missing, when there are new reports, and when the disk is filling up, a backup is overdue or a certificate was not renewed, see [Hearing of new versions](#updates), [Hearing of new reports](#report-emails) and [Disk, backups and certificates](#condition). At the end of the installation it gets one email to try it. It needs a mail server |
+| `--operator-email EMAIL` | The server writes to this address when a security update is missing, when there are new reports, and when the disk is filling up, a backup is overdue, a certificate was not renewed or no notifications reach the phones, see [Hearing of new versions](#updates), [Hearing of new reports](#report-emails), [Disk, backups and certificates](#condition) and [When no notifications reach the phones](#reminders). At the end of the installation it gets one email to try it. It needs a mail server |
 | `--backup-daily HH:MM` | Make a backup every day at this time, in the server's time zone; none by default, see [Backups](#backup) |
 | `--backup-keep N` | How many of the daily backups to keep, 7 by default |
 | `--backup-copy-url URL` | Store each backup in the cloud as well; give it together with `--backup-copy-key-id` and `--backup-copy-secret-file`. Not by default, see [Storing them in the cloud](#backup-copies) |
@@ -273,7 +273,7 @@ When the disk is full, the database stops and nobody can use the server any more
 - Backups are being made, but for 3 days none has got to the [cloud storage](#backup-copies). Only if you have set one up.
 - A certificate was not renewed when it should have been. Usually it renews itself. Run the [self-check](#selfcheck); it says why not. Often the A record of the domain has changed, or the firewall does not let TCP 80 and 443 through. When you have fixed it, run `docker compose restart ingress` in `/opt/usir` to try again at once; otherwise it can take up to six hours.
 
-If you back up in another way, such as with snapshots of your provider, the first command stops the reminders about backups. The second stops all of these emails:
+If you back up in another way, such as with snapshots of your provider, the first command stops the reminders about backups. The second stops all of these emails, and those of the next sections too:
 
 ```sh
 usir-admin config set governance.backup_days=0
@@ -311,6 +311,32 @@ If they stay out of reach, turn this kind of sign-in off, so that nobody tries i
 
 ```sh
 sudo usir-admin upgrade --google-client-ids ""
+```
+
+### When no notifications reach the phones {#reminders}
+
+While the app is not open, your server asks the push gateway to wake the phone for a new message, and the gateway asks Apple, Google or the push service that the phone has chosen. When one of these steps fails, everybody with that kind of phone sees new messages only once they open the app, while all else on the server works. When nothing has gone out to one kind of phone for a day, the console's page Overview says at the top which kind it is, since when, and what the push gateway answers, and if you left an address, you also get an email. How it is at any other time is on that page under Notifications on the phones.
+
+If it says that your server cannot reach the push gateway, or that something else answers there, usually the network that the server is in does not reach the gateway, or the firewall does not let outgoing TCP 443 through. It may also be a fault there. To tell which, open that domain in the browser of your own computer: if that cannot connect either, the fault is there, while a page that says `M_UNRECOGNIZED` or 404 counts as connected. If it says anything else, there is nothing to change on your server, and the project team has to put it right.
+
+Until then, you can tell everybody with an announcement in the console: they have to open the app to see new messages. On Android, they can also open “Notifications” under “Me” and choose “The app stays connected”, which does without the push gateway.
+
+### When other servers, the relay or the directory are out of reach {#connections}
+
+When one of these is cut off, the people of this server still chat with each other as ever, so it easily goes unnoticed. The console's page Overview says under Connections how each of them is. When one stays cut off, the top of that page says so, and if you left an address, you also get an email.
+
+**Other servers.** You hear of it when nothing has arrived at any other server for a day: people there do not see what is written here, and people here cannot join communities there. Usually the network that the server is in lets nothing out, the firewall does not let outgoing TCP 443 and 8448 through, or names cannot be resolved; if your server has to do with one or two others only, they may also have stopped themselves. The [self-check](#selfcheck) tells which it is, for it tries to reach a few places outside. When you have fixed it, the server tries all of them again within an hour, and what waits is sent by itself; if you do not want to wait, press “Try again now” on that page. If your messages arrive at others and only one or two servers cannot be reached, these have probably stopped themselves. Once they are back, the messages are sent by themselves.
+
+**The relay.** Private chats go through it when two phones cannot connect directly, or when one side has turned on “Hide IP”. You hear of it when it does not answer for an hour, and also when it works but does not report how much it relays; then the daily limit of each account has no effect. The self-check says which it is. Start the relay and its statistics again. Private chats that go through it are cut off, and the phones connect again by themselves:
+
+```sh
+sudo docker compose -f /opt/usir/compose.yaml restart turn-stats turn
+```
+
+**The community directory.** Only if you have set `--directory-url`. Without it nobody can find public communities by searching in the app, and what a listed community on this server changes does not get to the directory; links, QR codes and invitations work as usual. They may have a fault there that is over soon, so you hear of it only after a day. How to tell on which side it is, see the push gateway in the section above. If you do not want a directory any more, turn it off:
+
+```sh
+sudo usir-admin upgrade --directory-url ""
 ```
 
 ### Blocking servers, and other Matrix servers {#blocking}

@@ -158,6 +158,19 @@ void main() {
     expect(await chosen, (target: const MentionTarget.everyone(), name: '所有人'));
   });
 
+  testWidgets('Has room beside the keyboard of a phone on its side', (
+    tester,
+  ) async {
+    final now = communities(role: CommunityRole.admin);
+    final chosen = await open(tester, now, everyone: true);
+    await layOnItsSide(tester);
+    await typeInto(tester, key('members.find'), 'cleo');
+    await tester.drag(find.byType(CustomScrollView), const Offset(0, -200));
+    await settle(tester);
+    await tapOn(tester, key('member.cleo'));
+    expect(await chosen, (target: member('cleo'), name: 'Cleo Oak'));
+  });
+
   testWidgets('Closes with nobody', (tester) async {
     final chosen = await open(tester, communities());
     await typeInto(tester, key('members.find'), 'zzz');

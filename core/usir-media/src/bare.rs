@@ -378,7 +378,9 @@ fn jpeg<F: Read + Seek>(walk: &mut Walk<F>) -> io::Result<Found> {
     let orientation = exif.unwrap_or_default();
     let mut head = vec![0xff, 0xd8];
     if is_jfif {
-        head.extend_from_slice(b"\xff\xe0\0\x10JFIF\0\x01\x01\0\0\x01\0\x01\0\0");
+        // The same as in what the app has packed itself, so that this goes on
+        // to somebody else as it is.
+        head.extend_from_slice(b"\xff\xe0\0\x10JFIF\0\x01\x02\0\0\x01\0\x01\0\0");
     }
     if !orientation.is_upright() {
         head.extend_from_slice(b"\xff\xe1\0\x22Exif\0\0");

@@ -173,6 +173,8 @@ class _Community:
     left_alone: set[str] = field(default_factory=set)
     #: The rooms of channels that this server lost and may still get back, by key.
     awaited: dict[str, str] = field(default_factory=dict)
+    #: Who was muted when the channels were last given their settings.
+    muted: frozenset[str] = frozenset()
 
     @property
     def arriving(self) -> bool:
@@ -431,12 +433,15 @@ class Reconciler:
         rows = await self._store.channels(space_id)
         await self._put_back_in_channels(space_id, self._listed(rows), state)
         new_rooms: list[plan.ChannelRoom] = []
-        if scope.settings or scope.everything or changed or self._needs_rooms(desired, rows):
+        muted = frozenset(desired.active_mutes(now))  # some mutes can have ended since
+        due = scope.settings or scope.everything or changed or muted != state.muted
+        if due or self._needs_rooms(desired, rows):
             rows, new_rooms = await self._sync_channels(
                 space_id, desired, rows, space_state, state, restored=restored
             )
             cause = _latest_desired(space_state)
             await self._apply_settings(space_id, desired, rows, space_state, cause)
+            state.muted = muted
         listed = self._listed(rows)
         for room_id in state.arrivals.keys() - {room.room_id for room in listed}:
             del state.arrivals[room_id]
@@ -1349,9 +1354,11 @@ class Reconciler:
             await self._send_state(space_id, ev.STATUS, "", content)
 
     def _schedule_mute_expiry(self, space_id: str, desired: Desired, now: int) -> None:
-        ends = [until for until in desired.active_mutes(now).values()]
+        """``now``: when the pass began. It can have taken minutes, and a mute can have ended
+        meanwhile."""
+        ends = desired.active_mutes(now).values()
         if ends:
-            delay = max(min(ends) - now + 1, 1)
+            delay = max(min(ends) - self._clock_ms() + 1, 1)
             self._later(
                 f"community_mutes_{space_id}",
                 delay,

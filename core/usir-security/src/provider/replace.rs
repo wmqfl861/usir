@@ -283,10 +283,10 @@ impl DeviceIdentity {
         let new = new.recovery()?;
 
         // First, so that dropping the key clears away what is there of it.
-        let mut renewal = match self.kept_renewal(&key).await? {
-            Some(renewal) => renewal,
-            None => Renewal::of_a_new_key(&key),
-        };
+        let this = self.this_device()?.device_id;
+        let kept = self.kept_renewal(&key).await?;
+        let mut renewal = kept.unwrap_or_else(|| Renewal::of_a_new_key(&key, &this));
+        renewal.goes_on_with(&this);
         self.keep_renewal(&renewal).await?;
         let chain = Value::Array(next.chain.statements().to_vec());
         let prepared = self.crypto.prepare_key_rotation(&current, &new, &chain).await?;
@@ -338,7 +338,7 @@ impl DeviceIdentity {
 
         if matches!(told, Told::TakenAndReplaced) {
             // First: stopped after the next step, this device would go on.
-            let mut renewal = Renewal::of_a_new_key(&key);
+            let mut renewal = Renewal::of_a_new_key(&key, &self.this_device()?.device_id);
             renewal.is_replaced_again();
             self.keep_renewal(&renewal).await?;
         }

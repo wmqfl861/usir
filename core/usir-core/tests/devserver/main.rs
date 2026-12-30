@@ -11,7 +11,8 @@
 //! getting the old one back on a new phone ([`restoring`]), with that server,
 //! and whole apps ([`apps`], [`channels`], [`moving`], [`quiet`]), files
 //! ([`files`], [`large_files`]) and pictures ([`pictures`]) with both, also when
-//! their operators mean harm ([`operator`]).
+//! their operators mean harm ([`operator`]) and when one loses a room
+//! ([`lost_rooms`]).
 //!
 //! Needs the development environment: `tools/dev/env.sh up`, then
 //! `cargo test --workspace --features usir-matrix/devserver --test devserver`.
@@ -25,6 +26,7 @@ mod channels;
 mod files;
 mod keys;
 mod large_files;
+mod lost_rooms;
 mod moving;
 mod online;
 mod operator;

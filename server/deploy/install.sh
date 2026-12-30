@@ -360,7 +360,7 @@ bootstrap_ref() {
   say "下载 U社 服务器的源码（$ref）"
   sha=$(curl -fsSL -H 'Accept: application/vnd.github.sha' \
     "https://api.github.com/repos/$REPOSITORY/commits/$ref") ||
-    die "从 GitHub 取不到版本 $ref，原因见上面：422 是没有这个版本，别的多半是连不上"
+    die "从 GitHub 取不到版本 $ref，原因见上面：422 是没有这个版本，403 是这个地址一小时里问得太多，别的多半是连不上"
   [[ $sha =~ ^[0-9a-f]{40}$ ]] || die "GitHub 返回的提交编号不对"
   tmp=$(mktemp -d)
   curl -fsSL "https://codeload.github.com/$REPOSITORY/tar.gz/$sha" |

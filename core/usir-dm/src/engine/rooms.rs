@@ -33,6 +33,10 @@ pub(super) struct Leaving {
     /// that it does not see when this phone is online.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unanswered: Option<UserId>,
+    /// The server by way of which this account comes back into the room
+    /// before anything else, if its own has lost it ([`Core::way_out`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub way_back: Option<String>,
     /// What comes before this account leaves.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub taken_back: Option<TakenBack>,
@@ -48,12 +52,7 @@ impl Core {
                 self.invites.contains_key(room) || self.knows(room) || self.is_of_found(event)
             }
             SyncItem::Gone { room_id: room } => self.knows(room),
-            SyncItem::RoomAccountData {
-                room_id, event_type, ..
-            } => {
-                let chat = self.chats.get(&Chat::id_of(room_id));
-                event_type == PEER_RECORD && chat.is_none_or(Chat::waits_for_record)
-            }
+            SyncItem::RoomAccountData { event_type, .. } => event_type == PEER_RECORD,
             SyncItem::Gap { room_id, .. } | SyncItem::Members { room_id } => {
                 self.chats.contains_key(&Chat::id_of(room_id))
             }
@@ -84,10 +83,16 @@ impl Core {
             SyncItem::Timeline(event) | SyncItem::State(event) if event.event_type == "m.room.member" => {
                 self.on_member(&event).await;
             }
+            SyncItem::Timeline(event) | SyncItem::State(event) if event.event_type == "m.room.create" => {
+                self.brought.insert(event.room_id);
+            }
             SyncItem::Timeline(event) => self.on_message(&event).await,
             SyncItem::Gap { room_id, gap } => self.on_gap(&Chat::id_of(&room_id), gap),
-            SyncItem::Gone { room_id } => self.out_of(&room_id),
-            SyncItem::RoomAccountData { room_id, .. } => self.on_peer_record(&room_id),
+            SyncItem::Gone { room_id } => self.on_gone(&room_id),
+            SyncItem::RoomAccountData { room_id, .. } => {
+                self.on_peer_record(&room_id);
+                self.recorded.insert(room_id);
+            }
             SyncItem::ToDevice(event) if event.event_type == REQUEST => self.on_request(&event).await,
             SyncItem::ToDevice(event) => self.on_note(event).await,
             SyncItem::Members { room_id } | SyncItem::KeyRuleAlert(KeyRuleAlert::ExtraMember { room_id, .. }) => {
@@ -112,6 +117,9 @@ impl Core {
     async fn on_member(&mut self, event: &RoomEvent) {
         let id = Chat::id_of(&event.room_id);
         if self.chats.contains_key(&id) {
+            if event.state_key.as_deref() == Some(self.me.as_str()) && is_membership(event, "join") {
+                self.back_in(&id);
+            }
             if let Some(members) = self.members_of(&event.room_id).await {
                 self.take_members(&event.room_id, members, Some(event));
             }
@@ -203,6 +211,7 @@ impl Core {
     pub async fn on_synced(&mut self, saved: oneshot::Sender<()>) {
         self.place_rooms().await;
         self.place_found().await;
+        self.write_lost_records();
         self.look_for_strangers();
         self.synced.push(saved);
     }
@@ -210,12 +219,12 @@ impl Core {
     /// A sync is over. The first one of a device brings every room that the
     /// account is in or invited to. So the account is out of a room that is
     /// still unknown: it left, or was not invited any more, while its user
-    /// moved to this phone.
+    /// moved to this phone. Or its server has lost the room.
     async fn place_rooms(&mut self) {
         for room in std::mem::take(&mut self.unknown_rooms) {
             match self.deps.matrix.members(&room).await {
                 Ok(members) => self.take_members(&room, members, None),
-                Err(error) if error.kind == ErrorKind::NotFound => self.out_of(&room),
+                Err(error) if error.kind == ErrorKind::NotFound => self.on_gone(&room),
                 Err(_) => {
                     self.unknown_rooms.insert(room);
                     continue;
@@ -230,7 +239,7 @@ impl Core {
 
     /// This account is not in `room` any more, and the gateway knows nothing
     /// else about it.
-    fn out_of(&mut self, room: &RoomId) {
+    pub fn out_of(&mut self, room: &RoomId) {
         let member = Member {
             user_id: self.me.clone(),
             membership: Membership::Leave,
@@ -258,7 +267,11 @@ impl Core {
         let Some(chat) = self.chats.get(id) else {
             return;
         };
-        let change = chat.change(&self.me, &members);
+        let change = match chat.change(&self.me, &members) {
+            // This device still has both in a room that its server has lost.
+            Change::Joined if chat.is_over() && event.is_none() => Change::None,
+            change => change,
+        };
         let others = match chat.has_peer() {
             true => others(&members, [&self.me, &chat.peer]),
             false => candidates(&members, &self.me),
@@ -346,6 +359,7 @@ impl Core {
         self.no_more_files(id);
         if let Some(chat) = self.chats.get_mut(id) {
             chat.state = state;
+            chat.room_lost = None;
             self.tasks.cancel(&Task::SendRequest(id.clone()));
             self.unsaved.insert(Kept::Chat(id.clone()));
             let peer = chat.peer.clone();
@@ -366,8 +380,7 @@ impl Core {
     /// A chat that is over was ended `at` that time by the server of this
     /// account, and not by the peer.
     pub fn ended_by_server(&mut self, id: &ConversationId, at: Timestamp) {
-        let is_over = |chat: &&mut Chat| matches!(chat.state, ChatState::Declined | ChatState::PeerLeft);
-        let Some(chat) = self.chats.get_mut(id).filter(is_over) else {
+        let Some(chat) = self.chats.get_mut(id).filter(|chat| chat.is_over()) else {
             return;
         };
         chat.server_blocked = true;
@@ -378,13 +391,13 @@ impl Core {
 
     /// Takes a chat out of the list and leaves its room.
     pub fn leave(&mut self, id: &ConversationId) {
-        let taken_back = self.end_line(id);
+        let (taken_back, way_back) = (self.end_line(id), self.way_out(id));
         if let Some(chat) = self.remove(id) {
             self.answered(&chat.peer);
             let invited = (chat.state == ChatState::Requested).then_some(chat.peer);
             self.leave_room(chat.room_id.clone(), invited);
             if let Some(leaving) = self.leaving.get_mut(&chat.room_id) {
-                leaving.taken_back = taken_back;
+                (leaving.taken_back, leaving.way_back) = (taken_back, way_back);
             }
         }
     }
@@ -396,6 +409,7 @@ impl Core {
             room_id: room.clone(),
             invited,
             unanswered: None,
+            way_back: None,
             taken_back: None,
         };
         self.leaving.insert(room, leaving);
@@ -409,6 +423,7 @@ impl Core {
             room_id: room.clone(),
             invited: None,
             unanswered: Some(peer),
+            way_back: None,
             taken_back: None,
         };
         self.leaving.insert(room, leaving);
@@ -455,6 +470,7 @@ impl Core {
             Task::WriteRecord(id.clone()),
             Task::ReadRecord(id.clone()),
             Task::Accept(id.clone()),
+            Task::Rejoin(id.clone()),
         ] {
             self.tasks.cancel(&task);
         }

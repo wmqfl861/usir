@@ -1,12 +1,15 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Whether people can log in: how the last emails and SMS of this server went, and whether
-it gets the signing keys of Google and Apple.
+"""Whether people can log in, find communities and get a private chat through: how the last
+emails and SMS of this server went, whether it gets the signing keys of Google and Apple, and
+whether the community directory and its relay answer it.
 
 Without a code nobody logs in by email or phone, and those who cannot log in have no way to
 say so on the server. So ``auth``, which sends the codes, notes here what became of each try,
 and ``governance`` shows it on the overview of the back end and tells the operator
 (governance/condition.py). The same goes for those who log in with an account of Google or
 Apple, once this server cannot fetch the keys there with which it checks what they bring.
+``directory`` and ``relay`` do so for what they ask, and can be made to ask again: once nobody
+tries any more, nobody would find out that it works.
 
 What counts against a server is what its operator can put right: the mail server or the SMS
 gateway cannot be reached, does not let this server log in, or takes nothing from it. A
@@ -21,7 +24,7 @@ show it again.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, replace
 
 #: The steps at which a try fails, in their order. ``CONNECT``: nobody there, no encryption,
@@ -33,6 +36,8 @@ LOGIN = "login"
 SENDER = "sender"
 #: The email or the SMS itself is not taken; what came instead of the keys is none.
 MESSAGE = "message"
+#: The relay answers, but its reports of what it relays do not come (relay/watch.py).
+REPORTS = "reports"
 
 
 @dataclass(frozen=True)
@@ -115,13 +120,26 @@ class SigningKeys:
     failure: Failure | None = None
 
 
+@dataclass(frozen=True)
+class Service:
+    """Something that this server asks."""
+
+    #: How asking it goes; nobody is refused here.
+    asked: Outbox
+    #: Asks it once more, to know. What becomes of that is in ``asked`` as well.
+    ask: Callable[[], Awaitable[None]]
+
+
 @dataclass
 class Deliveries:
-    """Filled in by ``auth`` during its set-up. None: this server sends no such codes, or has
-    no logins with an account elsewhere."""
+    """Filled in by ``auth``, ``directory`` and ``relay`` during their set-up. None: this
+    server sends no such codes, has no logins with an account elsewhere, no directory, or no
+    relay that it can ask."""
 
     mail: Outbox | None = None
     sms: Outbox | None = None
     sms_day: Callable[[], SmsDay] | None = None
     #: By the name of the provider: ``google``, ``apple``.
     oidc: Callable[[], Mapping[str, SigningKeys]] | None = None
+    directory: Service | None = None
+    relay: Service | None = None

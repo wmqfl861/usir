@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Stand-ins for coturn's statistics database (Valkey) and coturn's command line.
+"""Stand-ins for coturn's statistics database (Valkey), coturn's command line, and coturn
+where it answers phones.
 
-Both speak just enough of the real protocol for ``usir_synapse.relay.traffic``, as
-measured against coturn 4.19.2 and Valkey 9.2 (ADR 0011). They run in threads on
-127.0.0.1 and record what the module sent.
+They speak just enough of the real protocol for ``usir_synapse.relay.traffic`` and
+``usir_synapse.relay.watch``, as measured against coturn 4.19.2 and Valkey 9.2 (ADR 0011).
+They run in threads on 127.0.0.1 and record what the module sent.
 """
 
 from __future__ import annotations
@@ -216,3 +217,39 @@ class FakeCli(_Server):
                 conn.sendall(b"> ")
             else:
                 conn.sendall(b"Unknown command\r\n\r\n> ")
+
+
+class FakeStun:
+    """What coturn says to whoever asks for their own address, without credentials: over UDP,
+    to one request after the other. ``ignore``: so many are lost on the way."""
+
+    def __init__(self, answer: Callable[[bytes], bytes] | None = None, *, ignore: int = 0) -> None:
+        self.asked: list[bytes] = []
+        self.ignore = ignore
+        self._answer = answer if answer is not None else self.address
+        self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.sock.bind(("127.0.0.1", 0))
+        self.port = self.sock.getsockname()[1]
+        self._thread = threading.Thread(target=self._serve, daemon=True)
+        self._thread.start()
+
+    @staticmethod
+    def address(request: bytes) -> bytes:
+        """Success, with an XOR-MAPPED-ADDRESS (RFC 8489, 14.2)."""
+        attribute = b"\x00\x20\x00\x08\x00\x01" + b"\x00" * 6
+        return b"\x01\x01" + len(attribute).to_bytes(2, "big") + request[4:20] + attribute
+
+    def _serve(self) -> None:
+        while True:
+            request, sender = self.sock.recvfrom(2048)
+            if not request:
+                return
+            self.asked.append(request)
+            if len(self.asked) > self.ignore:
+                self.sock.sendto(self._answer(request), sender)
+
+    def close(self) -> None:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as last:
+            last.sendto(b"", ("127.0.0.1", self.port))
+        self._thread.join(timeout=5)
+        self.sock.close()

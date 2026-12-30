@@ -652,6 +652,11 @@ export const OVERVIEW_TEXT = {
  */
 export const CONDITION_TEXT = {
   needs: "这台服务器有事要你处理",
+  /** About something that somebody else runs, at `place`. */
+  cutOff: (place: string) =>
+    `多半是服务器所在的网络连不上那边，或者防火墙没有放行往外的 TCP 443；也可能是那边出了故障，那就只能等它修好。在自己的电脑上用浏览器打开 ${place} 就分得出来：那里也连不上的，是那边的故障；看得到 M_UNRECOGNIZED 或者 404 的，算连得上。`,
+  behind: "这台服务器上没有要改的，要等那边的运营者修好。",
+  again: "服务器最多隔一小时再试一次，好了，这个提示就没有了。",
   title: "磁盘、备份和证书",
   hint: "磁盘快满了、几天没有做成备份或者没有存到云存储、证书该续的时候没有续上，都会写在这一页的最上面；安装时留了邮箱、设了邮件服务器的，也会收到邮件。",
   how: "怎样处理",
@@ -773,6 +778,106 @@ export const OIDC_TEXT = {
   command: "sudo /opt/usir/bin/selfcheck",
   off: "那边一直连不上的，就关掉这种登录，免得有人在那里白试。已经用它注册的人，登录着的手机照常用；换手机、注销账号要等再开放了才行。Google 的是这样，Apple 的用 --apple-client-ids：",
   offCommand: 'sudo usir-admin upgrade --google-client-ids ""',
+} as const;
+
+/** Whether the phones hear of new messages (condition.tsx). What to do is also in the letter to
+ * the operator (usir_synapse/governance/texts/condition_email.zh.txt). The names of the app are
+ * those of app/lib/features/me/l10n/me_zh.arb. */
+export const PUSH_TEXT = {
+  title: "手机上的提醒",
+  hint: (gateway: string, ours: boolean) =>
+    `有新消息时，服务器请推送网关 ${gateway} 叫醒手机，网关再交给 Apple、Google 或者别的推送服务。满${ours ? "一小时" : "一天"}一条也送不出去，会写在这一页的最上面，还会给安装时留的邮箱发一封邮件。`,
+  kinds: {
+    ios: "iPhone",
+    android: "用 Google 推送的安卓手机",
+    unifiedpush: "用 UnifiedPush 的安卓手机",
+  } as Readonly<Record<string, string>>,
+  line: (phones: string, people: number, how: string) => `${phones}（${people} 个人）：${how}`,
+  works: (time: string) => `最近一次送出去是 ${time}。`,
+  untried: "还没有送过。",
+  waiting: (time: string, people: number) =>
+    `从 ${time} 起一条也没有送出去，有 ${people} 个人在等。`,
+  answers: {
+    silent: (detail: string) => `这台服务器连不上推送网关（${detail}）。`,
+    not_gateway: (detail: string) => `那里回答的不是推送网关（${detail}）。`,
+    broken: (detail: string) => `推送网关自己出了故障（${detail}）。`,
+    unknown_app: () => "推送网关不认得这个 App。",
+    taken: () => "推送网关连得上，是它没有把提醒交出去。",
+  },
+  failing: "手机上的提醒送不出去。",
+  failingWhy: (gateway: string) =>
+    `有新消息时，服务器请推送网关 ${gateway} 叫醒手机，网关再交给 Apple、Google 或者别的推送服务。下面这些手机现在叫不醒，用的人要打开 App 才看得到新消息。`,
+  ours: "推送网关就在这台服务器上。先运行自检，它说得出连不连得上；再看推送网关的日志，里面写着 Apple、Google 怎样回答：",
+  command: "sudo /opt/usir/bin/selfcheck",
+  logCommand: "sudo docker compose -f /opt/usir/compose.yaml logs --tail 50 push",
+  tell: "可以在“公告”页发一条公告告诉大家：修好以前，要自己打开 App 才看得到新消息；安卓手机上，也可以打开“我的”里的“通知”，选“App 自己保持连接”。",
+} as const;
+
+/** Whether what is written here arrives at other servers, and whether the relay and the
+ * community directory answer (connections.tsx). What to do is also in the letter to the operator
+ * (usir_synapse/governance/texts/condition_email.zh.txt), with the names of its button and of
+ * the page about blocked servers. The names of the app are those of
+ * app/lib/features/messages/l10n/messages_zh.arb. */
+export const CONNECTIONS_TEXT = {
+  title: "连接",
+  hint: "发给别的服务器的，满一天一条也没有送到；中继满一小时不答话；社群目录满一天不答话，在这台服务器上的满一小时：都会写在这一页的最上面，还会给安装时留的邮箱发一封邮件。别处收得到，只有一两台连不上的，多半是它们自己停了，等它们回来，等着的会自己送过去。",
+  servers: (how: string) => `别的服务器：${how}`,
+  noneWaiting: "没有连不上的。",
+  waiting: (count: number) => `有 ${count} 台连不上，发给它们的在这里等着。`,
+  arrived: (time: string) => `最近送到的一条是 ${time} 写的。`,
+  nothingArrived: "还没有送到过一条。",
+  which: "是哪几台",
+  server: (name: string, since: string, next: string) =>
+    `${name}：从 ${since} 起没有送到过，下一次试是 ${next}。`,
+  more: (count: number) => `还有 ${count} 台。`,
+  retry: "马上再连",
+  trying: (count: number) =>
+    count === 0
+      ? "它们都已经在连了。连上了的，过几秒就不再列在这里。"
+      : `正在再连 ${count} 台。连上了的，过几秒就不再列在这里。`,
+  relay: (how: string) => `中继：${how}`,
+  relayUntried: "服务器启动以后还没有问过它。",
+  relaySteps: {
+    connect: (detail: string) => `它不答话（${detail}）。`,
+    reports: (detail: string) =>
+      `它照常在用，可是转发了多少流量没有报上来（${detail}），每个账号每天的上限不起作用。`,
+  },
+  directory: (host: string, how: string) => `社群目录 ${host}：${how}`,
+  directoryUntried: "服务器启动以后还没有问过它。",
+  directorySteps: {
+    connect: (detail: string) => `连不上那里（${detail}）。`,
+    message: (detail: string) => `那里回答的不是目录的内容（${detail}）。`,
+  },
+  answered: (time: string) => `最近一次答话是 ${time}。`,
+  command: "sudo /opt/usir/bin/selfcheck",
+  serversFailing: "发给别的服务器的，一条也没有送到。",
+  serversFailingWhy:
+    "那边的人看不到这里写的，这里的人也加入不了那边的社群。在这台服务器自己的人之间，一切照常。",
+  serversRun:
+    "多半是服务器所在的网络出不去，或者防火墙没有放行往外的 TCP 443 和 8448，也可能是解析不了域名。只有一两台连不上的，也可能是它们自己停了。在服务器上运行自检就分得出来，它会连几个外面的地方试试：",
+  serversHint:
+    "那几个地方都连得上的，就在自己的电脑上用浏览器打开名单里一台的域名：那里也连不上的，是那台服务器自己停了，等它回来，等着的会自己送过去。不会再回来的，在“屏蔽的服务器”页屏蔽它，就不再算。",
+  serversAgain:
+    "改好以后，一小时内服务器会把它们全部再连一次，等着的消息自己送过去。不想等，就现在再连：",
+  relayFailing: "中继不答话。",
+  relayWhy:
+    "两台手机之间连不上，或者有人打开了“隐藏 IP”时，私聊要经过它。现在这样的私聊只能经过服务器；打开了“绝不使用服务器”的，消息留在手机上等。",
+  relayUncounted: "中继转发了多少流量没有报上来。",
+  relayUncountedWhy: "有人用得再多也拦不住，流量费由你付。",
+  relayRun: "在服务器上运行自检，它会看中继通不通、流量算不算得到：",
+  relayRestart:
+    "有一样不成的，就把中继和它的统计重新启动一次。正在经过中继的私聊会断开，手机自己会重新连：",
+  relayCommand: "sudo docker compose -f /opt/usir/compose.yaml restart turn-stats turn",
+  directoryFailing: "连不上社群目录。",
+  directoryWhy:
+    "现在 App 里搜不到公开的社群；这台服务器上架的社群改了资料，目录里还是旧的。用链接、二维码和邀请加入的不受影响。",
+  directoryOurs:
+    "目录就在这台服务器上。先运行自检，它说得出连不连得上；再看目录和它的数据库的日志：",
+  directoryLogCommand:
+    "sudo docker compose -f /opt/usir/compose.yaml logs --tail 50 directory directory-db",
+  directoryOff:
+    "不想用目录了，就在服务器上运行下面这条，它不再去连那里，App 里也就一直搜不到公开的社群：",
+  directoryOffCommand: 'sudo usir-admin upgrade --directory-url ""',
 } as const;
 
 /** Who is logged in to the backend, and the end of every login (logins.tsx). */

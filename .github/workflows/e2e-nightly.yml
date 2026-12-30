@@ -7,11 +7,13 @@
 # configuration baseline. Beside it, each on a runner of its own, the resources
 # job runs WP1's simulation of a community of 5000 members, the installed job
 # opens the back end of a server that the one-step script set up, the
-# two-servers jobs run that script on fresh machines, the app job runs the
-# whole app on an Android emulator against a dev environment of its own, and the
+# two-servers jobs run that script on fresh machines, the three-phones job lets
+# three phones do things at random with a dev environment of its own, the app
+# job runs the whole app on an Android emulator against another one, and the
 # older-android jobs try the app on the oldest Android that it is for and on one
 # of those since then, each night another one. The random job tries new sequences
-# of the core library's random tests.
+# of the core library's random tests. The upgrade jobs bring servers of older
+# versions up to this one.
 
 name: e2e-nightly
 
@@ -464,6 +466,66 @@ jobs:
   # 12 words and their check included, goes through the three tabs, logs out and has what is
   # on the phone deleted.
   #
+  # WP8, with hs1 and hs2 (tests/e2e/wp8/three_phones.sh): three people, each with the core
+  # library and without the app's pages, do things at random in private chats and communities
+  # while their phones lose the network and are killed and the servers are away at times. In
+  # the end everybody has to show the same. Each night has other steps; the log says which.
+  #
+  # About 35 minutes, 20 of them the walks; on a runner of its own, as nothing else can work
+  # with servers that go away all the time.
+  three-phones:
+    name: three phones at random
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_NET_RETRY: "10"
+    steps:
+      - uses: actions/checkout@v6
+      - run: tools/ci/runner-info.sh
+      - name: system libraries
+        run: dpkg -s libssl-dev pkg-config >/dev/null 2>&1 || (sudo apt-get update && sudo apt-get install -y libssl-dev pkg-config)
+      - name: toolchains
+        run: |
+          (cd core && rustup toolchain install && rustc -vV)
+          tools/ci/install-flutter.sh
+      # The cache of the test job of core.yml, whose build has the same features and profile.
+      - uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            core/target
+          key: core-test-o1-${{ hashFiles('core/rust-toolchain.toml') }}-${{ github.run_id }}
+          restore-keys: core-test-o1-${{ hashFiles('core/rust-toolchain.toml') }}-
+      # Docker Hub rejects the runners' own credentials at times; its images
+      # come anonymously and through Google's mirror of it (see the script).
+      - name: pull Docker Hub images anonymously through mirror.gcr.io
+        run: tools/dev/ci-docker-mirror.sh
+      - name: build the core library, and start the dev environment meanwhile
+        run: |
+          tools/dev/env.sh up > "$RUNNER_TEMP/up.log" 2>&1 &
+          (cd core && cargo build --profile test --workspace --locked --features usir-matrix/devserver --lib) || built=$?
+          wait $! || started=$?
+          cat "$RUNNER_TEMP/up.log"
+          exit $(( ${built:-0} | ${started:-0} ))
+      - name: dependencies
+        working-directory: app
+        run: flutter pub get
+      - name: three phones at random (WP8)
+        timeout-minutes: 35
+        run: tests/e2e/wp8/three_phones.sh --minutes 20 --outages
+      # As at the end of integration.yml, after thousands of requests that chance has picked.
+      - name: what the app never tells a server
+        run: |
+          docker compose -f server/deploy/dev/compose.yaml logs --no-color hs1 hs2 |
+            python3 tools/ci/app_requests.py
+      - name: server logs
+        if: failure()
+        run: docker compose -f server/deploy/dev/compose.yaml logs --no-color
+
   # WP8, with hs1 and hs2 (tests/e2e/wp8/android_app.sh): two people, each with an app of
   # their own on this one emulator, sign up on the two servers, meet in communities and come
   # to a private chat.
@@ -708,15 +770,58 @@ jobs:
           PROPTEST_CASES: "5000"
         run: cargo test --locked -p usir-store --test like_memory
 
+  # WP1: servers of older versions, set up like the official one, with everything on them that
+  # users and the operator put there, upgraded by the operator's command: the newest version,
+  # from which nearly everybody comes, and one of those before it. Then the same from a backup,
+  # and what comes out is compared with a new installation. About ten minutes.
+  upgrade:
+    name: upgrade from ${{ matrix.version }} version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        version: [the newest, an older]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0 # The older versions are in the history.
+      - name: the version
+        env:
+          VERSION: ${{ matrix.version }}
+        run: |
+          newest=$(jq .release server/synapse-modules/usir_synapse/release.json)
+          # Another one each night, and the same one when this job runs again. Version 8 was the
+          # first with the command; no server runs any version from before the official release.
+          older=$((8 + GITHUB_RUN_NUMBER % (newest - 8)))
+          if [ "$VERSION" = "the newest" ]; then older=$newest; fi
+          echo "OLDER_VERSION=$older" | tee -a "$GITHUB_ENV" "$GITHUB_STEP_SUMMARY"
+      - name: a network of its own for the server
+        run: tools/ci/own-network.sh
+      - name: pull Docker Hub images anonymously through mirror.gcr.io
+        run: tools/dev/ci-docker-mirror.sh
+      - name: a server of an older version comes up to this one (WP1)
+        run: sudo nsenter --net=/run/netns/usir bash tests/e2e/wp1/older_version.sh "$OLDER_VERSION"
+
   report:
     name: report
-    needs: [devserver, resources, installed, two-servers, app, older-android, random]
+    needs:
+      - devserver
+      - resources
+      - installed
+      - two-servers
+      - three-phones
+      - app
+      - older-android
+      - random
+      - upgrade
     # A job that ran into its time limit ends as cancelled, not failed.
     if: >-
       ${{ !cancelled() && github.event_name == 'schedule' && (needs.devserver.result != 'success'
       || needs.resources.result != 'success' || needs.installed.result != 'success'
-      || needs.two-servers.result != 'success' || needs.app.result != 'success'
-      || needs.older-android.result != 'success' || needs.random.result != 'success') }}
+      || needs.two-servers.result != 'success' || needs.three-phones.result != 'success'
+      || needs.app.result != 'success' || needs.older-android.result != 'success'
+      || needs.random.result != 'success' || needs.upgrade.result != 'success') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:

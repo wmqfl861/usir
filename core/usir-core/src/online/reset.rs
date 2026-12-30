@@ -12,6 +12,7 @@ use usir_types::{Result, UsirError};
 
 use super::Online;
 use super::present::Calls;
+use super::restoring::synced;
 use crate::account::is_key_identity;
 use crate::login::Logins;
 use crate::reauth::{Operation, Reauth};
@@ -21,7 +22,9 @@ impl Online {
     /// [`DeviceIdentity::start_reset`] does with `secret`, after the second
     /// verification that this gives with `logins`, those of the same phone.
     /// `None` when that is done: the key of a key identity has signed for it,
-    /// or it only finished what was left of an earlier one.
+    /// or it only finished what was left of an earlier one. A phone that has
+    /// only just logged in waits for its first sync when there are messages to
+    /// bring along.
     ///
     /// Fails as that does, as [`Logins::confirm`] and as [`Self::with`], and
     /// with `M_USER_SUSPENDED` for a key identity while the account is
@@ -31,11 +34,12 @@ impl Online {
     /// [`DeviceIdentity::start_reset`]: usir_security::provider::DeviceIdentity::start_reset
     pub async fn reset_identity(&self, logins: &Logins, secret: Option<&str>) -> Result<Option<Reauth>> {
         let calls = self.calls();
+        let connection = self.connection();
         let started = calls.clone().with(|modules| async move {
             if modules.suspended && is_key_identity(&modules.user_id) {
                 return Err(UsirError::suspended());
             }
-            let started = modules.identity.start_reset(secret).await;
+            let started = synced(connection, || modules.identity.start_reset(secret)).await;
             // Nothing has changed until the user is verified.
             if !matches!(started, Ok(ResetStarted::NeedsReauth(_))) {
                 modules.keys_may_have_changed().await;

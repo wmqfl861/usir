@@ -13,7 +13,8 @@
 - ``forwarder``: ``/_usir/client/v1/directory/categories`` and ``/search`` for the app,
   forwarded without the account and the address; search results leave out what
   ``ctx.policy`` refuses.
-- ``client`` and ``http``: the directory's /v1 API, with time and size limits.
+- ``client``: the directory's /v1 API, with time and size limits. How asking it goes is
+  noted in ``ctx.deliveries``, for ``governance`` to tell the operator.
 
 Configuration, the ``directory`` section of the module config::
 
@@ -40,6 +41,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
+from usir_synapse.common.deliveries import Outbox, Service
 from usir_synapse.common.http import TimedHttpSender
 from usir_synapse.common.router import Access, Group
 from usir_synapse.common.service import HttpSender
@@ -132,6 +134,7 @@ class Directory:
                 or TimedHttpSender(
                     ctx.api, timeout_ms=SUBMIT_TIMEOUT_MS, max_bytes=MAX_ANSWER_BYTES
                 ),
+                Outbox(ctx.clock_ms),
             )
             self.submitter = Submitter(
                 server_name=ctx.api.server_name,
@@ -150,6 +153,8 @@ class Directory:
         self.forwarder = Forwarder(
             self.client, ctx.limiter, ctx.tasks, ctx.clock_ms, policy=ctx.policy
         )
+        if self.client is not None:
+            ctx.deliveries.directory = Service(self.client.asked, self.forwarder.refresh)
 
     @property
     def enabled(self) -> bool:

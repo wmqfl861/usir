@@ -16,9 +16,10 @@
 #      closed. Once a day it sees to it that the homeserver still knows.
 #   3. The app keeps a connection of its own to that homeserver, also after one
 #      that was over before it had begun. Messages come while the phone is
-#      awake and while it sleeps, after it was without a network, after the
-#      system has ended the app, after the phone was started anew, and after
-#      the app was updated.
+#      awake and while it sleeps, while it saves its battery or mobile data,
+#      after a change of the network or a time without one, after the system
+#      has ended the app, after the phone was started anew, and after the app
+#      was updated.
 #   4. Each conversation has one notification with its name, and another one
 #      when somebody mentions the user. They say for how many messages they
 #      stand. Who wrote what is there only if the user wants that. A lock
@@ -52,6 +53,7 @@ python3 "$here/homeserver.py" "$port" a-token >"$homeserver_log" 2>&1 &
 homeserver=$!
 cleanup() {
   kill "$homeserver" ${other_homeserver:-} || true
+  save_nothing || true
   wake_up || true
   timeout 10 "$adb" -s "$serial" uninstall "$package" </dev/null >/dev/null || true
 }
@@ -60,6 +62,9 @@ trap cleanup EXIT
 wake_up() {
   shell 'dumpsys deviceidle unforce; dumpsys battery reset; input keyevent WAKEUP' >/dev/null
   stay_awake_no_more
+}
+save_nothing() {
+  shell 'settings put global low_power 0; cmd netpolicy set restrict-background false' >/dev/null
 }
 outcome() { shell 'logcat -d -v raw -s usir-push:I' | grep -v '^-' || true; }
 # All but the list of crashes, which the end of this test looks at.
@@ -293,6 +298,40 @@ lose_network() {
 }
 reconnects 'being without a network' lose_network
 until_true 20 has_told || connection_fails 'no notification of the message that came in the meantime'
+
+# Battery Saver and Data Saver keep the network from most apps that nobody looks at. This one
+# may use it: the user sees that its connection runs, and has let it work while the phone sleeps.
+withholds_network() { grep -q "Restrict $1: true" <<<"$(shell 'dumpsys netpolicy')"; }
+stay_awake
+shell 'dumpsys battery unplug; settings put global low_power 1' >/dev/null
+until_true 20 withholds_network power || fail 'the phone does not save its battery'
+shell 'input keyevent SLEEP'
+sleep 10
+message 'while the phone saves its battery'
+save_nothing
+wake_up
+
+# is_on <WIFI|MOBILE>: how the phone reaches the internet.
+is_on() {
+  local networks
+  networks="$(shell 'dumpsys connectivity')"
+  [[ "$networks" =~ Active\ default\ network:\ ([0-9]+) ]] &&
+    grep "NetworkAgentInfo.*network{${BASH_REMATCH[1]}}" <<<"$networks" | grep -cE "ni\{(\[type: )?$1" >/dev/null
+}
+save_data() {
+  shell 'cmd netpolicy set restrict-background true' >/dev/null
+  withholds_network background
+}
+until_true 20 save_data || fail 'the phone does not save mobile data'
+until_true 60 is_on WIFI || connection_fails 'the phone has no Wi-Fi'
+message 'over Wi-Fi'
+reconnects 'the change to the mobile network' shell 'su 0 svc wifi disable'
+until_true 20 is_on MOBILE || connection_fails 'the phone has no mobile network'
+message 'over the mobile network, while the phone saves mobile data'
+save_nothing
+reconnects 'the change back to Wi-Fi' shell 'su 0 svc wifi enable'
+until_true 60 is_on WIFI || connection_fails 'the phone does not go back to Wi-Fi'
+message 'over Wi-Fi again'
 
 # The app cannot do anything about it, and the system starts the service again.
 reconnects 'the end of the process' shell "su 0 kill -9 \$(pidof $package)"

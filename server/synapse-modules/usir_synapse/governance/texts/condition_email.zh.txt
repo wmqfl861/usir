@@ -19,6 +19,18 @@ ${about}、${more}
 [subject_oidc_failing]
 取不到第三方登录要用的公钥
 
+[subject_servers_failing]
+连不上别的服务器
+
+[subject_push_failing]
+手机上的提醒送不出去
+
+[subject_relay_failing]
+中继出了问题
+
+[subject_directory_failing]
+连不上社群目录
+
 [subject_certificate_late]
 证书没有续上
 
@@ -94,6 +106,109 @@ sudo /opt/usir/bin/selfcheck
 那边一直连不上的，就关掉这种登录，免得有人在那里白试。已经用它注册的人，登录着的手机照常用；换手机、注销账号要等再开放了才行。Google 的是这样，Apple 的用 --apple-client-ids：
 
 sudo usir-admin upgrade --google-client-ids ""
+
+[servers_failing]
+从 ${servers_since}（UTC）起，${server_name} 发给别的服务器的，一条也没有送到，有 ${servers_count} 台在等。那边的人看不到这里写的，这里的人也加入不了那边的社群。在这台服务器自己的人之间，一切照常。
+
+[servers_help]
+多半是服务器所在的网络出不去，或者防火墙没有放行往外的 TCP 443 和 8448，也可能是解析不了域名。只有一两台在等的，也可能是它们自己停了。运行自检就分得出来，它会连几个外面的地方试试：
+
+sudo /opt/usir/bin/selfcheck
+
+那几个地方都连得上的，就在后台的“概况”页看看是哪几台服务器，再在自己的电脑上用浏览器打开其中一台的域名：那里也连不上的，是那台服务器自己停了，等它回来，等着的消息会自己送过去。不会再回来的，在后台屏蔽它，就不再算。
+
+改好以后，一小时内服务器会把它们全部再连一次，等着的消息自己送过去。不想等，就在“概况”页按“马上再连”。
+
+[push_failing]
+有新消息时，${server_name} 请推送网关 ${push_gateway} 叫醒手机，网关再交给 Apple、Google 或者别的推送服务。下面这些手机现在叫不醒，用的人要打开 App 才看得到新消息：
+
+${push_lines}
+
+[push_line]
+${phones}：从 ${since}（UTC）起一条也没有送出去，有 ${people} 个人在等。${why}
+
+[push_phones_ios]
+iPhone
+
+[push_phones_android]
+用 Google 推送的安卓手机
+
+[push_phones_unifiedpush]
+用 UnifiedPush 的安卓手机
+
+[push_silent]
+这台服务器连不上推送网关（${detail}）。
+
+[push_not_gateway]
+那里回答的不是推送网关（${detail}）。
+
+[push_broken]
+推送网关自己出了故障（${detail}）。
+
+[push_unknown_app]
+推送网关不认得这个 App。
+
+[push_taken]
+推送网关连得上，是它没有把提醒交出去。
+
+[push_help]
+${push_advice}
+
+可以在后台发一条公告告诉大家：修好以前，要自己打开 App 才看得到新消息；安卓手机上，也可以打开“我的”里的“通知”，选“App 自己保持连接”。
+
+[push_ours]
+推送网关就在这台服务器上。先运行自检，它说得出连不连得上；再看推送网关的日志，里面写着 Apple、Google 怎样回答：
+
+sudo /opt/usir/bin/selfcheck
+
+sudo docker compose -f /opt/usir/compose.yaml logs --tail 50 push
+
+[cut_off]
+多半是服务器所在的网络连不上那边，或者防火墙没有放行往外的 TCP 443；也可能是那边出了故障，那就只能等它修好。在自己的电脑上用浏览器打开 ${place} 就分得出来：那里也连不上的，是那边的故障；看得到 M_UNRECOGNIZED 或者 404 的，算连得上。服务器最多隔一小时再试一次，好了就不再提醒。
+
+[behind]
+这台服务器上没有要改的，要等那边的运营者修好。服务器最多隔一小时再试一次，好了就不再提醒。
+
+[relay_failing]
+从 ${relay_since}（UTC）起，${server_name} 的中继没有回答过（${relay_detail}）。两台手机之间连不上，或者有人打开了“隐藏 IP”时，私聊要经过它。现在这样的私聊只能经过服务器；打开了“绝不使用服务器”的，消息留在手机上等。
+
+[relay_uncounted]
+${server_name} 的中继照常在用，可是从 ${relay_since}（UTC）起，它转发了多少流量没有报上来（${relay_detail}）。每个账号每天的流量上限现在不起作用：有人用得再多也拦不住，流量费由你付。
+
+[relay_help]
+运行自检，它会看中继通不通、流量算不算得到：
+
+sudo /opt/usir/bin/selfcheck
+
+有一样不成的，就把中继和它的统计重新启动一次。正在经过中继的私聊会断开，手机自己会重新连：
+
+sudo docker compose -f /opt/usir/compose.yaml restart turn-stats turn
+
+[directory_failing]
+从 ${directory_since}（UTC）起，${server_name} 问社群目录 ${directory_host}，一次也没有得到回答。${directory_why}现在 App 里搜不到公开的社群；这台服务器上架的社群改了资料，目录里还是旧的。用链接、二维码和邀请加入的不受影响。
+
+[directory_unreachable]
+连不上那里（${detail}）。
+
+[directory_no_answer]
+那里回答的不是目录的内容（${detail}）。
+
+[directory_help]
+${directory_advice}
+
+[directory_ours]
+目录就在这台服务器上。先运行自检，它说得出连不连得上；再看目录和它的数据库的日志：
+
+sudo /opt/usir/bin/selfcheck
+
+sudo docker compose -f /opt/usir/compose.yaml logs --tail 50 directory directory-db
+
+[directory_theirs]
+${advice}
+
+不想用目录了，就运行下面这条，服务器不再去连它，App 里也就一直搜不到公开的社群：
+
+sudo usir-admin upgrade --directory-url ""
 
 [certificate_late]
 下面的证书早就该续了，入口代理到现在还没有续上。到期以后，App 和别的服务器都连不上那个域名：

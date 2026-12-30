@@ -201,8 +201,13 @@ async fn a_large_file_comes_when_the_user_wants_it() {
     two.until(leaves.ends()).await;
 
     // It goes on from where it was.
-    let (first, ..) = begins(&mut on_hers, &mut on_his, 0).await;
+    let (first, _leaves, mut comes) = begins(&mut on_hers, &mut on_his, 0).await;
     assert!(first + WRITTEN > came, "{first} after {came}");
+    // On a busy machine all of it takes longer than a screen is waited for.
+    for quarter in 1..4 {
+        let is_there = is_part("download", quarter * HUGE as u64 / 4);
+        two.world.meanwhile(step, comes.shows(is_there)).await;
+    }
     two.world.meanwhile(step, on_his.shows(&sent, is_here)).await;
     two.until(on_hers.shows(&sent, is(&SendState::Delivered))).await;
     assert!(saved(&others, &sent).await == film);

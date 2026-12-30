@@ -672,6 +672,23 @@ fn a_chat_deleted_right_after_a_recall_is_left_once_the_others_know() {
 }
 
 #[test]
+fn a_recall_that_nobody_confirmed_on_the_channel_is_told_again_when_the_chat_is_deleted() {
+    let (mut world, alice, bob, chat, _shown) = connected();
+    let id = world.send(&alice, &chat, "Hello").unwrap();
+    // Alice's phone does not notice that Bob's has lost the network.
+    world.set_online(&bob, false);
+    clear(&[&alice]);
+    world.recall(&alice, &chat, &id).unwrap();
+    assert_eq!(told(&alice), Vec::<Value>::new());
+    world.delete(&alice, &chat).unwrap();
+    assert_eq!(told(&alice).len(), 1);
+    world.set_online(&bob, true);
+    world.sync_all(&[&alice, &bob]);
+    assert_eq!(world.messages(&bob, &chat), said(&[("alice", RECALLED)]));
+    assert_eq!(bob.state(&chat), Some(ChatState::PeerLeft));
+}
+
+#[test]
 fn nothing_keeps_an_account_in_the_room_of_a_deleted_chat() {
     let (mut world, alice, bob, chat) = talking();
     let id = world.send(&alice, &chat, "Hello").unwrap();

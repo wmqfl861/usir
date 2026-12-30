@@ -47,6 +47,7 @@ mod standing;
 mod storage_keys;
 mod verifying;
 mod walking;
+mod walking_keys;
 mod whose_key;
 
 use network::{Keys, Network, Profiles, SeenSecretStore, SlowArchive};

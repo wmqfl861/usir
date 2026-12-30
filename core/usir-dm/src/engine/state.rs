@@ -27,7 +27,7 @@ use super::fetching::Look;
 use super::files::{FileState, Key, Turn, Want};
 use super::found::{FoundRoom, RecordKey, ThisDevice};
 use super::incoming::{Declined, Invite, Waiting};
-use super::jobs::{Done, Finding, Outcome, Remote, may_have_arrived};
+use super::jobs::{Done, Finding, Outcome, Remote, is_refusal, may_have_arrived};
 use super::messages::{Later, Phones, Settings, Stranger};
 use super::moving::Moving;
 use super::peers::Known;
@@ -224,6 +224,10 @@ pub(super) struct Core {
     /// Those who wait until the archive has everything that the syncs which
     /// are over brought.
     pub synced: Vec<oneshot::Sender<()>>,
+    /// The rooms that the sync brings from their beginning on, and those that
+    /// it has a peer record of.
+    pub brought: BTreeSet<RoomId>,
+    pub recorded: BTreeSet<RoomId>,
     pub settings: Settings,
     /// The settings have to be read, again if they were.
     pub settings_due: bool,
@@ -313,6 +317,8 @@ impl Core {
             strangers: BTreeMap::new(),
             syncs: 0,
             synced: Vec::new(),
+            brought: BTreeSet::new(),
+            recorded: BTreeSet::new(),
             settings: Settings::default(),
             settings_due: true,
             opening: BTreeMap::new(),
@@ -696,6 +702,7 @@ impl Core {
                     .accept(chat.room_id.clone(), chat.peer.clone(), registered, overdue)
                     .boxed()
             }
+            Task::Rejoin(id) => self.step_back_in(id)?,
             Task::CheckPeer(peer) => {
                 self.with_peer(peer).first()?;
                 if self.blocks.contains_key(peer) {
@@ -731,6 +738,9 @@ impl Core {
                 if waits || leaving.unanswered.is_some() {
                     return None;
                 }
+                if let Some(server) = leaving.way_back.clone() {
+                    return Some(remote.come_back_to_leave(room.clone(), self.me.clone(), server).boxed());
+                }
                 let first = leaving.taken_back.as_ref();
                 if let Some(step) = first.and_then(|taken_back| taken_back.step(remote.clone(), room)) {
                     return Some(step);
@@ -765,10 +775,12 @@ impl Core {
                 let chat = self.chats.get(id)?;
                 // A device that does not know the room yet takes the message
                 // for one that is gone.
-                if self.unknown_rooms.contains(&chat.room_id) {
+                if self.unknown_rooms.contains(&chat.room_id) || chat.room_lost.is_some() {
                     return None;
                 }
-                remote.redact(chat.room_id.clone(), copy.clone()).boxed()
+                remote
+                    .redact(chat.room_id.clone(), copy.clone(), self.me_if_way_back(id))
+                    .boxed()
             }
             Task::SendReceipt(id) => {
                 let receipt = self.due_receipt(id)?;
@@ -872,6 +884,7 @@ impl Core {
                 }
             }
             (Task::Accept(id), Finding::Joined(_)) => self.joined(id),
+            (Task::Rejoin(id), Finding::Room(room)) => self.looked_for_room(id, room),
             // What the check found is all it was for.
             (Task::CheckPeer(_), Finding::Peer) => {}
             (Task::WriteRecord(id), Finding::Record(registration, kid)) => {
@@ -886,7 +899,9 @@ impl Core {
                 self.leaving.remove(room);
                 self.unsaved.insert(Kept::Leaving(room.clone()));
             }
-            (Task::Leave(room), Finding::Recalled | Finding::Redacted(_)) => self.go_on_leaving(room),
+            (Task::Leave(room), Finding::Room(_) | Finding::Recalled | Finding::Redacted(_)) => {
+                self.go_on_leaving(room);
+            }
             (Task::FindPhones(peer), Finding::Phones(phones)) => self.found_phones(peer, phones).await,
             (Task::Upload(id, message), Finding::Uploaded(content)) => {
                 self.deliver(id, |line, _| line.uploaded(message, &content));
@@ -974,6 +989,7 @@ impl Core {
                 self.tasks.cancel(&run.task);
                 self.not_joined(id, error);
             }
+            (Task::Rejoin(id), failed) => self.not_back(id, error, failed),
             // None of the peer's devices took it; maybe tomorrow.
             (Task::SendRequest(id), Failed::GivenUp) => self.looked(id),
             // It does not keep this account in the room. An invitation that
@@ -983,10 +999,7 @@ impl Core {
             (Task::SendRecall(id), Failed::GivenUp) if self.is_blocked(id) => {
                 self.deliver(id, |line, _| line.give_up_recalls());
             }
-            (task, Failed::GivenUp) if stays_owed(task) => {
-                self.tasks
-                    .once_more(task.clone(), error.clone(), now.saturating_add(ONCE_MORE));
-            }
+            (task, Failed::GivenUp) if stays_owed(task) => self.once_more(task.clone(), error),
             (_, Failed::Again | Failed::GivenUp) => {}
         }
         if let Some(id) = run.task.sends_in() {
@@ -995,6 +1008,15 @@ impl Core {
             }
             self.on_refusal(id, error);
         }
+        if let Some(id) = run.task.needs_room_of().filter(|_| is_refusal(error)) {
+            self.look_for_room(id);
+        }
+    }
+
+    /// Tries a task that was given up for `error` once more much later.
+    pub fn once_more(&mut self, task: Task, error: &UsirError) {
+        let due = self.now().saturating_add(ONCE_MORE);
+        self.tasks.once_more(task, error.clone(), due);
     }
 
     /// Looks into why something did not go to the peer of a chat.
@@ -1051,6 +1073,9 @@ impl Core {
         }
         if chat.record_due {
             self.tasks.schedule(Task::WriteRecord(id.clone()), now);
+        }
+        if chat.room_lost.is_some() {
+            self.tasks.schedule(Task::Rejoin(id.clone()), now);
         }
     }
 }

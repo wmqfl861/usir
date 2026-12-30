@@ -222,6 +222,7 @@ fn accepting_without_a_network_fails_and_can_be_tried_again() {
         world.sync_all(&[&alice, &bob]);
         world.pass(HOUR);
         assert_eq!(bob.state(&chat), Some(ChatState::Incoming), "only the user accepts");
+        assert_eq!(world.server_record(&bob, &chat), None);
     }
     world.accept(&bob, &chat).unwrap();
     world.sync_all(&[&alice, &bob]);

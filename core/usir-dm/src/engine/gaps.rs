@@ -35,10 +35,10 @@ impl Core {
     }
 
     /// The gap of a chat to fill next: the latest one. `None` while the
-    /// user blocks the peer, before the answer to its request, and as long as
-    /// nobody has said who the peer is.
+    /// user blocks the peer, before the answer to its request, as long as
+    /// nobody has said who the peer is, and until the server has the room.
     pub fn next_gap(&self, id: &ConversationId) -> Option<&TimelineGap> {
-        let chat = self.chats.get(id)?;
+        let chat = self.chats.get(id).filter(|chat| chat.room_lost.is_none())?;
         let is_known = chat.state != ChatState::Incoming && chat.registration.is_some();
         let hears = is_known && !self.blocks.contains_key(&chat.peer);
         chat.gaps.last().filter(|_| hears)

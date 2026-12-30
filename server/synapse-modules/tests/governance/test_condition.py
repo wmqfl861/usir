@@ -1,10 +1,13 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Whether the server's codes, disk, backups and certificates need the operator: what the back
-end shows, when a letter goes out and what it says.
+"""Whether the server's codes, reminders, disk, backups and certificates need the operator, or
+what it has to reach: what the back end shows, when a letter goes out and what it says.
 
-That ``auth`` notes down how sending the codes goes is in tests/auth/test_deliveries.py, that
-``bin/backup`` notes down what it made in tests/deploy/test_backup.py, and what it stored in the
-cloud in tests/deploy/test_backup_copies.py, that install.sh has the module watch the machine in
+That ``auth`` notes down how sending the codes goes is in tests/auth/test_deliveries.py, how it
+is seen that no reminders go out in test_pushes.py, and that nothing arrives at other servers in
+test_reach.py. How the relay is asked is in tests/relay/test_watch.py, and the directory in
+tests/directory/test_asked.py; that ``bin/backup`` notes down what it made in
+tests/deploy/test_backup.py, and what it stored in the cloud in
+tests/deploy/test_backup_copies.py; that install.sh has the module watch the machine in
 tests/deploy/test_official.py.
 """
 
@@ -29,6 +32,7 @@ from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
+from twisted.internet import defer
 from wp10_report_fakes import HERE, World
 
 from tests.restores import forget_the_machine
@@ -38,8 +42,10 @@ from usir_synapse.common.deliveries import (
     CONNECT,
     LOGIN,
     MESSAGE,
+    REPORTS,
     Failure,
     Outbox,
+    Service,
     SigningKeys,
     SmsDay,
 )
@@ -52,6 +58,7 @@ from usir_synapse.governance.condition import (
     CERTIFICATE_LATE,
     COPY_LATE,
     DAY_MS,
+    DIRECTORY_FAILING,
     DISK_FULL,
     DISK_LOW,
     EMAILS,
@@ -59,7 +66,10 @@ from usir_synapse.governance.condition import (
     GB,
     MAIL_FAILING,
     OIDC_FAILING,
+    PUSH_FAILING,
+    RELAY_FAILING,
     RETRY_MS,
+    SERVERS_FAILING,
     SMS_FAILING,
     SMS_SPENT,
     TASK,
@@ -73,6 +83,17 @@ from usir_synapse.governance.condition import (
     size,
 )
 from usir_synapse.governance.letters import LANGUAGES
+from usir_synapse.governance.pushes import (
+    BROKEN,
+    GATEWAY,
+    NOT_GATEWAY,
+    SILENT,
+    TAKEN,
+    UNKNOWN_APP,
+    Answer,
+    Reminders,
+)
+from usir_synapse.governance.reach import Others, Waiting
 
 ROOT = Path(__file__).parents[4]
 HOUR = TICK_MS
@@ -80,6 +101,7 @@ HOUR = TICK_MS
 LIFETIME = 90 * DAY_MS
 #: Where the providers publish their keys.
 HOSTS = {"google": "www.googleapis.com", "apple": "appleid.apple.com"}
+DIRECTORY = "directory.example.org"
 
 
 @dataclass
@@ -95,9 +117,54 @@ class Operator:
         self.letters.append((subject, text))
 
 
+@dataclass
+class Phones:
+    """In place of ``Pushes``, which looks how the reminders go."""
+
+    reminders: dict[str, Reminders] = field(default_factory=dict)
+
+    async def look(self) -> dict[str, Reminders]:
+        return dict(self.reminders)
+
+
+@dataclass
+class Elsewhere:
+    """In place of ``Reach``, which looks how it goes with the other servers."""
+
+    others: Others | None = None
+    retried: int = 0
+    refuse: bool = False
+
+    async def look(self) -> Others | None:
+        return self.others
+
+    async def retry(self) -> int:
+        self.retried += 1
+        if self.refuse:
+            raise ConnectionRefusedError("198.51.100.7: refused")
+        return len(self.others.waiting) if self.others is not None else 0
+
+
+class Asked:
+    """What the directory or the relay says: nothing amiss, or a step and what is said there."""
+
+    def __init__(self, server: Server) -> None:
+        self.fails: tuple[str, str] | None = None
+        self.times = 0
+        self.outbox = Outbox(server.ctx.clock_ms)
+        self.service = Service(self.outbox, self.ask)
+
+    async def ask(self) -> None:
+        self.times += 1
+        if self.fails is None:
+            self.outbox.taken()
+        else:
+            self.outbox.failed(*self.fails)
+
+
 class Server:
     """One that install.sh set up, on a machine that a test makes up. It sends codes by email
-    and SMS, as ``auth`` does."""
+    and SMS, as ``auth`` does. ``with_relay`` and ``with_directory`` give it these."""
 
     def __init__(self, *, address: bool = True, copies: bool = False) -> None:
         self.world = World()
@@ -119,6 +186,29 @@ class Server:
         deliveries.sms_day = lambda: self.sms_day
         self.oidc: dict[str, SigningKeys] = {}
         deliveries.oidc = lambda: self.oidc
+        self.phones = Phones()
+        self.condition.pushes = self.phones  # type: ignore[assignment]
+        self.elsewhere = Elsewhere()
+        self.condition.reach = self.elsewhere  # type: ignore[assignment]
+        deliveries.directory = None
+
+    def with_relay(self) -> Asked:
+        relay = Asked(self)
+        self.ctx.deliveries.relay = relay.service
+        return relay
+
+    def with_directory(self, *, ours: bool) -> Asked:
+        directory = Asked(self)
+        self.ctx.deliveries.directory = directory.service
+        self.condition.directory = DIRECTORY
+        self.condition.here = [HERE, DIRECTORY] if ours else [HERE]
+        return directory
+
+    def cut_off(self, hours: int, *, servers: int = 3, again: bool = True) -> None:
+        """Nothing has arrived at any other server for so long."""
+        since = self.now - hours * HOUR
+        waiting = tuple(Waiting(f"s{n}.example", since, self.now + HOUR) for n in range(servers))
+        self.elsewhere.others = Others(self.now - 40 * DAY_MS, waiting, since, again)
 
     async def see(self) -> Seen:
         for name, certificate in self.certificates.items():
@@ -158,6 +248,13 @@ class Server:
         failure = Failure(step, detail, since_ts, self.now, tries)
         self.oidc[provider] = SigningKeys(HOSTS[provider], failure=failure)
 
+    def asleep(self, kind: str, *, hours: int, people: int = 3, says: str = TAKEN) -> None:
+        """Nothing has woken that kind of phone for so long."""
+        detail = {SILENT: "HttpTimeout", NOT_GATEWAY: "HTTP 403", BROKEN: "HTTP 502"}.get(says)
+        self.phones.reminders[kind] = Reminders(
+            people, None, self.now - hours * HOUR, people, Answer(says, detail)
+        )
+
     def look(self) -> int:
         """One hourly look; how many letters it brought."""
         before = len(self.operator.letters)
@@ -186,6 +283,8 @@ class Server:
             self.ctx.deliveries,
             self.ctx.clock_ms,
             copies,
+            self.phones,  # type: ignore[arg-type]
+            self.elsewhere,  # type: ignore[arg-type]
         )
 
     def shown(self) -> dict[str, Any]:
@@ -242,10 +341,22 @@ def test_what_needs_the_operator_is_named_the_most_urgent_first() -> None:
     server.fail(server.mail, server.sms)
     server.sms_day = SmsDay(200, 200, spent_ts=server.now)
     server.no_keys("google", CONNECT, "TimeoutError")
-    logins = [MAIL_FAILING, SMS_FAILING, SMS_SPENT, OIDC_FAILING]
-    assert server.shown()["needs"] == [DISK_FULL, *logins, CERTIFICATE_LATE, BACKUP_LATE]
+    server.asleep("ios", hours=24)
+    server.cut_off(24)
+    for asked in (server.with_relay(), server.with_directory(ours=False)):
+        asked.fails = (CONNECT, "TimeoutError")
+        resolve(asked.ask())
+    for _ in range(25):
+        server.shown()
+        server.wait(HOUR)
+        server.fail(server.mail, server.sms)
+        server.sms_day = SmsDay(200, 200, spent_ts=server.now)
+        server.no_keys("google", CONNECT, "TimeoutError")
+    others = [MAIL_FAILING, SMS_FAILING, SMS_SPENT, OIDC_FAILING, SERVERS_FAILING, PUSH_FAILING]
+    others += [RELAY_FAILING, DIRECTORY_FAILING]
+    assert server.shown()["needs"] == [DISK_FULL, *others, CERTIFICATE_LATE, BACKUP_LATE]
     server.disk = Disk(10 * GB, 100 * GB)  # not that urgent
-    assert server.shown()["needs"] == [*logins, DISK_LOW, CERTIFICATE_LATE, BACKUP_LATE]
+    assert server.shown()["needs"] == [*others, DISK_LOW, CERTIFICATE_LATE, BACKUP_LATE]
 
 
 @pytest.mark.parametrize(
@@ -471,6 +582,250 @@ def test_keys_that_do_not_come_need_the_operator_after_three_tries_in_a_row() ->
         assert shown["oidc"][0]["failing"] is False
 
 
+def test_phones_that_nothing_wakes_need_the_operator_after_a_day() -> None:
+    server = Server()
+    assert "push" not in server.shown()  # nobody has one that the gateway wakes
+    server.phones.reminders["ios"] = Reminders(12, worked_ts=server.now)
+    server.asleep("android", hours=23, people=4, says=SILENT)
+    since_ts = server.now - 23 * HOUR
+    shown = server.shown()
+    assert shown["needs"] == []
+    assert shown["push"] == {
+        "gateway": GATEWAY,
+        "ours": False,
+        "phones": [
+            {
+                "kind": "ios",
+                "people": 12,
+                "worked_ts": server.now,
+                "waiting": 0,
+                "failing": False,
+            },
+            {
+                "kind": "android",
+                "people": 4,
+                "since_ts": since_ts,
+                "waiting": 4,
+                "answer": {"said": "silent", "detail": "HttpTimeout"},
+                "failing": False,
+            },
+        ],
+    }
+    server.wait(HOUR)
+    shown = server.shown()
+    assert shown["needs"] == [PUSH_FAILING]
+    assert [phones["failing"] for phones in shown["push"]["phones"]] == [False, True]
+
+
+def test_whoever_runs_the_gateway_is_told_after_an_hour() -> None:
+    server = Server()
+    server.condition.here = [HERE, GATEWAY]
+    server.asleep("ios", hours=1)
+    shown = server.shown()
+    assert (shown["needs"], shown["push"]["ours"]) == ([PUSH_FAILING], True)
+
+
+@pytest.mark.parametrize(("names", "ours"), [([HERE, GATEWAY], True), ([HERE], False), ([], False)])
+def test_the_gateway_is_ours_where_the_ingress_proxy_answers_to_its_name(
+    names: list[str], ours: bool
+) -> None:
+    api = FakeModuleApi()
+    config = UsirModule.parse_config(
+        {"subpackages": ["governance"], "governance": {"watch_host": names}}
+    )
+    module = UsirModule(config, api, http=FakeAdminApi(api))  # type: ignore[arg-type]
+    governance = module.part("governance")
+    assert isinstance(governance, Governance)
+    assert (GATEWAY in governance.condition.here) is ours
+
+
+def test_servers_that_wait_are_shown_and_need_nobody() -> None:
+    server = Server()
+    assert "servers" not in server.shown()  # nothing was ever for another one
+    arrived_ts = server.now
+    server.elsewhere.others = Others(arrived_ts)
+    assert server.shown()["servers"] == {"arrived_ts": arrived_ts, "waiting": [], "more": 0}
+    gone = Waiting("gone.example", server.now - 90 * DAY_MS, server.now + DAY_MS)
+    server.elsewhere.others = Others(arrived_ts, (gone,))
+    shown = server.shown()
+    assert shown["servers"]["waiting"] == [
+        {
+            "server_name": "gone.example",
+            "since_ts": gone.since_ts,
+            "next_ts": server.now + DAY_MS,
+        }
+    ]
+    assert shown["needs"] == []
+    assert server.hours(24) == 0
+    assert server.elsewhere.retried == 0
+
+
+def test_once_nothing_arrives_anywhere_for_a_day_the_operator_is_needed() -> None:
+    server = Server()
+    server.cut_off(23, servers=1)
+    assert server.shown()["needs"] == []
+    server.wait(HOUR)
+    assert server.shown()["needs"] == [SERVERS_FAILING]
+    server.elsewhere.others = Others(server.now)
+    assert server.shown()["needs"] == []
+
+
+def test_while_nothing_arrives_anywhere_all_are_tried_again_every_hour(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    server = Server()
+    server.cut_off(0, again=False)
+    server.look()
+    assert server.elsewhere.retried == 0
+    server.cut_off(1)
+    server.hours(3)
+    assert server.elsewhere.retried == 3
+    server.shown()
+    assert server.elsewhere.retried == 3
+    # That this does not go stops nothing else.
+    server.elsewhere.refuse = True
+    server.disk = Disk(1, 100 * GB)
+    with caplog.at_level(logging.INFO, "usir_synapse.governance.condition"):
+        assert server.hours(1) == 1
+    failed = "cannot have Synapse try other servers again: ConnectionRefusedError"
+    assert ("WARNING", failed) in lines(caplog)
+    assert "198.51.100.7" not in caplog.text
+    server.elsewhere.others = Others(server.now)
+    server.hours(3)
+    assert server.elsewhere.retried == 4
+
+
+def test_the_operator_has_them_tried_again_at_once() -> None:
+    server = Server()
+    server.cut_off(2, servers=4)
+    retry = ("POST", "/waiting_servers/retry")
+    assert server.world.admin(*retry) == (200, {"v": 1, "tried": 4})
+    assert server.elsewhere.retried == 1
+    server.condition.reach = None
+    assert server.world.admin(*retry) == (200, {"v": 1, "tried": 0})
+
+
+def test_the_relay_is_asked_whenever_somebody_looks() -> None:
+    server = Server()
+    assert "relay" not in server.shown()  # none that the module can ask
+    relay = server.with_relay()
+    worked_ts = server.now
+    assert server.shown()["relay"] == {"worked_ts": worked_ts}
+    server.wait(59_000)
+    server.shown()
+    assert relay.times == 1  # whoever waits for it to work reloads
+    server.wait(1000)
+    relay.fails = (CONNECT, "ConnectionRefusedError")
+    since_ts = server.now
+    assert server.shown()["relay"] == {
+        "worked_ts": worked_ts,
+        "failure": {
+            "step": "connect",
+            "detail": "ConnectionRefusedError",
+            "since_ts": since_ts,
+            "last_ts": since_ts,
+            "count": 1,
+        },
+    }
+    for minutes in (20, 39):  # it may only start again
+        server.wait(minutes * 60_000)
+        assert server.shown()["needs"] == []
+    server.wait(60_000)
+    assert server.shown()["needs"] == [RELAY_FAILING]
+    relay.fails = None
+    server.wait(60_000)
+    assert server.shown()["needs"] == []
+
+
+def test_a_directory_elsewhere_is_asked_only_while_it_does_not_answer() -> None:
+    """Its operator need not know of a server where nobody searches."""
+    server = Server()
+    assert "directory" not in server.shown()
+    directory = server.with_directory(ours=False)
+    assert server.shown()["directory"] == {"host": DIRECTORY, "ours": False}
+    server.hours(48)
+    directory.outbox.taken()  # somebody searches
+    worked_ts = server.now
+    server.hours(48)
+    assert directory.times == 0
+    assert server.shown()["directory"] == {
+        "host": DIRECTORY,
+        "ours": False,
+        "worked_ts": worked_ts,
+    }
+    directory.fails = (MESSAGE, "HTTP 502")
+    resolve(directory.ask())
+    for hour in range(24):
+        server.wait(HOUR)
+        assert server.shown()["needs"] == ([] if hour < 23 else [DIRECTORY_FAILING])
+    assert directory.times == 25
+    directory.fails = None
+    server.wait(HOUR)
+    assert server.shown()["needs"] == []
+    server.hours(48)
+    assert directory.times == 26
+
+
+def test_a_directory_on_this_machine_is_asked_every_hour() -> None:
+    server = Server()
+    directory = server.with_directory(ours=True)
+    assert server.shown()["directory"]["ours"] is True
+    server.hours(5)
+    assert directory.times == 6
+    directory.fails = (CONNECT, "HttpTimeout")
+    assert server.hours(2) == 0
+    assert server.hours(1) == 1
+    assert server.shown()["needs"] == [DIRECTORY_FAILING]
+
+
+@pytest.mark.parametrize(
+    ("sections", "host"),
+    [
+        ({"directory": {"url": f"https://{DIRECTORY}"}}, DIRECTORY),
+        ({"directory": {}}, None),
+        ({}, None),
+    ],
+)
+def test_where_the_directory_is(sections: dict[str, Any], host: str | None) -> None:
+    api = FakeModuleApi()
+    config = UsirModule.parse_config({"subpackages": ["governance", *sections], **sections})
+    module = UsirModule(config, api, http=FakeAdminApi(api))  # type: ignore[arg-type]
+    governance = module.part("governance")
+    assert isinstance(governance, Governance)
+    assert governance.condition.directory == host
+
+
+def test_looks_that_wait_wait_at_the_same_time() -> None:
+    """Behind a network that lets nothing out, nothing that is asked answers."""
+    server = Server()
+    begun = []
+    answers: dict[str, defer.Deferred[Any]] = {}
+
+    def slow(name: str, answer: Any) -> Any:
+        async def look() -> Any:
+            begun.append(name)
+            answers[name] = defer.Deferred()
+            await answers[name]
+            return answer
+
+        return look
+
+    outbox = Outbox(server.ctx.clock_ms)
+    server.condition.see = slow("machine", Seen(None, {}))
+    server.phones.look = slow("phones", {})  # type: ignore[method-assign]
+    server.elsewhere.look = slow("servers", Others())  # type: ignore[method-assign]
+    server.ctx.deliveries.relay = Service(outbox, slow("relay", None))
+    server.with_directory(ours=True)
+    server.ctx.deliveries.directory = Service(outbox, slow("directory", None))
+    running = defer.ensureDeferred(server.condition.run())
+    assert begun == ["machine", "phones", "servers", "relay", "directory"]
+    for answer in answers.values():
+        assert not running.called
+        answer.callback(None)
+    assert running.called
+    resolve(running)
+
+
 # ---- The letters ---------------------------------------------------------------------------
 
 
@@ -687,6 +1042,218 @@ def test_keys_that_went_missing_anew_do_not_wait_for_the_week_to_be_over() -> No
     assert server.look() == 1
 
 
+def test_a_letter_about_phones_that_nothing_wakes() -> None:
+    server = Server()
+    server.wait(100 * HOUR + 5 * 60 * 1000)
+    server.backup()
+    server.asleep("ios", hours=26, people=12, says=SILENT)
+    server.asleep("unifiedpush", hours=25, says=NOT_GATEWAY)
+    server.asleep("android", hours=2)  # not for long enough
+    assert server.look() == 1
+    subject, text = server.operator.letters[0]
+    assert subject == (
+        "U社 服务器要你处理：手机上的提醒送不出去 / Your U社 server needs you: no notifications"
+        " reach the phones"
+    )
+    chinese, english = text.split("\n\n\n")
+    assert chinese.startswith(
+        f"有新消息时，{HERE} 请推送网关 {GATEWAY} 叫醒手机，网关再交给 Apple、Google 或者别的推送"
+        "服务。下面这些手机现在叫不醒，用的人要打开 App 才看得到新消息：\n\n"
+        "iPhone：从 2026-01-04 02:05（UTC）起一条也没有送出去，有 12 个人在等。这台服务器连不上"
+        "推送网关（HttpTimeout）。\n\n"
+        "用 UnifiedPush 的安卓手机：从 2026-01-04 03:05（UTC）起一条也没有送出去，有 3 个人在等。"
+        "那里回答的不是推送网关（HTTP 403）。\n\n"
+        "多半是服务器所在的网络连不上那边"
+    )
+    assert (
+        "\n\niPhones: nothing has gone out since 2026-01-04 02:05 (UTC). People waiting: 12."
+        " This server cannot reach the push gateway (HttpTimeout).\n\n"
+        "Android phones with UnifiedPush: nothing has gone out since 2026-01-04 03:05 (UTC)."
+        " People waiting: 3. What answers there is not the push gateway (HTTP 403).\n\n"
+        "Usually the network that the server is in does not get through to them"
+    ) in english
+    # How to tell whose fault it is.
+    assert f"在自己的电脑上用浏览器打开 {GATEWAY} 就分得出来" in chinese
+    assert f"open {GATEWAY} in the browser of your own computer" in english
+    assert "/opt/usir" not in text
+
+
+@pytest.mark.parametrize(
+    ("says", "why"),
+    [
+        (
+            BROKEN,
+            ("推送网关自己出了故障（HTTP 502）。", "has a fault of its own (HTTP 502)."),
+        ),
+        (
+            TAKEN,
+            ("网关连得上，是它没有把提醒交出去。", "can be reached, but does not get them out."),
+        ),
+        (UNKNOWN_APP, ("推送网关不认得这个 App。", "The push gateway does not know this app.")),
+    ],
+)
+def test_what_is_behind_the_gateway_is_for_whoever_runs_it(says: str, why: tuple[str, str]) -> None:
+    server = Server()
+    server.backup()
+    server.asleep("ios", hours=24, says=says)
+    assert server.look() == 1
+    server.wait(7 * DAY_MS)
+    server.condition.here = [HERE, GATEWAY]
+    server.asleep("ios", hours=8 * 24, says=says)
+    assert server.look() == 1
+    theirs, ours = (text for _, text in server.operator.letters)
+    assert all(words in text for words in why for text in (theirs, ours))
+    assert "这台服务器上没有要改的" in theirs and "nothing to change on this server" in theirs
+    assert "/opt/usir" not in theirs
+    for command in (
+        "sudo /opt/usir/bin/selfcheck",
+        "sudo docker compose -f /opt/usir/compose.yaml logs --tail 50 push",
+    ):
+        assert ours.count(f"\n\n{command}\n\n") == 2, command
+
+
+def test_phones_that_fell_asleep_anew_do_not_wait_for_the_week_to_be_over() -> None:
+    server = Server()
+    server.backup()
+    server.asleep("ios", hours=24)
+    assert server.look() == 1
+    since = server.phones.reminders["ios"]
+    server.wait(2 * DAY_MS)
+    assert server.look() == 0  # the same still
+    # It worked for a while, and has not again for a day.
+    server.asleep("ios", hours=24)
+    assert server.look() == 1
+    # Another kind has begun a little before, and is news once it has gone on for a day.
+    server.phones.reminders["ios"] = since
+    server.asleep("android", hours=1)
+    server.wait(DAY_MS)
+    assert server.look() == 1
+
+
+def test_a_letter_about_the_other_servers() -> None:
+    server = Server()
+    server.wait(100 * HOUR + 5 * 60 * 1000)
+    server.backup()
+    server.cut_off(26, servers=4)
+    assert server.look() == 1
+    subject, text = server.operator.letters[0]
+    assert subject == (
+        "U社 服务器要你处理：连不上别的服务器 / Your U社 server needs you: it cannot reach other"
+        " servers"
+    )
+    chinese, english = text.split("\n\n\n")
+    assert chinese.startswith(
+        f"从 2026-01-04 02:05（UTC）起，{HERE} 发给别的服务器的，一条也没有送到，有 4 台在等。"
+    )
+    assert english.startswith(
+        f"Since 2026-01-04 02:05 (UTC), nothing from {HERE} has arrived at any other server, and it"
+        " waits for 4 of them."
+    )
+    # Which ones is on the overview: this travels through other people's mail servers.
+    assert ".example" not in text.replace(HERE, "")
+    # Told once a week, and again after a day once it has worked in between.
+    assert server.hours(48) == 0
+    server.cut_off(24)
+    assert server.look() == 1
+
+
+@pytest.mark.parametrize(
+    ("fails", "said"),
+    [
+        (
+            (CONNECT, "TimeoutError"),
+            (
+                f"从 2026-01-01 01:00（UTC）起，{HERE} 的中继没有回答过（TimeoutError）。",
+                f"Since 2026-01-01 01:00 (UTC), the relay of {HERE} has not answered"
+                " (TimeoutError).",
+            ),
+        ),
+        (
+            (REPORTS, "ProtocolError WRONGPASS"),
+            (
+                f"{HERE} 的中继照常在用，可是从 2026-01-01 01:00（UTC）起，它转发了多少流量没有报"
+                "上来（ProtocolError WRONGPASS）。",
+                f"The relay of {HERE} works as usual, but since 2026-01-01 01:00 (UTC) it has not"
+                " reported how much it relays (ProtocolError WRONGPASS).",
+            ),
+        ),
+    ],
+)
+def test_a_letter_about_the_relay(fails: tuple[str, str], said: tuple[str, str]) -> None:
+    server = Server()
+    server.with_relay().fails = fails
+    assert server.hours(3) == 1
+    subject, text = server.operator.letters[0]
+    assert subject == (
+        "U社 服务器要你处理：中继出了问题 / Your U社 server needs you: something is wrong with its"
+        " relay"
+    )
+    restart = "sudo docker compose -f /opt/usir/compose.yaml restart turn-stats turn"
+    for part, words in zip(text.split("\n\n\n"), said, strict=True):
+        assert part.startswith(words)
+        assert f"\n\n{restart}\n\n" in part
+
+
+@pytest.mark.parametrize(
+    ("fails", "ours", "said", "advice"),
+    [
+        (
+            (CONNECT, "HttpTimeout"),
+            False,
+            ("连不上那里（HttpTimeout）。", "It cannot be reached (HttpTimeout)."),
+            (f"用浏览器打开 {DIRECTORY} 就分得出来", f"open {DIRECTORY} in the browser"),
+        ),
+        (
+            (MESSAGE, "HTTP 200"),
+            False,
+            (
+                "那里回答的不是目录的内容（HTTP 200）。",
+                "is not what the directory says (HTTP 200).",
+            ),
+            (f"用浏览器打开 {DIRECTORY} 就分得出来", f"open {DIRECTORY} in the browser"),
+        ),
+        (
+            (MESSAGE, "HTTP 502"),
+            False,
+            ("（HTTP 502）", "(HTTP 502)"),
+            ("这台服务器上没有要改的", "nothing to change on this server"),
+        ),
+        (
+            (MESSAGE, "HTTP 502"),
+            True,
+            ("（HTTP 502）", "(HTTP 502)"),
+            ("目录就在这台服务器上", "The directory is on this server"),
+        ),
+    ],
+)
+def test_a_letter_about_the_directory(
+    fails: tuple[str, str], ours: bool, said: tuple[str, str], advice: tuple[str, str]
+) -> None:
+    server = Server()
+    directory = server.with_directory(ours=ours)
+    directory.fails = fails
+    resolve(directory.ask())
+    assert server.hours(25) == 1
+    subject, text = server.operator.letters[0]
+    assert subject == (
+        "U社 服务器要你处理：连不上社群目录 / Your U社 server needs you: it cannot reach the"
+        " community directory"
+    )
+    parts = text.split("\n\n\n")
+    assert parts[0].startswith(
+        f"从 2026-01-01 00:00（UTC）起，{HERE} 问社群目录 {DIRECTORY}，一次也没有得到回答。"
+    )
+    assert parts[1].startswith(
+        f"Since 2026-01-01 00:00 (UTC), {HERE} has asked the community directory {DIRECTORY} and"
+        " never got an answer. "
+    )
+    for part, words, what in zip(parts, said, advice, strict=True):
+        assert words in part and what in part
+        logs = "sudo docker compose -f /opt/usir/compose.yaml logs --tail 50 directory directory-db"
+        assert (f"\n\n{logs}\n\n" in part) is ours
+        assert ('\n\nsudo usir-admin upgrade --directory-url ""\n\n' in part) is not ours
+
+
 def test_no_letter_says_that_no_email_goes_out(caplog: pytest.LogCaptureFixture) -> None:
     server = Server()
     server.mail.failed(LOGIN, "SMTP 535")
@@ -836,7 +1403,9 @@ def test_a_server_that_nobody_said_it_of_watches_its_codes_alone() -> None:
     world = World()
     condition, ctx = world.governance.condition, world.module.ctx
     assert condition.see is None
-    assert world.admin("GET", "/condition") == (200, {"v": 1, "needs": []})
+    directory = {"host": "directory.usir.test", "ours": False}
+    shown = {"v": 1, "needs": [], "directory": directory}
+    assert world.admin("GET", "/condition") == (200, shown)
     operator = Operator()
     ctx.hooks.write_to_operator.register("test", operator.write)
     for _ in range(10 * 24):  # no backup, which it may well make in another way
@@ -850,7 +1419,8 @@ def test_a_server_that_nobody_said_it_of_watches_its_codes_alone() -> None:
     resolve(ctx.tasks.run_now(TASK))
     assert "短信验证码发不出去" in operator.letters[0][0]
     _, shown = world.admin("GET", "/condition")
-    assert shown.keys() == {"v", "needs", "sms"} and shown["needs"] == [SMS_FAILING]
+    assert shown.keys() == {"v", "needs", "sms", "directory"}
+    assert shown["needs"] == [SMS_FAILING]
 
 
 @pytest.mark.parametrize("value", [True, HERE, None, [""], [HERE, 1]])
@@ -891,11 +1461,27 @@ def test_the_console_has_the_same_commands(language: str) -> None:
     """Whoever reads the letter and whoever reads the overview are told the same."""
     texts = [part.template for part in _TEXTS[language].values()]
     given = re.findall(r"^(?:sudo|30 3) .*$", "\n".join(texts), re.M)
-    assert len(given) == 10
+    assert len(given) == 18
     shown = (ROOT / f"web/admin/src/texts/{language}.ts").read_text(encoding="utf-8")
     for command in given:
         quote = "'" if '"' in command else '"'
         assert f"{quote}{command}{quote}" in shown, command
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_the_app_calls_it_so(language: str) -> None:
+    """What people can do on their phone is said with the app's own words."""
+    console = (ROOT / f"web/admin/src/texts/{language}.ts").read_text(encoding="utf-8")
+    for part, key, feature, names in (
+        ("push_help", "tell", "me", ("meNotifications", "meNoticeOwn")),
+        ("relay_failing", "relayWhy", "messages", ("messagesHideIp", "messagesNeverServer")),
+    ):
+        arb = ROOT / f"app/lib/features/{feature}/l10n/{feature}_{language}.arb"
+        app = json.loads(arb.read_text("utf-8"))
+        [shown] = re.findall(rf"^  {key}:\s*\"(.*)\",$", console, re.M)
+        for text in (_TEXTS[language][part].template, shown):
+            for name in names:
+                assert f"“{app[name]}”" in text, name
 
 
 def test_sizes_are_written_as_in_the_console() -> None:

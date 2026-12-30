@@ -29,8 +29,10 @@ never keeps users' IP addresses. So far:
 - ``letters``: at most once a day, or a few hours after the last one for harm to a minor,
   an email to the operator that new reports are waiting (``hooks.write_to_operator``).
 - ``condition``: whether something needs the operator, for the back end's overview and for an
-  email: codes by email or SMS that do not get out (``ctx.deliveries``, which ``auth`` fills
-  in) and, where install.sh set the server up, its disk, backups and certificates.
+  email: what does not get out or does not answer (``ctx.deliveries``, which ``auth``,
+  ``relay`` and ``directory`` fill in) and, where install.sh set the server up, its disk,
+  backups and certificates; ``pushes``: whether reminders get to the phones; ``reach``:
+  whether what is written here arrives at other servers, and having Synapse try them again.
 - ``admin`` and ``actions``: the governance admin API of the block list and the
   governance log of who changed what, also through the admin endpoints of ``auth``
   (``hooks.admin_action``).
@@ -145,6 +147,8 @@ from usir_synapse.governance.letters import DirectoryQueues, Letters
 from usir_synapse.governance.letters import define_tunables as define_letter_tunables
 from usir_synapse.governance.media import MediaAdmin
 from usir_synapse.governance.messages import MessagesAdmin
+from usir_synapse.governance.pushes import Pushes, asks
+from usir_synapse.governance.reach import Reach
 from usir_synapse.governance.removals import Removals
 from usir_synapse.governance.reports import PURGE_INTERVAL_MS as REPORT_PURGE_INTERVAL_MS
 from usir_synapse.governance.reports import PURGE_TASK as REPORT_PURGE_TASK
@@ -500,6 +504,7 @@ class Governance:
             else None,
             ctx.clock_ms,
         )
+        synapse = hasattr(ctx.api, "_hs")  # and its tables with it
         self.condition = Condition(
             ctx.api.server_name,
             ctx.hooks.write_to_operator,
@@ -509,6 +514,12 @@ class Governance:
             ctx.deliveries,
             ctx.clock_ms,
             backup_copies,
+            Pushes(ctx.api, ctx.clock_ms, asks(ctx.api)) if synapse else None,
+            Reach(ctx.api, ctx.clock_ms, self.servers.is_blocked, ctx.admin.retry_destination)
+            if synapse
+            else None,
+            directory=directory_host(ctx),
+            here=watch_host,
         )
 
     def _start_sweep(self, _entry: str) -> None:

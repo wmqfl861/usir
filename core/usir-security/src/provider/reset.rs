@@ -13,7 +13,7 @@
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
-use usir_types::crypto::{CrossSigningReset, ReauthCredential, RecoverySecret};
+use usir_types::crypto::{CrossSigningReset, ReauthCredential, RecoverySecret, RecoveryState};
 use usir_types::identity::IdentityProvider as _;
 use usir_types::matrix::codes as matrix_codes;
 use usir_types::{ErrorKind, MasterKey, Result, UsirError};
@@ -82,8 +82,9 @@ impl DeviceIdentity {
     /// Starts over with a new cross-signing identity for the logged-in
     /// account, with a new key backup and a new record key. Contacts see that
     /// it is another one. Needs nothing of the old one, so it also helps a
-    /// device that does not hold it; only the messages in a key backup whose
-    /// key this device does not have are lost to it.
+    /// device that does not hold it. The messages from before stay readable
+    /// where this device has the key of the key backup, or the seed of a key
+    /// identity opens it in secret storage.
     ///
     /// `secret` is what recovers a regular account from then on, a recovery
     /// key or else a password: the one from before would bring back the old
@@ -106,13 +107,15 @@ impl DeviceIdentity {
     /// cannot read the seed of the key identity; with `Unsupported` for a key
     /// identity that has replaced its key, which comes with a new identity,
     /// and for one whose key somebody else has, as that opens the new identity
-    /// too; and with `Unavailable` [`KEY_ROTATION_UNDER_WAY`] while a key
-    /// rotation pauses this device.
+    /// too; with `Unavailable` [`KEY_ROTATION_UNDER_WAY`] while a key rotation
+    /// pauses this device; and with `Conflict` [`NOT_SYNCED`] while this
+    /// device has not completed a sync and there are messages to bring along.
     ///
     /// [`Recovery::Missing`]: super::Recovery::Missing
     /// [`RECOVERY_SECRET_REUSED`]: usir_types::identity::codes::RECOVERY_SECRET_REUSED
     /// [`recovery_secret`]: usir_types::IdentityProvider::recovery_secret
     /// [`KEY_ROTATION_UNDER_WAY`]: matrix_codes::KEY_ROTATION_UNDER_WAY
+    /// [`NOT_SYNCED`]: matrix_codes::NOT_SYNCED
     pub async fn start_reset(&self, secret: Option<&str>) -> Result<ResetStarted> {
         let _set_up = self.setting_up.lock().await;
         let _recovery = self.recovering.lock().await;
@@ -242,7 +245,7 @@ impl DeviceIdentity {
     /// device got from that phone. The default key, the key backup and the
     /// record key may be from before the reset then.
     async fn left_reset(&self) -> Result<Option<Reset>> {
-        let noted = self.crypto.recovery_note().await?.map(|note| note.master_key);
+        let noted = self.recovery_note().await?.map(|note| note.master_key);
         let held = self.crypto.held_master_key().await?;
         let Some(master_key) = held.filter(|held| noted.is_some_and(|noted| noted != *held)) else {
             return Ok(None);
@@ -331,13 +334,12 @@ impl DeviceIdentity {
             // First of all, in case the phone is lost now.
             self.crypto.store_cross_signing_keys(&key, &reset.master_key).await?;
         }
-        if !reset.has_key_backup {
+        let had_key_backup = reset.has_key_backup;
+        if !had_key_backup {
             self.crypto.reset_key_backup(&key).await?;
             reset.has_key_backup = true;
             self.keep_reset(&reset).await?;
         }
-        // The sessions until now also went into the old key backup.
-        self.crypto.discard_outbound_room_keys().await?;
         self.put_record_key_under(&key).await?;
         if is_known {
             // The old private keys go last: they tell what the user must not
@@ -347,6 +349,10 @@ impl DeviceIdentity {
             // from above by now: this then makes one that has to open with
             // `secret` as well.
             let key = RecoverySecret::Key(self.crypto.enable_recovery(&secret).await?);
+            if had_key_backup && self.crypto.recovery_state().await? == RecoveryState::WithoutKeyBackup {
+                // It is not the present one any more.
+                self.crypto.reset_key_backup(&key).await?;
+            }
             if is_regular {
                 self.hand_on_storage_keys(&key).await?;
             }

@@ -19,6 +19,18 @@ the codes by SMS are used up
 [subject_oidc_failing]
 it cannot get the keys for logins with Google or Apple
 
+[subject_servers_failing]
+it cannot reach other servers
+
+[subject_push_failing]
+no notifications reach the phones
+
+[subject_relay_failing]
+something is wrong with its relay
+
+[subject_directory_failing]
+it cannot reach the community directory
+
 [subject_certificate_late]
 its certificate has not been renewed
 
@@ -94,6 +106,109 @@ sudo /opt/usir/bin/selfcheck
 If they stay out of reach, turn this kind of login off, so that nobody tries in vain. Those who have registered that way stay logged in on the phone they use, but cannot change phones or delete their account until it is on again. This is for Google; for Apple, use --apple-client-ids:
 
 sudo usir-admin upgrade --google-client-ids ""
+
+[servers_failing]
+Since ${servers_since} (UTC), nothing from ${server_name} has arrived at any other server, and it waits for ${servers_count} of them. People there do not see what is written here, and people here cannot join communities there. Between the people of this server, everything works as usual.
+
+[servers_help]
+Usually the network that the server is in lets nothing out, the firewall does not let outgoing TCP 443 and 8448 through, or names cannot be resolved. If it waits for one or two only, they may also have stopped themselves. The self-check tells which it is, for it tries to reach a few places outside:
+
+sudo /opt/usir/bin/selfcheck
+
+If it reaches them all, see on the overview of the web console which servers are waiting, and open the domain of one in the browser of your own computer: if that cannot connect either, that server itself has stopped, and what waits for it is sent by itself once it is back. Block one that will not come back, and it no longer counts.
+
+Once that is put right, the server tries all of them again within an hour, and what waits is sent by itself. If you do not want to wait, press “Try again now” on the overview.
+
+[push_failing]
+When there is a new message, ${server_name} asks the push gateway ${push_gateway} to wake the phone, and the gateway asks Apple, Google or another push service. Nothing wakes these phones now, and the people who use them see new messages only once they open the app:
+
+${push_lines}
+
+[push_line]
+${phones}: nothing has gone out since ${since} (UTC). People waiting: ${people}. ${why}
+
+[push_phones_ios]
+iPhones
+
+[push_phones_android]
+Android phones that Google wakes
+
+[push_phones_unifiedpush]
+Android phones with UnifiedPush
+
+[push_silent]
+This server cannot reach the push gateway (${detail}).
+
+[push_not_gateway]
+What answers there is not the push gateway (${detail}).
+
+[push_broken]
+The push gateway has a fault of its own (${detail}).
+
+[push_unknown_app]
+The push gateway does not know this app.
+
+[push_taken]
+The push gateway can be reached, but does not get them out.
+
+[push_help]
+${push_advice}
+
+You can tell everybody with an announcement in the console: until it works again, they have to open the app to see new messages. On Android, they can also open “Notifications” under “Me” and choose “The app stays connected”.
+
+[push_ours]
+The push gateway is on this server. Run the self-check first, which says whether it can be reached, and then look at the gateway's log, which has what Apple and Google answer:
+
+sudo /opt/usir/bin/selfcheck
+
+sudo docker compose -f /opt/usir/compose.yaml logs --tail 50 push
+
+[cut_off]
+Usually the network that the server is in does not get through to them, or the firewall does not let outgoing TCP 443 through. It may also be a fault there, and then you can only wait. To tell which, open ${place} in the browser of your own computer: if that cannot connect either, the fault is there, while a page that says M_UNRECOGNIZED or 404 counts as connected. The server tries again within an hour, and once it works, you hear no more about it.
+
+[behind]
+There is nothing to change on this server. Whoever runs that service has to put it right. The server tries again within an hour, and once it works, you hear no more about it.
+
+[relay_failing]
+Since ${relay_since} (UTC), the relay of ${server_name} has not answered (${relay_detail}). Private chats go through it when two phones cannot reach each other, or when somebody has turned on “Hide IP”. Now these can only go through the server, and where somebody has turned on “Never through the server”, the messages wait on the phone.
+
+[relay_uncounted]
+The relay of ${server_name} works as usual, but since ${relay_since} (UTC) it has not reported how much it relays (${relay_detail}). The daily limit of each account has no effect now: nothing stops somebody who uses it far more, and you pay for the traffic.
+
+[relay_help]
+Run the self-check, which looks whether the relay can be reached and whether its traffic is counted:
+
+sudo /opt/usir/bin/selfcheck
+
+If either fails, start the relay and its statistics again. Private chats that go through it are cut off, and the phones connect again by themselves:
+
+sudo docker compose -f /opt/usir/compose.yaml restart turn-stats turn
+
+[directory_failing]
+Since ${directory_since} (UTC), ${server_name} has asked the community directory ${directory_host} and never got an answer. ${directory_why} Nobody can find public communities by searching in the app now, and what a listed community on this server changes does not get to the directory. Links, QR codes and invitations work as usual.
+
+[directory_unreachable]
+It cannot be reached (${detail}).
+
+[directory_no_answer]
+What answers there is not what the directory says (${detail}).
+
+[directory_help]
+${directory_advice}
+
+[directory_ours]
+The directory is on this server. Run the self-check first, which says whether it can be reached, and then look at the logs of the directory and its database:
+
+sudo /opt/usir/bin/selfcheck
+
+sudo docker compose -f /opt/usir/compose.yaml logs --tail 50 directory directory-db
+
+[directory_theirs]
+${advice}
+
+If you do not want a directory any more, run this, and the server no longer asks it. Then nobody finds public communities by searching in the app:
+
+sudo usir-admin upgrade --directory-url ""
 
 [certificate_late]
 The ingress proxy should have renewed the certificates of these names long ago, and has not. Once a certificate has expired, neither apps nor other servers can connect to its name:

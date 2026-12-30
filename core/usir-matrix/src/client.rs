@@ -2658,8 +2658,14 @@ impl CryptoGateway for MatrixClient {
         recovery.restore_room_keys(&self.history_lock, synced).await
     }
 
+    async fn restore_room_keys_with(&self, secret: &RecoverySecret) -> Result<u64> {
+        let recovery = self.recovery()?;
+        let synced = self.sync_token().await?.is_some();
+        recovery.restore_room_keys_with(secret, synced).await
+    }
+
     async fn reset_key_backup(&self, recovery: &RecoverySecret) -> Result<()> {
-        self.recovery()?.reset_backup(recovery).await
+        self.recovery()?.reset_backup(recovery, self.clock.as_deref()).await
     }
 
     async fn secret(&self, recovery: &RecoverySecret, name: &str) -> Result<Option<SecretBytes>> {
@@ -2762,12 +2768,7 @@ impl CryptoGateway for MatrixClient {
 
     async fn discard_outbound_room_keys(&self) -> Result<()> {
         self.own_user()?;
-        for room in self.client.rooms() {
-            room.discard_room_key()
-                .await
-                .map_err(|e| sdk("discard the outbound room key", e))?;
-        }
-        Ok(())
+        room_keys::discard_outbound(&self.client).await
     }
 
     async fn finish_key_rotation(&self, recovery: &RecoverySecret) -> Result<OldKeyBackups> {

@@ -44,7 +44,7 @@ use crate::recovery::{
 use crate::room_keys;
 
 /// The IDs of Megolm sessions, by room.
-type SessionIds = BTreeMap<OwnedRoomId, BTreeSet<String>>;
+pub(crate) type SessionIds = BTreeMap<OwnedRoomId, BTreeSet<String>>;
 
 fn not_kept(what: &str) -> UsirError {
     UsirError::new(
@@ -351,7 +351,12 @@ impl Recovery<'_> {
     /// `key` decrypts, of every room this device knows but those it knows to
     /// be unencrypted, and adds them to `read`. Answers how many it did not
     /// have, or had only from a later message index.
-    async fn take_room_keys(&self, version: &str, key: &BackupDecryptionKey, read: &mut SessionIds) -> Result<u64> {
+    pub(crate) async fn take_room_keys(
+        &self,
+        version: &str,
+        key: &BackupDecryptionKey,
+        read: &mut SessionIds,
+    ) -> Result<u64> {
         let mut taken: usize = 0;
         for room in self.rooms_with_room_keys() {
             let request = get_backup_keys_for_room::v3::Request::new(version.to_owned(), room.clone());

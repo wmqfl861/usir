@@ -111,6 +111,15 @@ pub enum ChatAlert {
     PeerUnconfirmed,
 }
 
+/// What this phone knows of the room of a chat that the account's own server
+/// has lost.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct RoomLost {
+    /// Since when the peer's server does not answer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unanswered: Option<Timestamp>,
+}
+
 /// Whom this phone takes for the peer: only the devices that `master_key`
 /// vouches for get room keys, requests and signals.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -395,6 +404,10 @@ pub(crate) struct Chat {
     /// The device of this account that sent it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub requested_from: Option<DeviceId>,
+    /// The server of this account has lost the room. Until the account is back
+    /// in there, nothing goes through it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub room_lost: Option<RoomLost>,
     /// When this phone last looked for devices of the peer that lack the
     /// request; `None` when it has to look now.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -514,6 +527,7 @@ impl Chat {
             server_blocked: false,
             requested: BTreeSet::new(),
             requested_from: None,
+            room_lost: None,
             looked: None,
             accepted: false,
             record_due: false,
@@ -712,7 +726,8 @@ impl Chat {
 
     /// Takes in what a backup has of the same chat. What this phone has
     /// stays, but for how far the chat came: a request may still wait here
-    /// whose answer the other phone got.
+    /// whose answer the other phone got. Whether the server has the room, this
+    /// phone knows better.
     ///
     /// When this phone only found the chat on the server, the backup knows
     /// better how far it came and what the request said. What changed since,
@@ -795,7 +810,9 @@ impl Chat {
             ChatState::Requested if me_gone || peer_gone => Change::Declined,
             ChatState::Requested if joined(&self.peer) => Change::Joined,
             ChatState::Active if me_gone || peer_gone => Change::Left,
-            ChatState::PeerLeft if joined(me) && joined(&self.peer) => Change::Joined,
+            // For this phone a request is over that the server has lost,
+            // which the peer may have accepted.
+            ChatState::Declined | ChatState::PeerLeft if joined(me) && joined(&self.peer) => Change::Joined,
             _ => Change::None,
         }
     }
@@ -814,6 +831,11 @@ impl Chat {
         };
         let extra = (!self.others.is_empty()).then_some(ChatAlert::ExtraAccount);
         extra.into_iter().chain(identity).collect()
+    }
+
+    /// Whether the peer declined or left.
+    pub fn is_over(&self) -> bool {
+        matches!(self.state, ChatState::Declined | ChatState::PeerLeft)
     }
 
     /// Whether both are in the chat, and the peer is still who it was.

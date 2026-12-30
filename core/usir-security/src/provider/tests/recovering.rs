@@ -7,7 +7,7 @@
 
 use futures::{FutureExt, poll};
 use usir_types::EventId;
-use usir_types::crypto::RecoveryOutcome;
+use usir_types::crypto::{RECOVERY_NOTE_EVENT_TYPE, RecoveryOutcome};
 
 use super::setting_up::{DAY, DEFAULT_KEY, MASTER_SECRET, reads_message, registered, write_message};
 use super::storage_keys::used;
@@ -511,6 +511,43 @@ fn it_remembers_what_the_server_said() {
         let key_identity = registered(&setup, 1472).await;
         looks(&key_identity, &[]).await;
         assert_eq!(known(&key_identity).await, None);
+    });
+}
+
+/// What this app would never have noted there is no note, whatever it says:
+/// the user is asked for what they set, and no phone goes on with a reset that
+/// nobody has begun.
+#[test]
+fn what_names_no_identity_counts_as_no_note() {
+    let harness = RealIdentityHarness::new();
+    let setup = Setup::new(&harness);
+    block_on(async {
+        let alice = alices_phone(&setup, 1476).await;
+        let user = alice.user_id();
+        alice.identity.set_recovery(PASSWORD).await.unwrap();
+        let message = write_message(&alice).await;
+        let note = setup.server.account_data(&user, RECOVERY_NOTE_EVENT_TYPE).unwrap();
+        let is_there = || setup.server.key_backup(&user, None).unwrap().version;
+        let version = is_there();
+        let key = alice.master_key().await;
+        for (seed, name) in (1477..).zip(["", "another", &key.as_str()[1..], user.as_str()]) {
+            let mut made_up = note.clone();
+            made_up["master_key"] = json!(name);
+            let made_up = Some(made_up);
+            setup
+                .server
+                .set_account_data(&user, RECOVERY_NOTE_EVENT_TYPE, made_up)
+                .unwrap();
+            let new = new_phone(&setup, &alice, seed).await;
+            new.identity.look_at_recovery().await.unwrap();
+            assert_eq!(known(&new).await, has(Recovery::Password), "{name}");
+            let keys = alice.client.export_private_keys().await.unwrap();
+            new.client.import_private_keys(&keys).await.unwrap();
+            assert_eq!(new.identity.set_up().await.unwrap(), SetUp::Ready, "{name}");
+            assert_eq!(is_there(), version, "{name}");
+            // Typing it there puts a note in its place.
+            brings_back(&setup, &alice, PASSWORD, &[&message], name).await;
+        }
     });
 }
 

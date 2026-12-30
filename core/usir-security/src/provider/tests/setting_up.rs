@@ -329,6 +329,7 @@ fn what_the_server_lost_comes_back() {
             &[RECORD_KEY_SECRET],
             &[DEFAULT_KEY, MASTER_SECRET, BACKUP_SECRET, RECORD_KEY_SECRET],
             &["the key backup"],
+            &["the key of a later one"],
         ]) {
             let what = format!("without {lost:?}");
             for lost in lost {
@@ -337,6 +338,7 @@ fn what_the_server_lost_comes_back() {
                         let version = version().expect("there is one");
                         setup.server.delete_key_backup(&user, &version).unwrap();
                     }
+                    "the key of a later one" => drop(setup.server.add_key_backup(&user).unwrap()),
                     secret => forget(secret),
                 }
             }
@@ -359,6 +361,30 @@ fn what_the_server_lost_comes_back() {
         assert_eq!(error.code, matrix_codes::RECOVERY_INCOMPLETE);
         assert_eq!(alice.identity.set_up().await.unwrap(), SetUp::Ready);
         assert_eq!(alice.client.recovery_state().await.unwrap(), RecoveryState::Enabled);
+    });
+}
+
+/// The present key backup may be one that nobody has the key of: a phone has
+/// started it and stopped before it had put the key there. The words still
+/// open the one before, so the next phone reads what is in there, and brings
+/// it along to the one after that.
+#[test]
+fn a_key_backup_without_its_key_costs_no_message() {
+    let harness = RealIdentityHarness::new();
+    let setup = Setup::new(&harness);
+    block_on(async {
+        let alice = registered(&setup, 1252).await;
+        alice.client.sync_once(Duration::ZERO).await.unwrap();
+        assert_eq!(alice.identity.set_up().await.unwrap(), SetUp::Ready);
+        let message = write_message(&alice).await;
+        for seed in [1253, 1254] {
+            setup.server.add_key_backup(&alice.user_id()).unwrap();
+            let next = with_the_words_of(&setup, &alice, seed).await;
+            next.client.sync_once(Duration::ZERO).await.unwrap();
+            assert_eq!(next.identity.set_up().await.unwrap(), SetUp::Ready);
+            assert!(reads_message(&next, &message).await, "{seed}");
+            comes_back(&setup, &next, seed + 10, "from there").await;
+        }
     });
 }
 
@@ -403,9 +429,10 @@ fn a_failure_does_not_hold_up_the_rest() {
         for (is_next, answered, breaks) in [
             (false, 7, "recover"),
             (false, 8, "enable_recovery"),
-            (false, 10, "reset_key_backup"),
-            (false, 12, "set_secret"),
-            (false, 15, "set_recovery_note"),
+            (false, 10, "restore_room_keys_with"),
+            (false, 11, "reset_key_backup"),
+            (false, 13, "set_secret"),
+            (false, 16, "set_recovery_note"),
             (true, 4, "profile_field"),
             (true, 5, "recovery_state"),
             (true, 6, "secret"),

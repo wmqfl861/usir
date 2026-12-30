@@ -36,7 +36,7 @@ fn secret_bytes(text: &str) -> SecretBytes {
 }
 
 /// An account that can reset cross-signing, with cross-signing set up.
-async fn resettable_account(harness: &dyn MatrixHarness) -> TestAccount {
+pub(super) async fn resettable_account(harness: &dyn MatrixHarness) -> TestAccount {
     let account = harness.new_reauth_account().await;
     account
         .crypto

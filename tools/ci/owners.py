@@ -229,10 +229,10 @@ def render_summary(result: CheckResult, owners_source: str) -> str:
             lines.append(f"| {owner} | `{path}` |")
     lines.append("")
     if result.ok:
-        lines.append(f"PR 已打上 `{CROSS_WP_LABEL}` 标签，由上表的负责方合并。")
+        lines.append(f"PR 已打上 `{CROSS_WP_LABEL}` 标签，上表的负责方在 PR 里写下同意以后才合并。")
     else:
         lines.append(
-            f"请给 PR 打上 `{CROSS_WP_LABEL}` 标签，并在说明里写明对方是谁，由对方的线程合并。"
+            f"请给 PR 打上 `{CROSS_WP_LABEL}` 标签，并在说明里写明对方是谁，对方同意以后才合并。"
             "打完标签后检查会自动重跑。"
         )
     return "\n".join(lines) + "\n"

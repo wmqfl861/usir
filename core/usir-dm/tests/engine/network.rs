@@ -711,8 +711,8 @@ impl MatrixGateway for Network {
         Ok(room)
     }
 
-    async fn join(&self, room: &RoomId) -> Result<()> {
-        self.pass(Call::Join, self.matrix.join(room)).await?;
+    async fn join_via(&self, room: &RoomId, via: &[String]) -> Result<()> {
+        self.pass(Call::Join, self.matrix.join_via(room, via)).await?;
         lock(&self.rooms).known.insert(room.clone());
         Ok(())
     }
@@ -922,6 +922,11 @@ impl MatrixGateway for Network {
         self.matrix.state(room, event_type, state_key).await
     }
 
+    async fn state_events(&self, room: &RoomId, event_type: &str) -> Result<Vec<RoomEvent>> {
+        self.require_known(room)?;
+        self.matrix.state_events(room, event_type).await
+    }
+
     // What this part of the engine does not call.
 
     async fn login_with_token(&self, _: &str, _: &DeviceId) -> Result<Session> {
@@ -940,7 +945,7 @@ impl MatrixGateway for Network {
         unused()
     }
 
-    async fn join_via(&self, _: &RoomId, _: &[String]) -> Result<()> {
+    async fn join(&self, _: &RoomId) -> Result<()> {
         unused()
     }
 

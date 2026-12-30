@@ -123,6 +123,15 @@ describe.each(["zh", "en"] as const)("the names of places in the app (%s)", (lan
         ["reports", "reportsOperators"],
       ],
     ],
+    [
+      "self-host",
+      [
+        ["me", "meTab"],
+        ["me", "meNotifications"],
+        ["me", "meNoticeOwn"],
+        ["messages", "messagesHideIp"],
+      ],
+    ],
   ])("are those that the page %s sends people to", (page, places) => {
     const { text } = readText(language, page).body;
     for (const [feature, key] of places) {
