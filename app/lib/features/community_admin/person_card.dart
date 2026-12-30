@@ -38,6 +38,19 @@ class PersonCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final texts = MessagesLocalizations.of(context);
     final styles = Theme.of(context).textTheme;
+    // As in a [ListRow]: a large date leaves no room for the name next to it.
+    final isLarge = TextSizes.areLarge(context);
+    final who = Text(
+      nameLine(name) ?? texts.messagesNameless,
+      style: styles.titleMedium,
+    );
+    final when = switch (atMs) {
+      null => null,
+      final at => Text(
+        listTime(context, DateTime.fromMillisecondsSinceEpoch(at)),
+        style: styles.bodySmall!.copyWith(color: UsirColors.of(context).muted),
+      ),
+    };
     return Section(
       children: [
         Padding(
@@ -51,18 +64,15 @@ class PersonCard extends StatelessWidget {
               children: [
                 Avatar(id: userId, name: name, size: ListRow.leadingSize),
                 Expanded(
-                  child: Text(
-                    nameLine(name) ?? texts.messagesNameless,
-                    style: styles.titleMedium,
-                  ),
+                  child: isLarge
+                      ? Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          spacing: Gaps.xs,
+                          children: [who, ?when],
+                        )
+                      : who,
                 ),
-                if (atMs case final at?)
-                  Text(
-                    listTime(context, DateTime.fromMillisecondsSinceEpoch(at)),
-                    style: styles.bodySmall!.copyWith(
-                      color: UsirColors.of(context).muted,
-                    ),
-                  ),
+                if (!isLarge) ?when,
               ],
             ),
           ),
