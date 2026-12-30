@@ -10,6 +10,7 @@ use usir_media::picture::{Kind, Most, Picture};
 use usir_media::pixels::{Packed, Pixels};
 use usir_media::profile;
 
+use crate::images::is_bare;
 use crate::pictures::segments;
 use crate::profile::written;
 
@@ -567,6 +568,7 @@ fn a_picture_is_packed_again() {
     let drawn = unpack(include_bytes!("pictures/interlaced.png"), WHOLE).unwrap();
     let packed = photo.pack(90).unwrap();
     assert_eq!(looks(&packed), (Kind::Jpeg, 21, 33));
+    assert!(is_bare(&packed.bytes));
     let again = unpack(&packed.bytes, WHOLE).unwrap();
     assert!(distance(again.samples().0, photo.samples().0) < 3.0);
     // The fewer of it is kept, the smaller it gets.
@@ -601,6 +603,7 @@ fn a_picture_is_packed_again() {
         let clear = unpack(&png(3, channels, &old), WHOLE).unwrap();
         let packed = clear.pack(80).unwrap();
         assert_eq!(looks(&packed), (Kind::Png, 3, 2));
+        assert!(is_bare(&packed.bytes));
         assert_eq!(samples(&packed.bytes, WHOLE), (old, channels));
     }
 }
@@ -611,15 +614,18 @@ fn a_picture_keeps_what_its_colors_mean() {
     let says = |file: &[u8], channels: usize| {
         let pixels = unpack(file, WHOLE).unwrap();
         assert_eq!(pixels.samples().1, channels);
-        let of = |packed: Packed| match packed.picture.kind {
-            Kind::Jpeg => jpeg_decoder_of(&packed.bytes).icc_profile(),
-            _ => png::Decoder::new(Cursor::new(&packed.bytes))
-                .read_info()
-                .unwrap()
-                .info()
-                .icc_profile
-                .clone()
-                .map(|it| it.to_vec()),
+        let of = |packed: Packed| {
+            assert!(is_bare(&packed.bytes));
+            match packed.picture.kind {
+                Kind::Jpeg => jpeg_decoder_of(&packed.bytes).icc_profile(),
+                _ => png::Decoder::new(Cursor::new(&packed.bytes))
+                    .read_info()
+                    .unwrap()
+                    .info()
+                    .icc_profile
+                    .clone()
+                    .map(|it| it.to_vec()),
+            }
         };
         let (large, small) = (
             of(pixels.pack(80).unwrap()),
