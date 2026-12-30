@@ -122,7 +122,10 @@ fn what_was_written_elsewhere_is_in_the_gap() {
         let (gap, came) = two.sync(bob).await;
         assert_eq!(came, ["a2"], "bob was online");
         let gap = gap.expect("a0 and a1 are missing");
-        // His server gets them once he asks for what is missing.
+        // His server gets them once he asks for what is missing, and not when
+        // Alice does.
+        let all = TimelineGap::whole_timeline();
+        assert_eq!(alice.fill_gap(&two.room, &all, 5).await.unwrap().events.len(), 5);
         let first = first.unwrap();
         let unknown = bob.event(&two.room, &first).await.unwrap_err();
         assert_eq!(

@@ -21,10 +21,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::json;
-use usir_types::matrix::{SyncItem, TimelineGap};
+use usir_types::matrix::{RoomEvent, SyncItem, TimelineGap};
 use usir_types::{Result, RoomId, UserId};
 
-use super::{FakeMatrix, Gap, Room};
+use super::{FakeMatrix, FakeMatrixClient, Gap, Room};
 
 /// How many messages a server gets from the others for one page at most. The
 /// page ends before the next one that it lacks.
@@ -103,6 +103,14 @@ impl Cuts {
         self.how(user, position).is_none_or(|how| how == How::Came)
     }
 
+    /// The server of `user` has got the event at `position`.
+    fn come(&mut self, user: &UserId, position: usize) {
+        let is_late = self.is_late(user, position);
+        if let Some(late) = self.late.get_mut(&position).filter(|_| is_late) {
+            late.how = How::Came;
+        }
+    }
+
     /// `sender` has written what is at `position`.
     pub(super) fn note(&mut self, sender: &UserId, position: usize) {
         if let Some(side) = &self.side {
@@ -156,9 +164,7 @@ impl Room {
         }
         page.reverse();
         for position in &page {
-            if let Some(late) = self.cuts.late.get_mut(position) {
-                late.how = How::Came;
-            }
+            self.cuts.come(user, *position);
         }
         if let (Some(first), Some(from)) = (page.first(), self.known_from.get_mut(user)) {
             *from = *first.min(from);
@@ -175,6 +181,19 @@ impl FakeMatrix {
         let side = side.iter().map(|user| (*user).clone()).collect();
         server.room_mut(room)?.cuts.side = Some(side);
         Ok(())
+    }
+
+    /// Test control: all that is in `room` and not deleted, as the device of
+    /// `reader` gets it once its server has it, the oldest first. To look at it
+    /// here does not bring anything to a server.
+    pub fn everything_in(&self, room: &RoomId, reader: &FakeMatrixClient) -> Result<Vec<RoomEvent>> {
+        let server = self.lock();
+        let device = reader.me(&server)?;
+        let there = server.room(room)?;
+        let positions = (0..there.timeline.len()).filter(|position| !there.is_deleted(*position));
+        Ok(positions
+            .map(|position| there.event_for(room, position, &device))
+            .collect())
     }
 
     /// Test control: the servers in `room` reach each other again. The `latest`
