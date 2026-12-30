@@ -30,6 +30,15 @@ export type Texts = Like<typeof zh>;
 
 const TEXTS: Readonly<Record<Language, Texts>> = { zh, en };
 
+/** The languages of the console, which are those of the app. */
+export const LANGUAGES: readonly Language[] = ["zh", "en"];
+
+/** In both, whatever the page is in (letters.ts). */
+export const LETTERS: Readonly<Record<Language, Texts["LETTERS"]>> = {
+  zh: zh.LETTERS,
+  en: en.LETTERS,
+};
+
 export const {
   ACCOUNT_STATES,
   ACCOUNT_TEXT,
@@ -37,6 +46,7 @@ export const {
   ACTION_KINDS,
   ACTION_LABELS,
   ADMIN_TEXT,
+  ADVICE_TEXT,
   ANNOUNCEMENT_TEXT,
   CLOSING_TEXT,
   CODES_TEXT,

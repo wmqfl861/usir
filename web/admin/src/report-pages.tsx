@@ -9,9 +9,11 @@
 // Whoever reported something gets its number from the app, the only trace that they have
 // of it, and asks the operator with it: so a report can be looked up by its number.
 // A report on a community says which one it is, how often what was reported was reported
-// before (subject.tsx), and leads to the pages where something can be done about it.
+// before (subject.tsx), what is usually done about such a thing (advice.tsx), and leads to the
+// pages where something can be done about it.
 
 import { useEffect, useState } from "preact/hooks";
+import { ReportAdvice } from "./advice.tsx";
 import { type AdminApi, segment } from "./api.ts";
 import { type EvidenceItem, EvidenceList } from "./evidence.tsx";
 import { Foreign } from "./foreign.tsx";
@@ -560,6 +562,7 @@ function ReportDetails({
         </blockquote>
       )}
       {report.handed_over !== undefined && <HandedOverList items={report.handed_over} />}
+      {report.state === "open" && <ReportAdvice report={report} />}
       <EvidenceList
         evidence={shown ?? report.evidence}
         open={shown !== null}
