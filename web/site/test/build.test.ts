@@ -13,7 +13,16 @@ import { OFFICIAL_SERVER_NAME, WEBSITE_DOMAIN } from "../../shared/constants.ts"
 import { buildSite, loadIcon } from "../tools/build.ts";
 import { DEFAULT_CONFIG, type Downloads, type SiteConfig } from "../tools/config.ts";
 import { drawing, drawingFile, ICON_FILE } from "../tools/drawings.ts";
-import { HOME_DRAWINGS, HOME_PAGE, readText, SOURCE, sitePages } from "../tools/pages.ts";
+import {
+  HOME_DRAWINGS,
+  HOME_LOOK,
+  HOME_PAGE,
+  LANGUAGES,
+  readText,
+  SOURCE,
+  sitePages,
+} from "../tools/pages.ts";
+import { readPicture } from "../tools/pictures.ts";
 import { PREVIEW_FILE, resolve } from "../tools/rules.ts";
 import { type AppAssociation, wellKnownFiles } from "../tools/well-known.ts";
 import { FILLED, MAIL } from "./filled.ts";
@@ -166,9 +175,14 @@ describe.each(PAGES.map((p) => [p.file, p] as const))("%s", (file, page) => {
     }
   });
 
-  it("loads nothing: no src, no external link, no frame, form, font or import", () => {
-    const page_ = text();
-    expect(page_).not.toMatch(/\ssrc=/i);
+  it("loads nothing: no external picture or link, no frame, form, font or import", () => {
+    // The pages of the app are in the home page itself.
+    const page_ = text().replaceAll(
+      /<img src="data:image\/webp;base64,[A-Za-z0-9+/]+=*" width="\d+" height="\d+" alt="[^"]+">/g,
+      "",
+    );
+    expect(page_ !== text()).toBe(file.endsWith("index.html"));
+    expect(page_).not.toMatch(/\ssrc(?:set)?=/i);
     expect(page_).not.toMatch(/<(?:iframe|object|embed|form|img|base|video|audio|source)\b/i);
     expect(page_).not.toMatch(/\son[a-z]+=/i);
     expect([...page_.matchAll(/<link\b[^>]*>/g)].map((m) => m[0])).toEqual([
@@ -350,21 +364,24 @@ describe("the home page", () => {
     ["index.html", "zh", ""],
     ["en/index.html", "en", "/en"],
   ] as const)(
-    "%s says what U社 is, then has a panel for each section",
+    "%s says what U社 is, shows the app, then has a panel for each other section",
     (file, language, prefix) => {
       const page = pages.get(file) ?? "";
       const text = readText(language, HOME_PAGE);
       const [, main = ""] = /<main class="wide">\n([\s\S]*)\n<\/main>/.exec(page) ?? [];
-      const [hero = "", panels = ""] = main.split('<div class="panels">\n');
+      const [top = "", panels = ""] = main.split('<div class="panels">\n');
+      const [hero = "", look = ""] = top.split('<section class="look">\n');
       const download = `<p class="actions"><a class="button" href="${prefix}/download">[^<]+</a></p>`;
       expect(hero).toMatch(/^<div class="hero">\n<div>\n<h1>U社<\/h1>\n<p>U社 /);
       expect(hero).toContain(text.lead.text);
       expect(hero).toMatch(new RegExp(download));
       expect(hero).toContain(drawing(drawingFile("banner"), "banner").text);
+      expect(text.sections.map((s) => s.id)).toEqual([HOME_LOOK, ...HOME_DRAWINGS]);
+      const [shown, ...others] = text.sections;
+      expect(look).toBe(`${shown?.body.text}\n</section>\n`);
       const sections = panels.split("<section>").slice(1);
-      expect(text.sections.map((s) => s.id)).toEqual([...HOME_DRAWINGS]);
       expect(sections).toHaveLength(HOME_DRAWINGS.length);
-      for (const [i, { id, body }] of text.sections.entries()) {
+      for (const [i, { id, body }] of others.entries()) {
         expect(body.text).toMatch(new RegExp(`^<h2 id="${id}">`));
         const sign = drawing(drawingFile(id), "sign").text;
         expect(sections[i], id).toMatch(/<\/section>\n/);
@@ -375,6 +392,19 @@ describe("the home page", () => {
       expect(page).not.toContain('<meta name="robots"');
     },
   );
+
+  it("shows each page of the app in the language of the page, and stays small", () => {
+    const [zh = [], en = []] = LANGUAGES.map((language) => {
+      const page = pages.get(language === "zh" ? "index.html" : "en/index.html") ?? "";
+      expect(Buffer.byteLength(page), language).toBeLessThan(300_000);
+      const addresses = [...page.matchAll(/<img src="([^"]*)"/g)].map(([, address]) => address);
+      const { pictures } = readText(language, HOME_PAGE);
+      expect(addresses).toEqual(pictures.map((name) => readPicture(language, name)?.address));
+      return addresses;
+    });
+    expect(zh).toHaveLength(4);
+    expect(new Set([...zh, ...en]).size).toBe(8);
+  });
 });
 
 describe("the pages with a script", () => {

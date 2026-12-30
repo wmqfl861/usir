@@ -2,8 +2,8 @@
 // The text pages of the website (content/<language>/<name>.md) are written in a small
 // part of Markdown and turned into HTML at build time. Anything outside that part is an
 // error rather than a guess, so that a page never quietly shows something other than
-// what its author meant; and nothing in it can load anything: there are no images, raw
-// HTML shows as text, and links go only to pages of this website.
+// what its author meant; and nothing in it can load anything: raw HTML shows as text, links
+// go only to pages of this website, and a picture is in the page itself.
 //
 //   ---              front matter, only first: "draft: true" or "draft: false"
 //   ---
@@ -16,6 +16,9 @@
 //   > text           a block quote
 //   ```              a code block, shown as written
 //   | a | b |        a table: a header row, a row of ---, then the rows; \| is a "|"
+//   ![a](name) text  a page of the app (tools/pictures.ts) with a text below it. What it
+//                    shows, a, is for those who cannot see it. The next line can have
+//                    another one, which stands next to it
 //   `code`, **strong**, [text](/path), [text](/path#id), [text](#id)
 //   \x               x as it is, for any ASCII punctuation x
 //   ::: name         the lines up to the next ::: are only there in a build that knows
@@ -30,6 +33,7 @@
 // belongs to an item is never in doubt.
 
 import { escapeHtml, type Html, raw, textOf } from "./html.ts";
+import type { Picture } from "./pictures.ts";
 
 export class MarkdownError extends Error {
   override name = "MarkdownError";
@@ -60,6 +64,8 @@ export interface Document {
   links: readonly string[];
   /** The facts that the text has, in alphabetical order. */
   facts: readonly string[];
+  /** The names of the pictures, in order. */
+  pictures: readonly string[];
 }
 
 /**
@@ -70,6 +76,9 @@ export type Known = Readonly<Record<string, Readonly<Record<string, string>> | n
 
 /** What a text can have as {{name}}: every name there is, with what stands there. */
 export type Facts = Readonly<Record<string, string>>;
+
+/** The picture of a name; null when there is none. */
+export type Pictures = (name: string) => Picture | null;
 
 interface Line {
   text: string;
@@ -83,7 +92,16 @@ type Block =
   | { kind: "list"; ordered: boolean; items: Block[][] }
   | { kind: "code"; text: string }
   | { kind: "quote"; blocks: Block[] }
-  | { kind: "table"; head: string[]; rows: string[][]; line: number };
+  | { kind: "table"; head: string[]; rows: string[][]; line: number }
+  | { kind: "pictures"; shown: Shown[] };
+
+/** A picture as written: what it shows, its name, and the text below it. */
+interface Shown {
+  what: string;
+  name: string;
+  text: string;
+  line: number;
+}
 
 const WORD_ID = "[a-z0-9]+(?:-[a-z0-9]+)*";
 const FENCE = /^```([a-z0-9-]*)$/;
@@ -94,6 +112,7 @@ const NUMBERED = /^(\d{1,3})\. (.*)$/;
 const QUOTE = /^>(?: (.*))?$/;
 const TABLE_ROW = /^\|.*\|$/;
 const TABLE_RULE = /^\|(?: *-{3,} *\|)+$/;
+const PICTURE = new RegExp(`^!\\[([^\\]]+)\\]\\((${WORD_ID})\\) (.+)$`);
 const CHOICE = /^::: ([a-z]+(?:-[a-z]+)*)$/;
 const VALUE = /\{([a-z0-9_]+)\}/g;
 const FACT = /\{\{([a-z]+(?:_[a-z]+)*)\}\}/y;
@@ -108,15 +127,18 @@ const HREF = new RegExp(`^(?:/(?:en/)?(?:${WORD_ID})?(?:#${WORD_ID})?|#${WORD_ID
 class Parser {
   readonly headings: Heading[] = [];
   readonly links: string[] = [];
+  readonly shown: string[] = [];
   /** The facts that the text has. */
   readonly used = new Set<string>();
   private readonly ids = new Set<string>();
   private readonly where: string;
   private readonly facts: Facts;
+  private readonly pictures: Pictures;
 
-  constructor(where: string, facts: Facts) {
+  constructor(where: string, facts: Facts, pictures: Pictures) {
     this.where = where;
     this.facts = facts;
+    this.pictures = pictures;
   }
 
   error(line: number, message: string): MarkdownError {
@@ -226,6 +248,15 @@ class Parser {
         i = next;
         continue;
       }
+      if (startsPicture(text)) {
+        const shown: Shown[] = [];
+        while (startsPicture(lines[i]?.text ?? "")) {
+          shown.push(this.picture(lines[i] as Line));
+          i += 1;
+        }
+        blocks.push({ kind: "pictures", shown });
+        continue;
+      }
       const paragraph = [text];
       i += 1;
       while (i < lines.length) {
@@ -288,6 +319,14 @@ class Parser {
     };
     this.headings.push(found);
     return { kind: "heading", heading: found };
+  }
+
+  private picture(line: Line): Shown {
+    const [, what, name, text] = PICTURE.exec(line.text) ?? [];
+    if (what === undefined || name === undefined || text === undefined) {
+      throw this.error(line.number, "a picture is ![what it shows](name) and the text below it");
+    }
+    return { what, name, text, line: line.number };
   }
 
   private list(lines: readonly Line[], start: number): [Block, number] {
@@ -475,7 +514,25 @@ class Parser {
           "</table></div>",
         ].join("\n");
       }
+      case "pictures":
+        // This one too scrolls sideways on a phone.
+        return [
+          '<div class="pictures" tabindex="0">',
+          ...block.shown.map((shown) => this.renderPicture(shown)),
+          "</div>",
+        ].join("\n");
     }
+  }
+
+  private renderPicture({ what, name, text, line }: Shown): string {
+    const picture = this.pictures(name);
+    if (picture === null) {
+      throw this.error(line, `there is no picture ${name}`);
+    }
+    this.shown.push(name);
+    const { address, width, height } = picture;
+    const seen = `<img src="${address}" width="${width}" height="${height}" alt="${escapeHtml(what)}">`;
+    return `<figure>${seen}<figcaption>${this.inline(text, line)}</figcaption></figure>`;
   }
 
   /** A list item of one paragraph, maybe followed by a list, is written without <p>. */
@@ -497,6 +554,8 @@ function startsTable(lines: readonly Line[], i: number): boolean {
   return TABLE_ROW.test((lines[i] as Line).text) && TABLE_RULE.test(lines[i + 1]?.text ?? "");
 }
 
+const startsPicture = (text: string) => text.startsWith("![");
+
 function startsBlock(lines: readonly Line[], i: number): boolean {
   const text = (lines[i] as Line).text;
   return (
@@ -505,6 +564,7 @@ function startsBlock(lines: readonly Line[], i: number): boolean {
     QUOTE.test(text) ||
     BULLET.test(text) ||
     NUMBERED.test(text) ||
+    startsPicture(text) ||
     startsTable(lines, i)
   );
 }
@@ -558,8 +618,9 @@ export function markdown(
   where: string,
   known: Known = {},
   facts: Facts = {},
+  pictures: Pictures = () => null,
 ): Document {
-  const parser: Parser = new Parser(where, facts);
+  const parser: Parser = new Parser(where, facts, pictures);
   const lines = source.split(/\r?\n/).map((text, i) => ({ text: text.trimEnd(), number: i + 1 }));
   const all = parser.chosen(lines, known);
   const tab = all.find((l) => l.text.includes("\t"));
@@ -618,5 +679,6 @@ export function markdown(
     headings: parser.headings,
     links: parser.links,
     facts: used,
+    pictures: parser.shown,
   };
 }

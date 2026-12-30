@@ -2,6 +2,15 @@
 
 U社 is a fully open-source platform for communities. Once signed up, anyone can start a community with several channels, search the public directory for communities by interest and join them, and chat privately with others.
 
+## What the app looks like {#look}
+
+![A channel of a community: somebody sends a photo, somebody mentions you, and you answer](channel) Communities talk in channels, with pictures, voice messages and files.
+![The public directory: communities by category and keyword, each with its size and what it is about](directory) Find public communities by what interests you.
+![A private chat: each message says whether it went directly or through the server, and whether it arrived](chat) Every message of a private chat says which way it took.
+![The settings for private chats: whether messages may go through the server, whether others see your IP address, who can reach you](privacy) You decide how messages travel, and who can reach you.
+
+The people, communities and messages in these pictures are made up.
+
 ## Start your own community {#communities}
 
 - Everyone can start a community, talk in its channels, and appoint admins to help review join requests and manage members.

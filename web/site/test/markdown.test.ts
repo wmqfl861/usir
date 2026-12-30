@@ -2,10 +2,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // The part of Markdown the text pages are written in (tools/markdown.ts): what each
 // piece turns into, that anything outside it is an error, and that no input at all can
-// put a script, a style, an image or a link off the website into a page.
+// put a script, a style, a picture from elsewhere or a link off the website into a page.
 
 import { describe, expect, it } from "vitest";
 import { joinLines, MarkdownError, markdown } from "../tools/markdown.ts";
+import type { Picture } from "../tools/pictures.ts";
 
 /** The HTML of a page with this body. */
 const body = (text: string) => markdown(`# Title\n\n${text}\n`, "test.md").body.text;
@@ -340,6 +341,83 @@ describe("a ::: block", () => {
     expect(refused("::: later\n::: a-release\nx\n:::")).toMatch(/^p\.md:4: a ::: block ends/);
     // The line that an error names is that of the file.
     expect(refused("::: later\nx\n:::\n\n## No id")).toMatch(/^p\.md:7: /);
+  });
+});
+
+describe("a picture", () => {
+  const PICTURES: Record<string, Picture> = {
+    chat: { address: "data:image/webp;base64,Y2hhdA==", width: 520, height: 1080 },
+    "a-channel": { address: "data:image/webp;base64,Y2g=", width: 5, height: 9 },
+  };
+  const page = (text: string) =>
+    markdown(`# T\n\n${text}\n`, "p.md", {}, {}, (name) => PICTURES[name] ?? null);
+  const seen = (name: string, alt: string) => {
+    const { address, width, height } = PICTURES[name] as Picture;
+    return `<img src="${address}" width="${width}" height="${height}" alt="${alt}">`;
+  };
+  const refused = (text: string) => {
+    try {
+      page(text);
+    } catch (e) {
+      expect(e).toBeInstanceOf(MarkdownError);
+      return (e as Error).message;
+    }
+    throw new Error("not refused");
+  };
+
+  it("is in the page itself, with what it shows and the text below it", () => {
+    const { body: shown, pictures } = page("![一段私聊](chat) 两个人在[聊天](/help)。");
+    expect(shown.text).toBe(
+      `<div class="pictures" tabindex="0">\n<figure>${seen("chat", "一段私聊")}<figcaption>两个人在<a href="/help">聊天</a>。</figcaption></figure>\n</div>`,
+    );
+    expect(pictures).toEqual(["chat"]);
+  });
+
+  it("stands next to the one of the next line, and between paragraphs", () => {
+    const { body: shown, pictures } = page(
+      "Before\n![one](a-channel) First.\n![two](chat) Second.\n\n![three](chat) Third.\nafter",
+    );
+    const figure = (name: string, alt: string, text: string) =>
+      `<figure>${seen(name, alt)}<figcaption>${text}</figcaption></figure>`;
+    expect(shown.text.split("\n")).toEqual([
+      "<p>Before</p>",
+      '<div class="pictures" tabindex="0">',
+      figure("a-channel", "one", "First."),
+      figure("chat", "two", "Second."),
+      "</div>",
+      '<div class="pictures" tabindex="0">',
+      figure("chat", "three", "Third."),
+      "</div>",
+      "<p>after</p>",
+    ]);
+    expect(pictures).toEqual(["a-channel", "chat", "chat"]);
+  });
+
+  it("shows what is written as text, whatever that is", () => {
+    const { body: shown } = page('![a "b" onload=x <svg>](chat) <script>x</script>');
+    expect(shown.text).toContain(seen("chat", "a &quot;b&quot; onload=x &lt;svg&gt;"));
+    expect(shown.text).toContain("<figcaption>&lt;script&gt;x&lt;/script&gt;</figcaption>");
+  });
+
+  it("is refused without what it shows or its text, and when there is none of that name", () => {
+    for (const text of [
+      "![](chat) x",
+      "![a](chat)",
+      "![a](chat)x",
+      "![a] (chat) x",
+      "![a](chat x",
+      "![a](/chat) x",
+      "![a](chat.webp) x",
+      "![a](https://evil.example/chat) x",
+      "![a](data:image/webp;base64,Y2g=) x",
+    ]) {
+      expect(refused(`x\n${text}`), text).toBe(
+        "p.md:4: a picture is ![what it shows](name) and the text below it",
+      );
+    }
+    expect(refused("![a](chat) x\n![b](other) y")).toBe("p.md:4: there is no picture other");
+    // A page that is given no pictures has none.
+    expect(refusalOf("![a](chat) x")).toBe("test.md:3: there is no picture chat");
   });
 });
 
