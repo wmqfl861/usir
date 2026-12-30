@@ -22,6 +22,8 @@ use usir_types::error::codes;
 use usir_types::matrix::codes as matrix_codes;
 use usir_types::{ErrorKind, UsirError};
 
+use crate::request::failed;
+
 /// The start of Synapse's text when a restricted join rule refuses a join
 /// (`synapse/handlers/event_auth.py`, 403 `M_FORBIDDEN`). Only compared,
 /// never passed on.
@@ -109,11 +111,7 @@ pub(crate) fn http_error(step: &str, err: &HttpError) -> UsirError {
         return UsirError::from_answer(step, api.status_code.as_u16(), &fields(&api.body));
     }
     match err {
-        HttpError::Reqwest(e) => UsirError::network(format!(
-            "{step}: request failed (timeout: {}, connect: {})",
-            e.is_timeout(),
-            e.is_connect()
-        )),
+        HttpError::Reqwest(e) => failed(step, e),
         HttpError::Cached(inner) => http_error(step, inner),
         other => UsirError::internal(format!("{step}: {}", describe(other))),
     }

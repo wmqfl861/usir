@@ -186,6 +186,12 @@ abstract class CommonLocalizations {
   /// **'连不上服务器。请检查网络，再试一次。'**
   String get commonErrorNetwork;
 
+  /// Error: the server's certificate is not good at the time that the phone has. Either the phone's date is wrong or the certificate has expired; the app cannot tell which.
+  ///
+  /// In zh, this message translates to:
+  /// **'连不上服务器。请看看手机的日期和时间对不对。要是没有错，就是服务器的证书过期了，请过一会儿再试。'**
+  String get commonErrorCertificateDate;
+
   /// Error: the server answered that it cannot serve now.
   ///
   /// In zh, this message translates to:

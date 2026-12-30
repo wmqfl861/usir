@@ -933,6 +933,12 @@ abstract class AccountLocalizations {
   /// **'连不上你的服务器，正在重试'**
   String get accountServerSilent;
 
+  /// Banner on every tab: the server's certificate is not good at the time that the phone has, most likely because the phone's date is wrong. The app keeps trying
+  ///
+  /// In zh, this message translates to:
+  /// **'连不上你的服务器，请看看手机的日期对不对'**
+  String get accountWrongDate;
+
   /// Banner on every tab: connecting takes longer than usual
   ///
   /// In zh, this message translates to:

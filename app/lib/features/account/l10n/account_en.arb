@@ -139,6 +139,7 @@
   "accountNoticeTakeoverEnded": "The last login was not finished. You can only read here",
   "accountNoNetwork": "No network. Messages wait until it is back",
   "accountServerSilent": "Your server does not answer. Trying again",
+  "accountWrongDate": "Cannot reach your server. Is the date of this phone right?",
   "accountConnecting": "Connecting to your server",
   "accountLogInAgain": "Log in again",
   "accountLoggedOutHeading": "You are logged out",

@@ -67,6 +67,10 @@ class CommonLocalizationsZh extends CommonLocalizations {
   String get commonErrorNetwork => '连不上服务器。请检查网络，再试一次。';
 
   @override
+  String get commonErrorCertificateDate =>
+      '连不上服务器。请看看手机的日期和时间对不对。要是没有错，就是服务器的证书过期了，请过一会儿再试。';
+
+  @override
   String get commonErrorUnavailable => '服务器暂时不能处理，请稍后再试。';
 
   @override

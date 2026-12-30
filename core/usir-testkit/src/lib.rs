@@ -17,6 +17,7 @@
 //! | [`signaling`] | the fake `Signaling`, added by WP5 | WP5 |
 //! | [`identity`] | the fake `IdentityProvider`, added by WP4 | WP4 |
 //! | `devlogin` | the development login of the local development server, with the `devlogin` feature | WP3 |
+//! | `tls` | a server whose certificate is not good today, with the `tls` feature | WP3 |
 //!
 //! Only tests and validation spikes use this crate; it never ships in the
 //! app.
@@ -35,6 +36,8 @@ pub mod matrix;
 pub mod platform;
 pub mod server_api;
 pub mod signaling;
+#[cfg(feature = "tls")]
+pub mod tls;
 pub mod transport;
 
 mod broadcast;

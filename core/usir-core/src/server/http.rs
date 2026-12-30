@@ -15,6 +15,7 @@ use reqwest::{Client, Method, Url, redirect};
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
 use usir_types::error::codes;
+use usir_types::tls::is_about_the_date;
 use usir_types::{Clock, ErrorKind, Result, Timestamp, UsirError};
 
 use crate::install_tls_provider;
@@ -191,6 +192,9 @@ pub(super) fn not_as_agreed(step: &str, what: &str) -> UsirError {
 fn no_answer(step: &str, error: &reqwest::Error) -> UsirError {
     if error.is_builder() {
         return UsirError::internal(format!("{step}: not a request"));
+    }
+    if is_about_the_date(error) {
+        return UsirError::certificate_date(format!("{step}: the server's certificate is not good at this time"));
     }
     let what = match (error.is_timeout(), error.is_connect()) {
         (true, _) => "no answer in time",

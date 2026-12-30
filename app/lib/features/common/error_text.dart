@@ -50,6 +50,10 @@ abstract final class CoreErrorCodes {
   /// A secret on this phone is lost for good.
   static const secretLost = 'USIR_SECRET_STORE_LOST';
 
+  /// The certificate of the server is not good at the time that this phone
+  /// has: the phone's date is wrong, or the certificate has expired.
+  static const certificateDate = 'USIR_CLIENT_CERTIFICATE_DATE';
+
   /// The server of somebody else does not answer the account's own, or there
   /// is none of that name.
   static const otherServerUnreachable = 'USIR_MATRIX_OTHER_SERVER_UNREACHABLE';
@@ -95,6 +99,8 @@ String errorText(BuildContext context, UsirError error) {
       return texts.commonErrorPhoneLocked;
     case CoreErrorCodes.secretLost:
       return texts.commonErrorSecretLost;
+    case CoreErrorCodes.certificateDate:
+      return texts.commonErrorCertificateDate;
     case CoreErrorCodes.otherServerUnreachable:
       return texts.commonErrorOtherServer;
   }

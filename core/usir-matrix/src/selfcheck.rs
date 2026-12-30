@@ -13,6 +13,7 @@ use matrix_sdk::authentication::matrix::MatrixSession;
 use matrix_sdk::config::RequestConfig;
 use matrix_sdk::ruma::{OwnedDeviceId, OwnedUserId};
 use matrix_sdk::{Client, SessionMeta, SessionTokens, SqliteStoreConfig};
+use usir_types::tls::is_about_the_date;
 use usir_types::{Result, UsirError};
 
 const KEY: &[u8] = b"org.usir.selfcheck";
@@ -85,10 +86,13 @@ pub async fn ask_versions(url: &str) -> Result<()> {
         .build()
         .await
         .map_err(|e| fail("build client", e))?;
-    client
-        .fetch_server_versions(None)
-        .await
-        .map_err(|e| UsirError::network(format!("selfcheck server: {}", root_cause(&e))))?;
+    client.fetch_server_versions(None).await.map_err(|e| {
+        let text = format!("selfcheck server: {}", root_cause(&e));
+        match is_about_the_date(&e) {
+            true => UsirError::certificate_date(text),
+            false => UsirError::network(text),
+        }
+    })?;
     Ok(())
 }
 

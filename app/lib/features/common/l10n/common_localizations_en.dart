@@ -92,6 +92,10 @@ class CommonLocalizationsEn extends CommonLocalizations {
       'Cannot reach the server. Check your connection and try again.';
 
   @override
+  String get commonErrorCertificateDate =>
+      'Cannot reach the server. Check the date and time of this phone. If they are right, the server’s certificate has expired: try again later.';
+
+  @override
   String get commonErrorUnavailable =>
       'The server cannot do this right now. Try again later.';
 

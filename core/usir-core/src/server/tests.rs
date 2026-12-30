@@ -16,7 +16,7 @@ use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::{TcpListener, TcpStream};
 use usir_testkit::clock::ManualClock;
 use usir_types::crypto::ReauthCredential;
-use usir_types::error::codes::M_UNKNOWN;
+use usir_types::error::codes::{CERTIFICATE_DATE, M_UNKNOWN};
 use usir_types::server_api::{
     CodeSession, FoundServer, LoginMethod, LoginResult, LoginService, ReauthScope, ReauthSigner, ServerAddress, codes,
 };
@@ -404,6 +404,23 @@ async fn servers_are_looked_up_over_tls() {
     assert_eq!(failure(servers.find(&name).await).0, ErrorKind::Network);
     // A handshake (RFC 8446, 5.1).
     assert_eq!(first_byte.await.expect("a byte"), 0x16);
+}
+
+/// To a phone whose date is far off, every server looks like this.
+#[tokio::test]
+async fn a_certificate_that_is_not_good_today_is_told_apart() {
+    for year in [2020, 2100] {
+        let name = usir_testkit::tls::with_certificate_of(year).await;
+        let about_the_date = (ErrorKind::Network, CERTIFICATE_DATE.to_owned());
+        let servers = HttpServers::new(Arc::new(ManualClock::default())).expect("a client");
+        assert_eq!(failure(servers.find(&name).await), about_the_date, "{year}");
+        let address = ServerAddress {
+            url: format!("https://{name}"),
+            name,
+        };
+        let server = servers.open(&address, None);
+        assert_eq!(failure(server.server_info().await), about_the_date, "{year}");
+    }
 }
 
 #[tokio::test]
