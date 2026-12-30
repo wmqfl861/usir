@@ -28,7 +28,9 @@ futures.workspace = true
 getrandom.workspace = true
 # The time of a server's answers (server/http.rs).
 httpdate.workspace = true
-reqwest.workspace = true
+# With HTTP/2, over which a server says whether it is still there
+# (server/http.rs).
+reqwest = { workspace = true, features = ["http2"] }
 # How much space there is for a backup file (backup_files.rs).
 rustix.workspace = true
 rustls.workspace = true

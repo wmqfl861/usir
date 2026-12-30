@@ -3,9 +3,11 @@
 //! Between C1 and the login of `usir-core`: what the one calls it and what
 //! the other does.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+use futures::FutureExt;
 use tokio::sync::watch;
 use usir_core::account::{LoginIdentity, Phase, Reason, State};
 use usir_core::login::{CodeSent, HumanCheck, LoginOutcome, LoginUnderWay, ServicePrompt};
@@ -14,14 +16,19 @@ use usir_types::{Clock, Timestamp, identity, server_api};
 
 use crate::api::app::{AccountSuspension, Connection, NewPhone, SessionPhase, SessionReason, SessionState};
 use crate::api::auth;
-use crate::api::task::TaskProgress;
-use crate::task::TaskReporter;
+use crate::api::task::{TaskHandle, TaskProgress};
+use crate::backup;
+use crate::core::Core;
+use crate::task::{TaskReporter, cancelled_error};
 
 /// How often the app hears how far a puzzle is.
 const HUMAN_CHECK_EVERY: Duration = Duration::from_millis(200);
 
 /// The step of a task that solves a puzzle.
 const HUMAN_CHECK: &str = "human_check";
+
+/// The step of a task that writes what the server keeps, page by page.
+const PAGES: &str = "pages";
 
 /// Gives `listener` what `view` makes of the state now, and later whenever
 /// that is something else. Ends when nobody listens any more, which
@@ -133,6 +140,29 @@ pub(crate) async fn report_human_check(check: HumanCheck, reporter: TaskReporter
     };
     progress();
     reporter.finish(outcome);
+}
+
+/// See [`auth::AuthApi::export_own_data`].
+pub(crate) fn export_own_data(core: &Core, path: PathBuf) -> TaskHandle {
+    let copy = core.online.own_data();
+    let (task, _) = backup::run(core, move |reporter| {
+        async move {
+            let progress = |done| {
+                reporter.progress(TaskProgress {
+                    done,
+                    total: None,
+                    stage: PAGES.to_owned(),
+                });
+            };
+            tokio::select! {
+                biased;
+                () = reporter.cancelled() => Err(cancelled_error()),
+                written = copy.write(path, progress) => written,
+            }
+        }
+        .boxed()
+    });
+    task
 }
 
 impl From<auth::LoginMethod> for server_api::LoginMethod {
@@ -366,6 +396,7 @@ pub(crate) mod tests {
 
     pub(crate) mod chats;
     mod keys;
+    mod own_data;
     mod reauth;
     mod reopen;
     mod security;

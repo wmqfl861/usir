@@ -32,17 +32,18 @@ use usir_types::media::{MediaClaim, MediaDeclaration};
 use usir_types::server_api::{
     Challenge, ChallengeAnswer, Closing, CodeAddress, CodeSent, CodeSession, CommunityMedia, CommunityPreview,
     Deletion, DirectoryCategory, DirectoryPage, DirectoryQuery, FoundServer, KeyChallenge, KeyLogin, ListingStatus,
-    LoginGuard, LoginMethod, LoginResult, LoginService, MediaUsage, NewCommunity, NewReport, OwnReports, Reachability,
-    ReauthProof, ReauthScope, ReauthSigner, ReauthStarted, Reauthenticated, RelayCredentials, ReportOperator,
-    ReportReceipt, ReportTarget, ServerAddress, ServerInfo, ServiceLogin, ServiceNonce, Suspension, Takeover, codes,
+    LoginGuard, LoginMethod, LoginResult, LoginService, MediaUsage, NewCommunity, NewReport, OwnDataPage, OwnReports,
+    Reachability, ReauthProof, ReauthScope, ReauthSigner, ReauthStarted, Reauthenticated, RelayCredentials,
+    ReportOperator, ReportReceipt, ReportTarget, ServerAddress, ServerInfo, ServiceLogin, ServiceNonce, Suspension,
+    Takeover, codes,
 };
 use usir_types::{
     Clock, CommunityRef, ErrorKind, EventId, Result, RoomId, ServerApi, Servers, Timestamp, UserId, UsirError,
 };
 use zeroize::Zeroizing;
 
-use self::http::{Answer, Http, MAX_ANSWER_BYTES, Request};
-use self::wire::{Wire, communities, reports, standing};
+use self::http::{Answer, Http, MAX_ANSWER_BYTES, MAX_OWN_DATA_BYTES, Request};
+use self::wire::{Wire, communities, own_data, reports, standing};
 
 /// How often a server may say that its address is written down elsewhere.
 const MAX_REDIRECTS: usize = 3;
@@ -226,6 +227,24 @@ impl HttpServer {
             ..Request::get(url)
         };
         wire::read::<W, T>(&self.ask(step, request).await?, &self.address)
+    }
+
+    /// The page from `cursor` on of what is at `path`, which is also its name
+    /// in errors. `None` from a server that is older than this interface.
+    async fn page<W: Wire<T>, T>(
+        &self,
+        path: &'static str,
+        cursor: Option<&str>,
+        max_answer_bytes: usize,
+    ) -> Result<Option<T>> {
+        let mut url = self.url(path)?;
+        if let Some(cursor) = cursor {
+            url.query_pairs_mut().append_pair("cursor", cursor);
+        }
+        match self.look_up::<W, T>(path, url, max_answer_bytes).await {
+            Err(error) if error.code == M_UNRECOGNIZED => Ok(None),
+            page => page.map(Some),
+        }
     }
 }
 
@@ -608,16 +627,8 @@ impl ServerApi for HttpServer {
     }
 
     async fn own_reports(&self, cursor: Option<&str>) -> Result<Option<OwnReports>> {
-        let step = "reports";
-        let mut url = self.url(step)?;
-        if let Some(cursor) = cursor {
-            url.query_pairs_mut().append_pair("cursor", cursor);
-        }
-        match self.look_up::<reports::Reported, _>(step, url, MAX_ANSWER_BYTES).await {
-            // The server is older than this interface.
-            Err(error) if error.code == M_UNRECOGNIZED => Ok(None),
-            reports => reports.map(Some),
-        }
+        self.page::<reports::Reported, _>("reports", cursor, MAX_ANSWER_BYTES)
+            .await
     }
 
     async fn suspension(&self) -> Result<Option<Suspension>> {
@@ -661,6 +672,11 @@ impl ServerApi for HttpServer {
             Err(error) if [M_NOT_FOUND, M_UNRECOGNIZED].contains(&error.code.as_str()) => Ok(None),
             deletion => deletion.map(Some),
         }
+    }
+
+    async fn own_data(&self, cursor: Option<&str>) -> Result<Option<OwnDataPage>> {
+        self.page::<own_data::Page, _>("account/data", cursor, MAX_OWN_DATA_BYTES)
+            .await
     }
 }
 

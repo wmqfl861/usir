@@ -171,9 +171,11 @@ fn what_did_not_get_there_is_given_up() {
     phone.server.stop_files_after(Some(0));
     let mut upload = phone.begin_avatar(&photo, InCommunity::Picture);
     phone.until_uploads(3);
-    phone.wait(100 * SECOND);
+    // For the answer, and for a slow network.
+    let within = Duration::from_secs(20 + phone.used() / (12 << 10));
+    phone.wait(10 * SECOND);
     phone.network.set(NetworkState::Offline);
-    phone.wait(80 * SECOND - Duration::from_millis(1));
+    phone.wait(within - 10 * SECOND - Duration::from_millis(1));
     assert!(upload.now().is_none());
     phone.wait(Duration::from_millis(1));
     let error = upload.now().unwrap().unwrap_err();

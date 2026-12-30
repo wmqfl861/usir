@@ -202,6 +202,12 @@ Afterwards whoever receives the codes can sign in to the account, so first make 
 
 Afterwards the owner should sign in at once and set a new passphrase.
 
+### Someone asks for their data {#own-data}
+
+They can save it in the app, so there is nothing for you to do: under “Me”, “Private chats and privacy”, then “What the server has about you”. The help page says [what is in the file](/en/help#your-data). That also works while the account is suspended, but no longer once it is deactivated.
+
+The console has no button for this, because the file says who someone chats with and which communities they are in, and the console does not show you that. If someone writes to you and asks for their data, point them to the app as well. Being able to sign in proves that the account is theirs; from an email it is hard to tell who wrote it.
+
 ### Handling reports and suspending accounts {#reports}
 
 When somebody reports a community in the app, or harassment in a direct message, the report appears on the console's page Reports. Some come from your own users. Others are about a community or an account on your server and come from people on other servers, whose server hands them over: those say which server that is, but not who reported. With a private chat you can still tell, because only two people are in it; do not let the reported account learn it from you. A report about one member or one message in a community does not come here; it goes to that community's owner and admins. How you hear of new ones is under [Hearing of new reports](#report-emails).

@@ -29,7 +29,7 @@ A ban takes two steps: the account is suspended first, and deactivated only afte
 2. The appeal period: 30 days from the suspension. The account is not deactivated during it.
 3. Deactivated: only after the appeal period. Deactivation cannot be undone: the account's profile is erased, and neither the account ID nor its way of signing in can be used to sign up again.
 
-Your chats are on your phone. You can still read them in the app and export them, both while the account is suspended and after it was deactivated.
+Your chats are on your phone. You can still read them in the app and export them, both while the account is suspended and after it was deactivated. While it is suspended, you can also save [what the server has about you](/en/help#your-data). Once it is deactivated, you cannot sign in any more, and cannot save that either.
 
 Do not delete the account yourself while it is suspended. Once it is deleted, it cannot be brought back even if your appeal succeeds, and its way of signing in cannot be used to sign up again either.
 

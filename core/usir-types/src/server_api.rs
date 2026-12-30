@@ -8,10 +8,10 @@
 //! `client-auth.yaml`: signing up and logging in, the takeover, the second
 //! verification, and the relay; those about communities, how much their
 //! files take, the directory and other servers ([`communities`]); the
-//! reports to the operators ([`reports`]); and why the operator has
-//! suspended the account, is closing one of its communities or deleted one of
-//! its messages ([`standing`]). Declaring files follows with the module that
-//! needs it.
+//! reports to the operators ([`reports`]); why the operator has suspended
+//! the account, is closing one of its communities or deleted one of its
+//! messages ([`standing`]); and a copy of what the server keeps about the
+//! account. Declaring files follows with the module that needs it.
 //! The real implementation is `usir_core::server`, the fake
 //! `usir_testkit::server_api`.
 //!
@@ -54,7 +54,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 use crate::crypto::ReauthCredential;
 use crate::identity::{IdentityPublicKey, ReauthPurpose};
@@ -600,6 +600,17 @@ pub trait ServerApi: Send + Sync {
         let _ = (room_id, event_id);
         Err(UsirError::unsupported("deletion"))
     }
+
+    /// What this server keeps about the account, for whoever it belongs to, a
+    /// page at a time. `cursor` is [`OwnDataPage::next_cursor`] of the page
+    /// before. `None` from a server that is too old to tell.
+    ///
+    /// An account can begin only a few times an hour (`M_LIMIT_EXCEEDED`). A
+    /// suspended one may ask as well. Needs a login.
+    async fn own_data(&self, cursor: Option<&str>) -> Result<Option<OwnDataPage>> {
+        let _ = cursor;
+        Err(UsirError::unsupported("own_data"))
+    }
 }
 
 /// A way of signing up and logging in. An account has the one it signed up
@@ -1117,6 +1128,26 @@ impl fmt::Debug for RelayCredentials {
             .field("password", &"<hidden>")
             .field("valid_for", &self.valid_for)
             .finish()
+    }
+}
+
+/// A page of what a server keeps about an account ([`ServerApi::own_data`]).
+#[derive(Clone, PartialEq, Eq)]
+pub struct OwnDataPage {
+    /// Those of `OwnData` in C3 that are on this page, by name, also what
+    /// this version does not know. They are whole, except for a list that
+    /// takes more than one page: it is alone on each of them.
+    pub sections: Map<String, Value>,
+    /// Set while there is more: where the next page begins.
+    pub next_cursor: Option<String>,
+}
+
+impl fmt::Debug for OwnDataPage {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let sections: Vec<_> = self.sections.keys().collect();
+        f.debug_struct("OwnDataPage")
+            .field("sections", &sections)
+            .finish_non_exhaustive()
     }
 }
 
