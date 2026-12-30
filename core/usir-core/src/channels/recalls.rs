@@ -494,8 +494,9 @@ impl Work<'_> {
     /// Takes back what `event`, an `m.room.redaction` at `place`, deletes. Of
     /// what is encrypted it deletes nothing that this phone can read: the
     /// server alone could make up that somebody did. When its operator did,
-    /// the message says so from now on
-    /// ([`Marks::deleted_by_operator`]).
+    /// the message says so from now on ([`Marks::deleted_by_operator`]). Of
+    /// anybody else it is noted, for when a notice says the same
+    /// ([`Marks::deleted_by`]).
     pub(super) async fn redact(&mut self, event: &RoomEvent, place: Timestamp) -> Result<()> {
         let Some(target) = event.content["redacts"].as_str() else {
             return Ok(());
@@ -520,16 +521,33 @@ impl Work<'_> {
                 marks.sent_at = Some(message.sent_at());
                 now.timestamp = place;
             }
-            marks.deleted_by_operator |= stays && by == RecalledBy::Operator;
+            match by {
+                RecalledBy::Operator => marks.deleted_by_operator |= stays,
+                RecalledBy::Admin if stays && self.shows_a_right(&event.sender, &message.sender) => {
+                    marks.note_deletion(&event.sender);
+                }
+                RecalledBy::Admin | RecalledBy::Sender => {}
+            }
             // From a backup there can be one that has no room for them.
             let _ = now.set_marks(&marks);
-            if !is_recalled && !stays {
+            if !is_recalled && !stays || marks.is_deletion_certain() {
                 self.take_back(now, by);
             } else if now != message {
                 self.replace(now);
             }
         }
         Ok(())
+    }
+
+    /// Whether the word of a server that `user` deleted a message of `author`
+    /// shows that they had the right to delete those of others. Servers let that
+    /// through without the right when both accounts are of one server (room
+    /// version 3), which can then say it of any two of them. Of the server of
+    /// the community it counts all the same: that can give the right to anybody.
+    fn shows_a_right(&self, user: &UserId, author: &UserId) -> bool {
+        let creator = self.channel.as_ref().map(|channel| &channel.creator);
+        let server = user.server_name();
+        server != author.server_name() || server == creator.and_then(UserId::server_name)
     }
 
     /// Takes back what `event`, a notice at `place`, says. Nobody gets to see
@@ -564,6 +582,12 @@ impl Work<'_> {
 
     /// Takes back what `notice` says, as far as that can be of who it says it
     /// is. `false` when it would do more if somebody vouched for it.
+    ///
+    /// Whoever deletes the message of somebody else has to be allowed to: now,
+    /// or when they did, which this phone can hear of much later. The server
+    /// says so when it says who has deleted the message ([`Self::redact`]).
+    /// Until then the message has what the notice says
+    /// ([`Marks::claimed_by`]).
     async fn heed(&mut self, notice: &Notice<'_>, trust: Trust) -> Result<bool> {
         let by = match notice.of == *notice.sender {
             true => RecalledBy::Sender,
@@ -573,12 +597,19 @@ impl Work<'_> {
         meant.retain(|message| {
             message.recalled_by().is_none() && message.sender == notice.of && self.is_meant(message, notice)
         });
-        if meant.is_empty() || by == RecalledBy::Admin && !self.may_delete(notice.sender).await? {
+        if meant.is_empty() {
             return Ok(true);
         }
+        let may = by == RecalledBy::Sender || self.may_delete(notice.sender).await?;
         let (now, later): (Vec<_>, Vec<_>) = meant.into_iter().partition(|message| trust >= self.trust_in(message));
-        for message in now {
-            self.take_back(message, by);
+        for mut message in now {
+            let mut marks = message.marks();
+            marks.note_claim(notice.sender);
+            if may || marks.is_deletion_certain() {
+                self.take_back(message, by);
+            } else if message.set_marks(&marks) {
+                self.replace(message);
+            }
         }
         Ok(later.is_empty())
     }
