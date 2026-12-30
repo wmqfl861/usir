@@ -127,9 +127,10 @@ impl DeviceIdentity {
             return Ok(SetUp::NotHeld);
         };
         let mut done = self.done(&owner).await?;
-        // The first time with this identity. A key identity finds out from what
-        // its seed opens.
-        if own.is_none() && !done.room_keys && self.go_on_with_left_reset().await? {
+        // The first time with this identity. Replacing the key makes another one
+        // too, and has steps of its own for that.
+        let is_rotated = own.as_deref().is_some_and(Own::is_rotated);
+        if !is_rotated && !done.room_keys && self.go_on_with_left_reset().await? {
             done = self.done(&owner).await?;
         }
         let mut set_up = Ok(SetUp::Ready);
@@ -265,22 +266,9 @@ impl DeviceIdentity {
             return Ok(());
         }
         let recovery = self.opened_with(opener).await?;
-        let there = match recovered {
-            Some(outcome) => Ok(outcome),
-            None => self.crypto.recover(&recovery).await,
-        };
-        // The phone before this one has started over, and got no further than
-        // the new identity.
-        let is_of_another = matches!(&there, Err(error) if error.code == matrix_codes::CROSS_SIGNING_MISMATCH);
-        if is_of_another && !own.is_rotated() && self.finish_left_reset().await? {
-            if let Some(owner) = self.account().await?.owner() {
-                *done = self.done(&owner).await?;
-            }
-            return Ok(());
-        }
-        let mut there = match there {
-            Err(error) if is_not_readable(&error) => None,
-            there => Some(there?),
+        let mut there = match recovered {
+            Some(outcome) => Some(outcome),
+            None => self.recover(&recovery).await?,
         };
         // An earlier run may have stopped before its key became the default
         // one, or before it stored the key of a new backup, which this device
@@ -298,6 +286,9 @@ impl DeviceIdentity {
         }
         self.make_record_key(&recovery).await?;
         self.store_chain(own, &recovery).await?;
+        if done.stored.is_none() && !own.is_rotated() {
+            self.note_recovery(true).await?;
+        }
         done.stored = Some(now.as_millis());
         self.keep_done(done).await
     }

@@ -401,13 +401,14 @@ fn a_declaration_that_is_missing_is_published() {
 fn a_failure_does_not_hold_up_the_rest() {
     block_on(async {
         for (is_next, answered, breaks) in [
-            (false, 6, "recover"),
-            (false, 7, "enable_recovery"),
-            (false, 9, "reset_key_backup"),
-            (false, 11, "set_secret"),
-            (true, 3, "profile_field"),
-            (true, 4, "recovery_state"),
-            (true, 5, "secret"),
+            (false, 7, "recover"),
+            (false, 8, "enable_recovery"),
+            (false, 10, "reset_key_backup"),
+            (false, 12, "set_secret"),
+            (false, 15, "set_recovery_note"),
+            (true, 4, "profile_field"),
+            (true, 5, "recovery_state"),
+            (true, 6, "secret"),
         ] {
             let harness = RealIdentityHarness::new();
             let setup = Setup::new(&harness);
@@ -449,6 +450,7 @@ fn a_regular_account_waits_for_the_user() {
                 "recovery_state",
                 "bootstrap_cross_signing",
                 "own_cross_signing",
+                "recovery_note",
                 "restore_room_keys_from_backup",
             ][..],
             &["own_cross_signing"],
@@ -486,7 +488,7 @@ fn a_regular_account_waits_for_the_user() {
         harness.network.requests();
         for _ in 0..2 {
             assert_eq!(third.identity.set_up().await.unwrap(), SetUp::Ready);
-            let asked = ["own_cross_signing", "restore_room_keys_from_backup"];
+            let asked = ["own_cross_signing", "recovery_note", "restore_room_keys_from_backup"];
             assert_eq!(harness.network.requests(), asked);
         }
     });
@@ -509,8 +511,12 @@ fn the_room_keys_need_a_sync() {
         next.client.sync_once(Duration::ZERO).await.unwrap();
         harness.network.requests();
         assert_eq!(next.identity.set_up().await.unwrap(), SetUp::Ready);
-        let asked = [&LOOKS[..], &["restore_room_keys_from_backup"]].concat();
-        assert_eq!(harness.network.requests(), asked);
+        // It has not come to its end with this identity so far.
+        let asked = [
+            &[LOOKS[0], "recovery_note", LOOKS[1], LOOKS[2]][..],
+            &["restore_room_keys_from_backup"],
+        ];
+        assert_eq!(harness.network.requests(), asked.concat());
         assert!(reads_message(&next, &message).await);
     });
 }
@@ -799,7 +805,7 @@ fn someone_elses_declaration_is_noted_and_covered_up() {
         let is_published =
             async |phone: &Real<'_>| phone.identity.check_own_declaration().await.unwrap() == OwnDeclaration::Published;
         let takes = [
-            &[LOOKS[0], "recover", LOOKS[1], LOOKS[2]],
+            &[LOOKS[0], "recover", "recovery_note", LOOKS[1], LOOKS[2]],
             &PUBLISHES[..2],
             // It has not signed one before.
             &["cross_signing_master_secret", "profile_field"],

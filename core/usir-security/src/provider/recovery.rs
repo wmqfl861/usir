@@ -61,6 +61,16 @@ struct Kept {
     /// `None` while the server has not been asked.
     has: Option<Recovery>,
     missing: Option<Missing>,
+    begun: Option<Begun>,
+}
+
+/// That setting it has begun and has not worked yet.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct Begun {
+    /// The account's default secret storage key before that. While it still
+    /// is the default everything is as it was. Any other one may lack
+    /// something, which the server does not say.
+    default_key: Option<String>,
 }
 
 /// That there is nothing, and since when.
@@ -120,12 +130,14 @@ impl DeviceIdentity {
         if contacts::root_id(&self.session_user()?).is_some() {
             return Ok(());
         }
+        let half_set = self.half_set().await?;
         // What the server has during a reset is from before that.
         let has = match self.taken_reset().await?.is_some() {
             true => Recovery::Missing,
             false => self.shown_recovery().await?,
         };
-        self.keep_recovery(has).await
+        let has = half_set.as_ref().map_or(has, |_| Recovery::Missing);
+        self.keep_recovery(has, half_set).await
     }
 
     /// What the server shows. Remembers the key that it has for it.
@@ -205,8 +217,7 @@ impl DeviceIdentity {
     /// holds the lock `recovering`. Gives what this device got from there: it
     /// lacks the key backup when a new one had to take its place.
     pub(super) async fn replace_recovery(&self, secret: &RecoverySecret) -> Result<RecoveryOutcome> {
-        // It may be of another phone, and is about to go.
-        self.look_at_default_key().await?;
+        self.begin_setting().await?;
         let outcome = self
             .put_under(secret)
             .await
@@ -250,7 +261,7 @@ impl DeviceIdentity {
             RecoverySecret::Key(_) => Recovery::Key,
             RecoverySecret::Passphrase(_) => Recovery::Password,
         };
-        self.keep_recovery(has).await
+        self.keep_recovery(has, None).await
     }
 
     /// Whether nothing recovers the account, as far as this device knows.
@@ -304,6 +315,33 @@ impl DeviceIdentity {
         }
     }
 
+    /// Keeps that setting it begins, before anything changes.
+    async fn begin_setting(&self) -> Result<()> {
+        // It may be of another phone, and is about to go.
+        self.look_at_default_key().await?;
+        let default_key = self.crypto.default_recovery_key_id().await?;
+        let _one = self.remembering.lock().await;
+        let mut kept = self.kept_recovery().await?.unwrap_or(Kept {
+            device: self.this_device()?.device_id.to_string(),
+            has: None,
+            missing: None,
+            begun: None,
+        });
+        // One that broke off before may have changed the default key.
+        kept.begun.get_or_insert(Begun { default_key });
+        self.write_recovery(&kept).await
+    }
+
+    /// That setting it broke off after the account got another default key.
+    async fn half_set(&self) -> Result<Option<Begun>> {
+        let kept = self.kept_recovery().await?;
+        let Some(begun) = kept.and_then(|kept| kept.begun) else {
+            return Ok(None);
+        };
+        let is_changed = self.crypto.default_recovery_key_id().await? != begun.default_key;
+        Ok(is_changed.then_some(begun))
+    }
+
     /// Keeps that nothing recovers the identity that this device holds, which
     /// is new. The user hears of it at once, as they had something before.
     pub(super) async fn keep_that_recovery_is_gone(&self) -> Result<()> {
@@ -318,12 +356,14 @@ impl DeviceIdentity {
                 since,
                 quiet_until: None,
             }),
+            begun: None,
         })
         .await
     }
 
-    /// Keeps that the account has `has` now.
-    async fn keep_recovery(&self, has: Recovery) -> Result<()> {
+    /// Keeps that the account has `has` now, and whether setting it is still
+    /// not finished.
+    async fn keep_recovery(&self, has: Recovery, begun: Option<Begun>) -> Result<()> {
         let _one = self.remembering.lock().await;
         let before = self.kept_recovery().await?;
         let now = self.clock.now();
@@ -339,7 +379,12 @@ impl DeviceIdentity {
         });
         let device = self.this_device()?.device_id.to_string();
         let has = Some(has);
-        let kept = Kept { device, has, missing };
+        let kept = Kept {
+            device,
+            has,
+            missing,
+            begun,
+        };
         if before.as_ref() == Some(&kept) {
             return Ok(());
         }

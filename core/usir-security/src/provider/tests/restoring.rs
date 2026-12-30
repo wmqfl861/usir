@@ -117,14 +117,15 @@ fn it_changes_nothing_that_works() {
             "recover",
             "secret",
             "secret",
-            "default_recovery_key",
+            "recovery_note",
+            "default_recovery_key_id",
             "restore_room_keys_from_backup",
         ];
         assert_eq!(harness.network.requests(), asked);
         assert!(reads_message(&new, &message).await);
         // It has them all by now, and the identity: nothing is to be typed.
         assert_eq!(restore(&new, None).await.unwrap(), Some(0));
-        assert_eq!(harness.network.requests(), asked[4..]);
+        assert_eq!(harness.network.requests(), asked[5..]);
     });
 }
 

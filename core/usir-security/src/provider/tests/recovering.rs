@@ -470,7 +470,14 @@ fn it_remembers_what_the_server_said() {
         for (secret, is) in [(PASSWORD, Recovery::Password), (key.expose(), Recovery::Key)] {
             alice.identity.set_recovery(secret).await.unwrap();
             assert_eq!(known(&alice).await, has(is));
-            looks(&new, &["recovery_state", "default_recovery_key"]).await;
+            let asks = [
+                "recovery_state",
+                "recovery_note",
+                "default_recovery_key_id",
+                "own_cross_signing",
+                "default_recovery_key",
+            ];
+            looks(&new, &asks).await;
             assert_eq!(known(&new).await, has(is));
         }
 

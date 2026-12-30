@@ -29,6 +29,7 @@ use crate::record_key::{BoundRecordKey, RECORD_KEY_SECRET};
 use crate::sealed::RecordKey;
 use crate::{key_reauth, own_chain, signing};
 
+mod changing_phones;
 mod checking;
 mod files;
 mod handing_over;

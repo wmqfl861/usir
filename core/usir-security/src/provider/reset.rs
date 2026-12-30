@@ -226,53 +226,33 @@ impl DeviceIdentity {
         }
     }
 
-    /// Finishes a reset of a regular account that the phone before this one
-    /// has left unfinished ([`Self::left_reset`]). `false` when there is none.
+    /// Finishes a reset that the phone before this one has left unfinished
+    /// ([`Self::left_reset`]). `false` when there is none.
     pub(super) async fn go_on_with_left_reset(&self) -> Result<bool> {
         let _one = self.recovering.lock().await;
-        let reset = self.left_reset().await?;
-        self.complete_if_any(reset).await
-    }
-
-    /// The same for a key identity, once its seed has opened the keys of
-    /// another identity than the one that this device holds.
-    pub(super) async fn finish_left_reset(&self) -> Result<bool> {
-        let _one = self.recovering.lock().await;
-        let reset = match self.crypto.held_master_key().await? {
-            Some(held) => self.take_over_reset(held).await?,
-            None => None,
-        };
-        self.complete_if_any(reset).await
-    }
-
-    async fn complete_if_any(&self, reset: Option<Reset>) -> Result<bool> {
-        match reset {
+        match self.left_reset().await? {
             Some(reset) => self.complete(reset).await.map(|()| true),
             None => Ok(false),
         }
     }
 
-    /// The reset of a regular account that another phone has begun and not
-    /// finished, for this one to do it: what is noted in the account is of
-    /// another identity than the one that this device got from that phone. The
-    /// default key and the key backup are from before the reset then, or may
-    /// be.
+    /// The reset that another phone has begun and not finished, for this one to
+    /// do it from now on: what is noted in the account
+    /// ([`Self::note_recovery`]) is of another identity than the one that this
+    /// device got from that phone. The default key, the key backup and the
+    /// record key may be from before the reset then.
     async fn left_reset(&self) -> Result<Option<Reset>> {
         let noted = self.crypto.recovery_note().await?.map(|note| note.master_key);
-        match self.crypto.held_master_key().await? {
-            Some(held) if noted.is_some_and(|noted| noted != held) => self.take_over_reset(held).await,
-            _ => Ok(None),
-        }
-    }
-
-    /// Takes over the unfinished reset that made the identity `master_key`,
-    /// which this device holds. `None` when the account has yet another one by
-    /// now.
-    async fn take_over_reset(&self, master_key: MasterKey) -> Result<Option<Reset>> {
+        let held = self.crypto.held_master_key().await?;
+        let Some(master_key) = held.filter(|held| noted.is_some_and(|noted| noted != *held)) else {
+            return Ok(None);
+        };
+        // The account may have yet another one by now.
         let shown = self.crypto.own_cross_signing().await?;
         if !shown.has_private_keys || shown.master_key.as_ref() != Some(&master_key) {
             return Ok(None);
         }
+        // Its key backup is about to go.
         self.fetch_last_room_keys().await?;
         let reset = Reset {
             device: self.this_device()?.device_id.to_string(),
@@ -372,10 +352,8 @@ impl DeviceIdentity {
             }
         }
 
-        if is_regular {
-            // The next phone goes by it when this one does not get here.
-            self.note_recovery(is_known).await?;
-        }
+        // When this phone does not get here, the next one goes by what it was.
+        self.note_recovery(is_known).await?;
         self.write_record(RESET_RECORD.to_owned(), None).await?;
         self.forget_new();
         if is_regular && is_known {
