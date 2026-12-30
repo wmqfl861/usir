@@ -60,6 +60,13 @@ pub(crate) fn stores_error(step: &str, err: &(dyn StdError + 'static)) -> UsirEr
     UsirError::new(kind, code, message)
 }
 
+/// Whether the SDK's stores only failed with `err` because there is no space,
+/// or somebody else is at them: later they work again.
+pub(crate) fn passes(err: &(dyn StdError + 'static)) -> bool {
+    let code = stores_error("", err).code;
+    [archive_codes::STORAGE_FULL, archive_codes::BUSY].contains(&code.as_str())
+}
+
 /// An error of a message that did not go, before anything of it could reach
 /// the server: without an answer from the network it is
 /// [`matrix_codes::NOT_SENT`].

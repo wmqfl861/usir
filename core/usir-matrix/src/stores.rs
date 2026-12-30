@@ -37,7 +37,9 @@
 //! - [`KeyRuleCryptoStore`] tells of every room key that it has stored, and
 //!   of those from an account whose identity it has stored ([`Arrivals`]). It
 //!   notes the peers of direct chats whose devices or identity it has stored
-//!   anew or deleted ([`KeyRules::take_changed_peers`]).
+//!   anew or deleted ([`KeyRules::take_changed_peers`]);
+//! - [`KeyRuleCryptoStore`] stores what a sync brings as a whole or not at all
+//!   ([`crate::taking_in`]).
 //!
 //! The SDK upgrade checklists in `docs/adr/0008-key-recipient-rules.md`,
 //! `docs/adr/0009-history-key-bundles.md` and `docs/adr/0015-key-rotation.md`
@@ -88,6 +90,7 @@ use crate::key_rules::KeyRules;
 use crate::lists::Told;
 use crate::pause::RotationPause;
 use crate::room_keys::{self, Arrivals, Keys};
+use crate::taking_in;
 use crate::verification::SecretRequests;
 
 /// The SDK's state store with `get_user_ids` narrowed by the key rules, and
@@ -564,6 +567,42 @@ impl KeyRuleCryptoStore {
         }
         Ok(keys)
     }
+
+    /// Saves `changes` unless one of its outbound room keys has to-device
+    /// messages waiting for a device that the room's key rule does not
+    /// allow. matrix-sdk stores an outbound room key together with the
+    /// messages that carry it, and hands those messages out for sending only
+    /// after this save; a refused save therefore sends nothing, and the SDK
+    /// discards that room key. Sessions from a key bundle and the room keys
+    /// this device sends with count as used now. Backup keys that other
+    /// devices sent are left out while none may be taken. Whoever wants to
+    /// hear of room keys hears of the new ones and of those whose sender this
+    /// device knows better now.
+    async fn save(&self, mut changes: Changes) -> Result<(), CryptoStoreError> {
+        self.rules
+            .check_outbound(
+                &changes.outbound_group_sessions,
+                self.inner.as_ref(),
+                self.state.as_ref(),
+            )
+            .await?;
+        let mut used_now = bundled(&changes.inbound_group_sessions);
+        used_now.extend(sending(&changes.outbound_group_sessions));
+        if !self.pause.takes_secrets() {
+            changes
+                .secrets
+                .retain(|secret| secret.secret_name != SecretName::RecoveryKey);
+        }
+        let mut keys = room_keys::names(&changes.inbound_group_sessions);
+        keys.extend(self.keys_with_new_identities(&changes.identities).await?);
+        let peers = self.changed_peers(&changes).await?;
+        let saving = self.handed_out.saving(&changes.inbound_group_sessions).await;
+        self.inner.save_changes(changes).await?;
+        drop(saving);
+        self.arrivals.tell(&keys);
+        self.rules.note_changed_peers(peers);
+        self.note_used_now(&used_now).await
+    }
 }
 
 /// How many sessions of a device are read at once.
@@ -622,40 +661,9 @@ impl fmt::Debug for KeyRuleCryptoStore {
 impl CryptoStore for KeyRuleCryptoStore {
     type Error = CryptoStoreError;
 
-    /// Saves `changes` unless one of its outbound room keys has to-device
-    /// messages waiting for a device that the room's key rule does not
-    /// allow. matrix-sdk stores an outbound room key together with the
-    /// messages that carry it, and hands those messages out for sending only
-    /// after this save; a refused save therefore sends nothing, and the SDK
-    /// discards that room key. Sessions from a key bundle and the room keys
-    /// this device sends with count as used now. Backup keys that other
-    /// devices sent are left out while none may be taken. Whoever wants to
-    /// hear of room keys hears of the new ones and of those whose sender this
-    /// device knows better now.
-    async fn save_changes(&self, mut changes: Changes) -> Result<(), Self::Error> {
-        self.rules
-            .check_outbound(
-                &changes.outbound_group_sessions,
-                self.inner.as_ref(),
-                self.state.as_ref(),
-            )
-            .await?;
-        let mut used_now = bundled(&changes.inbound_group_sessions);
-        used_now.extend(sending(&changes.outbound_group_sessions));
-        if !self.pause.takes_secrets() {
-            changes
-                .secrets
-                .retain(|secret| secret.secret_name != SecretName::RecoveryKey);
-        }
-        let mut keys = room_keys::names(&changes.inbound_group_sessions);
-        keys.extend(self.keys_with_new_identities(&changes.identities).await?);
-        let peers = self.changed_peers(&changes).await?;
-        let saving = self.handed_out.saving(&changes.inbound_group_sessions).await;
-        self.inner.save_changes(changes).await?;
-        drop(saving);
-        self.arrivals.tell(&keys);
-        self.rules.note_changed_peers(peers);
-        self.note_used_now(&used_now).await
+    /// See [`KeyRuleCryptoStore::save`].
+    async fn save_changes(&self, changes: Changes) -> Result<(), Self::Error> {
+        taking_in::store(changes, |changes| self.save(changes)).await
     }
 
     async fn load_account(&self) -> Result<Option<Account>, Self::Error> {
@@ -703,7 +711,7 @@ impl CryptoStore for KeyRuleCryptoStore {
     }
 
     async fn get_sessions(&self, sender_key: &str) -> Result<Option<Vec<Session>>, Self::Error> {
-        self.inner.get_sessions(sender_key).await
+        taking_in::step(self.inner.get_sessions(sender_key)).await
     }
 
     async fn get_inbound_group_session(
@@ -711,7 +719,7 @@ impl CryptoStore for KeyRuleCryptoStore {
         room_id: &RoomId,
         session_id: &str,
     ) -> Result<Option<InboundGroupSession>, Self::Error> {
-        self.inner.get_inbound_group_session(room_id, session_id).await
+        taking_in::step(self.inner.get_inbound_group_session(room_id, session_id)).await
     }
 
     async fn get_withheld_info(
@@ -835,44 +843,44 @@ impl CryptoStore for KeyRuleCryptoStore {
     }
 
     async fn load_tracked_users(&self) -> Result<Vec<TrackedUser>, Self::Error> {
-        self.inner.load_tracked_users().await
+        taking_in::step(self.inner.load_tracked_users()).await
     }
 
     async fn save_tracked_users(&self, users: &[(&UserId, bool)]) -> Result<(), Self::Error> {
-        self.inner.save_tracked_users(users).await
+        taking_in::step(self.inner.save_tracked_users(users)).await
     }
 
     async fn get_device(&self, user_id: &UserId, device_id: &DeviceId) -> Result<Option<DeviceData>, Self::Error> {
-        self.inner.get_device(user_id, device_id).await
+        taking_in::step(self.inner.get_device(user_id, device_id)).await
     }
 
     async fn get_user_devices(&self, user_id: &UserId) -> Result<HashMap<OwnedDeviceId, DeviceData>, Self::Error> {
-        self.inner.get_user_devices(user_id).await
+        taking_in::step(self.inner.get_user_devices(user_id)).await
     }
 
     async fn get_own_device(&self) -> Result<DeviceData, Self::Error> {
-        self.inner.get_own_device().await
+        taking_in::step(self.inner.get_own_device()).await
     }
 
     async fn get_user_identity(&self, user_id: &UserId) -> Result<Option<UserIdentityData>, Self::Error> {
-        let identity = self.inner.get_user_identity(user_id).await?;
+        let identity = taking_in::step(self.inner.get_user_identity(user_id)).await?;
         history::check_invitee(user_id, identity.as_ref())?;
         Ok(identity)
     }
 
     async fn is_message_known(&self, message_hash: &OlmMessageHash) -> Result<bool, Self::Error> {
-        self.inner.is_message_known(message_hash).await
+        taking_in::step(self.inner.is_message_known(message_hash)).await
     }
 
     async fn get_outgoing_secret_requests(
         &self,
         request_id: &TransactionId,
     ) -> Result<Option<GossipRequest>, Self::Error> {
-        self.inner.get_outgoing_secret_requests(request_id).await
+        taking_in::step(self.inner.get_outgoing_secret_requests(request_id)).await
     }
 
     async fn get_secret_request_by_info(&self, secret_info: &SecretInfo) -> Result<Option<GossipRequest>, Self::Error> {
-        self.inner.get_secret_request_by_info(secret_info).await
+        taking_in::step(self.inner.get_secret_request_by_info(secret_info)).await
     }
 
     /// The requests for room keys that are still to be sent, and those for

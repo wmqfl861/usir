@@ -7,10 +7,12 @@
 //! and passes on what they send, tells either of them something else when it
 //! is told to, and does not answer the requests that the test picks. Both
 //! phones are this crate's client. What they do with an honest server is in
-//! the conformance suite (`usir_testkit::matrix::conformance`), and what they
-//! do with messages that are late, lost or somebody else's in [`rules`].
+//! the conformance suite (`usir_testkit::matrix::conformance`), what they do
+//! with messages that are late, lost or somebody else's in [`rules`], and what
+//! becomes of messages that a phone cannot store in [`storing`].
 
 mod rules;
+mod storing;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{BufRead, BufReader, Write};
