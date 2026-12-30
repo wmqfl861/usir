@@ -795,6 +795,18 @@ abstract class ConversationLocalizations {
   /// **'已暂停，对方打开 App 以后自动继续'**
   String get conversationPaused;
 
+  /// The same in a private chat with somebody whom the user has blocked.
+  ///
+  /// In zh, this message translates to:
+  /// **'已暂停，取消拉黑以后自动继续'**
+  String get conversationPausedBlocked;
+
+  /// The same in a private chat where the identity of the other person has changed or is not confirmed yet.
+  ///
+  /// In zh, this message translates to:
+  /// **'已暂停，确认对方的身份以后自动继续'**
+  String get conversationPausedIdentity;
+
   /// Below the name of a file.
   ///
   /// In zh, this message translates to:
