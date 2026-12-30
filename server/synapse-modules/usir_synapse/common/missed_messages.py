@@ -117,7 +117,7 @@ class MissedMessages:
         *,
         room_id: str,
         from_key: RoomStreamToken,
-        to_key: RoomStreamToken | None,
+        to_key: RoomStreamToken | None = None,
         limit: int,
         **asked: Any,
     ) -> tuple[Page, list[Hole]]:
