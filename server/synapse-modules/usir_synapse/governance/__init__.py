@@ -145,6 +145,7 @@ from usir_synapse.governance.letters import DirectoryQueues, Letters
 from usir_synapse.governance.letters import define_tunables as define_letter_tunables
 from usir_synapse.governance.media import MediaAdmin
 from usir_synapse.governance.messages import MessagesAdmin
+from usir_synapse.governance.pushes import GATEWAY, Pushes, asks
 from usir_synapse.governance.removals import Removals
 from usir_synapse.governance.reports import PURGE_INTERVAL_MS as REPORT_PURGE_INTERVAL_MS
 from usir_synapse.governance.reports import PURGE_TASK as REPORT_PURGE_TASK
@@ -509,6 +510,8 @@ class Governance:
             ctx.deliveries,
             ctx.clock_ms,
             backup_copies,
+            Pushes(ctx.api, ctx.clock_ms, asks(ctx.api)) if hasattr(ctx.api, "_hs") else None,
+            ours=GATEWAY in watch_host,
         )
 
     def _start_sweep(self, _entry: str) -> None:

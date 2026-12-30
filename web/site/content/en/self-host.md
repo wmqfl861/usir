@@ -92,7 +92,7 @@ Only the first installation needs this. When you upgrade later, the release that
 | `--invites N` | How many invite codes the first installation issues, 5 by default |
 | `--smtp-host HOST` | The mail server that sends email codes, with `--smtp-port`, `--smtp-security` (`starttls` or `tls`), `--smtp-user`, `--smtp-password-file` and `--mail-from`. Without it there is no sign-up by email; if Google and Apple below are not turned on either, only with a key identity. Keep the password in a file, not on the command line |
 | `--no-smtp` | Removes the mail server set before |
-| `--operator-email EMAIL` | The server writes to this address when a security update is missing, when there are new reports, and when the disk is filling up, a backup is overdue or a certificate was not renewed, see [Hearing of new versions](#updates), [Hearing of new reports](#report-emails) and [Disk, backups and certificates](#condition). At the end of the installation it gets one email to try it. It needs a mail server |
+| `--operator-email EMAIL` | The server writes to this address when a security update is missing, when there are new reports, and when the disk is filling up, a backup is overdue, a certificate was not renewed or no notifications reach the phones, see [Hearing of new versions](#updates), [Hearing of new reports](#report-emails), [Disk, backups and certificates](#condition) and [When no notifications reach the phones](#reminders). At the end of the installation it gets one email to try it. It needs a mail server |
 | `--backup-daily HH:MM` | Make a backup every day at this time, in the server's time zone; none by default, see [Backups](#backup) |
 | `--backup-keep N` | How many of the daily backups to keep, 7 by default |
 | `--backup-copy-url URL` | Store each backup in the cloud as well; give it together with `--backup-copy-key-id` and `--backup-copy-secret-file`. Not by default, see [Storing them in the cloud](#backup-copies) |
@@ -312,6 +312,14 @@ If they stay out of reach, turn this kind of sign-in off, so that nobody tries i
 ```sh
 sudo usir-admin upgrade --google-client-ids ""
 ```
+
+### When no notifications reach the phones {#reminders}
+
+While the app is not open, your server asks the push gateway to wake the phone for a new message, and the gateway asks Apple, Google or the push service that the phone has chosen. When one of these steps fails, everybody with that kind of phone sees new messages only once they open the app, while all else on the server works. When nothing has gone out to one kind of phone for a day, the console's page Overview says at the top which kind it is, since when, and what the push gateway answers, and if you left an address, you also get an email. How it is at any other time is on that page under Notifications on the phones.
+
+If it says that your server cannot reach the push gateway, or that something else answers there, usually the network that the server is in does not reach the gateway, or the firewall does not let outgoing TCP 443 through. It may also be a fault there. To tell which, open that domain in the browser of your own computer: if that cannot connect either, the fault is there, while a page that says 404 counts as connected. If it says anything else, there is nothing to change on your server, and the project team has to put it right.
+
+Until then, you can tell everybody with an announcement in the console: they have to open the app to see new messages. On Android, they can also open “Notifications” under “Me” and choose “The app stays connected”, which does without the push gateway.
 
 ### Blocking servers, and other Matrix servers {#blocking}
 
