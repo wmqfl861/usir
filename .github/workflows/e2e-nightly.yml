@@ -748,12 +748,14 @@ jobs:
   # request takes the same 128 every time (core.yml). What fails here is a real fault,
   # however rare: the log ends with the shortest sequence and a line "cc …" that brings it
   # back (CONTRIBUTING.md, "CI"). Compiled for speed: that takes three minutes longer, and
-  # those of the private chats then run fourteen times as fast.
+  # those of the private chats then run fourteen times as fast. The walks of WP4 are written
+  # out instead: what an account goes through over the years, as other walks every night. Each
+  # story in their log begins with the number that brings it back, and the last one failed.
   random:
     name: random tests of the core library
     runs-on: ubuntu-24.04
-    # About seven minutes to compile and thirty to run.
-    timeout-minutes: 75
+    # About ten minutes to compile and forty to run.
+    timeout-minutes: 90
     env:
       CARGO_INCREMENTAL: "0"
       CARGO_PROFILE_DEV_DEBUG: "0"
@@ -782,7 +784,7 @@ jobs:
       - id: build
         name: build
         working-directory: core
-        run: cargo test --locked -p usir-dm -p usir-community -p usir-store --no-run
+        run: cargo test --locked -p usir-dm -p usir-community -p usir-store -p usir-security -p usir-core --no-run
       - name: how messages are delivered (WP5)
         working-directory: core
         run: cargo test --locked -p usir-dm --test delivery
@@ -803,6 +805,21 @@ jobs:
           # Each opens an encrypted database twice.
           PROPTEST_CASES: "5000"
         run: cargo test --locked -p usir-store --test like_memory
+      - name: accounts over the years (WP4)
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        working-directory: core
+        run: WALK_FROM=$((GITHUB_RUN_NUMBER * 100000)) WALKS=8000 cargo test --locked -p usir-security --lib whatever_happens
+      - name: two people who change their phones (WP4)
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        working-directory: core
+        # Most of the time a walk waits, so there are twelve at once.
+        run: |
+          test=whatever_happens_the_two_can_talk
+          seq 0 11 | xargs -P 12 -I{} sh -c '
+            WALK_FROM=$((GITHUB_RUN_NUMBER * 100000 + {} * 1000)) WALKS=40 STEPS=18 \
+              cargo test --locked -p usir-core --lib '$test' > "$RUNNER_TEMP/walks.{}" 2>&1 ||
+              { tail -n 500 "$RUNNER_TEMP/walks.{}"; exit 1; }'
+          grep -h "test result" "$RUNNER_TEMP"/walks.*
 
   # WP1: servers of older versions, set up like the official one, with everything on them that
   # users and the operator put there, upgraded by the operator's command: the newest version,
