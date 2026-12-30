@@ -18,7 +18,8 @@ None of those who get a report from another server is told who reported.
 
 Looks only at reports that came in since the app's test began, in seconds since 1970.
 Uses only the standard library and restarts nothing. The admin sessions come from one-time
-login links; neither is printed, nor is what the messages say.
+login links; neither is printed. What an operator read is, but only when it is not what the
+two people of the test wrote.
 """
 
 import base64
@@ -41,8 +42,12 @@ from devenv import (
 )
 
 ONE, TWO = "hs1.usir.test", "hs2.usir.test"
-# What the two write and choose in app/integration_test/two_people_test.dart.
-HELD, UNHELD = "记得带水", "八点，在南门见"
+# What the two write and choose in app/integration_test/two_people_test.dart. The message that
+# went through a relay is the first of these that did: one that was written before the phones
+# were connected went through the server, and the guest wrote the next.
+HELD = "记得带水"
+UNHELD = ("八点，在南门见", "穿好走路的鞋", "早饭吃了再来", "到了打个招呼")
+BOTH = [{"megolm": HELD, "direct": text} for text in UNHELD]
 ABOUT_CHAT = {"reason": "harassment", "comment": "一直来催我"}
 ABOUT_PICTURE = {"reason": "harassment", "comment": "没有问过我就发了"}
 ABOUT_COMMUNITY = {"reason": "scam", "comment": "说好免费，去了要交钱"}
@@ -94,7 +99,7 @@ def read(base, report):
     """What the operator reads on opening the messages, by how each was cited."""
     st, res = admin(base, "POST", f"/reports/{report.get('report_id', 'r_x')}/decrypt")
     if st != 200:
-        return {}
+        return {"http": st}
     return {item["type"]: item.get("content", {}).get("body") for item in res["evidence"]}
 
 
@@ -147,7 +152,8 @@ check(
     checks_of(chat) == [("direct", "unverified", ""), ("megolm", "verified", ONE)],
     checks_of(chat),
 )
-check("hs1's operator can read both", read(HS1, chat) == {"megolm": HELD, "direct": UNHELD})
+on_hs1 = read(HS1, chat)
+check("hs1's operator can read both", on_hs1 in BOTH, on_hs1)
 copy = handed_to(HS2, cookies[HS2], chat["report_id"]) or {}
 check(
     "hs2's operator has it too, and is not told who reported",
@@ -159,7 +165,8 @@ check(
     checks_of(copy) == [("direct", "unverified", ""), ("megolm", "verified", TWO)],
     checks_of(copy),
 )
-check("hs2's operator can read both", read(HS2, copy) == {"megolm": HELD, "direct": UNHELD})
+on_hs2 = read(HS2, copy)
+check("hs2's operator reads the same two", on_hs2 in BOTH and on_hs2 == on_hs1, on_hs2)
 
 # The picture in the encrypted community.
 check(
