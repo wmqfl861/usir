@@ -1129,33 +1129,44 @@ fn what_is_set_on_the_next_phone_finishes_it() {
     });
 }
 
-/// The account has got yet another identity by now, which the next phone has
-/// not heard of. It leaves alone what belongs to that.
+/// The account gets yet another identity while the next phone looks whether
+/// there is anything to finish, and the phone has not heard of that. It leaves
+/// alone what goes with the other one.
 #[test]
 fn the_next_phone_finishes_nothing_for_an_identity_that_is_gone() {
-    let harness = RealIdentityHarness::new();
-    let setup = Setup::new(&harness);
     block_on(async {
-        let before = with_everything(&setup, false, 1790).await;
-        let next = with_a_left_reset(&setup, &before, Way::Backup, 1791).await;
-        let user = next.user_id();
-        let has = || {
-            let in_account = [DEFAULT_KEY, RECOVERY_NOTE_EVENT_TYPE].map(|kind| setup.server.account_data(&user, kind));
-            (in_account, backup(&setup, &next))
-        };
-        let there = has();
-        let held = next.master_key().await;
-        setup
-            .server
-            .show_identity(&user, &MasterKey::new("yet another"))
-            .unwrap();
-        harness.network.has_not_heard(held);
-        let refused = next.identity.set_recovery(NEXT).await.unwrap_err();
-        assert_eq!(
-            code(refused),
-            (ErrorKind::Conflict, codes::CROSS_SIGNING_NOT_HELD.to_owned())
-        );
-        assert_eq!(has(), there);
+        for (is_key, sets) in [(false, false), (false, true), (true, false)] {
+            let what = format!("a key identity: {is_key}, the user sets something: {sets}");
+            let harness = RealIdentityHarness::new();
+            let setup = Setup::new(&harness);
+            let before = with_everything(&setup, is_key, 1790).await;
+            let next = with_a_left_reset(&setup, &before, Way::Backup, 1791).await;
+            let user = next.user_id();
+            let there = || {
+                let kinds = [DEFAULT_KEY, RECOVERY_NOTE_EVENT_TYPE];
+                let kept = kinds.map(|kind| setup.server.account_data(&user, kind));
+                (kept, backup(&setup, &next))
+            };
+            let earlier = there();
+            let held = next.master_key().await;
+            harness.network.slow_down("recovery_note");
+            let changes = async {
+                harness.network.slow_request().await;
+                let another = MasterKey::new("yet another");
+                setup.server.show_identity(&user, &another).unwrap();
+                harness.network.has_not_heard(held);
+            };
+            if sets {
+                let (set, ()) = join(next.identity.set_recovery(NEXT), changes).await;
+                let not_held = (ErrorKind::Conflict, codes::CROSS_SIGNING_NOT_HELD.to_owned());
+                assert_eq!(code(set.unwrap_err()), not_held, "{what}");
+            } else {
+                let (set_up, ()) = join(next.identity.set_up(), changes).await;
+                set_up.expect(&what);
+                assert_eq!(next.identity.set_up().await.expect(&what), SetUp::NotHeld, "{what}");
+            }
+            assert_eq!(there(), earlier, "{what}");
+        }
     });
 }
 
