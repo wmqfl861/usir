@@ -24,7 +24,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::mem;
 use std::path::PathBuf;
 
-use futures::future::pending;
+use futures::future::{join, pending};
 use tempfile::TempDir;
 use usir_dm::engine::{ChatAlert, ChatState, Progress, Registered, WaitsFor};
 use usir_dm::view::{self, ChatView};
@@ -72,6 +72,9 @@ enum Trouble {
     NoServer(u32, Duration),
     NoNetwork(u32, Duration),
     NoAnswer(u32),
+    /// The user has the phone show something else for so long, and iOS has no
+    /// time for the app: it suspends it at once.
+    Away(u32, Duration),
 }
 
 /// What became of something that a user did; `None` when the app was closed
@@ -380,6 +383,7 @@ impl<'a> Walk<'a> {
             3 => Some(Trouble::NoServer(self.some_turns(), time)),
             4 => Some(Trouble::NoNetwork(self.some_turns(), time)),
             5 => Some(Trouble::NoAnswer(self.below(30) as u32)),
+            6 => Some(Trouble::Away(self.some_turns(), time)),
             _ => None,
         }
     }
@@ -409,15 +413,29 @@ impl<'a> Walk<'a> {
                     app.host.set_network(NetworkState::Wifi);
                 }
                 Some(Trouble::NoAnswer(after)) => world.server.lose_answer_after(after),
+                Some(Trouble::Away(after, time)) => {
+                    turns(after).await;
+                    app.host.set_lifecycle(LifecycleState::Background);
+                    let comes_back = async {
+                        world.clock.sleep(time).await;
+                        app.host.set_lifecycle(LifecycleState::Foreground);
+                    };
+                    join(app.online.rest_at_once(), comes_back).await;
+                }
                 None => {}
             }
             std::future::pending().await
         };
-        tokio::select! {
+        let went = tokio::select! {
             biased;
             done = self.as_time_goes_by(action) => Some(done),
             () = comes => None,
+        };
+        if let Some(Trouble::Away(..)) = trouble {
+            // The user looks at what has become of it.
+            app.host.set_lifecycle(LifecycleState::Foreground);
         }
+        went
     }
 
     /// `app` is closed on a phone of `n`, and what comes until then is noted.
@@ -897,6 +915,27 @@ impl<'a> Walk<'a> {
             .await;
     }
 
+    /// The user leaves the app until the system suspends it, and comes back
+    /// once the other one has done something.
+    async fn leaves_the_app(&mut self, n: usize) {
+        let Some(app) = self.both[n].app.take() else {
+            return;
+        };
+        self.note(format!("{} leaves the app", self.both[n].name));
+        self.counts("away");
+        app.host.set_lifecycle(LifecycleState::Background);
+        self.as_time_goes_by(app.online.rest_in_background()).await;
+        match self.below(6) {
+            0 => self.starts_over(1 - n).await,
+            1 => self.replaces_the_key(1 - n).await,
+            2 => self.takes_a_new_phone(1 - n).await,
+            _ => self.writes(1 - n).await,
+        }
+        self.note(format!("{} comes back to the app", self.both[n].name));
+        app.host.set_lifecycle(LifecycleState::Foreground);
+        self.both[n].app = Some(app);
+    }
+
     /// The user begins with a new phone, and goes on with the old one after
     /// all.
     async fn thinks_better_of_it(&mut self, n: usize) {
@@ -1288,7 +1327,7 @@ impl<'a> Walk<'a> {
         let n = self.below(2) as usize;
         let name = self.both[n].name;
         let is_open = self.both[n].app.is_some();
-        match self.below(36) {
+        match self.below(39) {
             0..=7 => self.writes(n).await,
             8 if is_open => {
                 self.note(format!("{name} closes the app"));
@@ -1337,6 +1376,7 @@ impl<'a> Walk<'a> {
             30..=32 => self.looks_into_a_file(n).await,
             33 => self.thinks_better_of_it(n).await,
             34 | 35 => self.loses_the_phone(n).await,
+            36..=38 => self.leaves_the_app(n).await,
             _ => {}
         }
         if self.below(3) != 0 {
