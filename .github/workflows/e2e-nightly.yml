@@ -11,7 +11,8 @@
 # whole app on an Android emulator against a dev environment of its own, and the
 # older-android jobs try the app on the oldest Android that it is for and on one
 # of those since then, each night another one. The random job tries new sequences
-# of the core library's random tests.
+# of the core library's random tests. The upgrade jobs bring servers of older
+# versions up to this one.
 
 name: e2e-nightly
 
@@ -708,15 +709,49 @@ jobs:
           PROPTEST_CASES: "5000"
         run: cargo test --locked -p usir-store --test like_memory
 
+  # WP1: servers of older versions, set up like the official one, with everything on them that
+  # users and the operator put there, upgraded by the operator's command: the newest version,
+  # from which nearly everybody comes, and one of those before it. Then the same from a backup,
+  # and what comes out is compared with a new installation. About ten minutes.
+  upgrade:
+    name: upgrade from ${{ matrix.version }} version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        version: [the newest, an older]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0 # The older versions are in the history.
+      - name: the version
+        env:
+          VERSION: ${{ matrix.version }}
+        run: |
+          newest=$(jq .release server/synapse-modules/usir_synapse/release.json)
+          # Another one each night, and the same one when this job runs again. Version 8 was the
+          # first with the command; no server runs any version from before the official release.
+          older=$((8 + GITHUB_RUN_NUMBER % (newest - 8)))
+          if [ "$VERSION" = "the newest" ]; then older=$newest; fi
+          echo "OLDER_VERSION=$older" | tee -a "$GITHUB_ENV" "$GITHUB_STEP_SUMMARY"
+      - name: a network of its own for the server
+        run: tools/ci/own-network.sh
+      - name: pull Docker Hub images anonymously through mirror.gcr.io
+        run: tools/dev/ci-docker-mirror.sh
+      - name: a server of an older version comes up to this one (WP1)
+        run: sudo nsenter --net=/run/netns/usir bash tests/e2e/wp1/older_version.sh "$OLDER_VERSION"
+
   report:
     name: report
-    needs: [devserver, resources, installed, two-servers, app, older-android, random]
+    needs: [devserver, resources, installed, two-servers, app, older-android, random, upgrade]
     # A job that ran into its time limit ends as cancelled, not failed.
     if: >-
       ${{ !cancelled() && github.event_name == 'schedule' && (needs.devserver.result != 'success'
       || needs.resources.result != 'success' || needs.installed.result != 'success'
       || needs.two-servers.result != 'success' || needs.app.result != 'success'
-      || needs.older-android.result != 'success' || needs.random.result != 'success') }}
+      || needs.older-android.result != 'success' || needs.random.result != 'success'
+      || needs.upgrade.result != 'success') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
