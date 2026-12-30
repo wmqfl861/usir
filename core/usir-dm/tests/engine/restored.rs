@@ -1033,6 +1033,51 @@ fn chats_show_when_the_identity_came_without_the_record_key() {
     }
 }
 
+/// The record says who the peer was, and the user has just said who it is.
+#[test]
+fn a_record_that_opens_later_gives_way_to_what_the_user_confirmed() {
+    let mut world = World::new();
+    let (first, bob) = (world.phone("alice"), world.phone("bob"));
+    let chat = world.chat(&first, &bob);
+    let device = world.second_device(&first.client());
+    world.log_out(&first.client());
+    let alice = world.phone_without_record_key(device);
+    world.reset_identity(&bob.client());
+    world.sync(&alice);
+    world.confirm(&alice, &bob.user);
+    world.give_record_key(&alice);
+    assert_eq!(alerts(&alice, &chat), []);
+    let key = world.master_key(&bob.user);
+    assert_eq!(world.registered(&alice, &chat), Some(key.clone()));
+    let record = world.peer_record(&alice, &chat).unwrap();
+    assert_eq!(record["peer_master_key"], written(&key));
+}
+
+/// The phone before is still in use, and the new one has had its first sync.
+/// From then on the server alone cannot say that a room is a chat of hers.
+#[test]
+fn a_chat_of_the_phone_before_shows_once_the_record_key_is_there() {
+    let mut world = World::new();
+    let (first, bob, carol) = (world.phone("alice"), world.phone("bob"), world.phone("carol"));
+    let with_bob = world.chat(&first, &bob);
+    let device = world.second_device(&first.client());
+    let mut alice = world.phone_without_record_key(device);
+    world.sync(&alice);
+    let with_carol = world.chat(&first, &carol);
+    world.sync(&alice);
+    world.pass(DAY);
+    world.restart(&mut alice);
+    world.pass(DAY);
+    assert_eq!(alice.state(&with_bob), Some(ChatState::Active));
+    assert_eq!(alice.state(&with_carol), None);
+    world.log_out(&first.client());
+    world.give_record_key(&alice);
+    for (chat, peer) in [(&with_bob, &bob), (&with_carol, &carol)] {
+        assert_eq!(alerts(&alice, chat), []);
+        assert_eq!(world.registered(&alice, chat), Some(world.master_key(&peer.user)));
+    }
+}
+
 /// Alice's phone found the chat without its record, and she moves on before
 /// she has confirmed who the peer is.
 #[test]

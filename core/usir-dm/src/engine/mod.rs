@@ -107,6 +107,14 @@
 //!   to face, hands its messages over, and they go on from here. The next
 //!   start of the engine compares what came in with the messages, because the
 //!   app went on while it wrote the file.
+//! - When the account's server goes back to a backup, it has lost the rooms of
+//!   the chats that began after that. A chat with an account of another server
+//!   goes on: this phone has its account join the room once more by way of that
+//!   server, as soon as the user writes or within about an hour, and what goes
+//!   through the room waits until then. The chat is over when that server does
+//!   not let the account in, or gives no answer for a day. One with an account
+//!   of the same server is over at once, and so is a request that the peer has
+//!   not answered: the user has to ask again.
 //! - Messages go over a channel between the two phones when there is one,
 //!   direct or through relays, and through relays only when one side hides
 //!   its address; without a relay of its own server a phone has none then.
@@ -146,7 +154,8 @@
 //!   so that no message waits for them. The message comes first and shows at
 //!   once; the phone that lacks its files asks for them, and goes on from
 //!   where it was when the channel broke off. Until all of them are here, and
-//!   just what the message says, the peer gets no receipt. Small ones come by
+//!   just what the message says, the peer gets no receipt, unless its phone
+//!   says that it does not have them any more. Small ones come by
 //!   themselves, the others once the user asks ([`Engine::download`]), and the
 //!   peer hears of those that wait for that. Through relays go only those that
 //!   the relays of both sides take. A larger one goes through the server if it
@@ -181,6 +190,7 @@ mod import;
 mod incoming;
 mod jobs;
 mod link;
+mod lost;
 mod messages;
 mod moving;
 mod nudges;
@@ -775,7 +785,8 @@ impl Engine {
     /// Fails as [`Engine::send`] does when no message can be sent, and with
     /// [`codes::IDENTITY_UNCONFIRMED`], [`codes::IDENTITY_UPDATING`] or
     /// [`codes::IDENTITY_REFUSED`]. Without a network it fails with
-    /// `Network` and is not tried again.
+    /// `Network`, and with `Unavailable` while the account's server has lost
+    /// the room of the chat. It is not tried again.
     pub async fn nudge(&self, chat: &ConversationId) -> Result<()> {
         self.call(|reply| Command::Nudge(chat.clone(), reply)).await
     }
@@ -801,8 +812,10 @@ impl Engine {
     /// `None` has it follow the default. It is about the peer, so it holds
     /// for every chat with it: there are two when both sides asked at the
     /// same time. A channel that shows the address closes at once, and the
-    /// next one goes through relays. Turning it on fails with
-    /// [`codes::NO_RELAY`] when the account's server has no relay.
+    /// next one goes through relays. Once neither side hides its address any
+    /// more, one that goes through relays for that gives way to the next, too.
+    /// Turning it on fails with [`codes::NO_RELAY`] when the account's server
+    /// has no relay.
     pub async fn set_hide_ip(&self, chat: &ConversationId, choice: Option<bool>) -> Result<()> {
         self.call(|reply| Command::SetHideIp(chat.clone(), choice, reply)).await
     }

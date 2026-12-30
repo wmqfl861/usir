@@ -53,7 +53,7 @@ impl TakenBack {
             return Some(remote.send_last_recall(peer, registered, recall.clone()).boxed());
         }
         let copy = self.rest.redactions.first().cloned()?;
-        Some(remote.redact(room.clone(), copy).boxed())
+        Some(remote.redact(room.clone(), copy, None).boxed())
     }
 
     /// That is done, or cannot be done. `false` when nothing was left.
@@ -194,9 +194,10 @@ impl Core {
 
     /// What came first before this account leaves `room` is over.
     pub fn go_on_leaving(&mut self, room: &RoomId) {
-        let leaving = self.leaving.get_mut(room);
-        let taken_back = leaving.and_then(|leaving| leaving.taken_back.as_mut());
-        if taken_back.is_some_and(TakenBack::pass) {
+        let Some(leaving) = self.leaving.get_mut(room) else {
+            return;
+        };
+        if leaving.way_back.take().is_some() || leaving.taken_back.as_mut().is_some_and(TakenBack::pass) {
             self.unsaved.insert(Kept::Leaving(room.clone()));
             self.tasks.schedule(Task::Leave(room.clone()), self.now());
         }

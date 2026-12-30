@@ -553,7 +553,7 @@ impl Core {
     /// both are in the chat and this phone knows whom it sends to; and only
     /// that the user took a message back, unless nothing stands against the
     /// peer and this phone knows what both sides want. No messages while the
-    /// account is suspended.
+    /// account is suspended, or while its server has lost the room.
     pub fn server_use_without_channel(&self, id: &ConversationId) -> ServerUse {
         let Some(chat) = self.chats.get(id).filter(|chat| chat.is_open()) else {
             return ServerUse::Nothing;
@@ -565,7 +565,7 @@ impl Core {
         let Some(peer_never) = peer_never_server(chat).filter(|_| ready) else {
             return ServerUse::Recalls;
         };
-        if self.deps.suspended {
+        if self.deps.suspended || chat.room_lost.is_some() {
             return ServerUse::Receipts;
         }
         match (chat.policy.never_server, peer_never) {

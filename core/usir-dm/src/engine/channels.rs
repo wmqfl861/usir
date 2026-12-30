@@ -176,6 +176,15 @@ impl Connection {
             same && (hides || !goal.relay_only)
         })
     }
+
+    /// Whether there is a channel that goes through relays because one of the
+    /// two hid its address, while `goal` does without that.
+    fn is_detour(&self, goal: &Goal) -> bool {
+        self.current.as_ref().is_some_and(|current| {
+            let is_up = matches!(current.stage, Stage::Channel(_));
+            is_up && current.goal.relay_only && !goal.relay_only
+        })
+    }
 }
 
 impl Core {
@@ -231,6 +240,11 @@ impl Core {
             // Without a word, which may tell the address that is to be
             // hidden from now on. The next attempt follows.
             self.part(id);
+        } else if self.connections[id].is_detour(&goal) && !self.chats[id].policy_due {
+            // The next one may go directly, and take what the relays do not.
+            // The peer has heard by now that this side does not insist on
+            // them, or it would.
+            self.hang_up(id);
         }
         if let Some(connection) = self.connections.get_mut(id)
             && std::mem::replace(&mut connection.hides, goal.relay_only)

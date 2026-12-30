@@ -15,7 +15,7 @@ use usir_testkit::transport::{FakeConnector, FakeP2pConfig, FakeRoute};
 use usir_types::matrix::{MatrixGateway, SyncItem, ToDeviceEvent};
 use usir_types::signaling::{SignalBody, SignalingConfig};
 use usir_types::transport::{ConnectRequest, Connector};
-use usir_types::{ConversationId, Transport, UsirError};
+use usir_types::{ConnectionKind, ConversationId, Transport, UsirError};
 
 use crate::network::{Call, Fault};
 use crate::world::{
@@ -704,6 +704,111 @@ fn a_channel_through_relays_stays_when_the_peer_tells_that_it_wants_them() {
     );
     no_address_shows(&[&alice, &bob]);
     assert_eq!(world.p2p.sessions().len(), 1);
+}
+
+/// How the channel between two phones goes, if there is one.
+fn kind_between(world: &World, alice: &Phone, bob: &Phone) -> Option<ConnectionKind> {
+    let mut channels = world.channels_between(alice, bob).into_iter();
+    let kind = channels.next().map(|channel| channel.connection_kind());
+    assert!(channels.next().is_none(), "one is enough");
+    kind
+}
+
+#[test]
+fn the_phones_connect_directly_once_nobody_hides_the_address_any_more() {
+    for hide in [[true, false], [false, true], [true, true]] {
+        let (mut world, alice, bob, chat) = apps_open();
+        let mut hiding = Vec::new();
+        for (phone, hides) in [&alice, &bob].into_iter().zip(hide) {
+            if hides {
+                world.set_hide_ip(phone, &chat, Some(true)).unwrap();
+                hiding.push(phone);
+            }
+        }
+        world.sync_all(&[&alice, &bob]);
+        let _shown = world.show(&alice, &chat);
+        world.sync_all(&[&alice, &bob]);
+        while let Some(phone) = hiding.pop() {
+            assert_eq!(kind_between(&world, &alice, &bob), Some(ConnectionKind::Relayed));
+            assert_eq!(world.p2p.sessions().len(), 1, "one side is enough to stay with it");
+            world.set_hide_ip(phone, &chat, None).unwrap();
+            world.sync_all(&[&alice, &bob]);
+            world.pass(SECOND);
+        }
+        assert_eq!(
+            kind_between(&world, &alice, &bob),
+            Some(ConnectionKind::Direct),
+            "{hide:?}"
+        );
+        let sessions = world.p2p.sessions().len();
+        world.pass(HOUR);
+        world.sync_all(&[&alice, &bob]);
+        assert_eq!(world.p2p.sessions().len(), sessions, "that one stays");
+        assert_eq!(kind_between(&world, &alice, &bob), Some(ConnectionKind::Direct));
+    }
+}
+
+#[test]
+fn whoever_insisted_on_relays_connects_directly_once_the_peer_knows() {
+    let (mut world, alice, bob, chat) = apps_open();
+    let refuse = |phone: &Phone| {
+        let down = Fault::Refused(UsirError::network("down"));
+        phone.network.fault(Call::SendToDevice, down);
+    };
+    refuse(&bob);
+    world.set_hide_ip(&bob, &chat, Some(true)).unwrap();
+    let _shown = world.show(&alice, &chat);
+    world.sync_all(&[&alice, &bob]);
+    assert_eq!(kind_between(&world, &alice, &bob), Some(ConnectionKind::Relayed));
+
+    // Only his phone knows why: hers would have gone directly. And it takes
+    // a moment until his server passes on that he does not insist any more.
+    refuse(&bob);
+    world.set_hide_ip(&bob, &chat, None).unwrap();
+    world.sync_all(&[&alice, &bob]);
+    assert_eq!(kind_between(&world, &alice, &bob), Some(ConnectionKind::Relayed));
+    world.pass(SECOND * 5);
+    world.sync_all(&[&alice, &bob]);
+    assert_eq!(kind_between(&world, &alice, &bob), Some(ConnectionKind::Direct));
+    assert_eq!(world.p2p.sessions().len(), 2);
+}
+
+#[test]
+fn an_offer_that_insists_on_relays_for_the_peer_is_answered_all_the_same() {
+    let (mut world, alice, bob, chat) = apps_open();
+    world.set_hide_ip(&bob, &chat, Some(true)).unwrap();
+    world.sync_all(&[&alice, &bob]);
+    // Alice's phone has not heard that he does not hide any more.
+    world.set_hide_ip(&bob, &chat, None).unwrap();
+    let _shown = world.show(&alice, &chat);
+    clear(&[&alice, &bob]);
+    world.sync(&bob);
+    assert_eq!(signals(&bob), ["answer", "candidates"]);
+    world.sync_all(&[&alice, &bob]);
+    world.pass(SECOND);
+    assert_eq!(kind_between(&world, &alice, &bob), Some(ConnectionKind::Direct));
+    assert_eq!(world.p2p.sessions().len(), 2);
+}
+
+#[test]
+fn a_channel_through_relays_stays_when_there_is_no_other_way() {
+    let (mut world, alice, bob, chat) = apps_open();
+    world
+        .p2p
+        .set_route(&alice.target(), &bob.target(), FakeRoute::RelayOnly);
+    world.set_hide_ip(&bob, &chat, Some(true)).unwrap();
+    world.sync_all(&[&alice, &bob]);
+    let _shown = world.show(&alice, &chat);
+    world.sync_all(&[&alice, &bob]);
+    assert_eq!(kind_between(&world, &alice, &bob), Some(ConnectionKind::Relayed));
+    // The phones look for a direct way once, and take what they find.
+    world.set_hide_ip(&bob, &chat, None).unwrap();
+    for _ in 0..60 {
+        world.sync_all(&[&alice, &bob]);
+        world.pass(MINUTE);
+    }
+    assert_eq!(kind_between(&world, &alice, &bob), Some(ConnectionKind::Relayed));
+    assert_eq!(world.p2p.sessions().len(), 2);
 }
 
 #[test]

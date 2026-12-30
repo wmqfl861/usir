@@ -21,7 +21,8 @@ use usir_types::push::{PushRule, PushRuleKind};
 use usir_types::{ConversationId, ErrorKind, Result, RoomId, Timestamp, UserId, UsirError};
 
 use super::Reply;
-use super::jobs::{Done, in_good_standing};
+use super::jobs::{Done, InRoom, in_good_standing};
+use super::lost::not_back_yet;
 use super::state::{Core, Kept};
 use crate::chat::wrong_state;
 
@@ -65,12 +66,12 @@ impl Core {
             chat.nudged.push(now);
             self.unsaved.insert(Kept::Chat(id.clone()));
         }
+        let step = self.remote().nudge(room, self.me_if_way_back(&id));
         let nudge = Nudge {
             chat: id,
             at: now,
             reply,
         };
-        let step = self.remote().nudge(room);
         self.jobs.push(step.map(move |result| Done::Nudged(nudge, result)));
     }
 
@@ -78,6 +79,9 @@ impl Core {
     fn may_nudge(&self, id: &ConversationId, now: Timestamp) -> Result<RoomId> {
         let chat = self.may_send(id)?;
         in_good_standing(chat.standing)?;
+        if chat.room_lost.is_some() {
+            return Err(not_back_yet());
+        }
         // Once the oldest of the last ones does not count any more.
         let oldest = self.nudges_of(&chat.peer, now).into_iter().nth_back(NUDGES - 1);
         if let Some(next) = oldest.map(|at| at.saturating_add(NUDGES_WITHIN)) {
@@ -103,16 +107,24 @@ impl Core {
 
     /// The server took a nudge, or it did not. One that it surely does not
     /// have does not count.
-    pub fn nudged(&mut self, nudge: Nudge, result: Result<()>) {
+    pub fn nudged(&mut self, nudge: Nudge, result: Result<InRoom>) {
+        let has_lost = result == Ok(InRoom::Lost);
+        if has_lost {
+            self.looked_for_room(&nudge.chat, InRoom::Lost);
+        }
         let refused = result.as_ref().is_err_and(|error| !may_be_there(error));
-        if refused
+        if (refused || has_lost)
             && let Some(chat) = self.chats.get_mut(&nudge.chat)
             && let Some(place) = chat.nudged.iter().position(|at| *at == nudge.at)
         {
             chat.nudged.remove(place);
             self.unsaved.insert(Kept::Chat(nudge.chat));
         }
-        let result = result.map_err(|error| if has_ended(&error) { wrong_state() } else { error });
+        let result = match result {
+            Ok(InRoom::Lost) => Err(not_back_yet()),
+            Err(error) if has_ended(&error) => Err(wrong_state()),
+            result => result.map(drop),
+        };
         // Nobody waits any more when the caller gave up.
         let _ = nudge.reply.send(result);
     }
