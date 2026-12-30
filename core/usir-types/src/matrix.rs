@@ -898,6 +898,10 @@ pub struct GapPage {
     /// The events, oldest first. They come right before those that this
     /// device had after the gap.
     pub events: Vec<RoomEvent>,
+    /// The messages in this part that are deleted by now, for whoever has had
+    /// them for longer and compares what they have. `events` leaves them out.
+    /// That they are deleted, and by whom, can come only with a later sync.
+    pub deleted: Vec<EventId>,
     /// What is still missing before `events`, in the place of the gap that
     /// was asked for; `None` when nothing is. Servers often say that only
     /// with one more page, which has no events then.
@@ -1508,8 +1512,9 @@ pub trait MatrixGateway: Send + Sync {
     /// asked of the server with one request: at most `limit`, which counts as
     /// between 1 and 1000. They are as in a sync, state events included; what
     /// the room's history visibility hides from the account does not come,
-    /// nor do deleted messages ([`Self::redact`]). The gap is one of a sync,
-    /// what was left of one, or [`TimelineGap::whole_timeline`].
+    /// nor do deleted messages ([`Self::redact`]), of which there is only the
+    /// ID ([`GapPage::deleted`]). The gap is one of a sync, what was left of
+    /// one, or [`TimelineGap::whole_timeline`].
     ///
     /// There can be fewer than `limit`, or none, with more still missing
     /// ([`GapPage::left`]). Some may be events that this device already has:

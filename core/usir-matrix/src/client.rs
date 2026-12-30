@@ -1997,8 +1997,10 @@ impl MatrixGateway for MatrixClient {
         let senders = Senders::of(self.crypto_store.as_ref(), &timeline, &[]).await?;
         let room_id = sdk_room.room_id().to_owned();
         let is_known = |event: &TimelineEvent| known.iter().any(|known| event.event_id() == Some(known));
-        let events = page.chunk.iter().rev();
-        let events = events.filter(|event| !convert::is_deleted(event) && !is_known(event));
+        let (deleted, events): (Vec<_>, Vec<_>) = page.chunk.iter().rev().partition(|event| convert::is_deleted(event));
+        let deleted = deleted.into_iter().filter_map(TimelineEvent::event_id);
+        let deleted = deleted.map(|event| EventId::new(event.as_str())).collect();
+        let events = events.into_iter().filter(|event| !is_known(event));
         let mut events: Vec<RoomEvent> = events
             .filter_map(|event| convert::room_event(&room_id, event, &senders))
             .collect();
@@ -2010,7 +2012,7 @@ impl MatrixGateway for MatrixClient {
         let came: HashSet<_> = history::ids(&page.chunk).collect();
         known.retain(|event| !came.contains(&**event));
         let left = end.map(|from| Gap { from, to, known }.to_text());
-        Ok(GapPage { events, left })
+        Ok(GapPage { events, deleted, left })
     }
 
     fn join_gaps(&self, earlier: &TimelineGap, later: &TimelineGap) -> Option<TimelineGap> {

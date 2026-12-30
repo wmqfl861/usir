@@ -355,6 +355,7 @@ struct Server {
     gaps_refused: u64,
     /// Test control: see [`FakeMatrix::fail_gaps`].
     gaps_fail: Option<UsirError>,
+    longest_page: usize,
     /// Test control: see [`FakeMatrix::fix_profiles`].
     profiles_are_fixed: bool,
     /// Test control: see [`FakeMatrix::withhold_identity`].
@@ -2701,6 +2702,7 @@ impl FakeMatrix {
                 lost_rooms: BTreeSet::new(),
                 gaps_refused: 0,
                 gaps_fail: None,
+                longest_page: 1000,
                 profiles_are_fixed: false,
                 withheld_identities: BTreeSet::new(),
                 suspended: BTreeSet::new(),
@@ -2870,6 +2872,13 @@ impl FakeMatrix {
     /// too much to do. With `None` it answers again.
     pub fn fail_gaps(&self, error: Option<UsirError>) {
         self.lock().gaps_fail = error;
+    }
+
+    /// Test control: a page of what was missing has `most` events at most from
+    /// now on, however many are asked for, and more of them are left. Synapse
+    /// ends one where it would have to ask other servers once more.
+    pub fn shorten_pages(&self, most: usize) {
+        self.lock().longest_page = most.clamp(1, 1000);
     }
 
     /// Test control: the server of `user` has no message of `room` from before
@@ -3976,15 +3985,18 @@ impl MatrixGateway for FakeMatrixClient {
         // As Synapse, which counts events that it then leaves out because
         // the account may not see them, and those that were deleted. What the
         // server does not have it gets from the others.
+        let limit = limit.clamp(1, server.longest_page);
         let asked = server.room_mut(room)?;
-        let page = asked.latest_of(&gap, &me.0, limit.clamp(1, 1000));
+        let page = asked.latest_of(&gap, &me.0, limit);
         asked.pages.push((me.0.clone(), page.clone()));
         let first = page.first().copied();
-        let seen = page.into_iter();
-        let seen: Vec<usize> = seen
-            .filter(|position| asked.visible_to(&me.0, *position) && !asked.is_deleted(*position))
-            .collect();
+        let seen = page.into_iter().filter(|position| asked.visible_to(&me.0, *position));
+        let (deleted, seen): (Vec<usize>, Vec<usize>) = seen.partition(|position| asked.is_deleted(*position));
         let asked = server.room(room)?;
+        let deleted = deleted.into_iter();
+        let deleted = deleted
+            .map(|position| asked.timeline[position].event_id.clone())
+            .collect();
         let mut events: Vec<RoomEvent> = seen
             .iter()
             .map(|position| asked.event_for(room, *position, &me))
@@ -4001,7 +4013,7 @@ impl MatrixGateway for FakeMatrixClient {
         // comes. Before the creation of the room there is nothing.
         let first = first.filter(|_| seen.first() != Some(&0));
         let left = first.map(|first| gap.up_to(first).to_text());
-        Ok(GapPage { events, left })
+        Ok(GapPage { events, deleted, left })
     }
 
     fn join_gaps(&self, earlier: &TimelineGap, later: &TimelineGap) -> Option<TimelineGap> {

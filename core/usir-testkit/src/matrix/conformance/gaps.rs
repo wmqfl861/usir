@@ -48,15 +48,26 @@ pub(super) fn timeline_of(items: &[SyncItem], room: &RoomId) -> Vec<RoomEvent> {
 /// Everything that `account` gets for `gap`, asking for `limit` events at a
 /// time.
 pub(super) async fn filled(account: &TestAccount, room: &RoomId, gap: TimelineGap, limit: usize) -> Vec<RoomEvent> {
-    let mut events = Vec::new();
+    filled_and_deleted(account, room, gap, limit).await.0
+}
+
+/// The same, and which messages there are deleted.
+pub(super) async fn filled_and_deleted(
+    account: &TestAccount,
+    room: &RoomId,
+    gap: TimelineGap,
+    limit: usize,
+) -> (Vec<RoomEvent>, Vec<EventId>) {
+    let (mut events, mut deleted) = (Vec::new(), Vec::new());
     let mut next = Some(gap);
     for _ in 0..50 {
         let Some(gap) = next else {
-            return events;
+            return (events, deleted);
         };
         let page = account.matrix.fill_gap(room, &gap, limit).await.expect("fill the gap");
         assert!(page.events.len() <= limit, "more than asked for: {:?}", page.events);
         events.splice(0..0, page.events);
+        deleted.splice(0..0, page.deleted);
         next = page.left;
     }
     panic!("the gap has no end: {events:?}");
