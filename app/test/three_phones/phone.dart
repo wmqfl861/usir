@@ -251,6 +251,18 @@ class _Phone {
     }
   }
 
+  /// Looks at the community behind [link], as whoever wants to join it does
+  /// first, and gives its ID.
+  Future<String> _preview(String link) async {
+    final target = await app.openLink(
+      link: link,
+      entry: const LinkEntry.paste(),
+    );
+    final id = (target as LinkTarget_Community).communityId;
+    await app.communities().previewCommunity(communityId: id);
+    return id;
+  }
+
   /// Does one thing. Its answer has only what JSON knows.
   Future<Object?> run(Json command) async {
     String text(String key) => command[key]! as String;
@@ -316,20 +328,37 @@ class _Phone {
             joinMode: JoinMode.values.byName(text('mode')),
           ),
         );
-      case 'preview':
-        final link = await app.openLink(
-          link: text('link'),
-          entry: const LinkEntry.paste(),
-        );
-        final id = (link as LinkTarget_Community).communityId;
-        await app.communities().previewCommunity(communityId: id);
-        return id;
       case 'join':
-        await app.communities().joinCommunity(communityId: text('community'));
+        await app.communities().joinCommunity(
+          communityId: await _preview(text('link')),
+        );
       case 'apply':
         await app.communities().applyToCommunity(
-          communityId: text('community'),
+          communityId: await _preview(text('link')),
         );
+      case 'leave':
+        await app.communities().leaveCommunity(communityId: text('community'));
+      case 'remove':
+        await _inCommunity(
+          text('community'),
+          (it) => it.removeMember(userId: text('user')),
+        );
+      case 'ban':
+        await _inCommunity(
+          text('community'),
+          (it) => it.ban(userId: text('user')),
+        );
+      case 'unban':
+        await _inCommunity(
+          text('community'),
+          (it) => it.unban(userId: text('user')),
+        );
+      case 'change':
+        final effect = await _inCommunity(
+          text('community'),
+          (it) => it.change(change: _change(command)),
+        );
+        return effect.name;
       case 'approve':
         await _inCommunity(text('community'), (community) async {
           final user = text('user');
@@ -379,6 +408,8 @@ class _Phone {
             pane.close();
           }
         });
+      case 'may write':
+        return here((it, _) async => (await it.state().first).noSend == null);
       case 'open':
         final at = command['at'] as String?;
         final conversation = await _conversation(text('place'));
@@ -432,6 +463,8 @@ class _Phone {
           _ => throw ArgumentError.value(text('to'), 'to'),
         };
         await here((it, id) => it.forward(messageId: id, to: to));
+      case 'send again':
+        await here((it, id) => it.sendNow(messageId: id));
       case 'recall':
         await here((it, id) => it.recall(messageId: id));
       case 'delete':
@@ -503,6 +536,22 @@ class _Phone {
   }
 }
 
+/// What somebody changes who runs a community.
+CommunityChange _change(Json command) {
+  String user() => command['user']! as String;
+  return switch (command['change']) {
+    'mute' => CommunityChange.mute(
+      userId: user(),
+      untilMs: command['until']! as int,
+    ),
+    'unmute' => CommunityChange.unmute(userId: user()),
+    'mute all' => CommunityChange.muteAll(muted: command['on']! as bool),
+    'make admin' => CommunityChange.makeAdmin(userId: user()),
+    'revoke admin' => CommunityChange.revokeAdmin(userId: user()),
+    final other => throw ArgumentError.value(other, 'change'),
+  };
+}
+
 NewContent _content(Json command) {
   String text(String key) => command[key]! as String;
   return switch (command['kind']) {
@@ -539,7 +588,11 @@ Json _community(CommunityView community) => {
   'id': community.communityId,
   'name': community.name,
   'link': community.link,
-  'isMember': community.state is CommunityState_Member,
+  'state': switch (community.state) {
+    CommunityState_Member() => 'member',
+    CommunityState_Applied() => 'applied',
+    _ => 'outside',
+  },
   'channels': {
     for (final channel in community.channels)
       if (channel.roomId != null)

@@ -56,6 +56,10 @@ class World:
             name: Phone(program, library, home, name, server) for name, server in servers.items()
         }
         self.places: dict[str, Place] = {}
+        #: The accounts, by who has them.
+        self.users: dict[str, str] = {}
+        #: The communities, by their kind.
+        self.communities: dict[str, str] = {}
 
     def open(self) -> None:
         kept = self.home / "world.json"
@@ -65,8 +69,10 @@ class World:
             kept.write_text(json.dumps(self._make(), indent=1))
         made = json.loads(kept.read_text())
         self.places = {place.name: place for place in self._places(made)}
+        self.communities = made["communities"]
         for phone in self.phones.values():
             eventually(f"{phone.name} is connected", lambda it=phone: is_connected(it))
+            self.users[phone.name] = phone.call("state")["user"]
 
     def close(self) -> None:
         for phone in self.phones.values():
@@ -97,10 +103,9 @@ class World:
         for kind, mode in (("open", "open"), ("closed", "approval")):
             made = ada.call("create", name=f"three phones, {kind}", mode=mode)
             communities[kind] = made
-            link = eventually("its link", lambda it=made: _community(ada, it).get("link"))
+            link = eventually("its link", lambda it=made: community_of(ada, it).get("link"))
             for phone in others:
-                phone.call("preview", link=link)
-                phone.call("join" if mode == "open" else "apply", community=made)
+                phone.call("join" if mode == "open" else "apply", link=link)
             if mode == "approval":
                 for phone in others:
                     user = users[phone.name]
@@ -108,7 +113,7 @@ class World:
             for phone in self.phones.values():
                 eventually(
                     f"{phone.name} is in all channels of the {kind} community",
-                    lambda it=made, who=phone: len(_community(who, it).get("channels", ())) == 3,
+                    lambda it=made, who=phone: is_in(who, it),
                 )
         chats = []
         names = list(self.phones)
@@ -150,12 +155,16 @@ def _code(address: str) -> str | None:
         return re.search(r"\b\d{6}\b", json.load(answer)["Text"]).group()
 
 
-def _community(phone: Phone, community: str) -> dict[str, Any]:
-    """What `phone` shows of it, once it is a member."""
-    for one in phone.call("lists")["communities"]:
-        if one["id"] == community and one["isMember"]:
-            return one
-    return {}
+def community_of(phone: Phone, community: str) -> dict[str, Any]:
+    """What `phone` shows of it."""
+    all_of_them = phone.call("lists")["communities"]
+    return next((one for one in all_of_them if one["id"] == community), {})
+
+
+def is_in(phone: Phone, community: str) -> bool:
+    """Whether its owner is a member, and in all three channels."""
+    now = community_of(phone, community)
+    return now.get("state") == "member" and len(now["channels"]) == 3
 
 
 def _chat_with(phone: Phone, user: str) -> str | None:

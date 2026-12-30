@@ -20,7 +20,7 @@ from typing import Any
 
 import pictures
 from phones import Answer, CoreError, Killed, Phone, eventually
-from world import Place, World, is_connected
+from world import Place, World, community_of, is_connected, is_in
 
 #: One item of a page as app/test/three_phones/phone.dart describes it.
 Item = dict[str, Any]
@@ -37,6 +37,13 @@ BY_ITSELF = 20 * MIB
 SETTLES_IN = 240
 #: What the core library says when something is wrong inside of it.
 INTERNAL = "USIR_CLIENT_INTERNAL"
+#: What it says of a message whose writer was put out of a community or muted before it got
+#: there.
+NOT_ALLOWED = ("M_FORBIDDEN", "USIR_MATRIX_OUTSIDE_COMMUNITY", "USIR_MEDIA_NOT_ALLOWED")
+#: What it says when there is nobody to approve or to let in.
+NOT_FOUND = "USIR_CLIENT_NOT_FOUND"
+#: Everybody in a community who does not run it.
+ALL = "everybody"
 #: The items that are no messages with something in them.
 EMPTY = ("note", "recalled")
 
@@ -48,10 +55,15 @@ class Message:
     place: str
     #: What tells it from others: its kind and its text, its size or its name.
     says: str
+    #: Who wrote it.
+    by: str
     #: Whether the phone has taken it in. One that was killed before it answered may have.
     is_sure: bool = False
     #: Whether it was taken back or deleted: "no", "yes", or "perhaps".
     is_gone: str = "no"
+    #: Whether the others may lack it. Their server refuses what somebody wrote whom Ada had put
+    #: out of the community, and the writer's own server took it because it did not know yet.
+    may_lack: bool = False
 
 
 class Walk:
@@ -82,6 +94,15 @@ class Walk:
         self._drafts: dict[tuple[str, str], str] = {}
         #: Whether an announcement is pinned, None for not sure.
         self._pinned: dict[tuple[str, str], bool | None] = {}
+        #: Who may not write in a community now or is not in it, and why, by the community and
+        #: who it is: "muted", "banned", "removed" or "left".
+        self._outside: dict[tuple[str, str], str] = {}
+        #: Those of them whose phone has heard of it.
+        self._have_heard: set[tuple[str, str]] = set()
+        #: From when to when that was true of whom, in milliseconds as phones tell the time.
+        self._were_outside: dict[tuple[str, str], list[list[float]]] = defaultdict(list)
+        #: When Ada lifted a ban.
+        self._unbanned: dict[tuple[str, str], float] = {}
         self._steps = {
             self._write: 40,
             self._write_a_lot: 2,
@@ -99,6 +120,8 @@ class Walk:
             self._open_page: 14,
             self._move_page: 9,
             self._set_chat: 10,
+            self._put_out: 4,
+            self._let_in: 9,
         }
 
     def say(self, *words: Any) -> None:
@@ -128,7 +151,8 @@ class Walk:
 
     def _begin(self) -> None:
         # Another walk may have broken off.
-        self._read_everything()
+        everybody = itertools.product(self.world.communities.values(), ("ben", "cleo"))
+        self._let_everybody_in(list(everybody))
         for place in self._places():
             if not place.is_files:
                 by = place.writers[0]
@@ -139,6 +163,7 @@ class Walk:
                     f"{who} sees that the walk begins in {place.name}",
                     lambda it=place, by=who: self._since(self._phone(by), it, 1000)["found"],
                 )
+        self._read_everything()
         for who in ("open", "closed"):
             community = self.world.places[f"{who} general"].community
             for message in self._phone("ada").call("pinned", community=community):
@@ -234,7 +259,7 @@ class Walk:
     ) -> tuple[Place, Item] | None:
         """One of the messages of the walk that `phone` shows this moment and that `fits`."""
         if places is None:
-            places = [place for place in self._places() if phone.name in place.calls]
+            places = [place for place in self._places() if self._is_in(phone.name, place)]
         asked = [(place, self._ask(phone, place)) for place in places]
         found = [
             (place, fitting)
@@ -250,15 +275,20 @@ class Walk:
     def _talks(self, phone: Phone) -> list[Place]:
         """The places of `phone` that have a page with messages."""
         places = self._places()
-        return [place for place in places if phone.name in place.calls and not place.is_files]
+        return [it for it in places if self._is_in(phone.name, it) and not it.is_files]
 
     def _any(self, phone: Phone, *, files: bool = True) -> Place:
         """Some place where the owner of `phone` may write."""
-        places = self._places(phone.name)
+        places = [place for place in self._places(phone.name) if self._is_in(phone.name, place)]
         # A private chat has as much to go wrong as a community with its three channels.
         weights = [0 if place.is_files and not files else 3 if place.is_chat else 1.5
                    for place in places]  # fmt: skip
         return self.random.choices(places, weights)[0]
+
+    def _is_in(self, who: str, place: Place) -> bool:
+        """Whether `who` has a phone that shows `place`, as far as the walk knows."""
+        why = self._outside.get((place.community or "", who), "muted")
+        return who in place.calls and why == "muted"
 
     # The steps
 
@@ -317,9 +347,21 @@ class Walk:
             text = f"{phone.name} {self.name}-{self._count}.{line}"
             self._send(phone, place, f"text {text}", f"writes {text}", kind="text", text=text)
 
-    def _send(self, phone: Phone, place: Place, says: str, what: str, **content: Any) -> None:
-        message = Message(place.name, says)
+    def _message(self, phone: Phone, place: Place, says: str) -> Message:
+        """One that the owner of `phone` sends to `place` now."""
+        may_lack = self._is_from_elsewhere(phone.name) and any(
+            (place.community, who) in self._outside for who in (phone.name, ALL)
+        )
+        message = Message(place.name, says, phone.name, may_lack=may_lack)
         self.messages.append(message)
+        return message
+
+    def _is_from_elsewhere(self, who: str) -> bool:
+        """Whether they have another server than the communities."""
+        return self._phone(who).server != self._phone("ada").server
+
+    def _send(self, phone: Phone, place: Place, says: str, what: str, **content: Any) -> None:
+        message = self._message(phone, place, says)
 
         def then(outcome: str) -> None:
             message.is_sure = outcome == "done"
@@ -338,8 +380,7 @@ class Walk:
         if found is None:
             return
         (place, item), to = found, self._any(phone, files=False)
-        message = Message(to.name, _says(item))
-        self.messages.append(message)
+        message = self._message(phone, to, _says(item))
 
         def then(outcome: str) -> None:
             message.is_sure = outcome == "done"
@@ -374,7 +415,7 @@ class Walk:
             for it in self.messages
             if (it.place, it.says, it.is_gone) == (place.name, _says(item), "no")
         ]
-        nobody = Message(place.name, _says(item))
+        nobody = Message(place.name, _says(item), phone.name)
         message = max(same, key=lambda it: it.is_sure, default=nobody)
         message.is_gone = "perhaps"
 
@@ -476,7 +517,8 @@ class Walk:
         place = self.world.places[self.random.choice(sorted(phone.pages))]
         how = self.random.choice(["older", "newer", "shut"])
         if how == "shut":
-            self._compare_page(phone, place, 0)
+            if self._is_in(phone.name, place):
+                self._compare_page(phone, place, 0)
             phone.pages.discard(place.name)
         self._do(phone, f"{how} on the page of {place.name}", how, place=place.calls[phone.name])
 
@@ -488,6 +530,152 @@ class Walk:
         more = {} if "block" in how else {"on": self.random.choice([True, False, None])}
         chat = place.calls[phone.name].split("|")[1]
         self._do(phone, f"{how} {place.name} {more.get('on', '')}", how, chat=chat, **more)
+
+    # Who is in the communities
+
+    def _put_out(self, _: Phone) -> None:
+        """Somebody leaves a community, or Ada puts them out of it or mutes them, whatever they
+        are sending just then.
+        """
+        community = self.random.choice(sorted(self.world.communities.values()))
+        who = self.random.choice(["ben", "ben", "cleo", ALL])
+        how = self.random.choice(["left", "removed", "banned", "muted"]) if who != ALL else "muted"
+        ada = self._phone("ada")
+        phone = self._phone(who) if how == "left" else ada
+        if (community, who) in self._outside or not phone.is_in_use or not ada.is_in_use:
+            return
+        # Ada has it, so it was in time.
+        here = [place for place in self._places() if place.community == community]
+        has = {(place.name, _says(item)) for place in here for item in self._ask(ada, place)()}
+        for message in self.messages:
+            if self.world.places[message.place] in here and self._is_from_elsewhere(message.by):
+                message.may_lack |= (message.place, message.says) not in has
+        now = int(1000 * time.time())
+        self._outside[community, who] = how
+        self._were_outside[community, who].append([now, float("inf")])
+        until = now + 3_600_000
+        do, more = {
+            "left": ("leave", {}),
+            "removed": ("remove", {}),
+            "banned": ("ban", {}),
+            "muted": ("change", {"change": "mute", "until": until}),
+        }[how]
+        if who == ALL:
+            more = {"change": "mute all", "on": True}
+        elif phone is ada:
+            more["user"] = self.world.users[who]
+        what = f"{how}: {who} in the {self._kind(community)} community"
+        self._do(phone, what, do, community=community, **more)
+
+    def _let_in(self, _: Phone) -> None:
+        """The next thing that somebody needs to come back or to write again."""
+        if not self._outside:
+            return
+        community, who = self.random.choice(sorted(self._outside))
+        if not self._phone("ada").is_in_use or (who != ALL and not self._phone(who).is_in_use):
+            return
+        if (step := self._next_step_in(community, who)) is None:
+            return
+        by, do, more = step
+
+        def then(outcome: str) -> None:
+            if outcome == "done":
+                self._is_done(community, who, do)
+
+        what = f"{do}s for {who} in the {self._kind(community)} community {more.get('change', '')}"
+        self._do(self._phone(by), what, do, then, community=community, **more)
+
+    def _next_step_in(self, community: str, who: str) -> tuple[str, str, dict[str, Any]] | None:
+        """Who has to do what, so that `who` is in the community again and may write. None when
+        that is so, or takes only some time.
+        """
+        why = self._outside[community, who]
+        if who == ALL:
+            return "ada", "change", {"change": "mute all", "on": False}
+        user = {"user": self.world.users[who]}
+        if why == "muted":
+            return "ada", "change", {"change": "unmute", **user}
+        if why == "banned":
+            return "ada", "unban", user
+        state = community_of(self._phone(who), community).get("state")
+        if state == "member":
+            # Before the phone has heard that they were put out, it says so, too. And it hears
+            # nothing if Ada was cut off.
+            spans = self._were_outside.get((community, who), [[0, 0]])
+            is_long_ago = 1000 * time.time() - spans[-1][0] > 10_000
+            has_heard = (community, who) in self._have_heard or is_long_ago
+            if has_heard and is_in(self._phone(who), community):
+                self._is_back(community, who)
+            return None
+        self._have_heard.add((community, who))
+        if state == "applied":
+            # Within a second after a ban some channels may be left out (#1595).
+            if time.monotonic() - self._unbanned.get((community, who), 0) < 3:
+                return None
+            return "ada", "approve", user
+        do = "join" if community == self.world.communities["open"] else "apply"
+        return who, do, {"link": community_of(self._phone("ada"), community)["link"]}
+
+    def _is_done(self, community: str, who: str, do: str) -> None:
+        """A step of `_next_step_in` went through."""
+        if do == "change":
+            self._is_back(community, who)
+        elif do == "unban":
+            self._outside[community, who] = "removed"
+            self._unbanned[community, who] = time.monotonic()
+
+    def _is_back(self, community: str, who: str) -> None:
+        if self._outside.pop((community, who), None):
+            self.say(who, f"may write again in the {self._kind(community)} community")
+        self._have_heard.discard((community, who))
+        if spans := self._were_outside.get((community, who)):
+            spans[-1][1] = 1000 * time.time()
+
+    def _was_outside(self, place: Place, who: str, at: float) -> bool:
+        """Whether somebody put `who` out of the community of `place` before `at` who came back
+        after that, give or take the time that it takes.
+        """
+        spans = self._were_outside.get((place.community or "", who), [])
+        return any(begin - 10_000 < at < end + 10_000 for begin, end in spans)
+
+    def _let_everybody_in(self, who_of_them: list[tuple[str, str]]) -> None:
+        """Has those come back who are not in a community or may not write there."""
+        people = {
+            (community, one)
+            for community, who in who_of_them
+            for one in (("ben", "cleo") if who == ALL else (who,))
+        }
+        for community, who in sorted(people):
+            phone = self._phone(who)
+            if not is_in(phone, community):
+                self._outside.setdefault((community, who), "banned")
+            elif not phone.call("may write", place=f"channel|{community}|general"):
+                self._outside |= {(community, who): "muted", (community, ALL): "muted"}
+        for community, who in sorted(self._outside):
+            eventually(
+                f"{who} is back in the {self._kind(community)} community",
+                lambda it=(community, who): self._gets_back(*it),
+            )
+
+    def _gets_back(self, community: str, who: str) -> bool:
+        """Does the next thing that it takes. Whether there is nothing left to do."""
+        if (step := self._next_step_in(community, who)) is not None:
+            by, do, more = step
+            self.say(by, f"{do}s for {who} in the {self._kind(community)} community")
+            try:
+                self._phone(by).call(do, community=community, **more)
+                self._is_done(community, who, do)
+            except CoreError as error:
+                # The application has not come yet, or there was no ban.
+                if error.code != NOT_FOUND:
+                    self.say(f"  {error}"[:400])
+                    time.sleep(1)
+                elif do == "unban":
+                    self._is_done(community, who, do)
+        return (community, who) not in self._outside
+
+    def _kind(self, community: str) -> str:
+        return next(kind for kind, it in self.world.communities.items() if it == community)
 
     # The end
 
@@ -507,6 +695,7 @@ class Walk:
                     phone.call("hide the address", chat=chat, on=None)
         self._look_at_answers(60)
         self.problems += (f"no answer: {what}" for what, _, _ in self._pending)
+        self._let_everybody_in(sorted(self._were_outside))
         self._settle()
         self._fetch_all()
         self._settle(20, has_files=True)
@@ -522,6 +711,8 @@ class Walk:
         """Waits until everybody shows the same, as long as it should take."""
         began = time.monotonic()
         while True:
+            # Somebody's phone may just have heard that they were put out.
+            self._let_everybody_in(sorted(self._were_outside))
             views = self._views()
             wrong = list(self._differences(views, has_files=has_files))
             took = time.monotonic() - began
@@ -555,7 +746,11 @@ class Walk:
             # Nothing is missing, and nothing is there twice.
             seen = Counter(_says(item) for item in items if item["kind"] != "recalled")
             sent = [message for message in self.messages if message.place == name]
-            least = Counter(it.says for it in sent if it.is_sure and it.is_gone == "no")
+            least = Counter(
+                it.says
+                for it in sent
+                if it.is_sure and it.is_gone == "no" and not (it.may_lack and it.by != who)
+            )
             most = Counter(it.says for it in sent if it.is_gone != "yes")
             for says in seen | least:
                 if not least[says] <= seen[says] <= most[says]:
@@ -573,10 +768,18 @@ class Walk:
         if item["kind"] in ("gap", "unreadable", "unvouched", "unknown", "no beginning"):
             yield says
             return
-        if "unproven" in item:
-            yield f"{says} is unproven: {item['unproven']}"
+        # Whoever let them in again gave them the keys to what was said meanwhile.
+        why = item.get("unproven")
+        if why and not (why == "handedOver" and self._was_outside(place, who, item["at"])):
+            yield f"{says} is unproven: {why}"
         if sending == "asks":
             self._phone(who).begin("allow the server", place=place.calls[who], message=item["id"])
+        how, _, code = sending.partition(" ")
+        was_outside = any((place.community, it) in self._were_outside for it in (who, ALL))
+        if how in ("failed", "notRecalled") and code in NOT_ALLOWED and was_outside:
+            # Now they may.
+            do = "send again" if how == "failed" else "recall"
+            self._phone(who).begin(do, place=place.calls[who], message=item["id"])
         is_waiting = sending in ("waiting peerDownload", "sending")
         if is_waiting and item.get("size", 0) > BY_ITSELF and not has_files:
             return  # Until somebody taps on it.
@@ -593,8 +796,13 @@ class Walk:
         may get in another order what was sent at the same time.
         """
         # Nobody has a line for a message that was taken back before they heard of it.
+        may_lack = {it.says for it in self.messages if it.may_lack and it.place == place.name}
         mine, theirs = (
-            [_line(item) for item in views[place.name, who] if item["kind"] != "recalled"]
+            [
+                _line(item)
+                for item in views[place.name, who]
+                if item["kind"] != "recalled" and _says(item) not in may_lack
+            ]
             for who in (one, other)
         )
         if not place.is_chat and self._phone(one).server != self._phone(other).server:
@@ -812,7 +1020,8 @@ class Walk:
         for phone in self.world.phones.values():
             eventually(f"{phone.name} is connected", lambda it=phone: is_connected(it))
             for copy in phone.copies.iterdir():
-                if copy.name not in self._cut_off:
+                # Those of a walk that broke off say nothing about this one.
+                if copy.name.startswith(self.name) and copy.name not in self._cut_off:
                     self.problems.append(f"{phone.name} still has the copy {copy.name}")
                 copy.unlink()
 

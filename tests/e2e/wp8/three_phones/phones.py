@@ -87,6 +87,11 @@ class Phone:
         return self._process is not None and self._process.poll() is None
 
     @property
+    def is_in_use(self) -> bool:
+        """Whether its owner can do something with it that a server has to hear of."""
+        return self.runs and self.front and self.online
+
+    @property
     def crashed(self) -> bool:
         """Whether the app has ended without being told or killed."""
         return self._process is not None and self._process.poll() is not None
