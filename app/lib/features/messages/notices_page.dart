@@ -84,6 +84,7 @@ class _NoticeRow extends StatelessWidget {
         ),
       },
       title: entry.title(context),
+      wholeTitle: true,
       time: listTime(context, DateTime.fromMillisecondsSinceEpoch(entry.atMs)),
       line: about == null
           ? null

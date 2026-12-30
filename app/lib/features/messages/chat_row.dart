@@ -41,6 +41,11 @@ class ChatRow extends StatelessWidget {
           ? null
           : listTime(context, DateTime.fromMillisecondsSinceEpoch(sentAt)),
       line: _line(context),
+      // Not a message, but how things stand.
+      wholeLine: const [
+        ChatState.requested,
+        ChatState.declined,
+      ].contains(chat.state),
       badge: chat.muted || chat.unreadCount > 0
           ? UnreadBadge(
               count: chat.unreadCount,

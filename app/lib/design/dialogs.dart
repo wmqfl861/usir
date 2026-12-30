@@ -93,41 +93,57 @@ class _Dialog extends StatelessWidget {
   final List<Widget> actions;
 
   @override
-  Widget build(BuildContext context) {
-    // The buttons stay in sight, unless only a few lines fit on the screen:
-    // they would leave no room for what they are about.
-    final isLow =
-        MediaQuery.sizeOf(context).height <
-        10 * MediaQuery.textScalerOf(context).scale(16);
-    return AlertDialog(
-      // Little is left of the page around it when large text needs the space,
-      // and as much as Material leaves otherwise.
-      insetPadding: TextSizes.areLarge(context)
-          ? const EdgeInsets.all(Gaps.l)
-          : null,
-      title: WholeText(title),
-      content: isLow
-          ? Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              spacing: Gaps.l,
-              children: [
-                ?content,
-                OverflowBar(
-                  alignment: MainAxisAlignment.end,
-                  spacing: Gaps.s,
-                  overflowAlignment: OverflowBarAlignment.end,
-                  overflowSpacing: Gaps.xs,
-                  children: actions,
-                ),
-              ],
-            )
-          : content,
-      scrollable: true,
-      actionsOverflowButtonSpacing: Gaps.xs,
-      actions: isLow ? null : actions,
-    );
-  }
+  Widget build(BuildContext context) => Padding(
+    // It keeps up with a keyboard that comes or goes. By itself an
+    // [AlertDialog] is a little behind, and does not fit in the meantime.
+    padding: MediaQuery.viewInsetsOf(context),
+    child: MediaQuery.removeViewInsets(
+      context: context,
+      removeLeft: true,
+      removeTop: true,
+      removeRight: true,
+      removeBottom: true,
+      child: LayoutBuilder(
+        builder: (context, constraints) => _dialog(
+          context,
+          // The buttons stay in sight, unless only a few lines fit: they would
+          // leave no room for what they are about.
+          isLow:
+              constraints.maxHeight <
+              10 * MediaQuery.textScalerOf(context).scale(16),
+        ),
+      ),
+    ),
+  );
+
+  Widget _dialog(BuildContext context, {required bool isLow}) => AlertDialog(
+    // Little is left of the page around it when large text needs the space,
+    // and as much as Material leaves otherwise.
+    insetPadding: TextSizes.areLarge(context)
+        ? const EdgeInsets.all(Gaps.l)
+        : null,
+    title: WholeText(title),
+    content: isLow
+        ? Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            spacing: Gaps.l,
+            children: [
+              ?content,
+              OverflowBar(
+                alignment: MainAxisAlignment.end,
+                spacing: Gaps.s,
+                overflowAlignment: OverflowBarAlignment.end,
+                overflowSpacing: Gaps.xs,
+                children: actions,
+              ),
+            ],
+          )
+        : content,
+    scrollable: true,
+    actionsOverflowButtonSpacing: Gaps.xs,
+    actions: isLow ? null : actions,
+  );
 }
 
 /// One entry of [choose].

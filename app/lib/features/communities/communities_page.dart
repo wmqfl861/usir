@@ -111,6 +111,7 @@ class CommunitiesPage extends StatelessWidget {
               key: const Key('communities.past'),
               leading: const RowIcon(icon: Icons.history),
               title: texts.communitiesPast,
+              wholeTitle: true,
               line: TextSpan(text: texts.communitiesPastCount(past.length)),
               onTap: () => openPage(context, const PastCommunitiesPage()),
             ),

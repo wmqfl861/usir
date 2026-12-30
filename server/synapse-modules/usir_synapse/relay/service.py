@@ -167,6 +167,7 @@ class RelayService:
         ctx.tasks.every("relay_sweep", SWEEP_INTERVAL_MS, self.sweep)
         ctx.hooks.account_suspended.register(OWNER, self.account_suspended)
         ctx.hooks.account_deactivated.register(OWNER, self.account_deactivated)
+        ctx.hooks.own_data.register(OWNER, self.own_data)
         if self.traffic is not None:
             self.traffic.setup()
             # Its command line says on which machine the relay is.
@@ -232,6 +233,12 @@ class RelayService:
             await self.traffic.cut(user_id, "that was deactivated", again=True)
         await self.ctx.api.run_db_interaction("usir_relay_forget", _forget_txn, user_id)
 
+    async def own_data(self, user_id: str) -> dict[str, Any]:
+        """``relay_traffic`` of ``OwnData``: how much went through the relay, by day. The label
+        that coturn knows them by is an accident of the day and says nothing about them."""
+        days = await self.ctx.api.run_db_interaction("usir_relay_own_data", _usage_txn, user_id)
+        return {"relay_traffic": [{"day_ts": day * DAY_MS, "bytes": size} for day, size in days]}
+
 
 def _label_txn(txn: Any, day: int, user_id: str, candidate: str) -> str:
     txn.execute(
@@ -251,6 +258,13 @@ def _sweep_txn(txn: Any, oldest: int) -> int:
     removed = int(txn.rowcount)
     txn.execute("DELETE FROM usir_relay_usage WHERE day < ?", (oldest,))
     return removed
+
+
+def _usage_txn(txn: Any, user_id: str) -> list[tuple[int, int]]:
+    txn.execute(
+        "SELECT day, bytes FROM usir_relay_usage WHERE user_id = ? ORDER BY day", (user_id,)
+    )
+    return [(int(day), int(size)) for day, size in txn.fetchall()]
 
 
 def _forget_txn(txn: Any, user_id: str) -> None:

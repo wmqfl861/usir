@@ -11,6 +11,7 @@ use std::thread;
 use std::time::Duration;
 
 use rusqlite::config::DbConfig;
+use rusqlite::ffi::SQLITE_IOERR_SHMSIZE;
 use rusqlite::{Connection, ErrorCode, OpenFlags, OptionalExtension};
 use usir_types::archive::codes;
 use usir_types::{ErrorKind, Result, Rng, SecretBytes, UsirError};
@@ -205,10 +206,12 @@ fn configure(conn: &Connection, access: Access) -> rusqlite::Result<()> {
 /// What an error of SQLite means to the caller. Its text names tables and
 /// columns but no values.
 pub(crate) fn error(step: &str, err: &rusqlite::Error) -> UsirError {
-    let (kind, code) = match err.sqlite_error_code() {
-        Some(ErrorCode::NotADatabase | ErrorCode::DatabaseCorrupt) => (ErrorKind::Internal, codes::UNREADABLE),
-        Some(ErrorCode::DiskFull) => (ErrorKind::Conflict, codes::STORAGE_FULL),
-        Some(ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked) => (ErrorKind::Unavailable, codes::BUSY),
+    let (kind, code) = match err.sqlite_error().map(|err| (err.code, err.extended_code)) {
+        Some((ErrorCode::NotADatabase | ErrorCode::DatabaseCorrupt, _)) => (ErrorKind::Internal, codes::UNREADABLE),
+        // The second is for the file that the connections share, which is made
+        // anew with the first one.
+        Some((ErrorCode::DiskFull, _) | (_, SQLITE_IOERR_SHMSIZE)) => (ErrorKind::Conflict, codes::STORAGE_FULL),
+        Some((ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked, _)) => (ErrorKind::Unavailable, codes::BUSY),
         _ => return UsirError::internal(format!("archive: {step}: {err}")),
     };
     UsirError::new(kind, code, format!("archive: {step}: {err}"))
@@ -224,6 +227,7 @@ mod tests {
     use std::process::Command;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
+    use rusqlite::ffi::SQLITE_FULL;
     use usir_testkit::platform::SeededRng;
 
     use super::*;
@@ -279,6 +283,21 @@ mod tests {
             assert_eq!((err.kind, err.code.as_str()), (ErrorKind::Internal, codes::UNREADABLE));
         }
         assert!(open(&path, &key, Access::Read).is_ok());
+    }
+
+    /// Nothing is wrong with the archive then. An app that ended in order takes
+    /// the file with it that the connections share, and there is no space for
+    /// another one.
+    #[test]
+    fn a_full_phone_is_no_damage() {
+        for code in [SQLITE_FULL, SQLITE_IOERR_SHMSIZE] {
+            let said = rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(code), None);
+            let err = error("open", &said);
+            assert_eq!(
+                (err.kind, err.code.as_str()),
+                (ErrorKind::Conflict, codes::STORAGE_FULL)
+            );
+        }
     }
 
     /// Every process has only one first time, and a thread rarely comes at the
