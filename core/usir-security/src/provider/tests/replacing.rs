@@ -42,7 +42,7 @@ const SECRETS: [&str; 6] = [
 /// A server that takes new keys.
 pub(super) struct World<'a> {
     pub(super) setup: Setup<'a, RealIdentityHarness>,
-    accounts: FakeServer,
+    pub(super) accounts: FakeServer,
     clock: Arc<dyn Clock>,
 }
 
@@ -126,7 +126,7 @@ impl<'a> World<'a> {
 }
 
 /// What the user of `phone` is told about the account.
-async fn concerns(phone: &Real<'_>) -> Vec<Concern> {
+pub(super) async fn concerns(phone: &Real<'_>) -> Vec<Concern> {
     phone.identity.standing().await.unwrap().concerns
 }
 

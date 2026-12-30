@@ -159,7 +159,7 @@ pub(super) async fn logged_in_again<'a>(setup: &Setup<'a, RealIdentityHarness>, 
 }
 
 /// `client` on the same phone as `phone`, with all that this has stored.
-fn on_the_same_phone<'a>(
+pub(super) fn on_the_same_phone<'a>(
     setup: &Setup<'a, RealIdentityHarness>,
     phone: &Real<'_>,
     client: FakeMatrixClient,

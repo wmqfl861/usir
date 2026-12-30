@@ -16,6 +16,7 @@
 //!   breaks any more.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Range;
 use std::pin::pin;
 use std::task::Poll;
 
@@ -34,7 +35,7 @@ use crate::record_key::encode_master_key;
 
 /// What goes wrong while a phone does something.
 #[derive(Clone, Copy, Debug)]
-enum Breaks {
+pub(super) enum Breaks {
     Nothing,
     /// The connection does at the request that comes after `answered` others.
     /// The server has `heard` of it or not.
@@ -56,7 +57,7 @@ enum Breaks {
 
 /// How something ended that a phone did.
 #[derive(Debug)]
-enum Ended<T> {
+pub(super) enum Ended<T> {
     Done(T),
     Failed(UsirError),
     /// The app was closed meanwhile.
@@ -65,7 +66,7 @@ enum Ended<T> {
 
 impl Breaks {
     /// Does `work` while this goes wrong. Answers whether it did.
-    async fn during<T>(self, network: &Network, work: impl Future<Output = Result<T>>) -> (Ended<T>, bool) {
+    pub(super) async fn during<T>(self, network: &Network, work: impl Future<Output = Result<T>>) -> (Ended<T>, bool) {
         let mut work = pin!(work);
         match self {
             Self::Nothing => {}
@@ -84,6 +85,68 @@ impl Breaks {
         let has_broken = network.mend() && !matches!(self, Self::Nothing);
         (ended.map_or_else(Ended::Failed, Ended::Done), has_broken)
     }
+}
+
+/// What happens in a walk is left to chance, the same for the same seed.
+pub(super) struct Story {
+    rng: SeededRng,
+    /// All of it, for whoever reads that a test failed.
+    pub(super) what: String,
+    /// How often which kinds of things have happened.
+    pub(super) did: BTreeMap<&'static str, usize>,
+}
+
+impl Story {
+    pub(super) fn new(seed: u64) -> Self {
+        Self {
+            rng: SeededRng::new(seed),
+            what: format!("seed {seed}"),
+            did: BTreeMap::new(),
+        }
+    }
+
+    pub(super) fn below(&self, n: usize) -> usize {
+        (self.rng.next_u64() % n as u64) as usize
+    }
+
+    pub(super) fn one_in(&self, n: usize) -> bool {
+        self.below(n) == 0
+    }
+
+    /// What goes wrong next, with something that takes so many `requests`:
+    /// nothing in every other step.
+    pub(super) fn breaks(&self, requests: usize) -> Breaks {
+        match self.below(6) {
+            0 => Breaks::Connection {
+                answered: self.below(requests),
+                heard: self.one_in(2),
+            },
+            1 => Breaks::Storage {
+                written: self.below(requests / 2),
+                is_there: self.one_in(2),
+            },
+            2 => Breaks::App {
+                turns: self.below(requests * 4),
+            },
+            _ => Breaks::Nothing,
+        }
+    }
+
+    pub(super) fn note(&mut self, step: impl std::fmt::Display) {
+        self.what = format!("{}\n  {step}", self.what);
+    }
+
+    pub(super) fn counts(&mut self, what: &'static str) {
+        *self.did.entry(what).or_default() += 1;
+    }
+}
+
+/// How many walks there are, and of how many steps. `WALK_FROM`, `WALKS` and
+/// `STEPS` take them further than every run does.
+pub(super) fn how_far(walks: u64, steps: u64) -> (Range<u64>, u64) {
+    let number = |name: &str, or: u64| std::env::var(name).ok().and_then(|n| n.parse().ok()).unwrap_or(or);
+    let from = number("WALK_FROM", 0);
+    (from..from + number("WALKS", walks), number("STEPS", steps))
 }
 
 /// A recovery key or a password that the user has.
@@ -107,7 +170,7 @@ struct Backup {
 /// The user and what they have.
 struct Walk<'a> {
     setup: &'a Setup<'a, RealIdentityHarness>,
-    rng: SeededRng,
+    story: Story,
     /// The phone that has the account.
     phone: Real<'a>,
     phones: u64,
@@ -122,10 +185,6 @@ struct Walk<'a> {
     /// What the phone can read.
     messages: Vec<Message>,
     backups: Vec<Backup>,
-    /// What has happened, for whoever reads that a test failed.
-    what: String,
-    /// How often which kinds of things have.
-    did: BTreeMap<&'static str, usize>,
 }
 
 impl<'a> Walk<'a> {
@@ -133,7 +192,7 @@ impl<'a> Walk<'a> {
         let phone = alices_phone(setup, seed * 100).await;
         let mut walk = Self {
             setup,
-            rng: SeededRng::new(seed),
+            story: Story::new(seed),
             phone,
             phones: seed * 100,
             secrets: Vec::new(),
@@ -142,43 +201,14 @@ impl<'a> Walk<'a> {
             identities: Vec::new(),
             messages: Vec::new(),
             backups: Vec::new(),
-            what: format!("seed {seed}"),
-            did: BTreeMap::new(),
         };
         walk.look();
         walk
     }
 
-    fn below(&self, n: usize) -> usize {
-        (self.rng.next_u64() % n as u64) as usize
-    }
-
-    fn one_in(&self, n: usize) -> bool {
-        self.below(n) == 0
-    }
-
-    fn note(&mut self, step: impl std::fmt::Display) {
-        self.what = format!("{}\n  {step}", self.what);
-    }
-
-    fn counts(&mut self, what: &'static str) {
-        *self.did.entry(what).or_default() += 1;
-    }
-
-    /// What goes wrong next: nothing in every other step.
+    /// What goes wrong next.
     fn breaks(&self) -> Breaks {
-        match self.below(6) {
-            0 => Breaks::Connection {
-                answered: self.below(16),
-                heard: self.one_in(2),
-            },
-            1 => Breaks::Storage {
-                written: self.below(8),
-                is_there: self.one_in(2),
-            },
-            2 => Breaks::App { turns: self.below(60) },
-            _ => Breaks::Nothing,
-        }
+        self.story.breaks(16)
     }
 
     /// Notes which identity the server shows now, and gives its number.
@@ -186,7 +216,7 @@ impl<'a> Walk<'a> {
         let shown = self.setup.server.shown_identity(&self.phone.user_id());
         let shown = self.setup.harness.network.master_key(&shown.expect("an identity"));
         if self.identities.last() != Some(&shown) {
-            assert!(!self.identities.contains(&shown), "{}", self.what);
+            assert!(!self.identities.contains(&shown), "{}", self.story.what);
             self.identities.push(shown);
         }
         self.identities.len() - 1
@@ -194,7 +224,7 @@ impl<'a> Walk<'a> {
 
     /// Something new for the user to recover the account with.
     fn new_secret(&mut self) -> usize {
-        let text = if self.one_in(2) {
+        let text = if self.story.one_in(2) {
             self.phone.client.generate_recovery_key().unwrap().expose().to_owned()
         } else {
             format!("password number {} of Alice", self.secrets.len())
@@ -212,8 +242,8 @@ impl<'a> Walk<'a> {
     fn some_secret(&mut self) -> usize {
         match self.secrets.len() {
             0 => self.new_secret(),
-            _ if self.one_in(3) => self.new_secret(),
-            n => self.below(n),
+            _ if self.story.one_in(3) => self.new_secret(),
+            n => self.story.below(n),
         }
     }
 
@@ -263,7 +293,7 @@ impl<'a> Walk<'a> {
     /// done, `false` when it may have been done by half. Refused only when it
     /// may be.
     fn is_done<T: std::fmt::Debug>(&self, ended: &Ended<T>, has_broken: bool, may: bool, has_to: bool) -> Option<bool> {
-        let what = &self.what;
+        let what = &self.story.what;
         match ended {
             Ended::Done(_) => {
                 assert!(!has_to, "{what}: it is not refused");
@@ -283,19 +313,21 @@ impl<'a> Walk<'a> {
 
     /// The user sets the secret `n`.
     async fn sets(&mut self, n: usize, breaks: Breaks) {
-        self.note(format!("sets {n}: {:?}, {breaks:?}", self.secrets[n].text));
+        self.story
+            .note(format!("sets {n}: {:?}, {breaks:?}", self.secrets[n].text));
         let now = self.look();
         let (may, has_to) = self.refusal(n, now, false);
         let network = &self.setup.harness.network;
         let set = self.phone.identity.set_recovery(&self.secrets[n].text);
         let (ended, has_broken) = breaks.during(network, set).await;
-        self.note(format!("  {ended:?}"));
+        self.story.note(format!("  {ended:?}"));
         self.took(n, self.is_done(&ended, has_broken, may, has_to));
     }
 
     /// The user starts over with the secret `n`.
     async fn starts_over(&mut self, n: usize, breaks: [Breaks; 2]) {
-        self.note(format!("starts over with {n}: {:?}, {breaks:?}", self.secrets[n].text));
+        self.story
+            .note(format!("starts over with {n}: {:?}, {breaks:?}", self.secrets[n].text));
         let now = self.look();
         // It goes on with one that has not come to its end, or begins one.
         let ways = match self.is_resetting().await {
@@ -310,7 +342,7 @@ impl<'a> Walk<'a> {
         let (started, has_broken) = first
             .during(network, identity.start_reset(Some(&self.secrets[n].text)))
             .await;
-        self.note(format!("  {started:?}"));
+        self.story.note(format!("  {started:?}"));
         let mut is_done = self.is_done(&started, has_broken, may, has_to);
         if let Ended::Done(ResetStarted::NeedsReauth(pending)) = &started {
             let user = self.phone.user_id();
@@ -321,7 +353,7 @@ impl<'a> Walk<'a> {
                 .unwrap();
             let finish = self.phone.identity.finish_reset(pending, &credential);
             let (ended, has_broken) = then.during(network, finish).await;
-            self.note(format!("  {ended:?}"));
+            self.story.note(format!("  {ended:?}"));
             is_done = self.is_done(&ended, has_broken, false, false);
         }
         self.took(n, is_done);
@@ -336,28 +368,28 @@ impl<'a> Walk<'a> {
             Some(true) => {
                 secret.used.insert(now);
                 self.is_set = Some(n);
-                self.counts("done");
+                self.story.counts("done");
             }
             Some(false) => {
                 secret.maybe.insert(now);
                 self.is_set = None;
-                self.counts("broke off");
+                self.story.counts("broke off");
             }
-            None => self.counts("refused"),
+            None => self.story.counts("refused"),
         }
     }
 
     /// What may come after a step that broke off, or any other.
     async fn goes_on(&mut self) {
         sync(self.setup.harness, &self.phone).await;
-        match self.below(3) {
+        match self.story.below(3) {
             0 => {}
             1 => {
-                self.note("the app makes its modules anew");
+                self.story.note("the app makes its modules anew");
                 self.phone.identity = restarted(&self.phone.identity);
             }
             _ => {
-                self.note("the app is opened again");
+                self.story.note("the app is opened again");
                 self.phone = opened_again(self.setup, &self.phone).await;
             }
         }
@@ -365,7 +397,7 @@ impl<'a> Walk<'a> {
 
     /// What the app does at every start and once a day.
     async fn runs(&mut self, breaks: Breaks) {
-        self.note(format!("a day later, {breaks:?}"));
+        self.story.note(format!("a day later, {breaks:?}"));
         self.setup.harness.clock.advance(DAY);
         let network = &self.setup.harness.network;
         let identity = &self.phone.identity;
@@ -375,7 +407,7 @@ impl<'a> Walk<'a> {
             set_up
         };
         let (ended, has_broken) = breaks.during(network, run).await;
-        self.note(format!("  {ended:?}"));
+        self.story.note(format!("  {ended:?}"));
         self.is_done(&ended, has_broken, false, false);
     }
 
@@ -386,8 +418,8 @@ impl<'a> Walk<'a> {
         let client = self.setup.server.logged_in_client(user.localpart().unwrap()).await;
         let new = self.setup.phone_of(client, self.phones);
         new.client.sync_once(Duration::ZERO).await.unwrap();
-        if self.one_in(2) {
-            assert_eq!(new.identity.set_up().await.expect(&self.what), SetUp::NotHeld);
+        if self.story.one_in(2) {
+            assert_eq!(new.identity.set_up().await.expect(&self.story.what), SetUp::NotHeld);
         }
         new
     }
@@ -397,7 +429,7 @@ impl<'a> Walk<'a> {
     async fn moves_to(&mut self, new: Real<'a>, typed_there: &[usize], is_whole: bool) {
         let old = std::mem::replace(&mut self.phone, new);
         old.client.log_out().await.unwrap();
-        self.counts(match self.is_set {
+        self.story.counts(match self.is_set {
             Some(_) => "moved",
             None => "moved with nothing that recovers the account for sure",
         });
@@ -408,7 +440,7 @@ impl<'a> Walk<'a> {
         let mut readable = Vec::new();
         for message in std::mem::take(&mut self.messages) {
             let is_read = reads_message(&self.phone, &message).await;
-            assert!(is_read || !is_whole, "{}: {message:?} is lost", self.what);
+            assert!(is_read || !is_whole, "{}: {message:?} is lost", self.story.what);
             if is_read {
                 readable.push(message);
             }
@@ -418,12 +450,12 @@ impl<'a> Walk<'a> {
 
     /// The user takes another phone and types what they have.
     async fn types_on_another_phone(&mut self) {
-        self.note("takes another phone and types there");
+        self.story.note("takes another phone and types there");
         let new = self.logs_in().await;
         let now = self.look();
         let mut in_vain = Vec::new();
         let mut order: Vec<usize> = (0..self.secrets.len()).collect();
-        let first = self.below(order.len().max(1));
+        let first = self.story.below(order.len().max(1));
         order.rotate_left(first);
         for n in order {
             let secret = &self.secrets[n];
@@ -437,24 +469,24 @@ impl<'a> Walk<'a> {
                 };
                 let (ended, has_broken) = breaks.during(network, restore).await;
                 let typed = format!("\n    types {n}, {breaks:?}: {ended:?}");
-                self.what.push_str(&typed);
+                self.story.what.push_str(&typed);
                 match ended {
                     Ended::Done((outcome, _)) => {
                         assert!(
                             secret.used.contains(&now) || secret.maybe.contains(&now),
                             "{}: it opens an identity that it never recovered",
-                            self.what
+                            self.story.what
                         );
                         let is_whole = self.is_set == Some(n);
-                        assert!(outcome == RecoveryOutcome::Complete || !is_whole, "{}", self.what);
+                        assert!(outcome == RecoveryOutcome::Complete || !is_whole, "{}", self.story.what);
                         let set_up = new.identity.set_up().await;
-                        assert_eq!(set_up.expect(&self.what), SetUp::Ready, "{}", self.what);
+                        assert_eq!(set_up.expect(&self.story.what), SetUp::Ready, "{}", self.story.what);
                         self.moves_to(new, &in_vain, is_whole).await;
                         self.took(n, Some(true));
                         return;
                     }
                     Ended::Failed(error) if !has_broken => {
-                        assert_ne!(self.is_set, Some(n), "{}: {error:?}", self.what);
+                        assert_ne!(self.is_set, Some(n), "{}: {error:?}", self.story.what);
                         in_vain.push(n);
                         break;
                     }
@@ -464,9 +496,9 @@ impl<'a> Walk<'a> {
             }
         }
         // Nothing helps. They go back to the old one, if they still have it.
-        self.counts("nothing helps");
-        if self.one_in(2) {
-            self.note("  goes back to the old one");
+        self.story.counts("nothing helps");
+        if self.story.one_in(2) {
+            self.story.note("  goes back to the old one");
             new.client.log_out().await.unwrap();
             return;
         }
@@ -478,7 +510,7 @@ impl<'a> Walk<'a> {
 
     /// The user takes another phone, and the old one verifies it.
     async fn shows_the_old_phone(&mut self) {
-        self.note("takes another phone and compares it with the old one");
+        self.story.note("takes another phone and compares it with the old one");
         let new = self.logs_in().await;
         let phones = Phones::new(self.setup.harness, &self.phone, &new);
         let (mut on_new, mut on_old) = phones.compare().await;
@@ -488,16 +520,16 @@ impl<'a> Walk<'a> {
             self.setup.harness.clock.advance(TIME_TO_HAND_OVER);
             phones.go_on(&mut on_new, &mut on_old).await;
         }
-        assert!(on_new.is_done() && on_old.is_done(), "{}", self.what);
-        assert!(phones.keys_are_there().await, "{}", self.what);
+        assert!(on_new.is_done() && on_old.is_done(), "{}", self.story.what);
+        assert!(phones.keys_are_there().await, "{}", self.story.what);
         let set_up = new.identity.set_up().await;
-        assert_eq!(set_up.expect(&self.what), SetUp::Ready, "{}", self.what);
+        assert_eq!(set_up.expect(&self.story.what), SetUp::Ready, "{}", self.story.what);
         let is_whole = self.is_set.is_some();
         self.moves_to(new, &[], is_whole).await;
     }
 
     async fn makes_a_backup(&mut self) {
-        self.note("makes a backup");
+        self.story.note("makes a backup");
         let body = backup_of(&self.phone).await;
         let messages = self.messages.clone();
         self.backups.push(Backup { body, messages });
@@ -508,15 +540,18 @@ impl<'a> Walk<'a> {
     async fn takes_the_backup(&mut self, phone: &Real<'_>, n: usize) -> bool {
         let backup = &self.backups[n];
         let identity = Arc::new(restarted(&phone.identity));
-        let origin = identity.backup_origin(&front_of(&backup.body)).await.expect(&self.what);
+        let origin = identity
+            .backup_origin(&front_of(&backup.body))
+            .await
+            .expect(&self.story.what);
         if origin != Origin::Own {
-            assert_eq!(origin, Origin::Unknown, "{}", self.what);
+            assert_eq!(origin, Origin::Unknown, "{}", self.story.what);
             return false;
         }
-        let imported = take(&identity, &backup.body, origin).await.expect(&self.what);
-        assert!(!imported.damaged && !imported.needs_update, "{}", self.what);
+        let imported = take(&identity, &backup.body, origin).await.expect(&self.story.what);
+        assert!(!imported.damaged && !imported.needs_update, "{}", self.story.what);
         for message in &backup.messages {
-            assert!(reads_message(phone, message).await, "{}: {message:?}", self.what);
+            assert!(reads_message(phone, message).await, "{}: {message:?}", self.story.what);
         }
         true
     }
@@ -524,23 +559,24 @@ impl<'a> Walk<'a> {
     /// The user takes another phone, with a backup from the old one.
     async fn takes_a_backup_along(&mut self) {
         self.makes_a_backup().await;
-        self.note("takes another phone and imports it there");
+        self.story.note("takes another phone and imports it there");
         let new = self.logs_in().await;
         let is_taken = self.takes_the_backup(&new, self.backups.len() - 1).await;
-        assert!(is_taken, "{}: it is their own", self.what);
+        assert!(is_taken, "{}: it is their own", self.story.what);
         let set_up = new.identity.set_up().await;
-        assert_eq!(set_up.expect(&self.what), SetUp::Ready, "{}", self.what);
+        assert_eq!(set_up.expect(&self.story.what), SetUp::Ready, "{}", self.story.what);
         self.moves_to(new, &[], true).await;
     }
 
     async fn imports_an_old_backup(&mut self) {
-        let n = self.below(self.backups.len());
-        self.note(format!("imports the backup {n}"));
+        let n = self.story.below(self.backups.len());
+        self.story.note(format!("imports the backup {n}"));
         let phone = std::mem::replace(&mut self.phone, self.setup.phone(0));
         let is_taken = self.takes_the_backup(&phone, n).await;
         self.phone = phone;
-        self.note(format!("  {is_taken}"));
-        self.counts(if is_taken { "imported" } else { "of an earlier identity" });
+        self.story.note(format!("  {is_taken}"));
+        self.story
+            .counts(if is_taken { "imported" } else { "of an earlier identity" });
         if is_taken {
             for message in self.backups[n].messages.clone() {
                 if !self.messages.contains(&message) {
@@ -554,16 +590,16 @@ impl<'a> Walk<'a> {
         if !self.holds().await {
             // The server has a new identity whose keys the app lost when it
             // was closed. The user can only begin once more.
-            let set_up = self.phone.identity.set_up().await.expect(&self.what);
+            let set_up = self.phone.identity.set_up().await.expect(&self.story.what);
             if set_up == SetUp::NotHeld {
                 let n = self.new_secret();
                 self.starts_over(n, [self.breaks(), self.breaks()]).await;
                 return self.goes_on().await;
             }
         }
-        match self.below(12) {
+        match self.story.below(12) {
             0 | 1 => {
-                self.note("writes a message");
+                self.story.note("writes a message");
                 let message = write_message(&self.phone).await;
                 self.messages.push(message);
             }
@@ -588,8 +624,8 @@ impl<'a> Walk<'a> {
     /// Whatever came before: the phone has everything, and what it says about
     /// the secrets of the user is so.
     async fn is_right(&mut self) {
-        self.note("is it right?");
-        let what = self.what.clone();
+        self.story.note("is it right?");
+        let what = self.story.what.clone();
         let now = self.look();
         let phone = &self.phone;
         let set_up = phone.identity.set_up().await.expect(&what);
@@ -606,7 +642,7 @@ impl<'a> Walk<'a> {
         let has = known(phone).await.expect(&what).has;
         if has == Recovery::Missing {
             assert_eq!(self.is_set, None, "{what}: it works");
-            self.counts("missing");
+            self.story.counts("missing");
             return;
         }
         let opens = self.opens().await.expect(&what);
@@ -635,10 +671,17 @@ impl<'a> Walk<'a> {
             } else {
                 self.sets(n, Breaks::Nothing).await;
             }
-            assert_eq!(self.is_set, Some(n), "{}", self.what);
+            assert_eq!(self.is_set, Some(n), "{}", self.story.what);
             self.is_right().await;
             let messages: Vec<&Message> = self.messages.iter().collect();
-            brings_back(self.setup, &self.phone, &self.secrets[n].text, &messages, &self.what).await;
+            brings_back(
+                self.setup,
+                &self.phone,
+                &self.secrets[n].text,
+                &messages,
+                &self.story.what,
+            )
+            .await;
         }
     }
 }
@@ -671,28 +714,26 @@ async fn walks(setup: &Setup<'_, RealIdentityHarness>, seed: u64, steps: u64) ->
     let mut walk = Walk::new(setup, seed).await;
     for _ in 0..steps {
         walk.step().await;
-        if walk.one_in(3) {
+        if walk.story.one_in(3) {
             walk.is_right().await;
         }
     }
     walk.ends_well().await;
-    walk.did
+    walk.story.did
 }
 
-/// `WALK_FROM`, `WALKS` and `STEPS` take it further than every run does.
 #[test]
 fn whatever_happens_the_account_comes_back() {
-    let number = |name: &str, or: u64| std::env::var(name).ok().and_then(|n| n.parse().ok()).unwrap_or(or);
-    let (from, count, steps) = (number("WALK_FROM", 0), number("WALKS", 60), number("STEPS", 16));
+    let (seeds, steps) = how_far(60, 16);
     let mut did = BTreeMap::<&str, usize>::new();
-    for seed in from..from + count {
+    for seed in seeds.clone() {
         let harness = RealIdentityHarness::new();
         let setup = Setup::new(&harness);
         for (what, n) in block_on(walks(&setup, seed, steps)) {
             *did.entry(what).or_default() += n;
         }
     }
-    println!("{count} walks of {steps} steps: {did:#?}");
+    println!("{seeds:?}, {steps} steps each: {did:#?}");
     // Every kind of thing happened, or the walks look at nothing.
     for what in [
         "done",
