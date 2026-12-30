@@ -15,9 +15,9 @@ U社是一个基于 Matrix 的社群管理系统：手机 App（iOS 和 Android�
 | `app/` | Flutter App |
 | `server/synapse-modules/` | Synapse 模块：`usir_synapse` 和只用于开发的 `usir_synapse_dev` |
 | `server/directory/` | 目录服务 |
-| `server/deploy/` | 部署：`dev` 是本地开发环境，另有 test、selfhost、official 三套 |
+| `server/deploy/` | 部署：`install.sh` 用一条命令装好一台服务器，官方服务器和自建的用同一个，只是选项不同；`dev/` 是本地开发环境 |
 | `web/` | 治理后台和自建服务器的管理界面（`admin/`），官网（`site/`） |
-| `tests/e2e/` | 端到端测试，每个工作包一个子目录，`g2/` 是贯通测试 |
+| `tests/e2e/` | 端到端测试，每个工作包一个子目录 |
 | `tools/` | 脚本：CI 的检查、代码生成、本地开发环境 |
 | `docs/` | 架构决定、协议文档、技术验证报告、威胁模型、需求追踪表和各工作包的进度页 |
 
