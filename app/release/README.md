@@ -8,6 +8,7 @@ App 的一版怎样从 `main` 变成签过名的安装包。为什么这样做�
 | `app_release.py` | 能不能发，版本清单怎样写，签名之前的比对 |
 | [`sign_release.sh`](../android/sign_release.sh) | 给安装包签名。流水线里有密钥的那个任务只跑它 |
 | [`app-release.yml`](../../.github/workflows/app-release.yml) | 流水线，手动触发：编译，签名，放上 GitHub 的发布页 |
+| [`measuring-app.yml`](../../.github/workflows/measuring-app.yml) | 给测试者的测量 App 的流水线，手动触发，见[下面](#给测试者的测量-app) |
 
 ## 第一次：项目方要做的
 
@@ -59,12 +60,32 @@ App 的一版怎样从 `main` 变成签过名的安装包。为什么这样做�
 
 `version` 或者 `check` 不通过的，都不要绕过去，先弄清楚为什么。
 
+## 给测试者的测量 App
+
+测量 App 在手机上是另一个 App，叫“U社测量”，和正式的互不影响。它有自己的流水线和自己的密钥：测试用的密钥泄露了，也签不出正式的 App。每一版都用同一把，测试者才能直接装新的；签名不一样时安卓不让装，要先卸载旧的，手机上没有交出来的结果也跟着没了。现在只有安卓，iPhone 的等有了苹果的开发者账号，经 TestFlight 发。
+
+第一次由项目方做，约十分钟：
+
+1. 照[上面第 1 步](#第一次项目方要做的)的命令再做一把，文件名用 `usir-test.p12`，口令另外定。
+2. 在仓库的 Settings → Environments 新建一个环境，名字是 `app-testing`，前三项和 `app-release` 选得一样。Environment secrets 加两个：`ANDROID_TEST_KEY`，填密钥文件的 base64；`ANDROID_TEST_KEY_PASSWORD`。
+
+每发一次：
+
+1. 集成值守触发流水线，在 `main` 上：
+
+   ```sh
+   gh api -X POST repos/wmqfl861/usir/actions/workflows/measuring-app.yml/dispatches -f ref=main -F 'inputs[trial]=false'
+   ```
+2. 项目方在这次运行的页面上按 Review deployments 批准，几分钟后从页面最下面的 Artifacts 下载 `measuring-app`，解开就是安装包，发给测试者。测试服务器的地址和邀请码另外告诉他们：安装包和仓库一样谁都下载得到，所以里面没有写。
+3. 测试者第一次装的时候，手机会问要不要允许从这里安装，允许就行。各项测量怎样做，写在验证报告 [02](../../docs/verification/02-p2p-success-rate.md)、[03](../../docs/verification/03-mainland-connectivity.md#测试者怎么做)、[12](../../docs/verification/12-android-push-china.md#测试者怎么做)。交回来的文件第一行写着是哪个提交编的（`build`）。
+
 ## 试一遍
 
 在任何分支上都行，密钥当场做，什么都不发布：
 
 ```sh
 gh api -X POST repos/wmqfl861/usir/actions/workflows/app-release.yml/dispatches -f ref=<分支> -F 'inputs[trial]=true'
+gh api -X POST repos/wmqfl861/usir/actions/workflows/measuring-app.yml/dispatches -f ref=<分支> -F 'inputs[trial]=true'
 ```
 
 ## 出了事
