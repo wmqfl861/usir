@@ -30,7 +30,7 @@ use futures::{FutureExt, StreamExt};
 use serde_json::{Value, json};
 use usir_types::crypto::{
     CrossSigningReset, KeyRotationPrepared, OwnCrossSigning, PeerCrossSigning, RecoveryKey, RecoveryKeyCheck,
-    RecoveryPassphrase, RecoverySecret, RecoveryState,
+    RecoveryNote, RecoveryPassphrase, RecoverySecret, RecoveryState,
 };
 use usir_types::error::codes as client_codes;
 use usir_types::identity::{
@@ -624,6 +624,14 @@ impl CryptoGateway for Seen {
         self.home.default_recovery_key_id().await
     }
 
+    async fn recovery_note(&self) -> Result<Option<RecoveryNote>> {
+        self.home.recovery_note().await
+    }
+
+    async fn set_recovery_note(&self, note: &RecoveryNote) -> Result<()> {
+        self.home.set_recovery_note(note).await
+    }
+
     async fn opens(&self, secret: &RecoverySecret, check: &RecoveryKeyCheck) -> Result<bool> {
         self.home.opens(secret, check).await
     }
@@ -638,10 +646,6 @@ impl CryptoGateway for Seen {
 
     async fn secret(&self, recovery: &RecoverySecret, name: &str) -> Result<Option<SecretBytes>> {
         self.home.secret(recovery, name).await
-    }
-
-    async fn has_secret(&self, name: &str) -> Result<bool> {
-        self.home.has_secret(name).await
     }
 
     async fn set_secret(&self, recovery: &RecoverySecret, name: &str, value: &SecretBytes) -> Result<()> {

@@ -118,20 +118,12 @@ impl DeviceIdentity {
             read => read.map(|()| true)?,
         };
         let is_all = outcome == RecoveryOutcome::Complete && has_record_key;
-        if !is_all || !self.opens_default_key(&secret).await? {
+        // Setting this one may have stopped half-way, or another one since.
+        if !is_all || self.recoverable_identity().await? != self.crypto.held_master_key().await? {
             return self.replace_recovery(&secret).await;
         }
         self.keep_that_it_recovers(&secret).await?;
         Ok(outcome)
-    }
-
-    /// Whether `secret` opens the account's default key. Setting another one
-    /// may have broken off, and left that as the default without the keys.
-    async fn opens_default_key(&self, secret: &RecoverySecret) -> Result<bool> {
-        match self.crypto.default_recovery_key().await? {
-            Some(check) => self.crypto.opens(secret, &check).await,
-            None => Ok(false),
-        }
     }
 
     /// What a text that is no recovery key fails with when it opens nothing.

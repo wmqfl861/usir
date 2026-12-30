@@ -9,17 +9,16 @@
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
-use usir_types::crypto::{RecoveryOutcome, RecoveryPassphrase, RecoverySecret, RecoveryState};
+use usir_types::crypto::{RecoveryNote, RecoveryOutcome, RecoveryPassphrase, RecoverySecret, RecoveryState};
 use usir_types::identity::codes;
 use usir_types::matrix::codes as matrix_codes;
-use usir_types::{ErrorKind, Result, Timestamp, UsirError};
+use usir_types::{ErrorKind, MasterKey, Result, Timestamp, UsirError};
 
 use super::record_key::not_held;
 use super::{DeviceIdentity, MODULE};
 use crate::backup::codes::PASSWORD_WEAK;
 use crate::contacts;
 use crate::password::Password;
-use crate::record_key::RECORD_KEY_SECRET;
 
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 /// How long the user can go without before they are reminded.
@@ -62,16 +61,6 @@ struct Kept {
     /// `None` while the server has not been asked.
     has: Option<Recovery>,
     missing: Option<Missing>,
-    begun: Option<Begun>,
-}
-
-/// That setting it has begun and has not worked yet.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-struct Begun {
-    /// The account's default secret storage key before that. While it still
-    /// is the default everything is as it was. Any other one may lack
-    /// something, which the server does not say.
-    default_key: Option<String>,
 }
 
 /// That there is nothing, and since when.
@@ -131,14 +120,12 @@ impl DeviceIdentity {
         if contacts::root_id(&self.session_user()?).is_some() {
             return Ok(());
         }
-        let half_set = self.half_set().await?;
         // What the server has during a reset is from before that.
         let has = match self.taken_reset().await?.is_some() {
             true => Recovery::Missing,
             false => self.shown_recovery().await?,
         };
-        let has = half_set.as_ref().map_or(has, |_| Recovery::Missing);
-        self.keep_recovery(has, half_set).await
+        self.keep_recovery(has).await
     }
 
     /// What the server shows. Remembers the key that it has for it.
@@ -147,11 +134,17 @@ impl DeviceIdentity {
         let brings_them_back = match state {
             RecoveryState::Disabled => return Ok(Recovery::Missing),
             RecoveryState::Incomplete => false,
-            // It brings a new phone the identity, and that makes the rest anew.
-            _ if self.held_identity().await?.is_none() => true,
-            RecoveryState::WithoutKeyBackup => false,
-            // The phone before this one may have set it only by half.
-            RecoveryState::Enabled => self.crypto.has_secret(RECORD_KEY_SECRET).await?,
+            RecoveryState::Enabled | RecoveryState::WithoutKeyBackup => {
+                let noted = self.recoverable_identity().await?;
+                match (self.crypto.held_master_key().await?, noted) {
+                    (Some(held), noted) => state == RecoveryState::Enabled && noted == Some(held),
+                    // A new phone gets the identity from it at least, and makes
+                    // the rest anew.
+                    (None, None) => true,
+                    // Unless the account has got another one since.
+                    (None, noted) => self.crypto.own_cross_signing().await?.master_key == noted,
+                }
+            }
         };
         let key = self.look_at_default_key().await?;
         Ok(match key.filter(|_| brings_them_back) {
@@ -212,7 +205,8 @@ impl DeviceIdentity {
     /// holds the lock `recovering`. Gives what this device got from there: it
     /// lacks the key backup when a new one had to take its place.
     pub(super) async fn replace_recovery(&self, secret: &RecoverySecret) -> Result<RecoveryOutcome> {
-        self.begin_setting().await?;
+        // It may be of another phone, and is about to go.
+        self.look_at_default_key().await?;
         let outcome = self
             .put_under(secret)
             .await
@@ -221,8 +215,33 @@ impl DeviceIdentity {
                 matrix_codes::CROSS_SIGNING_KEYS_MISSING | matrix_codes::CROSS_SIGNING_MISMATCH => not_held(),
                 _ => error,
             })?;
+        self.note_recovery(true).await?;
         self.keep_that_it_recovers(secret).await?;
         Ok(outcome)
+    }
+
+    /// Notes in the account that everything there is for the identity that this
+    /// device holds, and whether the user has what brings all of it back.
+    pub(super) async fn note_recovery(&self, is_whole: bool) -> Result<()> {
+        let master_key = self.crypto.held_master_key().await?.ok_or_else(not_held)?;
+        let key_id = match is_whole {
+            true => self.crypto.default_recovery_key_id().await?,
+            false => None,
+        };
+        let note = RecoveryNote { master_key, key_id };
+        self.crypto.set_recovery_note(&note).await
+    }
+
+    /// The identity that what opens the default key brings back together with
+    /// all that goes with it, as it is noted in the account. `None` while
+    /// nobody has noted that of this key: setting it may have stopped half-way,
+    /// on this phone or on the one before it.
+    pub(super) async fn recoverable_identity(&self) -> Result<Option<MasterKey>> {
+        let Some(note) = self.crypto.recovery_note().await? else {
+            return Ok(None);
+        };
+        let is_of_this_key = note.key_id.is_some() && note.key_id == self.crypto.default_recovery_key_id().await?;
+        Ok(is_of_this_key.then_some(note.master_key))
     }
 
     /// Keeps that `secret` brings everything back.
@@ -231,7 +250,7 @@ impl DeviceIdentity {
             RecoverySecret::Key(_) => Recovery::Key,
             RecoverySecret::Passphrase(_) => Recovery::Password,
         };
-        self.keep_recovery(has, None).await
+        self.keep_recovery(has).await
     }
 
     /// Whether nothing recovers the account, as far as this device knows.
@@ -261,7 +280,9 @@ impl DeviceIdentity {
         // under it.
         self.remember_used(secret).await?;
         let key = RecoverySecret::Key(enabled?);
-        // That leaves the record key where it was, for the one from before.
+        // That leaves the record key where it was, for the one from before,
+        // which is to count for nothing once that has moved.
+        self.note_recovery(false).await?;
         self.put_record_key_under(&key).await?;
         self.hand_on_storage_keys(&key).await?;
         // Only when it lacks the key of the backup: a new backup has none of
@@ -283,33 +304,6 @@ impl DeviceIdentity {
         }
     }
 
-    /// Keeps that setting it begins, before anything changes.
-    async fn begin_setting(&self) -> Result<()> {
-        // It may be of another phone, and is about to go.
-        self.look_at_default_key().await?;
-        let default_key = self.crypto.default_recovery_key_id().await?;
-        let _one = self.remembering.lock().await;
-        let mut kept = self.kept_recovery().await?.unwrap_or(Kept {
-            device: self.this_device()?.device_id.to_string(),
-            has: None,
-            missing: None,
-            begun: None,
-        });
-        // One that broke off before may have changed the default key.
-        kept.begun.get_or_insert(Begun { default_key });
-        self.write_recovery(&kept).await
-    }
-
-    /// That setting it broke off after the account got another default key.
-    async fn half_set(&self) -> Result<Option<Begun>> {
-        let kept = self.kept_recovery().await?;
-        let Some(begun) = kept.and_then(|kept| kept.begun) else {
-            return Ok(None);
-        };
-        let is_changed = self.crypto.default_recovery_key_id().await? != begun.default_key;
-        Ok(is_changed.then_some(begun))
-    }
-
     /// Keeps that nothing recovers the identity that this device holds, which
     /// is new. The user hears of it at once, as they had something before.
     pub(super) async fn keep_that_recovery_is_gone(&self) -> Result<()> {
@@ -324,14 +318,12 @@ impl DeviceIdentity {
                 since,
                 quiet_until: None,
             }),
-            begun: None,
         })
         .await
     }
 
-    /// Keeps that the account has `has` now, and whether setting it is still
-    /// not finished.
-    async fn keep_recovery(&self, has: Recovery, begun: Option<Begun>) -> Result<()> {
+    /// Keeps that the account has `has` now.
+    async fn keep_recovery(&self, has: Recovery) -> Result<()> {
         let _one = self.remembering.lock().await;
         let before = self.kept_recovery().await?;
         let now = self.clock.now();
@@ -347,12 +339,7 @@ impl DeviceIdentity {
         });
         let device = self.this_device()?.device_id.to_string();
         let has = Some(has);
-        let kept = Kept {
-            device,
-            has,
-            missing,
-            begun,
-        };
+        let kept = Kept { device, has, missing };
         if before.as_ref() == Some(&kept) {
             return Ok(());
         }

@@ -68,8 +68,9 @@ use matrix_sdk_base::{BaseClient, EncryptionState};
 use serde_json::{Map, Value, json};
 use usir_types::clock::timeout;
 use usir_types::crypto::{
-    CrossSigningKeys, KeyBackupKey, KeyDerivation, OwnCrossSigning, PrivateKeys, RecoveryKey, RecoveryKeyCheck,
-    RecoveryOutcome, RecoverySecret, RecoveryState, SECRET_NAMES_EVENT_TYPE, Tried, is_secret_name,
+    CrossSigningKeys, KeyBackupKey, KeyDerivation, OwnCrossSigning, PrivateKeys, RECOVERY_NOTE_EVENT_TYPE, RecoveryKey,
+    RecoveryKeyCheck, RecoveryNote, RecoveryOutcome, RecoverySecret, RecoveryState, SECRET_NAMES_EVENT_TYPE, Tried,
+    is_secret_name,
 };
 use usir_types::error::codes as client_codes;
 use usir_types::key_rotation::KEY_ROTATION_SECRET;
@@ -272,6 +273,16 @@ pub(crate) async fn put(client: &Client, event_type: &str, content: &Value) -> R
         .await
         .map_err(|e| sdk("write account data", e))?;
     Ok(())
+}
+
+/// What [`set_note`] wrote last, if it can be read.
+pub(crate) async fn note(client: &Client) -> Result<Option<RecoveryNote>> {
+    let noted = get(client, RECOVERY_NOTE_EVENT_TYPE).await?;
+    Ok(noted.and_then(|note| serde_json::from_value(note).ok()))
+}
+
+pub(crate) async fn set_note(client: &Client, note: &RecoveryNote) -> Result<()> {
+    put(client, RECOVERY_NOTE_EVENT_TYPE, &json!(note)).await
 }
 
 pub(crate) async fn default_key_id(client: &Client) -> Result<Option<String>> {
@@ -1912,15 +1923,6 @@ impl Recovery<'_> {
             }
         }
         Err(UsirError::internal("the room keys did not all reach the key backup"))
-    }
-
-    /// Whether the app's secret `name` has a copy under the default key.
-    pub(crate) async fn has_app_secret(&self, name: &str) -> Result<bool> {
-        check_secret_name(name)?;
-        let Some((key_id, _)) = self.usable_default_key().await? else {
-            return Ok(false);
-        };
-        Ok(copies(self.client, name).await?.contains_key(&key_id))
     }
 
     pub(crate) async fn app_secret(&self, recovery: &RecoverySecret, name: &str) -> Result<Option<SecretBytes>> {

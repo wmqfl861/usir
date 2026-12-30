@@ -48,8 +48,8 @@ use serde_json::{Map, Value, json};
 use usir_types::canonical_json;
 use usir_types::crypto::{
     CrossSigningKeys, KeyBackupKey, KeyDerivation, KeyRotationChain, KeyRotationPrepared, OldKeyBackups, PrivateKeys,
-    RecoveryKey, RecoveryKeyCheck, RecoveryOutcome, RecoveryPassphrase, RecoverySecret, RecoveryState,
-    RoomKeysImported, SECRET_NAMES_EVENT_TYPE, Tried, is_secret_name,
+    RECOVERY_NOTE_EVENT_TYPE, RecoveryKey, RecoveryKeyCheck, RecoveryNote, RecoveryOutcome, RecoveryPassphrase,
+    RecoverySecret, RecoveryState, RoomKeysImported, SECRET_NAMES_EVENT_TYPE, Tried, is_secret_name,
 };
 use usir_types::error::codes as client_codes;
 use usir_types::key_rotation::{
@@ -1082,6 +1082,15 @@ impl Server {
             .and_then(|(_, description)| check_of(&description))
     }
 
+    pub(super) fn recovery_note(&self, user: &UserId) -> Option<RecoveryNote> {
+        let noted = self.global_account_data(user, RECOVERY_NOTE_EVENT_TYPE)?;
+        serde_json::from_value(noted.clone()).ok()
+    }
+
+    pub(super) fn set_recovery_note(&mut self, user: &UserId, note: &RecoveryNote) {
+        self.put(user, RECOVERY_NOTE_EVENT_TYPE, json!(note));
+    }
+
     pub(super) fn recovery_state(&self, user: &UserId, device: &DeviceId) -> RecoveryState {
         let Some((key_id, _)) = self.usable_default_key(user) else {
             return RecoveryState::Disabled;
@@ -2057,12 +2066,6 @@ impl Server {
         let (_, megolm) = self.megolm_of(user, room, event)?;
         let first = backup.room_keys.get(&(room.clone(), megolm.session));
         Ok(first.is_some_and(|first| *first <= megolm.index))
-    }
-
-    pub(super) fn has_app_secret(&self, user: &UserId, name: &str) -> Result<bool> {
-        check_secret_name(name)?;
-        let key = self.usable_default_key(user);
-        Ok(key.is_some_and(|(key_id, _)| self.copies(user, name).contains_key(&key_id)))
     }
 
     pub(super) fn app_secret(&self, user: &UserId, secret: &RecoverySecret, name: &str) -> Result<Option<SecretBytes>> {
