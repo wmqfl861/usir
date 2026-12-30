@@ -16,6 +16,7 @@ import 'package:usir_app/core_api/mock/mock_support.dart';
 import 'package:usir_app/core_api/mock/mock_usir_app.dart';
 import 'package:usir_app/design/design.dart';
 import 'package:usir_app/features/account/code_page.dart';
+import 'package:usir_app/features/account/operator_contact.dart';
 import 'package:usir_app/features/account/read_only_page.dart';
 import 'package:usir_app/features/account/service_page.dart';
 import 'package:usir_app/features/account/welcome_page.dart';
@@ -28,6 +29,7 @@ import 'package:usir_app/features/security/remove_account_page.dart';
 import 'package:usir_app/generated/usir_constants.g.dart';
 import 'package:usir_app/shell/home_tabs.dart';
 
+import '../../support/clipboard.dart';
 import '../../support/fake_system.dart';
 import '../../support/page_goldens.dart';
 import '../../support/taps.dart';
@@ -488,6 +490,36 @@ void main() {
       expect(card.text, contains('${timeOf(tester, month)} 以前都可以申诉'));
       expect(card.text, contains('不要自己注销账号'));
       expect(key('readOnly.appeal'), findsNothing);
+      // This one has not said how to reach them.
+      expect(find.textContaining('运营者没有留下联系方式'), findsOneWidget);
+    });
+
+    testWidgets('gets to know how to reach the operator', (tester) async {
+      for (final reason in [
+        SessionReason.accountSuspended,
+        SessionReason.accountStopped,
+        SessionReason.accountGone,
+      ]) {
+        final core = reason == SessionReason.accountSuspended
+            ? _suspended(userId: '@umockaccountaaaa:$own')
+            : _closed(reason, userId: '@umockaccountaaaa:$own');
+        core.phone.servers[own]!.update(contact: ownContact);
+        await open(tester, core);
+        final copied = watchClipboard(tester);
+        await tapOn(tester, find.text('help@example.org'));
+        await tapOn(tester, find.text('https://example.org/help'));
+        expect(copied, [
+          'help@example.org',
+          'https://example.org/help',
+        ], reason: reason.name);
+        expect(systemOf(tester).opened, isEmpty, reason: reason.name);
+      }
+      // That of the official server is on the website.
+      final core = _suspended();
+      core.phone.servers[official]!.update(contact: ownContact);
+      await open(tester, core);
+      expect(find.byType(OwnOperatorContact), findsNothing);
+      expect(find.text('help@example.org'), findsNothing);
     });
 
     testWidgets('is back where it was once that is over', (tester) async {

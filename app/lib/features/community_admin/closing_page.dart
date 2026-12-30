@@ -8,6 +8,7 @@ import '../../design/design.dart';
 import '../../generated/usir_constants.g.dart';
 import '../../shell/navigation.dart';
 import '../../shell/website.dart';
+import '../account/operator_contact.dart';
 import '../common/common.dart';
 import '../communities/community_parts.dart';
 import '../communities/community_value.dart';
@@ -69,7 +70,7 @@ class ClosingPage extends StatelessWidget {
             ask: _why,
             at: texts.adminClosingSince,
           ),
-          _appeal(context, community, dissolvesAtMs),
+          ..._appeal(context, community, dissolvesAtMs),
         ],
       );
     },
@@ -88,7 +89,7 @@ class ClosingPage extends StatelessWidget {
     },
   );
 
-  static NoticeCard _appeal(
+  static List<Widget> _appeal(
     BuildContext context,
     CommunityView community,
     int dissolvesAtMs,
@@ -99,25 +100,28 @@ class ClosingPage extends StatelessWidget {
       context,
       DateTime.fromMillisecondsSinceEpoch(dissolvesAtMs),
     );
-    return NoticeCard(
-      key: const Key('closing.appeal'),
-      title: texts.adminClosingAppeal,
-      text: [
-        isOfficial
-            ? texts.adminClosingAppealOfficial(until)
-            : texts.adminClosingAppealOwn(until),
-        texts.adminClosingAppealKeep,
-      ].join('\n\n'),
-      actions: [
-        if (isOfficial)
-          UsirButton(
-            key: const Key('closing.how'),
-            label: texts.adminAppealHow,
-            rank: ButtonRank.plain,
-            expand: false,
-            onPressed: () => openWebsite(context, WebsitePage.appeals),
-          ),
-      ],
-    );
+    return [
+      NoticeCard(
+        key: const Key('closing.appeal'),
+        title: texts.adminClosingAppeal,
+        text: [
+          isOfficial
+              ? texts.adminClosingAppealOfficial(until)
+              : texts.adminClosingAppealOwn(until),
+          texts.adminClosingAppealKeep,
+        ].join('\n\n'),
+        actions: [
+          if (isOfficial)
+            UsirButton(
+              key: const Key('closing.how'),
+              label: texts.adminAppealHow,
+              rank: ButtonRank.plain,
+              expand: false,
+              onPressed: () => openWebsite(context, WebsitePage.appeals),
+            ),
+        ],
+      ),
+      if (!isOfficial) OwnOperatorContact(server: community.serverName),
+    ];
   }
 }

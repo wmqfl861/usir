@@ -31,6 +31,7 @@ def test_defaults_when_nobody_contributes() -> None:
         "relay": {"available": False},
         "directory": False,
         "announcements": [],
+        "contact": {},
     }
 
 

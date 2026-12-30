@@ -27,6 +27,7 @@ import 'l10n/account_localizations.dart';
 import 'log_in_code_page.dart';
 import 'login_draft.dart';
 import 'login_texts.dart';
+import 'operator_contact.dart';
 import 'service_page.dart';
 
 /// Whether logging in again helps where the account can only be read for
@@ -198,6 +199,8 @@ class _ReadOnlyPageState extends State<ReadOnlyPage> {
             ..._suspension(context, suspension),
             if (session.isSuspended) _appeal(context, suspension, server),
           ],
+          if (_isUpToOperator(session.reason) && !_isOfficial(server))
+            OwnOperatorContact(server: server),
           if (_login case final login?)
             ?_intruder(texts, session.reason, login),
           if (canLogInAgain(session.reason)) ..._method(context, server),
@@ -290,6 +293,15 @@ class _ReadOnlyPageState extends State<ReadOnlyPage> {
     ];
   }
 
+  /// Whether it is the operator who can say why, and change it. How to reach
+  /// the one of the official server is on the website.
+  static bool _isUpToOperator(SessionReason? reason) => switch (reason) {
+    SessionReason.accountSuspended ||
+    SessionReason.accountStopped ||
+    SessionReason.accountGone => true,
+    _ => false,
+  };
+
   /// What the user can do about that.
   static Widget _appeal(
     BuildContext context,
@@ -366,6 +378,9 @@ class _ReadOnlyPageState extends State<ReadOnlyPage> {
               ? storedKeyErrorText(context, error)
               : startAgainErrorText(context, error, method),
         ),
+      if (_logIn.error?.code == UsirErrorCodes.authMethodDisabled &&
+          !_isOfficial(server))
+        OwnOperatorContact(server: server),
       if (_humanCheck?.done case final done? when _logIn.running)
         ProgressLine(label: texts.accountHumanCheck, value: done),
     ];

@@ -9,6 +9,7 @@
     "GET closing_communities",
     "GET condition",
     "GET config",
+    "GET contact",
     "GET sessions"
   ]
 }

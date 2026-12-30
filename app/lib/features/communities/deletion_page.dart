@@ -11,6 +11,7 @@ import '../../design/design.dart';
 import '../../generated/usir_constants.g.dart';
 import '../../shell/navigation.dart';
 import '../../shell/website.dart';
+import '../account/operator_contact.dart';
 import '../common/common.dart';
 import '../community_admin/admin_page.dart';
 import '../reports/why_operator.dart';
@@ -81,7 +82,7 @@ class DeletionPage extends StatelessWidget {
             at: texts.communitiesDeletionAt,
             unknown: texts.communitiesDeletionUnknown(server),
           ),
-          _appeal(context, server),
+          ..._appeal(context, server),
         ],
       );
     },
@@ -97,25 +98,28 @@ class DeletionPage extends StatelessWidget {
         null => null,
       };
 
-  static NoticeCard _appeal(BuildContext context, String server) {
+  static List<Widget> _appeal(BuildContext context, String server) {
     final texts = CommunitiesLocalizations.of(context);
     final isOfficial = server == UsirConstants.officialServerName;
-    return NoticeCard(
-      key: const Key('deletion.appeal'),
-      title: texts.communitiesDeletionAppeal,
-      text: isOfficial
-          ? texts.communitiesDeletionAppealOfficial
-          : texts.communitiesDeletionAppealOwn(server),
-      actions: [
-        if (isOfficial)
-          UsirButton(
-            key: const Key('deletion.how'),
-            label: texts.communitiesDeletionAppealHow,
-            rank: ButtonRank.plain,
-            expand: false,
-            onPressed: () => openWebsite(context, WebsitePage.appeals),
-          ),
-      ],
-    );
+    return [
+      NoticeCard(
+        key: const Key('deletion.appeal'),
+        title: texts.communitiesDeletionAppeal,
+        text: isOfficial
+            ? texts.communitiesDeletionAppealOfficial
+            : texts.communitiesDeletionAppealOwn(server),
+        actions: [
+          if (isOfficial)
+            UsirButton(
+              key: const Key('deletion.how'),
+              label: texts.communitiesDeletionAppealHow,
+              rank: ButtonRank.plain,
+              expand: false,
+              onPressed: () => openWebsite(context, WebsitePage.appeals),
+            ),
+        ],
+      ),
+      if (!isOfficial) OwnOperatorContact(server: server),
+    ];
   }
 }

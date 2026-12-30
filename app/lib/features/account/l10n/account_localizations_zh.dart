@@ -155,6 +155,21 @@ class AccountLocalizationsZh extends AccountLocalizations {
   String get accountServerVersion => '服务器软件的版本';
 
   @override
+  String accountContactTitle(String server) {
+    return '怎样找到 $server 的运营者';
+  }
+
+  @override
+  String get accountContactPage => '网页';
+
+  @override
+  String get accountContactText =>
+      '是运营者自己留的，App 没有核实过。12 个词、密钥、口令和验证码不要告诉他们，运营者用不着。';
+
+  @override
+  String get accountContactNone => '运营者没有留下联系方式。可以问给你邀请码的人。';
+
+  @override
   String get accountAnnouncements => '服务器公告';
 
   @override

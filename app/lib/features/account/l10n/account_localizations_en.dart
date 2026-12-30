@@ -168,6 +168,22 @@ class AccountLocalizationsEn extends AccountLocalizations {
   String get accountServerVersion => 'Server software version';
 
   @override
+  String accountContactTitle(String server) {
+    return 'How to reach the operator of $server';
+  }
+
+  @override
+  String get accountContactPage => 'Web page';
+
+  @override
+  String get accountContactText =>
+      'The operator left this, and the app has not checked it. Keep your 12 words, keys, passphrases and codes to yourself: no operator needs them.';
+
+  @override
+  String get accountContactNone =>
+      'The operator has not left a contact. You can ask whoever gave you the invite code.';
+
+  @override
   String get accountAnnouncements => 'Server announcements';
 
   @override

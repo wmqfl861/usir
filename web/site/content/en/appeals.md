@@ -1,6 +1,6 @@
 # Suspensions and appeals
 
-This page says why the official server suspends or deactivates an account, which steps that takes, and how to appeal. Accounts on a self-hosted server are handled by the operator of that server, so please ask them.
+This page says why the official server suspends or deactivates an account, which steps that takes, and how to appeal. Accounts on a self-hosted server are handled by the operator of that server, so please ask them: if they left a contact, the app shows it.
 
 ## Reasons {#reasons}
 

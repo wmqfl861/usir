@@ -92,6 +92,11 @@ Future<void> suspend(
   'told': {'reason': reason, 'message': message},
 });
 
+/// The operator says that [email] is how to reach them, or, with null, no
+/// longer says it.
+Future<void> leaveContact(String? email) =>
+    _operate('PUT', 'contact', {'v': 1, 'email': ?email});
+
 /// The operator lifts that again.
 Future<void> endSuspension(String userId) =>
     _operate('DELETE', _suspensionOf(userId));

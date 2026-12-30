@@ -12,6 +12,7 @@ import 'package:usir_app/core_api/generated/api/community.dart';
 import 'package:usir_app/core_api/generated/api/reports.dart';
 import 'package:usir_app/core_api/mock/mock_community.dart';
 import 'package:usir_app/design/design.dart';
+import 'package:usir_app/features/account/operator_contact.dart';
 import 'package:usir_app/features/common/common.dart';
 import 'package:usir_app/features/communities/community_page.dart';
 import 'package:usir_app/features/communities/profile_page.dart';
@@ -153,6 +154,22 @@ void main() {
     expect(card.text, contains('请在 2026年7月8日 14:30 以前直接找它的运营者'));
     expect(card.text, contains('不要自己解散社群'));
     expect(key('closing.how'), findsNothing);
+  });
+
+  testWidgets('says how to reach the operator of their server', (tester) async {
+    final core = signedIn(_closing(server: here));
+    core.phone.servers[here]!.update(contact: hereContact);
+    await pumpPage(tester, core, _page);
+    await tester.scrollUntilVisible(find.text('help@usir.test'), 100);
+    expect(find.text('怎样找到 $here 的运营者'), findsOneWidget);
+
+    // That of the official one is on the website, and the phone asks no
+    // other server.
+    for (final server in [_official, elsewhere]) {
+      await pumpPage(tester, signedIn(_closing(server: server)), _page);
+      await tester.scrollUntilVisible(_appeal, 100);
+      expect(find.byType(OperatorContactSection), findsNothing, reason: server);
+    }
   });
 
   testWidgets('opens from everywhere that says so, for the owner alone', (

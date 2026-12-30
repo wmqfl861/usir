@@ -19,7 +19,8 @@ use usir_testkit::clock::ManualClock;
 use usir_types::crypto::ReauthCredential;
 use usir_types::error::codes::M_UNKNOWN;
 use usir_types::server_api::{
-    CodeSession, FoundServer, LoginMethod, LoginResult, LoginService, ReauthScope, ReauthSigner, ServerAddress, codes,
+    CodeSession, FoundServer, LoginMethod, LoginResult, LoginService, OperatorContact, ReauthScope, ReauthSigner,
+    ServerAddress, codes,
 };
 use usir_types::{DeviceId, ErrorKind, Result, ServerApi, Servers, Timestamp, UserId, UsirError};
 
@@ -720,6 +721,107 @@ async fn what_a_server_says_about_itself() {
     let server = TestServer::always(reply(200, self::info("other.example.org"))).await;
     let mismatch = (ErrorKind::Conflict, codes::SERVER_MISMATCH.to_owned());
     assert_eq!(failure(server.api(None).server_info().await), mismatch);
+}
+
+/// It is shown to people who look for help, so nothing in it can look like
+/// something that it is not.
+#[tokio::test]
+async fn how_a_server_says_to_reach_its_operator() {
+    async fn said(contact: Option<Value>) -> OperatorContact {
+        let mut about = info("example.org");
+        if let Some(contact) = contact {
+            about["contact"] = contact;
+        }
+        let server = TestServer::always(reply(200, about)).await;
+        server.api(None).server_info().await.unwrap().contact
+    }
+    // An older server has no such field, and an operator who has written
+    // nothing an empty one.
+    let nothing = [
+        None,
+        Some(json!({})),
+        Some(json!(null)),
+        Some(json!("help@example.org")),
+        Some(json!({ "email": 1, "page": ["https://example.org/"] })),
+    ];
+    for contact in nothing {
+        assert_eq!(said(contact).await, OperatorContact::default());
+    }
+
+    let label = "a".repeat(63);
+    let emails = [
+        "help@example.org".to_owned(),
+        "a.b+c_d~e!#$%&'*/=?^`{|}-@xn--fiqs8s.example.org".to_owned(),
+        format!("{}@{label}.example.org", "n".repeat(64)),
+    ];
+    let pages = [
+        "https://example.org".to_owned(),
+        "https://example.org:8443/help?a=1#appeal".to_owned(),
+        "https://example.org?a@b".to_owned(),
+        format!("https://{label}.example.org/{}", "p".repeat(500 - 85)),
+    ];
+    for email in emails {
+        assert_eq!(said(Some(json!({ "email": email }))).await.email, Some(email));
+    }
+    for page in pages {
+        assert_eq!(said(Some(json!({ "page": page }))).await.page, Some(page));
+    }
+
+    // One that does not fit does not take the other along.
+    let no_emails = [
+        String::new(),
+        "help".to_owned(),
+        "@example.org".to_owned(),
+        "help@localhost".to_owned(),
+        "help@example..org".to_owned(),
+        "help@-example.org".to_owned(),
+        "help@example.org\n".to_owned(),
+        "help@example.org, me@example.org".to_owned(),
+        "Help <help@example.org>".to_owned(),
+        "\u{202e}help@example.org".to_owned(),
+        "\u{5e2e}@example.org".to_owned(),
+        "help@ex\u{e4}mple.org".to_owned(),
+        format!("{}@example.org", "n".repeat(65)),
+        format!("help@{}example.org", format!("{label}.").repeat(4)),
+    ];
+    let page = "https://example.org/help";
+    for email in no_emails {
+        let contact = said(Some(json!({ "email": email, "page": page }))).await;
+        assert_eq!(
+            (contact.email, contact.page.as_deref()),
+            (None, Some(page)),
+            "{email:?}"
+        );
+    }
+    let no_pages = [
+        String::new(),
+        "example.org".to_owned(),
+        "http://example.org/".to_owned(),
+        "HTTPS://example.org/".to_owned(),
+        "javascript:alert(1)".to_owned(),
+        "https://".to_owned(),
+        "https:///help".to_owned(),
+        "https://localhost/".to_owned(),
+        "https://[2001:db8::1]/".to_owned(),
+        "https://example.org:/".to_owned(),
+        "https://example.org:443:1/".to_owned(),
+        "https://example.org:123456/".to_owned(),
+        "https://usir.example@evil.example.org/".to_owned(),
+        "https://usir.example:443@evil.example.org/".to_owned(),
+        "https://example.org/ help".to_owned(),
+        "https://example.org/\u{202e}pleh".to_owned(),
+        "https://ex\u{e4}mple.org/".to_owned(),
+        "https://example.org\\@evil.example.org/".to_owned(),
+        format!("https://example.org/{}", "p".repeat(481)),
+    ];
+    for page in no_pages {
+        let contact = said(Some(json!({ "email": "help@example.org", "page": page }))).await;
+        assert_eq!(
+            (contact.email.as_deref(), contact.page),
+            (Some("help@example.org"), None),
+            "{page:?}"
+        );
+    }
 }
 
 #[tokio::test]

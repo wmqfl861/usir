@@ -44,6 +44,11 @@ void main() {
   ) async {
     final address =
         'suspended${DateTime.now().millisecondsSinceEpoch}@example.org';
+    // The app asks the server about itself when it opens, and then only
+    // every few minutes.
+    const contact = 'help@example.org';
+    await tester.runAsync(() => leaveContact(contact));
+    addTearDown(() => leaveContact(null));
     final core = (await tester.runAsync(_open))!;
     await emailSignUp(
       tester,
@@ -112,6 +117,7 @@ void main() {
       tester,
       reason: ReportReason.harassment,
       message: message,
+      address: contact,
     );
     await pumpUntilFound(tester, find.text('没有名字'));
     expect(find.text(name), findsNothing);

@@ -12,6 +12,7 @@ import 'package:usir_app/core_api/generated/api/reports.dart';
 import 'package:usir_app/core_api/mock/mock_conversation.dart';
 import 'package:usir_app/core_api/mock/mock_usir_app.dart';
 import 'package:usir_app/design/design.dart';
+import 'package:usir_app/features/account/operator_contact.dart';
 import 'package:usir_app/features/common/common.dart';
 import 'package:usir_app/features/communities/deletion_page.dart';
 import 'package:usir_app/generated/usir_constants.g.dart';
@@ -150,6 +151,24 @@ void main() {
     expect(systemOf(tester).opened, [
       'https://${UsirConstants.websiteDomain}/appeals',
     ]);
+  });
+
+  testWidgets('says how to reach the operator of the own server', (
+    tester,
+  ) async {
+    final core = _core(server: here);
+    core.phone.servers[here]!.update(contact: hereContact);
+    await pumpPage(tester, core, _page(_channel()));
+    await tester.scrollUntilVisible(find.text('help@usir.test'), 100);
+    expect(find.text('怎样找到 $here 的运营者'), findsOneWidget);
+
+    // That of the official one is on the website, and the phone asks no
+    // other server.
+    for (final server in [_official, elsewhere]) {
+      await pumpPage(tester, _core(server: server), _page(_channel()));
+      await tester.scrollUntilVisible(_appeal, 100);
+      expect(find.byType(OperatorContactSection), findsNothing, reason: server);
+    }
   });
 
   testWidgets('asks again when the server did not answer', (tester) async {

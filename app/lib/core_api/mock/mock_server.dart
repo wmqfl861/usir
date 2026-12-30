@@ -234,6 +234,7 @@ class MockServer {
     ServerLimits limits = defaultLimits,
     bool relay = true,
     List<Announcement> announcements = const [],
+    OperatorContact contact = noContact,
     Map<LoginIdentity, MockAccount>? accounts,
   }) : _inviteCodes = inviteCodes,
        accounts = accounts ?? {},
@@ -249,6 +250,7 @@ class MockServer {
            relayAvailable: relay,
            relayMaxFileBytes: relay ? MockServer.relayMaxFileBytes : null,
            announcements: announcements,
+           contact: contact,
          ),
        );
 
@@ -271,6 +273,9 @@ class MockServer {
 
   /// The largest file that goes through a relay.
   static const relayMaxFileBytes = 200 * 1024 * 1024;
+
+  /// What an operator who has not said how to reach them has written.
+  static const noContact = OperatorContact();
 
   /// What it says about itself.
   final MockValue<ServerInfo> info;
@@ -302,12 +307,14 @@ class MockServer {
     bool? inviteCodeRequired,
     bool? relay,
     List<Announcement>? announcements,
+    OperatorContact? contact,
   }) => info.value = _with(
     loginMethods: loginMethods,
     signUpMethods: signUpMethods,
     inviteCodeRequired: inviteCodeRequired,
     relay: relay,
     announcements: announcements,
+    contact: contact,
   );
 
   ServerInfo _with({
@@ -316,6 +323,7 @@ class MockServer {
     bool? inviteCodeRequired,
     bool? relay,
     List<Announcement>? announcements,
+    OperatorContact? contact,
   }) {
     final now = info.value;
     return ServerInfo(
@@ -329,6 +337,7 @@ class MockServer {
       relayAvailable: relay ?? now.relayAvailable,
       relayMaxFileBytes: relay ?? now.relayAvailable ? relayMaxFileBytes : null,
       announcements: announcements ?? now.announcements,
+      contact: contact ?? now.contact,
     );
   }
 

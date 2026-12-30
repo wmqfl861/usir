@@ -725,6 +725,31 @@ class MnemonicWord {
           known == other.known;
 }
 
+/// How to reach the operator of a server, as the operator wrote it; both
+/// are `None` while they have written nothing. Nobody has checked whose these
+/// are, so the app shows them as the operator's words: text to copy, and
+/// nothing to tap that opens something.
+class OperatorContact {
+  /// An email address, in ASCII.
+  final String? email;
+
+  /// A web page: an `https://` address, in ASCII.
+  final String? page;
+
+  const OperatorContact({this.email, this.page});
+
+  @override
+  int get hashCode => email.hashCode ^ page.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is OperatorContact &&
+          runtimeType == other.runtimeType &&
+          email == other.email &&
+          page == other.page;
+}
+
 /// What a server says about itself, to choose it by and to look up later.
 /// The numbers are the operator's settings; `None` where the server does
 /// not say.
@@ -767,6 +792,10 @@ class ServerInfo {
   /// up, too.
   final List<Announcement> announcements;
 
+  /// How to reach its operator: for whoever was suspended there, cannot
+  /// log in, or disagrees with what the operator did.
+  final OperatorContact contact;
+
   const ServerInfo({
     required this.serverName,
     required this.version,
@@ -778,6 +807,7 @@ class ServerInfo {
     required this.relayAvailable,
     this.relayMaxFileBytes,
     required this.announcements,
+    required this.contact,
   });
 
   @override
@@ -791,7 +821,8 @@ class ServerInfo {
       limits.hashCode ^
       relayAvailable.hashCode ^
       relayMaxFileBytes.hashCode ^
-      announcements.hashCode;
+      announcements.hashCode ^
+      contact.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -807,7 +838,8 @@ class ServerInfo {
           limits == other.limits &&
           relayAvailable == other.relayAvailable &&
           relayMaxFileBytes == other.relayMaxFileBytes &&
-          announcements == other.announcements;
+          announcements == other.announcements &&
+          contact == other.contact;
 }
 
 /// How much an account and a community may have on a server. A new key

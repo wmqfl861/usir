@@ -10,6 +10,7 @@ import { AnnouncementsPage } from "./announcement-pages.tsx";
 import { type AdminApi, ApiError } from "./api.ts";
 import { CommunitiesPage } from "./community-pages.tsx";
 import { RetentionPage, SettingsPage, StoragePage } from "./config-pages.tsx";
+import { ContactPage } from "./contact-page.tsx";
 import type { DirectoryApi } from "./directory.ts";
 import { DirectoryPage } from "./directory-pages.tsx";
 import { InvitesPage } from "./invite-pages.tsx";
@@ -321,6 +322,7 @@ function Page({
       {page === "media" && <MediaPage {...props} about={about} />}
       {page === "servers" && <ServersPage {...props} about={about} />}
       {page === "announcements" && <AnnouncementsPage {...props} />}
+      {page === "contact" && <ContactPage {...props} />}
       {page === "invites" && <InvitesPage {...props} />}
       {page === "retention" && <RetentionPage {...props} />}
       {page === "storage" && <StoragePage {...props} />}
