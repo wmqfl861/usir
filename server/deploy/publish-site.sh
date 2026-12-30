@@ -29,6 +29,8 @@ set -euo pipefail
 
 # The ingress proxy and the build read the files as other users.
 umask 022
+# Whatever language the machine is set to (install.sh says why).
+export LC_ALL=C.UTF-8
 
 # The texts that can be given: all but the guide for people with a server of their own,
 # which has to fit the scripts of this version.

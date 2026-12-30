@@ -31,16 +31,17 @@ const address = 'me@example.org';
 MockUsirApp newPhone({List<MockServer>? servers}) =>
     MockUsirApp(phone: MockPhone(servers: servers ?? [MockServer()]));
 
-/// Starts the app in Chinese on [core], at [pictureTime]. [push] is what the
-/// phone does about notices of new messages, [updates] those of the app from
-/// the website.
+/// Starts the app in Chinese on [core], [at] a time that is [pictureTime]
+/// unless the test says another. [push] is what the phone does about notices
+/// of new messages, [updates] those of the app from the website.
 Future<void> startApp(
   WidgetTester tester,
   MockUsirApp core, {
   SystemServices? system,
   PhonePush? push,
   AppUpdates? updates,
-}) => withClock(Clock.fixed(pictureTime), () async {
+  DateTime? at,
+}) => withClock(Clock.fixed(at ?? pictureTime), () async {
   await tester.pumpWidget(
     UsirShell(
       // A new state every time.

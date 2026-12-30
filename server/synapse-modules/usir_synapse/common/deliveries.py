@@ -1,10 +1,12 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Whether the codes get out: how the last emails and SMS of this server went.
+"""Whether people can log in: how the last emails and SMS of this server went, and whether
+it gets the signing keys of Google and Apple.
 
 Without a code nobody logs in by email or phone, and those who cannot log in have no way to
 say so on the server. So ``auth``, which sends the codes, notes here what became of each try,
 and ``governance`` shows it on the overview of the back end and tells the operator
-(governance/condition.py).
+(governance/condition.py). The same goes for those who log in with an account of Google or
+Apple, once this server cannot fetch the keys there with which it checks what they bring.
 
 What counts against a server is what its operator can put right: the mail server or the SMS
 gateway cannot be reached, does not let this server log in, or takes nothing from it. A
@@ -19,17 +21,17 @@ show it again.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 
 #: The steps at which a try fails, in their order. ``CONNECT``: nobody there, no encryption,
-#: or nobody who answers as a mail server does.
+#: no answer in time, or nobody who answers as a mail server does.
 CONNECT = "connect"
 #: The user name and the password are refused.
 LOGIN = "login"
 #: This server may not write as the sender that it is set up with.
 SENDER = "sender"
-#: The email or the SMS itself is not taken.
+#: The email or the SMS itself is not taken; what came instead of the keys is none.
 MESSAGE = "message"
 
 
@@ -100,10 +102,26 @@ class SmsDay:
     spent_ts: int | None = None
 
 
+@dataclass(frozen=True)
+class SigningKeys:
+    """How fetching the signing keys of Google or of Apple goes."""
+
+    #: Where they are published.
+    host: str
+    #: When those at hand were fetched, and until when they serve if no others come. None:
+    #: there are none, and nobody can log in with an account there.
+    fetched_ts: int | None = None
+    serve_until_ts: int | None = None
+    failure: Failure | None = None
+
+
 @dataclass
 class Deliveries:
-    """Filled in by ``auth`` during its set-up. None: this server sends no such codes."""
+    """Filled in by ``auth`` during its set-up. None: this server sends no such codes, or has
+    no logins with an account elsewhere."""
 
     mail: Outbox | None = None
     sms: Outbox | None = None
     sms_day: Callable[[], SmsDay] | None = None
+    #: By the name of the provider: ``google``, ``apple``.
+    oidc: Callable[[], Mapping[str, SigningKeys]] | None = None

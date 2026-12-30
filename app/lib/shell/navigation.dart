@@ -4,7 +4,8 @@ import 'package:material_ui/material_ui.dart';
 
 /// Opens [page] on top of the current one; completes with what [closePage]
 /// gave when it closes. [modal] pages come up from below and close with a
-/// cross: something to finish or to leave, such as the scanner.
+/// cross: something to finish or to leave, such as the scanner. One that is
+/// there [atOnce] does not move in: the app starts with it.
 ///
 /// Pages are opened by their class, with what they need in the constructor.
 /// There are no names or paths for them: links and notifications go through
@@ -13,7 +14,9 @@ Future<T?> openPage<T>(
   BuildContext context,
   Widget page, {
   bool modal = false,
-}) => Navigator.of(context).push<T>(_routeOf(page, modal: modal));
+  bool atOnce = false,
+}) =>
+    Navigator.of(context).push<T>(_routeOf(page, modal: modal, atOnce: atOnce));
 
 /// Opens [page] in place of the current one.
 Future<T?> replacePage<T>(BuildContext context, Widget page) =>
@@ -37,10 +40,12 @@ _PageRoute<T> _routeOf<T>(
   Widget page, {
   bool modal = false,
   bool stays = false,
+  bool atOnce = false,
 }) => _PageRoute<T>(
   builder: (context) => page,
   fullscreenDialog: modal,
   settings: RouteSettings(arguments: _Opened(page, stays: stays)),
+  atOnce: atOnce,
 );
 
 /// The route of a page that one of the functions here opened.
@@ -49,7 +54,15 @@ class _PageRoute<T> extends MaterialPageRoute<T> {
     required super.builder,
     required super.fullscreenDialog,
     required super.settings,
+    required this.atOnce,
   });
+
+  /// Whether it is there without moving in. It moves out as any other.
+  final bool atOnce;
+
+  @override
+  Duration get transitionDuration =>
+      atOnce ? Duration.zero : super.transitionDuration;
 
   /// See [PageResult].
   T? result;

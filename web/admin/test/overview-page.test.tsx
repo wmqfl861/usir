@@ -19,6 +19,7 @@ import {
   LOGINS_TEXT as L,
   NOTICES,
   OVERVIEW_TEXT as O,
+  OIDC_TEXT,
   TUNABLE_LABELS,
 } from "../src/strings.ts";
 import { dom } from "./dom.ts";
@@ -588,7 +589,7 @@ describe("the codes by email and SMS", () => {
     await vi.waitFor(() => expect(rows()).toHaveLength(2));
     expect(rows()).toEqual([
       T.mail(T.mailWorks(formatTime(day))),
-      `短信：${T.smsWorks(formatTime(day + 1))} 今天（UTC）已经用掉 12 条，每天最多 200 条。`,
+      `短信：${T.smsWorks(formatTime(day + 1))}今天（UTC）已经用掉 12 条，每天最多 200 条。`,
     ]);
     expect(needs()).toEqual([]);
     expect(root.querySelector(".condition")).toBeNull();
@@ -601,7 +602,7 @@ describe("the codes by email and SMS", () => {
       sms: { refused: 0, used_today: 0, daily_budget: 200 },
     });
     await vi.waitFor(() => expect(rows()).toHaveLength(2));
-    expect(rows()).toEqual([T.mail(T.mailUntried), T.sms(`${T.smsUntried} ${T.smsDay(0, 200)}`)]);
+    expect(rows()).toEqual([T.mail(T.mailUntried), T.sms(`${T.smsUntried}${T.smsDay(0, 200)}`)]);
   });
 
   it("has a line only for what the server sends", async () => {
@@ -614,8 +615,8 @@ describe("the codes by email and SMS", () => {
     await vi.waitFor(() => expect(needs()).toHaveLength(1));
     const [need] = needs();
     expect(root.firstElementChild?.contains(need ?? null)).toBe(true);
-    const how = `${since(3)} ${T.mailSteps.login("SMTP 535")}`;
-    expect(how).toContain("连着 3 次都没有成。 邮件服务器不让这台服务器登录（SMTP 535）");
+    const how = `${since(3)}${T.mailSteps.login("SMTP 535")}`;
+    expect(how).toContain("连着 3 次都没有成。邮件服务器不让这台服务器登录（SMTP 535）");
     for (const text of [`${T.mailFailing} ${how}`, T.mailFailingWhy, T.mailRun, T.mailTry]) {
       expect(need?.textContent).toContain(text);
     }
@@ -632,7 +633,7 @@ describe("the codes by email and SMS", () => {
     });
     await vi.waitFor(() => expect(needs()).toHaveLength(1));
     const text = needs()[0]?.textContent;
-    expect(text).toContain(`${T.smsFailing} ${since(7)} 短信网关没有收下，回答的是 HTTP 402。`);
+    expect(text).toContain(`${T.smsFailing} ${since(7)}短信网关没有收下，回答的是 HTTP 402。`);
     expect(text).toContain(T.smsCommand);
   });
 
@@ -655,15 +656,15 @@ describe("the codes by email and SMS", () => {
     });
     await vi.waitFor(() => expect(rows()).toHaveLength(2));
     expect(rows()).toEqual([
-      T.mail(`${formatTime(day - HOUR)} 有一次没有成。 连不上邮件服务器（TimeoutError）。`),
-      T.sms(`${T.smsWorks(formatTime(day + 1))} ${T.refused(3)} ${T.smsDay(12, 200)}`),
+      T.mail(`${formatTime(day - HOUR)} 有一次没有成。连不上邮件服务器（TimeoutError）。`),
+      T.sms(`${T.smsWorks(formatTime(day + 1))}${T.refused(3)}${T.smsDay(12, 200)}`),
     ]);
     expect(needs()).toEqual([]);
   });
 
   it("says nothing of two wrong addresses, and names a step that it does not know", async () => {
     await shown({ needs: [], mail: { ...failure("new_step", "SMTP 554", 2), refused: 2 } });
-    await vi.waitFor(() => expect(rows()).toEqual([T.mail(`${since(2)} new_step (SMTP 554)`)]));
+    await vi.waitFor(() => expect(rows()).toEqual([T.mail(`${since(2)}new_step (SMTP 554)`)]));
   });
 
   it("says that none are sent by SMS where the operator has turned them off", async () => {
@@ -672,6 +673,88 @@ describe("the codes by email and SMS", () => {
       sms: { ...WORKS.sms, used_today: 0, daily_budget: 0 },
     });
     await vi.waitFor(() => expect(rows()).toEqual([T.sms(T.smsOff)]));
+  });
+});
+
+describe("the keys of Google and Apple", () => {
+  const T = OIDC_TEXT;
+  const day = Date.UTC(2026, 11, 30, 2);
+  const HOUR = 60 * 60 * 1000;
+  const GOOGLE = { provider: "google", host: "www.googleapis.com" };
+  const APPLE = { provider: "apple", host: "appleid.apple.com" };
+  const failure = (step: string, detail: string, count: number) => ({
+    failure: { step, detail, since_ts: day - count * HOUR, last_ts: day, count },
+  });
+  const texts = (found?: Element | null) =>
+    [...(found?.querySelectorAll("li") ?? [])].map((li) => li.textContent);
+  const section = () => root.querySelector("section.keys");
+  const needs = () => [...root.querySelectorAll("[data-need]")];
+
+  async function shown(answer: Omit<ServerCondition, "v">): Promise<void> {
+    const server = new FakeServer();
+    answerAll(server, { email: true });
+    server.answer("GET", CONDITION, 200, { v: 1, ...answer });
+    show(server);
+    await page.shows(O.methodsOn("邮箱"));
+  }
+
+  it("says when they last came, on a server that watches nothing else", async () => {
+    await shown({
+      needs: [],
+      oidc: [
+        { ...GOOGLE, fetched_ts: day, serve_until_ts: day + 24 * HOUR, failing: false },
+        { ...APPLE, failing: false },
+        { provider: "new_one", host: "keys.example.org", failing: false },
+      ],
+    });
+    await vi.waitFor(() =>
+      expect(texts(section())).toEqual([
+        T.line("Google", T.works(formatTime(day))),
+        T.line("Apple", T.untried),
+        T.line("new_one", T.untried),
+      ]),
+    );
+    expect(needs()).toEqual([]);
+    expect(root.querySelector("section.codes")).toBeNull();
+    expect(root.querySelector("section.condition")).toBeNull();
+  });
+
+  it("puts first that they do not come, and what to do about it", async () => {
+    await shown({
+      needs: ["oidc_failing"],
+      oidc: [
+        { ...GOOGLE, ...failure("connect", "HttpTimeout", 30), failing: true },
+        {
+          ...APPLE,
+          fetched_ts: day - HOUR,
+          serve_until_ts: day + 23 * HOUR,
+          ...failure("message", "HTTP 503", 1),
+          failing: false,
+        },
+      ],
+    });
+    await vi.waitFor(() => expect(needs()).toHaveLength(1));
+    const [need] = needs();
+    expect(root.firstElementChild?.contains(need ?? null)).toBe(true);
+    expect(need?.textContent).toContain(`${T.failing} ${T.failingWhy}`);
+    const google =
+      `Google：从 ${formatTime(day - 30 * HOUR)} 起，连着 30 次都没有成。` +
+      "连不上 www.googleapis.com（HttpTimeout）。用 Google 账号的人现在登录不了，也注册不了。";
+    expect(texts(need)).toEqual([google]);
+    const commands = [...(need?.querySelectorAll("pre") ?? [])].map((pre) => pre.textContent);
+    expect(commands).toEqual([T.command, T.offCommand]);
+    // Further down stand both, also what may have been an accident.
+    expect(texts(section())).toEqual([
+      google,
+      `Apple：${formatTime(day - HOUR)} 有一次没有成。appleid.apple.com 回答的不是公钥（HTTP 503）。` +
+        `以前取到的最晚用到 ${formatTime(day + 23 * HOUR)}，那以后，用 Apple 账号的人登录不了，也注册不了。`,
+    ]);
+  });
+
+  it("is not there where nobody logs in with one of the two", async () => {
+    await shown({ needs: [], mail: { refused: 0 } });
+    await vi.waitFor(() => expect(root.querySelector("section.codes")).not.toBeNull());
+    expect(section()).toBeNull();
   });
 });
 

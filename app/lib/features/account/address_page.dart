@@ -8,10 +8,10 @@ import '../../shell/core_scope.dart';
 import '../../shell/navigation.dart';
 import '../../shell/user_action.dart';
 import '../common/common.dart';
-import 'code_page.dart';
 import 'human_check.dart';
 import 'invite_code_field.dart';
 import 'l10n/account_localizations.dart';
+import 'log_in_code_page.dart';
 import 'login_draft.dart';
 import 'login_texts.dart';
 
@@ -70,34 +70,29 @@ class _AddressPageState extends State<AddressPage> {
   Future<void> _go() async {
     final core = CoreScope.of(context);
     final draft = widget.draft;
+    final server = draft.server.serverName;
+    final inviteCode = draft.givenInviteCode;
     final address = _address.text.trim();
     final to = _isPhone
         ? CodeAddress.phone(number: address)
         : CodeAddress.email(address: address);
-    Future<CodeSent> send() => core.auth().sendLoginCode(
-      server: draft.server.serverName,
-      to: to,
-      inviteCode: draft.givenInviteCode,
-    );
     late CodeSent sent;
-    if (!await _send.run(() async => sent = await send()) || !mounted) return;
-    final texts = AccountLocalizations.of(context);
+    final went = await _send.run(
+      () async => sent = await core.auth().sendLoginCode(
+        server: server,
+        to: to,
+        inviteCode: inviteCode,
+      ),
+    );
+    if (!went || !mounted) return;
     await openPage<void>(
       context,
-      CodePage(
-        method: widget.method,
-        address: address,
+      LogInCodePage(
+        server: server,
+        to: to,
+        inviteCode: inviteCode,
         sent: sent,
-        send: send,
-        action: texts.accountLogIn,
-        submit: (code, loginGuard) async {
-          final outcome = await core.auth().logInWithCode(
-            code: code,
-            loginGuard: loginGuard,
-          );
-          draft.onLoggedIn(LoggedIn(outcome));
-        },
-        guardForgotten: texts.accountGuardForgotText(draft.server.serverName),
+        onLoggedIn: draft.onLoggedIn,
       ),
     );
   }
@@ -157,7 +152,8 @@ class _AddressPageState extends State<AddressPage> {
               NoticeCard(text: texts.accountPhoneRealName),
             if (draft.asksForInviteCode)
               InviteCodeField(
-                draft: draft,
+                server: draft.server.serverName,
+                code: draft.inviteCode,
                 enabled: !_send.running,
                 onChanged: _send.clear,
                 onSubmitted: canGo ? _go : null,

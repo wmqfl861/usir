@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 import '../../core_api/generated/api/app.dart';
 import '../../core_api/generated/api/auth.dart';
 import '../../core_api/generated/api/error.dart';
+import '../../shell/opened_links.dart';
 import '../../shell/system_services.dart';
 import '../../shell/user_action.dart';
 
@@ -14,14 +15,16 @@ import '../../shell/user_action.dart';
 /// this phone has for the service, or else on the service's page in the
 /// browser. What the answer is good for is up to the page that sends them.
 class ServiceVisit extends ChangeNotifier {
-  /// A visit to [service], which has not begun. [begin] asks the core
-  /// library for what the service gets to know; [takesAnswers] says whether
-  /// an answer that comes with a link is still of use.
+  /// A visit to [service]. It has not begun, or the user has been on its page
+  /// [url] since before the app was closed. [begin] asks the core library for
+  /// what the service gets to know; [takesAnswers] says whether an answer
+  /// that comes with a link is still of use.
   ServiceVisit({
     required this.service,
     required this._begin,
     required this._takesAnswers,
-  }) {
+    String? url,
+  }) : _progress = url == null ? const ServiceNext() : ServiceInBrowser(url) {
     _ask.addListener(notifyListeners);
   }
 
@@ -33,9 +36,9 @@ class ServiceVisit extends ChangeNotifier {
 
   /// Going to the service.
   final _ask = UserAction();
-  Stream<LinkTarget_LoginCallback>? _answers;
+  LoginAnswers? _answers;
   StreamSubscription<LinkTarget_LoginCallback>? _subscription;
-  ServiceProgress _progress = const ServiceNext();
+  ServiceProgress _progress;
   bool _disposed = false;
 
   /// How far the user has come. The page sets it back when the answer was of
@@ -54,12 +57,16 @@ class ServiceVisit extends ChangeNotifier {
   UsirError? get error => _ask.error;
 
   /// Takes the answers that come with links from [answers]
-  /// (`OpenedLinks.loginAnswersOf`).
-  void listenTo(Stream<LinkTarget_LoginCallback> answers) {
+  /// ([OpenedLinks.loginAnswersOf]). When the user is at the service already,
+  /// the one with which the app has started is theirs as well.
+  void listenTo(LoginAnswers answers) {
     if (identical(answers, _answers)) return;
     _answers = answers;
     _subscription?.cancel();
-    _subscription = answers.listen(_take, onError: _takeError);
+    _subscription = answers.stream.listen(_take, onError: _takeError);
+    if (_progress is ServiceInBrowser) {
+      answers.takeMissed()?.then(_take, onError: _takeError);
+    }
   }
 
   void _take(LinkTarget_LoginCallback answer) {

@@ -43,6 +43,7 @@
   - 用 Google 或 Apple 账号注册和登录：手机有登录组件就用组件，没有就在浏览器里登录，两样都没有时请用户换一种方式。去之前先写明服务器留下什么、Google 或 Apple 会知道什么。从浏览器回来的答复可能被看得到它的人换成别人的账号，所以先显示是哪个账号，用户说是自己的才登录；Apple 的答复里没有账号，写明登录以后要看一眼（威胁模型 [wp4-links.md](../threat-models/wp4-links.md) 的 T9）。
   - 注册之后引导保存恢复密钥，在 `app/lib/features/recovery/`：先写明手机丢了又没有恢复密钥和备份文件时聊天记录找不回来，再让用户选 App 生成的恢复密钥，或者自己想的恢复密码（至少 12 个字符；以前用过的，核心库不收，页面写明原因，请用户换一个）。恢复密钥要把最后 4 个字符输回来才能继续。可以先跳过，跳过之前再说一次后果；跳过的，三天以后三个底部页面的标题下面有一行提醒，点开可以现在设一个，也可以再推迟，三十天以后再提醒（`SecurityAlert::RecoveryMissing`，什么时候出现由核心库决定）。两页也给以后在“我的”里更换时用。密钥身份的 12 个词和密钥文件就是它的恢复办法，不经过这一步。
   - 第一个页面由 `app/lib/shell/session_gate.dart` 按会话的状态决定，会话变了就换，上面开着的页面一起关掉。
+  - 登录做到一半 App 被系统关掉（内存小的手机，去看验证码或者在浏览器里登录 Google、Apple 时会碰上），再打开时直接回到那一页，返回就是第一页，选着同一台服务器。启动 App 的那个链接就是 Google 或 Apple 的回答时，马上问账号对不对。只有登录保护口令、没有发出去的验证码要再填一次；去 Google、Apple 之前填的邀请码也没有记，服务器要的时候再问。
 - “我的”页的第一部分，在 `app/lib/features/me/`：
   - 个人资料：头像、名字（最多 64 个字，可以不填）和账号 ID。密钥身份一开始没有名字和头像，页面写明填了以后谁看得到。
   - 选头像，`app/lib/features/pictures/square_picture.dart`，社群的头像也可以用：从手机的图片里选一张，不用给看全部照片的权限；移动、放大，选好圆圈里的部分。交给核心库的是重新画的一张，不带原来那张照片里的时间和地点。没有传上去的，留在这一页，可以直接再试。
@@ -129,6 +130,7 @@
 - 常规账号建立加密身份时出现没有备份和恢复密钥就无法恢复的提示；恢复密码和密钥文件的密码少于 12 个字符时不能继续：`app/test/features/recovery/recovery_page_test.dart`、`app/test/features/keys/key_file_test.dart`；备份文件的密码也一样：`app/test/features/backup/export_backup_page_test.dart`。
 - 用大陆手机号注册时出现实名提示：`app/test/features/account/address_page_test.dart`。
 - 没有登录组件时，Google 和 Apple 登录走网页流程；网页流程不可用时提示改用其他方式：`app/test/features/account/service_page_test.dart`，对着 Mock 核心和 `FakeSystem`。网页流程对着真实的核心库和真实的服务器，Google 的页面用开发环境的替身：`app/test/scenarios/google_sign_up.dart`。手机自己的登录窗口由 WP9 接好了（[ADR 0034](../adr/0034-logging-in-with-the-phones-dialogs.md)），真正的 Google 和 Apple 等项目方在那边建好客户端以后再测。
+- 登录做到一半 App 被关掉，回来从那一页接着做，收到的验证码、Google 和 Apple 的回答照样有用；账号被登出以后重新登录的也一样：`app/test/shell/session_gate_test.dart`、`app/test/features/account/service_page_test.dart`；整个 App 注册到一半关一次，对着 Mock 核心，也对着真实的核心库和真实的服务器：`app/test/scenarios/email_sign_up.dart`、`app/test/scenarios/google_sign_up.dart`。
 - 在新设备上登录要输入登录保护口令，不对时不能继续；忘了口令时说明两种办法：`app/test/features/account/code_page_test.dart`。
 - 在已登录的设备上收一次验证码就能更改或关掉登录保护口令，不用输入原来的：`app/test/features/security/login_guard_page_test.dart`；对着真实的核心库和真实的服务器：`app/test/scenarios/login_passphrase.dart`。
 - 用验证码注销账号时要输入登录保护口令，不对时不能继续；忘了口令时说明去哪里更改或者关掉：`app/test/features/security/delete_account_page_test.dart`。
@@ -157,7 +159,6 @@
 
 ## 没有解决的问题
 
-- 登录做到一半 App 被系统关掉，回来要从头开始：核心库已经记得这次登录，页面还没有接上，接着就做。
 - App 的图标还没有查过有没有和别人的商标相近，正式上架之前要查一次。换图标只改 `app/lib/design/app_mark.dart` 和安卓的几个矢量图。
 - Google 和 Apple 的登录按钮还是自己的样子，提交应用商店审核之前要按两家的规范改（[Google](https://developers.google.com/identity/branding-guidelines)、[Apple](https://developer.apple.com/design/human-interface-guidelines/sign-in-with-apple)，2026-12-23 读过）：
   - 两家的标志都只能用它们网站上下载的文件，不能自己画。开发容器连不上那两个网站，要等项目方放行，或者下载好放进来。
