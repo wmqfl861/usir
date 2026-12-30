@@ -48,8 +48,8 @@ use serde_json::{Map, Value, json};
 use usir_types::canonical_json;
 use usir_types::crypto::{
     CrossSigningKeys, KeyBackupKey, KeyDerivation, KeyRotationChain, KeyRotationPrepared, OldKeyBackups, PrivateKeys,
-    RecoveryKey, RecoveryKeyCheck, RecoveryOutcome, RecoveryPassphrase, RecoverySecret, RecoveryState,
-    RoomKeysImported, SECRET_NAMES_EVENT_TYPE, Tried, is_secret_name,
+    RECOVERY_NOTE_EVENT_TYPE, RecoveryKey, RecoveryKeyCheck, RecoveryNote, RecoveryOutcome, RecoveryPassphrase,
+    RecoverySecret, RecoveryState, RoomKeysImported, SECRET_NAMES_EVENT_TYPE, Tried, is_secret_name,
 };
 use usir_types::error::codes as client_codes;
 use usir_types::key_rotation::{
@@ -1080,6 +1080,15 @@ impl Server {
     pub(super) fn default_recovery_key(&self, user: &UserId) -> Option<RecoveryKeyCheck> {
         self.usable_default_key(user)
             .and_then(|(_, description)| check_of(&description))
+    }
+
+    pub(super) fn recovery_note(&self, user: &UserId) -> Option<RecoveryNote> {
+        let noted = self.global_account_data(user, RECOVERY_NOTE_EVENT_TYPE)?;
+        serde_json::from_value(noted.clone()).ok()
+    }
+
+    pub(super) fn set_recovery_note(&mut self, user: &UserId, note: &RecoveryNote) {
+        self.put(user, RECOVERY_NOTE_EVENT_TYPE, json!(note));
     }
 
     pub(super) fn recovery_state(&self, user: &UserId, device: &DeviceId) -> RecoveryState {

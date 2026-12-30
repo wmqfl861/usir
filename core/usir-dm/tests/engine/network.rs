@@ -27,6 +27,7 @@ use usir_types::crypto::RecoverySecret;
 use usir_types::identity::{
     IdentityCheck, IdentityEvent, MnemonicLanguage, NewKeyIdentity, OwnDeclaration, OwnKeyIdentity, ROTATION_NOTICE,
     ReauthPurpose, RecordOutcome, RecordedIdentity, RotationNotice, ScannedIdentity, ShownIdentity, Unsealed,
+    codes as identity_codes,
 };
 use usir_types::matrix::{
     CreateRoom, DeviceInfo, DeviceTarget, EventEncryption, GapPage, KeyRule, Member, RoomEvent, Session, StateEvent,
@@ -266,6 +267,8 @@ pub struct Network {
     copies: Arc<Mutex<Vec<(RoomId, MessageId, EventId)>>>,
     /// How often the engine had something sealed.
     seals: AtomicUsize,
+    /// The identity provider waits for the record key of the account.
+    waits_for_record_key: AtomicBool,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -335,6 +338,7 @@ impl Network {
             nudges: Mutex::default(),
             copies: Arc::default(),
             seals: AtomicUsize::new(0),
+            waits_for_record_key: AtomicBool::new(false),
         }
     }
 
@@ -348,6 +352,7 @@ impl Network {
             rooms: before.rooms.clone(),
             copies: before.copies.clone(),
             notices: before.notices.clone(),
+            waits_for_record_key: AtomicBool::new(before.waits_for_record_key.load(Ordering::Relaxed)),
             ..Self::new(
                 before.server.clone(),
                 matrix,
@@ -550,6 +555,22 @@ impl Network {
     /// Whether the device cannot read what it stored about rooms.
     pub fn set_unreadable(&self, unreadable: bool) {
         self.unreadable.store(unreadable, Ordering::Relaxed);
+    }
+
+    /// Whether the identity provider says that the record key is to come.
+    pub fn set_waits_for_record_key(&self, waits: bool) {
+        self.waits_for_record_key.store(waits, Ordering::Relaxed);
+    }
+
+    fn check_record_key(&self) -> Result<()> {
+        match self.waits_for_record_key.load(Ordering::Relaxed) {
+            true => Err(UsirError::new(
+                ErrorKind::NotFound,
+                identity_codes::RECORD_KEY_PENDING,
+                "the record key is still to come",
+            )),
+            false => Ok(()),
+        }
     }
 
     fn learn_rooms(&self, items: &[SyncItem]) {
@@ -1005,10 +1026,12 @@ impl IdentityProvider for Network {
 
     async fn seal(&self, ctx: &str, room: &RoomId, record: &Value) -> Result<Value> {
         self.seals.fetch_add(1, Ordering::Relaxed);
+        self.check_record_key()?;
         self.identity.seal(ctx, room, record).await
     }
 
     async fn unseal(&self, ctx: &str, room: &RoomId, sealed: &Value) -> Result<Unsealed> {
+        self.check_record_key()?;
         self.identity.unseal(ctx, room, sealed).await
     }
 

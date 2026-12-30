@@ -194,6 +194,9 @@ async fn everything_is_new(world: &World<'_>, phone: &Real<'_>, replacing: &Repl
     for message in &before.messages {
         assert!(reads_message(&next, message).await, "{what}: {message:?}");
     }
+    // Phones with a key that has taken the place of another leave that alone.
+    let note = phone.client.recovery_note().await.unwrap().expect(what);
+    assert_eq!(note.master_key, before.master_key, "{what}");
 
     let (room, message) = write_another(phone, &before.messages[0].0).await;
     for (version, expected) in [(&backup(setup, phone), true), (&before.backup, false)] {

@@ -1458,6 +1458,32 @@ void main() {
       }
     });
 
+    testWidgets('say what they wait for that only the peer has', (
+      tester,
+    ) async {
+      final conversation = _conversation([
+        item(file(const AttachmentState.paused())),
+      ]);
+      await pumpPage(tester, conversationPage(conversation));
+      for (final (noSend, text) in [
+        (null, '已暂停，对方打开 App 以后自动继续'),
+        (const NoSendReason.peerBlocked(), '已暂停，取消拉黑以后自动继续'),
+        (
+          const NoSendReason.chatAlert(alert: ChatAlert.identityChanged),
+          '已暂停，确认对方的身份以后自动继续',
+        ),
+        (const NoSendReason.accountReadOnly(), '已暂停，对方打开 App 以后自动继续'),
+      ]) {
+        conversation.current = noSend == null
+            ? MockConversation.openState
+            : closed(noSend);
+        await settle(tester);
+        expect(find.text(text), findsOneWidget, reason: '$noSend');
+        expect(find.textContaining('已暂停'), findsOneWidget);
+        expect(key('message.cancelDownload'), findsOneWidget);
+      }
+    });
+
     testWidgets('of the user stop when they come back, not when they leave', (
       tester,
     ) async {

@@ -582,7 +582,7 @@ impl UsirApp {
                     device_id: code.device_id().to_owned(),
                 })
             }
-            Step::LoginCallback(callback) => Ok(match self.core.logins.service_answered(callback)? {
+            Step::LoginCallback(callback) => Ok(match self.core.logins.service_answered(callback).await? {
                 Some(ServiceAnswer { email }) => LinkTarget::LoginCallback { email },
                 None => LinkTarget::NotHere {
                     kind: LinkKind::LoginCallback,

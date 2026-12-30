@@ -237,6 +237,7 @@ void main() {
   testWidgets('says why there is only the small version', (tester) async {
     const open = MockConversation.openState;
     final archive = closed(const NoSendReason.archive());
+    final blocked = closed(const NoSendReason.peerBlocked());
     const here = SessionPhase.signedIn;
     const elsewhere = SessionPhase.readOnly;
     for (final (state, place, phase, text) in [
@@ -245,6 +246,7 @@ void main() {
       (const AttachmentState.remote(), open, elsewhere, '这台手机上只有这张小图'),
       (const AttachmentState.gone(), archive, here, '备份文件里只有这张小图'),
       (const AttachmentState.paused(), open, here, '已暂停，对方打开 App 以后自动继续'),
+      (const AttachmentState.paused(), blocked, here, '已暂停，取消拉黑以后自动继续'),
     ]) {
       final conversation = _conversation(state)..current = place;
       await pumpPage(

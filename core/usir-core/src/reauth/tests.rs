@@ -177,7 +177,7 @@ const GOOGLE: LoginService = LoginService::Google;
 async fn go_to_google(world: &World, logins: &Logins, reauth: &Reauth, person: &str) -> Result<(), String> {
     let prompt = reauth.start_service().await.unwrap();
     let back = sign_in(world, &prompt, GOOGLE, person);
-    let answer = logins.service_answered(back).unwrap().unwrap();
+    let answer = logins.service_answered(back).await.unwrap().unwrap();
     assert_eq!(answer.email.as_deref(), Some(person));
     reauth.verify_with_service(None).await.map_err(|refusal| refusal.code)
 }
@@ -222,7 +222,7 @@ async fn the_google_account_verifies_its_user() {
     let prompt = reauth.start_service().await.unwrap();
     drop(reauth);
     let back = sign_in(&world, &prompt, GOOGLE, ALICE);
-    assert!(logins.service_answered(back).unwrap().is_none());
+    assert!(logins.service_answered(back).await.unwrap().is_none());
 }
 
 #[tokio::test]

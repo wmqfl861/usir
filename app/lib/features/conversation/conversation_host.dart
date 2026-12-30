@@ -37,6 +37,9 @@ abstract interface class FileHost {
   /// What to tell the user about an error.
   String describe(BuildContext context, UsirError error);
 
+  /// What a file waits for that only the peer's phone has.
+  String whyPaused(BuildContext context);
+
   /// Fetches the file of [message].
   void download(MessageView message);
 

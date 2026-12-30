@@ -396,7 +396,7 @@ fn what_waits_and_cannot_be_read_is_in_nobodys_way() {
                 if comes_again {
                     assert_eq!(sealed_with(&new.identity).await, kid);
                 } else {
-                    assert_eq!(cannot_seal(&new.identity).await, waits());
+                    assert_eq!(cannot_seal(&new.identity).await, has_none());
                 }
                 assert_eq!(!used(&new.identity).await.is_empty(), comes_again);
             }

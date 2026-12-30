@@ -225,6 +225,19 @@ abstract class AuthApi implements RustOpaqueInterface {
   /// key identity, which is not in the archive, and `None` otherwise.
   Future<LoginIdentity?> loginIdentity();
 
+  /// The login that is under way, for when the app starts: on a phone with
+  /// little memory the system ends it while the user reads the code in
+  /// another app, or logs in to Google or Apple in the browser. The app
+  /// asks once, before its first page is there, in `SessionPhase::SignedOut`
+  /// and `SessionPhase::ReadOnly`, and opens the page where the user was.
+  /// From there the login goes on as if the app had never been closed; with
+  /// a service, the link that brings the answer may be what has started it.
+  ///
+  /// `None` when there is none, or it cannot go on: the code has expired,
+  /// Google or Apple had answered already, the user has logged out since, or
+  /// this phone could not keep it.
+  Future<LoginUnderWay?> loginUnderWay();
+
   /// Solves a puzzle of `server` ahead of time, with which it keeps
   /// programs from signing up in masses: about a second of computing on a
   /// mid-range phone, more for a key identity or when the operator has
@@ -586,6 +599,40 @@ enum LoginService {
 
   /// Apple.
   apple,
+}
+
+@freezed
+sealed class LoginUnderWay with _$LoginUnderWay {
+  const LoginUnderWay._();
+
+  /// The user has been sent a code ([`AuthApi::send_login_code`]).
+  const factory LoginUnderWay.code({
+    /// `server_name` of the server.
+    required String server,
+
+    /// Where the code went.
+    required CodeAddress to,
+
+    /// The invite code that the user gave for it, to send another one
+    /// with.
+    String? inviteCode,
+
+    /// What there is to say about the latest code now.
+    required CodeSent sent,
+  }) = LoginUnderWay_Code;
+
+  /// The user is logging in to Google or Apple
+  /// ([`AuthApi::start_service_login`]).
+  const factory LoginUnderWay.service({
+    /// `server_name` of the server.
+    required String server,
+
+    /// Which of the two.
+    required LoginService service,
+
+    /// The page of the login service, as in [`ServicePrompt`].
+    required String url,
+  }) = LoginUnderWay_Service;
 }
 
 /// What a text that the user typed amounts to as the 12 words.

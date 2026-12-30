@@ -226,10 +226,51 @@ impl DeviceIdentity {
         }
     }
 
+    /// Finishes a reset that the phone before this one has left unfinished
+    /// ([`Self::left_reset`]). `false` when there is none.
+    pub(super) async fn go_on_with_left_reset(&self) -> Result<bool> {
+        let _one = self.recovering.lock().await;
+        match self.left_reset().await? {
+            Some(reset) => self.complete(reset).await.map(|()| true),
+            None => Ok(false),
+        }
+    }
+
+    /// The reset that another phone has begun and not finished, for this one to
+    /// do it from now on: what is noted in the account
+    /// ([`Self::note_recovery`]) is of another identity than the one that this
+    /// device got from that phone. The default key, the key backup and the
+    /// record key may be from before the reset then.
+    async fn left_reset(&self) -> Result<Option<Reset>> {
+        let noted = self.crypto.recovery_note().await?.map(|note| note.master_key);
+        let held = self.crypto.held_master_key().await?;
+        let Some(master_key) = held.filter(|held| noted.is_some_and(|noted| noted != *held)) else {
+            return Ok(None);
+        };
+        // The account may have yet another one by now.
+        let shown = self.crypto.own_cross_signing().await?;
+        if !shown.has_private_keys || shown.master_key.as_ref() != Some(&master_key) {
+            return Ok(None);
+        }
+        // Its key backup is about to go.
+        self.fetch_last_room_keys().await?;
+        let reset = Reset {
+            device: self.this_device()?.device_id.to_string(),
+            master_key,
+            has_key_backup: false,
+        };
+        self.keep_reset(&reset).await?;
+        Ok(Some(reset))
+    }
+
     /// Has `secret` recover the new identity of an unfinished reset, and
     /// finishes that. `false` when there is none.
     pub(super) async fn finish_reset_with(&self, secret: &RecoverySecret) -> Result<bool> {
-        let Some(reset) = self.taken_reset().await? else {
+        let reset = match self.taken_reset().await? {
+            None => self.left_reset().await?,
+            reset => reset,
+        };
+        let Some(reset) = reset else {
             return Ok(false);
         };
         let recovery = Some(Opens::Users(secret.clone()));
@@ -311,6 +352,8 @@ impl DeviceIdentity {
             }
         }
 
+        // When this phone does not get here, the next one goes by what it was.
+        self.note_recovery(is_known).await?;
         self.write_record(RESET_RECORD.to_owned(), None).await?;
         self.forget_new();
         if is_regular && is_known {

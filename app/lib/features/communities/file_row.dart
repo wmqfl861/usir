@@ -368,7 +368,7 @@ class FileRow extends StatelessWidget {
         builder: (context, progress) =>
             TransferLine(progress: progress, style: _small(context)),
       ),
-      AttachmentState_Paused() => text(texts.conversationPaused),
+      AttachmentState_Paused() => text(host.whyPaused(context)),
       AttachmentState_Failed(:final error) => text(
         '${texts.conversationDownloadFailed}\n'
         '${host.describe(context, error)}',

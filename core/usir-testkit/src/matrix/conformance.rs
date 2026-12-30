@@ -62,7 +62,7 @@ use ed25519_dalek::{Signature, VerifyingKey};
 use futures::{FutureExt, StreamExt};
 use serde_json::{Value, json};
 use usir_types::crypto::{
-    KeyDerivation, ReauthCredential, RecoveryKey, RecoveryKeyCheck, RecoveryOutcome, RecoveryPassphrase,
+    KeyDerivation, ReauthCredential, RecoveryKey, RecoveryKeyCheck, RecoveryNote, RecoveryOutcome, RecoveryPassphrase,
     RecoverySecret, RecoveryState,
 };
 use usir_types::error::codes::{
@@ -437,6 +437,7 @@ macro_rules! matrix_conformance_tests {
             interrupted_changes_can_be_run_again,
             key_backups_are_recovered,
             app_secrets_in_secret_storage,
+            what_recovers_the_account_is_noted,
             recovery_refuses_keys_of_another_identity,
             the_master_key_comes_from_secret_storage,
             room_keys_come_back_from_the_key_backup,
@@ -4354,6 +4355,7 @@ pub async fn app_secrets_in_secret_storage(harness: &dyn MatrixHarness) {
         ("m.cross_signing.master", b"x".to_vec(), "a Matrix secret"),
         ("org.usir.Record", b"x".to_vec(), "upper case"),
         ("org.usir.secret_names", b"x".to_vec(), "the list of names"),
+        ("org.usir.recovery", b"x".to_vec(), "what recovers the account"),
         (RECORD_KEY, vec![0xff, 0xfe], "not UTF-8"),
         (RECORD_KEY, vec![b'x'; 64 * 1024 + 1], "more than 64 KiB"),
     ] {
@@ -4376,6 +4378,52 @@ pub async fn app_secrets_in_secret_storage(harness: &dyn MatrixHarness) {
         codes::RECOVERY_SECRET_WRONG,
         "another key",
     );
+}
+
+/// What a device notes of the account's secret storage is there for the next
+/// one, as `contracts/formats/recovery-note.schema.json` writes it. It changes
+/// nothing else, and what nobody can read counts as nothing.
+pub async fn what_recovers_the_account_is_noted(harness: &dyn MatrixHarness) {
+    const NOTE: &str = "org.usir.recovery";
+    let alice = cross_signed_account(harness).await;
+    assert_eq!(alice.crypto.recovery_note().await.expect("no note yet"), None);
+    let key = new_recovery_key(&alice);
+    alice.crypto.enable_recovery(&key).await.expect("enable recovery");
+    assert_eq!(alice.crypto.recovery_note().await.expect("still none"), None);
+    let own = alice.crypto.own_cross_signing().await.expect("the identity");
+    let master_key = own.master_key.expect("a master key");
+    let key_id = default_key_id(harness, &alice).await;
+
+    let other = harness.new_device(&alice).await;
+    for (key_id, noted) in [
+        (Some(key_id.clone()), json!({ "master_key": master_key, "key": key_id })),
+        (None, json!({ "master_key": master_key })),
+    ] {
+        let note = RecoveryNote {
+            master_key: master_key.clone(),
+            key_id,
+        };
+        alice.crypto.set_recovery_note(&note).await.expect("note it");
+        assert_eq!(harness.account_data(&alice, NOTE).await, Some(noted));
+        assert_eq!(other.crypto.recovery_note().await.expect("read it"), Some(note));
+        assert_eq!(recovery_state(&alice).await, RecoveryState::WithoutKeyBackup);
+    }
+
+    // A later version may write more.
+    let more = json!({ "master_key": master_key, "key": key_id, "more": [1] });
+    harness.put_account_data(&alice, NOTE, more).await;
+    let note = other.crypto.recovery_note().await.expect("read more");
+    assert_eq!(note.expect("what it knows").key_id, Some(key_id.clone()));
+    for unreadable in [
+        json!({}),
+        json!({ "key": key_id }),
+        json!({ "master_key": 1, "key": key_id }),
+        json!({ "master_key": master_key, "key": [key_id] }),
+    ] {
+        harness.put_account_data(&alice, NOTE, unreadable.clone()).await;
+        let note = other.crypto.recovery_note().await.expect("not an error");
+        assert_eq!(note, None, "{unreadable}");
+    }
 }
 
 /// Secret storage with the keys of another identity (the server copied

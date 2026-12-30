@@ -256,7 +256,6 @@ class _MessageImagePageState extends State<MessageImagePage> {
   /// Why the image is not here, or could not be saved, and what the user can
   /// do about it.
   Widget _notice(BuildContext context, AttachmentState state) {
-    final texts = ConversationLocalizations.of(context);
     Widget problem(UsirError error, VoidCallback again) => ErrorNotice(
       error: error,
       text: widget.host.describe(context, error),
@@ -285,7 +284,9 @@ class _MessageImagePageState extends State<MessageImagePage> {
       AttachmentState_Gone() => NoticeCard(
         text: onlySmallText(context, _message.content, widget.host.source),
       ),
-      AttachmentState_Paused() => NoticeCard(text: texts.conversationPaused),
+      AttachmentState_Paused() => NoticeCard(
+        text: widget.host.whyPaused(context),
+      ),
       _ => const SizedBox.shrink(),
     };
   }

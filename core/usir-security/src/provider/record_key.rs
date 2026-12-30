@@ -221,17 +221,16 @@ impl DeviceIdentity {
         Ok(kept.map(|key| BoundRecordKey { key, master_key }))
     }
 
-    /// Whether the account has a record key that only another device can give
-    /// this one: it holds the account's identity and cannot open its secret
-    /// storage. The device of a key identity can.
+    /// Whether this device lacks a record key that the one which gave it the
+    /// account's identity may have. The device of a key identity reads it from
+    /// secret storage itself.
     pub(super) async fn waits_for_record_key(&self) -> Result<bool> {
-        if self.is_key_identitys().await? {
+        if self.is_key_identitys().await? || self.bound_record_key().await?.is_some() {
             return Ok(false);
         }
-        match self.record_key(None).await {
-            Err(error) if error.code == codes::RECORD_KEY_PENDING => Ok(true),
-            in_use => in_use.map(|_| false),
-        }
+        // Nobody makes one before the account has that. The other device may
+        // have one that is not there: it is written after everything else.
+        Ok(self.crypto.recovery_state().await? != RecoveryState::Disabled)
     }
 
     /// Sends the record key that this device keeps, if it keeps one, to
@@ -272,7 +271,23 @@ impl DeviceIdentity {
     /// account always the one kept, since only what the user types opens its
     /// secret storage. `other` is the key ID a record names when the one used
     /// so far is another: secret storage is then read again, once for each.
+    ///
+    /// The identity of a regular account comes together with the record key,
+    /// from wherever the user brings it. Once that is over and none came, none
+    /// comes any more unless they do something else, so nobody waits for it.
     pub(super) async fn record_key(&self, other: Option<[u8; KID_BYTES]>) -> Result<RecordKeyInUse> {
+        match self.record_key_by_now(other).await {
+            Err(error) if error.code == codes::NO_RECORD_KEY && !self.is_key_identitys().await? => {
+                // Until then it is not over: the identity comes first.
+                let _one = self.recovering.lock().await;
+                self.record_key_by_now(other).await
+            }
+            in_use => in_use,
+        }
+    }
+
+    /// [`Self::record_key`] at this moment, whatever goes on.
+    async fn record_key_by_now(&self, other: Option<[u8; KID_BYTES]>) -> Result<RecordKeyInUse> {
         let mut memory = self.record_key.lock().await;
         let account = self.account().await?;
         let kept = match account.owner() {
@@ -280,10 +295,14 @@ impl DeviceIdentity {
             Some(owner) => self.own_record_key(&mut memory, &owner).await?,
             None => None,
         };
-        let user = account.user;
         let current = false;
         match kept {
-            Some(key) => Ok(RecordKeyInUse { user, key, current }),
+            Some(key) => Ok(RecordKeyInUse {
+                user: account.user,
+                key,
+                current,
+            }),
+            None if account.master_key.is_some() => Err(no_record_key()),
             None if self.crypto.recovery_state().await? == RecoveryState::Disabled => Err(no_record_key()),
             None => Err(pending()),
         }

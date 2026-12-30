@@ -205,6 +205,9 @@ class _GroupFilesState extends State<_GroupFiles>
   String describe(BuildContext context, UsirError error) =>
       memberErrorText(context, error);
 
+  @override
+  String whyPaused(BuildContext context) => pausedText(context, null);
+
   // What the user has seen.
 
   void _noteRead() {

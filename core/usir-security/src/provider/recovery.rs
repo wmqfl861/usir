@@ -9,10 +9,10 @@
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
-use usir_types::crypto::{RecoveryOutcome, RecoveryPassphrase, RecoverySecret, RecoveryState};
+use usir_types::crypto::{RecoveryNote, RecoveryOutcome, RecoveryPassphrase, RecoverySecret, RecoveryState};
 use usir_types::identity::codes;
 use usir_types::matrix::codes as matrix_codes;
-use usir_types::{ErrorKind, Result, Timestamp, UsirError};
+use usir_types::{ErrorKind, MasterKey, Result, Timestamp, UsirError};
 
 use super::record_key::not_held;
 use super::{DeviceIdentity, MODULE};
@@ -142,12 +142,21 @@ impl DeviceIdentity {
 
     /// What the server shows. Remembers the key that it has for it.
     async fn shown_recovery(&self) -> Result<Recovery> {
-        let brings_them_back = match self.crypto.recovery_state().await? {
+        let state = self.crypto.recovery_state().await?;
+        let brings_them_back = match state {
             RecoveryState::Disabled => return Ok(Recovery::Missing),
-            RecoveryState::Enabled => true,
-            // On a new phone it brings back all but the messages from before.
-            RecoveryState::WithoutKeyBackup => self.held_identity().await?.is_none(),
             RecoveryState::Incomplete => false,
+            RecoveryState::Enabled | RecoveryState::WithoutKeyBackup => {
+                let noted = self.recoverable_identity().await?;
+                match (self.crypto.held_master_key().await?, noted) {
+                    (Some(held), noted) => state == RecoveryState::Enabled && noted == Some(held),
+                    // A new phone gets the identity from it at least, and makes
+                    // the rest anew.
+                    (None, None) => true,
+                    // Unless the account has got another one since.
+                    (None, noted) => self.crypto.own_cross_signing().await?.master_key == noted,
+                }
+            }
         };
         let key = self.look_at_default_key().await?;
         Ok(match key.filter(|_| brings_them_back) {
@@ -217,8 +226,33 @@ impl DeviceIdentity {
                 matrix_codes::CROSS_SIGNING_KEYS_MISSING | matrix_codes::CROSS_SIGNING_MISMATCH => not_held(),
                 _ => error,
             })?;
+        self.note_recovery(true).await?;
         self.keep_that_it_recovers(secret).await?;
         Ok(outcome)
+    }
+
+    /// Notes in the account that everything there is for the identity that this
+    /// device holds, and whether the user has what brings all of it back.
+    pub(super) async fn note_recovery(&self, is_whole: bool) -> Result<()> {
+        let master_key = self.crypto.held_master_key().await?.ok_or_else(not_held)?;
+        let key_id = match is_whole {
+            true => self.crypto.default_recovery_key_id().await?,
+            false => None,
+        };
+        let note = RecoveryNote { master_key, key_id };
+        self.crypto.set_recovery_note(&note).await
+    }
+
+    /// The identity that what opens the default key brings back together with
+    /// all that goes with it, as it is noted in the account. `None` while
+    /// nobody has noted that of this key: setting it may have stopped half-way,
+    /// on this phone or on the one before it.
+    pub(super) async fn recoverable_identity(&self) -> Result<Option<MasterKey>> {
+        let Some(note) = self.crypto.recovery_note().await? else {
+            return Ok(None);
+        };
+        let is_of_this_key = note.key_id.is_some() && note.key_id == self.crypto.default_recovery_key_id().await?;
+        Ok(is_of_this_key.then_some(note.master_key))
     }
 
     /// Keeps that `secret` brings everything back.
@@ -257,7 +291,9 @@ impl DeviceIdentity {
         // under it.
         self.remember_used(secret).await?;
         let key = RecoverySecret::Key(enabled?);
-        // That leaves the record key where it was, for the one from before.
+        // That leaves the record key where it was, for the one from before,
+        // which is to count for nothing once that has moved.
+        self.note_recovery(false).await?;
         self.put_record_key_under(&key).await?;
         self.hand_on_storage_keys(&key).await?;
         // Only when it lacks the key of the backup: a new backup has none of
