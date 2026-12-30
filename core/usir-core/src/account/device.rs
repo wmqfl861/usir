@@ -9,6 +9,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 use usir_security::b64;
 use usir_store::ArchiveConfig;
+use usir_types::archive::codes as archive_codes;
 use usir_types::matrix::{Device, Session};
 use usir_types::server_api::ServerAddress;
 use usir_types::{Result, Rng, SecretBytes, SecretStore, UsirError};
@@ -122,7 +123,8 @@ impl Inner {
 
     /// The device of `entry`, logged in as before; `None` when something that
     /// it needs is missing or damaged. Fails while the phone's secure storage
-    /// cannot be read.
+    /// cannot be read, and while the stores cannot be opened although nothing
+    /// is wrong with them.
     pub(super) async fn open_device(&self, server: &ServerAddress, entry: &DeviceEntry) -> Result<Option<Login>> {
         let stores = Place::new(Kind::Device, &entry.stores);
         // In an empty directory this would be another device.
@@ -132,17 +134,25 @@ impl Inner {
         let Some((key, session)) = Secret::kept(&*self.secrets, &stores, entry).await? else {
             return Ok(None);
         };
-        // Nobody can tell whether what is wrong with the stores will pass. The
-        // messages are there to read all the same.
-        let Ok(device) = self.devices.open(&server.url, &self.places.dir(&stores), &key).await else {
-            return Ok(None);
-        };
-        let api = self.servers.open(server, Some(&session.access_token));
-        let restored = device.matrix.restore_session(session).await;
-        Ok(restored.is_ok().then(|| Login {
-            device_id: entry.id.clone(),
-            device,
-            server: api,
-        }))
+        let opened: Result<_> = async {
+            let device = self.devices.open(&server.url, &self.places.dir(&stores), &key).await?;
+            let server = self.servers.open(server, Some(&session.access_token));
+            device.matrix.restore_session(session).await?;
+            Ok(Login {
+                device_id: entry.id.clone(),
+                device,
+                server,
+            })
+        }
+        .await;
+        match opened {
+            Ok(login) => Ok(Some(login)),
+            // It opens again once the user has made space. Whoever logs in
+            // again instead has another device, without the keys of this one.
+            Err(e) if e.is_retryable() || e.code == archive_codes::STORAGE_FULL => Err(e),
+            // Nobody can tell whether what is wrong with the stores will
+            // pass. The messages are there to read all the same.
+            Err(_) => Ok(None),
+        }
     }
 }

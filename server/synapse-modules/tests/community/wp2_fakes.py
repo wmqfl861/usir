@@ -419,8 +419,8 @@ class FakeDeviceMessageHandler:
 
 
 class FakeFederationSender:
-    """Synapse's ``FederationSender.wake_destination``, and the transactions that
-    ``community.reminders`` sends."""
+    """Synapse's ``FederationSender.wake_destination``, the transactions that
+    ``community.reminders`` sends, and what ``common.lost_rooms.tell`` does."""
 
     def __init__(self, server: RoomServer) -> None:
         self._server = server
@@ -428,12 +428,17 @@ class FakeFederationSender:
         self.woken: list[tuple[str, int]] = []
         #: The events of every transaction, in order, with the server it went to.
         self.transactions: list[tuple[str, list[FakeEvent]]] = []
+        #: The events that were sent again, in order, with the servers they went to.
+        self.sent_again: list[tuple[str, list[str]]] = []
         #: Raised by the next transaction, if set.
         self.failure: Exception | None = None
         self._transaction_manager = SimpleNamespace(send_new_transaction=self._send)
 
     def wake_destination(self, destination: str) -> None:
         self.woken.append((destination, self._server._stored))
+
+    async def _send_pdu(self, pdu: FakeEvent, destinations: Iterable[str]) -> None:
+        self.sent_again.append((pdu.event_id, sorted(destinations)))
 
     async def _send(self, destination: str, events: list[FakeEvent], edus: list[Any]) -> None:
         assert not edus
@@ -462,6 +467,8 @@ class FakeStateController:
 
     def __init__(self, server: RoomServer) -> None:
         self._server = server
+        #: Synapse goes on with its first answer about a room, whoever comes or goes since.
+        self._in_order: dict[str, tuple[str, ...]] = {}
 
     async def get_current_state_ids(
         self, room_id: str, state_filter: Any = None, await_full_state: bool = True
@@ -477,9 +484,13 @@ class FakeStateController:
         return {user.split(":", 1)[1] for user in self._server.rooms[room_id].members()}
 
     async def get_current_hosts_in_room_ordered(self, room_id: str) -> tuple[str, ...]:
-        room = self._server.rooms[room_id]
-        joins = sorted((room.state[MEMBER, user] for user in room.members()), key=lambda e: e.depth)
-        return tuple(dict.fromkeys(join.state_key.split(":", 1)[1] for join in joins))
+        if room_id not in self._in_order:
+            room = self._server.rooms[room_id]
+            joins = [room.state[MEMBER, user] for user in room.members()]
+            joins.sort(key=lambda join: join.depth)
+            in_order = dict.fromkeys(join.state_key.split(":", 1)[1] for join in joins)
+            self._in_order[room_id] = tuple(in_order)
+        return self._in_order[room_id]
 
 
 class FakeStore:
@@ -567,6 +578,9 @@ class FakeStore:
                 raise NotFoundError(f"no event {event_id}")
             return None
         return event
+
+    async def get_latest_event_ids_in_room(self, room_id: str) -> frozenset[str]:
+        return frozenset(end.event_id for end in self._server.rooms[room_id].ends())
 
     async def get_events(
         self, event_ids: Iterable[str], redact_behaviour: Any = None
@@ -718,9 +732,10 @@ class FakeOtherServers:
             raise failure
         there = self.up[name]
         room = there.rooms.get(room_id)
-        for of_them in (self._server.is_mine, there.is_mine):
-            if room is None or not any(of_them(user) for user in room.members()):
-                raise HttpResponseException(403, "Forbidden", b"{}")
+        if room is None or not any(map(there.is_mine, room.members())):
+            raise HttpResponseException(404, "Not Found", b"{}")
+        if not any(map(self._server.is_mine, room.members())):
+            raise HttpResponseException(403, "Forbidden", b"{}")
         self.left_alone.discard(name)
         return room
 

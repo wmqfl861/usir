@@ -26,16 +26,18 @@ impl Online {
     /// or with nothing ([`DeviceIdentity::restore_keys`]). What this gives has
     /// to run then: it fetches the room keys
     /// ([`DeviceIdentity::restore_room_keys`]). It can be dropped halfway, and
-    /// does not hold on to the app.
+    /// does not hold on to the app. A phone that has only just logged in waits
+    /// for its first sync when there are any to fetch.
     ///
     /// Both fail as those do, and as [`Self::with`].
     ///
     /// [`DeviceIdentity::restore_keys`]: usir_security::provider::DeviceIdentity::restore_keys
     /// [`DeviceIdentity::restore_room_keys`]: usir_security::provider::DeviceIdentity::restore_room_keys
     pub async fn restore_from_server(&self, secret: Option<&str>) -> Result<RoomKeys> {
+        let connection = self.connection();
         let restored = self.with(|modules| async move {
             let at_keys = modules.user_is_at_keys();
-            let restored = modules.identity.restore_keys(secret).await;
+            let restored = synced(connection, || modules.identity.restore_keys(secret)).await;
             modules.security.look().await;
             restored.map(|outcome| (outcome, at_keys))
         });
@@ -52,14 +54,22 @@ impl Online {
 }
 
 async fn room_keys(modules: Modules, connection: watch::Receiver<Connection>) -> Result<Option<u64>> {
-    let identity = &modules.identity;
-    match identity.restore_room_keys().await {
-        // This phone has only just logged in.
+    synced(connection, || modules.identity.restore_room_keys()).await
+}
+
+/// What `work` gives, which it does once more when it fails because this phone
+/// has only just logged in: its first sync tells which rooms it has room keys
+/// to fetch for. Fails as `work` and as [`connected`].
+pub(super) async fn synced<T, F>(connection: watch::Receiver<Connection>, work: impl Fn() -> F) -> Result<T>
+where
+    F: Future<Output = Result<T>>,
+{
+    match work().await {
         Err(error) if error.code == codes::NOT_SYNCED => {}
-        restored => return restored,
+        done => return done,
     }
     connected(connection).await?;
-    identity.restore_room_keys().await
+    work().await
 }
 
 /// Waits until this phone has synced. Fails with `Network` when it has tried,

@@ -45,12 +45,14 @@
 //! those of the rooms of a community in [`community`], those of the
 //! registrations and the rules for push in [`push`], those of nudges in
 //! [`nudges`], those of messages that are sent once more in [`sending`], those
-//! of verifying a new device with an old one in [`verification`], and those of
-//! a server that shows an identity from before a reset in
-//! [`replaced_identity`]. The last ones and [`false_creations_are_found_out`] need a server that answers
-//! what the test wants ([`MatrixHarness::new_deceivable_account`]): the real
-//! client has one in front of Synapse, which neither takes earlier public
-//! keys again nor lies about a room.
+//! of verifying a new device with an old one in [`verification`], those of a
+//! key backup whose key only secret storage has in [`stored_backup_key`], and
+//! those of a server that shows an identity from before a reset in
+//! [`replaced_identity`]. The last ones and [`false_creations_are_found_out`]
+//! need a server that answers what the test wants
+//! ([`MatrixHarness::new_deceivable_account`]): the real client has one in
+//! front of Synapse, which neither takes earlier public keys again nor lies
+//! about a room.
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -60,7 +62,7 @@ use async_trait::async_trait;
 use base64::Engine as _;
 use ed25519_dalek::{Signature, VerifyingKey};
 use futures::{FutureExt, StreamExt};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use usir_types::crypto::{
     KeyDerivation, ReauthCredential, RecoveryKey, RecoveryKeyCheck, RecoveryNote, RecoveryOutcome, RecoveryPassphrase,
     RecoverySecret, RecoveryState,
@@ -90,6 +92,7 @@ mod push;
 mod replaced_identity;
 mod rotation;
 mod sending;
+mod stored_backup_key;
 mod syncs;
 mod verification;
 
@@ -104,6 +107,7 @@ pub use push::*;
 pub use replaced_identity::*;
 pub use rotation::*;
 pub use sending::*;
+pub use stored_backup_key::*;
 pub use syncs::*;
 pub use verification::*;
 
@@ -446,6 +450,12 @@ macro_rules! matrix_conformance_tests {
             restores_take_an_earlier_version_only_while_the_current_one_is_empty,
             restores_take_earlier_message_indexes,
             restored_room_keys_count_as_unseen,
+            room_keys_come_back_with_the_stored_backup_key,
+            stored_backup_keys_open_earlier_versions,
+            the_last_of_several_stored_backup_keys_counts,
+            new_key_backups_have_the_room_keys_first,
+            new_key_backups_begin_new_sessions,
+            stored_backup_keys_have_to_open,
             a_new_phone_gets_the_keys_from_the_old_one,
             different_emoji_give_nothing_away,
             verifications_can_be_ended_at_every_step,

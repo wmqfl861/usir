@@ -128,27 +128,31 @@ class _StartChatPageState extends State<StartChatPage> {
         ),
       ],
       children: [
-        TextField(
-          key: const Key('start.input'),
-          controller: _input,
-          autofocus: true,
-          autocorrect: false,
-          enableSuggestions: false,
-          keyboardType: TextInputType.url,
-          textInputAction: TextInputAction.next,
-          onChanged: (_) => _changed(),
-          onSubmitted: (text) {
-            if (text.trim().isNotEmpty) _next(me);
-          },
-          decoration: InputDecoration(
-            labelText: texts.messagesStartField,
-            helperText: texts.messagesStartHelper,
-            errorText: _problem ?? _errorOf(context),
-            suffixIcon: IconButton(
-              key: const Key('start.paste'),
-              tooltip: texts.messagesStartPaste,
-              icon: const Icon(Icons.content_paste),
-              onPressed: _paste,
+        LabeledField(
+          label: texts.messagesStartField,
+          hasIcon: true,
+          field: (label) => TextField(
+            key: const Key('start.input'),
+            controller: _input,
+            autofocus: true,
+            autocorrect: false,
+            enableSuggestions: false,
+            keyboardType: TextInputType.url,
+            textInputAction: TextInputAction.next,
+            onChanged: (_) => _changed(),
+            onSubmitted: (text) {
+              if (text.trim().isNotEmpty) _next(me);
+            },
+            decoration: InputDecoration(
+              label: label,
+              helperText: texts.messagesStartHelper,
+              errorText: _problem ?? _errorOf(context),
+              suffixIcon: IconButton(
+                key: const Key('start.paste'),
+                tooltip: texts.messagesStartPaste,
+                icon: const Icon(Icons.content_paste),
+                onPressed: _paste,
+              ),
             ),
           ),
         ),

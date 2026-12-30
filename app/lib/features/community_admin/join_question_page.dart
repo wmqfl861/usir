@@ -57,20 +57,23 @@ class _JoinQuestionPageState extends State<JoinQuestionPage> {
         needs: CommunityAction.editJoinQuestion,
         part: CommunityPart.joinQuestion,
         builder: (context, community, {required locked}) => [
-          TextField(
-            key: const Key('question.field'),
-            controller: _question,
-            enabled: !locked,
-            minLines: 3,
-            maxLines: 8,
-            textCapitalization: TextCapitalization.sentences,
-            decoration: InputDecoration(
-              labelText: texts.adminQuestionField,
-              alignLabelWithHint: true,
-              errorText: tooLongText(
-                context,
-                _question.text,
-                JoinQuestionPage.maxLength,
+          LabeledField(
+            label: texts.adminQuestionField,
+            field: (label) => TextField(
+              key: const Key('question.field'),
+              controller: _question,
+              enabled: !locked,
+              minLines: 3,
+              maxLines: 8,
+              textCapitalization: TextCapitalization.sentences,
+              decoration: InputDecoration(
+                label: label,
+                alignLabelWithHint: true,
+                errorText: tooLongText(
+                  context,
+                  _question.text,
+                  JoinQuestionPage.maxLength,
+                ),
               ),
             ),
           ),

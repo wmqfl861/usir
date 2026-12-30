@@ -267,6 +267,18 @@ abstract class RecoveryLocalizations {
   /// **'服务器上的旧消息打不开了'**
   String get recoveryResetMessages;
 
+  /// Instead of recoveryResetMessages for a key identity whose encryption keys are not on this phone: its key opens the messages if the server has kept what that takes
+  ///
+  /// In zh, this message translates to:
+  /// **'服务器上的旧消息可能打不开'**
+  String get recoveryResetMessagesMay;
+
+  /// Instead of recoveryResetMessages when this phone has the present encryption keys
+  ///
+  /// In zh, this message translates to:
+  /// **'以前的消息照常能看'**
+  String get recoveryResetMessagesStay;
+
   /// Below recoveryResetMessages
   ///
   /// In zh, this message translates to:
@@ -324,7 +336,7 @@ abstract class RecoveryLocalizations {
   /// Below recoveryResetSure
   ///
   /// In zh, this message translates to:
-  /// **'服务器上的旧消息以后都打不开了，不能撤回。'**
+  /// **'联系人要重新确认是你，不能撤回。'**
   String get recoveryResetSureText;
 
   /// Before the user confirms once more that the account is theirs
@@ -342,7 +354,7 @@ abstract class RecoveryLocalizations {
   /// Below recoveryResetDone, for an account with a recovery key or password
   ///
   /// In zh, this message translates to:
-  /// **'新的恢复密钥或者恢复密码收好：从现在起的消息靠它找回。原来的可以扔了。'**
+  /// **'新的恢复密钥或者恢复密码收好，以后靠它找回消息。原来的可以扔了。'**
   String get recoveryResetDoneText;
 
   /// Below recoveryResetDone, for a key identity

@@ -11,6 +11,7 @@ use futures::StreamExt;
 use futures::channel::mpsc;
 use futures::stream::{self, BoxStream};
 use hkdf::Hkdf;
+use matrix_sdk::Client;
 use matrix_sdk_base::BaseClient;
 use matrix_sdk_base::crypto::RoomKeyImportResult;
 use matrix_sdk_base::crypto::olm::{ExportedRoomKey, InboundGroupSession};
@@ -24,6 +25,7 @@ use usir_types::matrix::codes;
 use usir_types::{ErrorKind, Result, RoomId, RoomKeyId, SecretBytes, UsirError};
 use zeroize::Zeroizing;
 
+use crate::error::sdk;
 use crate::history;
 use crate::recovery::store_error;
 
@@ -141,6 +143,16 @@ pub(crate) async fn import_all(base: &BaseClient, room_keys: Vec<Value>) -> Resu
         taken: count(result.imported_count),
         unreadable: count(given - result.total_count),
     })
+}
+
+/// Ends this device's outbound session of every room: its next message in a
+/// room starts another.
+pub(crate) async fn discard_outbound(client: &Client) -> Result<()> {
+    for room in client.rooms() {
+        let discarded = room.discard_room_key().await;
+        discarded.map_err(|e| sdk("discard the outbound room key", e))?;
+    }
+    Ok(())
 }
 
 /// Imports `room_keys` as from a file: those this device does not have, or

@@ -374,6 +374,17 @@ py-spy 对 hs1 采样（社群约 2600 人、事件缓存 `100K`，成员陆续�
 
     回归测试：`tests/community/test_reconciler.py::test_a_mute_ends_although_somebody_comes_in_that_moment` 和 `::test_a_mute_ends_on_time_when_the_pass_before_took_long`。
 
+29. **社群所在的服务器从备份恢复以后，备份之前邀请的、备份之后才进来的人，什么也收不到。** WP5 做私聊时提出，2026-12-30 在两台真的服务器上试出来。恢复的服务器当他还没有进来，这里写的不发给他的服务器，两边的手机上都看不出来。跨服务器的私聊也一样：备份之前发出的请求，对方在备份之后才答应。有两处：
+
+    - 恢复以后只问还有人在空间里的服务器（发现 22）。他的服务器在备份的时候还没有人在里面，要等他自己写了什么才问。
+    - 他写了，这台服务器去问了，对方也答了，还是当它没有答。Synapse 按先后列出房间里有哪些服务器的那个函数，第一次的答案一直用下去，谁进来了也不变，刚补回来的服务器不在里面。社群就一直停在“没有问到”，重启以后才好；备份之后新建的频道，以为谁也没有，马上换成一个空的，别的服务器过十分钟删掉原来的那个，里面的消息谁也找不回来。
+
+    现在空间里写着名字的人，不管在不在里面（受到邀请的、申请的、离开了的），他们的服务器都问；说自己没有人在里面的不再问。哪些服务器在里面，照房间现在的样子算。问出来有人进来了的服务器，把这里写的最后一条直接发给它，前面的它自己来要。私聊同样办（`usir_synapse/common/lost_rooms.py`）：恢复以后的一个星期里，向受到邀请、这里还当他没有答应的人的服务器问，不回答的 30 秒以后再问，每次加倍，最多隔一小时。
+
+    还是不知道的：备份时空间里没有写着谁的名字的服务器，那以后有人自己加入的，要等那边有人在备份时就有的频道里写了什么。
+
+    回归测试：`tests/community/test_synapse_two_servers.py`，不用容器起两台真的 Synapse，每个 PR 都跑；`tests/community/test_recovery.py`、`tests/common/test_lost_rooms.py`。在原来的代码上都失败。
+
 ## 结论
 
 通过，不需要改用备选方案。
@@ -403,6 +414,8 @@ python3 scale.py remote --space <空间 ID> --stamp <上次的编号> --out remo
 # 接着上次的社群再加一个频道：--space <空间 ID> --stamp <上次的编号> --key new2
 python3 first_burst.py --rounds 10                    # 发现 11：重启后头一批移出有没有送到另一台服务器
 python3 scale.py many --communities 400 --members 6 --out many.jsonl   # 发现 27：很多小社群，hs1 启动几分钟以后再跑
+cd ../../../server/synapse-modules                    # 发现 28：七个人随机操作，自己起一台服务器，不用开发环境
+python3 tests/community/wp2_people.py --steps 300 --runs 20
 ```
 
 调整事件缓存：在 `server/deploy/dev/synapse/hs1.yaml` 和 `hs2.yaml` 里临时加顶层的 `event_cache_size: 100K`，再重启两台服务器。

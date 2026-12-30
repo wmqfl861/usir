@@ -42,7 +42,7 @@
   "movingRestoreSettings": "Privacy settings and blocked accounts",
   "movingRestoreSettingsText": "They are kept on the phone only, so set them again afterwards.",
   "movingRestoreLocked": "This gets back what the server still keeps: messages in communities, and private messages that went through it. They are encrypted, so choose a way to open them.",
-  "movingRecoveryNone": "This account has no recovery key",
+  "movingRecoveryNone": "There is no working recovery key",
   "movingRecoveryNoneText": "{hasPhone, select, true{You can only confirm on your old phone, or use a backup file.} other{You can only use a backup file, or set up encryption anew.}}",
   "movingSecret": "{kind, select, key{Enter the recovery key} password{Enter the recovery password} other{Enter the recovery key or password}}",
   "movingSecretText": "{kind, select, key{The long line of characters that you wrote down or saved in a password manager when you set it up.} password{The password that you chose for changing phones, not the login passphrase.} other{The one that you kept for changing phones, not the login passphrase.}}",

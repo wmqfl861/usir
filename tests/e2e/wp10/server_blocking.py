@@ -6,15 +6,14 @@ becomes of what the two already share (AC8).
     python3 tests/e2e/wp10/server_blocking.py
 
 Uses only the standard library and talks to the Matrix client APIs of the dev servers
-directly, until usir-cli can drive these steps; the servers reach each other through their
-ingress proxies. hs1 and hs2 restart once at the start, so that they meet the others afresh
-(answers are kept a day) and run the module code of this checkout. hs3, a Matrix server
-without the U社 module, is the third server here: the script starts it and stops it again at
-the end, unless it ran before, and hs1 and hs2 deal with all servers meanwhile. The block,
-the unblock and that setting go through the admin APIs, with sessions from one-time login
-links, and take effect without a restart. Every account it makes is new (a timestamp in the
-name); the entry and the setting are put back however the run ends. The findings are in
-docs/adr/0004-server-blocking.md.
+directly; the servers reach each other through their ingress proxies. hs1 and hs2 restart
+once at the start, so that they meet the others afresh (answers are kept a day) and run the
+module code of this checkout. hs3, a Matrix server without the U社 module, is the third
+server here: the script starts it and stops it again at the end, unless it ran before, and
+hs1 and hs2 deal with all servers meanwhile. The block, the unblock and that setting go
+through the admin APIs, with sessions from one-time login links, and take effect without a
+restart. Every account it makes is new (a timestamp in the name); the entry and the setting
+are put back however the run ends. The findings are in docs/adr/0004-server-blocking.md.
 
 alice is on hs1, bob and his friends on hs2, carol on hs3. Before the block there are
 

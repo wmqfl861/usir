@@ -1,0 +1,135 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+"""What takes another server, on two real ones (``two_synapses``): one of them goes back to a
+backup, and the other one knows more than it does (``common.lost_rooms``,
+``community.recovery``)."""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from types import SimpleNamespace
+
+import pytest
+from two_synapses import HS1, two_servers
+from wp2_synapse import User, create, login, module_errors, q, status_of, wait_for
+
+pytestmark = pytest.mark.integration
+
+V3 = "/_matrix/client/v3"
+CHANNELS = "org.usir.community.channels"
+
+
+def asks_to_chat(user: User, invited: User) -> str:
+    """A private chat as the app creates it (usir_synapse/dm/template.py)."""
+    encryption = {"algorithm": "m.megolm.v1.aes-sha2"}
+    body = {
+        "invite": [invited.user_id],
+        "is_direct": True,
+        "initial_state": [
+            {"type": "m.room.encryption", "state_key": "", "content": encryption},
+            {"type": "org.usir.dm", "state_key": "", "content": {"v": 1}},
+        ],
+    }
+    status, answer = user.call("POST", f"{V3}/createRoom", body)
+    assert status == 200, answer
+    return str(answer["room_id"])
+
+
+def comes_in(user: User, room_id: str) -> None:
+    status, answer = user.call("POST", f"{V3}/join/{q(room_id)}?server_name={HS1}", {})
+    assert status == 200, answer
+    # This is answered once their server has all of the room.
+    assert user.call("GET", f"{V3}/rooms/{q(room_id)}/members")[0] == 200
+
+
+def adds_a_channel(owner: User, space_id: str) -> str:
+    """Its room, once it is there."""
+    listed = owner.state(space_id)[CHANNELS, ""]["content"]["channels"]
+    late = {"key": "late", "name": "后来的", "kind": "chat", "order": 9}
+    status, answer = owner.put_state(space_id, CHANNELS, "", {"v": 1, "channels": [*listed, late]})
+    assert status == 200, answer
+    return wait_for("the channel", lambda: late_channel(owner, space_id))
+
+
+def late_channel(owner: User, space_id: str) -> str | None:
+    room_id = ((status_of(owner, space_id) or {}).get("channels") or {}).get("late")
+    return None if room_id is None else str(room_id)
+
+
+def is_in_the_late_channel(owner: User, space_id: str) -> bool | None:
+    return late_channel(owner, space_id) in owner.joined_rooms() or None
+
+
+def writes(user: User, room_id: str) -> str:
+    """Returns the ID of the message."""
+    status, answer = user.send_text(room_id, "还在吗")
+    assert status == 200, answer
+    return str(answer["event_id"])
+
+
+def reads(user: User, room_id: str, event_id: str) -> bool | None:
+    """Whether somebody sees this message."""
+    status, page = user.call("GET", f"{V3}/rooms/{q(room_id)}/messages?dir=b&limit=50")
+    found = status == 200 and any(event["event_id"] == event_id for event in page["chunk"])
+    return found or None
+
+
+@pytest.fixture(scope="module")
+def restored(tmp_path_factory: pytest.TempPathFactory) -> Iterator[SimpleNamespace]:
+    """ann's server has gone back to a backup. bob of the other one came into her rooms after
+    that was made. He had been invited to some before."""
+    with two_servers(tmp_path_factory.mktemp("restored")) as (here, there):
+        ann, bob = login(here.api, "ann"), login(there.api, "bob")
+        chat = asks_to_chat(ann, bob)
+        space_id, channels = create(ann)
+        body = {"user_id": bob.user_id}
+        assert ann.call("POST", f"{V3}/rooms/{q(space_id)}/invite", body)[0] == 200
+        other_space, other_channels = create(ann)
+        here.back_up()
+        for room_id in (chat, space_id, channels["general"], other_space):
+            comes_in(bob, room_id)
+        late = adds_a_channel(ann, other_space)
+        for room_id in (other_channels["general"], late):
+            comes_in(bob, room_id)
+        here.bring_back()
+        yield SimpleNamespace(
+            ann=ann,
+            bob=bob,
+            chat=chat,
+            space_id=space_id,
+            general=channels["general"],
+            other_space=other_space,
+            other_general=other_channels["general"],
+            late=late,
+        )
+        assert module_errors(here.api) == module_errors(there.api) == []
+
+
+def test_who_came_in_since_the_backup_gets_what_is_written_here(
+    restored: SimpleNamespace,
+) -> None:
+    """This server takes bob for invited still. He writes nothing, so nothing comes from his
+    server that would tell it better."""
+    ann, bob = restored.ann, restored.bob
+    for room_id in (restored.chat, restored.general):
+        said = writes(ann, room_id)
+        wait_for("it to arrive", lambda r=room_id, e=said: reads(bob, r, e))
+    for room_id in (restored.chat, restored.space_id, restored.general):
+        member = ann.state(room_id)["m.room.member", bob.user_id]
+        assert member["content"]["membership"] == "join"
+
+
+def test_a_channel_created_since_the_backup_is_the_one_that_the_others_have(
+    restored: SimpleNamespace,
+) -> None:
+    """Were there a new one instead, his server would delete the other one, with what was
+    written in there. Nobody from elsewhere was in this community when the backup was made: his
+    server is asked once he writes."""
+    ann, bob, late = restored.ann, restored.bob, restored.late
+    assert late_channel(ann, restored.other_space) is None
+    said = writes(bob, restored.other_general)
+    wait_for("it to arrive", lambda: reads(ann, restored.other_general, said))
+    wait_for("ann to be in the channel", lambda: is_in_the_late_channel(ann, restored.other_space))
+    assert late_channel(ann, restored.other_space) == late
+    for one, other in ((ann, bob), (bob, ann)):
+        said = writes(one, late)
+        wait_for("it to arrive", lambda o=other, e=said: reads(o, late, e))

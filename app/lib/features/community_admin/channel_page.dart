@@ -205,17 +205,20 @@ class _NameField extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final texts = CommunityAdminLocalizations.of(context);
-    return TextField(
-      key: const Key('channel.name'),
-      controller: name,
-      autofocus: autofocus,
-      enabled: enabled,
-      textInputAction: TextInputAction.done,
-      decoration: InputDecoration(
-        labelText: texts.adminChannelField,
-        errorText: isTaken
-            ? texts.adminChannelTwice
-            : tooLongText(context, name.text, maxChannelName),
+    return LabeledField(
+      label: texts.adminChannelField,
+      field: (label) => TextField(
+        key: const Key('channel.name'),
+        controller: name,
+        autofocus: autofocus,
+        enabled: enabled,
+        textInputAction: TextInputAction.done,
+        decoration: InputDecoration(
+          label: label,
+          errorText: isTaken
+              ? texts.adminChannelTwice
+              : tooLongText(context, name.text, maxChannelName),
+        ),
       ),
     );
   }

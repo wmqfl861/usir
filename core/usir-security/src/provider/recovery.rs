@@ -15,7 +15,7 @@ use usir_types::matrix::codes as matrix_codes;
 use usir_types::{ErrorKind, MasterKey, Result, Timestamp, UsirError};
 
 use super::record_key::not_held;
-use super::{DeviceIdentity, MODULE};
+use super::{DeviceIdentity, MODULE, master_key_bytes};
 use crate::backup::codes::PASSWORD_WEAK;
 use crate::contacts;
 use crate::password::Password;
@@ -215,7 +215,8 @@ impl DeviceIdentity {
 
     /// Has `secret` recover the account, and nothing else. Whoever calls this
     /// holds the lock `recovering`. Gives what this device got from there: it
-    /// lacks the key backup when a new one had to take its place.
+    /// lacks the key backup when a new one had to take its place, and no room
+    /// keys from before were left.
     pub(super) async fn replace_recovery(&self, secret: &RecoverySecret) -> Result<RecoveryOutcome> {
         self.begin_setting().await?;
         let outcome = self
@@ -248,11 +249,18 @@ impl DeviceIdentity {
     /// nobody has noted that of this key: setting it may have stopped half-way,
     /// on this phone or on the one before it.
     pub(super) async fn recoverable_identity(&self) -> Result<Option<MasterKey>> {
-        let Some(note) = self.crypto.recovery_note().await? else {
+        let Some(note) = self.recovery_note().await? else {
             return Ok(None);
         };
         let is_of_this_key = note.key_id.is_some() && note.key_id == self.crypto.default_recovery_key_id().await?;
         Ok(is_of_this_key.then_some(note.master_key))
+    }
+
+    /// What is noted in the account of that. This app writes nothing else there
+    /// than the master key of an identity, so anything else is no note.
+    pub(super) async fn recovery_note(&self) -> Result<Option<RecoveryNote>> {
+        let note = self.crypto.recovery_note().await?;
+        Ok(note.filter(|note| master_key_bytes(&note.master_key).is_some()))
     }
 
     /// Keeps that `secret` brings everything back.
@@ -299,8 +307,8 @@ impl DeviceIdentity {
         // Only when it lacks the key of the backup: a new backup has none of
         // the room keys that this device never had.
         let outcome = self.crypto.recover(&key).await?;
-        if outcome == RecoveryOutcome::WithoutKeyBackup {
-            self.crypto.reset_key_backup(&key).await?;
+        if outcome == RecoveryOutcome::WithoutKeyBackup && self.replace_key_backup(&key).await? {
+            return Ok(RecoveryOutcome::Complete);
         }
         Ok(outcome)
     }

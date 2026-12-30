@@ -89,34 +89,40 @@ class _EditProfilePageState extends State<EditProfilePage> {
             changed: texts.adminPictureChanged,
             removed: texts.adminPictureRemoved,
           ),
-          TextField(
-            key: const Key('profile.name'),
-            controller: _name,
-            enabled: !locked,
-            textInputAction: TextInputAction.next,
-            decoration: InputDecoration(
-              labelText: communities.communitiesName,
-              errorText: tooLongText(
-                context,
-                _name.text,
-                CreateCommunityPage.maxName,
+          LabeledField(
+            label: communities.communitiesName,
+            field: (label) => TextField(
+              key: const Key('profile.name'),
+              controller: _name,
+              enabled: !locked,
+              textInputAction: TextInputAction.next,
+              decoration: InputDecoration(
+                label: label,
+                errorText: tooLongText(
+                  context,
+                  _name.text,
+                  CreateCommunityPage.maxName,
+                ),
               ),
             ),
           ),
-          TextField(
-            key: const Key('profile.description'),
-            controller: _description,
-            enabled: !locked,
-            minLines: 3,
-            maxLines: 8,
-            textCapitalization: TextCapitalization.sentences,
-            decoration: InputDecoration(
-              labelText: communities.communitiesDescriptionField,
-              alignLabelWithHint: true,
-              errorText: tooLongText(
-                context,
-                _description.text,
-                CreateCommunityPage.maxDescription,
+          LabeledField(
+            label: communities.communitiesDescriptionField,
+            field: (label) => TextField(
+              key: const Key('profile.description'),
+              controller: _description,
+              enabled: !locked,
+              minLines: 3,
+              maxLines: 8,
+              textCapitalization: TextCapitalization.sentences,
+              decoration: InputDecoration(
+                label: label,
+                alignLabelWithHint: true,
+                errorText: tooLongText(
+                  context,
+                  _description.text,
+                  CreateCommunityPage.maxDescription,
+                ),
               ),
             ),
           ),

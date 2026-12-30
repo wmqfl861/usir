@@ -146,6 +146,86 @@ async fn replaces_its_key(heard: bool) {
     left.is_back(&new, first_sync, &mut chat).await;
 }
 
+/// The phone stops when everything new is there, and the user goes on with
+/// another one. Then they log in on the first one again, which stops once more:
+/// it has just taken the new identity from the server. What it has noted at the
+/// login before does not keep it from fetching what was said meanwhile.
+#[test]
+fn an_earlier_phone_that_is_used_again_catches_up() {
+    usir_testkit::block_on(async {
+        let world = World::new();
+        let server = world.server_name(&world.first).await;
+        let road = Road::to(&world.first, false);
+        let phone = world.phone_by(&road.url, &world.first).await;
+        let created = phone.identity.create_key_identity(&server, MnemonicLanguage::English);
+        created.await.expect("create a key identity");
+        phone.log_in(&world.key_login(&phone, true).await).await;
+        phone.sync().await;
+        assert_eq!(phone.identity.set_up().await.expect("set up"), SetUp::Ready);
+        let mut chat = Chat::begin(&world, &phone).await;
+        let next = phone.identity.prepare_replacement(MnemonicLanguage::English);
+        let next = next.await.expect("a new key");
+        let key_file = next.key_file(DevClock.now());
+        let backed_up = phone.identity.next_key_is_backed_up(&next.public_key()).await;
+        backed_up.expect("the user has the key file");
+        road.breaks_at("DELETE /_matrix/client/v3/room_keys/version/*");
+        let replaced = phone.identity.replace_key(&Api::by(&road, &phone), QUIET).await;
+        replaced.expect_err("the road broke");
+        road.mend();
+
+        let other = world.phone(&world.first).await;
+        let key = StoredKey::from_backup(&key_file).expect("the key file");
+        key.store(&*other.secrets).await.expect("keep the key");
+        other.log_in(&world.key_login(&other, false).await).await;
+        other
+            .post(&format!("{AUTH}/takeover/complete"), &json!({ "v": 1 }))
+            .await;
+        other.sync().await;
+        let set_up = other.identity.set_up_with(&Api::by(&road, &other), QUIET).await;
+        assert_eq!(set_up.expect("set up"), SetUp::Ready);
+        other.is_with(&chat.room, &chat.bob.id(), &chat.of_bob).await;
+        let event = other.says(&chat.room, "from the other phone").await;
+        chat.said.push((event, "from the other phone"));
+        chat.room_keys += 1;
+        let backup = other.key_backup().await;
+        let left = Left::by(other, &chat).await;
+
+        let Phone { secrets, archive, .. } = phone;
+        let again = world.phone_by(&road.url, &world.first).await;
+        let Phone {
+            server,
+            store,
+            matrix,
+            identity,
+            ..
+        } = again;
+        drop((matrix, identity));
+        let phone = Phone::open(server, store, secrets, archive).await;
+        phone.log_in(&world.key_login(&phone, false).await).await;
+        phone
+            .post(&format!("{AUTH}/takeover/complete"), &json!({ "v": 1 }))
+            .await;
+        left.first_sync(&phone, &chat).await;
+        road.breaks_at("GET /_matrix/client/v3/profile/*/org.usir.identity");
+        let api = Api::by(&road, &phone);
+        let set_up = phone.identity.set_up_with(&api, QUIET).await;
+        set_up.expect_err("the road broke");
+        road.mend();
+        assert!(phone.own().await.has_private_keys);
+
+        let set_up = phone.identity.set_up_with(&api, QUIET).await;
+        assert_eq!(set_up.expect("set up"), SetUp::Ready);
+        assert_eq!(phone.identity.replacement().await, Ok(Replacement::None));
+        assert_eq!(phone.key_backup().await["version"], backup["version"]);
+        for (event, body) in &chat.said {
+            phone.reads(&chat.room, event, body).await;
+        }
+        let master_key = phone.own().await.master_key.expect("a master key");
+        chat.bob.is_with(&chat.room, &phone.id(), &master_key).await;
+        chat.goes_on(&phone).await;
+    });
+}
+
 /// The modules of the server as a phone reaches them that is logged in. The
 /// app's own way there is in `usir-core`, which this crate cannot use.
 struct Api {

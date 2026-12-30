@@ -63,6 +63,10 @@ void main() {
       expect(_apply(networkUses), isEmpty);
     });
 
+    test('has a name for every field at all times', () {
+      expect(_apply(namelessFields), isEmpty);
+    });
+
     test('keeps the design free of features, texts and data', () {
       final found = _apply(
         (path, source) => path.startsWith('design/')
@@ -179,6 +183,33 @@ void main() {
         '// HttpClient\nfinal x = 1;',
       ]) {
         expect(networkUses('a.dart', code), isEmpty, reason: code);
+      }
+    });
+  });
+
+  group('namelessFields', () {
+    test('finds the names of fields that do not last', () {
+      for (final (decoration, problem) in [
+        ('hintText: name', 'a field with nothing but a hint'),
+        ('labelText: name', 'a label that can be cut off'),
+      ]) {
+        final code =
+            'final f = TextField(\n'
+            '  decoration: const InputDecoration($decoration),\n'
+            ');';
+        expect(namelessFields('a.dart', code), ['a.dart:2: $problem']);
+      }
+    });
+
+    test('leaves the fields alone that keep theirs', () {
+      for (final code in [
+        'final f = LabeledField(label: name, field: (label) => TextField('
+            'decoration: InputDecoration(label: label, hintText: example)));',
+        'final f = HintedField(hint: name, controller: typed, '
+            'field: (hint) => TextField('
+            'decoration: InputDecoration(hintText: hint)));',
+      ]) {
+        expect(namelessFields('a.dart', code), isEmpty, reason: code);
       }
     });
   });

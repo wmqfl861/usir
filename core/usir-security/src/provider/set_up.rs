@@ -7,7 +7,7 @@
 
 use serde::{Deserialize, Serialize};
 use usir_types::crypto::{RecoveryOutcome, RecoverySecret, RecoveryState};
-use usir_types::identity::{OwnDeclaration, codes};
+use usir_types::identity::{IdentityProvider as _, OwnDeclaration, codes};
 use usir_types::matrix::codes as matrix_codes;
 use usir_types::{ErrorKind, MasterKey, Result, Timestamp, UsirError};
 
@@ -282,7 +282,7 @@ impl DeviceIdentity {
             return Ok(());
         };
         if outcome == RecoveryOutcome::WithoutKeyBackup {
-            self.crypto.reset_key_backup(&recovery).await?;
+            self.replace_key_backup(&recovery).await?;
         }
         self.make_record_key(&recovery).await?;
         self.store_chain(own, &recovery).await?;
@@ -334,23 +334,48 @@ impl DeviceIdentity {
         self.keep_done(done).await
     }
 
-    /// Fetches the room keys of the key backup that this device has the key
-    /// of, unless it has them: a reset is about to put another in its place.
-    /// Fails only when that may work later.
-    pub(super) async fn fetch_last_room_keys(&self) -> Result<()> {
+    /// Fetches the room keys of the key backup, unless this device has them:
+    /// another one is about to take its place. Answers whether it has them now,
+    /// and fails only when that may work later.
+    pub(super) async fn fetch_last_room_keys(&self) -> Result<bool> {
         // The identity that this device held last, whichever the server shows.
         let last = self.crypto.last_held_master_key().await?;
         if let Some(last) = last.as_ref().and_then(master_key_bytes) {
             let owner = self.account().await?.owner_with(last);
             if self.done(&owner).await?.room_keys {
-                return Ok(());
+                return Ok(true);
             }
         }
-        match self.crypto.restore_room_keys_from_backup().await {
-            Err(error) if error.is_retryable() || error.code == matrix_codes::NOT_SYNCED => Err(error),
-            // There is none, or no way to it.
-            _ => Ok(()),
+        let fetched = self.crypto.restore_room_keys_from_backup().await;
+        let is_locked = fetched
+            .as_ref()
+            .is_err_and(|error| error.code == matrix_codes::BACKUP_KEY_MISSING);
+        if is_locked && contacts::root_id(&self.session_user()?).is_some() {
+            // The seed opens it all the same: this device has not got so far as
+            // to take the key, or that goes with an identity which is not the
+            // account's any more.
+            let seed = self.recovery_secret().await?;
+            return self.fetch_room_keys_with(&seed).await;
         }
+        unless_gone(fetched)
+    }
+
+    /// Starts a new key backup, whose key `recovery` opens, as it opens none of
+    /// the present one. What it does open may be the key of one before that: a
+    /// phone has started the present one and stopped before it had put its key
+    /// there, or another app of the user keeps that to itself. So whatever is
+    /// in the one before is fetched first. Answers whether there was one.
+    pub(super) async fn replace_key_backup(&self, recovery: &RecoverySecret) -> Result<bool> {
+        let is_fetched = self.fetch_room_keys_with(recovery).await?;
+        self.crypto.reset_key_backup(recovery).await?;
+        Ok(is_fetched)
+    }
+
+    /// Fetches the room keys of the key backup whose key `recovery` opens in
+    /// secret storage. Answers whether there is one, and fails only when that
+    /// may work later.
+    async fn fetch_room_keys_with(&self, recovery: &RecoverySecret) -> Result<bool> {
+        unless_gone(self.crypto.restore_room_keys_with(recovery).await)
     }
 
     /// Keeps that all is done for the secret storage and the key backup which
@@ -384,6 +409,15 @@ impl DeviceIdentity {
     async fn keep_done(&self, done: &Done) -> Result<()> {
         let value = serde_json::to_vec(done).expect("what was done is JSON");
         self.write_record(SET_UP_RECORD.to_owned(), Some(value)).await
+    }
+}
+
+/// Whether what is left of a key backup could be `fetched`: there may be
+/// nothing, or no way to it. An error only when it may work later.
+fn unless_gone(fetched: Result<u64>) -> Result<bool> {
+    match fetched {
+        Err(error) if error.is_retryable() || error.code == matrix_codes::NOT_SYNCED => Err(error),
+        fetched => Ok(fetched.is_ok()),
     }
 }
 

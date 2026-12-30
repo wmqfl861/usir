@@ -373,6 +373,9 @@ struct Account {
     /// Test control: how many of the next writes of each type of global
     /// account data the server loses.
     lost_writes: BTreeMap<String, usize>,
+    /// Test control: how many times its devices still change the account data
+    /// or the key backups before the connection breaks.
+    writes_left: Option<usize>,
     /// Test control: the answer to the next upload of cross-signing keys
     /// that the server takes is lost.
     lose_next_identity_answer: bool,
@@ -2430,6 +2433,13 @@ impl Server {
         }
     }
 
+    /// The next message of `device` in each room starts a new session.
+    fn renew_room_keys(&mut self, device: &(UserId, DeviceId)) {
+        for room in self.rooms.values_mut() {
+            room.outbound.remove(device);
+        }
+    }
+
     /// The key bundle of a history invite from `inviter` (MSC4268): the
     /// sessions `holder` has that it saw used at or after `since`, for the
     /// invitee's cross-signed devices. Nothing while the history visibility
@@ -3120,6 +3130,17 @@ impl FakeMatrix {
         let account = server.accounts.get_mut(user).ok_or_else(unknown_token)?;
         account.lost_writes.insert(event_type.to_owned(), writes);
         Ok(())
+    }
+
+    /// Test control: the connection breaks once the devices of `user` have
+    /// written account data, or made or deleted a key backup, `writes` more
+    /// times. The next time does not reach the server: that call fails with
+    /// `Network`, half-way when it had written before. `None` takes that back.
+    /// Answers whether it was still to break.
+    pub fn break_after_writes(&self, user: &UserId, writes: Option<usize>) -> Result<bool> {
+        let mut server = self.lock();
+        let account = server.accounts.get_mut(user).ok_or_else(unknown_token)?;
+        Ok(std::mem::replace(&mut account.writes_left, writes).is_some())
     }
 
     /// Test control: the next upload of cross-signing keys that the server
@@ -4629,7 +4650,7 @@ impl CryptoGateway for FakeMatrixClient {
         let mut server = self.server.lock();
         server.network.reach()?;
         let (me, _) = self.me(&server)?;
-        server.set_recovery_note(&me, note);
+        server.set_recovery_note(&me, note)?;
         Ok(())
     }
 
@@ -4687,6 +4708,13 @@ impl CryptoGateway for FakeMatrixClient {
         let (me, device) = self.me(&server)?;
         server.network.reach()?;
         server.restore_room_keys(&me, &device)
+    }
+
+    async fn restore_room_keys_with(&self, secret: &RecoverySecret) -> Result<u64> {
+        let mut server = self.server.lock();
+        let (me, device) = self.me(&server)?;
+        server.network.reach()?;
+        server.restore_room_keys_with(&me, &device, secret)
     }
 
     async fn reset_key_backup(&self, recovery: &RecoverySecret) -> Result<()> {
@@ -4834,9 +4862,7 @@ impl CryptoGateway for FakeMatrixClient {
     async fn discard_outbound_room_keys(&self) -> Result<()> {
         let mut server = self.server.lock();
         let me = self.me(&server)?;
-        for room in server.rooms.values_mut() {
-            room.outbound.remove(&me);
-        }
+        server.renew_room_keys(&me);
         Ok(())
     }
 
