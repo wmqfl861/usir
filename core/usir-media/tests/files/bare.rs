@@ -5,13 +5,17 @@
 //! somewhere, and nobody ever took them: the place is made up.
 
 use std::collections::BTreeSet;
-use std::io::{self, Cursor, ErrorKind, Read, Seek, SeekFrom};
+use std::io::{self, Cursor, ErrorKind, Read, Seek, SeekFrom, Write};
 
+use flate2::Compression;
+use flate2::write::ZlibEncoder;
 use usir_media::bare::Bare;
 use usir_media::orientation::Orientation;
 use usir_media::picture::{Kind, Picture};
+use usir_media::profile;
 
 use crate::pictures::segments;
+use crate::profile::written;
 
 const JPEG: &[u8] = include_bytes!("pictures/camera.jpg");
 const JPEG_IN_STEPS: &[u8] = include_bytes!("pictures/camera-steps.jpg");
@@ -626,13 +630,6 @@ fn the_pixels_of_a_jpeg_stay_as_they_are() {
 
 #[test]
 fn a_jpeg_says_what_its_colors_mean() {
-    let profile = |space: &[u8; 4], length: usize| {
-        let mut profile = vec![7; length];
-        profile[..4].copy_from_slice(&(length as u32).to_be_bytes());
-        profile[16..20].copy_from_slice(space);
-        profile[36..40].copy_from_slice(b"acsp");
-        profile
-    };
     let piece =
         |number: u8, count: u8, bytes: &[u8]| segment(0xe2, &[b"ICC_PROFILE\0", &[number, count][..], bytes].concat());
     // The segments that the new file has of them.
@@ -643,8 +640,9 @@ fn a_jpeg_says_what_its_colors_mean() {
         let all = segments(&new.unwrap());
         all.into_iter().filter(|segment| segment[1] == 0xe2).collect::<Vec<_>>()
     };
-    let colors = profile(b"RGB ", 200);
-    let whole = vec![piece(1, 1, &colors)];
+    let colors = written(4, b"RGB ", 5);
+    let whole = vec![piece(1, 1, &profile::bare(&colors, b"RGB ").unwrap())];
+    assert_eq!(kept(vec![piece(1, 1, &colors)]), whole);
     assert_eq!(kept(whole.clone()), whole);
     // In pieces, in any order, and with something behind it.
     let two = vec![
@@ -653,33 +651,30 @@ fn a_jpeg_says_what_its_colors_mean() {
     ];
     assert_eq!(kept(two), whole);
     // It has several pieces only when it is long.
-    for (length, count) in [(65519 * 2, 2), (65519 * 2 + 1, 3)] {
-        let long = profile(b"RGB ", length);
-        let pieces = long.chunks(65519).zip(1..);
-        let pieces = pieces
+    let pieces = |profile: &[u8]| {
+        let pieces = profile.chunks(65519).collect::<Vec<_>>();
+        let count = pieces.len() as u8;
+        let pieces = pieces.into_iter().zip(1..);
+        pieces
             .map(|(bytes, number)| piece(number, count, bytes))
-            .collect::<Vec<_>>();
-        assert_eq!(pieces.len(), usize::from(count));
-        assert_eq!(kept(pieces.clone()), pieces);
-    }
-    for (length, is_kept) in [(4 << 20, true), ((4 << 20) + 1, false)] {
-        let long = profile(b"RGB ", length);
-        let pieces = long.chunks(65519).zip(1..);
-        let pieces = pieces
-            .map(|(bytes, number)| piece(number, 65, bytes))
-            .collect::<Vec<_>>();
-        assert_eq!(pieces.len(), 65);
-        assert_eq!(kept(pieces.clone()), if is_kept { pieces } else { Vec::new() });
+            .collect::<Vec<_>>()
+    };
+    let shortest = profile::bare(&written(4, b"RGB ", 0), b"RGB ").unwrap().len();
+    for (length, count) in [(65516, 1), (65520, 2), (131_036, 2), (131_040, 3), (1 << 20, 17)] {
+        let long = written(4, b"RGB ", (length - shortest) / 2);
+        let new = profile::bare(&long, b"RGB ").unwrap();
+        assert_eq!((new.len(), pieces(&new).len()), (length, count));
+        assert_eq!(kept(pieces(&long)), pieces(&new));
     }
 
     let nothing = Vec::<Vec<u8>>::new();
-    let cut = colors[..199].to_vec();
+    let cut = colors[..colors.len() - 1].to_vec();
     let mut unnamed = colors.clone();
     unnamed[36] = b'x';
     for broken in [
         // For other colours than those of the picture.
-        vec![piece(1, 1, &profile(b"GRAY", 200))],
-        vec![piece(1, 1, &profile(b"CMYK", 200))],
+        vec![piece(1, 1, &written(4, b"GRAY", 5))],
+        vec![piece(1, 1, &written(4, b"CMYK", 5))],
         vec![piece(1, 1, &cut)],
         vec![piece(1, 1, &unnamed)],
         vec![piece(1, 1, &[])],
@@ -698,14 +693,13 @@ fn a_jpeg_says_what_its_colors_mean() {
     for (count, space) in [(1, b"GRAY"), (4, b"CMYK")] {
         let colors = (1..=count).flat_map(|number| [number, 0x11, 0]).collect::<Vec<_>>();
         let header = segment(FRAME, &[&[8, 0, 21, 0, 33, count], &colors[..]].concat());
-        let new = |space| {
-            changed(|all| {
-                let frame = place(all, FRAME);
-                all[frame] = header;
-                all.insert(1, piece(1, 1, &profile(space, 200)));
-            })
-        };
-        assert!(has(&new(space).unwrap(), space));
+        let new = changed(|all| {
+            let frame = place(all, FRAME);
+            all[frame] = header;
+            all.insert(1, piece(1, 1, &written(2, space, 5)));
+        });
+        let colors = profile::bare(&written(2, space, 5), space).unwrap();
+        assert!(has(&new.unwrap(), &piece(1, 1, &colors)));
     }
 
     // Whether the numbers are those of colours, and of ink or of light.
@@ -751,7 +745,6 @@ fn a_png_has_only_what_belongs_there() {
         (b"gAMA", 4, true),
         (b"cHRM", 32, true),
         (b"sRGB", 1, true),
-        (b"iCCP", 4 << 20, true),
         (b"cICP", 4, true),
         (b"mDCV", 24, true),
         (b"cLLI", 8, true),
@@ -764,6 +757,8 @@ fn a_png_has_only_what_belongs_there() {
         (b"gAMA", 5, false),
         (b"cHRM", 33, false),
         (b"sRGB", 2, false),
+        // Nor is one behind a name that says what nobody can read.
+        (b"iCCP", 90, false),
         (b"iCCP", (4 << 20) + 1, false),
         (b"cICP", 5, false),
         (b"mDCV", 25, false),
@@ -809,9 +804,66 @@ fn a_png_has_only_what_belongs_there() {
     assert_eq!(bare(&endless).unwrap_err().kind(), ErrorKind::UnexpectedEof);
 }
 
+/// How a program packs a profile for a PNG file.
+fn zipped(profile: &[u8]) -> Vec<u8> {
+    let mut packed = ZlibEncoder::new(b"hidden\0\0".to_vec(), Compression::best());
+    packed.write_all(profile).unwrap();
+    chunk(b"iCCP", &packed.finish().unwrap())
+}
+
+#[test]
+fn a_png_says_what_its_colors_mean() {
+    // What programs read in the new file of a picture that has these chunks.
+    let says = |picture: &[u8], chunks: &[Vec<u8>]| {
+        let (begin, rest) = picture.split_at(33);
+        let new = bare(&[begin, &chunks.concat(), rest].concat()).unwrap();
+        assert!(!has(&new, b"hidden"));
+        assert!(parts(&new).iter().filter(|&kind| kind == "iCCP").count() <= 1);
+        let reader = png::Decoder::new(Cursor::new(new)).read_info().unwrap();
+        reader.info().icc_profile.as_ref().map(|profile| profile.to_vec())
+    };
+    let grey = include_bytes!("pictures/grey.png");
+    let clear = include_bytes!("pictures/clear.png");
+    for (picture, right, wrong) in [(&clear[..], b"RGB ", b"GRAY"), (&grey[..], b"GRAY", b"RGB ")] {
+        assert_eq!(says(picture, &[]), None);
+        let old = written(4, right, 5);
+        let new = profile::bare(&old, right);
+        assert!(new.is_some());
+        assert_eq!(says(picture, &[zipped(&old)]), new);
+        assert_eq!(says(picture, &[zipped(&[&old[..], b"hidden"].concat())]), new);
+        assert_eq!(says(picture, &[zipped(&written(4, wrong, 5))]), None);
+        // The first that is one counts.
+        let other = written(4, right, 7);
+        assert_eq!(says(picture, &[zipped(b"other"), zipped(&old), zipped(&other)]), new);
+        // It breaks off, has no name, or is packed in some other way.
+        let whole = zipped(&old);
+        let packed = &whole[8..whole.len() - 4];
+        for broken in [
+            &packed[..packed.len() / 2],
+            &packed[..6],
+            &packed[..7],
+            &packed[..8],
+            b"",
+            &packed[6..],
+            &[b"name\0\x01", &packed[8..]].concat(),
+            &[&[b'x'; 80][..], &packed[6..]].concat(),
+        ] {
+            assert_eq!(says(picture, &[chunk(b"iCCP", broken)]), None, "{broken:x?}");
+        }
+        let long = [&[b'x'; 79][..], &packed[6..]].concat();
+        assert_eq!(says(picture, &[chunk(b"iCCP", &long)]), new);
+    }
+    // Some hundred bytes can stand for a great many.
+    let long = [written(4, b"RGB ", 5), vec![0; 5 << 20]].concat();
+    assert!(zipped(&long).len() < 10_000);
+    assert!(says(clear, &[zipped(&long)]).is_some());
+    let long = written(4, b"RGB ", 2 << 20);
+    assert_eq!(says(clear, &[zipped(&long)]), None);
+}
+
 #[test]
 fn a_png_can_have_colors_of_its_own() {
-    let profile = chunk(b"iCCP", b"profile");
+    let profile = zipped(&written(4, b"RGB ", 5));
     let of = |colors, curve| chunk(b"cICP", &[colors, curve, 0, 1]);
     for (chunks, is_so) in [
         (vec![], false),
@@ -823,6 +875,8 @@ fn a_png_can_have_colors_of_its_own() {
         (vec![of(1, 1)], true),
         (vec![profile.clone(), of(12, 13)], false),
         (vec![of(12, 13), profile.clone()], false),
+        // One that says nothing.
+        (vec![chunk(b"iCCP", b"profile"), of(12, 13)], true),
         // Brighter than white, which no profile can say.
         (vec![of(9, 16)], true),
         (vec![of(9, 18), profile.clone()], true),
@@ -979,7 +1033,8 @@ fn frame(at: u8, parts: &[Vec<u8>]) -> Vec<u8> {
 #[test]
 fn a_webp_has_only_what_belongs_there() {
     let turned = riff(b"EXIF", &exif(6));
-    let (profile, opacity) = (riff(b"ICCP", b"profile"), riff(b"ALPH", b"opacity"));
+    let colors = profile::bare(&written(4, b"RGB ", 5), b"RGB ").unwrap();
+    let (profile, opacity) = (riff(b"ICCP", &colors), riff(b"ALPH", b"opacity"));
     let film = riff(b"ANIM", &[0; 6]);
     let note = riff(b"NOTE", b"hidden");
     let xmp = riff(b"XMP ", b"hidden!");
@@ -1013,6 +1068,9 @@ fn a_webp_has_only_what_belongs_there() {
             riff(b"EXIF", &[&exif(6)[..], &[0; 1 << 16]].concat()),
         ],
         vec![canvas(0x38), riff(b"ICCP", &vec![0; (4 << 20) + 1]), lossless()],
+        // A profile that says nothing, or something of other colours.
+        vec![canvas(0x30), riff(b"ICCP", b"profile"), lossless()],
+        vec![canvas(0x30), riff(b"ICCP", &written(4, b"GRAY", 5)), lossless()],
         vec![canvas(0x12), riff(b"ANIM", &[0; 7]), lossless()],
     ] {
         let (new, plain) = (bare(&webp(&more)).unwrap(), plain.clone());
@@ -1024,9 +1082,13 @@ fn a_webp_has_only_what_belongs_there() {
         bare(&webp(&[canvas(0x18), lossless(), long])).unwrap(),
         webp(&[canvas(0x18), lossless(), turned.clone()])
     );
-    let long = riff(b"ICCP", &vec![0; 4 << 20]);
-    let whole = webp(&[canvas(0x30), long, lossless()]);
-    assert_eq!(bare(&whole).unwrap(), whole);
+    // The first profile that is one, with nothing but the colours.
+    let old = riff(b"ICCP", &[&written(4, b"RGB ", 5)[..], b"hidden!"].concat());
+    let other = riff(b"ICCP", &written(4, b"RGB ", 7));
+    assert_eq!(
+        bare(&webp(&[canvas(0x30), riff(b"ICCP", b"other"), old, other, lossless()])).unwrap(),
+        webp(&[canvas(0x30), profile.clone(), lossless()])
+    );
     // The same in a frame.
     let film = |parts: &[Vec<u8>]| webp(&[canvas(0x02), film.clone(), frame(0, parts)]);
     assert_eq!(bare(&film(&[note.clone(), lossy(), note])).unwrap(), film(&[lossy()]));

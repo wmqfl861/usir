@@ -175,6 +175,8 @@ ctr = { version = "0.10.1", default-features = false }
 jpeg-decoder = { version = "0.3.2", default-features = false, features = ["platform_independent"] }
 jpeg-encoder = "0.7.1"
 png = "0.18.1"
+# What a PNG file says about its colours is packed; png uses the same.
+flate2 = { version = "1.1.11", default-features = false, features = ["rust_backend"] }
 gif = { version = "0.14.2", default-features = false, features = ["std"] }
 image-webp = "0.2.5"
 # The passwords of backup files and key files (backup.md): Argon2id.

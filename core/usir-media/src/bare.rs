@@ -9,14 +9,15 @@
 //! The pixels stay as they are in the file, bit by bit.
 
 use std::collections::BTreeMap;
-use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom};
+use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write};
+
+use flate2::Compression;
+use flate2::read::ZlibDecoder;
+use flate2::write::ZlibEncoder;
 
 use crate::orientation::Orientation;
 use crate::picture::{Kind, Picture, Size};
-
-/// How long a description of the colours is at most. Those of cameras and
-/// screens have some hundred bytes, those of printers a megabyte.
-const MAX_PROFILE_BYTES: u64 = 4 << 20;
+use crate::profile;
 
 /// How long the EXIF of a WebP file can be to be looked at. In a JPEG file it is
 /// no longer than this.
@@ -387,7 +388,9 @@ fn jpeg<F: Read + Seek>(walk: &mut Walk<F>) -> io::Result<Found> {
         head.extend_from_slice(b"\xff\xee\0\x0eAdobe\0\x64\0\0\0\0");
         head.push(how);
     }
-    let profile = profile.whole().and_then(|profile| checked(profile, frame.space()));
+    let profile = profile
+        .whole()
+        .and_then(|profile| profile::bare(&profile, frame.space()));
     for (number, pieces) in profile.iter().flat_map(|profile| {
         let count = profile.len().div_ceil(Pieces::LONGEST) as u8;
         profile
@@ -583,17 +586,6 @@ impl Pieces {
     }
 }
 
-/// `profile` without what comes behind it; `None` when it does not describe the
-/// colours of `space`.
-pub(crate) fn checked(mut profile: Vec<u8>, space: &[u8; 4]) -> Option<Vec<u8>> {
-    let length = u32::from_be_bytes(*profile.first_chunk()?);
-    if u64::from(length) > MAX_PROFILE_BYTES || profile.len() < length as usize {
-        return None;
-    }
-    profile.truncate(length as usize);
-    (profile.get(16..20)? == space && profile.get(36..40)? == b"acsp").then_some(profile)
-}
-
 /// A PNG file, from behind its first eight bytes. Nobody turns the picture in
 /// one, not the app either, whatever its EXIF says.
 fn png<F: Read + Seek>(walk: &mut Walk<F>) -> io::Result<Found> {
@@ -617,7 +609,7 @@ fn png<F: Read + Seek>(walk: &mut Walk<F>) -> io::Result<Found> {
         g,
         h,
         _,
-        _,
+        colors,
         _,
         _,
         lines,
@@ -625,6 +617,8 @@ fn png<F: Read + Seek>(walk: &mut Walk<F>) -> io::Result<Found> {
     else {
         return Err(unreadable("a PNG file that does not begin with its header"));
     };
+    // Grey ones, with and without what is clear.
+    let space = if matches!(colors, 0 | 4) { b"GRAY" } else { b"RGB " };
     walk.skip(4)?;
     walk.keep(begin);
     let screen = Size(u32::from_be_bytes([a, b, c, d]), u32::from_be_bytes([e, f, g, h]));
@@ -650,9 +644,14 @@ fn png<F: Read + Seek>(walk: &mut Walk<F>) -> io::Result<Found> {
             b"gAMA" => length == 4,
             b"cHRM" => length == 32,
             b"sRGB" => length == 1,
-            b"iCCP" => {
-                has_profile = true;
-                length <= MAX_PROFILE_BYTES
+            b"iCCP" if length <= profile::MAX_BYTES && !has_profile => {
+                let packed = walk.bytes(length)?;
+                walk.skip(4)?;
+                if let Some(profile) = unzipped(&packed).and_then(|profile| profile::bare(&profile, space)) {
+                    walk.write(&zipped(&profile)?);
+                    has_profile = true;
+                }
+                continue;
             }
             b"cICP" if length == 4 => {
                 let [colors, curve, ..] = walk.next::<4>()?;
@@ -709,6 +708,34 @@ fn png<F: Read + Seek>(walk: &mut Walk<F>) -> io::Result<Found> {
             _ => screen.pixels().saturating_mul(4),
         },
     })
+}
+
+/// The profile in a chunk of a PNG file, behind a name of up to 79 letters.
+fn unzipped(chunk: &[u8]) -> Option<Vec<u8>> {
+    let end = chunk.iter().take(80).position(|&letter| letter == 0)?;
+    if end == 0 {
+        return None;
+    }
+    let [0, 0, packed @ ..] = chunk.get(end..)? else {
+        return None;
+    };
+    let mut profile = Vec::new();
+    // Some bytes can become a great many.
+    let mut unpacked = ZlibDecoder::new(packed).take(profile::MAX_BYTES + 1);
+    unpacked.read_to_end(&mut profile).ok()?;
+    Some(profile)
+}
+
+/// The chunk of a PNG file for `profile`, as those have it that the app makes
+/// smaller: its name says nothing.
+fn zipped(profile: &[u8]) -> io::Result<Vec<u8>> {
+    let mut chunk = ZlibEncoder::new(b"iCCP_\0\0".to_vec(), Compression::default());
+    chunk.write_all(profile)?;
+    let chunk = chunk.finish()?;
+    let mut sum = flate2::Crc::new();
+    sum.update(&chunk);
+    let length = (chunk.len() - 4) as u32;
+    Ok([&length.to_be_bytes()[..], &chunk, &sum.sum().to_be_bytes()].concat())
 }
 
 /// A GIF file, from behind its first six bytes.
@@ -828,9 +855,15 @@ fn webp<F: Read + Seek>(walk: &mut Walk<F>) -> io::Result<Found> {
             }
             b"ALPH" => walk.skip(chunk.length)?,
             b"ANIM" if chunk.length == 6 => walk.skip(chunk.length)?,
-            b"ICCP" if chunk.length <= MAX_PROFILE_BYTES => {
-                has_profile = true;
-                walk.skip(chunk.length)?;
+            b"ICCP" if chunk.length <= profile::MAX_BYTES && !has_profile => {
+                let profile = walk.bytes(chunk.length)?;
+                walk.skip(chunk.padding)?;
+                if let Some(profile) = profile::bare(&profile, b"RGB ") {
+                    // Its length is even: it needs no byte to fill it up.
+                    walk.write(&[b"ICCP", &(profile.len() as u32).to_le_bytes()[..], &profile].concat());
+                    has_profile = true;
+                }
+                continue;
             }
             b"ANMF" => {
                 has_pixels = true;

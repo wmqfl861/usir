@@ -51,7 +51,7 @@
 | --- | --- | --- | --- | --- |
 | T1 | 从照片里读出拍摄的地点、时间和机型 | A、C | 不去找要删的，只把显示要用的抄过去：JPEG 只有解码用的几种段，PNG、WebP、GIF 只有认识的几种块，不认识的一律不要。压缩的、发原图的、当文件发的都这样做，没有不经过这一步的路。转发的也再过一遍，不管最早是谁用什么 App 发的 | `nothing_is_left_but_the_picture`、`a_jpeg_has_only_what_belongs_there`、`a_png_has_only_what_belongs_there`、`a_gif_has_only_what_belongs_there`、`a_webp_has_only_what_belongs_there`、`a_photo_goes_out_smaller`、`an_original_keeps_its_pixels_and_nothing_else`、`what_a_message_has_goes_on_with_another_one` |
 | T2 | 藏在别处的：结尾后面的录像和增亮图、嵌在里面的小图（可能是裁剪以前的样子）、段和段之间的字节、表里多出来的字节、写成别的样子的方向 | A、C | 图片结束的地方以后都不要；段之间的字节跳过；每个表都要正好那么长，多一个字节就算读不懂；方向读出来以后重新写一份，只有这一个数 | 同上，和 `a_jpeg_has_tables_and_nothing_in_them`、`a_jpeg_has_one_picture_that_programs_can_read`、`what_the_new_file_says_itself` |
-| T3 | 用颜色描述（ICC）带出文字，例如校准屏幕的人和时间 | A、C | 没有它颜色就不对，所以留着；只认像样的，截到它自己写的长度。剩下的见 R1 | `a_jpeg_says_what_its_colors_mean`、`a_picture_keeps_what_its_colors_mean` |
+| T3 | 用颜色描述（ICC）带出文字和编号，例如校准屏幕的人、时间，屏幕的型号和序列号 | A、C | 没有它颜色就不对，所以要有一份，但不照抄：重做一份，只要算颜色用的数，每一样都正好那么长；一定要有的两处文字不说明任何事。原图、压缩的和头像都一样，JPEG、PNG、WebP 也都一样。剩下的见 R1 | `a_profile_has_only_what_its_colors_mean`、`a_value_goes_no_further_than_it_says`、`a_jpeg_says_what_its_colors_mean`、`a_png_says_what_its_colors_mean`、`a_webp_has_only_what_belongs_there`、`a_picture_keeps_what_its_colors_mean` |
 | T4 | 透明的地方留着原来的颜色：看上去擦掉了，其实还在 | C | 压缩的，全透明的地方没有颜色。没有压缩的见 R9 | `what_is_clear_leaves_no_trace` |
 | T5 | 读不懂的图片和别的文件（视频、文档）带着位置出去，用户以为去掉了 | A、C | 核心库读不懂就不发，答 `USIR_CLIENT_INVALID_INPUT`；App 写明去不掉，用户同意才照原样发。剩下的见 R2 | `what_is_no_picture_is_refused`；`app/test/features/conversation/attachments_test.dart`（“says when nobody can take out where it was taken”、“that is no picture after all asks once more”） |
 | T6 | 做坏的图片，让解码的库越界、崩溃 | B | 要发的图片由核心库解开：五个库都是纯 Rust 写的，自己没有 `unsafe`，崩溃也只当成这张解不开。收到的，核心库用同样的办法解开两种：头像（T20），和没有带小图、要缩一张给会话用的图片；别的只看开头写的宽和高，再交给 Flutter。剩下的见 R3 | `what_cannot_be_unpacked_goes_as_it_is`、`a_broken_picture_is_not_unpacked`、`a_broken_file_gives_nothing_or_a_picture`、`a_broken_file_is_no_trap`、`a_small_version_is_of_what_can_be_seen` |
@@ -73,7 +73,7 @@
 
 ## 接受的剩余风险
 
-- R1 颜色描述里可以有几行文字，原图的最多 4 MB，压缩的最多 64 KB。手机拍的照片和截图里是手机厂家写的，每部一样；从电脑拷来的图片，里面可能有校准屏幕用的软件写的名字和日期。去掉它，P3 的照片颜色会变淡，所以留着。
+- R1 颜色描述里的数照原样留着。手机拍的照片和截图，每部手机一样；从电脑拷来的图片，校准过的屏幕每块的数都不一样，两张带着同样的数，看得出多半出自同一块屏幕。有一种换算表（`mAB `）自己不说到哪里为止，整段照抄。
 - R2 视频和别的文件里附带的信息去不掉，发之前写明。以后可以加上视频的。转发别人发来的、核心库读不了的图片也一样，App 只能看名字写明：名字写着 `.jpg`、里面是 HEIC 的，用户不知道。
 - R3 收到的图片由 Flutter 带的解码库解开，它们是 C 和 C++ 写的，没有单独的沙箱。跟着 Flutter 的版本更新。
 - R4 服务器看得到谁在什么时候传了、取了多大的一份，这一份属于哪个房间的哪条消息；加密的也一样。文件的大小没有补成一样。

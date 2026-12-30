@@ -13,8 +13,9 @@
 //!   has it on the server. The direct chats use the latter as
 //!   [`usir_types::Uploads`].
 //! - [`image`]: an image that the user sends. [`bare`] leaves out of it what
-//!   nobody needs to show it, [`orientation`] knows how it has to be turned,
-//!   and [`pixels`] makes it smaller.
+//!   nobody needs to show it, and [`profile`] out of what its colours mean,
+//!   [`orientation`] knows how it has to be turned, and [`pixels`] makes it
+//!   smaller.
 
 mod avatar;
 pub mod bare;
@@ -31,6 +32,7 @@ mod names;
 pub mod orientation;
 pub mod picture;
 pub mod pixels;
+pub mod profile;
 mod upload;
 
 pub use self::avatar::Avatar;

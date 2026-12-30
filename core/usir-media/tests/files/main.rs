@@ -16,4 +16,5 @@ mod intake;
 mod phone;
 mod pictures;
 mod pixels;
+mod profile;
 mod uploads;
