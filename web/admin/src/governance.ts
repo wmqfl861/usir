@@ -108,8 +108,8 @@ export interface Action {
 export interface ServerCondition {
   v: 1;
   /**
-   * disk_full, mail_failing, sms_failing, sms_spent, oidc_failing, disk_low, certificate_late,
-   * backup_late, copy_late; new values may come.
+   * disk_full, mail_failing, sms_failing, sms_spent, oidc_failing, push_failing, disk_low,
+   * certificate_late, backup_late, copy_late; new values may come.
    */
   needs: string[];
   /** Absent without a mail server. */
@@ -118,6 +118,8 @@ export interface ServerCondition {
   sms?: Sending & { used_today: number; daily_budget: number };
   /** One for each of Google and Apple that people can log in with; absent without either. */
   oidc?: SigningKeys[];
+  /** Absent while nobody has a phone that the push gateway wakes. */
+  push?: Push;
   disk?: { free_bytes: number; total_bytes: number };
   /** `days`: after how many without a new one the server says so; 0: never. `copy`: where they
    * are stored in the cloud too, the newest there. */
@@ -154,6 +156,33 @@ export interface SigningKeys {
   fetched_ts?: number;
   serve_until_ts?: number;
   failure?: Failure;
+  /** Whether this is among what needs the operator. */
+  failing: boolean;
+}
+
+/** How the reminders of new messages get to the phones: by way of the push gateway at `gateway`,
+ * which is on this server where it is `ours`. */
+export interface Push {
+  gateway: string;
+  ours: boolean;
+  phones: Reminders[];
+}
+
+export interface Reminders {
+  /** ios, android or unifiedpush; new values may come. */
+  kind: string;
+  /** How many here have such a phone. */
+  people: number;
+  /** When one last went out to any of them. */
+  worked_ts?: number;
+  /** Since when none has, while so many `waiting` that it is no accident. */
+  since_ts?: number;
+  waiting: number;
+  /** What the gateway says to a signal of this server, with `since_ts` only. */
+  answer?: {
+    said: "silent" | "not_gateway" | "broken" | "unknown_app" | "taken";
+    detail?: string;
+  };
   /** Whether this is among what needs the operator. */
   failing: boolean;
 }

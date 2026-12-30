@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """What stops a server some day unless somebody looks after it (R10-11).
 
-Five things that go well for months, and end badly if nobody is told when they do not:
+Six things that go well for months, and end badly if nobody is told when they do not:
 
 - the disk: the uploads and the database grow, and on a full one the database stops, and
   the server with it;
@@ -11,6 +11,9 @@ Five things that go well for months, and end badly if nobody is told when they d
 - the signing keys of Google and Apple, where people log in with an account there: this
   server fetches them once an hour, and a network that does not let it leaves those people
   out. ``auth`` notes that down as well;
+- the reminders on the phones: Apple may refuse the key of the push gateway, or a firewall
+  keep this server from reaching it, and nobody hears of new messages any more
+  (governance/pushes.py);
 - the backups: one that fails every night, or that was never set up, is missed on the day
   on which it is needed. ``bin/backup`` notes down when it made the last one (``BACKUP``)
   and, where they are stored in the cloud as well, from when the newest there is (``COPY``):
@@ -35,11 +38,11 @@ were told is kept in ``usir_governance_meta``, so that a restart does not repeat
 memory for the day on which the database cannot take it down: a full disk stops the database
 first, and no letter matters more than that one.
 
-The codes and the keys are watched on every server. The rest is about one that install.sh
-set up, which says so with the option ``watch_host``, the names that the ingress proxy has
-certificates for: only there is it known that the proxy is on this machine, that the
-container's own files and the uploads are on its disks, and that ``bin/backup`` makes the
-backups. A database on a disk of its own is not seen from here.
+The codes, the keys and the reminders are watched on every server. The rest is about one
+that install.sh set up, which says so with the option ``watch_host``, the names that the
+ingress proxy has certificates for: only there is it known that the proxy is on this machine,
+that the container's own files and the uploads are on its disks, and that ``bin/backup`` makes
+the backups. A database on a disk of its own is not seen from here.
 """
 
 from __future__ import annotations
@@ -69,6 +72,14 @@ from usir_synapse.common.deliveries import (
 from usir_synapse.common.router import Access, Call, Group
 from usir_synapse.governance.admin import OWNER
 from usir_synapse.governance.letters import LANGUAGES, day_of, parts_of, time_of
+from usir_synapse.governance.pushes import (
+    GATEWAY,
+    NOT_GATEWAY,
+    SILENT,
+    Answer,
+    Pushes,
+    Reminders,
+)
 
 if TYPE_CHECKING:
     from synapse.module_api import ModuleApi
@@ -120,6 +131,7 @@ MAIL_FAILING = "mail_failing"
 SMS_FAILING = "sms_failing"
 SMS_SPENT = "sms_spent"
 OIDC_FAILING = "oidc_failing"
+PUSH_FAILING = "push_failing"
 DISK_LOW = "disk_low"
 CERTIFICATE_LATE = "certificate_late"
 BACKUP_LATE = "backup_late"
@@ -131,6 +143,7 @@ NEEDS = (
     SMS_FAILING,
     SMS_SPENT,
     OIDC_FAILING,
+    PUSH_FAILING,
     DISK_LOW,
     CERTIFICATE_LATE,
     BACKUP_LATE,
@@ -149,9 +162,9 @@ def define_tunables(tunables: Tunables) -> None:
         EMAILS,
         True,
         doc=(
-            "磁盘快满了、短信验证码发不出去、取不到 Google 和 Apple 登录要用的公钥、几天没有做成"
-            "备份、证书没有续上时，给运营者的邮箱发一封信（安装时用 --operator-email 留的那个），"
-            "没有处理的每周再提醒一次"
+            "磁盘快满了、短信验证码发不出去、取不到 Google 和 Apple 登录要用的公钥、手机上的提醒"
+            "送不出去、几天没有做成备份、证书没有续上时，给运营者的邮箱发一封信（安装时用 "
+            "--operator-email 留的那个），没有处理的每周再提醒一次"
         ),
     )
     tunables.define(
@@ -334,6 +347,10 @@ class State:
     sms_day: SmsDay | None = None
     #: By provider; none where nobody logs in with an account elsewhere.
     oidc: Mapping[str, SigningKeys] = field(default_factory=dict)
+    #: By kind of phone; none where nobody has one that the push gateway wakes. ``ours``: the
+    #: gateway is on this machine.
+    reminders: Mapping[str, Reminders] = field(default_factory=dict)
+    ours: bool = False
 
     @property
     def needs(self) -> tuple[str, ...]:
@@ -345,6 +362,8 @@ class State:
             needs.add(SMS_FAILING)
         if self.without_keys:
             needs.add(OIDC_FAILING)
+        if self.asleep:
+            needs.add(PUSH_FAILING)
         if self.sms_day is not None and _within(DAY_MS, self.sms_day.spent_ts, self.now):
             needs.add(SMS_SPENT)
         return tuple(need for need in NEEDS if need in needs)
@@ -354,14 +373,28 @@ class State:
         """The providers whose keys the operator has to do something about."""
         return {name: keys for name, keys in self.oidc.items() if self._failing(keys.failure)}
 
+    @property
+    def asleep(self) -> dict[str, Reminders]:
+        """The kinds of phones that nothing wakes, where the operator has to do something."""
+        due = {kind: some.due_ts(ours=self.ours) for kind, some in self.reminders.items()}
+        return {
+            kind: self.reminders[kind]
+            for kind, due_ts in due.items()
+            if due_ts is not None and due_ts <= self.now
+        }
+
     def began(self, need: str) -> int:
-        """Since when it has been so, of codes by SMS and of the keys: of those of the last
-        provider, if there are more. 0 of anything else, which nobody knows."""
-        failures = {
-            SMS_FAILING: [self.sms.failure] if self.sms is not None else [],
-            OIDC_FAILING: [keys.failure for keys in self.without_keys.values()],
-        }.get(need, [])
-        return max((failure.since_ts for failure in failures if failure is not None), default=0)
+        """Since when it has been so, of codes by SMS, of the keys and of the reminders, which
+        have to be missing for a while: of the last provider or kind of phone, if there are
+        more. 0 of anything else, which nobody knows."""
+        sms = [self.sms.failure] if self.sms is not None else []
+        keys = [keys.failure for keys in self.without_keys.values()]
+        times = {
+            SMS_FAILING: [failure.since_ts for failure in sms if failure is not None],
+            OIDC_FAILING: [failure.since_ts for failure in keys if failure is not None],
+            PUSH_FAILING: [some.due_ts(ours=self.ours) or 0 for some in self.asleep.values()],
+        }
+        return max(times.get(need, []), default=0)
 
     def _failing(self, failure: Failure | None) -> bool:
         return (
@@ -386,14 +419,22 @@ class State:
         if self.oidc:
             failing = self.without_keys
             body["oidc"] = [
-                {"provider": name, **_keys_json(keys), "failing": name in failing}
+                {"provider": name, **_known(keys), "failing": name in failing}
                 for name, keys in self.oidc.items()
             ]
+        if self.reminders:
+            asleep = self.asleep
+            phones = [
+                {"kind": kind, **_known(reminders), "failing": kind in asleep}
+                for kind, reminders in self.reminders.items()
+            ]
+            body["push"] = {"gateway": GATEWAY, "ours": self.ours, "phones": phones}
         return body
 
 
-def _keys_json(keys: SigningKeys) -> dict[str, Any]:
-    return {name: value for name, value in asdict(keys).items() if value is not None}
+def _known(part: SigningKeys | Reminders) -> dict[str, Any]:
+    """Without what is None."""
+    return asdict(part, dict_factory=lambda pairs: {k: v for k, v in pairs if v is not None})
 
 
 def _sending_json(sending: Sending) -> dict[str, Any]:
@@ -417,6 +458,7 @@ WHAT_TO_DO = {
     SMS_FAILING: "sms_failing_help",
     SMS_SPENT: "sms_spent_help",
     OIDC_FAILING: "oidc_help",
+    PUSH_FAILING: "push_help",
     DISK_LOW: "disk_help",
     CERTIFICATE_LATE: "certificate_help",
     BACKUP_LATE: "backup_help",
@@ -471,6 +513,11 @@ def letter(server_name: str, state: State) -> tuple[str, str]:
             for name, keys in state.without_keys.items()
             if keys.failure is not None
         )
+        values["push_gateway"] = GATEWAY
+        values["push_lines"] = "\n\n".join(
+            _about_phones(parts, kind, reminders) for kind, reminders in state.asleep.items()
+        )
+        values["push_advice"] = parts[_advice(state)].substitute(values)
         written = [parts[name].substitute(values) for name in (*names, "closing")]
         texts.append("\n\n".join(written))
     return " / ".join(subjects), "\n\n\n".join(texts) + "\n"
@@ -489,6 +536,24 @@ def _about_keys(
     if keys.serve_until_ts is None:
         return parts["oidc_none"].substitute(values)
     return parts["oidc_until"].substitute(values, until=time_of(keys.serve_until_ts))
+
+
+def _about_phones(parts: Mapping[str, string.Template], kind: str, reminders: Reminders) -> str:
+    answer = reminders.answer or Answer(SILENT)
+    return parts["push_line"].substitute(
+        phones=parts[f"push_phones_{kind}"].substitute(),
+        since=time_of(reminders.since_ts or 0),
+        people=reminders.waiting,
+        why=parts[f"push_{answer.said}"].substitute(detail=answer.detail),
+    )
+
+
+def _advice(state: State) -> str:
+    """The part that says what to do about reminders that do not go out."""
+    if state.ours:
+        return "push_ours"
+    said = {reminders.answer.said for reminders in state.asleep.values() if reminders.answer}
+    return "push_cut_off" if said & {SILENT, NOT_GATEWAY} else "push_behind"
 
 
 def size(count: int) -> str:
@@ -533,9 +598,13 @@ class Condition:
         deliveries: Deliveries,
         clock_ms: Callable[[], int],
         copies: bool = False,
+        pushes: Pushes | None = None,
+        *,
+        ours: bool = False,
     ) -> None:
         """``see``: None where nobody said that there is a machine to watch (``watch_host``).
-        ``copies``: whether bin/backup is to store the backups in the cloud too."""
+        ``copies``: whether bin/backup is to store the backups in the cloud too. ``ours``:
+        whether the push gateway is on this machine."""
         self._server_name = server_name
         self._write = write
         self._tunables = tunables
@@ -544,6 +613,8 @@ class Condition:
         self._deliveries = deliveries
         self._clock_ms = clock_ms
         self.copies = copies
+        self.pushes = pushes
+        self.ours = ours
         #: What the last look found in the database, or put there.
         self._made = Made()
         self._noted: Noted | None = None
@@ -580,12 +651,14 @@ class Condition:
             ways.sms.now if ways.sms is not None else None,
             ways.sms_day() if ways.sms_day is not None else None,
             ways.oidc() if ways.oidc is not None else {},
+            await self.pushes.look() if self.pushes is not None else {},
+            self.ours,
         )
 
     async def run(self) -> None:
         """Every hour (``TICK_MS``): write if something needs the operator that they were not
-        told of in the last week. Codes that went out again since then and now do not, and
-        keys that this server got again: another day is enough."""
+        told of in the last week. Codes and reminders that went out again since then and now
+        do not, and keys that this server got again: another day is enough."""
         now = self._clock_ms()
         noted = await self._recall(now)
         state = await self._look(now, self._made, noted)

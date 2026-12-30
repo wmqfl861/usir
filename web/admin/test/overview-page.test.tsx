@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // The first page against a stand-in admin API and directory: the counts of the lists' first
 // pages, the registration settings, the links to the other pages, who is logged in and the
-// end of every login, how the codes, the disk, the backups and the certificates are, and what
-// a failure leaves.
+// end of every login, how the codes, the reminders, the disk, the backups and the certificates
+// are, and what a failure leaves.
 import { render } from "preact";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AdminApi } from "../src/api.ts";
 import type { Tunable } from "../src/config.ts";
 import { DirectoryApi } from "../src/directory.ts";
-import type { ServerCondition } from "../src/governance.ts";
+import type { Push, ServerCondition } from "../src/governance.ts";
 import { OverviewPage } from "../src/overview-page.tsx";
 import {
   COMMON_TEXT as C,
@@ -20,6 +20,7 @@ import {
   NOTICES,
   OVERVIEW_TEXT as O,
   OIDC_TEXT,
+  PUSH_TEXT,
   TUNABLE_LABELS,
 } from "../src/strings.ts";
 import { dom } from "./dom.ts";
@@ -753,6 +754,142 @@ describe("the keys of Google and Apple", () => {
 
   it("is not there where nobody logs in with one of the two", async () => {
     await shown({ needs: [], mail: { refused: 0 } });
+    await vi.waitFor(() => expect(root.querySelector("section.codes")).not.toBeNull());
+    expect(section()).toBeNull();
+  });
+});
+
+describe("the reminders on the phones", () => {
+  const T = PUSH_TEXT;
+  const day = Date.UTC(2026, 11, 30, 2);
+  const HOUR = 60 * 60 * 1000;
+  const GATEWAY = "push.example.org";
+  const IPHONES = { kind: "ios", people: 1, waiting: 0, failing: false };
+  const ANDROID = { kind: "android", people: 212, waiting: 0, failing: false };
+  const texts = (found?: Element | null) =>
+    [...(found?.querySelectorAll("li") ?? [])].map((li) => li.textContent);
+  const section = () => root.querySelector("section.reminders");
+  const needs = () => [...root.querySelectorAll("[data-need]")];
+  const commands = (found?: Element) =>
+    [...(found?.querySelectorAll("pre") ?? [])].map((pre) => pre.textContent);
+
+  async function shown(push?: Push): Promise<void> {
+    const server = new FakeServer();
+    answerAll(server, { email: true });
+    const failing = push?.phones.some((phones) => phones.failing);
+    server.answer("GET", CONDITION, 200, {
+      v: 1,
+      needs: failing ? ["push_failing"] : [],
+      mail: { refused: 0 },
+      ...(push && { push }),
+    });
+    show(server);
+    await page.shows(O.methodsOn("邮箱"));
+  }
+
+  it("says when something last woke each kind of phone", async () => {
+    await shown({
+      gateway: GATEWAY,
+      ours: false,
+      phones: [
+        { ...IPHONES, worked_ts: day },
+        ANDROID,
+        { ...ANDROID, kind: "new_one", people: 2, worked_ts: day - HOUR },
+      ],
+    });
+    await vi.waitFor(() =>
+      expect(texts(section())).toEqual([
+        `iPhone（1 个人）：最近一次送出去是 ${formatTime(day)}。`,
+        "用 Google 推送的安卓手机（212 个人）：还没有送过。",
+        `new_one（2 个人）：最近一次送出去是 ${formatTime(day - HOUR)}。`,
+      ]),
+    );
+    expect(section()?.querySelector(".hint")?.textContent).toBe(T.hint(GATEWAY, false));
+    expect(needs()).toEqual([]);
+  });
+
+  it("only mentions further down what may be over soon", async () => {
+    await shown({
+      gateway: GATEWAY,
+      ours: false,
+      phones: [{ ...ANDROID, worked_ts: day - HOUR, since_ts: day, waiting: 7 }],
+    });
+    await vi.waitFor(() =>
+      expect(texts(section())).toEqual([
+        "用 Google 推送的安卓手机（212 个人）：" +
+          `从 ${formatTime(day)} 起一条也没有送出去，有 7 个人在等。`,
+      ]),
+    );
+    expect(needs()).toEqual([]);
+  });
+
+  it("puts first which phones nothing wakes, and what to wait for", async () => {
+    const since_ts = day - 30 * HOUR;
+    await shown({
+      gateway: GATEWAY,
+      ours: false,
+      phones: [
+        { ...IPHONES, worked_ts: day },
+        {
+          ...ANDROID,
+          since_ts,
+          waiting: 90,
+          failing: true,
+          answer: { said: "silent", detail: "TimeoutError" },
+        },
+      ],
+    });
+    await vi.waitFor(() => expect(needs()).toHaveLength(1));
+    const [need] = needs();
+    expect(root.firstElementChild?.contains(need ?? null)).toBe(true);
+    expect(need?.textContent).toContain(`${T.failing} ${T.failingWhy(GATEWAY)}`);
+    expect(texts(need)).toEqual([
+      "用 Google 推送的安卓手机（212 个人）：" +
+        `从 ${formatTime(since_ts)} 起一条也没有送出去，有 90 个人在等。` +
+        "这台服务器连不上推送网关（TimeoutError）。",
+    ]);
+    expect(need?.textContent).toContain(`${T.cutOff(GATEWAY)}${T.again}${T.tell}`);
+    expect(commands(need)).toEqual([]);
+    expect(texts(section())).toHaveLength(2);
+  });
+
+  it.each([
+    [
+      { said: "not_gateway", detail: "HTTP 403" },
+      "那里回答的不是推送网关（HTTP 403）。",
+      T.cutOff(GATEWAY),
+    ],
+    [{ said: "broken", detail: "HTTP 502" }, "推送网关自己出了故障（HTTP 502）。", T.behind],
+    [{ said: "unknown_app" }, "推送网关不认得这个 App。", T.behind],
+    [{ said: "taken" }, "推送网关连得上，是它没有把提醒交出去。", T.behind],
+  ] as const)("says what the gateway answers: %o", async (answer, says, advice) => {
+    await shown({
+      gateway: GATEWAY,
+      ours: false,
+      phones: [{ ...IPHONES, since_ts: day, waiting: 1, failing: true, answer }],
+    });
+    await vi.waitFor(() => expect(needs()).toHaveLength(1));
+    const [need] = needs();
+    expect(texts(need)[0]?.endsWith(`有 1 个人在等。${says}`)).toBe(true);
+    expect(need?.textContent).toContain(`${advice}${T.again}${T.tell}`);
+  });
+
+  it("has the commands where the gateway is on the server itself", async () => {
+    await shown({
+      gateway: GATEWAY,
+      ours: true,
+      phones: [{ ...IPHONES, since_ts: day, waiting: 1, failing: true, answer: { said: "taken" } }],
+    });
+    await vi.waitFor(() => expect(needs()).toHaveLength(1));
+    const [need] = needs();
+    expect(need?.textContent).toContain(T.ours);
+    expect(need?.textContent).toContain(T.tell);
+    expect(commands(need)).toEqual([T.command, T.logCommand]);
+    expect(section()?.querySelector(".hint")?.textContent).toContain("满一小时");
+  });
+
+  it("is not there where no phone has asked to be woken", async () => {
+    await shown();
     await vi.waitFor(() => expect(root.querySelector("section.codes")).not.toBeNull());
     expect(section()).toBeNull();
   });

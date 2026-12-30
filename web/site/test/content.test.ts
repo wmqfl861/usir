@@ -528,9 +528,13 @@ describe("the self-hosting guide", () => {
       const guide = decode((pages[LANGUAGES.indexOf(language)] as Document).body.text);
       const { ACCOUNT_TEXT, COMMON_TEXT, EVIDENCE_LABELS, LOGINS_TEXT, PAGE_TITLES } = texts;
       const { DELETION_TEXT, REASON_LABELS, REPORT_TEXT, SUBJECT_TEXT } = texts;
+      const { OIDC_TEXT, PUSH_TEXT } = texts;
       const { retention, storage, settings, ...named } = PAGE_TITLES;
       for (const page of Object.values(named)) {
         expect(guide).toContain(onPage(page));
+      }
+      for (const { title } of [OIDC_TEXT, PUSH_TEXT]) {
+        expect(guide).toContain(title);
       }
       const elsewhere = COMMON_TEXT.said("other.example", EVIDENCE_LABELS.verified);
       const withoutColon = (label: string) => label.replace(/(：|: )$/, "");
