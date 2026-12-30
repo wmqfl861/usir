@@ -279,6 +279,40 @@ pub async fn two_gaps_can_be_taken_as_one(harness: &dyn MatrixHarness) {
     }
 }
 
+/// Not every gap goes back to where the room begins: between two syncs only
+/// that is missing which came in between.
+pub async fn gaps_say_whether_they_go_to_the_beginning(harness: &dyn MatrixHarness) {
+    let alice = harness.new_account().await;
+    let bob = harness.new_account().await;
+    let room = plain_room(&alice, Vec::new()).await;
+    invite_and_join(harness, &alice, &bob, &room).await;
+    let first = topics(&alice, &room, 1).await;
+    sees(harness, &bob, &first[0]).await;
+    let set = topics(&alice, &room, 13).await;
+    let items = first_items_up_to(harness, &bob, &room, (&alice, &set[12])).await;
+    let between = gap_in(&items, &room).expect("events are missing");
+    let phone = harness.new_device(&bob).await;
+    let items = first_items_of(harness, &phone, &room).await;
+    let before = gap_in(&items, &room).expect("events are missing");
+
+    let goes_back = |gap: &TimelineGap| phone.matrix.goes_to_the_beginning(gap);
+    let both = |earlier, later| phone.matrix.join_gaps(earlier, later).expect("they are gaps");
+    let whole = TimelineGap::whole_timeline();
+    for gap in [&whole, &before, &both(&whole, &between), &both(&before, &between)] {
+        assert!(goes_back(gap), "{gap}");
+        let page = phone.matrix.fill_gap(&room, gap, 1).await.expect("the gap is filled");
+        assert!(goes_back(&page.left.expect("there is more")), "{gap}");
+    }
+    assert!(!goes_back(&between), "{between}");
+    let page = phone
+        .matrix
+        .fill_gap(&room, &between, 1)
+        .await
+        .expect("the gap is filled");
+    assert!(!goes_back(&page.left.expect("there is more")), "{between}");
+    assert!(!goes_back(&TimelineGap::new("gap")));
+}
+
 /// A gap that the server does not take any more has an error of its own,
 /// unlike a room this device does not know and a text that is no gap.
 pub async fn refused_gaps_have_their_own_code(harness: &dyn MatrixHarness) {

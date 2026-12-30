@@ -4027,13 +4027,18 @@ impl MatrixGateway for FakeMatrixClient {
             },
             false => Gap::from_text(earlier)?,
         };
+        let late = [earlier.late, later.late].concat();
         let both = Gap {
             refused: earlier.refused.min(later.refused),
             first: earlier.first,
             end: later.end,
-            late: [earlier.late, later.late].concat(),
+            late: Vec::from_iter(BTreeSet::from_iter(late)),
         };
         Some(both.to_text())
+    }
+
+    fn goes_to_the_beginning(&self, gap: &TimelineGap) -> bool {
+        *gap == TimelineGap::whole_timeline() || Gap::from_text(gap).is_some_and(|gap| gap.first == 0)
     }
 
     async fn room_state(&self, room: &RoomId) -> Result<Vec<RoomEvent>> {

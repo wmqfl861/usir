@@ -1539,6 +1539,16 @@ pub trait MatrixGateway: Send + Sync {
         None
     }
 
+    /// Whether at `gap` everything is missing that the room had up to there,
+    /// as after the first sync that brings it to a device. Its pages have
+    /// whatever stands there in the room, so that whoever has some of that
+    /// already can tell where the rest belongs. At any other gap only what
+    /// reached the server between two syncs is missing, whatever its place in
+    /// the room: the pages leave out what is there besides.
+    fn goes_to_the_beginning(&self, gap: &TimelineGap) -> bool {
+        *gap == TimelineGap::whole_timeline()
+    }
+
     /// The creation of `room`, as the ID of the room proves it: which
     /// account created it, with which content. No server can tell another
     /// story about an existing room, but a server can make up a room that

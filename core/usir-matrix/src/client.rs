@@ -2027,6 +2027,10 @@ impl MatrixGateway for MatrixClient {
         Some(earlier.up_to(later).to_text())
     }
 
+    fn goes_to_the_beginning(&self, gap: &TimelineGap) -> bool {
+        *gap == TimelineGap::whole_timeline() || Gap::from_text(gap).is_some_and(|gap| gap.to.is_none())
+    }
+
     async fn members(&self, room: &RoomId) -> Result<Vec<Member>> {
         let room = self.room(room)?;
         if room.state() == RoomState::Joined {
