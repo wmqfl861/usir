@@ -151,7 +151,7 @@ class MeLocalizationsZh extends MeLocalizations {
   String get meOwnDataAccount => '你这个账号';
 
   @override
-  String get meOwnDataAccountText => '昵称和头像，怎样登录，登录着的手机，服务器上的设置';
+  String get meOwnDataAccountText => '名字和头像，怎样登录，登录着的设备，服务器上的设置';
 
   @override
   String get meOwnDataPeople => '你的私聊和社群';
@@ -183,6 +183,14 @@ class MeLocalizationsZh extends MeLocalizations {
   @override
   String meOwnDataName(String date) {
     return 'U社资料 $date.json';
+  }
+
+  @override
+  String get meOwnDataComing => '正在取你的资料';
+
+  @override
+  String meOwnDataSoFar(String size) {
+    return '取到了 $size';
   }
 
   @override

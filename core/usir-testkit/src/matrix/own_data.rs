@@ -16,14 +16,15 @@ impl FakeMatrix {
     }
 
     /// The messages of `user` that the server can read, as C3 has them: room
-    /// by room, the newest first.
+    /// by room, the newest first. Deleting one says nothing.
     pub(crate) fn said_by(&self, user: &UserId) -> Vec<Value> {
         let server = self.lock();
         let mut said = Vec::new();
         for (id, room) in &server.rooms {
             let own = room.timeline.iter().rev().filter(|event| {
                 let is_readable = event.state_key.is_none() && event.megolm.is_none();
-                is_readable && event.sender == *user && event.deleted_by.is_empty()
+                let is_said = event.event_type != REDACTION && event.deleted_by.is_empty();
+                is_readable && is_said && event.sender == *user
             });
             said.extend(own.map(|event| {
                 json!({

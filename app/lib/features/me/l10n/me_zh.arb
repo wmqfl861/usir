@@ -188,7 +188,7 @@
   "@meOwnDataAccount": {
     "description": "First thing in the list"
   },
-  "meOwnDataAccountText": "昵称和头像，怎样登录，登录着的手机，服务器上的设置",
+  "meOwnDataAccountText": "名字和头像，怎样登录，登录着的设备，服务器上的设置",
   "@meOwnDataAccountText": {
     "description": "Below that"
   },
@@ -233,6 +233,19 @@
     "description": "Name of the file. date is a day such as 2026-12-31",
     "placeholders": {
       "date": {
+        "type": "String"
+      }
+    }
+  },
+  "meOwnDataComing": "正在取你的资料",
+  "@meOwnDataComing": {
+    "description": "What is going on, while there is much of it"
+  },
+  "meOwnDataSoFar": "取到了 {size}",
+  "@meOwnDataSoFar": {
+    "description": "Below that, how much has come. size is such as 3.4 MB. Nobody knows how much there will be.",
+    "placeholders": {
+      "size": {
         "type": "String"
       }
     }

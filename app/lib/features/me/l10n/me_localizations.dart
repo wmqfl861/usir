@@ -363,7 +363,7 @@ abstract class MeLocalizations {
   /// Below that
   ///
   /// In zh, this message translates to:
-  /// **'昵称和头像，怎样登录，登录着的手机，服务器上的设置'**
+  /// **'名字和头像，怎样登录，登录着的设备，服务器上的设置'**
   String get meOwnDataAccountText;
 
   /// Second thing in the list
@@ -425,6 +425,18 @@ abstract class MeLocalizations {
   /// In zh, this message translates to:
   /// **'U社资料 {date}.json'**
   String meOwnDataName(String date);
+
+  /// What is going on, while there is much of it
+  ///
+  /// In zh, this message translates to:
+  /// **'正在取你的资料'**
+  String get meOwnDataComing;
+
+  /// Below that, how much has come. size is such as 3.4 MB. Nobody knows how much there will be.
+  ///
+  /// In zh, this message translates to:
+  /// **'取到了 {size}'**
+  String meOwnDataSoFar(String size);
 
   /// The user has saved the file
   ///

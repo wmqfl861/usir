@@ -499,12 +499,28 @@ class MockAuthApi with MockOpaque implements AuthApi {
   /// Whether the server is too old to say what it has about an account.
   bool givesNoOwnData = false;
 
+  /// Whether [exportOwnData] waits for the test, which then ends the tasks in
+  /// [ownDataExports].
+  bool holdOwnData = false;
+
+  /// The tasks of [exportOwnData] so far, the latest last.
+  final List<MockTaskHandle> ownDataExports = [];
+
   @override
-  Future<bool> exportOwnData({required String path}) async {
-    phone
-      ..requireSession()
-      ..throwServerError();
-    return !givesNoOwnData;
+  Future<TaskHandle> exportOwnData({required String path}) async {
+    final task = MockTaskHandle();
+    ownDataExports.add(task);
+    if (holdOwnData) return task;
+    try {
+      phone
+        ..requireSession()
+        ..throwServerError();
+      if (givesNoOwnData) throw MockErrors.unsupported;
+      task.finish();
+    } on UsirError catch (error) {
+      task.finish(error);
+    }
+    return task;
   }
 
   /// The second verifications the app was asked for so far, the latest

@@ -173,7 +173,7 @@ class MeLocalizationsEn extends MeLocalizations {
 
   @override
   String get meOwnDataAccountText =>
-      'Name and picture, how you log in, the phones that are logged in, and the settings on the server';
+      'Name and picture, how you log in, the devices that are logged in, and the settings on the server';
 
   @override
   String get meOwnDataPeople => 'Your chats and communities';
@@ -209,6 +209,14 @@ class MeLocalizationsEn extends MeLocalizations {
   @override
   String meOwnDataName(String date) {
     return 'U社 data $date.json';
+  }
+
+  @override
+  String get meOwnDataComing => 'Getting your data';
+
+  @override
+  String meOwnDataSoFar(String size) {
+    return '$size so far';
   }
 
   @override

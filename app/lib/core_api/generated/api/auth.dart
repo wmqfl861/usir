@@ -103,14 +103,18 @@ abstract class AuthApi implements RustOpaqueInterface {
   /// version knows of. The app says first what is in it, and that the file
   /// is not encrypted. Also for a suspended account.
   ///
-  /// Takes a second or two, and minutes for an account with tens of
-  /// thousands of messages that the server can read.
+  /// Returns at once with the task. That takes a second or two, and minutes
+  /// for an account with tens of thousands of messages that the server can
+  /// read; only then it has a progress, in bytes of the file, in the stage
+  /// `pages`. Nobody knows how many there will be. It breaks off when the
+  /// phone falls asleep, and an account can begin only a few times an hour,
+  /// so the app keeps the user on the page.
   ///
-  /// `false`: the server is too old for this, and there is no file. The app
-  /// then says that the user can ask the operator. After an error there is
-  /// none either. Fails with `M_LIMIT_EXCEEDED` (`RateLimited`) after
-  /// several within an hour.
-  Future<bool> exportOwnData({required String path});
+  /// There is no file when it is cancelled or fails. It ends with
+  /// `USIR_CLIENT_UNSUPPORTED` when the server is too old for this: the app
+  /// says that the user can ask its operator. With `M_LIMIT_EXCEEDED`
+  /// (`RateLimited`) after several within an hour.
+  Future<TaskHandle> exportOwnData({required String path});
 
   /// Logs in again to the key identity of this phone with the key that is
   /// still here, so that nobody has to look for their 12 words, or loses

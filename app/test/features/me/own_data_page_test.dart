@@ -1,14 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import 'dart:async';
-
 import 'package:clock/clock.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:usir_app/core_api/demo/demo_core.dart';
 import 'package:usir_app/core_api/generated/api/app.dart';
 import 'package:usir_app/core_api/generated/api/error.dart';
-import 'package:usir_app/core_api/mock/mock_auth.dart';
+import 'package:usir_app/core_api/generated/api/task.dart';
 import 'package:usir_app/core_api/mock/mock_security.dart';
+import 'package:usir_app/features/common/common.dart';
 import 'package:usir_app/features/me/own_data_page.dart';
 import 'package:usir_app/features/me/privacy_page.dart';
 
@@ -16,14 +15,6 @@ import '../../support/fake_system.dart';
 import '../../support/page_goldens.dart';
 import '../../support/taps.dart';
 import 'pages.dart';
-
-/// A server that does not answer until it is told to.
-class _SlowServer extends MockAuthApi {
-  final answer = Completer<bool>();
-
-  @override
-  Future<bool> exportOwnData({required String path}) => answer.future;
-}
 
 void main() {
   setUpGoldens();
@@ -85,18 +76,62 @@ void main() {
     expect(find.text('操作太频繁了，请 25 分钟后再试。'), findsOneWidget);
   });
 
-  testWidgets('asks nobody who has left where to put it', (tester) async {
-    final phone = demoPhone();
-    final server = _SlowServer();
-    await showOn(tester, phone, const PrivacyPage(), auth: server);
+  testWidgets('says how much has come when it takes a while', (tester) async {
+    final core = await showOn(tester, demoPhone(), const OwnDataPage());
+    core.authApi.holdOwnData = true;
     final system = systemOf(tester);
-    await tapOn(tester, key('privacy.ownData'));
-    await go(tester);
-    await goBack(tester);
-    server.answer.complete(true);
+    await tester.ensureVisible(key('ownData.go'));
+    await tester.tap(key('ownData.go'));
+    // Mostly it is there in a moment, so the page waits before it changes.
+    await tester.pump(const Duration(milliseconds: 900));
+    expect(find.text('这个文件不加密'), findsOneWidget);
+    expect(system.screenStaysOn, isFalse);
     await settle(tester);
-    expect(system.keptTexts, isEmpty);
+    expect(find.textContaining('不要离开这一页'), findsOneWidget);
+    expect(find.text('正在取你的资料'), findsOneWidget);
+    // The phone must not fall asleep, which would break it off.
+    expect(system.screenStaysOn, isTrue);
+    final task = core.authApi.ownDataExports.single;
+    task.report(
+      TaskProgress(done: BigInt.from(3565158), stage: 'pages', total: null),
+    );
+    await settle(tester);
+    expect(find.text('取到了 3.4 MB'), findsOneWidget);
+
+    task.finish();
+    await settle(tester);
+    expect(find.textContaining('不要离开这一页'), findsNothing);
+    expect(find.textContaining('存好了'), findsOneWidget);
+    expect(system.screenStaysOn, isFalse);
+  });
+
+  testWidgets('stops when the user says so', (tester) async {
+    final core = await showOn(tester, demoPhone(), const OwnDataPage());
+    core.authApi.holdOwnData = true;
+    await go(tester);
+    // Nobody leaves it by accident.
+    await tester.binding.handlePopRoute();
+    await settle(tester);
+    await tapOn(tester, key('transfer.stop'));
+    expect(core.authApi.ownDataExports.single.cancelRequested, isTrue);
+    expect(key('ownData.go'), findsOneWidget);
+    expect(find.byType(ErrorNotice), findsNothing);
+    expect(systemOf(tester).keptTexts, isEmpty);
+  });
+
+  testWidgets('stops when the user leaves at once', (tester) async {
+    final core = await showOn(tester, demoPhone(), const PrivacyPage());
+    core.authApi.holdOwnData = true;
+    await tapOn(tester, key('privacy.ownData'));
+    await tester.ensureVisible(key('ownData.go'));
+    await tester.tap(key('ownData.go'));
+    await tester.pump();
+    await tester.binding.handlePopRoute();
+    await settle(tester);
+    expect(core.authApi.ownDataExports.single.cancelRequested, isTrue);
     expect(find.byType(PrivacyPage), findsOneWidget);
+    // Nobody is asked where to put it.
+    expect(systemOf(tester).keptTexts, isEmpty);
   });
 
   testWidgets('needs a login', (tester) async {

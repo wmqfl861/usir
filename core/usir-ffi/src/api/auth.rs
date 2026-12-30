@@ -154,7 +154,7 @@ use zeroize::Zeroizing;
 use crate::api::security::NewKey;
 use crate::api::task::TaskHandle;
 use crate::core::Core;
-use crate::session::report_human_check;
+use crate::session::{self, report_human_check};
 
 /// A way of signing up and logging in. An account has the one it signed up
 /// with.
@@ -744,15 +744,19 @@ impl AuthApi {
     /// version knows of. The app says first what is in it, and that the file
     /// is not encrypted. Also for a suspended account.
     ///
-    /// Takes a second or two, and minutes for an account with tens of
-    /// thousands of messages that the server can read.
+    /// Returns at once with the task. That takes a second or two, and minutes
+    /// for an account with tens of thousands of messages that the server can
+    /// read; only then it has a progress, in bytes of the file, in the stage
+    /// `pages`. Nobody knows how many there will be. It breaks off when the
+    /// phone falls asleep, and an account can begin only a few times an hour,
+    /// so the app keeps the user on the page.
     ///
-    /// `false`: the server is too old for this, and there is no file. The app
-    /// then says that the user can ask the operator. After an error there is
-    /// none either. Fails with `M_LIMIT_EXCEEDED` (`RateLimited`) after
-    /// several within an hour.
-    pub async fn export_own_data(&self, path: String) -> Result<bool, UsirError> {
-        self.core.online.write_own_data(path.into()).await
+    /// There is no file when it is cancelled or fails. It ends with
+    /// `USIR_CLIENT_UNSUPPORTED` when the server is too old for this: the app
+    /// says that the user can ask its operator. With `M_LIMIT_EXCEEDED`
+    /// (`RateLimited`) after several within an hour.
+    pub async fn export_own_data(&self, path: String) -> Result<TaskHandle, UsirError> {
+        Ok(session::export_own_data(&self.core, path.into()))
     }
 
     /// The account's login passphrase, as the server has it now.

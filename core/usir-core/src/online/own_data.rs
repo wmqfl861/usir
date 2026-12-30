@@ -5,6 +5,7 @@
 
 use std::collections::HashSet;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 
 use serde_json::{Map, Value};
@@ -13,51 +14,81 @@ use usir_types::server_api::OwnDataPage;
 use usir_types::{Clock, ErrorKind, Result, ServerApi, UsirError};
 
 use super::Online;
+use super::present::Calls;
 use crate::disk::{NewFile, blocking};
 
 /// More pages than anybody has: a server that never comes to an end does not
 /// fill the phone.
 const MAX_PAGES: usize = 10_000;
 
-/// How often the app asks for a page that does not come. An account can begin
-/// only a few times an hour, so one that breaks off is not for nothing.
-const TRIES: u32 = 4;
+/// How long the app waits before it asks once more for a page that did not
+/// come: longer every time, because a phone that goes from Wi-Fi to the mobile
+/// network is without one for some seconds. An account can begin only a few
+/// times an hour, so one that breaks off is not for nothing.
+const PAUSES: [Duration; 3] = [Duration::from_secs(1), Duration::from_secs(3), Duration::from_secs(9)];
 
-/// The least time until it asks again, and the longest that the server may
-/// ask for: it gives a long copy page by page, about one a second.
-const PAUSE: Duration = Duration::from_secs(1);
+/// The longest that the server may ask for: it gives a long copy page by page,
+/// about one a second.
 const LONGEST_PAUSE: Duration = Duration::from_secs(10);
 
+/// How many lists and objects may be in one another and still each have lines
+/// of their own. The rest is on one line: each step takes room in every line
+/// below it, and a page of nothing but brackets would fill the memory.
+const DEEPEST: usize = 12;
+
+/// Writes down what the server keeps about the account
+/// ([`Online::own_data`]). It does not hold on to the app.
+pub struct OwnDataCopy {
+    calls: Calls,
+    clock: Arc<dyn Clock>,
+}
+
 impl Online {
-    /// Writes what the server keeps about the account to a file at `path`,
-    /// where none is yet: one JSON object, with the sections of `OwnData` in
-    /// the order in which they come. A suspended account gets it as well.
-    /// `false` from a server that is too old to tell; there is no file then,
-    /// and none after an error. Fails with `USIR_CLIENT_NO_SESSION` without a
-    /// login.
-    pub async fn write_own_data(&self, path: PathBuf) -> Result<bool> {
-        let clock = self.clock.clone();
-        self.with(|modules| async move { write(&*modules.login.server, &*clock, path).await })
+    /// For whoever wants a copy of what the server keeps about the account.
+    pub fn own_data(&self) -> OwnDataCopy {
+        OwnDataCopy {
+            calls: self.calls(),
+            clock: self.clock.clone(),
+        }
+    }
+}
+
+impl OwnDataCopy {
+    /// Writes it to a file at `path`, where none is yet: one JSON object, with
+    /// the sections of `OwnData` in the order in which they come. A suspended
+    /// account gets it as well. As long as more is to come, `progress` hears
+    /// how many bytes are there.
+    ///
+    /// There is no file after an error, and none when this is dropped. Fails
+    /// with `USIR_CLIENT_NO_SESSION` without a login, and with
+    /// `USIR_CLIENT_UNSUPPORTED` when the server is too old to tell.
+    pub async fn write(self, path: PathBuf, progress: impl Fn(u64)) -> Result<()> {
+        let clock = &*self.clock;
+        self.calls
+            .with(|modules| async move { write(&*modules.login.server, clock, path, progress).await })
             .await
     }
 }
 
 const STEP: &str = "write what the server keeps";
 
-/// See [`Online::write_own_data`]; `server` has the login.
-async fn write(server: &dyn ServerApi, clock: &dyn Clock, path: PathBuf) -> Result<bool> {
+/// See [`OwnDataCopy::write`]; `server` has the login.
+async fn write(server: &dyn ServerApi, clock: &dyn Clock, path: PathBuf, progress: impl Fn(u64)) -> Result<()> {
     let Some(mut page) = server.own_data(None).await? else {
-        return Ok(false);
+        return Err(UsirError::unsupported("the server does not say what it keeps"));
     };
     let mut file = blocking(STEP, move || NewFile::create(path)).await?;
     let mut copy = Copy::default();
+    let mut written = 0;
     for _ in 0..MAX_PAGES {
-        file = append(file, copy.add(page.sections)?).await?;
+        let text = copy.add(page.sections)?;
+        written += text.len() as u64;
+        file = append(file, text).await?;
         let Some(cursor) = page.next_cursor else {
             file = append(file, copy.end()).await?;
-            blocking(STEP, move || file.keep()).await?;
-            return Ok(true);
+            return blocking(STEP, move || file.keep()).await;
         };
+        progress(written);
         page = page_from(server, &cursor, clock).await?;
     }
     Err(not_as_agreed("no end"))
@@ -65,19 +96,19 @@ async fn write(server: &dyn ServerApi, clock: &dyn Clock, path: PathBuf) -> Resu
 
 /// The next page of a copy, which begins at `cursor`.
 async fn page_from(server: &dyn ServerApi, cursor: &str, clock: &dyn Clock) -> Result<OwnDataPage> {
-    let mut asked = 0;
+    let mut pauses = PAUSES.into_iter();
     loop {
         let refusal = match server.own_data(Some(cursor)).await {
             Ok(Some(page)) => return Ok(page),
             Ok(None) => return Err(not_as_agreed("only a part")),
             Err(refusal) => refusal,
         };
-        asked += 1;
-        if asked == TRIES || !refusal.is_retryable() {
-            return Err(refusal);
-        }
+        let pause = match pauses.next() {
+            Some(pause) if refusal.is_retryable() => pause,
+            _ => return Err(refusal),
+        };
         let wanted = Duration::from_millis(refusal.retry_after_ms.unwrap_or_default());
-        clock.sleep(wanted.clamp(PAUSE, LONGEST_PAUSE)).await;
+        clock.sleep(wanted.clamp(pause, LONGEST_PAUSE)).await;
     }
 }
 
@@ -112,7 +143,7 @@ impl Copy {
                 Value::Array(items) if is_alone => self.go_on(&mut text, name, items)?,
                 section => {
                     self.begin(&mut text, &name)?;
-                    text.push_str(&indented(&section, 1));
+                    lay_out(&mut text, &section, 1);
                 }
             }
         }
@@ -141,7 +172,7 @@ impl Copy {
         };
         for item in items {
             text.push_str(if is_empty { "\n    " } else { ",\n    " });
-            text.push_str(&indented(&item, 2));
+            lay_out(text, &item, 2);
             is_empty = false;
         }
         self.list = Some((name, is_empty));
@@ -167,11 +198,35 @@ impl Copy {
     }
 }
 
-/// `value` for people to read, its lines after the first one `level` steps
-/// from the edge. A line break in a string is written as two characters.
-fn indented(value: &Value, level: usize) -> String {
+/// Adds `value` for people to read, which begins `level` steps from the edge.
+/// A line break in a string is written as two characters.
+fn lay_out(text: &mut String, value: &Value, level: usize) {
+    let (brackets, parts): (_, Vec<_>) = match value {
+        Value::Array(items) => (["[", "]"], items.iter().map(|item| (None, item)).collect()),
+        Value::Object(fields) => (
+            ["{", "}"],
+            fields.iter().map(|(name, field)| (Some(name), field)).collect(),
+        ),
+        _ => return text.push_str(&value.to_string()),
+    };
+    if parts.is_empty() || level >= DEEPEST {
+        return text.push_str(&value.to_string());
+    }
     let edge = format!("\n{}", "  ".repeat(level));
-    format!("{value:#}").replace('\n', &edge)
+    let mut before = brackets[0];
+    for (name, part) in parts {
+        text.push_str(before);
+        text.push_str(&edge);
+        text.push_str("  ");
+        if let Some(name) = name {
+            text.push_str(&Value::from(name.as_str()).to_string());
+            text.push_str(": ");
+        }
+        lay_out(text, part, level + 1);
+        before = ",";
+    }
+    text.push_str(&edge);
+    text.push_str(brackets[1]);
 }
 
 /// The error of pages that do not make one copy.
@@ -242,10 +297,10 @@ mod tests {
 
         /// Has the copy written into `dir`. Time passes only while that waits
         /// for it: also says how long it took.
-        async fn write(&self, dir: &Path) -> (Result<bool>, Duration) {
+        async fn write(&self, dir: &Path) -> (Result<()>, Duration) {
             let start = Timestamp::from_millis(0);
             let clock = ManualClock::new(start);
-            let mut written = pin!(write(self, &clock, dir.join("copy.json")));
+            let mut written = pin!(write(self, &clock, dir.join("copy.json"), |_| ()));
             loop {
                 tokio::select! {
                     biased;
@@ -282,16 +337,16 @@ mod tests {
         let server = Scripted::new([
             page(json!({ "user_id": "@alice:example.org" }), Some("1")),
             wait(700),
-            wait(3_000),
+            wait(5_000),
             gone(),
             page(json!({ "messages": ["一"] }), Some("2")),
-            gone(),
+            wait(60_000),
             page(json!({ "messages": ["二"] }), None),
         ]);
         let dir = tempdir().unwrap();
         let (written, took) = server.write(dir.path()).await;
-        // One second at least, and as long as the server says.
-        assert_eq!((written, took), (Ok(true), Duration::from_secs(1 + 3 + 1 + 1)));
+        // Longer every time, and as long as the server says, within limits.
+        assert_eq!((written, took), (Ok(()), Duration::from_secs(1 + 5 + 9 + 10)));
         let asked: Vec<_> = server.asked.lock().unwrap().iter().flatten().cloned().collect();
         assert_eq!(asked, ["1", "1", "1", "1", "2", "2"]);
         let copy = fs::read(dir.path().join("copy.json")).unwrap();
@@ -312,6 +367,8 @@ mod tests {
             (vec![Err(away.clone())], ErrorKind::Network, 1),
             (vec![first(), Err(away)], ErrorKind::Network, 5),
             (vec![first(), Err(invalid)], ErrorKind::InvalidInput, 2),
+            // Nothing at all, and only the beginning.
+            (vec![Ok(None)], ErrorKind::Unsupported, 1),
             (vec![first(), Ok(None)], ErrorKind::Unavailable, 2),
             (vec![first(), page(json!({ "a": 2 }), None)], ErrorKind::Unavailable, 2),
             (
@@ -326,12 +383,37 @@ mod tests {
         }
     }
 
+    /// Whoever shows how far it is hears of every page but the last. When they
+    /// stop it, nothing stays.
     #[tokio::test]
-    async fn an_older_server_gives_none() {
-        let (server, dir) = (Scripted::new([Ok(None)]), tempdir().unwrap());
-        assert_eq!(server.write(dir.path()).await.0, Ok(false));
+    async fn the_app_hears_how_much_is_there_and_can_stop_it() {
+        let first = || page(json!({ "a": 1 }), Some("1"));
+        let server = Scripted::new([
+            first(),
+            page(json!({ "b": ["一"] }), Some("2")),
+            page(json!({ "b": ["二"] }), None),
+        ]);
+        let (dir, clock, heard) = (tempdir().unwrap(), ManualClock::default(), Mutex::new(Vec::new()));
+        let path = dir.path().join("copy.json");
+        let listen = |bytes| heard.lock().unwrap().push(bytes);
+        write(&server, &clock, path.clone(), listen).await.unwrap();
+        let copy = fs::read_to_string(&path).unwrap();
+        let until = |end: &str| (copy.find(end).unwrap() + end.len()) as u64;
+        assert_eq!(*heard.lock().unwrap(), [until("1"), until("\"一\"")]);
+
+        fs::remove_file(&path).unwrap();
+        let server = Scripted::new([first(), Err(UsirError::network("away"))]);
+        tokio::select! {
+            biased;
+            _ = write(&server, &clock, path, |_| ()) => unreachable!("it waits"),
+            () = eventually(|| clock.pending_sleeps() > 0 && files_in(&dir) == 1) => {}
+        }
         assert_eq!(files_in(&dir), 0);
-        // A file that is there stays as it is.
+    }
+
+    #[tokio::test]
+    async fn a_file_that_is_there_stays_as_it_is() {
+        let dir = tempdir().unwrap();
         let path = dir.path().join("copy.json");
         fs::write(&path, "another").unwrap();
         let server = Scripted::new([page(json!({ "a": 1 }), None)]);
@@ -381,6 +463,22 @@ mod tests {
         assert_eq!(text(pages).unwrap(), expected);
         assert_eq!(text([json!({}), json!({})]).unwrap(), "{}\n");
         assert_eq!(text([json!({}), json!({ "a": 1 })]).unwrap(), "{\n  \"a\": 1\n}\n");
+    }
+
+    /// What a server puts into one another takes no more room than a few
+    /// steps from the edge: a page of brackets would fill the memory.
+    #[test]
+    fn what_lies_deep_is_on_one_line() {
+        let mut deep = json!([1, { "a": 2 }]);
+        for _ in 0..100 {
+            deep = json!([deep]);
+        }
+        let copy = text([json!({ "deep": deep })]).unwrap();
+        assert_eq!(serde_json::from_str::<Value>(&copy).unwrap()["deep"], deep);
+        let longest = copy.lines().map(str::len).max().unwrap();
+        let (inside, steps) = (deep.to_string().len() - 2 * (DEEPEST - 1), 2 * DEEPEST);
+        assert_eq!(longest, steps + inside);
+        assert_eq!(copy.lines().count(), 1 + 2 * (DEEPEST - 1) + 1 + 1);
     }
 
     /// Whatever a server calls its sections and writes into them, the file has
