@@ -255,8 +255,7 @@ pub struct MatrixClient {
     /// The sync that waits for the server.
     waiting: Arc<Waiting>,
     /// What files go to the server with, and what they come with.
-    uploads: reqwest::Client,
-    downloads: reqwest::Client,
+    files: http::Files,
 }
 
 /// What a sync has to know of those before it. Whoever syncs holds it.
@@ -384,8 +383,7 @@ impl MatrixClient {
             verifier: Arc::new(verifier),
             pending_reset: AsyncMutex::new(None),
             waiting,
-            uploads: http::for_uploads()?,
-            downloads: http::for_downloads()?,
+            files: http::Files::new()?,
         })
     }
 
@@ -1652,6 +1650,8 @@ impl MatrixGateway for MatrixClient {
     fn interrupt_sync(&self) {
         self.waiting.give_up();
         self.lists.give_up();
+        // The phone may have another network now, or was away.
+        self.files.leave();
     }
 
     fn subscribe(&self) -> BoxStream<'static, SyncItem> {
@@ -2221,15 +2221,16 @@ impl MatrixGateway for MatrixClient {
 
     async fn upload_media(&self, to: &MediaUri, media_type: &str, size: u64, bytes: MediaStream) -> Result<()> {
         let path = ["upload", to.server_name(), to.media_id()];
-        let request = self.for_file(&self.uploads, Method::PUT, ["media", "v3"], &path, &[])?;
-        media::upload(request, media_type, size, bytes).await
+        let request = self.for_file(&self.files.clients()?.uploads, Method::PUT, ["media", "v3"], &path, &[])?;
+        self.files.run(media::upload(request, media_type, size, bytes)).await
     }
 
     async fn download_media(&self, from: &MediaUri) -> Result<MediaDownload> {
         let path = ["media", "download", from.server_name(), from.media_id()];
         // Whoever has the address of a file that is still to come asks again.
         let at_once = [("timeout_ms", "0")];
-        let request = self.for_file(&self.downloads, Method::GET, ["client", "v1"], &path, &at_once)?;
+        let client = self.files.clients()?.downloads;
+        let request = self.for_file(&client, Method::GET, ["client", "v1"], &path, &at_once)?;
         media::download(request).await
     }
 
