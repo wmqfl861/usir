@@ -48,7 +48,7 @@
 
 9. 保留期、有没有中继、运营者的公告，记在存档里（模块 `server`，键 `info`，不进备份文件），连不上服务器时用上一次的。App 开在前台时最多每 5 分钟问一次。
 
-    账号有没有被暂停（`client-governance.yaml` 的 `getAccountStanding`），也这样问、这样记（键 `suspension`，`online/standing.rs`）。没有谁来告诉手机，所以服务器用 `M_USER_SUSPENDED` 拒绝了什么、手机却还不知道时，马上就问；问过以后又被这样拒绝，或者一直没有问到，隔 1 分钟再问。登录照旧，`Phase` 不变，暂停的内容在 `State::suspension`；对页面来说它是只读的账号（C1 的 `SessionReason::AccountSuspended`）。早于这个接口的服务器答不认识，当作没有暂停。同一个回答里还有运营者最近一次是什么时候处理完用户的举报（`Modules::report_decided`），不记在存档里，每次登录以后重新问；用户看到哪一次为止记在存档里（`online/decisions.rs`）。
+    账号有没有被暂停（`client-governance.yaml` 的 `getAccountStanding`），也这样问、这样记（键 `suspension`，`online/standing.rs`）。没有谁来告诉手机，所以服务器用 `M_USER_SUSPENDED` 拒绝了什么、手机却还不知道时，马上就问；问过以后又被这样拒绝，或者一直没有问到，隔 1 分钟再问。登录照旧，`Phase` 不变，暂停的内容在 `State::suspension`；对页面来说它是只读的账号（C1 的 `SessionReason::AccountSuspended`）。早于这个接口的服务器答不认识，当作没有暂停。同一个回答里还有运营者最近一次是什么时候处理完用户的举报（`State::report_decided`），不记在存档里，每次打开 App、每次登录以后重新问；它跟着登录走，不跟着模块走，不然 iPhone 每次回到前台、模块重新做的时候，还没有看的那条通知会闪一下。用户看到哪一次为止记在存档里（`online/decisions.rs`）。
 
 10. 四种情形要在登录当中重做一套模块：
     - iOS 上 App 离开屏幕超过 15 秒，回来的时候：系统冻住 App 之前它们都停了（ADR 0028 第 14 条）。这时在外面叫 `online.with` 的，等到 App 回到前台再做；做到一半被切断的，答 `USIR_CLIENT_TIMEOUT`；

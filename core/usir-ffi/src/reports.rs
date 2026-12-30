@@ -142,10 +142,10 @@ pub(crate) fn notices(core: &Core) -> BoxStream<'static, Vec<Notice>> {
 /// What the user handed in, and what came of it. The first page tells them
 /// about the latest decision.
 pub(crate) async fn handed_in(core: &Core, cursor: Option<String>) -> Result<Option<reports::HandedInPage>, UsirError> {
-    let is_first = cursor.is_none();
+    let (is_first, account) = (cursor.is_none(), core.account.clone());
     let asked = core.online.with(|modules| async move {
         // Whatever is decided from here on may be missing on the page.
-        let known = *modules.report_decided.borrow();
+        let known = account.state().report_decided;
         let Some(page) = modules.login.server.own_reports(cursor.as_deref()).await? else {
             return Ok((None, None));
         };

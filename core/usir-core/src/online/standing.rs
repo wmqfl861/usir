@@ -8,14 +8,14 @@
 //! ([`Modules::suspended`](super::Modules::suspended)).
 //!
 //! The same answer says when they last decided about a report of the user's
-//! ([`Modules::report_decided`](super::Modules::report_decided)).
+//! ([`State::report_decided`](crate::account::State::report_decided)).
 
 use std::sync::Arc;
 use std::time::Duration;
 
 use tokio::sync::watch;
+use usir_types::Clock;
 use usir_types::clock::timeout;
-use usir_types::{Clock, Timestamp};
 
 use super::set_up::Contact;
 use crate::account::{Account, Login};
@@ -33,12 +33,10 @@ const PAUSE_IN_DOUBT: Duration = Duration::from_secs(60);
 const LIMIT: Duration = Duration::from_secs(10);
 
 /// Asks the server of `login` when it is time to, each time that it turns out
-/// to be there, and tells `account`, and `decided` when the operator last
-/// decided about a report.
+/// to be there, and tells `account`.
 pub(super) async fn keep_up(
     login: Login,
     account: Account,
-    decided: watch::Sender<Option<Timestamp>>,
     mut contact: watch::Receiver<Contact>,
     clock: Arc<dyn Clock>,
 ) {
@@ -71,8 +69,7 @@ pub(super) async fn keep_up(
         match answer {
             Ok(Ok(standing)) => {
                 (has_answered, in_doubt) = (true, false);
-                decided.send_replace(standing.report_decided);
-                account.set_suspension(&login.device_id, standing.suspension).await;
+                account.set_standing(&login.device_id, standing).await;
             }
             Ok(Err(e)) => account.refused(&login.device_id, &e).await,
             Err(_) => {}

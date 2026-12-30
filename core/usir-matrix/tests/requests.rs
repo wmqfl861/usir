@@ -14,11 +14,13 @@
 use std::collections::BTreeMap;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::pin::pin;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
+use futures::poll;
 use matrix_sdk::reqwest::Url;
 use serde_json::{Value, json};
 use usir_matrix::selfcheck::ask_versions;
@@ -1414,6 +1416,46 @@ fn who_left_while_the_account_was_away_is_not_there() {
         assert_eq!(test.membership(MALLORY).await, Ok(Some(json!("leave"))));
         assert_eq!(test.one.times(), 1);
         assert!(test.syncs(no_news("s5")).await);
+    });
+}
+
+/// The list comes while somebody asks about one account that left while their
+/// own was away, however far they are with that. From then on it counts, and
+/// what they had read before it does not.
+#[test]
+fn a_list_can_come_while_somebody_asks_about_one_account() {
+    /// Each time long enough for the store to say what it was asked for.
+    const STEP: Duration = Duration::from_millis(10);
+    usir_testkit::block_on(async {
+        for steps in 1.. {
+            let test = Members::new().await;
+            let all = [ALICE, BOB, MALLORY].map(|user| member(user, "$joined", "join"));
+            assert!(!test.syncs(sync_with("s1", changes(3, &all))).await);
+            let back = member(ALICE, "$back", "join");
+            let mut news = changes(2, std::slice::from_ref(&back));
+            news["timeline"]["limited"] = json!(true);
+            assert!(!test.syncs(sync_with("s2", news)).await);
+            test.one.gets(200, r#"{"membership":"leave"}"#.to_owned());
+            test.has(&[back, all[1].clone(), member(MALLORY, "$left", "leave")]);
+
+            let mut asks = pin!(test.membership(MALLORY));
+            let mut has_heard = false;
+            for _ in 0..steps {
+                has_heard = has_heard || poll!(&mut asks).is_ready();
+                let step = tokio::task::spawn_blocking(|| thread::sleep(STEP));
+                step.await.expect("wait");
+            }
+            if has_heard {
+                assert!(steps > 2, "the list came each time before they asked, or after it");
+                return;
+            }
+            assert_eq!(test.there().await, Ok([ALICE, BOB].map(ToOwned::to_owned).to_vec()));
+            assert_eq!(
+                asks.await,
+                Ok(Some(json!("leave"))),
+                "the list came after {steps} steps"
+            );
+        }
     });
 }
 

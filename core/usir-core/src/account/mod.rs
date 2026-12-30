@@ -169,6 +169,11 @@ pub struct State {
     /// ([`Reason::AccountStopped`], [`Reason::AccountGone`]), it is what they
     /// had said before, if this phone has heard of that.
     pub suspension: Option<Suspension>,
+    /// When the operator of the server last decided about something that the
+    /// user reported, as far as the server has said since the app has started,
+    /// or since this phone has logged in. `None` without a login: nobody could
+    /// look at what came of it.
+    pub report_decided: Option<Timestamp>,
 }
 
 /// Another phone that has logged in to the account.
@@ -222,6 +227,7 @@ impl State {
             login: None,
             new_phone: None,
             suspension: None,
+            report_decided: None,
         }
     }
 
@@ -234,6 +240,7 @@ impl State {
             login: None,
             new_phone: None,
             suspension: None,
+            report_decided: None,
         }
     }
 
@@ -245,6 +252,7 @@ impl State {
             login: None,
             new_phone: None,
             suspension: self.suspension.filter(|_| reason.may_be_the_operator()),
+            report_decided: None,
             ..self
         }
     }
@@ -655,6 +663,7 @@ impl Inner {
             reason: None,
             account: Some(known),
             suspension: standing::last_known(&archive).await,
+            report_decided: None,
             archive: Some(archive),
             login: None,
             new_phone: None,
