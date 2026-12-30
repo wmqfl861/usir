@@ -5,7 +5,8 @@
 //!
 //! A file belongs to its message from its first byte on, so that what is here
 //! of it stays when the channel breaks, and the next channel goes on from
-//! there. It is complete only when all of it has the hash that the message
+//! there. For as long as it is to come it bears a note, and the user's clearing
+//! leaves it. It is complete only when all of it has the hash that the message
 //! says.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -21,7 +22,7 @@ use usir_types::archive::{FileOwner, FileWriter, Mutation, codes};
 use usir_types::content::SaidFile;
 use usir_types::{Archive, ConversationId, ErrorKind, FileId, MessageId, Result, Transport, UsirError};
 
-use super::files::{part_in, part_of};
+use super::files::{note, part_in, part_of};
 use super::giving::{AT_ONCE, READ_AT_ONCE, Which};
 use super::moving::{Mover, Moving, Transfer};
 use crate::frame::{self, Body, FileChunk, FileGet, FilePart, FileStop, FilesTaken};
@@ -197,7 +198,10 @@ impl Taker {
             role: wanted.file.role,
         };
         let id = writer.id().clone();
-        self.archive.commit(vec![Mutation::PutFile { id, owner }]).await?;
+        let stays = note(&id, Some(true));
+        self.archive
+            .commit(vec![Mutation::PutFile { id, owner }, stays])
+            .await?;
         Ok(Some(self.begin(wanted, writer, Sha256::new())))
     }
 
@@ -238,6 +242,12 @@ impl Taker {
 
     async fn delete(&self, id: FileId) -> Result<()> {
         self.archive.commit(vec![Mutation::DeleteFile { id }]).await.map(drop)
+    }
+
+    /// Has the user's clearing leave a file, or no longer. An archive that
+    /// takes nothing now leaves that as it was.
+    async fn note(&self, id: &FileId, stays: Option<bool>) {
+        let _ = self.archive.commit(vec![note(id, stays)]).await;
     }
 }
 
@@ -340,9 +350,13 @@ impl Files {
         if coming.hash.clone().finalize()[..] != coming.wanted.file.sha256 {
             return self.throw_away(coming).await;
         }
+        // As soon as anybody sees that it is here the user can clear it.
+        let id = coming.writer.id().clone();
+        self.taker.note(&id, None).await;
         match coming.writer.finish().await {
             Ok(()) => self.taker.tell(coming.wanted, Fate::Here),
             Err(error) => {
+                self.taker.note(&id, Some(true)).await;
                 self.coming.insert(which.clone(), coming);
                 self.broke_off(which, error).await;
             }
@@ -385,6 +399,8 @@ mod tests {
     use usir_testkit::archive::MemoryArchive;
     use usir_types::archive::{ConversationKind, ConversationRecord, FileRole, MessageRecord};
     use usir_types::{ConnectionKind, Timestamp, UserId};
+
+    use crate::delivery::RECORD_MODULE;
 
     /// What went out on a channel that nothing comes on.
     #[derive(Default)]
@@ -508,6 +524,58 @@ mod tests {
             panic!("{asked:?}");
         };
         assert_eq!(get.part(), FilePart::Small);
+    }
+
+    /// Writes a file, which the user can clear as soon as it is complete.
+    struct Clearable {
+        writer: Box<dyn FileWriter>,
+        archive: Arc<dyn Archive>,
+        has_room: bool,
+    }
+
+    #[async_trait]
+    impl FileWriter for Clearable {
+        fn id(&self) -> &FileId {
+            self.writer.id()
+        }
+
+        fn size(&self) -> u64 {
+            self.writer.size()
+        }
+
+        async fn write(&mut self, bytes: &[u8]) -> Result<()> {
+            self.writer.write(bytes).await
+        }
+
+        async fn finish(&mut self) -> Result<()> {
+            assert!(self.archive.noted_files(RECORD_MODULE).await?.is_empty());
+            match self.has_room {
+                true => self.writer.finish().await,
+                false => Err(UsirError::new(ErrorKind::Conflict, codes::STORAGE_FULL, "no space")),
+            }
+        }
+    }
+
+    #[test]
+    fn the_user_clears_a_file_only_once_all_of_it_is_here() {
+        for has_room in [true, false] {
+            let (mut files, _said, mut heard) = block_on(taking()).unwrap();
+            let archive = files.taker.archive.clone();
+            let is_noted = || block_on(archive.noted_files(RECORD_MODULE)).unwrap().len() == 1;
+            let picture = wanted(FileRole::Picture);
+            let mut coming = block_on(files.taker.open(&picture)).unwrap().unwrap();
+            coming.hash.update(b"sea");
+            block_on(coming.writer.write(b"sea")).unwrap();
+            assert!(is_noted());
+            coming.writer = Box::new(Clearable {
+                writer: coming.writer,
+                archive: archive.clone(),
+                has_room,
+            });
+            block_on(files.finish(picture.which(), coming));
+            let is_here = heard.try_recv().unwrap().fate == Fate::Here;
+            assert_eq!((is_here, is_noted()), (has_room, !has_room));
+        }
     }
 
     #[test]

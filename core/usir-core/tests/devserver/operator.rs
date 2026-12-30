@@ -462,6 +462,7 @@ fn peers_that_nobody_vouches_for_wait_for_the_user() {
             peer.send(chat, "yes").await;
             // The note of a request is not on the server.
             alice.says(chat, &["are you there?", "yes"]).await;
+            peer.close().await;
         }
 
         // What has waited for Erin may have gone past the server. With her
