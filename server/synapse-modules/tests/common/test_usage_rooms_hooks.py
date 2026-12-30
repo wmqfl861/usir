@@ -8,7 +8,7 @@ from typing import Any
 import pytest
 
 from usir_synapse.common.errors import UsirError
-from usir_synapse.common.hooks import Hooks
+from usir_synapse.common.hooks import Handler, Hooks
 from usir_synapse.common.rooms import NOT_OURS, RoomClass, RoomKind, RoomKinds
 from usir_synapse.common.testing import resolve
 from usir_synapse.common.usage import Usage, UsageLimitExceeded, refuse
@@ -213,6 +213,25 @@ def test_notifications_reach_everyone(caplog: pytest.LogCaptureFixture) -> None:
     assert "wp10 handler of community_dissolved failed" in caplog.text
 
 
+def test_a_question_has_an_answer_from_everybody() -> None:
+    hooks = Hooks()
+
+    def has(**part: int) -> Handler:
+        async def answer(user_id: str) -> dict[str, int]:
+            return part
+
+        return answer
+
+    assert resolve(hooks.own_data("@a:hs1.usir.test")) == {}
+    hooks.own_data.register("wp1", has(logins=1))
+    hooks.own_data.register("wp2", has(files=2))
+    assert resolve(hooks.own_data("@a:hs1.usir.test")) == {"logins": 1, "files": 2}
+    # Neither of two answers to the same is left out in silence, nor one that fails.
+    hooks.own_data.register("wp3", has(logins=3))
+    with pytest.raises(RuntimeError, match=r"wp3 .*\['logins'\]"):
+        resolve(hooks.own_data("@a:hs1.usir.test"))
+
+
 def test_all_hook_points_exist() -> None:
     hooks = Hooks()
     for name in (
@@ -224,5 +243,6 @@ def test_all_hook_points_exist() -> None:
         "listing_changed",
         "account_suspended",
         "media_deleted",
+        "own_data",
     ):
         assert getattr(hooks, name).name == name

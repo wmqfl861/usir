@@ -47,6 +47,8 @@ never keeps users' IP addresses. So far:
   created on this server, through the admin API, where its owner and admins do not.
 - ``told``: why, as the operator tells the owner of a suspended account or of a community
   that is being closed, or whose message they deleted, and nobody else.
+- ``own_data``: what this server keeps about an account, for whoever it belongs to; the other
+  sub-packages add what they have (``hooks.own_data``).
 - ``known``: which community an ID stands for, its name, owner and size, for an operator
   who is about to do something about it, and which ones an account owns.
 - ``media``: looking at and quarantining files, this server's and its copies of other
@@ -147,6 +149,7 @@ from usir_synapse.governance.letters import DirectoryQueues, Letters
 from usir_synapse.governance.letters import define_tunables as define_letter_tunables
 from usir_synapse.governance.media import MediaAdmin
 from usir_synapse.governance.messages import MessagesAdmin
+from usir_synapse.governance.own_data import OwnData
 from usir_synapse.governance.pushes import Pushes, asks
 from usir_synapse.governance.reach import Reach
 from usir_synapse.governance.removals import Removals
@@ -454,6 +457,17 @@ class Governance:
             self.handovers.handed_over,
             self.messages_admin.of_report,
         )
+        self.own_data = OwnData(
+            ctx.api,
+            ctx.rooms,
+            seen,
+            ctx.hooks.own_data,
+            self.accounts.standing,
+            self.reports.store,
+            self.messages_admin.deleted,
+            ctx.limiter,
+            ctx.clock_ms,
+        )
         self.assertions: DirectoryAssertions | None = None
         if assertion_key is None and directory_console_url is not None:
             raise ValueError(
@@ -568,6 +582,7 @@ class Governance:
         self.ctx.server_info.provide("announcements", self.announcements.published, owner=OWNER)
         self.reports_api.register(self.ctx.router)
         self.messages_admin.register(self.ctx.router)
+        self.own_data.register(self.ctx.router)
         for route, handler in (
             (REPORT_ANNOUNCE_ROUTE, self.inbound.receive),
             (REPORT_PICKUP_ROUTE, self.handovers.pickup),
