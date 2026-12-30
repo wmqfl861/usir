@@ -419,6 +419,16 @@ do_step() {
       until_true 30 is_stopped || fail 'the app does not hear that nobody sees it'
       sleep 1
       ;;
+    press-back)
+      shell 'input keyevent BACK'
+      sleep 2
+      in_front "$package/" || fail 'the app is gone, and had a page to go back to'
+      ;;
+    leave-by-back)
+      shell 'input keyevent BACK'
+      until_true 10 not_in_front "$package/" || fail 'the app is still there, and has nothing to go back to'
+      sleep 1
+      ;;
     take-a-call)
       emulator gsm call $caller
       until_true 20 is_ringing || fail 'the phone does not ring'
