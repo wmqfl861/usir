@@ -365,6 +365,15 @@ py-spy 对 hs1 采样（社群约 2600 人、事件缓存 `100K`，成员陆续�
 
     回归测试：`tests/community/test_reconciler.py::test_a_look_at_every_community_leaves_synapse_time_for_its_users`。
 
+28. **禁言到期的那一刻正好有人进出，禁言会多留最多半小时。** 2026-12-30 用随机的操作把自己查一遍时找到。对账器每一轮结束时定一个钟，到最早的禁言结束时再对一次账，有两处不对：
+
+    - 钟的长短从这一轮的开头算起，却到结束时才开始走。这一轮用了多久，钟就晚响多久，成员数和频道数都到上限的社群里将近 10 秒。
+    - 在晚了的这段时间里，有人进出或者改名字，触发了只看成员的一轮。这一轮看得出禁言已经结束，却没有去改频道，还把钟拨到了下一个禁言结束的时候。被禁言的人要等到有人改了设置，或者下一次全量对账（每 30 分钟），才能说话。
+
+    现在对账器记着上次改频道时谁在禁言，任何一轮看到和现在不一样，就把频道一起改了；钟从定的那一刻算起。
+
+    回归测试：`tests/community/test_reconciler.py::test_a_mute_ends_although_somebody_comes_in_that_moment` 和 `::test_a_mute_ends_on_time_when_the_pass_before_took_long`。
+
 ## 结论
 
 通过，不需要改用备选方案。
