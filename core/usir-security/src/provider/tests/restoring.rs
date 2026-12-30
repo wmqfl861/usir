@@ -356,6 +356,36 @@ fn whoever_has_the_identity_need_not_type_it_again() {
     });
 }
 
+/// Neither need whoever has started over on another phone, and goes on with one
+/// that held the identity before.
+#[test]
+fn a_phone_of_before_need_not_have_it_typed_again_either() {
+    block_on(async {
+        for is_closed in [false, true] {
+            let harness = RealIdentityHarness::new();
+            let setup = Setup::new(&harness);
+            let alice = alices_phone(&setup, 1660).await;
+            alice.identity.set_recovery(PASSWORD).await.unwrap();
+            let mut other = new_phone(&setup, &alice, 1661).await;
+            restore(&other, Some(PASSWORD)).await.unwrap();
+            assert_eq!(other.identity.set_up().await.unwrap(), SetUp::Ready);
+            let before = sealed_with(&other.identity).await;
+            start_over(&setup, &alice, Some(NEXT)).await.unwrap();
+            assert_eq!(other.identity.set_up().await.unwrap(), SetUp::NotHeld);
+
+            harness.network.break_at("recover", true);
+            let broken = restore(&other, Some(NEXT)).await.unwrap_err();
+            assert!(broken.is_retryable(), "{broken:?}");
+            if is_closed {
+                other.identity = restarted(&other.identity);
+            }
+            let now = sealed_with(&other.identity).await;
+            assert_eq!(now, sealed_with(&alice.identity).await, "closed: {is_closed}");
+            assert_ne!(now, before, "closed: {is_closed}");
+        }
+    });
+}
+
 /// A new phone does not know the rooms yet whose room keys it would fetch.
 /// Until it does, no key backup takes the place of another.
 #[test]
