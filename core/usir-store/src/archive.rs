@@ -11,6 +11,7 @@
 
 mod contents;
 mod files;
+mod repair;
 mod space;
 
 use std::fs;
@@ -36,6 +37,7 @@ use usir_types::{
 
 use self::contents::{Contents, SqlFileWriter};
 use self::files::Moves;
+pub use self::repair::{LostMessage, Repaired};
 use crate::claim::Claim;
 use crate::connection::{self, Access, ArchiveKey, error};
 use crate::migrate::{Module, is_current, migrate};
@@ -122,7 +124,11 @@ impl SqlArchive {
         let dir = fs::create_dir_all(&config.dir).and_then(|()| config.dir.canonicalize());
         let dir = dir.map_err(|e| file_error("create the directory", &e))?;
         let path = config.dir.join(FILE_NAME);
-        let claim = Claim::take(dir.clone(), Access::Write, || connection::check_header(&path))?;
+        let look = || {
+            repair::put_in_place(&dir).map_err(|e| file_error("put the repaired file in its place", &e))?;
+            connection::check_header(&path)
+        };
+        let claim = Claim::take(dir.clone(), Access::Write, look)?;
         let key = archive_key(&path, &config.key_name, secrets, &*rng).await?;
         let writer = {
             let (path, key) = (path.clone(), key.clone());

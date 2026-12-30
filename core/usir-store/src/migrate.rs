@@ -85,7 +85,7 @@ pub(crate) fn is_current(conn: &Connection, modules: &[Module]) -> Result<bool> 
 }
 
 /// The version that the scripts of `module` lead to.
-fn version(module: &Module) -> i64 {
+pub(crate) fn version(module: &Module) -> i64 {
     i64::try_from(module.scripts.len()).unwrap_or(i64::MAX)
 }
 
@@ -114,7 +114,7 @@ fn broken_reference(tx: &Transaction<'_>) -> rusqlite::Result<bool> {
     tx.prepare("PRAGMA foreign_key_check")?.exists([])
 }
 
-fn too_new() -> UsirError {
+pub(crate) fn too_new() -> UsirError {
     UsirError::new(
         ErrorKind::Unsupported,
         codes::TOO_NEW,
