@@ -1,0 +1,29 @@
+[package]
+name = "net"
+version = "0.0.0"
+edition = "2024"
+[dependencies]
+libfuzzer-sys = "0.4"
+bytes = "1"
+crc32c = "0.6"
+rtc-stun = { version = "=0.21.4", features = ["crypto-aws-lc-rs"] }
+rtc-dtls = { version = "=0.21.4", features = ["crypto-aws-lc-rs"] }
+rtc-sctp = "=0.21.4"
+rtc-datachannel = "=0.21.4"
+rtc-sdp = "=0.21.4"
+rtc-ice = "=0.21.4"
+rtc-turn = "=0.21.4"
+rtc-shared = "=0.21.4"
+rtc-crypto = { version = "=0.21.4", features = ["crypto-aws-lc-rs"] }
+[[bin]]
+name = "sctp"
+path = "src/sctp.rs"
+[[bin]]
+name = "stun"
+path = "src/stun.rs"
+[[bin]]
+name = "dtls"
+path = "src/dtls.rs"
+[[bin]]
+name = "sdp"
+path = "src/sdp.rs"

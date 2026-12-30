@@ -1,0 +1,60 @@
+# Not for main: a trial of the integration on-call.
+name: try-fuzz
+on:
+  push:
+    branches: ["claude/wp0-try-fuzz-*"]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+jobs:
+  fuzz:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 260
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: network
+            package: net
+            first: "sctp:2 dtls:2"
+            second: "sctp:2 dtls:1 sdp:1"
+          - name: files and texts
+            package: own
+            first: "picture:3 texts:1"
+            second: "picture:1 json:1 backup:1 frame:1"
+    name: ${{ matrix.name }}
+    steps:
+      - uses: actions/checkout@v6
+      - name: build
+        run: |
+          export RUSTFLAGS="-Cpasses=sancov-module -Cllvm-args=-sanitizer-coverage-level=4 -Cllvm-args=-sanitizer-coverage-inline-8bit-counters -Cllvm-args=-sanitizer-coverage-pc-table -Cllvm-args=-sanitizer-coverage-trace-compares --cfg fuzzing -Cforce-frame-pointers=yes"
+          cd try/fuzz && cargo build --release -p ${{ matrix.package }} --target x86_64-unknown-linux-gnu 2>&1 | tail -3
+          mkdir seeds && tar -C seeds -xzf seeds.tar.gz
+      - name: run
+        env:
+          FIRST: ${{ matrix.first }}
+          SECOND: ${{ matrix.second }}
+        run: |
+          cd try/fuzz
+          for part in "$FIRST" "$SECOND"; do
+            for one in $part; do
+              t=${one%:*}
+              mkdir -p "crashes/$t"
+              target/x86_64-unknown-linux-gnu/release/"$t" "seeds/$t" -fork="${one#*:}" -ignore_crashes=1 \
+                -ignore_ooms=1 -ignore_timeouts=1 -max_total_time=5700 -rss_limit_mb=2500 -timeout=25 \
+                -max_len=20000 -dict=words.dict -artifact_prefix="crashes/$t/" > "$t.log" 2>&1 &
+            done
+            wait
+          done
+      - name: report
+        if: always()
+        run: |
+          cd try/fuzz
+          for log in *.log; do
+            t=${log%.log}
+            echo "== $t: $(ls "crashes/$t" | wc -l) files; $(tail -1 "$log" | cut -c1-160)"
+            grep -aE "panicked at|SUMMARY: |ERROR: libFuzzer" -A1 "$log" | grep -avE "^--|deadly signal" | cut -c1-260 | sort | uniq -c | sort -rn | head -12
+            for f in $(ls -S -r "crashes/$t" | head -6); do echo "$f $(base64 -w0 "crashes/$t/$f" | cut -c1-1500)"; done
+          done
