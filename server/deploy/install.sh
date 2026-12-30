@@ -59,7 +59,7 @@ DIRECTORY_PORT=8090
 # statistics may use (usir_synapse.relay.traffic.TRAFFIC_PATTERN).
 TRAFFIC_PATTERN='turn/realm/*/user/*/allocation/*/traffic'
 # The app whose pushes the gateway takes (contracts/constants.yaml, app_id).
-DEFAULT_PUSH_APP_ID=org.usir.app
+DEFAULT_PUSH_APP_ID=example.official.app
 # The push services it sends to for UnifiedPush: the public ones of the
 # distributors Sunup (Mozilla), gCompat-UP (Google), ntfy and Conversations.
 DEFAULT_PUSH_ENDPOINTS=updates.push.services.mozilla.com,fcm.googleapis.com,ntfy.sh,up.conversations.im
@@ -139,7 +139,7 @@ usage() {
   --site-google-client-id ID  官网的注销账号页用的 Google 客户端 ID，--google-client-ids 里的一个
   --site-apple-client-id ID   官网的注销账号页用的 Services ID，--apple-client-ids 里的一个
   --push-domain NAME      推送网关的域名，比如 push.example.org，也要解析到这台服务器。给了就装推送网关
-  --push-app-id ID        推送网关给哪个 App 推送，默认 org.usir.app
+  --push-app-id ID        推送网关给哪个 App 推送，默认 example.official.app
   --push-apns-key-file F  苹果推送的密钥：开发者账号里下载的 .p8 文件。下面两个要一起给
   --push-apns-key-id ID   这个密钥的 Key ID，10 个字符
   --push-apns-team-id ID  开发者账号的 Team ID，10 个字符
