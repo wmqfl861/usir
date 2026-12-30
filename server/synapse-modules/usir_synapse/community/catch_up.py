@@ -109,7 +109,7 @@ class CatchUp:
         try:
             for server, its_latest in latest.items():
                 try:
-                    new = its_latest - await self._here(its_latest) - found.keys()
+                    new = its_latest - await self.here(its_latest) - found.keys()
                     events, before = await self._missing(server, room_id, new, most, found)
                 except Exception as e:  # it stopped to answer
                     logger.warning("could not get what was missing: %s", type(e).__name__)
@@ -192,7 +192,7 @@ class CatchUp:
             {server: failed[server] for server in servers if server in failed},
         )
 
-    async def _here(self, event_ids: Iterable[str]) -> set[str]:
+    async def here(self, event_ids: Iterable[str]) -> set[str]:
         """Which of these this server has, not only as part of a room's state."""
         store = self._hs.get_datastores().main
         return set(await store.have_events_in_timeline(set(event_ids)))
@@ -218,7 +218,7 @@ class CatchUp:
             }
             if not wanted & page.keys():
                 break
-            here = await self._here(
+            here = await self.here(
                 before for event in page.values() for before in event.prev_event_ids()
             )
             older: set[str] = set()
@@ -277,12 +277,12 @@ class CatchUp:
                     break
                 server, event = found[event_id]
                 before = set(event.prev_event_ids())
-                if before <= await self._here(before):
+                if before <= await self.here(before):
                     took = await self._took(server, event)
                 else:
                     took = await take_first(self._hs, server, event)
                 taken, refused = taken + took, refused + (not took)
-            for event_id in ends.keys() - await self._here(ends):
+            for event_id in ends.keys() - await self.here(ends):
                 taken += await self._took(*ends[event_id])
         return taken
 
