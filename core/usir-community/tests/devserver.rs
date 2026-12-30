@@ -24,6 +24,10 @@
 //! names or keys, because the servers keep their data. What the engine asks
 //! the modules for goes over WP3's client; key identities are registered over
 //! C3 directly.
+//!
+//! `random` does all this in any order. It takes minutes, so it only runs when
+//! asked for: `cargo test -p usir-community --features usir-matrix/devserver
+//! --test devserver -- --ignored --nocapture random::`.
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -67,6 +71,9 @@ use usir_types::{
     Clock, CommunityRef, CryptoGateway, DeviceId, ErrorKind, EventId, JoinMode, MasterKey, MatrixGateway, ReportReason,
     Rng, RoomCreation, RoomId, ServerApi, Servers, Timestamp, UserId, UsirError,
 };
+
+#[path = "devserver/random.rs"]
+mod random;
 
 /// How long one step may take: federation, the reconciler and the
 /// restricted joins of #76 all take a few seconds.

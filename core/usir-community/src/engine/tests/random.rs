@@ -4,12 +4,14 @@
 //! communities, or out of them, and do what they like in any order, also two
 //! things at a time, while their phones have no network, close the app in
 //! the middle of something or hear of things late, their disks fail and the
-//! community's server lags behind.
+//! community's server lags behind. Some lose their identity and make another
+//! one, and those who knew the old one are asked whether it is still them.
 //!
 //! At any time a page of the app that reads again only what the engine says
 //! has changed shows the same as the engine, and so does what the archive has
 //! for a phone without a login. The keys of what was written before somebody
-//! came in, a phone gives only to those whom its user has let in. And once
+//! came in, a phone gives only to those whom its user has let in, under the
+//! identity that they had then or that the user has confirmed since. And once
 //! everything works again every phone shows what is so on the server, before
 //! a restart and after it, and asks for nothing more, and the servers have
 //! the files of the pictures that show and of no others.
@@ -139,6 +141,9 @@ type Who = usize;
 /// The owner of the community that it is about, as the phones have it.
 const WHOEVER_OWNS_IT: Who = PEOPLE.len();
 
+/// Whoever of them a phone is sending invitations to, or has yet to.
+const WHOEVER_WAITS: Who = PEOPLE.len() + 1;
+
 /// Which of the communities.
 type Which = usize;
 
@@ -236,8 +241,17 @@ enum Op {
     Recall(Who),
     BackUp(Who),
     /// A new phone takes the place of theirs, with what the last backup has or
-    /// without it.
-    NewPhone(Who, bool),
+    /// without it, and with the encryption identity of the one before or, if
+    /// that is lost, with another one.
+    NewPhone(Who, bool, bool),
+    /// They reset their encryption identity.
+    NewIdentity(Who),
+    /// They have a direct chat with one of the others.
+    Chat(Who, Who),
+    /// They look at the code on the phone of one of the others.
+    Meet(Who, Who),
+    /// Their app has asked who one of the others is, and they confirm it.
+    Confirm(Who, Who),
     Network(Who, bool),
     /// One of their requests to come goes wrong.
     Trouble(Who, u8, Trouble),
@@ -341,7 +355,8 @@ fn op() -> impl Strategy<Value = Op> {
         60 => alone(),
         10 => both,
         3 => (who(), any::<bool>()).prop_map(|(who, reads_all)| Op::Restart(who, reads_all)),
-        2 => (who(), any::<bool>()).prop_map(|(who, restores)| Op::NewPhone(who, restores)),
+        2 => (who(), any::<bool>(), prop::bool::weighted(0.3))
+            .prop_map(|(who, restores, is_lost)| Op::NewPhone(who, restores, is_lost)),
     ]
 }
 
@@ -366,6 +381,10 @@ fn alone() -> impl Strategy<Value = Op> {
         1 => (admin(), which(), nth()).prop_map(|(who, c, which)| Op::SeeTo(who, c, which)),
         2 => (who(), which()).prop_map(|(who, c)| Op::Forget(who, c)),
         1 => (who(), which()).prop_map(|(who, c)| Op::Look(who, c)),
+        4 => prop_oneof![who(), Just(WHOEVER_WAITS)].prop_map(Op::NewIdentity),
+        1 => (who(), who()).prop_map(|(who, whom)| Op::Chat(who, whom)),
+        1 => (who(), who()).prop_map(|(who, whom)| Op::Meet(who, whom)),
+        3 => (admin(), who()).prop_map(|(who, whom)| Op::Confirm(who, whom)),
         2 => (which(), does()).prop_map(|(c, does)| Op::Operator(c, does)),
         1 => (which(), any::<bool>()).prop_map(|(c, stays)| Op::Crowd(c, stays)),
         4 => who().prop_map(Op::Fetch),
@@ -399,7 +418,7 @@ impl Run {
         run(&clock, async {
             let mut phones = Vec::new();
             for name in PEOPLE {
-                phones.push(Phone::new(&world, name, None, false).await);
+                phones.push(Phone::new(&world, name, None, false, false).await);
             }
             world.server.make_remote_applicant(&user(PEOPLE[CAROL]));
             let mut spaces = Vec::new();
@@ -506,9 +525,12 @@ impl Run {
         run(&clock, async {
             match op {
                 Op::Restart(who, reads_all) => self.restart(who, reads_all).await,
-                Op::NewPhone(who, restores) => {
+                Op::NewPhone(who, restores, is_lost) => {
                     let old = Some(&self.phones[who]);
-                    self.phones[who] = Phone::new(&self.world, PEOPLE[who], old, restores).await;
+                    self.phones[who] = Phone::new(&self.world, PEOPLE[who], old, restores, is_lost).await;
+                    if is_lost {
+                        self.phones[who].makes_an_identity(&self.world.server).await;
+                    }
                     self.phones[who].start().await;
                 }
                 Op::Both(one, other) => drop(futures::join!(self.act(*one), self.act(*other))),
@@ -555,8 +577,10 @@ impl Run {
                 let (phone, space) = (&self.phones[self.whoever(who, which)], &self.spaces[which]);
                 let applications = phone.engine.applications(space).unwrap_or_default();
                 if let Some(Application { user_id, .. }) = applications.iter().cycle().nth(nth) {
-                    phone.client.lets_in(space, user_id, self.world.clock.now());
-                    phone.does(phone.engine.approve(space, user_id, &())).await;
+                    let approve = phone.engine.approve(space, user_id, &());
+                    phone
+                        .lets_in(space, user_id, self.identity(user_id).await, approve)
+                        .await;
                 }
             }
             Op::Reject(who, which, nth) => {
@@ -569,15 +593,14 @@ impl Run {
             Op::Invite(who, which, whom) => {
                 let (phone, space) = (&self.phones[self.whoever(who, which)], &self.spaces[which]);
                 let whom = user(PEOPLE[whom]);
-                phone.client.lets_in(space, &whom, self.world.clock.now());
-                phone.does(phone.engine.invite(space, &whom, &())).await;
+                let invite = phone.engine.invite(space, &whom, &());
+                phone.lets_in(space, &whom, self.identity(&whom).await, invite).await;
             }
             Op::Complete(who, which, nth) => {
                 let (phone, space) = (&self.phones[self.whoever(who, which)], &self.spaces[which]);
                 let waiting = phone.engine.waiting(space).unwrap_or_default();
-                if let Some(WaitingMember { user_id, .. }) = waiting.into_iter().cycle().nth(nth) {
-                    phone.client.lets_in(space, &user_id, self.world.clock.now());
-                    phone.does(phone.engine.complete_invites(space, &[user_id], &())).await;
+                if let Some(WaitingMember { user_id, .. }) = waiting.iter().cycle().nth(nth) {
+                    self.complete(phone, space, user_id).await;
                 }
             }
             Op::Remove(who, which, whom) => {
@@ -694,6 +717,28 @@ impl Run {
                 let done = phone.does(phone.engine.check_server(&self.spaces[which])).await;
                 phone.show(&done.unwrap_or_default());
             }
+            Op::NewIdentity(who) => {
+                let Some(theirs) = self.phones.get(who).or_else(|| self.whoever_waits()) else {
+                    return;
+                };
+                let identity = theirs.makes_an_identity(&self.world.server).await;
+                for phone in &self.phones {
+                    phone.may_take(&theirs.id, &identity);
+                }
+            }
+            Op::Chat(who, whom) => {
+                let whom = &self.phones[whom];
+                self.phones[who].chats_with(&whom.id, whom.identity().await);
+            }
+            Op::Meet(who, whom) if who == whom => {}
+            Op::Meet(who, whom) => {
+                let whom = &self.phones[whom];
+                self.phones[who].meets(&whom.id, whom.identity().await).await;
+            }
+            Op::Confirm(who, whom) => {
+                let (phone, whom) = (&self.phones[self.whoever(who, CLOSED_ONE)], &self.phones[whom]);
+                phone.confirms(&whom.id, whom.identity().await).await;
+            }
             Op::Operator(which, does) => self.operate(which, &does).await,
             Op::Crowd(which, stays) => {
                 let space = &self.spaces[which];
@@ -729,6 +774,33 @@ impl Run {
             Op::Settle => self.settle().await,
             Op::Restart(..) | Op::NewPhone(..) | Op::Both(..) => unreachable!("nothing else happens meanwhile"),
         }
+    }
+
+    /// The user of `phone` sends the invitations that `whom` waits for.
+    async fn complete(&self, phone: &Phone, space: &RoomId, whom: &UserId) {
+        let users = std::slice::from_ref(whom);
+        let complete = phone.engine.complete_invites(space, users, &());
+        phone.lets_in(space, whom, self.identity(whom).await, complete).await;
+    }
+
+    /// The encryption identity of one of [`PEOPLE`]. The others have none.
+    async fn identity(&self, id: &UserId) -> Option<MasterKey> {
+        let phone = self.phones.iter().find(|phone| phone.id == *id)?;
+        Some(phone.identity().await)
+    }
+
+    fn phone_of(&self, id: &UserId) -> &Phone {
+        self.phones.iter().find(|phone| phone.id == *id).unwrap()
+    }
+
+    fn whoever_waits(&self) -> Option<&Phone> {
+        self.phones.iter().find(|theirs| {
+            let mut spaces = self
+                .phones
+                .iter()
+                .flat_map(|phone| self.spaces.iter().map(move |space| (phone, space)));
+            spaces.any(|(phone, space)| phone.sees_to(space, &theirs.id))
+        })
     }
 
     fn whoever(&self, who: Who, which: Which) -> Who {
@@ -905,6 +977,17 @@ impl Run {
         }
     }
 
+    /// Whether the phone of `theirs` takes reports from the user of `phone`.
+    /// It drops those of somebody whom its own user knows by another
+    /// encryption identity, and does not ask.
+    fn takes_from(&self, theirs: &Phone, phone: &Phone) -> bool {
+        let identity = phone
+            .identity()
+            .now_or_never()
+            .expect("the test server answers at once");
+        !theirs.doubts(&phone.id, &identity)
+    }
+
     /// Whether a report by the user of `phone` gets to somebody, as things
     /// stand.
     fn can_arrive(&self, phone: &Phone, which: Which, report: &Report) -> bool {
@@ -923,11 +1006,52 @@ impl Run {
         let gets_it = |user: &UserId| *user != phone.id && Some(user) != report.user_id.as_ref();
         who_runs_it
             .iter()
-            .any(|user| gets_it(user) && self.can_report(user, which))
+            .any(|user| gets_it(user) && self.can_report(user, which) && self.takes_from(self.phone_of(user), phone))
     }
 
-    /// Everything works again, and whatever was left is done.
-    fn heal(&self) {
+    /// The users confirm whom their apps ask about, and let in again who
+    /// waits for that.
+    async fn answer(&self) {
+        for _ in 0..10 {
+            let mut is_any = false;
+            for phone in &self.phones {
+                for user in phone.asks_about() {
+                    phone.confirms(&user, self.phone_of(&user).identity().await).await;
+                    is_any = true;
+                }
+                for space in &self.spaces {
+                    let waiting = phone.engine.waiting(space).unwrap_or_default();
+                    for WaitingMember { user_id, .. } in waiting.iter().filter(|it| it.identity_changed) {
+                        self.complete(phone, space, user_id).await;
+                        is_any = true;
+                    }
+                }
+            }
+            if !is_any {
+                return;
+            }
+            self.settle().await;
+        }
+        panic!("the apps ask again and again");
+    }
+
+    /// Nobody waits for the invitations that a phone sees to.
+    fn check_who_waits(&self) {
+        for (phone, space) in self
+            .phones
+            .iter()
+            .flat_map(|phone| self.spaces.iter().map(move |space| (phone, space)))
+        {
+            for waiting in phone.engine.waiting(space).unwrap_or_default() {
+                let is_seen_to = waiting.continued_here || waiting.identity_changed;
+                assert!(!is_seen_to, "{} has {waiting:?}", phone.id);
+            }
+        }
+    }
+
+    /// Everything works again, and whatever was left is done. The users
+    /// `answer` what their apps ask, or not.
+    fn heal(&self, answer: bool) {
         for phone in &self.phones {
             phone.link.repair();
         }
@@ -944,8 +1068,14 @@ impl Run {
             };
             self.settle().await;
             wait(1).await;
-            self.check_the_reports(everything_works);
+            if answer {
+                self.answer().await;
+            }
+            self.check_the_reports(everything_works, answer);
             wait(1).await;
+            if answer {
+                self.check_who_waits();
+            }
             for days in [5, 30] {
                 // For a week a phone tries to get a report to somebody.
                 let may_try = |phone: &Phone| {
@@ -966,25 +1096,27 @@ impl Run {
     }
 
     /// The reports of a week have arrived. Everything has worked `since`
-    /// then, for a day.
-    fn check_the_reports(&self, since: Timestamp) {
+    /// then, for a day. If nobody has an `answer` to what the apps ask, some
+    /// are held back.
+    fn check_the_reports(&self, since: Timestamp, answer: bool) {
         let day = Duration::from_secs(24 * 60 * 60);
-        let phone_of = |id: &UserId| self.phones.iter().find(|phone| phone.id == *id).unwrap();
         let both = |phone| [(phone, OPEN_ONE), (phone, CLOSED_ONE)];
         for (phone, which) in self.phones.iter().flat_map(both) {
             let space = &self.spaces[which];
             for sent in phone.engine.sent_reports(space) {
                 let report = &sent.report;
                 let is_over = report.sent.saturating_add(REPORT_SEEN_TO_FOR) < since.saturating_add(day);
-                if is_over || !self.can_arrive(phone, which, report) {
+                let is_held_back = |delivery: &ReportDelivery| matches!(delivery, ReportDelivery::HeldBack(_));
+                let waits = !answer && sent.recipients.iter().any(|(_, delivery)| is_held_back(delivery));
+                if is_over || waits || !self.can_arrive(phone, which, report) {
                     continue;
                 }
                 assert_eq!(sent.state, SentReportState::Arrived, "{} sent {sent:?}", phone.id);
                 for (user, delivery) in &sent.recipients {
                     let runs = |community: &Reconciler| community.has_run_it_since(user, report.sent);
                     let has_run_it = self.can_report(user, which) && self.world.communities.with(space, runs);
-                    let theirs = phone_of(user);
-                    if !has_run_it || theirs.is_new || phone.is_new {
+                    let theirs = self.phone_of(user);
+                    if !has_run_it || theirs.is_new || phone.is_new || !self.takes_from(theirs, phone) {
                         continue;
                     }
                     assert_eq!(*delivery, ReportDelivery::Arrived, "{user} of {sent:?}");
@@ -1027,8 +1159,7 @@ impl Run {
                 .world
                 .communities
                 .with(space, |community| (community.owners(), community.state(space)));
-            let phone_of = |id: &UserId| self.phones.iter().find(|phone| phone.id == *id).unwrap();
-            let owner = phone_of(owners.last().unwrap());
+            let owner = self.phone_of(owners.last().unwrap());
             let files = owner.kept_pictures(&self.community(OWNER, which)).await;
             let shown = state.values().filter_map(|event| {
                 let (used_for, field) = match event.event_type.as_str() {
@@ -1043,13 +1174,13 @@ impl Run {
             for file in files.iter().filter(|file| file.event_id.is_some()) {
                 let of = &state[&("m.room.member".to_owned(), file.user_id.to_string())];
                 let is_out = membership(&of.content) != Some(Membership::Join);
-                if is_out && phone_of(&file.user_id).has_had(space, &file.claim_id).await {
+                if is_out && self.phone_of(&file.user_id).has_had(space, &file.claim_id).await {
                     // It is there when they come back.
                     continue;
                 }
                 kept.insert(file.uri.as_str(), file.used_for.clone());
             }
-            if owners.iter().any(|owner| phone_of(owner).is_new) {
+            if owners.iter().any(|owner| self.phone_of(owner).is_new) {
                 // Nobody but the phone before it knew of the picture of the
                 // community that it was about to see to.
                 shown.retain(|_, used_for| *used_for != InCommunity::Picture);
@@ -1099,11 +1230,13 @@ impl Run {
             // Whoever was not in, nor waiting, may not have heard of it.
             let own = end.others.get(me);
             ways.extend(own.map(|own| how_it_stands(own, me)).unwrap_or_default());
-            let before = own.and_then(|own| own.before.as_deref());
-            if !community.has(space) && before.is_some_and(|it| it.membership == Membership::Invite) {
+            if !community.has(space) {
                 // A phone that was off until the server forgot the community
-                // does not hear that the invitation ended.
-                ways.push((CommunityState::Invited, None));
+                // does not hear how the invitation or the application ended.
+                let before = own.and_then(|own| own.before.as_deref());
+                let before = std::iter::successors(before, |it| it.before.as_deref());
+                let waited = before.take_while(|it| matches!(it.membership, Membership::Invite | Membership::Knock));
+                ways.extend(waited.flat_map(|it| ways_of(it, me)));
             }
             if *me == user(PEOPLE[CAROL]) && end.applicants.contains(me) {
                 // Their app takes an application back that is over by then.
@@ -1361,13 +1494,16 @@ proptest! {
     #![proptest_config(config())]
 
     #[test]
-    fn every_phone_shows_what_is_so_in_the_end(ops in prop::collection::vec(op(), 1..60)) {
+    fn every_phone_shows_what_is_so_in_the_end(
+        ops in prop::collection::vec(op(), 1..60),
+        answer in any::<bool>(),
+    ) {
         let mut run = Run::new();
         for op in ops {
             run.step(op);
             run.check();
         }
-        run.heal();
+        run.heal(answer);
         run.check_the_end();
     }
 }
