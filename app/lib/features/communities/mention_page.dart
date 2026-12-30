@@ -69,6 +69,7 @@ class MentionPage extends StatelessWidget {
     key: const Key('mention.everyone'),
     leading: const RowIcon(icon: Icons.groups_outlined),
     title: CommunitiesLocalizations.of(context).communitiesMentionEveryone,
+    wholeTitle: true,
     onTap: () => _choose(
       context,
       const MentionTarget.everyone(),

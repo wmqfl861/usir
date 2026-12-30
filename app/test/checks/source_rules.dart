@@ -64,6 +64,31 @@ List<String> networkUses(String path, String source) {
   return found;
 }
 
+/// Finds fields that can lose their name:
+///
+/// - One with `labelText` cuts it off when the text is large. A
+///   `LabeledField` writes it above the field then.
+/// - One with nothing but a hint has none for screen readers as soon as the
+///   user has typed something. A `HintedField` keeps it.
+List<String> namelessFields(String path, String source) {
+  final found = <String>[];
+  _parse(path, source, (unit, lineOf) {
+    unit.accept(
+      _NamedArguments((node) {
+        switch (node.name.lexeme) {
+          case 'labelText':
+            found.add('$path:${lineOf(node)}: a label that can be cut off');
+          case 'hintText'
+              when !_isWithin('LabeledField', node) &&
+                  !_isWithin('HintedField', node):
+            found.add('$path:${lineOf(node)}: a field with nothing but a hint');
+        }
+      }),
+    );
+  });
+  return found;
+}
+
 /// Finds imports of [path] that start with one of [forbidden], both given
 /// relative to `lib/`.
 List<String> importsOf(
@@ -206,13 +231,37 @@ bool _isShown(AstNode node) {
     if (_shown.contains(parent.name.lexeme)) return true;
     parent = parent.parent;
   }
-  if (parent is! ArgumentList) return false;
-  final call = parent.parent!.toSource();
-  final name = call
+  return parent is ArgumentList && _showing.contains(_calledWith(parent));
+}
+
+/// What is called with [arguments]: a function, or a class to make.
+String _calledWith(ArgumentList arguments) {
+  final call = arguments.parent!.toSource();
+  return call
       .substring(0, call.indexOf('('))
       .replaceFirst(RegExp(r'^(const|new) '), '')
       .replaceFirst(RegExp(r'<.*$'), '');
-  return _showing.contains(name);
+}
+
+/// Whether [node] is somewhere in the arguments of [name].
+bool _isWithin(String name, AstNode node) {
+  for (var above = node.parent; above != null; above = above.parent) {
+    if (above is ArgumentList && _calledWith(above) == name) return true;
+  }
+  return false;
+}
+
+/// Visits every argument with a name.
+class _NamedArguments extends RecursiveAstVisitor<void> {
+  _NamedArguments(this.found);
+
+  final void Function(NamedArgument node) found;
+
+  @override
+  void visitNamedArgument(NamedArgument node) {
+    found(node);
+    super.visitNamedArgument(node);
+  }
 }
 
 /// Visits every string, a string in several pieces once per piece, without

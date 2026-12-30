@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../core_api/generated/api/community.dart';
@@ -110,8 +112,12 @@ class _ChannelTab extends StatelessWidget implements PreferredSizeWidget {
   final ChannelView channel;
   final bool muted;
 
-  /// So that a long name leaves room for the others.
-  static const _widest = 160.0;
+  /// How wide a name may be, so that it leaves room for the others: about
+  /// ten Chinese characters, and never the whole screen.
+  static double _widest(BuildContext context) => math.min(
+    10 * MediaQuery.textScalerOf(context).scale(16),
+    0.7 * MediaQuery.sizeOf(context).width,
+  );
 
   @override
   Size get preferredSize => const Size.fromHeight(minTapHeight);
@@ -130,7 +136,7 @@ class _ChannelTab extends StatelessWidget implements PreferredSizeWidget {
         children: [
           if (channel.kind.icon case final icon?) Icon(icon, size: 18),
           ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: _widest),
+            constraints: BoxConstraints(maxWidth: _widest(context)),
             child: Text(
               channelName(context, channel.name),
               maxLines: 1,

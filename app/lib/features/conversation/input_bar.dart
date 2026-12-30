@@ -529,25 +529,30 @@ class InputBarState extends State<InputBar> with WidgetsBindingObserver {
                             describe: widget.host.describe,
                             send: _sender(),
                           )
-                        : TextField(
-                            key: _field,
+                        : HintedField(
+                            hint: widget.hint ?? texts.conversationField,
                             controller: _composer.text,
-                            focusNode: _focus,
-                            // The emoji go where the cursor is, without a
-                            // keyboard.
-                            readOnly: _panel != null,
-                            showCursor: true,
-                            onTap: _panel != null ? focus : null,
-                            onChanged: (_) => _onTyped(),
-                            minLines: 1,
-                            maxLines: 5,
-                            keyboardType: TextInputType.multiline,
-                            textCapitalization: TextCapitalization.sentences,
-                            decoration: InputDecoration(
-                              hintText: widget.hint ?? texts.conversationField,
-                              isDense: true,
-                              // As high as the buttons beside it.
-                              contentPadding: const EdgeInsets.all(Gaps.m),
+                            multiline: true,
+                            field: (hint) => TextField(
+                              key: _field,
+                              controller: _composer.text,
+                              focusNode: _focus,
+                              // The emoji go where the cursor is, without a
+                              // keyboard.
+                              readOnly: _panel != null,
+                              showCursor: true,
+                              onTap: _panel != null ? focus : null,
+                              onChanged: (_) => _onTyped(),
+                              minLines: 1,
+                              maxLines: 5,
+                              keyboardType: TextInputType.multiline,
+                              textCapitalization: TextCapitalization.sentences,
+                              decoration: InputDecoration(
+                                hintText: hint,
+                                isDense: true,
+                                // As high as the buttons beside it.
+                                contentPadding: const EdgeInsets.all(Gaps.m),
+                              ),
                             ),
                           ),
                   ),

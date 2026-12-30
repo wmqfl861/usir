@@ -85,6 +85,7 @@ class ReceivedReportsPage extends StatelessWidget {
         report.reported,
         message: report.message != null,
       ),
+      wholeTitle: true,
       time: listTime(
         context,
         DateTime.fromMillisecondsSinceEpoch(report.receivedAtMs),

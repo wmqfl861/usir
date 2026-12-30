@@ -34,22 +34,27 @@ class FindField extends StatelessWidget {
     padding: const EdgeInsets.fromLTRB(Gaps.l, Gaps.s, Gaps.l, Gaps.s),
     child: ListenableBuilder(
       listenable: controller,
-      builder: (context, _) => TextField(
-        key: Key('$name.find'),
+      builder: (context, _) => HintedField(
+        hint: hint,
         controller: controller,
-        textInputAction: TextInputAction.search,
-        decoration: InputDecoration(
-          hintText: hint,
-          prefixIcon: const Icon(Icons.search),
-          suffixIcon: controller.text.isEmpty
-              ? null
-              : IconButton(
-                  key: Key('$name.clear'),
-                  tooltip: CommunitiesLocalizations.of(context)
-                      .communitiesFindClear,
-                  icon: const Icon(Icons.close),
-                  onPressed: controller.clear,
-                ),
+        hasIcon: true,
+        field: (hint) => TextField(
+          key: Key('$name.find'),
+          controller: controller,
+          textInputAction: TextInputAction.search,
+          decoration: InputDecoration(
+            hintText: hint,
+            prefixIcon: const Icon(Icons.search),
+            suffixIcon: controller.text.isEmpty
+                ? null
+                : IconButton(
+                    key: Key('$name.clear'),
+                    tooltip: CommunitiesLocalizations.of(context)
+                        .communitiesFindClear,
+                    icon: const Icon(Icons.close),
+                    onPressed: controller.clear,
+                  ),
+          ),
         ),
       ),
     ),
