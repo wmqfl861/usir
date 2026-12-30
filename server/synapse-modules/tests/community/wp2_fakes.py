@@ -31,7 +31,7 @@ from urllib.parse import unquote
 
 import pytest
 from canonicaljson import encode_canonical_json
-from synapse.api.constants import MAX_DEPTH, MAX_PDU_SIZE, Direction
+from synapse.api.constants import MAX_DEPTH, MAX_PDU_SIZE, Direction, EventTypes
 from synapse.api.errors import (
     EventSizeError,
     FederationError,
@@ -360,7 +360,7 @@ class FakeMemberHandler:
 
 class FakeEventCreationHandler:
     """Synapse's ``EventCreationHandler``, with which ``community.merges`` writes events that
-    follow others than the latest."""
+    follow others than the latest, and ``common.lost_rooms`` one that follows them all."""
 
     def __init__(self, server: RoomServer) -> None:
         self._server = server
@@ -396,6 +396,13 @@ class FakeEventCreationHandler:
         assert context is event
         return self._server.write_after(event)
 
+    async def _send_dummy_event_after_room_join(self, room_id: str) -> None:
+        """One of this server who is in there and may writes it."""
+        room = self._server.rooms[room_id]
+        sender = max(filter(self._server.is_mine, room.members()), key=room.level)
+        event = {"type": EventTypes.Dummy, "room_id": room_id, "sender": sender, "content": {}}
+        self._server.write_after(self._server.made_after(event, None, None))
+
 
 class FakeDeviceMessageHandler:
     """Synapse's ``DeviceMessageHandler.send_device_message``, behind ``send_to_device``."""
@@ -419,8 +426,8 @@ class FakeDeviceMessageHandler:
 
 
 class FakeFederationSender:
-    """Synapse's ``FederationSender.wake_destination``, the transactions that
-    ``community.reminders`` sends, and what ``common.lost_rooms.tell`` does."""
+    """Synapse's ``FederationSender.wake_destination``, and the transactions that
+    ``community.reminders`` sends."""
 
     def __init__(self, server: RoomServer) -> None:
         self._server = server
@@ -428,17 +435,12 @@ class FakeFederationSender:
         self.woken: list[tuple[str, int]] = []
         #: The events of every transaction, in order, with the server it went to.
         self.transactions: list[tuple[str, list[FakeEvent]]] = []
-        #: The events that were sent again, in order, with the servers they went to.
-        self.sent_again: list[tuple[str, list[str]]] = []
         #: Raised by the next transaction, if set.
         self.failure: Exception | None = None
         self._transaction_manager = SimpleNamespace(send_new_transaction=self._send)
 
     def wake_destination(self, destination: str) -> None:
         self.woken.append((destination, self._server._stored))
-
-    async def _send_pdu(self, pdu: FakeEvent, destinations: Iterable[str]) -> None:
-        self.sent_again.append((pdu.event_id, sorted(destinations)))
 
     async def _send(self, destination: str, events: list[FakeEvent], edus: list[Any]) -> None:
         assert not edus
@@ -456,6 +458,7 @@ class FakeFederationHandler:
         self._server = server
         self.on_get_missing_events: Any = None
         self.get_persisted_pdu: Any = None
+        self.maybe_backfill: Any = None
 
     async def on_make_join_request(self, origin: str, room_id: str, user_id: str) -> FakeEvent:
         room = self._server.rooms[room_id]
@@ -504,6 +507,7 @@ class FakeStore:
         self.devices_known: set[str] = set()
         #: The events that were taken out of memory, to be read again, in order.
         self.forgotten: list[str] = []
+        self.paginate_room_events_by_topological_ordering: Any = None
 
     def _invalidate_local_get_event_cache(self, event_id: str) -> None:
         self.forgotten.append(event_id)
@@ -789,8 +793,9 @@ class FakeOtherServers:
 
 
 class FakeFederationEvents:
-    """Synapse's ``FederationEventHandler.on_receive_pdu``: what it does about an event that
-    another server sent. Before that it checked the event (``RoomServer.sent``)."""
+    """Synapse's ``FederationEventHandler``, together with ``common.beginnings``: what it does
+    about an event that another server sent (``on_receive_pdu``), or that it asked for itself
+    (``_process_pulled_events``). Before that it checked the event (``RoomServer.sent``)."""
 
     def __init__(self, server: RoomServer) -> None:
         self._server = server
@@ -802,6 +807,9 @@ class FakeFederationEvents:
         self.refused: set[str] = set()
         #: If set, it takes no event before this.
         self.held_up: defer.Deferred[None] | None = None
+        # Nobody pages back here (``common.older_messages``).
+        self._run_push_actions_and_persist_event: Any = None
+        self.backfill: Any = None
 
     async def on_receive_pdu(self, origin: str, event: FakeEvent) -> None:
         store = self._server._hs.datastores.main
@@ -811,14 +819,31 @@ class FakeFederationEvents:
             return
         if event.event_id in self.refused:
             raise FederationError("ERROR", 403, "refused", affected=event.event_id)
-        room = self._server.rooms[event.room_id]
         first = await store.get_min_depth(event.room_id) or 0
-        for before in await self._missing(origin, event, first):
-            self._server._store(room, before)
+        await self._process_pulled_events(
+            origin, await self._ten_before(origin, event, first), backfilled=False
+        )
         if set(event.follows) - await store.have_events_in_timeline(event.follows):
-            if event.depth <= first:  # from before this server was in the room
-                raise FederationError("ERROR", 403, "missing", affected=event.event_id)
-            self._take_the_state(origin, event)
+            raise FederationError("ERROR", 403, "missing", affected=event.event_id)
+        self._store(event)
+
+    async def _process_pulled_events(
+        self, origin: str, events: Iterable[FakeEvent], backfilled: bool
+    ) -> None:
+        """One before which something is missing is only taken if that server knows what the
+        room was like then."""
+        assert not backfilled
+        store = self._server._hs.datastores.main
+        for event in events:
+            here = await store.have_events_in_timeline([event.event_id, *event.follows])
+            if event.event_id in here or event.event_id in self.refused:
+                continue
+            if not here.issuperset(event.follows) and not self._take_the_state(origin, event):
+                continue
+            self._store(event)
+
+    def _store(self, event: FakeEvent) -> None:
+        room = self._server.rooms[event.room_id]
         try:
             if event.state_key is not None and event.type != MEMBER:
                 self._server._authorize_state(
@@ -830,14 +855,15 @@ class FakeFederationEvents:
             return
         self._server._store(room, event)
 
-    def _take_the_state(self, origin: str, event: FakeEvent) -> None:
+    def _take_the_state(self, origin: str, event: FakeEvent) -> bool:
         """The state before an event, as the server says that sent it. What is new here holds
         from then on, if it is later than what this server has. It is not in the timeline, and
-        its place is below zero, like that of all that allowed it."""
-        self.gaps.append(event.event_id)
+        its place is below zero, like that of all that allowed it. Whether that server knows it:
+        what it was only given with the state of the room itself, it does not."""
         there, api = self._server._hs.others.up.get(origin), self._server
-        if there is None:
-            raise FederationError("ERROR", 403, "no state", affected=event.event_id)
+        if there is None or there.stored_events[event.event_id].internal_metadata.outlier:
+            return False
+        self.gaps.append(event.event_id)
         state = there._before(there.rooms[event.room_id], event)
         wanted = [*event.allowed_by, *state.values()]
         while wanted:
@@ -852,20 +878,23 @@ class FakeFederationEvents:
             ours, theirs = room.state.get(key), api.stored_events[event_id]
             if ours is None or ours.depth < theirs.depth:
                 room.change(api._stored + 1, key, theirs)
+        return True
 
-    async def _missing(self, origin: str, event: FakeEvent, first: int) -> list[FakeEvent]:
-        """What came before an event and is not here, unless it is more than ten events."""
+    async def _ten_before(self, origin: str, event: FakeEvent, first: int) -> list[FakeEvent]:
+        """The last ten events that came before this one and are not here, as far as the other
+        server has them."""
         there = self._server._hs.others.up.get(origin)
         here = self._server._hs.datastores.main.have_events_in_timeline
         found: dict[str, FakeEvent] = {}
-        wanted = set(event.follows) if event.depth > first else set()
-        while wanted := wanted - await here(wanted) - found.keys():
-            before = there.stored_events.get(event_id := wanted.pop()) if there else None
-            if before is None or len(found) == 10:
-                return []
-            found[event_id] = await self._server._hs.others._got(before)
+        wanted = set(event.follows) if there and event.depth > first else set()
+        while (wanted := wanted - await here(wanted) - found.keys()) and len(found) < 10:
+            known = [before for i in wanted if (before := there.stored_events.get(i))]
+            if not known:
+                break
+            before = max(known, key=lambda event: event.depth)
+            found[before.event_id] = await self._server._hs.others._got(before)
             wanted |= set(before.follows) if before.depth > first else set()
-        return sorted(found.values(), key=lambda event: event.depth)
+        return sorted(reversed(found.values()), key=lambda event: event.depth)
 
 
 class FakeEventContext:
@@ -913,6 +942,7 @@ class FakePaginationHandler:
         self.outcome = "complete"
         #: The IDs of those that failed on their own.
         self.failed_purges: set[str] = set()
+        self.get_messages: Any = None
 
     async def purge_room(self, room_id: str, force: bool) -> None:
         assert force

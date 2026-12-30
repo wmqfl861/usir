@@ -3,8 +3,9 @@
 paging back (``older_messages``, ``missed_messages``).
 
 The database has the tables of Synapse 1.167.1. Synapse's own functions write down there what a
-message names as before it, and what of that is missing, and read the pages; its own
-``get_messages`` answers the phone. The messages, and the other server, are stand-ins.
+message names as before it, and what of that is missing, read the pages, and ask the others one
+after the other for what is missing; its own ``get_messages`` answers the phone. The messages,
+and the other servers, are stand-ins.
 """
 
 from __future__ import annotations
@@ -18,8 +19,10 @@ from typing import Any
 import pytest
 import synapse.server  # before its handlers, which import one another in a circle
 import synapse.storage.schema
-from synapse.api.constants import MAX_DEPTH, Direction
+from synapse.api.constants import Direction
+from synapse.api.errors import RequestSendFailed
 from synapse.api.filtering import Filter
+from synapse.handlers.federation import FederationHandler
 from synapse.handlers.pagination import PaginationHandler
 from synapse.logging.context import make_deferred_yieldable
 from synapse.storage.database import DatabasePool, LoggingTransaction
@@ -36,6 +39,7 @@ from twisted.internet import defer, task
 from usir_synapse.common.older_messages import OlderMessages
 
 assert synapse.server
+HERE, THERE = "hs2.usir.test", "hs1.usir.test"
 ROOM, OTHER = "!channel:hs1.usir.test", "!other:hs1.usir.test"
 SCHEMA = Path(synapse.storage.schema.__file__).parent / "main"
 TABLES = (
@@ -51,7 +55,7 @@ class Message:
     def __init__(self, name: str, depth: int, before: Iterable[str], room_id: str) -> None:
         self.event_id, self.depth, self.room_id = name, depth, room_id
         self.before = tuple(before)
-        self.type = MESSAGE
+        self.type, self.sender = MESSAGE, f"@ann:{THERE}"
         self.outlier = False
         self.internal_metadata = SimpleNamespace(stream_ordering=0, is_outlier=lambda: self.outlier)
 
@@ -83,18 +87,21 @@ class Server:
     def __init__(self, *, repaired: bool = True, batch: int = 100, turned: bool = False) -> None:
         _running.append(self)
         self.reactor = task.Clock()
-        self.clock = Clock(self.reactor, server_name="hs2.usir.test")  # type: ignore[arg-type]
+        self.clock = Clock(self.reactor, server_name=HERE)  # type: ignore[arg-type]
         #: All messages, also those that only the other server has.
         self.all: dict[str, Message] = {}
         #: Those here, and those of them that Synapse leaves out of a page, since it has rejected
-        #: them. (Here they keep what was before them all the same.)
+        #: them. (Here they keep what was before them all the same, and others are asked for it.)
         self.here: set[str] = set()
         self.rejected: set[str] = set()
-        #: How many the other server gives at once.
+        #: The other servers, in the order in which they are asked, each with those of the
+        #: messages that it lacks itself.
+        self.others: dict[str, set[str]] = {THERE: set()}
+        #: How many they give at once, and those that cannot be reached.
         self.batch = batch
-        self.reachable = True
-        #: What it was asked for, each time.
-        self.asked: list[list[str]] = []
+        self.away: set[str] = set()
+        #: Which of them was asked for what, each time.
+        self.asked: list[tuple[str, list[str]]] = []
         #: What takes time if a test says so: asking the other server for the state of the room
         #: before the first message, reading a page, and writing: the message that is about to be
         #: written, and what lets it go on.
@@ -108,8 +115,8 @@ class Server:
         if turned:  # rows for which a query names no order come the other way round
             self.connection.execute("PRAGMA reverse_unordered_selects = ON")
 
-        self.federation = SimpleNamespace(maybe_backfill=self._maybe_backfill)
         self.events = SimpleNamespace(
+            backfill=self._backfill,
             _process_pulled_events=self._process_pulled_events,
             _run_push_actions_and_persist_event=self._run_push_actions_and_persist_event,
         )
@@ -118,11 +125,29 @@ class Server:
             database_engine=self._pool.engine,
             db_pool=self._pool,
             get_current_topological_token=self._depth_after,
+            get_events=self._nothing,
             get_events_as_list=self._get_events_as_list,
+            have_events_in_timeline=self._have_events_in_timeline,
             paginate_room_events_by_topological_ordering=self._paginate,
         )
         self.store._paginate_room_events_by_topological_ordering_txn = MethodType(
             StreamWorkerStore._paginate_room_events_by_topological_ordering_txn, self.store
+        )
+        for name in ("get_backfill_points_in_room", "get_successor_events"):
+            theirs = getattr(EventFederationWorkerStore, name)
+            setattr(self.store, name, MethodType(theirs, self.store))
+        state = SimpleNamespace(
+            get_current_hosts_in_room_ordered=self._hosts, get_state_ids_for_events=self._nothing
+        )
+        self.federation = SimpleNamespace(
+            hs=self,
+            server_name=HERE,
+            clock=self.clock,
+            store=self.store,
+            is_mine_server_name=lambda name: name == HERE,
+            maybe_backfill=self._maybe_backfill,
+            _federation_event_handler=self.events,
+            _storage_controllers=SimpleNamespace(main=self.store, state=state),
         )
         self._one_at_a_time = Linearizer(name="rounds", clock=self.clock)
         self.paging = SimpleNamespace(
@@ -155,14 +180,16 @@ class Server:
             PersistEventsStore._update_backward_extremeties, self._persisting
         )
 
-    async def _run_interaction(self, desc: str, func: Any, *args: Any, **kwargs: Any) -> Any:
+    async def _run_interaction(
+        self, desc: str, func: Any, *args: Any, db_autocommit: bool = False, **kwargs: Any
+    ) -> Any:
         return func(self._transaction(desc), *args, **kwargs)
 
     def _transaction(self, desc: str) -> LoggingTransaction:
         return LoggingTransaction(
             txn=self.connection.cursor(),
             name=desc,
-            server_name="hs2.usir.test",
+            server_name=HERE,
             database_engine=self._pool.engine,
         )
 
@@ -189,8 +216,11 @@ class Server:
     async def _yes(self, _requester: Any) -> bool:
         return True
 
-    async def _nothing(self, _events: Any, _user_id: str) -> dict[str, Any]:
+    async def _nothing(self, *_args: Any, **_kwargs: Any) -> dict[str, Any]:
         return {}
+
+    async def _hosts(self, _room_id: str) -> list[str]:
+        return [HERE, *self.others]
 
     # -- as Synapse does it ----------------------------------------------------------
 
@@ -198,46 +228,46 @@ class Server:
         self, room_id: str, current_depth: int, limit: int, record_time: bool = True
     ) -> bool:
         async with self._one_at_a_time.queue(room_id):
-            points = await EventFederationWorkerStore.get_backfill_points_in_room(
-                self.store,  # type: ignore[arg-type]
-                room_id=room_id,
-                nearby_depth=current_depth + 100,
-                limit=50,
+            return await FederationHandler._maybe_backfill_inner(
+                self.federation,  # type: ignore[arg-type]
+                room_id,
+                current_depth,
+                limit,
+                processing_start_time=None,
             )
-            points.sort(key=lambda point: (abs(current_depth - point[1]), point[1] > current_depth))
-            if not points and current_depth != MAX_DEPTH:
-                self.run_as_background_process(
-                    "later ones", self.federation.maybe_backfill, room_id, MAX_DEPTH, limit=limit
-                )
-            if not points or current_depth - 2 * limit > points[0][1]:
-                return False
-            asked = [event_id for event_id, _ in points[:5]]
-            self.asked.append(asked)
-            if not self.reachable:
-                return False
-            await self.events._process_pulled_events(
-                "hs1.usir.test", self._back_from(asked), backfilled=True
-            )
-            return True
 
-    def _back_from(self, names: Iterable[str]) -> list[Message]:
-        """What the other server answers: these, and the latest of those before them."""
+    async def _backfill(
+        self, dest: str, room_id: str, limit: int, extremities: Collection[str]
+    ) -> None:
+        self.asked.append((dest, [*extremities]))
+        if dest in self.away:
+            raise RequestSendFailed(OSError(), can_retry=False)
+        if events := self._back_from(dest, extremities):
+            await self.events._process_pulled_events(dest, events, backfilled=True)
+
+    def _back_from(self, server: str, names: Iterable[str]) -> list[Message]:
+        """What another server answers: these, and the latest of those before them."""
         found: list[Message] = []
-        left = {name for name in names if name in self.all}
+        left = {name for name in names if name in self.all.keys() - self.others[server]}
         while left and len(found) < self.batch:
             latest = max((self.all[name] for name in left), key=lambda message: message.depth)
             found.append(latest)
             left.remove(latest.event_id)
-            left |= {name for name in latest.before if name in self.all}
+            left |= {
+                name for name in latest.before if name in self.all.keys() - self.others[server]
+            }
         return found
 
     async def _process_pulled_events(
-        self, _origin: str, events: Collection[Message], backfilled: bool
+        self, origin: str, events: Collection[Message], backfilled: bool
     ) -> None:
         if self.state is not None:
             await make_deferred_yieldable(self.state)
         for event in sorted(events, key=lambda event: event.depth):
-            if event.event_id not in self.here:
+            # A server that lacks what was before an event cannot tell the state of the room there.
+            if event.event_id not in self.here and not (
+                {*event.before} - self.here & self.others[origin]
+            ):
                 await self.events._run_push_actions_and_persist_event(event, None, backfilled)
 
     async def _run_push_actions_and_persist_event(
@@ -280,14 +310,18 @@ class Server:
         if not event.outlier:
             self.here.add(event.event_id)
 
+    async def _have_events_in_timeline(self, names: Iterable[str]) -> set[str]:
+        return {*names} & self.here
+
     async def _get_events_as_list(
-        self, names: Collection[str], get_prev_content: bool = False
+        self, names: Collection[str], get_prev_content: bool = False, redact_behaviour: Any = None
     ) -> list[Message]:
         for name in names:
             sql = "SELECT stream_ordering FROM events WHERE event_id = ?"
             ((place,),) = self.connection.execute(sql, (name,)).fetchall()
             self.all[name].internal_metadata.stream_ordering = place
-        return [self.all[name] for name in names if name not in self.rejected]
+        left_out = self.rejected if redact_behaviour is None else set()
+        return [self.all[name] for name in names if name not in left_out]
 
     async def _depth_after(self, room_id: str, stream: int) -> int:
         sql = (
