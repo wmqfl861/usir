@@ -23,21 +23,21 @@ use crate::test_phone::{BOB, code_for};
 const TEN_SECONDS: Duration = Duration::from_secs(10);
 
 /// The local network that both phones are in.
-fn nearby(world: &World) -> FakeLocalNetwork {
+pub(super) fn nearby(world: &World) -> FakeLocalNetwork {
     FakeLocalNetwork::new(Arc::new(world.clock.clone()), Arc::new(SeededRng::new(7)))
 }
 
 impl App {
     /// This is the new phone, which waits for the old one.
-    async fn receives(&self, network: &FakeLocalNetwork) -> Moving {
+    async fn receives(&self, network: &FakeLocalNetwork) -> Result<Moving> {
         let connector = Arc::new(network.connector());
-        Moving::of(self.online.receive_from_old_phone(connector).await.unwrap())
+        self.online.receive_from_old_phone(connector).await.map(Moving::of)
     }
 
     /// This is the old phone, which has scanned `code`.
-    async fn sends(&self, network: &FakeLocalNetwork, code: MigrationCode) -> Moving {
+    async fn sends(&self, network: &FakeLocalNetwork, code: MigrationCode) -> Result<Moving> {
         let connector = Arc::new(network.connector());
-        Moving::of(self.online.send_to_new_phone(connector, code).await.unwrap())
+        self.online.send_to_new_phone(connector, code).await.map(Moving::of)
     }
 
     /// Waits until nobody wants this phone to rest any more.
@@ -82,23 +82,33 @@ impl Moving {
 
     /// Waits for the next state that `pick` takes.
     async fn until<T>(&mut self, pick: impl Fn(&State) -> Option<T>) -> T {
-        while let Some(state) = self.states.next().await {
-            let picked = pick(&state);
-            self.seen.push(state);
-            if let Some(picked) = picked {
-                return picked;
-            }
+        match self.may_get_to(pick).await {
+            Ok(picked) => picked,
+            Err(error) => panic!("it ended after {:?}: {error:?}", self.seen),
         }
-        panic!("it ended after {:?}", self.seen);
     }
 
-    async fn code(&mut self) -> MigrationCode {
-        let link = self.until(|state| match state {
+    /// The same, or says why it has ended before that.
+    async fn may_get_to<T>(&mut self, pick: impl Fn(&State) -> Option<T>) -> Result<T> {
+        while let Some(state) = self.states.next().await {
+            let picked = pick(&state);
+            self.seen.push(state.clone());
+            match (picked, state) {
+                (Some(picked), _) => return Ok(picked),
+                (None, State::Failed { error }) => return Err(error),
+                (None, _) => {}
+            }
+        }
+        panic!("nobody said that it ended after {:?}", self.seen);
+    }
+
+    async fn code(&mut self) -> Result<MigrationCode> {
+        let link = self.may_get_to(|state| match state {
             State::ShowCode { link, .. } => Some(link.clone()),
             _ => None,
         });
-        match Site::OFFICIAL.parse(&link.await) {
-            Ok(Link::Migration(code)) => code,
+        match Site::OFFICIAL.parse(&link.await?) {
+            Ok(Link::Migration(code)) => Ok(code),
             other => panic!("{other:?}"),
         }
     }
@@ -145,20 +155,33 @@ impl Moving {
 /// `old` sends everything to `new`: both ends, once the user has typed the
 /// digits, which a key identity does not need.
 async fn begin(network: &FakeLocalNetwork, old: &App, new: &App) -> [Moving; 2] {
-    let mut receiving = new.receives(network).await;
-    let mut sending = old.sends(network, receiving.code().await).await;
+    may_begin(network, old, new).await.unwrap()
+}
+
+/// The same, where something may be in the way.
+async fn may_begin(network: &FakeLocalNetwork, old: &App, new: &App) -> Result<[Moving; 2]> {
+    let mut receiving = new.receives(network).await?;
+    let mut sending = old.sends(network, receiving.code().await?).await?;
     let user = old.account.state().account.unwrap();
     if !user.is_key_identity() {
-        let digits = sending.until(|state| match state {
+        let digits = sending.may_get_to(|state| match state {
             State::ShowDigits { digits } => Some(digits.clone()),
             _ => None,
         });
-        let digits = digits.await;
+        let digits = digits.await?;
         let asks = |state: &State| matches!(state, State::EnterDigits).then_some(());
-        receiving.until(asks).await;
+        receiving.may_get_to(asks).await?;
         assert!(receiving.migration.enter_digits(&digits).unwrap());
     }
-    [sending, receiving]
+    Ok([sending, receiving])
+}
+
+/// `old` sends everything to `new`, and something may be in the way: what the
+/// old phone and the new one say in the end.
+pub(super) async fn may_move(network: &FakeLocalNetwork, old: &App, new: &App) -> Result<[Result<Imported>; 2]> {
+    let [mut sending, mut receiving] = may_begin(network, old, new).await?;
+    let (sent, received) = join(sending.ends(), receiving.ends()).await;
+    Ok([sent, received])
 }
 
 /// The same up to the end: what has come over.
@@ -467,7 +490,7 @@ async fn only_the_phone_that_takes_the_account_over_gets_it() {
     let old = App::set_up(&world, ALICE).await;
     let _bobs = App::set_up(&world, BOB).await;
     let bobs_new = App::on_a_new_phone(&world, BOB).await;
-    let of_bob = bobs_new.receives(&network).await.code().await;
+    let of_bob = bobs_new.receives(&network).await.unwrap().code().await.unwrap();
     let is_other = |error: UsirError| {
         assert_eq!(
             (error.kind, error.code.as_str()),
@@ -477,7 +500,7 @@ async fn only_the_phone_that_takes_the_account_over_gets_it() {
     is_other(old.sends_nothing(&network, &of_bob).await);
 
     let new = App::on_a_new_phone(&world, ALICE).await;
-    let code = new.receives(&network).await.code().await;
+    let code = new.receives(&network).await.unwrap().code().await.unwrap();
     old.online.check_new_phone(&code).await.unwrap();
     is_other(old.sends_nothing(&network, &of_bob).await);
     for (user, device) in [

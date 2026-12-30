@@ -1,15 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! What becomes of two people and their chat over the years, with everything
-//! that the core has: they move to other phones and back to earlier ones, lose
-//! one, start over with another encryption identity and replace their keys. The
-//! app may be closed in the middle of that, the server or the network gone, and
-//! an answer lost. They do what anybody would who goes by what the app shows.
+//! that the core has: they move to other phones and back to earlier ones, with
+//! the old phone at hand, with a backup file or with neither, lose one, start
+//! over with another encryption identity and replace their keys. The app may be
+//! closed in the middle of that, the server or the network gone, and an answer
+//! lost. They do what anybody would who goes by what the app shows.
 //!
 //! Whatever came before, once both apps are open and reach the server:
 //!
 //! - each phone gets the account, without more than the user was told to keep,
 //!   and has nothing to say about it that is not so;
+//! - what comes along from the old phone, or in a file, is all there, and the
+//!   user need not type anything for the keys then;
 //! - the chat is there. It asks about the other one when that one has another
 //!   identity than the user knows, and then it always does, but not without
 //!   that;
@@ -19,10 +22,14 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::mem;
+use std::path::PathBuf;
 
-use usir_dm::engine::{ChatAlert, ChatState, Registered};
+use futures::future::pending;
+use tempfile::TempDir;
+use usir_dm::engine::{ChatAlert, ChatState, Progress, Registered, WaitsFor};
 use usir_dm::view::{self, ChatView};
 use usir_security::b64;
+use usir_security::backup::origin::{Origin, has_keys};
 use usir_security::mnemonic::{self, Language};
 use usir_security::provider::{Concern, Recovery, Replacement, SetUp};
 use usir_security::seed::IdentitySeed;
@@ -34,7 +41,8 @@ use usir_types::server_api::CodeAddress;
 use usir_types::{Archive, ConversationId, ErrorKind, IdentityProvider, MasterKey, Result, Rng, Timestamp, UsirError};
 
 use super::modules::{SECOND, TENTH, said, start_chat, time_goes_by, waiting};
-use super::*;
+use super::moving::{may_move, nearby};
+use super::{backups, *};
 use crate::SystemClock;
 use crate::online::security::{Encryption, Security};
 use crate::test_phone::{BOB, NAME, by_mail};
@@ -66,6 +74,30 @@ enum Trouble {
 /// before it was done.
 type Went<T = ()> = Option<Result<T>>;
 
+/// What the user has of the phone before when they take another one, apart from
+/// what the server keeps.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Along {
+    Nothing,
+    /// One of their backup files,
+    File(usize),
+    /// or the phone itself, next to the new one.
+    Phone,
+}
+
+/// A backup file that somebody has kept, and how things were then.
+#[derive(Clone)]
+struct Kept {
+    path: PathBuf,
+    /// What was in the chat.
+    said: BTreeSet<String>,
+    /// The identity by which the phone knew the other one, as far as that is
+    /// certain.
+    knows: Option<MasterKey>,
+    /// The keys by which the file shows that it is of the user.
+    own: Option<String>,
+}
+
 /// One of the two, and what they have.
 struct Person {
     name: &'static str,
@@ -92,6 +124,11 @@ struct Person {
     /// What any of their phones has shown of the other one.
     read: BTreeSet<String>,
     passwords: usize,
+    /// Their backup files, the latest last.
+    files: Vec<Kept>,
+    /// They have begun to start over, and the phone has not said that it is
+    /// done: the identity of the account before that.
+    began_with: Option<MasterKey>,
 }
 
 /// The key that the user types the words of.
@@ -110,6 +147,22 @@ async fn opens_on(world: &World, phone: Phone) -> App {
     // Another number for every app: each one begins at another time.
     let rng = SeededRng::new(world.clock.now().as_millis() as u64 + 1);
     App::open_with(world, phone, rng).await
+}
+
+/// What is said in `chat`, which may not be there.
+async fn said_in(archive: &dyn Archive, chat: &ConversationId) -> Vec<String> {
+    match archive.conversation(chat).await.unwrap() {
+        Some(_) => said(archive, chat).await,
+        None => Vec::new(),
+    }
+}
+
+/// The same on the phone of `app`.
+async fn said_on(app: &App, chat: &ConversationId) -> Vec<String> {
+    match app.account.state().archive {
+        Some(archive) => said_in(&*archive, chat).await,
+        None => Vec::new(),
+    }
 }
 
 impl Person {
@@ -140,6 +193,8 @@ impl Person {
             wrote: Vec::new(),
             read: BTreeSet::new(),
             passwords: 0,
+            files: Vec::new(),
+            began_with: None,
         }
     }
 
@@ -152,20 +207,43 @@ impl Person {
         self.app.as_ref().expect("an app that is open")
     }
 
-    /// Notes what the phone of `app` shows of `chat`.
-    async fn looks(&mut self, app: &App, chat: &ConversationId) {
-        let Some(archive) = app.account.state().archive else {
-            return;
-        };
-        let says = match archive.conversation(chat).await.unwrap() {
-            Some(_) => said(&*archive, chat).await,
-            None => Vec::new(),
-        };
+    /// Notes what one of their phones says in the chat, and gives what they
+    /// wrote themselves.
+    fn hears(&mut self, says: Vec<String>) -> Vec<String> {
         let mut once = BTreeSet::new();
         assert!(says.iter().all(|text| once.insert(text)), "twice the same: {says:?}");
         let (mine, others): (Vec<_>, Vec<_>) = says.into_iter().partition(|text| text.starts_with(self.name));
-        self.wrote = mine;
         self.read.extend(others);
+        mine
+    }
+
+    /// Notes what the phone of `app` shows of `chat`.
+    async fn looks(&mut self, app: &App, chat: &ConversationId) {
+        self.wrote = self.hears(said_on(app, chat).await);
+        // Whether these went out is not known here: they came with a file from
+        // before the key was replaced.
+        if self.wrote.is_empty() {
+            return;
+        }
+        let archive = app.account.state().archive.unwrap();
+        let messages = archive.messages(chat, Window::Latest { limit: 200 }).await.unwrap();
+        for old in messages.iter().filter(|message| message.is_unproven()) {
+            self.wrote.retain(|text| old.content["body"] != **text);
+        }
+    }
+
+    /// The keys by which a backup of what is in `app` now shows whose it is.
+    async fn own_keys(&self, app: &App) -> Option<String> {
+        match &self.is {
+            Is::Key { .. } => {
+                let key = StoredKey::read(&app.phone.edge.secrets).await.unwrap();
+                key.map(|key| key.public_key().to_string())
+            }
+            Is::Regular { .. } => {
+                let held = app.login().device.crypto.held_master_key().await.unwrap();
+                held.map(|key| key.to_string())
+            }
+        }
     }
 
     /// What the app shows of `chat`.
@@ -178,6 +256,8 @@ impl Person {
 
 struct Walk<'a> {
     world: &'a World,
+    /// Where the backup files are.
+    dir: TempDir,
     rng: SeededRng,
     chat: ConversationId,
     both: [Person; 2],
@@ -191,6 +271,7 @@ impl<'a> Walk<'a> {
         let kinds = [seed.is_multiple_of(2), (seed / 2).is_multiple_of(2)];
         let mut walk = Self {
             world,
+            dir: tempfile::tempdir().unwrap(),
             rng: SeededRng::new(seed),
             chat: ConversationId::new(""),
             both: [
@@ -335,14 +416,45 @@ impl<'a> Walk<'a> {
         }
     }
 
-    async fn is_closed(&self, app: App) -> Phone {
-        // It may have to say goodbye to the other phone.
-        self.as_time_goes_by(app.close()).await
+    /// `app` is closed on a phone of `n`, and what comes until then is noted.
+    async fn is_closed(&mut self, n: usize, app: App) -> Phone {
+        let chat = self.chat.clone();
+        let App {
+            phone, account, online, ..
+        } = app;
+        let (archive, ended) = (account.state().archive, account.when_ended());
+        drop((online, account));
+        if let Some(archive) = archive {
+            // It may have to say goodbye to the other phone.
+            self.has_ended(|| Arc::strong_count(&archive) == 1).await;
+            self.both[n].hears(said_in(&*archive, &chat).await);
+        }
+        self.has_ended(ended).await;
+        phone
+    }
+
+    /// Waits until nothing goes on any more in an app that is closed.
+    async fn has_ended(&self, so: impl Fn() -> bool) {
+        let waits = async {
+            while !so() {
+                time_goes_by(self.world, TENTH).await;
+            }
+        };
+        tokio::select! {
+            biased;
+            () = waits => {}
+            () = SystemClock.sleep(SECOND * 8) => {
+                let tasks = tokio::runtime::Handle::current().metrics().num_alive_tasks();
+                let sleeps = self.world.clock.pending_sleeps();
+                panic!("something goes on in an app that is closed: {tasks} tasks, {sleeps} sleep");
+            }
+        }
     }
 
     /// There is nothing in the way of the app.
     fn is_well(&self, app: &App) {
         self.world.server.set_reachable(true);
+        self.world.server.lose_answer_after(u32::MAX);
         app.host.set_network(NetworkState::Wifi);
         app.host.set_lifecycle(LifecycleState::Foreground);
     }
@@ -358,7 +470,7 @@ impl<'a> Walk<'a> {
 
     async fn closes(&mut self, n: usize) {
         if let Some(app) = self.both[n].app.take() {
-            self.both[n].phone = Some(self.is_closed(app).await);
+            self.both[n].phone = Some(self.is_closed(n, app).await);
         }
     }
 
@@ -439,9 +551,10 @@ impl<'a> Walk<'a> {
 
     /// The user brings the account to the phone of `app`, in as many steps as
     /// it takes. One of them has some trouble. Gives the app as it is then.
-    async fn brings_it_to(&mut self, n: usize, mut app: App, mut trouble: Option<Trouble>) -> App {
+    async fn brings_it_to(&mut self, n: usize, mut app: App, mut trouble: Option<Trouble>, mut along: Along) -> App {
         let (mut after, mut restores_first) = (self.below(3), self.below(4) != 0);
-        for _ in 0..12 {
+        let is_along_first = self.below(3) != 0;
+        for _ in 0..16 {
             self.is_well(&app);
             let mut now = trouble.take_if(|_| after == 0);
             after = after.saturating_sub(1);
@@ -460,6 +573,19 @@ impl<'a> Walk<'a> {
                     Some(Ok(()))
                 }
                 Phase::SignedOut | Phase::ReadOnly => self.logs_in(n, &app, &mut now).await,
+                Phase::TakeoverPending if along != Along::Nothing && (is_along_first || !restores_first) => {
+                    self.connects(&app).await;
+                    let went = match along {
+                        Along::File(which) => self.takes_in(n, &app, which, &mut now).await,
+                        _ => self.hands_over(n, &app, &mut now).await.map(|went| went.map(|()| None)),
+                    };
+                    if let Some(Ok(knows)) = went {
+                        along = Along::Nothing;
+                        let person = &mut self.both[n];
+                        person.may_ask_again = knows.map_or(person.may_ask_again, |knows| !knows);
+                    }
+                    went.map(|went| went.map(drop))
+                }
                 Phase::TakeoverPending if restores_first => {
                     restores_first = false;
                     self.connects(&app).await;
@@ -476,7 +602,7 @@ impl<'a> Walk<'a> {
                 }
                 None => {
                     self.note("    the app is closed meanwhile");
-                    app = opens_on(self.world, self.is_closed(app).await).await;
+                    app = opens_on(self.world, self.is_closed(n, app).await).await;
                 }
             }
         }
@@ -488,14 +614,21 @@ impl<'a> Walk<'a> {
         for _ in 0..8 {
             self.opens(n).await;
             let app = self.both[n].app.take().expect("an app that is open");
-            let app = self.brings_it_to(n, app, None).await;
+            let app = self.brings_it_to(n, app, None, Along::Nothing).await;
             self.connects(&app).await;
             let went = self.restores(n, &app, &mut None).await;
             if let Some(Err(error)) = went {
                 self.note(format!("    {} cannot get the keys back: {error:?}", self.both[n].name));
-                self.both[n].app = Some(app);
                 assert_eq!(error.code, codes::RECOVERY_SECRET_WRONG);
-                panic!("the user has to start over");
+                // The phone on which they did that was gone before the new keys
+                // were anywhere else (R8 in docs/threat-models/wp4-restore.md).
+                let before = self.both[n].began_with.take().expect("no reason to start over");
+                assert_ne!(self.shown_identity(&app), before, "starting over had done nothing");
+                self.both[n].app = Some(app);
+                self.both[n].may_ask_again = true;
+                self.counts("starts over once more");
+                self.resets(n, None).await;
+                continue;
             }
             let set_up = app.modules().await.set_up;
             self.within("a phone that is set up", HOUR * 3, async |_| {
@@ -505,6 +638,7 @@ impl<'a> Walk<'a> {
             let is_done = self.heeds(n, &app).await;
             self.both[n].app = Some(app);
             if is_done {
+                self.both[n].began_with = None;
                 return;
             }
         }
@@ -571,6 +705,230 @@ impl<'a> Walk<'a> {
                 self.note(format!("{name} sets a password"));
                 false
             }
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // What comes along
+
+    /// The user keeps what is on the phone now in a file. Something in there
+    /// may not have gone out yet.
+    async fn keeps_a_file(&mut self, n: usize) {
+        if self.below(3) == 0 && self.both[n].app.is_some() {
+            self.note(format!("{} reaches nobody", self.both[n].name));
+            self.world.server.set_reachable(false);
+            self.closes(1 - n).await;
+            self.writes(n).await;
+        }
+        let Some(app) = self.both[n].app.take() else {
+            return;
+        };
+        let name = format!("{} {}.usir", self.both[n].name, self.both[n].files.len());
+        let path = self.dir.path().join(&name);
+        let writes = async {
+            let backup = app.online.for_backup().await?;
+            let has_keys = has_keys(&backup.front);
+            assert_eq!(app.online.backup_has_keys().await?, has_keys);
+            backups::write(backup, &path).await?;
+            Ok(has_keys)
+        };
+        let went = self
+            .tries(&app, &mut None, writes)
+            .await
+            .expect("nobody closes the app");
+        let chat = self.chat.clone();
+        let person = &mut self.both[n];
+        person.looks(&app, &chat).await;
+        match went {
+            Ok(has_keys) => {
+                let own = person.own_keys(&app).await;
+                assert_eq!(own.is_some(), has_keys);
+                person.files.push(Kept {
+                    path,
+                    said: said_on(&app, &chat).await.into_iter().collect(),
+                    knows: person.knows.clone().filter(|_| !person.may_ask_again),
+                    own,
+                });
+                self.note(format!("{name} is written, with keys: {has_keys}"));
+                self.counts("a file");
+            }
+            Err(error) => {
+                self.note(format!("{name} cannot be written: {error:?}"));
+                self.counts(format!("a file: {}", error.code));
+            }
+        }
+        self.both[n].app = Some(app);
+    }
+
+    /// Everything that `said` is on the phone of `app`.
+    async fn has_all(&self, app: &App, said_before: &BTreeSet<String>) {
+        let now: BTreeSet<_> = said_on(app, &self.chat).await.into_iter().collect();
+        let lost: Vec<_> = said_before.difference(&now).collect();
+        assert!(lost.is_empty(), "{lost:?} did not come along");
+    }
+
+    /// The user takes one of their files into the phone of `app`. Gives
+    /// whether that knows the other one by the same identity as the user does,
+    /// unless nothing was to be taken of it.
+    async fn takes_in(
+        &mut self,
+        n: usize,
+        app: &App,
+        which: usize,
+        trouble: &mut Option<Trouble>,
+    ) -> Went<Option<bool>> {
+        let kept = self.both[n].files[which].clone();
+        let file = Arc::new(backups::open(kept.path).await);
+        let takes = async {
+            let (device, origin) = app.online.backup_origin(file.front()).await?;
+            if origin == Origin::Unknown {
+                return Ok((origin, None));
+            }
+            let agreed = Some((device, origin));
+            let import = app.online.for_import(file.clone(), agreed, false)?;
+            Ok((origin, Some(import.run(|_| Ok(())).await?)))
+        };
+        let (origin, imported) = match self.tries(app, trouble, takes).await? {
+            Ok(done) => done,
+            Err(error) => return Some(Err(error)),
+        };
+        self.note(format!("    file {which} is {origin:?}: {imported:?}"));
+        self.counts(format!("a file: {origin:?}"));
+        // What the phone goes by.
+        let person = &self.both[n];
+        let goes_by = match &person.is {
+            Is::Key { .. } => person.own_keys(app).await,
+            Is::Regular { .. } => {
+                let last = app.login().device.crypto.last_held_master_key().await.unwrap();
+                Some(last.unwrap_or_else(|| self.shown_identity(app)).to_string())
+            }
+        };
+        let is_own = kept.own.is_some() && kept.own == goes_by;
+        assert_eq!(origin == Origin::Own, is_own, "{:?} and {goes_by:?}", kept.own);
+        let Some(imported) = imported else {
+            return Some(Ok(None));
+        };
+        assert!(!imported.damaged && imported.left_out == 0, "{imported:?}");
+        self.has_all(app, &kept.said).await;
+        Some(Ok(Some(is_own && kept.knows == self.both[n].knows)))
+    }
+
+    /// The user has the old phone next to that of `new`, to which it sends
+    /// everything.
+    async fn hands_over(&mut self, n: usize, new: &App, trouble: &mut Option<Trouble>) -> Went {
+        self.opens(n).await;
+        let old = self.both[n].app.take().expect("the old phone");
+        self.is_well(&old);
+        let chat = self.chat.clone();
+        self.both[n].looks(&old, &chat).await;
+        let there = said_on(&old, &chat).await.into_iter().collect();
+        let (network, breaks) = (nearby(self.world), self.below(5) == 0);
+        let (breaks_after, closes_old) = (self.some_turns(), self.below(2) == 0);
+        let moves = async {
+            let breaks_off = async {
+                if breaks {
+                    turns(breaks_after).await;
+                    if let Some(link) = network.links().last() {
+                        link.disconnect();
+                    }
+                }
+                pending().await
+            };
+            tokio::select! {
+                biased;
+                ended = may_move(&network, &old, new) => ended,
+                () = breaks_off => unreachable!(),
+            }
+        };
+        let went = self.tries(new, trouble, moves).await;
+        let went = match went {
+            None if closes_old => {
+                self.note("    the old phone closes the app meanwhile");
+                self.both[n].phone = Some(self.is_closed(n, old).await);
+                return Some(Err(UsirError::network("the old phone is not there any more")));
+            }
+            Some(Ok([sent, Ok(received)])) => {
+                self.note(format!("    everything comes over: {received:?}"));
+                self.counts("face to face");
+                if let Err(error) = sent {
+                    self.note(format!("    which the old phone does not know: {error:?}"));
+                    self.counts("face to face, half of it");
+                }
+                assert!(!received.damaged && received.left_out == 0, "{received:?}");
+                self.has_all(new, &there).await;
+                Some(Ok(()))
+            }
+            Some(Ok([_, Err(error)]) | Err(error)) => Some(Err(error)),
+            None => None,
+        };
+        self.both[n].app = Some(old);
+        went
+    }
+
+    /// The user takes one of their files into the phone that has the account.
+    async fn looks_into_a_file(&mut self, n: usize) {
+        if self.both[n].files.is_empty() || self.both[n].app.is_none() {
+            return;
+        }
+        let which = self.below(self.both[n].files.len() as u64) as usize;
+        let name = self.both[n].name;
+        self.note(format!("{name} takes file {which} in"));
+        let app = self.both[n].app.take().expect("an app that is open");
+        let mut trouble = self.some_trouble();
+        let went = self.takes_in(n, &app, which, &mut trouble).await;
+        self.both[n].app = Some(app);
+        // It may be in the archive already when the app is closed.
+        self.both[n].may_ask_again |= !matches!(went, Some(Ok(None | Some(true))));
+        self.has_gone(n, "takes a file in", &went.map(|went| went.map(drop)))
+            .await;
+    }
+
+    /// The user begins with a new phone, and goes on with the old one after
+    /// all.
+    async fn thinks_better_of_it(&mut self, n: usize) {
+        self.note(format!(
+            "{} takes a new phone, and changes their mind",
+            self.both[n].name
+        ));
+        self.counts("no new phone");
+        let new = opens_on(self.world, Phone::new(self.world)).await;
+        self.is_well(&new);
+        for _ in 0..4 {
+            if let Some(Ok(())) = self.logs_in(n, &new, &mut None).await {
+                break;
+            }
+            self.passes(SECOND * 5).await;
+        }
+        assert_eq!(stands(&new.account).0, Phase::TakeoverPending);
+        self.connects(&new).await;
+        let along = self.along(n);
+        let went = match along {
+            Along::Nothing => Some(Ok(())),
+            Along::File(which) => self
+                .takes_in(n, &new, which, &mut None)
+                .await
+                .map(|went| went.map(drop)),
+            Along::Phone => self.hands_over(n, &new, &mut None).await,
+        };
+        self.note(format!("  {along:?}: {went:?}"));
+        self.passes(SECOND * self.below(40) as u32).await;
+        new.account.log_out(self.below(2) == 0).await.unwrap();
+        let phone = self.is_closed(n, new).await;
+        self.both[n].earlier.push(phone);
+        if let Some(old) = &self.both[n].app {
+            self.is_well(old);
+            self.within("the old phone", HOUR, async |_| old.is_at_work().await)
+                .await;
+        }
+    }
+
+    /// What there is for the next phone.
+    fn along(&self, n: usize) -> Along {
+        let files = self.both[n].files.len() as u64;
+        match self.below(4) {
+            0 => Along::Phone,
+            1 | 2 if files > 0 => Along::File(self.below(files) as usize),
+            _ => Along::Nothing,
         }
     }
 
@@ -675,28 +1033,41 @@ impl<'a> Walk<'a> {
         view.alerts
     }
 
-    /// The account goes on on another phone, with what the server has: on an
-    /// earlier one, or on one with nothing on it. The last one may be broken.
-    async fn takes_another_phone(&mut self, n: usize, phone: Phone) {
-        let is_broken = self.below(4) == 0;
+    /// The account goes on on another phone, with what the server has and what
+    /// else there is: on an earlier one, or on one with nothing on it. The last
+    /// one may be broken.
+    async fn takes_another_phone(&mut self, n: usize, phone: Phone, is_new: bool) {
+        let along = self.along(n);
+        let is_broken = along != Along::Phone && self.below(3) == 0;
+        self.goes_on_with(n, phone, is_new, along, is_broken).await;
+    }
+
+    async fn goes_on_with(&mut self, n: usize, phone: Phone, is_new: bool, along: Along, is_broken: bool) {
         let trouble = self.some_trouble();
-        let name = self.both[n].name;
-        self.note(format!("  broken: {is_broken}, {trouble:?}"));
+        self.note(format!("  broken: {is_broken}, {trouble:?}, {along:?}"));
+        let person = &mut self.both[n];
+        person.may_ask_again = match along {
+            _ if !is_new => true,
+            // It knows what that one does.
+            Along::Phone => person.may_ask_again,
+            Along::File(_) | Along::Nothing => person.is_renewing,
+        };
         if is_broken {
             self.closes(n).await;
             self.both[n].phone = None;
         }
         let new = opens_on(self.world, phone).await;
-        let new = self.brings_it_to(n, new, trouble).await;
+        let new = self.brings_it_to(n, new, trouble, along).await;
         if let Some(old) = self.both[n].app.replace(new) {
             // It hears of that, unless it has no network.
-            self.passes(MINUTE * 2).await;
+            if old.host.network().borrow().is_online() {
+                let is_over = async |_: &Self| stands(&old.account).0 == Phase::ReadOnly;
+                self.within("the end of the phone before", MINUTE * 5, is_over).await;
+            }
+            self.passes(SECOND * 10).await;
             let chat = self.chat.clone();
             self.both[n].looks(&old, &chat).await;
-            if old.host.network().borrow().is_online() {
-                assert_eq!(stands(&old.account).0, Phase::ReadOnly, "the phone of {name} before");
-            }
-            let phone = self.is_closed(old).await;
+            let phone = self.is_closed(n, old).await;
             self.both[n].earlier.push(phone);
         }
         let phone = self.both[n].phone.take();
@@ -706,8 +1077,19 @@ impl<'a> Walk<'a> {
     async fn takes_a_new_phone(&mut self, n: usize) {
         self.note(format!("{} takes a new phone", self.both[n].name));
         self.counts("new phone");
-        self.both[n].may_ask_again = self.both[n].is_renewing;
-        self.takes_another_phone(n, Phone::new(self.world)).await;
+        self.takes_another_phone(n, Phone::new(self.world), true).await;
+    }
+
+    /// The phone is gone just after the user has written a file.
+    async fn loses_the_phone(&mut self, n: usize) {
+        self.keeps_a_file(n).await;
+        let Some(last) = self.both[n].files.len().checked_sub(1) else {
+            return;
+        };
+        self.note(format!("{} loses the phone", self.both[n].name));
+        self.counts("lost phone");
+        let new = Phone::new(self.world);
+        self.goes_on_with(n, new, true, Along::File(last), true).await;
     }
 
     async fn goes_back(&mut self, n: usize) {
@@ -718,8 +1100,7 @@ impl<'a> Walk<'a> {
         self.note(format!("{} goes back to phone {which}", self.both[n].name));
         self.counts("earlier phone");
         let phone = self.both[n].earlier.remove(which);
-        self.both[n].may_ask_again = true;
-        self.takes_another_phone(n, phone).await;
+        self.takes_another_phone(n, phone, false).await;
     }
 
     /// What `went` says becomes of the app of `n`.
@@ -745,11 +1126,16 @@ impl<'a> Walk<'a> {
     /// The user starts over with another encryption identity.
     async fn starts_over(&mut self, n: usize) {
         self.is_ready(n).await;
-        self.both[n].is_renewing = true;
-        let mut trouble = self.some_trouble();
+        let trouble = self.some_trouble();
         self.note(format!("  {trouble:?}"));
+        self.resets(n, trouble).await;
+    }
+
+    async fn resets(&mut self, n: usize, mut trouble: Option<Trouble>) {
+        self.both[n].is_renewing = true;
+        self.both[n].may_ask_again |= self.may_not_know_yet(n).await;
         let again = self.below(2) == 0;
-        let before = self.both[n].app().holds().await;
+        let before = self.shown_identity(self.both[n].app());
         let next = self.both[n].next_password();
         let person = &mut self.both[n];
         let secret = match &mut person.is {
@@ -783,8 +1169,28 @@ impl<'a> Walk<'a> {
             if let Is::Regular { passwords, .. } = &mut self.both[n].is {
                 passwords.truncate(1);
             }
+        } else {
+            self.both[n].began_with = Some(before);
         }
         self.has_gone(n, "starts over", &went).await;
+    }
+
+    /// The phone has not found out yet who the other one is. It cannot any
+    /// more once the keys are replaced that open what the account has of that.
+    async fn may_not_know_yet(&self, n: usize) -> bool {
+        let peer = self.both[n].shown(&self.chat).await.and_then(|chat| chat.peer);
+        let Some(peer) = peer else {
+            return true;
+        };
+        let modules = self.both[n].app().modules().await;
+        let registered = modules.chats.registered(peer).await.unwrap();
+        !matches!(registered, Registered::Key(_))
+    }
+
+    /// The identity of the account that everybody sees.
+    fn shown_identity(&self, app: &App) -> MasterKey {
+        let shown = self.world.server.matrix().shown_identity(&app.user_id());
+        shown.expect("an account with an identity")
     }
 
     async fn replaces_the_key(&mut self, n: usize) {
@@ -793,6 +1199,7 @@ impl<'a> Walk<'a> {
         }
         self.is_ready(n).await;
         self.both[n].is_renewing = true;
+        self.both[n].may_ask_again |= self.may_not_know_yet(n).await;
         let (mut trouble, is_early) = (self.some_trouble(), self.below(3) == 0);
         self.note(format!("  {trouble:?}, early: {is_early}"));
         let app = self.both[n].app.take().expect("an app that is open");
@@ -851,7 +1258,7 @@ impl<'a> Walk<'a> {
         let n = self.below(2) as usize;
         let name = self.both[n].name;
         let is_open = self.both[n].app.is_some();
-        match self.below(26) {
+        match self.below(36) {
             0..=7 => self.writes(n).await,
             8 if is_open => {
                 self.note(format!("{name} closes the app"));
@@ -896,12 +1303,34 @@ impl<'a> Walk<'a> {
                 turns(after).await;
                 self.closes(n).await;
             }
+            26..=29 => self.keeps_a_file(n).await,
+            30..=32 => self.looks_into_a_file(n).await,
+            33 => self.thinks_better_of_it(n).await,
+            34 | 35 => self.loses_the_phone(n).await,
             _ => {}
         }
         if self.below(3) != 0 {
             self.passes(TENTH * self.below(20) as u32).await;
         }
         self.looks().await;
+    }
+
+    /// The user says of what came with a file, and may have gone out long ago,
+    /// that it is to go.
+    async fn lets_it_go(&mut self, n: usize) {
+        let app = self.both[n].app();
+        let modules = app.modules().await;
+        let mut went = Vec::new();
+        for message in waiting(app, &self.chat).await {
+            if message.progress == Progress::Waits(WaitsFor::FromBackup) {
+                modules.chats.send_now(&self.chat, &message.id).await.unwrap();
+                went.push(message.id);
+            }
+        }
+        if !went.is_empty() {
+            self.note(format!("{} lets go what came with a file: {went:?}", self.both[n].name));
+            self.counts("waited for the user");
+        }
     }
 
     /// Whatever came before, the two can talk to each other.
@@ -920,6 +1349,9 @@ impl<'a> Walk<'a> {
                 assert!(!is_refused || !is_last, "{alerts:?}");
             }
             self.passes(SECOND * 5).await;
+        }
+        for n in 0..2 {
+            self.lets_it_go(n).await;
         }
         for n in 0..2 {
             self.writes(n).await;
