@@ -85,6 +85,13 @@ describe("the texts", () => {
     }
   });
 
+  it("name the outcomes of a report as the choices do", () => {
+    for (const { OUTCOME_LABELS, REPORT_TEXT } of [zh, en]) {
+      expect(REPORT_TEXT.resolveHint).toContain(OUTCOME_LABELS.invalid);
+      expect(REPORT_TEXT.resolveHint).toContain(OUTCOME_LABELS.no_action);
+    }
+  });
+
   it("stand in no other file", () => {
     const others = readdirSync("src", { recursive: true, encoding: "utf8" }).filter(
       (file) => /\.tsx?$/.test(file) && !file.startsWith("texts"),

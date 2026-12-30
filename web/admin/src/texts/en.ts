@@ -125,7 +125,10 @@ export const REPORT_TEXT = {
   viewed: (time: string) => `The evidence was last looked at ${time}`,
   outcome: "Outcome",
   resolvedAt: (time: string) => `resolved ${time}`,
+  /** The reporter has an account here, and their app shows what was decided. */
   resolveHint:
+    "Whoever reported it sees in the app whether it was dealt with and whether something was done, but not the note. “The report is false or an abuse of reports” reads there like “Nothing wrong was found”. No other server is told. The note is kept for good, so do not write in it who reported.",
+  resolveHintUntold:
     "The outcome stays on this server: neither the reporter nor another server is told. The note is kept for good, so do not write in it who reported.",
   changeResolution: "Change the outcome",
   onlyAbout: (subject: string) => `Only the reports about ${subject}.`,
