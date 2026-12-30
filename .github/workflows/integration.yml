@@ -19,7 +19,8 @@
 name: integration
 
 on:
-  workflow_call:
+  push:
+    branches: ['claude/wp0-try-launch6-1798595220']
 
 permissions:
   contents: read
