@@ -3,8 +3,9 @@
 //! Verifying a new phone of the account with the old one, as the user sees it
 //! (`sealed-record.md`, "交给别的设备"). C2 does it
 //! ([`usir_types::verification`]) and hands over the account's private keys.
-//! It does not know the record key, which follows here: neither phone says
-//! that it is done before that.
+//! It does not know the record key, which follows here, together with what the
+//! old phone remembers of the account's recovery keys and passwords: neither
+//! phone says that it is done before that.
 //!
 //! It has to be then and there: once the new phone has taken the account
 //! over, the old one is logged out.
@@ -36,7 +37,8 @@ impl DeviceIdentity {
     /// [`CryptoGateway::request_verification`]. It is done
     /// ([`VerificationState::Done`]) once this phone has everything that the
     /// other one has for it: the private keys of the account, the key of the
-    /// key backup and the record key.
+    /// key backup and the record key, with which comes by what to know the
+    /// recovery keys and passwords again that the account has had.
     ///
     /// The record key comes last. This phone waits a minute for it, and is
     /// done without it then: the old one may have none itself. When the

@@ -5,7 +5,8 @@ contracts/formats/identity.md, "用过的恢复口令".
 check_value() works out the check value of a key of Matrix secret storage as the Matrix
 specification has it (m.secret_storage.v1.aes-hmac-sha2), password_key() makes a recovery
 password into such a key, and recovery_key_text() writes a key as a recovery key.
-read_storage_keys_secret() reads the secret org.usir.storage_keys.
+read_storage_keys_secret() reads the secret org.usir.storage_keys, read_storage_keys() the
+same as the message org.usir.device.record_key has it.
 """
 
 from __future__ import annotations
@@ -72,14 +73,18 @@ def _is_key(key: Any) -> bool:
 def read_storage_keys_secret(text: str) -> list[dict[str, Any]] | str:
     """The keys, or why the secret says nothing."""
     try:
-        secret = json.loads(text)
+        return read_storage_keys(json.loads(text))
     except json.JSONDecodeError:
         return "malformed"
-    if not isinstance(secret, dict) or type(secret.get("v")) is not int or secret["v"] < 1:
+
+
+def read_storage_keys(known: Any) -> list[dict[str, Any]] | str:
+    """The keys, or why it says nothing."""
+    if not isinstance(known, dict) or type(known.get("v")) is not int or known["v"] < 1:
         return "malformed"
-    if secret["v"] > 1:
+    if known["v"] > 1:
         return "unsupported_version"
-    if not isinstance(secret.get("keys"), list) or not all(_is_key(key) for key in secret["keys"]):
+    if not isinstance(known.get("keys"), list) or not all(_is_key(key) for key in known["keys"]):
         return "malformed"
     fields = ("iv", "mac", "passphrase", "from", "identity")
-    return [{name: key[name] for name in fields if key.get(name) is not None} for key in secret["keys"]]
+    return [{name: key[name] for name in fields if key.get(name) is not None} for key in known["keys"]]

@@ -47,7 +47,7 @@ Future<void> changePhones(
   await tap('newPhone.done');
   await comes('tab.messages');
   await tester.pumpAndSettle();
-  expect(find.byKey(const Key('newPhone.strip')), findsNothing);
+  await pumpUntilGone(tester, find.byKey(const Key('newPhone.strip')));
 
   // It has the key all the same, which is enough to try again.
   await showApp(tester, other);
@@ -83,5 +83,5 @@ Future<void> _use(WidgetTester tester) async {
   await tapWhenFound(tester, find.byKey(const Key('dialog.confirm')));
   await pumpUntilFound(tester, find.byKey(const Key('tab.messages')));
   await tester.pumpAndSettle();
-  expect(find.byKey(const Key('banner.readOnly')), findsNothing);
+  await pumpUntilGone(tester, find.byKey(const Key('banner.readOnly')));
 }

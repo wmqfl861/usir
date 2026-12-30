@@ -39,7 +39,7 @@ Future<void> replaceKey(
   await tap('replaceKey.done');
   await tapWhenFound(tester, find.byType(BackButton));
   await tester.pumpAndSettle();
-  expect(find.byKey(const Key('banner.keyReplacement')), findsNothing);
+  await pumpUntilGone(tester, find.byKey(const Key('banner.keyReplacement')));
   final after = await seeOwnCode(tester);
   expect(after, isNot(before));
 

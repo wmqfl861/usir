@@ -3,19 +3,18 @@
 //! The phone with which the tests get and send files.
 
 use std::cell::Cell;
-use std::sync::{Arc, LazyLock};
+use std::sync::Arc;
 use std::time::Duration;
 
 use aes::Aes256;
 use aes::cipher::{KeyIvInit, StreamCipher};
 use ctr::Ctr128BE;
-use futures::executor::LocalPool;
 use futures::future::{AbortHandle, Abortable, RemoteHandle};
 use futures::stream::BoxStream;
-use futures::task::LocalSpawnExt;
 use futures::{FutureExt, StreamExt};
 use serde_json::{Value, json};
 use tokio::runtime::{Builder, Runtime};
+use tokio::task::LocalSet;
 use usir_media::{Expected, Media, Parts, State, here};
 use usir_testkit::archive::MemoryArchive;
 use usir_testkit::clock::ManualClock;
@@ -30,15 +29,11 @@ use usir_types::{
     Archive, Clock, ConversationId, JoinMode, MatrixGateway, MessageId, Result, RoomId, ServerApi, UserId, UsirError,
 };
 
-/// Files of the app are read, and pictures are unpacked, on threads of their
-/// own.
-static THREADS: LazyLock<Runtime> = LazyLock::new(|| Builder::new_current_thread().build().unwrap());
-
 /// A phone that is logged in, with one conversation: a channel of a community
 /// that its account has made. Everything on it happens in [`Self::settle`],
 /// and no time passes but what [`Self::wait`] says.
 pub struct Phone {
-    pub pool: LocalPool,
+    pub pool: Pool,
     pub clock: ManualClock,
     pub network: Arc<ManualConnectivity>,
     pub server: FakeMatrix,
@@ -65,7 +60,7 @@ impl Phone {
         let clock = ManualClock::default();
         let server = FakeMatrix::with_clock("hs1.usir.test", Arc::new(clock.clone()));
         let modules = FakeServer::new(&server);
-        let mut pool = LocalPool::new();
+        let pool = Pool::new();
         let client = Arc::new(pool.run_until(server.logged_in_client("alice")));
         let api = Arc::new(modules.api(Some(&client.session().unwrap().access_token)));
         let new = NewCommunity {
@@ -139,10 +134,11 @@ impl Phone {
         (self.media, self.stop) = begin(&self.pool, parts, &self.expected);
     }
 
-    /// Lets everything go on until all of it waits for something.
+    /// Lets everything go on until all of it waits for something, also what is
+    /// at work on a thread of its own: there files of the app are read, and
+    /// pictures are unpacked.
     pub fn settle(&mut self) {
-        let _inside = THREADS.enter();
-        self.pool.run_until_stalled();
+        self.pool.settle();
     }
 
     pub fn wait(&mut self, duration: Duration) {
@@ -220,9 +216,10 @@ impl Phone {
 
     /// Begins with `work`, which goes on in [`Self::settle`].
     pub fn begin<T: 'static>(&mut self, work: impl Future<Output = Result<T>> + 'static) -> Begun<T> {
-        let work = self.pool.spawner().spawn_local_with_handle(work).unwrap();
+        let (work, end) = work.remote_handle();
+        self.pool.spawn(work);
         self.settle();
-        Begun(work)
+        Begun(end)
     }
 
     /// How many files there are in the archive that nobody has.
@@ -240,25 +237,50 @@ impl<T> Begun<T> {
         (&mut self.0).now_or_never()
     }
 
-    /// The same once it has come to an end, for work that has threads of its
-    /// own.
+    /// The same once everything on `phone` has gone on, by when it has to have
+    /// come to its end.
     pub fn end(mut self, phone: &mut Phone) -> Result<T> {
-        for _ in 0..10_000 {
-            if let Some(end) = self.now() {
-                return end;
-            }
-            std::thread::sleep(Duration::from_millis(1));
-            phone.settle();
-        }
-        panic!("it does not end");
+        phone.settle();
+        self.now().expect("it is still going on")
     }
 }
 
-fn begin(pool: &LocalPool, parts: Parts, expected: &Expected) -> (Media, AbortHandle) {
+/// Where the work of a phone is done.
+pub struct Pool {
+    runtime: Runtime,
+    tasks: LocalSet,
+}
+
+impl Pool {
+    fn new() -> Self {
+        // Its time goes on by itself, and only when there is nothing to do.
+        let runtime = Builder::new_current_thread().enable_time().start_paused(true).build();
+        Self {
+            runtime: runtime.unwrap(),
+            tasks: LocalSet::new(),
+        }
+    }
+
+    fn spawn(&self, work: impl Future<Output = ()> + 'static) {
+        self.tasks.spawn_local(work);
+    }
+
+    /// See [`Phone::settle`].
+    fn settle(&self) {
+        #[expect(clippy::disallowed_methods, reason = "it is the time of the runtime that tells")]
+        self.run_until(async { tokio::time::sleep(Duration::from_millis(1)).await });
+    }
+
+    pub fn run_until<T>(&self, work: impl Future<Output = T>) -> T {
+        self.tasks.block_on(&self.runtime, work)
+    }
+}
+
+fn begin(pool: &Pool, parts: Parts, expected: &Expected) -> (Media, AbortHandle) {
     let media = Media::new(parts, expected.clone());
     let (stop, stopped) = AbortHandle::new_pair();
     let run = Abortable::new(media.clone().run(), stopped);
-    pool.spawner().spawn_local(run.map(drop)).unwrap();
+    pool.spawn(run.map(drop));
     (media, stop)
 }
 

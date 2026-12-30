@@ -89,7 +89,7 @@ pub(crate) struct StorageKeys {
     keys: Vec<StorageKey>,
 }
 
-/// Why the secret [`STORAGE_KEYS_SECRET`] says nothing.
+/// Why what comes from elsewhere says nothing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Unread {
     /// A newer version of the app wrote it: it is not written over.
@@ -100,6 +100,10 @@ pub(crate) enum Unread {
 impl StorageKeys {
     pub(crate) fn iter(&self) -> impl Iterator<Item = &StorageKey> {
         self.keys.iter()
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.keys.is_empty()
     }
 
     /// Now that the user's secret recovers `identity`, or is about to. It is
@@ -167,20 +171,38 @@ impl StorageKeys {
         [accounts, typed].map(|keys| Self { keys })
     }
 
+    /// Reads what goes wherever the account goes, from another phone. `None`
+    /// when it is anything else, as one that a user has only typed there.
+    pub(crate) fn of_account(json: &Json) -> Option<Self> {
+        let known = Self::deserialize(json).ok()?;
+        let is_typed = known.iter().any(|key| key.known == Known::Typed);
+        (!is_typed).then_some(known)
+    }
+
+    /// What goes wherever the account goes, with its version.
+    pub(crate) fn to_json(&self) -> Json {
+        let [accounts, _] = self.clone().apart();
+        json!({ "v": 1, "keys": accounts.keys })
+    }
+
+    /// Reads what [`Self::to_json`] gives.
+    pub(crate) fn from_json(json: &Json) -> Result<Self, Unread> {
+        match json["v"].as_u64() {
+            Some(1) => Self::of_account(json).ok_or(Unread::Malformed),
+            Some(2..) => Err(Unread::Newer),
+            _ => Err(Unread::Malformed),
+        }
+    }
+
     /// The text of the secret [`STORAGE_KEYS_SECRET`].
     pub(crate) fn to_secret(&self) -> String {
-        let [accounts, _] = self.clone().apart();
-        json!({ "v": 1, "keys": accounts.keys }).to_string()
+        self.to_json().to_string()
     }
 
     /// Reads the text of the secret [`STORAGE_KEYS_SECRET`].
     pub(crate) fn read_secret(text: &str) -> Result<Self, Unread> {
         let secret: Json = serde_json::from_str(text).map_err(|_| Unread::Malformed)?;
-        match secret["v"].as_u64() {
-            Some(1) => serde_json::from_value(secret).map_err(|_| Unread::Malformed),
-            Some(2..) => Err(Unread::Newer),
-            _ => Err(Unread::Malformed),
-        }
+        Self::from_json(&secret)
     }
 }
 

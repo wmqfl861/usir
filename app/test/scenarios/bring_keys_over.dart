@@ -110,5 +110,5 @@ Future<void> _use(WidgetTester tester) async {
   await tapWhenFound(tester, find.byKey(const Key('moving.start')));
   await pumpUntilFound(tester, find.byKey(const Key('tab.messages')));
   await tester.pumpAndSettle();
-  expect(find.byKey(const Key('banner.readOnly')), findsNothing);
+  await pumpUntilGone(tester, find.byKey(const Key('banner.readOnly')));
 }

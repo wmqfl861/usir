@@ -4,7 +4,7 @@
   "license": "AGPL-3.0-only",
   "name": "sealed/record-key",
   "spec": "contracts/formats/sealed-record.md",
-  "description": "The record key with the account's cross-signing master key it belongs to. write: the value of the secret org.usir.record_key and the content of the message org.usir.device.record_key for a pair of keys. secrets: JSON text of the secret, already decrypted, with the reason code of the first check that fails or, when valid, the two keys. Any result but valid means there is no such secret, but one with unsupported_version is not rewritten. messages: contents of the message, valid or ignored. Whether the master key is the one that the device holds comes afterwards and is not part of these cases. Public test values only.",
+  "description": "The record key with the account's cross-signing master key it belongs to. write: the value of the secret org.usir.record_key and the content of the message org.usir.device.record_key for a pair of keys. secrets: JSON text of the secret, already decrypted, with the reason code of the first check that fails or, when valid, the two keys. Any result but valid means there is no such secret, but one with unsupported_version is not rewritten. messages: contents of the message, valid or ignored. One that has storage_keys, what the device remembers of recovery keys and passwords, says in remembered how that reads, as in identity/storage-keys.json: the record key does not depend on it. Whether the master key is the one that the device holds comes afterwards and is not part of these cases. Public test values only.",
   "write": [
     {
       "id": "the-examples",
@@ -413,6 +413,120 @@
           "record_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
         }
       ],
+      "result": "ignored"
+    },
+    {
+      "id": "with-what-is-remembered",
+      "note": "From a phone of a regular account, on which a recovery key was used.",
+      "content": {
+        "v": 1,
+        "master_key": "/wg3ohbk/D4qUffqaJXCzjkB8QSRSPJxBcq9AtVO6cc",
+        "record_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+        "storage_keys": {
+          "v": 1,
+          "keys": [
+            {
+              "iv": "EBESExQVFhcYGRobHB0eHw",
+              "mac": "Zi8S43DR8vseZTd8LIDp8RfFkBMtdSw6LOXDEi1cOVo",
+              "from": "used",
+              "identity": "/wg3ohbk/D4qUffqaJXCzjkB8QSRSPJxBcq9AtVO6cc"
+            }
+          ]
+        }
+      },
+      "result": "valid",
+      "record_key_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "master_key_hex": "ff0837a216e4fc3e2a51f7ea6895c2ce3901f1049148f27105cabd02d54ee9c7",
+      "remembered": {
+        "result": "valid",
+        "keys": [
+          {
+            "iv": "EBESExQVFhcYGRobHB0eHw",
+            "mac": "Zi8S43DR8vseZTd8LIDp8RfFkBMtdSw6LOXDEi1cOVo",
+            "from": "used",
+            "identity": "/wg3ohbk/D4qUffqaJXCzjkB8QSRSPJxBcq9AtVO6cc"
+          }
+        ]
+      }
+    },
+    {
+      "id": "remembered-by-a-later-version",
+      "note": "The record key is good all the same.",
+      "content": {
+        "v": 1,
+        "master_key": "/wg3ohbk/D4qUffqaJXCzjkB8QSRSPJxBcq9AtVO6cc",
+        "record_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+        "storage_keys": {
+          "v": 2,
+          "keys": "in another way"
+        }
+      },
+      "result": "valid",
+      "record_key_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "master_key_hex": "ff0837a216e4fc3e2a51f7ea6895c2ce3901f1049148f27105cabd02d54ee9c7",
+      "remembered": {
+        "result": "unsupported_version"
+      }
+    },
+    {
+      "id": "remembered-in-an-unknown-way",
+      "note": "The same.",
+      "content": {
+        "v": 1,
+        "master_key": "/wg3ohbk/D4qUffqaJXCzjkB8QSRSPJxBcq9AtVO6cc",
+        "record_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+        "storage_keys": {
+          "v": 1,
+          "keys": [
+            {
+              "iv": "EBESExQVFhcYGRobHB0eHw",
+              "mac": "Zi8S43DR8vseZTd8LIDp8RfFkBMtdSw6LOXDEi1cOVo",
+              "from": "heard",
+              "identity": "/wg3ohbk/D4qUffqaJXCzjkB8QSRSPJxBcq9AtVO6cc"
+            }
+          ]
+        }
+      },
+      "result": "valid",
+      "record_key_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "master_key_hex": "ff0837a216e4fc3e2a51f7ea6895c2ce3901f1049148f27105cabd02d54ee9c7",
+      "remembered": {
+        "result": "malformed"
+      }
+    },
+    {
+      "id": "remembered-null",
+      "note": "The same.",
+      "content": {
+        "v": 1,
+        "master_key": "/wg3ohbk/D4qUffqaJXCzjkB8QSRSPJxBcq9AtVO6cc",
+        "record_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+        "storage_keys": null
+      },
+      "result": "valid",
+      "record_key_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "master_key_hex": "ff0837a216e4fc3e2a51f7ea6895c2ce3901f1049148f27105cabd02d54ee9c7",
+      "remembered": {
+        "result": "malformed"
+      }
+    },
+    {
+      "id": "remembered-without-the-record-key",
+      "content": {
+        "v": 1,
+        "master_key": "/wg3ohbk/D4qUffqaJXCzjkB8QSRSPJxBcq9AtVO6cc",
+        "storage_keys": {
+          "v": 1,
+          "keys": [
+            {
+              "iv": "EBESExQVFhcYGRobHB0eHw",
+              "mac": "Zi8S43DR8vseZTd8LIDp8RfFkBMtdSw6LOXDEi1cOVo",
+              "from": "used",
+              "identity": "/wg3ohbk/D4qUffqaJXCzjkB8QSRSPJxBcq9AtVO6cc"
+            }
+          ]
+        }
+      },
       "result": "ignored"
     }
   ]

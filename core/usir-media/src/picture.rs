@@ -33,6 +33,21 @@ impl Kind {
     /// Every one of them.
     pub(crate) const ALL: [Self; 4] = [Self::Jpeg, Self::Png, Self::Gif, Self::WebP];
 
+    /// How many bytes of a file it takes at most to know its kind.
+    pub(crate) const BEGINNING: usize = 12;
+
+    /// The kind of a file that begins like this, and what comes after the
+    /// bytes that say so. `None` when it is of none that the app shows.
+    pub(crate) fn of(file: &[u8]) -> Option<(Self, &[u8])> {
+        match file {
+            [0xff, 0xd8, rest @ ..] => Some((Self::Jpeg, rest)),
+            [0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1a, b'\n', rest @ ..] => Some((Self::Png, rest)),
+            [b'G', b'I', b'F', b'8', b'7' | b'9', b'a', rest @ ..] => Some((Self::Gif, rest)),
+            [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'E', b'B', b'P', rest @ ..] => Some((Self::WebP, rest)),
+            _ => None,
+        }
+    }
+
     /// Its media type.
     pub fn media_type(self) -> &'static str {
         match self {
@@ -70,14 +85,14 @@ impl Picture {
     /// The picture in `file`; `None` when it is of no kind that the app shows,
     /// or when it does not say how large it is.
     pub fn of(file: &[u8]) -> Option<Self> {
-        let (kind, size) = match file {
-            [0xff, 0xd8, rest @ ..] => (Kind::Jpeg, jpeg(rest)?),
-            [0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1a, b'\n', rest @ ..] => (Kind::Png, png(rest)?),
-            [b'G', b'I', b'F', b'8', b'7' | b'9', b'a', rest @ ..] => (Kind::Gif, gif(rest)?),
-            [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'E', b'B', b'P', rest @ ..] => (Kind::WebP, webp(rest)?),
-            _ => return None,
+        let (kind, rest) = Kind::of(file)?;
+        let size = match kind {
+            Kind::Jpeg => jpeg(rest),
+            Kind::Png => png(rest),
+            Kind::Gif => gif(rest),
+            Kind::WebP => webp(rest),
         };
-        Self::with(kind, size)
+        Self::with(kind, size?)
     }
 
     /// One of `size`; `None` for one without pixels.

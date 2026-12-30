@@ -11,17 +11,35 @@
 //! the new key with it. Nobody else is told, and what it tells besides is that
 //! this phone was online then.
 
+use std::collections::BTreeSet;
+
 use usir_types::UserId;
 
 use super::state::{Core, Kept};
+use super::tasks::Task;
 use crate::chat::Chat;
 
 impl Core {
     /// Finds out how often this account has replaced its key.
     pub async fn count_rotations(&mut self) {
         // Without an answer the next start of the app asks again.
-        if let Ok(Some(notice)) = self.deps.identity.rotation_notice().await {
+        let Ok(Some(notice)) = self.deps.identity.rotation_notice().await else {
+            return;
+        };
+        if self.rotations != notice.rotations {
             self.rotations = notice.rotations;
+            // While the key was being replaced there was nothing to send.
+            let peers: BTreeSet<_> = self.chats.values().map(|chat| chat.peer.clone()).collect();
+            peers.iter().for_each(|peer| self.tell_rotation_now(peer));
+        }
+    }
+
+    /// What kept the notice from `peer` may be over: when a try was to come
+    /// later, it comes now. One that is under way still counts.
+    pub fn tell_rotation_now(&mut self, peer: &UserId) {
+        let task = Task::SendRotation(peer.clone());
+        if self.tasks.has(&task) {
+            self.tasks.schedule(task, self.now());
         }
     }
 

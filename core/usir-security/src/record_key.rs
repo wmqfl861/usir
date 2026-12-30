@@ -14,6 +14,9 @@
 //! belongs to goes with it everywhere, and a device takes and uses it only
 //! while it holds the private keys of that master key.
 //!
+//! The message takes along by what the phone knows the account's recovery keys
+//! and recovery passwords again ([`HandOver`]).
+//!
 //! [`RecordKey`] itself, and what it seals, are in [`crate::sealed`].
 
 use base64::Engine as _;
@@ -25,6 +28,7 @@ use crate::canonical_json::{self, Value};
 use crate::sealed::RecordKey;
 use crate::signed::{has_fields, is_v1, newer_version};
 use crate::signing::PublicKey;
+use crate::storage_keys::StorageKeys;
 
 /// The secret of Matrix secret storage that holds the record key.
 pub const RECORD_KEY_SECRET: &str = "org.usir.record_key";
@@ -111,6 +115,36 @@ impl BoundRecordKey {
         Some(Self {
             key: RecordKey::from_text(content.get("record_key")?.as_str()?)?,
             master_key: decode_master_key(content.get("master_key")?.as_str()?)?,
+        })
+    }
+}
+
+/// What one device of the account hands to another: the message
+/// [`RECORD_KEY_MESSAGE`].
+pub(crate) struct HandOver {
+    pub(crate) bound: BoundRecordKey,
+    /// What it remembers of the recovery keys and recovery passwords of a
+    /// regular account.
+    pub(crate) storage_keys: StorageKeys,
+}
+
+impl HandOver {
+    /// The content of the message.
+    pub(crate) fn to_content(&self) -> Json {
+        let mut content = self.bound.to_content();
+        if !self.storage_keys.is_empty() {
+            content["storage_keys"] = self.storage_keys.to_json();
+        }
+        content
+    }
+
+    /// Reads the content of the message, as [`BoundRecordKey::from_content`].
+    /// When only what is remembered cannot be read, or is of a later version,
+    /// the record key is good all the same.
+    pub(crate) fn from_content(content: &Json) -> Option<Self> {
+        Some(Self {
+            bound: BoundRecordKey::from_content(content)?,
+            storage_keys: StorageKeys::from_json(&content["storage_keys"]).unwrap_or_default(),
         })
     }
 }
@@ -207,6 +241,39 @@ mod tests {
             assert!(BoundRecordKey::from_content(&content).is_none(), "{content}");
         }
         assert!(BoundRecordKey::from_content(&json!([])).is_none());
+    }
+
+    /// What a message says of recovery keys, and the record key whether or not
+    /// that can be read: `contracts/testvectors/sealed/record-key.json`, whose
+    /// record keys `tests/vectors.rs` goes through.
+    #[test]
+    fn messages_read_like_the_test_vectors() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../contracts/testvectors/sealed/record-key.json"
+        );
+        let vectors: Json = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let mut remembers = 0;
+        for case in vectors["messages"].as_array().unwrap() {
+            let read = HandOver::from_content(&case["content"]);
+            assert_eq!(read.is_some(), case["result"] == "valid", "{}", case["id"]);
+            let Some(read) = read else {
+                continue;
+            };
+            let known = &case["remembered"]["keys"];
+            assert_eq!(read.storage_keys.is_empty(), known.is_null(), "{}", case["id"]);
+            // Without what it cannot read, and otherwise as it came.
+            let mut written = case["content"].clone();
+            let fields = written.as_object_mut().unwrap();
+            fields.remove("note");
+            if known.is_null() {
+                fields.remove("storage_keys");
+            } else {
+                remembers += 1;
+            }
+            assert_eq!(read.to_content(), written, "{}", case["id"]);
+        }
+        assert_eq!(remembers, 1);
     }
 
     #[test]

@@ -638,6 +638,9 @@ impl Core {
         let gives_up = phones.devices.is_empty() && !self.listens_to(peer);
         self.phones.insert(peer.clone(), phones);
         let now = self.now();
+        if changed {
+            self.tell_rotation_now(peer);
+        }
         for id in self.with_peer(peer) {
             if changed {
                 // What goes to the old phone is of no use.

@@ -910,6 +910,18 @@ fn what_cannot_be_taken_is_counted() {
                 "not scanned",
             ),
             (record("identity", "standing", r#"{"leaked":"all"}"#), "cannot be read"),
+            (
+                record("identity", "storage_keys", r#"{"keys":[{"iv":"a","from":"shown"}]}"#),
+                "cannot be read",
+            ),
+            (
+                record(
+                    "identity",
+                    "storage_keys",
+                    r#"{"keys":[{"iv":"a","mac":"b","from":"typed"}]}"#,
+                ),
+                "only typed there",
+            ),
             (record("identity", &format!("check/{carol}"), "{}"), "not carried"),
             (record("identity", "declaration", "{}"), "not carried"),
             (record("identity", "later/1", "{}"), "of a later version"),

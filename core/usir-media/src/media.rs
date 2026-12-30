@@ -12,7 +12,7 @@ use futures::stream::{BoxStream, FuturesUnordered, empty, iter, unfold};
 use futures::{StreamExt, TryStreamExt};
 use serde_json::Value;
 use tokio::sync::{Semaphore, SemaphorePermit, watch};
-use usir_types::archive::{Archive, ArchiveChange, FileOwner, FileRole, MessageRecord, Mutation};
+use usir_types::archive::{Archive, ArchiveChange, FileRole, MessageRecord};
 use usir_types::clock::timeout;
 use usir_types::content::{MAX_SHOWN_BYTES, MAX_SMALL_BYTES, is_shown_image, role_of};
 use usir_types::error::codes::CANCELLED;
@@ -27,7 +27,9 @@ use crate::codes::NOT_AS_SENT;
 use crate::content::{RemoteFile, file_of, small_of};
 use crate::expected::{Asks, Expected, Files, Job, Lane, Outcome, Progress, State, Which};
 use crate::here;
-use crate::picture::{Picture, SMALL};
+use crate::image::small_version_of;
+use crate::intake::{Source, blocking, delete, put_file, unreadable};
+use crate::picture::{Kind, Picture};
 
 /// How large a file is at most whose message does not say it: what a server
 /// takes by default.
@@ -79,7 +81,7 @@ pub struct Media {
 /// How much happens at a time of what takes a lot of the network or of the
 /// memory.
 pub(crate) struct Places {
-    picture: Semaphore,
+    picture: Arc<Semaphore>,
     in_sight: Semaphore,
     other: Semaphore,
 }
@@ -88,19 +90,29 @@ impl Places {
     fn new() -> Self {
         Self {
             // An image of the camera takes up to 256 MB to unpack.
-            picture: Semaphore::new(1),
+            picture: Arc::new(Semaphore::new(1)),
             in_sight: Semaphore::new(Lane::InSight.at_once()),
             other: Semaphore::new(Lane::Other.at_once()),
         }
     }
 
-    /// Waits until there is one to unpack an image. It is free again when the
-    /// answer is dropped.
-    pub(crate) async fn picture(&self) -> Option<SemaphorePermit<'_>> {
-        self.picture.acquire().await.ok()
+    /// Runs `work`, which unpacks an image, where that holds nothing up, once
+    /// no other one is at that. It comes to its end also when nobody waits for
+    /// the answer any more, and has its place until then.
+    pub(crate) async fn unpack<T: Send + 'static>(
+        &self,
+        work: impl FnOnce() -> Result<T> + Send + 'static,
+    ) -> Result<T> {
+        let alone = self.picture.clone().acquire_owned().await;
+        blocking(move || {
+            let _alone = alone;
+            work()
+        })
+        .await
     }
 
-    /// The same for a file that goes to the server.
+    /// Waits until there is one for a file that goes to the server. It is free
+    /// again when the answer is dropped.
     pub(crate) async fn of(&self, lane: Lane) -> Option<SemaphorePermit<'_>> {
         let places = match lane {
             Lane::InSight => &self.in_sight,
@@ -308,34 +320,68 @@ impl Media {
             return Err(not_as_sent("it is no small version of an image"));
         }
         writer.finish().await?;
-        self.put(which, &wanted, writer.id().clone()).await
+        let mut files = vec![(writer.id().clone(), wanted.role)];
+        if wanted.is_image {
+            // Without one the app has to say that there is an image.
+            let small = self.make_small(which, writer.id()).await.ok().flatten();
+            files.extend(small.map(|small| (small, FileRole::Small)));
+        }
+        self.put(which, &wanted.file, files).await
     }
 
-    /// Has the message of `which` own the file `id`, which is what it was
-    /// `wanted` to be. `None` when the message tells of another one by now:
-    /// one that somebody vouches for can have taken the place of one that
-    /// nobody did, and must not get what came with that.
-    async fn put(&self, which: &Which, wanted: &Wanted, id: FileId) -> Result<Option<Outcome>> {
+    /// Makes the small version of the image in the file `id`, which is to be
+    /// that of the message of `which`, in a file that is nobody's yet. `None`
+    /// when there is one already, or when the image needs none, or cannot be
+    /// unpacked.
+    async fn make_small(&self, which: &Which, id: &FileId) -> Result<Option<FileId>> {
         let archive = &self.parts.archive;
-        let owner = FileOwner::Message {
-            conversation: which.conversation.clone(),
-            id: which.message.clone(),
-            role: wanted.role,
-        };
-        let mut is_its = self.tells_of(which, &wanted.file).await;
+        let is_here = here::find(&**archive, &which.conversation, &which.message, true);
+        if is_here.await?.is_some() {
+            return Ok(None);
+        }
+        let image = archive.open_file(id).await?;
+        // For what is no image at all, no other one has to wait.
+        if Kind::of(&image.read_at(0, Kind::BEGINNING).await?).is_none() {
+            return Ok(None);
+        }
+        let size = image.size();
+        let small = move || small_version_of(Source::Kept(image).open()?, size).map_err(unreadable);
+        match self.places.unpack(small).await? {
+            Some(small) => self.write(&small.bytes).await.map(Some),
+            None => Ok(None),
+        }
+    }
+
+    /// Writes `bytes` into a new file of the archive that is nobody's yet.
+    pub(crate) async fn write(&self, bytes: &[u8]) -> Result<FileId> {
+        let mut writer = self.parts.archive.create_file(Some(bytes.len() as u64)).await?;
+        writer.write(bytes).await?;
+        writer.finish().await?;
+        Ok(writer.id().clone())
+    }
+
+    /// Has the message of `which` own these `files`, which came of the one
+    /// that it `said`. `None` when it tells of another one by now: one that
+    /// somebody vouches for can have taken the place of one that nobody did,
+    /// and must not get what came with that.
+    async fn put(&self, which: &Which, said: &RemoteFile, files: Vec<(FileId, FileRole)>) -> Result<Option<Outcome>> {
+        let archive = &self.parts.archive;
+        let mut is_its = self.tells_of(which, said).await;
         if let Ok(true) = is_its {
-            let put = archive.commit(vec![Mutation::PutFile { id: id.clone(), owner }]).await;
-            is_its = match put {
+            let put = |(id, role): &(FileId, FileRole)| put_file(id, &which.conversation, &which.message, *role);
+            is_its = match archive.commit(files.iter().map(put).collect()).await {
                 // That can have happened in between.
-                Ok(_) => self.tells_of(which, &wanted.file).await,
+                Ok(_) => self.tells_of(which, said).await,
                 Err(error) => Err(error),
             };
         }
         if let Ok(true) = is_its {
             return Ok(Some(Outcome::Done));
         }
-        // Otherwise it goes when the archive is opened next.
-        let _ = archive.commit(vec![Mutation::DeleteFile { id }]).await;
+        // Otherwise they go when the archive is opened next.
+        let _ = archive
+            .commit(files.into_iter().map(|(id, _)| delete(id)).collect())
+            .await;
         match is_its {
             Ok(_) => Ok(None),
             // The message went meanwhile, or was taken back.
@@ -430,33 +476,39 @@ impl Media {
 
     /// The bytes of the small version of a message's image
     /// ([`SMALL`](crate::picture::SMALL)). They come from the server when they
-    /// are not here.
+    /// are not here. For an image that has none there this phone makes one as
+    /// soon as the image itself is here, and that comes for this when it is not
+    /// large.
     ///
     /// # Errors
     ///
-    /// With what the server says when they do not come, and `Cancelled` when
-    /// the app has asked for many others since.
+    /// With what the server says when they do not come, `Unsupported` when
+    /// there is none before the user has asked for the image, or none at all,
+    /// and `Cancelled` when the app has asked for many others since.
     pub async fn small(&self, conversation: &ConversationId, message: &MessageId) -> Result<Vec<u8>> {
         let archive = &*self.parts.archive;
         if let Some(small) = here::small(archive, conversation, message).await? {
             return Ok(small);
         }
         let content = self.content(conversation, message).await?;
-        let mut error = UsirError::unsupported("a small version of an image that has none");
+        let has_none = || UsirError::unsupported("a small version of an image that has none");
+        let mut error = has_none();
         for is_small in [true, false] {
-            let Some(wanted) = Wanted::of(&content, is_small).filter(|wanted| wanted.is_for_lists) else {
+            let Some(wanted) = Wanted::of(&content, is_small).filter(Wanted::is_for_lists) else {
                 continue;
             };
             let which = Which::of(conversation, message, is_small);
             match self.wait_for(which, &content, wanted.lane).await {
-                Some(State::Failed(why)) if why.is_retryable() => return Err(why),
-                Some(State::Failed(why)) => error = why,
+                // The image itself may be there all the same.
                 Some(State::Gone) => error = UsirError::not_found("the image is not there any more"),
+                Some(State::Failed(why)) if why.code == NOT_AS_SENT => error = why,
+                Some(State::Failed(why)) => return Err(why),
                 Some(State::Coming | State::Leaving) | None => match here::small(archive, conversation, message).await?
                 {
                     Some(small) => return Ok(small),
-                    // It has come, and is none that can stand in a list.
-                    None if here::find(archive, conversation, message, is_small).await?.is_some() => {}
+                    // It has come, and can neither stand in a list nor be made
+                    // smaller.
+                    None if here::find(archive, conversation, message, is_small).await?.is_some() => error = has_none(),
                     // The image itself would only come before those that the
                     // user looks at now.
                     None => return Err(UsirError::new(ErrorKind::Cancelled, CANCELLED, "others came first")),
@@ -498,8 +550,9 @@ struct Wanted {
     lane: Lane,
     /// How many bytes it has at most.
     most: u64,
-    /// Whether it can be shown in a list as it is, by what the message says.
-    is_for_lists: bool,
+    /// Whether it is an image that the app shows, and not the small version of
+    /// one.
+    is_image: bool,
 }
 
 impl Wanted {
@@ -514,28 +567,29 @@ impl Wanted {
                 role: FileRole::Small,
                 lane: Lane::InSight,
                 most,
-                is_for_lists: true,
+                is_image: false,
             });
         }
         let (file, role) = (file_of(content)?, role_of(content)?);
-        let is_shown = role == FileRole::Voice || is_shown_image(content);
-        let (lane, most) = match is_shown {
+        let is_image = is_shown_image(content);
+        let (lane, most) = match is_image || role == FileRole::Voice {
             true => (Lane::InSight, MAX_SHOWN_BYTES),
             false => (Lane::Other, MAX_FILE_BYTES),
         };
-        let side = |name: &str| {
-            let side = content["info"][name].as_u64()?;
-            Some(u32::try_from(side).unwrap_or(u32::MAX))
-        };
-        let is_small = side("w").zip(side("h")).is_none_or(|size| SMALL.holds(size));
-        let is_light = file.size.is_some_and(|size| size <= MAX_SMALL_BYTES);
         Some(Self {
             most: file.size.unwrap_or(most),
-            is_for_lists: is_shown && role == FileRole::Picture && is_light && is_small,
+            is_image,
             file,
             role,
             lane,
         })
+    }
+
+    /// Whether it comes as soon as a list shows the message: a small version,
+    /// and an image with no more bytes than one.
+    fn is_for_lists(&self) -> bool {
+        let is_light = self.file.size.is_some_and(|size| size <= MAX_SMALL_BYTES);
+        self.role == FileRole::Small || self.is_image && is_light
     }
 }
 
@@ -550,4 +604,25 @@ fn first_bytes_within(size: Option<u64>) -> Duration {
 fn not_as_sent(why: &str) -> UsirError {
     let message = format!("the server has another file: {why}");
     UsirError::new(ErrorKind::Internal, NOT_AS_SENT, message)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::mpsc::channel;
+
+    use futures::FutureExt;
+
+    use super::*;
+
+    /// One that nobody waits for any more takes as much memory.
+    #[tokio::test]
+    async fn an_image_has_its_place_until_it_is_unpacked() {
+        let places = Places::new();
+        let (go_on, waits) = channel::<()>();
+        let first = places.unpack(move || Ok(waits.recv().is_err()));
+        assert_eq!(first.now_or_never(), None);
+        assert_eq!(places.picture.available_permits(), 0);
+        drop(go_on);
+        assert_eq!(places.unpack(|| Ok("the next one")).await, Ok("the next one"));
+    }
 }

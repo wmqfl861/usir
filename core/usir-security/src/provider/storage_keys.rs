@@ -184,7 +184,7 @@ impl DeviceIdentity {
     /// Every key that this device remembers. One that cannot read them any
     /// more remembers none: the user can do without, but not without setting a
     /// recovery key or starting over.
-    async fn storage_keys(&self) -> Result<StorageKeys> {
+    pub(super) async fn storage_keys(&self) -> Result<StorageKeys> {
         let mut known = StorageKeys::default();
         for record in [TYPED_KEYS_RECORD, STORAGE_KEYS_RECORD] {
             let kept = self.archive.record(MODULE, record).await?;

@@ -104,6 +104,24 @@ impl<F: Read + Seek> Image<F> {
     }
 }
 
+/// The small version of the image in `file`, of `size` bytes, that somebody has
+/// sent without one. `None` when the image can stand in a list itself, and when
+/// it cannot be unpacked. This belongs on a thread of its own, as
+/// [`Image::of`].
+///
+/// # Errors
+///
+/// As [`Image::of`].
+pub(crate) fn small_version_of<F: Read + Seek>(file: F, size: u64) -> io::Result<Option<Packed>> {
+    let mut bare = Bare::of(file)?;
+    let picture = bare.picture();
+    if stands_in_a_list(picture, size) || !picture.is_bearable() {
+        return Ok(None);
+    }
+    let pixels = unpacked(&mut bare, SMALL);
+    pixels.map_or(Ok(None), |pixels| small_version(&pixels))
+}
+
 /// See [`Image::is_shown`].
 fn is_shown(picture: Picture, size: u64) -> bool {
     picture.is_bearable() && size <= MAX_SHOWN_BYTES
