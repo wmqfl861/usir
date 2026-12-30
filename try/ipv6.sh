@@ -33,6 +33,8 @@ sudo ip -6 route add fd00:6464:64::/96 dev nat64
 sudo sysctl -qw net.ipv6.conf.all.forwarding=1 net.ipv4.ip_forward=1
 sudo iptables -I DOCKER-USER -i nat64 -j ACCEPT
 sudo iptables -I DOCKER-USER -o nat64 -j ACCEPT
+# Docker drops what comes for a container from another interface than its network's.
+sudo iptables -t raw -I PREROUTING -i nat64 -j ACCEPT
 sudo ip6tables -P FORWARD ACCEPT
 sudo tayga -c "$state/tayga.conf"
 translated() { printf 'fd00:6464:64::%02x%02x:%02x%02x %s\n' $(tr . ' ' <<< "$1") "$2"; }
@@ -47,7 +49,18 @@ sudo mkdir -p /etc/netns/$net
 
 inside() { sudo --preserve-env=no_proxy,NO_PROXY,SSL_CERT_FILE ip netns exec $net "$@"; }
 echo "== the network with only IPv6"
-inside curl -s -m 20 --cacert "$SSL_CERT_FILE" https://hs1.usir.test/_matrix/client/versions | cut -c1-60; echo
+if ! inside curl -s -m 20 --cacert "$SSL_CERT_FILE" https://hs1.usir.test/_matrix/client/versions | cut -c1-60; then
+  inside ping -c 2 -W 2 fd00:6464:1::1 || true
+  inside ping -c 2 -W 2 fd00:6464:64::10.232.0.1 || true
+  inside ping -c 2 -W 2 hs1.usir.test || true
+  sudo iptables -t raw -L PREROUTING -v -n | head -12
+  sudo iptables -L FORWARD -v -n | head -12
+  sudo iptables -L DOCKER-USER -v -n
+  sudo ip6tables -L FORWARD -v -n | head
+  ip -6 route; ip route; ip -s link show nat64
+  exit 1
+fi
+echo
 inside curl -s -m 5 -k https://10.231.0.10/ > /dev/null || echo "no IPv4: $?"
 
 dart compile exe --packages=app/.dart_tool/package_config.json -o "$state/phone" app/test/three_phones/phone.dart
