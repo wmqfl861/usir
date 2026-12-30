@@ -259,6 +259,74 @@ def test_mutes_lower_the_member_in_every_channel_until_they_end() -> None:
     assert all(erin not in server.api.room(r).content(plan.PL)["users"] for r in rooms.values())
 
 
+def muted_in(server: Server, space_id: str) -> list[set[str]]:
+    """Who is muted in each channel."""
+    levels = [
+        server.api.room(room_id).content(plan.PL)["users"]
+        for room_id in channels(server, space_id).values()
+    ]
+    return [{user for user, level in users.items() if level < 0} for users in levels]
+
+
+def test_a_mute_ends_on_time_when_the_pass_before_took_long(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """In a big community a pass takes a minute."""
+    server = start_server()
+    space_id = server.create_community("owner")
+    erin = member_join(server, space_id, "erin")
+    server.settle()
+    until = server.api.clock.now_ms + 90_000
+    look = Reconciler._sync_members
+
+    async def slowly(*args: Any, **kwargs: Any) -> None:
+        server.api.clock.advance(60_000)
+        await look(*args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Reconciler, "_sync_members", slowly)
+        write(server, OWNER, space_id, ev.MUTE, {"v": 1, "until_ts": until}, erin[1:])
+        member_join(server, space_id, "frank")
+        server.api.advance(server.community.reconciler.debounce_ms)
+    assert until - server.api.clock.now_ms < 30_000
+    assert muted_in(server, space_id) == [{erin}] * 3
+    server.api.advance(until - server.api.clock.now_ms)
+    assert muted_in(server, space_id) == [{erin}] * 3
+    server.settle(horizon_ms=1)
+    assert muted_in(server, space_id) == [set()] * 3
+
+
+def test_a_mute_ends_although_somebody_comes_in_that_moment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The pass that lets them in comes just before the one that was to follow the end of the
+    mute. The mute of somebody else goes on."""
+    server = start_server()
+    space_id = server.create_community("owner")
+    erin = member_join(server, space_id, "erin")
+    grace = member_join(server, space_id, "grace")
+    now, hour_ms = server.api.clock.now_ms, 3_600_000
+    for user, until in ((erin, now + hour_ms), (grace, now + ev.DAY_MS)):
+        write(server, OWNER, space_id, ev.MUTE, {"v": 1, "until_ts": until}, user[1:])
+    server.settle()
+    assert muted_in(server, space_id) == [{erin, grace}] * 3
+    server.api.clock.advance(hour_ms)
+    frank = member_join(server, space_id, "frank")
+    resolve(server.community.reconciler.run(space_id))
+    assert server.api.room(channels(server, space_id)["general"]).membership(frank) == "join"
+    assert muted_in(server, space_id) == [{grace}] * 3
+    # While no mute ends, whoever comes makes nobody read the settings of every channel.
+    read: list[Any] = []
+
+    async def reads(*args: Any) -> None:
+        read.append(args)
+
+    monkeypatch.setattr(Reconciler, "_apply_settings", reads)
+    member_join(server, space_id, "heidi")
+    resolve(server.community.reconciler.run(space_id))
+    assert not read
+
+
 def test_muting_everyone_raises_the_send_level_of_every_channel() -> None:
     server = start_server()
     space_id = server.create_community("owner")
