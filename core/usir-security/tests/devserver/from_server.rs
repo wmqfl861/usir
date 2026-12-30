@@ -13,10 +13,10 @@
 //! What only the old phone knew is gone with it: whom the user had verified
 //! in person.
 
-use std::cell::Cell;
+use std::pin::pin;
 
 use futures::StreamExt as _;
-use futures::future::join;
+use futures::future::{Either, join, select};
 use usir_types::identity::codes;
 use usir_types::matrix::{EventEncryption, codes as matrix_codes};
 use usir_types::verification::{DeviceVerification, Emoji, VerificationState};
@@ -131,7 +131,13 @@ fn a_regular_account_comes_back_with_its_old_phone() {
 
 /// The user holds both phones, and says on each that they show the same
 /// emoji.
-async fn verify(new: &Phone, old: &Phone) {
+pub(super) async fn verify(new: &Phone, old: &Phone) {
+    verify_until(new, old, async || false).await;
+}
+
+/// The same. It is over when both phones say so, or once `is_enough`: the old
+/// one may have no record key to give, and the new one waits a minute for it.
+pub(super) async fn verify_until(new: &Phone, old: &Phone, is_enough: impl AsyncFn() -> bool) {
     // A phone syncs all the time, so it has heard of a new one by the time
     // that the user opens the page there.
     old.sync().await;
@@ -142,15 +148,11 @@ async fn verify(new: &Phone, old: &Phone) {
     assert_eq!(request.device_id, new.matrix.session().expect("logged in").device_id);
     let on_old = old.identity.accept_verification(&request.id).await.expect("accept it");
 
-    let is_over = Cell::new(false);
-    let shown = async {
-        let shown = join(says_the_same(&*on_new), says_the_same(&*on_old)).await;
-        is_over.set(true);
-        shown
-    };
-    let syncs = both_until(new, old, "the keys", async || is_over.get());
-    let ((on_new, on_old), ()) = join(shown, syncs).await;
-    assert_eq!(on_new, on_old);
+    let shown = pin!(join(says_the_same(&*on_new), says_the_same(&*on_old)));
+    let syncs = pin!(both_until(new, old, "the keys", is_enough));
+    if let Either::Left(((on_new, on_old), _)) = select(shown, syncs).await {
+        assert_eq!(on_new, on_old);
+    }
 }
 
 /// Both phones sync until `done`.
@@ -178,7 +180,7 @@ async fn says_the_same(phone: &dyn DeviceVerification) -> Emoji {
 
 /// The encryption of a regular account as the app sets it up once the user
 /// has a recovery key, which this gives.
-async fn protected(phone: &Phone) -> String {
+pub(super) async fn protected(phone: &Phone) -> String {
     phone.sync().await;
     assert_eq!(phone.identity.set_up().await.expect("set up"), SetUp::Ready);
     let key = phone.matrix.generate_recovery_key().expect("a recovery key");
@@ -190,7 +192,7 @@ async fn protected(phone: &Phone) -> String {
 /// What a phone has left on the server.
 pub(super) struct Left {
     pub(super) user: UserId,
-    master_key: MasterKey,
+    pub(super) master_key: MasterKey,
     /// What it noted about who is at the other end of the chat.
     peer: Value,
 }
@@ -203,7 +205,7 @@ impl Left {
 
     /// `old` puts its room keys into the key backup, and notes who is at the
     /// other end of `chat`.
-    async fn of(old: &Phone, chat: &Chat) -> Self {
+    pub(super) async fn of(old: &Phone, chat: &Chat) -> Self {
         old.until("the key backup", async || {
             old.room_keys_backed_up().await == chat.room_keys
         })
@@ -221,7 +223,7 @@ impl Left {
 
     /// `new` has just logged in to a regular account, and waits until the user
     /// types `secret`.
-    async fn comes_back_with(&self, secret: &str, new: &Phone, chat: &mut Chat) {
+    pub(super) async fn comes_back_with(&self, secret: &str, new: &Phone, chat: &mut Chat) {
         let first_sync = self.first_sync(new, chat).await;
         assert_eq!(new.identity.set_up().await.expect("set up"), SetUp::NotHeld);
         let restored = new.identity.restore_keys(Some(secret)).await.expect("the identity");
@@ -272,10 +274,14 @@ impl Left {
 impl Phone {
     /// How many room keys the server's current key backup holds.
     async fn room_keys_backed_up(&self) -> u64 {
+        self.key_backup().await["count"].as_u64().expect("a count")
+    }
+
+    /// The server's current key backup: its `version` and more.
+    pub(super) async fn key_backup(&self) -> Value {
         let token = self.matrix.session().expect("logged in").access_token;
         let version = self.server.get_json("/_matrix/client/v3/room_keys/version", &token);
-        let version = version.await.expect("the key backup");
-        version["count"].as_u64().expect("a count")
+        version.await.expect("the key backup")
     }
 
     /// The events of `room` from its beginning: what the first sync brought,
