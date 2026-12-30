@@ -76,7 +76,7 @@ App 的一版怎样从 `main` 变成签过名的安装包。为什么这样做�
    ```sh
    gh api -X POST repos/wmqfl861/usir/actions/workflows/measuring-app.yml/dispatches -f ref=main -F 'inputs[trial]=false'
    ```
-2. 项目方在这次运行的页面上按 Review deployments 批准，几分钟后从页面最下面的 Artifacts 下载 `measuring-app`，解开就是安装包，发给测试者。测试服务器的地址和邀请码另外告诉他们：安装包和仓库一样谁都下载得到，所以里面没有写。
+2. 项目方在这次运行的页面上按 Review deployments 批准，几分钟后从页面最下面的 Artifacts 下载 `measuring-app`，是一个 zip，里面是安装包。把 zip 原样发给测试者，让他们在手机的文件管理里解开再装：安装包直接用微信发，会被微信改名成 `.apk.1`，点不开（[别人也碰到的](https://v2ex.com/t/635850)）。测试服务器的地址和邀请码另外告诉他们：安装包和仓库一样谁都下载得到，所以里面没有写。
 3. 测试者第一次装的时候，手机会问要不要允许从这里安装，允许就行。各项测量怎样做，写在验证报告 [02](../../docs/verification/02-p2p-success-rate.md)、[03](../../docs/verification/03-mainland-connectivity.md#测试者怎么做)、[12](../../docs/verification/12-android-push-china.md#测试者怎么做)。交回来的文件第一行写着是哪个提交编的（`build`）。
 
 ## 试一遍
