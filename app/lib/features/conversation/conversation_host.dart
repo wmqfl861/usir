@@ -37,6 +37,9 @@ abstract interface class FileHost {
   /// What to tell the user about an error.
   String describe(BuildContext context, UsirError error);
 
+  /// What a file waits for that only the peer's phone has.
+  String whyPaused(BuildContext context);
+
   /// Fetches the file of [message].
   void download(MessageView message);
 
@@ -117,6 +120,10 @@ abstract interface class ConversationHost implements FileHost {
 
   /// Sends a message that waits for the user, or failed.
   void sendNow(MessageView message);
+
+  /// Takes a message of the user back once more that the server has not
+  /// deleted. They were sure before.
+  void recallAgain(MessageView message);
 
   /// Asks the peer of a private chat to open the app, for the messages that
   /// wait for that; `null` where the user cannot.

@@ -277,6 +277,20 @@ pub struct KeyDerivation {
     pub iterations: u64,
 }
 
+/// What a device noted in the account when it was done with its secret storage
+/// ([`CryptoGateway::set_recovery_note`]): the account data
+/// [`RECOVERY_NOTE_EVENT_TYPE`] (C7 `identity.md`, "账号里记着什么能恢复它").
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RecoveryNote {
+    /// The identity of the account that the key backup and the app's secrets
+    /// go with.
+    pub master_key: MasterKey,
+    /// The ID of the secret storage key that brings back that identity and all
+    /// that goes with it; `None` when nobody has what opens it.
+    #[serde(rename = "key", default, skip_serializing_if = "Option::is_none")]
+    pub key_id: Option<String>,
+}
+
 /// Whether the account's secret storage can restore its keys, from what is
 /// stored where and what this device holds; the stored secrets are not
 /// decrypted for it.
@@ -718,6 +732,27 @@ pub trait CryptoGateway: Send + Sync {
     /// one. It says nothing about whether the key can be opened.
     async fn default_recovery_key_id(&self) -> Result<Option<String>> {
         Err(UsirError::unsupported("default_recovery_key_id"))
+    }
+
+    /// What was noted last of the account's secret storage
+    /// ([`Self::set_recovery_note`]), asked of the server; `None` when there is
+    /// nothing that this app can read. The server can make it up, so it is
+    /// for what the user is told, and nothing that is to stay secret can
+    /// depend on it.
+    async fn recovery_note(&self) -> Result<Option<RecoveryNote>> {
+        Err(UsirError::unsupported("recovery_note"))
+    }
+
+    /// Notes in the account which identity its secret storage and its key
+    /// backup are set up for, and what brings all of it back. Whoever sets
+    /// them up does this last. It takes many requests, and
+    /// [`Self::recovery_state`] does not tell at which of them it stopped: not
+    /// whether the keys that are there are those of the present identity, nor
+    /// whether the app's own secrets are there too. While the note has another
+    /// identity or another key than the account, something is missing.
+    async fn set_recovery_note(&self, note: &RecoveryNote) -> Result<()> {
+        let _ = note;
+        Err(UsirError::unsupported("set_recovery_note"))
     }
 
     /// Whether `secret` opens one of the account's secret storage keys that
@@ -1323,11 +1358,16 @@ pub trait CryptoGateway: Send + Sync {
 /// secret storage ([`CryptoGateway::set_secret`]).
 pub const SECRET_NAMES_EVENT_TYPE: &str = "org.usir.secret_names";
 
+/// The account data that says what brings the account back
+/// ([`RecoveryNote`]).
+pub const RECOVERY_NOTE_EVENT_TYPE: &str = "org.usir.recovery";
+
 /// The prefix of the app's own secret names.
 pub const SECRET_NAME_PREFIX: &str = "org.usir.";
 
-/// Whether `name` is a valid name for one of the app's own secrets. The
-/// transition secret of a key rotation is not one of them.
+/// Whether `name` is a valid name for one of the app's own secrets. Neither
+/// the transition secret of a key rotation is one of them nor what the app
+/// keeps in the open under such a name.
 pub fn is_secret_name(name: &str) -> bool {
     name.strip_prefix(SECRET_NAME_PREFIX).is_some_and(|rest| {
         !rest.is_empty()
@@ -1335,7 +1375,7 @@ pub fn is_secret_name(name: &str) -> bool {
             && rest
                 .bytes()
                 .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'.' || b == b'_')
-    }) && ![SECRET_NAMES_EVENT_TYPE, KEY_ROTATION_SECRET].contains(&name)
+    }) && ![SECRET_NAMES_EVENT_TYPE, RECOVERY_NOTE_EVENT_TYPE, KEY_ROTATION_SECRET].contains(&name)
 }
 
 #[cfg(test)]

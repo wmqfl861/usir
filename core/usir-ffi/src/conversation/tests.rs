@@ -2,12 +2,23 @@
 
 //! What the tests of both kinds of conversations share.
 
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use tempfile::TempDir;
 use tokio::sync::watch;
 
 use super::Backend;
 use super::window::Window;
-use crate::api::conversation::{MessageView, TimelineDiff, TimelineItem, WindowEdges, WindowStart};
+use crate::api::conversation::{
+    AttachmentInfo, AttachmentState, MessageContent, MessageView, NewContent, NewMessage, TimelineDiff, TimelineItem,
+    WindowEdges, WindowStart,
+};
 use crate::session::tests::Screen;
+
+/// An image of one pixel. As one that could move it has a small version.
+pub(super) const DOT: &[u8] =
+    b"GIF89a\x01\0\x01\0\x80\0\0\0\0\0\xff\xff\xff!\xf9\x04\x01\0\0\0\0,\0\0\0\0\x01\0\x01\0\0\x02\x02D\x01\0;";
 
 /// A window that the app has open.
 pub(super) struct Pane {
@@ -58,6 +69,62 @@ impl Pane {
         let items = self.items.shows(|items| find(items).is_some_and(|it| so(&it))).await;
         find(&items).unwrap()
     }
+}
+
+/// Where the app makes its copies of what the user sends.
+pub(super) struct Copies(TempDir);
+
+impl Copies {
+    pub(super) fn new() -> Self {
+        Self(tempfile::tempdir().unwrap())
+    }
+
+    pub(super) fn path(&self) -> PathBuf {
+        self.0.path().join("copy")
+    }
+
+    pub(super) fn of(&self, file: &[u8]) -> String {
+        fs::write(self.path(), file).unwrap();
+        self.path().to_string_lossy().into_owned()
+    }
+
+    pub(super) fn are_gone(&self) -> bool {
+        !self.path().exists()
+    }
+
+    /// The message with a copy of `file`.
+    pub(super) fn file(&self, name: &str, file: &[u8]) -> NewMessage {
+        plain(NewContent::File {
+            path: self.of(file),
+            name: name.to_owned(),
+        })
+    }
+}
+
+pub(super) fn plain(content: NewContent) -> NewMessage {
+    let reply_to = None;
+    NewMessage { content, reply_to }
+}
+
+pub(super) fn file_of(view: &MessageView) -> &AttachmentInfo {
+    match &view.content {
+        MessageContent::Image { file, .. } | MessageContent::Voice { file, .. } | MessageContent::File { file } => file,
+        other => panic!("{other:?}"),
+    }
+}
+
+pub(super) fn is_here(view: &MessageView) -> bool {
+    file_of(view).state == AttachmentState::Local
+}
+
+/// How many files the archive has below `dir`, whoever they belong to.
+pub(super) fn kept_in(dir: &Path) -> usize {
+    let there = fs::read_dir(dir).unwrap().map(|entry| entry.unwrap().path());
+    let counts = |path: PathBuf| match path.is_dir() {
+        true => kept_in(&path),
+        false => usize::from(dir.ends_with("files")),
+    };
+    there.map(counts).sum()
 }
 
 /// A PNG that has a size and nothing to see.

@@ -9,7 +9,7 @@
 //! themselves, the others once the user asks for them. The peer gets the
 //! receipt for the message when all of them are here, or do not come.
 //!
-//! What carries them, [`give`] and [`Taker`], works apart from the state of
+//! What carries them, [`Giver`] and [`Taker`], works apart from the state of
 //! the engine: it hears what is wanted, and says what became of it.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -23,15 +23,13 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use usir_types::archive::{FileOwner, FileReader, FileRecord, FileRole, MessageRecord, Mutation};
 use usir_types::content::codes::NOT_AS_SENT;
-use usir_types::content::{SaidFile, files_of};
-use usir_types::{ConversationId, ErrorKind, ErrorParams, FileId, MessageId, Result, Transport, UsirError};
+use usir_types::content::{SaidFile, files_of, has_place};
+use usir_types::{ConversationId, ErrorKind, FileId, MessageId, Result, Transport, UsirError};
 
-use super::giving::{self, Order};
-use super::messages::may_use_server;
+use super::giving::{self, Giver, Order};
 use super::state::{Core, Entry, Kept};
-use super::taking::{Fate, News, Taker, Wanted};
+use super::taking::{Fate, News, Orders, Taker, Wanted};
 use crate::chat::ChatState;
-use crate::codes;
 use crate::delivery::{Delivery, IncomingMsg, Path, RECORD_MODULE};
 use crate::frame::{Body, FileGet, FilePart, FileStop};
 
@@ -48,23 +46,33 @@ const LEFT_OPEN: usize = 32;
 /// A message of the peer of which something is not here.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(super) struct Want {
-    chat: ConversationId,
+    pub chat: ConversationId,
     message: MessageId,
     /// Its own file comes, and not only the small version of its image.
-    whole: bool,
+    pub whole: bool,
     /// The files that are not here, and may still come.
     #[serde(skip)]
-    open: Vec<SaidFile>,
+    pub open: Vec<SaidFile>,
     /// Why none comes on the channel that there is.
     #[serde(skip)]
-    hitch: Option<Hitch>,
+    pub hitch: Option<Hitch>,
+    /// The peer's phone does not give its own file any more, on no channel.
+    #[serde(skip)]
+    pub gone: bool,
+    /// The server may have its own file: the message says where, and nobody
+    /// has tried in vain.
+    #[serde(skip)]
+    pub on_server: bool,
+    /// Why it did not come from there, when it may another time.
+    #[serde(skip)]
+    pub failed: Option<UsirError>,
     /// What became of its own file, when that does not come.
     #[serde(skip)]
-    lost: Option<FileState>,
+    pub lost: Option<FileState>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
-enum Hitch {
+pub(super) enum Hitch {
     /// The peer's phone cannot give it now.
     Refused,
     /// This phone cannot take it.
@@ -82,20 +90,33 @@ pub enum FileState {
     /// It did not come. It does once the user asks for it again, if that can
     /// help at all.
     Failed(UsirError),
-    /// The peer's phone does not have it any more either.
+    /// Neither the peer's phone nor a server has it any more.
     Gone,
 }
 
 /// What carries the files over one channel.
 pub(super) struct Carriers {
     giver: mpsc::UnboundedSender<Order>,
-    taker: mpsc::UnboundedSender<Vec<Wanted>>,
+    taker: mpsc::UnboundedSender<Orders>,
     /// What `taker` heard last.
-    wanted: Vec<Wanted>,
+    orders: Orders,
+    /// The messages of this side whose files wait for the peer to ask for
+    /// them, as its phone said.
+    left: BTreeSet<MessageId>,
+    /// Those whose files this phone could not give. The peer's phone does
+    /// without them for that reason.
+    refused: BTreeSet<MessageId>,
+}
+
+impl Carriers {
+    /// Whether the file of a message of this side waits for the peer.
+    pub fn is_left(&self, message: &MessageId) -> bool {
+        self.left.contains(message)
+    }
 }
 
 /// One of the messages with files.
-type Key = (ConversationId, MessageId);
+pub(super) type Key = (ConversationId, MessageId);
 
 /// What gives a message its files, in the commit that it comes with.
 pub(super) type Files = Box<dyn FnOnce(&ConversationId, &MessageId) -> Vec<Mutation> + Send>;
@@ -120,36 +141,48 @@ pub(super) fn part_in(file: &FileRecord) -> Option<FilePart> {
 }
 
 impl Want {
-    fn new((chat, message): &Key, whole: bool, open: Vec<SaidFile>) -> Self {
+    pub fn new((chat, message): &Key, whole: bool, open: Vec<SaidFile>) -> Self {
         Self {
             chat: chat.clone(),
             message: message.clone(),
             whole,
             open,
             hitch: None,
+            gone: false,
+            on_server: false,
+            failed: None,
             lost: None,
         }
     }
 
-    fn key(&self) -> Key {
+    pub fn key(&self) -> Key {
         (self.chat.clone(), self.message.clone())
     }
 
-    /// The files that are to come.
-    fn files(&self) -> impl Iterator<Item = &SaidFile> {
-        self.open
-            .iter()
-            .filter(|file| self.whole || file.role == FileRole::Small)
+    /// Its own file, when that is to come.
+    pub fn own_file(&self) -> Option<SaidFile> {
+        own_file(&self.open).filter(|_| self.whole)
     }
 
-    /// Whether the peer's phone can help.
-    fn waits(&self) -> bool {
-        !matches!(self.hitch, Some(Hitch::Failed(_))) && self.files().next().is_some()
+    /// The files that the peer's phone is to give.
+    pub fn for_peer(&self) -> impl Iterator<Item = &SaidFile> {
+        let is_to_come = |file: &&SaidFile| file.role == FileRole::Small || (self.whole && !self.gone);
+        self.open.iter().filter(is_to_come)
+    }
+
+    /// Whether this phone could not take what came.
+    pub fn has_failed(&self) -> bool {
+        matches!(self.hitch, Some(Hitch::Failed(_)))
     }
 
     /// Whether something is left to come, now or when the user asks for it.
     pub fn is_open(&self) -> bool {
         !self.open.is_empty()
+    }
+
+    /// Whether its own file waits for the user to ask for it.
+    fn waits_for_user(&self) -> bool {
+        !self.whole && own_file(&self.open).is_some()
     }
 }
 
@@ -170,10 +203,20 @@ impl Core {
         for want in self.read::<Want>().await? {
             let key = want.key();
             let message = self.message(&key.0, &key.1).await?;
+            let gone = !message.as_ref().is_some_and(|message| self.peer_gives(&key.0, message));
             let content = message.map(|message| message.content).unwrap_or_default();
-            let open = self.lacks(&key, &content).await?;
-            self.wants.insert(key.clone(), Want { open, ..want });
-            self.see_whether_all_is_here(&key);
+            // Nothing comes by itself from the server of an account that the
+            // user blocked.
+            let on_server = has_place(&content) && !self.is_blocked(&key.0);
+            let open = match gone && !on_server {
+                true => Vec::new(),
+                false => self.lacks(&key, &content).await?,
+            };
+            self.wants.insert(key.clone(), Want { open, gone, ..want });
+            match on_server {
+                true => self.server_has(&key),
+                false => self.see_whether_all_is_here(&key),
+            }
         }
         let given = self.not_given().into_iter().filter(|key| self.may_come(&key.0));
         let not_given: BTreeSet<Key> = given.collect();
@@ -186,10 +229,11 @@ impl Core {
         }
         // Nobody could tell before whether an event shows the files of these.
         for file in self.deps.archive.noted_files(RECORD_MODULE).await? {
-            if let FileOwner::Message { conversation, id, .. } = file.owner
-                && !not_given.contains(&(conversation.clone(), id.clone()))
-            {
-                self.unsaved.insert(Kept::Given(conversation, id));
+            if let FileOwner::Message { conversation, id, .. } = file.owner {
+                let key = (conversation, id);
+                if !not_given.contains(&key) && !self.is_to_come(&key) {
+                    self.unsaved.insert(Kept::Given(key.0, key.1));
+                }
             }
         }
         Ok(())
@@ -200,13 +244,19 @@ impl Core {
         self.chats.get(id).is_some_and(|chat| chat.state == ChatState::Active)
     }
 
+    /// Whether the peer's phone gives the files of a message: those of the
+    /// peer's own, while the two are in the chat.
+    pub fn peer_gives(&self, id: &ConversationId, message: &MessageRecord) -> bool {
+        message.sender != self.me && self.may_come(id)
+    }
+
     /// The files of a message that the archive has, or some of.
     async fn files_in(&self, (id, message): &Key) -> Result<Vec<FileRecord>> {
         self.deps.archive.files_of(id, slice::from_ref(message)).await
     }
 
     /// The files that a message says it has and that are not here.
-    async fn lacks(&self, key: &Key, content: &Value) -> Result<Vec<SaidFile>> {
+    pub async fn lacks(&self, key: &Key, content: &Value) -> Result<Vec<SaidFile>> {
         let mut said = files_of(content);
         if !said.is_empty() {
             let mut here = self.files_in(key).await?;
@@ -237,8 +287,9 @@ impl Core {
         open.unwrap_or_else(|_| files_of(&known.content))
     }
 
-    /// A message has come without the files in `open`.
-    pub fn want(&mut self, id: &ConversationId, message: &MessageId, open: Vec<SaidFile>) {
+    /// A message has come without the files in `open`. When they are also
+    /// `on_server`, the archive knows where.
+    pub fn want(&mut self, id: &ConversationId, message: &MessageId, open: Vec<SaidFile>, on_server: bool) {
         let key = (id.clone(), message.clone());
         let is_known = self.wants.get(&key).is_some_and(|want| want.lost.is_none());
         if is_known || !self.waits_for_files(&key) {
@@ -246,7 +297,10 @@ impl Core {
         }
         let whole = own_file(&open).is_none_or(|file| self.comes_by_itself(id, file.size));
         self.wants.insert(key.clone(), Want::new(&key, whole, open));
-        self.unsaved.insert(Kept::Want(key.0, key.1));
+        self.unsaved.insert(Kept::Want(key.0.clone(), key.1.clone()));
+        if on_server {
+            self.server_has(&key);
+        }
         self.leave_open(id);
     }
 
@@ -274,7 +328,7 @@ impl Core {
 
     /// Lets only so many messages of a chat wait for the user.
     fn leave_open(&mut self, id: &ConversationId) {
-        let waits_for_user = |want: &&Want| want.is_open() && want.files().next().is_none();
+        let waits_for_user = |want: &&Want| want.waits_for_user() && want.for_peer().next().is_none();
         let waiting: Vec<Key> = self.wants_of(id).filter(waits_for_user).map(Want::key).collect();
         // Their IDs are in the order of the time.
         for key in &waiting[..waiting.len().saturating_sub(LEFT_OPEN)] {
@@ -294,7 +348,7 @@ impl Core {
         self.deliver(&key.0, |line, _| line.on_files(&key.1));
     }
 
-    fn see_whether_all_is_here(&mut self, key: &Key) {
+    pub fn see_whether_all_is_here(&mut self, key: &Key) {
         let Some(want) = self.wants.get(key).filter(|want| !want.is_open()) else {
             return;
         };
@@ -304,14 +358,23 @@ impl Core {
         self.no_more_to_come(key);
     }
 
-    fn wants_of(&self, id: &ConversationId) -> impl Iterator<Item = &Want> {
+    pub fn wants_of(&self, id: &ConversationId) -> impl Iterator<Item = &Want> {
         let wants = self.wants.range((id.clone(), MessageId::new(""))..);
         wants.map(|(_, want)| want).take_while(move |want| want.chat == *id)
     }
 
+    /// The files of a message that the peer's phone is to give as things are:
+    /// not one that is just coming from the server.
+    fn asks_peer_for<'a>(&'a self, want: &'a Want) -> impl Iterator<Item = &'a SaidFile> {
+        let is_fetched = self.is_fetched(want);
+        let files = want.for_peer();
+        files.filter(move |file| !is_fetched || file.role == FileRole::Small)
+    }
+
     /// Whether files of a chat wait for a channel.
     pub fn waits_for_giver(&self, id: &ConversationId) -> bool {
-        self.wants_of(id).any(Want::waits)
+        let waits = |want: &Want| !want.has_failed() && self.asks_peer_for(want).next().is_some();
+        self.wants_of(id).any(waits)
     }
 
     /// Whether the channel of a chat, if it has one, takes a file of this
@@ -329,20 +392,27 @@ impl Core {
         }
         let (giver, give) = mpsc::unbounded();
         let (taker, take) = mpsc::unbounded();
-        let giving = giving::give(messages.clone(), files.clone(), give);
-        self.loose_ends.push(giving.map(|()| None));
+        let giving = Giver {
+            chat: id.clone(),
+            messages: messages.clone(),
+            moving: self.moving.clone(),
+        };
+        self.loose_ends.push(giving.run(files.clone(), give).map(|()| None));
         let taking = Taker {
             archive: self.deps.archive.clone(),
             chat: id.clone(),
             messages: messages.clone(),
             news: self.news.clone(),
+            moving: self.moving.clone(),
         };
         let turn = self.turns.entry(id.clone()).or_default().clone();
         self.loose_ends.push(taking.run(files, take, turn).map(|()| None));
         Carriers {
             giver,
             taker,
-            wanted: Vec::new(),
+            orders: Orders::default(),
+            left: BTreeSet::new(),
+            refused: BTreeSet::new(),
         }
     }
 
@@ -350,20 +420,47 @@ impl Core {
     /// their messages by now.
     pub fn order_files(&mut self) {
         for id in self.connections.keys().cloned().collect::<Vec<_>>() {
-            let wants = self.wants_of(&id).filter(|want| want.hitch.is_none());
-            let wanted = wants.flat_map(|want| {
-                want.files().map(|file| Wanted {
-                    message: want.message.clone(),
-                    file: *file,
-                })
-            });
-            let wanted: Vec<Wanted> = wanted.filter(|wanted| self.takes(&id, wanted.file.size)).collect();
-            if let Some(carriers) = self.carriers(&id).filter(|carriers| carriers.wanted != wanted) {
+            let orders = self.orders(&id);
+            if let Some(carriers) = self.carriers(&id).filter(|carriers| carriers.orders != orders) {
                 // One that has ended says so by itself.
-                let _ = carriers.taker.unbounded_send(wanted.clone());
-                carriers.wanted = wanted;
+                let _ = carriers.taker.unbounded_send(orders.clone());
+                carriers.orders = orders;
             }
         }
+    }
+
+    /// What is to come on the channel of a chat, and what waits for the user.
+    fn orders(&self, id: &ConversationId) -> Orders {
+        let mut orders = Orders::default();
+        for want in self.wants_of(id) {
+            let message = &want.message;
+            if want.waits_for_user() {
+                orders.left.insert(message.clone());
+            }
+            if want.hitch.is_none() {
+                let files = self.asks_peer_for(want).filter(|file| self.takes(id, file.size));
+                orders.wanted.extend(files.map(|file| Wanted {
+                    message: message.clone(),
+                    file: *file,
+                }));
+            }
+        }
+        orders
+    }
+
+    /// Whether the own file of a message is to come.
+    fn is_to_come(&self, key: &Key) -> bool {
+        self.wants.get(key).is_some_and(|want| want.own_file().is_some())
+    }
+
+    /// Has the user's clearing leave what is here of a message whose own file
+    /// is to come, or no longer.
+    pub async fn note_coming(&self, key: &Key) -> Result<Vec<Mutation>> {
+        if self.lines.get(&key.0).is_some_and(|line| line.has_files(&key.1)) {
+            // It leaves them until the peer has them.
+            return Ok(Vec::new());
+        }
+        self.note_all(key, self.is_to_come(key)).await
     }
 
     /// Whether files of a message are to come.
@@ -413,7 +510,7 @@ impl Core {
 
     /// Nothing more is to come of a file: it is here, or else `lost` says
     /// what became of it.
-    fn is_settled(&mut self, key: &Key, part: FilePart, lost: Option<FileState>) {
+    pub fn is_settled(&mut self, key: &Key, part: FilePart, lost: Option<FileState>) {
         let Some(want) = self.wants.get_mut(key) else {
             return;
         };
@@ -427,15 +524,29 @@ impl Core {
     /// The files of `message` do not come any more.
     pub fn forget_want(&mut self, id: &ConversationId, message: &MessageId) {
         let key = (id.clone(), message.clone());
+        self.stop_fetching(&key);
         if self.wants.remove(&key).is_some() {
             self.unsaved.insert(Kept::Want(key.0, key.1));
         }
     }
 
-    /// Nothing goes in a chat any more, in either direction.
-    pub fn no_more_files(&mut self, id: &ConversationId) {
+    /// The user deletes a chat.
+    pub fn forget_files(&mut self, id: &ConversationId) {
         for (_, message) in self.wants_of(id).map(Want::key).collect::<Vec<_>>() {
             self.forget_want(id, &message);
+        }
+        self.no_more_files(id);
+    }
+
+    /// Nothing goes in a chat any more, in either direction. What the user
+    /// asked for still comes from the server, if that has it.
+    pub fn no_more_files(&mut self, id: &ConversationId) {
+        for (_, message) in self.wants_of(id).map(Want::key).collect::<Vec<_>>() {
+            let want = self.wants.get_mut(&(id.clone(), message.clone()));
+            match want.filter(|want| want.whole && want.on_server) {
+                Some(want) => want.gone = true,
+                None => self.forget_want(id, &message),
+            }
         }
         let given = self.not_given().into_iter().filter(|(chat, _)| chat == id);
         self.unsaved
@@ -446,24 +557,29 @@ impl Core {
 
     /// The user asks for the file of a message.
     pub async fn download(&mut self, id: &ConversationId, message: &MessageId) -> Result<()> {
-        let peer = self.chat(id)?.peer.clone();
+        self.chat(id)?;
         let key = (id.clone(), message.clone());
-        let record = self.message(id, message).await?.filter(|record| record.sender == peer);
-        let content = record.map(|record| record.content).unwrap_or_default();
-        if own_file(&files_of(&content)).is_none() {
-            return Err(UsirError::not_found("no message of the peer with a file"));
-        }
-        let open = self.lacks(&key, &content).await?;
+        let record = self.message(id, message).await?;
+        let record = record.filter(|record| own_file(&files_of(&record.content)).is_some());
+        let Some(record) = record else {
+            return Err(UsirError::not_found("no message with a file"));
+        };
+        let open = self.lacks(&key, &record.content).await?;
         if own_file(&open).is_none() {
             return Ok(());
         }
         let mut want = Want::new(&key, true, open);
-        if !self.may_come(id) {
+        want.gone = !self.peer_gives(id, &record);
+        let on_server = has_place(&record.content);
+        if want.gone && !on_server {
             want.open.clear();
             want.lost = Some(FileState::Gone);
         }
-        self.wants.insert(key, want);
+        self.wants.insert(key.clone(), want);
         self.unsaved.insert(Kept::Want(id.clone(), message.clone()));
+        if on_server {
+            self.server_has(&key);
+        }
         Ok(())
     }
 
@@ -472,6 +588,7 @@ impl Core {
     pub fn cancel_download(&mut self, id: &ConversationId, message: &MessageId) -> Result<()> {
         self.chat(id)?;
         let key = (id.clone(), message.clone());
+        self.stop_fetching(&key);
         if !self.waits_for_files(&key) {
             self.forget_want(id, message);
         } else if let Some(want) = self.wants.get_mut(&key) {
@@ -485,11 +602,13 @@ impl Core {
     /// The files of a chat that are to come, and those that did not.
     pub fn files(&self, id: &ConversationId) -> BTreeMap<MessageId, FileState> {
         let coming = |want: &Want| {
-            let file = own_file(&want.open).filter(|_| want.whole)?;
-            Some(match &want.hitch {
-                Some(Hitch::Failed(error)) => FileState::Failed(error.clone()),
-                None if self.takes(id, file.size) => FileState::Coming,
-                None | Some(Hitch::Refused) => FileState::Paused,
+            let file = want.own_file()?;
+            let on_channel = want.hitch.is_none() && !want.gone && self.takes(id, file.size);
+            Some(match (&want.hitch, &want.failed) {
+                (Some(Hitch::Failed(error)), _) => FileState::Failed(error.clone()),
+                _ if on_channel || want.on_server => FileState::Coming,
+                (_, Some(error)) => FileState::Failed(error.clone()),
+                (_, None) => FileState::Paused,
             })
         };
         let of_want = |want: &Want| {
@@ -510,22 +629,37 @@ impl Core {
         self.lines.iter().flat_map(of_line).collect()
     }
 
-    /// Has the user clear the files of a message again.
-    pub async fn unnote(&self, id: &ConversationId, message: &MessageId) -> Result<Vec<Mutation>> {
-        let files = self.files_in(&(id.clone(), message.clone())).await?;
-        Ok(files.iter().map(|file| note(&file.id, None)).collect())
+    /// Has the user's clearing leave the files of a message, or take them.
+    pub async fn note_all(&self, key: &Key, stay: bool) -> Result<Vec<Mutation>> {
+        let files = self.files_in(key).await?;
+        Ok(files.iter().map(|file| note(&file.id, stay.then_some(true))).collect())
     }
 
     /// The peer asks for a file.
     pub async fn on_file_get(&mut self, id: &ConversationId, get: FileGet) {
         let which = (MessageId::new(get.message_id.clone()), get.part());
-        match self.to_give(id, &which).await {
+        let given = self.to_give(id, &which).await;
+        let is_awaited = self.is_awaited(id, &which);
+        if let Some(carriers) = self.carriers(id).filter(|_| is_awaited) {
+            carriers.left.remove(&which.0);
+            match given {
+                Ok(_) => carriers.refused.remove(&which.0),
+                Err(_) => carriers.refused.insert(which.0.clone()),
+            };
+        }
+        match given {
             Ok(reader) => self.order(id, Order::Send(which, reader, get.offset)),
             Err(gone) => {
                 let (message_id, part) = (get.message_id, get.part);
                 self.send_frame(id, Body::FileStop(FileStop { message_id, part, gone }));
             }
         }
+    }
+
+    /// Whether a message of this side waits for the peer to get this file, which
+    /// is not the small version of an image. The peer can name anything.
+    fn is_awaited(&self, id: &ConversationId, (message, part): &giving::Which) -> bool {
+        *part == FilePart::Whole && self.lines.get(id).is_some_and(|line| line.has_files(message))
     }
 
     /// The file that the peer asks for; it can have those of the user's
@@ -551,11 +685,18 @@ impl Core {
         self.deps.archive.open_file(&file.id).await.map_err(|_| NOT_NOW)
     }
 
-    /// One side does without a file on this channel: the one that asked for
-    /// it, or the one that has the message.
+    /// One side does without a file on this channel: the one that is to get
+    /// it, until its user asks for it, or the one that has the message.
     pub async fn on_file_stop(&mut self, id: &ConversationId, stop: FileStop) {
         let (key, part) = ((id.clone(), MessageId::new(stop.message_id.clone())), stop.part());
-        self.order(id, Order::Stop((key.1.clone(), part)));
+        let which = (key.1.clone(), part);
+        let is_awaited = self.is_awaited(id, &which);
+        self.order(id, Order::Stop(which));
+        if let Some(carriers) = self.carriers(id).filter(|_| is_awaited)
+            && !carriers.refused.contains(&key.1)
+        {
+            carriers.left.insert(key.1.clone());
+        }
         let waits = |want: &&mut Want| want.open.iter().any(|file| part_of(file.role) == part);
         let Some(want) = self.wants.get_mut(&key).filter(waits) else {
             return;
@@ -564,11 +705,16 @@ impl Core {
             want.hitch = Some(Hitch::Refused);
             return;
         }
+        // The server may still have it.
+        let is_settled = part == FilePart::Small || !(want.on_server || want.failed.is_some());
+        want.gone |= part == FilePart::Whole;
         // Nobody can do anything with a part of it.
         let files = self.files_in(&key).await.unwrap_or_default().into_iter();
         let parts = files.filter(|file| file.size.is_none() && part_in(file) == Some(part));
         self.write(id, parts.map(|file| Mutation::DeleteFile { id: file.id }));
-        self.is_settled(&key, part, Some(FileState::Gone));
+        if is_settled {
+            self.is_settled(&key, part, Some(FileState::Gone));
+        }
     }
 
     /// The user took a message back: its files do not go any further.
@@ -585,48 +731,6 @@ impl Core {
             let _ = carriers.giver.unbounded_send(order);
         }
     }
-
-    // --- How large they may be ---------------------------------------------
-
-    /// How large a file can be that goes through the relays of both sides:
-    /// the smaller of what the two allow. `peer` is what the peer's phone
-    /// said, if there is a channel or was one; a side without a relay has no
-    /// say.
-    pub fn relay_file_limit(&self, peer: Option<u64>) -> Option<u64> {
-        let own = (self.deps.relay_file_limit)();
-        own.into_iter().chain(peer).min()
-    }
-
-    /// Fails when a message has a file that is too large for the only way
-    /// that there is.
-    pub fn check_file_sizes(&self, id: &ConversationId, files: &[SaidFile]) -> Result<()> {
-        let largest = files.iter().map(|file| file.size).max();
-        match largest.zip(self.file_limit(id)) {
-            Some((largest, limit)) if largest > limit => Err(too_large(limit)),
-            _ => Ok(()),
-        }
-    }
-
-    /// How large the files can be that go to the peer now, whichever way; `None`
-    /// while there is no limit, or may be none.
-    fn file_limit(&self, id: &ConversationId) -> Option<u64> {
-        let (line, chat) = (self.lines.get(id)?, self.chats.get(id)?);
-        let is_relayed = match line.channel() {
-            Some(path) => path == Path::Relayed,
-            None => chat.hides_ip(),
-        };
-        if !is_relayed {
-            return None;
-        }
-        let connection = self.connections.get(id);
-        let told = connection.and_then(|connection| connection.relay_file_limit());
-        let relays = self.relay_file_limit(told);
-        if !may_use_server(chat, None) {
-            return relays;
-        }
-        let server = (self.deps.server_file_limit)()?;
-        Some(server.max(relays.unwrap_or_default()))
-    }
 }
 
 /// The file among these that is not the small version of an image.
@@ -634,8 +738,9 @@ fn own_file(files: &[SaidFile]) -> Option<SaidFile> {
     files.iter().find(|file| file.role != FileRole::Small).copied()
 }
 
-/// Notes on a file whether the peer still has to get it.
-fn note(id: &FileId, waits: Option<bool>) -> Mutation {
+/// Notes on a file whether the peer still has to get it, or this phone the rest
+/// of it.
+pub(super) fn note(id: &FileId, waits: Option<bool>) -> Mutation {
     Mutation::SetFileNote {
         id: id.clone(),
         module: RECORD_MODULE.to_owned(),
@@ -662,13 +767,4 @@ pub(super) fn with_notes(mut mutations: Vec<Mutation>, said: &[SaidFile]) -> Res
     }
     mutations.append(&mut notes);
     Ok(mutations)
-}
-
-/// A file is larger than `limit`, and nothing that there is takes that.
-pub(super) fn too_large(limit: u64) -> UsirError {
-    let message = "the file is too large for every way that there is now";
-    UsirError::new(ErrorKind::Conflict, codes::FILE_TOO_LARGE, message).with_params(ErrorParams {
-        max_bytes: i64::try_from(limit).ok(),
-        ..ErrorParams::default()
-    })
 }

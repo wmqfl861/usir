@@ -57,7 +57,10 @@ enum FileCommand {
   report,
 
   /// Delete it for everyone.
-  delete;
+  delete,
+
+  /// Try that once more, which the server has refused.
+  deleteAgain;
 
   /// What it is called.
   String label(BuildContext context, MessageView file) {
@@ -79,6 +82,7 @@ enum FileCommand {
       ),
       report => ReportsLocalizations.of(context).reportsReport,
       delete => shared.conversationDelete,
+      deleteAgain => texts.communitiesFilesDeleteAgain,
     };
   }
 
@@ -90,7 +94,7 @@ enum FileCommand {
     open => Icons.open_in_new,
     save => Icons.save_outlined,
     forward => Icons.shortcut,
-    uploadAgain => Icons.refresh,
+    uploadAgain || deleteAgain => Icons.refresh,
     forgetUpload => Icons.playlist_remove,
     why => Icons.help_outline,
     person => Icons.person_outline,
@@ -106,7 +110,8 @@ enum FileCommand {
     open ||
     save ||
     uploadAgain ||
-    stopUpload => true,
+    stopUpload ||
+    deleteAgain => true,
     look ||
     forward ||
     forgetUpload ||
@@ -148,6 +153,7 @@ List<FileCommand> fileCommands(
     final attachment => stateOf(file, attachment, source),
   };
   final can = file.actions.contains;
+  final stays = file.sending is SendState_NotRecalled;
   if (file.content is MessageContent_Recalled) return const [FileCommand.why];
   switch (file.sending) {
     case SendState_Sending() ||
@@ -166,6 +172,7 @@ List<FileCommand> fileCommands(
         null:
   }
   return [
+    if (stays && can(MessageAction.recall)) FileCommand.deleteAgain,
     ...switch (state) {
       AttachmentState_Remote() ||
       AttachmentState_Failed() => const [FileCommand.download],
@@ -188,7 +195,7 @@ List<FileCommand> fileCommands(
         file.content is! MessageContent_Unvouched)
       FileCommand.person,
     if (can(MessageAction.report)) FileCommand.report,
-    if (can(MessageAction.recall) || can(MessageAction.delete))
+    if (!stays && can(MessageAction.recall) || can(MessageAction.delete))
       FileCommand.delete,
   ];
 }
@@ -344,7 +351,12 @@ class FileRow extends StatelessWidget {
       );
     }
     final sending = file.sending;
-    final why = sending?.explanation(context, host.describe, hasFile: true);
+    final why = switch (sending) {
+      SendState_NotRecalled(:final error) => CommunitiesLocalizations.of(
+        context,
+      ).communitiesFilesNotDeleted(host.describe(context, error)),
+      _ => sending?.explanation(context, host.describe, hasFile: true),
+    };
     if (why != null) return text(why, sending?.tone);
     final state = attachment == null
         ? null
@@ -356,7 +368,7 @@ class FileRow extends StatelessWidget {
         builder: (context, progress) =>
             TransferLine(progress: progress, style: _small(context)),
       ),
-      AttachmentState_Paused() => text(texts.conversationPaused),
+      AttachmentState_Paused() => text(host.whyPaused(context)),
       AttachmentState_Failed(:final error) => text(
         '${texts.conversationDownloadFailed}\n'
         '${host.describe(context, error)}',

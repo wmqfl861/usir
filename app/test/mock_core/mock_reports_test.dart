@@ -917,5 +917,103 @@ void main() {
       await submit(List.filled(20, message('spam')));
       expect(its.reportsApi.taken, hasLength(2));
     });
+
+    test(
+      'is on the list of the user, with what the operator decides',
+      () async {
+        var now = _now;
+        final its = core(_World());
+        final reports = MockReportsApi(
+          communities: its.communitiesApi,
+          chats: its.chatsApi,
+          clock: () => now,
+        );
+        Future<String> submit(OperatorReportTarget target) async {
+          now += 1000;
+          final receipt = await reports.submit(
+            report: OperatorReport(
+              target: target,
+              reason: ReportReason.scam,
+              forward: true,
+            ),
+          );
+          return receipt.reportId;
+        }
+
+        Future<List<HandedInReport>> list() async =>
+            (await reports.handedIn())!.items;
+
+        expect(await list(), isEmpty);
+        final first = await submit(community('walks'));
+        final second = await submit(chat('eve'));
+        expect(
+          [for (final report in await list()) report.reportId],
+          [second, first],
+        );
+        final [about, walks] = await list();
+        expect(about.subject, const HandedInSubject.chat(chatId: 'eve'));
+        expect(
+          walks.subject,
+          const HandedInSubject.community(
+            communityId: 'walks',
+            serverName: 'hs2.usir.test',
+          ),
+        );
+        expect((walks.reason, walks.atMs), (ReportReason.scam, _now + 1000));
+        expect(
+          [for (final to in walks.recipients) (to.kind, to.serverName)],
+          [
+            (OperatorKind.ownServer, 'usir.test'),
+            (OperatorKind.communityServer, 'hs2.usir.test'),
+          ],
+        );
+        expect((about.decision, walks.decision), (null, null));
+
+        now += 1000;
+        reports.decide(first, OperatorOutcome.nothingWrong);
+        expect(
+          [for (final report in await list()) report.decision],
+          [
+            null,
+            OperatorDecision(outcome: OperatorOutcome.nothingWrong, atMs: now),
+          ],
+        );
+        // They take it up once more.
+        reports.decide(first, null);
+        expect((await list()).last.decision, isNull);
+        expect(
+          () => reports.decide('unknown', OperatorOutcome.other),
+          throwsStateError,
+        );
+
+        // Without the chat on the phone there is no telling who it was with.
+        await its.chats().deleteChat(chatId: 'eve');
+        expect((await list()).first.subject, const HandedInSubject.chat());
+      },
+    );
+
+    test('comes in pages, unless the server is too old', () async {
+      final reports = MockReportsApi()..pageSize = 2;
+      for (var i = 0; i < 3; i++) {
+        reports.own.add(
+          HandedInReport(
+            reportId: '$i',
+            subject: const HandedInSubject.chat(),
+            reason: ReportReason.spam,
+            atMs: _now - i,
+            recipients: const [],
+          ),
+        );
+      }
+      final first = (await reports.handedIn())!;
+      expect([for (final report in first.items) report.reportId], ['0', '1']);
+      final second = (await reports.handedIn(cursor: first.nextCursor))!;
+      expect([for (final report in second.items) report.reportId], ['2']);
+      expect(second.nextCursor, isNull);
+      reports.tells = false;
+      expect(await reports.handedIn(), isNull);
+      reports.error = MockErrors.offline;
+      expect(reports.handedIn(), _throwsCode('USIR_CLIENT_NETWORK'));
+    });
   });
 }

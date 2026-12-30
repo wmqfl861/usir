@@ -54,6 +54,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
+
 # Without waiting (-W): Android 8 waits for ever for an activity that only
 # passes the link on.
 open_link() { shell "am start -a android.intent.action.VIEW -c android.intent.category.BROWSABLE -d '$1' ${2:-}" >/dev/null; }
@@ -218,14 +219,28 @@ put_picture() {
   until_true 60 timeout 60 "$adb" -s "$serial" push "$file" "$pictures/$2" </dev/null >/dev/null 2>&1 ||
     fail 'the picture is not on the phone'
   rm "$file"
-  until_true 60 lists_picture "$2" || fail 'the phone does not list the picture'
+  until_true 60 lists_picture "$2" || {
+    echo "the phone answered: $(scan_picture "$2")" >&2
+    fail 'the phone does not list the picture'
+  }
 }
 
-# lists_picture <name>: whether the phone knows of it. It has to be told, and
-# just after its start it can miss that.
+# scan_picture <name>: tells the phone to look at it. From Android 11 on there is
+# a call for that, which answers when it is done. The broadcast only puts a job
+# in line there, and a busy phone can leave that for minutes. Before Android 11
+# there is only the broadcast, which a phone can miss just after its start.
+scan_picture() {
+  if [ "$api" -ge 30 ]; then
+    shell "content call --uri content://media --method scan_file --arg $pictures/$1" 2>&1
+  else
+    shell "am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file://$pictures/$1" 2>&1
+    sleep 1
+  fi
+}
+
+# lists_picture <name>: whether the phone knows of it once it was told.
 lists_picture() {
-  shell "am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file://$pictures/$1" >/dev/null
-  sleep 1
+  scan_picture "$1" >/dev/null
   grep -qF "_display_name=$1" <<<"$(shell 'content query --uri content://media/external/images/media --projection _display_name')"
 }
 
@@ -336,6 +351,7 @@ do_step() {
       file="$(printf selfcheck.while_unlocked | sha256sum | cut -d ' ' -f 1)"
       shell "run-as $package sh -c 'echo >>no_backup/secrets/$file'"
       ;;
+    look-for-leaks) nothing_left_open ;;
     type-pin)
       until_true 30 not_in_front "$package/" || fail 'no dialog'
       echo "the dialog: $(front)"
@@ -403,6 +419,16 @@ do_step() {
     leave-app)
       shell 'input keyevent HOME'
       until_true 30 is_stopped || fail 'the app does not hear that nobody sees it'
+      sleep 1
+      ;;
+    press-back)
+      shell 'input keyevent BACK'
+      sleep 2
+      in_front "$package/" || fail 'the app is gone, and had a page to go back to'
+      ;;
+    leave-by-back)
+      shell 'input keyevent BACK'
+      until_true 10 not_in_front "$package/" || fail 'the app is still there, and has nothing to go back to'
       sleep 1
       ;;
     take-a-call)

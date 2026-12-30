@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! The files of messages, which the phone that lacks them gets from the other
-//! one over a channel. Those that go through the server are in
-//! [`crate::uploads`].
+//! one over a channel. How they get to the server is in [`crate::uploads`], and
+//! how they come from there in [`crate::downloads`].
 
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -13,7 +13,7 @@ use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use usir_dm::codes;
 use usir_dm::delivery::{MSG, OutgoingState, OutgoingStatus, Path};
-use usir_dm::engine::{FileState, OpenChat, Progress};
+use usir_dm::engine::{FileState, OpenChat, Progress, WaitsFor};
 use usir_dm::events::RECEIPT;
 use usir_dm::frame::{self, Body, FileChunk, FileGet, FilePart, FileStop, FilesTaken, Hello, Msg, MsgKind};
 use usir_testkit::platform::SeededRng;
@@ -23,6 +23,7 @@ use usir_types::{Archive, Clock, ConversationId, ErrorKind, ErrorParams, FileId,
 
 use crate::channels::{self, MINUTE, RawEnd, SECOND, apps_open, connected, is_connected, over, signals};
 use crate::trust;
+use crate::uploads::noted;
 use crate::world::{Phone, World, body_of, talking, waiting};
 
 pub const KIB: usize = 1 << 10;
@@ -111,6 +112,12 @@ impl Attached {
         says["thumbnail_info"] = info(&small);
         let files = [(FileRole::Picture, own), (FileRole::Small, small)];
         Self::new("m.image", says, files.into())
+    }
+
+    /// An image that has no small version.
+    pub fn plain_image(size: usize) -> Self {
+        let bytes = bytes(size);
+        Self::new("m.image", info(&bytes), [(FileRole::Picture, bytes)].into())
     }
 
     /// A document that is not as large as its message says.
@@ -264,12 +271,17 @@ fn bring(
 /// The user clears the files of a chat on `phone`.
 pub fn clear(world: &mut World, phone: &Phone, chat: &ConversationId) {
     let roles = [FileRole::Document, FileRole::Picture, FileRole::Small];
-    let clear = roles.map(|role| Mutation::ClearFiles {
+    clear_only(world, phone, chat, &roles);
+}
+
+/// Only those with these roles go.
+pub fn clear_only(world: &mut World, phone: &Phone, chat: &ConversationId, roles: &[FileRole]) {
+    let clear = roles.iter().map(|role| Mutation::ClearFiles {
         conversation: chat.clone(),
-        role,
+        role: *role,
     });
-    let disk = phone.disk.clone();
-    world.call(async move { disk.commit(clear.into()).await.unwrap() });
+    let (disk, clear) = (phone.disk.clone(), clear.collect());
+    world.call(async move { disk.commit(clear).await.unwrap() });
 }
 
 /// What the app of `phone` shows of the files that are to come.
@@ -491,6 +503,7 @@ fn a_file_goes_on_when_an_app_was_closed() {
 #[test]
 fn a_file_has_one_writer_at_a_time() {
     let (mut world, alice, bob, chat, _shown) = far_apart();
+    keep_off_the_server(&mut world, &alice, &bob, &chat);
     let document = Attached::document(9 * MIB);
     let message = send(&mut world, &alice, &chat, &document).unwrap();
     world.pass(WAY * 4);
@@ -564,7 +577,8 @@ fn a_file_waits_for_space() {
         };
         assert_eq!(error.code, usir_types::archive::codes::STORAGE_FULL);
     }
-    assert_eq!(world.progress(&alice, &chat), [Progress::Leaving, Progress::Leaving]);
+    let left = Progress::Waits(WaitsFor::PeerToAsk);
+    assert_eq!(world.progress(&alice, &chat), [left.clone(), left]);
 
     // One comes when the user asks for it, the other over the next channel.
     bob.disk.archive.make_room();
@@ -672,14 +686,33 @@ fn a_large_file_waits_for_the_user() {
     assert_eq!(world.unread(&bob, &chat), 2);
     assert!(coming(&mut world, &bob, &chat).is_empty());
     assert!(records(&mut world, &bob, &chat, &message).is_empty());
-    assert_eq!(world.progress(&alice, &chat), [Progress::Leaving]);
-    // Neither does it come over the next channel.
+    let left = [Progress::Waits(WaitsFor::PeerToAsk)];
+    assert_eq!(world.progress(&alice, &chat), left);
+    // Neither does it come over the next channel, on which Alice's phone
+    // hears so again.
     break_off(&mut world, &alice);
+    assert_ne!(world.progress(&alice, &chat), left);
     connect(&mut world, &alice, &bob);
     assert!(records(&mut world, &bob, &chat, &message).is_empty());
+    assert_eq!(world.progress(&alice, &chat), left);
 
     download(&mut world, &bob, &chat, &message).unwrap();
     assert_eq!(here(&mut world, &bob, &chat, &message), document.files);
+    assert_eq!(world.outgoing(&alice, &chat, &message), delivered(Path::Direct));
+}
+
+#[test]
+fn the_small_version_of_a_large_image_does_not_wait_for_the_user() {
+    let (mut world, alice, bob, chat, _shown) = connected();
+    keep_off_the_server(&mut world, &alice, &bob, &chat);
+    let image = Attached::image(20 * MIB + 1, 5 * KIB);
+    let message = send(&mut world, &alice, &chat, &image).unwrap();
+    let small = here(&mut world, &bob, &chat, &message);
+    assert_eq!(small.into_keys().collect::<Vec<_>>(), [FileRole::Small]);
+    let left = Progress::Waits(WaitsFor::PeerToAsk);
+    assert_eq!(world.progress(&alice, &chat), [left]);
+    download(&mut world, &bob, &chat, &message).unwrap();
+    assert_eq!(here(&mut world, &bob, &chat, &message), image.files);
     assert_eq!(world.outgoing(&alice, &chat, &message), delivered(Path::Direct));
 }
 
@@ -690,6 +723,7 @@ fn a_file_that_the_user_stops_goes_on_when_asked_for() {
     let document = Attached::document(9 * MIB);
     let message = send(&mut world, &alice, &chat, &document).unwrap();
     world.pass(WAY * 4);
+    assert_eq!(world.progress(&alice, &chat), [Progress::Leaving]);
     cancel(&mut world, &bob, &chat, &message).unwrap();
     assert!(coming(&mut world, &bob, &chat).is_empty());
     let before = part(&mut world, &bob, &chat, &message);
@@ -698,13 +732,17 @@ fn a_file_that_the_user_stops_goes_on_when_asked_for() {
     world.pass(WAY * 2);
     let [link] = world.channels(&alice).try_into().ok().expect("one channel");
     assert_eq!(link.in_flight(), 0);
+    let left = [Progress::Waits(WaitsFor::PeerToAsk)];
+    assert_eq!(world.progress(&alice, &chat), left);
     break_off(&mut world, &alice);
     connect(&mut world, &alice, &bob);
     world.pass(SECOND);
     assert_eq!(part(&mut world, &bob, &chat, &message), before);
-    assert_eq!(world.progress(&alice, &chat), [Progress::Leaving]);
+    assert_eq!(world.progress(&alice, &chat), left);
 
     download(&mut world, &bob, &chat, &message).unwrap();
+    world.pass(WAY * 2);
+    assert_eq!(world.progress(&alice, &chat), [Progress::Leaving]);
     world.pass(WAY * 10);
     assert_eq!(here(&mut world, &bob, &chat, &message), document.files);
     assert_eq!(world.outgoing(&alice, &chat, &message), delivered(Path::Direct));
@@ -860,17 +898,24 @@ fn nobody_looks_for_the_other_phone_without_space_for_its_file() {
 }
 
 #[test]
-fn only_files_of_the_peer_can_be_asked_for() {
+fn only_files_can_be_asked_for() {
     let (mut world, alice, bob, chat, _shown) = connected();
     let own = send(&mut world, &alice, &chat, &Attached::document(1)).unwrap();
     let text = world.send(&bob, &chat, "Hello").unwrap();
     let nothing = MessageId::generate(world.clock.now(), &SeededRng::new(1));
-    for message in [&own, &text, &nothing] {
+    for message in [&text, &nothing] {
         let error = download(&mut world, &alice, &chat, message).unwrap_err();
         assert_eq!(error.kind, ErrorKind::NotFound);
         // There is nothing to stop either.
         cancel(&mut world, &alice, &chat, message).unwrap();
     }
+    download(&mut world, &alice, &chat, &own).unwrap();
+    assert!(coming(&mut world, &alice, &chat).is_empty(), "it is here");
+    // The other phone gives nobody back what they sent.
+    clear(&mut world, &alice, &chat);
+    download(&mut world, &alice, &chat, &own).unwrap();
+    let gone = [(own.clone(), FileState::Gone)].into();
+    assert_eq!(coming(&mut world, &alice, &chat), gone);
     let no_chat = ConversationId::new("!nothing");
     for error in [
         download(&mut world, &alice, &no_chat, &own),
@@ -901,17 +946,62 @@ fn a_file_that_the_user_cleared_comes_again() {
 }
 
 #[test]
-fn a_file_that_the_user_clears_on_its_way_begins_again() {
-    let (mut world, alice, bob, chat, _shown) = far_apart();
+fn a_file_that_is_to_come_stays_when_the_user_clears_the_others() {
+    let (mut world, alice, mut bob, chat, _shown) = far_apart();
+    keep_off_the_server(&mut world, &alice, &bob, &chat);
     let document = Attached::document(9 * MIB);
     let message = send(&mut world, &alice, &chat, &document).unwrap();
     world.pass(WAY * 4);
-    assert!(part(&mut world, &bob, &chat, &message) > 0);
+    let before = part(&mut world, &bob, &chat, &message);
+    assert!(before > 0);
+    // While it comes, while it waits for the other phone, and when the app was
+    // closed.
+    clear(&mut world, &bob, &chat);
+    break_off(&mut world, &alice);
+    clear(&mut world, &bob, &chat);
+    world.restart(&mut bob);
+    clear(&mut world, &bob, &chat);
+    assert!(part(&mut world, &bob, &chat, &message) >= before);
+    connect(&mut world, &alice, &bob);
+    world.pass(WAY * 10);
+    assert_eq!(here(&mut world, &bob, &chat, &message), document.files);
+    let frames = break_off(&mut world, &alice);
+    let left = 9 * 64 - before / (16 * KIB as u64);
+    assert!(frames < left + 60, "{frames} frames for {left} pieces");
+    // Now it is one of the others.
+    assert_eq!(noted(&mut world, &bob), [0, 0]);
     clear(&mut world, &bob, &chat);
     assert!(records(&mut world, &bob, &chat, &message).is_empty());
-    world.pass(WAY * 12);
+}
+
+#[test]
+fn the_user_clears_what_is_here_of_a_file_that_they_stopped() {
+    let (mut world, alice, mut bob, chat, _shown) = far_apart();
+    keep_off_the_server(&mut world, &alice, &bob, &chat);
+    let document = Attached::document(9 * MIB);
+    let message = send(&mut world, &alice, &chat, &document).unwrap();
+    world.pass(WAY * 4);
+    for is_restarted in [false, true] {
+        cancel(&mut world, &bob, &chat, &message).unwrap();
+        let before = part(&mut world, &bob, &chat, &message);
+        assert!(before > 0);
+        // They want it after all.
+        break_off(&mut world, &alice);
+        download(&mut world, &bob, &chat, &message).unwrap();
+        clear(&mut world, &bob, &chat);
+        assert_eq!(part(&mut world, &bob, &chat, &message), before);
+        cancel(&mut world, &bob, &chat, &message).unwrap();
+        if is_restarted {
+            world.restart(&mut bob);
+        }
+        clear(&mut world, &bob, &chat);
+        assert!(records(&mut world, &bob, &chat, &message).is_empty());
+        connect(&mut world, &alice, &bob);
+        download(&mut world, &bob, &chat, &message).unwrap();
+        world.pass(WAY * 4);
+    }
+    world.pass(WAY * 10);
     assert_eq!(here(&mut world, &bob, &chat, &message), document.files);
-    assert_eq!(world.outgoing(&alice, &chat, &message), delivered(Path::Direct));
 }
 
 #[test]
@@ -1015,6 +1105,29 @@ fn nothing_comes_from_somebody_who_is_blocked() {
     connect(&mut world, &alice, &bob);
     world.pass(SECOND * 2);
     assert_eq!(here(&mut world, &bob, &chat, &message), document.files);
+}
+
+#[test]
+fn an_image_that_comes_later_brings_its_small_version() {
+    // Bob blocks Alice for a moment, or his app opens anew.
+    for restarts in [false, true] {
+        let (mut world, alice, mut bob, chat, _shown) = far_apart();
+        keep_off_the_server(&mut world, &alice, &bob, &chat);
+        let image = Attached::image(300 * KIB, 5 * KIB);
+        let message = send(&mut world, &alice, &chat, &image).unwrap();
+        world.pass(WAY);
+        if restarts {
+            world.restart(&mut bob);
+        } else {
+            world.block(&bob, &alice.user).unwrap();
+            world.unblock(&bob, &alice.user).unwrap();
+        }
+        assert_eq!(world.archived(&bob, &chat).len(), 1);
+        assert!(here(&mut world, &bob, &chat, &message).is_empty());
+        connect(&mut world, &alice, &bob);
+        world.pass(WAY * 5);
+        assert_eq!(here(&mut world, &bob, &chat, &message), image.files);
+    }
 }
 
 #[test]
@@ -1141,6 +1254,7 @@ fn a_file_too_large_for_the_relays_waits_for_a_direct_channel() {
 #[test]
 fn a_file_that_the_relays_do_not_take_goes_on_over_a_direct_channel() {
     let (mut world, alice, bob, chat, _shown) = far_apart();
+    keep_off_the_server(&mut world, &alice, &bob, &chat);
     let document = Attached::document(9 * MIB);
     let message = send(&mut world, &alice, &chat, &document).unwrap();
     world.pass(WAY * 4);
@@ -1369,7 +1483,7 @@ fn get(message: &MessageId, part: FilePart, offset: u64) -> Vec<u8> {
 
 /// The next frame about files that comes to `end` on the channel for
 /// messages.
-fn about_files(world: &mut World, end: &RawEnd) -> Body {
+pub fn about_files(world: &mut World, end: &RawEnd) -> Body {
     loop {
         match end.recv(world) {
             Body::Hello(_) | Body::Ack(_) | Body::Msg(_) => {}
@@ -1457,9 +1571,14 @@ fn the_other_phone_gets_only_files_of_messages_to_it() {
 
 /// A document of `phone` for the chat, in the frame that brings it.
 fn brings(world: &World, seq: u64, attached: &Attached) -> (MessageId, Vec<u8>) {
-    let now = world.clock.now();
-    let message = MessageId::generate(now, &SeededRng::new(seq));
-    let clock = now.as_millis() as u64;
+    let message = MessageId::generate(world.clock.now(), &SeededRng::new(seq));
+    let frame = frame_of(world, &message, seq, attached);
+    (message, frame)
+}
+
+/// The frame that brings `message`, which has these files.
+pub fn frame_of(world: &World, message: &MessageId, seq: u64, attached: &Attached) -> Vec<u8> {
+    let clock = world.clock.now().as_millis() as u64;
     let msg = Msg {
         message_id: message.to_string(),
         seq,
@@ -1469,7 +1588,7 @@ fn brings(world: &World, seq: u64, attached: &Attached) -> (MessageId, Vec<u8>) 
         body: serde_json::to_vec(&attached.content).unwrap(),
         reply_to: String::new(),
     };
-    (message, frame::encode(Body::Msg(msg)))
+    frame::encode(Body::Msg(msg))
 }
 
 #[test]
@@ -1574,6 +1693,38 @@ fn a_phone_keeps_to_what_its_relay_takes_whatever_the_other_one_does() {
         offset: 0,
     });
     assert_eq!(heard(&mut world, &end), [asked]);
+}
+
+#[test]
+fn a_message_waits_for_the_peer_whose_phone_does_without_its_file() {
+    let (mut world, alice, mut bob, chat, _shown) = connected();
+    keep_off_the_server(&mut world, &alice, &bob, &chat);
+    let end = RawEnd::new(&mut world, &mut bob, &alice, &chat);
+    let message = send(&mut world, &alice, &chat, &Attached::image(300 * KIB, 5 * KIB)).unwrap();
+    let without = |part: FilePart| {
+        frame::encode(Body::FileStop(FileStop {
+            message_id: message.to_string(),
+            part: part.into(),
+            gone: false,
+        }))
+    };
+    let left = [Progress::Waits(WaitsFor::PeerToAsk)];
+    // The small version is another file.
+    end.send(&mut world, without(FilePart::Small));
+    assert_eq!(world.progress(&alice, &chat), [Progress::Leaving]);
+    end.send(&mut world, without(FilePart::Whole));
+    assert_eq!(world.progress(&alice, &chat), left);
+    // It does without the file because Alice's phone cannot give it now.
+    alice.disk.set_unreadable(true);
+    end.send(&mut world, get(&message, FilePart::Whole, 0));
+    alice.disk.set_unreadable(false);
+    end.send(&mut world, without(FilePart::Whole));
+    assert_eq!(world.progress(&alice, &chat), [Progress::Leaving]);
+    // Alice's phone can, and Bob stops it.
+    end.send(&mut world, get(&message, FilePart::Whole, 0));
+    assert_eq!(world.progress(&alice, &chat), [Progress::Leaving]);
+    end.send(&mut world, without(FilePart::Whole));
+    assert_eq!(world.progress(&alice, &chat), left);
 }
 
 #[test]

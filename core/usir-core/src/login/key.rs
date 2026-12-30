@@ -128,6 +128,7 @@ impl Logins {
             // One with codes that is still being tried is over with that.
             state.under_way = None;
         }
+        self.keep().await;
         account.enter_with_key(server.address(), &granted, key).await
     }
 

@@ -473,15 +473,17 @@ class MockCommunityReports {
 /// [directory] knows, and of every chat of [chats]; [taken] is what it has.
 /// The messages have to be in the conversations of the other mocks. The
 /// server verifies each of them unless [checks] says something else, or it
-/// was taken back.
+/// was taken back. Its operator does nothing until [decide].
 class MockReportsApi with MockOpaque implements ReportsApi {
   MockReportsApi({
     MockCommunitiesApi? communities,
     MockDirectoryApi? directory,
     MockChatsApi? chats,
+    int Function()? clock,
   }) : communities = communities ?? MockCommunitiesApi(),
        directory = directory ?? MockDirectoryApi(),
-       chats = chats ?? MockChatsApi();
+       chats = chats ?? MockChatsApi(),
+       _clock = clock ?? _wallClock;
 
   /// How many messages can go with a report.
   static const maxMessages = 20;
@@ -491,6 +493,10 @@ class MockReportsApi with MockOpaque implements ReportsApi {
 
   /// The host of the directory.
   static const directoryServer = 'directory.usir.test';
+
+  final int Function() _clock;
+
+  static int _wallClock() => DateTime.now().millisecondsSinceEpoch;
 
   /// The communities of the account, and those it finds by a link;
   /// `MockUsirApp` puts its own here, and so for the next two.
@@ -524,6 +530,34 @@ class MockReportsApi with MockOpaque implements ReportsApi {
 
   /// The reports that the server took, the latest last.
   final List<OperatorReport> taken = [];
+
+  /// What [handedIn] gives, the newest first: the reports in [taken], and
+  /// whatever a test puts here. The server never forgets one by itself.
+  final List<HandedInReport> own = [];
+
+  /// Whether the server tells what came of the reports. An old one does not.
+  bool tells = true;
+
+  /// How many of [own] go on a page.
+  int pageSize = 50;
+
+  /// The operator of the account's server decides about the report
+  /// [reportId], or takes it up once more: then [outcome] is `null`.
+  void decide(String reportId, OperatorOutcome? outcome) {
+    final index = own.indexWhere((report) => report.reportId == reportId);
+    if (index < 0) throw StateError('there is no report $reportId');
+    final report = own[index];
+    own[index] = HandedInReport(
+      reportId: report.reportId,
+      subject: report.subject,
+      reason: report.reason,
+      atMs: report.atMs,
+      recipients: report.recipients,
+      decision: outcome == null
+          ? null
+          : OperatorDecision(outcome: outcome, atMs: _clock()),
+    );
+  }
 
   @override
   Future<List<OperatorRecipient>> recipients({
@@ -581,12 +615,61 @@ class MockReportsApi with MockOpaque implements ReportsApi {
     if (error case final error?) throw error;
     final recipients = _recipients(report.target, forward: report.forward);
     taken.add(report);
+    final reportId = 'mock-operator-report-${taken.length}';
+    own.insert(
+      0,
+      HandedInReport(
+        reportId: reportId,
+        subject: switch (report.target) {
+          OperatorReportTarget_Community(:final communityId) =>
+            HandedInSubject.community(
+              communityId: communityId,
+              serverName: _community(communityId).$2,
+            ),
+          OperatorReportTarget_Chat(:final chatId) => HandedInSubject.chat(
+            chatId: chatId,
+          ),
+        },
+        reason: report.reason,
+        atMs: _clock(),
+        recipients: recipients,
+      ),
+    );
     return OperatorReceipt(
-      reportId: 'mock-operator-report-${taken.length}',
+      reportId: reportId,
       recipients: recipients,
       messages: evidence,
     );
   }
+
+  @override
+  Future<HandedInPage?> handedIn({String? cursor}) async {
+    if (error case final error?) throw error;
+    if (!tells) return null;
+    final start = cursor == null ? 0 : int.parse(cursor);
+    final end = start + pageSize;
+    return HandedInPage(
+      items: [
+        for (final report in own.skip(start).take(pageSize)) _asKnown(report),
+      ],
+      nextCursor: end < own.length ? '$end' : null,
+    );
+  }
+
+  /// [report] without its chat where the phone does not have that any more.
+  HandedInReport _asKnown(HandedInReport report) => switch (report.subject) {
+    HandedInSubject_Chat(:final chatId)
+        when !chats.chats.any((chat) => chat.chatId == chatId) =>
+      HandedInReport(
+        reportId: report.reportId,
+        subject: const HandedInSubject.chat(),
+        reason: report.reason,
+        atMs: report.atMs,
+        recipients: report.recipients,
+        decision: report.decision,
+      ),
+    _ => report,
+  };
 
   /// Nobody can be reported in a private chat before the user has said which
   /// account it is with.

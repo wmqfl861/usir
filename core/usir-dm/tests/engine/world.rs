@@ -103,6 +103,16 @@ pub struct Phone {
     app: Option<App>,
 }
 
+/// What a new phone has of the account's record key.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RecordKey {
+    Here,
+    /// The app says that it is to come.
+    ToCome,
+    /// It says that there is none.
+    Missing,
+}
+
 struct App {
     engine: Engine,
     /// Dropped, it takes the engine with it wherever it is. `None` until it
@@ -316,6 +326,7 @@ impl World {
         self.reset_identity(&phone.client);
         let secret = RecoverySecret::Key(phone.client.generate_recovery_key().unwrap());
         self.recovery.insert(phone.user.clone(), secret.clone());
+        phone.network.set_waits_for_record_key(false);
         let (client, identity) = (phone.client.clone(), phone.identity.clone());
         self.call(async move {
             client.enable_recovery(&secret).await.unwrap();
@@ -340,22 +351,24 @@ impl World {
 
     /// The phone that `client` is the Matrix client of, with a new archive.
     pub fn phone_on(&mut self, client: Arc<FakeMatrixClient>) -> Phone {
-        self.phone_with(client, true, Arc::default())
+        self.phone_with(client, RecordKey::Here, Arc::default())
     }
 
-    /// The same, while the account's record key has not come to it yet.
+    /// The same, where the account's identity came without its record key.
     pub fn phone_without_record_key(&mut self, client: Arc<FakeMatrixClient>) -> Phone {
-        self.phone_with(client, false, Arc::default())
+        self.phone_with(client, RecordKey::Missing, Arc::default())
     }
 
     /// The account's record key comes to a phone that lacks it.
     pub fn give_record_key(&mut self, phone: &Phone) {
+        phone.network.set_waits_for_record_key(false);
         let (provider, secret) = (phone.identity.clone(), self.recovery[&phone.user].clone());
         self.call(async move { provider.receive_record_key(&secret).await.unwrap() });
     }
 
     /// The account of `phone` gets its first record key there.
     pub fn set_up_record_key(&mut self, phone: &Phone) {
+        phone.network.set_waits_for_record_key(false);
         let (provider, secret) = (phone.identity.clone(), self.recovery[&phone.user].clone());
         self.call(async move { provider.set_up_record_key(Some(&secret)).await.unwrap() });
     }
@@ -364,7 +377,7 @@ impl World {
     /// client of, and takes the archive along.
     pub fn move_to(&mut self, client: Arc<FakeMatrixClient>, mut old: Phone) -> Phone {
         self.close(&mut old);
-        self.phone_with(client, true, old.disk)
+        self.phone_with(client, RecordKey::Here, old.disk)
     }
 
     /// The user of `old` gets a new phone and `backup` on it, and the server
@@ -373,7 +386,7 @@ impl World {
     pub fn replace_phone(&mut self, mut old: Phone, backup: Disk, others: &[&Phone]) -> Phone {
         let client = self.second_device(&old.client);
         self.close(&mut old);
-        let new = self.phone_with(client, true, Arc::new(backup));
+        let new = self.phone_with(client, RecordKey::Here, Arc::new(backup));
         self.retire(&old, others);
         new
     }
@@ -439,11 +452,13 @@ impl World {
     }
 
     /// The same, while the account's record key has not come to the new phone
-    /// yet: as long as the user has not entered the recovery key there.
+    /// yet: as long as the user has not entered the recovery key there. Its
+    /// identity has not come either then, which makes no difference to the
+    /// engine.
     pub fn locked_phone(&mut self, mut old: Phone, others: &[&Phone]) -> Phone {
         let client = self.second_device(&old.client);
         self.close(&mut old);
-        let new = self.phone_without_record_key(client);
+        let new = self.phone_with(client, RecordKey::ToCome, Arc::default());
         self.retire(&old, others);
         new
     }
@@ -452,7 +467,7 @@ impl World {
     /// archive. The account has both.
     pub fn second_phone(&mut self, first: &Phone) -> Phone {
         let client = self.second_device(&first.client);
-        self.phone_with(client, true, Arc::new(first.disk.copy()))
+        self.phone_with(client, RecordKey::Here, Arc::new(first.disk.copy()))
     }
 
     /// `device` is logged out: from now on the server does not know it.
@@ -464,21 +479,23 @@ impl World {
         });
     }
 
-    fn phone_with(&mut self, client: Arc<FakeMatrixClient>, record_key: bool, disk: Arc<Disk>) -> Phone {
+    fn phone_with(&mut self, client: Arc<FakeMatrixClient>, record_key: RecordKey, disk: Arc<Disk>) -> Phone {
         self.phones += 1;
         let session = client.session().unwrap();
         let rng = Arc::new(SeededRng::new(self.phones));
         let clock = Arc::new(self.clock.clone());
         let identity = FakeIdentity::new(&self.identities, client.clone(), clock, rng.clone());
         let identity = Arc::new(identity);
-        if record_key {
+        if record_key == RecordKey::Here {
             // As the app does right after it set up the recovery or used it.
             let (provider, secret) = (identity.clone(), self.recovery[&session.user_id].clone());
             self.call(async move { provider.set_up_record_key(Some(&secret)).await.unwrap() });
         }
         let modules = Arc::new(self.modules.api(Some(&session.access_token)));
         let (logged_out, replaced) = (self.logged_out.clone(), self.replaced.clone());
-        let network = Network::new(client.clone(), identity.clone(), modules, logged_out, replaced);
+        let server = self.server.clone();
+        let network = Network::new(server, client.clone(), identity.clone(), modules, logged_out, replaced);
+        network.set_waits_for_record_key(record_key == RecordKey::ToCome);
         let mut phone = Phone {
             user: session.user_id.clone(),
             session,
@@ -558,6 +575,7 @@ impl World {
             identity: phone.network.clone(),
             archive: phone.disk.clone(),
             uploads: Arc::new(media.clone()),
+            downloads: Arc::new(media.clone()),
             clock: clock.clone(),
             rng: phone.rng.clone(),
             connectivity: phone.connectivity.clone(),

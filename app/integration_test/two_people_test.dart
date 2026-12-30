@@ -3,9 +3,9 @@
 // Two people with accounts on two servers of the development environment
 // (tools/dev/env.sh up), each with the app on a real core library of their
 // own, meet in communities, see the picture of one, write to each other in the
-// channels, share a picture and a file there, make room on the phone, come to a
-// private chat, write to each other there, too, and report something to the
-// operators: the same scenarios as in
+// channels, share a picture and a file there and take them back, make room on
+// the phone, come to a private chat, write to each other and send a picture
+// there, too, and report something to the operators: the same scenarios as in
 // test/features/communities/scenario_test.dart,
 // test/features/messages/scenario_test.dart and
 // test/features/reports/scenario_test.dart. One of them reads the chat in a
@@ -193,10 +193,22 @@ void main() {
     await enterCommunity(tester, name: hiking, mode: JoinMode.open);
     await findPicture(tester, from: '小本', color: blue);
 
-    // The owner deletes the file of the guest, who has it on the phone.
+    // The owner deletes it there, takes the first one back, and deletes the
+    // file. The guest had all of them on the phone.
+    await deletePicture(tester);
+    await _show(tester, owner);
+    await enterCommunity(tester, name: family, mode: JoinMode.invite);
+    await takePictureBack(tester);
     await _show(tester, owner);
     await enterCommunity(tester, name: reading, mode: JoinMode.approval);
     await deleteGroupFile(tester, name: list);
+
+    await _show(tester, guest);
+    await enterCommunity(tester, name: hiking, mode: JoinMode.open);
+    await findTakenBack(tester, line: '管理员删除了你的一条消息');
+    await _show(tester, guest);
+    await enterCommunity(tester, name: family, mode: JoinMode.invite);
+    await findTakenBack(tester, line: '$nameless 撤回了一条消息');
     await _show(tester, guest);
     await enterCommunity(tester, name: reading, mode: JoinMode.approval);
     await findNoGroupFile(tester);
@@ -242,10 +254,30 @@ void main() {
     await findMarks(tester, mistake, ['已送达']);
     await takeMessageBack(tester, mistake);
 
-    await _show(tester, guest);
+    // A picture goes the same way, until the guest takes it back.
+    const yellow = Color(0xffc9a227);
+    guestsFiles.picture = await plainPicture(
+      tester,
+      yellow,
+      width: 1200,
+      height: 400,
+    );
+    await _show(tester, guest, system: guestsFiles);
     await enterChat(tester);
     await findAnswer(tester, to: invitation, text: reply);
     await findTakenBack(tester, line: '对方撤回了一条消息');
+    await sendPicture(tester, marks: const ['直连', '已送达']);
+    await _show(tester, owner, system: ownersFiles);
+    await enterChat(tester);
+    await findPicture(tester, color: yellow);
+    await keepPicture(tester);
+    final sent = ownersFiles.photo!;
+    final shown = await tester.runAsync(() => PictureData.of(sent));
+    expect(shown!.size, const Size(1200, 400));
+    expect(shown.at(600, 200), isSameColorAs(yellow, threshold: 0.03));
+    await _show(tester, guest, system: guestsFiles);
+    await enterChat(tester);
+    await takePictureBack(tester);
 
     // Then through a relay, which the owner does not learn the address from.
     await hideAddress(tester);
@@ -256,17 +288,23 @@ void main() {
     );
     await findMarks(tester, relayed, ['已送达']);
 
-    // While the phone of the owner is off, the servers keep a message.
+    // While the phone of the owner is off, the servers keep a message, and
+    // the picture.
     const kept = '记得带水';
     owner.setNetwork(network: NetworkKind.none);
     await writeMessage(tester, kept);
     await findMarks(tester, kept, ['经服务器', '已发出']);
+    await sendPicture(tester, marks: const ['经服务器', '已发出']);
     owner.setNetwork(network: NetworkKind.wifi);
     await findMarks(tester, kept, ['已送达']);
-    await _show(tester, owner);
+    ownersFiles.photo = null;
+    await _show(tester, owner, system: ownersFiles);
     await enterChat(tester);
     await findMessage(tester, relayed);
     await findMessage(tester, kept);
+    await findPicture(tester, color: yellow);
+    await keepPicture(tester);
+    expect(ownersFiles.photo, sent);
 
     // The owner reports both messages to the operators of the two servers,
     // which held only the second one.

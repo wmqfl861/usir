@@ -66,7 +66,8 @@ pub use communities::{
     ListingRefusal, ListingState, ListingStatus, MediaUsage, MemberUsage, NewCommunity, Reachability, Usage,
 };
 pub use reports::{
-    DirectMessage, Evidence, EvidenceResult, NewReport, OperatorKind, ReportOperator, ReportReceipt, ReportTarget,
+    DirectMessage, Evidence, EvidenceResult, NewReport, OperatorKind, OwnReport, OwnReports, ReportDecision,
+    ReportOperator, ReportOutcome, ReportReceipt, ReportTarget,
 };
 pub use standing::{Closing, Deletion, Suspension};
 
@@ -553,6 +554,20 @@ pub trait ServerApi: Send + Sync {
     async fn submit_report(&self, report: &NewReport) -> Result<ReportReceipt> {
         let _ = report;
         Err(UsirError::unsupported("submit_report"))
+    }
+
+    /// The reports that this account handed in, a page at a time, and what
+    /// the operator of this server decided about each; what the others
+    /// decided, nobody here learns. `cursor` is [`OwnReports::next_cursor`]
+    /// of the page before. `None` from a server that is too old to tell.
+    ///
+    /// The server forgets who handed a report in some time after it was
+    /// decided, 90 days unless the operator changed it, and from then on the
+    /// report is not among them. A suspended account may ask as well. Needs
+    /// a login.
+    async fn own_reports(&self, cursor: Option<&str>) -> Result<Option<OwnReports>> {
+        let _ = cursor;
+        Err(UsirError::unsupported("own_reports"))
     }
 
     /// Whether the operator of this server has suspended the account, and

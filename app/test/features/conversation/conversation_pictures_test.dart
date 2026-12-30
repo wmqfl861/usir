@@ -166,7 +166,7 @@ void main() {
         ],
       ),
     ),
-    size: const Size(360, 1080),
+    size: const Size(360, 1160),
   );
 
   // A backup brought the first one to this phone. The next ones the server
@@ -309,7 +309,7 @@ void main() {
   );
 
   // The operator of the server deleted four of them. Those that are encrypted
-  // stay on this phone.
+  // stay on this phone. The last one the server did not delete for the user.
   pageGolden(
     'conversation_deleted',
     page: () => conversationPage(
@@ -323,6 +323,14 @@ void main() {
             item(incoming('3', '低价出全套登山装备', ago: _minute * 40, sender: ben)),
             item(outgoing('4', '收款码在这里，今天之内付清有优惠', ago: _minute * 30)),
             item(incoming('5', '周六八点出发。', ago: _minute * 10)),
+            item(
+              outgoing(
+                '6',
+                '我家的地址是……',
+                ago: _minute * 5,
+                sending: const SendState.notRecalled(error: unwell),
+              ),
+            ),
           ],
         )
         ..deleteByOperator('1')

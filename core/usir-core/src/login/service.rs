@@ -25,7 +25,7 @@ use usir_types::error_codes::{
     USIR_AUTH_CHALLENGE_REQUIRED, USIR_AUTH_INVITE_CODE_INVALID, USIR_AUTH_INVITE_CODE_REQUIRED,
     USIR_AUTH_METHOD_DISABLED, USIR_AUTH_OIDC_NONCE_MISMATCH,
 };
-use usir_types::server_api::{LoginResult, LoginService, ServiceLogin};
+use usir_types::server_api::{LoginResult, LoginService, ServiceLogin, ServiceNonce};
 use usir_types::{ErrorKind, Result, ServerApi, UsirError};
 use zeroize::Zeroizing;
 
@@ -64,14 +64,33 @@ pub struct ServiceAnswer {
 
 /// The way of the user to Google or Apple and back.
 pub(crate) struct Visit {
-    service: LoginService,
+    pub(super) service: LoginService,
     /// What the link that comes back has to have.
-    state: String,
+    pub(super) state: String,
     /// The token in it.
     answer: OnceLock<Zeroizing<String>>,
 }
 
 impl Visit {
+    /// A way to `service` whose answer has `state`.
+    pub(super) fn new(service: LoginService, state: String) -> Self {
+        Self {
+            service,
+            state,
+            answer: OnceLock::new(),
+        }
+    }
+
+    /// Whether a link has come back with a token.
+    pub(super) fn is_answered(&self) -> bool {
+        self.answer.get().is_some()
+    }
+
+    /// The page of the service for a token with `nonce`.
+    pub(super) fn page(&self, nonce: &str) -> String {
+        Site::OFFICIAL.login_page(self.service, nonce, &self.state)
+    }
+
     /// What the user has come back with: `given`, the token that a component
     /// of this phone gave, or else the one that came with a link.
     pub(crate) fn token(&self, given: Option<&str>) -> Result<Zeroizing<String>> {
@@ -97,15 +116,28 @@ impl Logins {
     pub async fn start_service_login(&self, server: &str, service: LoginService) -> Result<ServicePrompt> {
         let begun = self.state().begin();
         let server = self.server(server).await?;
-        let server_nonce = server.service_nonce(service).await?.server_nonce;
+        let asked = self.clock().now();
+        let ServiceNonce {
+            server_nonce,
+            valid_for,
+        } = server.service_nonce(service).await?;
         let nonce = oidc_nonce::login_nonce(&server_nonce, &server.address().name);
         let (visit, prompt) = self.new_visit(service, nonce)?;
-        let mut state = self.state();
-        if state.begun != begun {
-            return Err(cancelled());
+        {
+            let mut state = self.state();
+            if state.begun != begun {
+                return Err(cancelled());
+            }
+            state.visit = Arc::downgrade(&visit);
+            let way = Way::Service {
+                visit,
+                server_nonce,
+                until: asked.saturating_add(valid_for),
+            };
+            state.under_way = Some(OpenLogin::new(server, way));
         }
-        state.visit = Arc::downgrade(&visit);
-        state.under_way = Some(OpenLogin::new(server, Way::Service { visit, server_nonce }));
+        // The app may not live to see the user come back from the browser.
+        self.keep().await;
         Ok(prompt)
     }
 
@@ -125,13 +157,8 @@ impl Logins {
         let nonce = nonce.ok_or_else(|| UsirError::internal("a server without a proper name"))?;
         let mut state = [0; STATE_BYTES];
         self.account().rng().fill_bytes(&mut state);
-        let state = b64::encode(&state);
-        let url = Site::OFFICIAL.login_page(service, &nonce, &state);
-        let visit = Arc::new(Visit {
-            service,
-            state,
-            answer: OnceLock::new(),
-        });
+        let visit = Arc::new(Visit::new(service, b64::encode(&state)));
+        let url = visit.page(&nonce);
         Ok((visit, ServicePrompt { nonce, url }))
     }
 
@@ -142,7 +169,9 @@ impl Logins {
     /// Fails with [`SERVICE_FAILED`](codes::SERVICE_FAILED) when the user has
     /// not logged in there, for example because they cancelled it. They can
     /// still do it on the same page.
-    pub fn service_answered(&self, callback: OidcCallback) -> Result<Option<ServiceAnswer>> {
+    pub async fn service_answered(&self, callback: OidcCallback) -> Result<Option<ServiceAnswer>> {
+        // The link may be what has just started the app.
+        self.take_up().await;
         let visit = self.state().visit.upgrade();
         let waits = |visit: &Arc<Visit>| visit.state == callback.state && visit.answer.get().is_none();
         let Some(visit) = visit.filter(waits) else {
@@ -151,8 +180,12 @@ impl Logins {
         match callback.outcome {
             OidcOutcome::IdToken(token) => {
                 let email = email_in(&token);
-                let is_first = visit.answer.set(token).is_ok();
-                Ok(is_first.then_some(ServiceAnswer { email }))
+                if visit.answer.set(token).is_err() {
+                    return Ok(None);
+                }
+                // No other answer counts from now on, also after a restart.
+                self.keep().await;
+                Ok(Some(ServiceAnswer { email }))
             }
             OidcOutcome::Error(_) => Err(UsirError::new(
                 ErrorKind::Unavailable,
@@ -172,7 +205,12 @@ impl Logins {
     /// one that is there.
     pub async fn log_in_with_service(&self, id_token: Option<&str>, invite_code: Option<&str>) -> Result<LoginOutcome> {
         let login = self.state().under_way.clone();
-        let Some((login, Way::Service { visit, server_nonce })) = login.as_ref().map(|login| (login, &login.way))
+        let Some((
+            login,
+            Way::Service {
+                visit, server_nonce, ..
+            },
+        )) = login.as_ref().map(|login| (login, &login.way))
         else {
             return Err(UsirError::invalid_input("no login with Google or Apple has begun"));
         };

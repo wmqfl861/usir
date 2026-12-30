@@ -11,6 +11,8 @@ use std::pin::pin;
 use std::sync::Mutex;
 
 use usir_types::archive::{ArchiveChange, ConversationRecord, MessageRecord, Mutation, Window, record_kind};
+use usir_types::crypto::CrossSigningReset;
+use usir_types::identity::ScannedIdentity;
 use usir_types::matrix::{GapPage, TimelineGap};
 use usir_types::media::{InCommunity, MediaDeclaration, MediaUse};
 use usir_types::server_api::CommunityFile;
@@ -283,15 +285,55 @@ pub(super) struct Line {
     server: FakeServer,
     communities: Communities,
     id: UserId,
-    /// Whom the user of this phone let into a space, and when: they get the
-    /// keys of the messages before.
-    let_in: Mutex<BTreeMap<(RoomId, UserId), Timestamp>>,
+    /// Whom the user of this phone let into a space: they get the keys of the
+    /// messages before.
+    let_in: Mutex<BTreeMap<(RoomId, UserId), LetIn>>,
+}
+
+/// Somebody whom the user of a phone let into a space.
+#[derive(Clone)]
+struct LetIn {
+    at: Timestamp,
+    /// The encryption identity that this is for. Any of these as long as the
+    /// keys went to none of them, and to nobody without one.
+    identities: Vec<MasterKey>,
+    /// The app is still at it, and gets to who they are at any time.
+    is_under_way: bool,
+}
+
+impl LetIn {
+    /// The keys go to them by `identity`. Whether that is who was let in.
+    fn goes_to(&mut self, identity: &MasterKey) -> bool {
+        let is_right = self.identities.contains(identity);
+        self.identities = vec![identity.clone()];
+        self.is_under_way = false;
+        is_right
+    }
 }
 
 impl Line {
-    /// The user of this phone lets somebody in.
-    pub(super) fn lets_in(&self, space: &RoomId, user: &UserId, now: Timestamp) {
-        self.let_in.lock().unwrap().insert((space.clone(), user.clone()), now);
+    /// The user of this phone starts to let somebody in, who goes by
+    /// `identity`, or is one that the app has to ask about first.
+    fn lets_in(&self, space: &RoomId, user: &UserId, now: Timestamp, identity: Option<MasterKey>) {
+        let mut let_in = self.let_in.lock().unwrap();
+        let whom = (space.clone(), user.clone());
+        if identity.is_some() || !let_in.contains_key(&whom) {
+            let is_under_way = identity.is_some();
+            let identities = identity.into_iter().collect();
+            let new = LetIn {
+                at: now,
+                identities,
+                is_under_way,
+            };
+            let_in.insert(whom, new);
+        }
+    }
+
+    /// Whatever came of it.
+    fn has_let_in(&self, space: &RoomId, user: &UserId) {
+        if let Some(it) = self.let_in.lock().unwrap().get_mut(&(space.clone(), user.clone())) {
+            it.is_under_way = false;
+        }
     }
 
     /// The phone has heard of an event.
@@ -303,7 +345,7 @@ impl Line {
         };
         let whom = (event.room_id.clone(), UserId::new(user));
         let mut let_in = self.let_in.lock().unwrap();
-        if let_in.get(&whom).is_some_and(|at| *at < event.origin_server_ts) {
+        if let_in.get(&whom).is_some_and(|it| it.at < event.origin_server_ts) {
             let_in.remove(&whom);
         }
     }
@@ -376,13 +418,31 @@ impl MatrixGateway for Line {
         signed_by: Option<&MasterKey>,
     ) -> Result<()> {
         // The server deletes the rooms of a community that is closed for good.
-        if let Some(space) = self.communities.of(room, |c| c.space.clone()) {
-            let is_let_in = self.let_in.lock().unwrap().contains_key(&(space, user.clone()));
-            assert!(is_let_in, "{} hands the messages of {room} to {user}", self.id);
+        let space = self.communities.of(room, |c| c.space.clone());
+        let let_in = || {
+            let whom = (space.clone()?, user.clone());
+            Some((self.let_in.lock().unwrap(), whom))
+        };
+        if let Some((let_in, whom)) = let_in() {
+            assert!(
+                let_in.contains_key(&whom),
+                "{} hands the messages of {room} to {user}",
+                self.id
+            );
         }
         let answer = async {
             self.lets_invite(room)?;
-            self.inner.invite_with_history(room, user, since, signed_by).await
+            self.inner.invite_with_history(room, user, since, signed_by).await?;
+            if let Some((mut let_in, whom)) = let_in() {
+                let identity = signed_by.expect("somebody vouches for the devices");
+                let it = let_in.get_mut(&whom).expect("they were let in");
+                assert!(
+                    it.goes_to(identity),
+                    "{} hands the messages of {room} to somebody else than {user}",
+                    self.id
+                );
+            }
+            Ok(())
         };
         self.link.ask(answer).await
     }
@@ -630,6 +690,9 @@ pub(super) struct Phone {
     /// The spaces that the account was in or applied to, as the app showed
     /// it: these stay until the user takes them off.
     pub(super) known: RefCell<BTreeSet<RoomId>>,
+    /// The encryption identities of others that the user has confirmed or
+    /// seen on their phones, the last ones.
+    trusted: RefCell<BTreeMap<UserId, MasterKey>>,
     /// The engine rests until then, whatever is due.
     not_before: Cell<Timestamp>,
     /// The app gives the engine one thing after the other.
@@ -640,13 +703,16 @@ pub(super) struct Phone {
 
 impl Phone {
     /// A phone on which `name` logs in for the first time. The identity comes
-    /// from `old`, the phone before it, which is logged out, and so does what
-    /// the last backup has if the user `restores` it.
-    pub(super) async fn new(world: &World, name: &str, old: Option<&Self>, restores: bool) -> Self {
+    /// from `old`, the phone before it, which is logged out, unless it `is_lost`:
+    /// then they [`make another`](Self::makes_an_identity). So does what the
+    /// last backup has if the user `restores` it.
+    pub(super) async fn new(world: &World, name: &str, old: Option<&Self>, restores: bool, is_lost: bool) -> Self {
         let client = world.server.logged_in_client(name).await;
         if let Some(old) = old {
-            let keys = old.client.inner.export_private_keys().await.unwrap();
-            client.import_private_keys(&keys).await.unwrap();
+            if !is_lost {
+                let keys = old.client.inner.export_private_keys().await.unwrap();
+                client.import_private_keys(&keys).await.unwrap();
+            }
             old.client.inner.log_out().await.unwrap();
         }
         client.bootstrap_cross_signing().await.unwrap();
@@ -661,6 +727,9 @@ impl Phone {
         let backup = old.map(|old| old.backup.borrow().clone()).unwrap_or_default();
         if restores {
             archive.commit(backup.clone()).await.unwrap();
+            // The direct chats are in it as well.
+            let registered = old.map(|old| old.contacts.registered.lock().unwrap().clone());
+            *contacts.registered.lock().unwrap() = registered.unwrap_or_default();
         }
         Self {
             is_new: old.is_some(),
@@ -741,6 +810,7 @@ impl Phone {
             pages: RefCell::default(),
             is_new: false,
             known: RefCell::default(),
+            trusted: RefCell::default(),
             not_before: Cell::new(Timestamp::UNIX_EPOCH),
             hears: OpLock::new(()),
             ticks: OpLock::new(()),
@@ -766,6 +836,7 @@ impl Phone {
             is_new: self.is_new,
             backup: RefCell::new(self.backup.take()),
             known: RefCell::new(self.known.take()),
+            trusted: RefCell::new(self.trusted.take()),
             ..phone
         }
     }
@@ -773,6 +844,115 @@ impl Phone {
     /// The system has closed the app.
     pub(super) fn is_closed(&self) -> bool {
         self.link.app.is_closed()
+    }
+
+    /// The encryption identity of the account.
+    pub(super) async fn identity(&self) -> MasterKey {
+        let own = self.client.inner.own_cross_signing().await.unwrap();
+        own.master_key.expect("everybody has set one up")
+    }
+
+    /// The account gets another encryption identity, which this phone makes.
+    pub(super) async fn makes_an_identity(&self, server: &FakeMatrix) -> MasterKey {
+        let client = &self.client.inner;
+        let made = client.start_cross_signing_reset().await.unwrap();
+        let asked = client.submit_cross_signing_reset().await.unwrap();
+        let CrossSigningReset::NeedsReauth { uia_session } = asked else {
+            panic!("the account has one");
+        };
+        let credential = server.reauth_credential(&self.id, &uia_session).unwrap();
+        client.finish_cross_signing_reset(&credential).await.unwrap();
+        made
+    }
+
+    /// Whether `user` goes by another `identity` than the one that the user
+    /// of this phone has confirmed or seen last, or a direct chat has.
+    pub(super) fn doubts(&self, user: &UserId, identity: &MasterKey) -> bool {
+        if let Some(trusted) = self.trusted.borrow().get(user) {
+            return trusted != identity;
+        }
+        self.contacts.take_in();
+        let chat = self.contacts.registered.lock().unwrap().get(user).cloned();
+        chat.is_some_and(|chat| chat != Registered::Key(identity.clone()))
+    }
+
+    /// Whether the user can let somebody into `space` without a question of
+    /// the app, if they go by `identity`.
+    fn is_no_question(&self, space: &RoomId, user: &UserId, identity: &MasterKey) -> bool {
+        // Whose invitations are still going out was somebody then.
+        let is_same = || {
+            self.engine
+                .sees_through(space, user)
+                .is_none_or(|before| before == *identity)
+        };
+        !self.doubts(user, identity) && (self.trusted.borrow().contains_key(user) || is_same())
+    }
+
+    /// Whether the app has yet to send `user` invitations into `space`.
+    pub(super) fn sees_to(&self, space: &RoomId, user: &UserId) -> bool {
+        self.engine.sees_through(space, user).is_some()
+    }
+
+    /// The user lets somebody in, who goes by `identity` if they have one:
+    /// `work` is what the app does.
+    pub(super) async fn lets_in<T>(
+        &self,
+        space: &RoomId,
+        user: &UserId,
+        identity: Option<MasterKey>,
+        work: impl Future<Output = Result<T>>,
+    ) {
+        let identity = identity.filter(|identity| self.is_no_question(space, user, identity));
+        self.client.lets_in(space, user, self.clock.now(), identity);
+        self.does(work).await;
+        self.client.has_let_in(space, user);
+    }
+
+    /// `user` goes by another `identity` from now on.
+    pub(super) fn may_take(&self, user: &UserId, identity: &MasterKey) {
+        let mut let_in = self.client.let_in.lock().unwrap();
+        for ((space, _), it) in let_in.iter_mut().filter(|((_, whom), _)| whom == user) {
+            if it.is_under_way && self.is_no_question(space, user, identity) {
+                it.identities.push(identity.clone());
+            }
+        }
+    }
+
+    /// The user has a direct chat with `user` since they go by `identity`.
+    pub(super) fn chats_with(&self, user: &UserId, identity: MasterKey) {
+        self.contacts.say(user, Registered::Key(identity));
+    }
+
+    /// The user confirms who `user` is, whom the app asked about. `identity`
+    /// is what they go by.
+    pub(super) async fn confirms(&self, user: &UserId, identity: MasterKey) {
+        if self.does(self.engine.confirm_identity(user)).await.is_some() {
+            self.trusts(user, identity);
+        }
+    }
+
+    /// The user scans the code on the phone of `user`, which shows
+    /// `identity`.
+    pub(super) async fn meets(&self, user: &UserId, identity: MasterKey) {
+        let scanned = ScannedIdentity {
+            master_key: identity.clone(),
+            current_key: None,
+        };
+        self.identity.verify_in_person(user, &scanned).await.unwrap();
+        self.trusts(user, identity);
+    }
+
+    fn trusts(&self, user: &UserId, identity: MasterKey) {
+        let mut let_in = self.client.let_in.lock().unwrap();
+        for (_, it) in let_in.iter_mut().filter(|((_, whom), _)| whom == user) {
+            it.identities = vec![identity.clone()];
+        }
+        self.trusted.borrow_mut().insert(user.clone(), identity);
+    }
+
+    /// Whom the app has asked about.
+    pub(super) fn asks_about(&self) -> Vec<UserId> {
+        self.engine.lock().asked.keys().cloned().collect()
     }
 
     /// What the user has the app do. `None` if the app is closed meanwhile or

@@ -30,7 +30,8 @@
 //!    app calls [`AuthApi::complete_takeover`].
 //!
 //! One login is under way at a time: starting another one drops the one
-//! before.
+//! before. When the app was closed in the middle of step 3,
+//! [`AuthApi::login_under_way`] says where the user was.
 //!
 //! All of this is for a phone without an account (`SessionPhase::SignedOut`),
 //! and for one whose account has to log in again
@@ -339,6 +340,33 @@ pub struct ServicePrompt {
     pub url: Option<String>,
 }
 
+/// A login that is under way ([`AuthApi::login_under_way`]).
+#[derive(Clone, PartialEq, Eq)]
+pub enum LoginUnderWay {
+    /// The user has been sent a code ([`AuthApi::send_login_code`]).
+    Code {
+        /// `server_name` of the server.
+        server: String,
+        /// Where the code went.
+        to: CodeAddress,
+        /// The invite code that the user gave for it, to send another one
+        /// with.
+        invite_code: Option<String>,
+        /// What there is to say about the latest code now.
+        sent: CodeSent,
+    },
+    /// The user is logging in to Google or Apple
+    /// ([`AuthApi::start_service_login`]).
+    Service {
+        /// `server_name` of the server.
+        server: String,
+        /// Which of the two.
+        service: LoginService,
+        /// The page of the login service, as in [`ServicePrompt`].
+        url: String,
+    },
+}
+
 /// What logging in ended with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LoginOutcome {
@@ -607,6 +635,21 @@ impl AuthApi {
             .into())
     }
 
+    /// The login that is under way, for when the app starts: on a phone with
+    /// little memory the system ends it while the user reads the code in
+    /// another app, or logs in to Google or Apple in the browser. The app
+    /// asks once, before its first page is there, in `SessionPhase::SignedOut`
+    /// and `SessionPhase::ReadOnly`, and opens the page where the user was.
+    /// From there the login goes on as if the app had never been closed; with
+    /// a service, the link that brings the answer may be what has started it.
+    ///
+    /// `None` when there is none, or it cannot go on: the code has expired,
+    /// Google or Apple had answered already, the user has logged out since, or
+    /// this phone could not keep it.
+    pub async fn login_under_way(&self) -> Option<LoginUnderWay> {
+        self.core.logins.under_way().await.map(Into::into)
+    }
+
     /// How the account on this phone logs in, for the user to look up, and
     /// for logging in again; `None` without an account. When the archive
     /// cannot be opened (`SessionPhase::ArchiveUnavailable`), this is
@@ -662,7 +705,7 @@ impl AuthApi {
     /// cannot be reached, it still lists this phone until the user logs in
     /// somewhere.
     pub async fn log_out(&self, keep_messages: bool) -> Result<(), UsirError> {
-        self.core.account.log_out(keep_messages).await
+        self.core.logins.log_out(keep_messages).await
     }
 
     /// Deletes the account on its server for good. `keep_messages` is about

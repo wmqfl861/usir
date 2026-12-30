@@ -182,6 +182,15 @@ impl App {
         }
     }
 
+    /// The user changes something about `community`, as its owner.
+    async fn changes(&self, community: &CommunityRef, change: Change) {
+        let space = &community.space_id;
+        let changed = self
+            .online
+            .with(|modules| async move { modules.communities.engine().await.change(space, change).await });
+        changed.await.unwrap();
+    }
+
     /// The user takes back the message, or deletes it as an admin.
     pub(super) async fn deletes(&self, room: &RoomId, message: &MessageId) {
         let deleted = self
@@ -446,6 +455,49 @@ fn what_was_taken_back_goes_from_all_phones() {
     });
 }
 
+/// A phone was off meanwhile. By the time that it hears of it, the admin is
+/// none any more.
+#[test]
+fn what_a_former_admin_deleted_goes_from_all_phones() {
+    block_on(async {
+        let first = Arc::new(SynapseHarness::new().await);
+        let second = Arc::new(SynapseHarness::with(DevServer::second_from_env()).await);
+        let (alices, bobs, carols) = (Phone::new(&first), Phone::new(&second), Phone::new(&first));
+        let (alice, bob, carol) = tokio::join!(
+            App::of_new_account(&alices, &first),
+            App::of_new_account(&bobs, &second),
+            App::of_new_account(&carols, &first)
+        );
+        let community = alice.create_community(JoinMode::Approval).await;
+        alice.has_community(&community, Role::Owner).await;
+        let room = &alice.general(&community).await;
+        for member in [&bob, &carol] {
+            member.apply(&community).await;
+            alice.approve(&community, &member.user()).await;
+            member.has_community(&community, Role::Member).await;
+        }
+        alice.changes(&community, Change::MakeAdmin(bob.user())).await;
+        bob.has_community(&community, Role::Admin).await;
+        let one = alice.writes(room, text("one")).await;
+        bob.comes_to(room, &["…", "one"], 1).await;
+        // Her server has all that there is of the channel.
+        carol.comes_to(room, &["one"], 1).await;
+
+        drop(carol);
+        bob.deletes(room, &MessageId::of_event(&one)).await;
+        alice.comes_to(room, &["recalled by Admin"], 0).await;
+        alice.changes(&community, Change::RevokeAdmin(bob.user())).await;
+        eventually("he may still delete messages", async || {
+            let levels = alice.matrix().state(room, "m.room.power_levels", "").await;
+            let levels = levels.unwrap().expect("every channel has them");
+            levels["users"].get(bob.user().as_str()).is_none_or(|level| *level == 0)
+        })
+        .await;
+        let carol = App::open(&carols).await;
+        carol.comes_to(room, &["recalled by Admin"], 0).await;
+    });
+}
+
 /// The app is closed at any moment while the messages go out, and goes on with
 /// them when it is opened again. The server has each of them once.
 #[test]
@@ -568,22 +620,14 @@ fn a_channel_says_what_has_happened() {
         alice.writes(room, text("one")).await;
         bob.comes_to(room, &["…", "one"], 1).await;
 
-        let changes = async |change: Change| {
-            let space = &community.space_id;
-            let changed = alice.online.with(|modules| async move {
-                let communities = modules.communities;
-                communities.engine().await.change(space, change).await
-            });
-            changed.await.unwrap();
-        };
-        changes(Change::RenameChannel {
+        let renames = Change::RenameChannel {
             key: "general".to_owned(),
             name: "Chapter two".to_owned(),
-        })
-        .await;
+        };
+        alice.changes(&community, renames).await;
         let renamed = "Renamed: Chapter two";
         bob.comes_to(room, &["…", "one", renamed], 1).await;
-        changes(Change::JoinMode(JoinMode::Approval)).await;
+        alice.changes(&community, Change::JoinMode(JoinMode::Approval)).await;
         bob.comes_to(room, &["…", "one", renamed, "Encrypted"], 1).await;
 
         operator_removes(&first.dev, &carol.user(), &community.space_id).await;

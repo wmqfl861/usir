@@ -205,6 +205,9 @@ class _GroupFilesState extends State<_GroupFiles>
   String describe(BuildContext context, UsirError error) =>
       memberErrorText(context, error);
 
+  @override
+  String whyPaused(BuildContext context) => pausedText(context, null);
+
   // What the user has seen.
 
   void _noteRead() {
@@ -336,6 +339,9 @@ class _GroupFilesState extends State<_GroupFiles>
       case FileCommand.stopUpload || FileCommand.forgetUpload:
         // Nobody has it yet: there is nothing to ask.
         _do(file, () => conversation.recall(messageId: id));
+      case FileCommand.deleteAgain:
+        // The user was sure before.
+        _do(file, () => conversation.recall(messageId: id));
       case FileCommand.why:
         openWhyDeleted(
           context,
@@ -421,7 +427,13 @@ class _GroupFilesState extends State<_GroupFiles>
           ),
       ],
     );
-    if (chosen != null && mounted) await _onCommand(file, chosen);
+    if (chosen == null || !mounted) return;
+    // As it is now: it may have gone while the menu was open.
+    if (_list.message(file.messageId) case final now?) {
+      await _onCommand(now, chosen);
+    } else {
+      toast(context, texts.communitiesFilesGoneMeanwhile);
+    }
   }
 
   // What it looks like.

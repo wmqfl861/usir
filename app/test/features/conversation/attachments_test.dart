@@ -49,6 +49,13 @@ const _unreadable = UsirError(
   message: 'not a picture (test)',
 );
 
+const _noFiles = UsirError(
+  kind: ErrorKind.conflict,
+  code: 'USIR_CHAT_FILE_TOO_LARGE',
+  message: 'no way takes any (test)',
+  params: ErrorParams(maxBytes: 0),
+);
+
 const _empty = UsirError(
   kind: ErrorKind.invalidInput,
   code: 'USIR_FILE_EMPTY',
@@ -429,6 +436,24 @@ void main() {
       expect(conversation.pictures.single.$2, isTrue);
     });
 
+    testWidgets('do not go where only messages do', (tester) async {
+      final conversation = await _open(
+        tester,
+        route: _by(MessagePath.relayed, megabytes: 0),
+      );
+      await _choose(tester, [_picture()]);
+      conversation.refusal = _noFiles;
+      await tapOn(tester, key('pictures.send'));
+      expect(find.textContaining('中继只转发消息，不转发文件'), findsOneWidget);
+
+      // The original of that is not what is too much.
+      await tapOn(tester, key('pictures.original'));
+      expect(key('pictures.tooLarge'), findsNothing);
+      await tapOn(tester, key('pictures.send'));
+      expect(find.textContaining('中继只转发消息，不转发文件'), findsWidgets);
+      expect(conversation.sent, isEmpty);
+    });
+
     testWidgets('wait for the limit before an original goes', (tester) async {
       final answer = Completer<void>();
       final conversation = await _open(
@@ -620,6 +645,21 @@ void main() {
       expect(find.text('文件太大了，最大只能 100 MB。'), findsOneWidget);
       expect(conversation.sent, isEmpty);
       expect(systemOf(tester).files, isEmpty);
+    });
+
+    testWidgets('does not go where only messages do', (tester) async {
+      final conversation = await _open(
+        tester,
+        route: _by(MessagePath.relayed, megabytes: 0),
+      );
+      await _showSources(tester);
+      expect(find.textContaining('中继只转发消息，不转发文件'), findsOneWidget);
+      systemOf(tester)
+        ..kept['装备清单.xlsx'] = _anyFile
+        ..sizes['装备清单.xlsx'] = _megabyte;
+      await tapOn(tester, key('attach.file'));
+      expect(find.textContaining('中继只转发消息，不转发文件'), findsNWidgets(2));
+      expect(conversation.sent, isEmpty);
     });
 
     testWidgets('can be as large as it likes straight to the other phone', (

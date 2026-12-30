@@ -10,6 +10,7 @@ import 'demo_communities.dart';
 import 'demo_contacts.dart';
 import 'demo_directory.dart';
 import 'demo_people.dart';
+import 'demo_reports.dart';
 
 export 'demo_account.dart';
 export 'demo_chats.dart';
@@ -17,10 +18,11 @@ export 'demo_communities.dart';
 export 'demo_contacts.dart';
 export 'demo_directory.dart';
 export 'demo_people.dart';
+export 'demo_reports.dart';
 
 /// A mock core with a signed-in account and something in every list: the
 /// private chats and communities in every state they can have, notices of
-/// every kind and a directory to search. `lib/main_mock.dart` runs the app on
+/// every kind, reports to the operators and a directory to search. `lib/main_mock.dart` runs the app on
 /// it, and the pictures of pages show it or parts of it.
 ///
 /// An interface object that gets its first functions gets its part of the
@@ -52,6 +54,7 @@ MockUsirApp demoCore({bool hasNews = true}) => MockUsirApp(
   chats: demoChatsApi(),
   communities: demoCommunitiesApi(),
   directory: demoDirectoryApi(),
+  reports: demoReportsApi(),
   settings: demoSettingsApi(),
   security: MockSecurityApi(contacts: demoContacts(), devices: demoDevices())
     ..accounts.addAll(demoMemberAccounts()),

@@ -61,8 +61,8 @@ use serde_json::{Value, json};
 use usir_types::canonical_json;
 use usir_types::crypto::{
     CrossSigningReset, KeyRotationChain, KeyRotationPrepared, MasterKey, MessageKey, OldKeyBackups, OwnCrossSigning,
-    PeerCrossSigning, PrivateKeys, ReauthCredential, RecoveryKey, RecoveryKeyCheck, RecoveryOutcome, RecoverySecret,
-    RecoveryState, RoomKeysImported,
+    PeerCrossSigning, PrivateKeys, ReauthCredential, RecoveryKey, RecoveryKeyCheck, RecoveryNote, RecoveryOutcome,
+    RecoverySecret, RecoveryState, RoomKeysImported,
 };
 use usir_types::error::codes;
 use usir_types::matrix::{
@@ -2619,6 +2619,16 @@ impl CryptoGateway for MatrixClient {
     async fn default_recovery_key_id(&self) -> Result<Option<String>> {
         self.own_user()?;
         recovery::default_key_id(&self.client).await
+    }
+
+    async fn recovery_note(&self) -> Result<Option<RecoveryNote>> {
+        self.own_user()?;
+        recovery::note(&self.client).await
+    }
+
+    async fn set_recovery_note(&self, note: &RecoveryNote) -> Result<()> {
+        self.own_user()?;
+        recovery::set_note(&self.client, note).await
     }
 
     async fn opens_recovery_key(&self, secret: &RecoverySecret) -> Result<bool> {

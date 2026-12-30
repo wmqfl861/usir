@@ -4,6 +4,7 @@
 // core/usir-ffi/src/api/auth.rs documents: one way in for old and new
 // accounts, and what goes wrong on the way.
 
+import 'package:clock/clock.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:usir_app/core_api/generated/api/app.dart';
 import 'package:usir_app/core_api/generated/api/auth.dart';
@@ -385,6 +386,66 @@ void main() {
           inviteCode: 'welcome',
         ),
         LoginOutcome.newAccount,
+      );
+    });
+  });
+
+  group('a login that the app was closed in the middle of', () {
+    test('goes on for as long as the code counts', () async {
+      var now = DateTime.utc(2027);
+      await withClock(Clock(() => now), () async {
+        final auth = _core().auth();
+        expect(await auth.loginUnderWay(), isNull);
+        await auth.sendLoginCode(
+          server: _server,
+          to: _me,
+          inviteCode: 'friends',
+        );
+        for (final (seconds, validMs, resendAfterMs) in [
+          (0, 600000, 60000),
+          (90, 510000, 0),
+        ]) {
+          now = now.add(Duration(seconds: seconds));
+          expect(
+            await auth.loginUnderWay(),
+            LoginUnderWay.code(
+              server: _server,
+              to: const CodeAddress.email(address: 'me@example.org'),
+              inviteCode: 'friends',
+              sent: CodeSent(validMs: validMs, resendAfterMs: resendAfterMs),
+            ),
+          );
+        }
+        now = now.add(const Duration(milliseconds: 510000));
+        expect(await auth.loginUnderWay(), isNull);
+      });
+    });
+
+    test('is over once the user is in, or has logged out', () async {
+      final auth = _core().auth();
+      await auth.sendLoginCode(server: _server, to: _me);
+      await auth.logInWithCode(code: MockCodeCheck.code);
+      expect(await auth.loginUnderWay(), isNull);
+      await auth.logOut(keepMessages: true);
+      await auth.sendLoginCode(server: _server, to: _me);
+      expect(await auth.loginUnderWay(), isNotNull);
+      await auth.logOut(keepMessages: false);
+      expect(await auth.loginUnderWay(), isNull);
+    });
+
+    test('goes on at the same page of a login service', () async {
+      final auth = _core().auth();
+      final prompt = await auth.startServiceLogin(
+        server: _server,
+        service: LoginService.apple,
+      );
+      expect(
+        await auth.loginUnderWay(),
+        LoginUnderWay.service(
+          server: _server,
+          service: LoginService.apple,
+          url: prompt.url!,
+        ),
       );
     });
   });

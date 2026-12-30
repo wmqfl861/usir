@@ -65,6 +65,7 @@
 | T10 | 借本服务器去刷别的服务器，或者去连内网 | W | 去取以前按名字也有上限；答得出的记住一天或一小时，编的名字不会引来一次次的探测。连接经 Synapse 的联邦客户端，内网地址连不到 | `governance/test_handover.py::test_a_server_is_asked_so_often_whoever_announces`、`test_a_made_up_name_makes_this_server_ask_once`；`governance/test_servers.py::test_names_that_anyone_can_make_up_set_off_no_probe`、`test_answers_are_kept_a_day_or_an_hour` |
 | T11 | 从数据库、备份或日志里读到举报的内容 | E | 内容用单独的密钥封存（AES-256-GCM，和举报的编号绑在一起），处理完 90 天删掉；日志只有编号、种类和条数 | `governance/test_reports.py::test_the_evidence_key_binds_the_content_to_its_report`、`test_the_log_has_counts_only`；`governance/test_handover.py::test_the_log_has_report_ids_kinds_and_counts_only` |
 | T12 | 收下举报的动作本身惊动被举报的人 | R | 收下时只留本服务器上已经有的文件，不去任何别的服务器取 | `governance/test_kept.py::test_only_the_files_that_are_here_are_kept_and_no_server_is_asked` |
+| T27 | 打听别人举报过什么，或者举报以后问出对方受了什么处罚；知道自己被当成滥用举报，就换个写法再来 | F、R | 服务器只答问的这个账号自己举报过的，别的服务器转来的谁也问不到。只说有没有采取措施，不说是什么；备注不说；运营者当成滥用的，答的和“没有发现问题”一样。处理完 90 天、忘了是谁举报的以后，他自己也问不到 | `governance/test_own_reports.py::test_nobody_sees_what_others_reported`、`test_whoever_reported_sees_what_the_operator_decided`、`test_a_report_taken_for_false_reads_as_nothing_found`、`test_a_report_leaves_the_list_when_who_reported_is_forgotten` |
 
 ### 封停和关闭
 
@@ -113,8 +114,8 @@
 - R14 社群冻结的几天里，成员还看得到以前的内容，也能删掉自己发的；消息和文件要到解散以后才删。不能再让人看到的文件，运营者另外隔离它；要留作证据的先举报，消息和本服务器上有的文件当时就留下一份（T4）。
 - R15 从备份恢复以后，备份以后做过的处理都没有了：暂停的账号又能发言，屏蔽的服务器又连得上，删掉的文件又打得开，治理日志里也没有它们。要运营者再做一次，部署说明和官网的自建服务器一页都写了。正在关闭的社群和改短的保存期不会因此提前生效（T16）。
 - R16 写给账号主人和群主的话是运营者自己写的，服务器看不出里面有没有说漏：他写了是谁举报的，或者写得让人猜得出来，看的人就知道了。页面上提醒，别的做不到。
+- R17 拿着解了锁的手机的人，在 App 的“我的”里看得到用户向运营者举报过哪个社群、和谁的私聊，处理了没有。App 锁挡得住；手机上不另外存，服务器忘了是谁举报的以后，那里也看不到了。
 
 ## 后续工作
 
-- App 里举报的页面（wp8）写好了，还对着模拟的核心库：从手机的存档里取出被举报的消息和各自的密钥（wp6）接上以后，在 App 里举报一次，到后台里看。
 - 数值（申诉期、保存期、每天的次数、每项用量）上线前由项目方确认。

@@ -400,13 +400,17 @@
   },
   "conversationNotRecalledText": "没有撤回，大家还看得到。{reason}",
   "@conversationNotRecalledText": {
-    "description": "Below a message, or a group file, that the user wanted to recall. The reason is a whole sentence of its own.",
+    "description": "Below a message that the user wanted to recall. The reason is a whole sentence of its own.",
     "placeholders": {
       "reason": {
         "type": "String",
         "example": "现在不能这样做。你可能已经不在这个社群里，也可能权限变了。"
       }
     }
+  },
+  "conversationRecallAgain": "再撤回一次",
+  "@conversationRecallAgain": {
+    "description": "Button below a message that says conversationNotRecalledText. It does not ask again whether the user is sure."
   },
   "conversationWaitsForNetwork": "连不上服务器，连上以后自动发出。",
   "@conversationWaitsForNetwork": {
@@ -431,6 +435,14 @@
   "conversationWaitsForIdentity": "对方的身份还没有确认。确认以后自动发出。",
   "@conversationWaitsForIdentity": {
     "description": "Below a message that waits."
+  },
+  "conversationWaitsForLargeFile": "对方现在连不上，文件又超过了服务器能收的大小。这一条留在手机上等，对方打开 App 以后自动发出。",
+  "@conversationWaitsForLargeFile": {
+    "description": "Below a message with a file that waits."
+  },
+  "conversationWaitsForDownload": "对方收到了这一条，还没有下载文件。对方点下载以后，文件才发过去。",
+  "@conversationWaitsForDownload": {
+    "description": "Below a message with a file that the other phone has yet to ask for."
   },
   "conversationWaitsFromBackup": "这条消息是从备份里来的，当时还没有发出。",
   "@conversationWaitsFromBackup": {
@@ -569,6 +581,14 @@
   "conversationPaused": "已暂停，对方打开 App 以后自动继续",
   "@conversationPaused": {
     "description": "Below the name of a file."
+  },
+  "conversationPausedBlocked": "已暂停，取消拉黑以后自动继续",
+  "@conversationPausedBlocked": {
+    "description": "The same in a private chat with somebody whom the user has blocked."
+  },
+  "conversationPausedIdentity": "已暂停，确认对方的身份以后自动继续",
+  "@conversationPausedIdentity": {
+    "description": "The same in a private chat where the identity of the other person has changed or is not confirmed yet."
   },
   "conversationDownloadFailed": "没有下载成功",
   "@conversationDownloadFailed": {
@@ -807,6 +827,10 @@
         "example": "100 MB"
       }
     }
+  },
+  "conversationRouteNoFiles": "现在只能经中继连上对方，而中继只转发消息，不转发文件。",
+  "@conversationRouteNoFiles": {
+    "description": "Why no file can go in a private chat now, before the user chooses one and in place of an error."
   },
   "conversationRouteWaits": "现在连不上对方的手机，文件等连上以后再发。",
   "@conversationRouteWaits": {
@@ -1157,6 +1181,10 @@
   "conversationMessageGone": "找不到这条消息了",
   "@conversationMessageGone": {
     "description": "Shown for a moment after a tap on a quote."
+  },
+  "conversationGoneMeanwhile": "这条消息已经被撤回或者删除了",
+  "@conversationGoneMeanwhile": {
+    "description": "Shown for a moment when the user chooses something from the menu of a message that went while the menu was open, and on the page with all of a long one that went."
   },
   "conversationPhoneNoMessage": "这条消息不在这台手机上",
   "@conversationPhoneNoMessage": {

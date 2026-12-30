@@ -286,6 +286,9 @@ class ConversationLocalizationsZh extends ConversationLocalizations {
   }
 
   @override
+  String get conversationRecallAgain => '再撤回一次';
+
+  @override
   String get conversationWaitsForNetwork => '连不上服务器，连上以后自动发出。';
 
   @override
@@ -306,6 +309,13 @@ class ConversationLocalizationsZh extends ConversationLocalizations {
 
   @override
   String get conversationWaitsForIdentity => '对方的身份还没有确认。确认以后自动发出。';
+
+  @override
+  String get conversationWaitsForLargeFile =>
+      '对方现在连不上，文件又超过了服务器能收的大小。这一条留在手机上等，对方打开 App 以后自动发出。';
+
+  @override
+  String get conversationWaitsForDownload => '对方收到了这一条，还没有下载文件。对方点下载以后，文件才发过去。';
 
   @override
   String get conversationWaitsFromBackup => '这条消息是从备份里来的，当时还没有发出。';
@@ -401,6 +411,12 @@ class ConversationLocalizationsZh extends ConversationLocalizations {
 
   @override
   String get conversationPaused => '已暂停，对方打开 App 以后自动继续';
+
+  @override
+  String get conversationPausedBlocked => '已暂停，取消拉黑以后自动继续';
+
+  @override
+  String get conversationPausedIdentity => '已暂停，确认对方的身份以后自动继续';
 
   @override
   String get conversationDownloadFailed => '没有下载成功';
@@ -587,6 +603,9 @@ class ConversationLocalizationsZh extends ConversationLocalizations {
     });
     return '文件经服务器发送$_temp0。';
   }
+
+  @override
+  String get conversationRouteNoFiles => '现在只能经中继连上对方，而中继只转发消息，不转发文件。';
 
   @override
   String get conversationRouteWaits => '现在连不上对方的手机，文件等连上以后再发。';
@@ -828,6 +847,9 @@ class ConversationLocalizationsZh extends ConversationLocalizations {
 
   @override
   String get conversationMessageGone => '找不到这条消息了';
+
+  @override
+  String get conversationGoneMeanwhile => '这条消息已经被撤回或者删除了';
 
   @override
   String get conversationPhoneNoMessage => '这条消息不在这台手机上';

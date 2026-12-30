@@ -30,6 +30,7 @@
    - Android 的 debug 构建不再另外编 32 位的 `android-x86`；只接受 `android-arm64` 和 `android-x64`，所有构建命令都带 `--target-platform`。这项检查放在编译核心库的任务里，IDE 同步和 `dependencies` 这类不编译的 Gradle 任务照常可用。
    - `build_pod.sh` 不再把整个编译环境（`env`）打印进构建日志；它由我们自己的 Xcode 目标运行，不是由一个 pod，所以按工程的目录找核心库，编好的静态库放进目标的临时目录，也不用再骗 Xcode 每次都运行它。
    - Android 上可以带 Cargo 的特性编译（`cargokit { features = … }`），官网版的 App 用它（ADR 0032）。
+   - Gradle 的一半（`gradle/plugin.gradle`）只用安卓 Gradle 插件（AGP）公开的接口 `androidComponents`：编好的库放在 AGP 指定的目录里，由它收进安装包。原来用的 `applicationVariants`，[AGP 10 里没有了](https://developer.android.com/build/releases/gradle-plugin-roadmap)，Flutter 以后的版本也会在那之前就不让用；原来还要按名字找到 AGP 的任务，让它排在后面。
    - 编译用的小工具 `build_tool` 只用 `cargokit/runner/pubspec.lock` 里写明版本和哈希的 Dart 包，对不上就停下。原来只写死了直接用的那些，它们再用到的包每次取最新的，而这个工具编出来的库直接进安装包。
    - 去掉了只给 Linux、Windows 和 macOS 桌面用的 CMake 脚本和 Windows 的启动脚本；拷入的文件补上上游的许可证标识 `MIT OR Apache-2.0`。
 8. CI 上的模拟器：Android 的模拟器由 `tools/ci/android-emulator.sh` 启动，等到开机完成，最多 10 分钟，模拟器退出或超时就打印它的日志并失败。iOS 用和所选 Xcode 的模拟器 SDK 同一版本的系统（`tools/ci/ios_simulator.py`）：Xcode 16.4 配 iOS 26 的模拟器时，测试一直卡住到任务超时。flutter 工具在 iOS 模拟器上偶尔一直等不到 App 的 VM Service 地址（flutter/flutter#181771），`tools/ci/device-test.sh` 等 3 分钟还没等到就结束这一次、关掉 App 重来，最多三次。每一步都有超时，模拟器上的测试日志在任务日志里摘出要点，失败时整份作为产物保存。

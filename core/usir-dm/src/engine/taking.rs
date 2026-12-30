@@ -5,10 +5,11 @@
 //!
 //! A file belongs to its message from its first byte on, so that what is here
 //! of it stays when the channel breaks, and the next channel goes on from
-//! there. It is complete only when all of it has the hash that the message
+//! there. For as long as it is to come it bears a note, and the user's clearing
+//! leaves it. It is complete only when all of it has the hash that the message
 //! says.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::slice;
 use std::sync::Arc;
 
@@ -21,9 +22,10 @@ use usir_types::archive::{FileOwner, FileWriter, Mutation, codes};
 use usir_types::content::SaidFile;
 use usir_types::{Archive, ConversationId, ErrorKind, FileId, MessageId, Result, Transport, UsirError};
 
-use super::files::{part_in, part_of};
+use super::files::{note, part_in, part_of};
 use super::giving::{AT_ONCE, READ_AT_ONCE, Which};
-use crate::frame::{self, Body, FileChunk, FileGet, FileStop, FilesTaken};
+use super::moving::{Mover, Moving, Transfer};
+use crate::frame::{self, Body, FileChunk, FileGet, FilePart, FileStop, FilesTaken};
 
 /// The next file is asked for when fewer bytes than this are to come before
 /// it, so that nobody waits for the way there and back in between.
@@ -42,6 +44,16 @@ impl Wanted {
     pub fn which(&self) -> Which {
         (self.message.clone(), part_of(self.file.role))
     }
+}
+
+/// What the engine says, all of it each time.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct Orders {
+    /// This phone wants these files.
+    pub wanted: Vec<Wanted>,
+    /// The user has not asked for the files of these messages, and they do
+    /// not come by themselves.
+    pub left: BTreeSet<MessageId>,
 }
 
 /// What became of a file.
@@ -69,6 +81,8 @@ pub(super) struct Taker {
     /// The channel beside the one for files.
     pub messages: Arc<dyn Transport>,
     pub news: mpsc::UnboundedSender<News>,
+    /// Counts how much has come.
+    pub moving: Moving,
 }
 
 /// A file that the peer was asked for.
@@ -77,6 +91,8 @@ struct Coming {
     writer: Box<dyn FileWriter>,
     /// Of what is written.
     hash: Sha256,
+    /// Hears how far it is, unless it is the small version of an image.
+    mover: Option<Mover>,
 }
 
 impl Coming {
@@ -91,6 +107,9 @@ struct Files {
     /// Those that the peer was not asked for yet, the smallest first.
     waiting: Vec<Wanted>,
     coming: BTreeMap<Which, Coming>,
+    /// The messages whose files this phone does without for now, as the peer
+    /// has heard, and those of which it asked for the file since.
+    left: BTreeSet<MessageId>,
 }
 
 impl Taker {
@@ -101,7 +120,7 @@ impl Taker {
     pub async fn run(
         self,
         files: Arc<dyn Transport>,
-        mut orders: mpsc::UnboundedReceiver<Vec<Wanted>>,
+        mut orders: mpsc::UnboundedReceiver<Orders>,
         turn: Arc<Mutex<()>>,
     ) {
         let _turn = turn.lock().await;
@@ -109,13 +128,14 @@ impl Taker {
             taker: self,
             waiting: Vec::new(),
             coming: BTreeMap::new(),
+            left: BTreeSet::new(),
         };
         let mut taken = 0;
         let mut frame = files.recv().fuse();
         loop {
             select_biased! {
-                wanted = orders.next() => match wanted {
-                    Some(wanted) => all.want(wanted).await,
+                orders = orders.next() => match orders {
+                    Some(orders) => all.follow(orders).await,
                     None => return,
                 },
                 received = frame => {
@@ -141,7 +161,7 @@ impl Taker {
         let _ = self.messages.send(frame::encode(body)).await;
     }
 
-    /// The peer need not send this one any more.
+    /// The peer need not send this one, or no more of it.
     async fn stop(&self, (message, part): &Which) {
         let stop = FileStop {
             message_id: message.to_string(),
@@ -178,12 +198,11 @@ impl Taker {
             role: wanted.file.role,
         };
         let id = writer.id().clone();
-        self.archive.commit(vec![Mutation::PutFile { id, owner }]).await?;
-        Ok(Some(Coming {
-            wanted: wanted.clone(),
-            writer,
-            hash: Sha256::new(),
-        }))
+        let stays = note(&id, Some(true));
+        self.archive
+            .commit(vec![Mutation::PutFile { id, owner }, stays])
+            .await?;
+        Ok(Some(self.begin(wanted, writer, Sha256::new())))
     }
 
     async fn go_on(&self, id: &FileId, wanted: &Wanted) -> Result<Coming> {
@@ -199,28 +218,54 @@ impl Taker {
             hash.update(&bytes);
             at += bytes.len() as u64;
         }
-        Ok(Coming {
+        Ok(self.begin(wanted, writer, hash))
+    }
+
+    /// The file goes on where `writer` is. What is there has the `hash`.
+    fn begin(&self, wanted: &Wanted, writer: Box<dyn FileWriter>, hash: Sha256) -> Coming {
+        let begins = || {
+            let transfer = Transfer {
+                done: writer.size(),
+                total: wanted.file.size,
+                leaves: false,
+            };
+            self.moving.begin((self.chat.clone(), wanted.message.clone()), transfer)
+        };
+        let mover = (part_of(wanted.file.role) == FilePart::Whole).then(begins);
+        Coming {
             wanted: wanted.clone(),
             writer,
             hash,
-        })
+            mover,
+        }
     }
 
     async fn delete(&self, id: FileId) -> Result<()> {
         self.archive.commit(vec![Mutation::DeleteFile { id }]).await.map(drop)
     }
+
+    /// Has the user's clearing leave a file, or no longer. An archive that
+    /// takes nothing now leaves that as it was.
+    async fn note(&self, id: &FileId, stays: Option<bool>) {
+        let _ = self.archive.commit(vec![note(id, stays)]).await;
+    }
 }
 
 impl Files {
-    /// This phone wants these files, and no others.
-    async fn want(&mut self, mut wanted: Vec<Wanted>) {
+    /// This phone wants what `orders` says, and nothing else.
+    async fn follow(&mut self, Orders { mut wanted, left }: Orders) {
         let others = self
             .coming
             .iter()
             .filter(|(_, coming)| !wanted.contains(&coming.wanted));
         for which in others.map(|(which, _)| which.clone()).collect::<Vec<_>>() {
             self.coming.remove(&which);
-            self.taker.stop(&which).await;
+            self.do_without(which).await;
+        }
+        for message in left {
+            if self.left.insert(message.clone()) {
+                self.taker.stop(&(message, FilePart::Whole)).await;
+            }
         }
         wanted.retain(|wanted| !self.coming.contains_key(&wanted.which()));
         wanted.sort_by_key(|wanted| wanted.file.size);
@@ -248,8 +293,19 @@ impl Files {
                     self.taker.say(Body::FileGet(get)).await;
                     self.coming.insert(which, coming);
                 }
-                Err(error) => self.taker.tell(next, Fate::Failed(error)),
+                Err(error) => {
+                    self.do_without(which).await;
+                    self.taker.tell(next, Fate::Failed(error));
+                }
             }
+        }
+    }
+
+    /// This phone does not take a file for now, and the peer's hears so.
+    async fn do_without(&mut self, which: Which) {
+        self.taker.stop(&which).await;
+        if which.1 == FilePart::Whole {
+            self.left.insert(which.0);
         }
     }
 
@@ -274,12 +330,13 @@ impl Files {
             coming.hash.update(&chunk.data);
             if let Err(error) = coming.writer.write(&chunk.data).await {
                 self.broke_off(which, error).await;
-            } else if coming.left() == 0
-                && let Some(coming) = self.coming.remove(&which)
-            {
-                self.finish(which, coming).await;
-            } else {
+            } else if coming.left() > 0 {
+                if let Some(mover) = &coming.mover {
+                    mover.has_done(coming.writer.size());
+                }
                 return;
+            } else if let Some(coming) = self.coming.remove(&which) {
+                self.finish(which, coming).await;
             }
         } else if let Some(coming) = self.coming.remove(&which) {
             self.taker.stop(&which).await;
@@ -293,9 +350,13 @@ impl Files {
         if coming.hash.clone().finalize()[..] != coming.wanted.file.sha256 {
             return self.throw_away(coming).await;
         }
+        // As soon as anybody sees that it is here the user can clear it.
+        let id = coming.writer.id().clone();
+        self.taker.note(&id, None).await;
         match coming.writer.finish().await {
             Ok(()) => self.taker.tell(coming.wanted, Fate::Here),
             Err(error) => {
+                self.taker.note(&id, Some(true)).await;
                 self.coming.insert(which.clone(), coming);
                 self.broke_off(which, error).await;
             }
@@ -317,7 +378,7 @@ impl Files {
         let Some(Coming { wanted, .. }) = self.coming.remove(&which) else {
             return;
         };
-        self.taker.stop(&which).await;
+        self.do_without(which).await;
         if error.kind == ErrorKind::NotFound {
             // Somebody else brought it, cleared it, or took the message back.
             self.waiting.insert(0, wanted);
@@ -338,6 +399,8 @@ mod tests {
     use usir_testkit::archive::MemoryArchive;
     use usir_types::archive::{ConversationKind, ConversationRecord, FileRole, MessageRecord};
     use usir_types::{ConnectionKind, Timestamp, UserId};
+
+    use crate::delivery::RECORD_MODULE;
 
     /// What went out on a channel that nothing comes on.
     #[derive(Default)]
@@ -369,75 +432,90 @@ mod tests {
         }
     }
 
-    /// An archive with the picture of a message, which says that there is a
-    /// small version as well.
-    async fn with_a_picture(chat: &ConversationId, message: &MessageId, bytes: &[u8]) -> Result<MemoryArchive> {
+    fn chat() -> ConversationId {
+        ConversationId::new("dm/!1:s")
+    }
+
+    fn message() -> MessageId {
+        MessageId::new("m")
+    }
+
+    /// One of the files of the message.
+    fn wanted(role: FileRole) -> Wanted {
+        Wanted {
+            message: message(),
+            file: SaidFile {
+                role,
+                size: 3,
+                sha256: Sha256::digest(b"sea").into(),
+            },
+        }
+    }
+
+    /// What gets the files of the message, what it says to the peer, and what
+    /// the engine hears.
+    async fn taking() -> Result<(Files, Arc<Said>, mpsc::UnboundedReceiver<News>)> {
         let archive = MemoryArchive::new();
         let at = Timestamp::from_millis(1);
         let conversation = ConversationRecord {
-            id: chat.clone(),
+            id: chat(),
             kind: ConversationKind::Direct,
             room_id: None,
             last_activity: at,
             data: json!({}),
         };
         let record = MessageRecord {
-            conversation: chat.clone(),
-            id: message.clone(),
+            conversation: chat(),
+            id: message(),
             sender: UserId::new("@a:s"),
             timestamp: at,
             event_id: None,
             content: json!({ "msgtype": "m.image" }),
         };
-        let mut writer = archive.create_file(Some(bytes.len() as u64)).await?;
-        writer.write(bytes).await?;
+        let came = vec![Mutation::PutConversation(conversation), Mutation::PutMessage(record)];
+        archive.commit(came).await?;
+        let (said, (news, heard)) = (Arc::new(Said::default()), mpsc::unbounded());
+        let taker = Taker {
+            archive: Arc::new(archive),
+            chat: chat(),
+            messages: said.clone(),
+            news,
+            moving: Moving::default(),
+        };
+        let files = Files {
+            taker,
+            waiting: Vec::new(),
+            coming: BTreeMap::new(),
+            left: BTreeSet::new(),
+        };
+        Ok((files, said, heard))
+    }
+
+    /// The picture of the message has come another way.
+    async fn put_picture(archive: &dyn Archive) -> Result<()> {
+        let mut writer = archive.create_file(Some(3)).await?;
+        writer.write(b"sea").await?;
         writer.finish().await?;
         let id = writer.id().clone();
         let owner = FileOwner::Message {
-            conversation: chat.clone(),
-            id: message.clone(),
+            conversation: chat(),
+            id: message(),
             role: FileRole::Picture,
         };
-        let came = vec![
-            Mutation::PutConversation(conversation),
-            Mutation::PutMessage(record),
-            Mutation::PutFile { id, owner },
-        ];
-        archive.commit(came).await?;
-        Ok(archive)
+        archive.commit(vec![Mutation::PutFile { id, owner }]).await.map(drop)
     }
 
     /// The server gave this phone the file by the time that its turn comes,
     /// and nobody has said yet that it need not come.
     #[test]
     fn nobody_is_asked_for_what_is_here() {
-        let (chat, message) = (ConversationId::new("dm/!1:s"), MessageId::new("m"));
-        let wanted = |role| Wanted {
-            message: message.clone(),
-            file: SaidFile {
-                role,
-                size: 3,
-                sha256: Sha256::digest(b"sea").into(),
-            },
+        let (mut files, said, mut heard) = block_on(taking()).unwrap();
+        block_on(put_picture(&*files.taker.archive)).unwrap();
+        let orders = Orders {
+            wanted: [FileRole::Picture, FileRole::Small].map(wanted).into(),
+            left: BTreeSet::new(),
         };
-        let (said, (news, mut heard)) = (Arc::new(Said::default()), mpsc::unbounded());
-        block_on(async {
-            let archive = with_a_picture(&chat, &message, b"sea").await.unwrap();
-            let taker = Taker {
-                archive: Arc::new(archive),
-                chat: chat.clone(),
-                messages: said.clone(),
-                news,
-            };
-            let mut files = Files {
-                taker,
-                waiting: Vec::new(),
-                coming: BTreeMap::new(),
-            };
-            files
-                .want([FileRole::Picture, FileRole::Small].map(wanted).into())
-                .await;
-        });
+        block_on(files.follow(orders));
         let first = heard.try_recv().unwrap();
         assert_eq!((first.wanted, first.fate), (wanted(FileRole::Picture), Fate::Here));
         assert!(heard.try_recv().is_err());
@@ -445,6 +523,91 @@ mod tests {
         let [Body::FileGet(get)] = asked.as_slice() else {
             panic!("{asked:?}");
         };
-        assert_eq!(get.part(), part_of(FileRole::Small));
+        assert_eq!(get.part(), FilePart::Small);
+    }
+
+    /// Writes a file, which the user can clear as soon as it is complete.
+    struct Clearable {
+        writer: Box<dyn FileWriter>,
+        archive: Arc<dyn Archive>,
+        has_room: bool,
+    }
+
+    #[async_trait]
+    impl FileWriter for Clearable {
+        fn id(&self) -> &FileId {
+            self.writer.id()
+        }
+
+        fn size(&self) -> u64 {
+            self.writer.size()
+        }
+
+        async fn write(&mut self, bytes: &[u8]) -> Result<()> {
+            self.writer.write(bytes).await
+        }
+
+        async fn finish(&mut self) -> Result<()> {
+            assert!(self.archive.noted_files(RECORD_MODULE).await?.is_empty());
+            match self.has_room {
+                true => self.writer.finish().await,
+                false => Err(UsirError::new(ErrorKind::Conflict, codes::STORAGE_FULL, "no space")),
+            }
+        }
+    }
+
+    #[test]
+    fn the_user_clears_a_file_only_once_all_of_it_is_here() {
+        for has_room in [true, false] {
+            let (mut files, _said, mut heard) = block_on(taking()).unwrap();
+            let archive = files.taker.archive.clone();
+            let is_noted = || block_on(archive.noted_files(RECORD_MODULE)).unwrap().len() == 1;
+            let picture = wanted(FileRole::Picture);
+            let mut coming = block_on(files.taker.open(&picture)).unwrap().unwrap();
+            coming.hash.update(b"sea");
+            block_on(coming.writer.write(b"sea")).unwrap();
+            assert!(is_noted());
+            coming.writer = Box::new(Clearable {
+                writer: coming.writer,
+                archive: archive.clone(),
+                has_room,
+            });
+            block_on(files.finish(picture.which(), coming));
+            let is_here = heard.try_recv().unwrap().fate == Fate::Here;
+            assert_eq!((is_here, is_noted()), (has_room, !has_room));
+        }
+    }
+
+    #[test]
+    fn the_peer_hears_once_that_this_phone_does_without_a_file() {
+        let (small, whole) = (FilePart::Small, FilePart::Whole);
+        for (first, both) in [
+            (FileRole::Picture, &[("without", whole)][..]),
+            (FileRole::Small, &[("without", small), ("without", whole)]),
+        ] {
+            let (mut files, said, _heard) = block_on(taking()).unwrap();
+            // What the engine says, and the files that this phone asks for then
+            // or says that it does without.
+            let mut hears = |coming: Option<FileRole>, is_left: bool| {
+                let orders = Orders {
+                    wanted: coming.map(wanted).into_iter().collect(),
+                    left: is_left.then(message).into_iter().collect(),
+                };
+                block_on(files.follow(orders));
+                let said = std::mem::take(&mut *said.0.lock().unwrap());
+                let said = said.into_iter().map(|body| match body {
+                    Body::FileGet(get) => ("get", get.part()),
+                    Body::FileStop(stop) => ("without", stop.part()),
+                    body => panic!("{body:?}"),
+                });
+                said.collect::<Vec<_>>()
+            };
+            assert_eq!(hears(Some(first), false), [("get", part_of(first))]);
+            assert_eq!(hears(None, true), both);
+            assert_eq!(hears(None, true), []);
+            assert_eq!(hears(Some(FileRole::Picture), false), [("get", whole)]);
+            assert_eq!(hears(None, true), [("without", whole)]);
+            assert_eq!(hears(None, true), []);
+        }
     }
 }

@@ -105,8 +105,8 @@ struct Life {
     written: Vec<String>,
     /// What she has taken back otherwise, on this phone.
     taken_back: BTreeMap<MessageId, String>,
-    /// Whether both of them are admins.
-    are_admins: bool,
+    /// Who of both is an admin.
+    admins: Vec<&'static str>,
     /// What bob has taken back, or deleted as an admin.
     of_bob: BTreeMap<EventId, String>,
     /// What alice wanted to delete of others. The server may have done that
@@ -181,9 +181,12 @@ const FOR_EVER: usize = 100_000;
 
 impl Life {
     async fn new(seed: u64) -> Self {
-        let (encrypted, are_admins) = (seed.is_multiple_of(2), (seed / 2).is_multiple_of(2));
-        let admins: &[&str] = if are_admins { &["alice", "bob"] } else { &[] };
-        let community = Community::with_admins(encrypted, admins).await;
+        let encrypted = seed.is_multiple_of(2);
+        let admins = match (seed / 2).is_multiple_of(2) {
+            true => vec!["alice", "bob"],
+            false => Vec::new(),
+        };
+        let community = Community::with_admins(encrypted, &admins).await;
         let (alice, bob) = (community.member("alice").await, community.member("bob").await);
         let tablet = community.phone("alice").await;
         tablet.sync().await;
@@ -204,7 +207,7 @@ impl Life {
             said: 0,
             written: Vec::new(),
             taken_back: BTreeMap::new(),
-            are_admins,
+            admins,
             of_bob: BTreeMap::new(),
             of_alice: BTreeMap::new(),
             old_notices: BTreeSet::new(),
@@ -251,7 +254,7 @@ impl Life {
             true => usize::try_from(self.dice.below(60)).unwrap(),
             false => FOR_EVER,
         };
-        let is_over = match self.dice.below(31) {
+        let is_over = match self.dice.below(32) {
             0..=4 => self.writes(steps).await,
             5..=9 => self.syncs(steps).await,
             10..=11 => {
@@ -266,10 +269,19 @@ impl Life {
             21..=23 => self.takes_back(steps).await,
             24..=25 => {
                 self.bob_takes_back().await;
+                self.may_lose_the_right().await;
                 true
             }
-            26 => self.deletes(steps).await,
-            27..=28 => self.servers_part_or_meet(),
+            26 => {
+                let is_over = self.deletes(steps).await;
+                self.may_lose_the_right().await;
+                is_over
+            }
+            27 => {
+                self.admins_change().await;
+                true
+            }
+            28..=29 => self.servers_part_or_meet(),
             _ => self.waits(steps).await,
         };
         if !is_over || self.dice.once_in(10) {
@@ -361,12 +373,33 @@ impl Life {
         self.becomes(weather);
     }
 
+    /// The phones hear of it with the next sync, and so perhaps before they
+    /// hear of what somebody deleted as an admin.
+    async fn admins_change(&mut self) {
+        let weather = self.weather;
+        self.becomes(Weather::Fine);
+        self.admins = vec!["alice", "bob"];
+        self.admins.retain(|_| self.dice.once_in(2));
+        self.story.tell(format!("the admins are {:?}", self.admins));
+        self.community.has_admins(&self.admins).await;
+        self.becomes(weather);
+    }
+
+    /// Whoever has deleted a message is perhaps no admin any more when the
+    /// other phone hears of it.
+    async fn may_lose_the_right(&mut self) {
+        if self.dice.once_in(3) {
+            self.admins_change().await;
+        }
+    }
+
     async fn bob_takes_back(&mut self) {
         let weather = self.weather;
         self.becomes(Weather::Fine);
         self.bob.sync().await;
         let mut messages = self.bob.messages().await;
-        let may_delete = |message: &MessageRecord| self.are_admins || message.sender == self.bob.me;
+        let is_admin = self.admins.contains(&"bob");
+        let may_delete = |message: &MessageRecord| is_admin || message.sender == self.bob.me;
         messages.retain(|message| may_delete(message) && stands(message));
         if let Some(message) = self.dice.pick(&messages) {
             let body = says(message);
@@ -387,7 +420,8 @@ impl Life {
         let App { phone, sending, .. } = &mut self.app;
         let mut messages = phone.messages().await;
         messages.retain(|message| message.sender != phone.me && stands(message));
-        let Some(message) = self.dice.pick(&messages).filter(|_| self.are_admins) else {
+        let is_admin = self.admins.contains(&"alice");
+        let Some(message) = self.dice.pick(&messages).filter(|_| is_admin) else {
             return true;
         };
         let body = says(message);
@@ -752,9 +786,15 @@ impl Life {
                     self.story.tell(format!("takes {body} back once more"));
                     phone.channels.recall(&phone.room, &message.id).await.unwrap();
                 } else if self.of_alice.values().any(|other| *other == body) && !there.contains(&body) {
+                    is_over = false;
+                    if !self.admins.contains(&"alice") {
+                        self.story.tell("alice is an admin again");
+                        self.admins = vec!["alice"];
+                        self.community.has_admins(&self.admins).await;
+                        break;
+                    }
                     self.story.tell(format!("deletes {body} once more"));
                     phone.channels.delete(&phone.room, &message.id).await.unwrap();
-                    is_over = false;
                 }
             }
             if is_over {

@@ -333,10 +333,11 @@ class FakeMemberHandler:
         self._server = server
         #: The ``ratelimit`` argument of every call.
         self.ratelimits: list[bool] = []
-        # ``community.restricted_joins`` and ``community.withdrawals`` replace them, see
-        # ``FakeHomeServer``.
+        # ``community.restricted_joins``, ``community.withdrawals`` and
+        # ``community.new_names`` replace them, see ``FakeHomeServer``.
         self._should_perform_remote_join: Any = None
         self.remote_rescind_knock: Any = None
+        self.update_membership_locked: Any = None
 
     async def update_membership(
         self,
@@ -949,10 +950,11 @@ class FakeHomeServer:
         self.storage_controllers = SimpleNamespace(state=FakeStateController(server))
         self.datastores = SimpleNamespace(main=FakeStore(server))
         self.event_rules = FakeEventRules(server)
-        # The parts that ``community.restricted_joins``, ``community.withdrawals`` and
-        # ``community.removals`` build on have tests of their own: the fake rooms check joins
-        # themselves, nobody here knocks on rooms of other servers, and no server asks this
-        # one what happened in a room.
+        # The parts that ``community.restricted_joins``, ``community.withdrawals``,
+        # ``community.removals`` and ``community.new_names`` build on have tests of their own:
+        # the fake rooms check joins themselves, nobody here knocks on rooms of other servers,
+        # no server asks this one what happened in a room, and a test that gives somebody
+        # another name says itself in which rooms it is known.
         self.event_auth = SimpleNamespace(
             get_user_which_could_invite=None, assert_host_in_room=None
         )
@@ -1038,7 +1040,10 @@ class FakeHomeServer:
         return self.notifier
 
     def get_profile_handler(self) -> SimpleNamespace:
-        return SimpleNamespace()
+        return SimpleNamespace(_update_join_states_task=None)
+
+    def get_task_scheduler(self) -> SimpleNamespace:
+        return SimpleNamespace(register_action=lambda function, name: None)
 
 
 class RoomServer(FakeModuleApi):

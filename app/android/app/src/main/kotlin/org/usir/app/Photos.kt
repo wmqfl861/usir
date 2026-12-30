@@ -12,6 +12,7 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import android.webkit.MimeTypeMap
+import androidx.annotation.RequiresApi
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
 import java.io.FileInputStream
@@ -75,6 +76,7 @@ internal class Photos(private val activity: Activity) {
         }
     }
 
+    @RequiresApi(Build.VERSION_CODES.Q)
     private fun store(
         picture: File,
         name: String,

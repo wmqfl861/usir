@@ -3,6 +3,8 @@
 // The scenario of the private chats on the mock core. The same one runs with
 // two people on two real servers (integration_test/two_people_test.dart).
 
+import 'dart:typed_data';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:usir_app/core_api/generated/api/app.dart';
@@ -13,11 +15,14 @@ import 'package:usir_app/core_api/mock/mock_chats.dart';
 import 'package:usir_app/core_api/mock/mock_conversation.dart';
 import 'package:usir_app/core_api/mock/mock_security.dart';
 import 'package:usir_app/core_api/mock/mock_usir_app.dart';
+import 'package:usir_app/shell/system_services.dart';
 import 'package:usir_app/shell/usir_shell.dart';
 
 import '../../scenarios/messages.dart';
 import '../../scenarios/private_chats.dart';
 import '../../support/clipboard.dart';
+import '../../support/fake_system.dart';
+import '../../support/pictures.dart' show plainPicture;
 import 'pages.dart' show chatWith, knowPeer;
 
 /// The app of an account that has [name], if any.
@@ -30,22 +35,30 @@ MockUsirApp _app(String userId, {String? name, MockChatsApi? chats}) =>
       chats: chats,
     );
 
-/// Shows the app of somebody else than before, from the tabs on.
-Future<void> _show(WidgetTester tester, UsirApp core) async {
+/// Shows the app of somebody else than before, from the tabs on. The phone
+/// does [system] for it.
+Future<void> _show(
+  WidgetTester tester,
+  UsirApp core, {
+  SystemServices system = const NoSystemServices(),
+}) async {
   await tester.pumpWidget(const SizedBox());
-  await tester.pumpWidget(UsirShell(core: core, locale: const Locale('zh')));
+  await tester.pumpWidget(
+    UsirShell(core: core, system: system, locale: const Locale('zh')),
+  );
 }
 
-/// Two people who have a private chat. What one of them writes gets to the
-/// other at once.
+/// Two people who have a private chat. What one of them sends gets to the
+/// other at once; every picture shows [picture].
 class _TwoPeople {
-  _TwoPeople() {
+  _TwoPeople({required this.picture}) {
     _connect(ada.conversation, ben.conversation, sender: '小艾');
     _connect(ben.conversation, ada.conversation, sender: '小本');
   }
 
   final ada = _Person('@ada:usir.test', peer: '小本');
   final ben = _Person('@ben:other.test', peer: '小艾');
+  final Uint8List picture;
 
   /// The way it takes, and the one that all after it take.
   var path = MessagePath.direct;
@@ -56,8 +69,12 @@ class _TwoPeople {
     MockConversation to, {
     required String sender,
   }) => from.onSend = (messageId) {
-    final TimelineItem_Message(message: sent) =
-        from.items.last as TimelineItem_Message;
+    if (from.message(messageId)!.content is MessageContent_Image) {
+      from.mediaBytes[messageId] = picture;
+      to.mediaBytes[messageId] = picture;
+      from.finishTransfer(messageId);
+    }
+    final sent = from.message(messageId)!;
     to.receive(
       MessageView(
         messageId: messageId,
@@ -142,8 +159,12 @@ void main() {
     const answer = '去，几点出发？';
     const mistake = '这条写错了';
     const relayed = ['八点，在南门见', '穿好走路的鞋'];
-    final people = _TwoPeople();
+    const yellow = Color(0xffc9a227);
+    final picture = await plainPicture(tester, yellow);
+    final people = _TwoPeople(picture: picture);
     final _TwoPeople(:ada, :ben) = people;
+    final adasPhone = FakeSystem(ada.app)..pictures = [FakePicture(picture)];
+    final bensPhone = FakeSystem(ben.app);
     await _show(tester, ada.app);
     await enterChat(tester);
     expect(
@@ -161,10 +182,23 @@ void main() {
     // The other phone hears of it.
     ada.conversation.recallByOther(written.message.messageId);
 
-    await _show(tester, ada.app);
+    await _show(tester, ada.app, system: adasPhone);
     await enterChat(tester);
     await findAnswer(tester, to: question, text: answer);
     await findTakenBack(tester, line: '对方撤回了一条消息');
+    await sendPicture(tester, marks: const ['直连', '已送达']);
+    final shown = ada.conversation.items.last as TimelineItem_Message;
+
+    await _show(tester, ben.app, system: bensPhone);
+    await enterChat(tester);
+    await findPicture(tester, color: yellow);
+    await keepPicture(tester);
+    expect(bensPhone.savedPictures, hasLength(1));
+
+    await _show(tester, ada.app);
+    await enterChat(tester);
+    await takePictureBack(tester);
+    ben.conversation.recallByOther(shown.message.messageId);
 
     // The first one does not wait until they are connected.
     await hideAddress(tester);

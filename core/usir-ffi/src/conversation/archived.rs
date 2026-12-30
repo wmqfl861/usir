@@ -20,6 +20,7 @@ use usir_types::{CommunityRef, ConversationId, RoomId, UsirError};
 
 use super::channel::{self, Phone, Place};
 use super::content::file_of;
+use super::files::Origin;
 use super::timeline::{Shown, Timeline};
 use super::window::Window;
 use super::{Backend, chat};
@@ -132,8 +133,8 @@ impl<T: Timeline + Clone + 'static> Backend for Archived<T> {
         self.timeline.conversation()
     }
 
-    fn backup(&self) -> Option<&Arc<dyn Archive>> {
-        Some(self.timeline.contents.with_files())
+    fn origin(&self) -> Origin<'_> {
+        Origin::Backup(self.timeline.contents.with_files())
     }
 }
 

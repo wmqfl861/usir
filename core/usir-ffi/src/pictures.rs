@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! The small pictures that the app shows in its pages and lists. Those that
-//! are not on this phone [`Media`] brings. Also what is wrong with those that
-//! the user gives an account or a community.
+//! are not on this phone come from the server, and in a private chat from the
+//! peer's phone as well. Also what is wrong with those that the user gives an
+//! account or a community.
 
 use std::future::ready;
 
@@ -10,12 +11,13 @@ use futures::{FutureExt, StreamExt};
 use tokio::sync::watch;
 use usir_core::online::{Connection, Modules, Present};
 use usir_media::codes::EMPTY;
-use usir_media::{Media, here};
+use usir_media::here;
 use usir_types::archive::Archive;
 use usir_types::error::codes::INVALID_INPUT;
 use usir_types::media::MediaUri;
 use usir_types::{ConversationId, ErrorKind, MessageId, UsirError};
 
+use crate::conversation::chat;
 use crate::core::Core;
 
 /// Which one.
@@ -23,8 +25,10 @@ use crate::core::Core;
 pub(crate) enum Small {
     /// That of an account or of a community, by its address.
     Avatar(MediaUri),
-    /// The small version of the image of a message.
+    /// The small version of the image of a message in a channel.
     Image(ConversationId, MessageId),
+    /// The same in a private chat, where the peer's phone may have it.
+    InChat(ConversationId, MessageId),
 }
 
 impl Small {
@@ -32,14 +36,17 @@ impl Small {
     async fn here(&self, archive: &dyn Archive) -> Result<Option<Vec<u8>>, UsirError> {
         match self {
             Self::Avatar(uri) => here::avatar(archive, uri).await,
-            Self::Image(conversation, message) => here::small(archive, conversation, message).await,
+            Self::Image(conversation, message) | Self::InChat(conversation, message) => {
+                here::small(archive, conversation, message).await
+            }
         }
     }
 
-    async fn from(&self, media: &Media) -> Result<Vec<u8>, UsirError> {
+    async fn from(&self, modules: &Modules) -> Result<Vec<u8>, UsirError> {
         match self {
-            Self::Avatar(uri) => media.avatar(uri).await,
-            Self::Image(conversation, message) => media.small(conversation, message).await,
+            Self::Avatar(uri) => modules.media.avatar(uri).await,
+            Self::Image(conversation, message) => modules.media.small(conversation, message).await,
+            Self::InChat(conversation, message) => chat::files::small(modules, conversation, message).await,
         }
     }
 }
@@ -55,9 +62,7 @@ pub(crate) async fn small(core: &Core, picture: Small) -> Result<Vec<u8>, UsirEr
         let is_logged_in = account.borrow().login.is_some();
         let answer = async move {
             let archive = match present {
-                Present::AtWork(Modules { media, .. }) => {
-                    return Some(brought(&media, connection, &picture).await);
-                }
+                Present::AtWork(modules) => return Some(brought(&modules, connection, &picture).await),
                 Present::Kept(kept) => kept.archive,
                 Present::Nothing => return Some(Err(UsirError::no_session())),
             };
@@ -72,15 +77,15 @@ pub(crate) async fn small(core: &Core, picture: Small) -> Result<Vec<u8>, UsirEr
     answers.next().await.unwrap_or_else(|| Err(closes()))
 }
 
-/// The picture, from the server where it is not here.
+/// The picture, from the server or the peer's phone where it is not here.
 async fn brought(
-    media: &Media,
+    modules: &Modules,
     mut connection: watch::Receiver<Connection>,
     picture: &Small,
 ) -> Result<Vec<u8>, UsirError> {
     let is_there = |connection: &Connection| *connection == Connection::Connected;
     loop {
-        match picture.from(media).await {
+        match picture.from(modules).await {
             Err(error) if error.is_retryable() && !is_there(&connection.borrow()) => {
                 connection.wait_for(is_there).await.map_err(|_| closes())?;
             }

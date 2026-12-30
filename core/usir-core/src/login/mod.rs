@@ -4,12 +4,12 @@
 //! account on this phone (C1 `AuthApi`, which describes the steps as the app
 //! takes them).
 //!
-//! What the server gives at the end goes to [`Account::enter`]. Until then
-//! nothing is written down: whoever closes the app starts again.
+//! What the server gives at the end goes to [`Account::enter`].
 //!
 //! One login is under way at a time. Another one takes its place once it has
 //! got as far, so that a mistake in an address does not cost the codes that
-//! are on their way.
+//! are on their way. When the app is closed meanwhile, `kept` has what it
+//! takes to go on with it.
 //!
 //! `key` has the logins with a key identity, and `service` those with a
 //! Google or an Apple account, which need no code.
@@ -18,6 +18,7 @@ mod address;
 mod deletion;
 mod guard;
 mod human_check;
+mod kept;
 mod key;
 mod removal;
 mod sent_codes;
@@ -39,6 +40,7 @@ use zeroize::Zeroizing;
 
 pub(crate) use self::address::read_code;
 pub use self::human_check::HumanCheck;
+pub use self::kept::LoginUnderWay;
 pub(crate) use self::key::no_key;
 use self::sent_codes::NewCode;
 pub(crate) use self::sent_codes::{SentCodes, expired};
@@ -89,6 +91,9 @@ struct Inner {
     servers: Arc<dyn Servers>,
     clock: Arc<dyn Clock>,
     state: Mutex<State>,
+    /// Whether what `kept` has is of this run of the app, or has been looked
+    /// at. Held while it is read or written.
+    kept: tokio::sync::Mutex<bool>,
 }
 
 #[derive(Default)]
@@ -127,10 +132,23 @@ enum Way {
     /// With codes to one address.
     Codes {
         to: CodeAddress,
-        sent: Arc<tokio::sync::Mutex<SentCodes>>,
+        sent: Arc<tokio::sync::Mutex<Sent>>,
     },
     /// With an account at Google or Apple.
-    Service { visit: Arc<Visit>, server_nonce: [u8; 32] },
+    Service {
+        visit: Arc<Visit>,
+        server_nonce: [u8; 32],
+        /// How long the server takes a token for that nonce.
+        until: Timestamp,
+    },
+}
+
+/// What was sent to the address of a login.
+#[derive(Default)]
+struct Sent {
+    codes: SentCodes,
+    /// The invite code that the user gave for the latest.
+    invite_code: Option<String>,
 }
 
 struct Granted {
@@ -160,6 +178,7 @@ impl Logins {
                 servers,
                 clock,
                 state: Mutex::default(),
+                kept: tokio::sync::Mutex::default(),
             }),
         }
     }
@@ -264,7 +283,7 @@ impl Logins {
         let (api, address) = (&*server, &to);
         let request = |answer| async move { api.send_code(address, &answer, invite_code).await };
         let new = self.new_code(api, to.method(), request).await?;
-        let codes = {
+        let open = {
             let mut state = self.state();
             state.begin();
             match state.under_way.as_deref() {
@@ -284,7 +303,12 @@ impl Logins {
                 }
             }
         };
-        let sent = codes.lock().await.add(new);
+        let sent = {
+            let mut open = open.lock().await;
+            open.invite_code = invite_code.map(str::to_owned);
+            open.codes.add(new)
+        };
+        self.keep().await;
         Ok(sent)
     }
 
@@ -318,16 +342,13 @@ impl Logins {
             return Err(UsirError::invalid_input("no code was sent"));
         };
         let code = address::read_code(code)?;
-        let identity = match to.clone() {
-            CodeAddress::Email(address) => LoginIdentity::Email { address },
-            CodeAddress::Phone(number) => LoginIdentity::Phone { number },
-        };
         let try_code = async {
             let (server, code) = (&*login.server, code.as_str());
             let ask = |session| async move { server.verify_code(&session, code, login_guard).await };
-            sent.lock().await.try_each(self.inner.clock.now(), ask).await
+            let mut sent = sent.lock().await;
+            sent.codes.try_each(self.inner.clock.now(), ask).await
         };
-        self.finish(login, &identity, &code, try_code, expired).await
+        self.finish(login, &identity_of(to), &code, try_code, expired).await
     }
 
     /// Ends `login` in [`Account::enter`]: the user has shown with `proof`, a
@@ -370,6 +391,7 @@ impl Logins {
         match account.enter(address, &granted, identity).await {
             Ok(()) => {
                 self.state().under_way.take_if(is_this);
+                self.keep().await;
                 Ok(match granted.new_account {
                     true => LoginOutcome::NewAccount,
                     false => LoginOutcome::ExistingAccount,
@@ -377,6 +399,7 @@ impl Logins {
             }
             Err(error) if error.code == codes::OTHER_ACCOUNT => {
                 self.state().under_way.take_if(is_this);
+                self.keep().await;
                 Err(error)
             }
             // The first time, its answer was lost: the server had taken the
@@ -391,6 +414,22 @@ impl Logins {
                 Err(error)
             }
         }
+    }
+
+    /// Logs out ([`Account::log_out`]). A login that is under way is given up
+    /// with that: the user does not come back to it, and nothing of it stays
+    /// on this phone.
+    pub async fn log_out(&self, keep_messages: bool) -> Result<()> {
+        self.give_up().await;
+        self.account().log_out(keep_messages).await
+    }
+}
+
+/// Who shows with a code to `address` that it is theirs.
+fn identity_of(address: &CodeAddress) -> LoginIdentity {
+    match address.clone() {
+        CodeAddress::Email(address) => LoginIdentity::Email { address },
+        CodeAddress::Phone(number) => LoginIdentity::Phone { number },
     }
 }
 

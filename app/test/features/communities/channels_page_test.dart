@@ -628,10 +628,24 @@ void main() {
     );
     await pumpPage(tester, signedIn(now), page);
     expect(find.textContaining('没有撤回，大家还看得到。现在不能这样做'), findsOneWidget);
-    // The user can try it once more.
-    await tester.longPress(talk.bubble('stays'));
+    // The user can try it once more, and was sure before.
+    await tapOn(tester, key('message.recallAgain'));
+    expect(talk.bubble('stays'), findsNothing);
+    expect(find.text('你撤回了一条消息'), findsOneWidget);
+
+    // Whoever cannot write there any more cannot take anything back there.
+    now.inside.channels['general']!.receive(
+      talk
+          .outgoing(
+            'muted',
+            'muted',
+            sending: const SendState.notRecalled(error: error),
+          )
+          .copy(actions: const []),
+    );
     await settle(tester);
-    expect(find.byIcon(Icons.undo), findsOneWidget);
+    expect(talk.bubble('muted'), findsOneWidget);
+    expect(key('message.recallAgain'), findsNothing);
   });
 
   testWidgets('leads from a message to a report about it', (tester) async {

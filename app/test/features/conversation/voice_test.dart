@@ -754,7 +754,12 @@ void main() {
           content: _voice(state: const AttachmentState.paused()),
         ),
       ]);
-      expect(find.textContaining('已暂停'), findsOneWidget);
+      expect(find.text('已暂停，对方打开 App 以后自动继续'), findsOneWidget);
+      conversation.current = closed(const NoSendReason.peerBlocked());
+      await settle(tester);
+      expect(find.text('已暂停，取消拉黑以后自动继续'), findsOneWidget);
+      conversation.current = MockConversation.openState;
+      await settle(tester);
       await tapOn(tester, _heard('a'));
       expect(_stateOf(conversation, 'a'), isA<AttachmentState_Transferring>());
       conversation.finishTransfer('a');

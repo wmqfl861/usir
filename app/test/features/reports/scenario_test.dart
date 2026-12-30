@@ -118,5 +118,19 @@ void main() {
     expect(reason, ReportReason.scam);
     expect(comment, '要先交钱');
     expect(forward, isTrue);
+
+    // What came of it.
+    Future<void> read(String status) => readWhatCameOfIt(
+      tester,
+      name: now.community.current.name,
+      reason: ReportReason.scam,
+      status: status,
+    );
+    await read('还没有处理');
+    operators.decide(
+      operators.own.single.reportId,
+      OperatorOutcome.actionTaken,
+    );
+    await read('采取了措施');
   });
 }

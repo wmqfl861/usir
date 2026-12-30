@@ -2,13 +2,15 @@
 
 //! The reports to the operators that a [`FakeServer`] takes: of communities
 //! and chats, with messages of its [`FakeMatrix`]. What came in a test sees
-//! with [`FakeServer::reports`].
+//! with [`FakeServer::reports`], and it decides about them with
+//! [`FakeServer::decide_report`].
 
 use std::collections::BTreeSet;
 
 use usir_types::server_api::reports::{MAX_COMMENT, MAX_DIRECT_BODY, MAX_EVIDENCE};
 use usir_types::server_api::{
-    Evidence, EvidenceResult, NewReport, OperatorKind, ReportOperator, ReportReceipt, ReportTarget,
+    Evidence, EvidenceResult, NewReport, OperatorKind, OwnReport, OwnReports, ReportDecision, ReportOperator,
+    ReportOutcome, ReportReceipt, ReportTarget,
 };
 use usir_types::{EventId, RoomId, SecretBytes};
 
@@ -18,6 +20,8 @@ use super::*;
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 /// How many reports an account can hand in within a day.
 const REPORTS_PER_DAY: usize = 20;
+/// How many of them a page has.
+const REPORTS_PER_PAGE: usize = 50;
 /// Where the directory of communities is.
 const DIRECTORY: &str = "directory.usir.test";
 
@@ -32,12 +36,25 @@ pub struct TakenReport {
     pub report: NewReport,
     /// What the server answered.
     pub receipt: ReportReceipt,
+    /// What the operator decided.
+    pub decision: Option<ReportDecision>,
 }
 
 impl FakeServer {
     /// The reports that this server took, the first one first.
     pub fn reports(&self) -> Vec<TakenReport> {
         self.lock().reports.clone()
+    }
+
+    /// The operator decides about the report `report_id`, or with `None`
+    /// takes it up once more.
+    pub fn decide_report(&self, report_id: &str, outcome: Option<ReportOutcome>) {
+        let at = self.matrix.clock().now();
+        let mut state = self.lock();
+        let mut reports = state.reports.iter_mut();
+        let report = reports.find(|taken| taken.receipt.report_id == report_id);
+        report.expect("a report that this server took").decision =
+            outcome.map(|outcome| ReportDecision { outcome, at });
     }
 }
 
@@ -81,8 +98,27 @@ impl FakeServerApi {
                 at: now,
                 report: report.clone(),
                 receipt: receipt.clone(),
+                decision: None,
             });
             Ok(receipt)
+        })
+    }
+
+    pub(super) fn reported(&self, cursor: Option<&str>) -> Result<OwnReports> {
+        self.as_account(|state, _, reporter, _| {
+            let own = state.reports.iter().rev().filter(|taken| taken.reporter == *reporter);
+            // The page after the one that ended with this report.
+            let mut own = own.skip_while(|taken| cursor.is_some_and(|after| taken.receipt.report_id != after));
+            if cursor.is_some() && own.next().is_none() {
+                return Err(invalid_param());
+            }
+            let mut page: Vec<_> = own.take(REPORTS_PER_PAGE + 1).collect();
+            let more = page.len() > REPORTS_PER_PAGE;
+            page.truncate(REPORTS_PER_PAGE);
+            Ok(OwnReports {
+                next_cursor: page.last().filter(|_| more).map(|last| last.receipt.report_id.clone()),
+                reports: page.into_iter().map(TakenReport::for_reporter).collect(),
+            })
         })
     }
 
@@ -182,6 +218,20 @@ impl FakeServerApi {
             }
         }
         Ok(results)
+    }
+}
+
+impl TakenReport {
+    /// What whoever handed it in learns of it.
+    fn for_reporter(&self) -> OwnReport {
+        OwnReport {
+            report_id: self.receipt.report_id.clone(),
+            target: self.report.target.clone(),
+            reason: self.report.reason,
+            at: self.at,
+            operators: self.receipt.operators.clone(),
+            decision: self.decision,
+        }
     }
 }
 

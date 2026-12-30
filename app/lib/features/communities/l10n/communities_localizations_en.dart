@@ -864,6 +864,17 @@ class CommunitiesLocalizationsEn extends CommunitiesLocalizations {
   String get communitiesFilesDeleted => 'Deleted';
 
   @override
+  String communitiesFilesNotDeleted(String reason) {
+    return 'Not deleted: everybody can still see it. $reason';
+  }
+
+  @override
+  String get communitiesFilesDeleteAgain => 'Try to delete it again';
+
+  @override
+  String get communitiesFilesGoneMeanwhile => 'The file has been deleted';
+
+  @override
   String communitiesFilesSpace(String used, String limit) {
     return '$used of $limit used';
   }

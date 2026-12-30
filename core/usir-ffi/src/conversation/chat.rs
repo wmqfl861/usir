@@ -4,40 +4,41 @@
 //! account are says the engine, or the last thing that the phone has kept of
 //! that.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::future::{pending, ready};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use async_trait::async_trait;
 use futures::future::BoxFuture;
-use futures::future::Either::{Left, Right};
-use futures::stream::{BoxStream, iter, once, select, select_all};
+use futures::stream::{BoxStream, iter, once, select_all};
 use futures::{FutureExt, StreamExt};
 use serde_json::{Map, Value};
 use usir_core::online::{Kept, Modules, Present, QuietRooms, changes_only, together};
 use usir_dm::Engine;
 use usir_dm::delivery::{DM_KEY, Delivery, OutgoingState, RECORD_MODULE};
-use usir_dm::engine::{ChatState, MessageProgress, OtherAccount, Progress, WaitsFor};
+use usir_dm::engine::{self, ChatState, FileState, MessageProgress, OtherAccount, Progress, WaitsFor};
 use usir_dm::view::{self, ChatView};
-use usir_media::Media;
 use usir_store::SqlArchive;
 use usir_types::archive::{self, Archive, ArchiveChange, MessageRecord};
 use usir_types::error::codes;
 use usir_types::{Clock, ConversationId, MessageId, UserId, UsirError};
 
 use super::content::{content, quoted, text_to_send, unproven};
-use super::files::{ToSend, locate};
+use super::files::{Origin, ToSend, Whereabouts, has_place, locate};
 use super::on_screen::Page;
 use super::timeline::{Anew, Shown, Timeline};
 use super::window::Window;
-use super::{Backend, draft, not_here};
+use super::{Backend, draft};
 use crate::api::chats::ChatAlert;
 use crate::api::conversation::{
-    ConversationState, Draft, HistoryStart, MessageAction, MessageContent, MessageSender, MessageView, MuteState,
-    NoSendReason, Quote, RoomAccount, SendState, TimelineItem, TimelineNote, WaitReason, WindowStart,
+    AttachmentState, ConversationState, Draft, FileRoute, HistoryStart, Mention, MessageAction, MessageContent,
+    MessageSender, MessageView, MuteState, NoSendReason, Quote, RoomAccount, SendState, TimelineItem, TimelineNote,
+    WaitReason, WindowStart,
 };
 use crate::chats::{is_muted, mark};
 use crate::core::{Core, Working};
+
+pub(crate) mod files;
 
 /// What the app calls the two in a chat. Nobody else writes there.
 const ME: &str = "me";
@@ -178,11 +179,35 @@ impl Backend for Chat {
         }
     }
 
+    fn origin(&self) -> Origin<'_> {
+        Origin::Engine
+    }
+
     async fn post(&self, what: ToSend, reply_to: Option<String>) -> Result<String, UsirError> {
-        let content = content_to_send(what)?;
-        let reply_to = reply_to.map(MessageId::new);
-        let sent = self.call(async |engine, chat| engine.send(&chat, content, reply_to).await);
-        Ok(sent.await?.to_string())
+        let (chat, reply_to) = (self.id.clone(), reply_to.map(MessageId::new));
+        let sends = |modules: Modules| async move {
+            let engine = modules.chats;
+            let file = match what {
+                ToSend::Text { text, mentions } => {
+                    return engine.send(&chat, says(&text, mentions)?, reply_to).await;
+                }
+                ToSend::File(file) => file.take_in(&modules.media).await?,
+            };
+            let sent = engine
+                .send_files(&chat, file.says(), reply_to, file.belongs_to_chat())
+                .await;
+            file.settle(&*modules.archive, sent).await
+        };
+        Ok(self.core.online.with(sends).await?.to_string())
+    }
+
+    async fn file_route(&self) -> Result<FileRoute, UsirError> {
+        let route = self.call(async |engine, chat| engine.file_route(&chat).await);
+        let engine::FileRoute { path, limit } = route.await?;
+        Ok(FileRoute {
+            path: path.and_then(|path| mark(&[path].into())),
+            max_bytes: limit,
+        })
     }
 
     async fn send_now(&self, message_id: String) -> Result<(), UsirError> {
@@ -214,15 +239,12 @@ impl Backend for Chat {
     }
 }
 
-/// What the engine sends for `content`.
-fn content_to_send(what: ToSend) -> Result<Map<String, Value>, UsirError> {
-    let ToSend::Text { text, mentions } = what else {
-        return Err(not_here());
-    };
+/// What a message with this text says.
+fn says(text: &str, mentions: Vec<Mention>) -> Result<Map<String, Value>, UsirError> {
     if !mentions.is_empty() {
         return Err(UsirError::invalid_input("nobody is mentioned in a private chat"));
     }
-    let (text, _) = text_to_send(&text, mentions)?;
+    let (text, _) = text_to_send(text, mentions)?;
     Ok(Map::from_iter([
         ("msgtype".to_owned(), "m.text".into()),
         ("body".to_owned(), text.into()),
@@ -348,7 +370,6 @@ pub(super) struct Messages {
     archive: Arc<SqlArchive>,
     clock: Arc<dyn Clock>,
     engine: Option<Engine>,
-    media: Option<Media>,
     /// The operator of the server has suspended the account.
     suspended: bool,
     known: Arc<Mutex<Known>>,
@@ -361,6 +382,8 @@ struct Known {
     /// How far those of this account are that the peer's phone has not
     /// confirmed.
     progress: HashMap<MessageId, Progress>,
+    /// The files that are to come, or that did not.
+    files: BTreeMap<MessageId, FileState>,
 }
 
 /// What they show of the chat.
@@ -370,30 +393,30 @@ struct OfChat {
     peer_name: Option<String>,
     /// Nothing about the chat keeps the user from sending.
     may_send: bool,
+    /// The two are in the chat, so the peer's phone gives the files of the
+    /// peer's messages.
+    is_active: bool,
 }
 
 impl Messages {
     pub(super) async fn of(present: Present, id: ConversationId, clock: Arc<dyn Clock>) -> Option<Self> {
-        let (me, archive, works, suspended) = match present {
+        let (me, archive, engine, suspended) = match present {
             Present::Nothing => return None,
             Present::Kept(Kept { user_id, archive }) => (user_id, archive, None, false),
             Present::AtWork(Modules {
                 user_id,
                 archive,
                 chats,
-                media,
                 suspended,
                 ..
-            }) => (user_id, archive, Some((chats, media)), suspended),
+            }) => (user_id, archive, Some(chats), suspended),
         };
-        let (engine, media) = works.unzip();
         let messages = Self {
             id,
             me,
             archive,
             clock,
             engine,
-            media,
             suspended,
             known: Arc::default(),
         };
@@ -412,6 +435,7 @@ impl Messages {
         OfChat {
             peer_name: chat.peer_name().cloned(),
             may_send: no_send(chat).is_none(),
+            is_active: chat.state == ChatState::Active,
         }
     }
 
@@ -434,6 +458,30 @@ impl Messages {
             .into_iter()
             .filter(|(id, progress)| before.get(id) != Some(progress));
         others.map(|(id, _)| Anew::Message(id)).collect()
+    }
+
+    /// Takes in how the files are now that are to come, or that did not. One
+    /// that is not among them any more is here, or nobody wants it now.
+    fn take_files(&self, files: BTreeMap<MessageId, FileState>) -> Vec<Anew> {
+        let before = std::mem::replace(&mut self.lock().files, files.clone());
+        let ids: BTreeSet<_> = before.keys().chain(files.keys()).collect();
+        let others = ids.into_iter().filter(|id| before.get(id) != files.get(id));
+        others.cloned().map(Anew::Message).collect()
+    }
+
+    /// How the file of a message is, as far as the archive does not say so.
+    /// The message is `sending` when it is one of this account.
+    fn whereabouts(&self, record: &MessageRecord, sending: Option<&SendState>) -> Whereabouts {
+        if sending == Some(&SendState::Sending) {
+            return Whereabouts::Leaves;
+        }
+        let known = self.lock();
+        let peer_gives = sending.is_none() && known.of_chat.is_active;
+        Whereabouts::UnlessHere(match known.files.get(&record.id) {
+            Some(state) => files::is_now(state.clone()),
+            None if peer_gives || has_place(&record.content) => AttachmentState::Remote,
+            None => AttachmentState::Gone,
+        })
     }
 
     fn sender(&self, is_own: bool) -> MessageSender {
@@ -496,7 +544,8 @@ impl Timeline for Messages {
         };
         let mut content = content(record);
         let shown = vec![(record, &mut content)];
-        locate(self.archive(), self.media.as_ref(), &self.id, shown).await?;
+        let whereabouts = |record: &MessageRecord| self.whereabouts(record, sending.as_ref());
+        locate(self.archive(), &self.id, shown, whereabouts).await?;
         let mut actions = match is_logged_in {
             true => actions(&content, sending.as_ref(), self.lock().of_chat.may_send),
             false => Vec::new(),
@@ -545,18 +594,17 @@ impl Timeline for Messages {
 
     fn news(&self) -> BoxStream<'static, Anew> {
         let chats = view::chat(self.archive.clone(), self.clock.clone(), self.id.clone());
-        let progress = match &self.engine {
-            Some(engine) => engine.progress(&self.id),
-            None => pending().into_stream().boxed(),
-        };
         let messages = self.clone();
-        let news = select(chats.map(Left), progress.map(Right)).map(move |news| match news {
-            Left(chat) => messages.take_chat(&chat),
-            Right(progress) => messages.take_progress(progress),
-        });
-        let of_files = self.media.as_ref().map(|media| media.news(&self.id).map(Anew::Message));
-        let of_files = of_files.into_iter().map(StreamExt::boxed);
-        select_all(of_files.chain([news.flat_map(iter).boxed()])).boxed()
+        let mut news = vec![chats.map(move |chat| messages.take_chat(&chat)).boxed()];
+        if let Some(engine) = &self.engine {
+            let (messages, progress) = (self.clone(), engine.progress(&self.id));
+            news.push(progress.map(move |progress| messages.take_progress(progress)).boxed());
+            let (messages, files) = (self.clone(), engine.files(&self.id));
+            news.push(files.map(move |files| messages.take_files(files)).boxed());
+        }
+        // They end with the chat.
+        let news = select_all(news).flat_map(iter);
+        news.chain(pending().into_stream()).boxed()
     }
 
     async fn find(&self, message_id: &str) -> Result<Option<MessageRecord>, UsirError> {
@@ -627,6 +675,8 @@ impl From<WaitsFor> for WaitReason {
             WaitsFor::BothChoices => Self::BothChoices,
             WaitsFor::PeerChoiceUnknown => Self::PeerChoiceUnknown,
             WaitsFor::PeerIdentity => Self::PeerIdentity,
+            WaitsFor::LargeFile => Self::LargeFile,
+            WaitsFor::PeerToAsk => Self::PeerDownload,
             WaitsFor::FromBackup => Self::FromBackup,
         }
     }

@@ -97,11 +97,12 @@ iPhone 的那一半也写好了，真的从苹果收到一条要等开发者账�
 - 什么时候问、断了怎么办在 `core/usir-notify/src/connection.rs`，不分平台，用假的钟测。手机睡着时等着服务器答，每 270 秒空答一次；失败以后等得一次比一次久，最多五分钟；换了网络马上再连。看到哪一条记在手机上，中断的时候来的消息，连上以后补上提醒。
 - 安卓的一半是 `ConnectionService.kt`：前台服务、不让手机睡着的锁、闹钟、网络的变化、开机和更新 App 以后自己接上。登录失效了就停下，那条通知也消失。
 - Dart 的一半在 `PhonePush`：`ways` 里多一条 `ownConnection`，只有用户选了才走；系统会让 App 睡着、消息要晚到时，`problem` 是 `heldBack`，`askToWorkAsleep` 打开系统的对话框，请用户准许。它不登记推送，`PushApi.state` 不知道有它。
-- 测试：`core/usir-matrix/tests/watch.rs` 对着写好的应答，`tests/devserver/watch.rs` 在开发服务器上核对 App 自己的同步什么也没有少；`core/usir-notify/tests/connection.rs` 是循环；`android_notice.sh` 的后一半在模拟器上试睡着、断网、App 被系统结束、开机。
+- 测试：`core/usir-matrix/tests/watch.rs` 对着写好的应答，`tests/devserver/watch.rs` 在开发服务器上核对 App 自己的同步什么也没有少；`core/usir-notify/tests/connection.rs` 是循环；`android_notice.sh` 的后一半在模拟器上试睡着、断网、App 被系统结束、开机、更新 App、从最近任务里划掉以后再打开。
 
 App 的页面要用的手机功能有了，就是和 WP7 商定的 `SystemServices`（见下面），`UsirApp` 也知道手机用的是哪种网络了。Dart 的一半在 `app/lib/platform/` 的 `phone_services.dart` 和 `network.dart`，原生的一半在两个平台的 `SystemChannel`、`Links`、`FileDialogs`、`NetworkChannel`，另有 Android 的 `OwnerDialog.kt` 和 iOS 的 `ScreenCover.swift`。
 
-- 点开的链接：Android 上先由没有界面的 `LinkActivity` 接，再转给唯一的 `MainActivity`。直接交给 `MainActivity` 的话，在浏览器里点一次链接就多开一个，两份核心库同时开同一份数据。iOS 上 `usir://` 和官网的链接都接。官网的域名在编译时从常量写进 App 的权限文件（`app/ios/Flutter/Constants.xcconfig`）；要有正式的域名，安装包又是用苹果的开发者账号签的，系统才会把官网的链接交给 App，所以这一半还没有在手机上试过。
+- 点开的链接：Android 上先由没有界面的 `LinkActivity` 接，再转给唯一的 `MainActivity`。直接交给 `MainActivity` 的话，在浏览器里点一次链接就多开一个，两份核心库同时开同一份数据。iOS 上 `usir://` 和官网的链接都接。官网的域名在编译时从常量写进 App 的权限文件（`app/ios/Flutter/Constants.xcconfig`）；要有正式的域名，安装包又是用苹果的开发者账号签的，系统才会把官网的链接交给 App，所以这一半还没有在手机上试过。在模拟器上用本机的网站试通了（2026-12-30）：`/u`、`/c`、`/oidc` 三种交给 App，App 没有开着时也会打开，官网别的页面留在浏览器里。
+- 离开和回来：在安卓上从第一页按返回键，和按主屏幕键一样，App 只退到后台，回来还是原来那一页（`MainActivity`）。不管它的话，页面会被结束，下次要从头启动：安卓 15 和更早是 Flutter 结束的；安卓 16 起由系统自己处理，从通知或链接打开的页面也会被结束。从最近任务里划掉 App、它自己的连接让进程留着时，在同一个进程里再打开也行，`android_notice.sh` 连着试两次。
 - 藏起画面：Android 13 起截屏和最近任务分开设。更早的系统只有一个开关，在最近任务里藏起来，也就不能截屏了；安卓 7 上整个 App 不列在最近任务里（原因见下面“有些毛病是系统自己的”）。iOS 不让 App 挡住截屏，只能在最近任务里、有人录屏或投屏时盖住画面；录屏时写明为什么看不到。
 - 用谷歌或苹果登录：iOS 上的苹果登录和安卓商店版上的谷歌登录用手机自己的登录窗口（`AppleLogin.swift`，`src/store/` 里的 `GoogleLogin.kt`），别的走网页；窗口给不出令牌时也走网页。官网版里没有谷歌的窗口，它是闭源的。做法和理由见 [ADR 0034](../adr/0034-logging-in-with-the-phones-dialogs.md)。
 - 登录网页：iOS 用系统的登录窗口。安卓的浏览器支持 Auth Tab 时，回调直接还给 App（`LoginPage.kt`）；这两种，用户关掉时 App 都知道。安卓别的浏览器用标签页，用户关掉时没有人告诉 App。
@@ -109,18 +110,18 @@ App 的页面要用的手机功能有了，就是和 WP7 商定的 `SystemServic
 - 存取文件：Android 边读边写，超过上限就停，出错时删掉写了一半的。iOS 由系统复制，同一部手机里复制多大的文件都是一下子的事，也不多占地方。文件名可能是别人起的，存之前去掉里面的“/”这一类字符，写不到别的目录去。
 - 选图：用手机自己的选图界面，App 不要相册权限，只看得到用户选的。Android 13 之前的手机没有这个界面时，用系统选文件的界面。头像拿到的是原来的文件。发图片时一次选几张，每张复制一份放进缓存目录：JPEG、PNG、WebP、GIF 原样复制，别的格式（iPhone 的 HEIC）转成 JPEG，Android 9 起才能转；读不出的只报数目。
 - 网络：没有网络、Wi-Fi、移动网络这几种变化报给核心库。从一个 Wi-Fi 换到另一个、开关 VPN 时种类没有变，就先报一次“没有网络”再报新的，核心库才知道原来的连接断了（ADR 0028）。
-- 扫二维码：Android 直接用系统的相机接口（Camera2），二维码用 ZXing 读，不用谷歌闭源的 ML Kit，直装版和商店版是同一份代码。iOS 用系统自带的识别。画面不保存，也不离开手机，页面拿到的只有码里的文字；用户在屏幕上看不见的码不算。App 到了后台相机就关掉，回来接着扫。
+- 扫二维码：Android 直接用系统的相机接口（Camera2），二维码用 ZXing 读，不用谷歌闭源的 ML Kit，直装版和商店版是同一份代码。iOS 用系统自带的识别。画面不保存，也不离开手机，页面拿到的只有码里的文字；用户在屏幕上看不见的码不算。App 到了后台相机就关掉，回来接着扫。手机横过来、倒过来，画面都是正的（2026-12-30 在安卓 7、9、10、16 的模拟器上，四个方向都看过）。
 - 录音和放语音：录成单声道的 AAC，一分钟约 240 KB，每十分之一秒告诉页面一次有多响。来电话、App 到了后台、手机快满时录音自己停下，录到的留着。放的时候只在内存里，不写成文件。同一时间只有一个在录或在放，别的 App 先安静，完了再接着响。
 - 把图片存进相册：放在相册里自己的一格，App 看不到别的照片。Android 10 起不用权限；更早的 Android 和 iOS 第一次由系统问用户。
 - 打开收到的文件：Android 交给能打开它的 App，只让它读这一个文件；没有这样的 App 时告诉页面，安装包一律不交。iOS 用系统的预览，预览不了的给出分享菜单。
-- 测试：`tests/e2e/wp9/android_system.sh` 在模拟器上点链接、看截屏和最近任务、输密码、选图、把图片存进相册、存取文件、打开文件、扫码、录一段再放出来、断网，每次手机编译都跑，模拟器的相机对着 `pictures.py` 画的二维码。`tests/e2e/wp9/ios_system.sh` 在 iOS 模拟器上试链接、录音、存进相册、剪贴板、网络和打开文件。`app/test/platform/` 里是 Dart 的一半。
+- 测试：`tests/e2e/wp9/android_system.sh` 在模拟器上点链接、按返回键一页页退回直到离开 App、看截屏和最近任务、输密码、选图、把图片存进相册、存取文件、打开文件、扫码、录一段再放出来、断网，每次手机编译都跑，模拟器的相机对着 `pictures.py` 画的二维码。`tests/e2e/wp9/ios_system.sh` 在 iOS 模拟器上试链接、录音、存进相册、剪贴板、网络和打开文件。`app/test/platform/` 里是 Dart 的一半。
 
 从官网安装的安卓 App 会自己检查和安装更新了（R08-15），页面由 WP7 做。做法和理由见 [ADR 0032](../adr/0032-updates-of-the-website-app.md)，威胁和剩下的风险见 [wp9-updates](../threat-models/wp9-updates.md)。
 
 - 编译时写了 `--dart-define=USIR_WEBSITE=true` 的是官网版；不写的是商店版，里面没有这段代码，也没有安装应用的权限，由 `app/android/check_release.sh` 核对。
 - 核心库的 `core/usir-update` 每天看一次官网上签过名的[版本清单](../../contracts/formats/android-release.md)，下载新的安装包，断了接着下，核对过才交出去。官网的构建和它读同一份测试向量。
 - Dart 的一半是 `app/lib/platform/updates.dart` 的 `AppUpdates`，给页面用的有：有没有新版本（`newest`），现在就看一次（`look`），下载并安装（`update`），下载了多少（`progress`）。原生的一半是 `app/android/app/src/website/` 里的 `UpdateChannel.kt`，只把 U社 自己的安装包交给系统。
-- 仓库里的发布公钥是占位的，它的私钥谁都算得出来，测试用它签清单。换成正式的以后，`android_update.sh` 要先把常量换回占位的再编。
+- 仓库里的发布公钥是占位的，它的私钥谁都算得出来，测试用它签清单。换成正式的以后，`android_update.sh` 编那两个版本以前自己换回占位的，收尾时还原。
 - 测试：`tests/e2e/wp9/android_update.sh` 在模拟器上从版本 1 更新到版本 2，中途断一次；另外试两个冒充的包，换了包名的 App 不交，换了签名的系统不收。
 
 两个商店的规定对着现在的 App 看过一遍了（R15-32），写在[验证报告 15](../verification/15-app-store-review.md)。要确认的四种做法里，只有“密钥身份只在 App 里注销”照 Google Play 写的过不了。报告里还有最可能被退回的六处，和提交前要准备什么、由谁准备。真的提交要等两个商店的开发者账号。
@@ -144,9 +145,9 @@ App 离开屏幕以后，iOS 冻住它之前，核心库先写完、停下，不
 任何人都能照着文档从源码编出自己的 App 了（R15-15），步骤在 [docs/building.md](../building.md)：装什么、怎样编、怎样签名装到手机上、怎样改成自己的 App、自己编的 App 少了什么。
 
 - 安卓的一节由 `tests/e2e/wp9/building.sh` 每月照原样跑一遍，在一台什么都没装的 Ubuntu 24.04 里从取源码做到编出安装包，4 核的机器上约 17 分钟（`.github/workflows/building.yml`）。
-- 包名只写在 `contracts/constants.yaml` 的 `app_id`，安卓和 iOS 的工程、权限文件、Swift 和核心库都从生成的文件里取，改一处就都改了。端到端测试的脚本里还写着 `org.usir.app`，换了包名就要一起改。
+- 包名只写在 `contracts/constants.yaml` 的 `app_id`，安卓和 iOS 的工程、权限文件、Swift、核心库和手机上的测试脚本都从生成的文件里取，改一处就都改了。
 
-模拟器上的测试在各版安卓上跑（`tools/ci/android-emulator.sh`）：平时是安卓 16，App 是照它编的（Flutter 的 `targetSdkVersion`），系统有些新规矩只对这样的 App、在这一版以上才执行；每晚再跑两版，安卓 7.0，App 支持的最低一版，和安卓 8 到 15 里的一版，八天轮完。各版系统有自己的毛病（见下一段），只在安卓 16 上试看不出来。云备份和换机迁移从安卓 10 起才试，更早的系统镜像里没有测试用的备份接收方。内存页是 16 KB 的安卓 16 上（镜像 `google_apis_ps16k`）整套测试过了一遍，它要的内存多，模拟器给 6 GB 才够，4 GB 时系统会结束 App；平时不用它，由 `app/android/check_release.sh` 核对每个安装包能在那种手机上打开。安卓 17 的模拟器还用不了：2026-12-24 试的那份系统镜像，自己的画面程序每半分钟退一次，换哪种画图方式都一样，和装了什么 App 无关。
+模拟器上的测试在各版安卓上跑（`tools/ci/android-emulator.sh`）：平时是安卓 16，App 是照它编的（Flutter 的 `targetSdkVersion`），系统有些新规矩只对这样的 App、在这一版以上才执行；每晚再跑两版，安卓 7.0，App 支持的最低一版，和安卓 8 到 15 里的一版，八天轮完。各版系统有自己的毛病（见下一段），只在安卓 16 上试看不出来。云备份和换机迁移从安卓 10 起才试，更早的系统镜像里没有测试用的备份接收方。内存页是 16 KB 的安卓 16 上（镜像 `google_apis_ps16k`）整套测试过了一遍，它要的内存多，模拟器给 6 GB 才够，4 GB 时系统会结束 App；平时不用它，由 `app/android/check_release.sh` 核对每个安装包能在那种手机上打开。安卓 17 的模拟器还用不了：2026-12-24 和 12-30 各试了当时最新的系统镜像，它自己的画面程序过十几秒到半分钟就退一次，换哪种画图方式、哪一版模拟器都一样，和装了什么 App 无关。
 
 iOS 的模拟器平时是 Xcode 自带的那一版（2026 年 12 月是 iOS 26.5）。App 支持的最低一版是 iOS 15，苹果的机器少，不每晚试，要试的时候手动触发 `mobile-build`，`ios` 填 `15.5`：Xcode 自己不给 iOS 16 以前的模拟器，这一步用 `xcodes` 从苹果那里取，约十分钟。2026-12-28 在 iOS 15.5（iPhone 8）上把自检、整条注册流程、手机功能、通知和手机上留下什么都走了一遍，全过。动到 `app/ios/` 里新的系统接口，或者换 Flutter、Xcode 的版本以后，再试一次。
 
@@ -160,6 +161,10 @@ iOS 的模拟器平时是 Xcode 自带的那一版（2026 年 12 月是 iOS 26.5
 - 系统管相机的那一部分崩溃以后，有一两秒一个相机也列不出来。以前这时打开扫码的页面会说这台手机没有能用的相机，现在三秒里再看几次，还是没有才这样说。
 - 有些厂家的手机上，系统的作业服务会抛出错误，见 ADR 0027；安全硬件忙，或者偶尔出错时，过一会儿再试，见 ADR 0018。
 - 录音时手机的声音服务正好崩溃，就当作录音结束。
+
+旧系统上没有的函数，多半只在出了错的时候才用到，模拟器上的测试走不到。安卓自带的检查工具（lint）看得出来：`app/android/lint.sh`，`mobile-build` 编安装包之前跑一遍，商店版和官网版都查，查出来的都算错。2026-12-30 第一次跑就有一处：把文件另存到存储卡、最后写盘失败时，安卓 10 和更旧的手机上 App 会闪退，不会说没有存好。
+
+App 漏关的文件、漏掉的页面和服务，也由安卓自己报告：调试版打开它的 StrictMode（`StrictStandIn.kt`），`android_system.sh` 把手机功能都用过一遍以后，先故意漏一处，确认安卓会说，再看有没有别的（`left_open.py`）。2026-12-30 第一次看，安卓 16 和 10 上都没有。
 
 “关于”里的开源许可页列出了核心库里的第三方代码（R15-02）：三百多个 Rust 组件，SQLCipher、OpenSSL 和 AWS-LC，Rust 的标准库，和安卓那一半用到的库。原来只有 Flutter 和 Dart 的包。
 
@@ -185,7 +190,7 @@ iOS 的模拟器平时是 Xcode 自带的那一版（2026 年 12 月是 iOS 26.5
 ## 下一步
 
 - 图标上的数字在各家的真机上看：华为、荣耀、vivo、小米、三星、OPPO。由测试者用测量 App 看，见验证报告 12。
-- 用固定的测试签名编测量 App 的安装包，发到测试者手里：在国内的安卓手机上量提醒的三条路，数据写进验证报告 12；量直连，数据给 WP5 写进验证报告 02。
+- 把测量 App 发到测试者手里（流水线 `measuring-app.yml` 试过了，步骤见[发布 App](../../app/release/README.md#给测试者的测量-app)，等测试的签名密钥和测试服务器）：在国内的安卓手机上量提醒的三条路，数据写进验证报告 12；量直连，数据给 WP5 写进验证报告 02。
 - 相机和录音在真机上试：iPhone 的模拟器没有相机，模拟器的麦克风里只有静音。
 - iOS 的测试版和发布进流水线，等苹果开发者账号；`contracts/constants.yaml` 里也还差苹果的 Team ID。
 - 提交商店要的几样（报告 15）：`Info.plist` 里的 `ITSAppUsesNonExemptEncryption`，等项目方定要不要在法国上架；安卓前台服务的视频，等测试服务器。
@@ -229,7 +234,7 @@ App 的页面要用的手机功能，接口是 `app/lib/shell/system_services.da
 | 图标上的未读数和 App 里的一致 | 数得对，两个平台的模拟器上核对过（ADR 0037）；测量 App 请测试者看一眼桌面，答案写进交出来的结果（`icon_shows`） | 华为、荣耀、vivo、小米、三星的手机上交出来的结果 |
 | 没有谷歌服务的安卓用 UnifiedPush，或者 App 自己保持连接，说明局限 | 在模拟器上试过，页面上写明了 | 测试服务器上的转发网关；国内的手机 |
 | 安卓和 iOS 的云备份都不包含 App 的数据 | 安卓：`tests/e2e/wp9/android_backup.sh`，云备份和换机都试 | 真的 iPhone |
-| 两种链接在 App 已安装时直接打开对应的页面 | `usir://` 在两个平台上，官网的链接在安卓上试过 | 正式的域名和苹果账号 |
+| 两种链接在 App 已安装时直接打开对应的页面 | `usir://` 在两个平台上，官网的链接在安卓上和 iPhone 的模拟器上（本机的网站）试过 | 正式的域名和苹果账号 |
 | Apple 和 Google 登录用手机的组件，没有时走网页，登录后回到 App | 网页的走得完；组件接好了（ADR 0034） | 两家的客户端编号 |
 | 测量 App 发到测试者手里，数据可以导出 | 五样都做好了，每晚编出安卓的安装包 | 测试服务器和测试者；iPhone 的要账号 |
 | CI 产出签好名的安装包；第三方照文档编得出 App | 文档由 `tests/e2e/wp9/building.sh` 每月照做一遍；安卓的发布流水线用临时的密钥试过（ADR 0035） | 正式的签名密钥；iOS 的要账号 |
@@ -238,7 +243,6 @@ App 的页面要用的手机功能，接口是 `app/lib/shell/system_services.da
 ## 没有解决的问题
 
 - 要在真机上才能核对的，等有了测试用的手机一起走查：Android 上那把密钥确实在安全硬件里（看测量 App 的结果）；各厂商手机的换机工具不带走 App 的数据；用电脑备份一次 iPhone，备份里没有 App 的数据；iPhone 卸载再装，原来的密钥不在了；Android 7 的手机连得上用 Let's Encrypt 证书的服务器。
-- Android 的编译工具 AGP 10 [去掉了 `applicationVariants`](https://developer.android.com/build/releases/gradle-plugin-roadmap)，什么时候出来还没有定。cargokit 的 Gradle 插件用着它，升级之前要改用 `androidComponents`，再去掉 `app/android/gradle.properties` 里 `android.newDsl` 和 `android.builtInKotlin` 两行。
 
 ## 正在等什么
 
@@ -251,6 +255,6 @@ App 的页面要用的手机功能，接口是 `app/lib/shell/system_services.da
 - 苹果开发者账号的 Team ID 和签名用的证书、描述文件（iOS 的测试版和发布）。账号里还要登记 App 组 `group.org.usir.app`，发布之后不能再改名；App 的编号要打开推送（Push Notifications）和“通过 Apple 登录”（Sign in with Apple）；
 - 谷歌的网页客户端编号（`contracts/constants.yaml` 的 `google_web_client_id`），和同一个项目里登记的安卓客户端：写上包名和安装包签名证书的 SHA-1。App 里只写前一个，没有登记后一个，谷歌的登录窗口打不开；
 - Android 安装包的签名密钥，和上传到 Google Play 的密钥（[发布 App](../../app/release/README.md)的“第一次”）。给版本清单签名的发布密钥不放进 GitHub，只在项目方自己的电脑上；
-- 测试版安装包的签名密钥，和正式的分开（把测量 App 发给测试者之前）。没有它，每次编出来的签名都不一样，测试者装新的一版要先卸载旧的。
+- 测量 App 的签名密钥，和正式的分开，放进环境 `app-testing`（把测量 App 发给测试者之前，约十分钟，[怎样做](../../app/release/README.md#给测试者的测量-app)）。没有它，每次编出来的签名都不一样，测试者装新的一版要先卸载旧的。
 
 推送网关用的服务器密钥（苹果的推送密钥，和网关自己的 VAPID 密钥）只留在官方服务器上，见 [wp1.md](wp1.md)。

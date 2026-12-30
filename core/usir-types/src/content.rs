@@ -87,6 +87,12 @@ pub fn role_of(content: &Value) -> Option<FileRole> {
     }
 }
 
+/// Whether a message says where on a server its own file is, encrypted. It
+/// need not be there, nor any place at all.
+pub fn has_place(content: &Value) -> bool {
+    content["file"]["url"].is_string()
+}
+
 /// What a message says, but for where on a server its files are. That is all
 /// in which the copies of one message differ: each one there has its own
 /// files, and one that did not come from there says nothing about it.

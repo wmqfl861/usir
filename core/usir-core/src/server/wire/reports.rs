@@ -8,11 +8,13 @@ use serde_json::{Value, json};
 use usir_security::account_id::is_server_name;
 use usir_security::b64;
 use usir_types::server_api::{
-    Evidence, EvidenceResult, NewReport, OperatorKind, ReportOperator, ReportReceipt, ReportTarget, ServerAddress,
+    Evidence, EvidenceResult, NewReport, OperatorKind, OwnReport, OwnReports, ReportDecision, ReportOperator,
+    ReportOutcome, ReportReceipt, ReportTarget, ServerAddress,
 };
-use usir_types::{EventId, Result};
+use usir_types::{CommunityRef, EventId, ReportReason, Result, RoomId, Timestamp, UserId};
 
-use super::Answer;
+use super::communities::{is_room, usable};
+use super::{Answer, Wire};
 
 /// `ReportTarget`.
 pub(crate) fn target(target: &ReportTarget) -> Value {
@@ -67,6 +69,77 @@ pub(crate) struct Receipt {
 struct Checked {
     event_id: Option<String>,
     status: String,
+}
+
+/// What this account reported.
+#[derive(Deserialize)]
+pub(crate) struct Reported {
+    items: Vec<Value>,
+    next_cursor: Option<String>,
+}
+
+/// `OwnReport`.
+#[derive(Deserialize)]
+struct Own {
+    report_id: String,
+    created_ts: i64,
+    target: Target,
+    reason: ReportReason,
+    recipients: Vec<Recipient>,
+    resolution: Option<Resolution>,
+}
+
+/// `ReportTarget`.
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+enum Target {
+    Community { community: CommunityRef },
+    Dm { room_id: RoomId, user_id: UserId },
+}
+
+#[derive(Deserialize)]
+struct Resolution {
+    outcome: String,
+    ts: i64,
+}
+
+impl Wire<OwnReports> for Reported {
+    fn check(self, _: &Answer, server: &ServerAddress) -> Result<OwnReports> {
+        Ok(OwnReports {
+            reports: usable(self.items, |own: Own| own.check(server)),
+            next_cursor: self.next_cursor,
+        })
+    }
+}
+
+impl Own {
+    /// `None` for one that this version cannot show. `server` is the one that
+    /// answered.
+    fn check(self, server: &ServerAddress) -> Option<OwnReport> {
+        let target = match self.target {
+            Target::Community { community } => {
+                let is_one = is_server_name(&community.server_name) && is_room(&community.space_id);
+                is_one.then_some(ReportTarget::Community(community))
+            }
+            Target::Dm { room_id, user_id } => is_room(&room_id).then_some(ReportTarget::Chat { room_id, user_id }),
+        }?;
+        let recipients = self.recipients.into_iter();
+        Some(OwnReport {
+            report_id: Some(self.report_id).filter(|id| is_report_id(id))?,
+            operators: recipients.filter_map(|one| operator(one, server, &target)).collect(),
+            target,
+            reason: self.reason,
+            at: Timestamp::said_by_server(self.created_ts),
+            decision: self.resolution.map(|resolution| ReportDecision {
+                outcome: match resolution.outcome.as_str() {
+                    "action_taken" => ReportOutcome::ActionTaken,
+                    "no_action" => ReportOutcome::NothingWrong,
+                    _ => ReportOutcome::Other,
+                },
+                at: Timestamp::said_by_server(resolution.ts),
+            }),
+        })
+    }
 }
 
 impl Recipients {

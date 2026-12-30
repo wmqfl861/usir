@@ -28,6 +28,7 @@ import 'package:usir_app/features/conversation/message_files.dart';
 import 'package:usir_app/features/conversation/message_row.dart';
 import 'package:usir_app/shell/navigation.dart';
 
+import '../../support/clipboard.dart';
 import '../../support/pictures.dart' show plainPicture, seePicture;
 import 'conversations.dart';
 
@@ -102,6 +103,10 @@ class _BareWindow with MockOpaque implements MessageWindow {
   @override
   Future<void> fillGap({required String gapId}) async {}
 }
+
+/// Says that a message was taken back while the user was about to do something
+/// with it.
+const _wentMeanwhile = '这条消息已经被撤回或者删除了';
 
 /// The list of messages.
 final _list = find.byType(AnchoredList);
@@ -637,15 +642,18 @@ void main() {
       tester,
     ) async {
       final text = '长' * 5000;
-      await pumpPage(
-        tester,
-        conversationPage(_conversation([item(incoming('1', text))])),
-      );
+      final conversation = _conversation([item(incoming('1', text))]);
+      await pumpPage(tester, conversationPage(conversation));
       expect(find.textContaining('长' * 5000), findsNothing);
 
       await _tap(tester, key('message.wholeText'));
       expect(find.text('消息全文'), findsOneWidget);
       expect(find.textContaining('长' * 5000), findsOneWidget);
+
+      conversation.recallByOther('1');
+      await settle(tester);
+      expect(find.textContaining('长' * 100), findsNothing);
+      expect(find.text(_wentMeanwhile), findsOneWidget);
     });
 
     testWidgets('that mention the user are a tap away', (tester) async {
@@ -738,6 +746,20 @@ void main() {
       await tester.pump();
       expect(find.text('最多 10000 个字，现在多了 12 个。'), findsOneWidget);
       expect(tester.widget<IconButton>(key('input.send')).onPressed, isNull);
+    });
+
+    testWidgets('answers a message as it is now', (tester) async {
+      final conversation = _conversation(chatter(3));
+      await pumpPage(tester, conversationPage(conversation));
+      await _choose(tester, '2', Icons.format_quote);
+      // Above the field, and in the list.
+      expect(find.text('message 2'), findsNWidgets(2));
+
+      conversation.recallByOther('2');
+      await settle(tester);
+      expect(find.text('message 2'), findsNothing);
+      expect(find.text('回复 Ada'), findsOneWidget);
+      expect(find.text('[已撤回]'), findsOneWidget);
     });
 
     testWidgets('keeps a draft', (tester) async {
@@ -996,6 +1018,22 @@ void main() {
       expect(find.text('还没有消息'), findsOneWidget);
     });
 
+    testWidgets('leaves alone what goes while the menu is open', (
+      tester,
+    ) async {
+      final copied = watchClipboard(tester);
+      final conversation = _conversation(chatter(3));
+      await pumpPage(tester, conversationPage(conversation));
+      await tester.longPress(bubble('2'));
+      await settle(tester);
+      conversation.recallByOther('2');
+      await settle(tester);
+
+      await _tap(tester, find.byIcon(Icons.copy));
+      expect(copied, isEmpty);
+      expect(find.text(_wentMeanwhile), findsOneWidget);
+    });
+
     testWidgets('deletes for everyone', (tester) async {
       final conversation = _conversation([
         item(
@@ -1120,6 +1158,8 @@ void main() {
       (WaitReason.peerChoiceUnknown, '还不知道对方是不是选了“绝不使用服务器”'),
       (WaitReason.network, '连不上服务器'),
       (WaitReason.peerIdentity, '对方的身份还没有确认'),
+      (WaitReason.largeFile, '超过了服务器能收的大小'),
+      (WaitReason.peerDownload, '还没有下载文件'),
     ]) {
       testWidgets('waits without a question: ${reason.name}', (tester) async {
         await show(tester, SendState.waiting(reason: reason));
@@ -1415,6 +1455,32 @@ void main() {
         ]);
         await pumpPage(tester, conversationPage(conversation));
         expect(find.text(text), findsOneWidget);
+      }
+    });
+
+    testWidgets('say what they wait for that only the peer has', (
+      tester,
+    ) async {
+      final conversation = _conversation([
+        item(file(const AttachmentState.paused())),
+      ]);
+      await pumpPage(tester, conversationPage(conversation));
+      for (final (noSend, text) in [
+        (null, '已暂停，对方打开 App 以后自动继续'),
+        (const NoSendReason.peerBlocked(), '已暂停，取消拉黑以后自动继续'),
+        (
+          const NoSendReason.chatAlert(alert: ChatAlert.identityChanged),
+          '已暂停，确认对方的身份以后自动继续',
+        ),
+        (const NoSendReason.accountReadOnly(), '已暂停，对方打开 App 以后自动继续'),
+      ]) {
+        conversation.current = noSend == null
+            ? MockConversation.openState
+            : closed(noSend);
+        await settle(tester);
+        expect(find.text(text), findsOneWidget, reason: '$noSend');
+        expect(find.textContaining('已暂停'), findsOneWidget);
+        expect(key('message.cancelDownload'), findsOneWidget);
       }
     });
 

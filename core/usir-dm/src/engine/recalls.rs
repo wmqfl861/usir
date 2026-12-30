@@ -179,7 +179,7 @@ impl Core {
     /// to do for the messages that the user took back.
     pub fn end_line(&mut self, id: &ConversationId) -> Option<TakenBack> {
         self.part(id);
-        self.no_more_files(id);
+        self.forget_files(id);
         let mut rest = self.lines.remove(id)?.end();
         let chat = self.chats.get(id)?;
         if chat.state != ChatState::Active || chat.registration.is_none() {

@@ -568,6 +568,8 @@ impl Work<'_> {
                     sent_at: its.sent_at,
                     stamp: its.stamp.or(by_its_key),
                     deleted_by_operator: its.deleted_by_operator,
+                    deleted_by: its.deleted_by,
+                    claimed_by: its.claimed_by,
                     ..Marks::default()
                 }
             }

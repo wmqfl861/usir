@@ -313,6 +313,9 @@ class ConversationLocalizationsEn extends ConversationLocalizations {
   }
 
   @override
+  String get conversationRecallAgain => 'Try to recall it again';
+
+  @override
   String get conversationWaitsForNetwork =>
       'The server cannot be reached. The message goes by itself once it can.';
 
@@ -335,6 +338,14 @@ class ConversationLocalizationsEn extends ConversationLocalizations {
   @override
   String get conversationWaitsForIdentity =>
       'Their identity is not confirmed yet. The message goes by itself once it is.';
+
+  @override
+  String get conversationWaitsForLargeFile =>
+      'They cannot be reached now, and the file is larger than the server takes. The message waits on your phone and goes by itself once they open the app.';
+
+  @override
+  String get conversationWaitsForDownload =>
+      'They have the message, but not its file yet. That goes once they tap Download.';
 
   @override
   String get conversationWaitsFromBackup =>
@@ -434,6 +445,14 @@ class ConversationLocalizationsEn extends ConversationLocalizations {
   @override
   String get conversationPaused =>
       'Paused. It goes on by itself once they open the app';
+
+  @override
+  String get conversationPausedBlocked =>
+      'Paused. It goes on by itself once you unblock them';
+
+  @override
+  String get conversationPausedIdentity =>
+      'Paused. It goes on by itself once their identity is confirmed';
 
   @override
   String get conversationDownloadFailed => 'The download failed';
@@ -643,6 +662,10 @@ class ConversationLocalizationsEn extends ConversationLocalizations {
     });
     return 'Files go through the server$_temp0.';
   }
+
+  @override
+  String get conversationRouteNoFiles =>
+      'Your phones reach each other only through a relay now, and that takes messages but no files.';
 
   @override
   String get conversationRouteWaits =>
@@ -910,6 +933,10 @@ class ConversationLocalizationsEn extends ConversationLocalizations {
 
   @override
   String get conversationMessageGone => 'The message cannot be found';
+
+  @override
+  String get conversationGoneMeanwhile =>
+      'The message has been recalled or deleted';
 
   @override
   String get conversationPhoneNoMessage => 'The message is not on this phone';

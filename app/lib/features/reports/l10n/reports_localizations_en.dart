@@ -279,15 +279,16 @@ class ReportsLocalizationsEn extends ReportsLocalizations {
   String get reportsSubmitted => 'Your report was sent';
 
   @override
-  String get reportsSubmittedText =>
-      'The app will not tell you what the operators decide. To ask, give the number to the operator of your server.';
+  String reportsSubmittedText(String page) {
+    return 'Later you can see on the Me tab, under $page, whether it was dealt with and whether action was taken.';
+  }
 
   @override
   String get reportsNumber => 'Report number';
 
   @override
   String get reportsNumberText =>
-      'The app does not keep this number. If you may need it, copy it now.';
+      'To ask the operator about this report, give them the number.';
 
   @override
   String get reportsWentTo => 'Sent to';
@@ -361,6 +362,97 @@ class ReportsLocalizationsEn extends ReportsLocalizations {
   @override
   String get reportsStillThereText =>
       'To get no more messages from them, block them.';
+
+  @override
+  String get reportsOperators => 'Reports to operators';
+
+  @override
+  String get reportsOperatorsNoneText =>
+      'Reports that you send to the operators of servers are listed here, and whether they have been dealt with.';
+
+  @override
+  String get reportsOperatorsForgets =>
+      'Some time after a report was dealt with, the server forgets who sent it. Then it is no longer listed here.';
+
+  @override
+  String get reportsOperatorsTooOld =>
+      'Your server cannot say what came of your reports';
+
+  @override
+  String get reportsOperatorsTooOldText =>
+      'Its version is too old. To find out, give the report number to its operator.';
+
+  @override
+  String reportsChatWith(String name) {
+    return 'Private chat with $name';
+  }
+
+  @override
+  String get reportsChatUnknown => 'A private chat';
+
+  @override
+  String reportsCommunityNamed(String name) {
+    return 'Community $name';
+  }
+
+  @override
+  String reportsCommunityOn(String server) {
+    return 'Community on $server';
+  }
+
+  @override
+  String get reportsNotHere => 'No longer on this phone';
+
+  @override
+  String get reportsUndecided => 'Not dealt with yet';
+
+  @override
+  String reportsUndecidedText(String server) {
+    return 'The operator of $server has not dealt with this report yet. Once they have, it says so here.';
+  }
+
+  @override
+  String get reportsActed => 'Action was taken';
+
+  @override
+  String reportsActedText(String server, String time) {
+    return 'The operator of $server dealt with this report on $time. What they did concerns somebody else, so it is not told here.';
+  }
+
+  @override
+  String get reportsNothingWrong => 'Nothing wrong was found';
+
+  @override
+  String reportsNothingWrongText(String server, String time) {
+    return 'The operator of $server looked at this report on $time and found nothing against the rules.';
+  }
+
+  @override
+  String get reportsLookedAt => 'Dealt with';
+
+  @override
+  String reportsLookedAtText(String server, String time) {
+    return 'The operator of $server dealt with this report on $time. This version of the app does not know the outcome. Update the app to see it.';
+  }
+
+  @override
+  String get reportsDisagree => 'Not satisfied with this?';
+
+  @override
+  String reportsDisagreeOwn(String server) {
+    return 'Give the report number to the operator of $server and ask them to look again. We do not run that server.';
+  }
+
+  @override
+  String get reportsDisagreeOfficial =>
+      'Write to us with the report number, and we will look again. The address is on our website.';
+
+  @override
+  String get reportsDisagreeHow => 'How to appeal';
+
+  @override
+  String get reportsOthersDecide =>
+      'The above is only what your server decided. The other operators decide for themselves, and you are not told what.';
 
   @override
   String get reportsMine => 'My reports';

@@ -108,15 +108,15 @@ impl Work<'_> {
             };
         };
         record.id = message.id.clone();
-        if message.marks().deleted_by_operator {
-            // What it is made of does not say that.
-            let marks = Marks {
-                deleted_by_operator: true,
-                ..record.marks()
-            };
-            let marked = record.set_marks(&marks);
-            debug_assert!(marked, "an object has room for them");
-        }
+        // What it is made of does not say who has deleted it.
+        let noted = message.marks();
+        let marked = record.set_marks(&Marks {
+            deleted_by_operator: noted.deleted_by_operator,
+            deleted_by: noted.deleted_by,
+            claimed_by: noted.claimed_by,
+            ..record.marks()
+        });
+        debug_assert!(marked, "an object has room for them");
         if waits_for.is_none() {
             self.change(waiting.ends()?);
         }

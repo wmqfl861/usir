@@ -15,6 +15,10 @@
 #   2. version 2, signed with another key: the system does not take it;
 #   3. version 2. The system installs it, and then there is nothing newer.
 #
+# The lists are signed with the placeholder of the release key. Once the constants
+# have another one, both versions are built with the placeholder all the same, and
+# the constants are put back in the end.
+#
 # Needs Flutter, the Android SDK, openssl, python3 and an emulator whose system
 # image allows `adb root` (google_apis, not google_apis_playstore).
 
@@ -36,9 +40,14 @@ unknown_sources=
 if [ "$api" -lt 26 ]; then unknown_sources="$(shell 'settings get secure install_non_market_apps')"; fi
 allow_all() { shell "settings put secure install_non_market_apps $1"; }
 
+constants="$root/core/usir-types/src/constants.rs"
+known_key() { sed -n 's/^pub const ANDROID_RELEASE_KEY: &str = "\(.*\)";$/\1/p' "$constants"; }
+
 work="$(mktemp -d)"
 site=
 cleanup() {
+  # Written anew, not moved back: cargo goes by the time of the last change.
+  [ ! -e "$work/constants.rs" ] || cat "$work/constants.rs" >"$constants"
   lead_here_no_more || true
   trust_no_more || true
   "$adb" -s "$serial" uninstall "$package" >/dev/null 2>&1 || true
@@ -49,6 +58,14 @@ cleanup() {
 trap cleanup EXIT
 
 # --- the packages
+
+key="$(python3 "$here/update_site.py" "$work" --key)"
+# Unchanged, the file does not make cargo build everything again.
+if [ "$(known_key)" != "$key" ]; then
+  cp "$constants" "$work/constants.rs"
+  sed -i "s/^\(pub const ANDROID_RELEASE_KEY: &str = \"\).*\";\$/\1$key\";/" "$constants"
+  [ "$(known_key)" = "$key" ] || fail "no ANDROID_RELEASE_KEY in $constants"
+fi
 
 for version in 1 2; do
   (cd "$root/app" && flutter build apk --debug --target-platform "$platform" -t integration_test/update_app.dart \

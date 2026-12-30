@@ -336,7 +336,7 @@ class MessageVoice extends StatelessWidget {
         goneText(context, content, host.source),
         false,
       ),
-      AttachmentState_Paused() => (texts.conversationPaused, false),
+      AttachmentState_Paused() => (host.whyPaused(context), false),
       AttachmentState_Failed(:final error) when !comes => (
         downloadFailedText(context, error),
         true,
@@ -501,7 +501,7 @@ class MessageFile extends StatelessWidget {
         leaving ? null : _cancel(texts),
       ),
       AttachmentState_Paused() => (
-        Text(texts.conversationPaused, style: small),
+        Text(host.whyPaused(context), style: small),
         leaving ? null : _cancel(texts),
       ),
       AttachmentState_Local() => (sizeText, null),

@@ -255,13 +255,15 @@ class ReportsLocalizationsZh extends ReportsLocalizations {
   String get reportsSubmitted => '举报已经提交';
 
   @override
-  String get reportsSubmittedText => '运营者怎样处理，App 不会告诉你。想问结果，就把编号告诉你的服务器的运营者。';
+  String reportsSubmittedText(String page) {
+    return '处理了没有、有没有采取措施，以后在“我的”的“$page”里看。';
+  }
 
   @override
   String get reportsNumber => '举报编号';
 
   @override
-  String get reportsNumberText => 'App 不保存这个编号。以后可能要用的话，现在就复制下来。';
+  String get reportsNumberText => '要问运营者的话，告诉他们这个编号。';
 
   @override
   String get reportsWentTo => '已经交给';
@@ -307,6 +309,91 @@ class ReportsLocalizationsZh extends ReportsLocalizations {
 
   @override
   String get reportsStillThereText => '不想再收到对方的消息，就拉黑对方。';
+
+  @override
+  String get reportsOperators => '交给运营者的举报';
+
+  @override
+  String get reportsOperatorsNoneText => '你向运营者举报以后，会列在这里，处理了没有也写在这里。';
+
+  @override
+  String get reportsOperatorsForgets => '处理完再过一段时间，服务器就不再记得是谁举报的，这里也不再列出来。';
+
+  @override
+  String get reportsOperatorsTooOld => '你的服务器还说不出处理的结果';
+
+  @override
+  String get reportsOperatorsTooOldText => '它的版本太旧。想知道结果，就把举报编号告诉它的运营者。';
+
+  @override
+  String reportsChatWith(String name) {
+    return '和“$name”的私聊';
+  }
+
+  @override
+  String get reportsChatUnknown => '一段私聊';
+
+  @override
+  String reportsCommunityNamed(String name) {
+    return '社群“$name”';
+  }
+
+  @override
+  String reportsCommunityOn(String server) {
+    return '$server 上的社群';
+  }
+
+  @override
+  String get reportsNotHere => '这台手机上已经没有了';
+
+  @override
+  String get reportsUndecided => '还没有处理';
+
+  @override
+  String reportsUndecidedText(String server) {
+    return '$server 的运营者还没有处理这份举报。处理了以后，这里会写明。';
+  }
+
+  @override
+  String get reportsActed => '采取了措施';
+
+  @override
+  String reportsActedText(String server, String time) {
+    return '$server 的运营者在 $time 处理了这份举报。具体做了什么涉及别人，所以这里不写。';
+  }
+
+  @override
+  String get reportsNothingWrong => '没有发现问题';
+
+  @override
+  String reportsNothingWrongText(String server, String time) {
+    return '$server 的运营者在 $time 看过这份举报，没有发现违反规则的地方。';
+  }
+
+  @override
+  String get reportsLookedAt => '处理过了';
+
+  @override
+  String reportsLookedAtText(String server, String time) {
+    return '$server 的运营者在 $time 处理了这份举报。这个版本的 App 认不出结果，更新以后再看。';
+  }
+
+  @override
+  String get reportsDisagree => '不满意这个结果？';
+
+  @override
+  String reportsDisagreeOwn(String server) {
+    return '把举报编号告诉 $server 的运营者，请他们再看一次。那台服务器不是我们运营的。';
+  }
+
+  @override
+  String get reportsDisagreeOfficial => '写信告诉我们，附上举报编号，我们再看一次。地址在官网上。';
+
+  @override
+  String get reportsDisagreeHow => '看申诉的办法';
+
+  @override
+  String get reportsOthersDecide => '上面写的只是你的服务器怎样处理。别的运营者各自处理，结果不会告诉你。';
 
   @override
   String get reportsMine => '我的举报';

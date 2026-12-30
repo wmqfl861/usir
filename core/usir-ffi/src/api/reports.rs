@@ -40,6 +40,17 @@
 //! private chat that no server has it hands over the text, and of a picture
 //! or a file in it the name.
 //!
+//! # What comes of it
+//!
+//! The account's server says what its operator decided about each report that
+//! the user handed in ([`ReportsApi::handed_in`]): that something was done
+//! about it, or that nothing wrong was found, and when. What was done to whom
+//! it never says, and what the other operators decided nobody there knows.
+//! Some time after the decision, 90 days unless the operator changed it, the
+//! server forgets who reported, and with that the report is not among them
+//! any more. The phone keeps none of this, and nothing says on its own that
+//! there is a decision: the app asks when the user opens the page.
+//!
 //! # Errors
 //!
 //! Besides those of every module (`USIR_CLIENT_*`; `USIR_CLIENT_NOT_FOUND`
@@ -387,6 +398,75 @@ pub enum EvidenceResult {
     Unverified,
 }
 
+/// A page of the reports that the user handed in to the operators.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HandedInPage {
+    /// The reports, the newest first.
+    pub items: Vec<HandedInReport>,
+    /// Set while there is more: the `cursor` of the next page.
+    pub next_cursor: Option<String>,
+}
+
+/// A report that the user handed in to the operators, as the account's
+/// server has it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HandedInReport {
+    /// As in [`OperatorReceipt::report_id`].
+    pub report_id: String,
+    /// What it is about.
+    pub subject: HandedInSubject,
+    /// Why.
+    pub reason: ReportReason,
+    /// When the server took it, milliseconds since the Unix epoch.
+    pub at_ms: i64,
+    /// As in [`OperatorReceipt::recipients`].
+    pub recipients: Vec<OperatorRecipient>,
+    /// What the operator of the account's server decided. `None` as long as
+    /// they have not, and again when they take it up once more.
+    pub decision: Option<OperatorDecision>,
+}
+
+/// What a report to the operators was about.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum HandedInSubject {
+    /// A community.
+    Community {
+        /// The community. This phone may know nothing of it: the user never
+        /// was in it, or has deleted it from the phone.
+        community_id: String,
+        /// The name of the server that it is on, to show.
+        server_name: String,
+    },
+    /// What somebody did in a private chat or by the request for one.
+    Chat {
+        /// The chat; `None` when this phone does not have it any more. The
+        /// app then says no more than that it was a private chat: it must
+        /// not show the account of somebody whom the user only knew from the
+        /// member list of a community (`ChatSummary::peer_user_id`).
+        chat_id: Option<String>,
+    },
+}
+
+/// What the operator of the account's server decided about a report.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OperatorDecision {
+    /// What.
+    pub outcome: OperatorOutcome,
+    /// When, milliseconds since the Unix epoch.
+    pub at_ms: i64,
+}
+
+/// What came of a report to the operators.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OperatorOutcome {
+    /// They did something about it.
+    ActionTaken,
+    /// They found nothing wrong.
+    NothingWrong,
+    /// They have looked at it. This version does not know the rest.
+    Other,
+}
+
 /// See the module documentation.
 #[frb(opaque)]
 pub struct ReportsApi {
@@ -425,5 +505,15 @@ impl ReportsApi {
     /// `USIR_CHAT_IDENTITY_UNCONFIRMED` like [`Self::recipients`].
     pub async fn submit(&self, report: OperatorReport) -> Result<OperatorReceipt, UsirError> {
         reports::submit(&self.core, report).await
+    }
+
+    /// The reports that the user handed in, a page at a time, and what came
+    /// of them. Keep asking with `next_cursor` while it is set. An account
+    /// that the operator suspended may ask as well.
+    ///
+    /// `None` when the account's server is too old to tell. Its operator can
+    /// be asked, with the number of the report.
+    pub async fn handed_in(&self, cursor: Option<String>) -> Result<Option<HandedInPage>, UsirError> {
+        reports::handed_in(&self.core, cursor).await
     }
 }

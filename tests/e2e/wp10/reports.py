@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Reports through hs1, checked against hs1's own copy of the events (AC6, R10-04, R10-05).
+"""Reports through hs1, checked against hs1's own copy of the events, and what whoever
+reported learns of them (AC6, R10-04, R10-05, R10-17).
 
     tools/dev/env.sh up
     python3 tests/e2e/wp10/reports.py
@@ -24,8 +25,9 @@ harasses alice in a private chat; alice reports her with a message of the chat a
 direct messages, which stay unverified. dave of hs1 sends alice a picture in a private
 chat and deletes it once she has reported it: no user gets it any more, but hs1 kept it
 with the report, so that its operator does, until they delete it. hs1's operator sees the
-reports, the content only through decrypt, and resolves one; hs1's database and log hold
-neither the message keys nor the content, the pictures' keys included.
+reports, the content only through decrypt, and resolves one; alice then learns that
+something was done about it, and dave nothing. hs1's database and log hold neither the
+message keys nor the content, the pictures' keys included.
 """
 
 import atexit
@@ -110,6 +112,12 @@ def encrypted_file(uri, stored):
 
 def report(body, token):
     return req(HS1, "POST", "/_usir/client/v1/reports", body, token)
+
+
+def own_reports(token):
+    """What the account behind the token learns of its reports: their resolutions, by ID."""
+    st, res = req(HS1, "GET", "/_usir/client/v1/reports", token=token)
+    return {r["report_id"]: r.get("resolution") for r in res["items"]} if st == 200 else st
 
 
 tag = str(time.time_ns())
@@ -449,8 +457,21 @@ check(
     report_id in open_ids and dm_report in resolved_ids and dm_report not in open_ids,
     (len(open_ids), len(resolved_ids)),
 )
+learnt = own_reports(alice)
+check(
+    "alice learns that something was done about the chat, and nothing yet about the rest",
+    isinstance(learnt, dict)
+    and {report_id, dm_report, photo_report} <= learnt.keys()
+    and learnt[dm_report] is not None
+    and learnt[dm_report].keys() == {"outcome", "ts"}
+    and learnt[dm_report]["outcome"] == "action_taken"
+    and learnt[report_id] is None,
+    learnt,
+)
+check("dave, who reported nothing, learns of none", own_reports(dave) == {}, own_reports(dave))
 st, res = admin("DELETE", f"/reports/{dm_report}/resolution")
 check("reopening", st == 200 and res.get("report", {}).get("state") == "open", got(st, res))
+check("alice then waits again", own_reports(alice)[dm_report] is None, "still resolved")
 st, res = req(HS1, "GET", ADMIN + f"/reports/{report_id}")
 check(
     "no admin session, no report",

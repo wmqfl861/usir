@@ -630,7 +630,7 @@ function ReportDetails({
               </label>
             ))}
           </fieldset>
-          <p class="hint">{R.resolveHint}</p>
+          <p class="hint">{report.reporter === undefined ? R.resolveHintUntold : R.resolveHint}</p>
         </NoteForm>
       ) : (
         <p class="actions">

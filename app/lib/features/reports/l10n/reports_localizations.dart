@@ -543,11 +543,11 @@ abstract class ReportsLocalizations {
   /// **'举报已经提交'**
   String get reportsSubmitted;
 
-  /// Below reportsSubmitted.
+  /// Below reportsSubmitted. “我的” is the name of a tab, and the page a row on it: reportsOperators.
   ///
   /// In zh, this message translates to:
-  /// **'运营者怎样处理，App 不会告诉你。想问结果，就把编号告诉你的服务器的运营者。'**
-  String get reportsSubmittedText;
+  /// **'处理了没有、有没有采取措施，以后在“我的”的“{page}”里看。'**
+  String reportsSubmittedText(String page);
 
   /// Name of the row with the number of a report to the operators. A tap copies it.
   ///
@@ -558,7 +558,7 @@ abstract class ReportsLocalizations {
   /// Below reportsNumber.
   ///
   /// In zh, this message translates to:
-  /// **'App 不保存这个编号。以后可能要用的话，现在就复制下来。'**
+  /// **'要问运营者的话，告诉他们这个编号。'**
   String get reportsNumberText;
 
   /// Title above those who got a report to the operators.
@@ -632,6 +632,144 @@ abstract class ReportsLocalizations {
   /// In zh, this message translates to:
   /// **'不想再收到对方的消息，就拉黑对方。'**
   String get reportsStillThereText;
+
+  /// Row on the Me tab and title of the page that it opens: the reports that the user sent to the operators of servers, and what came of them.
+  ///
+  /// In zh, this message translates to:
+  /// **'交给运营者的举报'**
+  String get reportsOperators;
+
+  /// Below reportsMineNone on the page of reportsOperators.
+  ///
+  /// In zh, this message translates to:
+  /// **'你向运营者举报以后，会列在这里，处理了没有也写在这里。'**
+  String get reportsOperatorsNoneText;
+
+  /// Below the reports on the page of reportsOperators.
+  ///
+  /// In zh, this message translates to:
+  /// **'处理完再过一段时间，服务器就不再记得是谁举报的，这里也不再列出来。'**
+  String get reportsOperatorsForgets;
+
+  /// On the page of reportsOperators when the user's server has an old version.
+  ///
+  /// In zh, this message translates to:
+  /// **'你的服务器还说不出处理的结果'**
+  String get reportsOperatorsTooOld;
+
+  /// Below reportsOperatorsTooOld.
+  ///
+  /// In zh, this message translates to:
+  /// **'它的版本太旧。想知道结果，就把举报编号告诉它的运营者。'**
+  String get reportsOperatorsTooOldText;
+
+  /// What a report to the operators is about, in a list of them.
+  ///
+  /// In zh, this message translates to:
+  /// **'和“{name}”的私聊'**
+  String reportsChatWith(String name);
+
+  /// What a report to the operators is about when the phone does not have the chat any more.
+  ///
+  /// In zh, this message translates to:
+  /// **'一段私聊'**
+  String get reportsChatUnknown;
+
+  /// What a report to the operators is about, in a list of them.
+  ///
+  /// In zh, this message translates to:
+  /// **'社群“{name}”'**
+  String reportsCommunityNamed(String name);
+
+  /// What a report to the operators is about when the phone does not know the community.
+  ///
+  /// In zh, this message translates to:
+  /// **'{server} 上的社群'**
+  String reportsCommunityOn(String server);
+
+  /// Below reportsChatUnknown.
+  ///
+  /// In zh, this message translates to:
+  /// **'这台手机上已经没有了'**
+  String get reportsNotHere;
+
+  /// What came of a report to the operators: nothing so far.
+  ///
+  /// In zh, this message translates to:
+  /// **'还没有处理'**
+  String get reportsUndecided;
+
+  /// Explains reportsUndecided.
+  ///
+  /// In zh, this message translates to:
+  /// **'{server} 的运营者还没有处理这份举报。处理了以后，这里会写明。'**
+  String reportsUndecidedText(String server);
+
+  /// What came of a report to the operators.
+  ///
+  /// In zh, this message translates to:
+  /// **'采取了措施'**
+  String get reportsActed;
+
+  /// Explains reportsActed.
+  ///
+  /// In zh, this message translates to:
+  /// **'{server} 的运营者在 {time} 处理了这份举报。具体做了什么涉及别人，所以这里不写。'**
+  String reportsActedText(String server, String time);
+
+  /// What came of a report to the operators.
+  ///
+  /// In zh, this message translates to:
+  /// **'没有发现问题'**
+  String get reportsNothingWrong;
+
+  /// Explains reportsNothingWrong.
+  ///
+  /// In zh, this message translates to:
+  /// **'{server} 的运营者在 {time} 看过这份举报，没有发现违反规则的地方。'**
+  String reportsNothingWrongText(String server, String time);
+
+  /// What came of a report to the operators, when this version of the app does not know the outcome that the server says.
+  ///
+  /// In zh, this message translates to:
+  /// **'处理过了'**
+  String get reportsLookedAt;
+
+  /// Explains reportsLookedAt.
+  ///
+  /// In zh, this message translates to:
+  /// **'{server} 的运营者在 {time} 处理了这份举报。这个版本的 App 认不出结果，更新以后再看。'**
+  String reportsLookedAtText(String server, String time);
+
+  /// Title of the notice about what the user can do about the outcome of a report to the operators.
+  ///
+  /// In zh, this message translates to:
+  /// **'不满意这个结果？'**
+  String get reportsDisagree;
+
+  /// Below reportsDisagree, for accounts on any other server than the official one.
+  ///
+  /// In zh, this message translates to:
+  /// **'把举报编号告诉 {server} 的运营者，请他们再看一次。那台服务器不是我们运营的。'**
+  String reportsDisagreeOwn(String server);
+
+  /// Below reportsDisagree, for accounts on the official server. The button reportsDisagreeHow follows.
+  ///
+  /// In zh, this message translates to:
+  /// **'写信告诉我们，附上举报编号，我们再看一次。地址在官网上。'**
+  String get reportsDisagreeOfficial;
+
+  /// Button below reportsDisagreeOfficial that opens the page of the website.
+  ///
+  /// In zh, this message translates to:
+  /// **'看申诉的办法'**
+  String get reportsDisagreeHow;
+
+  /// Below those who got a report to the operators, on the page about what came of it.
+  ///
+  /// In zh, this message translates to:
+  /// **'上面写的只是你的服务器怎样处理。别的运营者各自处理，结果不会告诉你。'**
+  String get reportsOthersDecide;
 
   /// Row on the page about a community, and title of the page that it opens: the reports that the user sent to the owner and admins.
   ///

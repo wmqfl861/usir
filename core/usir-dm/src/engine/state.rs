@@ -23,14 +23,17 @@ use usir_types::{
 };
 
 use super::channels::{Connection, Happened};
-use super::files::{FileState, Turn, Want};
+use super::fetching::Look;
+use super::files::{FileState, Key, Turn, Want};
 use super::found::{FoundRoom, RecordKey, ThisDevice};
 use super::incoming::{Declined, Invite, Waiting};
 use super::jobs::{Done, Finding, Outcome, Remote, may_have_arrived};
 use super::messages::{Later, Phones, Settings, Stranger};
+use super::moving::Moving;
 use super::peers::Known;
 use super::progress::{Follower, MessageProgress};
 use super::rooms::Leaving;
+use super::route::Asks;
 use super::taking::News;
 use super::tasks::{Failed, Run, Task, Tasks};
 use super::{Block, Deps, Job, Registered, Reply};
@@ -238,8 +241,19 @@ pub(super) struct Core {
     pub followers: Vec<Follower<Vec<MessageProgress>>>,
     /// And who the files that are to come.
     pub file_followers: Vec<Follower<BTreeMap<MessageId, FileState>>>,
-    /// The messages of the peers of which something is not here.
-    pub wants: BTreeMap<(ConversationId, MessageId), Want>,
+    /// The messages of which something is not here that is to come.
+    pub wants: BTreeMap<Key, Want>,
+    /// The messages whose files are coming from the server, and which attempt
+    /// each is.
+    pub fetches: BTreeMap<Key, u64>,
+    /// How many attempts to have a file come from there there were.
+    pub fetched: u64,
+    /// Who waits for the image that a list shows for a message.
+    pub looks: Vec<Look>,
+    /// Who asks how a file would go to the peer of a chat.
+    pub asks: Vec<Asks>,
+    /// How much of the files has gone over the channels.
+    pub moving: Moving,
     /// Where what gets the files says what became of them.
     pub news: mpsc::UnboundedSender<News>,
     /// Which channel writes the files of a chat.
@@ -270,7 +284,7 @@ pub(super) struct Core {
 }
 
 impl Core {
-    pub fn new(deps: Deps, session: Session, news: mpsc::UnboundedSender<News>) -> Self {
+    pub fn new(deps: Deps, session: Session, news: mpsc::UnboundedSender<News>, moving: Moving) -> Self {
         Self {
             connections: BTreeMap::new(),
             attempts: 0,
@@ -310,6 +324,11 @@ impl Core {
             followers: Vec::new(),
             file_followers: Vec::new(),
             wants: BTreeMap::new(),
+            fetches: BTreeMap::new(),
+            fetched: 0,
+            looks: Vec::new(),
+            asks: Vec::new(),
+            moving,
             news,
             turns: BTreeMap::new(),
             found: BTreeMap::new(),
@@ -449,6 +468,7 @@ impl Core {
                     let key = (id.clone(), message.clone());
                     let name = format!("{id}/{message}");
                     mutations.push(record(&name, self.wants.get(&key).filter(|want| want.is_open())));
+                    mutations.extend(self.note_coming(&key).await?);
                 }
                 Kept::Shown(id, message, event) => mutations.extend(self.note_shown(id, message, event).await?),
                 Kept::Given(id, message) => mutations.extend(self.note_given(id, message).await?),
@@ -506,6 +526,8 @@ impl Core {
             Err(error) => self.stop_accepting(error),
         }
         self.show_progress();
+        self.show_looks();
+        self.show_routes();
         for answer in std::mem::take(&mut self.answers) {
             // Nobody waits any more when the caller gave up.
             match answer {
@@ -809,7 +831,7 @@ impl Core {
         let check = match &done {
             Done::Opened(_, outcome) => &outcome.check,
             Done::Task(_, outcome) | Done::Chosen(_, _, outcome, _) => &outcome.check,
-            Done::Nudged(..) => &None,
+            Done::Nudged(..) | Done::Downloaded(..) => &None,
         };
         if let Some(check) = check {
             self.checked(&check.user_id).await;
@@ -817,6 +839,7 @@ impl Core {
         match done {
             Done::Opened(start, outcome) => self.opened(start, outcome).await,
             Done::Nudged(nudge, result) => self.nudged(nudge, result),
+            Done::Downloaded(which, number, result) => self.on_downloaded(which, number, result).await,
             Done::Chosen(id, peer, outcome, reply) => self.chosen(id, peer, outcome, reply).await,
             Done::Task(run, Outcome { check, result }) => match result {
                 Ok(Finding::Page(page)) => self.on_page(&run, page).await,

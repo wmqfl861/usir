@@ -33,8 +33,8 @@ use usir_types::archive::{
 };
 use usir_types::crypto::{
     CrossSigningReset, KeyRotationChain, KeyRotationPrepared, OldKeyBackups, OwnCrossSigning, PeerCrossSigning,
-    PrivateKeys, ReauthCredential, RecoveryKey, RecoveryKeyCheck, RecoveryOutcome, RecoverySecret, RecoveryState,
-    RoomKeysImported,
+    PrivateKeys, ReauthCredential, RecoveryKey, RecoveryKeyCheck, RecoveryNote, RecoveryOutcome, RecoverySecret,
+    RecoveryState, RoomKeysImported,
 };
 use usir_types::error::codes as client_codes;
 use usir_types::identity::IdentityPublicKey;
@@ -85,6 +85,8 @@ struct Inner {
     slow: Option<&'static str>,
     /// The master keys that the next look at an account still shows.
     outdated: HashMap<UserId, MasterKey>,
+    /// The identity that a device goes on with until it asks its server.
+    unheard: Option<MasterKey>,
     /// Every device that a to-device message went to.
     messaged: Vec<DeviceTarget>,
     /// The answer to the next to-device message, which does not arrive.
@@ -213,6 +215,13 @@ impl Network {
         self.lock().outdated.insert(user.clone(), master_key);
     }
 
+    /// The account has another identity by now. Its device goes on with
+    /// `master_key`, which it held, until it asks for that, as the real client
+    /// does. The one of the fake server knows at once.
+    pub(super) fn has_not_heard(&self, master_key: MasterKey) {
+        self.lock().unheard = Some(master_key);
+    }
+
     /// The devices that to-device messages went to since the last call.
     pub(super) fn messaged(&self) -> Vec<DeviceTarget> {
         std::mem::take(&mut self.lock().messaged)
@@ -255,6 +264,14 @@ impl Network {
     /// not.
     pub(super) fn fail_to_write_after(&self, written: usize, is_done: bool) {
         self.lock().write_fails = Some((written, is_done));
+    }
+
+    /// Nothing is to break or fail any more. Answers whether anything did
+    /// since that was asked for.
+    pub(super) fn mend(&self) -> bool {
+        let mut inner = self.lock();
+        let left = [inner.breaks.take().is_some(), inner.write_fails.take().is_some()];
+        left == [false; 2]
     }
 
     /// Whether writing something down still is to fail.
@@ -485,7 +502,7 @@ fn canonical(object: &Object) -> Vec<u8> {
 }
 
 /// Lets whatever else runs at the same time go first.
-async fn turn() {
+pub(super) async fn turn() {
     let mut waited = false;
     std::future::poll_fn(|context| {
         if waited {
@@ -599,6 +616,7 @@ impl CryptoGateway for Keys {
         let shown = async {
             self.network.arrives("own_cross_signing").await;
             self.looks.fetch_add(1, Ordering::Relaxed);
+            self.network.lock().unheard = None;
             let own = self.device.own_cross_signing().await?;
             Ok(OwnCrossSigning {
                 master_key: own.master_key.map(|name| self.network.master_key(&name)),
@@ -610,6 +628,9 @@ impl CryptoGateway for Keys {
 
     async fn held_master_key(&self) -> Result<Option<MasterKey>> {
         self.network.arrives("held_master_key").await;
+        if let Some(held) = self.network.lock().unheard.clone() {
+            return Ok(Some(held));
+        }
         let held = self.device.held_master_key().await?;
         Ok(held.map(|name| self.network.master_key(&name)))
     }
@@ -649,6 +670,16 @@ impl CryptoGateway for Keys {
     async fn default_recovery_key_id(&self) -> Result<Option<String>> {
         let key_id = self.device.default_recovery_key_id();
         self.network.request("default_recovery_key_id", key_id).await
+    }
+
+    async fn recovery_note(&self) -> Result<Option<RecoveryNote>> {
+        let note = self.device.recovery_note();
+        self.network.request("recovery_note", note).await
+    }
+
+    async fn set_recovery_note(&self, note: &RecoveryNote) -> Result<()> {
+        let set = self.device.set_recovery_note(note);
+        self.network.request("set_recovery_note", set).await
     }
 
     async fn opens_recovery_key(&self, secret: &RecoverySecret) -> Result<bool> {

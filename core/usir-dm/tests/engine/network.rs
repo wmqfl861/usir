@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 use usir_dm::delivery::MSG;
 use usir_testkit::archive::MemoryArchive;
 use usir_testkit::identity::FakeIdentity;
-use usir_testkit::matrix::FakeMatrixClient;
+use usir_testkit::matrix::{FakeMatrix, FakeMatrixClient};
 use usir_testkit::server_api::FakeServerApi;
 use usir_types::archive::{
     ArchiveChange, ArchiveRow, ConversationRecord, FileReader, FileRecord, FileWriter, Imported, MessageRecord,
@@ -27,6 +27,7 @@ use usir_types::crypto::RecoverySecret;
 use usir_types::identity::{
     IdentityCheck, IdentityEvent, MnemonicLanguage, NewKeyIdentity, OwnDeclaration, OwnKeyIdentity, ROTATION_NOTICE,
     ReauthPurpose, RecordOutcome, RecordedIdentity, RotationNotice, ScannedIdentity, ShownIdentity, Unsealed,
+    codes as identity_codes,
 };
 use usir_types::matrix::{
     CreateRoom, DeviceInfo, DeviceTarget, EventEncryption, GapPage, KeyRule, Member, RoomEvent, Session, StateEvent,
@@ -219,6 +220,7 @@ type KeyListener = mpsc::UnboundedSender<Vec<(RoomId, RoomKeyId)>>;
 /// The gateways of one phone.
 pub struct Network {
     matrix: Arc<FakeMatrixClient>,
+    server: FakeMatrix,
     identity: Arc<FakeIdentity>,
     /// What stands beside the homeserver.
     modules: Arc<FakeServerApi>,
@@ -258,11 +260,15 @@ pub struct Network {
     to_devices: Mutex<Vec<(String, Value)>>,
     /// The messages that it gave to the server, with their rooms.
     posts: Mutex<Vec<(RoomId, MessageId)>>,
+    /// Those of them whose files were not there yet.
+    early: Mutex<Vec<MessageId>>,
     nudges: Mutex<Vec<RoomId>>,
     /// The copies that the server took of them, whatever it answered.
     copies: Arc<Mutex<Vec<(RoomId, MessageId, EventId)>>>,
     /// How often the engine had something sealed.
     seals: AtomicUsize,
+    /// The identity provider waits for the record key of the account.
+    waits_for_record_key: AtomicBool,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -289,6 +295,7 @@ fn room_of(item: &SyncItem) -> Option<&RoomId> {
 
 impl Network {
     pub fn new(
+        server: FakeMatrix,
         matrix: Arc<FakeMatrixClient>,
         identity: Arc<FakeIdentity>,
         modules: Arc<FakeServerApi>,
@@ -301,6 +308,7 @@ impl Network {
         };
         Self {
             matrix,
+            server,
             identity,
             modules,
             online: AtomicBool::new(true),
@@ -326,9 +334,11 @@ impl Network {
             in_rooms: Mutex::default(),
             to_devices: Mutex::default(),
             posts: Mutex::default(),
+            early: Mutex::default(),
             nudges: Mutex::default(),
             copies: Arc::default(),
             seals: AtomicUsize::new(0),
+            waits_for_record_key: AtomicBool::new(false),
         }
     }
 
@@ -342,7 +352,9 @@ impl Network {
             rooms: before.rooms.clone(),
             copies: before.copies.clone(),
             notices: before.notices.clone(),
+            waits_for_record_key: AtomicBool::new(before.waits_for_record_key.load(Ordering::Relaxed)),
             ..Self::new(
+                before.server.clone(),
                 matrix,
                 identity,
                 before.modules.clone(),
@@ -473,6 +485,11 @@ impl Network {
         std::mem::take(&mut *lock(&self.posts))
     }
 
+    /// Those that it gave to the server before their files.
+    pub fn take_early(&self) -> Vec<MessageId> {
+        std::mem::take(&mut *lock(&self.early))
+    }
+
     /// How often the engine had something sealed, since the last time.
     pub fn take_seals(&self) -> usize {
         self.seals.swap(0, Ordering::Relaxed)
@@ -538,6 +555,22 @@ impl Network {
     /// Whether the device cannot read what it stored about rooms.
     pub fn set_unreadable(&self, unreadable: bool) {
         self.unreadable.store(unreadable, Ordering::Relaxed);
+    }
+
+    /// Whether the identity provider says that the record key is to come.
+    pub fn set_waits_for_record_key(&self, waits: bool) {
+        self.waits_for_record_key.store(waits, Ordering::Relaxed);
+    }
+
+    fn check_record_key(&self) -> Result<()> {
+        match self.waits_for_record_key.load(Ordering::Relaxed) {
+            true => Err(UsirError::new(
+                ErrorKind::NotFound,
+                identity_codes::RECORD_KEY_PENDING,
+                "the record key is still to come",
+            )),
+            false => Ok(()),
+        }
     }
 
     fn learn_rooms(&self, items: &[SyncItem]) {
@@ -741,6 +774,11 @@ impl MatrixGateway for Network {
         self.require_known(room)?;
         lock(&self.in_rooms).push(content.clone());
         let id = MessageId::new(content["org.usir.dm"]["id"].as_str().expect("the ID of the message"));
+        let places = [&content["file"]["url"], &content["info"]["thumbnail_file"]["url"]];
+        let is_there = |url| self.server.file_at(&MediaUri::parse(url).unwrap()).is_some();
+        if !places.into_iter().filter_map(Value::as_str).all(is_there) {
+            lock(&self.early).push(id.clone());
+        }
         lock(&self.posts).push((room.clone(), id.clone()));
         let send = async {
             let event = self.matrix.send_message(room, event_type, content).await?;
@@ -988,10 +1026,12 @@ impl IdentityProvider for Network {
 
     async fn seal(&self, ctx: &str, room: &RoomId, record: &Value) -> Result<Value> {
         self.seals.fetch_add(1, Ordering::Relaxed);
+        self.check_record_key()?;
         self.identity.seal(ctx, room, record).await
     }
 
     async fn unseal(&self, ctx: &str, room: &RoomId, sealed: &Value) -> Result<Unsealed> {
+        self.check_record_key()?;
         self.identity.unseal(ctx, room, sealed).await
     }
 
@@ -1089,6 +1129,8 @@ pub struct Disk {
     slow: Mutex<Option<Gate>>,
     /// The files are on something slow.
     files_slow: Mutex<Option<Gate>>,
+    /// The list of them is.
+    lists_slow: Mutex<Option<Gate>>,
     /// The settings cannot be read.
     settings_lost: AtomicBool,
     /// The chats cannot be read.
@@ -1167,6 +1209,14 @@ impl Disk {
         gate
     }
 
+    /// Whoever asks from now on which files there are waits until the gate
+    /// opens.
+    pub fn hold_lists(&self) -> Gate {
+        let gate = Gate::default();
+        *lock(&self.lists_slow) = Some(gate.clone());
+        gate
+    }
+
     /// Whether the settings of the app cannot be read.
     pub fn lose_settings(&self, lost: bool) {
         self.settings_lost.store(lost, Ordering::Relaxed);
@@ -1189,11 +1239,16 @@ impl Disk {
         if self.full.load(Ordering::Relaxed) {
             return Err(UsirError::internal("the disk is full"));
         }
-        let gate = lock(&self.slow).clone();
-        if let Some(gate) = gate {
-            gate.pass().await;
-        }
+        pass(&self.slow).await;
         Ok(())
+    }
+}
+
+/// Waits for the gate, if there is one.
+async fn pass(gate: &Mutex<Option<Gate>>) {
+    let gate = lock(gate).clone();
+    if let Some(gate) = gate {
+        gate.pass().await;
     }
 }
 
@@ -1268,15 +1323,13 @@ impl Archive for Disk {
     }
 
     async fn open_file(&self, id: &FileId) -> Result<Arc<dyn FileReader>> {
-        let gate = lock(&self.files_slow).clone();
-        if let Some(gate) = gate {
-            gate.pass().await;
-        }
+        pass(&self.files_slow).await;
         self.archive.open_file(id).await
     }
 
     async fn files_of(&self, conversation: &ConversationId, messages: &[MessageId]) -> Result<Vec<FileRecord>> {
         self.check_readable()?;
+        pass(&self.lists_slow).await;
         self.archive.files_of(conversation, messages).await
     }
 

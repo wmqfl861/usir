@@ -729,6 +729,20 @@ void main() {
     expect(now.here.forwarded, hasLength(1));
   });
 
+  testWidgets('Says that the file does not come from somebody blocked', (
+    tester,
+  ) async {
+    final now = _Places(
+      messages: [_video(state: const AttachmentState.paused())],
+    );
+    await begin(tester, now, id: 'file');
+    now.here.current = talk.closed(const NoSendReason.peerBlocked());
+    await talk.settle(tester);
+    await choose(tester, toBen);
+    await tapOn(tester, send);
+    expect(find.text('已暂停，取消拉黑以后自动继续'), findsOne);
+  });
+
   testWidgets('Stops before the file goes on', (tester) async {
     final now = _Places(messages: [_video()]);
     await begin(tester, now, id: 'file');

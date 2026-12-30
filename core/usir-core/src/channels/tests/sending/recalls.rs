@@ -6,6 +6,7 @@
 
 use std::collections::BTreeMap;
 use std::future::ready;
+use std::slice;
 
 use usir_media::content::file_of;
 use usir_types::archive::RecalledBy;
@@ -18,13 +19,22 @@ use super::*;
 
 const NOTHING: [&str; 0] = [];
 
+fn levels(admins: &[&str]) -> StateEvent {
+    let admins: BTreeMap<_, _> = admins.iter().map(|admin| (user(admin), 50)).collect();
+    let levels = json!({ "users": admins, "users_default": 0 });
+    StateEvent::new("m.room.power_levels", levels)
+}
+
 impl Community {
     /// With `admins`, who can delete the messages of others.
     pub(super) async fn with_admins(encrypted: bool, admins: &[&str]) -> Self {
-        let admins: BTreeMap<_, _> = admins.iter().map(|admin| (user(admin), 50)).collect();
-        let levels = json!({ "users": admins, "users_default": 0 });
-        let levels = StateEvent::new("m.room.power_levels", levels);
-        Self::with(encrypted, "chat", vec![levels]).await
+        Self::with(encrypted, "chat", vec![levels(admins)]).await
+    }
+
+    /// From now on `admins` can, and nobody else.
+    pub(super) async fn has_admins(&self, admins: &[&str]) {
+        let changed = self.service.send_state(&self.room, levels(admins)).await;
+        changed.unwrap();
     }
 
     /// The notices in the channel, as the server has them for `reader`.
@@ -655,6 +665,141 @@ async fn nobody_else_can_take_a_message_back() {
     }
 }
 
+/// A phone can hear of it much later, when the admin is none any more. The
+/// server says that it was them, which it says before the notice comes or after
+/// that.
+#[tokio::test]
+async fn what_a_former_admin_deleted_goes_as_well() {
+    for notice_first in [false, true] {
+        let community = Community::with_admins(true, &["carol"]).await;
+        let (alice, mut bob) = (community.member("alice").await, community.member("bob").await);
+        let (carol, dave) = (community.member("carol").await, community.member("dave").await);
+        let one = alice.writes("one").await;
+        assert_eq!(alice.sends_out().await, []);
+        for phone in [&bob, &carol] {
+            phone.sync().await;
+        }
+        let (event, stamp) = (alice.event_of(&one).await, alice.message(&one).await.marks().stamp);
+        // Dave never was one, and says that he did it.
+        let claim = json!({ "event_id": event, "stamp": stamp, "sender": alice.me });
+        dave.sends_notice(claim).await;
+        carol.deletes(&MessageId::of_event(&event)).await.unwrap();
+        assert_eq!(carol.sends_out().await, []);
+        community.has_admins(&[]).await;
+
+        let mut items = bob.matrix.sync_once(Duration::ZERO).await.unwrap();
+        let is = |item: &SyncItem, event_type: &str, sender: &Phone| match item {
+            SyncItem::Timeline(event) => event.event_type == event_type && event.sender == sender.me,
+            _ => false,
+        };
+        let halves = ["m.room.redaction", RECALL].map(|event_type| {
+            let at = items.iter().position(|item| is(item, event_type, &carol));
+            items.remove(at.expect("the server passes it on"))
+        });
+        bob.hear(&items).await;
+        assert_eq!(bob.shows().await, ["one"]);
+        let [first, second] = match notice_first {
+            false => halves,
+            true => {
+                let [deletion, notice] = halves;
+                [notice, deletion]
+            }
+        };
+        for _ in 0..2 {
+            bob.hear(slice::from_ref(&first)).await;
+            assert_eq!(bob.shows().await, ["one"], "the notice first: {notice_first}");
+            assert_eq!(bob.stands().await.1, 1);
+            bob = community.reopen(bob).await;
+        }
+        bob.hear(slice::from_ref(&second)).await;
+        assert_eq!(
+            bob.shows().await,
+            ["recalled by Admin"],
+            "the notice first: {notice_first}"
+        );
+        assert_eq!(bob.stands().await.1, 0);
+        // There is nothing more to note about it.
+        let gone = bob.messages().await;
+        bob.hear(&[first, second]).await;
+        assert_eq!(bob.messages().await, gone);
+    }
+}
+
+/// Half of it is there when somebody vouches for who wrote the message.
+#[tokio::test]
+async fn what_is_known_of_a_deletion_stays_with_the_message() {
+    for notice_first in [false, true] {
+        let community = Community::new(true).await;
+        let bob = community.member("bob").await;
+        let mut keys = bob.matrix.room_keys();
+        community.server.withhold_identity(&user("alice"), true);
+        let alice = community.member("alice").await;
+        let one = alice.says("one").await;
+        bob.sync().await;
+        let deletion = json!({ "redacts": one });
+        let deletion = community.event("deletion", "carol", "m.room.redaction", deletion);
+        let stamp = bob.shown_as(&one).await.marks().stamp;
+        let notice = json!({ "v": 1, "event_id": one, "stamp": stamp, "sender": alice.me });
+        let notice = community.event("notice", "carol", RECALL, notice);
+        let notice = opened(notice, Some("PHONE"), Some("carol's"));
+        let [first, second] = match notice_first {
+            false => [&deletion, &notice],
+            true => [&notice, &deletion],
+        };
+        bob.hear_of(&[first]).await;
+        assert_eq!(bob.shows().await, ["one, UnknownDevice"]);
+
+        community.server.withhold_identity(&user("alice"), false);
+        bob.sync().await;
+        bob.opens(&mut keys).await;
+        assert_eq!(bob.shows().await, ["one"]);
+        bob.hear_of(&[second]).await;
+        assert_eq!(
+            bob.shows().await,
+            ["recalled by Admin"],
+            "the notice first: {notice_first}"
+        );
+    }
+}
+
+/// Servers let through that one of their accounts deletes the message of
+/// another one, whatever it may do in the channel.
+#[tokio::test]
+async fn a_server_gives_its_accounts_no_right_to_delete() {
+    let community = Community::new(true).await;
+    let bob = community.member("bob").await;
+    let there = |name: &str, server: &str| UserId::new(format!("@{name}:{server}"));
+    let (alice, mallory) = (there("alice", "one.test"), there("mallory", "one.test"));
+    let (carol, dave, erin) = (there("carol", "two.test"), user("dave"), user("erin"));
+    for (n, (author, deletes, goes)) in [
+        (&alice, &mallory, false),
+        (&alice, &carol, true),
+        (&alice, &dave, true),
+        // The server of the community can make anybody an admin.
+        (&erin, &dave, true),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let event = |what: &str, sender: &UserId, event_type: &str, content: Value| RoomEvent {
+            sender: sender.clone(),
+            ..community.event(&format!("{what} {n}"), "", event_type, content)
+        };
+        let sure = |event| opened(event, Some("PHONE"), Some("somebody's"));
+        let message = sure(event("message", author, "m.room.message", text("one")));
+        let deletion = json!({ "redacts": message.event_id });
+        let deletion = event("deletion", deletes, "m.room.redaction", deletion);
+        let mut notice = empty_notice(&community.room).unwrap();
+        notice["event_id"] = json!(message.event_id);
+        notice["sender"] = json!(author);
+        let notice = sure(event("notice", deletes, RECALL, notice));
+        bob.hear_of(&[&message, &deletion, &notice]).await;
+        let shown = bob.shows().await.pop();
+        let expected = if goes { "recalled by Admin" } else { "one" };
+        assert_eq!(shown.as_deref(), Some(expected), "{deletes} deletes that of {author}");
+    }
+}
+
 /// Nobody vouches yet for the phone that it comes from, as somebody does for
 /// the message.
 #[tokio::test]
@@ -724,13 +869,17 @@ async fn a_notice_that_cannot_be_read_does_not_show() {
     let mut keys = bob.matrix.room_keys();
     bob.sync().await;
     assert_eq!((bob.stands().await, channel().await), before);
-    // Only what the notice waits for.
-    let news = changes.next().now_or_never();
-    let is_record = |change: &ArchiveChange| matches!(change, ArchiveChange::RecordChanged { .. });
-    assert!(
-        matches!(&news, Some(Some(news)) if news.iter().all(is_record)),
-        "{news:?}"
-    );
+    // Only what the notice waits for, and beside the message who has deleted
+    // it, by the word of the server.
+    let news = changes.next().now_or_never().flatten().unwrap();
+    let is_quiet = |change: &ArchiveChange| match change {
+        ArchiveChange::RecordChanged { .. } => true,
+        ArchiveChange::MessageUpdated { id: updated, .. } => *updated == id,
+        _ => false,
+    };
+    assert!(news.iter().all(is_quiet), "{news:?}");
+    let noted = bob.shown_as(&alice.event_of(&one).await).await.marks();
+    assert_eq!(noted.deleted_by, slice::from_ref(&carol.me));
     assert_eq!(changes.next().now_or_never(), None);
     assert_eq!(bob.channels.waiting().await.unwrap().len(), 1);
     community.server.deliver_room_keys(&community.room, &bob.me).unwrap();
@@ -1415,7 +1564,10 @@ async fn an_answer_can_name_what_a_backup_has_brought() {
         assert_eq!(bob.shows().await, ["one, deleted"]);
 
         let mut brought = bob.shown_as(&event).await;
-        let stamp = brought.marks().stamp;
+        let mut noted = brought.marks();
+        noted.note_deletion(&user("carol"));
+        noted.note_claim(&user("dave"));
+        assert!(brought.set_marks(&noted));
         if is_old {
             brought.content["body"] = json!("something else");
             assert!(brought.mark_from_old_backup());
@@ -1428,7 +1580,14 @@ async fn an_answer_can_name_what_a_backup_has_brought() {
         let now = if is_known { "one, deleted" } else { "one" };
         assert_eq!(alice.shows().await, [now]);
         let marks = alice.message(&one).await.marks();
-        assert_eq!((marks.stamp, marks.unplaced), (stamp.filter(|_| is_known), is_old));
+        let expected = match is_known {
+            true => noted,
+            false => Marks {
+                unplaced: true,
+                ..Marks::default()
+            },
+        };
+        assert_eq!(marks, expected);
         alice.sync().await;
         assert_eq!(alice.shows().await, ["one, deleted"]);
     }

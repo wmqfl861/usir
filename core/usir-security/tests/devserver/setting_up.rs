@@ -17,7 +17,7 @@ use super::from_server::Left;
 use super::*;
 
 /// The least that the first phone of a new key identity writes.
-const WRITES: [&str; 9] = [
+const WRITES: [&str; 10] = [
     "POST /_matrix/client/v3/keys/device_signing/upload",
     "POST /_matrix/client/v3/keys/signatures/upload",
     "PUT /_matrix/client/v3/user/*/account_data/m.secret_storage.key.*",
@@ -26,14 +26,16 @@ const WRITES: [&str; 9] = [
     "POST /_matrix/client/v3/room_keys/version",
     "PUT /_matrix/client/v3/user/*/account_data/m.megolm_backup.v1",
     "PUT /_matrix/client/v3/user/*/account_data/org.usir.record_key",
+    "PUT /_matrix/client/v3/user/*/account_data/org.usir.recovery",
     "PUT /_matrix/client/v3/profile/*/org.usir.identity",
 ];
 
 /// And what the next one does, which has only the mnemonic.
-const TAKES: [&str; 4] = [
+const TAKES: [&str; 5] = [
     "GET /_matrix/client/v3/user/*/account_data/m.cross_signing.master",
     "POST /_matrix/client/v3/keys/signatures/upload",
     "GET /_matrix/client/v3/user/*/account_data/org.usir.record_key",
+    "GET /_matrix/client/v3/user/*/account_data/org.usir.recovery",
     "GET /_matrix/client/v3/room_keys/keys/*",
 ];
 
@@ -91,6 +93,8 @@ struct State {
 struct Traffic {
     /// It breaks at every request of a kind that is not in `known`.
     breaks: bool,
+    /// It breaks at every request of this kind.
+    breaks_at: Option<String>,
     known: BTreeSet<String>,
     /// What it broke at last.
     broke_at: Option<String>,
@@ -166,6 +170,21 @@ impl Road {
         phone
     }
 
+    /// The road breaks at every request of this `kind`, until it is mended.
+    pub(super) fn breaks_at(&self, kind: &str) {
+        self.state.traffic.lock().expect("the traffic").breaks_at = Some(kind.to_owned());
+    }
+
+    /// It breaks no more. It has done so before.
+    pub(super) fn mend(&self) {
+        let mut traffic = self.state.traffic.lock().expect("the traffic");
+        let kind = traffic.breaks_at.take();
+        assert!(
+            kind.is_some() && traffic.broke_at.take() == kind,
+            "it did not break at {kind:?}"
+        );
+    }
+
     /// Whether the road breaks from now on. Gives what it broke at last.
     fn tell(&self, breaks: bool) -> Option<String> {
         let mut traffic = self.state.traffic.lock().expect("the traffic");
@@ -220,7 +239,7 @@ impl State {
     fn breaks_at(&self, line: &str) -> bool {
         let mut traffic = self.traffic.lock().expect("the traffic");
         let kind = kind(line);
-        let breaks = traffic.breaks && !traffic.known.contains(&kind);
+        let breaks = traffic.breaks && !traffic.known.contains(&kind) || traffic.breaks_at.as_ref() == Some(&kind);
         if breaks {
             traffic.broken.insert(kind.clone());
             traffic.broke_at = Some(kind);

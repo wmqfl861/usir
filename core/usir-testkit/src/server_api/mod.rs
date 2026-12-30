@@ -29,7 +29,7 @@
 //! What there is of communities outside of the [`FakeMatrix`] comes from
 //! [`FakeServer::add_community_elsewhere`], [`FakeServer::set_directory`] and
 //! [`FakeServer::add_file`]. The reports that came in are in
-//! [`FakeServer::reports`].
+//! [`FakeServer::reports`], and [`FakeServer::decide_report`] deals with one.
 
 mod communities;
 pub mod conformance;
@@ -57,10 +57,10 @@ use usir_types::media::{MediaClaim, MediaDeclaration};
 use usir_types::server_api::{
     Challenge, ChallengeAnswer, Closing, CodeAddress, CodeSent, CodeSession, CommunityMedia, CommunityPreview,
     Deletion, DirectoryCategory, DirectoryPage, DirectoryQuery, FoundServer, KeyChallenge, KeyLogin, ListingStatus,
-    LoginGuard, LoginMethod, LoginResult, LoginService, MediaUsage, NewCommunity, NewReport, Reachability, ReauthProof,
-    ReauthScope, ReauthSigner, ReauthStarted, Reauthenticated, RelayCredentials, ReportOperator, ReportReceipt,
-    ReportTarget, ServerAddress, ServerInfo, ServerLimits, ServerRetention, ServiceLogin, ServiceNonce, Suspension,
-    Takeover, codes,
+    LoginGuard, LoginMethod, LoginResult, LoginService, MediaUsage, NewCommunity, NewReport, OwnReports, Reachability,
+    ReauthProof, ReauthScope, ReauthSigner, ReauthStarted, Reauthenticated, RelayCredentials, ReportOperator,
+    ReportReceipt, ReportTarget, ServerAddress, ServerInfo, ServerLimits, ServerRetention, ServiceLogin, ServiceNonce,
+    Suspension, Takeover, codes,
 };
 use usir_types::{
     CommunityRef, DeviceId, ErrorKind, EventId, Result, RoomId, ServerApi, Servers, Timestamp, UserId, UsirError,
@@ -1509,6 +1509,10 @@ impl ServerApi for FakeServerApi {
 
     async fn submit_report(&self, report: &NewReport) -> Result<ReportReceipt> {
         self.submit(report)
+    }
+
+    async fn own_reports(&self, cursor: Option<&str>) -> Result<Option<OwnReports>> {
+        self.reported(cursor).map(Some)
     }
 
     async fn suspension(&self) -> Result<Option<Suspension>> {
