@@ -21,6 +21,7 @@ class TransferPage extends StatelessWidget {
     required this.progress,
     required this.onStop,
     this.countsBytes = true,
+    this.line,
   });
 
   /// Shows how far [task] is, which runs. Whoever shows this builds it anew
@@ -30,6 +31,7 @@ class TransferPage extends StatelessWidget {
     super.key,
     required this.heading,
     this.countsBytes = true,
+    this.line,
   }) : intro = null,
        progress = task.progress,
        onStop = task.canStop ? task.stop : null;
@@ -51,6 +53,10 @@ class TransferPage extends StatelessWidget {
   /// only moves the line.
   final bool countsBytes;
 
+  /// Shows how far something else than the messages is, which has none of the
+  /// steps that [progress] has here.
+  final ProgressLine? line;
+
   @override
   Widget build(BuildContext context) {
     final texts = BackupLocalizations.of(context);
@@ -70,23 +76,24 @@ class TransferPage extends StatelessWidget {
             ),
           ],
           children: [
-            ProgressLine(
-              label: switch (progress?.stage) {
-                'check' => texts.backupStageCheck,
-                'keys' => texts.backupStageKeys,
-                'files' => texts.backupStageFiles,
-                _ => texts.backupStageMessages,
-              },
-              value: progress?.part,
-              detail: switch (progress) {
-                TaskProgress(:final done, :final total?) when countsBytes =>
-                  texts.backupProgress(
-                    byteSize(context, done.toInt()),
-                    byteSize(context, total.toInt()),
-                  ),
-                _ => null,
-              },
-            ),
+            line ??
+                ProgressLine(
+                  label: switch (progress?.stage) {
+                    'check' => texts.backupStageCheck,
+                    'keys' => texts.backupStageKeys,
+                    'files' => texts.backupStageFiles,
+                    _ => texts.backupStageMessages,
+                  },
+                  value: progress?.part,
+                  detail: switch (progress) {
+                    TaskProgress(:final done, :final total?) when countsBytes =>
+                      texts.backupProgress(
+                        byteSize(context, done.toInt()),
+                        byteSize(context, total.toInt()),
+                      ),
+                    _ => null,
+                  },
+                ),
           ],
         ),
       ),

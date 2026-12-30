@@ -10,6 +10,7 @@ mod key_backup;
 mod modules;
 mod moving;
 mod notices;
+mod own_data;
 mod profile;
 mod quiet;
 mod replacing;

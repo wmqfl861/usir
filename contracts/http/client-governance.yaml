@@ -5,7 +5,7 @@
 openapi: 3.1.0
 info:
   title: U社 client API - reports, directory, suspension, closing, deletion and own data
-  version: 0.13.0
+  version: 0.13.1
   license:
     name: AGPL-3.0-only
     identifier: AGPL-3.0-only
@@ -404,11 +404,12 @@ paths:
         do anything. A suspended account may ask too.
 
         The first page has everything but the files and the messages, the next ones have
-        those. A page holds some of the sections of OwnData. The app puts the pages together
-        without knowing the sections: a list goes on where it was, anything else is there
-        once. It writes sections that it does not know into the file as well. A page can be
-        empty and still have a next_cursor, where the server had to look through what many
-        others wrote.
+        those. A page holds some of the sections of OwnData, each of them whole. Only a list
+        that is too long for one page goes on on the following ones, and is alone on each of
+        its pages. So the app puts the pages together without knowing the sections, and can
+        write each page into the file as it comes. It writes sections that it does not know
+        as well. A page can be empty, or have an empty part of a list, and still have a
+        next_cursor, where the server had to look through what many others wrote.
 
         Not in it: what the server cannot read, which are the messages of private chats and
         whatever else the app encrypted, only that some of it is there; access tokens, and
