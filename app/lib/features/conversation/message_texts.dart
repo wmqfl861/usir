@@ -183,13 +183,25 @@ extension MessagePathTexts on MessagePath? {
   };
 }
 
+/// The server did not answer when a message went to a channel, and would take
+/// it for another one by now. So only the user can send it again
+/// (`core/usir-ffi/src/api/conversation.rs`).
+const mayBeSentCode = 'USIR_CHANNEL_MAY_BE_SENT';
+
 /// How far a message of the user is, with the same words and icons
 /// everywhere.
 extension SendStateTexts on SendState {
+  /// Whether nobody knows if others have it.
+  bool get mayBeSent => switch (this) {
+    SendState_Failed(error: UsirError(code: mayBeSentCode)) => true,
+    _ => false,
+  };
+
   /// In a word.
   String label(BuildContext context) {
     final texts = ConversationLocalizations.of(context);
     return switch (this) {
+      _ when mayBeSent => texts.conversationMayBeSent,
       SendState_Sending() => texts.conversationSending,
       SendState_Waiting() => texts.conversationWaiting,
       SendState_AsksForServer() => texts.conversationAsks,
@@ -203,6 +215,7 @@ extension SendStateTexts on SendState {
 
   /// As a picture beside the word.
   IconData get icon => switch (this) {
+    _ when mayBeSent => Icons.help_outline,
     SendState_Sending() => Icons.arrow_upward,
     SendState_Waiting() => Icons.schedule,
     SendState_AsksForServer() => Icons.help_outline,
@@ -214,10 +227,21 @@ extension SendStateTexts on SendState {
 
   /// What stands out: it needs the user, did not arrive, or is still there.
   Tone? get tone => switch (this) {
+    _ when mayBeSent => Tone.warning,
     SendState_AsksForServer() || SendState_NotReceived() => Tone.warning,
     SendState_Failed() || SendState_NotRecalled() => Tone.danger,
     _ => null,
   };
+
+  /// What the button says that sends it now ([MessageAction.sendNow]).
+  String sendLabel(BuildContext context) {
+    final texts = ConversationLocalizations.of(context);
+    return switch (this) {
+      _ when mayBeSent => texts.conversationSendAgain,
+      SendState_Failed() => CommonLocalizations.of(context).commonRetry,
+      _ => texts.conversationSendNow,
+    };
+  }
 
   /// Why it has not arrived or is still there, and what comes next; `null`
   /// when there is nothing to say. [describe] puts an error into words. A

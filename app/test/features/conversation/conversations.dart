@@ -93,6 +93,13 @@ const unwell = UsirError(
   message: 'mock error for tests',
 );
 
+/// That nobody knows whether a message has reached its channel.
+const unsure = UsirError(
+  kind: ErrorKind.conflict,
+  code: 'USIR_CHANNEL_MAY_BE_SENT',
+  message: 'mock error for tests',
+);
+
 /// The server gave another file than the message tells of.
 const notAsSent = UsirError(
   kind: ErrorKind.internal,

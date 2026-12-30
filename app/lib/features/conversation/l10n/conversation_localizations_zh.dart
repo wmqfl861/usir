@@ -278,6 +278,9 @@ class ConversationLocalizationsZh extends ConversationLocalizations {
   String get conversationFailed => '发送失败';
 
   @override
+  String get conversationMayBeSent => '可能已发出';
+
+  @override
   String get conversationNotRecalled => '没有撤回';
 
   @override
@@ -358,6 +361,9 @@ class ConversationLocalizationsZh extends ConversationLocalizations {
 
   @override
   String get conversationSendNow => '发送';
+
+  @override
+  String get conversationSendAgain => '再发一次';
 
   @override
   String get conversationNotReceivedText =>

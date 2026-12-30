@@ -73,7 +73,9 @@ enum FileCommand {
       open => shared.conversationOpen,
       save => shared.conversationSave,
       forward => shared.conversationForward,
-      uploadAgain => CommonLocalizations.of(context).commonRetry,
+      uploadAgain =>
+        file.sending?.sendLabel(context) ??
+            CommonLocalizations.of(context).commonRetry,
       stopUpload => texts.communitiesFilesStopUpload,
       forgetUpload => texts.communitiesFilesForget,
       why => texts.communitiesFilesWhy,
@@ -160,10 +162,12 @@ List<FileCommand> fileCommands(
         SendState_Waiting() ||
         SendState_AsksForServer():
       return [if (can(MessageAction.recall)) FileCommand.stopUpload];
-    case SendState_Failed():
+    case final SendState_Failed failed:
       return [
         if (can(MessageAction.sendNow)) FileCommand.uploadAgain,
-        if (can(MessageAction.recall)) FileCommand.forgetUpload,
+        if (can(MessageAction.recall))
+          // Others may have it: that is more than to forget an upload.
+          failed.mayBeSent ? FileCommand.delete : FileCommand.forgetUpload,
       ];
     case SendState_Sent() ||
         SendState_Delivered() ||
