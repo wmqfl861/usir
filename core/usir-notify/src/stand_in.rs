@@ -123,6 +123,7 @@ pub(crate) fn channel(join_mode: JoinMode) -> [Mutation; 2] {
     let room = RoomId::new(CHANNEL);
     let space = SpaceState {
         name: Some("Birds".to_owned()),
+        avatar: Some("mxc://a.usir.test/birds".to_owned()),
         settings: Some(Settings {
             owner: OWNER.into(),
             join_mode,

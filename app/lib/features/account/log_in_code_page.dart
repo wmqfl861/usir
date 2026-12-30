@@ -4,7 +4,9 @@ import 'package:flutter/widgets.dart';
 
 import '../../core_api/generated/api/auth.dart';
 import '../../shell/core_scope.dart';
+import '../../shell/navigation.dart';
 import 'code_page.dart';
+import 'forgotten_guard_page.dart';
 import 'l10n/account_localizations.dart';
 import 'login_draft.dart';
 import 'login_texts.dart';
@@ -73,7 +75,8 @@ class LogInCodePage extends StatelessWidget {
       describe: onLoggedIn == null
           ? (context, error) => logInAgainErrorText(context, error, method)
           : null,
-      guardForgotten: texts.accountGuardForgotText(server),
+      onGuardForgotten: () =>
+          openPage<void>(context, ForgottenGuardPage(server: server)),
     );
   }
 }

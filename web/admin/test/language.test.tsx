@@ -96,6 +96,7 @@ describe("the page", () => {
       "Files",
       "Blocked servers",
       "Announcements",
+      "Contact",
       "Invite codes",
       "Retention",
       "Storage limits",

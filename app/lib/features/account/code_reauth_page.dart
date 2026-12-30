@@ -94,7 +94,14 @@ class _CodeReauthPageState extends State<CodeReauthPage> {
         submit: _verify,
         describe: widget.texts.describe,
         guardIntro: widget.texts.guardIntro,
-        guardForgotten: widget.texts.guardForgotten,
+        onGuardForgotten: switch (widget.texts.guardForgotten) {
+          final text? => () => tell(
+            context,
+            title: AccountLocalizations.of(context).accountGuardForgot,
+            text: text,
+          ),
+          null => null,
+        },
       ),
     );
   }

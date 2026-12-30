@@ -25,14 +25,17 @@
 // the announcements page (R01-09) one without a body is refused before anything is
 // sent; one is published with a title and a language, is in server_info at once as
 // typed, is changed (it comes back with a later ts and without its title) and taken
-// down after a confirmation; the server's log has neither its title nor its body. Every
+// down after a confirmation; the server's log has neither its title nor its body. On the
+// contact page an address that is none is refused before anything is sent; an email address
+// and a web page saved there are in server_info and at /.well-known/matrix/support at once,
+// before login, and on the overview; both fields emptied, they are gone from there. Every
 // change sent names only the tunable that changed. The page of the governance log then
-// has the code issued and revoked, by its first group only, and every change of a
-// tunable with its new value. Whatever happens, the tunables touched are put back to
-// the values read at the start, the code issued is revoked, the announcement is taken
-// down and the second session ends. The server keeps revoked codes, so each run leaves
-// one behind. Not to be run beside checks that register accounts there: for a moment
-// the invite requirement is the other way round.
+// has the code issued and revoked, by its first group only, every change of a tunable with
+// its new value, and both changes of the contact without the address. Whatever happens, the
+// tunables touched and the contact are put back to the values read at the start, the code
+// issued is revoked, the announcement is taken down and the second session ends. The server
+// keeps revoked codes, so each run leaves one behind. Not to be run beside checks that
+// register accounts there: for a moment the invite requirement is the other way round.
 // Checks that the page talks only to its own server's admin API, without tokens (but for
 // what the overview of hs1 asks the directory, which does not answer its backend), that its
 // session cookie is out of the page's reach, that it keeps nothing in web storage, never
@@ -163,12 +166,20 @@ function uniqueWord() {
   return `zq${[...randomBytes(10)].map((b) => String.fromCharCode(97 + (b % 26))).join("")}`;
 }
 
-/** The server's announcements as every app reads them, before login. */
-async function announcements() {
+/** What the server says about itself to every app, before login. */
+async function serverInfo() {
   const answer = await fetch(`${server.api}/_usir/client/v1/server_info`, {
     headers: { Accept: "application/json" },
   });
-  return need("server_info", { status: answer.status, json: await answer.json() }).announcements;
+  return need("server_info", { status: answer.status, json: await answer.json() });
+}
+
+const announcements = async () => (await serverInfo()).announcements;
+
+/** The contact where the Matrix specification has it, for other servers and other apps. */
+async function support() {
+  const answer = await fetch(`${server.api}/.well-known/matrix/support`);
+  return { status: answer.status, json: await answer.json() };
 }
 
 async function open(page, name) {
@@ -187,6 +198,7 @@ const before = need("config", await call("GET", "/config", cookie)).values;
 const entryOf = async (key) =>
   need("config", await call("GET", "/config", cookie)).values[key] ?? {};
 const valueOf = async (key) => (await entryOf(key)).value;
+const contactBefore = need("contact", await call("GET", "/contact", cookie));
 let issuedCode = null;
 let announcementId = null;
 const since = new Date().toISOString();
@@ -561,6 +573,74 @@ try {
     log.includes("announcement.publish") && Object.values(words).every((w) => !log.includes(w)),
   );
 
+  // -- how users reach the operator ------------------------------------------------------
+  await open(page, "联系方式");
+  const contactForm = page.locator("main form.contact-form");
+  await contactForm.waitFor({ timeout: WAIT_MS });
+  const emailField = contactForm.locator("input[name=email]");
+  const pageField = contactForm.locator("input[name=page]");
+  const saveContact = contactForm.getByRole("button", { name: "保存", exact: true });
+  await emailField.fill("help");
+  await pageField.fill("");
+  await saveContact.click();
+  await page.getByText("这不是一个邮箱。").waitFor({ timeout: WAIT_MS });
+  check(
+    "a contact that is no email address is refused in the page, before anything is sent",
+    !requests.some((r) => r.method === "PUT" && r.path === `${ADMIN}/contact`),
+  );
+  const contactWord = uniqueWord();
+  const contact = {
+    email: `${contactWord}@example.org`,
+    page: `https://example.org/${contactWord}`,
+  };
+  await emailField.fill(contact.email);
+  // As people type it, without the scheme.
+  await pageField.fill(`example.org/${contactWord}`);
+  await saveContact.click();
+  await page.getByText("已经保存，App 几分钟以后就看得到。").waitFor({ timeout: WAIT_MS });
+  const told = await serverInfo();
+  const matrix = await support();
+  check(
+    "the contact saved in the page is in server_info at once, before login",
+    JSON.stringify(told.contact) === JSON.stringify(contact) &&
+      (await pageField.inputValue()) === contact.page &&
+      (await quiet(page)),
+  );
+  check(
+    "and where the Matrix specification has it",
+    matrix.status === 200 &&
+      matrix.json.support_page === contact.page &&
+      matrix.json.contacts?.length === 1 &&
+      matrix.json.contacts[0].email_address === contact.email &&
+      matrix.json.contacts[0].role === "m.role.admin",
+  );
+  await open(page, "概况");
+  const onOverview = page.locator("main section.contact");
+  await onOverview.getByText(contact.email).waitFor({ timeout: WAIT_MS });
+  check(
+    "the overview shows it as text, with a link to the page only",
+    (await onOverview.textContent()).includes(contact.page) &&
+      (await onOverview.locator("a").count()) === 1,
+  );
+  await onOverview.getByRole("link", { name: "去改", exact: true }).click();
+  await contactForm.waitFor({ timeout: WAIT_MS });
+  await emailField.fill("");
+  await pageField.fill("");
+  await saveContact.click();
+  await page.getByText("已经去掉。").waitFor({ timeout: WAIT_MS });
+  const gone = await support();
+  check(
+    "both fields emptied, it is gone from both places",
+    JSON.stringify((await serverInfo()).contact) === "{}" &&
+      gone.status === 404 &&
+      gone.json.errcode === "M_NOT_FOUND",
+  );
+  const contactLog = server.logsSince(since);
+  check(
+    "the server's log has the change and not the address",
+    contactLog.includes("contact.set") && !contactLog.includes(contactWord),
+  );
+
   // -- the governance log: what the operator did above ---------------------------------
   await open(page, "治理日志");
   const logged = page.locator("main ul.entries article.entry");
@@ -591,6 +671,14 @@ try {
           tunables[i].includes(key) &&
           tunables[i].includes(`新值：${value}`),
       ) &&
+      (await quiet(page)),
+  );
+
+  const contacts = await newest("contact", "改联系方式", 2);
+  check(
+    "and both changes of the contact, without the address",
+    contacts.length === 2 &&
+      contacts.every((s) => s.includes("· e2e") && !s.includes(contactWord)) &&
       (await quiet(page)),
   );
 
@@ -638,6 +726,11 @@ try {
   const restored = await call("PATCH", "/config", cookie, { v: 1, values });
   if (restored.status !== 200) {
     console.log(`FAIL putting the tunables back: http ${restored.status}`);
+    results.push(false);
+  }
+  const contactAfter = await call("PUT", "/contact", cookie, contactBefore);
+  if (contactAfter.status !== 200) {
+    console.log(`FAIL putting the contact back: http ${contactAfter.status}`);
     results.push(false);
   }
   if (issuedCode !== null) {

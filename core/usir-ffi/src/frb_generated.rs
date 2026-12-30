@@ -16263,6 +16263,18 @@ impl SseDecode for crate::api::community::OlderFiles {
     }
 }
 
+impl SseDecode for crate::api::auth::OperatorContact {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_email = <Option<String>>::sse_decode(deserializer);
+        let mut var_page = <Option<String>>::sse_decode(deserializer);
+        return crate::api::auth::OperatorContact {
+            email: var_email,
+            page: var_page,
+        };
+    }
+}
+
 impl SseDecode for crate::api::reports::OperatorDecision {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -17431,6 +17443,7 @@ impl SseDecode for crate::api::auth::ServerInfo {
         let mut var_relayAvailable = <bool>::sse_decode(deserializer);
         let mut var_relayMaxFileBytes = <Option<i64>>::sse_decode(deserializer);
         let mut var_announcements = <Vec<crate::api::auth::Announcement>>::sse_decode(deserializer);
+        let mut var_contact = <crate::api::auth::OperatorContact>::sse_decode(deserializer);
         return crate::api::auth::ServerInfo {
             server_name: var_serverName,
             version: var_version,
@@ -17442,6 +17455,7 @@ impl SseDecode for crate::api::auth::ServerInfo {
             relay_available: var_relayAvailable,
             relay_max_file_bytes: var_relayMaxFileBytes,
             announcements: var_announcements,
+            contact: var_contact,
         };
     }
 }
@@ -21893,6 +21907,22 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::community::OlderFiles> for cr
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::auth::OperatorContact {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.email.into_into_dart().into_dart(),
+            self.page.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::auth::OperatorContact {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::auth::OperatorContact> for crate::api::auth::OperatorContact {
+    fn into_into_dart(self) -> crate::api::auth::OperatorContact {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::reports::OperatorDecision {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
@@ -22573,6 +22603,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::auth::ServerInfo {
             self.relay_available.into_into_dart().into_dart(),
             self.relay_max_file_bytes.into_into_dart().into_dart(),
             self.announcements.into_into_dart().into_dart(),
+            self.contact.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -27119,6 +27150,14 @@ impl SseEncode for crate::api::community::OlderFiles {
     }
 }
 
+impl SseEncode for crate::api::auth::OperatorContact {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <Option<String>>::sse_encode(self.email, serializer);
+        <Option<String>>::sse_encode(self.page, serializer);
+    }
+}
+
 impl SseEncode for crate::api::reports::OperatorDecision {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -28155,6 +28194,7 @@ impl SseEncode for crate::api::auth::ServerInfo {
         <bool>::sse_encode(self.relay_available, serializer);
         <Option<i64>>::sse_encode(self.relay_max_file_bytes, serializer);
         <Vec<crate::api::auth::Announcement>>::sse_encode(self.announcements, serializer);
+        <crate::api::auth::OperatorContact>::sse_encode(self.contact, serializer);
     }
 }
 

@@ -2,7 +2,7 @@
 
 Look below first: the usual questions are answered here. If yours is not, write to {{mail}}. We usually answer within 7 days.
 
-If your account or community is on a self-hosted server, please ask the operator of that server. We can neither look into it nor change anything there.
+If your account or community is on a self-hosted server, please ask the operator of that server. If they left a contact, it is in “Me” under “About the server”. We can neither look into it nor change anything there.
 
 ## Logging in {#login}
 

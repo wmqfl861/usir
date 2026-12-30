@@ -6,9 +6,11 @@ import '../../core_api/generated/api/auth.dart';
 import '../../design/design.dart';
 import 'l10n/account_localizations.dart';
 import 'login_texts.dart';
+import 'operator_contact.dart';
 
-/// What a server says about itself: how to sign up there, and how long it
-/// keeps what goes through it. Leaves out what the server does not say.
+/// What a server says about itself: how to sign up there, how to reach its
+/// operator, and how long it keeps what goes through it. Leaves out what the
+/// server does not say.
 class ServerFacts extends StatelessWidget {
   const ServerFacts({super.key, required this.server});
 
@@ -24,6 +26,7 @@ class ServerFacts extends StatelessWidget {
       :communityDaysMin,
       :communityDaysMax,
     ) = server.retention;
+    final OperatorContact(:email, :page) = server.contact;
     return Column(
       spacing: Gaps.xl,
       children: [
@@ -44,6 +47,8 @@ class ServerFacts extends StatelessWidget {
               ),
           ],
         ),
+        if (email != null || page != null)
+          OperatorContactSection(server: server),
         if (privateDays != null || communityDaysDefault != null)
           Section(
             title: texts.accountServerKeeps,

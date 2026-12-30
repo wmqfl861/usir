@@ -39,6 +39,7 @@ export const PAGE_TITLES = {
   media: "文件",
   servers: "屏蔽的服务器",
   announcements: "公告",
+  contact: "联系方式",
   invites: "邀请码",
   retention: "保留期",
   storage: "存储额度",
@@ -252,7 +253,7 @@ export const TOLD_TEXT = {
   account: {
     reason: "告诉账号的主人：违反了哪一条",
     message: "写给账号主人的话（App 里看得到，最多 1000 字）",
-    hint: "账号的主人在 App 里看得到被暂停了、申诉期到什么时候，还有上面这两项。写明因为什么内容，想申诉的话怎样找到你。不要写是谁举报的，也不要写让人猜得出是谁的话。",
+    hint: "账号的主人在 App 里看得到被暂停了、申诉期到什么时候，还有上面这两项。写明因为什么内容。想申诉的话怎样找到你，App 照“联系方式”页写在下面；那里没有留的，在这里写上。不要写是谁举报的，也不要写让人猜得出是谁的话。",
     why: (rule: string) => `告诉账号主人的理由：${rule}`,
     words: (words: string) => `写给账号主人的话：${words}`,
     nothing: "没有告诉账号的主人为什么暂停。",
@@ -260,7 +261,7 @@ export const TOLD_TEXT = {
   community: {
     reason: "告诉群主：违反了哪一条",
     message: "写给群主的话（App 里看得到，最多 1000 字）",
-    hint: "社群里每个人都看得到它正在关闭、哪天解散，上面这两项只有群主在 App 里看得到。写明因为什么内容，想申诉的话怎样找到你。不要写是谁举报的，也不要写让人猜得出是谁的话。",
+    hint: "社群里每个人都看得到它正在关闭、哪天解散，上面这两项只有群主在 App 里看得到。写明因为什么内容。想申诉的话怎样找到你，App 照“联系方式”页写在下面；那里没有留的，在这里写上。不要写是谁举报的，也不要写让人猜得出是谁的话。",
     why: (rule: string) => `告诉群主的理由：${rule}`,
     words: (words: string) => `写给群主的话：${words}`,
     nothing: "没有告诉群主为什么关闭。",
@@ -268,7 +269,7 @@ export const TOLD_TEXT = {
   message: {
     reason: "告诉发消息的人：违反了哪一条",
     message: "写给发消息的人的话（App 里看得到，最多 1000 字）",
-    hint: "消息被服务器的运营者删掉了，频道里每个人都看得到。上面这两项只有发消息的人在 App 里看得到，账号要在这台服务器上；别的服务器上的账号看不到。写明因为什么内容，想申诉的话怎样找到你。不要写是谁举报的，也不要写让人猜得出是谁的话。",
+    hint: "消息被服务器的运营者删掉了，频道里每个人都看得到。上面这两项只有发消息的人在 App 里看得到，账号要在这台服务器上；别的服务器上的账号看不到。写明因为什么内容。想申诉的话怎样找到你，App 照“联系方式”页写在下面；那里没有留的，在这里写上。不要写是谁举报的，也不要写让人猜得出是谁的话。",
     why: (rule: string) => `告诉发消息的人的理由：${rule}`,
     words: (words: string) => `写给发消息的人的话：${words}`,
     nothing: "没有告诉发消息的人为什么删除。",
@@ -921,6 +922,28 @@ export const UPDATE_TEXT = {
     "这台服务器不查有没有新版本，有安全更新时这里也不会提示，请自己留意版本记录。要它每天查，在服务器上运行：sudo usir-admin upgrade --update-check yes。",
 } as const;
 
+/** How users reach the operator (contact-page.tsx), on its page and on the overview. */
+export const CONTACT_TEXT = {
+  title: "联系方式",
+  hint: "账号被暂停、社群正在关闭、消息被删掉、忘了登录保护口令的人，App 都请他们来找这台服务器的运营者。在这里留下邮箱或者网页，App 就在那里写出来，“我的”里的“服务器信息”页上也有。别的服务器的运营者也查得到。",
+  isPublic:
+    "它是公开的，不登录也读得到，因为来找你的人可能正好登录不了。所以不要用自己平常的邮箱。App 写明这是运营者留的，能复制，点不开。",
+  email: "邮箱",
+  page: "网页（你的网站上的一页，或者一个群的链接）",
+  save: "保存",
+  saved: "已经保存，App 几分钟以后就看得到。",
+  removed: "已经去掉。App 请人来找你的时候，说不出怎样找。",
+  problems: {
+    email: "这不是一个邮箱。要像 name@example.org 这样，只能写一个。",
+    page: "这不是一个网址，或者不是用 https:// 开头的。",
+  },
+  none: "没有留。App 请人来找你的时候，说不出怎样找。",
+  atEmail: (email: string) => `邮箱：${email}`,
+  atPage: (page: string) => `网页：${page}`,
+  write: "去写",
+  change: "去改",
+} as const;
+
 export const ANNOUNCEMENT_TEXT = {
   hint: "公告显示在这台服务器的每个 App 里。服务器没法给用户发邮件或短信，停止服务、停机维护这样的事要在这里提前公告。公告是公开的，不登录也读得到；标题和内容都按纯文本显示，换行会保留。",
   publish: "发布公告",
@@ -972,6 +995,7 @@ export const ACTION_KINDS: Readonly<Record<string, string>> = {
   media: "文件",
   server: "屏蔽的服务器",
   announcement: "公告",
+  contact: "联系方式",
   invite: "邀请码",
   config: "可调数值",
   directory: "目录",
@@ -1008,6 +1032,7 @@ export const ACTION_LABELS: Readonly<Record<string, string>> = {
   "announcement.publish": "发布公告",
   "announcement.update": "修改公告",
   "announcement.delete": "撤下公告",
+  "contact.set": "改联系方式",
   "directory.session": "取得目录的管理凭据",
   "invite.create": "签发邀请码",
   "invite.revoke": "撤销邀请码",

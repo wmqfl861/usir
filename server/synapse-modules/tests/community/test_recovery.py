@@ -21,10 +21,12 @@ from test_reconciler import (
 from twisted.internet import defer
 from wp2_fakes import MAX_DEPTH, SERVICE, FakeEvent, Server, start_server
 
+from usir_synapse.common.lost_rooms import TELL_AFTER_MS
 from usir_synapse.common.testing import FakePolicy, resolve, started
 from usir_synapse.community import events as ev
 from usir_synapse.community import plan
 from usir_synapse.community.catch_up import ANSWER_S
+from usir_synapse.community.matrix import JOINT
 from usir_synapse.community.reconciler import LOST_TRIES, _Action
 from usir_synapse.community.reconciler import RETRY_MIN_MS as LOST_MIN_MS
 from usir_synapse.community.recovery import (
@@ -99,6 +101,11 @@ def gaps(server: Server) -> list[str]:
     return server.api._hs.federation_events.gaps
 
 
+def ten_before(server: Server, room_id: str) -> str:
+    """Of the latest event of a room Synapse gets no more than the ten before it."""
+    return server.api.room(room_id).timeline[-11].event_id
+
+
 def same(one: Server, other: Server, *rooms: str) -> bool:
     """Whether two servers have the same history of these rooms, in the same order."""
     ids = [
@@ -139,7 +146,8 @@ def test_what_happened_since_the_backup_comes_back_from_the_other_server() -> No
     assert behind(here) == [] and resolve(here.community.store.pending_spaces()) == []
     assert sorted(asked(here)) == sorted((HS2, room_id) for room_id in everywhere)
     assert resolve(here.community.recovery.before_pass(space_id)) == 0
-    assert here.api._hs.federation_sender.sent_again == []
+    here.api.advance(TELL_AFTER_MS)
+    assert told_about(here) == []
     hears(there, here, *everywhere)
     assert same(here, there, *everywhere)
 
@@ -153,7 +161,7 @@ def test_nothing_that_comes_in_makes_a_server_ask_that_was_not_restored() -> Non
     here.api.sent(last(there, space_id))
     here.api.sent(last(there, rooms["general"]))
     here.settle()
-    assert gaps(here) == [last(there, space_id).event_id, last(there, rooms["general"]).event_id]
+    assert gaps(here) == [ten_before(there, room_id) for room_id in (space_id, rooms["general"])]
     assert asked(here) == asked(here, "backfill") == []
 
 
@@ -708,11 +716,10 @@ def came_after_the_backup(known_as: str) -> tuple[Server, Server, list[str], Any
     return here, there, everywhere, bring_back
 
 
-def sent_again(server: Server) -> dict[str, list[str]]:
-    """The rooms that something was sent of again, and to whom."""
-    stored = server.api.stored_events
-    sent = server.api._hs.federation_sender.sent_again
-    return {stored[event_id].room_id: servers for event_id, servers in sent}
+def told_about(server: Server) -> list[str]:
+    """The rooms in which something was written only for others to ask for what came before."""
+    events = server.api.stored_events.values()
+    return sorted(event.room_id for event in events if event.type == JOINT)
 
 
 @pytest.mark.parametrize("known_as", ["invite", "leave"])
@@ -725,32 +732,39 @@ def test_whom_the_space_only_names_may_have_come_in_since_the_backup(known_as: s
     assert sorted(asked(here)) == sorted((HS2, room_id) for room_id in everywhere)
     assert behind(here) == [] and gaps(here) == []
     # What came last is known there: they have sent it themselves.
-    assert sent_again(here) == {}
+    here.api.advance(TELL_AFTER_MS)
+    assert told_about(here) == []
     assert same(here, there, *everywhere)
 
 
-def test_what_was_written_before_it_was_known_that_somebody_came_is_sent_to_them() -> None:
+def test_what_was_written_before_it_was_known_that_somebody_came_gets_to_them() -> None:
     here, there, everywhere, bring_back = came_after_the_backup("invite")
     up = here.api._hs.others.up
     up.clear()
     here = bring_back(horizon_ms=2_000)
     cat = member_join(here, everywhere[0], "cat")
     here.settle(horizon_ms=2_000)
-    latest = {here.api.message(cat, room_id).event_id for room_id in everywhere[1:]}
-    latest.add(last(here, everywhere[0]).event_id)
-    assert sent_again(here) == {}
+    wrote = {room_id: here.api.message(cat, room_id).event_id for room_id in everywhere}
     up[HS2] = there.api
     here.api._hs.others.left_alone.clear()
     here.api.advance(RETRY_MIN_MS)
-    sent = here.api._hs.federation_sender.sent_again
-    assert sorted(sent) == sorted((event_id, [HS2]) for event_id in latest)
-    # From now on Synapse sends them everything by itself.
-    here.settle()
+    back_ms = here.api.clock.now_ms
+    here.settle(horizon_ms=1_000)
     assert memberships(here, SAM, everywhere) == memberships(here, cat, everywhere) == {"join"}
-    assert behind(here) == [] and len(sent) == len(everywhere)
+    assert behind(here) == [] and told_about(here) == []
+    *quiet, busy = everywhere
+    goes_on = here.api.message(cat, busy)  # Synapse sends them that by itself
+    here.api.advance(back_ms + TELL_AFTER_MS - here.api.clock.now_ms)
+    assert told_about(here) == sorted(quiet)
+    for room_id, event_id in wrote.items():
+        end = last(here, room_id)
+        assert event_id in end.follows and len(end.follows) == 2
+    assert last(here, busy) == goes_on
+    here.settle()
+    assert len(told_about(here)) == len(quiet)
 
 
-def test_that_somebody_cannot_be_sent_something_is_no_harm(
+def test_that_somebody_cannot_be_told_something_is_no_harm(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     here, there, everywhere, bring_back = came_after_the_backup("invite")
@@ -761,7 +775,7 @@ def test_that_somebody_cannot_be_sent_something_is_no_harm(
     here.settle(horizon_ms=2_000)
     up[HS2] = there.api
     here.api._hs.others.left_alone.clear()
-    here.api._hs.federation_sender._send_pdu = None  # type: ignore[assignment]
+    here.api._hs.event_creation._send_dummy_event_after_room_join = None  # type: ignore
     here.api.advance(RETRY_MIN_MS)
     here.settle()
     assert memberships(here, SAM, everywhere) == {"join"} and behind(here) == []
@@ -1284,7 +1298,7 @@ def test_if_its_server_does_not_tell_what_is_missing_the_state_that_it_gives_cou
     change = started(here.api.receive(renames(there, RITA, space_id)))
     assert not change.called
     here.api._hs.reactor.advance(ANSWER_S)
-    assert change.called and gaps(here) == [last(there, space_id).event_id]
+    assert change.called and gaps(here) == [ten_before(there, space_id)]
     here.settle(horizon_ms=2_000)
     assert behind(here) == [space_id]
     space = here.api.room(space_id)

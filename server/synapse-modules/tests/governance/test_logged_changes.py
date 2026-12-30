@@ -154,6 +154,10 @@ def withdraw(server: Server) -> Request:
     return "DELETE", published(server), None
 
 
+def set_contact(_: Server) -> Request:
+    return "PUT", "/contact", {"v": 1, "email": "ops@example.org"}
+
+
 def reported(server: Server) -> str:
     status, answer = server.report(report_body(community_target(), megolm("$a3")))
     assert status == 200, answer
@@ -245,6 +249,7 @@ OPERATIONS: dict[str, tuple[Callable[[Server], Request], list[str]]] = {
     "publishAnnouncement": (publish, ["announcement.publish"]),
     "updateAnnouncement": (update, ["announcement.update"]),
     "deleteAnnouncement": (withdraw, ["announcement.delete"]),
+    "setContact": (set_contact, ["contact.set"]),
     "decryptReportEvidence": (show_evidence, ["report.view_evidence"]),
     "resolveReport": (resolve_report, ["report.resolve"]),
     "reopenReport": (reopen_report, ["report.reopen"]),

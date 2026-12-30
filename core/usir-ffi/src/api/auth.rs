@@ -260,6 +260,9 @@ pub struct ServerInfo {
     /// server will be shut down. The app shows them before the user signs
     /// up, too.
     pub announcements: Vec<Announcement>,
+    /// How to reach its operator: for whoever was suspended there, cannot
+    /// log in, or disagrees with what the operator did.
+    pub contact: OperatorContact,
 }
 
 /// How long a server keeps messages, in days. It says nothing about the
@@ -293,6 +296,18 @@ pub struct ServerLimits {
     pub channels: Option<u32>,
     /// The size of one file that goes through the server, in bytes.
     pub file_bytes: Option<i64>,
+}
+
+/// How to reach the operator of a server, as the operator wrote it; both
+/// are `None` while they have written nothing. Nobody has checked whose these
+/// are, so the app shows them as the operator's words: text to copy, and
+/// nothing to tap that opens something.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OperatorContact {
+    /// An email address, in ASCII.
+    pub email: Option<String>,
+    /// A web page: an `https://` address, in ASCII.
+    pub page: Option<String>,
 }
 
 /// An announcement of a server's operator.

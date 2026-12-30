@@ -65,6 +65,8 @@ never keeps users' IP addresses. So far:
   accounts.
 - ``announcements``: the operator's announcements, edited through the admin API and
   published in ``server_info.announcements`` (WP1's server_info), from memory.
+- ``contact``: how to reach the operator, edited and published the same way
+  (``server_info.contact``), and at ``/.well-known/matrix/support``.
 - ``GovernancePolicy``: installed into ``ctx.policy``: whether this server deals with
   another server (``servers``), from memory or finding out first, and whether a
   community is blocked, from memory.
@@ -122,6 +124,12 @@ from usir_synapse.governance.communities import define_tunables as define_commun
 from usir_synapse.governance.condition import Condition, eyes
 from usir_synapse.governance.condition import define_tunables as define_condition_tunables
 from usir_synapse.governance.console import ConsoleResource, register_console
+from usir_synapse.governance.contact import (
+    Contact,
+    ContactAdmin,
+    SupportResource,
+    register_support,
+)
 from usir_synapse.governance.evidence import EvidenceKey
 from usir_synapse.governance.files import Files
 from usir_synapse.governance.guard import ServerGuard, creator_of
@@ -359,6 +367,8 @@ class Governance:
         )
         self.announcements = Announcements(ctx.api)
         self.announcements_admin = AnnouncementsAdmin(self.announcements, self.log, ctx.clock_ms)
+        self.contact = Contact(ctx.api)
+        self.contact_admin = ContactAdmin(self.contact, self.log, ctx.api.server_name)
         self.actions_admin = ActionsAdmin(self.log)
         self.sweep = Sweep(
             ctx.admin,
@@ -577,9 +587,12 @@ class Governance:
         self.known_communities.register(self.ctx.router)
         self.media_admin.register(self.ctx.router)
         self.announcements_admin.register(self.ctx.router)
+        self.contact_admin.register(self.ctx.router)
         self.actions_admin.register(self.ctx.router)
         self.condition.register(self.ctx.router)
         self.ctx.server_info.provide("announcements", self.announcements.published, owner=OWNER)
+        self.ctx.server_info.provide("contact", self.contact.published, owner=OWNER)
+        register_support(self.ctx.api, SupportResource(self.ctx.gate, self.contact.support))
         self.reports_api.register(self.ctx.router)
         self.messages_admin.register(self.ctx.router)
         self.own_data.register(self.ctx.router)
@@ -602,6 +615,7 @@ class Governance:
         await self.blocked.load()
         await self.blocked_communities.load()
         await self.announcements.load()
+        await self.contact.load()
         if self.reports.key is None:
             logger.warning(
                 "governance has no evidence_key_path: reports keep the check results of"
