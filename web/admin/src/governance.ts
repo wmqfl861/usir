@@ -108,14 +108,16 @@ export interface Action {
 export interface ServerCondition {
   v: 1;
   /**
-   * disk_full, mail_failing, sms_failing, sms_spent, disk_low, certificate_late, backup_late,
-   * copy_late; new values may come.
+   * disk_full, mail_failing, sms_failing, sms_spent, oidc_failing, disk_low, certificate_late,
+   * backup_late, copy_late; new values may come.
    */
   needs: string[];
   /** Absent without a mail server. */
   mail?: Sending;
   /** Absent without an SMS gateway. `daily_budget` 0: none are sent. */
   sms?: Sending & { used_today: number; daily_budget: number };
+  /** One for each of Google and Apple that people can log in with; absent without either. */
+  oidc?: SigningKeys[];
   disk?: { free_bytes: number; total_bytes: number };
   /** `days`: after how many without a new one the server says so; 0: never. `copy`: where they
    * are stored in the cloud too, the newest there. */
@@ -127,11 +129,33 @@ export interface ServerCondition {
 export interface Sending {
   /** When it last worked. */
   worked_ts?: number;
-  /** Those that failed in a row, and at which step the last one did: connect, login, sender or
-   * message; new values may come. */
-  failure?: { step: string; detail: string; since_ts: number; last_ts: number; count: number };
+  failure?: Failure;
   /** How many recipients were refused in a row. */
   refused: number;
+}
+
+/** The tries that failed in a row, and at which step the last one did: connect, login, sender
+ * or message; new values may come. */
+export interface Failure {
+  step: string;
+  detail: string;
+  since_ts: number;
+  last_ts: number;
+  count: number;
+}
+
+/** The keys that Google or Apple publishes at `host`, with which the server checks who logs in
+ * with an account there. */
+export interface SigningKeys {
+  /** google or apple; new values may come. */
+  provider: string;
+  host: string;
+  /** When those at hand were fetched, and until when they serve; absent when there are none. */
+  fetched_ts?: number;
+  serve_until_ts?: number;
+  failure?: Failure;
+  /** Whether this is among what needs the operator. */
+  failing: boolean;
 }
 
 export interface Listed<T> {

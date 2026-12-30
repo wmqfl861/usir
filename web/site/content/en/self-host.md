@@ -301,6 +301,18 @@ usir-admin test-email you@example.org
 
 It goes the same way as the codes. When one person says that no codes arrive while others get theirs, try it like this, too: send one to an address of your own with the same email provider, and see whether it ends up among the spam.
 
+### When nobody can sign in with Google or Apple {#accounts-elsewhere}
+
+If you allow these accounts, the server checks each sign-in with keys that Google and Apple publish, and fetches them every hour. When it cannot, those that it got before serve for 24 hours at most. After that, people cannot sign in with such an account on a new phone, and nobody new can sign up with one. After three failures in a row the console's page Overview says at the top which of the two it is and how long the keys still serve, and if you left an address, you also get an email. How it is at any other time is on that page under Sign-in with Google and Apple.
+
+They may have a fault there that is over in an hour or two. If it lasts, usually the network that the server is in does not reach them, or the firewall does not let `www.googleapis.com` and `appleid.apple.com` through. When you have fixed it, run the [self-check](#selfcheck), which connects again at once.
+
+If they stay out of reach, turn this kind of sign-in off, so that nobody tries in vain. People who have signed up with it stay signed in on the phone they use, but cannot change phones or delete their account until it is on again. This is for Google; for Apple, use `--apple-client-ids`:
+
+```sh
+sudo usir-admin upgrade --google-client-ids ""
+```
+
 ### Blocking servers, and other Matrix servers {#blocking}
 
 Enter a server name on the console's page Blocked servers, or `*.` followed by a domain (every server below it). It takes effect at once:
