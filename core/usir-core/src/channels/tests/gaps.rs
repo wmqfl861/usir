@@ -2,6 +2,8 @@
 
 //! What a sync leaves out, and what the phone asks the server for of that.
 
+use usir_types::matrix::TimelineGap;
+
 use super::*;
 
 impl Phone {
@@ -16,6 +18,12 @@ impl Phone {
         }
         alice.sync().await;
         alice
+    }
+
+    /// In how many places something is missing.
+    async fn gaps(&self) -> usize {
+        let messages = self.messages().await;
+        messages.iter().filter(|message| message.marks().gap.is_some()).count()
     }
 
     pub(super) async fn fills(&self, gap: &MessageId) {
@@ -309,10 +317,10 @@ async fn a_message_can_be_looked_up_and_gone_to() {
     assert_eq!((in_words(&quoted), quoted.sender), ("two".to_owned(), bob.me.clone()));
     assert_eq!(alice.stands().await, stand(&["…"], 0, None));
     let nowhere = EventId::new("$nowhere");
-    for missing in [&oops, &nowhere] {
-        assert_eq!(channels.message(room, missing).await.unwrap(), None);
-        assert_eq!(channels.fetch(room, missing).await.unwrap(), None);
-    }
+    assert_eq!(channels.message(room, &nowhere).await.unwrap(), None);
+    // The server says that somebody deleted it.
+    assert_eq!(channels.message(room, &oops).await.unwrap(), None);
+    assert_eq!(channels.fetch(room, &oops).await.unwrap(), None);
     assert_eq!(alice.stands().await, stand(&["…"], 0, None));
 
     let there = channels.fetch(room, &two).await.unwrap().unwrap();
@@ -323,5 +331,135 @@ async fn a_message_can_be_looked_up_and_gone_to() {
     let asked = alice.asked(&community).len();
     assert!(channels.fetch(room, &one).await.unwrap().is_some());
     assert!(channels.message(room, &one).await.unwrap().is_some());
+    // Nothing is missing any more where it could be.
+    assert_eq!(channels.fetch(room, &nowhere).await.unwrap(), None);
     assert_eq!(alice.asked(&community).len(), asked);
+}
+
+/// Its server gets it from the others once somebody asks for what is missing.
+#[tokio::test]
+async fn a_message_that_the_server_does_not_have_yet_can_be_gone_to() {
+    let community = Community::new(false).await;
+    let (alice, bob) = (community.member("alice").await, community.member("bob").await);
+    bob.says("one").await;
+    alice.sync().await;
+    community.server.cut_off(&community.room, &[&bob.me]).unwrap();
+    let there = bob.says("there").await;
+    bob.says("back").await;
+    community.server.reconnect(&community.room, 1).unwrap();
+    for body in 1..=30 {
+        bob.says(&body.to_string()).await;
+        if body % 15 == 0 {
+            alice.sync().await;
+        }
+    }
+    let (channels, room) = (&alice.channels, &community.room);
+    let (shown, ..) = alice.stands().await;
+    assert_eq!((alice.gaps().await, shown.len()), (3, 24));
+    assert_eq!(channels.message(room, &there).await.unwrap(), None);
+    assert!(alice.asked(&community).is_empty());
+
+    // From the latest on, until it is there.
+    let found = channels.fetch(room, &there).await.unwrap().unwrap();
+    assert_eq!(found.id, MessageId::of_event(&there));
+    let (shown, ..) = alice.stands().await;
+    assert_eq!(shown[..6], ["…", "one", "…", "there", "back", "1"]);
+    assert_eq!(shown.len(), 35);
+}
+
+#[tokio::test]
+async fn one_page_is_asked_for_at_a_time() {
+    let community = Community::new(false).await;
+    let bob = community.member("bob").await;
+    let alice = Phone::away(&community, &bob).await;
+    let (channels, room) = (&alice.channels, &community.room);
+    let messages = alice.messages().await;
+    let gaps = messages.iter().filter(|message| message.marks().gap.is_some());
+    let gaps: Vec<_> = gaps.map(|gap| gap.id.clone()).collect();
+    let fills = |gap: usize| channels.fill_gap(room, &gaps[gap]);
+    alice.archive.take_turns();
+    let (one, two, three, four) = futures::join!(fills(1), fills(1), fills(0), fills(1));
+    for result in [one, two, three, four] {
+        result.unwrap();
+    }
+    let sizes: Vec<_> = alice.asked(&community).iter().map(Vec::len).collect();
+    // Whoever had waited found that something had come.
+    assert_eq!(sizes, [5, 3, 0]);
+    let (shown, _, start) = alice.stands().await;
+    assert_eq!((shown.len(), start), (16, Some(Start::Beginning)));
+}
+
+impl Community {
+    /// Something is missing on the phone in seven places, a message among it
+    /// from another time: once from the future, once from the past.
+    async fn has_gaps(&self) -> (Phone, Vec<EventId>) {
+        let (alice, bob) = (self.member("alice").await, self.member("bob").await);
+        let clock = &self.clock;
+        let mut odd = Vec::new();
+        for part in 1..=7 {
+            clock.advance(60 * 60 * SECOND);
+            for body in 1..=12 {
+                bob.says(&format!("{part}.{body}")).await;
+                if body == 1 {
+                    let now = clock.now();
+                    clock.set(if part % 2 == 0 { now - DAY } else { now + DAY });
+                    odd.push(bob.says(&format!("odd {part}")).await);
+                    clock.set(now);
+                }
+            }
+            alice.sync().await;
+        }
+        assert_eq!(alice.gaps().await, 7);
+        (alice, odd)
+    }
+}
+
+/// Any server can say any time.
+#[tokio::test]
+async fn a_message_can_be_gone_to_wherever_it_is_missing() {
+    let community = Community::new(false).await;
+    let (alice, odd) = community.has_gaps().await;
+    // Each gap takes two requests, of which the second says that this was all;
+    // but for the first gap, where the channel begins.
+    for (part, gaps, asked) in [(7, 7, 1), (4, 4, 7), (6, 2, 11), (5, 2, 11)] {
+        let found = alice.channels.fetch(&community.room, &odd[part - 1]).await.unwrap();
+        assert_eq!(in_words(&found.unwrap()), format!("odd {part}"));
+        assert_eq!((alice.gaps().await, alice.asked(&community).len()), (gaps, asked));
+    }
+}
+
+/// It does not go on for ever for one of which nobody knows.
+#[tokio::test]
+async fn a_message_that_is_nowhere_is_not_looked_for_everywhere() {
+    let community = Community::new(false).await;
+    let (alice, _) = community.has_gaps().await;
+    let nowhere = EventId::new("$nowhere");
+    for (gaps, asked) in [(2, 10), (0, 13), (0, 13)] {
+        assert_eq!(alice.channels.fetch(&community.room, &nowhere).await.unwrap(), None);
+        assert_eq!((alice.gaps().await, alice.asked(&community).len()), (gaps, asked));
+    }
+}
+
+#[tokio::test]
+async fn a_message_is_not_there_when_the_server_does_not_take_the_gap() {
+    let community = Community::new(false).await;
+    let bob = community.member("bob").await;
+    let alice = Phone::away(&community, &bob).await;
+    let there = alice
+        .matrix
+        .fill_gap(&community.room, &TimelineGap::whole_timeline(), 100)
+        .await;
+    let three = there
+        .unwrap()
+        .events
+        .into_iter()
+        .find(|event| event.content["body"] == "3")
+        .unwrap();
+    community.server.refuse_gaps();
+    for event in [&three.event_id, &EventId::new("$nowhere")] {
+        let found = alice.channels.fetch(&community.room, event).await;
+        assert_eq!(found.unwrap(), None);
+    }
+    let shown = [&["0", "…"], &LATEST[..]].concat();
+    assert_eq!(alice.stands().await, stand(&shown, 11, Some(Start::Deleted)));
 }

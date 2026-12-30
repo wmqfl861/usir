@@ -320,10 +320,9 @@ async fn whoever_comes_back_goes_on_where_they_were() {
     alice.sync().await;
     assert_eq!(alice.stands().await, stand(&["…", "one", "…", "three"], 1, None));
 
+    // The server gives what was before "one" along with "two".
     let gap = alice.gap_after("one").await;
     alice.channels.fill_gap(&community.room, &gap).await.unwrap();
-    assert_eq!(alice.stands().await, stand(&["…", "one", "two", "three"], 2, None));
-    alice.channels.fetch_older(&community.room).await.unwrap();
     let all = stand(&["one", "two", "three"], 2, Some(Start::Beginning));
     assert_eq!(alice.stands().await, all);
 }

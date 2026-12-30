@@ -42,7 +42,7 @@ impl Community {
 
     /// The user of `phone` logs in there once more, which makes it another
     /// device.
-    async fn log_in_again(&self, phone: Phone) -> Phone {
+    pub(super) async fn log_in_again(&self, phone: Phone) -> Phone {
         let name = phone.me.localpart().unwrap();
         let matrix = self.server.logged_in_client(name).await;
         self.app(matrix, phone.archive, phone.told, false)

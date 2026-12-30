@@ -414,7 +414,8 @@ async fn a_line_that_comes_again_stays_where_it_is() {
     assert_eq!(alice.stands().await, stand(&shown, 3, None));
 }
 
-/// What is missing behind a line goes no further back than to there.
+/// What is missing behind a line goes no further back than to there, and what
+/// comes from before that is missing elsewhere.
 #[tokio::test]
 async fn nothing_is_asked_for_twice_because_of_a_line() {
     let name = |name: &str| StateEvent::new("m.room.name", json!({ "name": name }));
@@ -436,8 +437,8 @@ async fn nothing_is_asked_for_twice_because_of_a_line() {
 
     let gap = alice.messages().await.remove(3).id;
     alice.channels.fill_gap(&community.room, &gap).await.unwrap();
-    let shown = ["…", "one", "Renamed: Books", "two", "three"];
-    assert_eq!(alice.stands().await, stand(&shown, 3, None));
+    let shown = ["one", "Renamed: Books", "two", "three"];
+    assert_eq!(alice.stands().await, stand(&shown, 3, Some(Start::Beginning)));
     let asked = community.server.pages_of(&community.room, &alice.me).unwrap();
     assert_eq!(asked.len(), 1);
 }

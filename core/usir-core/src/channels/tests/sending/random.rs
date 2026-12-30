@@ -123,6 +123,11 @@ struct Life {
     late: BTreeSet<String>,
     /// Those that did not go for some reason, and so may go later than others.
     failed: BTreeSet<String>,
+    /// What was on the server of bob or that of alice when they stopped to
+    /// reach each other; `None` while they do.
+    before: Option<BTreeSet<String>>,
+    /// What was written in such times. It came to the others later.
+    late_for_others: BTreeSet<String>,
     /// Opens the copy of the room keys on the server.
     recovery: RecoverySecret,
     story: Story,
@@ -197,6 +202,8 @@ impl Life {
             files: BTreeMap::new(),
             late: BTreeSet::new(),
             failed: BTreeSet::new(),
+            before: None,
+            late_for_others: BTreeSet::new(),
             recovery,
             story: Story(seed, Vec::new()),
         }
@@ -233,7 +240,7 @@ impl Life {
             true => usize::try_from(self.dice.below(60)).unwrap(),
             false => FOR_EVER,
         };
-        let is_over = match self.dice.below(29) {
+        let is_over = match self.dice.below(31) {
             0..=4 => self.writes(steps).await,
             5..=9 => self.syncs(steps).await,
             10..=11 => {
@@ -251,6 +258,7 @@ impl Life {
                 true
             }
             26 => self.deletes(steps).await,
+            27..=28 => self.servers_part_or_meet(),
             _ => self.waits(steps).await,
         };
         if !is_over || self.dice.once_in(10) {
@@ -389,7 +397,7 @@ impl Life {
         };
         self.story.tell(format!("{time:?} pass"));
         if time > HOUR {
-            let there = self.on_the_server().await;
+            let there = self.on_the_server();
             let phone = &self.app.phone;
             for message in phone.messages().await {
                 let body = self.said_by(&message);
@@ -415,6 +423,28 @@ impl Life {
         };
         self.story.tell(format!("{weather:?}"));
         self.becomes(weather);
+        true
+    }
+
+    /// The servers of bob and of alice do not reach each other for a while.
+    fn servers_part_or_meet(&mut self) -> bool {
+        let there = self.on_the_server();
+        let Community { server, room, .. } = &self.community;
+        match self.before.take() {
+            Some(before) => {
+                let latest = 1 + self.dice.below(3) as usize;
+                self.story
+                    .tell(format!("the servers meet again, with {latest} messages"));
+                self.late_for_others
+                    .extend(there.into_iter().filter(|body| !before.contains(body)));
+                server.reconnect(room, latest).unwrap();
+            }
+            None => {
+                self.story.tell("the servers do not reach each other");
+                server.cut_off(room, &[&self.bob.me]).unwrap();
+                self.before = Some(there.into_iter().collect());
+            }
+        }
         true
     }
 
@@ -535,7 +565,7 @@ impl Life {
             }
             3 => {
                 self.story.tell("logs in once more");
-                let notices = self.community.notices(&self.bob).await;
+                let notices = self.community.notices(&self.bob);
                 self.old_notices = notices.into_iter().map(|notice| notice.event_id).collect();
                 (self.logs_in_again(phone).await, VecDeque::new())
             }
@@ -580,19 +610,24 @@ impl Life {
     }
 
     /// What is in the channel, as the server has it.
-    async fn on_the_server(&mut self) -> Vec<String> {
-        let weather = self.weather;
-        self.becomes(Weather::Fine);
-        let there = self.community.has(&self.bob).await;
-        self.becomes(weather);
-        there
+    fn on_the_server(&self) -> Vec<String> {
+        let Community { server, room, .. } = &self.community;
+        let all = server.everything_in(room, &self.bob.matrix).unwrap();
+        let messages = all.iter().filter(|event| work::is_message(event));
+        messages
+            .map(|event| event.content["body"].as_str().unwrap_or("?").to_owned())
+            .collect()
     }
 
     /// No message is lost or there twice, none is somewhere else than on the
     /// server, and none is missing without a sign.
     async fn check(&mut self) {
         self.comes_to_rest().await;
-        let there = self.on_the_server().await;
+        let there = self.on_the_server();
+        if let Some(before) = &self.before {
+            let new = there.iter().filter(|body| !before.contains(*body));
+            self.late_for_others.extend(new.cloned());
+        }
         let phone = &self.app.phone;
         self.story.tell(format!("  {}", phone.shows().await.join(", ")));
         let messages = phone.messages().await;
@@ -620,6 +655,10 @@ impl Life {
         // The phone has not heard of these yet, or not from somebody whom it
         // can believe that.
         on_their_way.extend(self.of_bob.values().chain(self.of_alice.values()).cloned());
+        // So it is with what bob writes while the servers do not reach each
+        // other. Later it is somewhere else than on the server.
+        let of_bob = self.late_for_others.iter().filter(|body| body.starts_with('b'));
+        on_their_way.extend(of_bob.cloned());
         let twice = there.iter().collect::<BTreeSet<_>>().len() < there.len();
         assert!(!twice, "the server has one twice: {there:?}");
 
@@ -648,6 +687,9 @@ impl Life {
     async fn ends_well(&mut self) {
         self.story.tell("everything is well again");
         self.becomes(Weather::Fine);
+        if self.before.is_some() {
+            self.servers_part_or_meet();
+        }
         for round in 0.. {
             assert!(round < 100, "it does not come to an end");
             for _ in 0..3 {
@@ -665,7 +707,7 @@ impl Life {
             self.check().await;
             // Nothing is missing any more: what the server does not have is
             // not there.
-            let there = self.on_the_server().await;
+            let there = self.on_the_server();
             let phone = &self.app.phone;
             let messages = phone.messages().await;
             let mut is_over = phone.archive.records("channel", "back/").await.unwrap().is_empty();
@@ -690,14 +732,14 @@ impl Life {
             }
         }
 
-        let there = self.on_the_server().await;
+        let there = self.on_the_server();
         let phone = &self.app.phone;
         assert_eq!(phone.archive.records("channel", "was/").await.unwrap(), []);
         // Of those that alice has taken back the phone never finds out about
         // some whether they went, because it is another device by now.
         let outs = read_all::<Out>(&*phone.archive, "out/").await.unwrap();
         assert!(outs.iter().all(|out| out.taken_back.is_some()), "{outs:?}");
-        assert_eq!(self.shown_on(phone).await, there);
+        self.shows_all(phone, &there).await;
         let taken_back: BTreeSet<&String> = self.taken_back.values().collect();
         // What bob has deleted can have gone once more, when nobody had told
         // the phone that it was there before.
@@ -731,8 +773,25 @@ impl Life {
                 .await
                 .unwrap();
         }
-        assert_eq!(self.shown_on(&self.bob).await, there);
+        self.shows_all(&self.bob, &there).await;
         self.files_are_there(&there).await;
+    }
+
+    /// `phone` shows `there`: each message once, and in this order what did not
+    /// come late.
+    async fn shows_all(&self, phone: &Phone, there: &[String]) {
+        let shown = self.shown_on(phone).await;
+        let in_time = |all: &[String]| {
+            let in_time = all.iter().filter(|body| !self.late_for_others.contains(*body));
+            in_time.cloned().collect::<Vec<_>>()
+        };
+        assert_eq!(in_time(&shown), in_time(there));
+        let sorted = |all: &[String]| {
+            let mut all = all.to_vec();
+            all.sort_unstable();
+            all
+        };
+        assert_eq!(sorted(&shown), sorted(there));
     }
 
     /// The messages that stand on `phone`, but for those that the server does
@@ -741,14 +800,9 @@ impl Life {
     /// vouches for its key; or it is about an own message of which the phone
     /// did not know yet that it had gone, or does not know with which key.
     async fn shown_on(&self, phone: &Phone) -> Vec<String> {
-        let all = TimelineGap::whole_timeline();
-        let page = phone.matrix.fill_gap(&phone.room, &all, 1000).await.unwrap();
-        let there: BTreeSet<&EventId> = page.events.iter().map(|event| &event.event_id).collect();
-        let mut notices = page
-            .events
-            .iter()
-            .filter(|event| event.event_type == RECALL)
-            .collect::<Vec<_>>();
+        let all = self.community.server.everything_in(&phone.room, &phone.matrix).unwrap();
+        let there: BTreeSet<&EventId> = all.iter().map(|event| &event.event_id).collect();
+        let mut notices: Vec<_> = all.iter().filter(|event| event.event_type == RECALL).collect();
         let waiting = read_all::<Waiting>(&*phone.archive, "waits/").await.unwrap();
         notices.retain(|notice| {
             let waits = |waiting: &Waiting| waiting.message.as_str() == notice.event_id.as_str();
