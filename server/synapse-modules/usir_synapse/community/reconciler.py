@@ -183,6 +183,11 @@ class _Community:
         """Merges changed something in a channel after this place."""
         self.merged[room_id] = min(place, self.merged.get(room_id, place))
 
+    def only_these(self, keys: set[str]) -> None:
+        """Nobody waits for a channel that is over."""
+        waiting = {user: (since, of & keys) for user, (since, of) in self.pending.items()}
+        self.pending = {user: (since, of) for user, (since, of) in waiting.items() if of}
+
     def decide_anew(self, scope: Scope) -> None:
         """Nobody of ``scope`` is let in before the pass that looks at them."""
         if scope.everything:
@@ -435,6 +440,7 @@ class Reconciler:
         listed = self._listed(rows)
         for room_id in state.arrivals.keys() - {room.room_id for room in listed}:
             del state.arrivals[room_id]
+        state.only_these({room.key for room in listed})
         if scope.everything:
             await self._sync_members(space_id, desired, listed, None, state)
             state.synced = True
@@ -565,10 +571,14 @@ class Reconciler:
     ) -> tuple[Desired | None, bool]:
         """What is in effect now, and whether that changed.
 
+        Only the last event of each kind is left to look at. What this server's users wrote was
+        checked before it became an event, by all that the space said then. Some of that may be
+        gone: an owner who dismisses an admin, mutes them and appoints somebody else has done
+        nothing wrong. So it is not checked again, except whether a new owner is still there.
+
         ``restored``: this server got the space's history back since a backup, but not what it
-        had accepted meanwhile. Only the last event of each kind is left to look at. What its
-        own users wrote was checked before it became an event. Others had the power for what
-        they wrote, or no server would have taken it, whoever is an admin now."""
+        had accepted meanwhile. Users of other servers had the power for what they wrote then,
+        or no server would have taken it, whoever is an admin now."""
         accepted = await self._store.accepted(space_id)
         candidates = [
             event
@@ -581,9 +591,12 @@ class Reconciler:
         candidates = await self._newer(candidates, accepted)
         # The rest goes by the settings, which say who the owner is. After a restore only the
         # last ones are there, and they can be later than what somebody wrote as the owner.
+        # Whom a mute is for was an ordinary member then, but whether they are one now is for
+        # the last roles to say, which can be later as well.
         candidates.sort(
             key=lambda e: (
                 restored and e.type != ev.SETTINGS,
+                e.type == ev.MUTE and self._rooms.is_mine(e.sender),
                 e.depth,
                 e.origin_server_ts,
                 e.event_id,
@@ -623,7 +636,10 @@ class Reconciler:
                     Writer(
                         event.sender,
                         is_trusted=event.sender == self.service
-                        or (restored and self._rooms.is_mine(event.sender)),
+                        or (
+                            self._rooms.is_mine(event.sender)
+                            and (restored or event.type != ev.SETTINGS)
+                        ),
                         had_power=restored,
                     ),
                     server_name=self._rooms.server_name,

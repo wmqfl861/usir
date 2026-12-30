@@ -141,7 +141,8 @@ class Desired:
         A mute whose target becomes the owner or an admin is void, and an admin who becomes
         the owner leaves the list of admins. Both for good, so the reconciler writes what is
         left over those events: a later demotion does not bring the mute back, and an owner
-        who hands the community on keeps no rights (R06-20).
+        who hands the community on keeps no rights (R06-20). A community that was listed and
+        became invite-only at the same moment is not listed.
         """
         if event_type == ev.SETTINGS:
             new = replace(self, settings=value, encrypted=self.encrypted or value.encrypted)
@@ -177,6 +178,9 @@ class Desired:
         if voided:
             new = replace(new, mutes={u: m for u, m in new.mutes.items() if u not in voided})
             left.update(((ev.MUTE, ev.mute_state_key(u)), ev.NO_MUTE.content()) for u in voided)
+        if new.listing is not None and new.listing.listed and new.settings.join_mode == "invite":
+            new = replace(new, listing=replace(new.listing, listed=False))
+            left[(ev.LISTING, "")] = new.listing.content()
         return new, left
 
 

@@ -395,6 +395,39 @@ def test_a_mute_ends_when_its_target_becomes_admin() -> None:
     assert heidi not in server.api.room(rooms["general"]).content(plan.PL)["users"]
 
 
+def test_a_mute_holds_whatever_the_owner_decides_next() -> None:
+    """When the service account gets to look at it, only the last list of admins is left: it
+    says neither that ivan was one, who has muted somebody, nor that he no longer was when
+    the owner muted him."""
+    server = start_server()
+    space_id, rooms, ivan, judy = with_admins(server)
+    kim = member_join(server, space_id, "kim")
+    server.settle()
+    until = {"v": 1, "until_ts": server.api.clock.now_ms + 3_600_000}
+    write(server, ivan, space_id, ev.MUTE, until, ev.mute_state_key(kim))
+    write(server, OWNER, space_id, ev.ROLES, {"v": 1, "admins": []})
+    write(server, OWNER, space_id, ev.MUTE, until, ev.mute_state_key(ivan))
+    write(server, OWNER, space_id, ev.ROLES, {"v": 1, "admins": [judy]})
+    server.settle()
+    assert server.api.room(space_id).content(ev.STATUS)["rejected"] == []
+    levels = {OWNER: 90, judy: 50, ivan: -1, kim: -1}
+    assert all(server.api.room(r).content(plan.PL)["users"] == levels for r in rooms[1:])
+
+
+def test_a_dismissal_holds_when_the_new_admin_leaves_at_once() -> None:
+    server = start_server()
+    space_id, rooms, _, _ = with_admins(server)
+    kim = member_join(server, space_id, "kim")
+    server.settle()
+    write(server, OWNER, space_id, ev.ROLES, {"v": 1, "admins": [kim]})
+    resolve(server.api.update_room_membership(kim, kim, space_id, "leave"))
+    server.settle()
+    space = server.api.room(space_id)
+    assert space.content(ev.STATUS)["rejected"] == []
+    assert space.content(ev.ROLES) == {"v": 1, "admins": [kim]}  # who comes back is one again
+    assert all(server.api.room(r).content(plan.PL)["users"] == {OWNER: 90, kim: 50} for r in rooms)
+
+
 def test_transferring_ownership_swaps_the_two_levels_everywhere() -> None:
     server = start_server()
     space_id = server.create_community("owner")
@@ -521,6 +554,34 @@ def test_switching_to_approval_encrypts_every_channel_and_keeps_new_members_wait
     resolve(server.api.update_room_membership(OWNER, judy, rooms["general"], "invite"))
     server.settle()
     assert "pending_invites" not in server.api.room(space_id).content(ev.STATUS)
+
+
+def test_nobody_waits_for_a_channel_that_was_removed() -> None:
+    server = start_server()
+    space_id = server.create_community("owner")
+    space = server.api.room(space_id)
+    write(server, OWNER, space_id, ev.SETTINGS, settings(server, space_id, join_mode="approval"))
+    fixed = space.content(ev.CHANNELS)["channels"]
+    books = {"key": "books", "name": "书单", "kind": "chat", "order": 3}
+    write(server, OWNER, space_id, ev.CHANNELS, {"v": 1, "channels": [*fixed, books]})
+    server.settle()
+    rooms = channels(server, space_id)
+    judy, kim = (member_join(server, space_id, name) for name in ("judy", "kim"))
+    server.settle()
+    for key in rooms.keys() - {"books"}:
+        resolve(server.api.update_room_membership(OWNER, kim, rooms[key], "invite"))
+    server.settle()
+
+    def waiting() -> dict[str, list[str]]:
+        entries = space.content(ev.STATUS).get("pending_invites", [])
+        return {entry["user_id"]: entry["channels"] for entry in entries}
+
+    keys = [channel["key"] for channel in fixed]
+    assert waiting() == {judy: [*keys, "books"], kim: ["books"]}
+    write(server, OWNER, space_id, ev.CHANNELS, {"v": 1, "channels": fixed})
+    server.settle()
+    assert waiting() == {judy: keys}
+    assert space.content(ev.STATUS)["pending_total"] == 1
 
 
 def test_switching_to_invite_only_encrypts_every_channel_and_later_ones_too() -> None:

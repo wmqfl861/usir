@@ -225,6 +225,46 @@ def test_a_new_name_does_not_undo_that_someone_left_a_channel(synapse: Synapse) 
     assert visitor.joined_rooms() == {space_id, *channels.values()} - {general}
 
 
+def test_a_new_name_does_not_bring_back_who_leaves_meanwhile(synapse: Synapse) -> None:
+    """Synapse writes it into one room of the user after the other. This one leaves the last
+    but one while that goes on."""
+    owner = login(synapse, "archivist")
+    space_id, _ = create(owner)
+    listing = owner.state(space_id)[(f"{NS}.community.channels", "")]["content"]
+    extra = [
+        {"key": f"room{n}", "name": f"房间 {n}", "kind": "chat", "order": 3 + n} for n in range(8)
+    ]
+    more = {**listing, "channels": [*listing["channels"], *extra]}
+    status, body = owner.put_state(space_id, f"{NS}.community.channels", "", more)
+    assert status == 200, body
+
+    def all_channels() -> dict[str, str] | None:
+        channels = (status_of(owner, space_id) or {}).get("channels", {})
+        return channels if len(channels) == len(more["channels"]) else None
+
+    *_, left, last = sorted(wait_for("all the channels", all_channels).values())
+    visitor = login(synapse, "passer")
+    status, body = visitor.call("POST", f"/_matrix/client/v3/join/{q(space_id)}", {})
+    assert status == 200, body
+    wait_for("the visitor in every channel", lambda: len(visitor.joined_rooms()) == 12 or None)
+    status, body = visitor.call(
+        "PUT",
+        f"/_matrix/client/v3/profile/{q(visitor.user_id)}/displayname",
+        {"displayname": "过客"},
+    )
+    assert status == 200, body
+    status, body = visitor.call("POST", f"/_matrix/client/v3/rooms/{q(left)}/leave", {})
+    assert status == 200, body
+
+    def shown() -> bool | None:
+        member = visitor.state(last)[("m.room.member", visitor.user_id)]
+        return member["content"].get("displayname") == "过客" or None
+
+    wait_for("the new name in the last channel", shown)
+    rooms = visitor.joined_rooms()
+    assert left not in rooms and len(rooms) == 11
+
+
 def test_the_reconcilers_joins_and_invites_are_not_rate_limited(synapse: Synapse) -> None:
     # By approval: the service account invites the owner into the space.
     owner = login(synapse, "warden")
