@@ -17,7 +17,8 @@ jobs:
       max-parallel: 6
       matrix:
         from:
-          - 9 c1f06ac28
+          - 17 1bb763077
+          - 18 0a99558a2
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
