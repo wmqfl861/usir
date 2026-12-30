@@ -115,3 +115,25 @@ def test_delayed_tasks_replace_and_cancel(caplog: pytest.LogCaptureFixture) -> N
     api.advance(10)
     assert runs == ["second", "broken"]
     assert "delayed task broken failed" in caplog.text
+
+
+def test_synapse_is_not_told_the_id_in_a_name() -> None:
+    """It keeps numbers for its metrics under every description until it restarts."""
+    api = FakeModuleApi()
+    tasks = Tasks(api)  # type: ignore[arg-type]
+    runs: list[str] = []
+    names = ["community_!a:hs1.usir.test", "community_!b", "community_undo_$c", "media_deleted_$d"]
+    for name in names:
+
+        async def run(name: str = name) -> None:
+            runs.append(name)
+
+        tasks.later(name, 0, run)
+    assert [c.desc for c in api.delayed_calls] == [
+        "usir_community",
+        "usir_community",
+        "usir_community_undo",
+        "usir_media_deleted",
+    ]
+    api.advance(0)
+    assert runs == names  # each is a task of its own all the same
