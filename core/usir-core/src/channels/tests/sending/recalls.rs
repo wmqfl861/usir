@@ -38,11 +38,9 @@ impl Community {
     }
 
     /// The notices in the channel, as the server has them for `reader`.
-    pub(super) async fn notices(&self, reader: &Phone) -> Vec<RoomEvent> {
-        let all = TimelineGap::whole_timeline();
-        let page = reader.matrix.fill_gap(&self.room, &all, 1000).await.unwrap();
-        let all = page.events.into_iter();
-        all.filter(|event| event.event_type == RECALL).collect()
+    pub(super) fn notices(&self, reader: &Phone) -> Vec<RoomEvent> {
+        let all = self.server.everything_in(&self.room, &reader.matrix).unwrap();
+        all.into_iter().filter(|event| event.event_type == RECALL).collect()
     }
 }
 
@@ -139,7 +137,7 @@ async fn a_message_that_is_taken_back_goes_from_all_phones() {
         assert_eq!((bob.stands().await.1, activity().await), (1, before));
 
         // Who has never seen it hears that there was something, and no more.
-        let mut notices = community.notices(&bob).await;
+        let mut notices = community.notices(&bob);
         assert_eq!(notices.len(), usize::from(encrypted));
         if let Some(notice) = notices.pop() {
             let mut says = empty_notice(&community.room).unwrap();
@@ -277,7 +275,7 @@ async fn what_the_server_still_has_goes_first() {
     }
     let mut stood = Vec::new();
     loop {
-        stood.push((community.has(&bob).await.len(), community.notices(&bob).await.len()));
+        stood.push((community.has(&bob).await.len(), community.notices(&bob).len()));
         let mut tries = Tries::default();
         if !alice.channels.inner.recall_next(&alice.room, &mut tries).await.unwrap() {
             break;
@@ -383,7 +381,7 @@ async fn the_server_cannot_have_the_user_delete_another_message() {
         assert_eq!(alice.shows().await.last().unwrap(), "recalled by Sender");
         assert_eq!(community.has(&bob).await, ["other"]);
         let nothing = empty_notice(&community.room).unwrap();
-        let notices = community.notices(&bob).await;
+        let notices = community.notices(&bob);
         assert!(notices.iter().all(|notice| notice.content == nothing), "{notices:?}");
     }
 }
@@ -498,7 +496,7 @@ async fn a_copy_of_what_was_taken_back_goes_as_well() {
     let id = alice.shown_as(&one).await.id;
     alice.takes_back(&id).await.unwrap();
     assert_eq!(alice.sends_out().await, []);
-    let notice = community.notices(&bob).await.pop().unwrap();
+    let notice = community.notices(&bob).pop().unwrap();
     for phone in [&bob, &carol] {
         phone.hear_of(&[&notice]).await;
         phone.hear_of(&[&events[2]]).await;
@@ -606,7 +604,7 @@ async fn an_admin_can_delete_the_message_of_somebody_else() {
         }
         assert!(!alice.message(&one).await.marks().unplaced);
         assert_eq!(bob.stands().await.1, 0);
-        let notices = community.notices(&bob).await;
+        let notices = community.notices(&bob);
         let of: Vec<_> = notices.iter().map(|notice| notice.content["sender"].clone()).collect();
         let expected: &[Value] = if encrypted { &[json!(alice.me)] } else { &[] };
         assert_eq!(of, expected);
@@ -1399,7 +1397,7 @@ async fn nobody_hears_twice_of_what_is_gone_already() {
         assert_eq!(alice.sends_out().await, []);
         assert_eq!(alice.still_to_do().await, NOTHING);
         // When nobody knows which one it was, there is nothing to say.
-        let notices = community.notices(&bob).await.len();
+        let notices = community.notices(&bob).len();
         assert_eq!(notices, usize::from(encrypted && is_known), "{encrypted}, {is_known}");
         alice.sync().await;
         assert_eq!(alice.shows().await, ["recalled by Sender"]);

@@ -29,7 +29,7 @@ const HOUR: Duration = Duration::from_secs(60 * 60);
 
 impl Community {
     /// The app on `phone` ends, whatever it was doing, and is opened again.
-    async fn reopen(&self, phone: Phone) -> Phone {
+    pub(super) async fn reopen(&self, phone: Phone) -> Phone {
         self.reopen_as(phone, false).await
     }
 
@@ -42,7 +42,7 @@ impl Community {
 
     /// The user of `phone` logs in there once more, which makes it another
     /// device.
-    async fn log_in_again(&self, phone: Phone) -> Phone {
+    pub(super) async fn log_in_again(&self, phone: Phone) -> Phone {
         let name = phone.me.localpart().unwrap();
         let matrix = self.server.logged_in_client(name).await;
         self.app(matrix, phone.archive, phone.told, false)
@@ -87,7 +87,7 @@ impl Phone {
 
     /// Everything that can go out does. Gives the errors after which the next
     /// message waits for a better moment.
-    async fn sends_out(&self) -> Vec<UsirError> {
+    pub(super) async fn sends_out(&self) -> Vec<UsirError> {
         let errors = Mutex::new(Vec::new());
         let pause = |(), error, _| {
             errors.lock().unwrap().push(error);
@@ -177,7 +177,7 @@ fn logged_out() -> UsirError {
     UsirError::new(ErrorKind::Unauthorized, M_UNKNOWN_TOKEN, "who are you?")
 }
 
-fn forbidden() -> UsirError {
+pub(super) fn forbidden() -> UsirError {
     UsirError::new(ErrorKind::Forbidden, M_FORBIDDEN, "not you")
 }
 

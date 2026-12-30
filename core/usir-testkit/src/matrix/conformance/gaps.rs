@@ -48,15 +48,26 @@ pub(super) fn timeline_of(items: &[SyncItem], room: &RoomId) -> Vec<RoomEvent> {
 /// Everything that `account` gets for `gap`, asking for `limit` events at a
 /// time.
 pub(super) async fn filled(account: &TestAccount, room: &RoomId, gap: TimelineGap, limit: usize) -> Vec<RoomEvent> {
-    let mut events = Vec::new();
+    filled_and_deleted(account, room, gap, limit).await.0
+}
+
+/// The same, and which messages there are deleted.
+pub(super) async fn filled_and_deleted(
+    account: &TestAccount,
+    room: &RoomId,
+    gap: TimelineGap,
+    limit: usize,
+) -> (Vec<RoomEvent>, Vec<EventId>) {
+    let (mut events, mut deleted) = (Vec::new(), Vec::new());
     let mut next = Some(gap);
     for _ in 0..50 {
         let Some(gap) = next else {
-            return events;
+            return (events, deleted);
         };
         let page = account.matrix.fill_gap(room, &gap, limit).await.expect("fill the gap");
         assert!(page.events.len() <= limit, "more than asked for: {:?}", page.events);
         events.splice(0..0, page.events);
+        deleted.splice(0..0, page.deleted);
         next = page.left;
     }
     panic!("the gap has no end: {events:?}");
@@ -266,6 +277,47 @@ pub async fn two_gaps_can_be_taken_as_one(harness: &dyn MatrixHarness) {
     for (earlier, later) in [(&text, &gaps[1]), (&gaps[0], &text)] {
         assert_eq!(bob.matrix.join_gaps(earlier, later), None);
     }
+}
+
+/// Not every gap goes back to where the room begins: between two syncs only
+/// that is missing which came in between.
+pub async fn gaps_say_whether_they_go_to_the_beginning(harness: &dyn MatrixHarness) {
+    let alice = harness.new_account().await;
+    let bob = harness.new_account().await;
+    let room = plain_room(&alice, Vec::new()).await;
+    invite_and_join(harness, &alice, &bob, &room).await;
+    let first = topics(&alice, &room, 1).await;
+    sees(harness, &bob, &first[0]).await;
+    let set = topics(&alice, &room, 13).await;
+    let items = first_items_up_to(harness, &bob, &room, (&alice, &set[12])).await;
+    let between = gap_in(&items, &room).expect("events are missing");
+    let phone = harness.new_device(&bob).await;
+    let items = first_items_of(harness, &phone, &room).await;
+    let before = gap_in(&items, &room).expect("events are missing");
+
+    let goes_back = |gap: &TimelineGap| phone.matrix.goes_to_the_beginning(gap);
+    let both = |earlier, later| phone.matrix.join_gaps(earlier, later).expect("they are gaps");
+    let whole = TimelineGap::whole_timeline();
+    for gap in [&whole, &before, &both(&whole, &between), &both(&before, &between)] {
+        assert!(goes_back(gap), "{gap}");
+        let page = phone.matrix.fill_gap(&room, gap, 1).await.expect("the gap is filled");
+        assert!(goes_back(&page.left.expect("there is more")), "{gap}");
+    }
+    assert!(!goes_back(&between), "{between}");
+    let page = phone
+        .matrix
+        .fill_gap(&room, &between, 1)
+        .await
+        .expect("the gap is filled");
+    assert!(!goes_back(&page.left.expect("there is more")), "{between}");
+    assert!(!goes_back(&TimelineGap::new("gap")));
+
+    // Whoever had it before the first sync of this device goes on from there.
+    let since = both(&between, &before);
+    assert!(!goes_back(&since), "{since}");
+    let mut events = filled(&phone, &room, since, 40).await;
+    events.extend(timeline_of(&items, &room));
+    assert_eq!(topics_in(&events), set[1..].iter().collect::<Vec<_>>());
 }
 
 /// A gap that the server does not take any more has an error of its own,

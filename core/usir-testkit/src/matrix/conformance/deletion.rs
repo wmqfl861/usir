@@ -20,8 +20,8 @@ fn deletion(event: &RoomEvent) -> Option<(UserId, EventId)> {
 
 /// Of a deleted message nobody in the room gets anything any more, the one
 /// who sent and deleted it included: not by its ID, in a sync, from a gap or
-/// for a report. What comes is that it was deleted. Deleting it once more
-/// changes nothing.
+/// for a report. What comes is that it was deleted, and with what was missing
+/// also which one was there. Deleting it once more changes nothing.
 pub async fn deleted_messages_are_gone(harness: &dyn MatrixHarness) {
     let (alice, bob, room) = shared_encrypted_room(harness).await;
     let seen = send_text(&alice, &room, "deleted after bob saw it").await;
@@ -49,7 +49,11 @@ pub async fn deleted_messages_are_gone(harness: &dyn MatrixHarness) {
         };
         let items = items_until(harness, device, "the last deletion", is_last).await;
         let gap = gap_in(&items, &room).expect("the first messages are missing");
-        let mut events = filled(device, &room, gap, 4).await;
+        let (mut events, gone) = filled_and_deleted(device, &room, gap, 4).await;
+        assert!(
+            gone.contains(&deleted[1]) && !gone.contains(&deleted[2]),
+            "{who}: {gone:?}"
+        );
         events.extend(timeline_of(&items, &room));
         let deletions: Vec<_> = events.iter().filter_map(deletion).collect();
         let expected = deleted.clone().map(|message| (alice.user_id.clone(), message));

@@ -452,7 +452,7 @@ impl Work<'_> {
             // No sync has brought the channel since there is this archive.
             None if !self.is_known => {
                 let (gap, place) = (TimelineGap::whole_timeline(), just_before(now));
-                self.put_gap(MessageId::new(format!("gap/{gap}")), &gap, place);
+                self.put_gap(self.id_of(&gap), &gap, place);
                 self.about.read = Some(place);
             }
             None => {}

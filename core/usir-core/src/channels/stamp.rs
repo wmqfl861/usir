@@ -93,6 +93,12 @@ pub(super) fn is_proven(message: &MessageRecord) -> bool {
     !message.is_from_old_backup()
 }
 
+/// Whether a server has said itself where `message` is among the others. It has
+/// not of an own one whose event has not come yet.
+pub(super) fn is_placed(message: &MessageRecord) -> bool {
+    message.event_id.is_some() && !message.marks().unplaced && is_proven(message)
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
