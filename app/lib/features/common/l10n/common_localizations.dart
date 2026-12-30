@@ -348,16 +348,16 @@ abstract class CommonLocalizations {
   /// **'文件没有存成。再试一次，或者换个地方存。'**
   String get commonErrorFileNotWritten;
 
-  /// Title of a note with nothing but what the operator of the server wrote to the user, about the suspension of the account or the closing of a community: these words are not the app's own
+  /// Title of a note with nothing but what the operator of a server or of the public directory wrote to the user, about the suspension of the account, for example, or about a community of theirs: these words are not the app's own
   ///
   /// In zh, this message translates to:
   /// **'运营者写给你的话'**
   String get commonOperatorWords;
 
-  /// The app's own words above everything that the operator of a server wrote: commonOperatorWords, and the server announcements. Somebody else may have got into the operator's account and ask for these
+  /// The app's own words above everything that the operator of a server or of the public directory wrote: commonOperatorWords, and the server announcements. Somebody else may have got into the operator's account and ask for these
   ///
   /// In zh, this message translates to:
-  /// **'服务器的运营者用不着你的 12 个词、密钥文件、恢复密钥、恢复密码、登录保护口令和验证码。谁来要，都不要给。'**
+  /// **'运营者用不着你的 12 个词、密钥文件、恢复密钥、恢复密码、登录保护口令和验证码。谁来要，都不要给。'**
   String get commonOperatorNeeds;
 }
 

@@ -170,9 +170,11 @@ abstract class Community implements RustOpaqueInterface {
   /// being closed ([`CommunityView::dissolves_at_ms`]) is out of the
   /// directory meanwhile, whatever its settings say.
   ///
-  /// Says what the community's server knows, without asking the directory.
-  /// Nothing is pushed: the app asks when it shows the listing, and again
-  /// some seconds after a change or when the owner wants to know.
+  /// Says what the community's server knows, without waiting for the
+  /// directory. When the directory's last answer is more than ten minutes
+  /// old, the server asks it again meanwhile. Nothing is pushed: the app
+  /// asks when it shows the listing, and again some seconds later, also
+  /// after a change.
   ///
   /// For the owner; anyone else gets `M_FORBIDDEN`. Fails with
   /// `USIR_DIRECTORY_UNAVAILABLE` (`Unavailable`) when the server has no
@@ -1599,6 +1601,35 @@ enum ListingRefusal {
   other,
 }
 
+/// What the directory's operators tell the owner of a community that they
+/// removed from it ([`ListingStatus::removal`]).
+class ListingRemoval {
+  /// When they did, milliseconds since the Unix epoch.
+  final PlatformInt64 removedAtMs;
+
+  /// Which rule the community broke, as they say; `None` when they named
+  /// none.
+  final ReportReason? reason;
+
+  /// What they wrote to the owner; `None` when they wrote nothing. To be
+  /// shown like `AccountSuspension::message`.
+  final String? message;
+
+  const ListingRemoval({required this.removedAtMs, this.reason, this.message});
+
+  @override
+  int get hashCode => removedAtMs.hashCode ^ reason.hashCode ^ message.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ListingRemoval &&
+          runtimeType == other.runtimeType &&
+          removedAtMs == other.removedAtMs &&
+          reason == other.reason &&
+          message == other.message;
+}
+
 @freezed
 sealed class ListingState with _$ListingState {
   const ListingState._();
@@ -1647,10 +1678,30 @@ class ListingStatus {
   /// it did for the first time.
   final PlatformInt64? answeredAtMs;
 
-  const ListingStatus({required this.state, this.sinceMs, this.answeredAtMs});
+  /// What the directory's operators tell the owner, only with
+  /// [`ListingRefusal::CommunityRemoved`]. `None` while the server does not
+  /// know it, also because the server or the directory is too old.
+  final ListingRemoval? removal;
+
+  /// The host name of the directory: whoever runs it decides about the
+  /// listing. `None` when the server is too old to say.
+  final String? directory;
+
+  const ListingStatus({
+    required this.state,
+    this.sinceMs,
+    this.answeredAtMs,
+    this.removal,
+    this.directory,
+  });
 
   @override
-  int get hashCode => state.hashCode ^ sinceMs.hashCode ^ answeredAtMs.hashCode;
+  int get hashCode =>
+      state.hashCode ^
+      sinceMs.hashCode ^
+      answeredAtMs.hashCode ^
+      removal.hashCode ^
+      directory.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -1659,7 +1710,9 @@ class ListingStatus {
           runtimeType == other.runtimeType &&
           state == other.state &&
           sinceMs == other.sinceMs &&
-          answeredAtMs == other.answeredAtMs;
+          answeredAtMs == other.answeredAtMs &&
+          removal == other.removal &&
+          directory == other.directory;
 }
 
 /// Something the viewer of the member list may do to a member.

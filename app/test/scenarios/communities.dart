@@ -3,9 +3,9 @@
 // How people meet in a community, one step of one of them at a time: make it,
 // hand on its link or put it into the public directory, join or apply from
 // there, let somebody in, invite somebody, give it a picture, share a file in
-// it and delete it, find out why the operator deletes a message there or closes
-// it. Run against the mock core (test/) and on real servers
-// (integration_test/).
+// it and delete it, find out why the operator deletes a message there, closes
+// it or removes it from the directory. Run against the mock core (test/) and
+// on real servers (integration_test/).
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -16,6 +16,7 @@ import 'package:usir_app/features/communities/community_row.dart';
 import 'package:usir_app/features/communities/deletion_page.dart';
 import 'package:usir_app/features/communities/file_row.dart';
 import 'package:usir_app/features/community_admin/closing_page.dart';
+import 'package:usir_app/features/community_admin/listing_page.dart';
 import 'package:usir_app/features/directory/card_row.dart';
 import 'package:usir_app/features/directory/categories.dart';
 import 'package:usir_app/features/reports/report_texts.dart';
@@ -73,21 +74,31 @@ Future<void> listCommunity(
   required String interest,
   required String tag,
 }) async {
+  await _openListing(tester);
+  await tapWhenFound(tester, find.widgetWithText(DirectoryChip, interest));
+  await _listWith(tester, tag, '目录收下了');
+  await _backToChannels(tester);
+}
+
+Future<void> _openListing(WidgetTester tester) async {
   await _tap(tester, 'channels.profile');
   await _tap(tester, 'profile.manage');
   await _tapFurtherDown(tester, 'manage.listing', on: '收到的举报');
-  await tapWhenFound(tester, find.widgetWithText(DirectoryChip, interest));
+}
+
+/// Lists the community with [tag] as well, and waits until the page says
+/// [answer].
+Future<void> _listWith(WidgetTester tester, String tag, String answer) async {
   await _type(tester, 'listing.field', tag);
   await scrollTo(tester, find.byKey(const Key('setting.list')));
   await _tap(tester, 'setting.list');
   // The app asks for the answer now and then, and the directory looks at the
   // community first, which takes some seconds.
-  final taken = find.text('目录收下了');
-  for (var seconds = 0; taken.evaluate().isEmpty; seconds++) {
+  final answered = find.text(answer);
+  for (var seconds = 0; answered.evaluate().isEmpty; seconds++) {
     expect(seconds, lessThan(60), reason: 'the directory has not answered');
     await tester.pump(const Duration(seconds: 1));
   }
-  await _backToChannels(tester);
 }
 
 /// Finds the community [name], which anybody can join, in the public
@@ -346,6 +357,23 @@ Future<void> learnThatItStays(WidgetTester tester) async {
   await pumpUntilFound(tester, find.text('不再关闭了'));
   await _backToChannels(tester);
   expect(find.byKey(const Key('channels.closing')), findsNothing);
+  await _back(tester);
+}
+
+/// Lists the community that is open with [tag] as well, after the operator of
+/// the directory has removed it, and reads there why they did.
+Future<void> readWhyRemoved(
+  WidgetTester tester, {
+  required String tag,
+  required ReportReason reason,
+  required String message,
+}) async {
+  await _openListing(tester);
+  await _listWith(tester, tag, message);
+  expect(find.text('目录不收这个社群'), findsOneWidget);
+  final page = tester.element(find.byType(ListingPage));
+  expect(find.text(reason.label(page)), findsOneWidget);
+  await _backToChannels(tester);
   await _back(tester);
 }
 

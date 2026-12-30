@@ -3,7 +3,7 @@
 openapi: 3.1.0
 info:
   title: U社 community directory
-  version: 0.9.0
+  version: 0.10.0
   license:
     name: AGPL-3.0-only
     identifier: AGPL-3.0-only
@@ -108,14 +108,21 @@ paths:
         Sent when the owner lists, edits the listing or delists, when the community is
         dissolved or closed, and once a day for every listed community, so that a
         community delisted while its server was down comes back. The body has only the
-        server name and the space ID; anyone may send it, because the directory only uses
-        what it pulls from that server. The directory pulls at once and waits up to 15
-        seconds for the result, which a 202 names: the listing was taken, the server says
-        that the community is not listed, or the directory could not get the listing this
-        time. A 202 without a result means that the pull is still to come, because too
-        many others are running or this one takes longer. The answer never says that a
-        listing is held for manual review, so the keyword list stays private. 403 means
-        the directory refuses the community, with the reason. Unknown fields are ignored.
+        server name, the space ID and a secret that shows whose submission it is; anyone
+        may send it, because the directory only uses what it pulls from that server. The
+        directory pulls at once and waits up to 15 seconds for the result, which a 202
+        names: the listing was taken, the server says that the community is not listed, or
+        the directory could not get the listing this time. A 202 without a result means
+        that the pull is still to come, because too many others are running or this one
+        takes longer. The answer never says that a listing is held for manual review, so
+        the keyword list stays private. 403 means the directory refuses the community,
+        with the reason. Unknown fields are ignored.
+
+        A community that an operator removed stays out, whoever submits it. Only its own
+        server hears why: with an ask, the directory pulls the listing, and if ask_sha256
+        there is the hash of it, the 403 says since when the community is removed and what
+        its owner is told (removal). When that pull fails, or cannot run now, the 403 has
+        the reason alone; the server goes by what it heard before.
       security: []
       requestBody:
         required: true
@@ -129,6 +136,13 @@ paths:
                 server_name: {$ref: 'common.yaml#/components/schemas/ServerName'}
                 space_id:
                   $ref: '#/components/schemas/SpaceId'
+                ask:
+                  description: >
+                    The secret of the server for this community and this directory, 32 bytes.
+                    The listing (getListing in public-governance.yaml) has the hash of it.
+                    Servers of an older version send none.
+                  type: string
+                  pattern: '^[A-Za-z0-9_-]{43}$'
       responses:
         '202':
           description: What the pull came to, or that it is still to come.
@@ -265,9 +279,17 @@ paths:
         refused) or approves one held for review; the approval covers exactly the current
         content, and a later change is reviewed again. listed true on a community in
         another status changes only the note. A note replaces the previous one, which
-        stays when the request has none; status_ts changes only with the status. A
-        community the directory has no entry for, or a malformed server name or space ID,
-        is 404 USIR_DIRECTORY_NOT_LISTED.
+        stays when the request has none; status_ts changes only with the status.
+
+        told is what the owner of a removed community reads in the app about why. It
+        replaces what they were told before, an empty one takes that back, and without
+        it that stays: with listed false it can be corrected at any time. Their server
+        gets it with its next submission (submit), at the latest a day later, and heard_ts
+        of the entry says so. With listed true told is ignored, and nothing is told any
+        more.
+
+        A community the directory has no entry for, or a malformed server name or space
+        ID, is 404 USIR_DIRECTORY_NOT_LISTED.
       security: [{directoryAssertion: []}]
       parameters:
         - {name: server_name, in: path, required: true, schema: {$ref: 'common.yaml#/components/schemas/ServerName'}}
@@ -283,6 +305,7 @@ paths:
                 v: {$ref: 'common.yaml#/components/schemas/V'}
                 listed: {type: boolean}
                 note: {type: string, maxLength: 1000, pattern: '^[^\x00]*$'}
+                told: {$ref: 'admin-governance.yaml#/components/schemas/Told'}
       responses:
         '200':
           description: Updated.
@@ -669,6 +692,27 @@ components:
                 answer. New values may be added; unknown values mean refused.
               type: string
               examples: [creator_not_on_server]
+            removal:
+              description: >
+                Only with the reason removed, and only for the community's own server, which
+                shows with ask that it is the one that submits.
+              $ref: '#/components/schemas/Removal'
+    Removal:
+      type: object
+      description: >
+        What the owner of a community that an operator of the directory removed is told.
+        Never who reported it.
+      required: [removed_ts]
+      properties:
+        removed_ts:
+          description: When the operator removed it.
+          $ref: 'common.yaml#/components/schemas/TsMs'
+        reason:
+          description: The rule that was broken. Absent when the operator named none.
+          $ref: 'client-governance.yaml#/components/schemas/ReportReason'
+        message:
+          description: What the operator wrote to the owner. Absent when they wrote nothing.
+          $ref: 'client-governance.yaml#/components/schemas/OperatorMessage'
     ListingStatus:
       description: >
         pending: submitted, waiting for the first successful pull. listed: in the index.
@@ -689,6 +733,15 @@ components:
         review_reason: {type: string, description: 'The keyword that matched, for review.'}
         last_error: {type: string, description: 'Why the last pull failed, or why the community was delisted.'}
         note: {type: string, maxLength: 1000, description: The operators' last note.}
+        told:
+          description: What the owner is told about the removal. Absent when that is nothing.
+          $ref: 'admin-governance.yaml#/components/schemas/Told'
+        heard_ts:
+          description: >
+            removed only. When the community's server first got what its owner is told now.
+            Absent before, and for as long as that server is of a version that has no ask
+            (submit): its owner hears only that the community was removed.
+          $ref: 'common.yaml#/components/schemas/TsMs'
         approved: {type: boolean, description: An operator approved the current content.}
         submitted_ts: {$ref: 'common.yaml#/components/schemas/TsMs'}
         status_ts: {$ref: 'common.yaml#/components/schemas/TsMs'}
@@ -734,6 +787,7 @@ components:
             - listing.restore
             - listing.approve
             - listing.note
+            - listing.tell
             - report.resolve
             - report.reopen
             - report.note

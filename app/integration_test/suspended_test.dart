@@ -4,7 +4,8 @@
 // up) deletes a message in a community, closes it, takes that back, and
 // suspends the account of its owner, who finds out why in the app: the same
 // scenarios as in test/features/communities/scenario_test.dart and
-// test/features/account/scenario_test.dart, on a real core library. That the
+// test/features/account/scenario_test.dart, on a real core library. In between
+// the operator of the directory removes the community from it. That the
 // message is gone and that the community is being closed the phone hears from
 // the server, and asks why once the owner wants to know. Of the suspension
 // nothing tells it; it asks once the server has refused something.
@@ -13,7 +14,7 @@
 // has acted on it (test/features/reports/scenario_test.dart).
 //
 // tests/e2e/wp10/app_suspended.py runs it on this machine, with a session of
-// the operator (USIR_DEV_OPERATOR).
+// each operator (USIR_DEV_OPERATOR, USIR_DEV_DIRECTORY_OPERATOR).
 
 import 'dart:io';
 
@@ -52,7 +53,8 @@ void main() {
       code: () => codeFromMail(address),
     );
 
-    await makeCommunity(tester, name: '周末爬山', mode: JoinMode.open);
+    const hiking = '周末爬山';
+    await makeCommunity(tester, name: hiking, mode: JoinMode.open);
     final communityId = (await tester.runAsync(() => _onlyCommunity(core)))!;
     const advert = '扫码付定金';
     const deleted = '这个二维码收了押金就不见了。\n要申诉就写信到 appeals@example.org。';
@@ -71,6 +73,23 @@ void main() {
     await readWhyClosing(tester, reason: ReportReason.scam, message: closed);
     await tester.runAsync(() => endClosing(communityId));
     await learnThatItStays(tester);
+
+    const removed = '名字用的是市登山协会的。\n要申诉就写信到 appeals@example.org。';
+    await enterCommunity(tester, name: hiking, mode: JoinMode.open);
+    await listCommunity(tester, interest: '户外', tag: '新手友好');
+    await tester.runAsync(
+      () => removeFromDirectory(
+        communityId,
+        reason: 'impersonation',
+        message: removed,
+      ),
+    );
+    await readWhyRemoved(
+      tester,
+      tag: '爬山',
+      reason: ReportReason.impersonation,
+      message: removed,
+    );
 
     final session = await tester.runAsync(() => core.sessionState().first);
     final userId = session!.userId!;

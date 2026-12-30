@@ -11,6 +11,7 @@
 // before it expires, and once more when the directory answers 401. Nothing here logs.
 
 import { type AdminApi, ApiError, type Fetch, type Method, readJson } from "./api.ts";
+import type { Told } from "./governance.ts";
 
 /** Renew this long before the assertion expires: clocks differ, requests take time. */
 export const RENEW_BEFORE_MS = 60_000;
@@ -73,6 +74,10 @@ export interface ListingEntry {
   review_reason?: string;
   last_error?: string;
   note?: string;
+  /** Of one that an operator took off: what its owner is told, if anything, and since when
+   * the community's server knows it. */
+  told?: Told;
+  heard_ts?: number;
   approved?: boolean;
   submitted_ts: number;
   status_ts: number;

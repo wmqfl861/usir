@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! What the operator of a server has done to an account, to a community or to
-//! a message, and what they say about it to its owner (C3,
-//! `getAccountStanding`, `getCommunityClosure` and `getMessageDeletion` of
+//! a message, or those of the directory to a community, and what they say
+//! about it to its owner (C3, `getAccountStanding`, `getCommunityClosure`,
+//! `getMessageDeletion` and `getDirectoryListing` of
 //! `client-governance.yaml`).
 
 use std::fmt;
@@ -12,7 +13,8 @@ use serde::{Deserialize, Serialize};
 use crate::{ReportReason, Timestamp};
 
 /// The most characters of what an operator writes to an owner:
-/// [`Suspension::message`], [`Closing::message`] and [`Deletion::message`].
+/// [`Suspension::message`], [`Closing::message`], [`Removal::message`] and
+/// [`Deletion::message`].
 pub const MAX_OPERATOR_MESSAGE: usize = 1000;
 
 /// The operator of its server has suspended an account. Its owner can still
@@ -58,6 +60,24 @@ pub struct Closing {
 impl fmt::Debug for Closing {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("Closing(<hidden>)")
+    }
+}
+
+/// The operators of the directory removed a community from it: what they tell
+/// its owner, with [`crate::server_api::ListingStatus`].
+#[derive(Clone, PartialEq, Eq)]
+pub struct Removal {
+    /// When they did.
+    pub at: Timestamp,
+    /// The rule that the community broke. `None` when they named none.
+    pub reason: Option<ReportReason>,
+    /// What they wrote to the owner, like [`Suspension::message`].
+    pub message: Option<String>,
+}
+
+impl fmt::Debug for Removal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Removal(<hidden>)")
     }
 }
 
@@ -115,6 +135,12 @@ mod tests {
             message: message.clone(),
         };
         assert_eq!(format!("{closing:?}"), "Closing(<hidden>)");
+        let removal = Removal {
+            at,
+            reason,
+            message: message.clone(),
+        };
+        assert_eq!(format!("{removal:?}"), "Removal(<hidden>)");
         let deletion = Deletion { at, reason, message };
         assert_eq!(format!("{deletion:?}"), "Deletion(<hidden>)");
     }

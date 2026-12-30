@@ -3,16 +3,18 @@
 
 from __future__ import annotations
 
+import hashlib
 from typing import Any
 from urllib.parse import quote
 
 import pytest
-from wp10_directory_fakes import DIRECTORY_URL, Server, said, space_id
+from wp10_directory_fakes import DIRECTORY_URL, DirectoryRequest, Server, said, space_id
 
 from usir_synapse.common.router import ADMIN_SESSION_COOKIE, AdminSession, Group
+from usir_synapse.common.signing import b64url
 from usir_synapse.directory.answers import PAGE
 from usir_synapse.directory.listing import NAME, SETTINGS
-from usir_synapse.directory.submitter import DEBOUNCE_MS
+from usir_synapse.directory.submitter import DEBOUNCE_MS, FRESH_MS
 
 OWNER = "@ak:hs1.usir.test"
 COOKIE = "session-of-an-operator"
@@ -59,7 +61,26 @@ class Asked(Server):
     def told(self, sid: str) -> dict[str, Any]:
         status, body = self.ask(sid)
         assert (status, body.pop("v")) == (200, 1)
+        # Whom the owner has to ask about it.
+        assert body.pop("directory") == "directory.usir.test"
         return body
+
+    def removed(self, sid: str, removal: Any) -> None:
+        """An operator of the directory removes the community, and tells its server."""
+        _, listing = self.get(Group.PUBLIC, f"/listing/{sid}")
+
+        def answer(request: DirectoryRequest) -> tuple[int, dict[str, Any]]:
+            ask = request.body["ask"].encode()
+            status, body = refusal("removed")
+            if b64url(hashlib.sha256(ask).digest()) != listing["ask_sha256"]:
+                return status, body
+            return status, {**body, "removal": removal}
+
+        self.directory_service.answer("/v1/submit", answer)
+
+    def later(self, ms: int) -> None:
+        """Time passes, and nothing else happens."""
+        self.api.clock.advance(ms)
 
     def operators(self, **query: str) -> tuple[int, dict[str, Any]]:
         cookies = {ADMIN_SESSION_COOKIE: COOKIE}
@@ -119,6 +140,112 @@ def test_the_owner_hears_why_the_directory_refused(reason: str | None) -> None:
     server.api.advance(DEBOUNCE_MS)
     now = server.told(sid)
     assert (now["reason"], now["since_ts"]) == ("card_invalid", server.api.clock.now_ms)
+
+
+def test_the_owner_reads_why_the_community_was_removed() -> None:
+    server = Asked()
+    sid = server.owned(1, name="读书会")
+    server.submitted(sid)
+    taken = server.told(sid)
+    assert taken["state"] == "taken"
+
+    # The directory does not call: the owner, who cannot find the community, looks.
+    removal = {"removed_ts": 5, "reason": "impersonation", "message": "请改名。\n改好了告诉我们。"}
+    server.removed(sid, removal)
+    server.later(FRESH_MS)
+    assert server.told(sid) == taken
+    server.api.advance(DEBOUNCE_MS)
+    first = server.api.clock.now_ms
+    refused = {"state": "refused", "reason": "removed", "since_ts": first, "answered_ts": first}
+    assert server.told(sid) == {**refused, "removal": removal}
+    # This server's operators can say it to an owner who asks them.
+    _, body = server.operators(problems="true")
+    [item] = body["items"]
+    assert (item["name"], item["removal"]) == ("读书会", removal)
+
+    # The words change: still the same removal.
+    server.removed(sid, {"removed_ts": 5})
+    server.later(FRESH_MS)
+    server.told(sid)
+    server.api.advance(DEBOUNCE_MS)
+    again = server.api.clock.now_ms
+    assert server.told(sid) == {**refused, "answered_ts": again, "removal": {"removed_ts": 5}}
+
+    # The directory could not get the listing this time, so it does not know whose
+    # submission it was: what it said before stands.
+    server.directory_service.answer("/v1/submit", refusal("removed"))
+    server.later(FRESH_MS)
+    server.told(sid)
+    server.api.advance(DEBOUNCE_MS)
+    assert server.told(sid)["answered_ts"] == server.api.clock.now_ms
+    assert server.told(sid)["removal"] == {"removed_ts": 5}
+
+    # A change that the directory has yet to answer, and then the community is back.
+    server.directory_service.answer("/v1/submit", said("taken"))
+    server.set_state(sid, NAME, {"name": "读书会（北京）"})
+    assert "removal" not in server.told(sid)
+    server.api.advance(DEBOUNCE_MS)
+    back = server.told(sid)
+    assert (back["state"], back.get("removal")) == ("taken", None)
+    assert server.submission(sid).removal is None
+
+
+def test_a_removal_is_gone_with_the_listing() -> None:
+    server = Asked()
+    sid = server.owned(1)
+    server.submitted(sid)
+    server.removed(sid, {"removed_ts": 5, "reason": "spam"})
+    server.set_state(sid, NAME, {"name": "改了名"})
+    server.api.advance(DEBOUNCE_MS)
+    assert server.submission(sid).removal == {"removed_ts": 5, "reason": "spam"}
+    server.submitted(sid, listed=False)
+    assert server.told(sid) == {"state": "not_listed"}
+    assert server.submission(sid) is None
+
+
+@pytest.mark.parametrize(
+    ("removal", "kept"),
+    [
+        ({"removed_ts": 0, "new": 1}, {"removed_ts": 0}),
+        ({"removed_ts": 5, "reason": "a_rule_of_tomorrow"}, None),
+        ({"removed_ts": 5, "reason": "Spam!", "message": "\n"}, {"removed_ts": 5}),
+        ({"removed_ts": 5, "reason": 1, "message": "改\x00名"}, {"removed_ts": 5}),
+        ({"removed_ts": 5, "message": "长" * 1001}, {"removed_ts": 5}),
+        ({"removed_ts": 5, "message": "长" * 1000}, None),
+        ({"removed_ts": 5, "message": "\ud800"}, {"removed_ts": 5}),
+    ],
+)
+def test_what_is_kept_of_a_removal(removal: dict[str, Any], kept: dict[str, Any] | None) -> None:
+    """Only what the contract has: it ends up in the app."""
+    server = Asked()
+    sid = server.owned(1)
+    server.submitted(sid)
+    server.removed(sid, removal)
+    server.later(FRESH_MS)
+    server.told(sid)
+    server.api.advance(DEBOUNCE_MS)
+    assert server.told(sid)["removal"] == (kept or removal)
+
+
+@pytest.mark.parametrize(
+    "refusal_body",
+    [
+        {"reason": "removed", "removal": "yes"},
+        {"reason": "removed", "removal": {"reason": "spam"}},
+        {"reason": "removed", "removal": {"removed_ts": True}},
+        {"reason": "removed", "removal": {"removed_ts": -1}},
+        {"reason": "removed", "removal": {"removed_ts": 2**53}},
+        {"reason": "card_invalid", "removal": {"removed_ts": 5}},
+    ],
+)
+def test_what_is_no_removal(refusal_body: dict[str, Any]) -> None:
+    server = Asked()
+    sid = server.owned(1)
+    body = {"errcode": "USIR_DIRECTORY_REJECTED", "error": "refused", **refusal_body}
+    server.directory_service.answer("/v1/submit", (403, body))
+    server.submitted(sid)
+    told = server.told(sid)
+    assert (told["reason"], told.get("removal")) == (refusal_body["reason"], None)
 
 
 def test_a_directory_that_does_not_answer_and_a_server_it_cannot_reach() -> None:

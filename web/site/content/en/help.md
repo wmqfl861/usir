@@ -54,7 +54,7 @@ For harm to minors, see [Child safety standards](/en/child-safety#report). If yo
 
 ## A suspended account or a closed community {#suspended}
 
-For the reasons, and for how to appeal, see [Suspensions and appeals](/en/appeals).
+For the reasons, and for how to appeal, see [Suspensions and appeals](/en/appeals). That page is also for a community that was taken out of the community directory.
 
 ## Deleting your account {#delete}
 

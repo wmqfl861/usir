@@ -13,7 +13,7 @@ use usir_types::server_api::{
 };
 use usir_types::{CommunityRef, EventId, ReportReason, Result, RoomId, Timestamp, UserId};
 
-use super::communities::{is_room, usable};
+use super::communities::{is_account, is_room, usable};
 use super::{Answer, Wire};
 
 /// `ReportTarget`.
@@ -121,7 +121,10 @@ impl Own {
                 let is_one = is_server_name(&community.server_name) && is_room(&community.space_id);
                 is_one.then_some(ReportTarget::Community(community))
             }
-            Target::Dm { room_id, user_id } => is_room(&room_id).then_some(ReportTarget::Chat { room_id, user_id }),
+            Target::Dm { room_id, user_id } => {
+                let is_one = is_room(&room_id) && is_account(&user_id);
+                is_one.then_some(ReportTarget::Chat { room_id, user_id })
+            }
         }?;
         let recipients = self.recipients.into_iter();
         Some(OwnReport {

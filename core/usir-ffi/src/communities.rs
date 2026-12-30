@@ -202,6 +202,18 @@ impl From<server_api::ListingStatus> for community::ListingStatus {
             state: status.state.into(),
             since_ms: status.since.map(Timestamp::as_millis),
             answered_at_ms: status.answered.map(Timestamp::as_millis),
+            removal: status.removal.map(Into::into),
+            directory: status.directory,
+        }
+    }
+}
+
+impl From<server_api::Removal> for community::ListingRemoval {
+    fn from(removal: server_api::Removal) -> Self {
+        Self {
+            removed_at_ms: removal.at.as_millis(),
+            reason: removal.reason.map(Into::into),
+            message: removal.message,
         }
     }
 }

@@ -98,7 +98,7 @@ Only the first installation needs this. When you upgrade later, the release that
 | `--backup-copy-url URL` | Store each backup in the cloud as well; give it together with `--backup-copy-key-id` and `--backup-copy-secret-file`. Not by default, see [Storing them in the cloud](#backup-copies) |
 | `--backup-copy-keep N` | How many to keep there, by default as many as with `--backup-keep` |
 | `--update-check no` | Do not look for new versions; `yes` by default |
-| `--directory-url URL` | The community directory. Only with it can people search for communities in the app and list their own, see [Not there yet](#not-yet). The console's page Communities says whether the directory took the listed ones |
+| `--directory-url URL` | The community directory. Only with it can people search for communities in the app and list their own, see [Not there yet](#not-yet). The console's page Communities says whether the directory took the listed ones, and why not |
 | `--google-client-ids app` | People can sign up with a Google account; you need not register anything with Google. The server has to reach Google, which it usually cannot from mainland China |
 | `--apple-client-ids app` | People can sign up with an Apple account; you need not register anything with Apple either |
 | `--ref REF` | Installs a version that is not signed: a branch, tag or commit, for development and testing only |

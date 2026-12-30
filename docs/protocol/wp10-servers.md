@@ -108,7 +108,7 @@ U社 的模块用 Synapse 的联邦客户端向别的服务器发请求，所以
 
 ### 4.1 经过
 
-1. 社群的服务器发现上架的资料变了，向目录提交，只说自己的名字和空间 ID。
+1. 社群的服务器发现上架的资料变了，向目录提交，只说自己的名字和空间 ID，带一个口令（第 4.7 节）。
 2. 目录到那台服务器把资料取回来，核对，收录或者拒绝，然后回答提交。
 3. 以后目录每天再取一次。
 
@@ -125,11 +125,12 @@ U社 的模块用 Synapse 的联邦客户端向别的服务器发请求，所以
 {
   "v": 1,
   "server_name": "hs1.usir.test",
-  "space_id": "!aKRpQnmpLwVVu0chNx_wTdjlIUG6fyNDS8ijCpjjnv0"
+  "space_id": "!aKRpQnmpLwVVu0chNx_wTdjlIUG6fyNDS8ijCpjjnv0",
+  "ask": "QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8"
 }
 ```
 
-正文里没有别的。谁都能替别人提交，目录只用自己取回来的。目录马上去取，最多等 15 秒就回答，所以提交的一方要等得更久，U社 的服务器等 25 秒。
+`ask` 可以没有，它只和被运营者下架了的社群有关，见第 4.7 节。正文里没有别的。谁都能替别人提交，目录只用自己取回来的。目录马上去取，最多等 15 秒就回答，所以提交的一方要等得更久，U社 的服务器等 25 秒。
 
 取得怎么样，写在 202 的 `result` 里：
 
@@ -194,7 +195,8 @@ U社 的模块用 Synapse 的联邦客户端向别的服务器发请求，所以
     "auth_events": [],
     "hashes": {"sha256": "NAsrkOYSr2kF4X3ESi1Ea5oOFw4pR3GYtMeXEoqgbtg"},
     "signatures": {"hs1.usir.test": {"ed25519:a_abcd": "c2lnbmF0dXJl"}}
-  }
+  },
+  "ask_sha256": "9F3IKnUj0Ul0zqBQ4wKOi_BqjuhVqdYwNOu0-57MIwU"
 }
 ```
 
@@ -215,7 +217,7 @@ U社 的模块用 Synapse 的联邦客户端向别的服务器发请求，所以
 
 字符按 Unicode 码位数，文字里不能有 U+0000。U社 的服务器从空间的状态里拼出它：名字、简介、头像是 `m.room.name`、`m.room.topic`、`m.room.avatar`，分类、标签和语言是 `org.usir.community.listing`，加入方式是 `org.usir.community`。
 
-`create_event` 是空间的 `m.room.create` 事件在联邦里的原样，`hashes` 和 `signatures` 都带着。
+`create_event` 是空间的 `m.room.create` 事件在联邦里的原样，`hashes` 和 `signatures` 都带着。`ask_sha256` 可以没有，见第 4.7 节。
 
 没有上架、解散或者关闭了、只能邀请加入、不是这台服务器的社群，都答 404 `USIR_DIRECTORY_NOT_LISTED`。不要区分是哪一种，不然外人问得出一个空间在不在这台服务器上。
 
@@ -261,14 +263,14 @@ U社 的模块用 Synapse 的联邦客户端向别的服务器发请求，所以
 
 服务器答 429 时，目录把这台服务器上该取的社群排开，每 2 秒取一个。服务器可以限制次数，但是要让目录 2 秒取得到一个，不然社群多的服务器一天取不完。
 
-运营者在目录里下架的社群不一样：它一直是下架的，提交都答 403，直到运营者恢复它。
+运营者在目录里下架的社群不一样：它一直是下架的，提交都答 403，直到运营者恢复它。它自己的服务器问得到为什么，见第 4.7 节。
 
 ### 4.6 不收的原因
 
 | `reason` | 意思 |
 | --- | --- |
 | `server_rejected` | 运营者不收这台服务器的任何东西 |
-| `removed` | 运营者下架了这个社群 |
+| `removed` | 运营者下架了这个社群。写给群主的话见第 4.7 节 |
 | `not_usir_server` | 第 3 节的回答里没有 `listing` |
 | `creator_not_on_server`、`create_event_hash_mismatch`、`not_create_event`、`create_event_has_room_id`、`unsupported_room_version`、`not_a_space`、`create_event_not_canonical` | 建房事件没有通过第 4.4 节 |
 | `card_for_other_community` | 名片写的是别的服务器或别的空间 |
@@ -277,6 +279,46 @@ U社 的模块用 Synapse 的联邦客户端向别的服务器发请求，所以
 | `listing_invalid`、`listing_invalid_json` | 应答缺了一部分，或者不是严格的 JSON |
 
 以后会有新的原因，不认识的当作不收。
+
+### 4.7 运营者下架的社群，和写给群主的话
+
+目录的运营者下架一个社群时，可以写明违反了哪一条，再给群主写几句话。社群自己的服务器再来提交时，目录在 403 里把它们说出来：
+
+<!-- example: directory.yaml submit 403 -->
+```json
+{
+  "errcode": "USIR_DIRECTORY_REJECTED",
+  "error": "the directory refuses this community or server",
+  "reason": "removed",
+  "removal": {
+    "removed_ts": 1797552000000,
+    "reason": "scam",
+    "message": "“交流”频道里有人卖别人的账号，三个人举报过。"
+  }
+}
+```
+
+| 字段 | 内容 |
+| --- | --- |
+| `removed_ts` | 什么时候下架的 |
+| `reason` | 可以没有。违反了哪一条，用词和举报的 `reason` 一样（第 6.3 节） |
+| `message` | 可以没有。运营者写的话，最多 1000 个字符。App 只当作文字显示 |
+
+这些话说的是群主，只给群主和他的服务器的运营者看，而替别人提交是谁都可以的，所以目录要知道来提交的是不是社群自己的服务器。做法还是回头去取：
+
+1. 服务器给每个社群准备一个口令 `ask`：32 个字节，写成 43 个字符的 base64url，谁也猜不出来。每次提交都带着它。
+2. 上架的资料里写着 `ask_sha256`，是 `ask` 这 43 个字符的 SHA-256，写成 base64url。上面例子里的两个就是一对。
+3. 目录收到运营者下架了的社群的提交，里面有 `ask`，就去那台服务器取一次上架的资料，只看 `ask_sha256`。对得上，才在 403 里加上 `removal`。
+
+对不上、没有取到，或者目录正在取的太多，403 里就只有 `reason`。这时留着以前听到的，不要当作运营者把话收回了：真的收回了的，`removal` 里只有 `removed_ts`。
+
+一个口令只该管一个社群、一个目录，免得一个目录拿着它去问另一个。U社 的服务器自己抽一个 32 字节的随机数，留着不给任何人，再算出每一个口令，所以不用一个一个地存：
+
+```text
+ask = HMAC-SHA-256(密钥 = 随机数, 数据 = "usir:directory-ask:v1" ‖ 换行 ‖ 目录的地址 ‖ 换行 ‖ 空间 ID)
+```
+
+运营者可以改写给群主的话，下一次提交就听得到，最晚是一天以后。U社 的服务器在群主打开上架的那一页时也提交一次，距离上一次不到 10 分钟的除外。
 
 ## 5. 搜索
 
@@ -565,6 +607,7 @@ AES-256 密钥（32 字节） ‖ HMAC 密钥（32 字节） ‖ IV（16 字节�
 | --- | --- |
 | U社 服务器的用户能加入这里的社群，能和这里的用户私聊 | `GET /_usir/public/v1/version`。社群和私聊本身另有约定，见开头 |
 | 社群能上架 | `features` 里有 `listing`，`GET /_usir/public/v1/listing/{space_id}`，向目录提交 |
+| 群主看得到目录的运营者为什么下架了他的社群 | 提交时的 `ask`，上架的资料里的 `ask_sha256`（第 4.7 节） |
 | 自己的用户能搜社群 | 向目录要分类、转发搜索 |
 | 收得到举报 | `features` 里有 `reports`，`POST /_usir/public/v1/reports/inbound`，去取件，照第 6.4 节核对 |
 | 交得出举报 | 发通知，`POST /_usir/public/v1/reports/{report_id}/pickup` |
@@ -577,7 +620,7 @@ AES-256 密钥（32 字节） ‖ HMAC 密钥（32 字节） ‖ IV（16 字节�
 | 谁 | 看得到 | 看不到 |
 | --- | --- | --- |
 | 目录 | 上架的社群的名片，它本来就是公开的；哪台服务器在搜什么；对上架社群的举报和证据，来自哪台服务器 | 是谁在搜，是谁举报的；举报里没有的消息 |
-| 社群的服务器 | 对它的社群的举报和证据，来自哪台服务器 | 是谁举报的 |
+| 社群的服务器 | 对它的社群的举报和证据，来自哪台服务器；目录的运营者下架它的社群时写给群主的话 | 是谁举报的 |
 | 私聊对方的服务器 | 举报和证据，来自哪台服务器。私聊只有两个人，猜得出是谁举报的 | 证据以外的消息 |
 | 举报人的服务器 | 举报和证据，是谁举报的，谁取走了 | 证据以外的加密消息 |
 

@@ -84,6 +84,7 @@ describe.each(["zh", "en"] as const)("the names of places in the app (%s)", (lan
         ["moving", "movingFile"],
         ["moving", "movingServer"],
         ["moving", "movingNone"],
+        ["reports", "reportsOperators"],
         ["security", "securityAccount"],
         ["security", "securityAppLock"],
         ["security", "securityDelete"],
@@ -106,6 +107,7 @@ describe.each(["zh", "en"] as const)("the names of places in the app (%s)", (lan
         ["me", "meTab"],
         ["messages", "messagesHideIp"],
         ["messages", "messagesNeverServer"],
+        ["reports", "reportsOperators"],
         ["security", "securityDelete"],
         ["security", "securityDevices"],
       ],
@@ -113,9 +115,12 @@ describe.each(["zh", "en"] as const)("the names of places in the app (%s)", (lan
     [
       "appeals",
       [
+        ["community_admin", "adminManage"],
+        ["community_admin", "adminListing"],
         ["me", "meTab"],
         ["messages", "messagesHideIp"],
         ["messages", "messagesNeverServer"],
+        ["reports", "reportsOperators"],
       ],
     ],
   ])("are those that the page %s sends people to", (page, places) => {

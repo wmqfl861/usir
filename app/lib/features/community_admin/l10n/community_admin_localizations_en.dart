@@ -733,6 +733,9 @@ class CommunityAdminLocalizationsEn extends CommunityAdminLocalizations {
   String get adminListingOff => 'Not listed';
 
   @override
+  String get adminListingRefused => 'Refused';
+
+  @override
   String get adminListingText =>
       'Once it is listed, anybody can find it on the Communities page and see its name, description, interest and tags. None of that is encrypted.';
 
@@ -799,6 +802,15 @@ class CommunityAdminLocalizationsEn extends CommunityAdminLocalizations {
 
   @override
   String get adminAnswerRemoved =>
+      'The operator of the directory has removed it, so nobody can find it there.';
+
+  @override
+  String adminAnswerRemovedBy(String directory) {
+    return 'The operator of the directory has removed it, so nobody can find it there. If you disagree, or have put it right, ask the operator of $directory to look at it again. If you do not know how to reach them, ask the operator of your server.';
+  }
+
+  @override
+  String get adminAnswerRemovedAsk =>
       'The operator of the directory has removed it, so nobody can find it there. Ask the operator of your server for the reason.';
 
   @override

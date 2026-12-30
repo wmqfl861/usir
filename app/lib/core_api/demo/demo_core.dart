@@ -22,8 +22,9 @@ export 'demo_reports.dart';
 
 /// A mock core with a signed-in account and something in every list: the
 /// private chats and communities in every state they can have, notices of
-/// every kind, reports to the operators and a directory to search. `lib/main_mock.dart` runs the app on
-/// it, and the pictures of pages show it or parts of it.
+/// every kind, reports to the operators and a directory to search.
+/// `lib/main_mock.dart` runs the app on it, and the pictures of pages show it
+/// or parts of it.
 ///
 /// An interface object that gets its first functions gets its part of the
 /// demo data here, from the work package that builds the pages for it.

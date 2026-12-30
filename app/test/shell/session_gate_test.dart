@@ -5,6 +5,7 @@ library;
 
 import 'dart:async';
 
+import 'package:clock/clock.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:usir_app/core_api/generated/api/app.dart';
 import 'package:usir_app/core_api/generated/api/auth.dart';
@@ -13,6 +14,7 @@ import 'package:usir_app/core_api/mock/mock_security.dart';
 import 'package:usir_app/core_api/mock/mock_server.dart';
 import 'package:usir_app/core_api/mock/mock_support.dart';
 import 'package:usir_app/core_api/mock/mock_usir_app.dart';
+import 'package:usir_app/core_api/session.dart';
 import 'package:usir_app/features/account/archive_unavailable_page.dart';
 import 'package:usir_app/features/account/code_page.dart';
 import 'package:usir_app/features/account/new_account_page.dart';
@@ -51,6 +53,14 @@ class _SlowAnswer extends MockAuthApi {
     await answer.future;
     return outcome;
   }
+}
+
+/// Says only when the test does what login was under way.
+class _SlowMemory extends MockAuthApi {
+  final answer = Completer<LoginUnderWay?>();
+
+  @override
+  Future<LoginUnderWay?> loginUnderWay() => answer.future;
 }
 
 void main() {
@@ -98,6 +108,130 @@ void main() {
     expect(find.byType(NewAccountPage), findsOneWidget);
     await tapOn(tester, key('newAccount.next'));
     expect(find.byType(RecoveryPage), findsOneWidget);
+  });
+
+  group('when the app is closed while the user looks for the code,', () {
+    Future<void> atStart(Future<void> Function() act) =>
+        withClock(Clock.fixed(pictureTime), act);
+
+    /// From the first page to the one for the code, on [core]. Then the app
+    /// starts once more, after [away].
+    Future<void> comeBack(
+      WidgetTester tester,
+      MockUsirApp core, {
+      Duration away = const Duration(minutes: 3),
+    }) async {
+      await startApp(tester, core);
+      await atStart(() => askForCode(tester));
+      expect(find.byType(CodePage), findsOneWidget);
+      await startApp(tester, core, at: pictureTime.add(away));
+    }
+
+    testWidgets('it starts with the page for it', (tester) async {
+      final core = newPhone();
+      await comeBack(tester, core);
+      expect(find.textContaining('$address，7 分钟内有效'), findsOneWidget);
+      expect(canTap(tester, key('code.resend')), isTrue);
+      await typeInto(tester, key('code.field'), MockCodeCheck.code);
+      expect(core.authApi.codesSent, hasLength(1));
+      // What comes after a login that was not closed in between.
+      expect(find.byType(NewAccountPage), findsOneWidget);
+    });
+
+    testWidgets('the first page is below that, with the same server', (
+      tester,
+    ) async {
+      final core = newPhone(servers: [MockServer(name: own)]);
+      await atStart(
+        () => core.auth().sendLoginCode(
+          server: own,
+          to: const CodeAddress.email(address: address),
+        ),
+      );
+      await startApp(tester, core);
+      expect(find.byType(CodePage), findsOneWidget);
+      await goBack(tester);
+      expect(find.byType(CodePage), findsNothing);
+      expect(find.byType(WelcomePage), findsOneWidget);
+      expect(find.text(own), findsOneWidget);
+      expect(canTap(tester, key('welcome.email')), isTrue);
+    });
+
+    testWidgets('another code takes the same invite code', (tester) async {
+      final server = MockServer(inviteCodes: {'friends'});
+      final core = newPhone(servers: [server]);
+      await startApp(tester, core);
+      await tapOn(tester, key('welcome.email'));
+      await typeInto(tester, key('address.field'), address);
+      await typeInto(tester, key('login.inviteCode'), 'friends');
+      await atStart(() => tapOn(tester, key('address.send')));
+      await startApp(
+        tester,
+        core,
+        at: pictureTime.add(const Duration(minutes: 1)),
+      );
+      await tapOn(tester, key('code.resend'));
+      expect(core.authApi.codesSent, hasLength(2));
+      await typeInto(tester, key('code.field'), MockCodeCheck.code);
+      expect(find.byType(NewAccountPage), findsOneWidget);
+    });
+
+    testWidgets('a code that has expired does not count', (tester) async {
+      await comeBack(tester, newPhone(), away: const Duration(minutes: 10));
+      expect(find.byType(CodePage), findsNothing);
+      expect(find.byType(WelcomePage), findsOneWidget);
+    });
+
+    testWidgets('an account logs in again there, too', (tester) async {
+      final phone = MockPhone.regular()..endSession(SessionReason.deviceGone);
+      final core = MockUsirApp(phone: phone);
+      await startApp(tester, core);
+      await tapOn(tester, key('banner.readOnly'));
+      await atStart(() => tapOn(tester, key('readOnly.logIn')));
+      expect(find.byType(CodePage), findsOneWidget);
+      await startApp(tester, core);
+      await typeInto(tester, key('code.field'), MockCodeCheck.code);
+      expect(find.byType(CodePage), findsNothing);
+      expect(phone.session.value.isLoggedIn, isTrue);
+      expect(find.byType(HomeTabs), findsOneWidget);
+    });
+
+    testWidgets('the first page does not show up before', (tester) async {
+      final auth = _SlowMemory();
+      final core = MockUsirApp(
+        phone: MockPhone(servers: [MockServer()]),
+        auth: auth,
+      );
+      await startApp(tester, core);
+      expect(find.byType(PageLoading), findsOneWidget);
+      expect(find.byType(WelcomePage), findsNothing);
+      auth.answer.complete(
+        const LoginUnderWay.code(
+          server: official,
+          to: CodeAddress.phone(number: '+8613800138000'),
+          sent: CodeSent(validMs: 20000, resendAfterMs: 0),
+        ),
+      );
+      // It is there at once, instead of moving in over the first page.
+      await tester.pump();
+      await tester.pump();
+      expect(find.byType(WelcomePage), findsNothing);
+      expect(find.byType(CodePage).hitTestable(), findsOneWidget);
+      expect(find.textContaining('，1 分钟内有效'), findsOneWidget);
+      await settle(tester);
+    });
+
+    testWidgets('and nothing remembers it, it starts as ever', (tester) async {
+      final auth = _SlowMemory();
+      final core = MockUsirApp(
+        phone: MockPhone(servers: [MockServer()]),
+        auth: auth,
+      );
+      await startApp(tester, core);
+      auth.answer.complete(null);
+      await settle(tester);
+      expect(find.byType(WelcomePage), findsOneWidget);
+    });
   });
 
   testWidgets('pages close when what they are about is over', (tester) async {
