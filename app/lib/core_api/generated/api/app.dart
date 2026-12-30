@@ -58,9 +58,14 @@ abstract class UsirApp implements RustOpaqueInterface {
   /// Opens the core library. Fails if the data directory does not exist,
   /// and on Android if the library was loaded without its Kotlin side.
   ///
+  /// When this process has opened it on the same data before, that one is
+  /// closed first, whoever still has it: the system can take the app's pages
+  /// and leave its process. What was still going on there fails with
+  /// `USIR_CLIENT_CLOSED`. That takes a moment, and some seconds in the
+  /// middle of a login.
+  ///
   /// Also fails with `USIR_ARCHIVE_BUSY` (`Unavailable`) while another
-  /// process holds the archive, or when the app before this one in the
-  /// same process has not let go of it for ten seconds, with
+  /// process holds the archive for ten seconds, with
   /// `USIR_ARCHIVE_STORAGE_FULL` (`Conflict`) when the phone has no space
   /// left, and with `USIR_SECRET_STORE_LOCKED` (`Unavailable`) as long as
   /// nobody has unlocked the phone since it was started. Nothing is wrong

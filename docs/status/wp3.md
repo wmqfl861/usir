@@ -5,6 +5,8 @@
 
 ## 做到哪一步
 
+安卓上退出再打开 App，前一个还有事在等网络也打得开（PR #1577，WP9 发现的）。系统收走了界面、进程还在时，App 会在同一个进程里再打开一次。以前等前一个自己放手，断网时有一张图片没有取到，就怎么再试都打不开；现在先把前一个关掉（`Core::open_anew`），登录、退出、注销做到一半的停在能收尾的地方。做法见 [ADR 0028](../adr/0028-sync-loop.md) 第 13 条。测试：`core/usir-ffi/src/session/tests/reopen.rs`，`core/usir-core/src/account/tests.rs` 的 `it_closes_for_everybody_who_has_it`、`it_closes_after_what_has_begun` 和 `it_does_not_wait_long_for_a_server_when_it_closes`。
+
 往回翻消息，晚到的不再漏掉（PR #1573）。两台服务器有一阵连不上，过后才补来的消息，服务器那一半由 WP1 做好了（#1442、#1471），这是手机这一半。做法和理由见 [ADR 0033](../adr/0033-messages-of-channels.md) 第 34 到 38 条。
 
 - 晚到的放在缺口那里，算未读，显示的时间还是发出的时间。以前手机碰到已经有的消息，就当作前面都有了，晚到的会漏掉。
@@ -89,7 +91,7 @@ App 在哪一刻被停掉，同步带来的东西都不丢（PR #933）。做法
 - 旧手机自己发现有新手机在登录（C1 `SessionState.new_phone`），那边放弃、过期或者完成以后提示消失。
 - `usir_core::Host`（`core/usir-core/src/host.rs`）是 C2 `AppLifecycle` 和 `Connectivity` 的真实实现，由 App 报给核心库。
 - C2 多了 `interrupt_sync` 和 `SyncItem::OwnDevices`。真实的客户端（`core/usir-matrix/src/http.rs`）换了自己配的 HTTP 客户端：连接安静 15 秒就问服务器还在不在，10 秒没有回音就换一条；一次同步的回答还没有开始来时可以提前结束，开始来了就一定做完，不丢东西。
-- 同一份存档在一个进程里只能打开一次（`core/usir-store/src/claim.rs`），`account.json` 也只有一把锁：App 的界面被系统收走、在同一个进程里再打开时，后来的等前一个放手，最多 10 秒。
+- 同一份存档在一个进程里只能打开一次（`core/usir-store/src/claim.rs`），`account.json` 也只有一把锁：App 的界面被系统收走、在同一个进程里再打开时，先把前一个关掉，它还有事在等网络也一样（[ADR 0028](../adr/0028-sync-loop.md) 第 13 条）。
 - 测试：`core/usir-core/src/online/tests.rs`（假服务器，用手拨的钟）、`core/usir-core/tests/devserver/online.rs`（真的开发服务器，路断了自己接上）、`core/usir-testkit/src/matrix/conformance/syncs.rs`（两边都跑）。
 
 社群要用的服务器接口（PR #799，WP6 要用）：预览、建立、目录、文件用量、对方的服务器连不连得上。

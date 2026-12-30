@@ -3,19 +3,22 @@
 //! State shared by [`crate::api::app::UsirApp`] and the interface objects it
 //! hands out. Not part of the bindings.
 
+use std::collections::BTreeMap;
 use std::future::ready;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError, Weak};
+use std::time::Duration;
 
 use futures::{Stream, StreamExt};
 use tokio::runtime::Handle;
-use tokio::sync::{OnceCell, watch};
+use tokio::sync::{Mutex as AsyncMutex, OnceCell, watch};
 use tokio::task::AbortHandle;
 use usir_core::account::{Account, Parts};
 use usir_core::login::Logins;
 use usir_core::{Host, HttpServers, KeyBackup, MatrixDevices, Online, OsRng, PhoneFile, SystemClock, backup_files};
 use usir_notify::push::{Gateway, Registration};
 use usir_p2p::local::{LanConnector, LanTimeouts};
+use usir_types::clock::timeout;
 use usir_types::transport::LocalConnector;
 use usir_types::{AppLifecycle, Clock, LifecycleState, NetworkState, Rng, RoomId, SecretStore, ServerApi, UsirError};
 use usir_update::{Installed, Updates};
@@ -26,6 +29,14 @@ use crate::frb_generated::{SseEncode, StreamSink};
 use crate::measure::Measurements;
 use crate::notices::notices;
 use crate::session;
+
+/// The core libraries that this process has opened, by their data directories.
+/// Whoever opens one there holds its place meanwhile.
+static OPENED: Mutex<BTreeMap<PathBuf, Arc<AsyncMutex<Weak<Core>>>>> = Mutex::new(BTreeMap::new());
+
+/// How long one may take to close. After that, opening the next one says that
+/// it is still there.
+const CLOSES_WITHIN: Duration = Duration::from_secs(15);
 
 /// The opened core library.
 pub(crate) struct Core {
@@ -38,7 +49,9 @@ pub(crate) struct Core {
     pub(crate) logins: Logins,
     pub(crate) key_backup: KeyBackup,
     pub(crate) push: Registration,
-    _registering: Working,
+    registering: Working,
+    /// Whether this is closing ([`Self::closing`]).
+    closes: watch::Sender<bool>,
     /// Once somebody has asked for them.
     updates: OnceCell<Arc<Updates>>,
     /// Whether the app is in front, and the network.
@@ -114,7 +127,8 @@ impl Core {
             key_backup: KeyBackup::new(Arc::new(account.clone()), clock.clone(), rng.clone()),
             account,
             push,
-            _registering: Working(runtime.spawn(work).abort_handle()),
+            registering: Working(runtime.spawn(work).abort_handle()),
+            closes: watch::Sender::new(false),
             updates: OnceCell::new(),
             phone,
             online,
@@ -125,6 +139,44 @@ impl Core {
             rng,
             runtime,
         })
+    }
+
+    /// What `opens` a core library on the data in `data_dir`, once the one that
+    /// this process has opened there before is closed. The system can take an
+    /// app's pages and leave its process. What they had asked for may still wait
+    /// for a network then, and keeps that core library.
+    pub(crate) async fn open_anew(
+        data_dir: &Path,
+        opens: impl Future<Output = Result<Self, UsirError>>,
+    ) -> Result<Arc<Self>, UsirError> {
+        let data_dir = data_dir.canonicalize();
+        let data_dir = data_dir.map_err(|e| UsirError::internal(format!("find the data directory: {e}")))?;
+        let opened = {
+            let mut opened = OPENED.lock().unwrap_or_else(PoisonError::into_inner);
+            opened.entry(data_dir).or_default().clone()
+        };
+        let mut opened = opened.lock().await;
+        if let Some(before) = opened.upgrade() {
+            let _ = timeout(&*before.clock, CLOSES_WITHIN, before.close()).await;
+        }
+        let core = Arc::new(opens.await?);
+        *opened = Arc::downgrade(&core);
+        Ok(core)
+    }
+
+    /// Ends what goes on here and lets go of what is on the phone, whoever still
+    /// has this. What they call from now on fails with `USIR_CLIENT_CLOSED`.
+    async fn close(&self) {
+        self.registering.0.abort();
+        self.closes.send_replace(true);
+        self.online.close().await;
+        self.account.close().await;
+    }
+
+    /// Completes once this closes. For what goes on beside the account.
+    pub(crate) fn closing(&self) -> impl Future<Output = ()> + Send + use<> {
+        let mut closes = self.closes.subscribe();
+        async move { drop(closes.wait_for(|closes| *closes).await) }
     }
 
     /// The account on this phone, if any, logged in or not.

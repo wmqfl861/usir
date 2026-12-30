@@ -120,6 +120,11 @@ impl Signals {
         }
     }
 
+    /// Whether the app is not closing.
+    pub(super) fn is_open(&self) -> bool {
+        *self.open.borrow()
+    }
+
     /// Whether the app is in front.
     pub(super) fn is_in_front(&self) -> bool {
         *self.lifecycle.borrow() == LifecycleState::Foreground

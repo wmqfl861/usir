@@ -56,7 +56,12 @@ App 要知道的事几乎都来自账号所在服务器的 `/sync`：新消息�
 
 ### 同一份数据不打开两次
 
-13. 系统收走了界面，进程还在时，App 会在同一个进程里再打开一次，而前一个可能还有事没做完。SQLite 的文件锁属于进程：在同一个进程里再打开一次存档，关掉时会把前一个的锁也带走。所以**一份存档在一个进程里只能打开一次，`account.json` 也只有一把锁**。后来的等前一个放手，最多 10 秒，再不行就答 `USIR_ARCHIVE_BUSY`，由用户点了再试。
+13. 系统收走了界面，进程还在时，App 会在同一个进程里再打开一次，而前一个可能还有事没做完。SQLite 的文件锁属于进程：在同一个进程里再打开一次存档，关掉时会把前一个的锁也带走。所以**一份存档在一个进程里只能打开一次，`account.json` 也只有一把锁**。**后来的先把前一个关掉**（`Core::open_anew`），不等它自己放手：前一个的页面已经没有了，它们问过的事却可能还在等网络，要等多久没有数，答案也没有人收了。关的次序是：
+    - 先停下同步和各个模块，等着它们的调用都以 `USIR_CLIENT_CLOSED` 结束（`Online::close`）；
+    - 已经开始的登录、退出、注销做到能停的地方。正在问服务器的最多再等 5 秒，没有回答就当作没有网络（`Account::close`）。这样在哪一步关掉，都和系统结束 App 一样收得了尾；
+    - 最后关上存档，不管谁手里还有它（`SqlArchive::close`）。从这时起，前一个什么也读不到、改不了。
+
+    还是关不掉的，或者别的进程开着的，等 10 秒，再不行就答 `USIR_ARCHIVE_BUSY`，由用户点了再试。
 
 ### 苹果手机冻住 App 之前
 
@@ -118,6 +123,7 @@ App 要知道的事几乎都来自账号所在服务器的 `/sync`：新消息�
 - 系统冻住 App 之前停下：`core/usir-core/src/online/tests/modules.rs` 的 `everything_rests_before_the_system_suspends_the_app`；`tests/e2e/wp9/ios_system.sh` 在 iOS 模拟器上离开 App 两次，每次半分钟多：一次它要自己停好，在系统催以前告诉系统；一次它什么也不做，等系统催了再马上停好。没有向系统要这段时间的话，App 两秒左右就被冻住；要了而没有人说停好了，系统在第 27 秒左右催，约 50 秒时结束 App。
 - 导入备份文件到一半，系统要冻住 App：正在写的写完了才停下，下一批等 App 回到前台，`core/usir-core/src/online/tests/importing.rs` 的 `an_import_pauses_while_the_system_suspends_the_app`、`the_system_waits_for_a_write` 和 `the_system_waits_for_the_end_of_an_import`。
 - 登录做到一半、存档还开着时又打开一次 App：`core/usir-core/src/account/tests.rs` 的 `an_app_that_opens_waits_for_a_login`、`an_app_that_opens_waits_for_the_one_before_it`。把锁拿掉，前一个测试失败。
+- 页面没有了、进程还在时又打开一次 App：断网时有一张图片在等、登录正在等服务器、前一个一直有人拿着，都打得开，前一个什么也改不了（`core/usir-ffi/src/session/tests/reopen.rs`，`core/usir-core/src/account/tests.rs` 的 `it_closes_for_everybody_who_has_it`、`it_closes_after_what_has_begun` 和 `it_does_not_wait_long_for_a_server_when_it_closes`）。
 
 ### 剩下的缺口
 

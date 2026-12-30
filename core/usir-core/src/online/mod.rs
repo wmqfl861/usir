@@ -168,6 +168,19 @@ impl Online {
         }
     }
 
+    /// Ends it as dropping it does, although others still have it, and waits
+    /// until it has ended: nothing asks the server or writes anything for it
+    /// any more.
+    pub async fn close(&self) {
+        self.open.send_replace(false);
+        // It goes with the last of the work.
+        let mut connection = self.connection.clone();
+        while connection.changed().await.is_ok() {}
+        // Whoever has had everything rest hears of it as well. What they are
+        // just writing is written first.
+        drop(self.resting.writing().lock().await);
+    }
+
     /// Follows how it stands: now, and every change.
     pub fn connection(&self) -> watch::Receiver<Connection> {
         self.connection.clone()
@@ -270,9 +283,10 @@ impl Work {
                         0
                     };
                     // Neither the next login nor another phone could ask what
-                    // has become of a message.
+                    // has become of a message. This login can, once the app is
+                    // open again.
                     let _stopped = match self.signals.stand(device) {
-                        Stand::Over | Stand::Resting => at_work.stop_sending().await,
+                        Stand::Over | Stand::Resting if self.signals.is_open() => at_work.stop_sending().await,
                         _ => None,
                     };
                     at_work.end().await;

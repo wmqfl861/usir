@@ -480,6 +480,12 @@ impl FakeServer {
         self.lock().hides_takeovers = hidden;
     }
 
+    /// Test control: while it is `slow`, a phone that logs in with what the
+    /// server has given it gets no answer: the connection stays open.
+    pub fn set_slow_to_log_in(&self, slow: bool) {
+        self.matrix.set_slow_to_log_in(slow);
+    }
+
     /// Test control: while it is `slow`, [`ServerApi::deactivate`] gets no
     /// answer, and nothing else either: the connection stays open.
     pub fn set_slow_to_delete(&self, slow: bool) {
