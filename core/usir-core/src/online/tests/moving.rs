@@ -570,11 +570,11 @@ async fn a_migration_ends_before_the_system_suspends_the_app() {
     let network = nearby(&world);
     for (at, app) in [&old, &new].into_iter().enumerate() {
         let [mut sending, mut receiving] = begin(&network, &old, &new).await;
-        // It would be over before the time is: once the new phone has the
-        // messages, all that is left is to write them down.
+        // It would be over before the time is: the new phone has everything
+        // soon, and is not through before it has written it down.
         let archive = new.account.state().archive.unwrap();
         let paused = takes(&world, TENTH, archive.pause()).await.0.unwrap();
-        takes(&world, TENTH, receiving.is_halfway()).await;
+        takes(&world, TENTH, receiving.gets_to(Stage::Keys)).await;
         app.host.set_lifecycle(LifecycleState::Background);
         let mut lifecycle = app.host.lifecycle();
         let goes_on = async {
