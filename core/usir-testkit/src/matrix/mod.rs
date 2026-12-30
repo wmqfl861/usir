@@ -373,6 +373,9 @@ struct Account {
     /// Test control: how many of the next writes of each type of global
     /// account data the server loses.
     lost_writes: BTreeMap<String, usize>,
+    /// Test control: how many times its devices still change the account data
+    /// or the key backups before the connection breaks.
+    writes_left: Option<usize>,
     /// Test control: the answer to the next upload of cross-signing keys
     /// that the server takes is lost.
     lose_next_identity_answer: bool,
@@ -3091,6 +3094,17 @@ impl FakeMatrix {
         Ok(())
     }
 
+    /// Test control: the connection breaks when the devices of `user` have
+    /// changed the account data or the key backups `writes` more times: the
+    /// next change does not reach the server, and the call that wanted it fails
+    /// with `Network`, half-way when it needs several. `None` takes that back.
+    /// Answers whether one was still to come.
+    pub fn break_after_writes(&self, user: &UserId, writes: Option<usize>) -> Result<bool> {
+        let mut server = self.lock();
+        let account = server.accounts.get_mut(user).ok_or_else(unknown_token)?;
+        Ok(std::mem::replace(&mut account.writes_left, writes).is_some())
+    }
+
     /// Test control: the next upload of cross-signing keys that the server
     /// takes from a device of `user` gets no answer: the call fails with
     /// `Network`, while the account has the new identity. In a reset the
@@ -4598,7 +4612,7 @@ impl CryptoGateway for FakeMatrixClient {
         let mut server = self.server.lock();
         server.network.reach()?;
         let (me, _) = self.me(&server)?;
-        server.set_recovery_note(&me, note);
+        server.set_recovery_note(&me, note)?;
         Ok(())
     }
 
@@ -4656,6 +4670,13 @@ impl CryptoGateway for FakeMatrixClient {
         let (me, device) = self.me(&server)?;
         server.network.reach()?;
         server.restore_room_keys(&me, &device)
+    }
+
+    async fn restore_room_keys_with(&self, secret: &RecoverySecret) -> Result<u64> {
+        let mut server = self.server.lock();
+        let (me, device) = self.me(&server)?;
+        server.network.reach()?;
+        server.restore_room_keys_with(&me, &device, secret)
     }
 
     async fn reset_key_backup(&self, recovery: &RecoverySecret) -> Result<()> {

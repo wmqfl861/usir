@@ -47,9 +47,10 @@ use ed25519_dalek::SigningKey;
 use serde_json::{Map, Value, json};
 use usir_types::canonical_json;
 use usir_types::crypto::{
-    CrossSigningKeys, KeyBackupKey, KeyDerivation, KeyRotationChain, KeyRotationPrepared, OldKeyBackups, PrivateKeys,
-    RECOVERY_NOTE_EVENT_TYPE, RecoveryKey, RecoveryKeyCheck, RecoveryNote, RecoveryOutcome, RecoveryPassphrase,
-    RecoverySecret, RecoveryState, RoomKeysImported, SECRET_NAMES_EVENT_TYPE, Tried, is_secret_name,
+    CrossSigningKeys, EARLIER_KEY_BACKUPS, KeyBackupKey, KeyDerivation, KeyRotationChain, KeyRotationPrepared,
+    OldKeyBackups, PrivateKeys, RECOVERY_NOTE_EVENT_TYPE, RecoveryKey, RecoveryKeyCheck, RecoveryNote, RecoveryOutcome,
+    RecoveryPassphrase, RecoverySecret, RecoveryState, RoomKeysImported, SECRET_NAMES_EVENT_TYPE, Tried,
+    is_secret_name,
 };
 use usir_types::error::codes as client_codes;
 use usir_types::key_rotation::{
@@ -231,6 +232,15 @@ fn restorable_key_missing() -> UsirError {
         ErrorKind::Conflict,
         codes::BACKUP_KEY_MISSING,
         "this device does not hold the key of a key backup version the server still has",
+    )
+}
+
+/// As [`backup_key_missing`], for a restore with what secret storage holds.
+fn stored_key_missing() -> UsirError {
+    UsirError::new(
+        ErrorKind::Conflict,
+        codes::BACKUP_KEY_MISSING,
+        "this opens no key of a key backup version the server still has",
     )
 }
 
@@ -656,7 +666,8 @@ impl Server {
 
     /// A device of `user` writes `event_type`; lost when a test said so
     /// ([`FakeMatrix::lose_account_data_writes`](super::FakeMatrix::lose_account_data_writes)).
-    fn put(&mut self, user: &UserId, event_type: &str, content: Value) {
+    fn put(&mut self, user: &UserId, event_type: &str, content: Value) -> Result<()> {
+        self.write(user)?;
         let lost = self
             .accounts
             .get_mut(user)
@@ -666,6 +677,19 @@ impl Server {
             Some(left) => *left -= 1,
             None => self.set_global_account_data(user, event_type, Some(content)),
         }
+        Ok(())
+    }
+
+    /// A device of `user` is about to change the account data or the key
+    /// backups. Fails when a test has the connection break here
+    /// ([`FakeMatrix::break_after_writes`](super::FakeMatrix::break_after_writes)).
+    fn write(&mut self, user: &UserId) -> Result<()> {
+        let account = self.accounts.get_mut(user).ok_or_else(unknown_token)?;
+        if account.writes_left.take_if(|left| *left == 0).is_some() {
+            return Err(UsirError::network("the connection broke"));
+        }
+        account.writes_left = account.writes_left.map(|left| left - 1);
+        Ok(())
     }
 
     pub(super) fn default_key_id(&self, user: &UserId) -> Option<String> {
@@ -696,8 +720,8 @@ impl Server {
             .unwrap_or_default()
     }
 
-    fn put_copies(&mut self, user: &UserId, name: &str, copies: Map<String, Value>) {
-        self.put(user, name, json!({ "encrypted": copies }));
+    fn put_copies(&mut self, user: &UserId, name: &str, copies: Map<String, Value>) -> Result<()> {
+        self.put(user, name, json!({ "encrypted": copies }))
     }
 
     fn app_secret_names(&self, user: &UserId) -> Vec<String> {
@@ -839,7 +863,7 @@ impl Server {
     /// the default.
     fn create_key(&mut self, user: &UserId, secret: &RecoverySecret) -> Result<Vault> {
         let (vault, description) = self.make_key(secret)?;
-        self.put(user, &format!("{KEY_PREFIX}{}", vault.id), description);
+        self.put(user, &format!("{KEY_PREFIX}{}", vault.id), description)?;
         Ok(vault)
     }
 
@@ -1004,38 +1028,45 @@ impl Server {
     }
 
     /// Writes `value` as the only copy of secret `name`.
-    fn store(&mut self, user: &UserId, vault: &Vault, name: &str, value: &[u8]) {
+    fn store(&mut self, user: &UserId, vault: &Vault, name: &str, value: &[u8]) -> Result<()> {
         let mut only = Map::new();
         only.insert(vault.id.clone(), vault.encrypt(name, value));
-        self.put_copies(user, name, only);
+        self.put_copies(user, name, only)
     }
 
     /// Adds a copy of each of `values` under `target`, next to the copies
     /// the secret has.
-    fn add_copies(&mut self, user: &UserId, target: &Vault, values: &[(String, Vec<u8>)]) {
+    fn add_copies(&mut self, user: &UserId, target: &Vault, values: &[(String, Vec<u8>)]) -> Result<()> {
         for (name, value) in values {
             let mut copies = self.copies(user, name);
             copies.insert(target.id.clone(), target.encrypt(name, value));
-            self.put_copies(user, name, copies);
+            self.put_copies(user, name, copies)?;
         }
+        Ok(())
     }
 
     /// Makes `target` the default key with `values` stored under it alone,
     /// then empties the descriptions of keys that no secret has a copy
     /// under any more: the steps of the real client, in its order.
-    fn rekey(&mut self, user: &UserId, target: &Vault, values: &[(String, Vec<u8>)]) {
-        self.add_copies(user, target, values);
+    fn rekey(&mut self, user: &UserId, target: &Vault, values: &[(String, Vec<u8>)]) -> Result<()> {
+        self.add_copies(user, target, values)?;
         let earlier: BTreeSet<String> = self.default_key_id(user).into_iter().collect();
-        self.put(user, DEFAULT_KEY, json!({ "key": target.id }));
+        self.put(user, DEFAULT_KEY, json!({ "key": target.id }))?;
         let rewritten: BTreeSet<String> = values.iter().map(|(name, _)| name.clone()).collect();
-        self.trim(user, target, &rewritten, earlier);
+        self.trim(user, target, &rewritten, earlier)
     }
 
     /// Leaves each secret of `names`, which all have a copy under `vault`,
     /// with that copy alone, after emptying the descriptions of the keys of
     /// their other copies and of `stale` that no other secret uses: the
     /// real client's order.
-    fn trim(&mut self, user: &UserId, vault: &Vault, names: &BTreeSet<String>, mut stale: BTreeSet<String>) {
+    fn trim(
+        &mut self,
+        user: &UserId,
+        vault: &Vault,
+        names: &BTreeSet<String>,
+        mut stale: BTreeSet<String>,
+    ) -> Result<()> {
         let mut trimmed = Vec::new();
         // What a key rotation has not finished with keeps its key.
         let mut kept: BTreeSet<String> = self.copies(user, KEY_ROTATION_SECRET).keys().cloned().collect();
@@ -1050,7 +1081,7 @@ impl Server {
         }
         stale.remove(&vault.id);
         for key_id in stale.difference(&kept) {
-            self.put(user, &format!("{KEY_PREFIX}{key_id}"), json!({}));
+            self.put(user, &format!("{KEY_PREFIX}{key_id}"), json!({}))?;
         }
         for (name, mut copies) in trimmed {
             if copies.len() == 1 {
@@ -1059,9 +1090,10 @@ impl Server {
             if let Some(copy) = copies.remove(&vault.id) {
                 let mut only = Map::new();
                 only.insert(vault.id.clone(), copy);
-                self.put_copies(user, &name, only);
+                self.put_copies(user, &name, only)?;
             }
         }
+        Ok(())
     }
 
     // -- the operations -------------------------------------------------------------
@@ -1087,8 +1119,8 @@ impl Server {
         serde_json::from_value(noted.clone()).ok()
     }
 
-    pub(super) fn set_recovery_note(&mut self, user: &UserId, note: &RecoveryNote) {
-        self.put(user, RECOVERY_NOTE_EVENT_TYPE, json!(note));
+    pub(super) fn set_recovery_note(&mut self, user: &UserId, note: &RecoveryNote) -> Result<()> {
+        self.put(user, RECOVERY_NOTE_EVENT_TYPE, json!(note))
     }
 
     pub(super) fn recovery_state(&self, user: &UserId, device: &DeviceId) -> RecoveryState {
@@ -1132,7 +1164,7 @@ impl Server {
             Some(vault) => vault,
             None => self.create_key(user, secret)?,
         };
-        self.rekey(user, &target, &values);
+        self.rekey(user, &target, &values)?;
         Ok(target.recovery_key())
     }
 
@@ -1378,15 +1410,15 @@ impl Server {
             Some(vault) => vault,
             None => self.create_key(user, new)?,
         };
-        self.add_copies(user, &target, &values);
+        self.add_copies(user, &target, &values)?;
         self.check_complete(user, &target)?;
-        self.put(user, DEFAULT_KEY, json!({ "key": target.id }));
+        self.put(user, DEFAULT_KEY, json!({ "key": target.id }))?;
         let readable: BTreeSet<String> = self
             .all_secret_names(user)
             .into_iter()
             .filter(|name| matches!(target.decrypt(name, &self.copies(user, name)), Ok(Some(_))))
             .collect();
-        self.trim(user, &target, &readable, BTreeSet::new());
+        self.trim(user, &target, &readable, BTreeSet::new())?;
         Ok(())
     }
 
@@ -1407,7 +1439,7 @@ impl Server {
 
     pub(super) fn set_default_recovery_key(&mut self, user: &UserId, new: &RecoverySecret) -> Result<()> {
         let target = self.open_first(user, &self.all_keys(user), new)?;
-        self.put(user, DEFAULT_KEY, json!({ "key": target.id }));
+        self.put(user, DEFAULT_KEY, json!({ "key": target.id }))?;
         Ok(())
     }
 
@@ -1424,7 +1456,7 @@ impl Server {
             Some(vault) => vault,
             None => self.create_key(user, secret)?,
         };
-        self.put(user, DEFAULT_KEY, json!({ "key": target.id }));
+        self.put(user, DEFAULT_KEY, json!({ "key": target.id }))?;
         Ok(target.recovery_key())
     }
 
@@ -1564,7 +1596,7 @@ impl Server {
         for _ in 0..2 {
             let mut kept = self.copies(user, KEY_ROTATION_SECRET);
             kept.insert(target.id.clone(), target.encrypt(KEY_ROTATION_SECRET, text.as_bytes()));
-            self.put_copies(user, KEY_ROTATION_SECRET, kept);
+            self.put_copies(user, KEY_ROTATION_SECRET, kept)?;
             let shown = target.decrypt(KEY_ROTATION_SECRET, &self.copies(user, KEY_ROTATION_SECRET));
             if matches!(shown, Ok(Some(shown)) if shown == text.as_bytes()) {
                 return Ok(KeyRotationPrepared {
@@ -1647,10 +1679,10 @@ impl Server {
         }
         self.resume_after_key_rotation(user, device)?;
         if let Some(vault) = target {
-            self.put(user, &format!("{KEY_PREFIX}{}", vault.id), json!({}));
+            self.put(user, &format!("{KEY_PREFIX}{}", vault.id), json!({}))?;
             let mut transitions = self.copies(user, KEY_ROTATION_SECRET);
             if transitions.remove(&vault.id).is_some() {
-                self.put_copies(user, KEY_ROTATION_SECRET, transitions);
+                self.put_copies(user, KEY_ROTATION_SECRET, transitions)?;
             }
         }
         Ok(())
@@ -1675,7 +1707,7 @@ impl Server {
             .zip(held)
             .map(|(name, key)| ((*name).to_owned(), key.into_bytes()))
             .collect();
-        self.add_copies(user, &vault, &values);
+        self.add_copies(user, &vault, &values)?;
         Ok(())
     }
 
@@ -1744,14 +1776,15 @@ impl Server {
             Upload::Stopped => return Err(upload_stopped()),
             Upload::HeldBack => return Err(UsirError::internal("the room keys did not all reach the key backup")),
         }
-        let account = self.accounts.get_mut(user).ok_or_else(unknown_token)?;
         for version in &to_restore {
+            self.write(user)?;
+            let account = self.accounts.get_mut(user).ok_or_else(unknown_token)?;
             account.key_backups.versions.remove(version);
         }
 
-        self.forget_other_keys(user, &vault);
+        self.forget_other_keys(user, &vault)?;
         if !is_newer && self.copies(user, KEY_ROTATION_SECRET).contains_key(&vault.id) {
-            self.put_copies(user, KEY_ROTATION_SECRET, Map::new());
+            self.put_copies(user, KEY_ROTATION_SECRET, Map::new())?;
         }
         Ok(match transition {
             None => OldKeyBackups::Missing,
@@ -1763,7 +1796,7 @@ impl Server {
 
     /// Leaves every secret with its copy under the key of `vault` alone, or
     /// with none, after emptying the descriptions of the other keys.
-    fn forget_other_keys(&mut self, user: &UserId, vault: &Vault) {
+    fn forget_other_keys(&mut self, user: &UserId, vault: &Vault) -> Result<()> {
         let mut names = self.all_secret_names(user);
         names.push(KEY_ROTATION_SECRET.to_owned());
         let mut found = Vec::new();
@@ -1777,12 +1810,13 @@ impl Server {
             }
         }
         for key_id in &others {
-            self.put(user, &format!("{KEY_PREFIX}{key_id}"), json!({}));
+            self.put(user, &format!("{KEY_PREFIX}{key_id}"), json!({}))?;
         }
         for (name, mut copies) in found {
             copies.retain(|key_id, _| *key_id == vault.id);
-            self.put_copies(user, &name, copies);
+            self.put_copies(user, &name, copies)?;
         }
+        Ok(())
     }
 
     /// A new version numbered after every earlier one, as Synapse does; the
@@ -1794,6 +1828,7 @@ impl Server {
         let _ = self.upload_room_keys(user, device);
         let n = self.next();
         let private_key = b64(&digest(&[b"backup key", &n.to_le_bytes()]));
+        self.write(user)?;
         let account = self.accounts.get_mut(user).ok_or_else(unknown_token)?;
         account.key_backups.last += 1;
         let version = account.key_backups.last;
@@ -1814,8 +1849,7 @@ impl Server {
         if let Some(pause) = &mut resetting.pause {
             pause.backup = Some(version);
         }
-        self.store(user, &vault, BACKUP, private_key.as_bytes());
-        Ok(())
+        self.store(user, &vault, BACKUP, private_key.as_bytes())
     }
 
     /// Test control: another app of the account writes `text` as secret
@@ -1984,6 +2018,39 @@ impl Server {
         Ok(count)
     }
 
+    /// The same with the keys that secret storage holds under those that
+    /// `secret` opens. The sessions do not count as backed up.
+    pub(super) fn restore_room_keys_with(
+        &mut self,
+        user: &UserId,
+        device: &DeviceId,
+        secret: &RecoverySecret,
+    ) -> Result<u64> {
+        let account = self.accounts.get(user).ok_or_else(unknown_token)?;
+        let (current, _) = account.key_backups.current().ok_or_else(no_backup)?;
+        let copies = self.copies(user, BACKUP);
+        let mut stored = Vec::new();
+        for key_id in copies.keys() {
+            let vault = self.opened_by(user, std::slice::from_ref(key_id), secret)?;
+            let text = vault.and_then(|vault| vault.decrypt(BACKUP, &copies).ok()?);
+            stored.extend(text.map(|text| backup_public_key(&String::from_utf8_lossy(&text))));
+        }
+        let versions = &self.accounts[user].key_backups.versions;
+        let version = (0..=EARLIER_KEY_BACKUPS)
+            .filter_map(|before| current.checked_sub(before))
+            .find(|version| {
+                versions
+                    .get(version)
+                    .is_some_and(|kept| stored.contains(&kept.public_key))
+            })
+            .ok_or_else(stored_key_missing)?;
+        if !self.own_device(user, device)?.stand.synced {
+            return Err(not_synced());
+        }
+        let restored = self.take_room_keys(user, device, version)?;
+        Ok(u64::try_from(restored.len()).unwrap_or(u64::MAX))
+    }
+
     /// Gives `device` the sessions of key backup version `version` that it
     /// lacks or has only from a later message index, in the rooms it knows
     /// from its syncs. They do not count as seen used. Answers them, with
@@ -2091,10 +2158,9 @@ impl Server {
         if !names.iter().any(|listed| listed == name) {
             names.push(name.to_owned());
             names.sort();
-            self.put(user, SECRET_NAMES_EVENT_TYPE, json!({ "names": names }));
+            self.put(user, SECRET_NAMES_EVENT_TYPE, json!({ "names": names }))?;
         }
-        self.store(user, &vault, name, value.expose());
-        Ok(())
+        self.store(user, &vault, name, value.expose())
     }
 
     pub(super) fn master_secret(

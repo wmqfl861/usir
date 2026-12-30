@@ -30,7 +30,7 @@ use super::recovering::{Message, Real};
 use super::replacing::{QUIET, World, concerns};
 use super::resetting::{on_the_same_phone, opened_again};
 use super::setting_up::{DAY, reads_message, registered, try_to_write};
-use super::walking::{Breaks, Ended, Story, how_far};
+use super::walking::{Around, Breaks, Ended, Story, how_far};
 use super::*;
 use crate::backup::body::BackupWriter;
 use crate::backup::origin::Origin;
@@ -68,6 +68,8 @@ struct Walk<'a> {
     /// Those that the server has taken, by their numbers. The last one lets the
     /// user in.
     taken: Vec<usize>,
+    /// Those that the user has dropped before that, by their numbers.
+    dropped: Vec<usize>,
     /// The master key of every identity that the account had, the present one
     /// last.
     identities: Vec<MasterKey>,
@@ -98,6 +100,7 @@ impl<'a> Walk<'a> {
             bob: world.setup.regular_account("bob", seed * 100 + 1).await,
             keys: vec![first],
             taken: vec![0],
+            dropped: Vec::new(),
             identities: Vec::new(),
             versions: Vec::new(),
             messages: Vec::new(),
@@ -110,6 +113,14 @@ impl<'a> Walk<'a> {
 
     fn network(&self) -> &'a Network {
         &self.world.setup.harness.network
+    }
+
+    fn around(&self) -> Around<'a> {
+        Around {
+            network: self.network(),
+            server: &self.world.setup.server,
+            user: self.user.clone(),
+        }
     }
 
     /// The number of the key that lets the user in.
@@ -231,7 +242,7 @@ impl<'a> Walk<'a> {
         self.story.note(format!("does what is left, {breaks:?}"));
         let server = self.world.reached_by(&self.phone);
         let set_up = self.phone.identity.set_up_with(&server, QUIET);
-        let (ended, has_broken) = breaks.during(self.network(), set_up).await;
+        let (ended, has_broken) = breaks.during(&self.around(), set_up).await;
         self.is_done_with(&ended, has_broken).await;
     }
 
@@ -241,7 +252,7 @@ impl<'a> Walk<'a> {
         let identity = &self.phone.identity;
         let before = identity.replacement().await.unwrap();
         let made = identity.prepare_replacement(MnemonicLanguage::English);
-        let (ended, has_broken) = breaks.during(self.network(), made).await;
+        let (ended, has_broken) = breaks.during(&self.around(), made).await;
         let what = &self.story.what;
         match ended {
             Ended::Done(key) => {
@@ -266,7 +277,7 @@ impl<'a> Walk<'a> {
     async fn replaces(&mut self, breaks: [Breaks; 2]) {
         self.story
             .note(format!("replaces the key, {breaks:?}, {}", self.keys.len() - 1));
-        let network = self.network();
+        let around = self.around();
         let mut before = self.phone.identity.replacement().await.unwrap();
         if before == (Replacement::Prepared { backed_up: false }) {
             let next = self
@@ -279,7 +290,7 @@ impl<'a> Walk<'a> {
             let key = next.public_key();
             self.knows(next);
             let noted = self.phone.identity.next_key_is_backed_up(&key);
-            let (ended, has_broken) = breaks[0].during(network, noted).await;
+            let (ended, has_broken) = breaks[0].during(&around, noted).await;
             match ended {
                 Ended::Failed(error) => assert!(has_broken, "{}: {error:?}", self.story.what),
                 _ => before = self.phone.identity.replacement().await.unwrap(),
@@ -287,7 +298,7 @@ impl<'a> Walk<'a> {
         }
         let server = self.world.reached_by(&self.phone);
         let replaced = self.phone.identity.replace_key(&server, QUIET);
-        let (ended, has_broken) = breaks[1].during(network, replaced).await;
+        let (ended, has_broken) = breaks[1].during(&around, replaced).await;
         let what = &self.story.what;
         match (&ended, before) {
             (Ended::Failed(error), Replacement::None) if !has_broken => {
@@ -314,7 +325,8 @@ impl<'a> Walk<'a> {
         self.story.note(format!("drops the new key, {breaks:?}"));
         let identity = &self.phone.identity;
         let before = identity.replacement().await.unwrap();
-        let (ended, has_broken) = breaks.during(self.network(), identity.discard_next_key()).await;
+        let next = identity.next_key().await.unwrap();
+        let (ended, has_broken) = breaks.during(&self.around(), identity.discard_next_key()).await;
         self.story.note(format!("  {ended:?}"));
         let after = identity.replacement().await.unwrap();
         let what = &self.story.what;
@@ -322,7 +334,9 @@ impl<'a> Walk<'a> {
             Ended::Done(()) => {
                 assert_ne!(before, Replacement::UnderWay, "{what}");
                 assert_eq!(after, Replacement::None, "{what}");
-                if before != after {
+                if let Some(next) = next {
+                    let known = self.keys.iter().position(|known| known.is_same_as(&next));
+                    self.dropped.extend(known);
                     self.story.counts("dropped");
                 }
             }
@@ -338,11 +352,11 @@ impl<'a> Walk<'a> {
     /// The user starts over with another encryption identity.
     async fn starts_over(&mut self, breaks: [Breaks; 2]) {
         self.story.note(format!("starts over, {breaks:?}"));
-        let network = self.network();
+        let around = self.around();
         let identity = &self.phone.identity;
         let is_rotated = identity.own().await.unwrap().expect("the key").is_rotated();
         let before = identity.replacement().await.unwrap();
-        let (started, has_broken) = breaks[0].during(network, identity.start_reset(None)).await;
+        let (started, has_broken) = breaks[0].during(&around, identity.start_reset(None)).await;
         self.story.note(format!("  {started:?}"));
         let was_done = std::mem::replace(&mut self.is_done, false);
         let what = &self.story.what;
@@ -362,7 +376,7 @@ impl<'a> Walk<'a> {
                 let server = &self.world.setup.server;
                 let credential = server.reauth_credential(&self.user, &pending.uia_session).unwrap();
                 let finish = identity.finish_reset(&pending, &credential);
-                let (ended, has_broken) = breaks[1].during(network, finish).await;
+                let (ended, has_broken) = breaks[1].during(&around, finish).await;
                 self.story.note(format!("  {ended:?}"));
                 if let Ended::Failed(error) = &ended {
                     assert!(has_broken, "{}: {error:?}", self.story.what);
@@ -457,7 +471,7 @@ impl<'a> Walk<'a> {
                 key.set_registered();
                 key.store(&*identity.secrets).await
             };
-            let (ended, has_broken) = breaks.during(self.network(), enters).await;
+            let (ended, has_broken) = breaks.during(&self.around(), enters).await;
             match ended {
                 Ended::Done(()) => {
                     phone.client.sync_once(Duration::ZERO).await.unwrap();
@@ -545,7 +559,12 @@ impl<'a> Walk<'a> {
         let key = key.expect("a key whose words the user has");
         assert_eq!(key, self.present(), "{}: it is good for nothing", self.story.what);
         let body = written(identity, BackupWriter::to_body(&front)).await.0;
-        let messages = self.messages.clone();
+        let mut messages = Vec::new();
+        for message in &self.messages {
+            if reads_message(&self.phone, message).await {
+                messages.push(message.clone());
+            }
+        }
         self.backups.push(Backup { body, key, messages });
         true
     }
@@ -714,9 +733,12 @@ impl<'a> Walk<'a> {
                     assert_eq!((is_present, &*error.code), (false, refused), "{what}: {n}");
                 }
             }
-            let recovery = key.0.recovery().unwrap();
-            let opens = self.phone.client.opens_recovery_key(&recovery).await.expect(&what);
-            assert_eq!(opens, is_present, "{what}: {n}");
+            // What a new key opens has been there since the replacement began.
+            if self.taken.contains(&n) || self.dropped.contains(&n) {
+                let recovery = key.0.recovery().unwrap();
+                let opens = self.phone.client.opens_recovery_key(&recovery).await.expect(&what);
+                assert_eq!(opens, is_present, "{what}: {n}");
+            }
         }
         self.bob_looks().await;
 

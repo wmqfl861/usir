@@ -43,6 +43,11 @@ pub(super) enum Breaks {
         answered: usize,
         heard: bool,
     },
+    /// The connection does halfway through a call that takes several requests:
+    /// the server has done what `changes` of them asked for.
+    Halfway {
+        changes: usize,
+    },
     /// The phone cannot write something down after `written` others, and it
     /// `is_there` all the same or not.
     Storage {
@@ -64,13 +69,34 @@ pub(super) enum Ended<T> {
     Closed,
 }
 
+/// Where it goes wrong for the phones of `user`.
+pub(super) struct Around<'a> {
+    pub(super) network: &'a Network,
+    pub(super) server: &'a FakeMatrix,
+    pub(super) user: UserId,
+}
+
+impl Around<'_> {
+    fn break_after_writes(&self, changes: Option<usize>) -> bool {
+        self.server
+            .break_after_writes(&self.user, changes)
+            .expect("the account")
+    }
+}
+
 impl Breaks {
     /// Does `work` while this goes wrong. Answers whether it did.
-    pub(super) async fn during<T>(self, network: &Network, work: impl Future<Output = Result<T>>) -> (Ended<T>, bool) {
+    pub(super) async fn during<T>(
+        self,
+        around: &Around<'_>,
+        work: impl Future<Output = Result<T>>,
+    ) -> (Ended<T>, bool) {
+        let network = around.network;
         let mut work = pin!(work);
         match self {
             Self::Nothing => {}
             Self::Connection { answered, heard } => network.break_after(answered, heard),
+            Self::Halfway { changes } => drop(around.break_after_writes(Some(changes))),
             Self::Storage { written, is_there } => network.fail_to_write_after(written, is_there),
             Self::App { turns } => {
                 for _ in 0..turns {
@@ -82,7 +108,8 @@ impl Breaks {
             }
         }
         let ended = work.await;
-        let has_broken = network.mend() && !matches!(self, Self::Nothing);
+        let is_whole = around.break_after_writes(None);
+        let has_broken = network.mend() && !is_whole && !matches!(self, Self::Nothing);
         (ended.map_or_else(Ended::Failed, Ended::Done), has_broken)
     }
 }
@@ -116,16 +143,19 @@ impl Story {
     /// What goes wrong next, with something that takes so many `requests`:
     /// nothing in every other step.
     pub(super) fn breaks(&self, requests: usize) -> Breaks {
-        match self.below(6) {
+        match self.below(8) {
             0 => Breaks::Connection {
                 answered: self.below(requests),
                 heard: self.one_in(2),
             },
-            1 => Breaks::Storage {
+            1 => Breaks::Halfway {
+                changes: self.below(requests),
+            },
+            2 => Breaks::Storage {
                 written: self.below(requests / 2),
                 is_there: self.one_in(2),
             },
-            2 => Breaks::App {
+            3 => Breaks::App {
                 turns: self.below(requests * 4),
             },
             _ => Breaks::Nothing,
@@ -204,6 +234,14 @@ impl<'a> Walk<'a> {
         };
         walk.look();
         walk
+    }
+
+    fn around(&self) -> Around<'a> {
+        Around {
+            network: &self.setup.harness.network,
+            server: &self.setup.server,
+            user: self.phone.user_id(),
+        }
     }
 
     /// What goes wrong next.
@@ -317,9 +355,9 @@ impl<'a> Walk<'a> {
             .note(format!("sets {n}: {:?}, {breaks:?}", self.secrets[n].text));
         let now = self.look();
         let (may, has_to) = self.refusal(n, now, false);
-        let network = &self.setup.harness.network;
+        let around = self.around();
         let set = self.phone.identity.set_recovery(&self.secrets[n].text);
-        let (ended, has_broken) = breaks.during(network, set).await;
+        let (ended, has_broken) = breaks.during(&around, set).await;
         self.story.note(format!("  {ended:?}"));
         self.took(n, self.is_done(&ended, has_broken, may, has_to));
     }
@@ -336,11 +374,11 @@ impl<'a> Walk<'a> {
         };
         let may = ways.iter().any(|(may, _)| *may);
         let has_to = ways.iter().all(|(_, has_to)| *has_to);
-        let network = &self.setup.harness.network;
+        let around = self.around();
         let [first, then] = breaks;
         let identity = &self.phone.identity;
         let (started, has_broken) = first
-            .during(network, identity.start_reset(Some(&self.secrets[n].text)))
+            .during(&around, identity.start_reset(Some(&self.secrets[n].text)))
             .await;
         self.story.note(format!("  {started:?}"));
         let mut is_done = self.is_done(&started, has_broken, may, has_to);
@@ -352,7 +390,7 @@ impl<'a> Walk<'a> {
                 .reauth_credential(&user, &pending.uia_session)
                 .unwrap();
             let finish = self.phone.identity.finish_reset(pending, &credential);
-            let (ended, has_broken) = then.during(network, finish).await;
+            let (ended, has_broken) = then.during(&around, finish).await;
             self.story.note(format!("  {ended:?}"));
             is_done = self.is_done(&ended, has_broken, false, false);
         }
@@ -399,14 +437,14 @@ impl<'a> Walk<'a> {
     async fn runs(&mut self, breaks: Breaks) {
         self.story.note(format!("a day later, {breaks:?}"));
         self.setup.harness.clock.advance(DAY);
-        let network = &self.setup.harness.network;
+        let around = self.around();
         let identity = &self.phone.identity;
         let run = async {
             let set_up = identity.set_up().await;
             identity.look_at_recovery().await?;
             set_up
         };
-        let (ended, has_broken) = breaks.during(network, run).await;
+        let (ended, has_broken) = breaks.during(&around, run).await;
         self.story.note(format!("  {ended:?}"));
         self.is_done(&ended, has_broken, false, false);
     }
@@ -461,13 +499,13 @@ impl<'a> Walk<'a> {
             let secret = &self.secrets[n];
             let mut breaks = self.breaks();
             loop {
-                let network = &self.setup.harness.network;
+                let around = self.around();
                 let restore = async {
                     let outcome = new.identity.restore_keys(Some(&secret.text)).await?;
                     let room_keys = new.identity.restore_room_keys().await?;
                     Ok((outcome, room_keys))
                 };
-                let (ended, has_broken) = breaks.during(network, restore).await;
+                let (ended, has_broken) = breaks.during(&around, restore).await;
                 let typed = format!("\n    types {n}, {breaks:?}: {ended:?}");
                 self.story.what.push_str(&typed);
                 match ended {

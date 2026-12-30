@@ -329,6 +329,11 @@ pub enum RecoveryOutcome {
     WithoutKeyBackup,
 }
 
+/// How many versions of the key backup before the current one
+/// [`CryptoGateway::restore_room_keys_with`] looks at. Each comes from a
+/// [`CryptoGateway::reset_key_backup`] that stopped half-way.
+pub const EARLIER_KEY_BACKUPS: u64 = 10;
+
 /// The credential of a second verification for Matrix user-interactive
 /// auth: what C3 `POST /_usir/client/v1/auth/reauth/verify` answers after
 /// `reauth/start` with purpose `matrix_uia` and the UIA session of
@@ -939,6 +944,35 @@ pub trait CryptoGateway: Send + Sync {
     /// [`Self::finish_key_rotation`] instead.
     async fn restore_room_keys_from_backup(&self) -> Result<u64> {
         Err(UsirError::unsupported("restore_room_keys_from_backup"))
+    }
+
+    /// Restores room keys as [`Self::restore_room_keys_from_backup`] does, but
+    /// with the key that secret storage has for a key backup, under a key that
+    /// `secret` opens. This device takes neither that key nor an identity, and
+    /// uploads nothing there. For what a key backup still holds when its key is
+    /// about to go from secret storage and [`Self::recover`] does not give it
+    /// to this device:
+    ///
+    /// - the private keys next to it are not those of the account's identity
+    ///   ([`codes::CROSS_SIGNING_MISMATCH`]): a reset stopped right after the
+    ///   server had taken the new identity, and nobody has the private keys of
+    ///   that;
+    /// - it is of a version before the current one
+    ///   ([`RecoveryOutcome::WithoutKeyBackup`]): a [`Self::reset_key_backup`]
+    ///   stopped before it stored the new key, and nobody has that.
+    ///
+    /// Takes the server's current version, or else the last one before it that
+    /// a key there belongs to, of at most [`EARLIER_KEY_BACKUPS`]. What it
+    /// imports does not count as backed up, so that this device uploads it to
+    /// the version that it backs up to.
+    ///
+    /// Fails with `NotFound` (`M_NOT_FOUND`) when the account has no key
+    /// backup, with `Conflict` [`codes::BACKUP_KEY_MISSING`] when no key of
+    /// one of these versions is there, or `secret` does not open it, and then
+    /// with `Conflict` [`codes::NOT_SYNCED`], as that one does.
+    async fn restore_room_keys_with(&self, secret: &RecoverySecret) -> Result<u64> {
+        let _ = secret;
+        Err(UsirError::unsupported("restore_room_keys_with"))
     }
 
     /// Starts a new version of the key backup with a new key, which this

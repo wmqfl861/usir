@@ -300,7 +300,7 @@ impl DeviceIdentity {
         // the room keys that this device never had.
         let outcome = self.crypto.recover(&key).await?;
         if outcome == RecoveryOutcome::WithoutKeyBackup {
-            self.crypto.reset_key_backup(&key).await?;
+            self.replace_key_backup(&key).await?;
         }
         Ok(outcome)
     }
