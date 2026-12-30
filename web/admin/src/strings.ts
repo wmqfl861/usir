@@ -453,7 +453,15 @@ export function failureLabel(word: string): string {
   return known(FAILURE_LABELS, word.startsWith("message_") ? "message_" : word) ?? word;
 }
 
+/** The last time that a browser has a date for (ECMAScript, "Time Values and Time Range"). */
+const LAST_DATE = 8_640_000_000_000_000;
+
+/** A time in the operator's words. In what others send, such as the time that another server
+ * gives to its message, it may be any number, also one without a date. */
 export function formatTime(ts: number): string {
+  if (ts > LAST_DATE) {
+    return COMMON_TEXT.noDate;
+  }
   return new Intl.DateTimeFormat(LOCALE, { dateStyle: "medium", timeStyle: "short" }).format(
     new Date(ts),
   );
