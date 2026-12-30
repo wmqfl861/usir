@@ -351,6 +351,36 @@ abstract class AccountLocalizations {
   /// **'服务器软件的版本'**
   String get accountServerVersion;
 
+  /// Above the email address and the web page that the operator of a server left for whoever looks for them
+  ///
+  /// In zh, this message translates to:
+  /// **'怎样找到 {server} 的运营者'**
+  String accountContactTitle(String server);
+
+  /// Row with the web address that the operator of a server left. A tap copies it
+  ///
+  /// In zh, this message translates to:
+  /// **'网页'**
+  String get accountContactPage;
+
+  /// Below the email address and the web page that the operator of a server left. Somebody else may have got into the operator's account and written them, so commonOperatorNeeds follows on a line of its own, or stands further up on the page
+  ///
+  /// In zh, this message translates to:
+  /// **'是运营者自己留的，App 没有核实过。'**
+  String get accountContactText;
+
+  /// Next to a progress line, where the email address and the web page of the operator will be
+  ///
+  /// In zh, this message translates to:
+  /// **'正在问服务器怎样找到运营者'**
+  String get accountContactAsking;
+
+  /// Below accountContactTitle when the operator of a server has left neither an email address nor a web page
+  ///
+  /// In zh, this message translates to:
+  /// **'运营者没有留下联系方式。可以问介绍你来这台服务器的人。'**
+  String get accountContactNone;
+
   /// Title of the row and of the page with what the operator of the server announces.
   ///
   /// In zh, this message translates to:

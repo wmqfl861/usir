@@ -154,7 +154,7 @@ use zeroize::Zeroizing;
 use crate::api::security::NewKey;
 use crate::api::task::TaskHandle;
 use crate::core::Core;
-use crate::session::report_human_check;
+use crate::session::{self, report_human_check};
 
 /// A way of signing up and logging in. An account has the one it signed up
 /// with.
@@ -260,6 +260,9 @@ pub struct ServerInfo {
     /// server will be shut down. The app shows them before the user signs
     /// up, too.
     pub announcements: Vec<Announcement>,
+    /// How to reach its operator: for whoever was suspended there, cannot
+    /// log in, or disagrees with what the operator did.
+    pub contact: OperatorContact,
 }
 
 /// How long a server keeps messages, in days. It says nothing about the
@@ -293,6 +296,18 @@ pub struct ServerLimits {
     pub channels: Option<u32>,
     /// The size of one file that goes through the server, in bytes.
     pub file_bytes: Option<i64>,
+}
+
+/// How to reach the operator of a server, as the operator wrote it; both
+/// are `None` while they have written nothing. Nobody has checked whose these
+/// are, so the app shows them as the operator's words: text to copy, and
+/// nothing to tap that opens something.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OperatorContact {
+    /// An email address, in ASCII.
+    pub email: Option<String>,
+    /// A web page: an `https://` address, in ASCII.
+    pub page: Option<String>,
 }
 
 /// An announcement of a server's operator.
@@ -735,6 +750,28 @@ impl AuthApi {
     pub async fn delete_account(&self, keep_messages: bool) -> Result<Option<Reauth>, UsirError> {
         let reauth = self.core.logins.delete_account(keep_messages).await?;
         Ok(reauth.map(Reauth::new))
+    }
+
+    /// Writes what the server keeps about the account to the new file `path`,
+    /// for the user to have: no operator has to do anything for it, or hears
+    /// of it. One JSON object with the sections of `OwnData`
+    /// (`contracts/http/client-governance.yaml`), which may be more than this
+    /// version knows of. The app says first what is in it, and that the file
+    /// is not encrypted. Also for a suspended account.
+    ///
+    /// Returns at once with the task. That takes a second or two, and minutes
+    /// for an account with tens of thousands of messages that the server can
+    /// read; only then it has a progress, in bytes of the file, in the stage
+    /// `pages`. Nobody knows how many there will be. It breaks off when the
+    /// phone falls asleep, and an account can begin only a few times an hour,
+    /// so the app keeps the user on the page.
+    ///
+    /// There is no file when it is cancelled or fails. It ends with
+    /// `USIR_CLIENT_UNSUPPORTED` when the server is too old for this: the app
+    /// says that the user can ask its operator. With `M_LIMIT_EXCEEDED`
+    /// (`RateLimited`) after several within an hour.
+    pub async fn export_own_data(&self, path: String) -> Result<TaskHandle, UsirError> {
+        Ok(session::export_own_data(&self.core, path.into()))
     }
 
     /// The account's login passphrase, as the server has it now.

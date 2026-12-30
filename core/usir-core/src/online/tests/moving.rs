@@ -8,7 +8,7 @@ use usir_security::backup::import::Imported;
 use usir_security::links::{Link, MigrationCode, Site};
 use usir_security::migration::{Migration, Rest, Stage, State, codes};
 use usir_security::provider::SetUp;
-use usir_testkit::transport::{FakeLocalNetwork, LinkConditions};
+use usir_testkit::transport::FakeLocalNetwork;
 use usir_types::error::codes as client_codes;
 use usir_types::{Archive, ErrorKind, Result, UsirError};
 
@@ -593,15 +593,19 @@ async fn a_migration_ends_before_the_system_suspends_the_app() {
     let network = nearby(&world);
     for (at, app) in [&old, &new].into_iter().enumerate() {
         let [mut sending, mut receiving] = begin(&network, &old, &new).await;
-        takes(&world, TENTH, receiving.is_halfway()).await;
-        // It would be over before the time is.
-        let never = LinkConditions {
-            delay: Duration::from_secs(3600),
-            ..LinkConditions::default()
-        };
-        network.links()[at].set_conditions(never);
+        // It would be over before the time is: the new phone has everything
+        // soon, and is not through before it has written it down.
+        let archive = new.account.state().archive.unwrap();
+        let paused = takes(&world, TENTH, archive.pause()).await.0.unwrap();
+        takes(&world, TENTH, receiving.gets_to(Stage::Keys)).await;
         app.host.set_lifecycle(LifecycleState::Background);
-        takes(&world, TENTH, app.online.rest_in_background()).await;
+        let mut lifecycle = app.host.lifecycle();
+        let goes_on = async {
+            let suspends = lifecycle.wait_for(|state| *state == LifecycleState::Suspending);
+            drop(suspends.await.unwrap());
+            drop(paused);
+        };
+        takes(&world, TENTH, join(app.online.rest_in_background(), goes_on)).await;
         let at_rest = *app.online.resting.at_rest.borrow();
         assert_eq!(at_rest, Some(signals::Stand::Suspended));
         let both = join(sending.is_interrupted(), receiving.is_interrupted());

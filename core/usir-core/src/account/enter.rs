@@ -73,7 +73,7 @@ impl State {
 impl Inner {
     /// See [`super::Account::enter`] and [`super::Account::enter_with_key`].
     pub(super) async fn enter(self: Arc<Self>, server: ServerAddress, mut pass: Pass) -> Result<()> {
-        let mut held = self.file.lock().await;
+        let mut held = self.hold().await?;
         let now = self.state.borrow().clone();
         let user_id = pass.granted.user_id.clone();
         now.may_enter(&server.name, Some(&user_id), &pass.identity)?;
@@ -190,10 +190,8 @@ impl Inner {
             }
         };
 
-        let session = device
-            .matrix
-            .login_with_token(&granted.login_token, &granted.device_id)
-            .await?;
+        let logs_in = device.matrix.login_with_token(&granted.login_token, &granted.device_id);
+        let session = self.answer(logs_in).await?;
         let login = Login {
             device_id: session.device_id.clone(),
             device,
@@ -210,7 +208,9 @@ impl Inner {
             }
             if let Some(key) = key {
                 let Device { matrix, crypto, .. } = &login.device;
-                let key = key.of_account(&granted.user_id, &**matrix, &**crypto).await?;
+                let key = self
+                    .answer(key.of_account(&granted.user_id, &**matrix, &**crypto))
+                    .await?;
                 self.keep_key(key).await?;
             }
             self.keep_device(&stores, &store_key, session).await?;
@@ -228,9 +228,9 @@ impl Inner {
         let mut pending = granted.takeover_required;
         let mut knows_others = true;
         if pending {
-            match self.is_alone(&login, &file.devices).await {
+            match self.answer(self.is_alone(&login, &file.devices)).await {
                 // The server counts on an earlier login of this phone.
-                Ok(true) => pending = login.server.complete_takeover().await.is_err(),
+                Ok(true) => pending = self.answer(login.server.complete_takeover()).await.is_err(),
                 Ok(false) => {}
                 Err(_) => knows_others = false,
             }

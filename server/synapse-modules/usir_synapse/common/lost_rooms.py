@@ -37,14 +37,22 @@ is done before it can send more; the others do not wait. What it answers may be 
 longer, there is a limit for all in a minute as well, and nothing is kept but what is needed.
 Asked in vain about a room, a server is left alone about it for a while.
 
-What stays lost: rooms with nobody of another server in them; private chats that nobody writes
-in any more (a community elsewhere is missed by the app, which joins it again); the communities
-that were created here since the backup; what is too large to be asked for, a community of some
+Whom somebody here had asked for a private chat before the backup, and who accepted since, this
+server still takes for invited. It has the room, but sends them nothing of what is written here,
+and nobody is told. So after a restore the servers of all who are invited to a chat are asked
+whether they are in it by now (``_ask_the_invited``), and if so, get what was written here in the
+meantime (``tell_who_came``). In the communities of this server that is up to
+``community.recovery``.
+
+Other rooms that nobody elsewhere writes in, private chats and communities, the app misses, and
+joins again. What stays lost: rooms with nobody of another server in them; the communities that
+were created here since the backup; what is too large to be asked for, a community of some
 thousands who were let in one by one. Whoever left a room between the backup and the restore may
 be back in it if a server there says that they still are.
 
 Not part of the module API: pinned together with Synapse 1.167.1 (requirements-dev.txt).
-tests/e2e/wp2/test_recovery.py runs it on two servers.
+tests/community/test_synapse_two_servers.py and tests/e2e/wp2/test_recovery.py run it on two
+servers.
 """
 
 from __future__ import annotations
@@ -72,10 +80,15 @@ from synapse.types import UserID, create_requester, get_domain_from_id
 from synapse.util.async_helpers import concurrently_execute
 from synapse.util.json import json_decoder, json_encoder
 
+from usir_synapse.common.beginnings import take_first
+from usir_synapse.common.rooms import RoomKind
+
 if TYPE_CHECKING:
     from usir_synapse.common.context import ModuleContext
 
 logger = logging.getLogger(__name__)
+
+TASK = "ask_the_invited"
 
 #: Every room of the product is of this version. The ID of a room is that of its first event.
 ROOM_VERSION = RoomVersions.V12
@@ -108,8 +121,31 @@ RETRY_MIN_MS = 60_000
 RETRY_MAX_MS = 24 * 3_600_000
 #: How many of these are kept in mind.
 MOST_IN_VAIN = 10_000
+#: The servers of those who are invited to a chat are asked soon after a start, for so long after
+#: a restore. One that does not answer is asked again after a while, and after twice as long each
+#: time.
+ASK_AFTER_MS = 5_000
+ASK_AGAIN_MIN_MS = 30_000
+ASK_AGAIN_MAX_MS = 3_600_000
+ASK_FOR_MS = 7 * 24 * 3_600_000
+#: How long it takes at most until what another server has shows here, and after how long
+#: Synapse has refused it.
+ACCEPTED_S = 30
+REFUSED_MS = 10_000
+#: How long after that what somebody was just writing here is stored.
+TELL_AFTER_MS = 5_000
+
+#: Who is invited to a room, by whom.
+INVITED = """
+    SELECT state.room_id, state.state_key, invite.sender
+    FROM current_state_events AS state
+    INNER JOIN events AS invite ON invite.event_id = state.event_id
+    WHERE state.type = 'm.room.member' AND state.membership = 'invite'
+"""
 
 Pdu = dict[str, Any]
+#: By server: the rooms that somebody of it is invited to, and who invited them.
+_Chats = dict[str, list[tuple[str, str]]]
 
 
 @dataclass(frozen=True)
@@ -194,6 +230,8 @@ class LostRooms:
             return [_Gap(*row) for row in txn.fetchall()]
 
         self._gaps = await self._ctx.api.run_db_interaction("usir_common_restores", read)
+        if self._gaps:
+            self._ctx.tasks.later(TASK, ASK_AFTER_MS, self._ask_the_invited)
 
     async def heard(self, server: str, pdus: Iterable[Pdu]) -> None:
         """Another server sent these events, and Synapse has seen to them."""
@@ -203,6 +241,58 @@ class LostRooms:
         latest = {room_id: pdu for pdu in pdus if _is_room_id(room_id := pdu.get("room_id"))}
         rooms = [room for room in latest.items() if room[0] not in self._settled]
         await concurrently_execute(lambda room: self._see_to(server, *room), rooms, AT_ONCE)
+
+    # -- those who are invited to a chat ---------------------------------------
+
+    async def _ask_the_invited(self) -> None:
+        """Ask the servers of those who are invited to a private chat whether they are in it."""
+        await self._ctx.gate.wait()
+        rows = await self._ctx.api.run_db_interaction("usir_common_invited", _invited)
+        chats: _Chats = {}
+        for room_id, user_id, by in rows:
+            if self._ctx.api.is_mine(by) and not self._ctx.api.is_mine(user_id):
+                chats.setdefault(get_domain_from_id(user_id), []).append((room_id, by))
+        await self._ask_about_chats(chats, ASK_AGAIN_MIN_MS)
+
+    async def _ask_about_chats(self, chats: _Chats, wait_ms: int) -> None:
+        """Ask each server about its chats, and again later about what it did not answer."""
+        if self._ctx.clock_ms() > max(gap.restored_ts for gap in self._gaps) + ASK_FOR_MS:
+            return
+        await concurrently_execute(self._ask_server, chats.items(), AT_ONCE)
+        if left := {server: rooms for server, rooms in chats.items() if rooms}:
+            next_ms = min(2 * wait_ms, ASK_AGAIN_MAX_MS)
+            self._ctx.tasks.later(TASK, wait_ms, lambda: self._ask_about_chats(left, next_ms))
+
+    async def _ask_server(self, chats: tuple[str, list[tuple[str, str]]]) -> None:
+        """Leaves in the list what is not known yet."""
+        server, rooms = chats
+        while rooms and self._ctx.policy.server_allowed(server):
+            room_id, by = rooms[-1]
+            if (await self._ctx.rooms.classify(room_id)).kind is RoomKind.DM:
+                try:
+                    await self._ask_about_chat(server, room_id, by)
+                except Exception as e:  # it did not answer, or not as it should
+                    logger.info("could not ask whether a chat was accepted: %s", type(e).__name__)
+                    return
+            rooms.pop()
+
+    async def _ask_about_chat(self, server: str, room_id: str, by: str) -> None:
+        try:
+            event_ids = await self._latest_in(server, room_id, [by])
+        except HttpResponseException as e:
+            if e.code != 404:
+                raise
+            return  # nobody of it is in there
+        if not event_ids:
+            return
+        await self._get_missing(server, room_id, event_ids)
+        for _ in range(ACCEPTED_S):  # Synapse goes on with what it was given by itself
+            if await self._is_in(server, room_id):
+                logger.info("a private chat was accepted since a backup")
+                tell_who_came(self._hs, self._ctx.tasks.later, room_id)
+                return
+            await self._ctx.api.sleep(1)
+        raise ValueError("it does not show that anybody accepted")
 
     # -- one room --------------------------------------------------------------
 
@@ -280,18 +370,34 @@ class LostRooms:
             latest = await self._get_event(server, event_ids[0])
             if await self._bring_back(server, space_id, latest) is None:
                 return None
-        else:
-            here = await self._hs.get_datastores().main.have_events_in_timeline(event_ids)
-            if missing := [event_id for event_id in event_ids if event_id not in here]:
-                # As if it had just sent them: Synapse goes on to get what came before, and
-                # the next time it shows whether that worked.
-                pdus = [await self._get_event(server, event_id) for event_id in missing]
-                transaction = SimpleNamespace(pdus=pdus)
-                await self._handle(server, transaction, self._ctx.clock_ms())
-                logger.info("getting what is missing of a space since a backup")
-                return None
+        elif await self._get_missing(server, space_id, event_ids):
+            logger.info("getting what is missing of a space since a backup")
+            return None  # the next time it shows whether that worked
         self._up_to_date.add(space_id)
         return True
+
+    async def _get_missing(self, server: str, room_id: str, event_ids: list[str]) -> bool:
+        """Get those of these events that are missing in a room that this server is in. Whether
+        any was."""
+        if missing := await self._not_here(event_ids):
+            # As if it had just sent them: Synapse goes on to get what came before.
+            pdus = [await self._get_event(server, event_id) for event_id in missing]
+            await self._handle(server, SimpleNamespace(pdus=pdus), self._ctx.clock_ms())
+            again = partial(self._take_first, server, room_id, missing)
+            self._ctx.tasks.later(f"take_first_{room_id}_{server}", REFUSED_MS, again)
+        return bool(missing)
+
+    async def _take_first(self, server: str, room_id: str, event_ids: list[str]) -> None:
+        """Those of these events that are still missing Synapse has refused, if nobody has what
+        came before them any more."""
+        for event_id in await self._not_here(event_ids):
+            got = await self._hs.get_federation_client().get_pdu([server], event_id, ROOM_VERSION)
+            if got is not None and got.pdu.room_id == room_id:
+                await take_first(self._hs, server, got.pdu)
+
+    async def _not_here(self, event_ids: list[str]) -> list[str]:
+        here = await self._hs.get_datastores().main.have_events_in_timeline(event_ids)
+        return [event_id for event_id in event_ids if event_id not in here]
 
     async def _latest_in(self, server: str, room_id: str, user_ids: list[str]) -> list[str]:
         """The latest events in a room. A server names them to whoever wants to join, and may
@@ -421,6 +527,30 @@ class LostRooms:
             ignore_backoff=True,  # it is up: it has just sent something
             parser=_Answer(pick, self._long),
         )
+
+
+def tell_who_came(hs: Any, later: Callable[[str, int, Any], None], room_id: str) -> None:
+    """It has just shown that somebody of another server is in a room since the backup. What was
+    written here before that, this server has not sent them, nor what somebody is writing at this
+    moment. They ask for it once they get an event that follows it. That is the next one of this
+    server, or else one that no app is shown. Synapse does the same after a join."""
+
+    async def tell() -> None:
+        store = hs.get_datastores().main
+        try:
+            ends = await store.get_events(await store.get_latest_event_ids_in_room(room_id))
+            servers = [get_domain_from_id(event.sender) for event in ends.values()]
+            if len(servers) > 1 and hs.hostname in servers:
+                await hs.get_event_creation_handler()._send_dummy_event_after_room_join(room_id)
+        except Exception as e:  # they get it with the next one
+            logger.warning("could not send what was written meanwhile: %s", type(e).__name__)
+
+    later(f"tell_who_came_{room_id}", TELL_AFTER_MS, tell)
+
+
+def _invited(txn: Any) -> list[tuple[str, str, str]]:
+    txn.execute(INVITED)
+    return [(row[0], row[1], row[2]) for row in txn.fetchall()]
 
 
 def _refused(error: Exception) -> bool:

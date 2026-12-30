@@ -5,6 +5,7 @@
 @TestOn('linux')
 library;
 
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:usir_app/core_api/generated/api/app.dart';
@@ -23,6 +24,7 @@ import 'package:usir_app/features/keys/key_words_page.dart';
 import 'package:usir_app/shell/home_tabs.dart';
 
 import '../../support/fake_system.dart';
+import '../../support/opened_page.dart';
 import '../../support/page_goldens.dart';
 import '../../support/taps.dart';
 import '../account/pages.dart';
@@ -104,6 +106,39 @@ void main() {
     core: newPhone,
     page: () => KeyRegisterPage(draft: _draft()),
   );
+
+  testWidgets('shows the words as large as the phone asks for', (tester) async {
+    tester.view
+      ..devicePixelRatio = 1
+      ..physicalSize = Size(phone.width, 3000);
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearAllTestValues);
+    double left(int place) => tester.getTopLeft(key('keys.place.$place')).dx;
+
+    for (final (factor, columns) in [(1.0, 2), (1.3, 2), (1.5, 1), (2.0, 1)]) {
+      tester.platformDispatcher.textScaleFactorTestValue = factor;
+      await pumpPage(
+        tester,
+        newPhone(),
+        KeyWordsPage(
+          key: ValueKey(factor),
+          setup: setupOf(MnemonicLanguage.english),
+        ),
+      );
+      expect({
+        for (var place = 1; place <= 12; place++) left(place),
+      }, hasLength(columns));
+      for (var place = 1; place <= 12; place++) {
+        final word = tester.renderObject<RenderParagraph>(
+          find.descendant(
+            of: key('keys.place.$place'),
+            matching: find.byType(RichText),
+          ),
+        );
+        expect(word.textScaler.scale(16), 16 * factor, reason: '$place');
+      }
+    }
+  });
 
   testWidgets('signs up after the risks and the check of the backup', (
     tester,

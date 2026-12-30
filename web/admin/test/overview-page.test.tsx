@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // The first page against a stand-in admin API and directory: the counts of the lists' first
-// pages, the registration settings, the links to the other pages, who is logged in and the
-// end of every login, how the codes, the reminders, the disk, the backups and the certificates
-// are, and what a failure leaves. What it says about other servers, the relay and the directory
-// is in connections.test.tsx.
+// pages, the registration settings, how users reach the operator, the links to the other pages,
+// who is logged in and the end of every login, how the codes, the reminders, the disk, the
+// backups and the certificates are, and what a failure leaves. What it says about other servers,
+// the relay and the directory is in connections.test.tsx.
 import { render } from "preact";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AdminApi } from "../src/api.ts";
@@ -17,6 +17,7 @@ import {
   CODES_TEXT,
   CONDITION_TEXT,
   CONNECTIONS_TEXT,
+  CONTACT_TEXT,
   formatTime,
   LOGINS_TEXT as L,
   NOTICES,
@@ -39,6 +40,7 @@ const CLOSING = `${API}/closing_communities`;
 const CONDITION = `${API}/condition`;
 const RETRY = `${API}/waiting_servers/retry`;
 const CONFIG = `${API}/config`;
+const CONTACT = `${API}/contact`;
 const SESSIONS = `${API}/sessions`;
 const ASSERTION = `${API}/directory_assertion`;
 const DIRECTORY = "https://directory.usir.test";
@@ -87,6 +89,7 @@ function answerAll(server: FakeServer, methods: Record<string, boolean>, invite 
   server.answer("GET", UNLISTED, 200, { v: 1, items: [] });
   server.answer("GET", CLOSING, 200, { v: 1, items: [] });
   server.answer("GET", SESSIONS, 200, { v: 1, items: [] });
+  server.answer("GET", CONTACT, 200, { v: 1 });
   // What a server says that nobody told to watch itself.
   server.answer("GET", CONDITION, 200, { v: 1, needs: [] });
   server.answer("GET", CONFIG, 200, {
@@ -320,11 +323,29 @@ describe("the overview", () => {
       ["/admin/communities", "communities"],
       ["/admin/settings", "settings"],
       ["/admin/invites", "invites"],
+      ["/admin/contact", "contact"],
     ]) {
       page.click(link(href ?? ""));
       expect(navigate).toHaveBeenLastCalledWith(to);
     }
-    expect(navigate).toHaveBeenCalledTimes(6);
+    expect(navigate).toHaveBeenCalledTimes(7);
+  });
+
+  it("shows how users reach the operator now, so that a wrong address is seen", async () => {
+    const server = new FakeServer();
+    answerAll(server, { email: true });
+    show(server);
+    const contact = () => root.querySelector(".contact")?.textContent;
+    await vi.waitFor(() => expect(contact()).toContain(CONTACT_TEXT.none));
+
+    server.answer("GET", CONTACT, 200, { v: 1, email: "help@example.org" });
+    page.click(page.button(C.reload));
+    await vi.waitFor(() => expect(contact()).toContain(CONTACT_TEXT.atEmail("help@example.org")));
+    expect(contact()).not.toContain(CONTACT_TEXT.none);
+
+    server.answer("GET", CONTACT, 500, { errcode: "M_UNKNOWN" });
+    page.click(page.button(C.reload));
+    await vi.waitFor(() => expect(contact()).toContain(O.unavailable));
   });
 
   it("names what will soon be kept for less time, while it can still be taken back", async () => {

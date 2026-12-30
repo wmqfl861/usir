@@ -343,14 +343,14 @@ People under 16 must not use U社, nor people under a higher age that the law se
 
 ## What you can do {#rights}
 
-- **See your data and take it with you:** your profile, your logged-in devices and your blocked accounts are in the app. You can export your messages, your contacts and the list of your communities there, also while the account is suspended or the server cannot be reached.
+- **See your data and take it with you:** your profile, your logged-in devices and your blocked accounts are in the app. There you can also save what the server has about you as a file: [how, and what is in it](/en/help#your-data), is on the page “Help and contact”. You can export your messages, your contacts and the list of your communities as well, even when the server cannot be reached. All of this also works while the account is suspended.
 - **Correct it:** you can change your name, your picture and your settings in the app at any time.
 - **Delete it:** take back messages, remove your name and picture, log out, delete your account.
-- **Anything else:** to get a copy of the data that we have, to have us correct them, delete them or stop using them, or to object to what we do, write to the [contact](#contact) below and give your account ID. We answer within one month, free of charge. If it is very complicated, it can take two more months at most, and we tell you why first.
+- **Anything else:** to get data that the app does not let you save, to have us correct data, delete them or stop using them, or to object to what we do, write to the [contact](#contact) below and give your account ID. We answer within one month, free of charge. If it is very complicated, it can take two more months at most, and we tell you why first.
 - **Showing that it is you:** we ask you to change your name in the app to some words that we give you. When we see them there, we know that the account is yours. If your account is suspended and you cannot change the name, tell us the time and the reason that the app gives for the suspension. Do not send identity papers.
 - **Complain:** you can complain to the authority for personal data where you live, such as the data protection authorities in the countries of the European Union. Please write to us first; most things can be solved quickly.
 
-If your account is on a self-hosted server, please ask the operator of that server.
+If your account is on a self-hosted server, please ask the operator of that server. If they left a contact, it is in “Me” under “About the server”.
 
 ## When this policy changes {#changes}
 

@@ -3,9 +3,11 @@
 //! Between C1 and the login of `usir-core`: what the one calls it and what
 //! the other does.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+use futures::FutureExt;
 use tokio::sync::watch;
 use usir_core::account::{LoginIdentity, Phase, Reason, State};
 use usir_core::login::{CodeSent, HumanCheck, LoginOutcome, LoginUnderWay, ServicePrompt};
@@ -14,14 +16,19 @@ use usir_types::{Clock, Timestamp, identity, server_api};
 
 use crate::api::app::{AccountSuspension, Connection, NewPhone, SessionPhase, SessionReason, SessionState};
 use crate::api::auth;
-use crate::api::task::TaskProgress;
-use crate::task::TaskReporter;
+use crate::api::task::{TaskHandle, TaskProgress};
+use crate::backup;
+use crate::core::Core;
+use crate::task::{TaskReporter, cancelled_error};
 
 /// How often the app hears how far a puzzle is.
 const HUMAN_CHECK_EVERY: Duration = Duration::from_millis(200);
 
 /// The step of a task that solves a puzzle.
 const HUMAN_CHECK: &str = "human_check";
+
+/// The step of a task that writes what the server keeps, page by page.
+const PAGES: &str = "pages";
 
 /// Gives `listener` what `view` makes of the state now, and later whenever
 /// that is something else. Ends when nobody listens any more, which
@@ -132,6 +139,29 @@ pub(crate) async fn report_human_check(check: HumanCheck, reporter: TaskReporter
     };
     progress();
     reporter.finish(outcome);
+}
+
+/// See [`auth::AuthApi::export_own_data`].
+pub(crate) fn export_own_data(core: &Core, path: PathBuf) -> TaskHandle {
+    let copy = core.online.own_data();
+    let (task, _) = backup::run(core, move |reporter| {
+        async move {
+            let progress = |done| {
+                reporter.progress(TaskProgress {
+                    done,
+                    total: None,
+                    stage: PAGES.to_owned(),
+                });
+            };
+            tokio::select! {
+                biased;
+                () = reporter.cancelled() => Err(cancelled_error()),
+                written = copy.write(path, progress) => written,
+            }
+        }
+        .boxed()
+    });
+    task
 }
 
 impl From<auth::LoginMethod> for server_api::LoginMethod {
@@ -304,6 +334,10 @@ impl From<server_api::ServerInfo> for auth::ServerInfo {
             relay_available: info.relay_available,
             relay_max_file_bytes: bytes(info.relay_max_file_bytes),
             announcements: info.announcements.into_iter().map(Into::into).collect(),
+            contact: auth::OperatorContact {
+                email: info.contact.email,
+                page: info.contact.page,
+            },
         }
     }
 }
@@ -365,7 +399,9 @@ pub(crate) mod tests {
 
     pub(crate) mod chats;
     mod keys;
+    mod own_data;
     mod reauth;
+    mod reopen;
     mod security;
     mod settings;
 
@@ -512,8 +548,8 @@ pub(crate) mod tests {
             };
             fs::create_dir_all(cache(dir.path())).unwrap();
             let nearby = Arc::new(self.nearby.connector());
-            let core = Core::assemble(config(), host(dir.path()), parts, nearby).await;
-            let core = Arc::new(core.unwrap());
+            let opens = Core::assemble(config(), host(dir.path()), parts, nearby);
+            let core = Core::open_anew(dir.path(), opens).await.unwrap();
             let heard: Arc<Mutex<Vec<_>>> = Arc::default();
             let listener = {
                 let heard = heard.clone();
@@ -554,6 +590,12 @@ pub(crate) mod tests {
 
         /// The same where the server may not let them in.
         async fn try_log_in(&self, world: &World, address: &str) -> Result<auth::LoginOutcome, UsirError> {
+            let code = self.gets_a_code(world, address).await;
+            self.auth.log_in_with_code(code, None).await
+        }
+
+        /// The code that the server sends to the owner of `address`.
+        async fn gets_a_code(&self, world: &World, address: &str) -> String {
             world.clock.advance(Duration::from_secs(60));
             let to = auth::CodeAddress::Email {
                 address: address.to_owned(),
@@ -563,7 +605,7 @@ pub(crate) mod tests {
             let code = world
                 .server
                 .last_code(&server_api::CodeAddress::Email(address.to_owned()));
-            self.auth.log_in_with_code(code.unwrap(), None).await
+            code.unwrap()
         }
     }
 
@@ -890,6 +932,7 @@ pub(crate) mod tests {
                 body: "Text".to_owned(),
                 language: None,
             }];
+            info.contact.page = Some("https://example.org/help".to_owned());
         });
         let phone = world.phone().await;
         let info = phone.auth.server_info(format!(" {SERVER}")).await.unwrap();
@@ -908,6 +951,11 @@ pub(crate) mod tests {
             (info.announcements[0].updated_at_ms, info.announcements[0].unread),
             (7, false)
         );
+        let contact = auth::OperatorContact {
+            email: None,
+            page: Some("https://example.org/help".to_owned()),
+        };
+        assert_eq!(info.contact, contact);
     }
 
     #[tokio::test]

@@ -359,6 +359,7 @@ describe("signed in", () => {
     ["communities", "社群", [["/_usir/admin/v1/blocked_communities", EMPTY]]],
     ["servers", "屏蔽的服务器", [["/_usir/admin/v1/blocked_servers", EMPTY]]],
     ["announcements", "公告", [["/_usir/admin/v1/announcements", EMPTY]]],
+    ["contact", "联系方式", [["/_usir/admin/v1/contact", { v: 1 }]]],
     [
       "invites",
       "邀请码",

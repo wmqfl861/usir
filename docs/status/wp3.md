@@ -1,9 +1,20 @@
 # WP3 客户端核心底座
 
 - 阶段：第一阶段（到 G1）
-- 更新时间：2026-12-28
+- 更新时间：2026-12-30
 
 ## 做到哪一步
+
+安卓上退出再打开 App，前一个还有事在等网络也打得开（PR #1577，WP9 发现的）。系统收走了界面、进程还在时，App 会在同一个进程里再打开一次。以前等前一个自己放手，断网时有一张图片没有取到，就怎么再试都打不开；现在先把前一个关掉（`Core::open_anew`），登录、退出、注销做到一半的停在能收尾的地方。做法见 [ADR 0028](../adr/0028-sync-loop.md) 第 13 条。测试：`core/usir-ffi/src/session/tests/reopen.rs`，`core/usir-core/src/account/tests.rs` 的 `it_closes_for_everybody_who_has_it`、`it_closes_after_what_has_begun` 和 `it_does_not_wait_long_for_a_server_when_it_closes`。
+
+往回翻消息，晚到的不再漏掉（PR #1573）。两台服务器有一阵连不上，过后才补来的消息，服务器那一半由 WP1 做好了（#1442、#1471），这是手机这一半。做法和理由见 [ADR 0033](../adr/0033-messages-of-channels.md) 第 34 到 38 条。
+
+- 晚到的放在缺口那里，算未读，显示的时间还是发出的时间。以前手机碰到已经有的消息，就当作前面都有了，晚到的会漏掉。
+- 重新登录以后往回翻一页，经过的几处缺口一起补上；刚被人删掉的，不会让别的消息放错地方。
+- 同一个频道同时只问一页（#1423 里手机这一半）：翻到顶，又点了引用，后一个等前一个，前一个已经补上的就不再问。
+- 点一条引用，服务器还没有从别处拿来的，也往回找，最多 10 页；已经删掉的不找。
+- 代码在 `core/usir-core/src/channels/history.rs`、`arrivals.rs` 和 `work.rs`。还差什么写在 ADR 0033 的“剩下的缺口”。
+- 测试：`core/usir-core/src/channels/tests/gaps.rs` 和 `cuts.rs`（假服务器的两边断开、再接上），`sending/random.rs` 把断开、重新登录、往回翻随机编在一起；C2 的两个新函数，假的和真的跑同一套（`core/usir-testkit/src/matrix/conformance/gaps.rs`）。
 
 频道里能撤回自己的消息，群主和管理员能删除别人的（PR #1450）。做法和理由见 [ADR 0033](../adr/0033-messages-of-channels.md) 第 27 到 33 条，别的客户端照 [社群的协议](../protocol/wp6-communities.md) 第 5.3 节写。
 
@@ -80,7 +91,7 @@ App 在哪一刻被停掉，同步带来的东西都不丢（PR #933）。做法
 - 旧手机自己发现有新手机在登录（C1 `SessionState.new_phone`），那边放弃、过期或者完成以后提示消失。
 - `usir_core::Host`（`core/usir-core/src/host.rs`）是 C2 `AppLifecycle` 和 `Connectivity` 的真实实现，由 App 报给核心库。
 - C2 多了 `interrupt_sync` 和 `SyncItem::OwnDevices`。真实的客户端（`core/usir-matrix/src/http.rs`）换了自己配的 HTTP 客户端：连接安静 15 秒就问服务器还在不在，10 秒没有回音就换一条；一次同步的回答还没有开始来时可以提前结束，开始来了就一定做完，不丢东西。
-- 同一份存档在一个进程里只能打开一次（`core/usir-store/src/claim.rs`），`account.json` 也只有一把锁：App 的界面被系统收走、在同一个进程里再打开时，后来的等前一个放手，最多 10 秒。
+- 同一份存档在一个进程里只能打开一次（`core/usir-store/src/claim.rs`），`account.json` 也只有一把锁：App 的界面被系统收走、在同一个进程里再打开时，先把前一个关掉，它还有事在等网络也一样（[ADR 0028](../adr/0028-sync-loop.md) 第 13 条）。
 - 测试：`core/usir-core/src/online/tests.rs`（假服务器，用手拨的钟）、`core/usir-core/tests/devserver/online.rs`（真的开发服务器，路断了自己接上）、`core/usir-testkit/src/matrix/conformance/syncs.rs`（两边都跑）。
 
 社群要用的服务器接口（PR #799，WP6 要用）：预览、建立、目录、文件用量、对方的服务器连不连得上。
@@ -289,7 +300,7 @@ matrix-sdk 升到 0.20.1（安全修复）。
 
 - 更换密钥收尾取得回来的只是这台设备同步过的房间的会话，它登录之前就离开的房间的会话随旧版本删掉（WP4 在更换密钥的说明里写了这一点）。先下载一次整个备份拿到房间 ID、再逐个房间取回，能把它们也移过去，代价是多下载一遍整个备份；计划和 WP4 都接受了现在的做法，所以不做（ADR 0010 的“考虑过而没有选的做法”）。从 `reset_key_backup` 到 `finish_key_rotation` 返回之间丢了这台设备，还没传进新版本、旧版本里也没有的会话别的设备取不回（WP4 的威胁模型草稿记作 R15）。
 - `reset_key_backup` 只把“旧版本的上传请求在新版本建好之后才到服务器、SDK 连新版本一起停传”缩小到正好那时结束的一次同步，没有完全排除；碰上了更换密钥收尾答 `USIR_MATRIX_BACKUP_UPLOAD_STOPPED`，什么也不丢，再 `recover` 一次或者重开客户端。
-- `reset_key_backup` 新建了版本、存密钥时失败又没有重做的话，密钥存储里没有当前版本的密钥：别的设备 `recover` 只答 `WithoutKeyBackup`，读不了当前版本；当前版本里有密钥时，持有更早版本密钥的设备取回也被拒。更换密钥收尾这时什么也不删，先要重做 `reset_key_backup`（ADR 0010 第 17 条和“影响”）。
+- `reset_key_backup` 新建了版本、存密钥时失败又没有重做的话，密钥存储里没有当前版本的密钥：别的设备 `recover` 只答 `WithoutKeyBackup`，读不了当前版本；更早的那一版，拿着口令用 `restore_room_keys_with` 还取得回来（ADR 0010 第 21 条）。更换密钥收尾这时什么也不删，先要重做 `reset_key_backup`（ADR 0010 第 17 条和“影响”）。
 - 没有取回过的旧备份版本留在服务器上：过渡秘密丢了或者坏了、旧的备份密钥读不出来时，用不了的旧版本没有人去删（以前按 Synapse 的版本号删，去掉了，理由见 ADR 0015）。
 - 带历史的邀请：一次最多往回翻 10 万条加密消息，保留期很长又离线很久的繁忙频道，第一次邀请可能交不全（ADR 0009 的“已知的缺口”）。
 

@@ -147,24 +147,27 @@ class _ComposeRequestPageState extends State<ComposeRequestPage> {
                   textAlign: TextAlign.center,
                   style: Theme.of(context).textTheme.bodyLarge,
                 ),
-                TextField(
-                  key: const Key('compose.note'),
-                  controller: _note,
-                  enabled: !readOnly,
-                  minLines: 3,
-                  maxLines: 8,
-                  textCapitalization: TextCapitalization.sentences,
-                  onChanged: (_) => _send.clear(),
-                  decoration: InputDecoration(
-                    labelText: texts.messagesNoteField,
-                    alignLabelWithHint: true,
-                    helperText: texts.messagesNoteHelper,
-                    errorText: over > 0
-                        ? texts.messagesNoteTooLong(
-                            ComposeRequestPage.maxNoteLength,
-                            over,
-                          )
-                        : null,
+                LabeledField(
+                  label: texts.messagesNoteField,
+                  field: (label) => TextField(
+                    key: const Key('compose.note'),
+                    controller: _note,
+                    enabled: !readOnly,
+                    minLines: 3,
+                    maxLines: 8,
+                    textCapitalization: TextCapitalization.sentences,
+                    onChanged: (_) => _send.clear(),
+                    decoration: InputDecoration(
+                      label: label,
+                      alignLabelWithHint: true,
+                      helperText: texts.messagesNoteHelper,
+                      errorText: over > 0
+                          ? texts.messagesNoteTooLong(
+                              ComposeRequestPage.maxNoteLength,
+                              over,
+                            )
+                          : null,
+                    ),
                   ),
                 ),
                 Column(

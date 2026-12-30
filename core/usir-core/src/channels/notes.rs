@@ -20,7 +20,7 @@ use usir_types::{MessageId, Result, RoomId, Timestamp, UserId};
 
 use super::Inner;
 use super::kept::Here;
-use super::work::{Entry, Next, Work, is_message, turns_encryption_on};
+use super::work::{Entry, Where, Work, is_message, turns_encryption_on};
 
 /// For how many milliseconds the same lines say whom the operator has taken
 /// into the community, or out of it. That can be thousands, one after the
@@ -93,7 +93,7 @@ impl Work<'_> {
             is_gap: false,
         });
         let entries: Vec<_> = entries.collect();
-        let places = self.lay_out(&entries, last, Next::Nothing).await?;
+        let places = self.lay_out(&entries, Where::Last(last)).await?;
         let Some(end) = places.last() else {
             return Ok(());
         };

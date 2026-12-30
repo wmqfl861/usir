@@ -28,6 +28,7 @@ import '../scenarios/login_passphrase.dart';
 import '../scenarios/make_room.dart';
 import '../scenarios/move_face_to_face.dart';
 import '../scenarios/replace_key.dart';
+import '../scenarios/save_own_data.dart';
 import '../scenarios/see_own_account.dart';
 import '../scenarios/start_over.dart';
 import '../scenarios/three_tabs.dart';
@@ -83,6 +84,8 @@ void main() {
     core.pictures['mxc://usir.test/avatar1'] = picture;
     await takePicture(tester, color: green);
     await changeSettings(tester);
+    await saveOwnData(tester);
+    expect(system.keptTexts, [endsWith('.json')]);
     await changeLoginPassphrase(tester, code: code);
     await logOutAndDelete(tester);
   });

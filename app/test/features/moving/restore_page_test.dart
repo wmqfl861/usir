@@ -174,8 +174,8 @@ void main() {
     testWidgets('says what the server does not have', (tester) async {
       final core = await open(tester, newPhoneOf());
       for (final (error, text) in [
-        (MockBackupErrors.recoveryDisabled, '没有设过恢复密钥'),
-        (MockBackupErrors.recoveryParamsRejected, '没有设过恢复密钥'),
+        (MockBackupErrors.recoveryDisabled, '没有能用的恢复密钥'),
+        (MockBackupErrors.recoveryParamsRejected, '没有能用的恢复密钥'),
         (MockBackupErrors.recoveryIncomplete, '服务器上没有账号的加密密钥'),
         (MockBackupErrors.crossSigningMismatch, '服务器上的加密密钥对不上'),
       ]) {

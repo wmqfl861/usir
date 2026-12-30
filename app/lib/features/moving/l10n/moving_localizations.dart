@@ -348,10 +348,10 @@ abstract class MovingLocalizations {
   /// **'把服务器还留着的消息取回来：社群里的，和经过服务器的私聊。它们是加密的，选一种办法打开。'**
   String get movingRestoreLocked;
 
-  /// Notice: the account has neither a recovery key nor a recovery password
+  /// Notice: no recovery key or password brings the keys of the account back. None was ever set up, or the last one was set up on a phone that did not finish it
   ///
   /// In zh, this message translates to:
-  /// **'这个账号没有设过恢复密钥'**
+  /// **'这个账号没有能用的恢复密钥'**
   String get movingRecoveryNone;
 
   /// Below movingRecoveryNone. hasPhone says whether the old phone is still logged in.

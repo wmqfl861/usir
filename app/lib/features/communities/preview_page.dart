@@ -296,17 +296,20 @@ class _CommunityPreviewPageState extends State<CommunityPreviewPage> {
         ),
       if (question.isNotEmpty) ...[
         CommunityDescription(title: texts.communitiesQuestion, text: question),
-        TextField(
-          key: const Key('preview.answer'),
-          controller: _answer,
-          enabled: !readOnly,
-          minLines: 2,
-          maxLines: 6,
-          maxLength: 500,
-          textCapitalization: TextCapitalization.sentences,
-          decoration: InputDecoration(
-            labelText: texts.communitiesAnswer,
-            helperText: texts.communitiesAnswerSeen,
+        LabeledField(
+          label: texts.communitiesAnswer,
+          field: (label) => TextField(
+            key: const Key('preview.answer'),
+            controller: _answer,
+            enabled: !readOnly,
+            minLines: 2,
+            maxLines: 6,
+            maxLength: 500,
+            textCapitalization: TextCapitalization.sentences,
+            decoration: InputDecoration(
+              label: label,
+              helperText: texts.communitiesAnswerSeen,
+            ),
           ),
         ),
       ],

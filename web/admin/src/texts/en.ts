@@ -45,6 +45,7 @@ export const PAGE_TITLES = {
   media: "Files",
   servers: "Blocked servers",
   announcements: "Announcements",
+  contact: "Contact",
   invites: "Invite codes",
   retention: "Retention",
   storage: "Storage limits",
@@ -269,7 +270,7 @@ export const TOLD_TEXT = {
   account: {
     reason: "Tell the owner which rule the account broke",
     message: "To the owner, who reads it in the app (up to 1000 characters)",
-    hint: "The owner sees in the app that the account is suspended, how long they can appeal, and these two. Say which content it is about and how to reach you for an appeal. Do not say who reported it, or anything that gives them away.",
+    hint: "The owner sees in the app that the account is suspended, how long they can appeal, and these two. Say which content it is about. How to reach you for an appeal is what you left on the page “Contact”, which the app shows below them; if you left nothing there, say it here. Do not say who reported it, or anything that gives them away.",
     why: (rule: string) => `The owner is told why: ${rule}`,
     words: (words: string) => `To the owner: ${words}`,
     nothing: "The owner is not told why the account is suspended.",
@@ -277,7 +278,7 @@ export const TOLD_TEXT = {
   community: {
     reason: "Tell the owner which rule the community broke",
     message: "To the owner, who reads it in the app (up to 1000 characters)",
-    hint: "Everybody in the community sees that it is being closed and when it will be dissolved. These two are for its owner alone, who reads them in the app. Say which content it is about and how to reach you for an appeal. Do not say who reported it, or anything that gives them away.",
+    hint: "Everybody in the community sees that it is being closed and when it will be dissolved. These two are for its owner alone, who reads them in the app. Say which content it is about. How to reach you for an appeal is what you left on the page “Contact”, which the app shows below them; if you left nothing there, say it here. Do not say who reported it, or anything that gives them away.",
     why: (rule: string) => `The owner is told why: ${rule}`,
     words: (words: string) => `To the owner: ${words}`,
     nothing: "The owner is not told why the community is being closed.",
@@ -285,7 +286,7 @@ export const TOLD_TEXT = {
   message: {
     reason: "Tell whoever wrote it which rule the message broke",
     message: "To whoever wrote it, who reads it in the app (up to 1000 characters)",
-    hint: "Everybody in the channel sees that the operator of a server deleted the message. These two are only for whoever wrote it, who reads them in the app if the account is on this server; one on another server does not get them. Say which content it is about and how to reach you for an appeal. Do not say who reported it, or anything that gives them away.",
+    hint: "Everybody in the channel sees that the operator of a server deleted the message. These two are only for whoever wrote it, who reads them in the app if the account is on this server; one on another server does not get them. Say which content it is about. How to reach you for an appeal is what you left on the page “Contact”, which the app shows below them; if you left nothing there, say it here. Do not say who reported it, or anything that gives them away.",
     why: (rule: string) => `Whoever wrote it is told why: ${rule}`,
     words: (words: string) => `To whoever wrote it: ${words}`,
     nothing: "Whoever wrote it is not told why it was deleted.",
@@ -1059,6 +1060,28 @@ export const UPDATE_TEXT = {
     "This server does not look for new versions, so nothing here tells you when there is a security update; keep an eye on new versions yourself. To have it look once a day, run on the server: sudo usir-admin upgrade --update-check yes.",
 } as const;
 
+/** How users reach the operator (contact-page.tsx), on its page and on the overview. */
+export const CONTACT_TEXT = {
+  title: "Contact",
+  hint: "The app sends people to the operator of this server when their account is suspended, their community is being closed, a message of theirs was deleted, or they forgot their login passphrase. Leave an email address or a web page here, and the app shows it there, and in “Me” under “About the server”. The operators of other servers can look it up, too.",
+  isPublic:
+    "It is public. Even somebody who is not signed in can read it, because those who look for you may be the ones who cannot get in. So do not use the address that you use for yourself. The app says that it comes from the operator; it can be copied there, but not opened.",
+  email: "Email address",
+  page: "Web page (a page of your website, or the link of a group)",
+  save: "Save",
+  saved: "Saved. The app shows it in a few minutes.",
+  removed: "Removed. When the app sends people to you, it cannot say how to reach you.",
+  problems: {
+    email: "This is not an email address. Write one like name@example.org, and only one.",
+    page: "This is not the address of a page, or it does not start with https://.",
+  },
+  none: "Nothing is left here. When the app sends people to you, it cannot say how to reach you.",
+  atEmail: (email: string) => `Email address: ${email}`,
+  atPage: (page: string) => `Web page: ${page}`,
+  write: "Write it",
+  change: "Change it",
+} as const;
+
 export const ANNOUNCEMENT_TEXT = {
   hint: "An announcement shows in every app of this server. The server cannot send its users an email or a text message, so things like an end of the service or a time when it is down belong here, in advance. Announcements are public: people can read them without signing in. The title and the text show as plain text, with their line breaks.",
   publish: "Publish an announcement",
@@ -1114,6 +1137,7 @@ export const ACTION_KINDS: Readonly<Record<string, string>> = {
   media: "Files",
   server: "Blocked servers",
   announcement: "Announcements",
+  contact: "Contact",
   invite: "Invite codes",
   config: "Settings",
   directory: "Directory",
@@ -1150,6 +1174,7 @@ export const ACTION_LABELS: Readonly<Record<string, string>> = {
   "announcement.publish": "Published an announcement",
   "announcement.update": "Changed an announcement",
   "announcement.delete": "Took an announcement down",
+  "contact.set": "Changed the contact",
   "directory.session": "Got access to the directory",
   "invite.create": "Issued an invite code",
   "invite.revoke": "Revoked an invite code",

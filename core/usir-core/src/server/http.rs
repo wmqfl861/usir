@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::time::{Duration, UNIX_EPOCH};
 
 use reqwest::header::{CONTENT_TYPE, DATE, LOCATION};
-use reqwest::{Client, Method, Url, redirect};
+use reqwest::{Client, ClientBuilder, Method, Url, redirect};
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
 use usir_types::error::codes;
@@ -31,11 +31,22 @@ const TIMEOUT: Duration = Duration::from_secs(60);
 /// wait for an answer that cannot come.
 const IDLE_TIMEOUT: Duration = Duration::from_secs(20);
 
+/// How long a connection over which an answer is due may be quiet before the
+/// server is asked whether it is still there, and how long it has to say so:
+/// as for the requests of matrix-sdk (`usir-matrix`, http.rs). It says so
+/// also while it works on the answer.
+const ASK_AFTER: Duration = Duration::from_secs(15);
+const SAY_WITHIN: Duration = Duration::from_secs(10);
+
 /// The most bytes of an answer that are read, but for a request that says
 /// more. The longest of the others are what a server says about itself, with
 /// up to 64 KiB of announcements, and a page of the directory, with 20
 /// descriptions of up to 1000 characters.
 pub(super) const MAX_ANSWER_BYTES: usize = 256 * 1024;
+
+/// The same for a page of what a server keeps about an account: up to 1 MiB
+/// of its messages, or every room and every setting that it has.
+pub(super) const MAX_OWN_DATA_BYTES: usize = 16 * 1024 * 1024;
 
 /// Makes requests; one for the whole app.
 #[derive(Clone)]
@@ -48,16 +59,12 @@ impl Http {
     /// `clock` says what time it is when a server does not.
     pub(super) fn new(clock: Arc<dyn Clock>) -> Result<Self> {
         install_tls_provider();
-        let client = Client::builder()
-            .connect_timeout(CONNECT_TIMEOUT)
-            .timeout(TIMEOUT)
-            .pool_idle_timeout(IDLE_TIMEOUT)
-            // A server that sends the requests elsewhere is not as C3 says;
-            // looking up where a server is follows by hand.
-            .redirect(redirect::Policy::none())
-            .build();
+        Self::with(builder(ASK_AFTER, SAY_WITHIN), clock)
+    }
+
+    fn with(client: ClientBuilder, clock: Arc<dyn Clock>) -> Result<Self> {
         Ok(Self {
-            client: client.map_err(|_| UsirError::internal("http: no client"))?,
+            client: client.build().map_err(|_| UsirError::internal("http: no client"))?,
             clock,
         })
     }
@@ -93,6 +100,18 @@ impl Http {
             body,
         })
     }
+}
+
+fn builder(ask_after: Duration, say_within: Duration) -> ClientBuilder {
+    Client::builder()
+        .connect_timeout(CONNECT_TIMEOUT)
+        .timeout(TIMEOUT)
+        .pool_idle_timeout(IDLE_TIMEOUT)
+        .http2_keep_alive_interval(ask_after)
+        .http2_keep_alive_timeout(say_within)
+        // A server that sends the requests elsewhere is not as C3 says;
+        // looking up where a server is follows by hand.
+        .redirect(redirect::Policy::none())
 }
 
 /// A request.
@@ -211,4 +230,30 @@ fn no_answer(step: &str, error: &reqwest::Error) -> UsirError {
 fn http_date(text: &str) -> Option<Timestamp> {
     let since_epoch = httpdate::parse_http_date(text).ok()?.duration_since(UNIX_EPOCH).ok()?;
     Some(Timestamp::from_millis(i64::try_from(since_epoch.as_millis()).ok()?))
+}
+
+#[cfg(test)]
+mod tests {
+    use tokio::net::TcpListener;
+    use usir_testkit::clock::ManualClock;
+    use usir_types::clock::timeout;
+
+    use super::*;
+    use crate::SystemClock;
+
+    /// Whoever taps on something with a connection of the last network would
+    /// wait for [`TIMEOUT`] otherwise.
+    #[tokio::test]
+    async fn a_connection_over_which_nothing_comes_is_given_up() {
+        // The system takes the connection, and nobody ever says a word.
+        let silent = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", silent.local_addr().unwrap());
+        let moment = Duration::from_millis(100);
+        let client = builder(moment, moment).http2_prior_knowledge();
+        let http = Http::with(client, Arc::new(ManualClock::default())).unwrap();
+        let request = http.send("ask", Request::get(url.parse().unwrap()));
+        let answer = timeout(&SystemClock, TIMEOUT / 4, request).await;
+        let error = answer.expect("it is given up long before").err().unwrap();
+        assert_eq!(error.kind, ErrorKind::Network);
+    }
 }

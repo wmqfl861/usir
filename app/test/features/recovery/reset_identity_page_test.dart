@@ -209,6 +209,25 @@ void main() {
     expect(find.text('服务器上的旧消息打不开了'), findsOneWidget);
   });
 
+  for (final isKeyIdentity in [false, true]) {
+    final whose = isKeyIdentity ? 'key identity' : 'regular account';
+    testWidgets('says what becomes of the earlier messages of a $whose', (
+      tester,
+    ) async {
+      final phone = _phone(isKeyIdentity: isKeyIdentity);
+      await _start(tester, phone);
+      final stay = find.text('以前的消息照常能看');
+      final gone = find.text(isKeyIdentity ? '服务器上的旧消息可能打不开' : '服务器上的旧消息打不开了');
+      for (final encryption in EncryptionState.values) {
+        phone.updateSecurity(encryption: encryption);
+        await settle(tester);
+        final isReady = encryption == EncryptionState.ready;
+        expect(stay, isReady ? findsOneWidget : findsNothing);
+        expect(gone, isReady ? findsNothing : findsOneWidget);
+      }
+    });
+  }
+
   testWidgets('nobody else gets further, with the phone in their hands', (
     tester,
   ) async {

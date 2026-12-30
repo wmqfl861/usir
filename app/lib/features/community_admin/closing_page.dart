@@ -8,6 +8,7 @@ import '../../design/design.dart';
 import '../../generated/usir_constants.g.dart';
 import '../../shell/navigation.dart';
 import '../../shell/website.dart';
+import '../account/operator_contact.dart';
 import '../common/common.dart';
 import '../communities/community_parts.dart';
 import '../communities/community_value.dart';
@@ -68,8 +69,8 @@ class ClosingPage extends StatelessWidget {
             key: ValueKey(dissolvesAtMs),
             ask: _why,
             at: texts.adminClosingSince,
+            below: (told) => _appeal(context, community, dissolvesAtMs, told),
           ),
-          _appeal(context, community, dissolvesAtMs),
         ],
       );
     },
@@ -88,10 +89,11 @@ class ClosingPage extends StatelessWidget {
     },
   );
 
-  static NoticeCard _appeal(
+  static List<Widget> _appeal(
     BuildContext context,
     CommunityView community,
     int dissolvesAtMs,
+    ToldByOperator? told,
   ) {
     final texts = CommunityAdminLocalizations.of(context);
     final isOfficial = community.serverName == UsirConstants.officialServerName;
@@ -99,25 +101,32 @@ class ClosingPage extends StatelessWidget {
       context,
       DateTime.fromMillisecondsSinceEpoch(dissolvesAtMs),
     );
-    return NoticeCard(
-      key: const Key('closing.appeal'),
-      title: texts.adminClosingAppeal,
-      text: [
-        isOfficial
-            ? texts.adminClosingAppealOfficial(until)
-            : texts.adminClosingAppealOwn(until),
-        texts.adminClosingAppealKeep,
-      ].join('\n\n'),
-      actions: [
-        if (isOfficial)
-          UsirButton(
-            key: const Key('closing.how'),
-            label: texts.adminAppealHow,
-            rank: ButtonRank.plain,
-            expand: false,
-            onPressed: () => openWebsite(context, WebsitePage.appeals),
-          ),
-      ],
-    );
+    return [
+      NoticeCard(
+        key: const Key('closing.appeal'),
+        title: texts.adminClosingAppeal,
+        text: [
+          isOfficial
+              ? texts.adminClosingAppealOfficial(until)
+              : texts.adminClosingAppealOwn(until),
+          texts.adminClosingAppealKeep,
+        ].join('\n\n'),
+        actions: [
+          if (isOfficial)
+            UsirButton(
+              key: const Key('closing.how'),
+              label: texts.adminAppealHow,
+              rank: ButtonRank.plain,
+              expand: false,
+              onPressed: () => openWebsite(context, WebsitePage.appeals),
+            ),
+        ],
+      ),
+      if (!isOfficial)
+        OwnOperatorContact(
+          server: community.serverName,
+          saysNeeds: told?.message == null,
+        ),
+    ];
   }
 }

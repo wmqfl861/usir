@@ -29,7 +29,7 @@ use crate::intake::{open, unreadable as cannot_be_read};
 use crate::media::{Media, Parts};
 use crate::picture::Most;
 use crate::pixels::Packed;
-use crate::upload::LAST_BYTES;
+use crate::upload::last_bytes_within;
 
 /// How large it is at most.
 const SIZE: Most = Most {
@@ -100,7 +100,7 @@ impl Media {
         let claim = Claim::new(server.declare_media(&declaration).await?, now);
         let file = iter([Ok(bytes.clone())]).boxed();
         let upload = matrix.upload_media(&uri, media_type, size, file);
-        let taken = timeout(&**clock, LAST_BYTES, upload).await;
+        let taken = timeout(&**clock, last_bytes_within(size), upload).await;
         if let Err(error) = taken.map_err(Into::into).flatten() {
             // The server may have all of it. It hears of this from `run`, or
             // drops it after a day when the archive cannot take that.

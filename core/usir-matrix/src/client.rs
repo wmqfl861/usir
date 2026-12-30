@@ -81,7 +81,7 @@ use usir_types::{
 };
 
 use crate::convert::{self, Senders};
-use crate::error::{http_error, join_error, never_connected, not_sent, sdk};
+use crate::error::{http_error, join_error, never_connected, not_sent, sdk, stores_error};
 use crate::held::HeldIdentities;
 use crate::history::{self, AfterPage, Gap, History};
 use crate::http::{self, Attempt, Waiting};
@@ -255,8 +255,7 @@ pub struct MatrixClient {
     /// The sync that waits for the server.
     waiting: Arc<Waiting>,
     /// What files go to the server with, and what they come with.
-    uploads: reqwest::Client,
-    downloads: reqwest::Client,
+    files: http::Files,
 }
 
 /// What a sync has to know of those before it. Whoever syncs holds it.
@@ -309,6 +308,14 @@ impl MatrixClient {
     /// [`usir_types::SecretStore`]. Makes no request; call
     /// [`MatrixGateway::login_with_token`] or
     /// [`MatrixGateway::restore_session`] next.
+    ///
+    /// Both this and restoring a session fail with [`STORAGE_FULL`] when the
+    /// phone has no space for what the stores write as they open, and with
+    /// [`BUSY`] when another process has kept them locked for too long. Nothing
+    /// is wrong with them then, and they open later.
+    ///
+    /// [`STORAGE_FULL`]: usir_types::archive::codes::STORAGE_FULL
+    /// [`BUSY`]: usir_types::archive::codes::BUSY
     pub async fn new(config: MatrixConfig, store_key: &[u8; 32]) -> Result<Self> {
         let history = Arc::new(History::new(config.clock.clone()));
         let stores = open_stores(&config.store_dir, store_key, &history).await?;
@@ -376,8 +383,7 @@ impl MatrixClient {
             verifier: Arc::new(verifier),
             pending_reset: AsyncMutex::new(None),
             waiting,
-            uploads: http::for_uploads()?,
-            downloads: http::for_downloads()?,
+            files: http::Files::new()?,
         })
     }
 
@@ -1413,7 +1419,7 @@ async fn open_stores(dir: &Path, key: &[u8; 32], history: &Arc<History>) -> Resu
         SqliteEventCacheStore::open_with_config(&config),
         SqliteMediaStore::open_with_config(&config),
     )
-    .map_err(|e| UsirError::internal(format!("open the matrix stores: {e}")))?;
+    .map_err(|e| stores_error("open the matrix stores", &e))?;
     store_version::note(dir);
     let state = state.into_state_store();
     let crypto = crypto.into_crypto_store();
@@ -1538,7 +1544,7 @@ impl MatrixGateway for MatrixClient {
         self.client
             .restore_session(session)
             .await
-            .map_err(|e| sdk("restore session", e))?;
+            .map_err(|e| stores_error("restore session", &e))?;
         self.rules.set_own_user(user_id);
         self.answer_room_key_requests().await;
         Ok(())
@@ -1644,6 +1650,8 @@ impl MatrixGateway for MatrixClient {
     fn interrupt_sync(&self) {
         self.waiting.give_up();
         self.lists.give_up();
+        // The phone may have another network now, or was away.
+        self.files.leave();
     }
 
     fn subscribe(&self) -> BoxStream<'static, SyncItem> {
@@ -1997,8 +2005,10 @@ impl MatrixGateway for MatrixClient {
         let senders = Senders::of(self.crypto_store.as_ref(), &timeline, &[]).await?;
         let room_id = sdk_room.room_id().to_owned();
         let is_known = |event: &TimelineEvent| known.iter().any(|known| event.event_id() == Some(known));
-        let events = page.chunk.iter().rev();
-        let events = events.filter(|event| !convert::is_deleted(event) && !is_known(event));
+        let (deleted, events): (Vec<_>, Vec<_>) = page.chunk.iter().rev().partition(|event| convert::is_deleted(event));
+        let deleted = deleted.into_iter().filter_map(TimelineEvent::event_id);
+        let deleted = deleted.map(|event| EventId::new(event.as_str())).collect();
+        let events = events.into_iter().filter(|event| !is_known(event));
         let mut events: Vec<RoomEvent> = events
             .filter_map(|event| convert::room_event(&room_id, event, &senders))
             .collect();
@@ -2010,7 +2020,7 @@ impl MatrixGateway for MatrixClient {
         let came: HashSet<_> = history::ids(&page.chunk).collect();
         known.retain(|event| !came.contains(&**event));
         let left = end.map(|from| Gap { from, to, known }.to_text());
-        Ok(GapPage { events, left })
+        Ok(GapPage { events, deleted, left })
     }
 
     fn join_gaps(&self, earlier: &TimelineGap, later: &TimelineGap) -> Option<TimelineGap> {
@@ -2023,6 +2033,10 @@ impl MatrixGateway for MatrixClient {
             false => Gap::from_text(earlier)?,
         };
         Some(earlier.up_to(later).to_text())
+    }
+
+    fn goes_to_the_beginning(&self, gap: &TimelineGap) -> bool {
+        *gap == TimelineGap::whole_timeline() || Gap::from_text(gap).is_some_and(|gap| gap.to.is_none())
     }
 
     async fn members(&self, room: &RoomId) -> Result<Vec<Member>> {
@@ -2207,15 +2221,16 @@ impl MatrixGateway for MatrixClient {
 
     async fn upload_media(&self, to: &MediaUri, media_type: &str, size: u64, bytes: MediaStream) -> Result<()> {
         let path = ["upload", to.server_name(), to.media_id()];
-        let request = self.for_file(&self.uploads, Method::PUT, ["media", "v3"], &path, &[])?;
-        media::upload(request, media_type, size, bytes).await
+        let request = self.for_file(&self.files.clients()?.uploads, Method::PUT, ["media", "v3"], &path, &[])?;
+        self.files.run(media::upload(request, media_type, size, bytes)).await
     }
 
     async fn download_media(&self, from: &MediaUri) -> Result<MediaDownload> {
         let path = ["media", "download", from.server_name(), from.media_id()];
         // Whoever has the address of a file that is still to come asks again.
         let at_once = [("timeout_ms", "0")];
-        let request = self.for_file(&self.downloads, Method::GET, ["client", "v1"], &path, &at_once)?;
+        let client = self.files.clients()?.downloads;
+        let request = self.for_file(&client, Method::GET, ["client", "v1"], &path, &at_once)?;
         media::download(request).await
     }
 

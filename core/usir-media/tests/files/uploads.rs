@@ -11,10 +11,10 @@ use sha2::{Digest, Sha256};
 use usir_media::{Progress, State};
 use usir_testkit::matrix::FileRequest::{self, Declare, Download, Release, Reserve, Upload};
 use usir_types::archive::{FileOwner, FileRecord, FileRole, FileWriter, MessageRecord, Mutation};
-use usir_types::error::codes::{M_NOT_YET_UPLOADED, NOT_FOUND, TIMEOUT};
+use usir_types::error::codes::{M_NOT_YET_UPLOADED, NETWORK, NOT_FOUND, TIMEOUT};
 use usir_types::error_codes::USIR_MEDIA_QUOTA_EXCEEDED;
 use usir_types::media::{MediaDeclaration, MediaUri};
-use usir_types::{Archive, ErrorKind, MatrixGateway, MessageId, Result, ServerApi, UsirError};
+use usir_types::{Archive, ErrorKind, MatrixGateway, MessageId, NetworkState, Result, ServerApi, UsirError};
 
 use crate::phone::{Begun, Phone, all, bytes, encrypt, now};
 
@@ -726,13 +726,40 @@ fn one_that_does_not_go_on_is_given_up() {
     assert_eq!((error.kind, &*error.code), (ErrorKind::Network, TIMEOUT));
     assert_eq!(phone.state(&file), None);
 
-    // The end may still be on its way after the phone has let go of it.
-    phone.server.stop_files_after(Some(3));
+    // The end may still be on its way after the phone has let go of it, and
+    // the longer that is the longer it takes.
+    let large = phone.sends_file(3_000_000);
+    for (file, pieces, seconds) in [(file, 3, 32), (large, 46, 180)] {
+        phone.server.stop_files_after(Some(pieces));
+        let mut upload = phone.begin_upload(&file, true);
+        phone.wait(seconds * SECOND - moment);
+        assert!(upload.now().is_none());
+        phone.wait(moment);
+        assert_eq!(upload.now().unwrap().unwrap_err().code, TIMEOUT);
+    }
+}
+
+/// What is on its way over the last one may never get there, and nothing says
+/// so.
+#[test]
+fn another_network_lets_an_upload_begin_anew() {
+    let mut phone = Phone::new();
+    let file = phone.sends_file(SIZES[0]);
+    for pieces in [1, 3] {
+        for network in [NetworkState::Cellular, NetworkState::Offline, NetworkState::Wifi] {
+            phone.server.stop_files_after(Some(pieces));
+            let mut upload = phone.begin_upload(&file, true);
+            phone.wait(SECOND);
+            assert!(upload.now().is_none());
+            phone.network.set(network);
+            phone.settle();
+            let error = upload.now().unwrap().unwrap_err();
+            assert_eq!((error.kind, &*error.code), (ErrorKind::Network, NETWORK), "{network:?}");
+        }
+    }
+    phone.server.stop_files_after(None);
     let mut upload = phone.begin_upload(&file, true);
-    phone.wait(180 * SECOND - moment);
-    assert!(upload.now().is_none());
-    phone.wait(moment);
-    assert_eq!(upload.now().unwrap().unwrap_err().code, TIMEOUT);
+    assert!(upload.now().unwrap().is_ok());
 }
 
 #[test]

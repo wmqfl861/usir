@@ -46,7 +46,7 @@ enum Asked {
 impl Inner {
     /// See [`super::Account::log_out`].
     pub(super) async fn log_out(self: Arc<Self>, keep_messages: bool) -> Result<()> {
-        let mut held = self.file.lock().await;
+        let mut held = self.hold().await?;
         self.log_out_now(&mut held, keep_messages).await
     }
 
@@ -91,7 +91,7 @@ impl Inner {
     pub(super) async fn delete(self: Arc<Self>, credential: ReauthCredential, keep_messages: bool) -> Result<()> {
         // With this in hand: the server logs this phone out before it
         // answers, and whoever hears of that has to wait.
-        let mut held = self.file.lock().await;
+        let mut held = self.hold().await?;
         let now = self.state.borrow().clone();
         if now.reason.is_some_and(Reason::is_gone) {
             // An earlier request has done it, which this phone has heard since,
@@ -125,7 +125,7 @@ impl Inner {
 
     /// See [`super::Account::was_deleted`].
     pub(super) async fn was_deleted(self: Arc<Self>, keep_messages: bool) -> Result<bool> {
-        let mut held = self.file.lock().await;
+        let mut held = self.hold().await?;
         let now = self.state.borrow().clone();
         if now.reason.is_some_and(Reason::is_gone) {
             self.log_out_now(&mut held, keep_messages).await?;
@@ -156,14 +156,14 @@ impl Inner {
                 asked = self.ask_to_delete(login, credential, true).await;
             }
         };
-        let _ = timeout(&*self.clock, ASK_AGAIN_LIMIT, ask_again).await;
+        let _ = timeout(&*self.clock, ASK_AGAIN_LIMIT, self.unless_closing(ask_again)).await;
         asked
     }
 
     /// One request for that. `may_be_done` tells that an earlier one got no
     /// answer.
     async fn ask_to_delete(&self, login: &Login, credential: &ReauthCredential, may_be_done: bool) -> Asked {
-        let Err(refusal) = login.server.deactivate(credential).await else {
+        let Err(refusal) = self.answer(login.server.deactivate(credential)).await else {
             return Asked::Done;
         };
         match refusal.kind {
@@ -182,7 +182,7 @@ impl Inner {
 
     /// Whether the server says that `login` is over for good.
     async fn is_logged_out(&self, login: &Login) -> bool {
-        let answer = login.device.matrix.logged_in_devices().await;
+        let answer = self.answer(login.device.matrix.logged_in_devices()).await;
         answer.is_err_and(|refusal| refusal.is_login_over() && !stays_listed(&refusal))
     }
 
@@ -219,7 +219,7 @@ impl Inner {
 
     /// See [`super::Account::is_served`].
     pub(super) async fn login_still_counts(self: Arc<Self>, device: DeviceId, sent_at: Timestamp) {
-        let mut held = self.file.lock().await;
+        let Ok(mut held) = self.hold().await else { return };
         let Some(deletion) = held.as_ref().and_then(AccountFile::deletion) else {
             return;
         };
@@ -288,7 +288,7 @@ impl Inner {
 
     /// See [`super::Account::refused`].
     pub(super) async fn login_is_over(self: Arc<Self>, device: DeviceId, refusal: UsirError) {
-        let mut held = self.file.lock().await;
+        let Ok(mut held) = self.hold().await else { return };
         let now = self.state.borrow().clone();
         if !now.is_logged_in_as(&device) {
             return;
@@ -334,7 +334,7 @@ impl Inner {
 
     /// See [`super::Account::deleted_at_server`].
     pub(super) async fn account_is_deleted(self: Arc<Self>, user_id: UserId) -> Result<()> {
-        let mut held = self.file.lock().await;
+        let mut held = self.hold().await?;
         let now = self.state.borrow().clone();
         let is_here = now.account.as_ref().is_some_and(|known| known.user_id == user_id);
         if let (true, Phase::SignedIn | Phase::ReadOnly, Some(mut file)) = (is_here, now.phase, held.clone()) {

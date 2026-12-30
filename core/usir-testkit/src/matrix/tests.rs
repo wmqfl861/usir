@@ -11,6 +11,8 @@ use usir_types::key_rotation::KEY_ROTATION_SECRET;
 use super::conformance::{MatrixHarness, TestAccount, sync_until};
 use super::*;
 
+mod cuts;
+
 crate::matrix_conformance_tests!(FakeMatrixHarness::new());
 
 /// `alice` and `bob` with cross-signing in an encrypted room, both joined,

@@ -75,6 +75,7 @@ from usir_synapse.auth.mail import (
 )
 from usir_synapse.auth.mail import parse_email_config as parse_email
 from usir_synapse.auth.nonces import Nonces
+from usir_synapse.auth.own_data import OwnLogins
 from usir_synapse.auth.pow import METHODS, PowParams, ProofOfWork
 from usir_synapse.auth.reauth import ReauthFlow
 from usir_synapse.auth.rotation import Rotations
@@ -374,6 +375,7 @@ class AuthService:
         registry.provide(ctx.api, registry.LOGIN_ISSUER, self.logins)
         if self.config.operator_email is not None:
             ctx.hooks.write_to_operator.register(OWNER, self.write_to_operator)
+        ctx.hooks.own_data.register(OWNER, OwnLogins(ctx.api))
         ctx.server_info.provide("registration", self.registration_info, owner=OWNER)
         ctx.tasks.every("auth_sweep", SWEEP_INTERVAL_MS, self.sweep)
         if self.mailer is not None:

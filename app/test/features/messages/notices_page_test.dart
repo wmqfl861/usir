@@ -3,7 +3,9 @@
 @TestOn('linux')
 library;
 
+import 'package:clock/clock.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:usir_app/core_api/demo/demo_core.dart';
 import 'package:usir_app/core_api/generated/api/app.dart';
 import 'package:usir_app/core_api/mock/mock_chats.dart';
@@ -14,7 +16,9 @@ import 'package:usir_app/features/messages/private_chat_page.dart';
 import 'package:usir_app/features/messages/request_page.dart';
 import 'package:usir_app/features/reports/received_reports_page.dart';
 import 'package:usir_app/features/reports/sent_reports_page.dart';
+import 'package:usir_app/shell/usir_shell.dart';
 
+import '../../support/fake_system.dart';
 import '../../support/page_goldens.dart';
 import 'pages.dart';
 
@@ -31,6 +35,34 @@ void main() {
     page: () => const NoticesPage(),
     core: () => signedIn(SilentChats()),
   );
+
+  testWidgets('says the whole of what they are on a small phone', (
+    tester,
+  ) async {
+    tester.view
+      ..devicePixelRatio = 1
+      ..physicalSize = smallPhone;
+    addTearDown(tester.view.reset);
+    await withClock(Clock.fixed(pictureTime), () async {
+      final core = demoCore();
+      await tester.pumpWidget(
+        UsirShell(
+          core: core,
+          system: FakeSystem(core),
+          locale: const Locale('en'),
+          home: const NoticesPage(),
+        ),
+      );
+      await settle(tester);
+    });
+    for (final words in [
+      'Application to join',
+      'Identity does not match',
+      'No answer to your report',
+    ]) {
+      expect(showsWhole(tester, words), isTrue, reason: words);
+    }
+  });
 
   testWidgets('opens the request and the chat they are about', (tester) async {
     await pumpPage(tester, demoCore(), const NoticesPage());

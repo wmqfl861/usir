@@ -8,6 +8,7 @@ import '../../design/design.dart';
 import '../../generated/usir_constants.g.dart';
 import '../../shell/navigation.dart';
 import '../../shell/website.dart';
+import '../account/operator_contact.dart';
 import '../common/common.dart';
 import '../communities/community_page.dart';
 import '../communities/preview_page.dart';
@@ -96,6 +97,8 @@ class HandedInReportPage extends StatelessWidget {
             ),
           ],
         ),
+        if (report.ownServer != UsirConstants.officialServerName)
+          OwnOperatorContact(server: report.ownServer),
         Section(
           title: texts.reportsReported,
           children: [_Subject(report: report)],

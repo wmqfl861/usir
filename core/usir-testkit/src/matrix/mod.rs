@@ -107,25 +107,30 @@
 //! as on a U社 server (`media.rs`). One of another server is there when a
 //! test puts it there ([`FakeMatrix::put_file`]).
 //!
+//! Servers that cannot reach each other for a while are played on this one
+//! (`cuts.rs`).
+//!
 //! Events fetched by ID follow the history visibility as Synapse applies
-//! it. Not simulated: federation (test that with the local development
-//! environment), earlier messages in the timeline of a member who just
-//! joined or of a new device (they are all in the gap), what happened between
-//! leaving a room and joining it again since the last sync (not even in a
-//! gap), key bundles that arrive after joining, push (the server keeps the
-//! registrations and the rules for it and sends nothing). The first sync of a
-//! new device gives the invites and knocks of its account, the state of its rooms
-//! and where it was removed or banned, but no account data.
+//! it. Not simulated: the rest of federation (test that with the local
+//! development environment), earlier messages in the timeline of a member who
+//! just joined or of a new device (they are all in the gap), what happened
+//! between leaving a room and joining it again since the last sync (not even
+//! in a gap), key bundles that arrive after joining, push (the server keeps
+//! the registrations and the rules for it and sends nothing). The first sync
+//! of a new device gives the invites and knocks of its account, the state of
+//! its rooms and where it was removed or banned, but no account data.
 //!
 //! [`FakeDevices`] makes the devices for whoever opens them by the address of
 //! their server and a directory.
 
 mod communities;
 pub mod conformance;
+mod cuts;
 mod devices;
 mod lists;
 mod logins;
 mod media;
+mod own_data;
 mod peers;
 mod reports;
 mod secrets;
@@ -144,7 +149,7 @@ pub use signals::{NUDGE_WINDOW, NUDGES};
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::mem;
-use std::ops::{Deref, DerefMut, Range};
+use std::ops::{Deref, DerefMut};
 use std::pin::pin;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -180,6 +185,7 @@ use usir_types::{
     Result, RoomCreation, RoomId, RoomKeyId, SecretBytes, Timestamp, UserId, UsirError,
 };
 
+use self::cuts::{Cuts, Hole};
 use crate::broadcast::Subscribers;
 use crate::clock::ManualClock;
 
@@ -350,6 +356,7 @@ struct Server {
     gaps_refused: u64,
     /// Test control: see [`FakeMatrix::fail_gaps`].
     gaps_fail: Option<UsirError>,
+    longest_page: usize,
     /// Test control: see [`FakeMatrix::fix_profiles`].
     profiles_are_fixed: bool,
     /// Test control: see [`FakeMatrix::withhold_identity`].
@@ -563,12 +570,14 @@ struct Room {
     outbound: BTreeMap<(UserId, DeviceId), usize>,
     /// The key bundles of history invites that no device has taken yet.
     bundles: Vec<KeyBundle>,
-    /// Which part of the timeline each request for what is missing went over,
-    /// and whose it was ([`FakeMatrix::pages_of`]).
-    pages: Vec<(UserId, Range<usize>)>,
+    /// Which events each request for what is missing went over, by their
+    /// positions, and whose it was ([`FakeMatrix::pages_of`]).
+    pages: Vec<(UserId, Vec<usize>)>,
     /// From which position on the server of an account has the messages, where
     /// that is not from the beginning ([`FakeMatrix::forget_messages`]).
     known_from: BTreeMap<UserId, usize>,
+    /// Who could not reach whom ([`FakeMatrix::cut_off`]).
+    cuts: Cuts,
 }
 
 /// One event of a room's timeline, as the server keeps it.
@@ -652,6 +661,7 @@ impl Room {
             bundles: Vec::new(),
             pages: Vec::new(),
             known_from: BTreeMap::new(),
+            cuts: Cuts::default(),
         }
     }
 
@@ -806,7 +816,8 @@ impl Room {
     /// it is a state event.
     fn is_known_to(&self, user: &UserId, position: usize) -> bool {
         let from = self.known_from.get(user).copied().unwrap_or_default();
-        position >= from || self.timeline[position].state_key.is_some()
+        let has_come = position >= from && self.cuts.has(user, position);
+        has_come || self.timeline[position].state_key.is_some()
     }
 
     /// The event at `position` as `device` gets it: decrypted when it has
@@ -902,14 +913,15 @@ impl Room {
     /// [`TIMELINE_LIMIT`]. Of each type and state key that the rest of the
     /// timeline does not have, the last event left out is state. For an
     /// account that `entered` the room, so is all the state from before,
-    /// except the member events of other accounts.
-    fn section<'a>(&self, timeline: &'a [usize], entered: Option<&UserId>) -> (Vec<usize>, &'a [usize]) {
-        let (before, kept) = timeline.split_at(timeline.len().saturating_sub(TIMELINE_LIMIT));
+    /// except the member events of other accounts. What is before a `hole` is
+    /// left out as well.
+    fn section<'a>(&self, timeline: &'a [usize], hole: usize, entered: Option<&UserId>) -> (Vec<usize>, &'a [usize]) {
+        let (before, kept) = timeline.split_at(timeline.len().saturating_sub(TIMELINE_LIMIT).max(hole));
         let start = kept.first().copied().unwrap_or(self.timeline.len());
-        let candidates = match entered {
-            Some(_) => (0..start).collect(),
-            None => before.to_vec(),
-        };
+        let earlier = 0..entered.map_or(0, |_| start);
+        // What came late is older than what is left out here.
+        let later = before.iter().copied().filter(|position| !earlier.contains(position));
+        let candidates: Vec<usize> = earlier.clone().chain(later).collect();
         let key = |position: usize| {
             let event = &self.timeline[position];
             Some((event.event_type.as_str(), event.state_key.as_deref()?))
@@ -958,20 +970,30 @@ struct Gap {
     first: usize,
     /// One past the last event.
     end: usize,
+    /// Others that came later than what they are older than, or have yet to
+    /// come ([`FakeMatrix::reconnect`]).
+    late: Vec<usize>,
 }
 
 impl Gap {
     fn to_text(&self) -> TimelineGap {
-        TimelineGap::new(json!([self.refused, self.first, self.end]).to_string())
+        TimelineGap::new(json!((self.refused, self.first, self.end, &self.late)).to_string())
     }
 
     fn from_text(text: &TimelineGap) -> Option<Self> {
-        let [refused, first, end] = serde_json::from_str::<Vec<u64>>(text.as_str()).ok()?.try_into().ok()?;
+        let (refused, first, end, late) = serde_json::from_str(text.as_str()).ok()?;
         Some(Self {
             refused,
-            first: usize::try_from(first).ok()?,
-            end: usize::try_from(end).ok()?,
+            first,
+            end,
+            late,
         })
+    }
+
+    /// What is left of it when all from the position `end` on is there.
+    fn up_to(mut self, end: usize) -> Self {
+        self.late.retain(|position| *position < end);
+        Self { end, ..self }
     }
 }
 
@@ -1671,6 +1693,9 @@ impl Server {
             was: None,
             sent_as: event.sent_as,
         });
+        if event.state_key.is_none() {
+            room.cuts.note(sender, position);
+        }
         if let Some(state_key) = event.state_key {
             let entry = StateEntry {
                 sender: sender.clone(),
@@ -1683,7 +1708,7 @@ impl Server {
         }
         let told = devices
             .into_iter()
-            .filter(|(user, _)| !room.is_hidden_from(user, position));
+            .filter(|(user, _)| !room.is_hidden_from(user, position) && room.cuts.has(user, position));
         let deliveries: Vec<_> = told
             .map(|device| (device, room.event_for(room_id, position, device)))
             .collect();
@@ -1789,10 +1814,18 @@ impl Server {
             self.fill_in(me, room_id, &mut inbox);
         }
         let mut timelines: BTreeMap<&RoomId, Vec<usize>> = BTreeMap::new();
+        let mut holes: BTreeMap<&RoomId, Hole> = BTreeMap::new();
         for item in &inbox {
-            if let SyncItem::Timeline(event) = item {
-                let position = self.rooms[&event.room_id].positions[&event.event_id];
-                timelines.entry(&event.room_id).or_default().push(position);
+            match item {
+                SyncItem::Timeline(event) => {
+                    let position = self.rooms[&event.room_id].positions[&event.event_id];
+                    timelines.entry(&event.room_id).or_default().push(position);
+                }
+                SyncItem::Gap { room_id, gap } => {
+                    let at = timelines.get(room_id).map_or(0, Vec::len);
+                    holes.entry(room_id).or_default().add(at, gap);
+                }
+                _ => {}
             }
         }
         let mut items = Vec::new();
@@ -1801,7 +1834,8 @@ impl Server {
         for room_id in rooms {
             let timeline = timelines.get(room_id).map_or(&[][..], Vec::as_slice);
             let entered = entered.contains(room_id).then_some(user);
-            let (mut state, before) = self.rooms[room_id].section(timeline, entered);
+            let hole = holes.remove(room_id).unwrap_or_default();
+            let (mut state, before) = self.rooms[room_id].section(timeline, hole.at, entered);
             let given = &timeline[before.len()..];
             if entered.is_some() {
                 let earlier = earlier.get(room_id).map_or(&[][..], Vec::as_slice);
@@ -1811,16 +1845,26 @@ impl Server {
                 state.sort_unstable();
             }
             let room = &self.rooms[room_id];
-            let missing = Gap {
-                refused: self.gaps_refused,
-                first: if entered.is_some() {
-                    0
-                } else {
-                    before.first().copied().unwrap_or(usize::MAX)
+            let is_late = |position: &&usize| room.cuts.is_late(user, **position);
+            let first_of = |positions: &[usize]| positions.iter().find(|position| !is_late(position)).copied();
+            let end = first_of(given).unwrap_or(room.timeline.len());
+            let (refused, came_late) = (self.gaps_refused, before.iter().filter(is_late));
+            let missing = match entered {
+                // Whoever has been there before lacks all that is late, too.
+                Some(_) => Gap {
+                    refused,
+                    first: 0,
+                    end,
+                    late: room.cuts.late_before(user, end),
                 },
-                end: timeline.get(before.len()).copied().unwrap_or(room.timeline.len()),
+                None => Gap {
+                    refused,
+                    first: first_of(before).unwrap_or(end),
+                    end,
+                    late: came_late.chain(&hole.lacks).copied().collect(),
+                },
             };
-            if missing.first < missing.end {
+            if missing.first < missing.end || !missing.late.is_empty() {
                 items.push(SyncItem::Gap {
                     room_id: room_id.clone(),
                     gap: missing.to_text(),
@@ -1871,6 +1915,7 @@ impl Server {
                     !left_out[&event.room_id].contains(&event.event_id)
                         && !room.is_deleted(room.positions[&event.event_id])
                 }
+                SyncItem::Gap { .. } => false,
                 SyncItem::Invited { room_id, .. } => {
                     self.has_membership(room_id, user, Membership::Invite) && open.remove(room_id)
                 }
@@ -1933,7 +1978,7 @@ impl Server {
             };
             let missed = (at + 1..end).filter(|&position| {
                 let is_visible = room.visible_to(&me.0, position) && room.is_known_to(&me.0, position);
-                is_visible && !room.is_deleted(position)
+                is_visible && !room.is_deleted(position) && !room.cuts.is_late(&me.0, position)
             });
             let missed: Vec<SyncItem> = missed
                 .map(|position| SyncItem::Timeline(room.event_for(room_id, position, me)))
@@ -2695,6 +2740,7 @@ impl FakeMatrix {
                 lost_rooms: BTreeSet::new(),
                 gaps_refused: 0,
                 gaps_fail: None,
+                longest_page: 1000,
                 profiles_are_fixed: false,
                 withheld_identities: BTreeSet::new(),
                 suspended: BTreeSet::new(),
@@ -2876,6 +2922,13 @@ impl FakeMatrix {
         self.lock().gaps_fail = error;
     }
 
+    /// Test control: a page of what was missing has `most` events at most from
+    /// now on, however many are asked for, and more of them are left. Synapse
+    /// ends one where it would have to ask other servers once more.
+    pub fn shorten_pages(&self, most: usize) {
+        self.lock().longest_page = most.clamp(1, 1000);
+    }
+
     /// Test control: the server of `user` has no message of `room` from before
     /// now, like one of which `user` is the first account there: it got the
     /// state when they joined, and gets the messages from the other servers
@@ -2895,8 +2948,8 @@ impl FakeMatrix {
         let server = self.lock();
         let room = server.room(room)?;
         let pages = room.pages.iter().filter(|(asked_by, _)| asked_by == user);
-        let events = |page: &Range<usize>| room.timeline[page.clone()].iter().map(|event| event.event_id.clone());
-        Ok(pages.map(|(_, page)| events(page).collect()).collect())
+        let event = |position: &usize| room.timeline[*position].event_id.clone();
+        Ok(pages.map(|(_, page)| page.iter().map(event).collect()).collect())
     }
 
     /// Test control: `user` is like an account of another server that has
@@ -3506,6 +3559,9 @@ impl FakeMatrixClient {
 #[async_trait]
 impl MatrixGateway for FakeMatrixClient {
     async fn login_with_token(&self, token: &str, device_id: &DeviceId) -> Result<Session> {
+        if self.server.lock().network.slow_to_log_in {
+            return std::future::pending().await;
+        }
         if self.lock().session.is_some() {
             return Err(UsirError::new(
                 ErrorKind::Conflict,
@@ -3976,6 +4032,7 @@ impl MatrixGateway for FakeMatrixClient {
                 refused: server.gaps_refused,
                 first: 0,
                 end: server.room(room)?.timeline.len(),
+                late: Vec::new(),
             }
         } else {
             Gap::from_text(gap).ok_or_else(|| UsirError::invalid_input("not a gap of a timeline"))?
@@ -3988,17 +4045,19 @@ impl MatrixGateway for FakeMatrixClient {
             ));
         }
         // As Synapse, which counts events that it then leaves out because
-        // the account may not see them, and those that were deleted.
-        let first = gap.end.saturating_sub(limit.clamp(1, 1000)).max(gap.first);
+        // the account may not see them, and those that were deleted. What the
+        // server does not have it gets from the others.
+        let limit = limit.clamp(1, server.longest_page);
         let asked = server.room_mut(room)?;
-        asked.pages.push((me.0.clone(), first..gap.end));
-        // Its server gets from the others what it does not have.
-        if let Some(from) = asked.known_from.get_mut(&me.0) {
-            *from = first.min(*from);
-        }
+        let page = asked.latest_of(&gap, &me.0, limit);
+        asked.pages.push((me.0.clone(), page.clone()));
+        let first = page.first().copied();
+        let seen = page.into_iter().filter(|position| asked.visible_to(&me.0, *position));
+        let (deleted, seen): (Vec<usize>, Vec<usize>) = seen.partition(|position| asked.is_deleted(*position));
         let asked = server.room(room)?;
-        let seen: Vec<usize> = (first..gap.end)
-            .filter(|position| asked.visible_to(&me.0, *position) && !asked.is_deleted(*position))
+        let deleted = deleted.into_iter();
+        let deleted = deleted
+            .map(|position| asked.timeline[position].event_id.clone())
             .collect();
         let mut events: Vec<RoomEvent> = seen
             .iter()
@@ -4014,23 +4073,34 @@ impl MatrixGateway for FakeMatrixClient {
         server.note_strangers(&me, &events);
         // As Synapse, which says that there is no more only once nothing
         // comes. Before the creation of the room there is nothing.
-        let is_all = first == gap.end || seen.first() == Some(&0);
-        let left = (!is_all).then(|| Gap { end: first, ..gap }.to_text());
-        Ok(GapPage { events, left })
+        let first = first.filter(|_| seen.first() != Some(&0));
+        let left = first.map(|first| gap.up_to(first).to_text());
+        Ok(GapPage { events, deleted, left })
     }
 
     fn join_gaps(&self, earlier: &TimelineGap, later: &TimelineGap) -> Option<TimelineGap> {
         let later = Gap::from_text(later)?;
         let earlier = match *earlier == TimelineGap::whole_timeline() {
-            true => Gap { first: 0, ..later },
+            true => Gap {
+                refused: later.refused,
+                first: 0,
+                end: 0,
+                late: Vec::new(),
+            },
             false => Gap::from_text(earlier)?,
         };
+        let late = [earlier.late, later.late].concat();
         let both = Gap {
             refused: earlier.refused.min(later.refused),
             first: earlier.first,
             end: later.end,
+            late: Vec::from_iter(BTreeSet::from_iter(late)),
         };
         Some(both.to_text())
+    }
+
+    fn goes_to_the_beginning(&self, gap: &TimelineGap) -> bool {
+        *gap == TimelineGap::whole_timeline() || Gap::from_text(gap).is_some_and(|gap| gap.first == 0)
     }
 
     async fn room_state(&self, room: &RoomId) -> Result<Vec<RoomEvent>> {
@@ -5139,6 +5209,7 @@ impl conformance::MatrixHarness for FakeMatrixHarness {
             refused,
             first: 0,
             end: 1,
+            late: Vec::new(),
         }
         .to_text()
     }

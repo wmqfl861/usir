@@ -3,7 +3,7 @@
 openapi: 3.1.0
 info:
   title: U社 client API - auth and relay
-  version: 0.5.5
+  version: 0.5.6
   license:
     name: AGPL-3.0-only
     identifier: AGPL-3.0-only
@@ -1022,6 +1022,26 @@ components:
               lang:
                 $ref: 'common.yaml#/components/schemas/Lang'
                 description: Optional; the admin pages offer zh and en, other BCP 47 tags may appear.
+        contact:
+          type: object
+          description: >
+            How to reach the operator of this server, in the operator's own words (provided
+            by the governance part, WP10): empty while the operator has said nothing, and
+            missing on servers from before there was this field. For everybody, before login
+            as well, since some of those who need it cannot log in. Nobody checks whose it
+            is, and whoever got into the backend can change it, so an app shows it as what
+            the operator says, as text to copy and not as something to tap. An app checks
+            the form itself, and leaves out what does not fit.
+          properties:
+            email:
+              type: string
+              maxLength: 254
+              description: One email address in ASCII, a dot in its domain.
+            page:
+              type: string
+              maxLength: 500
+              pattern: '^https://'
+              description: One web page, a URL with https and without a user name.
   requestBodies:
     Empty:
       required: false

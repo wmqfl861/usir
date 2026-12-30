@@ -28,7 +28,9 @@ from synapse.app.homeserver import SynapseHomeServer
 from synapse.config.homeserver import HomeServerConfig
 from synapse.crypto.event_signing import add_hashes_and_signatures
 from synapse.events import make_event_from_dict
+from synapse.federation.federation_client import FederationClient
 from synapse.federation.federation_server import FederationServer
+from synapse.handlers.message import EventCreationHandler
 from synapse.handlers.room_member import RoomMemberHandler
 from synapse.http.matrixfederationclient import MatrixFederationHttpClient, _handle_response
 from synapse.server import HomeServer
@@ -41,7 +43,21 @@ from twisted.web.iweb import UNKNOWN_LENGTH
 from tests.restores import AFTER_RESTORE, note_a_restore
 from usir_synapse import UsirModule
 from usir_synapse.common import lost_rooms
-from usir_synapse.common.lost_rooms import AT_ONCE, MOST_JOINS, RETRY_MAX_MS, SHORT_ANSWER
+from usir_synapse.common.lost_rooms import (
+    ACCEPTED_S,
+    ASK_AFTER_MS,
+    ASK_AGAIN_MAX_MS,
+    ASK_AGAIN_MIN_MS,
+    ASK_FOR_MS,
+    AT_ONCE,
+    MOST_JOINS,
+    REFUSED_MS,
+    RETRY_MAX_MS,
+    SHORT_ANSWER,
+    TASK,
+    TELL_AFTER_MS,
+)
+from usir_synapse.common.rooms import RoomClass, RoomKind
 from usir_synapse.common.router import Gate
 from usir_synapse.common.testing import (
     START_MS,
@@ -65,6 +81,15 @@ SINCE_MS = START_MS - 30 * MINUTE_MS
 
 Pdu = dict[str, Any]
 SERIAL = itertools.count()
+
+#: What is read of Synapse's own tables. tests/community/test_synapse_two_servers.py reads the
+#: real ones.
+SYNAPSES_TABLES = [
+    "DROP TABLE IF EXISTS events",  # of ``note_a_restore``
+    "CREATE TABLE events (event_id TEXT, sender TEXT)",
+    "CREATE TABLE current_state_events"
+    " (event_id TEXT, room_id TEXT, type TEXT, state_key TEXT, membership TEXT)",
+]
 
 
 def signed(pdu: Pdu, host: str = HS1, key: Any = None) -> Pdu:
@@ -124,6 +149,10 @@ class Room:
 
 def chat(creator: str = BOB, *others: str) -> Room:
     return Room(creator).joins(creator, *(others or (ANN,)))
+
+
+def members_of(room: Room) -> list[str]:
+    return [key for kind, key in room.state if kind == "m.room.member"]
 
 
 def community(*in_space: str, parent: str = "", service: str = THEIR_SERVICE) -> tuple[Room, Room]:
@@ -196,6 +225,16 @@ class Others:
         latest = [pdu for room in self.rooms for pdu in (room.latest, *room.latest_as_well)]
         return {"pdus": [pdu for pdu in latest if pdu and id_of(pdu) == event_id]}
 
+    async def get_pdu(
+        self, destinations: Any, event_id: str, room_version: Any, timeout: int | None = None
+    ) -> Any:
+        """Of ``FederationClient``: with its signatures, or none."""
+        [server] = destinations
+        self.asked.append((server, "pdu"))
+        pdus = [] if server in self.silent else self.change(self._event(event_id)["pdus"])
+        for pdu in pdus:
+            return SimpleNamespace(pdu=make_event_from_dict(dict(pdu), room_version))
+
 
 class Store:
     def __init__(self) -> None:
@@ -210,16 +249,40 @@ class Store:
         self.timeline: set[str] = set()
         #: How often it was asked for the state of a room.
         self.looked = 0
+        #: The latest events of the rooms.
+        self.latest: dict[str, list[Pdu]] = {}
+        #: The answers left until what somebody else sent shows, and the room as it is then.
+        self.coming: dict[str, tuple[int, Room]] = {}
 
     def has(self, room: Room, members: list[str]) -> None:
         self.here.add(room.room_id)
         self.members[room.room_id] = members
         self.state[room.room_id] = room.state
 
+    def takes(self, room: Room) -> None:
+        """What somebody else sent last."""
+        self.timeline.add(id_of(room.latest))
+        self.members[room.room_id] = members_of(room)
+        self.latest.setdefault(room.room_id, []).append(room.latest)
+
     async def is_host_joined(self, room_id: str, host: str) -> bool:
         if host == HS1:
             return room_id in self.here
+        if room_id in self.coming:
+            answers, room = self.coming.pop(room_id)
+            if answers:
+                self.coming[room_id] = (answers - 1, room)
+            else:
+                self.takes(room)
         return any(user_id.endswith(f":{host}") for user_id in self.members[room_id])
+
+    async def get_latest_event_ids_in_room(self, room_id: str) -> frozenset[str]:
+        return frozenset(map(id_of, self.latest[room_id]))
+
+    async def get_events(self, event_ids: Any) -> dict[str, Any]:
+        events = [pdu for latest in self.latest.values() for pdu in latest]
+        found = {id_of(pdu): make_event_from_dict(dict(pdu), RoomVersions.V12) for pdu in events}
+        return {event_id: found[event_id] for event_id in event_ids}
 
     async def get_local_users_in_room(self, room_id: str) -> list[str]:
         return [user_id for user_id in self.members[room_id] if user_id.endswith(f":{HS1}")]
@@ -263,6 +326,11 @@ class Server:
         #: What a join is refused with.
         self.refused: dict[str, SynapseError] = {}
         self.handled: list[Any] = []
+        #: How many answers it takes until what came shows, in a room that this server has.
+        #: None if it is refused, because nobody has what came before it any more.
+        self.slow: int | None = 0
+        #: The rooms in which something was written that follows all of the latest.
+        self.told: list[str] = []
 
     def get_clock(self) -> Clock:
         return self.clock
@@ -273,15 +341,28 @@ class Server:
     def get_federation_transport_client(self) -> Any:
         return SimpleNamespace(client=self.others)
 
+    def get_federation_client(self) -> Any:
+        return self.others
+
     def get_federation_server(self) -> Any:
         return self
 
     def get_room_member_handler(self) -> Any:
         return self
 
+    def get_event_creation_handler(self) -> Any:
+        return self
+
     async def _handle_pdus_in_txn(self, origin: str, transaction: Any, request_time: int) -> Any:
+        """Synapse answers, and goes on by itself, also to get what came before."""
         self.handled.append((origin, transaction, request_time))
+        for room in self.others.rooms if self.slow is not None else ():
+            if room.latest in transaction.pdus and room.room_id in self.store.latest:
+                self.store.coming[room.room_id] = (self.slow, room)
         return {"$event": {"error": "of Synapse's own"}}
+
+    async def _send_dummy_event_after_room_join(self, room_id: str) -> None:
+        self.told.append(room_id)
 
     async def update_membership(self, **options: Any) -> tuple[str, int]:
         user_id = options["requester"].user.to_string()
@@ -293,7 +374,7 @@ class Server:
             raise self.refused[user_id]
         for room in self.others.rooms:
             if room.room_id == options["room_id"]:
-                self.store.has(room, [key for kind, key in room.state if kind == "m.room.member"])
+                self.store.has(room, members_of(room))
         return "$join", 1
 
 
@@ -310,6 +391,8 @@ class World:
             self.api.users[user_id] = FakeUser(creation_ts=BACKUP_MS // 1000)
         for backup_ms, restored_ms in restores:  # of a backup that does not have the table
             note_a_restore(self.api.db, backup_ms, restored_ms)
+        for table in SYNAPSES_TABLES:
+            self.api.db.query(table)
         config = UsirModule.parse_config({"subpackages": []})
         self.module = UsirModule(config, self.api, http=FakeAdminApi(self.api))  # type: ignore[arg-type]
         self.policy = Policy()
@@ -324,6 +407,29 @@ class World:
         """ZOE was in these rooms already when the backup was made, with these others."""
         for room in rooms:
             self.server.store.has(room, [*others, ZOE])
+        return self.with_rooms(*rooms)
+
+    def had_invited(self, *rooms: Room, kind: RoomKind = RoomKind.DM) -> World:
+        """In these rooms, as this server has them, all but their creator are invited."""
+        store, query = self.server.store, self.api.db.query
+        for room in rooms:
+            creator, *others = members_of(room)
+            store.has(room, [creator])
+            store.latest[room.room_id] = [room.says(creator, "在这里写的")]
+            for user_id in (creator, *others):
+                event_id, invited = f"${next(SERIAL)}", user_id != creator
+                state = (event_id, room.room_id, user_id, "invite" if invited else "join")
+                query(
+                    "INSERT INTO current_state_events VALUES (?, ?, 'm.room.member', ?, ?)", state
+                )
+                query("INSERT INTO events VALUES (?, ?)", (event_id, creator))
+            room.latest = room.state["m.room.member", others[0]]
+        kinds = {room.room_id: RoomClass(kind) for room in rooms}
+
+        async def classify(room_id: str) -> RoomClass | None:
+            return kinds.get(room_id)
+
+        self.module.ctx.rooms.register(f"test {next(SERIAL)}", classify)
         return self.with_rooms(*rooms)
 
     def sends(self, *pdus: Pdu, server: str = HS2) -> Any:
@@ -568,6 +674,78 @@ def test_an_event_that_came_for_a_space_does_not_mean_that_nothing_is_missing(
     assert world.others.asked == [(HS2, "make_join"), (HS2, "event")]
 
 
+@pytest.fixture
+def first(world: World, monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str]]:
+    """The events that Synapse refused at first, because nobody has what came before them any
+    more, and took then, each with the server that gave it."""
+    world.server.slow = None
+    taken: list[tuple[str, str]] = []
+
+    async def take_first(hs: Any, server: str, event: Any) -> bool:
+        assert hs is world.server
+        taken.append((server, event.event_id))
+        for room in world.others.rooms:
+            if id_of(room.latest) == event.event_id:
+                world.server.store.takes(room)
+        return True
+
+    monkeypatch.setattr(lost_rooms, "take_first", take_first)
+    return taken
+
+
+def test_what_follows_something_that_nobody_has_any_more(
+    world: World, first: list[tuple[str, str]]
+) -> None:
+    space, channel = community()
+    space.latest_as_well = [space.says(BOB, "几乎同时")]
+    space.says(BOB)
+    world.in_there_before(space, channel).hears(channel.says(BOB))
+    world.api.advance(REFUSED_MS - 1)
+    assert first == []
+    world.api.advance(1)
+    latest = [(HS2, id_of(pdu)) for pdu in (space.latest, *space.latest_as_well)]
+    assert first == latest
+    world.server.store.timeline |= {event_id for _, event_id in latest}
+    world.api.advance(MINUTE_MS)
+    world.hears(channel.says(BOB))
+    world.api.advance(REFUSED_MS)
+    assert first == latest
+
+
+def test_what_synapse_took_it_is_not_given_again(
+    world: World, first: list[tuple[str, str]]
+) -> None:
+    space, channel = community()
+    world.in_there_before(space, channel).hears(channel.says(BOB))
+    world.server.store.timeline.add(id_of(space.latest))
+    world.api.advance(REFUSED_MS)
+    assert first == [] and (HS2, "pdu") not in world.others.asked
+
+
+def test_each_server_has_what_it_named_taken(world: World, first: list[tuple[str, str]]) -> None:
+    space, channel = community(CAT)
+    channel.joins(CAT)
+    world.in_there_before(space, channel, others=(BOB, CAT)).hears(channel.says(BOB))
+    of_bob = space.latest
+    of_cat = space.says(CAT)
+    world.hears(channel.says(CAT), server=HS3)
+    space.latest_as_well = [of_bob]
+    world.api.advance(REFUSED_MS)
+    assert first == [(HS2, id_of(of_bob)), (HS3, id_of(of_cat))]
+
+
+@pytest.mark.parametrize("answer", ["nothing", "of another room"])
+def test_only_an_event_of_that_room_is_taken(
+    world: World, first: list[tuple[str, str]], answer: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    space, channel = community()
+    world.in_there_before(space, channel).hears(channel.says(BOB))
+    world.others.change = lambda pdus: [] if answer == "nothing" else [channel.latest]
+    world.api.advance(REFUSED_MS)
+    assert first == [] and world.others.asked[-1] == (HS2, "pdu")
+    assert "Error" not in caplog.text
+
+
 def test_a_new_channel_of_a_space_that_is_here(world: World) -> None:
     space, channel = community(ZOE)
     world.in_there_before(space).with_rooms(channel).hears(channel.says(BOB))
@@ -804,6 +982,185 @@ def test_a_name_that_somebody_made_up_is_not_looked_up(world: World) -> None:
     room.state["m.room.member", ANN]["room_id"] = room.room_id
     world.with_rooms(room).hears(room.says(CAT), server=HS3)
     assert world.others.asked == [(HS3, "state")] and world.policy.asked == [HS3]
+
+
+# -- who accepted a chat since the backup ------------------------------------------
+
+
+def test_whoever_accepted_a_chat_since_the_backup_gets_what_is_written_here(world: World) -> None:
+    """This server still has them as invited, and would not send them anything."""
+    room = chat(ANN, BOB)
+    world.had_invited(room)
+    world.api.advance(ASK_AFTER_MS - 1)
+    assert world.others.asked == []
+    world.api.advance(1)
+    assert world.others.asked == [(HS2, "make_join"), (HS2, "event")]
+    assert world.others.named == [ANN]
+    # What they sent last, Synapse is given as if it had just come from there.
+    [(origin, transaction, request_time)] = world.server.handled
+    assert (origin, transaction.pdus) == (HS2, [room.latest])
+    assert request_time == world.api.clock.now_ms
+    # Synapse sends them everything from now on. What was being written just then is stored soon.
+    world.api.advance(TELL_AFTER_MS - 1)
+    assert world.server.told == []
+    world.api.advance(1)
+    assert world.server.told == [room.room_id]
+    world.api.advance(ASK_FOR_MS)
+    assert len(world.others.asked) == 2 and len(world.server.told) == 1
+
+
+@pytest.mark.parametrize("latest", [[ANN], [BOB], [BOB, CAT], [ANN, BOB], [ANN, ANN]])
+def test_only_what_they_would_not_ask_for_themselves_is_told(
+    world: World, latest: list[str]
+) -> None:
+    """What follows all of the rest they were sent, or have sent it."""
+    room = chat(ANN, BOB, CAT)
+    world.had_invited(room)
+    world.api.advance(ASK_AFTER_MS)
+    wrote = [room.says(user_id, f"第 {number} 句") for number, user_id in enumerate(latest)]
+    world.server.store.latest[room.room_id] = wrote
+    world.api.advance(TELL_AFTER_MS)
+    assert len(world.server.told) == (len(latest) > 1 and ANN in latest)
+
+
+@pytest.mark.parametrize("code", [404, 403])
+def test_whoever_did_not_accept_is_not_asked_again(world: World, code: int) -> None:
+    """Nobody of that server is in there, or they do not want to have to do with ANN."""
+    world.others.removed[ANN] = code
+    world.had_invited(chat(ANN, BOB))
+    world.api.advance(ASK_AFTER_MS)
+    assert world.others.asked == [(HS2, "make_join")]
+    for _ in range(10):
+        world.api.advance(ASK_AGAIN_MAX_MS)
+    assert len(world.others.asked) == 1 and world.server.told == world.server.handled == []
+
+
+def test_a_server_that_does_not_answer_is_asked_for_a_week(world: World) -> None:
+    """About one chat at a time, and not again about what is known."""
+    late, other = [chat(ANN, BOB) for _ in range(2)], chat(ANN, CAT)
+    world.others.silent.add(HS2)
+    world.had_invited(*late, other)
+    world.api.advance(ASK_AFTER_MS)
+    assert sorted(world.others.asked) == [(HS2, "make_join"), (HS3, "event"), (HS3, "make_join")]
+    waits = [ASK_AGAIN_MIN_MS * 2**n for n in range(7)]
+    assert waits[-1] < ASK_AGAIN_MAX_MS < 2 * waits[-1]
+    for wait_ms in (*waits, ASK_AGAIN_MAX_MS, ASK_AGAIN_MAX_MS):
+        world.others.asked.clear()
+        world.api.advance(wait_ms - 1)
+        assert world.others.asked == []
+        world.api.advance(1)
+        assert world.others.asked == [(HS2, "make_join")]
+    world.others.silent.clear()
+    world.api.advance(ASK_AGAIN_MAX_MS)
+    world.api.advance(TELL_AFTER_MS)
+    assert len(world.server.told) == 3
+    assert {room.room_id for room in late} <= {*world.others.asked_about}
+
+
+def test_a_server_that_has_trouble_is_asked_again(world: World) -> None:
+    world.others.removed[ANN] = 500
+    world.had_invited(chat(ANN, BOB))
+    world.api.advance(ASK_AFTER_MS + TELL_AFTER_MS)
+    assert world.server.told == []
+    world.others.removed.clear()
+    world.api.advance(ASK_AGAIN_MIN_MS)
+    world.api.advance(TELL_AFTER_MS)
+    assert len(world.server.told) == 1
+
+
+def test_after_a_week_nobody_is_asked_any_more() -> None:
+    for ago_ms, asked in ((ASK_FOR_MS - ASK_AFTER_MS, True), (ASK_FOR_MS, False)):
+        world = World((0, 1), (0, START_MS - ago_ms)).had_invited(chat(ANN, BOB))
+        world.others.silent.add(HS2)
+        world.api.advance(ASK_AFTER_MS)
+        assert len(world.others.asked) == asked
+        world.api.advance(ASK_AGAIN_MIN_MS)
+        assert len(world.others.asked) == asked
+
+
+def test_a_server_that_was_never_restored_does_not_ask_who_accepted() -> None:
+    world = World().had_invited(chat(ANN, BOB))
+    assert not any("ask_the_invited" in str(call.desc) for call in world.api.delayed_calls)
+    world.api.advance(ASK_AFTER_MS)
+    assert world.others.asked == []
+
+
+@pytest.mark.parametrize("answers", [0, 1, ACCEPTED_S - 1, ACCEPTED_S])
+def test_it_takes_synapse_a_while_until_it_shows(world: World, answers: int) -> None:
+    """If it takes too long, another one is asked for the time being, and this one again."""
+    world.server.slow = answers
+    world.had_invited(chat(ANN, BOB), chat(ANN, BOB))
+    world.api.advance(ASK_AFTER_MS)
+    in_time = answers < ACCEPTED_S
+    world.api.advance(TELL_AFTER_MS)
+    assert len(world.server.told) == 2 * in_time
+    world.server.slow = 0
+    world.api.advance(ASK_AGAIN_MIN_MS)
+    world.api.advance(TELL_AFTER_MS)
+    assert len(world.server.told) == 2
+
+
+def test_an_acceptance_that_follows_what_nobody_has_any_more(
+    world: World, first: list[tuple[str, str]]
+) -> None:
+    """ANN had written something since the backup, and BOB accepted after that."""
+    room = chat(ANN, BOB)
+    world.had_invited(room)
+    world.api.advance(ASK_AFTER_MS)
+    assert first == [] and world.server.handled[0][1].pdus == [room.latest]
+    world.api.advance(0)  # so long was waited for it that he is only asked again after this
+    assert first == [(HS2, id_of(room.latest))]
+    world.api.advance(ASK_AGAIN_MIN_MS)
+    world.api.advance(TELL_AFTER_MS)
+    assert world.server.told == [room.room_id]
+    assert [what for _, what in world.others.asked] == ["make_join", "event", "pdu", "make_join"]
+
+
+def test_only_chats_that_people_of_this_server_began_are_asked_about(world: World) -> None:
+    """Of a community, ``community.recovery`` asks all who are in it. Whoever was invited by
+    others is told of it by them."""
+    world.had_invited(chat(ANN, BOB), kind=RoomKind.NONE)
+    world.had_invited(chat(ANN, ZOE), chat(CAT, BOB), chat(BOB, ANN))
+    world.api.advance(ASK_AFTER_MS)
+    assert world.others.asked == []
+
+
+def test_a_blocked_server_is_not_asked_who_accepted(world: World) -> None:
+    world.policy.blocked_servers.add(HS2)
+    world.had_invited(chat(ANN, BOB), chat(ANN, CAT))
+    world.api.advance(ASK_AFTER_MS)
+    assert {server for server, _ in world.others.asked} == {HS3}
+    world.policy.blocked_servers.clear()
+    world.api.advance(ASK_AGAIN_MIN_MS)
+    world.api.advance(TELL_AFTER_MS)
+    assert len(world.server.told) == 2
+
+
+def test_so_many_servers_are_asked_at_a_time(world: World) -> None:
+    servers = [f"s{n}.usir.test" for n in range(AT_ONCE + 1)]
+    KEYS.update({server: generate_signing_key("a_test") for server in servers})
+    world.had_invited(*(chat(ANN, f"@bob:{server}") for server in servers))
+    world.others.wait = waiting = defer.Deferred()
+    world.module.ctx.tasks.cancel(TASK)
+    asking = started(world.module._lost_rooms._ask_the_invited())
+    assert len(world.others.asked) == AT_ONCE and not asking.called
+    waiting.callback(None)
+    assert asking.called
+    world.api.advance(TELL_AFTER_MS)
+    assert len(world.server.told) == AT_ONCE + 1
+
+
+def test_that_nobody_can_be_told_what_was_written_is_no_harm(
+    world: World, caplog: pytest.LogCaptureFixture
+) -> None:
+    """They ask for it once something else comes."""
+    world.server._send_dummy_event_after_room_join = None  # type: ignore
+    world.had_invited(chat(ANN, BOB))
+    world.api.advance(ASK_AFTER_MS)
+    world.api.advance(TELL_AFTER_MS)
+    assert "could not send what was written meanwhile: TypeError" in caplog.text
+    world.api.advance(ASK_AGAIN_MAX_MS)
+    assert len(world.others.asked) == 2
 
 
 # -- if it does not work ---------------------------------------------------------
@@ -1062,10 +1419,13 @@ def parameters(function: Any) -> list[str]:
     [
         (Server._handle_pdus_in_txn, FederationServer),
         (Others.get_json, MatrixFederationHttpClient),
+        (Others.get_pdu, FederationClient),
         (Store.is_host_joined, DataStore),
         (Store.get_local_users_in_room, DataStore),
         (Store.have_events_in_timeline, DataStore),
         (Store.get_local_current_membership_for_user_in_room, DataStore),
+        (Store.get_latest_event_ids_in_room, DataStore),
+        (Server._send_dummy_event_after_room_join, EventCreationHandler),
     ],
 )
 def test_synapse_still_has_what_it_uses(ours: Any, owner: Any) -> None:

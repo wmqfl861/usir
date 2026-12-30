@@ -156,7 +156,7 @@ usir-admin logout-operators
 
 It ends every sign-in to the console at once and voids every sign-in link issued before, while users stay signed in. Then issue a new link, sign in, and look on the page Governance log for changes that none of you made.
 
-In the console you can handle reports, suspend and deactivate accounts, close communities, quarantine files, block other servers, publish announcements, issue invite codes, set retention, storage limits and the other settings, and read on the page Governance log who did what and when. The console is in English or in Chinese, whichever your browser asks for; a button at the top of the page changes it.
+In the console you can handle reports, suspend and deactivate accounts, close communities, quarantine files, block other servers, publish announcements, leave a contact, issue invite codes, set retention, storage limits and the other settings, and read on the page Governance log who did what and when. The console is in English or in Chinese, whichever your browser asks for; a button at the top of the page changes it.
 
 The console can be opened from anywhere, and the sign-in link is what guards it. If everybody who runs the server has a fixed public address, you can add one more layer and let only those addresses open it:
 
@@ -183,6 +183,14 @@ usir-admin config set auth.invite_code_required=false
 
 The last line opens sign-up without invite codes, at once. `usir-admin --help` lists every command, in Chinese.
 
+### How users reach you {#contact}
+
+The app sends people to the operator of this server when their account is suspended, their community is being closed, a message of theirs was deleted, or they forgot their login passphrase. Leave an email address or a web page on the console's page Contact, or both, and the app shows it in those places. It is also on the page about this server that people see before they sign in, and in “Me” under “About the server”. If you leave nothing, all the app can say is that you did not.
+
+Anybody can read it without signing in, because those who look for you may be the ones who cannot get in. So set up an address for this, and do not use your own. The app says that the operator left it and that it has not been checked; it can be copied there, but not opened. The operators of other servers can look it up, too: it is where Matrix has a place for it, `/.well-known/matrix/support`.
+
+The page Overview always shows what is left there now. If none of you wrote that, somebody else got into the console: end every sign-in first, see [The web console](#console), and then put it right. What somebody writes to you does not prove who they are, least of all when they ask you to [remove a login passphrase](#passphrase).
+
 ### Someone forgot their login passphrase {#passphrase}
 
 People who registered with an email address or a phone number can set a login passphrase in the app. From then on, signing in on a new phone or deleting the account with a code also needs the passphrase, so nobody gets in with the number or the address alone.
@@ -201,6 +209,12 @@ Afterwards whoever receives the codes can sign in to the account, so first make 
 - If you cannot make sure, do not remove it.
 
 Afterwards the owner should sign in at once and set a new passphrase.
+
+### Someone asks for their data {#own-data}
+
+They can save it in the app, so there is nothing for you to do: under “Me”, “Private chats and privacy”, then “What the server has about you”. The help page says [what is in the file](/en/help#your-data). That also works while the account is suspended, but no longer once it is deactivated.
+
+The console has no button for this, because the file says who someone chats with and which communities they are in, and the console does not show you that. If someone writes to you and asks for their data, point them to the app as well. Being able to sign in proves that the account is theirs; from an email it is hard to tell who wrote it.
 
 ### Handling reports and suspending accounts {#reports}
 
@@ -236,13 +250,13 @@ Only its own server can suspend an account on another server. Unless the reporte
 
 When you are done, write the outcome on the report. It stays on your server, and no other server is told. If one of your users made the report, “Reports to operators” under “Me” in the app shows them whether it was dealt with and whether action was taken. It shows neither what was done nor your note, and if you choose “The report is false or an abuse of reports”, they see the same as with “Nothing wrong was found”. The content and the files of a resolved report, who made it and what they wrote are kept for another 90 days and then deleted, so save elsewhere before then what you need as evidence. With a report about a private chat, which chat it was goes too, because that would tell who reported; so do not name the reporter in your note either. A report that is still open is kept. The number of days is the setting `governance.report_retention_days`; a lower number also takes effect only after 7 days.
 
-People who are not satisfied with the outcome, or have another question, are told by the app to ask you, with the number of the report. It starts with `r_`. Enter it at the top of the page Reports, and you have that report, even if you resolved it long ago. When somebody does not give the number, look through the list, by the time and by what the report is about.
+People who are not satisfied with the outcome, or have another question, are told by the app to ask you, with the number of the report, and how to reach you. The number starts with `r_`. Enter it at the top of the page Reports, and you have that report, even if you resolved it long ago. When somebody does not give the number, look through the list, by the time and by what the report is about.
 
-People whose account is suspended see in the app since when, the reason that you chose, what you wrote to them, and until when they can appeal. If you gave no reason, the app says that, too. It asks them to appeal to whoever runs this server, but it cannot say how to reach you. So give an email address for appeals in what you write to them, and tell all your users early, for example with an announcement on the console's page Announcements. The appeal period starts with the suspension and is 30 days by default and 7 at least, the setting `governance.appeal_period_days`; a change is only for later suspensions. While they are suspended, owners can neither hand over nor dissolve their communities, so if they want to delete their account, they will ask you to close those first. If a suspension was a mistake, restore the account on the page Accounts.
+People whose account is suspended see in the app since when, the reason that you chose, what you wrote to them, and until when they can appeal. If you gave no reason, the app says that, too. It asks them to appeal to whoever runs this server, and shows the contact that you left in the console, see [How users reach you](#contact). If you left none, say in what you write to them how to reach you. The appeal period starts with the suspension and is 30 days by default and 7 at least, the setting `governance.appeal_period_days`; a change is only for later suspensions. While they are suspended, owners can neither hand over nor dissolve their communities, so if they want to delete their account, they will ask you to close those first. If a suspension was a mistake, restore the account on the page Accounts.
 
-The owner of a community that is being closed taps the notice above its channels and sees since when, the reason that you chose, and what you wrote. The app asks them, too, to appeal to you, until the moment when it is dissolved, and not to dissolve it themselves before then. So leave the email address for appeals in what you write to owners as well, and answer them while there is still time.
+The owner of a community that is being closed taps the notice above its channels and sees since when, the reason that you chose, and what you wrote. The app asks them, too, to appeal to you, and shows your contact. They can do so until the moment when it is dissolved, and are asked not to dissolve it themselves before then. Answer them while there is still time.
 
-People whose message you deleted tap it in the app and see when you did, the reason that you chose, and what you wrote. The same goes for a group file that they uploaded. When their account is on another server, they see none of this, and the app only asks them to turn to you. It also says that what is deleted cannot be brought back, but can be sent again if the appeal succeeds. Leave the email address for appeals in what you write to them, too.
+People whose message you deleted tap it in the app and see when you did, the reason that you chose, and what you wrote. The same goes for a group file that they uploaded. The app shows your contact here, too, and says that what is deleted cannot be brought back, but can be sent again if the appeal succeeds. When their account is on another server, they see none of this: the app only asks them to turn to you, and cannot say how.
 
 Look first at the reports that give “Harm to minors” as the reason. When there are any, the page Overview says how many, and “Open” there lists only them. On the page Reports you can choose the reason yourself. Once you have confirmed one, quarantine the file on the page Files before you turn to the account and the community. Do not download such pictures and do not show them to anybody: in many places that alone is against the law. Many countries require operators to report them to the police or to a designated body, so find out what applies to you before you decide whether to keep the file as evidence or to delete it.
 
@@ -319,7 +333,7 @@ While the app is not open, your server asks the push gateway to wake the phone f
 
 If it says that your server cannot reach the push gateway, or that something else answers there, usually the network that the server is in does not reach the gateway, or the firewall does not let outgoing TCP 443 through. It may also be a fault there. To tell which, open that domain in the browser of your own computer: if that cannot connect either, the fault is there, while a page that says `M_UNRECOGNIZED` or 404 counts as connected. If it says anything else, there is nothing to change on your server, and the project team has to put it right.
 
-Until then, you can tell everybody with an announcement in the console: they have to open the app to see new messages. On Android, they can also open “Notifications” under “Me” and choose “The app stays connected”, which does without the push gateway.
+Until then, you can tell everybody on the console's page Announcements that they have to open the app to see new messages. On Android, they can also open “Notifications” under “Me” and choose “The app stays connected”, which does without the push gateway.
 
 ### When other servers, the relay or the directory are out of reach {#connections}
 

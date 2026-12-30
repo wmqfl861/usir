@@ -161,11 +161,23 @@ class _Words extends StatelessWidget {
 
   final List<String> words;
 
+  /// How wide a column of them is.
+  double _widthOfColumn(BuildContext context) {
+    final painter = TextPainter(
+      text: TextSpan(text: words.join('\n'), style: _Word.styleOf(context)),
+      textDirection: Directionality.of(context),
+      textScaler: MediaQuery.textScalerOf(context),
+    )..layout();
+    final widest = painter.width;
+    painter.dispose();
+    return Gaps.l + _Word.widthOfPlace(context) + Gaps.m + widest + Gaps.l;
+  }
+
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, constraints) {
-      final needed = MediaQuery.textScalerOf(context).scale(280);
-      final columns = constraints.maxWidth < needed ? 1 : 2;
+      final fits = 2 * _widthOfColumn(context) <= constraints.maxWidth;
+      final columns = fits ? 2 : 1;
       final rows = (words.length / columns).ceil();
       return Section(
         children: [
@@ -208,6 +220,12 @@ class _Word extends StatelessWidget {
   final int place;
   final String word;
 
+  static double widthOfPlace(BuildContext context) =>
+      MediaQuery.textScalerOf(context).scale(20);
+
+  static TextStyle styleOf(BuildContext context) =>
+      Theme.of(context).textTheme.titleMedium!;
+
   @override
   Widget build(BuildContext context) {
     final texts = Theme.of(context).textTheme;
@@ -223,9 +241,7 @@ class _Word extends StatelessWidget {
           spacing: Gaps.m,
           children: [
             ConstrainedBox(
-              constraints: BoxConstraints(
-                minWidth: MediaQuery.textScalerOf(context).scale(20),
-              ),
+              constraints: BoxConstraints(minWidth: widthOfPlace(context)),
               child: Text(
                 '$place',
                 textAlign: TextAlign.end,
@@ -238,7 +254,7 @@ class _Word extends StatelessWidget {
               child: WholeText(
                 word,
                 key: Key('keys.place.$place'),
-                style: texts.titleMedium,
+                style: styleOf(context),
               ),
             ),
           ],

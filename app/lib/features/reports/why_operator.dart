@@ -25,6 +25,7 @@ class WhyOperator extends StatefulWidget {
     required this.ask,
     required this.at,
     this.unknown,
+    required this.below,
   });
 
   /// Asks the server; it gives `null` when the server has nothing to say, like
@@ -37,6 +38,10 @@ class WhyOperator extends StatefulWidget {
   /// What stands for the reason while the server has nothing to say; `null`
   /// for the same as when the operator gave none.
   final String? unknown;
+
+  /// What stands below: what the user can do about it. It is there from the
+  /// beginning, with `null` until the server has said something.
+  final List<Widget> Function(ToldByOperator? told) below;
 
   @override
   State<WhyOperator> createState() => _WhyOperatorState();
@@ -81,28 +86,36 @@ class _WhyOperatorState extends State<WhyOperator>
     super.build(context);
     return ListenableBuilder(
       listenable: _ask,
-      builder: (context, _) => switch (_ask.error) {
-        final error? => ErrorNotice(
-          error: error,
-          actions: [
-            UsirButton(
-              key: const Key('why.retry'),
-              label: CommonLocalizations.of(context).commonRetry,
-              rank: ButtonRank.plain,
-              expand: false,
-              onPressed: _load,
+      builder: (context, _) => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        // As between the parts of the page.
+        spacing: Gaps.xl,
+        children: [
+          switch (_ask.error) {
+            final error? => ErrorNotice(
+              error: error,
+              actions: [
+                UsirButton(
+                  key: const Key('why.retry'),
+                  label: CommonLocalizations.of(context).commonRetry,
+                  rank: ButtonRank.plain,
+                  expand: false,
+                  onPressed: _load,
+                ),
+              ],
             ),
-          ],
-        ),
-        null when _isAnswered => OperatorTold(
-          _told,
-          at: widget.at,
-          unknown: widget.unknown,
-        ),
-        null => ProgressLine(
-          label: ReportsLocalizations.of(context).reportsWhyAsking,
-        ),
-      },
+            null when _isAnswered => OperatorTold(
+              _told,
+              at: widget.at,
+              unknown: widget.unknown,
+            ),
+            null => ProgressLine(
+              label: ReportsLocalizations.of(context).reportsWhyAsking,
+            ),
+          },
+          ...widget.below(_told),
+        ],
+      ),
     );
   }
 }

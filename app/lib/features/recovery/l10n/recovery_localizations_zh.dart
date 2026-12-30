@@ -103,6 +103,12 @@ class RecoveryLocalizationsZh extends RecoveryLocalizations {
   String get recoveryResetMessages => '服务器上的旧消息打不开了';
 
   @override
+  String get recoveryResetMessagesMay => '服务器上的旧消息可能打不开';
+
+  @override
+  String get recoveryResetMessagesStay => '以前的消息照常能看';
+
+  @override
   String get recoveryResetMessagesText => '已经在这台手机上的照常能看。';
 
   @override
@@ -130,7 +136,7 @@ class RecoveryLocalizationsZh extends RecoveryLocalizations {
   String get recoveryResetSure => '真的要重新设置吗？';
 
   @override
-  String get recoveryResetSureText => '服务器上的旧消息以后都打不开了，不能撤回。';
+  String get recoveryResetSureText => '联系人要重新确认是你，不能撤回。';
 
   @override
   String get recoveryResetVerify => '验证通过，加密密钥就马上换成新的，不能撤回。';
@@ -139,7 +145,7 @@ class RecoveryLocalizationsZh extends RecoveryLocalizations {
   String get recoveryResetDone => '加密重新设置好了';
 
   @override
-  String get recoveryResetDoneText => '新的恢复密钥或者恢复密码收好：从现在起的消息靠它找回。原来的可以扔了。';
+  String get recoveryResetDoneText => '新的恢复密钥或者恢复密码收好，以后靠它找回消息。原来的可以扔了。';
 
   @override
   String get recoveryResetDoneKeyText => '12 个词和密钥文件还是原来的，照常用。';

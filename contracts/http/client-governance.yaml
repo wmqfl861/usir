@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# C3: report and directory endpoints of /_usir/client/v1, and what an account learns
-# about its reports, its suspension, the closing of its community and the deletion of its
-# messages by an operator. Owner: WP10.
+# C3: report and directory endpoints of /_usir/client/v1, what an account learns about its
+# reports, its suspension, the closing of its community and the deletion of its messages by
+# an operator, and a copy of what the server keeps about it. Owner: WP10.
 openapi: 3.1.0
 info:
-  title: U社 client API - reports, directory, suspension, closing and deletion
-  version: 0.12.0
+  title: U社 client API - reports, directory, suspension, closing, deletion and own data
+  version: 0.13.1
   license:
     name: AGPL-3.0-only
     identifier: AGPL-3.0-only
@@ -394,6 +394,48 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/AccountStanding'}
         '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
+  /_usir/client/v1/account/data:
+    get:
+      operationId: getOwnData
+      summary: A copy of what this server keeps about the account, for whoever it belongs to
+      description: >
+        For the file that the app writes when somebody wants to have what the operator of
+        their server has about them. No operator sees that somebody asked, and none has to
+        do anything. A suspended account may ask too.
+
+        The first page has everything but the files and the messages, the next ones have
+        those. A page holds some of the sections of OwnData, each of them whole. Only a list
+        that is too long for one page goes on on the following ones, and is alone on each of
+        its pages. So the app puts the pages together without knowing the sections, and can
+        write each page into the file as it comes. It writes sections that it does not know
+        as well. A page can be empty, or have an empty part of a list, and still have a
+        next_cursor, where the server had to look through what many others wrote.
+
+        Not in it: what the server cannot read, which are the messages of private chats and
+        whatever else the app encrypted, only that some of it is there; access tokens, and
+        the address by which a phone is woken; who reported the account, and what the
+        operators noted about it. What an operator wrote to its owner is in it.
+
+        At most 5 copies at once and one more every half hour, then 429 M_LIMIT_EXCEEDED on
+        the first page. A server that does not have this operation answers 404
+        M_UNRECOGNIZED; the app then says that the operator can be asked.
+      parameters:
+        - $ref: 'common.yaml#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: One page.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [v, data]
+                properties:
+                  v: {$ref: 'common.yaml#/components/schemas/V'}
+                  data: {$ref: '#/components/schemas/OwnData'}
+                  next_cursor: {$ref: 'common.yaml#/components/schemas/Cursor'}
+        '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
+        '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
+        '429': {$ref: 'common.yaml#/components/responses/TooManyRequests'}
 components:
   securitySchemes:
     matrixAccessToken: {$ref: 'common.yaml#/components/securitySchemes/matrixAccessToken'}
@@ -424,6 +466,241 @@ components:
         message:
           description: What the operator wrote to the owner. Absent when they wrote nothing.
           $ref: '#/components/schemas/OperatorMessage'
+    OwnData:
+      type: object
+      description: >
+        What a server keeps about an account: some of these sections on each page. New ones
+        may be added.
+      minProperties: 1
+      properties:
+        user_id: {$ref: 'common.yaml#/components/schemas/UserId'}
+        as_of_ts:
+          description: When the first page was written.
+          $ref: 'common.yaml#/components/schemas/TsMs'
+        created_ts:
+          description: When the account was made.
+          $ref: 'common.yaml#/components/schemas/TsMs'
+        profile:
+          description: What others see. Empty when there is neither a name nor a picture.
+          type: object
+          properties:
+            name: {type: string}
+            avatar_url: {type: string}
+        logins:
+          description: >
+            With what the account can be logged in to. Of an address or a number the server
+            has only a hash, so it cannot say which one it is.
+          type: array
+          items:
+            type: object
+            required: [kind, since_ts]
+            properties:
+              kind:
+                description: email, phone, google or apple. New values may be added.
+                type: string
+                pattern: '^[a-z][a-z0-9_]{0,31}$'
+              since_ts: {$ref: 'common.yaml#/components/schemas/TsMs'}
+        identity_keys:
+          description: >
+            The public keys of an account that has a key in place of an address, from the
+            first to the current one. Empty for the others.
+          type: array
+          items:
+            type: object
+            required: [public_key, since_ts]
+            properties:
+              public_key: {type: string}
+              since_ts: {$ref: 'common.yaml#/components/schemas/TsMs'}
+        login_passphrase:
+          description: >
+            Absent when the account has none. The passphrase itself is kept nowhere, only
+            something to check it with.
+          type: object
+          required: [since_ts, wrong_attempts]
+          properties:
+            since_ts: {$ref: 'common.yaml#/components/schemas/TsMs'}
+            wrong_attempts:
+              description: How often in a row a wrong one was given.
+              type: integer
+              minimum: 0
+            last_wrong_ts: {$ref: 'common.yaml#/components/schemas/TsMs'}
+        suspension:
+          description: Absent while the account is in good standing.
+          $ref: '#/components/schemas/Suspension'
+        devices:
+          type: array
+          items:
+            type: object
+            required: [device_id]
+            properties:
+              device_id: {type: string}
+              name: {type: string}
+              last_seen_ts: {$ref: 'common.yaml#/components/schemas/TsMs'}
+              app:
+                description: What the app called itself when it last asked for something.
+                type: string
+        reminders:
+          description: >
+            The phones that are woken when there is something new, without the address by
+            which they are.
+          type: array
+          items:
+            type: object
+            required: [app_id]
+            properties:
+              app_id: {type: string}
+              device: {type: string}
+              lang: {type: string}
+              gateway:
+                description: The push gateway that wakes the phone.
+                type: string
+              since_ts: {$ref: 'common.yaml#/components/schemas/TsMs'}
+        reminder_rules:
+          description: >
+            What the account changed about which messages remind it of themselves, as the
+            Matrix specification has push rules.
+          type: array
+          items:
+            type: object
+            required: [rule_id]
+            properties:
+              rule_id: {type: string}
+              conditions: {type: array}
+              actions: {type: array}
+              enabled: {type: boolean}
+        settings:
+          description: >
+            What the app keeps on the server for the account, about everything or about one
+            room, as the Matrix specification has account data. encrypted: the server
+            cannot read it, and what it cannot read is not in the copy.
+          type: array
+          items:
+            type: object
+            required: [type]
+            properties:
+              type: {type: string}
+              room_id: {$ref: 'common.yaml#/components/schemas/RoomId'}
+              content: {type: object}
+              encrypted: {const: true}
+            oneOf:
+              - required: [content]
+              - required: [encrypted]
+        key_backups:
+          description: >
+            The encrypted backups of the keys that open the messages, with how many keys
+            each has.
+          type: array
+          items:
+            type: object
+            required: [version, keys]
+            properties:
+              version: {type: string}
+              keys: {type: integer, minimum: 0}
+        relay_traffic:
+          description: How much went through this server's relay, by day (UTC), for a few days.
+          type: array
+          items:
+            type: object
+            required: [day_ts, bytes]
+            properties:
+              day_ts:
+                description: When the day began.
+                $ref: 'common.yaml#/components/schemas/TsMs'
+              bytes: {type: integer, minimum: 0}
+        rooms:
+          type: array
+          items: {$ref: '#/components/schemas/OwnRoom'}
+        reports:
+          description: >
+            As listOwnReports has them, the newest first, with what the account wrote about
+            each. Not what it showed for it, which others wrote.
+          type: array
+          items:
+            allOf:
+              - {$ref: '#/components/schemas/OwnReport'}
+              - type: object
+                properties:
+                  comment: {type: string}
+        deleted_messages:
+          description: The messages of the account that an operator deleted, and why.
+          type: array
+          items:
+            allOf:
+              - {$ref: '#/components/schemas/MessageDeletion'}
+              - type: object
+                required: [room_id, event_id]
+                properties:
+                  room_id: {$ref: 'common.yaml#/components/schemas/RoomId'}
+                  event_id: {$ref: 'common.yaml#/components/schemas/EventId'}
+        files:
+          description: >
+            What the account uploaded and this server still has, the newest first. The app
+            encrypts the files of private chats and of encrypted communities.
+          type: array
+          items:
+            type: object
+            required: [url, created_ts]
+            properties:
+              url: {$ref: 'common.yaml#/components/schemas/MxcUri'}
+              created_ts: {$ref: 'common.yaml#/components/schemas/TsMs'}
+              bytes: {type: integer, minimum: 0}
+              type: {type: string}
+              name: {type: string}
+        messages:
+          description: >
+            What the account sent into rooms where the server can read it, room by room, the
+            newest first, as long as it is kept. Not what was deleted.
+          type: array
+          items:
+            type: object
+            required: [room_id, event_id, type, sent_ts, content]
+            properties:
+              room_id: {$ref: 'common.yaml#/components/schemas/RoomId'}
+              event_id: {$ref: 'common.yaml#/components/schemas/EventId'}
+              type: {type: string}
+              sent_ts: {$ref: 'common.yaml#/components/schemas/TsMs'}
+              content: {type: object}
+    OwnRoom:
+      type: object
+      description: >
+        A private chat, a community (space) or a channel that the account is or was in, or
+        was invited to or applied for, for as long as the server knows of it.
+      required: [room_id, membership]
+      properties:
+        room_id: {$ref: 'common.yaml#/components/schemas/RoomId'}
+        kind:
+          description: >
+            dm: a private chat. space: a community. chat, announcement and files: its
+            channels. Absent where the server does not know, such as in an invite. New
+            values may be added.
+          type: string
+          pattern: '^[a-z][a-z0-9_]{0,31}$'
+          examples: [space]
+        membership:
+          description: >
+            As the Matrix specification has it: join, invite, knock (applied for), leave or
+            ban.
+          enum: [join, invite, knock, leave, ban]
+        since_ts:
+          description: Since when. Absent when the server no longer has the event that said so.
+          $ref: 'common.yaml#/components/schemas/TsMs'
+        name: {type: string}
+        space_id:
+          description: Of a channel, its community.
+          $ref: 'common.yaml#/components/schemas/RoomId'
+        role:
+          description: >
+            Of a community, whether the account is its owner or one of its admins. Absent
+            for a member.
+          enum: [owner, admin]
+        with:
+          description: Of a private chat, the other account.
+          type: array
+          items: {$ref: 'common.yaml#/components/schemas/UserId'}
+        invited_by:
+          description: Who sent an invite, where the server knows no more of the room.
+          type: array
+          items: {$ref: 'common.yaml#/components/schemas/UserId'}
     CommunityClosure:
       type: object
       required: [closed_ts, dissolves_ts]

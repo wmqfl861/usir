@@ -96,6 +96,26 @@ abstract class AuthApi implements RustOpaqueInterface {
   /// account that is logged in.
   Future<void> discardKeyIdentity();
 
+  /// Writes what the server keeps about the account to the new file `path`,
+  /// for the user to have: no operator has to do anything for it, or hears
+  /// of it. One JSON object with the sections of `OwnData`
+  /// (`contracts/http/client-governance.yaml`), which may be more than this
+  /// version knows of. The app says first what is in it, and that the file
+  /// is not encrypted. Also for a suspended account.
+  ///
+  /// Returns at once with the task. That takes a second or two, and minutes
+  /// for an account with tens of thousands of messages that the server can
+  /// read; only then it has a progress, in bytes of the file, in the stage
+  /// `pages`. Nobody knows how many there will be. It breaks off when the
+  /// phone falls asleep, and an account can begin only a few times an hour,
+  /// so the app keeps the user on the page.
+  ///
+  /// There is no file when it is cancelled or fails. It ends with
+  /// `USIR_CLIENT_UNSUPPORTED` when the server is too old for this: the app
+  /// says that the user can ask its operator. With `M_LIMIT_EXCEEDED`
+  /// (`RateLimited`) after several within an hour.
+  Future<TaskHandle> exportOwnData({required String path});
+
   /// Logs in again to the key identity of this phone with the key that is
   /// still here, so that nobody has to look for their 12 words, or loses
   /// the account because this key is all they have of it. Only
@@ -705,6 +725,31 @@ class MnemonicWord {
           known == other.known;
 }
 
+/// How to reach the operator of a server, as the operator wrote it; both
+/// are `None` while they have written nothing. Nobody has checked whose these
+/// are, so the app shows them as the operator's words: text to copy, and
+/// nothing to tap that opens something.
+class OperatorContact {
+  /// An email address, in ASCII.
+  final String? email;
+
+  /// A web page: an `https://` address, in ASCII.
+  final String? page;
+
+  const OperatorContact({this.email, this.page});
+
+  @override
+  int get hashCode => email.hashCode ^ page.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is OperatorContact &&
+          runtimeType == other.runtimeType &&
+          email == other.email &&
+          page == other.page;
+}
+
 /// What a server says about itself, to choose it by and to look up later.
 /// The numbers are the operator's settings; `None` where the server does
 /// not say.
@@ -747,6 +792,10 @@ class ServerInfo {
   /// up, too.
   final List<Announcement> announcements;
 
+  /// How to reach its operator: for whoever was suspended there, cannot
+  /// log in, or disagrees with what the operator did.
+  final OperatorContact contact;
+
   const ServerInfo({
     required this.serverName,
     required this.version,
@@ -758,6 +807,7 @@ class ServerInfo {
     required this.relayAvailable,
     this.relayMaxFileBytes,
     required this.announcements,
+    required this.contact,
   });
 
   @override
@@ -771,7 +821,8 @@ class ServerInfo {
       limits.hashCode ^
       relayAvailable.hashCode ^
       relayMaxFileBytes.hashCode ^
-      announcements.hashCode;
+      announcements.hashCode ^
+      contact.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -787,7 +838,8 @@ class ServerInfo {
           limits == other.limits &&
           relayAvailable == other.relayAvailable &&
           relayMaxFileBytes == other.relayMaxFileBytes &&
-          announcements == other.announcements;
+          announcements == other.announcements &&
+          contact == other.contact;
 }
 
 /// How much an account and a community may have on a server. A new key

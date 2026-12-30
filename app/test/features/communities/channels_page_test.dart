@@ -499,6 +499,19 @@ void main() {
     expect(messageIn('files'), findsOneWidget);
   });
 
+  testWidgets('has more room for the name of a channel in larger text', (
+    tester,
+  ) async {
+    tester.view
+      ..devicePixelRatio = 1
+      ..physicalSize = smallPhone;
+    tester.platformDispatcher.textScaleFactorTestValue = largeText;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearAllTestValues);
+    await pumpPage(tester, signedIn(communities()), page);
+    expect(showsWhole(tester, '综合聊天'), isTrue);
+  });
+
   testWidgets('warns of accounts that are only in a channel', (tester) async {
     final accounts = [for (var i = 1; i <= 12; i++) '@stranger$i:hs.test'];
     final now = communities(

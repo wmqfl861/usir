@@ -41,7 +41,7 @@ impl Account {
     /// The server says to `device` whether its operator has suspended the
     /// account. Nothing happens unless this phone is logged in as that device.
     pub(crate) async fn set_suspension(&self, device: &DeviceId, suspension: Option<Suspension>) {
-        let _held = self.inner.file.lock().await;
+        let Ok(_held) = self.inner.hold().await else { return };
         let now = self.state();
         let Some(archive) = now.archive.as_ref().filter(|_| now.is_logged_in_as(device)) else {
             return;
