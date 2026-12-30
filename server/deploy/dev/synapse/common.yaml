@@ -8,6 +8,10 @@
 # instead, in which
 # - @TURN_PORT@, the port of the server's own coturn, is the server's
 #   USIR_TURN_PORT;
+# - @GOOGLE_WEB_CLIENT_ID@ and @APPLE_SERVICES_ID@ are what the app has
+#   (contracts/constants.yaml);
+# - a line whose comment is @stand-in@ is left out while the app has the same,
+#   which the constants do until the official ones are there;
 # - a line whose comment is @limits=<mode>@ is kept only when USIR_DEV_LIMITS
 #   is that mode (loose, the default, or baseline).
 
@@ -123,15 +127,22 @@ modules:
         # Google and Apple login against the stand-ins (fakes), which sign ID
         # tokens for any audience: POST http://127.0.0.1:8090/_fake/oidc/<provider>/id_token.
         # Made-up client IDs, one for the system's sign-in and one for the web
-        # flow each. Accounts are keyed by the token's sub, hashed with the
-        # identity key, so these need identity_key_path; an http jwks_uri is
-        # accepted only for server names under usir.test.
+        # flow each, and the one that the app logs in with. Accounts are keyed
+        # by the token's sub, hashed with the identity key, so these need
+        # identity_key_path; an http jwks_uri is accepted only for server names
+        # under usir.test.
         google:
-          client_ids: [dev-android.apps.googleusercontent.com, dev-web.apps.googleusercontent.com]
+          client_ids:
+            - dev-android.apps.googleusercontent.com
+            - dev-web.apps.googleusercontent.com # @stand-in@
+            - "@GOOGLE_WEB_CLIENT_ID@"
           issuer: http://fakes:8090/oidc/google
           jwks_uri: http://fakes:8090/oidc/google/jwks
         apple:
-          client_ids: [org.usir.dev, org.usir.dev.web]
+          client_ids:
+            - org.usir.dev
+            - org.usir.dev.web # @stand-in@
+            - "@APPLE_SERVICES_ID@"
           issuer: http://fakes:8090/oidc/apple
           jwks_uri: http://fakes:8090/oidc/apple/jwks
       # Temporary credentials for this server's coturn (TURN REST): the secret is

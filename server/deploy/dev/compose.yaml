@@ -49,7 +49,8 @@ x-synapse: &synapse
   # evidence_key_hs<N> and directory_assertion_key_hs<N>, readable by their owner
   # only) and the TURN secret of coturn are copied as root to where only Synapse
   # can read them. common.yaml is loaded from a copy in which @TURN_PORT@ is this
-  # server's USIR_TURN_PORT (the module's relay addresses).
+  # server's USIR_TURN_PORT (the module's relay addresses), and which has the
+  # client IDs of the app (constants.py) besides those of the tests.
   # Synapse generates the missing signing key itself. USIR_DEV_LIMITS picks the
   # rate limits: loose (default) or baseline. It picks Synapse's limits file,
   # and the copy of common.yaml keeps only the lines tagged for this mode (the
@@ -65,7 +66,11 @@ x-synapse: &synapse
       install -D -m 0400 /run/usir/evidence_key /data/usir/evidence_key &&
       install -D -m 0400 /run/usir/directory_assertion_key /data/usir/directory_assertion_key &&
       install -D -m 0400 /run/usir/turn_secret /data/usir/turn_secret &&
+      constant() { sed -n "s/^$$1: Final = \"\\(.*\\)\"$$/\\1/p" /modules/usir_synapse/common/constants.py; } &&
+      google=$$(constant GOOGLE_WEB_CLIENT_ID) && apple=$$(constant APPLE_SERVICES_ID) &&
       sed -e "s/@TURN_PORT@/$${USIR_TURN_PORT:?}/g"
+      -e "/- $${google:?} # @stand-in@/d" -e "/- $${apple:?} # @stand-in@/d"
+      -e "s/@GOOGLE_WEB_CLIENT_ID@/$$google/" -e "s/@APPLE_SERVICES_ID@/$$apple/"
       -e "/# @limits=/{/# @limits=${USIR_DEV_LIMITS:-loose}@/!d}"
       /config/common.yaml >/data/common.yaml &&
       chown -R 991:991 /data &&
