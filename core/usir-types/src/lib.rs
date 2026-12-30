@@ -38,7 +38,8 @@
 //! [`MatrixGateway`] share [`room_creation`], what the ID of a room proves;
 //! [`community`] has what names a community, [`report`] why something is
 //! reported, and [`media`] what [`MatrixGateway`] and [`ServerApi`] say about
-//! files.
+//! files. With the feature `tls` there is `tls`, which both ask what is wrong
+//! with a certificate.
 
 pub mod archive;
 pub mod canonical_json;
@@ -65,6 +66,8 @@ pub mod secret_store;
 pub mod server_api;
 pub mod signaling;
 pub mod time;
+#[cfg(feature = "tls")]
+pub mod tls;
 pub mod transport;
 pub mod verification;
 

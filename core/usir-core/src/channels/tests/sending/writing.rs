@@ -91,6 +91,58 @@ async fn whoever_writes_has_seen_what_is_there() {
     assert_eq!(alice.shows().await, all);
 }
 
+/// Nobody works on the channel any more then, and what is on the phone can be
+/// read all the same.
+#[tokio::test]
+async fn what_waits_can_be_marked_as_seen_without_a_login() {
+    let community = Community::new(true).await;
+    let (alice, bob) = (community.member("alice").await, community.member("bob").await);
+    let one = MessageId::of_event(&bob.says("one").await);
+    alice.sync().await;
+    alice.writes("two").await;
+    let first = bob.says("three").await;
+    alice.sync().await;
+    // Many more than are read at once.
+    let conversation = alice.conversation();
+    let mut message = alice.message(&MessageId::of_event(&first)).await;
+    let mut more = Vec::new();
+    for number in 0..250 {
+        message.timestamp = message.timestamp.saturating_add(Duration::from_millis(1));
+        message.id = MessageId::new(format!("$more{number}"));
+        message.event_id = Some(EventId::new(message.id.as_str()));
+        more.push(Mutation::PutMessage(message.clone()));
+    }
+    more.push(Mutation::SetUnread {
+        conversation,
+        count: 251,
+    });
+    alice.archive.commit(more).await.unwrap();
+    assert_eq!((alice.stands().await.1, alice.news().await.len()), (251, 251));
+
+    let marks = async |message: &MessageId| mark_read(&*alice.archive, &alice.me, &alice.room, message).await;
+    for (seen, left) in [
+        (MessageId::new("$more19"), 230),
+        // She scrolls up again.
+        (one, 230),
+        // Her own has no place yet: she has seen what is in front of it.
+        (alice.messages().await.pop().unwrap().id, 0),
+    ] {
+        marks(&seen).await.unwrap();
+        assert_eq!((alice.stands().await.1, alice.news().await.len()), (left as u32, left));
+    }
+    assert_eq!(
+        marks(&MessageId::new("$nowhere")).await.unwrap_err().kind,
+        ErrorKind::NotFound
+    );
+    // What comes with the next login is new.
+    bob.says("four").await;
+    alice.sync().await;
+    assert_eq!(
+        (alice.stands().await.1, alice.news().await),
+        (1, vec!["four".to_owned()])
+    );
+}
+
 #[tokio::test]
 async fn a_message_that_never_left_goes_away_when_it_is_taken_back() {
     let community = Community::new(true).await;

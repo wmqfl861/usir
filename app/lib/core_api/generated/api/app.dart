@@ -246,6 +246,11 @@ enum Connection {
   /// The phone has a network, and the server does not answer. The core
   /// library keeps trying.
   serverUnreachable,
+
+  /// The same, because the certificate of the server is not good at the time
+  /// that this phone has: the date of the phone is wrong, or the certificate
+  /// has expired. Other calls fail with `USIR_CLIENT_CERTIFICATE_DATE` then.
+  wrongDate,
 }
 
 /// What the platform gives the core library when it opens: the file paths,

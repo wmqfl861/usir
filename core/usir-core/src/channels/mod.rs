@@ -29,6 +29,7 @@ mod outgoing;
 mod places;
 mod queue;
 mod recalls;
+mod seen;
 mod stamp;
 #[cfg(test)]
 pub(crate) mod tests;
@@ -62,6 +63,7 @@ pub use self::kept::KeptChannel;
 use self::kept::{About, Waiting};
 pub use self::outgoing::MAY_BE_SENT;
 use self::queue::Queue;
+pub use self::seen::mark_read;
 use self::stamp::Suspect;
 use self::work::Work;
 

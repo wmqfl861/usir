@@ -15,6 +15,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:usir_app/core_api/generated/api/app.dart';
 import 'package:usir_app/core_api/generated/api/auth.dart';
+import 'package:usir_app/core_api/generated/api/directory.dart';
 import 'package:usir_app/core_api/generated/api/error.dart';
 import 'package:usir_app/core_api/generated/api/settings.dart';
 import 'package:usir_app/core_api/mock/mock_settings.dart';
@@ -103,6 +104,7 @@ void main() {
   test('without an account there is nothing to end', () async {
     final auth = core.auth();
     expect(await auth.loginIdentity(), isNull);
+    expect(await auth.loginUnderWay(), isNull);
     await expectLater(
       auth.completeTakeover(),
       _fails(ErrorKind.notFound, 'USIR_AUTH_TAKEOVER_NOT_FOUND'),
@@ -221,6 +223,25 @@ void main() {
         _fails(ErrorKind.unauthorized, 'USIR_CLIENT_NO_SESSION'),
       );
     }
+  });
+
+  test('the directory is asked through the server of the account', () async {
+    final directory = core.directory();
+    await expectLater(directory.categories(), _fails(ErrorKind.unauthorized));
+    await expectLater(
+      directory.search(query: const DirectoryQuery(text: 'chess')),
+      _fails(ErrorKind.unauthorized),
+    );
+  });
+
+  test('everything rests at once when the system asks for it', () async {
+    core.setForeground(foreground: false);
+    await core.restAtOnce().timeout(_wait);
+    core.setForeground(foreground: true);
+    expect(
+      await core.sessionState().first.timeout(_wait),
+      const SessionState(phase: SessionPhase.signedOut),
+    );
   });
 
   test('without an account nothing takes up space', () async {

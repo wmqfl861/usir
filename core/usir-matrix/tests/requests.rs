@@ -24,7 +24,7 @@ use serde_json::{Value, json};
 use usir_matrix::selfcheck::ask_versions;
 use usir_matrix::{KeyRecipients, MatrixClient, MatrixConfig};
 use usir_testkit::clock::ManualClock;
-use usir_types::error::codes::{CANCELLED, M_FORBIDDEN, M_LIMIT_EXCEEDED};
+use usir_types::error::codes::{CANCELLED, CERTIFICATE_DATE, M_FORBIDDEN, M_LIMIT_EXCEEDED};
 use usir_types::matrix::{
     CreateRoom, GapPage, KeyRule, KeyRuleAlert, Membership, OUTSIDE_COMMUNITY_AFTER, Session, SyncItem, TimelineGap,
     codes,
@@ -641,6 +641,19 @@ fn a_late_answer_does_not_let_a_message_out_in_the_clear() {
         assert_eq!(refused.code, codes::KEY_RULE_MISSING);
         assert_eq!(server.requests(), 0, "a message went out in the clear");
     });
+}
+
+/// To a phone whose date is far off, every server looks like this.
+#[tokio::test]
+async fn a_certificate_that_is_not_good_today_is_told_apart() {
+    for year in [2020, 2100] {
+        let name = usir_testkit::tls::with_certificate_of(year).await;
+        let dir = tempfile::tempdir().expect("temporary directory");
+        let client = client_with(MatrixConfig::new(format!("https://{name}"), dir.path())).await;
+        let error = client.sync_once(Duration::ZERO).await.unwrap_err();
+        let about_the_date = (ErrorKind::Network, CERTIFICATE_DATE.to_owned());
+        assert_eq!((error.kind, error.code), about_the_date, "{year}");
+    }
 }
 
 /// A message counts as not sent only when nothing of it can be with the

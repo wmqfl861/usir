@@ -448,6 +448,13 @@ impl FakeServer {
         self.matrix.set_reachable(reachable);
     }
 
+    /// Test control: the date of the phones is far off, so that the
+    /// certificate of the server is not good for them: the requests that
+    /// [`Self::set_reachable`] names fail because of that.
+    pub fn set_wrong_date(&self, wrong: bool) {
+        self.matrix.set_wrong_date(wrong);
+    }
+
     /// Test control: the server does what the next of these requests asks
     /// for, and its answer is lost.
     pub fn lose_next_answer(&self) {

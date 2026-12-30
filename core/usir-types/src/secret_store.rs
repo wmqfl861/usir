@@ -5,7 +5,7 @@
 //! The native implementations (Keychain on iOS, Keystore on Android) are
 //! `usir_platform::secret_store` (WP9) and are called by the core library
 //! directly, not through Dart; the app and the notification extension share
-//! them. WP3 provides a Linux version for the command-line client and tests.
+//! them. WP3 provides a Linux version for tests.
 //! Fake: `usir_testkit::platform::MemorySecretStore`.
 //!
 //! On both phones a secret never leaves the phone and is gone with the app
