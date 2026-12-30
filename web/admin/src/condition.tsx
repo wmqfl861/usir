@@ -1,20 +1,22 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // What stops a server some day unless somebody looks after it: a full disk, backups that
 // fail, a certificate that was not renewed, codes that no longer go out by email or SMS, keys
-// of Google or Apple that it cannot get (admin-governance.yaml, getServerCondition). What
-// needs the operator now is the first thing on the first page, with what to do about it; the
-// sections further down say how each of them is. Little of it can be put right from here: that
-// takes commands on the server itself. A server that install.sh did not set up watches the
-// codes and the keys only, and nothing is shown about the rest.
+// of Google or Apple that it cannot get, phones that nothing wakes any more
+// (admin-governance.yaml, getServerCondition). What needs the operator now is the first thing
+// on the first page, with what to do about it; the sections further down say how each of them
+// is. Little of it can be put right from here: that takes commands on the server itself. A
+// server that install.sh did not set up watches the codes, the keys and the phones only, and
+// nothing is shown about the rest.
 
 import type { ComponentChildren } from "preact";
-import type { Failure, Sending, ServerCondition, SigningKeys } from "./governance.ts";
+import type { Failure, Reminders, Sending, ServerCondition, SigningKeys } from "./governance.ts";
 import {
   CODES_TEXT as C,
   formatSize,
   formatTime,
   OIDC_TEXT as K,
   OVERVIEW_TEXT as O,
+  PUSH_TEXT as P,
   sentences,
   CONDITION_TEXT as T,
 } from "./strings.ts";
@@ -29,7 +31,7 @@ export function ConditionNotice({ read }: { read: Read<ServerCondition> }) {
   if (read === null || "failed" in read || read.value.needs.length === 0) {
     return null;
   }
-  const { needs, disk, backup, certificates = [], mail, sms, oidc = [] } = read.value;
+  const { needs, disk, backup, certificates = [], mail, sms, oidc = [], push } = read.value;
   const left = disk && T.disk(formatSize(disk.free_bytes), formatSize(disk.total_bytes));
   return (
     <section class="notice condition" aria-label={T.needs}>
@@ -100,6 +102,35 @@ export function ConditionNotice({ read }: { read: Read<ServerCondition> }) {
                 </Steps>
               </div>
             );
+          case "push_failing": {
+            const gateway = push?.gateway ?? "";
+            const asleep = (push?.phones ?? []).filter(({ failing }) => failing);
+            const cutOff = asleep.some(({ answer }) =>
+              ["silent", "not_gateway"].includes(answer?.said ?? ""),
+            );
+            return (
+              <div key={need} data-need={need}>
+                <p>
+                  <strong>{P.failing}</strong> {P.failingWhy(gateway)}
+                </p>
+                <ul>
+                  {asleep.map((phones) => (
+                    <li key={phones.kind}>{waking(phones)}</li>
+                  ))}
+                </ul>
+                {push?.ours ? (
+                  <Steps run={P.ours} command={P.command} hint={P.tell}>
+                    <pre>{P.logCommand}</pre>
+                  </Steps>
+                ) : (
+                  <>
+                    <p>{sentences(cutOff ? P.cutOff(gateway) : P.behind, P.again)}</p>
+                    <p>{P.tell}</p>
+                  </>
+                )}
+              </div>
+            );
+          }
           case "certificate_late":
             return (
               <div key={need} data-need={need}>
@@ -209,6 +240,25 @@ export function KeysSection({ read }: { read: Read<ServerCondition> }) {
   );
 }
 
+/** Whether the phones hear of new messages, where there are any that the push gateway wakes. */
+export function RemindersSection({ read }: { read: Read<ServerCondition> }) {
+  if (read === null || "failed" in read || read.value.push === undefined) {
+    return null;
+  }
+  const { gateway, ours, phones } = read.value.push;
+  return (
+    <section class="reminders">
+      <h3>{P.title}</h3>
+      <ul>
+        {phones.map((some) => (
+          <li key={some.kind}>{waking(some)}</li>
+        ))}
+      </ul>
+      <p class="hint">{P.hint(gateway, ours)}</p>
+    </section>
+  );
+}
+
 /** What to say about each step that failed, given how. */
 type StepTexts = Readonly<Record<string, (detail: string) => string>>;
 
@@ -253,6 +303,19 @@ function fetching(keys: SigningKeys): string {
   const left =
     serve_until_ts === undefined ? K.none(name) : K.until(name, formatTime(serve_until_ts));
   return K.line(name, sentences(how, left));
+}
+
+/** When something last woke such a phone or, if nothing does, since when and why. */
+function waking({ kind, people, worked_ts, since_ts, waiting, answer }: Reminders): string {
+  const last = worked_ts === undefined ? P.untried : P.works(formatTime(worked_ts));
+  const now =
+    since_ts === undefined
+      ? last
+      : sentences(
+          P.waiting(formatTime(since_ts), waiting),
+          answer !== undefined && P.answers[answer.said](answer.detail ?? ""),
+        );
+  return P.line(P.kinds[kind] ?? kind, people, now);
 }
 
 /** How the disk, the backups and the certificates are, whether or not one needs somebody. */

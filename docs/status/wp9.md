@@ -97,12 +97,12 @@ iPhone 的那一半也写好了，真的从苹果收到一条要等开发者账�
 - 什么时候问、断了怎么办在 `core/usir-notify/src/connection.rs`，不分平台，用假的钟测。手机睡着时等着服务器答，每 270 秒空答一次；失败以后等得一次比一次久，最多五分钟；换了网络马上再连。看到哪一条记在手机上，中断的时候来的消息，连上以后补上提醒。
 - 安卓的一半是 `ConnectionService.kt`：前台服务、不让手机睡着的锁、闹钟、网络的变化、开机和更新 App 以后自己接上。登录失效了就停下，那条通知也消失。
 - Dart 的一半在 `PhonePush`：`ways` 里多一条 `ownConnection`，只有用户选了才走；系统会让 App 睡着、消息要晚到时，`problem` 是 `heldBack`，`askToWorkAsleep` 打开系统的对话框，请用户准许。它不登记推送，`PushApi.state` 不知道有它。
-- 测试：`core/usir-matrix/tests/watch.rs` 对着写好的应答，`tests/devserver/watch.rs` 在开发服务器上核对 App 自己的同步什么也没有少；`core/usir-notify/tests/connection.rs` 是循环；`android_notice.sh` 的后一半在模拟器上试睡着、断网、App 被系统结束、开机、更新 App、从最近任务里划掉以后再打开。
+- 测试：`core/usir-matrix/tests/watch.rs` 对着写好的应答，`tests/devserver/watch.rs` 在开发服务器上核对 App 自己的同步什么也没有少；`core/usir-notify/tests/connection.rs` 是循环；`android_notice.sh` 的后一半在模拟器上试睡着、省电模式、省流量模式、在 Wi-Fi 和移动网络之间来回换、断网、App 被系统结束、开机、更新 App、从最近任务里划掉以后再打开。
 
 App 的页面要用的手机功能有了，就是和 WP7 商定的 `SystemServices`（见下面），`UsirApp` 也知道手机用的是哪种网络了。Dart 的一半在 `app/lib/platform/` 的 `phone_services.dart` 和 `network.dart`，原生的一半在两个平台的 `SystemChannel`、`Links`、`FileDialogs`、`NetworkChannel`，另有 Android 的 `OwnerDialog.kt` 和 iOS 的 `ScreenCover.swift`。
 
 - 点开的链接：Android 上先由没有界面的 `LinkActivity` 接，再转给唯一的 `MainActivity`。直接交给 `MainActivity` 的话，在浏览器里点一次链接就多开一个，两份核心库同时开同一份数据。iOS 上 `usir://` 和官网的链接都接。官网的域名在编译时从常量写进 App 的权限文件（`app/ios/Flutter/Constants.xcconfig`）；要有正式的域名，安装包又是用苹果的开发者账号签的，系统才会把官网的链接交给 App，所以这一半还没有在手机上试过。在模拟器上用本机的网站试通了（2026-12-30）：`/u`、`/c`、`/oidc` 三种交给 App，App 没有开着时也会打开，官网别的页面留在浏览器里。
-- 离开和回来：在安卓上从第一页按返回键，和按主屏幕键一样，App 只退到后台，回来还是原来那一页（`MainActivity`）。不管它的话，页面会被结束，下次要从头启动：安卓 15 和更早是 Flutter 结束的；安卓 16 起由系统自己处理，从通知或链接打开的页面也会被结束。从最近任务里划掉 App、它自己的连接让进程留着时，在同一个进程里再打开也行，`android_notice.sh` 连着试两次。
+- 离开和回来：在安卓上从第一页按返回键，和按主屏幕键一样，App 只退到后台，回来还是原来那一页（`MainActivity`）。不管它的话，页面会被结束，下次要从头启动：安卓 15 和更早是 Flutter 结束的；安卓 16 起由系统自己处理，从通知或链接打开的页面也会被结束。从最近任务里划掉 App、它自己的连接让进程留着时，在同一个进程里再打开也行，`android_notice.sh` 连着试两次。这样关掉再打开，模拟器上程序每次多占约 3 MB，不还（正式版连着关 12 次，2026-12-30）：99% 是模拟器自己的 OpenGL 驱动留着的，App、Flutter 和核心库的都还了。真手机用的是别的驱动，有了真手机再量一次。
 - 藏起画面：Android 13 起截屏和最近任务分开设。更早的系统只有一个开关，在最近任务里藏起来，也就不能截屏了；安卓 7 上整个 App 不列在最近任务里（原因见下面“有些毛病是系统自己的”）。iOS 不让 App 挡住截屏，只能在最近任务里、有人录屏或投屏时盖住画面；录屏时写明为什么看不到。
 - 用谷歌或苹果登录：iOS 上的苹果登录和安卓商店版上的谷歌登录用手机自己的登录窗口（`AppleLogin.swift`，`src/store/` 里的 `GoogleLogin.kt`），别的走网页；窗口给不出令牌时也走网页。官网版里没有谷歌的窗口，它是闭源的。做法和理由见 [ADR 0034](../adr/0034-logging-in-with-the-phones-dialogs.md)。
 - 登录网页：iOS 用系统的登录窗口。安卓的浏览器支持 Auth Tab 时，回调直接还给 App（`LoginPage.kt`）；这两种，用户关掉时 App 都知道。安卓别的浏览器用标签页，用户关掉时没有人告诉 App。
@@ -133,6 +133,8 @@ App 的页面要用的手机功能有了，就是和 WP7 商定的 `SystemServic
 安卓的发布流水线有了第一稿（`.github/workflows/app-release.yml`）：编译和签名分成两个任务，签名的密钥在 GitHub 的受保护环境里，编译时跑的代码碰不到；官网版的版本清单由项目方在自己的电脑上签。做法和理由见 [ADR 0035](../adr/0035-releases-of-the-app.md)，每一步谁做什么见[发布 App](../../app/release/README.md)。用临时密钥在 GitHub 上试过；真的发一版，要等项目方的密钥，和 `contracts/constants.yaml` 里正式的名字、签名的公钥、安装包的证书指纹。
 
 正式的安装包每晚在模拟器上打开一次：商店版、官网版和测量 App（`tests/e2e/wp9/android_release.sh`）。别的测试开的都是调试版，而且是给电脑的芯片（x86_64）编的；正式版里 R8 删掉、改名了一部分代码，Dart 也提前编成了手机芯片（arm64）的机器码，模拟器能翻译着跑。再用同样的编法跑一遍自检和 HTTPS 测试，看核心库按名字找的 Kotlin 代码、手机的安全存储和证书检查在正式版里真的能用。2026-12-24 第一次打开就查出 arm64 的包打不开，是 Rust 1.98 以前的编译器的错（`core/rust-toolchain.toml`）。
+
+安装包里最占地方的是核心库，到 2026-12-30 六天里大了五分之一。库里七成的代码出自 15 个 crate（Matrix SDK、ruma 和我们自己的几个），做的事都在等网络、等磁盘或等用户，正式版里它们就编得小一点（`core/Cargo.toml` 的 `[profile.release.package]`）；别的照旧编得快，加密、SQLite、图片、备份和直连都不在里面。加载时要填的地址表也换成安卓 6 起认得的短格式（`core/usir-ffi/build.rs`）。给电脑的芯片编的核心库从 93.5 MB 减到 63.2 MB，压缩以后从 35.1 MB 减到 24.3 MB。量过：备份、直连传文件、第一次同步一样快；由恢复口令算密钥、加密解密一条消息、取五千人的名单慢一到两成，本来都不到半秒。默认编小、只挑一些编得快，反而不行：加密的代码是在用它的 crate 里编出来的，备份图片慢了一半。
 
 从谷歌商店装的 App 是谷歌从 `.aab` 里按手机现拼的，[默认只带手机设置的那几种语言](https://developer.android.com/guide/app-bundle/configure-base)。通知的文字在 Kotlin 那边，跟的是 App 里选的语言：手机是英文、App 里选了中文，中文就不在手机上，通知会变成英文。所以 `app/android/app/build.gradle.kts` 让每台手机都带齐两种语言，`check_release.sh --bundle` 核对。
 

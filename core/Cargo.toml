@@ -242,3 +242,24 @@ opt-level = 1
 lto = "thin"
 codegen-units = 4
 strip = "debuginfo"
+
+# Most of the library's code comes from these crates, and what they do waits
+# for the network, the disk or the user: small counts more than fast there. It
+# makes the library 29 % smaller. The crates that work through much data are
+# not among them: encryption, SQLite, pictures, backups, direct connections.
+[profile.release.package]
+matrix-sdk = { opt-level = "s" }
+matrix-sdk-base = { opt-level = "s" }
+matrix-sdk-common = { opt-level = "s" }
+matrix-sdk-crypto = { opt-level = "s" }
+matrix-sdk-sqlite = { opt-level = "s" }
+ruma-client-api = { opt-level = "s" }
+ruma-common = { opt-level = "s" }
+ruma-events = { opt-level = "s" }
+usir-community = { opt-level = "s" }
+usir-core = { opt-level = "s" }
+usir-dm = { opt-level = "s" }
+usir-ffi = { opt-level = "s" }
+usir-matrix = { opt-level = "s" }
+usir-notify = { opt-level = "s" }
+usir-types = { opt-level = "s" }

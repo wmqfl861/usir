@@ -76,7 +76,19 @@ class MemberRow extends StatelessWidget {
 
 /// Members under headings that count them. A group without any does not show.
 class MemberGroups extends StatelessWidget {
-  const MemberGroups({super.key, required this.groups, required this.onChosen});
+  const MemberGroups({
+    super.key,
+    required this.field,
+    this.first,
+    required this.groups,
+    required this.onChosen,
+  });
+
+  /// In which the user types whom they look for ([MemberFinder]).
+  final Widget field;
+
+  /// What there is besides members, above them.
+  final Widget? first;
 
   /// The groups, some with an explanation below the heading.
   final List<
@@ -93,15 +105,21 @@ class MemberGroups extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (groups.every((group) => group.members.isEmpty)) {
-      return PagePlaceholder(
-        icon: Icons.person_search_outlined,
-        title: CommunitiesLocalizations.of(context).communitiesNobodyFound,
-      );
-    }
+    final nobody = groups.every((group) => group.members.isEmpty);
     return CustomScrollView(
       keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
       slivers: [
+        SliverFindField(field: field),
+        if (first case final first?) SliverToBoxAdapter(child: first),
+        if (nobody)
+          SliverFillRemaining(
+            hasScrollBody: false,
+            child: PagePlaceholder(
+              icon: Icons.person_search_outlined,
+              title: CommunitiesLocalizations.of(context)
+                  .communitiesNobodyFound,
+            ),
+          ),
         for (final (:heading, :members, :note) in groups)
           if (members.isNotEmpty) ...[
             SliverToBoxAdapter(
@@ -121,11 +139,12 @@ class MemberGroups extends StatelessWidget {
               separatorBuilder: (context, index) => const ListRowDivider(),
             ),
           ],
-        SliverPadding(
-          padding: EdgeInsets.only(
-            bottom: Gaps.xl + MediaQuery.paddingOf(context).bottom,
+        if (!nobody)
+          SliverPadding(
+            padding: EdgeInsets.only(
+              bottom: Gaps.xl + MediaQuery.paddingOf(context).bottom,
+            ),
           ),
-        ),
       ],
     );
   }

@@ -5,7 +5,7 @@
 openapi: 3.1.0
 info:
   title: U社 admin API - governance
-  version: 0.19.0
+  version: 0.20.0
   license:
     name: AGPL-3.0-only
     identifier: AGPL-3.0-only
@@ -1076,21 +1076,23 @@ paths:
   /_usir/admin/v1/condition:
     get:
       operationId: getServerCondition
-      summary: Whether logins, the disk, backups and certificates need the operator
+      summary: Whether logins, reminders, the disk, backups and certificates need the operator
       description: >
         What stops a server some day unless somebody looks after it, as it is now: whether
         codes by email and SMS go out, whether the server gets the signing keys of Google and
-        Apple, how much room is left on the disk, when bin/backup made the last backup, and
-        until when the certificates are good that the ingress proxy shows. The server can put
-        none of them right by itself. needs names those that the operator has to do something
-        about; the server writes to the operator about the same ones (the tunable
-        governance.condition_emails), but not that its emails do not go out.
+        Apple, whether reminders get to the phones, how much room is left on the disk, when
+        bin/backup made the last backup, and until when the certificates are good that the
+        ingress proxy shows. The server can put none of them right by itself. needs names those
+        that the operator has to do something about; the server writes to the operator about
+        the same ones (the tunable governance.condition_emails), but not that its emails do not
+        go out.
 
-        mail and sms are there on every server that sends such codes, and oidc on every one
-        that lets people log in with Google or Apple. Only a server that install.sh set up
-        watches the rest (governance option watch_host); any other leaves it out. What the
-        server could not read is missing from the answer, and needs nobody. A database that
-        is on a disk of its own is not seen from here.
+        mail and sms are there on every server that sends such codes, oidc on every one that
+        lets people log in with Google or Apple, and push on every one whose people have phones
+        that the push gateway wakes. Only a server that install.sh set up watches the rest
+        (governance option watch_host); any other leaves it out. What the server could not read
+        is missing from the answer, and needs nobody. A database that is on a disk of its own
+        is not seen from here.
       responses:
         '200':
           description: The condition.
@@ -1605,6 +1607,85 @@ components:
                 description: >
                   At least 3 in a row have failed, the last one within a day: this is what
                   oidc_failing in needs is about.
+        push:
+          type: object
+          description: >
+            The reminders of new messages on phones that are asleep: this server asks the push
+            gateway of the app to wake them, and the gateway asks Apple, Google or whichever
+            push service the phone has chosen. Absent while nobody here has a phone that is
+            woken so. Only how many people it is about: which phones and whose is in nothing here.
+          required: [gateway, ours, phones]
+          properties:
+            gateway:
+              type: string
+              maxLength: 253
+              description: Its host.
+            ours:
+              type: boolean
+              description: Whether install.sh set the gateway up on this server (--push-domain).
+            phones:
+              type: array
+              minItems: 1
+              description: One entry for each kind of phone that somebody here has.
+              items:
+                type: object
+                required: [kind, people, waiting, failing]
+                properties:
+                  kind:
+                    type: string
+                    pattern: '^[a-z][a-z_]{0,31}$'
+                    examples: [ios, android, unifiedpush]
+                    description: >
+                      ios: iPhones, by way of Apple. android: Android phones by way of
+                      Google's push service. unifiedpush: Android phones by way of one that
+                      their owner has chosen. New values may be added.
+                  people:
+                    type: integer
+                    minimum: 1
+                    description: How many have such a phone.
+                  worked_ts:
+                    $ref: 'common.yaml#/components/schemas/TsMs'
+                    description: >
+                      When the gateway last took a reminder for any of them. Absent if it has
+                      taken none yet.
+                  since_ts:
+                    $ref: 'common.yaml#/components/schemas/TsMs'
+                    description: >
+                      Since when it has taken none, while at least 3 people wait for one, or
+                      all who have such a phone. Absent otherwise.
+                  waiting:
+                    type: integer
+                    minimum: 0
+                    description: How many people wait. 0 without since_ts.
+                  answer:
+                    type: object
+                    description: >
+                      What the gateway says now to a signal of this server that wakes nobody.
+                      Only with since_ts.
+                    required: [said]
+                    properties:
+                      said:
+                        type: string
+                        enum: [silent, not_gateway, broken, unknown_app, taken]
+                        description: >
+                          silent: this server cannot reach it. not_gateway: somebody else
+                          answers in its place, such as a network that wants a login first.
+                          broken: it has a fault of its own. unknown_app: it does not know the
+                          app. taken: it takes the signal, so it is the push service behind it
+                          that it does not get through to.
+                      detail:
+                        type: string
+                        pattern: '^[A-Za-z0-9_ ]{1,64}$'
+                        examples: [HttpTimeout, HTTP 502]
+                        description: >
+                          The kind of error of silent, and the status of not_gateway and
+                          broken. Absent with the others.
+                  failing:
+                    type: boolean
+                    description: >
+                      This is what push_failing in needs is about: since_ts is an hour ago
+                      where the gateway is ours, and a day where it is not, for its operator
+                      is told first.
         disk:
           type: object
           description: >
@@ -1667,12 +1748,13 @@ components:
             disk is left, and less than 5 GB. mail_failing and sms_failing: at least 3 tries in
             a row have failed, the last one within a day. sms_spent: within a day, somebody got
             no code because daily_budget was used up, and it has not been raised since.
-            oidc_failing: one of oidc is failing. disk_low: less than 15% of the disk is left,
-            and less than 20 GB. certificate_late: one of the certificates is late. backup_late:
-            the last backup is more than backup.days ago, and so is the day on which this server
-            first looked, counted anew after a restore. copy_late: the last backup is not late,
-            but the last one that backup.copy is about is, and so is the day on which that was
-            set up. New values may be added.
+            oidc_failing: one of oidc is failing. push_failing: one of push.phones is.
+            disk_low: less than 15% of the disk is left, and less than 20 GB. certificate_late:
+            one of the certificates is late. backup_late: the last backup is more than
+            backup.days ago, and so is the day on which this server first looked, counted anew
+            after a restore. copy_late: the last backup is not late, but the last one that
+            backup.copy is about is, and so is the day on which that was set up. New values may
+            be added.
           items:
             type: string
             pattern: '^[a-z][a-z_]{0,31}$'
@@ -1682,6 +1764,7 @@ components:
               - sms_failing
               - sms_spent
               - oidc_failing
+              - push_failing
               - disk_low
               - certificate_late
               - backup_late

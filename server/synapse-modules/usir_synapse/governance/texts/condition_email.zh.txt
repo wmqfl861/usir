@@ -19,6 +19,9 @@ ${about}、${more}
 [subject_oidc_failing]
 取不到第三方登录要用的公钥
 
+[subject_push_failing]
+手机上的提醒送不出去
+
 [subject_certificate_late]
 证书没有续上
 
@@ -94,6 +97,56 @@ sudo /opt/usir/bin/selfcheck
 那边一直连不上的，就关掉这种登录，免得有人在那里白试。已经用它注册的人，登录着的手机照常用；换手机、注销账号要等再开放了才行。Google 的是这样，Apple 的用 --apple-client-ids：
 
 sudo usir-admin upgrade --google-client-ids ""
+
+[push_failing]
+有新消息时，${server_name} 请推送网关 ${push_gateway} 叫醒手机，网关再交给 Apple、Google 或者别的推送服务。下面这些手机现在叫不醒，用的人要打开 App 才看得到新消息：
+
+${push_lines}
+
+[push_line]
+${phones}：从 ${since}（UTC）起一条也没有送出去，有 ${people} 个人在等。${why}
+
+[push_phones_ios]
+iPhone
+
+[push_phones_android]
+用 Google 推送的安卓手机
+
+[push_phones_unifiedpush]
+用 UnifiedPush 的安卓手机
+
+[push_silent]
+这台服务器连不上推送网关（${detail}）。
+
+[push_not_gateway]
+那里回答的不是推送网关（${detail}）。
+
+[push_broken]
+推送网关自己出了故障（${detail}）。
+
+[push_unknown_app]
+推送网关不认得这个 App。
+
+[push_taken]
+推送网关连得上，是它没有把提醒交出去。
+
+[push_help]
+${push_advice}
+
+可以在后台发一条公告告诉大家：修好以前，要自己打开 App 才看得到新消息；安卓手机上，也可以打开“我的”里的“通知”，选“App 自己保持连接”。
+
+[push_ours]
+推送网关就在这台服务器上。先运行自检，它说得出连不连得上；再看推送网关的日志，里面写着 Apple、Google 怎样回答：
+
+sudo /opt/usir/bin/selfcheck
+
+sudo docker compose -f /opt/usir/compose.yaml logs --tail 50 push
+
+[push_cut_off]
+多半是服务器所在的网络连不上那边，或者防火墙没有放行往外的 TCP 443；也可能是那边出了故障，那就只能等它修好。在自己的电脑上用浏览器打开 ${push_gateway} 就分得出来：那里也连不上的，是那边的故障；写着 404 的算连得上。服务器最多隔一小时再试一次，送得出去了就不再提醒。
+
+[push_behind]
+这台服务器上没有要改的，要等推送网关的运营者修好。服务器最多隔一小时再试一次，送得出去了就不再提醒。
 
 [certificate_late]
 下面的证书早就该续了，入口代理到现在还没有续上。到期以后，App 和别的服务器都连不上那个域名：

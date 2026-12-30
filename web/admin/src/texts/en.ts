@@ -905,6 +905,45 @@ export const OIDC_TEXT = {
   offCommand: 'sudo usir-admin upgrade --google-client-ids ""',
 } as const;
 
+/** Whether the phones hear of new messages (condition.tsx). What to do is also in the letter to
+ * the operator (usir_synapse/governance/texts/condition_email.en.txt). The names of the app are
+ * those of app/lib/features/me/l10n/me_en.arb. */
+export const PUSH_TEXT = {
+  title: "Notifications on the phones",
+  hint: (gateway: string, ours: boolean) =>
+    `When there is a new message, the server asks the push gateway ${gateway} to wake the phone, and the gateway asks Apple, Google or another push service. When nothing goes out for ${ours ? "an hour" : "a day"}, the top of this page says so, and the server writes to the email address given at the installation.`,
+  kinds: {
+    ios: "iPhones",
+    android: "Android phones that Google wakes",
+    unifiedpush: "Android phones with UnifiedPush",
+  } as Readonly<Record<string, string>>,
+  line: (phones: string, people: number, how: string) =>
+    `${phones} (${people === 1 ? "1 person" : `${people} people`}): ${how}`,
+  works: (time: string) => `the last one went out ${time}.`,
+  untried: "none has gone out yet.",
+  waiting: (time: string, people: number) =>
+    `nothing has gone out since ${time}. People waiting: ${people}.`,
+  answers: {
+    silent: (detail: string) => `This server cannot reach the push gateway (${detail}).`,
+    not_gateway: (detail: string) => `What answers there is not the push gateway (${detail}).`,
+    broken: (detail: string) => `The push gateway has a fault of its own (${detail}).`,
+    unknown_app: () => "The push gateway does not know this app.",
+    taken: () => "The push gateway can be reached, but does not get them out.",
+  },
+  failing: "No notifications reach the phones.",
+  failingWhy: (gateway: string) =>
+    `When there is a new message, the server asks the push gateway ${gateway} to wake the phone, and the gateway asks Apple, Google or another push service. Nothing wakes the phones below now, and the people who use them see new messages only once they open the app.`,
+  ours: "The push gateway is on this server. Run the self-check first, which says whether it can be reached, and then look at the gateway's log, which has what Apple and Google answer:",
+  command: "sudo /opt/usir/bin/selfcheck",
+  logCommand: "sudo docker compose -f /opt/usir/compose.yaml logs --tail 50 push",
+  cutOff: (gateway: string) =>
+    `Usually the network that the server is in does not reach the gateway, or the firewall does not let outgoing TCP 443 through. It may also be a fault there, and then you can only wait. To tell which, open ${gateway} in the browser of your own computer: if that cannot connect either, the fault is there, while a page that says 404 counts as connected.`,
+  behind:
+    "There is nothing to change on this server. Whoever runs the push gateway has to put it right.",
+  again: "The server tries again within an hour, and once it gets through, this notice goes away.",
+  tell: "You can tell everybody with an announcement, on the “Announcements” page: until it works again, they have to open the app to see new messages. On Android, they can also open “Notifications” under “Me” and choose “The app stays connected”.",
+} as const;
+
 /** Who is logged in to the backend, and the end of every login (logins.tsx). */
 export const LOGINS_TEXT = {
   title: "Signed in to the console",
