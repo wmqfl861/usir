@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# An experiment, not to be merged: does a server of every older version come up to today's?
+name: try upgrade
+
+on:
+  push:
+    branches: ["claude/wp0-try-upgrade-*"]
+
+permissions:
+  contents: read
+
+jobs:
+  upgrade:
+    name: from ${{ matrix.from }}
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        from: ["1 d7e5d75f9", "8 2a9a38eaa"]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - run: tools/ci/own-network.sh
+      - run: tools/dev/ci-docker-mirror.sh
+      - env:
+          FROM: ${{ matrix.from }}
+        run: sudo nsenter --net=/run/netns/usir bash try/upgrade.sh "${FROM#* }" "$GITHUB_SHA"
