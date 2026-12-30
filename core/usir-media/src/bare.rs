@@ -721,7 +721,7 @@ fn unzipped(chunk: &[u8]) -> Option<Vec<u8>> {
     };
     let mut profile = Vec::new();
     // Some bytes can become a great many.
-    let mut unpacked = ZlibDecoder::new(packed).take(profile::MAX_BYTES + 1);
+    let mut unpacked = ZlibDecoder::new(packed).take(profile::MAX_BYTES);
     unpacked.read_to_end(&mut profile).ok()?;
     Some(profile)
 }

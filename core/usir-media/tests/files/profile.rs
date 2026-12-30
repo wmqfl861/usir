@@ -20,7 +20,7 @@ fn numbers(numbers: &[u32]) -> Vec<u8> {
 /// A profile of the version `major` with `things` in it, for `space`.
 pub fn profile(major: u8, space: &[u8; 4], things: &[Thing]) -> Vec<u8> {
     let mut header = [*b"hidd"; 32].concat();
-    header[8..12].copy_from_slice(&[major, 0x20, 0, 0]);
+    header[8..10].copy_from_slice(&[major, 0x20]);
     header[12..16].copy_from_slice(b"mntr");
     header[16..20].copy_from_slice(space);
     header[20..24].copy_from_slice(b"XYZ ");
@@ -52,7 +52,15 @@ pub fn needed(space: &[u8; 4], steps: usize) -> Vec<Thing> {
     let mut things = vec![(b"wtpt", color(0xf6d6))];
     match space {
         b"GRAY" => things.push((b"kTRC", curve)),
-        b"CMYK" => things.push((b"A2B0", table(b"mft1", [4, 3, 2], [256, 256]))),
+        b"CMYK" => things.extend([
+            (b"A2B0", table(b"mft1", [4, 3, 2], [256, 256])),
+            (b"A2B1", table(b"mft2", [4, 3, 2], [2, 3])),
+            (b"A2B2", table(b"mft2", [4, 3, 1], [2, 2])),
+            (b"B2A0", table(b"mft2", [3, 4, 2], [2, 2])),
+            (b"B2A1", table(b"mft2", [3, 4, 2], [3, 2])),
+            (b"B2A2", table(b"mft2", [3, 4, 2], [2, 2])),
+            (b"gamt", table(b"mft2", [3, 1, 2], [2, 2])),
+        ]),
         _ => things.extend([
             (b"chad", value(b"sf32", &[5; 36])),
             (b"rXYZ", color(0x6fa0)),
@@ -61,6 +69,7 @@ pub fn needed(space: &[u8; 4], steps: usize) -> Vec<Thing> {
             (b"rTRC", curve.clone()),
             (b"gTRC", curve.clone()),
             (b"bTRC", curve),
+            (b"cicp", value(b"cicp", &[12, 13, 0, 1])),
         ]),
     }
     things
@@ -89,7 +98,8 @@ pub fn written(major: u8, space: &[u8; 4], steps: usize) -> Vec<u8> {
         (b"cprt", value(b"text", b"hidden\0")),
         (b"dmnd", value(b"desc", b"\0\0\0\x07hidden\0")),
     ];
-    things.extend(needed(space, steps));
+    let needed = needed(space, steps).into_iter();
+    things.extend(needed.map(|(name, value)| (name, [&value[..], b"hidden"].concat())));
     things.extend([
         (b"mmod", value(b"mmod", b"hidden")),
         (b"vcgt", value(b"vcgt", b"hidden")),
@@ -245,7 +255,7 @@ fn a_profile_that_explains_nothing_is_none() {
     for (at, (name, _)) in colors.iter().enumerate() {
         let mut fewer = colors.clone();
         fewer.remove(at);
-        let is_enough = matches!(*name, b"wtpt" | b"chad");
+        let is_enough = matches!(*name, b"wtpt" | b"chad" | b"cicp");
         assert_eq!(bare(&profile(4, b"RGB ", &fewer), b"RGB ").is_some(), is_enough);
         // What is no colour, or no curve, is as good as nothing.
         let mut other = colors.clone();
@@ -270,6 +280,13 @@ fn a_profile_that_explains_nothing_is_none() {
     }
     for length in 0..whole.len() {
         assert_eq!(bare(&whole[..length], b"RGB "), None);
+    }
+    // It ends where it says, whatever follows.
+    let mut gray = profile(4, b"GRAY", &needed(b"GRAY", 6));
+    let length = gray.len() as u32;
+    for (length, is_enough) in [(length, true), (length - 1, false), (0, false)] {
+        gray[..4].copy_from_slice(&length.to_be_bytes());
+        assert_eq!(bare(&gray, b"GRAY").is_some(), is_enough);
     }
     // Its version, what kind of device it is for, and how it writes colours.
     for (at, others) in [
@@ -304,12 +321,14 @@ fn a_profile_is_no_longer_than_it_has_to_be() {
     assert_eq!(bare(&new, b"RGB "), Some(new));
 
     // Up to four megabytes.
-    let steps = |length: usize| (length - bare(&written(4, b"GRAY", 0), b"GRAY").unwrap().len()) / 2;
-    let long = written(4, b"GRAY", steps(4 << 20) - 200);
-    assert!(bare(&long, b"GRAY").is_some());
-    let long = written(4, b"GRAY", steps(4 << 20));
-    assert!(long.len() > 4 << 20);
-    assert_eq!(bare(&long, b"GRAY"), None);
+    let as_long_as = |length: usize| {
+        let mut old = written(4, b"GRAY", 5);
+        old.resize(length, b'x');
+        old[..4].copy_from_slice(&(length as u32).to_be_bytes());
+        bare(&old, b"GRAY")
+    };
+    assert!(as_long_as(4 << 20).is_some());
+    assert_eq!(as_long_as((4 << 20) + 1), None);
 
     // Neither does it get longer when everything in it is about the same bytes.
     let table = value(b"mAB ", &vec![7; 3 << 20]);

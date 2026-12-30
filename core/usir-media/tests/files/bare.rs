@@ -6,6 +6,7 @@
 
 use std::collections::BTreeSet;
 use std::io::{self, Cursor, ErrorKind, Read, Seek, SeekFrom, Write};
+use std::iter;
 
 use flate2::Compression;
 use flate2::write::ZlibEncoder;
@@ -804,6 +805,18 @@ fn a_png_has_only_what_belongs_there() {
     assert_eq!(bare(&endless).unwrap_err().kind(), ErrorKind::UnexpectedEof);
 }
 
+/// Bytes that nobody can pack any closer.
+fn noise(length: usize) -> Vec<u8> {
+    let mut state = 1_u32;
+    let next = || {
+        state ^= state << 13;
+        state ^= state >> 17;
+        state ^= state << 5;
+        state as u8
+    };
+    iter::repeat_with(next).take(length).collect()
+}
+
 /// How a program packs a profile for a PNG file.
 fn zipped(profile: &[u8]) -> Vec<u8> {
     let mut packed = ZlibEncoder::new(b"hidden\0\0".to_vec(), Compression::best());
@@ -853,12 +866,17 @@ fn a_png_says_what_its_colors_mean() {
         let long = [&[b'x'; 79][..], &packed[6..]].concat();
         assert_eq!(says(picture, &[chunk(b"iCCP", &long)]), new);
     }
-    // Some hundred bytes can stand for a great many.
-    let long = [written(4, b"RGB ", 5), vec![0; 5 << 20]].concat();
-    assert!(zipped(&long).len() < 10_000);
-    assert!(says(clear, &[zipped(&long)]).is_some());
+    // Some thousand bytes can stand for a great many.
+    let colors = written(4, b"RGB ", 5);
+    let long = zipped(&[&colors[..], &[0; 5 << 20]].concat());
+    assert!(long.len() < 10_000);
+    assert!(says(clear, &[long]).is_some());
     let long = written(4, b"RGB ", 2 << 20);
     assert_eq!(says(clear, &[zipped(&long)]), None);
+    // Those that take a great many themselves are not looked at.
+    let long = zipped(&[colors, noise(5 << 20)].concat());
+    assert!(long.len() > 4 << 20);
+    assert_eq!(says(clear, &[long]), None);
 }
 
 #[test]
@@ -1054,6 +1072,7 @@ fn a_webp_has_only_what_belongs_there() {
         assert_eq!(bare(&[&whole[..], b"hidden"].concat()).unwrap(), whole);
     }
     // What else there is goes, and the flags with it.
+    let longer_than = |length| [colors.clone(), vec![0; length]].concat();
     let plain = webp(&[canvas(0x10), lossless()]);
     for more in [
         vec![canvas(0x10), note.clone(), lossless(), note.clone()],
@@ -1067,7 +1086,7 @@ fn a_webp_has_only_what_belongs_there() {
             lossless(),
             riff(b"EXIF", &[&exif(6)[..], &[0; 1 << 16]].concat()),
         ],
-        vec![canvas(0x38), riff(b"ICCP", &vec![0; (4 << 20) + 1]), lossless()],
+        vec![canvas(0x38), riff(b"ICCP", &longer_than(4 << 20)), lossless()],
         // A profile that says nothing, or something of other colours.
         vec![canvas(0x30), riff(b"ICCP", b"profile"), lossless()],
         vec![canvas(0x30), riff(b"ICCP", &written(4, b"GRAY", 5)), lossless()],
