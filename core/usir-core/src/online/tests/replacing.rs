@@ -359,6 +359,38 @@ async fn it_does_not_wait_long_for_the_server() {
     is_replaced(&world, &app, &new).await;
 }
 
+/// Whoever has the old key logs in with it on another phone before the server
+/// has heard of the new one. That does not hold this phone up: the new key
+/// ends their takeover.
+#[tokio::test]
+async fn it_goes_on_while_somebody_takes_the_account_over() {
+    let world = World::new();
+    let app = App::of_a_key(&world).await;
+    let heard = Heard::by(&app);
+    let new = app.prepares().await;
+    cannot_tell(&world, &app.phone);
+    assert_eq!(app.replaces().await.unwrap_err().kind, ErrorKind::Network);
+    app.phone.drop_hook();
+    // It does not go on before it has heard of the other phone.
+    let at_keys = app.modules().await.user_is_at_keys();
+    world.server.set_reachable(true);
+    let other = App::open(&world, Phone::new(&world)).await;
+    other.logins().log_in_with_key(from_words(KEY)).await.unwrap();
+    assert_eq!(stands(&other.account).0, Phase::TakeoverPending);
+    in_time(&world, async || app.account.state().new_phone.is_some()).await;
+    assert_eq!(replacement(&app).await, Replacement::UnderWay);
+    drop(at_keys);
+
+    let ((), waited) = takes(&world, SECOND, heard.is(is_done)).await;
+    assert!(waited < MINUTE, "{waited:?}");
+    in_time(&world, async || {
+        stands(&other.account) == (Phase::SignedOut, Some(Reason::TakeoverEnded))
+    })
+    .await;
+    assert_eq!(stands(&app.account), (Phase::SignedIn, None));
+    is_replaced(&world, &app, &new).await;
+}
+
 /// The user comes to the page while the phone is at it by itself, and slow.
 /// They do not wait for that: it goes on under their eyes.
 #[tokio::test]

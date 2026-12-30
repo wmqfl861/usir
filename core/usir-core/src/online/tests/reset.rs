@@ -9,7 +9,7 @@ use usir_types::identity::{DeclarationStatus, codes};
 use usir_types::matrix::codes as matrix_codes;
 use usir_types::{ErrorKind, IdentityProvider, MasterKey};
 
-use super::modules::{TENTH, in_time, takes};
+use super::modules::{self, TENTH, in_time, takes};
 use super::security::Heard;
 use super::standing::suspended;
 use super::*;
@@ -306,6 +306,36 @@ async fn a_phone_finishes_what_the_user_began() {
         assert_ne!(app.holds().await, held);
         app.comes_back_with(&world, NEW).await;
     }
+}
+
+/// Another phone is taking the account over by then, and this one finishes it
+/// all the same, soon: until it has, everything that it sends opens with the
+/// keys from before, and what the user gave brings nothing to the other phone.
+#[tokio::test]
+async fn a_phone_finishes_it_while_another_takes_the_account_over() {
+    let world = World::new();
+    let app = App::of_careful_alice(&world).await;
+    let (heard, held) = (Heard::by(&app), app.holds().await);
+    heard.is(|now| now.recovery == Some(Recovery::Password)).await;
+    let before = heard.last();
+    let reauth = app.starts_over(NEW).await;
+    let code = code_for(&world, &reauth).await;
+    let user = app.modules().await.user_id;
+    let matrix = world.server.matrix();
+    matrix.lose_account_data_writes(&user, DEFAULT_KEY, usize::MAX).unwrap();
+    reauth.verify_code(&code, None).await.unwrap_err();
+    let other = App::open(&world, Phone::new(&world)).await;
+    world.log_in(&other.account, ALICE).await.unwrap();
+    assert_eq!(stands(&other.account).0, Phase::TakeoverPending);
+    in_time(&world, async || app.account.state().new_phone.is_some()).await;
+    assert_eq!(heard.last().encryption, Encryption::SettingUp);
+
+    matrix.lose_account_data_writes(&user, DEFAULT_KEY, 0).unwrap();
+    let ((), waited) = takes(&world, modules::SECOND, is_another(&heard, &before)).await;
+    assert!(waited < Duration::from_secs(120), "{waited:?}");
+    assert_ne!(app.holds().await, held);
+    other.recover(NEW).await;
+    assert_eq!(other.holds().await, app.holds().await);
 }
 
 /// The server has taken the new identity and nothing else, which the app

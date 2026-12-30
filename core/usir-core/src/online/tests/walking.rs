@@ -858,7 +858,11 @@ impl<'a> Walk<'a> {
                 self.has_all(new, &there).await;
                 Some(Ok(()))
             }
-            Some(Ok([_, Err(error)]) | Err(error)) => Some(Err(error)),
+            Some(Ok([sent, Err(error)])) => {
+                self.note(format!("    the old phone says: {sent:?}"));
+                Some(Err(error))
+            }
+            Some(Err(error)) => Some(Err(error)),
             None => None,
         };
         self.both[n].app = Some(old);
