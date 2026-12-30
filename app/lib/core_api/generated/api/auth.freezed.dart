@@ -800,4 +800,364 @@ String toString() {
 
 
 
+/// @nodoc
+mixin _$LoginUnderWay {
+
+/// `server_name` of the server.
+ String get server;
+/// Create a copy of LoginUnderWay
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$LoginUnderWayCopyWith<LoginUnderWay> get copyWith => _$LoginUnderWayCopyWithImpl<LoginUnderWay>(this as LoginUnderWay, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+  final _this = this as LoginUnderWay;
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is LoginUnderWay&&(identical(other.server, _this.server) || other.server == _this.server));
+}
+
+
+@override
+int get hashCode {
+  final _this = this as LoginUnderWay;
+  return Object.hash(runtimeType,_this.server);
+}
+
+@override
+String toString() {
+  final _this = this as LoginUnderWay;
+  return 'LoginUnderWay(server: ${_this.server})';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $LoginUnderWayCopyWith<$Res>  {
+  factory $LoginUnderWayCopyWith(LoginUnderWay value, $Res Function(LoginUnderWay) _then) = _$LoginUnderWayCopyWithImpl;
+@useResult
+$Res call({
+ String server
+});
+
+
+
+
+}
+/// @nodoc
+class _$LoginUnderWayCopyWithImpl<$Res>
+    implements $LoginUnderWayCopyWith<$Res> {
+  _$LoginUnderWayCopyWithImpl(this._self, this._then);
+
+  final LoginUnderWay _self;
+  final $Res Function(LoginUnderWay) _then;
+
+/// Create a copy of LoginUnderWay
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') @override $Res call({Object? server = null,}) {
+  return _then(_self.copyWith(
+server: null == server ? _self.server : server // ignore: cast_nullable_to_non_nullable
+as String,
+  ));
+}
+
+}
+
+
+/// Adds pattern-matching-related methods to [LoginUnderWay].
+extension LoginUnderWayPatterns on LoginUnderWay {
+/// A variant of `map` that fallback to returning `orElse`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( LoginUnderWay_Code value)?  code,TResult Function( LoginUnderWay_Service value)?  service,required TResult orElse(),}){
+final _that = this;
+switch (_that) {
+case LoginUnderWay_Code() when code != null:
+return code(_that);case LoginUnderWay_Service() when service != null:
+return service(_that);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// Callbacks receives the raw object, upcasted.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case final Subclass2 value:
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( LoginUnderWay_Code value)  code,required TResult Function( LoginUnderWay_Service value)  service,}){
+final _that = this;
+switch (_that) {
+case LoginUnderWay_Code():
+return code(_that);case LoginUnderWay_Service():
+return service(_that);}
+}
+/// A variant of `map` that fallback to returning `null`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( LoginUnderWay_Code value)?  code,TResult? Function( LoginUnderWay_Service value)?  service,}){
+final _that = this;
+switch (_that) {
+case LoginUnderWay_Code() when code != null:
+return code(_that);case LoginUnderWay_Service() when service != null:
+return service(_that);case _:
+  return null;
+
+}
+}
+/// A variant of `when` that fallback to an `orElse` callback.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( String server,  CodeAddress to,  String? inviteCode,  CodeSent sent)?  code,TResult Function( String server,  LoginService service,  String url)?  service,required TResult orElse(),}) {final _that = this;
+switch (_that) {
+case LoginUnderWay_Code() when code != null:
+return code(_that.server,_that.to,_that.inviteCode,_that.sent);case LoginUnderWay_Service() when service != null:
+return service(_that.server,_that.service,_that.url);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// As opposed to `map`, this offers destructuring.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case Subclass2(:final field2):
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( String server,  CodeAddress to,  String? inviteCode,  CodeSent sent)  code,required TResult Function( String server,  LoginService service,  String url)  service,}) {final _that = this;
+switch (_that) {
+case LoginUnderWay_Code():
+return code(_that.server,_that.to,_that.inviteCode,_that.sent);case LoginUnderWay_Service():
+return service(_that.server,_that.service,_that.url);}
+}
+/// A variant of `when` that fallback to returning `null`
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( String server,  CodeAddress to,  String? inviteCode,  CodeSent sent)?  code,TResult? Function( String server,  LoginService service,  String url)?  service,}) {final _that = this;
+switch (_that) {
+case LoginUnderWay_Code() when code != null:
+return code(_that.server,_that.to,_that.inviteCode,_that.sent);case LoginUnderWay_Service() when service != null:
+return service(_that.server,_that.service,_that.url);case _:
+  return null;
+
+}
+}
+
+}
+
+/// @nodoc
+
+
+class LoginUnderWay_Code extends LoginUnderWay {
+  const LoginUnderWay_Code({required this.server, required this.to, this.inviteCode, required this.sent}): super._();
+  
+
+/// `server_name` of the server.
+@override final  String server;
+/// Where the code went.
+ final  CodeAddress to;
+/// The invite code that the user gave for it, to send another one
+/// with.
+ final  String? inviteCode;
+/// What there is to say about the latest code now.
+ final  CodeSent sent;
+
+/// Create a copy of LoginUnderWay
+/// with the given fields replaced by the non-null parameter values.
+@override @JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$LoginUnderWay_CodeCopyWith<LoginUnderWay_Code> get copyWith => _$LoginUnderWay_CodeCopyWithImpl<LoginUnderWay_Code>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is LoginUnderWay_Code&&(identical(other.server, server) || other.server == server)&&(identical(other.to, to) || other.to == to)&&(identical(other.inviteCode, inviteCode) || other.inviteCode == inviteCode)&&(identical(other.sent, sent) || other.sent == sent));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,server,to,inviteCode,sent);
+}
+
+@override
+String toString() {
+    return 'LoginUnderWay.code(server: $server, to: $to, inviteCode: $inviteCode, sent: $sent)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $LoginUnderWay_CodeCopyWith<$Res> implements $LoginUnderWayCopyWith<$Res> {
+  factory $LoginUnderWay_CodeCopyWith(LoginUnderWay_Code value, $Res Function(LoginUnderWay_Code) _then) = _$LoginUnderWay_CodeCopyWithImpl;
+@override @useResult
+$Res call({
+ String server, CodeAddress to, String? inviteCode, CodeSent sent
+});
+
+
+$CodeAddressCopyWith<$Res> get to;
+
+}
+/// @nodoc
+class _$LoginUnderWay_CodeCopyWithImpl<$Res>
+    implements $LoginUnderWay_CodeCopyWith<$Res> {
+  _$LoginUnderWay_CodeCopyWithImpl(this._self, this._then);
+
+  final LoginUnderWay_Code _self;
+  final $Res Function(LoginUnderWay_Code) _then;
+
+/// Create a copy of LoginUnderWay
+/// with the given fields replaced by the non-null parameter values.
+@override @pragma('vm:prefer-inline') $Res call({Object? server = null,Object? to = null,Object? inviteCode = freezed,Object? sent = null,}) {
+  return _then(LoginUnderWay_Code(
+server: null == server ? _self.server : server // ignore: cast_nullable_to_non_nullable
+as String,to: null == to ? _self.to : to // ignore: cast_nullable_to_non_nullable
+as CodeAddress,inviteCode: freezed == inviteCode ? _self.inviteCode : inviteCode // ignore: cast_nullable_to_non_nullable
+as String?,sent: null == sent ? _self.sent : sent // ignore: cast_nullable_to_non_nullable
+as CodeSent,
+  ));
+}
+
+/// Create a copy of LoginUnderWay
+/// with the given fields replaced by the non-null parameter values.
+@override
+@pragma('vm:prefer-inline')
+$CodeAddressCopyWith<$Res> get to {
+  
+  return $CodeAddressCopyWith<$Res>(_self.to, (value) {
+    return _then(_self.copyWith(to: value));
+  });
+}
+}
+
+/// @nodoc
+
+
+class LoginUnderWay_Service extends LoginUnderWay {
+  const LoginUnderWay_Service({required this.server, required this.service, required this.url}): super._();
+  
+
+/// `server_name` of the server.
+@override final  String server;
+/// Which of the two.
+ final  LoginService service;
+/// The page of the login service, as in [`ServicePrompt`].
+ final  String url;
+
+/// Create a copy of LoginUnderWay
+/// with the given fields replaced by the non-null parameter values.
+@override @JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$LoginUnderWay_ServiceCopyWith<LoginUnderWay_Service> get copyWith => _$LoginUnderWay_ServiceCopyWithImpl<LoginUnderWay_Service>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is LoginUnderWay_Service&&(identical(other.server, server) || other.server == server)&&(identical(other.service, service) || other.service == service)&&(identical(other.url, url) || other.url == url));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,server,service,url);
+}
+
+@override
+String toString() {
+    return 'LoginUnderWay.service(server: $server, service: $service, url: $url)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $LoginUnderWay_ServiceCopyWith<$Res> implements $LoginUnderWayCopyWith<$Res> {
+  factory $LoginUnderWay_ServiceCopyWith(LoginUnderWay_Service value, $Res Function(LoginUnderWay_Service) _then) = _$LoginUnderWay_ServiceCopyWithImpl;
+@override @useResult
+$Res call({
+ String server, LoginService service, String url
+});
+
+
+
+
+}
+/// @nodoc
+class _$LoginUnderWay_ServiceCopyWithImpl<$Res>
+    implements $LoginUnderWay_ServiceCopyWith<$Res> {
+  _$LoginUnderWay_ServiceCopyWithImpl(this._self, this._then);
+
+  final LoginUnderWay_Service _self;
+  final $Res Function(LoginUnderWay_Service) _then;
+
+/// Create a copy of LoginUnderWay
+/// with the given fields replaced by the non-null parameter values.
+@override @pragma('vm:prefer-inline') $Res call({Object? server = null,Object? service = null,Object? url = null,}) {
+  return _then(LoginUnderWay_Service(
+server: null == server ? _self.server : server // ignore: cast_nullable_to_non_nullable
+as String,service: null == service ? _self.service : service // ignore: cast_nullable_to_non_nullable
+as LoginService,url: null == url ? _self.url : url // ignore: cast_nullable_to_non_nullable
+as String,
+  ));
+}
+
+
+}
+
 // dart format on

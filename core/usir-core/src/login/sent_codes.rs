@@ -4,10 +4,11 @@
 //! second verification. The user can give any of them that still counts:
 //! they may arrive late, and in another order.
 
+use serde::{Deserialize, Serialize};
 use usir_types::error_codes::{
     USIR_AUTH_CODE_EXPIRED, USIR_AUTH_CODE_INVALID, USIR_AUTH_LOGIN_GUARD_INVALID, USIR_AUTH_LOGIN_GUARD_REQUIRED,
 };
-use usir_types::server_api::{self, CodeSession};
+use usir_types::server_api::{self, CodeSession, LoginMethod};
 use usir_types::{ErrorKind, Result, Timestamp, UsirError};
 
 use super::CodeSent;
@@ -29,17 +30,62 @@ pub(crate) struct SentCodes {
 struct SentCode {
     session: CodeSession,
     until: Timestamp,
+    /// When the next one can go.
+    next: Timestamp,
     /// The user has given this one, and the server asks for the login
     /// passphrase as well.
     is_right: bool,
 }
 
+/// A code as it is written down (`kept`).
+#[derive(Serialize, Deserialize)]
+pub(super) struct KeptCode {
+    session: String,
+    until: Timestamp,
+    next: Timestamp,
+}
+
 impl SentCodes {
+    /// Those that were written down, which came by `method`.
+    pub(super) fn from_kept(method: LoginMethod, kept: Vec<KeptCode>) -> Self {
+        let open = kept.into_iter().map(|code| SentCode {
+            session: CodeSession {
+                method,
+                id: code.session,
+            },
+            until: code.until,
+            next: code.next,
+            is_right: false,
+        });
+        Self { open: open.collect() }
+    }
+
+    /// What to write down of them.
+    pub(super) fn to_keep(&self) -> Vec<KeptCode> {
+        let open = self.open.iter().map(|sent| KeptCode {
+            session: sent.session.id.clone(),
+            until: sent.until,
+            next: sent.next,
+        });
+        open.collect()
+    }
+
+    /// What there is to tell the user about the latest one at `now`; `None`
+    /// when none counts any more.
+    pub(super) fn latest(&self, now: Timestamp) -> Option<CodeSent> {
+        let latest = self.open.iter().rfind(|sent| now < sent.until)?;
+        Some(CodeSent {
+            valid_for: latest.until.saturating_duration_since(now),
+            resend_after: latest.next.saturating_duration_since(now),
+        })
+    }
+
     /// Another one is on its way. Gives what to tell the user about it.
     pub(crate) fn add(&mut self, NewCode { sent, asked }: NewCode) -> CodeSent {
         self.open.push(SentCode {
             session: sent.session,
             until: asked.saturating_add(sent.valid_for),
+            next: asked.saturating_add(sent.resend_after),
             is_right: false,
         });
         CodeSent {

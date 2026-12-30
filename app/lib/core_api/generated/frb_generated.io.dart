@@ -874,6 +874,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   CodeAddress dco_decode_box_autoadd_code_address(dynamic raw);
 
   @protected
+  CodeSent dco_decode_box_autoadd_code_sent(dynamic raw);
+
+  @protected
   CommunityChange dco_decode_box_autoadd_community_change(dynamic raw);
 
   @protected
@@ -950,6 +953,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   LoginIdentity dco_decode_box_autoadd_login_identity(dynamic raw);
+
+  @protected
+  LoginUnderWay dco_decode_box_autoadd_login_under_way(dynamic raw);
 
   @protected
   MemberEntry dco_decode_box_autoadd_member_entry(dynamic raw);
@@ -1484,6 +1490,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   LoginService dco_decode_login_service(dynamic raw);
 
   @protected
+  LoginUnderWay dco_decode_login_under_way(dynamic raw);
+
+  @protected
   Measurement dco_decode_measurement(dynamic raw);
 
   @protected
@@ -1689,6 +1698,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   LoginIdentity? dco_decode_opt_box_autoadd_login_identity(dynamic raw);
+
+  @protected
+  LoginUnderWay? dco_decode_opt_box_autoadd_login_under_way(dynamic raw);
 
   @protected
   MessageDeletion? dco_decode_opt_box_autoadd_message_deletion(dynamic raw);
@@ -2717,6 +2729,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   CodeAddress sse_decode_box_autoadd_code_address(SseDeserializer deserializer);
 
   @protected
+  CodeSent sse_decode_box_autoadd_code_sent(SseDeserializer deserializer);
+
+  @protected
   CommunityChange sse_decode_box_autoadd_community_change(
     SseDeserializer deserializer,
   );
@@ -2825,6 +2840,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   LoginIdentity sse_decode_box_autoadd_login_identity(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  LoginUnderWay sse_decode_box_autoadd_login_under_way(
     SseDeserializer deserializer,
   );
 
@@ -3479,6 +3499,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   LoginService sse_decode_login_service(SseDeserializer deserializer);
 
   @protected
+  LoginUnderWay sse_decode_login_under_way(SseDeserializer deserializer);
+
+  @protected
   Measurement sse_decode_measurement(SseDeserializer deserializer);
 
   @protected
@@ -3720,6 +3743,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   LoginIdentity? sse_decode_opt_box_autoadd_login_identity(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  LoginUnderWay? sse_decode_opt_box_autoadd_login_under_way(
     SseDeserializer deserializer,
   );
 
@@ -4952,6 +4980,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_code_sent(
+    CodeSent self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_community_change(
     CommunityChange self,
     SseSerializer serializer,
@@ -5101,6 +5135,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_login_identity(
     LoginIdentity self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_login_under_way(
+    LoginUnderWay self,
     SseSerializer serializer,
   );
 
@@ -5966,6 +6006,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_login_service(LoginService self, SseSerializer serializer);
 
   @protected
+  void sse_encode_login_under_way(LoginUnderWay self, SseSerializer serializer);
+
+  @protected
   void sse_encode_measurement(Measurement self, SseSerializer serializer);
 
   @protected
@@ -6273,6 +6316,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_box_autoadd_login_identity(
     LoginIdentity? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_login_under_way(
+    LoginUnderWay? self,
     SseSerializer serializer,
   );
 

@@ -50,7 +50,7 @@ async fn the_page_in_the_browser_signs_up_and_logs_in() {
             let prompt = logins.start_service_login(NAME, service).await.unwrap();
             assert_eq!(asked(&prompt, "nonce"), prompt.nonce);
             let back = sign_in(&world, &prompt, service, person);
-            assert_eq!(email(logins.service_answered(back.clone())), address);
+            assert_eq!(email(logins.service_answered(back.clone()).await), address);
             // Nobody is logged in before the user has seen whose it is.
             assert_eq!(stands(&account).0, Phase::SignedOut);
             assert_eq!(logins.log_in_with_service(None, None).await.unwrap(), outcome);
@@ -61,7 +61,7 @@ async fn the_page_in_the_browser_signs_up_and_logs_in() {
             };
             assert_eq!(account.login_identity().await.unwrap(), Some(identity));
             // That is over: the same link does nothing any more.
-            assert!(logins.service_answered(back).unwrap().is_none());
+            assert!(logins.service_answered(back).await.unwrap().is_none());
             let refused = logins.log_in_with_service(None, None).await.unwrap_err();
             assert_eq!(refused.kind, ErrorKind::InvalidInput);
             account.log_out(false).await.unwrap();
@@ -80,14 +80,14 @@ async fn a_component_of_the_phone_does_as_well() {
     // It is the same account in the browser.
     let (_phone, other, logins) = new_phone(&world).await;
     let prompt = logins.start_service_login(NAME, GOOGLE).await.unwrap();
-    email_of(&logins, sign_in(&world, &prompt, GOOGLE, ALICE));
+    email_of(&logins, sign_in(&world, &prompt, GOOGLE, ALICE)).await;
     let outcome = logins.log_in_with_service(None, None).await.unwrap();
     assert_eq!(outcome, LoginOutcome::ExistingAccount);
     assert_eq!(stands(&other), (Phase::TakeoverPending, None));
 }
 
-fn email_of(logins: &Logins, back: OidcCallback) -> Option<String> {
-    email(logins.service_answered(back))
+async fn email_of(logins: &Logins, back: OidcCallback) -> Option<String> {
+    email(logins.service_answered(back).await)
 }
 
 #[tokio::test]
@@ -98,20 +98,20 @@ async fn only_the_first_answer_with_the_right_state_counts() {
     let prompt = logins.start_service_login(NAME, GOOGLE).await.unwrap();
     assert_ne!(asked(&earlier, "state"), asked(&prompt, "state"));
     let old = sign_in(&world, &earlier, GOOGLE, BOB);
-    assert!(logins.service_answered(old).unwrap().is_none());
+    assert!(logins.service_answered(old).await.unwrap().is_none());
     let refused = logins.log_in_with_service(None, None).await.unwrap_err();
     assert_eq!(refused.kind, ErrorKind::InvalidInput);
 
     // The user goes back there after they have cancelled.
     let cancelled = logins.service_answered(link_back(&prompt, "error=access_denied"));
-    assert_eq!(cancelled.err().unwrap().code, codes::SERVICE_FAILED);
+    assert_eq!(cancelled.await.err().unwrap().code, codes::SERVICE_FAILED);
     let hers = sign_in(&world, &prompt, GOOGLE, ALICE);
-    assert_eq!(email_of(&logins, hers).as_deref(), Some(ALICE));
+    assert_eq!(email_of(&logins, hers).await.as_deref(), Some(ALICE));
     // Somebody has seen that link, and puts another answer into it.
     let theirs = sign_in(&world, &prompt, GOOGLE, BOB);
-    assert!(logins.service_answered(theirs).unwrap().is_none());
+    assert!(logins.service_answered(theirs).await.unwrap().is_none());
     let failed = link_back(&prompt, "error=access_denied");
-    assert!(logins.service_answered(failed).unwrap().is_none());
+    assert!(logins.service_answered(failed).await.unwrap().is_none());
     logins.log_in_with_service(None, None).await.unwrap();
     let email = Some(ALICE.to_owned());
     let identity = account.login_identity().await.unwrap();
@@ -127,7 +127,11 @@ async fn another_way_to_log_in_takes_its_place() {
     // An address that no code can go to does not.
     let typo = CodeAddress::Email("alice".to_owned());
     logins.send_code(NAME, &typo, None).await.unwrap_err();
-    assert!(email_of(&logins, sign_in(&world, &prompt, GOOGLE, ALICE)).is_some());
+    assert!(
+        email_of(&logins, sign_in(&world, &prompt, GOOGLE, ALICE))
+            .await
+            .is_some()
+    );
 
     logins.send_code(NAME, &mail, None).await.unwrap();
     let refused = logins.log_in_with_service(None, None).await.unwrap_err();
@@ -138,7 +142,7 @@ async fn another_way_to_log_in_takes_its_place() {
     world.clock.advance(Duration::from_secs(60));
     logins.send_code(NAME, &mail, None).await.unwrap();
     let late = sign_in(&world, &prompt, GOOGLE, ALICE);
-    assert!(logins.service_answered(late).unwrap().is_none());
+    assert!(logins.service_answered(late).await.unwrap().is_none());
 }
 
 /// The servers of a phone. The first one that it looks for is found late.
@@ -190,7 +194,7 @@ async fn a_late_beginning_does_not_take_the_place_of_a_later_one() {
             let code = world.server.last_code(&mail).unwrap();
             logins.log_in_with_code(&code, None).await
         } else {
-            email_of(&logins, sign_in(&world, &apple, APPLE, "Alice"));
+            email_of(&logins, sign_in(&world, &apple, APPLE, "Alice")).await;
             logins.log_in_with_service(None, None).await
         };
         assert_eq!(outcome.unwrap(), LoginOutcome::NewAccount);
@@ -205,7 +209,7 @@ async fn the_same_answer_does_once_the_invite_code_is_right() {
     let (_phone, _account, logins) = new_phone(&world).await;
     let check = logins.prepare_human_check(NAME, LoginMethod::Google).await.unwrap();
     let prompt = logins.start_service_login(NAME, GOOGLE).await.unwrap();
-    email_of(&logins, sign_in(&world, &prompt, GOOGLE, ALICE));
+    email_of(&logins, sign_in(&world, &prompt, GOOGLE, ALICE)).await;
     assert_eq!(refusal(&logins, None).await, USIR_AUTH_INVITE_CODE_REQUIRED);
     assert_eq!(refusal(&logins, Some("hello")).await, USIR_AUTH_INVITE_CODE_INVALID);
     // One puzzle is enough for all of that.
@@ -229,7 +233,7 @@ async fn an_answer_that_is_not_for_this_login_is_refused() {
     assert_eq!(refused.code, USIR_AUTH_METHOD_DISABLED);
 
     let prompt = logins.start_service_login(NAME, GOOGLE).await.unwrap();
-    email_of(&logins, link_back(&prompt, "id_token=a.b.c"));
+    email_of(&logins, link_back(&prompt, "id_token=a.b.c")).await;
     assert_eq!(refusal(&logins, None).await, USIR_AUTH_OIDC_TOKEN_INVALID);
     let for_another = world.server.sign_in(GOOGLE, ALICE, "another nonce");
     let refused = logins.log_in_with_service(Some(&for_another), None).await;
@@ -237,7 +241,7 @@ async fn an_answer_that_is_not_for_this_login_is_refused() {
 
     // The user takes too long.
     let prompt = logins.start_service_login(NAME, GOOGLE).await.unwrap();
-    email_of(&logins, sign_in(&world, &prompt, GOOGLE, ALICE));
+    email_of(&logins, sign_in(&world, &prompt, GOOGLE, ALICE)).await;
     world.clock.advance(Duration::from_secs(600));
     assert_eq!(refusal(&logins, None).await, USIR_AUTH_OIDC_NONCE_MISMATCH);
 }
@@ -247,7 +251,7 @@ async fn it_goes_on_after_something_failed_on_the_phone() {
     let world = World::new();
     let (phone, account, logins) = new_phone(&world).await;
     let prompt = logins.start_service_login(NAME, GOOGLE).await.unwrap();
-    email_of(&logins, sign_in(&world, &prompt, GOOGLE, ALICE));
+    email_of(&logins, sign_in(&world, &prompt, GOOGLE, ALICE)).await;
     world.server.set_reachable(false);
     let refused = logins.log_in_with_service(None, None).await.unwrap_err();
     assert_eq!(refused.kind, ErrorKind::Network);
@@ -266,7 +270,7 @@ async fn an_answer_of_the_server_that_is_lost_takes_another_visit_at_most() {
     let world = World::new();
     let (phone, account, logins) = new_phone(&world).await;
     let prompt = logins.start_service_login(NAME, GOOGLE).await.unwrap();
-    email_of(&logins, sign_in(&world, &prompt, GOOGLE, ALICE));
+    email_of(&logins, sign_in(&world, &prompt, GOOGLE, ALICE)).await;
     // The server asks for a puzzle and gives one, and the account is there.
     let server = world.server.clone();
     server.lose_answer_after(2);
@@ -276,7 +280,7 @@ async fn an_answer_of_the_server_that_is_lost_takes_another_visit_at_most() {
 
     // The one to the login after it.
     let prompt = logins.start_service_login(NAME, GOOGLE).await.unwrap();
-    email_of(&logins, sign_in(&world, &prompt, GOOGLE, ALICE));
+    email_of(&logins, sign_in(&world, &prompt, GOOGLE, ALICE)).await;
     phone.set_hook(move |step| {
         if step.starts_with("have put archive.") {
             server.lose_next_answer();
@@ -290,7 +294,7 @@ async fn an_answer_of_the_server_that_is_lost_takes_another_visit_at_most() {
     assert_eq!(stands(&account), (Phase::SignedOut, None));
 
     let prompt = logins.start_service_login(NAME, GOOGLE).await.unwrap();
-    email_of(&logins, sign_in(&world, &prompt, GOOGLE, ALICE));
+    email_of(&logins, sign_in(&world, &prompt, GOOGLE, ALICE)).await;
     let outcome = logins.log_in_with_service(None, None).await.unwrap();
     assert_eq!(outcome, LoginOutcome::ExistingAccount);
 }
@@ -313,7 +317,7 @@ async fn a_phone_with_an_account_does_not_make_another() {
     for (change, invite_code) in cases {
         world.server.set_info(change);
         let prompt = logins.start_service_login(NAME, GOOGLE).await.unwrap();
-        email_of(&logins, sign_in(&world, &prompt, GOOGLE, BOB));
+        email_of(&logins, sign_in(&world, &prompt, GOOGLE, BOB)).await;
         assert_eq!(refusal(&logins, invite_code).await, codes::OTHER_ACCOUNT);
         assert_eq!(stands(&account), (Phase::ReadOnly, Some(Reason::LoggedOut)));
         world.server.set_info(|now| *now = info.clone());
@@ -321,16 +325,16 @@ async fn a_phone_with_an_account_does_not_make_another() {
 
     let (_other_phone, _, elsewhere) = new_phone(&world).await;
     let prompt = elsewhere.start_service_login(NAME, GOOGLE).await.unwrap();
-    email_of(&elsewhere, sign_in(&world, &prompt, GOOGLE, BOB));
+    email_of(&elsewhere, sign_in(&world, &prompt, GOOGLE, BOB)).await;
     let outcome = elsewhere.log_in_with_service(None, None).await.unwrap();
     assert_eq!(outcome, LoginOutcome::NewAccount);
     // And then one that it does know.
     let prompt = logins.start_service_login(NAME, GOOGLE).await.unwrap();
-    email_of(&logins, sign_in(&world, &prompt, GOOGLE, BOB));
+    email_of(&logins, sign_in(&world, &prompt, GOOGLE, BOB)).await;
     assert_eq!(refusal(&logins, None).await, codes::OTHER_ACCOUNT);
 
     let prompt = logins.start_service_login(NAME, GOOGLE).await.unwrap();
-    email_of(&logins, sign_in(&world, &prompt, GOOGLE, ALICE));
+    email_of(&logins, sign_in(&world, &prompt, GOOGLE, ALICE)).await;
     let outcome = logins.log_in_with_service(None, None).await.unwrap();
     assert_eq!(outcome, LoginOutcome::ExistingAccount);
     assert_eq!(stands(&account), (Phase::SignedIn, None));
