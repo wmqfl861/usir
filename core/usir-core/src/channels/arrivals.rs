@@ -12,7 +12,7 @@ use usir_types::{ConversationId, Result, RoomId, Timestamp, UserId};
 use super::kept::{About, Here};
 use super::stamp::{is_placed, is_proven};
 use super::work::{
-    Entry, Next, Work, deletes, is_creation, is_join_of, is_member_event, is_message, says_encrypted,
+    Entry, Where, Work, deletes, is_creation, is_join_of, is_member_event, is_message, says_encrypted,
     turns_encryption_on,
 };
 use super::{Inner, Start, messages};
@@ -200,21 +200,31 @@ impl Work<'_> {
             false => self.again(&events, &known).await?,
         };
 
-        // The archive has no gap where it has the first of them, unless that
-        // came late: then something else can be missing before it.
+        // Where the archive has the first of them, it has what was before that
+        // in the room, or there is a gap. Of what reached the server between
+        // two syncs it may lack something all the same, unless the gap there
+        // stands for that as well: such a sync has come before.
+        let mut gap = stretch.gap.filter(|_| cut.is_none());
+        let is_some_missing = gap.is_some();
         let first = events.iter().position(|event| is_message(event));
         let until_first = &known[..first.map_or(again, |at| again.min(at + 1))];
-        let is_connected = match until_first.iter().flatten().find(|known| is_proven(known)) {
-            Some(known) => is_in_order || !self.came_late(known).await?,
-            None => false,
-        };
-        let gap = stretch.gap.filter(|_| cut.is_none() && !is_connected);
+        if let Some(later) = gap
+            && let Some(first) = until_first.iter().flatten().find(|known| is_proven(known))
+        {
+            let ahead = self.ahead_of(&first.id).await?;
+            let earlier = ahead.and_then(|ahead| ahead.marks().gap);
+            let stands_for_both = |earlier: &TimelineGap| {
+                let both = self.inner.matrix.join_gaps(earlier, later);
+                both.as_ref() == Some(earlier)
+            };
+            gap = gap.filter(|_| !is_in_order && !earlier.as_ref().is_some_and(stands_for_both));
+        }
         let mut gap = gap.map(|gap| (self.id_of(gap), gap.clone()));
 
         // What the user has sent stays behind what comes, for as long as it
         // is not among that.
         let (mut last, tail) = self.tail().await?;
-        if gap.is_some() {
+        if is_some_missing {
             self.inner.queue.has_gap(self.room);
         }
 
@@ -265,7 +275,7 @@ impl Work<'_> {
         let last_place = last.as_ref().map(|last| last.timestamp);
         // The user has not seen any of them.
         let after = last_place.max(self.about.read);
-        let places = self.lay_out(&entries, after, Next::Nothing).await?;
+        let places = self.lay_out(&entries, Where::Last(after)).await?;
         let of_events = &places[usize::from(gap.is_some())..];
 
         let first_place = places.first().copied().or(last_place).unwrap_or(now);
@@ -334,18 +344,6 @@ impl Work<'_> {
             }
             anchor = end.id.clone();
         }
-    }
-
-    /// Whether `message` came to the server later than some that were sent after
-    /// it: the archive has one of these ahead of it.
-    async fn came_late(&self, message: &MessageRecord) -> Result<bool> {
-        let before = Window::Before {
-            anchor: message.id.clone(),
-            limit: AT_ONCE,
-        };
-        let before = messages(&*self.inner.archive, &self.id, before).await?;
-        let is_later = |other: &MessageRecord| is_placed(other) && other.sent_at() > message.sent_at();
-        Ok(before.iter().any(is_later))
     }
 
     /// Finds out since when this device is in the channel, where it `came` at

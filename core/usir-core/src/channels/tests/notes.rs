@@ -390,10 +390,10 @@ async fn a_line_that_comes_again_stays_where_it_is() {
     let shown = [&shown[..], &["two", "Renamed: Movies"]].concat();
     assert_eq!(alice.stands().await, stand(&shown, 2, None));
     let all = alice.messages().await;
+    alice.hears(TimelineGap::new("gap"), &events.each_ref()).await;
+    assert_eq!(alice.messages().await, all);
     for from in 0..3 {
         let again: Vec<_> = events[from..].iter().collect();
-        alice.hears(TimelineGap::new("another"), &again).await;
-        assert_eq!(alice.messages().await, all, "{from}");
         alice.hear_of(&again).await;
         assert_eq!(alice.messages().await, all, "{from}");
     }

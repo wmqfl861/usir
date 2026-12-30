@@ -634,6 +634,21 @@ impl Life {
             .collect()
     }
 
+    /// What is in the channel on `phone`. Where there was no room left for one,
+    /// it is at the place of the next one, and the IDs decide which of them
+    /// comes first. Here these are as on the server.
+    async fn timeline_of(&self, phone: &Phone) -> Vec<MessageRecord> {
+        let there = self.on_the_server();
+        let mut messages = phone.messages().await;
+        for same in messages.chunk_by_mut(|one, other| one.timestamp == other.timestamp) {
+            same.sort_by_key(|message| {
+                let body = message.marks().gap.is_none().then(|| says(message));
+                body.map(|body| there.iter().position(|there| *there == body))
+            });
+        }
+        messages
+    }
+
     /// No message is lost or there twice, none is somewhere else than on the
     /// server, and none is missing without a sign.
     async fn check(&mut self) {
@@ -645,7 +660,7 @@ impl Life {
         }
         let phone = &self.app.phone;
         self.story.tell(format!("  {}", phone.shows().await.join(", ")));
-        let messages = phone.messages().await;
+        let messages = self.timeline_of(phone).await;
         let mut seen = BTreeSet::new();
         let mut on_their_way = BTreeSet::new();
         for message in messages.iter().filter(|message| message.marks().gap.is_none()) {
@@ -831,7 +846,7 @@ impl Life {
             .collect();
 
         let mut shown = Vec::new();
-        for message in phone.messages().await.iter().filter(|message| stands(message)) {
+        for message in self.timeline_of(phone).await.iter().filter(|message| stands(message)) {
             let event = message.event_id.as_ref().expect("nothing waits any more");
             if there.contains(event) {
                 shown.push(says(message));
