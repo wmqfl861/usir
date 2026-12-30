@@ -147,7 +147,7 @@ sudo bash install.sh --domain example.org --site-domain www.example.org \
 WP9、WP1、WP10 和集成值守改，项目方签名、升级。**在任何人装上 App 之前做完：** 手机在安装 App 的时候去官网核对关联文件，那时还没有的，链接和网页登录都打不开 App；安卓 14 和更旧的要等下一次更新 App 才再核对（[谷歌的说明](https://developer.android.com/training/app-links/verify-applinks)）。
 
 - 先做安卓的三把密钥，照[发布 App](../app/release/README.md#第一次项目方要做的)：签安装包的和上传到 Google Play 用的，放进 GitHub 的受保护环境，只有发布的流水线用得到；签版本清单的留在项目方自己的电脑上。都另存一份（见最后的表）。
-- 常量：`push_vapid_public_key`（安装脚本打印的），`android_release_key`（给安卓的版本清单签名的公钥），`android_cert_sha256`（安装包的证书指纹，商店和官网的签名不同就两个都写），`apple_team_id`，还有 App 登录时报给两家的 `google_web_client_id`（网页的 OAuth 客户端的 ID，谷歌的登录窗口和网页都用它）和 `apple_services_id`（Services ID，苹果的网页用它）。
+- 常量：`push_vapid_public_key`（安装脚本打印的），`android_release_key`（给安卓的版本清单签名的公钥），`android_cert_sha256`（安装包的证书指纹，是一个列表，商店和官网的签名不同就两个都写），`apple_team_id`，还有 App 登录时报给两家的 `google_web_client_id`（网页的 OAuth 客户端的 ID，谷歌的登录窗口和网页都用它）和 `apple_services_id`（Services ID，苹果的网页用它）。`android_cert_sha256` 和 `apple_team_id` 现在还没有这两项，照旁边几项的样子加上，不写 `placeholder`；官网有了它们才生成下面那两个文件。填好以后只要重新生成常量，测试和开发环境都跟着走。
 - 官网的自建说明里“还没有的功能”改掉推送网关和社群目录两条，社群目录的选项写明默认就用官方的（WP10）。安装脚本不用改：第 1 步填好服务器名以后，自建服务器就默认连官方的目录。
 - `python3 tools/gen_constants.py --release` 通过，再加一版服务器，照第 2 步签名，在官方服务器上运行 `sudo usir-admin upgrade`。这一版的说明（`server/deploy/RELEASES.md`）里写上：从这一版起，没有设置过社群目录的服务器都连官方的，不用的给 `--directory-url ""`。
 
