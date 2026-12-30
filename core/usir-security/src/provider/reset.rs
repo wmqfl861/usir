@@ -337,8 +337,6 @@ impl DeviceIdentity {
             reset.has_key_backup = true;
             self.keep_reset(&reset).await?;
         }
-        // The sessions until now also went into the old key backup.
-        self.crypto.discard_outbound_room_keys().await?;
         self.put_record_key_under(&key).await?;
         if is_known {
             // The old private keys go last: they tell what the user must not

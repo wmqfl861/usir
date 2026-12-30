@@ -34,8 +34,8 @@
 //!       [`CryptoGateway::submit_cross_signing_reset`],
 //!       [`CryptoGateway::finish_cross_signing_reset`] and
 //!       [`CryptoGateway::store_cross_signing_keys`];
-//!    2. [`CryptoGateway::discard_outbound_room_keys`];
-//!    3. [`CryptoGateway::reset_key_backup`];
+//!    2. [`CryptoGateway::reset_key_backup`];
+//!    3. [`CryptoGateway::discard_outbound_room_keys`];
 //!    4. WP4 stores the chain ([`CryptoGateway::set_secret`]) and publishes
 //!       the identity declaration; then
 //!       [`CryptoGateway::resume_after_key_rotation`];
@@ -991,6 +991,11 @@ pub trait CryptoGateway: Send + Sync {
     /// on in the background, also after a restart. Nor does the key wait for
     /// it while a key rotation pauses this device: then the transition
     /// secret has the old one.
+    ///
+    /// As soon as the new version is there, and before that upload, it does
+    /// what [`Self::discard_outbound_room_keys`] does: whoever has the key of
+    /// an earlier version may have the sessions in use as well, and reads
+    /// nothing that this device sends from then on.
     ///
     /// Earlier versions stay on the server; what only they hold reaches the
     /// new version only through a device that restored it first

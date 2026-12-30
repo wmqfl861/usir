@@ -1851,6 +1851,7 @@ impl Server {
             Some(pause) => pause.backup = Some(version),
             None => drop(self.upload_room_keys(user, device)),
         }
+        self.renew_room_keys(&(user.clone(), device.clone()));
         self.store(user, &vault, BACKUP, private_key.as_bytes())
     }
 

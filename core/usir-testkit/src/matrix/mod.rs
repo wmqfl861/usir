@@ -2412,6 +2412,13 @@ impl Server {
         }
     }
 
+    /// The next message of `device` in each room starts a new session.
+    fn renew_room_keys(&mut self, device: &(UserId, DeviceId)) {
+        for room in self.rooms.values_mut() {
+            room.outbound.remove(device);
+        }
+    }
+
     /// The key bundle of a history invite from `inviter` (MSC4268): the
     /// sessions `holder` has that it saw used at or after `since`, for the
     /// invitee's cross-signed devices. Nothing while the history visibility
@@ -4824,9 +4831,7 @@ impl CryptoGateway for FakeMatrixClient {
     async fn discard_outbound_room_keys(&self) -> Result<()> {
         let mut server = self.server.lock();
         let me = self.me(&server)?;
-        for room in server.rooms.values_mut() {
-            room.outbound.remove(&me);
-        }
+        server.renew_room_keys(&me);
         Ok(())
     }
 

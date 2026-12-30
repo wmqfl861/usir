@@ -85,6 +85,7 @@ use crate::error::{http_error, sdk};
 use crate::held::{self, HeldIdentities};
 use crate::key_rules::{master_key_of, vouches_for};
 use crate::pause::{self, RotationPause};
+use crate::room_keys;
 use crate::rotation::SessionIds;
 use crate::stores::HandedOut;
 
@@ -1728,7 +1729,8 @@ impl Recovery<'_> {
     /// Starts another version of the key backup, and puts its key in the place
     /// of the one before, where `recovery` opens it. Until then that leads to
     /// the room keys which the new version does not have yet. So this first
-    /// lets their upload end ([`let_it_end`]).
+    /// lets their upload end ([`let_it_end`]). What this device sends
+    /// meanwhile is for nobody who has the key of the one before.
     pub(crate) async fn reset_backup(&self, recovery: &RecoverySecret, clock: Option<&dyn Clock>) -> Result<()> {
         self.check_reset_since_pause().await?;
         let vault = self.open_default(recovery).await?;
@@ -1764,6 +1766,7 @@ impl Recovery<'_> {
         };
         // A stop before this leaves a version that nothing is uploaded to.
         self.pause.allow_backup(self.store, &version).await?;
+        room_keys::discard_outbound(self.client).await?;
         // In a key rotation the transition secret still leads to them.
         if !self.pause.is_paused() {
             let_it_end(self.wait_for_upload(&version), clock).await;

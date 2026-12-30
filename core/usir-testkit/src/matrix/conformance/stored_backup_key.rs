@@ -193,6 +193,20 @@ pub async fn new_key_backups_have_the_room_keys_first(harness: &dyn MatrixHarnes
     fetches(&device, &room, &sent, "from the first device").await;
 }
 
+/// The room keys in use are in the version before, whose key others may have.
+/// So what is written once there is a new one gets other room keys.
+pub async fn new_key_backups_begin_new_sessions(harness: &dyn MatrixHarness) {
+    let alice = cross_signed_account(harness).await;
+    let (key, room, _) = with_a_backed_up_message(harness, &alice).await;
+    let before = send_text(&alice, &room, "with one room key").await;
+    let again = send_text(&alice, &room, "with the same").await;
+    alice.crypto.reset_key_backup(&key).await.expect("another version");
+    let after = send_text(&alice, &room, "with another one").await;
+    let session = harness.session_of(&alice, &room, &before).await;
+    assert_eq!(harness.session_of(&alice, &room, &again).await, session);
+    assert_ne!(harness.session_of(&alice, &room, &after).await, session);
+}
+
 /// Without a key backup it says so, and otherwise that there is no key: when
 /// secret storage has none, when that cannot be read or another secret was
 /// given, and when the server shows a version that the key does not belong to.

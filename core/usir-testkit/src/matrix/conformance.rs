@@ -454,6 +454,7 @@ macro_rules! matrix_conformance_tests {
             stored_backup_keys_open_earlier_versions,
             the_last_of_several_stored_backup_keys_counts,
             new_key_backups_have_the_room_keys_first,
+            new_key_backups_begin_new_sessions,
             stored_backup_keys_have_to_open,
             a_new_phone_gets_the_keys_from_the_old_one,
             different_emoji_give_nothing_away,

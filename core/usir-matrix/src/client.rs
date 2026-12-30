@@ -2768,12 +2768,7 @@ impl CryptoGateway for MatrixClient {
 
     async fn discard_outbound_room_keys(&self) -> Result<()> {
         self.own_user()?;
-        for room in self.client.rooms() {
-            room.discard_room_key()
-                .await
-                .map_err(|e| sdk("discard the outbound room key", e))?;
-        }
-        Ok(())
+        room_keys::discard_outbound(&self.client).await
     }
 
     async fn finish_key_rotation(&self, recovery: &RecoverySecret) -> Result<OldKeyBackups> {
