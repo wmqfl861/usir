@@ -1,0 +1,75 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# An experiment, not to be merged: how long the random tests of the core library take for how
+# many sequences, compiled as the tests are and compiled for speed.
+name: try random
+
+on:
+  push:
+    branches: ["claude/wp0-try-random-*"]
+
+permissions:
+  contents: read
+
+jobs:
+  measure:
+    name: opt ${{ matrix.opt }}
+    strategy:
+      fail-fast: false
+      matrix:
+        opt: ["0", "2"]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      CARGO_PROFILE_TEST_OPT_LEVEL: ${{ matrix.opt }}
+      CARGO_INCREMENTAL: "0"
+      PROPTEST_DISABLE_FAILURE_PERSISTENCE: "1"
+    steps:
+      - uses: actions/checkout@v6
+      - run: tools/ci/runner-info.sh
+      - run: dpkg -s libssl-dev pkg-config >/dev/null 2>&1 || (sudo apt-get update && sudo apt-get install -y libssl-dev pkg-config)
+      - working-directory: core
+        run: rustup toolchain install && rustc -vV
+      - uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            core/target
+          key: core-test-o1-${{ hashFiles('core/rust-toolchain.toml') }}-${{ github.run_id }}
+          restore-keys: core-test-o1-${{ hashFiles('core/rust-toolchain.toml') }}-
+      - name: build
+        working-directory: core
+        run: |
+          s=$(date +%s)
+          cargo test --locked -p usir-dm --test engine --test delivery --no-run
+          cargo test --locked -p usir-community --lib --no-run
+          echo "TOOK build $(( $(date +%s) - s )) s"
+      - name: measure
+        working-directory: core
+        env:
+          PROPTEST_RNG_SEED: "1"
+          PROPTEST_CASES: "128"
+        run: |
+          one() {
+            local s; s=$(date +%s%3N)
+            cargo test -q --locked "${@:2}" > out.txt 2>&1 || { echo "FAILED $1"; grep -E "^cc |minimal|panicked" out.txt | head; }
+            grep -E "^test result: .* [1-9][0-9]* passed" out.txt || true
+            echo "TOOK $1 $(( $(date +%s%3N) - s )) ms"
+          }
+          for t in the_phones_agree_once_everything_works_again the_phones_agree_when_their_users_move files_arrive_whatever_comes_in_between nothing_goes_to_an_identity_that_the_user_did_not_confirm; do
+            one "dm $t" -p usir-dm --test engine "random::$t"
+          done
+          one "delivery, all" -p usir-dm --test delivery
+          one community -p usir-community --lib random::
+      - name: many of them
+        if: ${{ !cancelled() }}
+        working-directory: core
+        env:
+          PROPTEST_CASES: "1500"
+        run: |
+          s=$(date +%s)
+          timeout 1200 cargo test --locked -p usir-dm --test engine random:: 2>&1 | grep -aE "^test |^cc |minimal failing|test result|Test failed" | cut -c1-600 || true
+          echo "TOOK dm 1500 $(( $(date +%s) - s )) s"
+          s=$(date +%s)
+          timeout 900 cargo test --locked -p usir-community --lib random:: 2>&1 | grep -aE "^test |^cc |minimal failing|test result|Test failed" | cut -c1-600 || true
+          echo "TOOK community 1500 $(( $(date +%s) - s )) s"
