@@ -2628,6 +2628,22 @@ fn a_chat_that_ends_says_what_is_left_to_do() {
 }
 
 #[test]
+fn a_recall_on_the_channel_is_left_to_do_until_the_peer_confirms_it() {
+    let rng = SeededRng::new(65);
+    let mut alice = alice();
+    alice.channel_opened(Path::Direct);
+    let (record, _) = sent(&mut alice, at(1), &rng);
+    alice.on_ack(&ack_for(T0 as u64, &[1]), Path::Direct, at(2));
+    let step = take_back(&mut alice, &record);
+    assert_eq!(recalls(&step).len(), 1);
+    assert!(!alice.owes_recall(), "it is on its way");
+    let [left] = alice.clone().end().recalls.try_into().unwrap();
+    assert_eq!(from_to_device(&bob(), &left).id, record.id);
+    alice.on_ack(&ack_for(T0 as u64, &[1, 2]), Path::Direct, at(3));
+    assert_eq!(alice.end(), Unfinished::default());
+}
+
+#[test]
 fn a_message_of_an_earlier_phone_may_have_left() {
     let rng = SeededRng::new(57);
     let mut alice = alice();

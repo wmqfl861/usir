@@ -166,7 +166,7 @@ class Forwarder:
         now = self._clock_ms()
         if self._categories is None:
             if self._failed_ms is None or now - self._failed_ms >= CATEGORIES_RETRY_MS:
-                await self._refresh()
+                await self.refresh()
             if self._categories is None:
                 raise _unavailable()
         elif now - self._fetched_ms >= CATEGORIES_TTL_MS and not self._refreshing:
@@ -176,11 +176,12 @@ class Forwarder:
 
     async def _background_refresh(self) -> None:
         try:
-            await self._refresh()
+            await self.refresh()
         finally:
             self._refreshing = False
 
-    async def _refresh(self) -> None:
+    async def refresh(self) -> None:
+        """Fetches the categories, whether or not there is a copy."""
         if self._client is None:
             return
         try:

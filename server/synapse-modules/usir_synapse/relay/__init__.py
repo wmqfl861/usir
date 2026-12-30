@@ -3,7 +3,8 @@
 account's daily traffic cap.
 
 The module never touches the relayed data: coturn reports how much it relayed, and the
-module counts that per account. Details in ``service.py`` and ``traffic.py``. Tables
+module counts that per account. Details in ``service.py`` and ``traffic.py``; whether
+coturn answers at all is seen by ``watch.py``. Tables
 start with ``usir_relay_``; upgrade scripts go in ``migrations/`` (see
 ``usir_synapse.common.migrations``). Talks to other sub-packages only through
 ``common``.

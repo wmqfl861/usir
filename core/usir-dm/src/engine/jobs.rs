@@ -23,6 +23,7 @@ use usir_types::{
 use super::files::Key;
 use super::gaps::PAGE;
 use super::incoming::Waiting;
+use super::lost::not_back_yet;
 use super::messages::Phones;
 use super::nudges::{Nudge, nudge_rule};
 use super::peers::UPDATE_TIME;
@@ -42,7 +43,7 @@ pub(super) enum Done {
     /// A task ran.
     Task(Run, Outcome<Finding>),
     /// The server took a nudge, or not.
-    Nudged(Nudge, Result<()>),
+    Nudged(Nudge, Result<InRoom>),
     /// The file of a message came from the server, or not; which attempt this
     /// was.
     Downloaded(Key, u64, Result<()>),
@@ -89,6 +90,8 @@ pub(super) enum Finding {
     },
     /// `Task::Accept`: this account is in the room.
     Joined(RoomId),
+    /// `Task::Rejoin`, and `Task::Leave` before anything else.
+    Room(InRoom),
     /// `Task::CheckPeer`.
     Peer,
     /// `Task::WriteRecord`: the server has the record of this registration,
@@ -136,6 +139,19 @@ pub(super) enum Finding {
     NudgeRule,
 }
 
+/// How the server of this account has the room of a chat in which both are.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum InRoom {
+    /// It knows how the account came there.
+    Known,
+    /// It has lost the room.
+    Lost,
+    /// It has the room again, and the account is in there.
+    Back,
+    /// It has not, and the peer's server does not let the account in.
+    Out,
+}
+
 /// What the server has as the peer record of a chat.
 pub(super) enum OnServer {
     /// Nothing that says who the peer is. This phone may write its own.
@@ -146,6 +162,8 @@ pub(super) enum OnServer {
     OtherKey,
     /// A record of a later version of the app.
     Newer,
+    /// A record that this phone has no record key for.
+    Sealed,
 }
 
 /// A direct chat that this phone found on the server.
@@ -155,6 +173,8 @@ pub(super) struct FoundChat {
     pub members: Vec<Member>,
     /// `None` when nothing on the server says for sure who the peer is.
     pub record: Option<PeerRecord>,
+    /// There is one that this phone has no record key for.
+    pub is_sealed: bool,
 }
 
 /// The gateways of the network steps.
@@ -196,12 +216,74 @@ impl Remote {
     }
 
     /// Joins the room of the request of `peer`, unless its identity stands
-    /// against it.
+    /// against it. If this account's server has lost the invitation, the
+    /// peer's still has it.
     pub async fn accept(self, room: RoomId, peer: UserId, registered: Registered, overdue: bool) -> Outcome<Finding> {
         self.checked(&peer, async |check| {
             may_go_on(Standing::of(check, registered.as_registration(), overdue), check)?;
-            self.matrix.join(&room).await?;
+            let theirs: Vec<_> = peer.server_name().map(str::to_owned).into_iter().collect();
+            self.matrix.join_via(&room, &theirs).await?;
             Ok(Finding::Joined(room.clone()))
+        })
+        .await
+    }
+
+    /// Finds out whether the server has lost `room`, in which `me`, this
+    /// account, is.
+    pub async fn look_for_room(self, room: RoomId, me: UserId) -> Outcome<Finding> {
+        unchecked(async {
+            let is_lost = self.has_lost(&room, &me).await?;
+            Ok(Finding::Room(if is_lost { InRoom::Lost } else { InRoom::Known }))
+        })
+        .await
+    }
+
+    /// Whether the server has lost `room`: it does not know how `me`, this
+    /// account, came there. An account that was removed since hears that it
+    /// does. While this device cannot tell, `true`: it does no harm to come
+    /// back into a room that is not lost.
+    async fn has_lost(&self, room: &RoomId, me: &UserId) -> Result<bool> {
+        let mut members = match self.matrix.state_events(room, "m.room.member").await {
+            // No sync has brought it since this device logged in.
+            Err(error) if error.kind == ErrorKind::NotFound => return Ok(true),
+            members => members?.into_iter(),
+        };
+        // Right after the account came there no sync has brought this either.
+        let Some(own) = members.find(|event| event.state_key.as_deref() == Some(me.as_str())) else {
+            return Ok(true);
+        };
+        match self.matrix.event(room, &own.event_id).await {
+            Err(error) if error.kind == ErrorKind::NotFound => Ok(true),
+            found => found.map(|_| false),
+        }
+    }
+
+    /// The same when the server refused something in `room`, as `result` says.
+    /// Not without `me`.
+    async fn has_lost_after(&self, result: &Result<()>, room: &RoomId, me: Option<UserId>) -> Result<bool> {
+        match (result, me) {
+            (Err(error), Some(me)) if is_refusal(error) => self.has_lost(room, &me).await,
+            _ => Ok(false),
+        }
+    }
+
+    /// Has this account come back into `room`, which its server has lost, by
+    /// way of `server`, that of the peer. Fails with [`not_back_yet`] when that
+    /// one does not answer.
+    pub async fn rejoin(self, room: RoomId, server: String) -> Outcome<Finding> {
+        unchecked(async {
+            let Err(error) = self.matrix.join_via(&room, &[server]).await else {
+                return Ok(Finding::Room(InRoom::Back));
+            };
+            if is_refusal(&error) || error.kind == ErrorKind::InvalidInput {
+                return Ok(Finding::Room(InRoom::Out));
+            }
+            if error.kind != ErrorKind::Unavailable {
+                return Err(error);
+            }
+            // It may as well be the account's own that does not.
+            self.matrix.room_account_data(&room, PEER_RECORD).await?;
+            Err(not_back_yet())
         })
         .await
     }
@@ -322,7 +404,7 @@ impl Remote {
             let sealed = self.identity.seal(PEER_RECORD_CTX, &room, &record.to_value()).await?;
             let key = number_of_key(&sealed);
             let gives_way = match self.peer_record(&room).await? {
-                OnServer::Nothing => true,
+                OnServer::Nothing | OnServer::Sealed => true,
                 OnServer::Record(theirs) => theirs.gives_way_to(&record),
                 OnServer::OtherKey => reseal,
                 OnServer::Newer => false,
@@ -352,8 +434,7 @@ impl Remote {
             return Ok(OnServer::Nothing);
         };
         let unsealed = match self.identity.unseal(PEER_RECORD_CTX, room, &sealed).await {
-            // Nobody can open it any more.
-            Err(error) if error.code == identity_codes::NO_RECORD_KEY => Unsealed::Unreadable,
+            Err(error) if error.code == identity_codes::NO_RECORD_KEY => return Ok(OnServer::Sealed),
             unsealed => unsealed?,
         };
         Ok(match unsealed {
@@ -419,7 +500,9 @@ impl Remote {
             return Ok(None);
         }
         let creator = creation.creator;
-        let record = match self.peer_record(room).await? {
+        let on_server = self.peer_record(room).await?;
+        let is_sealed = matches!(on_server, OnServer::Sealed);
+        let record = match on_server {
             // Whoever started the chat is in it.
             OnServer::Record(record) if record.peer() != me && [me, record.peer()].contains(&&creator) => Some(*record),
             _ => None,
@@ -433,14 +516,37 @@ impl Remote {
             creator,
             members,
             record,
+            is_sealed,
         }))
+    }
+
+    /// Has the peer hear that `me`, this account, leaves `room`: if its server
+    /// has lost the room, it comes back by way of `server` first. Once is
+    /// enough, as the peer may have left as well.
+    pub async fn come_back_to_leave(self, room: RoomId, me: UserId, server: String) -> Outcome<Finding> {
+        unchecked(async {
+            if !self.has_lost(&room, &me).await? {
+                return Ok(Finding::Room(InRoom::Known));
+            }
+            match self.matrix.join_via(&room, &[server]).await {
+                Err(error) if error.kind == ErrorKind::Network => Err(error),
+                Err(_) => Ok(Finding::Room(InRoom::Out)),
+                Ok(()) => Ok(Finding::Room(InRoom::Back)),
+            }
+        })
+        .await
     }
 
     /// Leaves `room`, after taking back the invitation of `invited`.
     pub async fn leave(self, room: RoomId, invited: Option<UserId>) -> Outcome<Finding> {
         unchecked(async {
             if let Some(invited) = invited {
-                settled(self.matrix.kick(&room, &invited, None).await)?;
+                match settled(self.matrix.kick(&room, &invited, None).await) {
+                    // A server that has lost the room only sees that the
+                    // account is none of its own.
+                    Err(error) if error.kind == ErrorKind::InvalidInput => {}
+                    result => result?,
+                }
             }
             settled(self.matrix.leave(&room).await)?;
             Ok(Finding::Left)
@@ -498,10 +604,15 @@ impl Remote {
     }
 
     /// Deletes `event`, a copy of a message that the user took back, from the
-    /// server.
-    pub async fn redact(self, room: RoomId, event: EventId) -> Outcome<Finding> {
+    /// server. `me` is this account if it has a way back into `room`: when
+    /// its server has lost that, the peer's still has the copy.
+    pub async fn redact(self, room: RoomId, event: EventId, me: Option<UserId>) -> Outcome<Finding> {
         unchecked(async {
-            settled(self.matrix.redact(&room, &event).await)?;
+            let deleted = self.matrix.redact(&room, &event).await;
+            if self.has_lost_after(&deleted, &room, me).await? {
+                return deleted.map(|()| Finding::Redacted(event));
+            }
+            settled(deleted)?;
             Ok(Finding::Redacted(event))
         })
         .await
@@ -590,9 +701,14 @@ impl Remote {
         unchecked(async { Ok(Finding::Message(Box::new(self.matrix.event(&room, &event).await?))) }).await
     }
 
-    /// Asks the peer in `room` to come online.
-    pub async fn nudge(self, room: RoomId) -> Result<()> {
-        self.matrix.nudge(&room).await
+    /// Asks the peer in `room` to come online. Says whether the server has
+    /// lost the room, with `me` as for [`Self::redact`].
+    pub async fn nudge(self, room: RoomId, me: Option<UserId>) -> Result<InRoom> {
+        let nudged = self.matrix.nudge(&room).await;
+        if self.has_lost_after(&nudged, &room, me).await? {
+            return Ok(InRoom::Lost);
+        }
+        nudged.map(|()| InRoom::Known)
     }
 
     /// Has the server's push rule for nudges be there, or be gone.
@@ -724,14 +840,19 @@ pub(super) fn may_have_arrived(error: &UsirError) -> bool {
     error.kind != ErrorKind::InvalidInput && !on_this_phone.contains(&error.code.as_str())
 }
 
+/// Whether the server refused something because of the room that it is about.
+/// Not while the account is suspended: that says nothing about the room.
+pub(super) fn is_refusal(error: &UsirError) -> bool {
+    matches!(error.kind, ErrorKind::Forbidden | ErrorKind::NotFound) && !error.is_suspended()
+}
+
 /// A refusal means there is nothing left to do: this account, or the one it
 /// invited, is not in the room any more, or the server has let go of the
-/// message. Not while the account is suspended: what the server refuses for
-/// that is still to be done.
+/// message. What the server refuses while the account is suspended is still to
+/// be done.
 fn settled(result: Result<()>) -> Result<()> {
     match result {
-        Err(error) if error.is_suspended() => Err(error),
-        Err(error) if matches!(error.kind, ErrorKind::Forbidden | ErrorKind::NotFound) => Ok(()),
+        Err(error) if is_refusal(&error) => Ok(()),
         other => other,
     }
 }

@@ -714,6 +714,9 @@ impl Core {
         self.write(id, parts.map(|file| Mutation::DeleteFile { id: file.id }));
         if is_settled {
             self.is_settled(&key, part, Some(FileState::Gone));
+        } else {
+            // Whatever the server does, the peer's phone has nothing to keep.
+            self.no_more_to_come(&key);
         }
     }
 

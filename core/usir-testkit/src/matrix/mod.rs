@@ -1125,8 +1125,13 @@ impl Server {
         self.next
     }
 
-    fn user_id(&self, localpart: &str) -> UserId {
-        UserId::new(format!("@{localpart}:{}", self.name))
+    /// The account `name` of this server, or of the one that the name goes on
+    /// with.
+    fn user_id(&self, name: &str) -> UserId {
+        match name.contains(':') {
+            true => UserId::new(format!("@{name}")),
+            false => UserId::new(format!("@{name}:{}", self.name)),
+        }
     }
 
     fn account(&self, user: &UserId) -> Result<&Account> {
@@ -1162,17 +1167,20 @@ impl Server {
         }
     }
 
-    /// Fails as Synapse does when an account wants to get into a room that
-    /// nobody is in any more, or that it has deleted, by way of `via`. It asks
-    /// the others among them, and says the same whether they do not know the
-    /// room either or do not answer.
-    fn not_deserted(&self, room: &RoomId, via: &[String]) -> Result<()> {
-        let is_in = |membership: &Membership| *membership == Membership::Join;
-        let has_one = |room: &Room| room.members.values().any(is_in);
+    /// Fails as Synapse does when `me` wants to get into a room that it has
+    /// deleted, or that nobody is in any more whose server has not lost it, by
+    /// way of `via`. It asks the others among them, and says the same whether
+    /// they do not know the room either or do not answer.
+    fn not_deserted(&self, room: &RoomId, me: &UserId, via: &[String]) -> Result<()> {
+        let has_it = |user: &UserId| self.not_lost(room, user).is_ok();
+        let has_one = |there: &Room| {
+            let mut members = there.members.iter();
+            members.any(|(user, membership)| *membership == Membership::Join && has_it(user))
+        };
         if !self.deleted_rooms.contains_key(room) && self.rooms.get(room).is_none_or(has_one) {
             return Ok(());
         }
-        if via.iter().all(|server| *server == self.name) {
+        if via.iter().all(|server| Some(server.as_str()) == me.server_name()) {
             return Err(no_server_in_room());
         }
         Err(UsirError::new(
@@ -1915,6 +1923,19 @@ impl Server {
             if !stays {
                 inbox.remove(index);
             }
+        }
+        // The first sync of a device brings what the account keeps with its
+        // rooms, a later one only what is new.
+        if first {
+            inbox.retain(|item| !matches!(item, SyncItem::RoomAccountData { .. }));
+            let kept = self.accounts.get(user).into_iter();
+            let kept = kept.flat_map(|account| &account.room_account_data);
+            let kept = kept.filter(|((room_id, _), _)| joined.contains(room_id));
+            inbox.extend(kept.map(|((room_id, event_type), content)| SyncItem::RoomAccountData {
+                room_id: room_id.clone(),
+                event_type: event_type.clone(),
+                content: content.clone(),
+            }));
         }
         items.extend(messages_again);
         items.append(&mut inbox);
@@ -2732,6 +2753,10 @@ impl FakeMatrix {
     /// login token with the device ID to log in with, like a U社 login.
     /// Unlike the development login, logging in with another device ID
     /// fails, as the server's login check does.
+    ///
+    /// An account of another server is called like `bob:hs2.example.org`: the
+    /// fake is all servers at once, and knows whose a room is that it loses
+    /// ([`Self::lose_room`]).
     pub fn login_token(&self, localpart: &str) -> FakeLogin {
         let mut server = self.lock();
         let user_id = server.user_id(localpart);
@@ -2852,6 +2877,12 @@ impl FakeMatrix {
             }
         }
         Ok(())
+    }
+
+    /// Test control: whether the server of `user` has lost `room`, and the
+    /// account is not back in there yet.
+    pub fn has_lost(&self, room: &RoomId, user: &UserId) -> bool {
+        self.lock().not_lost(room, user).is_err()
     }
 
     /// Test control: from now on the server lets no account that has a name or
@@ -3776,7 +3807,7 @@ impl MatrixGateway for FakeMatrixClient {
     async fn join(&self, room: &RoomId) -> Result<()> {
         let mut server = self.server.lock();
         let (me, device) = self.in_good_standing(&server)?;
-        server.not_deserted(room, &[])?;
+        server.not_deserted(room, &me, &[])?;
         if server.not_lost(room, &me).is_err() {
             return Err(no_server_in_room());
         }
@@ -3819,7 +3850,7 @@ impl MatrixGateway for FakeMatrixClient {
     async fn join_via(&self, room: &RoomId, via: &[String]) -> Result<()> {
         let mut server = self.server.lock();
         let (me, device) = self.in_good_standing(&server)?;
-        server.not_deserted(room, via)?;
+        server.not_deserted(room, &me, via)?;
         let lost = server.not_lost(room, &me).is_err();
         if lost && via.is_empty() {
             return Err(no_server_in_room());
@@ -3852,7 +3883,7 @@ impl MatrixGateway for FakeMatrixClient {
     async fn knock(&self, room: &RoomId, via: &[String], reason: Option<&str>) -> Result<()> {
         let mut server = self.server.lock();
         let (me, device) = self.in_good_standing(&server)?;
-        server.not_deserted(room, via)?;
+        server.not_deserted(room, &me, via)?;
         if let Some(Membership::Join | Membership::Invite | Membership::Ban) = server.membership(room, &me)? {
             return Err(forbidden(format!("{me} cannot knock on {room}")));
         }

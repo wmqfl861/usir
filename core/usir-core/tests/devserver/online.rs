@@ -20,6 +20,7 @@ use usir_types::matrix::{PLAIN_TO_DEVICE_TYPES, SyncItem};
 use usir_types::{LifecycleState, NetworkState};
 
 use super::account::{Phone, stands};
+use super::apps::STEP;
 use super::*;
 
 /// An app that is open.
@@ -42,7 +43,9 @@ impl App {
     pub(super) async fn close(self) {
         let mut connection = self.online.connection();
         drop(self);
-        while connection.changed().await.is_ok() {}
+        let ends = async { while connection.changed().await.is_ok() {} };
+        let waited = timeout(&SystemClock, STEP, ends).await;
+        assert!(waited.is_ok(), "the closed app goes on");
     }
 
     pub(super) async fn shows(&self, connection: Connection) {

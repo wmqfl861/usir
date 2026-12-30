@@ -4,7 +4,8 @@
 // manages it (communities to review, open reports); what the server blocks, which listed
 // communities the directory has not got, which communities are being closed, what will soon be
 // kept for less time, how registering is set, who is logged in to this backend, whether codes
-// go out, how the disk, the backups and the certificates are, and the server's version.
+// go out, what it can reach, how the disk, the backups and the certificates are, and the
+// server's version.
 // Reports about harm to minors come first: where some are open, they have a line of their
 // own, which leads to them alone. The counts of this server are those of each list's first
 // page; each links to its page. A list that cannot be read says so and leaves the others.
@@ -22,6 +23,7 @@ import {
 } from "./condition.tsx";
 import { type Config, INVITE_REQUIRED, METHODS } from "./config.ts";
 import { formatValue } from "./config-pages.tsx";
+import { ConnectionsSection, TryAgain } from "./connections.tsx";
 import type { DirectoryApi, DirectoryWaiting } from "./directory.ts";
 import type { ClosingCommunity, Listed, ServerCondition } from "./governance.ts";
 import { Logins } from "./logins.tsx";
@@ -74,6 +76,7 @@ interface Line<T> {
 }
 
 const MINORS = "minors";
+const CONDITION_PATH = "/condition";
 
 const REPORTS: readonly (Line<FirstPage> & { path: string })[] = [
   { name: "reports", label: O.reports, path: "/reports?state=open", page: "reports" },
@@ -190,7 +193,7 @@ export function OverviewPage({
           );
         });
         get(CLOSING_PATH, setClosing);
-        get("/condition", setCondition);
+        get(CONDITION_PATH, setCondition);
         get("/config", setConfig);
         get(SESSIONS_PATH, setSessions);
       }),
@@ -202,6 +205,12 @@ export function OverviewPage({
       hasDirectory === true ? reading(directory, (get) => get("/waiting", setWaiting)) : undefined,
     [directory, hasDirectory, round],
   );
+
+  /** What was read before stays until the answer is there, and if there is none. */
+  const lookAgain = () => {
+    api.call<ServerCondition>("GET", CONDITION_PATH).then((value) => setCondition({ value }), fail);
+  };
+  const retry = <TryAgain api={api} onTried={lookAgain} onSessionEnded={onSessionEnded} />;
 
   const go = (page: PagePath, label: string, about?: ReportReason) => (
     <a
@@ -246,7 +255,7 @@ export function OverviewPage({
 
   return (
     <>
-      <ConditionNotice read={condition} />
+      <ConditionNotice read={condition} retry={retry} />
       <p class="hint">{O.intro}</p>
       <ul class="counts">
         {own.slice(0, REPORTS.length)}
@@ -283,6 +292,7 @@ export function OverviewPage({
       <CodesSection read={condition} />
       <KeysSection read={condition} />
       <RemindersSection read={condition} />
+      <ConnectionsSection read={condition} retry={retry} />
       <ConditionSection read={condition} />
       <ServerVersion updates={updates} />
     </>

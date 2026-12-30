@@ -742,8 +742,10 @@ impl Delivery {
         step
     }
 
-    /// The chat ends on this phone.
+    /// The chat ends on this phone, and its channel with it: nobody will say
+    /// whether a recall that went over that arrived.
     pub fn end(mut self) -> Unfinished {
+        self.drop_channel();
         let mut recalls = Vec::new();
         for entry in self.state.outgoing.iter().filter(|entry| entry.is_untold()) {
             let numbered = Numbered {

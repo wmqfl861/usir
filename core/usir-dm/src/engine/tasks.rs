@@ -46,6 +46,9 @@ pub(super) enum Task {
     CheckRequest(RoomId, UserId),
     /// Join the room of a request the user accepted.
     Accept(ConversationId),
+    /// Find out whether the server has lost the room of a chat, and come back
+    /// into one that it has lost.
+    Rejoin(ConversationId),
     /// Check the identity of a peer again.
     CheckPeer(UserId),
     /// Write the peer record of a chat to the server.
@@ -100,6 +103,15 @@ impl Task {
             self,
             Self::Fetch(..) | Self::FillGap(..) | Self::ReadRecord(_) | Self::LookInto(_) | Self::SendRotation(_)
         )
+    }
+
+    /// The chat in whose room the task has the server do something that it
+    /// refuses once it has lost the room.
+    pub fn needs_room_of(&self) -> Option<&ConversationId> {
+        match self {
+            Self::Post(id) | Self::Redact(id) | Self::FillGap(id, _) => Some(id),
+            _ => None,
+        }
     }
 
     /// The chat in which the task sends something to the peer's phone,
