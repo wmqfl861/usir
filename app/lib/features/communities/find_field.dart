@@ -6,7 +6,9 @@ import '../../design/design.dart';
 import 'l10n/communities_localizations.dart';
 
 /// The field above a long list in which the user types whom or what they look
-/// for. The page builds the list on [words].
+/// for. The page builds the list on [words], and has the field scroll with it,
+/// such as in a [SliverFindField]: beside a keyboard there may not be room for
+/// more than the field.
 class FindField extends StatelessWidget {
   const FindField({
     super.key,
@@ -29,6 +31,10 @@ class FindField extends StatelessWidget {
   static String words(TextEditingController controller) =>
       controller.text.trim().toLowerCase();
 
+  /// What is found begins below the field, however far down the user was.
+  static void _toFound(BuildContext context) =>
+      Scrollable.ensureVisible(context);
+
   @override
   Widget build(BuildContext context) => Padding(
     padding: const EdgeInsets.fromLTRB(Gaps.l, Gaps.s, Gaps.l, Gaps.s),
@@ -42,6 +48,7 @@ class FindField extends StatelessWidget {
           key: Key('$name.find'),
           controller: controller,
           textInputAction: TextInputAction.search,
+          onChanged: (_) => _toFound(context),
           decoration: InputDecoration(
             hintText: hint,
             prefixIcon: const Icon(Icons.search),
@@ -52,11 +59,32 @@ class FindField extends StatelessWidget {
                     tooltip: CommunitiesLocalizations.of(context)
                         .communitiesFindClear,
                     icon: const Icon(Icons.close),
-                    onPressed: controller.clear,
+                    onPressed: () {
+                      controller.clear();
+                      _toFound(context);
+                    },
                   ),
           ),
         ),
       ),
+    ),
+  );
+}
+
+/// A [FindField] in the list itself, above the rest of it. It goes when the
+/// user scrolls down, and comes back when they scroll up, wherever they are.
+class SliverFindField extends StatelessWidget {
+  const SliverFindField({super.key, required this.field});
+
+  /// The field.
+  final Widget field;
+
+  @override
+  Widget build(BuildContext context) => SliverFloatingHeader(
+    // The list goes on below it.
+    child: ColoredBox(
+      color: Theme.of(context).scaffoldBackgroundColor,
+      child: field,
     ),
   );
 }

@@ -50,13 +50,7 @@ class MentionPage extends StatelessWidget {
               // Only the owner and the admins have the account IDs.
               byAccount: community.role != CommunityRole.member,
               builder: (context, field, fits) => ContentWidth(
-                child: Column(
-                  children: [
-                    field,
-                    if (everyone) _everyone(context),
-                    Expanded(child: _list(context, others.where(fits))),
-                  ],
-                ),
+                child: _list(context, field, others.where(fits)),
               ),
             );
           },
@@ -77,10 +71,16 @@ class MentionPage extends StatelessWidget {
     ),
   );
 
-  Widget _list(BuildContext context, Iterable<MemberEntry> members) {
+  Widget _list(
+    BuildContext context,
+    Widget field,
+    Iterable<MemberEntry> members,
+  ) {
     final texts = CommunitiesLocalizations.of(context);
     bool leads(MemberEntry member) => member.role != CommunityRole.member;
     return MemberGroups(
+      field: field,
+      first: everyone ? _everyone(context) : null,
       groups: [
         (
           heading: texts.communitiesTeamCount,

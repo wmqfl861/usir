@@ -137,30 +137,19 @@ class _ForwardPageState extends State<ForwardPage> {
       );
     }
     return ContentWidth(
-      child: Column(
-        children: [
-          FindField(
-            name: 'forward',
-            controller: _find,
-            hint: texts.messagesForwardFind,
-          ),
-          Expanded(
-            child: ListenableBuilder(
-              listenable: _find,
-              builder: (context, _) => _list(
-                context,
-                [
-                  for (final chat in chats)
-                    if (_fits([chat.peerName, chat.peerUserId])) chat,
-                ],
-                [
-                  for (final (community, channels) in communities)
-                    if (_fits([community.name])) (community, channels),
-                ],
-              ),
-            ),
-          ),
-        ],
+      child: ListenableBuilder(
+        listenable: _find,
+        builder: (context, _) => _list(
+          context,
+          [
+            for (final chat in chats)
+              if (_fits([chat.peerName, chat.peerUserId])) chat,
+          ],
+          [
+            for (final (community, channels) in communities)
+              if (_fits([community.name])) (community, channels),
+          ],
+        ),
       ),
     );
   }
@@ -171,18 +160,28 @@ class _ForwardPageState extends State<ForwardPage> {
     List<(CommunityView, List<ChannelView>)> communities,
   ) {
     final texts = MessagesLocalizations.of(context);
-    if (chats.isEmpty && communities.isEmpty) {
-      return PagePlaceholder(
-        icon: Icons.search_off,
-        title: texts.messagesForwardNotFound,
-      );
-    }
+    final nothing = chats.isEmpty && communities.isEmpty;
     // One more takes no more room than the row that shows them all.
     final cut =
         !_all && FindField.words(_find).isEmpty && chats.length > _few + 1;
     return CustomScrollView(
       keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
       slivers: [
+        SliverFindField(
+          field: FindField(
+            name: 'forward',
+            controller: _find,
+            hint: texts.messagesForwardFind,
+          ),
+        ),
+        if (nothing)
+          SliverFillRemaining(
+            hasScrollBody: false,
+            child: PagePlaceholder(
+              icon: Icons.search_off,
+              title: texts.messagesForwardNotFound,
+            ),
+          ),
         if (chats.isNotEmpty) ...[
           SliverToBoxAdapter(
             child: ListHeading(text: texts.messagesForwardChats),
@@ -222,11 +221,12 @@ class _ForwardPageState extends State<ForwardPage> {
             separatorBuilder: (context, index) => const ListRowDivider(),
           ),
         ],
-        SliverPadding(
-          padding: EdgeInsets.only(
-            bottom: Gaps.xl + MediaQuery.paddingOf(context).bottom,
+        if (!nothing)
+          SliverPadding(
+            padding: EdgeInsets.only(
+              bottom: Gaps.xl + MediaQuery.paddingOf(context).bottom,
+            ),
           ),
-        ),
       ],
     );
   }
