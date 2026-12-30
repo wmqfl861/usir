@@ -47,6 +47,14 @@ class SeenRooms:
         now = await self._api.get_room_state(room_id, keys)
         if (CREATE, "") in now:
             return now
+        return await self.last_state(user_id, room_id, wanted)
+
+    async def last_state(
+        self, user_id: str, room_id: str, wanted: Iterable[tuple[str, str | None]]
+    ) -> State:
+        """The state in which the user's membership last changed. That is all that somebody who
+        is not in the room may know of it, whoever from here still is."""
+        keys = [(CREATE, ""), *wanted]
         for event in await self._memberships(user_id, room_id):
             if not event.internal_metadata.is_outlier():
                 states = self._api._hs.get_storage_controllers().state
