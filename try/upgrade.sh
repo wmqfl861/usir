@@ -90,6 +90,8 @@ install "$old" --domain usir-install.test --tls internal --home "$home" --invite
 tail -n 12 "$work/old.log" | cut -c1-160
 code=$(admin invite create --count 1 --max-uses 12 --days 30 --name upgrade 2>/dev/null)
 admin config set relay.daily_mib=1234 >/dev/null || wrong "config set"
+# All of clients.py's accounts come from one address, where five an hour are allowed.
+admin config set auth.registrations_per_hour=1000 >/dev/null || wrong "config set"
 
 note "fill it"
 echo '{}' >"$work/empty.json"
