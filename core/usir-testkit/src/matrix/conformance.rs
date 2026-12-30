@@ -1513,7 +1513,8 @@ pub async fn own_messages_name_the_own_master_key(harness: &dyn MatrixHarness) {
     assert_eq!(got.sender_master_key, Some(own_key));
 }
 
-/// Custom state events and room account data, read back after a sync.
+/// Custom state events and room account data, read back after a sync and by
+/// another device of the account.
 pub async fn state_events_and_room_account_data(harness: &dyn MatrixHarness) {
     let alice = harness.new_account().await;
     let request = CreateRoom {
@@ -1585,6 +1586,26 @@ pub async fn state_events_and_room_account_data(harness: &dyn MatrixHarness) {
             .expect("read none"),
         None
     );
+
+    // Another device gets both with the room itself.
+    let phone = harness.new_device(&alice).await;
+    let items = phone.matrix.sync_once(harness.sync_timeout()).await.expect("sync");
+    let creation = |item: &SyncItem| match item {
+        SyncItem::State(event) | SyncItem::Timeline(event) => {
+            event.room_id == room && event.event_type == "m.room.create"
+        }
+        _ => false,
+    };
+    assert!(items.iter().any(creation), "{items:?}");
+    let kept = items.iter().filter_map(|item| match item {
+        SyncItem::RoomAccountData {
+            room_id,
+            event_type,
+            content,
+        } if *room_id == room && event_type == "org.usir.test.data" => Some(content),
+        _ => None,
+    });
+    assert_eq!(kept.collect::<Vec<_>>(), [&json!({ "x": 2 })]);
 }
 
 /// When a member leaves, the others see the leave event.

@@ -13,6 +13,7 @@ mod faults;
 mod files;
 mod gaps;
 mod list;
+mod lost;
 mod messages;
 mod moments;
 mod moving;

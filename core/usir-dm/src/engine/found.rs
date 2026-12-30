@@ -17,7 +17,8 @@
 //! A phone that has had its first sync takes in such a room only by a
 //! record. That is for a chat which the phone before this one started or
 //! accepted until the user was through with the move. A server that says
-//! that this account joined some room proves nothing.
+//! that this account joined some room proves nothing. While this phone has no
+//! key for the record, it only remembers the room.
 
 use std::collections::BTreeSet;
 use std::time::Duration;
@@ -329,9 +330,16 @@ impl Core {
             return;
         };
         let now = self.now();
-        let Some(chat) = chat.filter(|chat| chat.record.is_some() || found.from_before) else {
+        let Some(chat) = chat else {
             return self.forget_found(room);
         };
+        if chat.record.is_none() && !found.from_before {
+            // The user may still bring the key for the record.
+            if !chat.is_sealed {
+                self.forget_found(room);
+            }
+            return;
+        }
         let is_own = chat.creator == self.me;
         if chat.record.is_none() && is_own && !self.opening.is_empty() {
             let again = now.saturating_add(ONE_MOMENT);

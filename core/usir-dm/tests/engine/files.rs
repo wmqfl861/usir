@@ -1252,6 +1252,37 @@ fn a_file_too_large_for_the_relays_waits_for_a_direct_channel() {
 }
 
 #[test]
+fn a_file_that_the_relays_do_not_take_goes_once_nobody_hides_the_address() {
+    for hides_alice in [true, false] {
+        let (mut world, alice, bob, chat) = apps_open();
+        keep_off_the_server(&mut world, &alice, &bob, &chat);
+        for phone in [&alice, &bob] {
+            world.set_relay_limit(phone, 3 * MIB as u64);
+        }
+        let hides = if hides_alice { &alice } else { &bob };
+        let document = Attached::document(3 * MIB + 1);
+        let message = send(&mut world, &alice, &chat, &document).unwrap();
+        world.set_hide_ip(hides, &chat, Some(true)).unwrap();
+        connect(&mut world, &alice, &bob);
+        assert_eq!(world.progress(&alice, &chat), [Progress::Failed(too_large(3 * MIB))]);
+        assert_eq!(
+            send(&mut world, &alice, &chat, &document),
+            Err(too_large(3 * MIB)),
+            "the user hears it before another one waits"
+        );
+
+        // Both apps stay open meanwhile.
+        world.set_hide_ip(hides, &chat, None).unwrap();
+        world.sync_all(&[&alice, &bob]);
+        connect(&mut world, &alice, &bob);
+        assert_eq!(here(&mut world, &bob, &chat, &message), document.files);
+        assert_eq!(world.outgoing(&alice, &chat, &message), delivered(Path::Direct));
+        let next = send(&mut world, &alice, &chat, &document).unwrap();
+        assert_eq!(world.outgoing(&alice, &chat, &next), delivered(Path::Direct));
+    }
+}
+
+#[test]
 fn a_file_that_the_relays_do_not_take_goes_on_over_a_direct_channel() {
     let (mut world, alice, bob, chat, _shown) = far_apart();
     keep_off_the_server(&mut world, &alice, &bob, &chat);

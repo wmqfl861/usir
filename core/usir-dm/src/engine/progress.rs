@@ -65,7 +65,8 @@ pub enum Progress {
 /// What a message waits for on this phone.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WaitsFor {
-    /// The network, or an answer of the user's own server.
+    /// The network, or the user's own server: an answer of it, or the room of
+    /// the chat, which it has lost and gets back from the peer's.
     Network,
     /// The peer's phone: this side keeps its messages off the server, and
     /// the user made no exception for this one.
@@ -243,7 +244,10 @@ impl Core {
             (false, Some(true), _) => Some(Progress::Waits(WaitsFor::PeerChoice)),
             (true, Some(false), None) => Some(Progress::AsksForServer),
             (true, Some(false), Some(false)) => Some(Progress::Waits(WaitsFor::MyChoice)),
-            (true, Some(false), Some(true)) | (false, Some(false), _) => None,
+            // Until the server has the room again.
+            (true, Some(false), Some(true)) | (false, Some(false), _) => {
+                chat.room_lost.as_ref().map(|_| Progress::Waits(WaitsFor::Network))
+            }
         }
     }
 

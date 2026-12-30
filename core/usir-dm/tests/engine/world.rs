@@ -253,7 +253,8 @@ impl World {
 
     /// A device of the account `name`, without the app: a test does with it
     /// what it wants. The first one sets up the account's identity and its
-    /// recovery.
+    /// recovery. An account of another server is called like
+    /// `bob:hs2.usir.test`.
     pub fn device(&mut self, name: &str) -> Arc<FakeMatrixClient> {
         let server = self.server.clone();
         let name = name.to_owned();
@@ -282,7 +283,8 @@ impl World {
         self.call(async move {
             // The identity may be another one since.
             first.enable_recovery(&secret).await.unwrap();
-            let second = server.logged_in_client(user.localpart().unwrap()).await;
+            let name = user.as_str().strip_prefix('@').unwrap();
+            let second = server.logged_in_client(name).await;
             second.recover(&secret).await.unwrap();
             Arc::new(second)
         })
@@ -1272,12 +1274,16 @@ impl World {
         keys.filter(|key| key != "device" && key != "record_key").collect()
     }
 
+    /// The one of them under `key`.
+    pub fn record(&mut self, phone: &Phone, key: &str) -> Value {
+        let (disk, key) = (phone.disk.clone(), key.to_owned());
+        let record = self.call(async move { disk.record("dm", &key).await.unwrap() });
+        record.map_or(Value::Null, |record| serde_json::from_slice(&record).unwrap())
+    }
+
     /// Whether the phone has had the first sync of its login.
     pub fn has_synced(&mut self, phone: &Phone) -> bool {
-        let disk = phone.disk.clone();
-        let record = self.call(async move { disk.record("dm", "device").await.unwrap() });
-        let this: Value = record.map_or(Value::Null, |record| serde_json::from_slice(&record).unwrap());
-        this == json!({ "device": phone.session.device_id, "has_synced": true })
+        self.record(phone, "device") == json!({ "device": phone.session.device_id, "has_synced": true })
     }
 }
 
