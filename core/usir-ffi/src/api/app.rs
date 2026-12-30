@@ -280,8 +280,12 @@ pub enum NoticeKind {
     /// (`ChatAlert::IdentityChanged`). The other alerts of a chat give no
     /// notice: the list of chats has them.
     IdentityChanged,
-    /// An announcement of the server's operator.
-    OperatorAnnouncement,
+    /// The operator of the account's server has decided about something that
+    /// the user reported to them (`ReportsApi::handed_in`). The notice goes
+    /// once the user has seen what came of it there, however many there are.
+    /// What the operator announces to everybody gives no notice
+    /// (`Announcement::unread`).
+    ReportDecided,
 }
 
 /// Something that waits for the user. A community gives one notice of a
@@ -294,8 +298,8 @@ pub struct Notice {
     pub id: String,
     /// What it is about.
     pub kind: NoticeKind,
-    /// The private chat (`ChatSummary::chat_id`), the community or the
-    /// announcement it concerns; opaque.
+    /// The private chat (`ChatSummary::chat_id`) or the community it
+    /// concerns; opaque. Empty for `NoticeKind::ReportDecided`.
     pub subject_id: String,
     /// When the last thing arrived that it is about, milliseconds since the
     /// Unix epoch.

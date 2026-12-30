@@ -69,7 +69,7 @@ pub use reports::{
     DirectMessage, Evidence, EvidenceResult, NewReport, OperatorKind, OwnReport, OwnReports, ReportDecision,
     ReportOperator, ReportOutcome, ReportReceipt, ReportTarget,
 };
-pub use standing::{Closing, Deletion, Removal, Suspension};
+pub use standing::{Closing, Deletion, Removal, Standing, Suspension};
 
 /// Client codes of [`Servers`], never sent by a server.
 pub mod codes {
@@ -572,12 +572,13 @@ pub trait ServerApi: Send + Sync {
         Err(UsirError::unsupported("own_reports"))
     }
 
-    /// Whether the operator of this server has suspended the account, and
-    /// what they say about it: `None` while the account is in good standing,
-    /// and also from a server that is too old to tell. Never says who
-    /// reported it. A suspended account may ask as well. Needs a login.
-    async fn suspension(&self) -> Result<Option<Suspension>> {
-        Err(UsirError::unsupported("suspension"))
+    /// Whether the operator of this server has suspended the account, what
+    /// they say about it, and when they last decided about a report that it
+    /// handed in. From a server that is too old to tell as if there were
+    /// neither. Never says who reported the account. A suspended account may
+    /// ask as well. Needs a login.
+    async fn standing(&self) -> Result<Standing> {
+        Err(UsirError::unsupported("standing"))
     }
 
     /// What the operator of this server tells the account about closing its

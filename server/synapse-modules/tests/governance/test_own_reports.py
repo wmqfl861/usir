@@ -56,6 +56,15 @@ def own(world: World, user_id: str = ALICE, **query: str) -> list[dict[str, Any]
     return list(answer["items"])
 
 
+def decided_ts(world: World, user_id: str = ALICE) -> int | None:
+    """``getAccountStanding``: what the app asks every few minutes."""
+    path = constants.HTTP_CLIENT_V1 + "/account/standing"
+    request = FakeRequest("GET", path, access_token=world.tokens[user_id])
+    status, answer = world._dispatch(Group.CLIENT, request)
+    assert status == 200 and answer.keys() <= {"v", "report_decided_ts"}, answer
+    return answer.get("report_decided_ts")
+
+
 def submit(world: World, body: dict[str, Any], user_id: str = ALICE) -> str:
     status, answer = world.report(body, user_id=user_id)
     assert status == 200, answer
@@ -88,6 +97,23 @@ def test_whoever_reported_sees_what_the_operator_decided(world: World) -> None:
     resolution = {"outcome": "action_taken", "ts": world.api.clock.now_ms}
     # Neither the note nor anything of the evidence.
     assert own(world) == [waiting | {"resolution": resolution}]
+
+
+def test_the_app_hears_of_the_latest_decision(world: World) -> None:
+    first, second = (submit(world, report_body(community())) for _ in range(2))
+    assert decided_ts(world) is None
+    heard = []
+    for report_id in (second, first, first):  # the last time, the operator has changed their mind
+        world.api.clock.advance(1000)
+        decide(world, report_id, "no_action")
+        heard.append(decided_ts(world))
+        assert heard[-1] == max(r["resolution"]["ts"] for r in own(world) if "resolution" in r)
+    assert heard == sorted(set(heard))
+    # One that is taken up again has no decision until the next one.
+    world.admin("DELETE", f"/reports/{first}/resolution")
+    assert decided_ts(world) == heard[0]
+    # It is nobody else's business.
+    assert decided_ts(world, BOB) is None
 
 
 def test_the_recipients_are_those_the_app_was_told(world: World) -> None:
@@ -153,6 +179,7 @@ def test_a_report_leaves_the_list_when_who_reported_is_forgotten(world: World) -
     world.api.clock.advance(1)
     resolve(world.module.ctx.tasks.run_now(PURGE_TASK))
     assert [r["report_id"] for r in own(world)] == [waiting]
+    assert decided_ts(world) is None
 
 
 def test_the_newest_first_in_pages(world: World) -> None:

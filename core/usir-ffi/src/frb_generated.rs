@@ -16157,7 +16157,7 @@ impl SseDecode for crate::api::app::NoticeKind {
             2 => crate::api::app::NoticeKind::Report,
             3 => crate::api::app::NoticeKind::ReportUnanswered,
             4 => crate::api::app::NoticeKind::IdentityChanged,
-            5 => crate::api::app::NoticeKind::OperatorAnnouncement,
+            5 => crate::api::app::NoticeKind::ReportDecided,
             _ => unreachable!("Invalid variant for NoticeKind: {}", inner),
         };
     }
@@ -21779,7 +21779,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::app::NoticeKind {
             Self::Report => 2.into_dart(),
             Self::ReportUnanswered => 3.into_dart(),
             Self::IdentityChanged => 4.into_dart(),
-            Self::OperatorAnnouncement => 5.into_dart(),
+            Self::ReportDecided => 5.into_dart(),
             _ => unreachable!(),
         }
     }
@@ -27035,7 +27035,7 @@ impl SseEncode for crate::api::app::NoticeKind {
                 crate::api::app::NoticeKind::Report => 2,
                 crate::api::app::NoticeKind::ReportUnanswered => 3,
                 crate::api::app::NoticeKind::IdentityChanged => 4,
-                crate::api::app::NoticeKind::OperatorAnnouncement => 5,
+                crate::api::app::NoticeKind::ReportDecided => 5,
                 _ => {
                     unimplemented!("");
                 }

@@ -11,18 +11,21 @@ use usir_core::online::{changes_only, together};
 
 use crate::api::app::Notice;
 use crate::core::Core;
-use crate::{chats, communities};
+use crate::{chats, communities, reports};
 
-/// The notices of the private chats and of the communities.
+/// The notices of the private chats and of the communities, and about what the
+/// user reported to operators.
 pub(crate) fn notices(core: &Core) -> BoxStream<'static, Vec<Notice>> {
-    let both = together(chats::notices(core), communities::notices::notices(core));
-    let lists = both.map(|(of_chats, of_communities)| latest_first(of_chats, of_communities));
+    let of_communities = together(communities::notices::notices(core), reports::notices(core));
+    let all = together(chats::notices(core), of_communities);
+    let lists =
+        all.map(|(of_chats, (of_communities, of_reports))| latest_first([of_chats, of_communities, of_reports]));
     changes_only(lists.boxed())
 }
 
-/// Both in one list.
-fn latest_first(mut all: Vec<Notice>, others: Vec<Notice>) -> Vec<Notice> {
-    all.extend(others);
+/// All in one list.
+fn latest_first(lists: [Vec<Notice>; 3]) -> Vec<Notice> {
+    let mut all = lists.concat();
     all.sort_by_key(|notice| Reverse(notice.created_at_ms));
     all
 }
@@ -43,9 +46,10 @@ mod tests {
             };
             notices.map(notice).into()
         };
-        let of_communities = list([("latest", 4), ("third", 2)]);
-        let all = latest_first(list([("second", 3), ("oldest", 1)]), of_communities);
+        let of_chats = list([("third", 4), ("oldest", 1)]);
+        let of_communities = list([("latest", 6), ("fourth", 3)]);
+        let all = latest_first([of_chats, of_communities, list([("second", 5), ("fifth", 2)])]);
         let ids: Vec<&str> = all.iter().map(|notice| notice.id.as_str()).collect();
-        assert_eq!(ids, ["latest", "second", "third", "oldest"]);
+        assert_eq!(ids, ["latest", "second", "third", "fourth", "fifth", "oldest"]);
     }
 }

@@ -58,6 +58,14 @@ impl FakeServer {
     }
 }
 
+impl State {
+    /// When the operator last decided about a report of `reporter`.
+    pub(super) fn report_decided(&self, reporter: &UserId) -> Option<Timestamp> {
+        let own = self.reports.iter().filter(|taken| taken.reporter == *reporter);
+        own.filter_map(|taken| taken.decision).map(|decision| decision.at).max()
+    }
+}
+
 impl FakeServerApi {
     pub(super) fn operators(&self, target: &ReportTarget, forward: bool) -> Result<Vec<ReportOperator>> {
         self.as_account(|state, _, reporter, _| {
