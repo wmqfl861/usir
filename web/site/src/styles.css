@@ -260,6 +260,36 @@ td:first-child code {
   margin: 0.25rem 0 0.75rem;
 }
 
+/* Pages of the app. They stand side by side where there is room, and on a phone in a row
+   that goes on past its edge. */
+
+.pictures {
+  display: flex;
+  gap: 1.25rem;
+  overflow-x: auto;
+  scroll-snap-type: x proximity;
+  padding-bottom: 0.75rem;
+}
+
+.pictures figure {
+  flex: 1 0 14rem;
+  margin: 0;
+  scroll-snap-align: start;
+}
+
+.pictures img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border: 1px solid var(--line);
+  border-radius: 1.25rem;
+}
+
+.pictures figcaption {
+  margin-top: 0.5rem;
+  color: var(--muted);
+}
+
 /* The home page. */
 
 .wide {
@@ -286,6 +316,14 @@ td:first-child code {
   display: block;
   width: 100%;
   border-radius: 1rem;
+}
+
+.look {
+  margin-bottom: 2rem;
+}
+
+.look > p {
+  color: var(--muted);
 }
 
 .panels {

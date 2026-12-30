@@ -81,6 +81,7 @@
 
 - 在 `contracts/constants.yaml` 里填上 `official_server_name`、`website_domain` 和 `push_gateway_url`，确认 `app_id` 和 `namespace`，去掉这五项的 `placeholder`，运行 `tools/gen.sh`。
 - App 的页面样图上印着服务器的名字，重新生成（只在 Linux 上，命令见[字体的说明](../app/test/fonts/README.md)第 3 步），把变了的逐张看一遍。用编的名字试过，变 46 张，应当只有名字、跟着换行的文字、二维码和头像的颜色不一样（颜色由账号 ID 算出来）。正式的名字比 `usir.example` 长得多时，看看有没有挤坏的地方。
+- 官网首页上 App 的页面也印着这个名字，运行 `web/site/tools/pictures.sh` 重画（要装什么写在它的开头），中英文各四张，看过再提交。它们跟着服务器的版本走，所以在第 2 步以前做完。
 - 定下来的 `app_id` 不是 `org.usir.app` 时，`server/deploy/install.sh` 里也写着它（默认值和帮助），`server/deploy/README.md` 里是 `--push-app-id` 那一行，漏了 CI 会指出来；本文别的几步里也写着。Kotlin 的类名不跟着变，还是 `org.usir.app.…`。PR 的检查不编安装包，也不在手机上测，合并前手动跑一次 mobile-build，连安装包（`packages`）一起。
 - 测试和手机上的脚本都从常量取名字，不用改。
 

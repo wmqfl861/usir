@@ -1,7 +1,7 @@
 // @vitest-environment node
 // SPDX-License-Identifier: AGPL-3.0-only
 // The text pages and the home page (content/): each is there in Chinese and in English
-// with the same sections, its links stay on the website and in its language, the
+// with the same sections and pictures, its links stay on the website and in its language, the
 // self-hosting guide says only what the installer, the backup script and usir-admin can
 // do, asks for the server that the deployment's README asks for, upgrades the way the
 // server's own letter says and has the script compared with a release that is signed, and
@@ -12,6 +12,7 @@
 // what the pages say about how long something takes or stays is what the servers do.
 
 import { readdirSync, readFileSync } from "node:fs";
+import { dirname } from "node:path";
 import { describe, expect, it } from "vitest";
 import { guideUrl } from "../../admin/src/guide.ts";
 import * as consoleEn from "../../admin/src/texts/en.ts";
@@ -27,6 +28,7 @@ import {
   sitePages,
   TEXT_PAGES,
 } from "../tools/pages.ts";
+import { pictureFile, readPicture } from "../tools/pictures.ts";
 import { FILLED, MAIL } from "./filled.ts";
 
 const ROOT = new URL("../../../", import.meta.url);
@@ -112,6 +114,10 @@ describe.each([
     }
   });
 
+  it("shows the same pages of the app in both languages", () => {
+    expect(en.pictures).toEqual(zh.pictures);
+  });
+
   it("leaves the same open in both languages", () => {
     const gaps = (text: Document, start: RegExp) => [...text.body.text.matchAll(start)].length;
     expect(gaps(en, /\(To be decided/g)).toBe(gaps(zh, /（待定/g));
@@ -124,6 +130,16 @@ describe.each([
       .replaceAll("U社", "");
     expect(english).not.toMatch(/\p{Script=Han}/u);
     expect(`${zh.title}${zh.body.text}`).toMatch(/\p{Script=Han}/u);
+  });
+});
+
+describe("the pictures of the app", () => {
+  it.each(LANGUAGES)("in %s are those that the texts show, all of one size", (language) => {
+    const used = NAMES.flatMap((name) => TEXTS[language][name].pictures);
+    const there = readdirSync(dirname(pictureFile(language, "any")));
+    expect(used.map((name) => `${name}.webp`).sort()).toEqual(there.sort());
+    const sizes = used.map((name) => readPicture(language, name));
+    expect(sizes).toEqual(used.map(() => expect.objectContaining({ width: 520, height: 1080 })));
   });
 });
 

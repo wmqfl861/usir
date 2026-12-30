@@ -13,18 +13,19 @@ import 'package:flutter/services.dart';
 /// The test font; `flutter test` runs in app/.
 const goldenFontFile = 'test/fonts/UsirTestSans-Regular.otf';
 
-/// Loads the test font as Roboto, the family of Material's text styles, and
-/// every font of the app's FontManifest.json, such as the Material icons.
-/// Fonts stay loaded for the rest of the test file.
-Future<void> loadGoldenFonts() async {
-  final file = File(goldenFontFile);
-  if (!file.existsSync()) {
-    throw StateError(
-      'no test font at $goldenFontFile: see test/fonts/README.md',
-    );
+/// Loads the test font, or [files] instead of it, as Roboto, the family of
+/// Material's text styles, and every font of the app's FontManifest.json, such
+/// as the Material icons. Fonts stay loaded for the rest of the test file.
+Future<void> loadGoldenFonts([
+  List<String> files = const [goldenFontFile],
+]) async {
+  final text = FontLoader('Roboto');
+  for (final file in files.map(File.new)) {
+    if (!file.existsSync()) {
+      throw StateError('no font at ${file.path}: see test/fonts/README.md');
+    }
+    text.addFont(Future.value(ByteData.sublistView(file.readAsBytesSync())));
   }
-  final text = FontLoader('Roboto')
-    ..addFont(Future.value(ByteData.sublistView(file.readAsBytesSync())));
   await text.load();
 
   final manifest = json.decode(
