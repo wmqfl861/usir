@@ -32,6 +32,8 @@ migrate_working_dir/
 .pub/
 /build/
 /coverage/
+# What flutter_test leaves beside a picture that a test did not match.
+failures/
 
 # Symbolication related
 app.*.symbols
