@@ -2,9 +2,11 @@
 """A minimal SMTP server for tests: takes every email and keeps it in memory.
 
 Speaks enough SMTP for smtplib: EHLO/HELO, AUTH PLAIN, MAIL, RCPT, DATA, RSET, NOOP and
-QUIT. It offers no STARTTLS. ``refuse_rcpt`` makes it refuse every recipient, and ``answers``
-has it answer a command, or a whole email (``.``), in another way. Runs on 127.0.0.1 in a
-thread; also used by the integration test, where Synapse connects to it from its own process.
+QUIT. With a ``certificate`` it speaks TLS, from the first byte on (``security`` "tls") or once
+the client asks for it with STARTTLS ("starttls"); without one it offers none. ``refuse_rcpt``
+makes it refuse every recipient, and ``answers`` has it answer a command, or a whole email
+(``.``), in another way. Runs on 127.0.0.1 in a thread; also used by the integration test,
+where Synapse connects to it from its own process.
 """
 
 from __future__ import annotations
@@ -12,6 +14,7 @@ from __future__ import annotations
 import base64
 import re
 import socketserver
+import ssl
 import threading
 from dataclasses import dataclass, field
 from typing import Any
@@ -42,9 +45,24 @@ class _Handler(socketserver.StreamRequestHandler):
         self.wfile.write(line.encode("ascii") + b"\r\n")
         self.wfile.flush()
 
+    def encrypt(self) -> bool:
+        """False when the client does not trust the certificate, and hangs up."""
+        assert self.server.sink.certificate is not None
+        try:
+            self.connection = self.server.sink.certificate.wrap_socket(
+                self.connection, server_side=True
+            )
+        except OSError:
+            return False
+        self.rfile, self.wfile = self.connection.makefile("rb"), self.connection.makefile("wb")
+        return True
+
     def handle(self) -> None:
         sink = self.server.sink
         session = _Session()
+        encrypted = sink.certificate is not None and sink.security == "tls"
+        if encrypted and not self.encrypt():
+            return
         self.reply("220 sink.test ESMTP")
         while True:
             raw = self.rfile.readline(65536)
@@ -53,6 +71,8 @@ class _Handler(socketserver.StreamRequestHandler):
             line = raw.rstrip(b"\r\n")
             verb = line.split(b" ", 1)[0].upper()
             sink.commands.append(verb.decode("ascii", "replace"))
+            if not encrypted:
+                sink.readable.append(sink.commands[-1])
             if (answer := sink.answers.get(sink.commands[-1])) is not None:
                 if not answer:
                     return  # hangs up
@@ -61,10 +81,17 @@ class _Handler(socketserver.StreamRequestHandler):
                 session = _Session(helo=line[5:].decode("ascii", "replace").strip())
                 if verb == b"EHLO":
                     self.reply("250-sink.test")
+                    if sink.certificate is not None and not encrypted:
+                        self.reply("250-STARTTLS")
                     self.reply("250-AUTH PLAIN")
                     self.reply("250 8BITMIME")
                 else:
                     self.reply("250 sink.test")
+            elif verb == b"STARTTLS" and sink.certificate is not None and not encrypted:
+                self.reply("220 2.0.0 go ahead")
+                if not self.encrypt():
+                    return
+                encrypted = True
             elif verb == b"AUTH":
                 parts = line.split()
                 if len(parts) != 3 or parts[1].upper() != b"PLAIN":
@@ -121,13 +148,18 @@ class _Server(socketserver.ThreadingTCPServer):
 
 
 class SmtpSink:
-    def __init__(self) -> None:
+    def __init__(
+        self, certificate: ssl.SSLContext | None = None, security: str = "starttls"
+    ) -> None:
+        self.certificate, self.security = certificate, security
         self.received: list[Envelope] = []
         self.logins: list[tuple[str, str]] = []
         self.refuse_rcpt = False
         #: By the command, "." for the end of an email; "" to hang up.
         self.answers: dict[str, str] = {}
         self.commands: list[str] = []
+        #: Those of them that anybody on the way could read.
+        self.readable: list[str] = []
         self.lock = threading.Lock()
         self._server = _Server(("127.0.0.1", 0), _Handler)
         self._server.sink = self
