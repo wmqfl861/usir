@@ -54,8 +54,6 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# What Android has to say about the app (StrictStandIn.kt).
-strict_log() { shell 'logcat -d -v threadtime -s StrictMode:V'; }
 
 # Without waiting (-W): Android 8 waits for ever for an activity that only
 # passes the link on.
@@ -353,17 +351,7 @@ do_step() {
       file="$(printf selfcheck.while_unlocked | sha256sum | cut -d ' ' -f 1)"
       shell "run-as $package sh -c 'echo >>no_backup/secrets/$file'"
       ;;
-    look-for-leaks)
-      # What was used up to now may still be in use the first time.
-      for _ in 1 2; do
-        shell "am broadcast -n '$package/org.usir.app.StrictStandIn\$Leak'" >/dev/null
-        sleep 3
-      done
-      # Without the file that is left open on purpose nothing is proven.
-      grep -q 'StrictStandIn\.kt' <<<"$(strict_log)" || fail 'Android does not say what is left open'
-      left_open="$(strict_log | python3 "$root/tests/e2e/wp9/left_open.py")" || fail "the app leaves something behind:
-$left_open"
-      ;;
+    look-for-leaks) nothing_left_open ;;
     type-pin)
       until_true 30 not_in_front "$package/" || fail 'no dialog'
       echo "the dialog: $(front)"

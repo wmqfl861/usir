@@ -97,12 +97,12 @@ iPhone 的那一半也写好了，真的从苹果收到一条要等开发者账�
 - 什么时候问、断了怎么办在 `core/usir-notify/src/connection.rs`，不分平台，用假的钟测。手机睡着时等着服务器答，每 270 秒空答一次；失败以后等得一次比一次久，最多五分钟；换了网络马上再连。看到哪一条记在手机上，中断的时候来的消息，连上以后补上提醒。
 - 安卓的一半是 `ConnectionService.kt`：前台服务、不让手机睡着的锁、闹钟、网络的变化、开机和更新 App 以后自己接上。登录失效了就停下，那条通知也消失。
 - Dart 的一半在 `PhonePush`：`ways` 里多一条 `ownConnection`，只有用户选了才走；系统会让 App 睡着、消息要晚到时，`problem` 是 `heldBack`，`askToWorkAsleep` 打开系统的对话框，请用户准许。它不登记推送，`PushApi.state` 不知道有它。
-- 测试：`core/usir-matrix/tests/watch.rs` 对着写好的应答，`tests/devserver/watch.rs` 在开发服务器上核对 App 自己的同步什么也没有少；`core/usir-notify/tests/connection.rs` 是循环；`android_notice.sh` 的后一半在模拟器上试睡着、断网、App 被系统结束、开机。
+- 测试：`core/usir-matrix/tests/watch.rs` 对着写好的应答，`tests/devserver/watch.rs` 在开发服务器上核对 App 自己的同步什么也没有少；`core/usir-notify/tests/connection.rs` 是循环；`android_notice.sh` 的后一半在模拟器上试睡着、断网、App 被系统结束、开机、更新 App、从最近任务里划掉以后再打开。
 
 App 的页面要用的手机功能有了，就是和 WP7 商定的 `SystemServices`（见下面），`UsirApp` 也知道手机用的是哪种网络了。Dart 的一半在 `app/lib/platform/` 的 `phone_services.dart` 和 `network.dart`，原生的一半在两个平台的 `SystemChannel`、`Links`、`FileDialogs`、`NetworkChannel`，另有 Android 的 `OwnerDialog.kt` 和 iOS 的 `ScreenCover.swift`。
 
 - 点开的链接：Android 上先由没有界面的 `LinkActivity` 接，再转给唯一的 `MainActivity`。直接交给 `MainActivity` 的话，在浏览器里点一次链接就多开一个，两份核心库同时开同一份数据。iOS 上 `usir://` 和官网的链接都接。官网的域名在编译时从常量写进 App 的权限文件（`app/ios/Flutter/Constants.xcconfig`）；要有正式的域名，安装包又是用苹果的开发者账号签的，系统才会把官网的链接交给 App，所以这一半还没有在手机上试过。
-- 离开和回来：在安卓上从第一页按返回键，和按主屏幕键一样，App 只退到后台，回来还是原来那一页（`MainActivity`）。不管它的话，页面会被结束，下次要从头启动：安卓 15 和更早是 Flutter 结束的；安卓 16 起由系统自己处理，从通知或链接打开的页面也会被结束。
+- 离开和回来：在安卓上从第一页按返回键，和按主屏幕键一样，App 只退到后台，回来还是原来那一页（`MainActivity`）。不管它的话，页面会被结束，下次要从头启动：安卓 15 和更早是 Flutter 结束的；安卓 16 起由系统自己处理，从通知或链接打开的页面也会被结束。从最近任务里划掉 App、它自己的连接让进程留着时，在同一个进程里再打开也行，`android_notice.sh` 连着试两次。
 - 藏起画面：Android 13 起截屏和最近任务分开设。更早的系统只有一个开关，在最近任务里藏起来，也就不能截屏了；安卓 7 上整个 App 不列在最近任务里（原因见下面“有些毛病是系统自己的”）。iOS 不让 App 挡住截屏，只能在最近任务里、有人录屏或投屏时盖住画面；录屏时写明为什么看不到。
 - 用谷歌或苹果登录：iOS 上的苹果登录和安卓商店版上的谷歌登录用手机自己的登录窗口（`AppleLogin.swift`，`src/store/` 里的 `GoogleLogin.kt`），别的走网页；窗口给不出令牌时也走网页。官网版里没有谷歌的窗口，它是闭源的。做法和理由见 [ADR 0034](../adr/0034-logging-in-with-the-phones-dialogs.md)。
 - 登录网页：iOS 用系统的登录窗口。安卓的浏览器支持 Auth Tab 时，回调直接还给 App（`LoginPage.kt`）；这两种，用户关掉时 App 都知道。安卓别的浏览器用标签页，用户关掉时没有人告诉 App。
@@ -147,7 +147,7 @@ App 离开屏幕以后，iOS 冻住它之前，核心库先写完、停下，不
 - 安卓的一节由 `tests/e2e/wp9/building.sh` 每月照原样跑一遍，在一台什么都没装的 Ubuntu 24.04 里从取源码做到编出安装包，4 核的机器上约 17 分钟（`.github/workflows/building.yml`）。
 - 包名只写在 `contracts/constants.yaml` 的 `app_id`，安卓和 iOS 的工程、权限文件、Swift、核心库和手机上的测试脚本都从生成的文件里取，改一处就都改了。
 
-模拟器上的测试在各版安卓上跑（`tools/ci/android-emulator.sh`）：平时是安卓 16，App 是照它编的（Flutter 的 `targetSdkVersion`），系统有些新规矩只对这样的 App、在这一版以上才执行；每晚再跑两版，安卓 7.0，App 支持的最低一版，和安卓 8 到 15 里的一版，八天轮完。各版系统有自己的毛病（见下一段），只在安卓 16 上试看不出来。云备份和换机迁移从安卓 10 起才试，更早的系统镜像里没有测试用的备份接收方。内存页是 16 KB 的安卓 16 上（镜像 `google_apis_ps16k`）整套测试过了一遍，它要的内存多，模拟器给 6 GB 才够，4 GB 时系统会结束 App；平时不用它，由 `app/android/check_release.sh` 核对每个安装包能在那种手机上打开。安卓 17 的模拟器还用不了：2026-12-24 试的那份系统镜像，自己的画面程序每半分钟退一次，换哪种画图方式都一样，和装了什么 App 无关。
+模拟器上的测试在各版安卓上跑（`tools/ci/android-emulator.sh`）：平时是安卓 16，App 是照它编的（Flutter 的 `targetSdkVersion`），系统有些新规矩只对这样的 App、在这一版以上才执行；每晚再跑两版，安卓 7.0，App 支持的最低一版，和安卓 8 到 15 里的一版，八天轮完。各版系统有自己的毛病（见下一段），只在安卓 16 上试看不出来。云备份和换机迁移从安卓 10 起才试，更早的系统镜像里没有测试用的备份接收方。内存页是 16 KB 的安卓 16 上（镜像 `google_apis_ps16k`）整套测试过了一遍，它要的内存多，模拟器给 6 GB 才够，4 GB 时系统会结束 App；平时不用它，由 `app/android/check_release.sh` 核对每个安装包能在那种手机上打开。安卓 17 的模拟器还用不了：2026-12-24 和 12-30 各试了当时最新的系统镜像，它自己的画面程序过十几秒到半分钟就退一次，换哪种画图方式、哪一版模拟器都一样，和装了什么 App 无关。
 
 iOS 的模拟器平时是 Xcode 自带的那一版（2026 年 12 月是 iOS 26.5）。App 支持的最低一版是 iOS 15，苹果的机器少，不每晚试，要试的时候手动触发 `mobile-build`，`ios` 填 `15.5`：Xcode 自己不给 iOS 16 以前的模拟器，这一步用 `xcodes` 从苹果那里取，约十分钟。2026-12-28 在 iOS 15.5（iPhone 8）上把自检、整条注册流程、手机功能、通知和手机上留下什么都走了一遍，全过。动到 `app/ios/` 里新的系统接口，或者换 Flutter、Xcode 的版本以后，再试一次。
 
