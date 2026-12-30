@@ -417,8 +417,10 @@ impl AtWork {
         &self.modules
     }
 
-    /// Gives them what the ones before had not stored.
+    /// Gives them what the ones before had not stored, and has the next syncs
+    /// say again what those only knew.
     fn catch_up(&mut self) {
+        self.modules.login.device.matrix.repeat_alerts();
         for Batch { position, items } in self.unstored.by(Keeper::Identity) {
             self.to_identity.send(position, items);
         }

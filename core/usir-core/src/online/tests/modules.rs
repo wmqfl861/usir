@@ -64,6 +64,17 @@ impl App {
         self.online.with(|modules| async { Ok(modules) }).await.unwrap()
     }
 
+    /// The user leaves the app for so long that iOS suspends it, and comes
+    /// back after `meanwhile`. The device stays open, and the modules begin
+    /// anew.
+    pub(super) async fn is_suspended_for_a_while(&self, world: &World, meanwhile: impl FnOnce()) {
+        self.host.set_lifecycle(LifecycleState::Background);
+        takes(world, SECOND, self.online.rest_in_background()).await;
+        meanwhile();
+        self.host.set_lifecycle(LifecycleState::Foreground);
+        self.shows(Connection::Connected).await;
+    }
+
     pub(super) async fn is_at_work(&self) -> bool {
         matches!(self.online.present().await.unwrap(), Present::AtWork(_))
     }

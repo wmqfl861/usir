@@ -36,7 +36,7 @@ use usir_security::seed::IdentitySeed;
 use usir_security::stored_key::StoredKey;
 use usir_types::archive::Window;
 use usir_types::identity::{ContactAction, IdentityPublicKey, IdentityVerdict, Registration};
-use usir_types::matrix::codes;
+use usir_types::matrix::{TimelineGap, codes};
 use usir_types::server_api::CodeAddress;
 use usir_types::{Archive, ConversationId, ErrorKind, IdentityProvider, MasterKey, Result, Rng, Timestamp, UsirError};
 
@@ -1253,6 +1253,10 @@ impl<'a> Walk<'a> {
                 ));
             }
             self.note(format!("  waits: {waits:?}"));
+            let chat = archive.conversation(&self.chat).await.unwrap();
+            if let Some(chat) = &chat {
+                self.note(format!("  the chat: {}", chat.data));
+            }
             let modules = self.both[n].app().modules().await;
             let peer = self.both[1 - n].app().user_id();
             let last = modules.identity.last_check(&peer).await.unwrap();
@@ -1263,8 +1267,20 @@ impl<'a> Walk<'a> {
             self.note(format!("  shows: {shown:?}"));
             let held = self.both[n].app().holds().await;
             self.note(format!("  own: {held:?}, {:?}", self.both[n].app().login().device_id));
-            let devices = modules.login.device.matrix.devices(&peer).await.unwrap();
+            let matrix = &modules.login.device.matrix;
+            let devices = matrix.devices(&peer).await.unwrap();
             self.note(format!("  devices of the other: {devices:?}"));
+            let Some(room) = chat.and_then(|chat| chat.room_id) else {
+                continue;
+            };
+            // As this phone reads it.
+            let page = matrix.fill_gap(&room, &TimelineGap::whole_timeline(), 100).await;
+            for event in page.unwrap().events {
+                self.note(format!(
+                    "    on the server: {} {} {:?} {} {:?}",
+                    event.event_type, event.sender, event.origin_server_ts, event.content, event.encryption
+                ));
+            }
         }
     }
 
