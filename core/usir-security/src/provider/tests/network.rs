@@ -85,6 +85,8 @@ struct Inner {
     slow: Option<&'static str>,
     /// The master keys that the next look at an account still shows.
     outdated: HashMap<UserId, MasterKey>,
+    /// The identity that a device goes on with until it asks its server.
+    unheard: Option<MasterKey>,
     /// Every device that a to-device message went to.
     messaged: Vec<DeviceTarget>,
     /// The answer to the next to-device message, which does not arrive.
@@ -211,6 +213,13 @@ impl Network {
     /// `master_key`.
     pub(super) fn show_once(&self, user: &UserId, master_key: MasterKey) {
         self.lock().outdated.insert(user.clone(), master_key);
+    }
+
+    /// The account has another identity by now. Its device goes on with
+    /// `master_key`, which it held, until it asks for that, as the real client
+    /// does. The one of the fake server knows at once.
+    pub(super) fn has_not_heard(&self, master_key: MasterKey) {
+        self.lock().unheard = Some(master_key);
     }
 
     /// The devices that to-device messages went to since the last call.
@@ -607,6 +616,7 @@ impl CryptoGateway for Keys {
         let shown = async {
             self.network.arrives("own_cross_signing").await;
             self.looks.fetch_add(1, Ordering::Relaxed);
+            self.network.lock().unheard = None;
             let own = self.device.own_cross_signing().await?;
             Ok(OwnCrossSigning {
                 master_key: own.master_key.map(|name| self.network.master_key(&name)),
@@ -618,6 +628,9 @@ impl CryptoGateway for Keys {
 
     async fn held_master_key(&self) -> Result<Option<MasterKey>> {
         self.network.arrives("held_master_key").await;
+        if let Some(held) = self.network.lock().unheard.clone() {
+            return Ok(Some(held));
+        }
         let held = self.device.held_master_key().await?;
         Ok(held.map(|name| self.network.master_key(&name)))
     }

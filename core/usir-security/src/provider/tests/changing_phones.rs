@@ -40,6 +40,19 @@ pub(super) async fn next_phone<'a>(
     seed: u64,
     what: &str,
 ) -> Real<'a> {
+    let new = with_the_keys_of(setup, old, way, seed, what).await;
+    assert_eq!(new.identity.set_up().await.expect(what), SetUp::Ready, "{what}");
+    new
+}
+
+/// The same before that: it has the keys, and has looked at nothing yet.
+pub(super) async fn with_the_keys_of<'a>(
+    setup: &Setup<'a, RealIdentityHarness>,
+    old: &Real<'_>,
+    way: Way,
+    seed: u64,
+    what: &str,
+) -> Real<'a> {
     let new = match &old.mnemonic {
         Some(_) => with_the_words_of(setup, old, seed).await,
         None => new_phone(setup, old, seed).await,
@@ -66,7 +79,6 @@ pub(super) async fn next_phone<'a>(
         }
     }
     old.client.log_out().await.unwrap();
-    assert_eq!(new.identity.set_up().await.expect(what), SetUp::Ready, "{what}");
     new
 }
 
@@ -122,8 +134,8 @@ fn a_password_set_by_half_counts_as_missing_there() {
     });
 }
 
-/// The same, and the old phone is lost. The user types what they know: what
-/// opens the account brings everything back from then on, and nothing else
+/// The same, and the old phone is lost. The user is asked for what they know:
+/// what opens the account brings everything back from then on, and nothing else
 /// does. That phone says so, and has nothing to ask for.
 #[test]
 fn what_opens_the_account_there_counts_from_then_on() {
@@ -145,6 +157,8 @@ fn what_opens_the_account_there_counts_from_then_on() {
                 }
 
                 let next = new_phone(&setup, &alice, 2011).await;
+                next.identity.look_at_recovery().await.expect(&what);
+                assert_eq!(known(&next).await, has(Recovery::Password), "{what}");
                 let mut both = [OTHER_PASSWORD, PASSWORD];
                 let mut restored = next.identity.restore_keys(Some(both[0])).await;
                 if let Err(error) = &restored {
