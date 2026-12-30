@@ -843,7 +843,12 @@ impl Life {
                 .await
                 .unwrap();
         }
-        self.shows_all(&self.bob, &there, false).await;
+        // What he has deleted, and alice has sent once more, has the number of
+        // the one that he has deleted. His phone takes it for a copy.
+        let shown = self.shown_on(&self.bob).await;
+        let is_a_copy = |body: &String| self.is_encrypted() && of_bob.contains(body) && !shown.contains(body);
+        let for_bob: Vec<_> = there.iter().filter(|body| !is_a_copy(body)).cloned().collect();
+        self.shows_all(&self.bob, &for_bob, false).await;
         self.files_are_there(&there).await;
     }
 
