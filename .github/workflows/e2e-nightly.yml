@@ -539,14 +539,15 @@ jobs:
         timeout-minutes: 35
         run: tests/e2e/wp8/three_phones.sh --minutes 20 --outages
       # Every release is a tag, and each night it is another one's turn. Until there is one:
-      # the first commit that has these phones. Before the first release a change of what
-      # the phones keep may move it forward; afterwards the app has to read all of it.
+      # main on the day when this test came. Before the first release a change of what the
+      # phones keep may move it forward; afterwards the app has to read all of it. What goes
+      # wrong while there are older ones can be a fault of theirs that is long repaired.
       - name: the app's older versions (WP0)
         if: ${{ !cancelled() && steps.packages.outcome == 'success' }}
         timeout-minutes: 25
         run: |
           mapfile -t older < <(git ls-remote --refs --tags origin 'app-v*' | cut -f1)
-          [ ${#older[@]} -gt 0 ] || older=(ab14dd248860f1cec87b4451984186f41f54280a)
+          [ ${#older[@]} -gt 0 ] || older=(c1d915f57b2fc50c0c5ecf0d0db9c7b00491f3db)
           commit=${older[GITHUB_RUN_NUMBER % ${#older[@]}]}
           git fetch --quiet --depth 1 origin "$commit"
           tests/e2e/wp0/older_app.sh "$commit"
