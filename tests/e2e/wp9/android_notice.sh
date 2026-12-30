@@ -28,7 +28,9 @@
 #   5. When the homeserver ends the login, so does the app the connection. All
 #      notifications go when the app opens: without a login nothing is unread.
 #   6. The user closes the app in the list of recent apps, and its connection
-#      keeps the process. The app opens again in there, more than once.
+#      keeps the process. The app opens again in there, more than once, also
+#      without a network, and although something that the closed page has
+#      asked the homeserver for has not come yet.
 #
 # The app may not crash on the way, which nobody would see in the background,
 # and it leaves nothing open (left_open.py). At the end the app is gone again.
@@ -412,26 +414,41 @@ has_no_page() { [ -z "$(task)" ]; }
 # The chat with Bob, out of the messages that the phone keeps.
 shows_messages() { grep -q 'Bob' <<<"$(screen_text)"; }
 before="$(process)"
+pictures() { to_homeserver "http://127.0.0.1:$port/test/pictures"; }
 # opens <when>: the app, in the process that is there.
 opens() {
   local start
+  asked_before="$(pictures)"
   start="$(date +%s%3N)"
   shell "am start -n $activity" >/dev/null
-  until_true 60 shows_messages || fail "the app does not show the messages $1"
+  until_true 60 shows_messages || connection_fails "the app does not show the messages $1: $(screen_text)"
   echo "the messages are there $1: after $(($(date +%s%3N) - start)) ms"
   [ "$(process)" = "$before" ] || fail "another process $1: $before, $(process)"
 }
-opens 'the first time'
-for time in second third; do
+asks_for_picture() { [ "$(pictures)" -gt "$asked_before" ]; }
+# closes [<command...>]: the app, while it waits for the picture of the community, which never
+# comes. The command runs just before.
+closes() {
+  local page
+  tap 社群
+  # The login is not a member of it any more, by what this homeserver says.
+  tap 以前的社群
+  until_true 20 asks_for_picture || fail "the app does not ask for a picture: $(screen_text)"
+  "$@"
   page="$(task)"
   [ -n "$page" ] || fail "the app has no task: $(shell 'am stack list')"
   shell "am stack remove $page"
   until_true 20 has_no_page || fail 'the app is not closed'
   sleep 2
   [ "$(process)" = "$before" ] || fail "the process has ended with the page: $before, $(process)"
-  message 'after the app was closed'
-  opens "the $time time"
-done
+}
+opens 'the first time'
+closes
+message 'after the app was closed'
+opens 'the second time'
+closes network disable
+opens 'the third time, without a network'
+network enable
 # Such as the page that was closed.
 nothing_left_open
 
