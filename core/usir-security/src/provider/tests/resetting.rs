@@ -20,7 +20,7 @@ use super::*;
 use crate::backup::codes::PASSWORD_WEAK;
 
 /// What the user has afterwards.
-const NEXT: &str = "what Alice takes after that";
+pub(super) const NEXT: &str = "what Alice takes after that";
 
 /// A phone of an account with everything, and what there is before a reset.
 pub(super) struct Before<'a> {

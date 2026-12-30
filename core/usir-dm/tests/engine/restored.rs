@@ -997,6 +997,42 @@ fn a_chat_from_before_the_first_record_key_gets_its_record_once_the_peer_is_conf
     assert_eq!(record["peer_master_key"], written(&world.master_key(&bob.user)));
 }
 
+/// The phone before had none to give, or it got lost on the way. The chats show
+/// all the same, and nobody has to confirm anything any more once it is there.
+#[test]
+fn chats_show_when_the_identity_came_without_the_record_key() {
+    let mut world = World::new();
+    let (first, bob, carol) = (world.phone("alice"), world.phone("bob"), world.phone("carol"));
+    let chats = [(world.chat(&first, &bob), &bob), (world.chat(&carol, &first), &carol)];
+    let before = chats.each_ref().map(|(chat, _)| world.server_record(&first, chat));
+    let device = world.second_device(&first.client());
+    world.log_out(&first.client());
+    let mut alice = world.phone_without_record_key(device);
+    world.sync(&alice);
+    for _ in 0..2 {
+        for (chat, peer) in &chats {
+            assert_eq!(alerts(&alice, chat), [ChatAlert::PeerUnconfirmed]);
+            assert_eq!(world.registered(&alice, chat), None);
+            assert_eq!(world.goes_by(&alice, &peer.user), Registered::Lost);
+        }
+        world.pass(DAY);
+        world.restart(&mut alice);
+    }
+    // The user confirms one of the two, and then brings the key after all.
+    let [(chat, _), _] = &chats;
+    world.confirm(&alice, &bob.user);
+    assert_eq!(alerts(&alice, chat), []);
+    world.pass(DAY);
+    let now = chats.each_ref().map(|(chat, _)| world.server_record(&alice, chat));
+    assert_eq!(now, before, "nothing can be written yet");
+    world.give_record_key(&alice);
+    for (chat, peer) in &chats {
+        assert_eq!(alerts(&alice, chat), []);
+        assert_eq!(world.registered(&alice, chat), Some(world.master_key(&peer.user)));
+        assert!(world.peer_record(&alice, chat).is_some());
+    }
+}
+
 /// Alice's phone found the chat without its record, and she moves on before
 /// she has confirmed who the peer is.
 #[test]

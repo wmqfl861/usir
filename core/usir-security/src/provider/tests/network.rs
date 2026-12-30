@@ -493,7 +493,7 @@ fn canonical(object: &Object) -> Vec<u8> {
 }
 
 /// Lets whatever else runs at the same time go first.
-async fn turn() {
+pub(super) async fn turn() {
     let mut waited = false;
     std::future::poll_fn(|context| {
         if waited {

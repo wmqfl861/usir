@@ -276,6 +276,18 @@ impl DeviceIdentity {
     /// from wherever the user brings it. Once that is over and none came, none
     /// comes any more unless they do something else, so nobody waits for it.
     pub(super) async fn record_key(&self, other: Option<[u8; KID_BYTES]>) -> Result<RecordKeyInUse> {
+        match self.record_key_by_now(other).await {
+            Err(error) if error.code == codes::NO_RECORD_KEY && !self.is_key_identitys().await? => {
+                // Until then it is not over: the identity comes first.
+                let _one = self.recovering.lock().await;
+                self.record_key_by_now(other).await
+            }
+            in_use => in_use,
+        }
+    }
+
+    /// [`Self::record_key`] at this moment, whatever goes on.
+    async fn record_key_by_now(&self, other: Option<[u8; KID_BYTES]>) -> Result<RecordKeyInUse> {
         let mut memory = self.record_key.lock().await;
         let account = self.account().await?;
         let kept = match account.owner() {

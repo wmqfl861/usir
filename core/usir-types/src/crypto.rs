@@ -279,7 +279,7 @@ pub struct KeyDerivation {
 
 /// What a device noted in the account when it was done with its secret storage
 /// ([`CryptoGateway::set_recovery_note`]): the account data
-/// [`RECOVERY_NOTE_EVENT_TYPE`] (C7 `identity.md`, "恢复").
+/// [`RECOVERY_NOTE_EVENT_TYPE`] (C7 `identity.md`, "账号里记着什么能恢复它").
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RecoveryNote {
     /// The identity of the account that the key backup and the app's secrets

@@ -6,11 +6,19 @@
 //! what it says when nothing opens. Whether it is everything, the tests of the
 //! recovery key check as well (`recovering.rs`).
 
+use std::collections::BTreeSet;
+use std::pin::pin;
+
+use futures::future::{Either, select};
 use futures::{FutureExt as _, poll};
 use usir_types::crypto::RecoveryOutcome;
 use usir_types::secret_store::codes as store_codes;
 
-use super::recovering::{OTHER_PASSWORD, PASSWORD, Real, TYPED, alices_phone, brings_back, has, known, new_phone};
+use super::network::turn;
+use super::recovering::{
+    OTHER_PASSWORD, PASSWORD, Real, TYPED, alices_phone, brings_back, has, known, new_phone, typed,
+};
+use super::resetting::{NEXT, start_over};
 use super::setting_up::{
     BACKUP_SECRET, DAY, DEFAULT_KEY, MASTER_SECRET, damage, default_key, reads_message, registered, with_the_words_of,
     write_message,
@@ -371,6 +379,52 @@ fn a_seed_that_opens_nothing_says_why() {
             RecoveryOutcome::Complete
         );
     });
+}
+
+/// The identity comes a few requests before the record key, and a reset makes
+/// a new one after it. The chats ask at any moment: they would show every peer
+/// as somebody whom the user has yet to confirm.
+#[test]
+fn nobody_hears_too_early_that_there_is_no_record_key() {
+    let harness = RealIdentityHarness::new();
+    let setup = Setup::new(&harness);
+    block_on(async {
+        let alice = alices_phone(&setup, 1650).await;
+        alice.identity.set_recovery(PASSWORD).await.unwrap();
+        let new = new_phone(&setup, &alice, 1651).await;
+        assert_eq!(cannot_seal(&new.identity).await, waits());
+        let (restored, heard) = meanwhile(&new, new.identity.restore_keys(Some(PASSWORD))).await;
+        assert_eq!(restored.unwrap(), RecoveryOutcome::Complete);
+        assert_eq!(heard, BTreeSet::new());
+        assert_eq!(sealed_with(&new.identity).await, sealed_with(&alice.identity).await);
+
+        let (reset, heard) = meanwhile(&new, start_over(&setup, &new, Some(NEXT))).await;
+        reset.unwrap();
+        assert_eq!(heard, BTreeSet::new());
+        // Nothing goes on that would bring one.
+        let next = new_phone(&setup, &new, 1652).await;
+        next.client.recover(&typed(NEXT, &next)).await.unwrap();
+        assert_eq!(cannot_seal(&next.identity).await, has_none());
+    });
+}
+
+/// What sealing a record fails with while `work` goes on.
+async fn meanwhile<T>(phone: &Real<'_>, work: impl Future<Output = T>) -> (T, BTreeSet<String>) {
+    let mut heard = BTreeSet::new();
+    let asks = async {
+        loop {
+            let (room, record) = dm();
+            if let Err(error) = phone.identity.seal(CTX, &room, &record).await {
+                heard.insert(error.code);
+            }
+            turn().await;
+        }
+    };
+    let done = match select(pin!(work), pin!(asks)).await {
+        Either::Left((done, _)) => done,
+        Either::Right(_) => unreachable!("it asks for ever"),
+    };
+    (done, heard)
 }
 
 /// [`DeviceIdentity::set_up`] fetches the room keys for minutes. The user who

@@ -32,4 +32,4 @@
 
 用户的设置只存在手机的存档里，不放在服务器的账号数据里。例外有三个：拉黑名单用 Matrix 标准的忽略名单；[免打扰](push/README.md#免打扰)和“叫对方上线”的开关落在推送规则上；群内昵称放在社群空间的账号数据 `org.usir.community.profile` 里，它本来就明文写在空间和各频道的成员资料里，服务器多知道的只是哪一个是用户自己起的。App 不向服务器发送已读回执和输入状态。
 
-账号数据里另外只放两样密文，都不含设置：Matrix 秘密存储的条目，其中有记录密钥 `org.usir.record_key`；每个私聊房间的对方记录 `org.usir.dm.peer`。
+账号数据里另外只放两样密文，都不含设置：Matrix 秘密存储的条目，其中有记录密钥 `org.usir.record_key`；每个私聊房间的对方记录 `org.usir.dm.peer`。不加密的有两条，写的都是服务器本来就看得到的：`org.usir.secret_names` 是 App 在秘密存储里放了哪几样（ADR 0010 第 8 条），`org.usir.recovery` 是默认的那把秘密存储密钥恢复得了账号的哪一套身份（C7 [`identity.md`](../formats/identity.md)“账号里记着什么能恢复它”）。
