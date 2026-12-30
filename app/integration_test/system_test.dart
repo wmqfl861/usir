@@ -406,6 +406,9 @@ void main() {
       await tapWhenFound(tester, key(row));
     }
 
+    // After each test Flutter forgets that the app is in front, and tells
+    // Android nothing about going back until it hears so again.
+    await user('leave-app');
     await emailSignUp(
       tester,
       MockUsirApp(),
