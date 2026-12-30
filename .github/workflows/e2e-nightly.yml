@@ -34,8 +34,8 @@ jobs:
   devserver:
     name: devserver
     runs-on: ubuntu-24.04
-    # About forty minutes, half of them the tests of the communities (WP2), and a
-    # third longer on a slow machine.
+    # About forty-five minutes, half of them the tests of the communities (WP2), and
+    # a third longer on a slow machine.
     timeout-minutes: 75
     steps:
       - uses: actions/checkout@v6
@@ -297,6 +297,22 @@ jobs:
         if: ${{ !cancelled() && steps.site.outcome == 'success' }}
         working-directory: tests/e2e/wp10/browser
         run: npm run delete-account
+      # The restart below makes new containers once more.
+      - name: logs of the suites under the baseline limits
+        if: failure()
+        run: docker compose -f server/deploy/dev/compose.yaml --profile hs3 logs --no-color
+      - name: restart the homeservers with the development limits
+        id: relaxed
+        if: ${{ !cancelled() && steps.up.outcome == 'success' }}
+        run: tools/dev/env.sh up
+      # WP0: broken requests to every operation of contracts/http, and broken events
+      # from hs3, which has no U社 module: no internal error, only answers that the
+      # contracts name, and what hs3 says afterwards still arrives. About three
+      # minutes. It takes another seed every night and prints it. It leaves hs1's
+      # settings, its lists and its announcements in a mess: nothing runs after it.
+      - name: broken input (WP0)
+        if: ${{ !cancelled() && steps.relaxed.outcome == 'success' }}
+        run: python tests/e2e/wp0/broken_input.py
       - name: logs
         if: failure()
         run: docker compose -f server/deploy/dev/compose.yaml --profile hs3 logs --no-color
