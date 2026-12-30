@@ -142,7 +142,9 @@ fn a_backup_leaves_alone_what_waits() {
     let setup = Setup::new(&harness);
     block_on(async {
         let alice = alices_phone(&setup, 2320).await;
+        alice.identity.set_recovery(PASSWORD).await.unwrap();
         let front = front_of(&backup_of(&alice).await);
+        assert!(front.secrets.record_key.is_some());
         let (key, kid) = record_key(2321);
         let genuine = from(&alice, &key).await;
         for (seed, breaks) in (2322..).zip([false, true]) {

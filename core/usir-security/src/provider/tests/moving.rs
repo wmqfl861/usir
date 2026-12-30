@@ -446,6 +446,14 @@ fn the_record_key_of_a_backup_comes_with_the_identity() {
             assert_eq!(sealed_with(&new).await, the_same, "{what}");
             assert!(new.offered(&user).await.unwrap().is_empty(), "{what}");
         }
+
+        // The phone of a key identity gets it with its seed, so nothing waits.
+        let (keys, _) = old_phone(&setup, 770).await;
+        let body = backup_of(&keys).await;
+        let new = restored(&setup, &body, 771).await;
+        harness.network.break_at("import_private_keys", false);
+        assert!(new.import_keys(&front_of(&body)).await.unwrap_err().is_retryable());
+        assert!(new.offered(&keys.user_id()).await.unwrap().is_empty());
     });
 }
 
