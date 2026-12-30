@@ -91,7 +91,8 @@ impl Inner {
         let channel = self.channel(room).await?.ok_or_else(not_there)?;
         // Whoever has waited here for somebody else finds in the archive what
         // they were to ask for.
-        let _asking = channel.asking.lock().await;
+        let asking = self.asking(room);
+        let _asking = asking.lock().await;
         if self.gap(&id, gap).await?.is_none_or(|(_, now)| now != missing) {
             return Ok(Page::Done);
         }
@@ -335,10 +336,7 @@ impl Work<'_> {
                 if message.marks().gap.is_some() {
                     return Ok(Ahead::Gap(message.clone()));
                 }
-                // One that stands elsewhere than when it was sent may be
-                // elsewhere on the server.
-                let is_in_place = is_placed(message) && message.marks().sent_at.is_none();
-                if message.timestamp < oldest && is_in_place {
+                if message.timestamp < oldest && is_placed(message) {
                     return Ok(Ahead::Message);
                 }
             }
@@ -450,7 +448,8 @@ impl Work<'_> {
             left = left.filter(|gap| !self.inner.matrix.goes_to_the_beginning(gap));
         }
         for events in [&mut here, &mut news] {
-            events.retain(|(_, known)| known.as_ref().is_none_or(is_ahead));
+            let is_new = |message: &MessageRecord| is_ahead(message) || !is_proven(message);
+            events.retain(|(_, known)| known.as_ref().is_none_or(is_new));
         }
         let entries: Vec<_> = here.iter().map(entry).collect();
         let places_here = self.lay_out(&entries, Where::Last(None)).await?;

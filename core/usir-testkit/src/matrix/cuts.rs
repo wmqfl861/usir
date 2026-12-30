@@ -98,6 +98,12 @@ impl Cuts {
         self.how(user, position).is_some()
     }
 
+    /// Where before `end` the events are that did not come to `user` at once.
+    pub(super) fn late_before(&self, user: &UserId, end: usize) -> Vec<usize> {
+        let late = self.late.range(..end).map(|(position, _)| *position);
+        late.filter(|position| self.is_late(user, *position)).collect()
+    }
+
     /// Whether the server of `user` has the event at `position`.
     pub(super) fn has(&self, user: &UserId, position: usize) -> bool {
         self.how(user, position).is_none_or(|how| how == How::Came)

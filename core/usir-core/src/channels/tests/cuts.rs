@@ -50,12 +50,12 @@ impl Phone {
     }
 
     /// Makes one request for what is missing at `gap`, for that many events.
-    async fn fills_page(&self, gap: &MessageId, size: usize) {
+    pub(super) async fn fills_page(&self, gap: &MessageId, size: usize) {
         self.channels.inner.fill_page(&self.room, gap, size).await.unwrap();
     }
 
     /// The gaps, the latest last.
-    async fn gaps_here(&self) -> Vec<MessageId> {
+    pub(super) async fn gaps_here(&self) -> Vec<MessageId> {
         let mut messages = self.messages().await;
         messages.retain(|message| message.marks().gap.is_some());
         messages.into_iter().map(|gap| gap.id).collect()
@@ -385,4 +385,76 @@ async fn whoever_logs_in_again_hears_what_was_deleted() {
     alice.fills_all().await;
     let shown = ["recalled by Sender", "one", "two", "late"];
     assert_eq!(alice.stands().await, stand(&shown, 3, start));
+}
+
+/// One that came late is behind some that the server has after it, and does not
+/// say either where older ones go that the phone has never had.
+#[tokio::test]
+async fn what_came_late_does_not_say_where_older_ones_go() {
+    let community = Community::new(false).await;
+    let (bob, carol) = (community.member("bob").await, community.member("carol").await);
+    carol.says("before").await;
+    let alice = community.member("alice").await;
+    community.server.refuse_gaps();
+    alice.fills(&alice.gaps_here().await.swap_remove(0)).await;
+    community.cuts_off(&bob);
+    bob.says("late").await;
+    carol.says("one").await;
+    alice.sync().await;
+    community.reconnects();
+    alice.sync().await;
+    let shown = stand(&["one", "late"], 2, Some(Start::Deleted));
+    assert_eq!(alice.stands().await, shown);
+
+    let alice = community.log_in_again(alice).await;
+    carol.says("two").await;
+    alice.sync().await;
+    alice.fills(&alice.gap_after("late").await).await;
+    let shown = ["before", "one", "late", "two"];
+    assert_eq!(alice.stands().await, stand(&shown, 3, Some(Start::Beginning)));
+}
+
+/// The first sync of a login begins with one that came late, where something is
+/// missing already. More can be missing there by now.
+#[tokio::test]
+async fn a_first_sync_can_begin_in_a_gap() {
+    let community = Community::new(false).await;
+    let (alice, bob) = (community.member("alice").await, community.member("bob").await);
+    let carol = community.member("carol").await;
+    carol.says("0").await;
+    alice.sync().await;
+    community.cuts_off(&bob);
+    for body in ["1", "2", "3"] {
+        carol.says(body).await;
+    }
+    for body in ["late", "later"] {
+        bob.says(body).await;
+    }
+    let last: Vec<_> = (4..14).map(|n| n.to_string()).collect();
+    let last: Vec<_> = last.iter().map(String::as_str).collect();
+    for body in &last {
+        carol.says(body).await;
+    }
+    alice.sync().await;
+    let shown = [&["…", "0", "…"], &last[..]].concat();
+    assert_eq!(alice.stands().await, stand(&shown, 11, None));
+    community.reconnects();
+
+    let alice = community.log_in_again(alice).await;
+    let items = alice.matrix.sync_once(Duration::ZERO).await.unwrap();
+    let all_before = items.into_iter().find_map(|item| match item {
+        SyncItem::Gap { gap, .. } => Some(gap),
+        _ => None,
+    });
+    let mut latest = community.server.everything_in(&community.room, &alice.matrix).unwrap();
+    let later = latest.iter().position(|event| event.content["body"] == "later");
+    let latest = latest.split_off(later.unwrap());
+    alice
+        .hears(all_before.unwrap(), &latest.iter().collect::<Vec<_>>())
+        .await;
+    let shown = [&["…", "0", "…", "later"], &last[..]].concat();
+    assert_eq!(alice.stands().await, stand(&shown, 12, None));
+    alice.fills_all().await;
+    let shown = [&["0", "1", "2", "3", "late", "later"], &last[..]].concat();
+    assert_eq!(alice.stands().await, stand(&shown, 16, Some(Start::Beginning)));
 }

@@ -87,7 +87,7 @@ impl Phone {
 
     /// Everything that can go out does. Gives the errors after which the next
     /// message waits for a better moment.
-    async fn sends_out(&self) -> Vec<UsirError> {
+    pub(super) async fn sends_out(&self) -> Vec<UsirError> {
         let errors = Mutex::new(Vec::new());
         let pause = |(), error, _| {
             errors.lock().unwrap().push(error);
@@ -177,7 +177,7 @@ fn logged_out() -> UsirError {
     UsirError::new(ErrorKind::Unauthorized, M_UNKNOWN_TOKEN, "who are you?")
 }
 
-fn forbidden() -> UsirError {
+pub(super) fn forbidden() -> UsirError {
     UsirError::new(ErrorKind::Forbidden, M_FORBIDDEN, "not you")
 }
 

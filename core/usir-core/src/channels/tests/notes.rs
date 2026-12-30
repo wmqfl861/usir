@@ -16,7 +16,7 @@ const MINUTE: Duration = Duration::from_secs(60);
 impl Community {
     /// Has the operator of the server change where `name` is, a second after
     /// the last thing.
-    fn done(&self, name: &str, change: MemberChange) -> ByOperator {
+    pub(super) fn done(&self, name: &str, change: MemberChange) -> ByOperator {
         self.clock.advance(SECOND);
         ByOperator {
             channel: self.room.clone(),
@@ -43,7 +43,7 @@ impl Community {
 }
 
 impl Phone {
-    async fn notes(&self, done: &[ByOperator]) {
+    pub(super) async fn notes(&self, done: &[ByOperator]) {
         self.channels.note(&self.room, done).await.unwrap();
     }
 
@@ -59,7 +59,7 @@ impl Phone {
     }
 
     /// Hears of `events`, before which something is missing.
-    async fn hears(&self, gap: TimelineGap, events: &[&RoomEvent]) {
+    pub(super) async fn hears(&self, gap: TimelineGap, events: &[&RoomEvent]) {
         let gap = SyncItem::Gap {
             room_id: self.room.clone(),
             gap,

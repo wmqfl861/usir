@@ -2,8 +2,11 @@
 
 //! What a sync leaves out, and what the phone asks the server for of that.
 
+use usir_types::archive::MemberChange;
 use usir_types::matrix::TimelineGap;
 
+use super::sending::forbidden;
+use super::work::{Entry, Where, Work};
 use super::*;
 
 impl Phone {
@@ -490,25 +493,26 @@ async fn another_login_gets_what_the_one_before_could_not() {
 #[tokio::test]
 async fn another_login_does_not_get_what_is_not_for_the_account() {
     let visibility = |who| StateEvent::new("m.room.history_visibility", json!({ "history_visibility": who }));
-    let community = Community::with(false, "chat", vec![visibility("joined")]).await;
-    let bob = community.member("bob").await;
-    bob.says("before").await;
-    let alice = community.member("alice").await;
-    bob.says("one").await;
-    alice.sync().await;
-    let start = Some(Start::Joined(SinceJoinedReason::HistoryOff));
-    assert_eq!(alice.stands().await, stand(&["one"], 1, start));
+    for changes in [true, false] {
+        let community = Community::with(false, "chat", vec![visibility("joined")]).await;
+        let bob = community.member("bob").await;
+        bob.says("before").await;
+        let alice = Phone::away(&community, &bob).await;
+        let start = Some(Start::Joined(SinceJoinedReason::HistoryOff));
+        let shown = [&["0", "…"], &LATEST[..]].concat();
+        assert_eq!(alice.stands().await, stand(&shown, 11, start));
 
-    community
-        .service
-        .send_state(&community.room, visibility("shared"))
-        .await
-        .unwrap();
-    let alice = community.log_in_again(alice).await;
-    bob.says("two").await;
-    alice.sync().await;
-    alice.fills_all().await;
-    assert_eq!(alice.stands().await, stand(&["one", "two"], 2, start));
+        if changes {
+            let shared = community.service.send_state(&community.room, visibility("shared"));
+            shared.await.unwrap();
+        }
+        let alice = community.log_in_again(alice).await;
+        bob.says("16").await;
+        alice.sync().await;
+        alice.fills(&alice.gap_after("15").await).await;
+        let shown = [&["0", "1", "2", "3", "4", "5"], &LATEST[..], &["16"]].concat();
+        assert_eq!(alice.stands().await, stand(&shown, 17, start), "{changes}");
+    }
 }
 
 /// The first message after a gap says where the others go, also when it has
@@ -516,22 +520,27 @@ async fn another_login_does_not_get_what_is_not_for_the_account() {
 #[tokio::test]
 async fn what_is_deleted_still_says_where_others_are_missing() {
     let community = Community::new(false).await;
-    let bob = community.member("bob").await;
-    let alice = Phone::away(&community, &bob).await;
-    let six = alice
-        .messages()
-        .await
-        .into_iter()
-        .find(|message| in_words(message) == "6");
-    let six = six.unwrap().event_id.unwrap();
-    bob.matrix.redact(&community.room, &six).await.unwrap();
+    let (alice, bob) = (community.member("alice").await, community.member("bob").await);
+    bob.says("0").await;
+    alice.sync().await;
+    community.clock.advance(60 * SECOND);
+    let mut said = Vec::new();
+    for body in 1..=150 {
+        said.push(bob.says(&body.to_string()).await);
+    }
+    alice.sync().await;
+    bob.matrix.redact(&community.room, &said[140]).await.unwrap();
 
+    // The page is too short to have what the phone has from before the gap.
     let alice = community.log_in_again(alice).await;
     alice.sync().await;
-    alice.fills(&alice.gap_after("15").await).await;
-    let shown = ["0", "1", "2", "3", "4", "5", "recalled by Sender"];
-    let shown = [&shown[..], &LATEST[1..]].concat();
-    assert_eq!(alice.stands().await, stand(&shown, 15, Some(Start::Beginning)));
+    alice.fills(&alice.gap_after("150").await).await;
+    let missing = (1..=140).map(|body| body.to_string());
+    let latest = (142..=150).map(|body: usize| body.to_string());
+    let shown: Vec<_> = missing.chain(["recalled by Sender".to_owned()]).chain(latest).collect();
+    let (now, _, start) = alice.stands().await;
+    assert_eq!((&now[..3], start), (&["…", "0", "…"].map(str::to_owned)[..], None));
+    assert!(now.len() > 90 && shown.ends_with(&now[3..]), "{now:?}");
 }
 
 /// The app ended before it had noted how far it was. The server says all once
@@ -576,4 +585,304 @@ async fn a_sync_can_come_again_with_more() {
         let shown = [&["…", "0"], &all[..]].concat();
         assert_eq!(alice.stands().await, stand(&shown, 20, None));
     }
+}
+
+/// A sync can say meanwhile that more is missing there. Then the page that was
+/// on its way does not have all of it.
+#[tokio::test]
+async fn a_gap_can_change_while_a_page_is_on_its_way() {
+    let community = Community::new(false).await;
+    let (alice, bob) = (community.member("alice").await, community.member("bob").await);
+    bob.says("one").await;
+    alice.sync().await;
+    let goes_on = async |body| {
+        bob.says(body).await;
+        for _ in 0..12 {
+            community.let_in("carol");
+        }
+        alice.matrix.sync_once(Duration::ZERO).await.unwrap()
+    };
+    alice.hear(&goes_on("two").await).await;
+    let gap = alice.gap_after("one").await;
+    let news = goes_on("three").await;
+
+    // Both wait for whoever writes now, the sync first.
+    let writing = alice.channels.inner.writing.lock().await;
+    let lets_go = async {
+        tokio::task::yield_now().await;
+        drop(writing);
+    };
+    futures::join!(alice.hear(&news), alice.fills(&gap), lets_go);
+    let shown = ["…", "one", "…"];
+    assert_eq!(alice.stands().await, stand(&shown, 1, None));
+    assert_eq!(alice.asked(&community).len(), 1);
+    alice.fills(&alice.gap_after("one").await).await;
+    let shown = ["…", "one", "two", "three"];
+    assert_eq!(alice.stands().await, stand(&shown, 3, None));
+}
+
+/// What the phone has never had is before everything else, however much that
+/// is by now.
+#[tokio::test]
+async fn the_beginning_is_never_too_far_back() {
+    let community = Community::new(false).await;
+    let bob = community.member("bob").await;
+    let now = community.clock.now();
+    // Whoever goes by its time looks among the latest.
+    community.clock.set(now + 365 * DAY);
+    let there = bob.says("there").await;
+    community.clock.set(now);
+    community.let_in("alice");
+    let alice = community.phone("alice").await;
+    alice.sync().await;
+    assert_eq!(alice.stands().await, stand(&["…"], 0, None));
+    let others = (0..5_001).map(|n| {
+        Mutation::InsertMessage(MessageRecord {
+            conversation: alice.conversation(),
+            id: MessageId::new(format!("$other{n}")),
+            sender: bob.me.clone(),
+            timestamp: community.clock.now() + SECOND * n,
+            event_id: Some(EventId::new(format!("$other{n}"))),
+            content: text("other"),
+        })
+    });
+    alice.archive.commit(others.collect()).await.unwrap();
+    let found = alice.channels.fetch(&community.room, &there).await.unwrap();
+    assert_eq!(in_words(&found.unwrap()), "there");
+}
+
+/// However many others there are between the two.
+#[tokio::test]
+async fn a_page_goes_over_everything_up_to_the_next_gap() {
+    let community = Community::new(false).await;
+    let bob = community.member("bob").await;
+    let alice = Phone::away(&community, &bob).await;
+    for body in 16..=600 {
+        bob.says(&body.to_string()).await;
+        if body % 10 == 0 {
+            alice.sync().await;
+        }
+    }
+    assert_eq!(alice.gaps().await, 2);
+    let alice = community.log_in_again(alice).await;
+    alice.sync().await;
+    alice.fills_page(&alice.gap_after("600").await, 1000).await;
+    let shown = (0..=600).map(|body| body.to_string()).collect();
+    assert_eq!(alice.stands().await, (shown, 601, Some(Start::Beginning)));
+}
+
+/// One that never went stands between two gaps, and does not say what is
+/// missing at which.
+#[tokio::test]
+async fn what_never_went_says_nothing_about_the_others() {
+    let community = Community::new(false).await;
+    let bob = community.member("bob").await;
+    bob.says("before").await;
+    let alice = community.member("alice").await;
+    let goes_on = async |body| {
+        bob.says(body).await;
+        for _ in 0..12 {
+            community.let_in("carol");
+        }
+    };
+    bob.says("one").await;
+    alice.sync().await;
+    goes_on("two").await;
+    alice.sync().await;
+    community.server.refuse_messages(Some(forbidden()));
+    alice.writes("lost").await;
+    alice.sends_out().await;
+    community.server.refuse_messages(None);
+    let shown = ["…", "one", "…", "lost"];
+    assert_eq!(alice.stands().await, stand(&shown, 0, None));
+
+    goes_on("three").await;
+    let alice = community.log_in_again(alice).await;
+    alice.sync().await;
+    let shown = [&shown[..], &["…"]].concat();
+    assert_eq!(alice.stands().await, stand(&shown, 0, None));
+    alice.fills(&alice.gap_after("lost").await).await;
+    let shown = ["before", "one", "lost", "two", "three"];
+    assert_eq!(alice.stands().await, stand(&shown, 2, Some(Start::Beginning)));
+}
+
+/// The first sync of a login brings the latest of the room in its order. Where
+/// the phone has the first of them, it has those before that as well.
+#[tokio::test]
+async fn nothing_is_missing_before_what_another_login_had() {
+    let community = Community::new(false).await;
+    let (alice, bob) = (community.member("alice").await, community.member("bob").await);
+    for body in ["1", "2", "3"] {
+        bob.says(body).await;
+    }
+    alice.sync().await;
+    let alice = community.log_in_again(alice).await;
+    alice.matrix.sync_once(Duration::ZERO).await.unwrap();
+    bob.says("4").await;
+    let mut latest = community.server.everything_in(&community.room, &alice.matrix).unwrap();
+    latest.retain(|event| event.content["body"].as_str().is_some_and(|body| body >= "2"));
+    alice
+        .hears(TimelineGap::whole_timeline(), &latest.iter().collect::<Vec<_>>())
+        .await;
+    assert_eq!(alice.stands().await, stand(&["…", "1", "2", "3", "4"], 4, None));
+}
+
+/// The first sync of a login has all of a small room.
+#[tokio::test]
+async fn a_first_sync_can_have_everything() {
+    let community = Community::new(false).await;
+    let bob = community.member("bob").await;
+    bob.says("before").await;
+    let alice = community.member("alice").await;
+    bob.says("one").await;
+    alice.sync().await;
+    assert_eq!(alice.stands().await, stand(&["…", "one"], 1, None));
+    let alice = community.log_in_again(alice).await;
+    alice.matrix.sync_once(Duration::ZERO).await.unwrap();
+    bob.says("two").await;
+    let all = community.server.everything_in(&community.room, &alice.matrix).unwrap();
+    alice.hear_of(&all.iter().collect::<Vec<_>>()).await;
+    let shown = stand(&["before", "one", "two"], 2, Some(Start::Beginning));
+    assert_eq!(alice.stands().await, shown);
+}
+
+/// Only what the server had says that the phone had everything before it.
+#[tokio::test]
+async fn what_is_not_from_the_server_does_not_say_what_the_phone_had() {
+    for (what, shown) in [
+        ("a line", ["Removed: carol", "before", "0", "1"]),
+        ("an own message", ["before", "0", "own", "1"]),
+        ("an old backup", ["old", "before", "0", "1"]),
+    ] {
+        let community = Community::new(false).await;
+        let bob = community.member("bob").await;
+        bob.says("before").await;
+        let alice = community.member("alice").await;
+        community.server.refuse_gaps();
+        alice.asks_for_older().await;
+        assert_eq!(alice.stands().await, stand(&[], 0, Some(Start::Deleted)));
+
+        match what {
+            "a line" => {
+                let removed = community.done("carol", MemberChange::Removed);
+                alice.notes(&[removed]).await;
+                bob.says("0").await;
+                alice.sync().await;
+            }
+            "an own message" => {
+                bob.says("0").await;
+                let items = alice.matrix.sync_once(Duration::ZERO).await.unwrap();
+                alice.writes("own").await;
+                alice.sends_out().await;
+                // It is not sure any more that it is behind what comes.
+                community.clock.advance(90 * SECOND);
+                alice.hear(&items).await;
+            }
+            _ => {
+                let old = alice.from_old_backup(&EventId::new("$old"), &bob, "old");
+                alice.restores([old]).await;
+                bob.says("0").await;
+                alice.sync().await;
+            }
+        }
+        let (here, ..) = alice.stands().await;
+        assert_eq!((here.len(), &here[1][..]), (2, "0"), "{here:?}");
+
+        let alice = community.log_in_again(alice).await;
+        bob.says("1").await;
+        alice.sync().await;
+        alice.fills(&alice.gaps_here().await.pop().unwrap()).await;
+        let (now, _, start) = alice.stands().await;
+        assert_eq!(
+            (&now[..], start),
+            (&shown.map(str::to_owned)[..], Some(Start::Beginning))
+        );
+    }
+}
+
+/// Another version of what the server has, or some of it.
+#[tokio::test]
+async fn something_can_be_missing_before_what_an_old_backup_has() {
+    let community = Community::new(false).await;
+    let bob = community.member("bob").await;
+    community.let_in("alice");
+    for body in ["one", "two"] {
+        bob.says(body).await;
+    }
+    let three = bob.says("three").await;
+    let alice = community.phone("alice").await;
+    alice.restores([alice.from_old_backup(&three, &bob, "forged")]).await;
+    alice.matrix.sync_once(Duration::ZERO).await.unwrap();
+    bob.says("four").await;
+    let mut latest = community.server.everything_in(&community.room, &alice.matrix).unwrap();
+    let latest = latest.split_off(latest.len() - 2);
+    alice
+        .hears(TimelineGap::whole_timeline(), &latest.iter().collect::<Vec<_>>())
+        .await;
+    let (shown, _, start) = alice.stands().await;
+    assert_eq!(
+        (&shown[..], start),
+        (&["…", "three", "four"].map(str::to_owned)[..], None)
+    );
+    alice.fills_all().await;
+    let (shown, _, start) = alice.stands().await;
+    assert_eq!(shown, ["one", "two", "three", "four"]);
+    assert_eq!(start, Some(Start::Beginning));
+    assert!(!alice.messages().await.iter().any(MessageRecord::is_from_old_backup));
+}
+
+/// The app ended before it had noted how far it was, and somebody has deleted
+/// the last message since.
+#[tokio::test]
+async fn a_sync_can_come_again_without_its_last_message() {
+    let community = Community::new(false).await;
+    let (alice, bob) = (community.member("alice").await, community.member("bob").await);
+    bob.says("0").await;
+    alice.sync().await;
+    let mut said = Vec::new();
+    for body in 1..=15 {
+        said.push(bob.says(&body.to_string()).await);
+    }
+    let items = alice.matrix.sync_once(Duration::ZERO).await.unwrap();
+    alice.hear(&items).await;
+    bob.matrix.redact(&community.room, &said[14]).await.unwrap();
+    let alice = community.reopen(alice).await;
+    alice.sync().await;
+    // It begins with another one, for it says that one was deleted.
+    let shown = [&["…", "0", "…", "6", "…"], &LATEST[1..9], &["recalled by Sender"]].concat();
+    assert_eq!(alice.stands().await, stand(&shown, 10, None));
+}
+
+/// What is missing at each of them is still before what comes now.
+#[tokio::test]
+async fn gaps_make_room_and_keep_their_order() {
+    let community = Community::new(false).await;
+    let (alice, bob) = (community.member("alice").await, community.member("bob").await);
+    community.clock.advance(60 * SECOND);
+    bob.says("one").await;
+    alice.sync().await;
+    let (inner, room) = (&alice.channels.inner, &community.room);
+    let one = alice.messages().await.pop().unwrap();
+    let before = |millis: i64| Timestamp::from_millis(one.timestamp.as_millis() - millis);
+    let mut work = Work::on(inner, room, None).await.unwrap();
+    for n in 1..=3 {
+        let (id, gap) = (MessageId::new(format!("!gap {n}")), TimelineGap::new(n.to_string()));
+        work.put_gap(id, &gap, before(4 - n));
+    }
+    work.finish().await.unwrap();
+    let gaps = alice.gaps_here().await;
+    assert_eq!(gaps.len(), 4);
+
+    let mut work = Work::on(inner, room, None).await.unwrap();
+    let entries = [30_000, 20_000, 10_000].map(|millis| Entry {
+        time: before(millis),
+        known: None,
+        is_gap: false,
+    });
+    let places = work.lay_out(&entries, Where::Before(one.timestamp, &one.id)).await;
+    assert_eq!(places.unwrap(), entries.map(|entry| entry.time));
+    work.finish().await.unwrap();
+    assert_eq!(alice.gaps_here().await, gaps);
+    let messages = alice.messages().await;
+    assert!(messages[3].timestamp < before(30_000));
 }

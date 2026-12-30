@@ -303,6 +303,38 @@ impl Phone {
         self.hear(&items).await;
     }
 
+    /// What an old backup has of `event`, which is of `sender`: that it says
+    /// `body`, and stands behind everything that is here.
+    fn from_old_backup(&self, event: &EventId, sender: &Self, body: &str) -> MessageRecord {
+        let mut record = MessageRecord {
+            conversation: self.conversation(),
+            id: MessageId::of_event(event),
+            sender: sender.me.clone(),
+            timestamp: self.clock.now(),
+            event_id: Some(event.clone()),
+            content: text(body),
+        };
+        assert!(record.mark_from_old_backup());
+        record
+    }
+
+    /// Puts `messages` from a backup into the archive.
+    async fn restores(&self, messages: impl IntoIterator<Item = MessageRecord>) {
+        let mut restored: Vec<_> = messages.into_iter().map(Mutation::PutMessage).collect();
+        let kept = self.archive.conversation(&self.conversation()).await.unwrap();
+        if kept.is_none() {
+            let kept = ConversationRecord {
+                id: self.conversation(),
+                kind: ConversationKind::Channel,
+                room_id: Some(self.room.clone()),
+                last_activity: self.clock.now(),
+                data: json!({}),
+            };
+            restored.insert(0, Mutation::PutConversation(kept));
+        }
+        self.archive.commit(restored).await.unwrap();
+    }
+
     async fn sends(&self, content: Value) -> EventId {
         self.clock.advance(SECOND);
         let sent = self.matrix.send_message(&self.room, "m.room.message", content);
@@ -625,42 +657,30 @@ async fn says_what_the_server_has(unplaced: bool) {
     let community = Community::new(false).await;
     let bob = community.member("bob").await;
     community.let_in("alice");
-    let (one, _, three) = (bob.says("one").await, bob.says("two").await, bob.says("three").await);
+    let (one, two, three) = (bob.says("one").await, bob.says("two").await, bob.says("three").await);
     let alice = community.phone("alice").await;
     let record = |event: &EventId, body| {
-        let mut record = MessageRecord {
-            conversation: alice.conversation(),
-            id: MessageId::of_event(event),
-            sender: bob.me.clone(),
-            timestamp: community.clock.now(),
-            event_id: Some(event.clone()),
-            content: text(body),
-        };
+        let mut record = alice.from_old_backup(event, &bob, body);
         let marks = Marks {
             unplaced,
             ..Marks::default()
         };
-        assert!(record.set_marks(&marks) && record.mark_from_old_backup());
+        assert!(record.set_marks(&marks));
         record
     };
     let (mut first, last) = (record(&one, "forged"), record(&three, "three"));
     first.timestamp = first.timestamp.saturating_sub(2 * SECOND);
-    let kept = ConversationRecord {
-        id: alice.conversation(),
-        kind: ConversationKind::Channel,
-        room_id: Some(community.room.clone()),
-        last_activity: community.clock.now(),
-        data: json!({}),
-    };
-    let restored = [first, last].map(Mutation::PutMessage);
-    let restored = [vec![Mutation::PutConversation(kept)], restored.into()].concat();
-    alice.archive.commit(restored).await.unwrap();
+    alice.restores([first, last]).await;
 
     alice.sync().await;
     // Nothing says why the backup has no older ones.
     let shown = stand(&["forged", "three", "…"], 0, Some(Start::Deleted));
     assert_eq!(alice.stands().await, shown);
     let gap = alice.gap_after("three").await;
+    // The user can have another one put in while they are logged in.
+    community.clock.advance(60 * SECOND);
+    alice.restores([record(&two, "also forged")]).await;
+    assert_eq!(alice.stands().await.0, ["forged", "three", "…", "also forged"]);
     alice.channels.fill_gap(&community.room, &gap).await.unwrap();
     let shown = stand(&["one", "two", "three"], 0, Some(Start::Beginning));
     assert_eq!(alice.stands().await, shown);

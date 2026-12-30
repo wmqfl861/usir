@@ -615,11 +615,6 @@ fn is_redaction(event: &RoomEvent) -> bool {
     event.event_type == "m.room.redaction" && event.state_key.is_none() && event.encryption == EventEncryption::Plain
 }
 
-/// The ID of what `event` deletes, if it does.
-pub(super) fn deletes(event: &RoomEvent) -> Option<&str> {
-    event.content["redacts"].as_str().filter(|_| is_redaction(event))
-}
-
 /// Whether the room begins with `event`.
 pub(super) fn is_creation(event: &RoomEvent) -> bool {
     event.event_type == "m.room.create" && event.state_key.as_deref() == Some("")

@@ -311,6 +311,13 @@ pub async fn gaps_say_whether_they_go_to_the_beginning(harness: &dyn MatrixHarne
         .expect("the gap is filled");
     assert!(!goes_back(&page.left.expect("there is more")), "{between}");
     assert!(!goes_back(&TimelineGap::new("gap")));
+
+    // Whoever had it before the first sync of this device goes on from there.
+    let since = both(&between, &before);
+    assert!(!goes_back(&since), "{since}");
+    let mut events = filled(&phone, &room, since, 40).await;
+    events.extend(timeline_of(&items, &room));
+    assert_eq!(topics_in(&events), set[1..].iter().collect::<Vec<_>>());
 }
 
 /// A gap that the server does not take any more has an error of its own,

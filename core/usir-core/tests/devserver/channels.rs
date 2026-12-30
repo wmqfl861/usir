@@ -193,6 +193,9 @@ impl App {
     /// Has everything from before the first message fetched, and gives why
     /// there is no more.
     async fn fetches_all_older(&self, room: &RoomId) -> Start {
+        // The app shows the community before the sync has come to its channels.
+        let is_there = async || !self.messages(room).await.is_empty();
+        eventually("the channel is there", is_there).await;
         for _ in 0..10 {
             if let Some(start) = start(&*self.archive(), room).await.unwrap() {
                 return start;

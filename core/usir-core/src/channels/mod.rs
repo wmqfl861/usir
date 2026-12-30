@@ -89,6 +89,8 @@ struct Inner {
     writing: tokio::sync::Mutex<()>,
     /// The rooms of which this phone knows whether they are channels.
     rooms: Mutex<HashMap<RoomId, Option<Arc<Channel>>>>,
+    /// See [`Self::asking`].
+    asking: Mutex<HashMap<RoomId, Arc<tokio::sync::Mutex<()>>>>,
     /// The own messages on their way.
     queue: Queue,
     /// Whoever asks the server to take one of them has this until the archive
@@ -112,9 +114,6 @@ struct Channel {
     creator: UserId,
     /// Everything in it is encrypted from the beginning.
     encrypted: bool,
-    /// Whoever asks the server for what is missing there holds this until the
-    /// archive has it.
-    asking: tokio::sync::Mutex<()>,
 }
 
 /// What [`Channels`] works with.
@@ -215,6 +214,7 @@ impl Channels {
             server,
             writing: tokio::sync::Mutex::default(),
             rooms: Mutex::default(),
+            asking: Mutex::default(),
             queue: Queue::default(),
             under_way: Arc::default(),
             suspended,
@@ -457,9 +457,16 @@ impl Inner {
             });
             channel = channel.filter(|_| is_its_space);
         }
-        // Whoever finds that out at the same time gets the same one.
         let channel = channel.map(Arc::new);
-        Ok(self.rooms().entry(room.clone()).or_insert(channel).clone())
+        self.rooms().insert(room.clone(), channel.clone());
+        Ok(channel)
+    }
+
+    /// The lock for whoever asks the server for what is missing in `room`. They
+    /// hold it until the archive has that.
+    fn asking(&self, room: &RoomId) -> Arc<tokio::sync::Mutex<()>> {
+        let mut asking = self.asking.lock().unwrap_or_else(PoisonError::into_inner);
+        asking.entry(room.clone()).or_default().clone()
     }
 
     /// How `room` was created: `Some(None)` when nothing proves that, `None`
@@ -509,7 +516,6 @@ fn created_as(creation: RoomCreation) -> Option<Channel> {
         kind: marker.kind,
         creator: creation.creator,
         encrypted: origin.encrypted,
-        asking: tokio::sync::Mutex::default(),
     })
 }
 

@@ -1530,10 +1530,11 @@ pub trait MatrixGateway: Send + Sync {
     }
 
     /// One gap in place of two in the same room, `earlier` and `later`, for
-    /// whoever has nothing to show between them: it stands for what is
-    /// missing at both and for the events between them, which come once
-    /// more. `earlier` can be [`TimelineGap::whole_timeline`] too. `None` for
-    /// a text that is no gap of a sync.
+    /// whoever has nothing to show between them: it goes back as far as
+    /// `earlier` does, and stands for what is missing at both from there on,
+    /// and for the events between them, which come once more. `earlier` can be
+    /// [`TimelineGap::whole_timeline`] too. `None` for a text that is no gap
+    /// of a sync.
     fn join_gaps(&self, earlier: &TimelineGap, later: &TimelineGap) -> Option<TimelineGap> {
         let _ = (earlier, later);
         None

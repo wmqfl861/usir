@@ -1836,15 +1836,21 @@ impl Server {
             let is_late = |position: &&usize| room.cuts.is_late(user, **position);
             let first_of = |positions: &[usize]| positions.iter().find(|position| !is_late(position)).copied();
             let end = first_of(given).unwrap_or(room.timeline.len());
-            let missing = Gap {
-                refused: self.gaps_refused,
-                first: if entered.is_some() {
-                    0
-                } else {
-                    first_of(before).unwrap_or(end)
+            let (refused, came_late) = (self.gaps_refused, before.iter().filter(is_late));
+            let missing = match entered {
+                // Whoever has been there before lacks all that is late, too.
+                Some(_) => Gap {
+                    refused,
+                    first: 0,
+                    end,
+                    late: room.cuts.late_before(user, end),
                 },
-                end,
-                late: before.iter().filter(is_late).chain(&hole.lacks).copied().collect(),
+                None => Gap {
+                    refused,
+                    first: first_of(before).unwrap_or(end),
+                    end,
+                    late: came_late.chain(&hole.lacks).copied().collect(),
+                },
             };
             if missing.first < missing.end || !missing.late.is_empty() {
                 items.push(SyncItem::Gap {
