@@ -8,7 +8,8 @@ Only the loose rate limits replace the baseline's on purpose.
 
 tools/dev/env.sh makes the keys of the U社 module in .local/<key>_hs<N>; each one
 is mounted into both Synapse containers, installed under /data/usir/ by their
-entrypoint and named there by common.yaml.
+entrypoint and named there by common.yaml. The entrypoint also fills in what
+common.yaml leaves open.
 
 hs3 is the exception (WP10): a Matrix server without the U社 module, with a whole
 configuration of its own, which starts only when named.
@@ -16,6 +17,7 @@ configuration of its own, which starts only when named.
 
 import ipaddress
 import re
+import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -82,6 +84,55 @@ def test_every_module_key_reaches_both_servers() -> None:
             mount = f"./.local/{key}_{hs}:/run/usir/{key}:ro"
             assert mount in compose, f"compose.yaml does not mount {key} into {hs}: {mount}"
         assert f": /data/usir/{key}\n" in common, f"common.yaml does not use /data/usir/{key}"
+
+
+def _module(tmp_path: Path, constants: Path, limits: str = "loose") -> dict[str, Any]:
+    """What a server loads for the module of U社 from its copy of common.yaml. The entrypoint
+    makes that; here the same commands do."""
+    script = _services()["hs1"]["entrypoint"][-1]
+    script = script[script.index("constant() {") : script.index("&& chown ")]
+    for name, value in (
+        ("$$", "$"),
+        ("${USIR_DEV_LIMITS:-loose}", limits),
+        ("/modules/usir_synapse/common/constants.py", str(constants)),
+        ("/config/common.yaml", str(DEV / "synapse" / "common.yaml")),
+        ("/data/common.yaml", str(tmp_path / "common.yaml")),
+    ):
+        assert name in script
+        script = script.replace(name, value)
+    environment = {"PATH": "/usr/bin:/bin", "USIR_TURN_PORT": "3478"}
+    subprocess.run(["sh", "-c", script], env=environment, check=True)
+    text = (tmp_path / "common.yaml").read_text(encoding="utf-8")
+    filled = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#"))
+    assert not re.search(r"@[A-Z_]+@", filled)
+    (module,) = [m for m in yaml.safe_load(text)["modules"] if m["module"] == "usir_synapse.UsirModule"]
+    return module["config"]
+
+
+CONSTANTS = ROOT / "server/synapse-modules/usir_synapse/common/constants.py"
+
+
+def test_the_servers_take_the_client_ids_that_the_app_logs_in_with(tmp_path: Path) -> None:
+    # As long as the constants are placeholders the app has the IDs of the stand-in. The module
+    # refuses a list that names one twice.
+    google = ["dev-android.apps.googleusercontent.com", "dev-web.apps.googleusercontent.com"]
+    apple = ["org.usir.dev", "org.usir.dev.web"]
+    text = CONSTANTS.read_text(encoding="utf-8")
+    for app_google, app_apple in ((google[1], apple[1]), ("1-a.apps.googleusercontent.com", "a.b.web")):
+        for name, value in (("GOOGLE_WEB_CLIENT_ID", app_google), ("APPLE_SERVICES_ID", app_apple)):
+            text, found = re.subn(rf'(?m)^({name}: Final = )".*"$', rf'\1"{value}"', text)
+            assert found == 1, name
+        (tmp_path / "constants.py").write_text(text, encoding="utf-8")
+        auth = _module(tmp_path, tmp_path / "constants.py")["auth"]
+        for provider, dev, app in (("google", google, app_google), ("apple", apple, app_apple)):
+            ids = auth[provider]["client_ids"]
+            assert len(ids) == len(set(ids))
+            assert set(ids) == {*dev, app}
+
+
+@pytest.mark.parametrize("limits", ["loose", "baseline"])
+def test_the_servers_can_read_what_they_load(tmp_path: Path, limits: str) -> None:
+    assert _module(tmp_path, CONSTANTS, limits)["auth"]["google"]["client_ids"]
 
 
 def test_the_two_servers_never_swap_addresses() -> None:
