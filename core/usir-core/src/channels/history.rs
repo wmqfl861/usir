@@ -431,9 +431,7 @@ impl Work<'_> {
                     first = joined.unwrap_or_default();
                 }
                 Ahead::Nothing if self.about.start != Some(Start::Beginning) => {
-                    // The archive ends where the server did not have more.
-                    let is_kept = |(event, _): &(&RoomEvent, _)| Some(event.origin_server_ts) >= kept_from;
-                    first = news.iter().position(is_kept).unwrap_or_default();
+                    // The archive ends where the server did not say more.
                     older = places.iter().position(Option::is_some).unwrap_or_default();
                 }
                 Ahead::Message | Ahead::Nothing => {}

@@ -351,3 +351,25 @@ async fn what_did_not_go_can_be_between_two_gaps() {
     alice.fills(&gap).await;
     assert_eq!(alice.shows().await, ["one", "mine (M_FORBIDDEN)", "two", "three"]);
 }
+
+/// Two logins can miss the same without its being one place.
+#[tokio::test]
+async fn what_two_logins_miss_stays_apart() {
+    let community = Community::new(false).await;
+    community.let_in("alice");
+    let alice = community.phone("alice").await;
+    alice.sync().await;
+    community.server.refuse_messages(Some(forbidden()));
+    alice.writes("mine").await;
+    assert_eq!(alice.sends_out().await, []);
+    let alice = community.log_in_again(alice).await;
+    alice.sync().await;
+    assert_eq!(alice.stands().await, stand(&["…", "mine", "…"], 0, None));
+    let gaps: Vec<_> = alice
+        .messages()
+        .await
+        .iter()
+        .map(|message| message.marks().gap)
+        .collect();
+    assert_eq!(gaps[0], gaps[2]);
+}

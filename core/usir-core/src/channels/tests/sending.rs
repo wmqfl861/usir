@@ -29,7 +29,7 @@ const HOUR: Duration = Duration::from_secs(60 * 60);
 
 impl Community {
     /// The app on `phone` ends, whatever it was doing, and is opened again.
-    async fn reopen(&self, phone: Phone) -> Phone {
+    pub(super) async fn reopen(&self, phone: Phone) -> Phone {
         self.reopen_as(phone, false).await
     }
 
