@@ -1,8 +1,0 @@
-
-running 1 test
-test channels::tests::sending::random::whatever_happens_each_message_goes_once has been running for over 60 seconds
-{"FORBIDDEN": 3065, "INTERNAL": 173, "MAY_BE_SENT": 954, "a gap in between": 11368, "again,": 2517, "begins anew": 2991, "from a backup": 0, "logs in": 1005, "not recalled": 1084, "once more": 1533, "opens the app": 3782, "recalled by Sender": 31243, "sending)": 11800, "takes ": 6555, "waiting)": 10673}
-test channels::tests::sending::random::whatever_happens_each_message_goes_once ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 583 filtered out; finished in 68.47s
-
