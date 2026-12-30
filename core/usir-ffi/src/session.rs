@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use tokio::sync::watch;
 use usir_core::account::{LoginIdentity, Phase, Reason, State};
-use usir_core::login::{CodeSent, HumanCheck, LoginOutcome, ServicePrompt};
+use usir_core::login::{CodeSent, HumanCheck, LoginOutcome, LoginUnderWay, ServicePrompt};
 use usir_core::online;
 use usir_types::{Clock, Timestamp, identity, server_api};
 
@@ -167,11 +167,29 @@ impl From<auth::LoginService> for server_api::LoginService {
     }
 }
 
+impl From<server_api::LoginService> for auth::LoginService {
+    fn from(service: server_api::LoginService) -> Self {
+        match service {
+            server_api::LoginService::Google => Self::Google,
+            server_api::LoginService::Apple => Self::Apple,
+        }
+    }
+}
+
 impl From<auth::CodeAddress> for server_api::CodeAddress {
     fn from(address: auth::CodeAddress) -> Self {
         match address {
             auth::CodeAddress::Email { address } => Self::Email(address),
             auth::CodeAddress::Phone { number } => Self::Phone(number),
+        }
+    }
+}
+
+impl From<server_api::CodeAddress> for auth::CodeAddress {
+    fn from(address: server_api::CodeAddress) -> Self {
+        match address {
+            server_api::CodeAddress::Email(address) => Self::Email { address },
+            server_api::CodeAddress::Phone(number) => Self::Phone { number },
         }
     }
 }
@@ -212,6 +230,29 @@ impl From<ServicePrompt> for auth::ServicePrompt {
         Self {
             nonce: prompt.nonce,
             url: Some(prompt.url),
+        }
+    }
+}
+
+impl From<LoginUnderWay> for auth::LoginUnderWay {
+    fn from(login: LoginUnderWay) -> Self {
+        match login {
+            LoginUnderWay::Code {
+                server,
+                to,
+                invite_code,
+                sent,
+            } => Self::Code {
+                server,
+                to: to.into(),
+                invite_code,
+                sent: sent.into(),
+            },
+            LoginUnderWay::Service { server, service, url } => Self::Service {
+                server,
+                service: service.into(),
+                url,
+            },
         }
     }
 }

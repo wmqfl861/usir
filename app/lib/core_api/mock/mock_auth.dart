@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import 'dart:async';
+import 'dart:math' show max;
 
 import 'package:clock/clock.dart';
 
@@ -131,13 +132,13 @@ class MockReauth with MockOpaque implements Reauth {
 }
 
 /// A login with a code or at a login service that is under way.
-class _LoginUnderWay {
-  _LoginUnderWay.code(this.server, LoginIdentity to, this.inviteCode)
+class _OpenLogin {
+  _OpenLogin.code(this.server, LoginIdentity to, this.inviteCode)
     : identity = to,
       code = MockCodeCheck(),
       service = null;
 
-  _LoginUnderWay.service(this.server, MockServiceCheck this.service)
+  _OpenLogin.service(this.server, MockServiceCheck this.service)
     : identity = null,
       code = null,
       inviteCode = null;
@@ -147,6 +148,9 @@ class _LoginUnderWay {
   final MockCodeCheck? code;
   final MockServiceCheck? service;
   final String? inviteCode;
+
+  /// When it began, or the code was sent.
+  final DateTime since = clock.now();
 }
 
 /// The mock of [AuthApi], on fake data in memory. WP3 adds a fake here
@@ -194,7 +198,7 @@ class MockAuthApi with MockOpaque implements AuthApi {
   UsirError? storedKeyError;
 
   final Map<(String, LoginMethod), MockTaskHandle> _solutions = {};
-  _LoginUnderWay? _login;
+  _OpenLogin? _login;
 
   @override
   Future<ServerInfo> serverInfo({required String server}) async {
@@ -262,7 +266,7 @@ class MockAuthApi with MockOpaque implements AuthApi {
     final error = codeError;
     if (error != null) throw error;
     codesSent.add(address);
-    _login = _LoginUnderWay.code(found, address, inviteCode);
+    _login = _OpenLogin.code(found, address, inviteCode);
     return MockCodeCheck.sent;
   }
 
@@ -358,8 +362,45 @@ class MockAuthApi with MockOpaque implements AuthApi {
     );
     final found = phone.server(server)
       ..requireMethod(_methodOf(check.identity(null)));
-    _login = _LoginUnderWay.service(found, phone.serviceCheck = check);
+    _login = _OpenLogin.service(found, phone.serviceCheck = check);
     return check.prompt;
+  }
+
+  /// Starting the app once more on the same mock core stands for closing it
+  /// in between: this is what it finds.
+  @override
+  Future<LoginUnderWay?> loginUnderWay() async {
+    final login = _login;
+    if (login == null) return null;
+    final passed = clock.now().difference(login.since).inMilliseconds;
+    final sent = MockCodeCheck.sent;
+    if (passed >= sent.validMs) return null;
+    if (login.service case final check?) {
+      final url = check.prompt.url;
+      if (url == null) return null;
+      return LoginUnderWay.service(
+        server: login.server.name,
+        service: check.service,
+        url: url,
+      );
+    }
+    return LoginUnderWay.code(
+      server: login.server.name,
+      to: switch (login.identity!) {
+        LoginIdentity_Phone(:final number) => CodeAddress.phone(number: number),
+        LoginIdentity_Email(:final address) => CodeAddress.email(
+          address: address,
+        ),
+        LoginIdentity_Google() ||
+        LoginIdentity_Apple() ||
+        LoginIdentity_Key() => throw StateError('no code goes there'),
+      },
+      inviteCode: login.inviteCode,
+      sent: CodeSent(
+        validMs: sent.validMs - passed,
+        resendAfterMs: max(0, sent.resendAfterMs - passed),
+      ),
+    );
   }
 
   @override
@@ -406,6 +447,7 @@ class MockAuthApi with MockOpaque implements AuthApi {
   @override
   Future<void> logOut({required bool keepMessages}) async {
     final now = phone.session.value;
+    _login = null;
     phone.key = null;
     if (phone.security.value.keyReplacement == KeyReplacement.prepared) {
       // The one that was to replace it is deleted as well.
