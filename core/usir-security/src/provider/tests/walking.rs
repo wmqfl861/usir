@@ -23,13 +23,14 @@ use futures::poll;
 use usir_types::crypto::RecoveryOutcome;
 
 use super::moving::{backup_of, front_of, take};
-use super::recovering::{Message, Real, alices_phone, brings_back, brings_back_the_keys, known, opens_nothing, typed};
+use super::recovering::{Message, Real, alices_phone, brings_back, brings_back_the_keys, known, typed};
 use super::resetting::{opened_again, reused};
 use super::setting_up::{DAY, reads_message, write_message};
 use super::verification::TIME_TO_HAND_OVER;
 use super::verifying::Phones;
 use super::*;
 use crate::backup::origin::Origin;
+use crate::record_key::encode_master_key;
 
 /// What goes wrong while a phone does something.
 #[derive(Clone, Copy, Debug)]
@@ -425,7 +426,7 @@ impl<'a> Walk<'a> {
                 };
                 let (ended, has_broken) = breaks.during(network, restore).await;
                 let typed = format!("\n    types {n}, {breaks:?}: {ended:?}");
-                self.what += &typed;
+                self.what.push_str(&typed);
                 match ended {
                     Ended::Done((outcome, _)) => {
                         assert!(
@@ -611,7 +612,7 @@ impl<'a> Walk<'a> {
         next.client.log_out().await.unwrap();
         for secret in &self.secrets {
             if !secret.used.contains(&now) && !secret.maybe.contains(&now) {
-                opens_nothing(phone, &secret.text, &what).await;
+                opens_nothing_of_it(phone, &secret.text, &what).await;
             }
         }
         self.took(opens, Some(true));
@@ -633,6 +634,30 @@ impl<'a> Walk<'a> {
             let messages: Vec<&Message> = self.messages.iter().collect();
             brings_back(self.setup, &self.phone, &self.secrets[n].text, &messages, &self.what).await;
         }
+    }
+}
+
+/// `secret` opens nothing of the identity that `phone` holds. What is left of
+/// an earlier one may still be there.
+async fn opens_nothing_of_it(phone: &Real<'_>, secret: &str, what: &str) {
+    let secret = typed(secret, phone);
+    let recovered = phone.client.recover(&secret).await.expect_err(what);
+    assert!(
+        [
+            matrix_codes::RECOVERY_SECRET_WRONG,
+            matrix_codes::CROSS_SIGNING_MISMATCH
+        ]
+        .contains(&recovered.code.as_str()),
+        "{what}: {recovered:?}"
+    );
+    match phone.client.secret(&secret, RECORD_KEY_SECRET).await {
+        Ok(None) => {}
+        Ok(Some(key)) => {
+            let key = BoundRecordKey::read_secret(std::str::from_utf8(key.expose()).unwrap()).expect(what);
+            let held = phone.client.held_master_key().await.unwrap();
+            assert_ne!(encode_master_key(&key.master_key), held.unwrap().as_str(), "{what}");
+        }
+        Err(error) => assert_eq!(error.code, matrix_codes::RECOVERY_SECRET_WRONG, "{what}"),
     }
 }
 

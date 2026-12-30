@@ -4031,7 +4031,8 @@ pub async fn the_seed_opens_secret_storage<H: IdentityHarness>(harness: &H) {
 
 /// A regular account's phone gets the record key only from what the user
 /// types: where secret storage is set up, and where it is recovered. It
-/// takes it once it holds the private keys of the account's identity.
+/// takes it once it holds the private keys of the account's identity, and one
+/// that got those without it waits for nothing.
 pub async fn the_record_key_of_a_regular_account_needs_what_the_user_types<H: IdentityHarness>(harness: &H) {
     let setup = Setup::new(harness);
     let alice = setup.regular_account("alice", 300).await;
@@ -4054,10 +4055,12 @@ pub async fn the_record_key_of_a_regular_account_needs_what_the_user_types<H: Id
         );
     }
     alice.client.enable_recovery(&recovery).await.unwrap();
-    let not_yet = alice.identity.seal(CTX, &room, &record).await.unwrap_err();
-    assert_eq!(code(not_yet), (ErrorKind::NotFound, codes::RECORD_KEY_PENDING.into()));
-    let none = alice.identity.receive_record_key(&recovery).await.unwrap_err();
-    assert_eq!(code(none), (ErrorKind::NotFound, codes::NO_RECORD_KEY.into()));
+    for error in [
+        alice.identity.seal(CTX, &room, &record).await.unwrap_err(),
+        alice.identity.receive_record_key(&recovery).await.unwrap_err(),
+    ] {
+        assert_eq!(code(error), (ErrorKind::NotFound, codes::NO_RECORD_KEY.into()));
+    }
     alice.identity.set_up_record_key(Some(&recovery)).await.unwrap();
     let sealed = alice.identity.seal(CTX, &room, &record).await.unwrap();
 
@@ -4088,6 +4091,12 @@ pub async fn the_record_key_of_a_regular_account_needs_what_the_user_types<H: Id
         assert_eq!(code(error), (ErrorKind::Conflict, codes::CROSS_SIGNING_NOT_HELD.into()));
     }
     second.client.recover(&recovery).await.unwrap();
+    for error in [
+        second.identity.seal(CTX, &room, &record).await.unwrap_err(),
+        second.identity.unseal(CTX, &room, &sealed).await.unwrap_err(),
+    ] {
+        assert_eq!(code(error), (ErrorKind::NotFound, codes::NO_RECORD_KEY.into()));
+    }
     second.identity.receive_record_key(&recovery).await.unwrap();
     let opened = Unsealed::Record(record.clone());
     assert_eq!(second.identity.unseal(CTX, &room, &sealed).await.unwrap(), opened);
@@ -4372,12 +4381,16 @@ pub async fn the_record_key_from_before_a_reset_counts_as_none<H: IdentityHarnes
     // may be the server's to show again.
     setup.reset_cross_signing(&alice).await;
     alice.client.enable_recovery(&password).await.unwrap();
-    for phone in [&alice, &lost] {
+    for (phone, expected) in [
+        (&alice, codes::NO_RECORD_KEY),
+        // It would have to get the new identity first.
+        (&lost, codes::RECORD_KEY_PENDING),
+    ] {
         for error in [
             phone.identity.seal(CTX, &room, &record).await.unwrap_err(),
             phone.identity.unseal(CTX, &room, &old).await.unwrap_err(),
         ] {
-            assert_eq!(code(error), (ErrorKind::NotFound, codes::RECORD_KEY_PENDING.into()));
+            assert_eq!(code(error), (ErrorKind::NotFound, expected.into()));
         }
     }
     let none = alice.identity.receive_record_key(&password).await.unwrap_err();
@@ -4422,8 +4435,8 @@ pub async fn the_record_key_from_before_a_reset_counts_as_none<H: IdentityHarnes
         code(closed),
         (ErrorKind::InvalidInput, matrix_codes::RECOVERY_SECRET_WRONG.into())
     );
-    let error = alice.identity.seal(CTX, &room, &record).await.unwrap_err();
-    assert_eq!(code(error), (ErrorKind::NotFound, codes::RECORD_KEY_PENDING.into()));
+    let none = alice.identity.seal(CTX, &room, &record).await.unwrap_err();
+    assert_eq!(code(none), (ErrorKind::NotFound, codes::NO_RECORD_KEY.into()));
     alice.identity.set_up_record_key(Some(&password)).await.unwrap();
     let newest = alice.identity.seal(CTX, &room, &record).await.unwrap();
     assert!(newest["kid"] != old["kid"] && newest["kid"] != new["kid"]);

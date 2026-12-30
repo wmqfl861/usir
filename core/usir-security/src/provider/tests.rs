@@ -378,8 +378,14 @@ async fn cannot_seal(provider: &DeviceIdentity) -> (ErrorKind, String) {
     code(provider.seal(CTX, &room, &record).await.unwrap_err())
 }
 
+/// It is to wait for the record key.
 fn waits() -> (ErrorKind, String) {
     (ErrorKind::NotFound, codes::RECORD_KEY_PENDING.into())
+}
+
+/// It is not to wait: there is no record key, or this phone gets none.
+fn has_none() -> (ErrorKind, String) {
+    (ErrorKind::NotFound, codes::NO_RECORD_KEY.into())
 }
 
 /// What the next sync of `phone` brings goes to its provider. Answers how
@@ -524,7 +530,7 @@ fn the_record_key_kept_works_offline() {
         }
         harness.keys(&again).fail(Some(matrix_codes::RECOVERY_DISABLED));
         let none = again.seal(CTX, &room, &record).await.unwrap_err();
-        assert_eq!(code(none), (ErrorKind::NotFound, codes::NO_RECORD_KEY.into()));
+        assert_eq!(code(none), has_none());
 
         // Back online it moves on to the key that is there now.
         harness.keys(&again).fail(None);
@@ -716,7 +722,7 @@ fn a_record_key_from_elsewhere_is_ignored() {
             let sent = from.send_to_device(event_type, &to, &identity, content).await.unwrap();
             assert_eq!(sent.failed, [], "{what}");
             assert_eq!(sync(&harness, &alice).await, 1, "{what}");
-            assert_eq!(cannot_seal(&alice.identity).await, waits(), "{what}");
+            assert_eq!(cannot_seal(&alice.identity).await, has_none(), "{what}");
         }
         // The server gives a device of its own the ID of a real one.
         let forged = setup
@@ -724,13 +730,13 @@ fn a_record_key_from_elsewhere_is_ignored() {
             .forge_to_device(&device(&second), &to[0], RECORD_KEY_MESSAGE, content.clone());
         forged.unwrap();
         assert_eq!(sync(&harness, &alice).await, 1);
-        assert_eq!(cannot_seal(&alice.identity).await, waits());
+        assert_eq!(cannot_seal(&alice.identity).await, has_none());
         let of_bob = ToDeviceEvent {
             sender: bob.user_id(),
             ..handed_over(&alice, &key).await
         };
         alice.identity.handle(&SyncItem::ToDevice(of_bob)).await.unwrap();
-        assert_eq!(cannot_seal(&alice.identity).await, waits());
+        assert_eq!(cannot_seal(&alice.identity).await, has_none());
         // One that an identity made up by the server signed, for that one.
         let made_up = setup.master_key("made-up");
         let of_another = ToDeviceEvent {
@@ -739,7 +745,7 @@ fn a_record_key_from_elsewhere_is_ignored() {
             ..handed_over(&alice, &key).await
         };
         alice.identity.handle(&SyncItem::ToDevice(of_another)).await.unwrap();
-        assert_eq!(cannot_seal(&alice.identity).await, waits());
+        assert_eq!(cannot_seal(&alice.identity).await, has_none());
 
         let kid = json!(b64::encode(&key.key_id()));
         let mut events = alice.identity.subscribe();
@@ -846,7 +852,7 @@ fn a_record_key_waits_for_the_private_keys() {
             take(&fourth.identity, &made_up(n)).await;
         }
         fourth.client.recover(&recovery).await.unwrap();
-        assert_eq!(cannot_seal(&fourth.identity).await, waits());
+        assert_eq!(cannot_seal(&fourth.identity).await, has_none());
         fourth.identity.receive_record_key(&recovery).await.unwrap();
         assert_eq!(sealed_with(&fourth.identity).await, sealed_with(&alice.identity).await);
         assert_eq!(fourth.identity.offered(&user).await.unwrap().len(), 0);
@@ -856,7 +862,7 @@ fn a_record_key_waits_for_the_private_keys() {
 /// A message from before the account reset its cryptographic identity,
 /// which the server delivers only now: the device it comes from recovered
 /// since, so the new identity signed it as well. It changes nothing, on a
-/// phone that has the new record key and on one that waits for it.
+/// phone that has the new record key and on one that has none.
 #[test]
 fn a_record_key_from_before_a_reset_is_not_taken_from_a_device() {
     let harness = RealIdentityHarness::new();
@@ -871,7 +877,7 @@ fn a_record_key_from_before_a_reset_is_not_taken_from_a_device() {
         setup.reset_cross_signing(&alice).await;
         let recovery = passphrase("another recovery password of Alice");
         alice.client.enable_recovery(&recovery).await.unwrap();
-        // The other phone waits: nobody handed the new one over yet.
+        // Nobody made the new one yet.
         let second = setup.server.logged_in_client(&regular("alice")).await;
         let second = setup.phone_of(second, 467);
         second.client.recover(&recovery).await.unwrap();
@@ -880,7 +886,7 @@ fn a_record_key_from_before_a_reset_is_not_taken_from_a_device() {
             ..late
         });
         second.identity.handle(&late).await.unwrap();
-        assert_eq!(cannot_seal(&second.identity).await, waits());
+        assert_eq!(cannot_seal(&second.identity).await, has_none());
         alice.identity.set_up_record_key(Some(&recovery)).await.unwrap();
         let new = sealed_with(&alice.identity).await;
         assert_ne!(new, old);
@@ -1017,7 +1023,7 @@ fn a_record_key_that_was_not_stored_is_tried_again() {
                 assert_eq!(sealed.unwrap()["kid"], again["kid"]);
             } else {
                 let none = code(sealed.unwrap_err());
-                assert_eq!(none, (ErrorKind::NotFound, codes::NO_RECORD_KEY.into()));
+                assert_eq!(none, has_none());
             }
         }
     });

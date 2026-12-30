@@ -344,7 +344,7 @@ fn a_record_key_that_does_not_come_is_waited_for_a_minute() {
             }
             new.look().await;
             assert!(new.is_done());
-            assert_eq!(cannot_seal(&phones.new.identity).await, waits());
+            assert_eq!(cannot_seal(&phones.new.identity).await, has_none());
         }
     });
 }
@@ -366,7 +366,7 @@ fn a_record_key_that_the_server_refuses_is_not_sent_again() {
         harness.clock.advance(TIME_TO_HAND_OVER);
         phones.go_on(&mut new, &mut old).await;
         assert!(new.is_done());
-        assert_eq!(cannot_seal(&phones.new.identity).await, waits());
+        assert_eq!(cannot_seal(&phones.new.identity).await, has_none());
     });
 }
 
