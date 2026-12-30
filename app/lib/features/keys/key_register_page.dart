@@ -82,7 +82,8 @@ class _KeyRegisterPageState extends State<KeyRegisterPage> {
             NoticeCard(text: texts.keysRegisterKeep),
             if (draft.asksForInviteCode)
               InviteCodeField(
-                draft: draft,
+                server: server.serverName,
+                code: draft.inviteCode,
                 enabled: !busy,
                 onChanged: _register.clear,
               ),

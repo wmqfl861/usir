@@ -45,9 +45,18 @@ void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
   late UsirApp core;
+  // Opens it on this phone, also once more.
+  late Future<UsirApp> Function() open;
   setUpAll(() async {
+    if (Platform.isAndroid) {
+      open = openCore;
+    } else {
+      await loadHostCore();
+      final home = await _newDirectory();
+      open = () => _open(home);
+    }
     try {
-      core = await (Platform.isAndroid ? openCore() : _openHere());
+      core = await open();
     } on UsirError catch (error) {
       fail('the core library does not open: ${error.message}');
     }
@@ -67,6 +76,7 @@ void main() {
       address: address,
       code: code,
       system: files,
+      reopen: () async => core = (await tester.runAsync(open))!,
     );
     await seeOwnAccount(tester);
     const green = Color(0xff3d7a4f);
@@ -96,7 +106,7 @@ void main() {
       await changePhones(
         tester,
         core: core,
-        other: (await tester.runAsync(_open))!,
+        other: (await tester.runAsync(_openAnother))!,
         words: words,
         server: devServer,
         system: files,
@@ -112,7 +122,13 @@ void main() {
     final person = 'me${DateTime.now().millisecondsSinceEpoch}';
     LoginInBrowser browser() =>
         LoginInBrowser((page) => linkFromGoogle(page, person: person));
-    await googleSignUp(tester, core, browser: browser(), server: devServer);
+    await googleSignUp(
+      tester,
+      core,
+      browser: browser(),
+      server: devServer,
+      reopen: () async => core = (await tester.runAsync(open))!,
+    );
     final password = await startOver(tester);
     // Left out on the emulator, which takes long enough without it.
     if (!Platform.isAndroid) {
@@ -120,7 +136,7 @@ void main() {
         tester,
         first: core,
         firstSystem: browser(),
-        other: (await tester.runAsync(_open))!,
+        other: (await tester.runAsync(_openAnother))!,
         otherSystem: browser(),
       );
       await bringKeysOver(
@@ -135,25 +151,19 @@ void main() {
   });
 }
 
-/// Loads the core library built for this machine and opens it.
-Future<UsirApp> _openHere() async {
-  await loadHostCore();
-  return _open();
-}
+/// Opens the core library as on a phone of its own.
+Future<UsirApp> _openAnother() async => _open(await _newDirectory());
 
-/// Opens the core library on a directory of its own, as on a phone of its own.
-Future<UsirApp> _open() async {
-  final dir = await _newDirectory();
-  return UsirApp.open(
-    config: const AppConfig(appVersion: '0.0.0', locale: 'zh'),
-    host: HostServices(
-      dataDir: dir.path,
-      cacheDir: dir.path,
-      foreground: true,
-      network: NetworkKind.unknown,
-    ),
-  );
-}
+/// Opens the core library on the phone whose files are in [home].
+Future<UsirApp> _open(Directory home) => UsirApp.open(
+  config: const AppConfig(appVersion: '0.0.0', locale: 'zh'),
+  host: HostServices(
+    dataDir: home.path,
+    cacheDir: home.path,
+    foreground: true,
+    network: NetworkKind.unknown,
+  ),
+);
 
 /// A directory that goes away with the test.
 Future<Directory> _newDirectory() async {

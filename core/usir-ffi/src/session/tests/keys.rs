@@ -54,7 +54,7 @@ impl Phone {
 
     /// A path on this phone.
     pub(crate) fn file(&self, name: &str) -> String {
-        self._dir.path().join(name).to_string_lossy().into_owned()
+        self.dir.path().join(name).to_string_lossy().into_owned()
     }
 }
 

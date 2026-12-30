@@ -11,6 +11,8 @@
 # container (see there for what they cover). Exit status 0 when all pass.
 
 set -euo pipefail
+# Whatever language the machine is set to (install.sh says why).
+export LC_ALL=C.UTF-8
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 home=$(dirname "$here")

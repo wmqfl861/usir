@@ -51,6 +51,8 @@
 
 set -euo pipefail
 umask 077
+# Whatever language the machine is set to (install.sh says why).
+export LC_ALL=C.UTF-8
 
 # The format of a backup. After a failed upgrade install.sh offers the way back
 # with the version before (--ref), which restores the backup made before the

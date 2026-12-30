@@ -391,7 +391,8 @@ pub(crate) mod tests {
         pub(crate) auth: AuthApi,
         /// What the app has heard of the session.
         heard: Arc<Mutex<Vec<SessionState>>>,
-        _dir: TempDir,
+        secrets: Arc<MemorySecretStore>,
+        dir: TempDir,
     }
 
     /// What the app shows of a stream: the latest that came.
@@ -483,11 +484,29 @@ pub(crate) mod tests {
         /// A phone with the app's data directory `dir`, and its cache
         /// directory in there.
         pub(crate) async fn phone_in(&self, dir: TempDir) -> Phone {
+            self.open(dir, Arc::default()).await
+        }
+
+        /// The app of `phone` was closed, and the user opens it again. The
+        /// time goes on, for what the app before may have to finish.
+        async fn open_again(&self, phone: Phone) -> Phone {
+            let Phone {
+                dir,
+                secrets,
+                core,
+                auth,
+                ..
+            } = phone;
+            drop((core, auth));
+            self.meanwhile(Duration::from_millis(5), self.open(dir, secrets)).await
+        }
+
+        async fn open(&self, dir: TempDir, secrets: Arc<MemorySecretStore>) -> Phone {
             let parts = Parts {
                 data_dir: dir.path().to_owned(),
                 servers: Arc::new(self.servers.clone()),
                 devices: Arc::new(self.devices.clone()),
-                secrets: Arc::new(MemorySecretStore::new()),
+                secrets: secrets.clone(),
                 clock: Arc::new(self.clock.clone()),
                 rng: Arc::new(SeededRng::new(self.phones.fetch_add(1, Ordering::Relaxed) + 1)),
             };
@@ -508,7 +527,8 @@ pub(crate) mod tests {
                 auth: AuthApi::new(core.clone()),
                 core,
                 heard,
-                _dir: dir,
+                secrets,
+                dir,
             }
         }
     }
@@ -619,6 +639,54 @@ pub(crate) mod tests {
         new.auth.log_out(true).await.unwrap();
         let kept = Some(SessionReason::LoggedOut);
         new.hears(state(SessionPhase::ReadOnly, user.as_deref(), kept)).await;
+    }
+
+    /// The phone may close it while the user is in another app, for the code
+    /// or to log in to Google.
+    #[tokio::test]
+    async fn the_app_says_where_a_login_was_when_it_was_closed() {
+        let world = World::new();
+        let phone = world.phone().await;
+        assert!(phone.auth.login_under_way().await.is_none());
+
+        world.server.add_invite_code("friends", 1);
+        let server = SERVER.to_owned();
+        let to = auth::CodeAddress::Email {
+            address: "alice@mail.test".to_owned(),
+        };
+        let invite_code = Some("friends".to_owned());
+        let sent = phone
+            .auth
+            .send_login_code(server.clone(), to.clone(), invite_code.clone());
+        let sent = sent.await.unwrap();
+        let before = world.clock.now();
+        let phone = world.open_again(phone).await;
+        let passed = world.clock.now().saturating_duration_since(before);
+        let passed = u32::try_from(passed.as_millis()).unwrap();
+        let code = auth::LoginUnderWay::Code {
+            server: server.clone(),
+            to,
+            invite_code,
+            sent: auth::CodeSent {
+                valid_ms: sent.valid_ms - passed,
+                resend_after_ms: sent.resend_after_ms - passed,
+            },
+        };
+        assert!(phone.auth.login_under_way().await == Some(code));
+
+        let service = auth::LoginService::Google;
+        let prompt = phone.auth.start_service_login(server.clone(), service).await.unwrap();
+        let phone = world.open_again(phone).await;
+        let page = auth::LoginUnderWay::Service {
+            server,
+            service,
+            url: prompt.url.unwrap(),
+        };
+        assert!(phone.auth.login_under_way().await == Some(page));
+
+        phone.auth.log_out(false).await.unwrap();
+        let phone = world.open_again(phone).await;
+        assert!(phone.auth.login_under_way().await.is_none());
     }
 
     /// What the app gets to know of a [`World::suspend`] at `since_ms`.

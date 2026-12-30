@@ -52,7 +52,8 @@ class KeyPage extends StatelessWidget {
         ],
         children: [
           if (!takesNew) NoticeCard(text: texts.keysNoNew),
-          if (asksForCode) InviteCodeField(draft: draft),
+          if (asksForCode)
+            InviteCodeField(server: server.serverName, code: draft.inviteCode),
         ],
       ),
     );

@@ -106,12 +106,12 @@ CONSTANTS = {
 }
 
 
-def own_umask(script: str) -> str:
-    """The umask line a script sets before anything else."""
+def own_start(script: str) -> str:
+    """The umask and the language that a script sets before anything else."""
     text = (DEPLOY / script).read_text(encoding="utf-8")
-    line = re.search(r"^umask [0-7]{3}$", text, re.M)
-    assert line is not None, script
-    return line.group(0)
+    lines = re.findall(r"^(?:umask [0-7]{3}|export LC_ALL=\S+)$", text, re.M)
+    assert [line.split()[0] for line in lines] == ["umask", "export"], script
+    return "\n".join(lines)
 
 
 def bash(
@@ -126,15 +126,15 @@ def bash(
 ) -> subprocess.CompletedProcess[str]:
     """``body`` after the functions ``names`` of ``script``, with chown left out.
 
-    The functions run with the script's own umask. ``bin_dir`` comes first in PATH: the
-    stand-ins for age and age-keygen.
+    The functions run with the script's own umask and language. ``bin_dir`` comes first in
+    PATH: the stand-ins for age and age-keygen.
     """
     assert BASH is not None
     known = CONSTANTS.get(script, ())
     program = "\n".join(
         [
             "set -euo pipefail",
-            own_umask(script),
+            own_start(script),
             "chown() { :; }",
             'say() { printf "==> %s\\n" "$*"; }',
             'warn() { printf "注意：%s\\n" "$*" >&2; }',
