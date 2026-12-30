@@ -14,6 +14,7 @@ use usir_types::matrix::{EventEncryption, MatrixGateway, RoomEvent, SyncItem};
 use usir_types::{Clock, ConversationId, DeviceId, EventId, RoomKeyId, Timestamp, UserId};
 
 use crate::backup::{room_keys, take_room_keys};
+use crate::clock::FAR;
 use crate::network::Call;
 use crate::restored::{put_record, restored};
 use crate::trust::message;
@@ -123,16 +124,22 @@ fn a_new_phone_shows_what_the_server_still_has() {
 }
 
 /// The phone counts from when the chat came to it, by its own clock, and the
-/// server says when the messages came.
+/// server says when the messages came. When the app begins, the server has yet
+/// to say what time it is.
 #[test]
 fn a_new_phone_shows_them_whatever_its_clock_says() {
-    for minutes in [-60, 60] {
+    for (minutes, later) in [(-60, -60), (60, 60), (0, FAR), (FAR, 0)] {
         let (mut world, alice, bob, chat) = talking();
-        let alice = world.blank_phone(alice, &[&bob]);
+        let mut alice = world.blank_phone(alice, &[&bob]);
         world.set_clock(&alice, minutes);
         world.sync(&alice);
+        if later != minutes {
+            world.close(&mut alice);
+            world.set_clock(&alice, later);
+            world.open(&mut alice);
+        }
         world.restore_keys(&alice);
-        assert_eq!(shown(&mut world, &alice, &chat), said(&EARLIER), "{minutes}");
+        assert_eq!(shown(&mut world, &alice, &chat), said(&EARLIER), "{minutes} {later}");
         assert_eq!(world.unread(&alice, &chat), 0);
     }
 }

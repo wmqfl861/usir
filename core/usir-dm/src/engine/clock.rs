@@ -8,7 +8,9 @@
 //! - What the server still has goes by the server's ([`Core::server_now`]).
 //! - When the app opens, the server has not said yet what time it is, and
 //!   without a network it does not. Until then the clock of the phone counts
-//!   as ahead by as much as it was before ([`Core::note_lead`]).
+//!   as ahead or behind by as much as it was before ([`Core::note_lead`]).
+//!   Only what the server still has goes by nothing but its word
+//!   ([`Core::server_said`]).
 //! - What the engine does later is due at some time by the clock of the phone.
 //!   When the user sets it, all of that moves along ([`Core::mind_the_clock`]),
 //!   or a try would wait for as much longer as the clock was set back.
@@ -100,18 +102,24 @@ impl Core {
         self.deps.clock.now()
     }
 
-    /// The same with what the account's server says. As long as that is
-    /// nothing, a clock that was ahead before is put right by as much.
+    /// The same with the time on the account's server.
     pub fn moment(&self) -> Moment {
-        let (now, server) = (self.now(), (self.deps.server_time)());
-        let ahead = self.lead.ahead.max(0);
-        let phone = if server.is_some() { now } else { moved(now, -ahead) };
-        Moment { phone, server }
+        Moment {
+            phone: self.now(),
+            server: Some(self.server_now()),
+        }
     }
 
-    /// The time on the account's server, as far as this phone knows.
+    /// The time on the account's server. Until that has said what time it is,
+    /// as far from the clock of the phone as it was the last time.
     pub fn server_now(&self) -> Timestamp {
-        self.moment().on_server()
+        let likely = || moved(self.now(), self.lead.ahead.saturating_neg());
+        self.server_said().unwrap_or_else(likely)
+    }
+
+    /// The same, once the server has said it since the app opened.
+    pub fn server_said(&self) -> Option<Timestamp> {
+        (self.deps.server_time)()
     }
 
     /// The time that stands beside something that this side does now, in a
@@ -154,7 +162,7 @@ impl Core {
     /// has set it ahead `by` so many milliseconds since the last time. What the
     /// server says is a little off, so only a notable change counts.
     fn note_lead(&mut self, by: i64) {
-        let ahead = match (self.deps.server_time)() {
+        let ahead = match self.server_said() {
             Some(server) => self.reading.now.as_millis().saturating_sub(server.as_millis()),
             None => self.lead.ahead.saturating_add(by),
         };

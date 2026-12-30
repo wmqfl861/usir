@@ -10,7 +10,7 @@ use usir_types::archive::{ConversationKind, ConversationRecord, MessageRecord};
 use usir_types::identity::{self, ChainEnd, ContactAction, DeclarationStatus, IdentityCheck, IdentityVerdict};
 use usir_types::matrix::{KeyRule, Member, Membership, TimelineGap};
 use usir_types::{
-    CommunityRef, ConversationId, DeviceId, DeviceKey, MasterKey, MessageId, Moment, Result, RoomId, Timestamp, UserId,
+    CommunityRef, ConversationId, DeviceId, DeviceKey, MasterKey, MessageId, Result, RoomId, Timestamp, UserId,
     UsirError,
 };
 
@@ -316,11 +316,11 @@ impl Past {
         }
     }
 
-    /// Whether the server can still have something of that time. As long as it
-    /// has not said what time it is, it can.
-    pub fn is_on_server(&self, now: Moment, config: &DeliveryConfig) -> bool {
+    /// Whether the server, on which it is `now`, can still have something of
+    /// that time. As long as it has not said what time it is, it can.
+    pub fn is_on_server(&self, now: Option<Timestamp>, config: &DeliveryConfig) -> bool {
         let last = self.until.saturating_add(config.server_retention);
-        now.server.is_none_or(|now| now <= last)
+        now.is_none_or(|now| now <= last)
     }
 
     /// Whether a message is of that time that came to the server `at`.

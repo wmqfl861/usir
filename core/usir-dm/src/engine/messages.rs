@@ -383,7 +383,7 @@ impl Core {
             self.open_server(id, server);
         }
         // Until the server has said what time it is, it still has everything.
-        if let (Some(expiry), Some(now)) = (self.lines[id].next_expiry(), self.moment().server)
+        if let (Some(expiry), Some(now)) = (self.lines[id].next_expiry(), self.server_said())
             && expiry <= now
         {
             self.deliver(id, |line, _| line.check_retention(now));
@@ -393,11 +393,9 @@ impl Core {
     /// When the server lets go of the next message that the peer did not get,
     /// by the clock of this phone.
     pub fn next_expiry(&self) -> Option<Timestamp> {
-        let (expiry, now) = (
-            self.lines.values().filter_map(Delivery::next_expiry).min()?,
-            self.moment(),
-        );
-        Some(now.phone.saturating_add(expiry.saturating_duration_since(now.server?)))
+        let expiry = self.lines.values().filter_map(Delivery::next_expiry).min()?;
+        let left = expiry.saturating_duration_since(self.server_said()?);
+        Some(self.now().saturating_add(left))
     }
 
     /// Settings from a device that this phone could not place count once it
@@ -948,19 +946,25 @@ impl Core {
 
     /// The peer's phone sent something that it sends only in a chat. So the
     /// peer accepted the request, also when the server did not say so yet.
-    /// When the request counts as declined, the chat is over since.
+    /// When the request counts as declined, the chat is over since, unless it
+    /// only seemed so because the server had lost the room.
     pub fn take_as_accepted(&mut self, id: &ConversationId) {
-        let Some((state, server_blocked)) = self.chats.get(id).map(|chat| (chat.state, chat.server_blocked)) else {
+        let Some(chat) = self.chats.get(id) else {
             return;
         };
+        let (state, server_blocked, is_lost) = (chat.state, chat.server_blocked, chat.room_lost.is_some());
         if matches!(state, ChatState::Requested | ChatState::Declined) {
             self.activate(id, self.time());
         }
-        if state == ChatState::Declined {
-            self.over(id, ChatState::PeerLeft, self.time());
-            if server_blocked {
-                self.ended_by_server(id, self.time());
-            }
+        if state != ChatState::Declined {
+            return;
+        }
+        if is_lost && self.way_back(id).is_some() {
+            return self.lose(id);
+        }
+        self.over(id, ChatState::PeerLeft, self.time());
+        if server_blocked {
+            self.ended_by_server(id, self.time());
         }
     }
 
@@ -1118,7 +1122,7 @@ impl Core {
     /// Forgets the messages that the server has deleted by now. Until it has
     /// said what time it is, that can be none.
     pub fn drop_old_later(&mut self) {
-        let Some(now) = self.moment().server else {
+        let Some(now) = self.server_said() else {
             return;
         };
         let kept = self.deps.delivery.server_retention;
@@ -1295,6 +1299,7 @@ impl Core {
             _ => {
                 if let Some((phone, message)) = note.sender_key.clone().zip(settings_in(note)) {
                     self.on_policy(id, phone, message);
+                    self.accepted_after_all(id);
                 }
             }
         }

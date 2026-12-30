@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use usir_dm::delivery::OutgoingState;
 use usir_dm::engine::{COMMUNITY_REQUESTS, ChatAlert, ChatState, NEVER_SERVER};
+use usir_testkit::matrix::TIMELINE_LIMIT;
 use usir_types::{Clock, UsirError};
 
 use crate::channels::{MINUTE, SECOND, apps_open, clear, offers_in, signals};
@@ -352,8 +353,11 @@ fn a_message_counts_as_sent_for_as_long_as_the_server_has_it() {
         world.sync(&alice);
         let sent = through_server(OutgoingState::Sent);
         assert_eq!(world.outgoing(&alice, &chat, &id), sent, "{minutes:?}");
-        // The app begins, and the server has yet to say what time it is.
-        world.restart(&mut alice);
+        // The app begins after the user set the clock once more, and the
+        // server has yet to say what time it is.
+        world.close(&mut alice);
+        world.set_clock(&alice, FAR - minutes.1);
+        world.open(&mut alice);
         world.pass(SECOND);
         assert_eq!(world.outgoing(&alice, &chat, &id), sent, "{minutes:?}");
         world.sync(&alice);
@@ -465,6 +469,32 @@ fn a_phone_that_begins_knows_that_its_clock_is_ahead() {
         for phone in [&alice, &bob] {
             assert_eq!(world.messages(phone, &chat), both, "{before} {now}: {}", phone.user);
         }
+    }
+}
+
+/// The same for one that is behind. What the peer wrote does not count as
+/// being from later, so what a sync left out comes to its place.
+#[test]
+fn a_phone_that_begins_knows_that_its_clock_is_behind() {
+    for (before, now) in [(-60, -60), (0, -60), (-60, -120), (60, -60)] {
+        let (mut world, alice, mut bob, chat) = talking();
+        world.sync(&bob);
+        world.set_clock(&bob, before);
+        let all: Vec<_> = (0..TIMELINE_LIMIT + 7).map(|n| n.to_string()).collect();
+        for body in &all {
+            world.send(&alice, &chat, body).unwrap();
+        }
+        world.pass(MINUTE);
+        let gate = bob.network.hold(Call::FillGap);
+        world.sync(&bob);
+        world.set_online(&bob, false);
+        world.restart(&mut bob);
+        drop(gate);
+        world.set_clock(&bob, now);
+        world.set_online(&bob, true);
+        let messages = world.messages(&bob, &chat).into_iter();
+        let bodies: Vec<_> = messages.map(|(_, body)| body).collect();
+        assert_eq!(bodies, all, "{before} {now}");
     }
 }
 
