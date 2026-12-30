@@ -343,14 +343,19 @@ impl Run {
     }
 
     /// Before phone `i` gives the server a message, the files of that are
-    /// there.
+    /// there. It may let go of them afterwards, when a channel took the
+    /// message after all.
     pub(super) fn check_posted_files(&mut self, i: usize) {
-        for content in self.phones[i].network.take_messages() {
-            self.check_post_with_files(i, &content);
+        let phone = &self.phones[i];
+        let (early, posted) = (phone.network.take_early(), phone.network.take_messages());
+        assert!(early.is_empty(), "{} posts {early:?} before the files", phone.user);
+        for content in posted {
+            self.note_places(&content);
         }
     }
 
-    fn check_post_with_files(&mut self, i: usize, content: &Value) {
+    /// Notes where a message that a phone gave to the server shows its files.
+    fn note_places(&mut self, content: &Value) {
         let id = MessageId::new(content["org.usir.dm"]["id"].as_str().expect("the ID of the message"));
         let Some((_, attached)) = self.known.attached.get(&id) else {
             return;
@@ -359,15 +364,8 @@ impl Run {
             FileRole::Small => &content["info"]["thumbnail_file"],
             _ => &content["file"],
         });
-        for place in places {
-            assert!(
-                uploads::is_there(&self.world, place),
-                "{} posts a message before its file",
-                self.phones[i].user
-            );
-            let places = self.known.places.entry(id.clone()).or_default();
-            places.insert(uploads::uri_in(place));
-        }
+        let known = self.known.places.entry(id).or_default();
+        known.extend(places.map(uploads::uri_in));
     }
 
     /// A message with files in a chat of phone `i`.
