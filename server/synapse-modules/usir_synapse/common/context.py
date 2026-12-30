@@ -198,7 +198,9 @@ class ModuleContext:
     server_info: ServerInfo
     #: The message rate limit; registered with Synapse by ``build_context``.
     messages: MessageLimiter
-    #: Whether the codes by email and SMS get out (``auth``), for ``governance`` to tell.
+    #: Whether what this server needs of others gets there: codes by email and SMS, the keys
+    #: of Google and Apple (``auth``), the relay (``relay``), the community directory
+    #: (``directory``), for ``governance`` to tell.
     deliveries: Deliveries
 
     @property

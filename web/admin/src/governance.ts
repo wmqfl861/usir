@@ -108,8 +108,9 @@ export interface Action {
 export interface ServerCondition {
   v: 1;
   /**
-   * disk_full, mail_failing, sms_failing, sms_spent, oidc_failing, push_failing, disk_low,
-   * certificate_late, backup_late, copy_late; new values may come.
+   * disk_full, mail_failing, sms_failing, sms_spent, oidc_failing, servers_failing,
+   * push_failing, relay_failing, directory_failing, disk_low, certificate_late, backup_late,
+   * copy_late; new values may come.
    */
   needs: string[];
   /** Absent without a mail server. */
@@ -118,8 +119,14 @@ export interface ServerCondition {
   sms?: Sending & { used_today: number; daily_budget: number };
   /** One for each of Google and Apple that people can log in with; absent without either. */
   oidc?: SigningKeys[];
+  /** Absent if there was never anything for another server. */
+  servers?: OtherServers;
   /** Absent while nobody has a phone that the push gateway wakes. */
   push?: Push;
+  /** Absent without one, or where the server does not know on which machine it is. */
+  relay?: Asked;
+  /** Absent without one. `ours`: whether it is on this server. */
+  directory?: Asked & { host: string; ours: boolean };
   disk?: { free_bytes: number; total_bytes: number };
   /** `days`: after how many without a new one the server says so; 0: never. `copy`: where they
    * are stored in the cloud too, the newest there. */
@@ -136,14 +143,40 @@ export interface Sending {
   refused: number;
 }
 
-/** The tries that failed in a row, and at which step the last one did: connect, login, sender
- * or message; new values may come. */
+/** The tries that failed in a row, and at which step the last one did: connect, login, sender,
+ * message or reports; new values may come. */
 export interface Failure {
   step: string;
   detail: string;
   since_ts: number;
   last_ts: number;
   count: number;
+}
+
+/** How something answers that this server asks. */
+export interface Asked {
+  /** When it last did. */
+  worked_ts?: number;
+  /** Absent while it does. */
+  failure?: Failure;
+}
+
+/** Whether what is written here arrives at other servers. */
+export interface OtherServers {
+  /** When the last of it was written that has. */
+  arrived_ts?: number;
+  /** Those that something waits for because they could not be reached. */
+  waiting: WaitingServer[];
+  /** How many more there are. */
+  more: number;
+}
+
+export interface WaitingServer {
+  server_name: string;
+  /** Since when nothing has arrived there. */
+  since_ts: number;
+  /** When this server tries again by itself. */
+  next_ts: number;
 }
 
 /** The keys that Google or Apple publishes at `host`, with which the server checks who logs in

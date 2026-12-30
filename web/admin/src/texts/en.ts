@@ -768,6 +768,12 @@ export const OVERVIEW_TEXT = {
  */
 export const CONDITION_TEXT = {
   needs: "This server needs you",
+  /** About something that somebody else runs, at `place`. */
+  cutOff: (place: string) =>
+    `Usually the network that the server is in does not get through to them, or the firewall does not let outgoing TCP 443 through. It may also be a fault there, and then you can only wait. To tell which, open ${place} in the browser of your own computer: if that cannot connect either, the fault is there, while a page that says M_UNRECOGNIZED or 404 counts as connected.`,
+  behind:
+    "There is nothing to change on this server. Whoever runs that service has to put it right.",
+  again: "The server tries again within an hour, and once it works, this notice goes away.",
   title: "Disk, backups and certificates",
   hint: "When the disk is filling up, no backup was made for days or none went to the cloud storage, or a certificate was not renewed in time, the top of this page says so. If the installation has your email address and a mail server, you get an email, too.",
   how: "What to do",
@@ -936,12 +942,79 @@ export const PUSH_TEXT = {
   ours: "The push gateway is on this server. Run the self-check first, which says whether it can be reached, and then look at the gateway's log, which has what Apple and Google answer:",
   command: "sudo /opt/usir/bin/selfcheck",
   logCommand: "sudo docker compose -f /opt/usir/compose.yaml logs --tail 50 push",
-  cutOff: (gateway: string) =>
-    `Usually the network that the server is in does not reach the gateway, or the firewall does not let outgoing TCP 443 through. It may also be a fault there, and then you can only wait. To tell which, open ${gateway} in the browser of your own computer: if that cannot connect either, the fault is there, while a page that says 404 counts as connected.`,
-  behind:
-    "There is nothing to change on this server. Whoever runs the push gateway has to put it right.",
-  again: "The server tries again within an hour, and once it gets through, this notice goes away.",
   tell: "You can tell everybody with an announcement, on the “Announcements” page: until it works again, they have to open the app to see new messages. On Android, they can also open “Notifications” under “Me” and choose “The app stays connected”.",
+} as const;
+
+/** Whether what is written here arrives at other servers, and whether the relay and the
+ * community directory answer (connections.tsx). What to do is also in the letter to the operator
+ * (usir_synapse/governance/texts/condition_email.en.txt), with the names of its button and of
+ * the page about blocked servers. The names of the app are those of
+ * app/lib/features/messages/l10n/messages_en.arb. */
+export const CONNECTIONS_TEXT = {
+  title: "Connections",
+  hint: "When nothing arrives at any other server for a day, the relay does not answer for an hour, or the community directory does not for a day (an hour if it is on this server), the top of this page says so, and the server writes to the email address given at the installation. If it arrives at others and only one or two cannot be reached, these have probably stopped themselves. Once they are back, what waits is sent by itself.",
+  servers: (how: string) => `Other servers: ${how}`,
+  noneWaiting: "none is out of reach.",
+  waiting: (count: number) =>
+    count === 1
+      ? "1 cannot be reached, and what is for it waits here."
+      : `${count} cannot be reached, and what is for them waits here.`,
+  arrived: (time: string) => `The last message that arrived was written ${time}.`,
+  nothingArrived: "Nothing has ever arrived.",
+  which: "Which ones",
+  server: (name: string, since: string, next: string) =>
+    `${name}: nothing has arrived since ${since}; the next try is ${next}.`,
+  more: (count: number) => `${count} more.`,
+  retry: "Try again now",
+  trying: (count: number) =>
+    count === 0
+      ? "They are all being tried already. Those that are reached leave this list in a few seconds."
+      : `Trying ${count} again. Those that are reached leave this list in a few seconds.`,
+  relay: (how: string) => `Relay: ${how}`,
+  relayUntried: "not asked since the server started.",
+  relaySteps: {
+    connect: (detail: string) => `It does not answer (${detail}).`,
+    reports: (detail: string) =>
+      `It works as usual, but does not report how much it relays (${detail}), so the daily limit of each account has no effect.`,
+  },
+  directory: (host: string, how: string) => `Community directory ${host}: ${how}`,
+  directoryUntried: "not asked since the server started.",
+  directorySteps: {
+    connect: (detail: string) => `It cannot be reached (${detail}).`,
+    message: (detail: string) => `What answers there is not what the directory says (${detail}).`,
+  },
+  answered: (time: string) => `it last answered ${time}.`,
+  command: "sudo /opt/usir/bin/selfcheck",
+  serversFailing: "Nothing arrives at any other server.",
+  serversFailingWhy:
+    "People there do not see what is written here, and people here cannot join communities there. Between the people of this server, everything works as usual.",
+  serversRun:
+    "Usually the network that the server is in lets nothing out, the firewall does not let outgoing TCP 443 and 8448 through, or names cannot be resolved. If only one or two cannot be reached, they may also have stopped themselves. Run the self-check on the server to tell which it is, for it tries to reach a few places outside:",
+  serversHint:
+    "If it reaches them all, open the domain of one on the list in the browser of your own computer: if that cannot connect either, that server itself has stopped, and what waits for it is sent by itself once it is back. Block one that will not come back on the “Blocked servers” page, and it no longer counts.",
+  serversAgain:
+    "Once that is put right, the server tries all of them again within an hour, and what waits is sent by itself. If you do not want to wait:",
+  relayFailing: "The relay does not answer.",
+  relayWhy:
+    "Private chats go through it when two phones cannot reach each other, or when somebody has turned on “Hide IP”. Now these can only go through the server, and where somebody has turned on “Never through the server”, the messages wait on the phone.",
+  relayUncounted: "The relay does not report how much it relays.",
+  relayUncountedWhy:
+    "Nothing stops somebody who uses it far more than the others, and you pay for the traffic.",
+  relayRun:
+    "Run the self-check on the server, which looks whether the relay can be reached and whether its traffic is counted:",
+  relayRestart:
+    "If either fails, start the relay and its statistics again. Private chats that go through it are cut off, and the phones connect again by themselves:",
+  relayCommand: "sudo docker compose -f /opt/usir/compose.yaml restart turn-stats turn",
+  directoryFailing: "The community directory cannot be reached.",
+  directoryWhy:
+    "Nobody can find public communities by searching in the app now, and what a listed community on this server changes does not get to the directory. Links, QR codes and invitations work as usual.",
+  directoryOurs:
+    "The directory is on this server. Run the self-check first, which says whether it can be reached, and then look at the logs of the directory and its database:",
+  directoryLogCommand:
+    "sudo docker compose -f /opt/usir/compose.yaml logs --tail 50 directory directory-db",
+  directoryOff:
+    "If you do not want a directory any more, run this on the server, and it no longer asks it. Then nobody finds public communities by searching in the app:",
+  directoryOffCommand: 'sudo usir-admin upgrade --directory-url ""',
 } as const;
 
 /** Who is logged in to the backend, and the end of every login (logins.tsx). */

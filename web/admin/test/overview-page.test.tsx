@@ -2,7 +2,8 @@
 // The first page against a stand-in admin API and directory: the counts of the lists' first
 // pages, the registration settings, the links to the other pages, who is logged in and the
 // end of every login, how the codes, the reminders, the disk, the backups and the certificates
-// are, and what a failure leaves.
+// are, and what a failure leaves. What it says about other servers, the relay and the directory
+// is in connections.test.tsx.
 import { render } from "preact";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AdminApi } from "../src/api.ts";
@@ -15,6 +16,7 @@ import {
   CLOSING_TEXT,
   CODES_TEXT,
   CONDITION_TEXT,
+  CONNECTIONS_TEXT,
   formatTime,
   LOGINS_TEXT as L,
   NOTICES,
@@ -35,6 +37,7 @@ const COMMUNITIES = `${API}/blocked_communities`;
 const UNLISTED = `${API}/listed_communities?problems=true`;
 const CLOSING = `${API}/closing_communities`;
 const CONDITION = `${API}/condition`;
+const RETRY = `${API}/waiting_servers/retry`;
 const CONFIG = `${API}/config`;
 const SESSIONS = `${API}/sessions`;
 const ASSERTION = `${API}/directory_assertion`;
@@ -53,6 +56,7 @@ beforeEach(() => {
 afterEach(() => {
   render(null, root);
   root.remove();
+  vi.useRealTimers();
 });
 
 function toggle(value: boolean): Tunable {
@@ -848,7 +852,9 @@ describe("the reminders on the phones", () => {
         `从 ${formatTime(since_ts)} 起一条也没有送出去，有 90 个人在等。` +
         "这台服务器连不上推送网关（TimeoutError）。",
     ]);
-    expect(need?.textContent).toContain(`${T.cutOff(GATEWAY)}${T.again}${T.tell}`);
+    expect(need?.textContent).toContain(
+      `${CONDITION_TEXT.cutOff(GATEWAY)}${CONDITION_TEXT.again}${T.tell}`,
+    );
     expect(commands(need)).toEqual([]);
     expect(texts(section())).toHaveLength(2);
   });
@@ -857,11 +863,15 @@ describe("the reminders on the phones", () => {
     [
       { said: "not_gateway", detail: "HTTP 403" },
       "那里回答的不是推送网关（HTTP 403）。",
-      T.cutOff(GATEWAY),
+      CONDITION_TEXT.cutOff(GATEWAY),
     ],
-    [{ said: "broken", detail: "HTTP 502" }, "推送网关自己出了故障（HTTP 502）。", T.behind],
-    [{ said: "unknown_app" }, "推送网关不认得这个 App。", T.behind],
-    [{ said: "taken" }, "推送网关连得上，是它没有把提醒交出去。", T.behind],
+    [
+      { said: "broken", detail: "HTTP 502" },
+      "推送网关自己出了故障（HTTP 502）。",
+      CONDITION_TEXT.behind,
+    ],
+    [{ said: "unknown_app" }, "推送网关不认得这个 App。", CONDITION_TEXT.behind],
+    [{ said: "taken" }, "推送网关连得上，是它没有把提醒交出去。", CONDITION_TEXT.behind],
   ] as const)("says what the gateway answers: %o", async (answer, says, advice) => {
     await shown({
       gateway: GATEWAY,
@@ -871,7 +881,7 @@ describe("the reminders on the phones", () => {
     await vi.waitFor(() => expect(needs()).toHaveLength(1));
     const [need] = needs();
     expect(texts(need)[0]?.endsWith(`有 1 个人在等。${says}`)).toBe(true);
-    expect(need?.textContent).toContain(`${advice}${T.again}${T.tell}`);
+    expect(need?.textContent).toContain(`${advice}${CONDITION_TEXT.again}${T.tell}`);
   });
 
   it("has the commands where the gateway is on the server itself", async () => {
@@ -892,6 +902,42 @@ describe("the reminders on the phones", () => {
     await shown();
     await vi.waitFor(() => expect(root.querySelector("section.codes")).not.toBeNull());
     expect(section()).toBeNull();
+  });
+});
+
+describe("the servers that something waits for", () => {
+  const T = CONNECTIONS_TEXT;
+  const day = Date.UTC(2026, 11, 30, 2);
+  const section = () => root.querySelector("section.connections");
+
+  it("are looked at again after a new try, and nothing else is", async () => {
+    const server = new FakeServer();
+    answerAll(server, { email: true });
+    const waiting = [{ server_name: "chat.example.org", since_ts: day, next_ts: day + 1 }];
+    const servers = { arrived_ts: day, waiting, more: 0 };
+    server.answer("GET", CONDITION, 200, { v: 1, needs: [], servers });
+    server.answer("POST", RETRY, 200, { v: 1, tried: 1 });
+    show(server);
+    await page.shows(O.methodsOn("邮箱"));
+    await vi.waitFor(() => expect(section()?.textContent).toContain(T.waiting(1)));
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+
+    // What was read before stays while there is no other answer.
+    server.failNetwork("GET", CONDITION);
+    page.click(page.button(T.retry));
+    await page.shows(T.trying(1));
+    vi.advanceTimersByTime(5000);
+    await vi.waitFor(() => expect(server.callsTo("GET", CONDITION)).toHaveLength(2));
+    expect(section()?.textContent).toContain(T.waiting(1));
+
+    server.answer("GET", CONDITION, 200, { v: 1, needs: [], servers: { ...servers, waiting: [] } });
+    page.click(page.button(T.retry));
+    await vi.waitFor(() => expect(server.callsTo("POST", RETRY)).toHaveLength(2));
+    await vi.waitFor(() => expect(page.button(T.retry).disabled).toBe(false));
+    vi.advanceTimersByTime(5000);
+    await vi.waitFor(() => expect(section()?.textContent).toContain(T.noneWaiting));
+    expect(page.buttons()).not.toContain(T.retry);
+    expect(server.callsTo("GET", CONFIG)).toHaveLength(1);
   });
 });
 

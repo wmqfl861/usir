@@ -11,7 +11,7 @@ the module knows whose it is (``usir_relay_labels``), so that coturn's statistic
 counted per account without coturn ever learning account IDs. A label is kept for
 ``KEEP_DAYS`` days after its day and after the last traffic coturn reported under it.
 With ``relay.traffic`` the module counts each account's traffic per day and enforces
-the daily cap (``traffic.py``).
+the daily cap (``traffic.py``), and can tell whether the relay answers (``watch.py``).
 
 Configuration (``relay:`` of the module config)::
 
@@ -53,6 +53,7 @@ from usir_synapse.relay.traffic import (
     TrafficConfig,
     parse_traffic,
 )
+from usir_synapse.relay.watch import udp_port, watch
 
 if TYPE_CHECKING:
     from usir_synapse.common.context import ModuleContext
@@ -168,6 +169,12 @@ class RelayService:
         ctx.hooks.account_deactivated.register(OWNER, self.account_deactivated)
         if self.traffic is not None:
             self.traffic.setup()
+            # Its command line says on which machine the relay is.
+            host, port = self.traffic.config.cli.host, udp_port(self.config.uris)
+            if port is not None:
+                ctx.deliveries.relay = watch(
+                    host, port, self.traffic.listener, ctx.api.defer_to_thread, ctx.clock_ms
+                )
 
     def max_file_bytes(self) -> int:
         return int(self.ctx.tunables.get(MAX_FILE)) * 1024 * 1024
