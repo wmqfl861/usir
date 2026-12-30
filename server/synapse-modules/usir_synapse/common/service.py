@@ -386,6 +386,18 @@ class SynapseAdminClient:
             retry_interval_ms=result.get("retry_interval") or None,
         )
 
+    async def retry_destination(self, server_name: str) -> bool:
+        """Has Synapse try at once to reach another server that it waits longer for after each
+        time that it did not. False where it does not wait for it, or not any more."""
+        path = f"/v1/federation/destinations/{_seg(server_name)}/reset_connection"
+        try:
+            await self._call("POST", path, {})
+        except AdminApiError as e:
+            if e.code in (400, 404):
+                return False
+            raise
+        return True
+
 
 async def set_up_service_account(
     admin: SynapseAdminClient,

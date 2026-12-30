@@ -263,7 +263,8 @@ OPERATIONS: dict[str, tuple[Callable[[Server], Request], list[str]]] = {
 
 
 def test_no_operation_is_left_out() -> None:
-    """``viewMedia`` has a test of its own below."""
+    """``viewMedia`` has a test of its own below; ``retryWaitingServers`` sends what waits, a
+    little sooner than this server would by itself."""
     paths = yaml.safe_load(CONTRACT.read_text("utf-8"))["paths"]
     changing = {
         operation["operationId"]
@@ -271,7 +272,7 @@ def test_no_operation_is_left_out() -> None:
         for method, operation in path.items()
         if method in ("post", "put", "delete", "patch")
     }
-    assert changing == OPERATIONS.keys() | {"viewMedia"}
+    assert changing == OPERATIONS.keys() | {"viewMedia", "retryWaitingServers"}
 
 
 @pytest.mark.parametrize("operation", OPERATIONS)

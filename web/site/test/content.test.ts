@@ -528,12 +528,12 @@ describe("the self-hosting guide", () => {
       const guide = decode((pages[LANGUAGES.indexOf(language)] as Document).body.text);
       const { ACCOUNT_TEXT, COMMON_TEXT, EVIDENCE_LABELS, LOGINS_TEXT, PAGE_TITLES } = texts;
       const { DELETION_TEXT, REASON_LABELS, REPORT_TEXT, SUBJECT_TEXT } = texts;
-      const { OIDC_TEXT, PUSH_TEXT } = texts;
+      const { CONNECTIONS_TEXT, OIDC_TEXT, PUSH_TEXT } = texts;
       const { retention, storage, settings, ...named } = PAGE_TITLES;
       for (const page of Object.values(named)) {
         expect(guide).toContain(onPage(page));
       }
-      for (const { title } of [OIDC_TEXT, PUSH_TEXT]) {
+      for (const { title } of [CONNECTIONS_TEXT, OIDC_TEXT, PUSH_TEXT]) {
         expect(guide).toContain(title);
       }
       const elsewhere = COMMON_TEXT.said("other.example", EVIDENCE_LABELS.verified);
@@ -547,6 +547,7 @@ describe("the self-hosting guide", () => {
         ...[SUBJECT_TEXT.reports, SUBJECT_TEXT.actions, REPORT_TEXT.goTo].map(withoutColon),
         SUBJECT_TEXT.look,
         DELETION_TEXT.open,
+        CONNECTIONS_TEXT.retry,
       ]) {
         expect(guide).toContain(`“${words}”`);
       }

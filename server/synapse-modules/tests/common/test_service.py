@@ -508,6 +508,20 @@ def test_destinations(api: FakeModuleApi) -> None:
     assert resolve(admin_client.destination("new.example")) is None
 
 
+def test_a_destination_is_tried_again_at_once(api: FakeModuleApi) -> None:
+    admin_client, admin = client(api)
+    path = "/v1/federation/destinations/{}/reset_connection"
+    admin.respond("POST", path.format("down.example"), 200, {})
+    admin.respond("POST", path.format("up.example"), 400, {"errcode": "M_UNKNOWN"})
+    admin.respond("POST", path.format("new.example"), 404, {"errcode": "M_NOT_FOUND"})
+    admin.respond("POST", path.format("odd.example"), 500, {"errcode": "M_UNKNOWN"})
+    assert resolve(admin_client.retry_destination("down.example")) is True
+    assert resolve(admin_client.retry_destination("up.example")) is False
+    assert resolve(admin_client.retry_destination("new.example")) is False
+    with pytest.raises(AdminApiError):
+        resolve(admin_client.retry_destination("odd.example"))
+
+
 def test_a_rejected_token_is_renewed_once(api: FakeModuleApi) -> None:
     admin_client, admin = client(api)
     service = admin_client._service
