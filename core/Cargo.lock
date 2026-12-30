@@ -4983,10 +4983,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "usir-cli"
-version = "0.0.0"
-
-[[package]]
 name = "usir-community"
 version = "0.0.0"
 dependencies = [

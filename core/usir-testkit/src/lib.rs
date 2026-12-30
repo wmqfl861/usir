@@ -18,8 +18,8 @@
 //! | [`identity`] | the fake `IdentityProvider`, added by WP4 | WP4 |
 //! | `devlogin` | the development login of the local development server, with the `devlogin` feature | WP3 |
 //!
-//! Only tests, the command-line client and validation spikes use this crate;
-//! it never ships in the app.
+//! Only tests and validation spikes use this crate; it never ships in the
+//! app.
 //!
 //! A conformance suite is a set of async functions plus a macro that turns
 //! each of them into a `#[test]`; the real implementation runs the same macro
