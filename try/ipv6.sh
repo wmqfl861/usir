@@ -84,16 +84,20 @@ walk() { # <title> <phone> <argument...>
   sudo --preserve-env=no_proxy,NO_PROXY,SSL_CERT_FILE env "PATH=$PATH" python3 tests/e2e/wp8/three_phones \
     --phone "$phone" --library "$USIR_FFI_LIBRARY" "$@" || echo "== it went wrong: $title"
   "${compose[@]}" logs --no-color --no-log-prefix --since "$began" hs1-turn hs2-turn > "$state/turn.log" 2>&1
-  echo "allocations: $(grep -c "ALLOCATE processed, success" "$state/turn.log"), of them from the translator: $(grep "new, realm\|remote" "$state/turn.log" | grep -c "10\.232\.0\.")"
-  grep -o "usage: .*" "$state/turn.log" | python3 -c '
+  python3 - "$state/turn.log" <<'END'
 import re, sys
+text = open(sys.argv[1], errors="replace").read()
+print("allocations:", text.count("ALLOCATE processed, success"), "- refused:", len(re.findall(r"ALLOCATE processed, error", text)))
+remote = re.findall(r"remote (\S+?):\d+", text)
+print("from the translator:", sum(r.startswith("10.232.0.") for r in remote), "of", len(remote), "sessions")
 total = {}
-for line in sys.stdin:
-    for key, value in re.findall(r"(rp|rb|sp|sb)=(\d+)", line):
+for line in re.findall(r"usage: .*", text):
+    for key, value in re.findall(r"\b(rp|rb|sp|sb)=(\d+)", line):
         total[key] = total.get(key, 0) + int(value)
-print("through the relays:", total)'
+print("through the relays:", total)
+print("\n".join(l[:220] for l in text.splitlines() if "usage" in l or "closed" in l)[:900])
+END
 }
 walk "all with IPv4" "$state/phone" --seed 5 --worlds 3 --walks 1 --steps 60 --minutes 6
 walk "ben has only IPv6" "$state/phone-ben" --seed 5 --worlds 3 --walks 2 --steps 100 --minutes 8
 walk "all have only IPv6" "$state/phone-all" --seed 6 --worlds 3 --walks 2 --steps 100 --minutes 8
-grep "remote\|10\.232" "$state/turn.log" | head -5
