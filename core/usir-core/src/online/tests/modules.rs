@@ -102,7 +102,7 @@ impl App {
 }
 
 /// What the messages of a conversation in the archive say.
-async fn said(archive: &dyn Archive, conversation: &ConversationId) -> Vec<String> {
+pub(super) async fn said(archive: &dyn Archive, conversation: &ConversationId) -> Vec<String> {
     let latest = Window::Latest { limit: 100 };
     let messages = archive.messages(conversation, latest).await.unwrap();
     let messages = messages.iter().filter(|message| !message.is_note());

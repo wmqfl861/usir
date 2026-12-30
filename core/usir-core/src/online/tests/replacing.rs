@@ -42,7 +42,7 @@ impl App {
     }
 
     /// The user makes a new key, and shows that they have the words.
-    async fn prepares(&self) -> StoredKey {
+    pub(super) async fn prepares(&self) -> StoredKey {
         let key = self.online.prepare_key_replacement(MnemonicLanguage::English).await;
         let key = key.unwrap();
         let (backup, of) = (self.online.new_key_backup(), key.public_key());
@@ -71,7 +71,7 @@ impl App {
     }
 
     /// The user puts it in place, and waits for that.
-    async fn replaces(&self) -> Result<()> {
+    pub(super) async fn replaces(&self) -> Result<()> {
         self.online.replace_key().await?.run(&|_| {}).await
     }
 
