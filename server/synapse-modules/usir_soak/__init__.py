@@ -56,11 +56,11 @@ def look() -> dict[str, Any]:
 
     for thing in gc.get_objects():
         kind = type(thing)
-        kinds[f"{kind.__module__}.{kind.__qualname__}"] += 1
-        top = (kind.__module__ or "").split(".")[0]
-        if top in ("usir_synapse", "synapse"):
+        home = kind.__module__ if isinstance(kind.__module__, str) else "?"
+        kinds[f"{home}.{kind.__qualname__}"] += 1
+        if home.split(".")[0] in ("usir_synapse", "synapse"):
             for name, value in _attributes(thing).items():
-                note(f"{kind.__module__}.{kind.__qualname__}.{name}", value)
+                note(f"{home}.{kind.__qualname__}.{name}", value)
     for name, module in list(sys.modules.items()):
         if name.split(".")[0] == "usir_synapse":
             for attr, value in list(vars(module).items()):
