@@ -41,12 +41,24 @@ impl App {
         app
     }
 
-    /// The user makes a new key, and shows that they have the words.
-    pub(super) async fn prepares(&self) -> StoredKey {
-        let key = self.online.prepare_key_replacement(MnemonicLanguage::English).await;
-        let key = key.unwrap();
+    /// The user makes a new key and shows that they have the words.
+    async fn prepares(&self) -> StoredKey {
+        self.writes_down(&mut None).await
+    }
+
+    /// The same, unless a new key waits already. The user has `written` the
+    /// words down before they show that.
+    pub(super) async fn writes_down(&self, written: &mut Option<String>) -> StoredKey {
+        let key = match self.online.new_key().await.unwrap() {
+            Some(key) => key,
+            None => {
+                let made = self.online.prepare_key_replacement(MnemonicLanguage::English).await;
+                made.unwrap()
+            }
+        };
         let (backup, of) = (self.online.new_key_backup(), key.public_key());
         let words = backup.words(&of).await.unwrap();
+        *written = Some(words.join(" "));
         let places = backup.quiz(&of).await.unwrap();
         let typed: Vec<_> = places.iter().map(|place| words[place - 1].clone()).collect();
         assert!(backup.answer_quiz(&of, &typed).await.unwrap());

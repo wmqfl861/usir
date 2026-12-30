@@ -831,8 +831,9 @@ impl CryptoGateway for Keys {
         Ok(keys)
     }
 
+    /// When the connection breaks although this was heard, the device has taken
+    /// the keys, and could not tell the server that it has.
     async fn import_private_keys(&self, keys: &PrivateKeys) -> Result<RecoveryOutcome> {
-        self.network.arrives("import_private_keys").await;
         self.imports.fetch_add(1, Ordering::Relaxed);
         let mut keys = keys.clone();
         if let Some(cross_signing) = &mut keys.cross_signing {
@@ -844,7 +845,9 @@ impl CryptoGateway for Keys {
                 .cloned();
             cross_signing.master = own.unwrap_or_else(|| cross_signing.master.clone());
         }
-        self.device.import_private_keys(&keys).await
+        self.network
+            .request("import_private_keys", self.device.import_private_keys(&keys))
+            .await
     }
 
     async fn export_room_keys(&self) -> Result<BoxStream<'static, Json>> {
