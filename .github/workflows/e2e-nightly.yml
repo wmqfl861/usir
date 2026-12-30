@@ -12,8 +12,9 @@
 # job runs the whole app on an Android emulator against another one, and the
 # older-android jobs try the app on the oldest Android that it is for and on one
 # of those since then, each night another one. The random job tries new sequences
-# of the core library's random tests. The upgrade jobs bring servers of older
-# versions up to this one.
+# of the core library's random tests, and the people job lets new groups of
+# people do things at random in the communities of a server. The upgrade jobs
+# bring servers of older versions up to this one.
 
 name: e2e-nightly
 
@@ -827,6 +828,27 @@ jobs:
           grep -h "test result" "$RUNNER_TEMP"/walks.*
           exit "$failed"
 
+  # WP2: people do things at random in the communities of a real server, which is stopped or
+  # killed now and then, and everything has to be as they decided. Other people each night; for
+  # every pull request test_synapse_people.py has the same ones, with 60 steps. Without the
+  # development environment. About twenty minutes.
+  people:
+    name: people at random in the communities
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+      - run: tools/ci/runner-info.sh
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: server/synapse-modules/requirements-dev.txt
+      - run: pip install -r server/synapse-modules/requirements-dev.txt
+      - name: 36 groups of people, 300 steps each (WP2)
+        working-directory: server/synapse-modules
+        run: python tests/community/wp2_people.py --steps 300 --runs 36
+
   # WP1: servers of older versions, set up like the official one, with everything on them that
   # users and the operator put there, upgraded by the operator's command: the newest version,
   # from which nearly everybody comes, and one of those before it. Then the same from a backup,
@@ -871,6 +893,7 @@ jobs:
       - app
       - older-android
       - random
+      - people
       - upgrade
     # A job that ran into its time limit ends as cancelled, not failed.
     if: >-
@@ -878,7 +901,8 @@ jobs:
       || needs.resources.result != 'success' || needs.installed.result != 'success'
       || needs.two-servers.result != 'success' || needs.three-phones.result != 'success'
       || needs.app.result != 'success' || needs.older-android.result != 'success'
-      || needs.random.result != 'success' || needs.upgrade.result != 'success') }}
+      || needs.random.result != 'success' || needs.people.result != 'success'
+      || needs.upgrade.result != 'success') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
