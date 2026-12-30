@@ -12,8 +12,9 @@ use jpeg_decoder::PixelFormat;
 use jpeg_encoder::{ChromaSubsamplingMethod, SamplingFactor};
 use png::{BitDepth, Transformations};
 
-use crate::bare::{self, Bare, MAX_MEMORY, unreadable};
+use crate::bare::{Bare, MAX_MEMORY, unreadable};
 use crate::picture::{Kind, Most, Picture, Size};
+use crate::profile;
 
 /// How long the description of the colours is at most to go along. Those of
 /// cameras and screens have some hundred bytes.
@@ -60,7 +61,7 @@ impl Pixels {
         }?;
         (pixels.samples, pixels.channels) = scaler.finish()?;
         let space = if pixels.channels < 3 { b"GRAY" } else { b"RGB " };
-        let profile = pixels.profile.and_then(|profile| bare::checked(profile, space));
+        let profile = pixels.profile.and_then(|profile| profile::bare(&profile, space));
         pixels.profile = profile.filter(|profile| profile.len() <= MAX_PROFILE_BYTES);
         let size = (pixels.width, pixels.height);
         (pixels.samples, (pixels.width, pixels.height)) = orientation.turn(pixels.samples, size, pixels.channels);
