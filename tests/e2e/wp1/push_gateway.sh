@@ -65,7 +65,8 @@ apps=$app.unifiedpush、$app.android、$app.ios、$app.ios.sandbox
 grep -qx "通过  推送网关只收这几个 App 的推送：$apps" "$work/on.log" ||
   fail "自检里没有看到推送网关认得四个平台的 App"
 key=$(sed -n 's/^    VAPID 公钥 *//p' "$work/on.log")
-[[ $key =~ ^[A-Za-z0-9_-]{87}$ ]] || fail "安装脚本没有打印 VAPID 公钥"
+# LC_ALL=C: in Turkish, which the CI job installs in, [a-z] has no "i".
+LC_ALL=C grep -Eqx '[A-Za-z0-9_-]{87}' <<<"$key" || fail "安装脚本没有打印 VAPID 公钥"
 pass "在装好的服务器上打开了推送网关，它认得四个平台的 App，自检全部通过"
 
 # trusted SERVICE: the root certificates that a program there trusts, one a line.
