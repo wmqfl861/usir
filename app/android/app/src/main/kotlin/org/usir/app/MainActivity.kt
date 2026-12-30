@@ -3,7 +3,10 @@
 package org.usir.app
 
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
+import android.window.OnBackInvokedDispatcher
+import android.window.SystemOnBackInvokedCallbacks
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import org.usir.app.camera.CameraChannel
@@ -41,6 +44,7 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        leaveInOnePiece()
         super.onCreate(savedInstanceState)
         // Android makes the activity anew at times, with the intent from before.
         if (savedInstanceState == null) open(intent)
@@ -69,6 +73,26 @@ class MainActivity : FlutterActivity() {
     override fun onStop() {
         system.onStop()
         super.onStop()
+    }
+
+    /**
+     * Leaves the app from its first page as the home button does, which is what Android has done
+     * with other apps since version 12. Flutter would end this page, and everything would start
+     * anew the next time.
+     */
+    override fun popSystemNavigator(): Boolean = moveTaskToBack(false)
+
+    /**
+     * The same from Android 16 on, which does it without asking Flutter: the app says beforehand
+     * what there is to go back to. By itself it ends a page that a link or a notification has
+     * opened. What Flutter registers later, for a page with one before it, goes first.
+     */
+    private fun leaveInOnePiece() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.BAKLAVA || !isTaskRoot) return
+        onBackInvokedDispatcher.registerOnBackInvokedCallback(
+            OnBackInvokedDispatcher.PRIORITY_DEFAULT,
+            SystemOnBackInvokedCallbacks.moveTaskToBackCallback(this),
+        )
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {

@@ -24,7 +24,9 @@ import 'package:usir_app/core_api/generated/api/app.dart';
 import 'package:usir_app/core_api/generated/api/error.dart';
 import 'package:usir_app/core_api/generated/api/selfcheck.dart';
 import 'package:usir_app/core_api/library.dart';
+import 'package:usir_app/core_api/mock/mock_server.dart';
 import 'package:usir_app/core_api/mock/mock_usir_app.dart';
+import 'package:usir_app/features/messages/blocked_page.dart';
 import 'package:usir_app/generated/usir_constants.g.dart';
 import 'package:usir_app/platform/data_directory.dart';
 import 'package:usir_app/platform/network.dart';
@@ -34,6 +36,8 @@ import 'package:usir_app/shell/code_camera.dart';
 import 'package:usir_app/shell/system_services.dart';
 import 'package:usir_app/shell/voice.dart';
 
+import '../test/scenarios/email_sign_up.dart';
+import '../test/support/core_harness.dart';
 import 'system.dart';
 
 void main() {
@@ -392,6 +396,44 @@ void main() {
     await networks.cancel();
   });
 
+  // Newer Androids want to know beforehand whether the app goes back by itself;
+  // older ones tell it that the user wants to. Here with the whole app, whose
+  // tabs and lock have a say in it as well.
+  phoneTest('going back', (tester) async {
+    Finder key(String name) => find.byKey(Key(name));
+    Future<void> open(String row) async {
+      await scrollTo(tester, key(row));
+      await tapWhenFound(tester, key(row));
+    }
+
+    // After each test Flutter forgets that the app is in front, and tells
+    // Android nothing about going back until it hears so again.
+    await user('leave-app');
+    await emailSignUp(
+      tester,
+      MockUsirApp(),
+      address: 'me@example.org',
+      code: () async => MockCodeCheck.code,
+    );
+    await tapWhenFound(tester, key('tab.me'));
+    for (var i = 0; i < 2; i++) {
+      await open('me.privacy');
+      await open('privacy.blocked');
+      await pumpUntilFound(tester, find.byType(BlockedPage));
+      await user('press-back');
+      await pumpUntilGone(tester, find.byType(BlockedPage));
+      expect(key('privacy.blocked'), findsOneWidget);
+      await user('press-back');
+      await pumpUntilGone(tester, key('privacy.blocked'));
+      expect(key('me.privacy'), findsOneWidget);
+      // There is nothing to go back to in the app. The user finds it again as
+      // it was.
+      await user('leave-by-back');
+      expect(key('me.privacy'), findsOneWidget);
+    }
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('secrets, and a locked phone', (tester) async {
     await loadCoreLibrary();
     final dir = await coreDataDirectory();
@@ -427,6 +469,11 @@ void main() {
     await user('damage-secret');
     expect(await problem(), 'USIR_SECRET_STORE_LOST');
     expect(await problem(), isNull);
+  });
+
+  // The last one: it looks at all that was done until here.
+  phoneTest('what is left open', (tester) async {
+    await user('look-for-leaks');
   });
 }
 
