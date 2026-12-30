@@ -231,7 +231,7 @@ impl Work<'_> {
             let nothing_had_come = earlier == TimelineGap::whole_timeline();
             let is_all_here = match cut {
                 Some(_) => nothing_had_come,
-                None => stretch.gap.is_none() && events.iter().any(|event| is_creation(event)),
+                None => events.iter().any(|event| is_creation(event)),
             };
             let both = gap
                 .as_ref()

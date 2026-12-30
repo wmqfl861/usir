@@ -384,7 +384,7 @@ impl Work<'_> {
 
         // Where the archive has something before the gap, it has the others as
         // well, but for those that came late to the server. What is before
-        // another gap is for that one. Those behind the gap come twice.
+        // another gap is for that one.
         //
         // Nothing of that follows from what reached the server between two
         // syncs. The archive has some of it when a page was quicker, or when a
@@ -446,10 +446,6 @@ impl Work<'_> {
             // What reached the server between two syncs can have its place
             // further back.
             left = left.filter(|gap| !self.inner.matrix.goes_to_the_beginning(gap));
-        }
-        for events in [&mut here, &mut news] {
-            let is_new = |message: &MessageRecord| is_ahead(message) || !is_proven(message);
-            events.retain(|(_, known)| known.as_ref().is_none_or(is_new));
         }
         let entries: Vec<_> = here.iter().map(entry).collect();
         let places_here = self.lay_out(&entries, Where::Last(None)).await?;
