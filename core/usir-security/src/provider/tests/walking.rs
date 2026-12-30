@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! What becomes of the account of a user over the years: they set what brings
-//! its keys back, start over, move to other phones in every way there is, and
-//! write messages, in any order; and at any moment the connection breaks, the
-//! phone cannot write something down, or the app is closed.
+//! its keys back, start over, move to other phones in every way there is, use
+//! another app that starts a key backup, and write messages, in any order; and
+//! at any moment the connection breaks, the phone cannot write something down,
+//! or the app is closed.
 //!
 //! The other tests break one step at each of its places. Here the steps come
 //! one after the other, broken or not, as nobody would think of them. Whatever
@@ -214,6 +215,9 @@ struct Walk<'a> {
     identities: Vec<MasterKey>,
     /// What the phone can read.
     messages: Vec<Message>,
+    /// How many of them had reached the key backup before another app started
+    /// one whose key it keeps to itself, if that is the present one.
+    backed_up: Option<usize>,
     backups: Vec<Backup>,
 }
 
@@ -230,6 +234,7 @@ impl<'a> Walk<'a> {
             knows_all: true,
             identities: Vec::new(),
             messages: Vec::new(),
+            backed_up: None,
             backups: Vec::new(),
         };
         walk.look();
@@ -406,6 +411,7 @@ impl<'a> Walk<'a> {
             Some(true) => {
                 secret.used.insert(now);
                 self.is_set = Some(n);
+                self.backed_up = None;
                 self.story.counts("done");
             }
             Some(false) => {
@@ -463,7 +469,8 @@ impl<'a> Walk<'a> {
     }
 
     /// The account is on `new` from now on, and the old phone is logged out.
-    /// `is_whole` says that `new` has to have everything that the old one had.
+    /// `is_whole` says that `new` has to have everything that the old one had
+    /// put on the server.
     async fn moves_to(&mut self, new: Real<'a>, typed_there: &[usize], is_whole: bool) {
         let old = std::mem::replace(&mut self.phone, new);
         old.client.log_out().await.unwrap();
@@ -475,15 +482,18 @@ impl<'a> Walk<'a> {
             secret.was_typed = typed_there.contains(&n);
         }
         self.knows_all &= is_whole;
-        let mut readable = Vec::new();
-        for message in std::mem::take(&mut self.messages) {
-            let is_read = reads_message(&self.phone, &message).await;
-            assert!(is_read || !is_whole, "{}: {message:?} is lost", self.story.what);
-            if is_read {
-                readable.push(message);
+        let messages = std::mem::take(&mut self.messages);
+        let mut backed_up = self.backed_up.unwrap_or(messages.len());
+        for (n, message) in messages.into_iter().enumerate() {
+            let was_there = self.backed_up.is_none_or(|there| n < there);
+            if reads_message(&self.phone, &message).await {
+                self.messages.push(message);
+            } else {
+                assert!(!(is_whole && was_there), "{}: {message:?} is lost", self.story.what);
+                backed_up -= usize::from(was_there);
             }
         }
-        self.messages = readable;
+        self.backed_up = self.backed_up.map(|_| backed_up);
     }
 
     /// The user takes another phone and types what they have.
@@ -562,8 +572,19 @@ impl<'a> Walk<'a> {
         assert!(phones.keys_are_there().await, "{}", self.story.what);
         let set_up = new.identity.set_up().await;
         assert_eq!(set_up.expect(&self.story.what), SetUp::Ready, "{}", self.story.what);
-        let is_whole = self.is_set.is_some();
+        // What the old one hands over opens the present key backup and no other.
+        let is_whole = self.is_set.is_some() && self.backed_up.is_none();
         self.moves_to(new, &[], is_whole).await;
+    }
+
+    /// Another app of the user starts a key backup, and nobody else has its key.
+    /// The phone says that something is missing: what it writes from now on is
+    /// in none.
+    fn uses_another_app(&mut self) {
+        self.story.note("another app starts a key backup");
+        self.setup.server.add_key_backup(&self.phone.user_id()).unwrap();
+        self.backed_up.get_or_insert(self.messages.len());
+        self.story.counts("a key backup of another app");
     }
 
     async fn makes_a_backup(&mut self) {
@@ -635,7 +656,7 @@ impl<'a> Walk<'a> {
                 return self.goes_on().await;
             }
         }
-        match self.story.below(12) {
+        match self.story.below(13) {
             0 | 1 => {
                 self.story.note("writes a message");
                 let message = write_message(&self.phone).await;
@@ -653,6 +674,7 @@ impl<'a> Walk<'a> {
             8 => self.types_on_another_phone().await,
             9 => self.shows_the_old_phone().await,
             10 => self.takes_a_backup_along().await,
+            11 => self.uses_another_app(),
             _ if self.backups.is_empty() => self.makes_a_backup().await,
             _ => self.imports_an_old_backup().await,
         }
@@ -679,7 +701,7 @@ impl<'a> Walk<'a> {
         assert_eq!(held.as_ref(), Some(&self.identities[now]), "{what}");
         let has = known(phone).await.expect(&what).has;
         if has == Recovery::Missing {
-            assert_eq!(self.is_set, None, "{what}: it works");
+            assert!(self.is_set.is_none() || self.backed_up.is_some(), "{what}: it works");
             self.story.counts("missing");
             return;
         }
@@ -779,6 +801,7 @@ fn whatever_happens_the_account_comes_back() {
         "refused",
         "moved",
         "moved with nothing that recovers the account for sure",
+        "a key backup of another app",
         "nothing helps",
         "imported",
         "of an earlier identity",

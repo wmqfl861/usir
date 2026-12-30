@@ -3094,11 +3094,11 @@ impl FakeMatrix {
         Ok(())
     }
 
-    /// Test control: the connection breaks when the devices of `user` have
-    /// changed the account data or the key backups `writes` more times: the
-    /// next change does not reach the server, and the call that wanted it fails
-    /// with `Network`, half-way when it needs several. `None` takes that back.
-    /// Answers whether one was still to come.
+    /// Test control: the connection breaks once the devices of `user` have
+    /// written account data, or made or deleted a key backup, `writes` more
+    /// times. The next time does not reach the server: that call fails with
+    /// `Network`, half-way when it had written before. `None` takes that back.
+    /// Answers whether it was still to break.
     pub fn break_after_writes(&self, user: &UserId, writes: Option<usize>) -> Result<bool> {
         let mut server = self.lock();
         let account = server.accounts.get_mut(user).ok_or_else(unknown_token)?;

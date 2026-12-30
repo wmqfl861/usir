@@ -221,17 +221,11 @@ impl<'a> Walk<'a> {
             assert!(is_there, "{what}: {message:?} is in no key backup that counts");
         }
         for concern in concerns(&self.phone).await {
-            let may_be = [
-                Concern::KeyReplaced,
-                Concern::IdentityRebuilt,
-                Concern::EarlierMessagesLost,
-            ];
-            assert!(may_be.contains(&concern), "{what}: {concern:?}");
             self.story.note(format!("  the user reads {concern:?}"));
             self.story.counts(match concern {
                 Concern::KeyReplaced => "reads that the key is replaced",
                 Concern::IdentityRebuilt => "reads that the identity is another one",
-                _ => "reads that messages are lost",
+                _ => panic!("{what}: it says {concern:?}"),
             });
             identity.was_read(concern).await.unwrap();
         }
@@ -806,4 +800,20 @@ fn whatever_happens_the_words_bring_the_account_back() {
         }
     }
     println!("{seeds:?}, {steps} steps each: {did:#?}");
+    // Every kind of thing happened, or the walks look at nothing.
+    for what in [
+        "replaced",
+        "broke off after the server had the key",
+        "reads that the key is replaced",
+        "started over",
+        "broke off starting over",
+        "may not start over",
+        "typed the words on a new phone",
+        "logged in again",
+        "took a backup along",
+        "imported a backup",
+        "Bob confirms",
+    ] {
+        assert!(did.contains_key(what), "{what} never happened");
+    }
 }

@@ -34,9 +34,12 @@
 //!
 //! The room keys of the key backup come back through the SDK's download of
 //! one room's keys, which imports them as backed up in the version they
-//! came from ([`Recovery::restore_room_keys`]).
+//! came from ([`Recovery::restore_room_keys`]). It has only the key that this
+//! device goes on with, so with any other they are read here
+//! ([`Recovery::restore_room_keys_with`]).
 
 use std::collections::BTreeSet;
+use std::slice;
 use std::time::Duration;
 
 use futures::lock::Mutex as AsyncMutex;
@@ -68,9 +71,9 @@ use matrix_sdk_base::{BaseClient, EncryptionState};
 use serde_json::{Map, Value, json};
 use usir_types::clock::timeout;
 use usir_types::crypto::{
-    CrossSigningKeys, KeyBackupKey, KeyDerivation, OwnCrossSigning, PrivateKeys, RECOVERY_NOTE_EVENT_TYPE, RecoveryKey,
-    RecoveryKeyCheck, RecoveryNote, RecoveryOutcome, RecoverySecret, RecoveryState, SECRET_NAMES_EVENT_TYPE, Tried,
-    is_secret_name,
+    CrossSigningKeys, EARLIER_KEY_BACKUPS, KeyBackupKey, KeyDerivation, OwnCrossSigning, PrivateKeys,
+    RECOVERY_NOTE_EVENT_TYPE, RecoveryKey, RecoveryKeyCheck, RecoveryNote, RecoveryOutcome, RecoverySecret,
+    RecoveryState, SECRET_NAMES_EVENT_TYPE, Tried, is_secret_name,
 };
 use usir_types::error::codes as client_codes;
 use usir_types::key_rotation::KEY_ROTATION_SECRET;
@@ -82,6 +85,7 @@ use crate::error::{http_error, sdk};
 use crate::held::{self, HeldIdentities};
 use crate::key_rules::{master_key_of, vouches_for};
 use crate::pause::{self, RotationPause};
+use crate::rotation::SessionIds;
 use crate::stores::HandedOut;
 
 /// The only encryption algorithm of secret storage keys.
@@ -201,6 +205,16 @@ fn restorable_key_missing() -> UsirError {
     )
 }
 
+/// As [`backup_key_missing`], for a restore with the key that secret storage
+/// has.
+fn stored_key_missing() -> UsirError {
+    UsirError::new(
+        ErrorKind::Conflict,
+        codes::BACKUP_KEY_MISSING,
+        "the secret opens no key of a recent key backup version the server still has",
+    )
+}
+
 /// As [`backup_key_missing`], for a restore with the key of an earlier
 /// version while the current one holds room keys, which it would not read.
 fn current_backup_unread() -> UsirError {
@@ -231,8 +245,19 @@ fn upload_stopped() -> UsirError {
 /// that arrive during one need the next.
 const UPLOAD_ROUNDS: usize = 3;
 
-/// How long a pause waits for the upload that is under way when it begins.
+/// How long a pause waits for the upload that is under way when it begins, and
+/// a new version of the key backup for its first one.
 const UPLOAD_WAIT: Duration = Duration::from_secs(10);
+
+/// Waits until `upload` ends, however it does, and at most [`UPLOAD_WAIT`] on
+/// `clock`: a server that never answers must not hold up what comes next. What
+/// is left then goes on by itself.
+async fn let_it_end(upload: impl Future, clock: Option<&dyn Clock>) {
+    match clock {
+        Some(clock) => drop(timeout(clock, UPLOAD_WAIT, upload).await),
+        None => drop(upload.await),
+    }
+}
 
 /// The server answered 404 `M_NOT_FOUND`: there is no such version.
 pub(crate) fn not_found(err: &HttpError) -> bool {
@@ -1678,10 +1703,8 @@ impl Recovery<'_> {
     }
 
     /// Waits until the upload to the key backup that is under way when a key
-    /// rotation pauses this device ends, whether or not it succeeds, and at
-    /// most [`UPLOAD_WAIT`] on `clock`. What is left then goes on by itself:
-    /// its room keys are from before the pause, and a server that never
-    /// answers must not hold up the rotation.
+    /// rotation pauses this device ends ([`let_it_end`]): its room keys are
+    /// from before the pause.
     ///
     /// No other upload begins during the pause: matrix-sdk asks the crypto
     /// store for the room keys to upload, and [`crate::stores`] has none for
@@ -1699,15 +1722,14 @@ impl Recovery<'_> {
                 }
             }
         };
-        match clock {
-            Some(clock) => {
-                let _ = timeout(clock, UPLOAD_WAIT, upload).await;
-            }
-            None => upload.await,
-        }
+        let_it_end(upload, clock).await;
     }
 
-    pub(crate) async fn reset_backup(&self, recovery: &RecoverySecret) -> Result<()> {
+    /// Starts another version of the key backup, and puts its key in the place
+    /// of the one before, where `recovery` opens it. Until then that leads to
+    /// the room keys which the new version does not have yet. So this first
+    /// lets their upload end ([`let_it_end`]).
+    pub(crate) async fn reset_backup(&self, recovery: &RecoverySecret, clock: Option<&dyn Clock>) -> Result<()> {
         self.check_reset_since_pause().await?;
         let vault = self.open_default(recovery).await?;
         let encryption = self.client.encryption();
@@ -1742,6 +1764,10 @@ impl Recovery<'_> {
         };
         // A stop before this leaves a version that nothing is uploaded to.
         self.pause.allow_backup(self.store, &version).await?;
+        // In a key rotation the transition secret still leads to them.
+        if !self.pause.is_paused() {
+            let_it_end(self.wait_for_upload(&version), clock).await;
+        }
         let text = Zeroizing::new(key.to_base64());
         vault.store(self.client, BACKUP, text.as_bytes()).await
     }
@@ -1769,20 +1795,83 @@ impl Recovery<'_> {
         } else if current.count > 0 {
             return Err(current_backup_unread());
         } else {
-            match self.client.send(get_backup_info::v3::Request::new(held.clone())).await {
-                Ok(response) => response
-                    .algorithm
-                    .deserialize_as::<RoomKeyBackupInfo>()
-                    .map_err(|_| UsirError::internal("the server sent a key backup that cannot be read"))?,
-                Err(e) if not_found(&e) => return Err(restorable_key_missing()),
-                Err(e) => return Err(http_error("read the key backup version", &e)),
-            }
+            self.backup_info(&held).await?.ok_or_else(restorable_key_missing)?
         };
         if key.backup_key_matches(&info) {
             Ok(held)
         } else {
             Err(restorable_key_missing())
         }
+    }
+
+    /// What the server says of key backup version `version`; `None` when it
+    /// has none, or nothing that can be read.
+    async fn backup_info(&self, version: &str) -> Result<Option<RoomKeyBackupInfo>> {
+        let request = get_backup_info::v3::Request::new(version.to_owned());
+        match self.client.send(request).await {
+            Ok(response) => Ok(response.algorithm.deserialize_as().ok()),
+            Err(e) if not_found(&e) => Ok(None),
+            Err(e) => Err(http_error("read the key backup version", &e)),
+        }
+    }
+
+    /// The keys of a key backup that secret storage holds under those that
+    /// `secret` opens. One that cannot be read counts as none, as in a
+    /// recovery.
+    async fn stored_backup_keys(&self, secret: &RecoverySecret) -> Result<Vec<BackupDecryptionKey>> {
+        let copies = copies(self.client, BACKUP).await?;
+        let mut stored = Vec::new();
+        for key_id in copies.keys() {
+            let vault = opened_by(self.client, slice::from_ref(key_id), secret).await?;
+            let value = vault.and_then(|vault| vault.decrypt(BACKUP, &copies).ok()?);
+            stored.extend(value.and_then(|value| BackupDecryptionKey::from_base64(&text(&value)?).ok()));
+        }
+        Ok(stored)
+    }
+
+    /// The key backup version that one of the keys `stored` belongs to, with
+    /// that key: the `current` one, or else the last one before it, of at most
+    /// [`EARLIER_KEY_BACKUPS`].
+    async fn backup_of(
+        &self,
+        stored: &[BackupDecryptionKey],
+        current: CurrentBackup,
+    ) -> Result<Option<(String, BackupDecryptionKey)>> {
+        let key_of = |info: &RoomKeyBackupInfo| stored.iter().find(|key| key.backup_key_matches(info)).cloned();
+        if let Some(key) = key_of(&current.info) {
+            return Ok(Some((current.version, key)));
+        }
+        // Synapse counts the versions up and never uses one again. The
+        // specification leaves open what they look like: on a server that
+        // names them otherwise there is no telling which one came before.
+        let last = match current.version.parse::<u64>() {
+            Ok(last) if !stored.is_empty() => last,
+            _ => return Ok(None),
+        };
+        let first = last.saturating_sub(EARLIER_KEY_BACKUPS).max(1);
+        for version in (first..last).rev().map(|version| version.to_string()) {
+            let info = self.backup_info(&version).await?;
+            if let Some(key) = info.as_ref().and_then(key_of) {
+                return Ok(Some((version, key)));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Imports the room keys of the key backup version whose key secret
+    /// storage has under one that `secret` opens ([`Self::backup_of`]), for the
+    /// same rooms as [`Self::restore_room_keys`], and returns how many. This
+    /// device goes on with the key and the version that it has, if any, and
+    /// uploads them there.
+    pub(crate) async fn restore_room_keys_with(&self, secret: &RecoverySecret, synced: bool) -> Result<u64> {
+        let current = self.current_backup().await?.ok_or_else(no_backup)?;
+        let stored = self.stored_backup_keys(secret).await?;
+        let backup = self.backup_of(&stored, current).await?;
+        let (version, key) = backup.ok_or_else(stored_key_missing)?;
+        if !synced {
+            return Err(not_synced());
+        }
+        self.take_room_keys(&version, &key, &mut SessionIds::new()).await
     }
 
     /// The server's current key backup version, which this device must

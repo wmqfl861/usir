@@ -13,7 +13,7 @@
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
-use usir_types::crypto::{CrossSigningReset, ReauthCredential, RecoverySecret};
+use usir_types::crypto::{CrossSigningReset, ReauthCredential, RecoverySecret, RecoveryState};
 use usir_types::identity::IdentityProvider as _;
 use usir_types::matrix::codes as matrix_codes;
 use usir_types::{ErrorKind, MasterKey, Result, UsirError};
@@ -242,7 +242,7 @@ impl DeviceIdentity {
     /// device got from that phone. The default key, the key backup and the
     /// record key may be from before the reset then.
     async fn left_reset(&self) -> Result<Option<Reset>> {
-        let noted = self.crypto.recovery_note().await?.map(|note| note.master_key);
+        let noted = self.recovery_note().await?.map(|note| note.master_key);
         let held = self.crypto.held_master_key().await?;
         let Some(master_key) = held.filter(|held| noted.is_some_and(|noted| noted != *held)) else {
             return Ok(None);
@@ -331,7 +331,8 @@ impl DeviceIdentity {
             // First of all, in case the phone is lost now.
             self.crypto.store_cross_signing_keys(&key, &reset.master_key).await?;
         }
-        if !reset.has_key_backup {
+        let had_key_backup = reset.has_key_backup;
+        if !had_key_backup {
             self.crypto.reset_key_backup(&key).await?;
             reset.has_key_backup = true;
             self.keep_reset(&reset).await?;
@@ -347,6 +348,10 @@ impl DeviceIdentity {
             // from above by now: this then makes one that has to open with
             // `secret` as well.
             let key = RecoverySecret::Key(self.crypto.enable_recovery(&secret).await?);
+            if had_key_backup && self.crypto.recovery_state().await? == RecoveryState::WithoutKeyBackup {
+                // It is not the present one any more.
+                self.crypto.reset_key_backup(&key).await?;
+            }
             if is_regular {
                 self.hand_on_storage_keys(&key).await?;
             }

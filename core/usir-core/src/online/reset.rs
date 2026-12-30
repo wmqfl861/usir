@@ -12,6 +12,7 @@ use usir_types::{Result, UsirError};
 
 use super::Online;
 use super::present::Calls;
+use super::restoring::synced;
 use crate::account::is_key_identity;
 use crate::login::Logins;
 use crate::reauth::{Operation, Reauth};
@@ -31,11 +32,12 @@ impl Online {
     /// [`DeviceIdentity::start_reset`]: usir_security::provider::DeviceIdentity::start_reset
     pub async fn reset_identity(&self, logins: &Logins, secret: Option<&str>) -> Result<Option<Reauth>> {
         let calls = self.calls();
+        let connection = self.connection();
         let started = calls.clone().with(|modules| async move {
             if modules.suspended && is_key_identity(&modules.user_id) {
                 return Err(UsirError::suspended());
             }
-            let started = modules.identity.start_reset(secret).await;
+            let started = synced(connection, || modules.identity.start_reset(secret)).await;
             // Nothing has changed until the user is verified.
             if !matches!(started, Ok(ResetStarted::NeedsReauth(_))) {
                 modules.keys_may_have_changed().await;

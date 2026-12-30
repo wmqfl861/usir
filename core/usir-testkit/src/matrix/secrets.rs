@@ -680,8 +680,8 @@ impl Server {
         Ok(())
     }
 
-    /// A device of `user` is about to change the account data or the key
-    /// backups. Fails when a test has the connection break here
+    /// A device of `user` is about to write account data, or to make or delete
+    /// a key backup. Fails when a test has the connection break here
     /// ([`FakeMatrix::break_after_writes`](super::FakeMatrix::break_after_writes)).
     fn write(&mut self, user: &UserId) -> Result<()> {
         let account = self.accounts.get_mut(user).ok_or_else(unknown_token)?;
@@ -1819,9 +1819,10 @@ impl Server {
         Ok(())
     }
 
-    /// A new version numbered after every earlier one, as Synapse does; the
-    /// device uploads its sessions there from its next sync on. Like the
-    /// real client, first lets an upload to the version before run.
+    /// A new version numbered after every earlier one, as Synapse does. Like
+    /// the real client, first lets an upload to the version before run, and
+    /// uploads the sessions of the device to the new one before its key takes
+    /// the place of the other.
     pub(super) fn reset_key_backup(&mut self, user: &UserId, device: &DeviceId, secret: &RecoverySecret) -> Result<()> {
         self.check_reset_since_pause(user, device)?;
         let vault = self.open_default(user, secret)?;
@@ -1846,8 +1847,9 @@ impl Server {
         });
         resetting.uploading = Some(version);
         resetting.backed_up.clear();
-        if let Some(pause) = &mut resetting.pause {
-            pause.backup = Some(version);
+        match &mut resetting.pause {
+            Some(pause) => pause.backup = Some(version),
+            None => drop(self.upload_room_keys(user, device)),
         }
         self.store(user, &vault, BACKUP, private_key.as_bytes())
     }
@@ -2036,13 +2038,10 @@ impl Server {
             stored.extend(text.map(|text| backup_public_key(&String::from_utf8_lossy(&text))));
         }
         let versions = &self.accounts[user].key_backups.versions;
-        let version = (0..=EARLIER_KEY_BACKUPS)
-            .filter_map(|before| current.checked_sub(before))
-            .find(|version| {
-                versions
-                    .get(version)
-                    .is_some_and(|kept| stored.contains(&kept.public_key))
-            })
+        let is_stored = |kept: &KeyBackup| stored.contains(&kept.public_key);
+        let version = (current.saturating_sub(EARLIER_KEY_BACKUPS)..=current)
+            .rev()
+            .find(|version| versions.get(version).is_some_and(is_stored))
             .ok_or_else(stored_key_missing)?;
         if !self.own_device(user, device)?.stand.synced {
             return Err(not_synced());

@@ -2,6 +2,7 @@
 
 //! A new encryption identity for the account, while everything else goes on.
 
+use futures::poll;
 use usir_security::provider::{Concern, Recovery, SetUp};
 use usir_types::error::codes as error_codes;
 use usir_types::identity::{DeclarationStatus, codes};
@@ -12,9 +13,10 @@ use super::modules::{TENTH, in_time, takes};
 use super::security::Heard;
 use super::standing::suspended;
 use super::*;
+use crate::account::LoginIdentity;
 use crate::login::Logins;
 use crate::reauth::Reauth;
-use crate::test_phone::{BOB, keys_phone};
+use crate::test_phone::{BOB, KEY, keys_phone};
 
 /// What recovers the account before, and after.
 const OLD: &str = "correct horse battery";
@@ -131,6 +133,37 @@ async fn a_key_identity_starts_over_at_once() {
         matches!(declaration, DeclarationStatus::Valid { .. })
     };
     in_time(&world, vouches).await;
+}
+
+/// The 12 words alone let the user in on another phone and open the key backup.
+/// So no message from before is lost when they start over there, although this
+/// phone has fetched nothing yet, and has not even heard of the rooms.
+#[tokio::test]
+async fn a_key_identity_that_starts_over_keeps_its_messages() {
+    let world = World::new();
+    let (phone, account, _) = keys_phone(&world).await;
+    phone.close(account).await;
+    let old = App::open(&world, phone).await;
+    old.has_set_up(SetUp::Ready).await;
+    let (message, held) = (old.write_message(&world).await, old.holds().await);
+
+    let phone = Phone::new(&world);
+    phone.put_key(KEY).await;
+    let new = App::open(&world, phone).await;
+    // Nothing syncs here.
+    new.host.set_lifecycle(LifecycleState::Background);
+    let (server, granted) = (world.address(), world.grant_key());
+    new.account.enter(&server, &granted, &LoginIdentity::Key).await.unwrap();
+    let logins = new.logins();
+    let mut starting = Box::pin(new.online.reset_identity(&logins, None));
+    for _ in 0..10 {
+        assert!(poll!(&mut starting).is_pending());
+        all_rest().await;
+    }
+    new.host.set_lifecycle(LifecycleState::Foreground);
+    assert!(starting.await.unwrap().is_none());
+    assert_ne!(new.holds().await, held);
+    assert!(new.reads(&message).await);
 }
 
 /// The server would not let a key identity whose account is suspended declare

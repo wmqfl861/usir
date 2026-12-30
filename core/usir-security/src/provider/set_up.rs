@@ -354,23 +354,27 @@ impl DeviceIdentity {
             // The seed opens it all the same: this device has not got so far as
             // to take the key, or that goes with an identity which is not the
             // account's any more.
-            return self.fetch_room_keys_with(&self.recovery_secret().await?).await;
+            let seed = self.recovery_secret().await?;
+            return self.fetch_room_keys_with(&seed).await.map(drop);
         }
-        unless_gone(fetched)
+        unless_gone(fetched).map(drop)
     }
 
     /// Starts a new key backup, whose key `recovery` opens, as it opens none of
-    /// the present one. What it does open may be the key of the one before: a
+    /// the present one. What it does open may be the key of one before that: a
     /// phone has started the present one and stopped before it had put its key
-    /// there. So whatever that has is fetched first.
-    pub(super) async fn replace_key_backup(&self, recovery: &RecoverySecret) -> Result<()> {
-        self.fetch_room_keys_with(recovery).await?;
-        self.crypto.reset_key_backup(recovery).await
+    /// there, or another app of the user keeps that to itself. So whatever is
+    /// in the one before is fetched first. Answers whether there was one.
+    pub(super) async fn replace_key_backup(&self, recovery: &RecoverySecret) -> Result<bool> {
+        let is_fetched = self.fetch_room_keys_with(recovery).await?;
+        self.crypto.reset_key_backup(recovery).await?;
+        Ok(is_fetched)
     }
 
     /// Fetches the room keys of the key backup whose key `recovery` opens in
-    /// secret storage. Fails only when that may work later.
-    async fn fetch_room_keys_with(&self, recovery: &RecoverySecret) -> Result<()> {
+    /// secret storage. Answers whether there is one, and fails only when that
+    /// may work later.
+    async fn fetch_room_keys_with(&self, recovery: &RecoverySecret) -> Result<bool> {
         unless_gone(self.crypto.restore_room_keys_with(recovery).await)
     }
 
@@ -408,12 +412,12 @@ impl DeviceIdentity {
     }
 }
 
-/// Whether what is left of a key backup could be `fetched`, or there is nothing
-/// or no way to it. An error only when it may work later.
-fn unless_gone(fetched: Result<u64>) -> Result<()> {
+/// Whether what is left of a key backup could be `fetched`: there may be
+/// nothing, or no way to it. An error only when it may work later.
+fn unless_gone(fetched: Result<u64>) -> Result<bool> {
     match fetched {
         Err(error) if error.is_retryable() || error.code == matrix_codes::NOT_SYNCED => Err(error),
-        _ => Ok(()),
+        fetched => Ok(fetched.is_ok()),
     }
 }
 
