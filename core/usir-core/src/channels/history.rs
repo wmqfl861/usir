@@ -11,7 +11,7 @@ use usir_types::matrix::{GapPage, RoomEvent, TimelineGap, codes};
 use usir_types::{ConversationId, ErrorKind, EventId, MessageId, Result, RoomId, Timestamp, UsirError};
 
 use super::arrivals::{begins_with_nothing, just_before};
-use super::stamp::is_proven;
+use super::stamp::{is_placed, is_proven};
 use super::work::{Entry, Next, Work, is_creation, is_join_of, is_message, says_encrypted, turns_encryption_on};
 use super::{Channel, Inner, Start, first_of, messages};
 
@@ -120,14 +120,18 @@ impl Inner {
         let Some((record, _)) = self.gap(&id, gap).await?.filter(|(_, now)| *now == missing) else {
             return Ok(Page::Done);
         };
-        let GapPage { events, left } = page;
+        let GapPage { events, deleted, left } = page;
         let mut work = Work::on(self, room, Some(channel.clone())).await?;
-        let (came, mut rest) = work.fill(&record, &events, left.clone(), size, kept_from).await?;
+        let (came, mut rest) = work
+            .fill(&record, (&events, &deleted), left.clone(), size, kept_from)
+            .await?;
         work.finish().await?;
         while let Some(Rest { gap, count }) = rest {
             let left = left.as_ref().and_then(|_| gap.marks().gap);
             let mut work = Work::on(self, room, Some(channel.clone())).await?;
-            (_, rest) = work.fill(&gap, &events[..count], left, size, kept_from).await?;
+            (_, rest) = work
+                .fill(&gap, (&events[..count], &deleted), left, size, kept_from)
+                .await?;
             work.finish().await?;
         }
         Ok(came)
@@ -280,6 +284,16 @@ fn gaps_in(messages: &[MessageRecord]) -> impl DoubleEndedIterator<Item = Messag
     gaps.map(|gap| gap.id.clone())
 }
 
+/// What there is in the archive ahead of what it has in common with a page.
+enum Ahead {
+    /// Something is missing there.
+    Gap(MessageRecord),
+    /// A message that the server has or had before the page.
+    Message,
+    /// Nothing that is from the server.
+    Nothing,
+}
+
 /// The oldest events of a page that goes back further than another gap. After a
 /// new login the server does not know what this phone has.
 struct Rest {
@@ -289,34 +303,38 @@ struct Rest {
 }
 
 impl Work<'_> {
-    /// The next gap ahead of this one, up to the one right ahead of the
-    /// message at `oldest`.
-    async fn gap_ahead(&self, gap: &MessageId, oldest: Timestamp) -> Result<Option<MessageRecord>> {
+    /// The next gap ahead of `gap`, or else what is ahead of the message at
+    /// `oldest`.
+    async fn ahead_of_page(&self, gap: &MessageId, oldest: Timestamp) -> Result<Ahead> {
         let mut anchor = gap.clone();
         loop {
             let window = Window::Before { anchor, limit: AT_ONCE };
             let page = messages(&*self.inner.archive, &self.id, window).await?;
             for message in page.iter().rev() {
                 if message.marks().gap.is_some() {
-                    return Ok(Some(message.clone()));
+                    return Ok(Ahead::Gap(message.clone()));
                 }
-                if message.timestamp < oldest {
-                    return Ok(None);
+                // One that stands elsewhere than when it was sent may be
+                // elsewhere on the server.
+                let is_in_place = is_placed(message) && message.marks().sent_at.is_none();
+                if message.timestamp < oldest && is_in_place {
+                    return Ok(Ahead::Message);
                 }
             }
             let Some(first) = page.first() else {
-                return Ok(None);
+                return Ok(Ahead::Nothing);
             };
             anchor = first.id.clone();
         }
     }
 
     /// Takes in `page`, the latest of what is missing at `gap`, when `size`
-    /// events were asked for; `left` is still missing before them.
+    /// events were asked for; `left` is still missing before them, and
+    /// `deleted` were among them.
     async fn fill(
         &mut self,
         gap: &MessageRecord,
-        page: &[RoomEvent],
+        (page, deleted): (&[RoomEvent], &[EventId]),
         mut left: Option<TimelineGap>,
         size: usize,
         kept_from: Option<Timestamp>,
@@ -351,9 +369,8 @@ impl Work<'_> {
         }
 
         // Where the archive has something before the gap, it has the others as
-        // well, but for those that came late to the server: these are between
-        // two that it has, without another gap there. What is before such a
-        // gap is for that one. Those behind the gap come twice.
+        // well, but for those that came late to the server. What is before
+        // another gap is for that one. Those behind the gap come twice.
         let (mut here, mut rest) = (Vec::new(), None);
         let known = self.look_up(&events).await?;
         let is_ahead = |message: &MessageRecord| message.timestamp <= gap.timestamp;
@@ -361,20 +378,50 @@ impl Work<'_> {
             let ahead = known.as_ref().filter(|m| is_ahead(m) && is_proven(m));
             ahead.map(|message| message.timestamp)
         };
-        let places: Vec<Option<Timestamp>> = known.iter().map(has).collect();
+        let mut places: Vec<Option<Timestamp>> = known.iter().map(has).collect();
+        // One that came late itself stands behind some that the server has
+        // after it.
+        let mut next_place = None;
+        for place in places.iter_mut().rev() {
+            *place = place.filter(|place| next_place.is_none_or(|next| *place <= next));
+            next_place = place.or(next_place);
+        }
         let mut news: Vec<(&RoomEvent, Option<MessageRecord>)> = events.into_iter().zip(known).collect();
-        if let (Some(last), Some(oldest)) = (places.iter().rposition(Option::is_some), places.iter().flatten().min()) {
-            let other = self.gap_ahead(&gap.id, *oldest).await?;
-            let after = other.as_ref().map(|gap| gap.timestamp);
-            let first = places.iter().position(|place| *place > after).unwrap_or(last + 1);
-            let count = page.len() - news.len() + first;
-            rest = other.filter(|_| count > 0).map(|gap| Rest { gap, count });
-            // An own one that has no place yet goes among those that have.
-            let has_place = |(event, known): &(&RoomEvent, Option<MessageRecord>)| {
-                known.is_some() || self.echoes.contains_key(&event.event_id)
-            };
-            let late;
-            (here, late) = news.drain(..=last).skip(first).partition(has_place);
+        if let Some((last, mut oldest)) = places.iter().rposition(Option::is_some).zip(next_place) {
+            for event in deleted {
+                let message = self.inner.archive.message_of_event(&self.id, event).await?;
+                oldest = has(&message).map_or(oldest, |place| place.min(oldest));
+            }
+            // Those up to `first` are not for this gap, and those up to `older`
+            // go where they have been all the time.
+            let (mut first, mut older) = (0, 0);
+            match self.ahead_of_page(&gap.id, oldest).await? {
+                Ahead::Gap(gap) => {
+                    let is_behind = |place: &Option<Timestamp>| *place > Some(gap.timestamp);
+                    first = places.iter().position(is_behind).unwrap_or(last + 1);
+                    let count = page.len() - news.len() + first;
+                    rest = (count > 0).then_some(Rest { gap, count });
+                }
+                _ if matches!(self.about.start, Some(Start::Joined(_))) => {
+                    let joined = news.iter().rposition(|(event, _)| is_join_of(event, &self.inner.me));
+                    first = joined.unwrap_or_default();
+                }
+                Ahead::Nothing if self.about.start != Some(Start::Beginning) => {
+                    // The archive ends where the server did not have more.
+                    let is_kept = |(event, _): &(&RoomEvent, _)| Some(event.origin_server_ts) >= kept_from;
+                    first = news.iter().position(is_kept).unwrap_or_default();
+                    older = places.iter().position(Option::is_some).unwrap_or_default();
+                }
+                Ahead::Message | Ahead::Nothing => {}
+            }
+            let (mut late, up_to_last) = (Vec::new(), news.drain(..=last).enumerate().skip(first));
+            for (at, (event, known)) in up_to_last {
+                // An own one that has no place yet goes among those that have.
+                match at < older || known.is_some() || self.echoes.contains_key(&event.event_id) {
+                    true => here.push((event, known)),
+                    false => late.push((event, known)),
+                }
+            }
             news.splice(..0, late);
             left = None;
         }
@@ -401,8 +448,8 @@ impl Work<'_> {
             Some(left) => self.put_gap(gap.id.clone(), left, places.first().copied().unwrap_or(gap.timestamp)),
             None => self.delete(&gap.id),
         }
+        let begins = here.iter().chain(&news).any(|(event, _)| is_creation(event));
         let (events, known): (Vec<_>, Vec<_>) = news.into_iter().unzip();
-        let begins = events.iter().any(|event| is_creation(event));
         if left.is_none() && (ahead.is_none() || begins) {
             // Without any reason it ends where this phone had been before.
             let reached = if begins { Some(Start::Beginning) } else { start };

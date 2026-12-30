@@ -168,11 +168,22 @@ impl<'a> Work<'a> {
         let now = self.inner.clock.now().as_millis();
         let mut laid_out = vec![0; entries.len()];
         let (mut end, mut last, mut next) = (entries.len(), last.map(Timestamp::as_millis), next);
+        let mut behind: Option<&MessageRecord> = None;
         loop {
             // Those that the archive has stay where they are, and what comes
-            // before one of them goes right in front of it.
-            let known = entries[..end].iter().rposition(|entry| entry.known.is_some());
+            // before one of them goes right in front of it. But one that came
+            // late stands behind others that come after it here.
+            let is_in_order = |message: &MessageRecord| match next {
+                Next::At(next) => message.timestamp <= next,
+                Next::Nothing => true,
+            };
+            let known = entries[..end]
+                .iter()
+                .rposition(|entry| entry.known.is_some_and(is_in_order));
             let begin = known.map_or(0, |known| known + 1);
+            if let Some(message) = behind.filter(|_| begin < end) {
+                last = self.ahead_of(&message.id).await?.map(|m| m.timestamp.as_millis());
+            }
             let times: Vec<i64> = entries[begin..end].iter().map(|e| e.time.as_millis()).collect();
             let found = match next {
                 Next::At(next) => places::before(next.as_millis(), last, &times),
@@ -191,9 +202,7 @@ impl<'a> Work<'a> {
             laid_out[at] = message.timestamp.as_millis();
             end = at;
             next = Next::At(message.timestamp);
-            if entries[..end].last().is_some_and(|entry| entry.known.is_none()) {
-                last = self.ahead_of(&message.id).await?.map(|m| m.timestamp.as_millis());
-            }
+            behind = Some(message);
         }
     }
 
@@ -243,6 +252,14 @@ impl<'a> Work<'a> {
         let was_invited = before.is_some_and(|before| before["membership"] == "invite");
         let is_without_keys = is_encrypted && !was_invited && join.content.get(CAUSE).is_none();
         Ok(is_without_keys.then_some(SinceJoinedReason::WithoutHistoryKeys))
+    }
+
+    /// The ID of what stands for `gap` in the archive. Another login can get the
+    /// same one, for what is missing somewhere else. Among IDs it is ahead of
+    /// those of messages: when there is no room left before one of them, the gap
+    /// is at the same place, and still in front of it.
+    pub(super) fn id_of(&self, gap: &TimelineGap) -> MessageId {
+        MessageId::new(format!("!gap/{}/{gap}", self.inner.device))
     }
 
     /// Notes that some are missing, and what stands for them, in the place of
@@ -586,6 +603,11 @@ pub(super) fn is_message(event: &RoomEvent) -> bool {
 /// only of what they can read.
 fn is_redaction(event: &RoomEvent) -> bool {
     event.event_type == "m.room.redaction" && event.state_key.is_none() && event.encryption == EventEncryption::Plain
+}
+
+/// The ID of what `event` deletes, if it does.
+pub(super) fn deletes(event: &RoomEvent) -> Option<&str> {
+    event.content["redacts"].as_str().filter(|_| is_redaction(event))
 }
 
 /// Whether the room begins with `event`.

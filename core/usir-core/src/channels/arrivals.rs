@@ -5,16 +5,21 @@
 use std::collections::{HashMap, HashSet};
 
 use usir_community::KeptCommunity;
-use usir_types::archive::{Mutation, Window};
+use usir_types::archive::{MessageRecord, Mutation, Window};
 use usir_types::matrix::{KeyRule, RoomEvent, SyncItem, TimelineGap};
-use usir_types::{ConversationId, MessageId, Result, RoomId, Timestamp, UserId};
+use usir_types::{ConversationId, Result, RoomId, Timestamp, UserId};
 
 use super::kept::{About, Here};
-use super::stamp::is_proven;
+use super::stamp::{is_placed, is_proven};
 use super::work::{
-    Entry, Next, Work, is_creation, is_join_of, is_member_event, is_message, says_encrypted, turns_encryption_on,
+    Entry, Next, Work, deletes, is_creation, is_join_of, is_member_event, is_message, says_encrypted,
+    turns_encryption_on,
 };
 use super::{Inner, Start, messages};
+
+/// How many messages of the archive are read at a time to compare them with
+/// what comes.
+const AT_ONCE: usize = 50;
 
 /// What a sync brings of one room.
 pub(crate) struct News<'a> {
@@ -185,13 +190,26 @@ impl Work<'_> {
         let cut_off = joined.filter(|_| cut.is_some()).unwrap_or_default();
         let events = events.split_off(cut_off);
 
-        // The archive has no gap where it has the first of them.
+        // Of a room that is new to this device a sync brings the latest events,
+        // in the order of the room. Later ones bring what reaches the server,
+        // one after the other.
         let known = self.look_up(&events).await?;
+        let is_in_order = is_first || joined.is_some();
+        let again = match is_in_order {
+            true => known.len(),
+            false => self.again(&events, &known).await?,
+        };
+
+        // The archive has no gap where it has the first of them, unless that
+        // came late: then something else can be missing before it.
         let first = events.iter().position(|event| is_message(event));
-        let until_first = &known[..first.map_or(known.len(), |at| at + 1)];
-        let is_connected = until_first.iter().flatten().any(is_proven);
+        let until_first = &known[..first.map_or(again, |at| again.min(at + 1))];
+        let is_connected = match until_first.iter().flatten().find(|known| is_proven(known)) {
+            Some(known) => is_in_order || !self.came_late(known).await?,
+            None => false,
+        };
         let gap = stretch.gap.filter(|_| cut.is_none() && !is_connected);
-        let mut gap = gap.map(|gap| (MessageId::new(format!("gap/{gap}")), gap.clone()));
+        let mut gap = gap.map(|gap| (self.id_of(gap), gap.clone()));
 
         // What the user has sent stays behind what comes, for as long as it
         // is not among that.
@@ -202,7 +220,7 @@ impl Work<'_> {
 
         // Two gaps with nothing between them are one, and what was missing may
         // all have come now.
-        if known.iter().all(Option::is_none)
+        if known[..again].iter().all(Option::is_none)
             && let Some(other) = &last
             && let Some(earlier) = other.marks().gap
         {
@@ -239,9 +257,9 @@ impl Work<'_> {
                 is_gap: true,
             });
         }
-        entries.extend(events.iter().zip(&known).map(|(event, known)| Entry {
+        entries.extend(events.iter().zip(&known).enumerate().map(|(at, (event, known))| Entry {
             time: event.origin_server_ts,
-            known: known.as_ref(),
+            known: known.as_ref().filter(|_| at < again),
             is_gap: false,
         }));
         let last_place = last.as_ref().map(|last| last.timestamp);
@@ -284,6 +302,50 @@ impl Work<'_> {
         }
         self.take_in(&events, known, of_events).await?;
         Ok(())
+    }
+
+    /// How many of `events` have come before, when a sync brings some once more:
+    /// all up to the last one that the archive has, of which it has `known`.
+    /// None when the archive has something later that does not come: then a page
+    /// was quicker than this sync, with what came late to the server.
+    async fn again(&self, events: &[&RoomEvent], known: &[Option<MessageRecord>]) -> Result<usize> {
+        let known = known
+            .iter()
+            .enumerate()
+            .filter_map(|(at, known)| Some((at, known.as_ref()?)));
+        let Some((at, last)) = known.max_by_key(|(_, known)| known.timestamp) else {
+            return Ok(0);
+        };
+        let deleted: HashSet<_> = events.iter().filter_map(|event| deletes(event)).collect();
+        let is_later = |message: &MessageRecord| {
+            let event = message.event_id.as_ref();
+            let is_there = event.is_some_and(|event| !deleted.contains(event.as_str()));
+            is_there && is_placed(message) && message.sent_at() > last.sent_at()
+        };
+        let mut anchor = last.id.clone();
+        loop {
+            let window = Window::After { anchor, limit: AT_ONCE };
+            let page = messages(&*self.inner.archive, &self.id, window).await?;
+            let Some(end) = page.last() else {
+                return Ok(at + 1);
+            };
+            if page.iter().any(is_later) {
+                return Ok(0);
+            }
+            anchor = end.id.clone();
+        }
+    }
+
+    /// Whether `message` came to the server later than some that were sent after
+    /// it: the archive has one of these ahead of it.
+    async fn came_late(&self, message: &MessageRecord) -> Result<bool> {
+        let before = Window::Before {
+            anchor: message.id.clone(),
+            limit: AT_ONCE,
+        };
+        let before = messages(&*self.inner.archive, &self.id, before).await?;
+        let is_later = |other: &MessageRecord| is_placed(other) && other.sent_at() > message.sent_at();
+        Ok(before.iter().any(is_later))
     }
 
     /// Finds out since when this device is in the channel, where it `came` at

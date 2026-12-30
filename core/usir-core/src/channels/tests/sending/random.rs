@@ -126,8 +126,14 @@ struct Life {
     /// What was on the server of bob or that of alice when they stopped to
     /// reach each other; `None` while they do.
     before: Option<BTreeSet<String>>,
-    /// What was written in such times. It came to the others later.
+    /// What was written in such times, or taken back. That came to the others
+    /// later.
     late_for_others: BTreeSet<String>,
+    /// How many events the server gives at a time at most.
+    longest_page: usize,
+    /// Whether the phone may never hear of some of that: a new login goes back
+    /// no further than the page with which it comes to what it has.
+    lacks_late: bool,
     /// Opens the copy of the room keys on the server.
     recovery: RecoverySecret,
     story: Story,
@@ -185,6 +191,9 @@ impl Life {
         alice.matrix.enable_recovery(&recovery).await.unwrap();
         alice.matrix.reset_key_backup(&recovery).await.unwrap();
         alice.archive.take_turns();
+        // Where a page ends is another place each time.
+        let longest_page = [1000, 1, 3, 8][(seed / 4 % 4) as usize];
+        community.server.shorten_pages(longest_page);
         Self {
             community,
             dice: Dice(SeededRng::new(seed)),
@@ -204,6 +213,8 @@ impl Life {
             failed: BTreeSet::new(),
             before: None,
             late_for_others: BTreeSet::new(),
+            longest_page,
+            lacks_late: false,
             recovery,
             story: Story(seed, Vec::new()),
         }
@@ -363,6 +374,9 @@ impl Life {
             self.bob.channels.delete(&self.bob.room, &message.id).await.unwrap();
             assert_eq!(self.bob.sends_out().await, []);
             assert_eq!(self.bob.archive.records("channel", "back/").await.unwrap(), []);
+            if self.before.is_some() {
+                self.late_for_others.insert(body.clone());
+            }
             self.of_bob.insert(message.event_id.clone().unwrap(), body);
         }
         self.becomes(weather);
@@ -565,6 +579,7 @@ impl Life {
             }
             3 => {
                 self.story.tell("logs in once more");
+                self.lacks_late |= self.longest_page < 1000;
                 let notices = self.community.notices(&self.bob);
                 self.old_notices = notices.into_iter().map(|notice| notice.event_id).collect();
                 (self.logs_in_again(phone).await, VecDeque::new())
@@ -739,7 +754,7 @@ impl Life {
         // some whether they went, because it is another device by now.
         let outs = read_all::<Out>(&*phone.archive, "out/").await.unwrap();
         assert!(outs.iter().all(|out| out.taken_back.is_some()), "{outs:?}");
-        self.shows_all(phone, &there).await;
+        self.shows_all(phone, &there, self.lacks_late).await;
         let taken_back: BTreeSet<&String> = self.taken_back.values().collect();
         // What bob has deleted can have gone once more, when nobody had told
         // the phone that it was there before.
@@ -773,13 +788,13 @@ impl Life {
                 .await
                 .unwrap();
         }
-        self.shows_all(&self.bob, &there).await;
+        self.shows_all(&self.bob, &there, false).await;
         self.files_are_there(&there).await;
     }
 
     /// `phone` shows `there`: each message once, and in this order what did not
-    /// come late.
-    async fn shows_all(&self, phone: &Phone, there: &[String]) {
+    /// come late, which it alone may lack.
+    async fn shows_all(&self, phone: &Phone, there: &[String], lacks_late: bool) {
         let shown = self.shown_on(phone).await;
         let in_time = |all: &[String]| {
             let in_time = all.iter().filter(|body| !self.late_for_others.contains(*body));
@@ -788,6 +803,7 @@ impl Life {
         assert_eq!(in_time(&shown), in_time(there));
         let sorted = |all: &[String]| {
             let mut all = all.to_vec();
+            all.retain(|body| !lacks_late || shown.contains(body));
             all.sort_unstable();
             all
         };
@@ -824,10 +840,11 @@ impl Life {
             let marks = message.marks();
             let has_no_stamp = marks.stamp.is_none() && message.content.get(NUMBER).is_some();
             let is_told = !self.is_encrypted() || told.contains(event.as_str());
+            let body = says(message);
+            let lacks_it = self.lacks_late && phone.me != self.bob.me && self.late_for_others.contains(&body);
             assert!(
-                !is_told || marks.unplaced || has_no_stamp,
-                "{} was taken back",
-                says(message)
+                !is_told || marks.unplaced || has_no_stamp || lacks_it,
+                "{body} was taken back"
             );
         }
         shown
