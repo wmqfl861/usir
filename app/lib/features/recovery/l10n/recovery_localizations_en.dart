@@ -107,6 +107,13 @@ class RecoveryLocalizationsEn extends RecoveryLocalizations {
       'Old messages on the server cannot be opened';
 
   @override
+  String get recoveryResetMessagesMay =>
+      'Old messages on the server may stay locked';
+
+  @override
+  String get recoveryResetMessagesStay => 'Earlier messages can still be read';
+
+  @override
   String get recoveryResetMessagesText =>
       'What is on this phone already can still be read.';
 
@@ -139,7 +146,7 @@ class RecoveryLocalizationsEn extends RecoveryLocalizations {
 
   @override
   String get recoveryResetSureText =>
-      'Old messages on the server can never be opened again. There is no way back.';
+      'Contacts have to confirm you again. There is no way back.';
 
   @override
   String get recoveryResetVerify =>
@@ -150,7 +157,7 @@ class RecoveryLocalizationsEn extends RecoveryLocalizations {
 
   @override
   String get recoveryResetDoneText =>
-      'Keep the new recovery key or password safe: it brings back the messages from now on. You can throw away the old one.';
+      'Keep the new recovery key or password safe: from now on, it is what brings your messages back. You can throw away the old one.';
 
   @override
   String get recoveryResetDoneKeyText =>
