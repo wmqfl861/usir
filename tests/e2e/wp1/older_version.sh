@@ -155,7 +155,6 @@ make_options() {
     --site-apple-client-id test.usir-install.web
     --admin-from 127.0.0.1,203.0.113.0/24
     --backup-daily 03:30 --backup-keep 5
-    --update-check no
   )
   # What the older version knows, by its --help, and what came later.
   local n script
