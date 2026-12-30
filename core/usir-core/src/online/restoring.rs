@@ -26,7 +26,8 @@ impl Online {
     /// or with nothing ([`DeviceIdentity::restore_keys`]). What this gives has
     /// to run then: it fetches the room keys
     /// ([`DeviceIdentity::restore_room_keys`]). It can be dropped halfway, and
-    /// does not hold on to the app.
+    /// does not hold on to the app. A phone that has only just logged in waits
+    /// for its first sync when there are any to fetch.
     ///
     /// Both fail as those do, and as [`Self::with`].
     ///

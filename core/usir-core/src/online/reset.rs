@@ -22,7 +22,9 @@ impl Online {
     /// [`DeviceIdentity::start_reset`] does with `secret`, after the second
     /// verification that this gives with `logins`, those of the same phone.
     /// `None` when that is done: the key of a key identity has signed for it,
-    /// or it only finished what was left of an earlier one.
+    /// or it only finished what was left of an earlier one. A phone that has
+    /// only just logged in waits for its first sync when there are messages to
+    /// bring along.
     ///
     /// Fails as that does, as [`Logins::confirm`] and as [`Self::with`], and
     /// with `M_USER_SUSPENDED` for a key identity while the account is
