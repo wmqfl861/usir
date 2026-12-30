@@ -1,15 +1,19 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Telling the directory that a community's listing data changed (C6).
 
-The directory only uses what it pulls (``listing``), so a submission names just this
-server and the space (``POST /v1/submit``). Submitted are:
+The directory only uses what it pulls (``listing``), so a submission (``POST
+/v1/submit``) names just this server and the space, and shows that it is this server's
+(``asks``). Submitted are:
 
 - a change of the card's state in a local community, or of whether the operator is
   closing it (``on_new_event``), and the dissolution of one (the
   ``community_dissolved`` notification), after ``DEBOUNCE_MS``, so that a burst of
   changes makes one submission;
 - every listed community once a day, as the contract asks, so that one the directory
-  delisted while this server was unreachable comes back.
+  delisted while this server was unreachable comes back;
+- a community whose owner asks what became of the listing, when the last answer is no
+  longer fresh (``renew``): the directory does not call when its operators remove a
+  community or take that back.
 
 A community that is not listed is never named to the directory, unless the directory
 was last told that it was listed: then it hears again, until it has pulled, got 404 and
@@ -40,6 +44,7 @@ from synapse.module_api import ModuleApi
 
 from usir_synapse.common.error_codes import USIR_DIRECTORY_REJECTED
 from usir_synapse.common.tasks import Tasks
+from usir_synapse.directory.asks import Asks
 from usir_synapse.directory.client import DirectoryClient, DirectoryUnavailable, clamp_retry_ms
 from usir_synapse.directory.listing import (
     AVATAR,
@@ -51,6 +56,7 @@ from usir_synapse.directory.listing import (
     TOPIC,
     Listings,
 )
+from usir_synapse.directory.removal import REMOVED, from_store, removal_in, to_store
 
 logger = logging.getLogger(__name__)
 
@@ -68,6 +74,8 @@ CHANGES_TASK = "directory_changes"
 MAX_PER_FLUSH = 20
 RESUBMIT_MS = DAY_MS
 RESUBMIT_JITTER_MS = HOUR_MS
+#: An answer older than this is renewed for the owner who asks for it.
+FRESH_MS = 10 * MINUTE_MS
 #: A claimed row becomes due again after this if its process died while submitting.
 CLAIM_MS = 5 * MINUTE_MS
 BACKOFF_MIN_MS = MINUTE_MS
@@ -101,10 +109,13 @@ class Submission:
     answer: str | None
     since_ts: int | None
     changed_ts: int | None
+    #: ``Removal`` of directory.yaml, with ``rejected_reason`` "removed".
+    removal: dict[str, Any] | None
 
 
 _COLUMNS = (
-    "space_id, listed, due_ts, failures, answered_ts, rejected_reason, answer, since_ts, changed_ts"
+    "space_id, listed, due_ts, failures, answered_ts, rejected_reason, answer, since_ts,"
+    " changed_ts, removal"
 )
 #: The directory has not got the community, or has not answered about its last change.
 _PROBLEMS = (
@@ -114,7 +125,8 @@ _PROBLEMS = (
 
 
 def _row(values: tuple[Any, ...]) -> Submission:
-    (space_id, listed, due_ts, failures, answered_ts, reason, answer, since_ts, changed_ts) = values
+    space_id, listed, due_ts, failures, answered_ts = values[:5]
+    reason, answer, since_ts, changed_ts, removal = values[5:]
     return Submission(
         str(space_id),
         bool(listed),
@@ -125,6 +137,7 @@ def _row(values: tuple[Any, ...]) -> Submission:
         _str(answer),
         _int(since_ts),
         _int(changed_ts),
+        from_store(_str(removal)),
     )
 
 
@@ -218,6 +231,7 @@ class SubmissionStore:
         *,
         answer: str,
         reason: str | None = None,
+        removal: dict[str, Any] | None = None,
         answered_ts: int,
         next_ts: int,
     ) -> None:
@@ -227,7 +241,7 @@ class SubmissionStore:
             t.execute(
                 "UPDATE usir_directory_submissions SET listed = ?, failures = 0, answered_ts = ?,"
                 " since_ts = CASE WHEN answer = ? AND COALESCE(rejected_reason, '') = ?"
-                " THEN since_ts ELSE ? END, answer = ?, rejected_reason = ?,"
+                " THEN since_ts ELSE ? END, answer = ?, rejected_reason = ?, removal = ?,"
                 " changed_ts = CASE WHEN due_ts = ? THEN NULL ELSE changed_ts END,"
                 " due_ts = CASE WHEN due_ts = ? THEN ? ELSE due_ts END"
                 " WHERE space_id = ?",
@@ -239,6 +253,7 @@ class SubmissionStore:
                     answered_ts,
                     answer,
                     reason,
+                    to_store(removal),
                     claim_ts,
                     claim_ts,
                     next_ts,
@@ -260,8 +275,8 @@ class SubmissionStore:
             if t.rowcount == 0:
                 t.execute(
                     "UPDATE usir_directory_submissions SET listed = ?, failures = 0,"
-                    " answered_ts = ?, answer = NULL, rejected_reason = NULL, since_ts = NULL"
-                    " WHERE space_id = ?",
+                    " answered_ts = ?, answer = NULL, rejected_reason = NULL, removal = NULL,"
+                    " since_ts = NULL WHERE space_id = ?",
                     (False, answered_ts, space_id),
                 )
 
@@ -290,6 +305,19 @@ class SubmissionStore:
 
         await self._api.run_db_interaction("usir_directory_retry", txn)
 
+    async def hurry(self, space_id: str, *, due_ts: int, after_ts: int) -> bool:
+        """What is due after ``after_ts`` is due at ``due_ts``; whether that was so."""
+
+        def txn(t: Any) -> bool:
+            t.execute(
+                "UPDATE usir_directory_submissions SET due_ts = ?"
+                " WHERE space_id = ? AND due_ts > ?",
+                (due_ts, space_id, after_ts),
+            )
+            return bool(t.rowcount == 1)
+
+        return await self._api.run_db_interaction("usir_directory_hurry", txn)
+
     async def forget(self, space_id: str, claim_ts: int) -> None:
         def txn(t: Any) -> None:
             t.execute(
@@ -307,6 +335,7 @@ class Submitter:
         server_name: str,
         listings: Listings,
         client: DirectoryClient,
+        asks: Asks,
         store: SubmissionStore,
         tasks: Tasks,
         clock_ms: Callable[[], int],
@@ -315,6 +344,7 @@ class Submitter:
         self._server_name = server_name
         self._listings = listings
         self._client = client
+        self._asks = asks
         self.store = store
         self._tasks = tasks
         self._clock_ms = clock_ms
@@ -354,6 +384,19 @@ class Submitter:
         now = self._clock_ms()
         await self.store.mark(space_id, now, now + DEBOUNCE_MS)
         self.schedule()
+
+    async def renew(self, row: Submission) -> None:
+        """Somebody wants to know: an answer that is not fresh any more is asked for again
+        now, instead of with the next day's submission. What waits or is being tried again
+        already goes on as it does."""
+        now = self._clock_ms()
+        if row.answered_ts is None or now - row.answered_ts < FRESH_MS:
+            return
+        if row.changed_ts is not None or row.failures > 0:
+            return
+        # What is being submitted right now is due again within CLAIM_MS.
+        if await self.store.hurry(row.space_id, due_ts=now, after_ts=now + CLAIM_MS):
+            self.schedule()
 
     def schedule(self) -> None:
         """A flush after ``DEBOUNCE_MS``. If one is already waiting, another follows it:
@@ -409,7 +452,8 @@ class Submitter:
             await self.store.forget(row.space_id, claim_ts)
             return
         try:
-            answer = await self._client.submit(self._server_name, row.space_id)
+            ask = await self._asks.of(row.space_id)
+            answer = await self._client.submit(self._server_name, row.space_id, ask)
         except DirectoryUnavailable:
             await self._failed(row, claim_ts)
             return
@@ -417,7 +461,7 @@ class Submitter:
         if answer.status == 202:
             await self._accepted(row, claim_ts, listed, answer.body.get("result"))
         elif answer.status == 403 and answer.errcode == USIR_DIRECTORY_REJECTED:
-            await self._refused(row, claim_ts, listed, answer.body.get("reason"))
+            await self._refused(row, claim_ts, listed, answer.body)
         elif answer.status == 429:
             pause_ms = clamp_retry_ms(
                 answer.retry_after_ms, default_ms=PAUSE_DEFAULT_MS, max_ms=PAUSE_MAX_MS
@@ -468,20 +512,29 @@ class Submitter:
             wait_ms = self._wait(now - row.changed_ts, RESUBMIT_MS)
             await self.store.later(row.space_id, claim_ts, answered_ts=now, next_ts=now + wait_ms)
 
-    async def _refused(self, row: Submission, claim_ts: int, listed: bool, reason: Any) -> None:
+    async def _refused(
+        self, row: Submission, claim_ts: int, listed: bool, refusal: dict[str, Any]
+    ) -> None:
         """403, with the reason of the refusal (``Rejected`` in directory.yaml)."""
         now = self._clock_ms()
+        reason = refusal.get("reason")
         if not isinstance(reason, str) or not _REASON_RE.fullmatch(reason):
             reason = None
         logger.info("the directory refused a community: %s", reason or "without a reason")
         if not listed:
             await self.store.delisted(row.space_id, claim_ts, now)
             return
+        removal = removal_in(refusal)
+        if removal is None and reason == REMOVED:
+            # The directory could not see this time whose submission it was: it still is
+            # the removal that it told of before.
+            removal = row.removal
         await self.store.answered(
             row.space_id,
             claim_ts,
             answer=REFUSED,
             reason=reason,
+            removal=removal,
             answered_ts=now,
             next_ts=self._tomorrow(now),
         )

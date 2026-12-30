@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! What the operator has done to the account, or to a community or a message
-//! of it, as `client-governance.yaml` has it.
+//! of it, and those of the directory to a community, as
+//! `client-governance.yaml` has it.
 
 use serde::Deserialize;
 use usir_types::server_api::ServerAddress;
-use usir_types::server_api::standing::{Closing, Deletion, MAX_OPERATOR_MESSAGE, Suspension};
+use usir_types::server_api::standing::{Closing, Deletion, MAX_OPERATOR_MESSAGE, Removal, Suspension};
 use usir_types::{ReportReason, Result, Timestamp};
 
 use super::{Answer, Wire, plain};
@@ -58,6 +59,24 @@ impl Wire<Closing> for Closed {
             reason: self.closure.reason,
             message: words(self.closure.message),
         })
+    }
+}
+
+/// `Removal` of `directory.yaml`, in `DirectoryListing`.
+#[derive(Deserialize)]
+pub(super) struct Removed {
+    removed_ts: i64,
+    reason: Option<ReportReason>,
+    message: Option<String>,
+}
+
+impl From<Removed> for Removal {
+    fn from(removed: Removed) -> Self {
+        Self {
+            at: Timestamp::said_by_server(removed.removed_ts),
+            reason: removed.reason,
+            message: words(removed.message),
+        }
     }
 }
 

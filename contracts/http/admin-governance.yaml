@@ -5,7 +5,7 @@
 openapi: 3.1.0
 info:
   title: U社 admin API - governance
-  version: 0.17.1
+  version: 0.18.0
   license:
     name: AGPL-3.0-only
     identifier: AGPL-3.0-only
@@ -1221,7 +1221,8 @@ components:
     Told:
       type: object
       description: >
-        What the owner of a suspended account, or of a community that is being closed, or
+        What the owner of a suspended account, or of a community that is being closed or that
+        an operator of the directory removed (adminUpdateListing in directory.yaml), or
         whoever wrote a message that an operator deleted, reads in the app about why, both
         optional: the rule that was broken, which the app says in the user's language, and
         the operator's own words, for example about which content it is and where to write
@@ -1428,6 +1429,11 @@ components:
           description: The community's name now, if it has one; U+FFFD stands for U+0000.
         state: {$ref: 'client-governance.yaml#/components/schemas/DirectoryListingState'}
         reason: {$ref: 'client-governance.yaml#/components/schemas/DirectoryRefusal'}
+        removal:
+          description: >
+            As in DirectoryListing of client-governance.yaml: what the directory's operators
+            tell the owner, who may ask this server's operator about it.
+          $ref: 'directory.yaml#/components/schemas/Removal'
         since_ts:
           description: Since when, as in DirectoryListing of client-governance.yaml.
           $ref: 'common.yaml#/components/schemas/TsMs'

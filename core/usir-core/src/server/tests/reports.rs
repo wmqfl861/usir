@@ -315,10 +315,12 @@ async fn whoever_reported_learns_what_was_decided() {
 async fn a_report_that_cannot_be_shown_is_left_out() {
     let nowhere = json!({ "kind": "community", "community": { "server_name": "!", "space_id": "!books" } });
     let no_room = json!({ "kind": "dm", "room_id": "$chat", "user_id": "@eve:other.example.org" });
+    let nobody = json!({ "kind": "dm", "room_id": "!chat", "user_id": "eve" });
     let items = [
         own(json!({ "kind": "a_later_one" }), json!({})),
         own(nowhere, json!({})),
         own(no_room, json!({})),
+        own(nobody, json!({})),
         own(of_the_chat(), json!({ "report_id": "7" })),
         json!("nothing"),
         // Whom else it went to does not matter for the rest of it.

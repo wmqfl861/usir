@@ -4,13 +4,14 @@
 import { render } from "preact";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AdminApi } from "../src/api.ts";
-import type { ListedCommunity } from "../src/governance.ts";
+import type { ListedCommunity, Removal } from "../src/governance.ts";
 import { ListedCommunities } from "../src/listed-communities.tsx";
 import {
   COMMON_TEXT as C,
   formatTime,
   LISTED_TEXT as L,
   listingState,
+  reasonLabel,
   refusal,
 } from "../src/strings.ts";
 import { dom } from "./dom.ts";
@@ -85,6 +86,42 @@ describe("the listed communities", () => {
     expect(away).not.toContain(refusal(undefined));
     expect(silent).toContain(listingState("no_answer").hint);
     expect(silent).toContain(L.neverAnswered);
+  });
+
+  it("says when the directory's operators took one off, and what they told the owner", async () => {
+    const server = new FakeServer();
+    const off = (n: number, removal?: Removal): ListedCommunity => ({
+      space_id: space(n),
+      state: "refused",
+      reason: "removed",
+      ...(removal && { removal }),
+    });
+    const message = "转卖别人的账号。\n申诉请写信到 <b>ops@example.org</b>";
+    server.answer(
+      "GET",
+      PROBLEMS,
+      200,
+      answer([
+        off(1, { removed_ts: NOW, reason: "scam", message }),
+        off(2, { removed_ts: NOW + 60_000 }),
+        // The directory has not said it, such as one of an older version.
+        off(3),
+      ]),
+    );
+    show(server);
+
+    await page.shows(L.removedAt(formatTime(NOW)));
+    const [told, silent, unknown] = page.entries();
+    const notes = (entry?: Element) =>
+      [...(entry?.querySelectorAll(".note") ?? [])].map((note) => note.textContent);
+    expect(notes(told)).toEqual([L.why(reasonLabel("scam")), L.words(message)]);
+    expect(told?.textContent).not.toContain(L.noWords);
+    expect(silent?.textContent).toContain(L.removedAt(formatTime(NOW + 60_000)));
+    expect(silent?.textContent).toContain(L.noWords);
+    expect(notes(silent)).toEqual([]);
+    expect(unknown?.textContent).toContain(refusal("removed"));
+    expect(unknown?.textContent).not.toContain(L.noWords);
+    expect(root.querySelector("b")).toBeNull();
   });
 
   it("shows all of them when asked, and reads again", async () => {

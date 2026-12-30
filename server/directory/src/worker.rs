@@ -30,7 +30,7 @@ use tokio::task::JoinSet;
 
 use crate::clock::Clock;
 use crate::config::RecheckConfig;
-use crate::fetch::{ASKED_TOO_OFTEN, ListingOutcome, ListingSource, ServerCheck};
+use crate::fetch::{ASKED_TOO_OFTEN, Listing, ListingOutcome, ListingSource, ServerCheck};
 use crate::store::{self, Claimed, Due, FetchUpdate, Status, Store};
 use crate::text::KeywordFilter;
 
@@ -101,7 +101,7 @@ pub fn decide(
         }
     };
     match outcome {
-        ListingOutcome::Listed(card) => {
+        ListingOutcome::Listed(Listing { card, .. }) => {
             let approved =
                 claimed.approved_hash.as_deref() == Some(store::content_hash(&card).as_str());
             let hit = if approved {
@@ -276,6 +276,15 @@ impl Worker {
         self.config.lease_ms
     }
 
+    /// Whether a submission with this secret comes from the community's own server, which
+    /// shows the hash of it in the listing. Nothing else of the listing is used.
+    pub async fn is_own(&self, server_name: &str, space_id: &str, ask: &str) -> bool {
+        match self.source.fetch_listing(server_name, space_id).await {
+            ListingOutcome::Listed(listing) => listing.is_asked_with(ask),
+            _ => false,
+        }
+    }
+
     /// Pulls one claimed community and writes the result. The keywords are read
     /// afterwards: a pull can take long, and an operator's change counts at once.
     pub async fn process(&self, claimed: Claimed) -> Result<Processed, sqlx::Error> {
@@ -442,6 +451,13 @@ mod tests {
         }
     }
 
+    fn listed(name: &str) -> ListingOutcome {
+        ListingOutcome::Listed(Listing {
+            card: card(name),
+            ask_sha256: None,
+        })
+    }
+
     fn claimed(status: Status) -> Claimed {
         Claimed {
             server_name: "a.example".into(),
@@ -467,7 +483,7 @@ mod tests {
         let now = 10 * DAY_MS;
         let (update, processed) = decide(
             &claimed(Status::Pending),
-            ListingOutcome::Listed(card("桌游俱乐部")),
+            listed("桌游俱乐部"),
             &no_keywords(),
             now,
             &config(),
@@ -489,7 +505,7 @@ mod tests {
         let filter = KeywordFilter::new(["俱乐部"]);
         let (update, processed) = decide(
             &claimed(Status::Listed),
-            ListingOutcome::Listed(card("桌游俱乐部")),
+            listed("桌游俱乐部"),
             &filter,
             now,
             &config(),
@@ -502,13 +518,7 @@ mod tests {
         // An operator approved exactly this content.
         let mut approved = claimed(Status::Review);
         approved.approved_hash = Some(store::content_hash(&card("桌游俱乐部")));
-        let (update, _) = decide(
-            &approved,
-            ListingOutcome::Listed(card("桌游俱乐部")),
-            &filter,
-            now,
-            &config(),
-        );
+        let (update, _) = decide(&approved, listed("桌游俱乐部"), &filter, now, &config());
         assert!(matches!(
             update,
             FetchUpdate::Good {
@@ -517,13 +527,7 @@ mod tests {
             }
         ));
         // Changed content needs a new approval.
-        let (update, _) = decide(
-            &approved,
-            ListingOutcome::Listed(card("桌游俱乐部 2")),
-            &filter,
-            now,
-            &config(),
-        );
+        let (update, _) = decide(&approved, listed("桌游俱乐部 2"), &filter, now, &config());
         assert!(matches!(
             update,
             FetchUpdate::Good {
@@ -691,7 +695,7 @@ mod tests {
         // Back: listed again.
         let (update, _) = decide(
             &entry,
-            ListingOutcome::Listed(card("桌游俱乐部")),
+            listed("桌游俱乐部"),
             &no_keywords(),
             week + DAY_MS,
             &c,

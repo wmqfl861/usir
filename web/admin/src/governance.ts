@@ -5,8 +5,8 @@
 
 export type AccountState = "active" | "suspended" | "deactivated";
 
-/** What the owner of a suspended account, or of a community that is being closed, reads in
- * the app about why. */
+/** What the owner of a suspended account, or of a community that is being closed or was
+ * taken off the directory, reads in the app about why. */
 export interface Told {
   /** One of the reasons of a report (reports.ts). */
   reason?: string;
@@ -140,6 +140,12 @@ export interface Listed<T> {
   next_cursor?: string;
 }
 
+/** What the directory's operators tell the owner of a community that they took off
+ * (directory.yaml, Removal). */
+export interface Removal extends Told {
+  removed_ts: number;
+}
+
 /** A community that its owner lists, and what the directory said about it. */
 export interface ListedCommunity {
   space_id: string;
@@ -147,6 +153,8 @@ export interface ListedCommunity {
   /** DirectoryListingState of client-governance.yaml; new values may come. */
   state: string;
   reason?: string;
+  /** With the reason removed, once the directory has said it. */
+  removal?: Removal;
   since_ts?: number;
   answered_ts?: number;
   next_ts?: number;

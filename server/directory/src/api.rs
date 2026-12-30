@@ -386,6 +386,15 @@ async fn submit(
             "space_id is not the ID of a room version 12 space",
         ));
     }
+    let ask = match body.get("ask") {
+        None => None,
+        Some(Value::String(ask)) if ids::is_b64url_32(ask) => Some(ask.as_str()),
+        Some(_) => {
+            return Err(ApiError::invalid_param(
+                "ask is not 32 bytes of unpadded base64url",
+            ));
+        }
+    };
     // The caller's own share first: what is over it must not count for the server.
     if let Some(caller) = caller {
         state
@@ -412,7 +421,11 @@ async fn submit(
     {
         SubmitResult::Claimed(claimed) => claimed,
         SubmitResult::Queued => return Ok(later()),
-        SubmitResult::Removed => return Err(ApiError::rejected(REASON_REMOVED)),
+        SubmitResult::Removed => {
+            // It takes a pull to know who asks, so without a free place nobody hears more.
+            let ask = ask.filter(|_| place.is_some());
+            return Err(removed(&state, server_name, space_id, ask).await?);
+        }
         SubmitResult::ServerRejected => return Err(ApiError::rejected(REASON_SERVER_REJECTED)),
         SubmitResult::TooManyPending => {
             return Err(ApiError::limit_exceeded(
@@ -438,6 +451,32 @@ async fn submit(
         _ => {}
     }
     Ok(later())
+}
+
+/// The refusal of a community that an operator removed. What its owner is told goes to
+/// its own server alone; everybody else hears only that it is removed.
+async fn removed(
+    state: &AppState,
+    server_name: &str,
+    space_id: &str,
+    ask: Option<&str>,
+) -> Result<ApiError, ApiError> {
+    let refusal = ApiError::rejected(REASON_REMOVED);
+    let Some(ask) = ask else {
+        return Ok(refusal);
+    };
+    let wait = Duration::from_millis(state.server.submit_wait_ms);
+    let is_own = state.worker.is_own(server_name, space_id, ask);
+    if !tokio::time::timeout(wait, is_own).await.unwrap_or(false) {
+        return Ok(refusal);
+    }
+    let now = state.clock.now_ms();
+    let Some(removal) = state.store.hear_removal(server_name, space_id, now).await? else {
+        return Ok(refusal);
+    };
+    let mut body = json!(removal.told);
+    body["removed_ts"] = json!(removal.removed_ts);
+    Ok(refusal.with_param("removal", body))
 }
 
 /// A server announces a report of a community. The answer comes before the

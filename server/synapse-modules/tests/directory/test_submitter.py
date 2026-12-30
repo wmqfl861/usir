@@ -13,7 +13,9 @@ from usir_synapse.common.testing import FakeModuleApi, resolve
 from usir_synapse.directory.listing import LISTING, NAME, SETTINGS, TOPIC
 from usir_synapse.directory.submitter import (
     BACKOFF_MIN_MS,
+    CLAIM_MS,
     DEBOUNCE_MS,
+    FRESH_MS,
     GIVE_UP_MS,
     MAX_PER_FLUSH,
     RESUBMIT_JITTER_MS,
@@ -42,8 +44,11 @@ def test_listing_a_community_submits_it_after_the_debounce() -> None:
     server.api.advance(1)
     [request] = server.directory_service.requests
     assert (request.method, request.path) == ("POST", "/v1/submit")
-    # Only the server name and the space: nothing about who changed what.
+    # Only the server name, the space and whose submission it is: nothing about who
+    # changed what.
+    ask = request.body.pop("ask")
     assert request.body == {"v": 1, "server_name": SERVER, "space_id": sid}
+    assert ask == resolve(server.directory.asks.of(sid))  # type: ignore[union-attr]
     assert request.headers == {"Content-Type": "application/json"}
     row = server.submission(sid)
     assert row.listed and row.failures == 0 and row.rejected_reason is None
@@ -388,6 +393,52 @@ def test_a_full_batch_schedules_the_next_one() -> None:
     assert len(server.directory_service.submitted()) == MAX_PER_FLUSH
     server.api.advance(DEBOUNCE_MS)
     assert sorted(server.directory_service.submitted()) == sorted(ids)
+
+
+def renewed(server: Server, sid: str) -> bool:
+    """Whether asking for an answer brings another submission."""
+    before = len(server.directory_service.submitted())
+    row = server.submission(sid)
+    resolve(server.directory.submitter.renew(row))  # type: ignore[union-attr]
+    server.api.advance(DEBOUNCE_MS)
+    return len(server.directory_service.submitted()) > before
+
+
+def test_an_old_answer_is_renewed_when_somebody_wants_to_know() -> None:
+    server = Server()
+    sid = server.community(1, listed=False)
+    server.list(sid)
+    server.api.advance(DEBOUNCE_MS)
+    assert not renewed(server, sid)
+    server.api.clock.advance(FRESH_MS)
+    assert renewed(server, sid)
+    # That one is fresh, and the next daily submission counts from it.
+    assert not renewed(server, sid)
+    assert server.submission(sid).due_ts >= server.submission(sid).answered_ts + RESUBMIT_MS
+
+    # What the directory does not answer is tried again as it is, whoever asks.
+    server.directory_service.answer("/v1/submit", ConnectionRefusedError())
+    server.api.clock.advance(FRESH_MS)
+    assert renewed(server, sid)
+    due_ts = server.submission(sid).due_ts
+    assert not renewed(server, sid)
+    assert server.submission(sid).due_ts == due_ts
+
+
+def test_what_goes_out_anyway_is_not_renewed() -> None:
+    server = Server()
+    sid = server.community(1, listed=False)
+    server.list(sid)
+    # A change that the directory has not heard of yet.
+    assert server.submission(sid).answered_ts is None
+    server.api.advance(DEBOUNCE_MS)
+    server.api.clock.advance(FRESH_MS)
+    store = server.directory.submitter.store  # type: ignore[union-attr]
+    now = server.api.clock.now_ms
+    # While it is being submitted, with an answer that is old already.
+    assert resolve(store.claim(sid, server.submission(sid).due_ts, now + CLAIM_MS))
+    resolve(server.directory.submitter.renew(server.submission(sid)))  # type: ignore[union-attr]
+    assert server.submission(sid).due_ts == now + CLAIM_MS
 
 
 def test_what_was_told_before_the_answers_were_kept_is_told_again() -> None:

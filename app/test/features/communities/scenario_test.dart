@@ -425,6 +425,37 @@ void main() {
     await learnThatItStays(tester);
   });
 
+  testWidgets('somebody reads why their community left the directory', (
+    tester,
+  ) async {
+    const reason = ReportReason.impersonation;
+    const message = '名字和头像用的是市登山协会的。\n换成你们自己的，再请我看一次。';
+    final owner = MockUsirApp(
+      phone: MockPhone.regular(),
+      directory: MockDirectoryApi(categoryList: demoCategories),
+    );
+    await _show(tester, owner);
+    await makeCommunity(tester, name: '周末爬山', mode: JoinMode.open);
+    await listCommunity(tester, interest: '户外', tag: '新手友好');
+    final made = owner.communitiesApi.communities.single;
+    final community = await _community(owner, made.communityId);
+    final now = DateTime.now().millisecondsSinceEpoch;
+    community.directoryAnswer = ListingStatus(
+      state: const ListingState.refused(
+        reason: ListingRefusal.communityRemoved,
+      ),
+      sinceMs: now,
+      answeredAtMs: now,
+      removal: ListingRemoval(
+        removedAtMs: now,
+        reason: reason,
+        message: message,
+      ),
+      directory: 'directory.example.org',
+    );
+    await readWhyRemoved(tester, tag: '爬山', reason: reason, message: message);
+  });
+
   testWidgets('people find a community in the public directory', (
     tester,
   ) async {

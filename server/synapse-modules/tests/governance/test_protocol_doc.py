@@ -26,7 +26,7 @@ from referencing.jsonschema import DRAFT202012
 
 from usir_synapse.common import constants
 from usir_synapse.common.ratelimit import Limit
-from usir_synapse.directory import SUBMIT_TIMEOUT_MS, submitter
+from usir_synapse.directory import SUBMIT_TIMEOUT_MS, asks, removal, submitter
 from usir_synapse.directory.listing import LISTING_LIMIT
 from usir_synapse.governance import PROBE_TIMEOUT_MS, evidence, handover, servers
 from usir_synapse.governance.megolm import check_event
@@ -90,10 +90,12 @@ def examples() -> Iterator[tuple[tuple[str, str, str], Any]]:
             yield what, json.loads(block)
 
 
-EXAMPLES = dict(examples())
-LISTING = EXAMPLES[PUBLIC, "getListing", "200"]
-ANNOUNCED = EXAMPLES[PUBLIC, "receiveReport", "request"]
-REPORT = EXAMPLES[PUBLIC, "fetchReport", "200"]
+EXAMPLES: dict[tuple[str, str, str], list[Any]] = {}
+for _what, _example in examples():
+    EXAMPLES.setdefault(_what, []).append(_example)
+(LISTING,) = EXAMPLES[PUBLIC, "getListing", "200"]
+(ANNOUNCED,) = EXAMPLES[PUBLIC, "receiveReport", "request"]
+(REPORT,) = EXAMPLES[PUBLIC, "fetchReport", "200"]
 
 
 def test_there_is_an_example_of_every_operation() -> None:
@@ -103,14 +105,15 @@ def test_there_is_an_example_of_every_operation() -> None:
 
 
 @pytest.mark.parametrize("what", EXAMPLES, ids=" ".join)
-def test_the_contract_allows_the_example(what: tuple[str, str, str]) -> None:
+def test_the_contract_allows_the_examples(what: tuple[str, str, str]) -> None:
     file, operation, which = what
     here, op = operations()[file, operation]
     part = "requestBody" if which == "request" else f"responses/{which}"
     given = op["requestBody"] if which == "request" else op["responses"][which]
     body = given.get("$ref", f"{here}/{part}") + "/content/application~1json/schema"
     schema = Draft202012Validator({"$ref": f"{BASE}http/{body}"}, registry=REGISTRY)
-    assert not [e.message for e in schema.iter_errors(EXAMPLES[what])]
+    for example in EXAMPLES[what]:
+        assert not [e.message for e in schema.iter_errors(example)]
     assert not schema.is_valid({})
 
 
@@ -128,9 +131,21 @@ def test_the_space_id_comes_out_as_the_document_says() -> None:
     assert space_id == "!" + digest.decode().rstrip("=")
 
 
+def test_the_secret_of_a_submission_is_made_and_known_as_the_document_says() -> None:
+    (submission,) = EXAMPLES[OF_DIRECTORY, "submit", "request"]
+    digest = base64.urlsafe_b64encode(hashlib.sha256(submission["ask"].encode()).digest())
+    assert LISTING["ask_sha256"] == digest.decode().rstrip("=")
+    said = "‖ 换行 ‖".join([f'"{asks.CONTEXT.decode()}" ', " 目录的地址 ", " 空间 ID)"])
+    assert said in DOCUMENT
+
+
 def test_this_server_reads_the_examples() -> None:
-    assert servers.shows_module(EXAMPLES[PUBLIC, "getVersion", "200"])
-    assert EXAMPLES[PUBLIC, "fetchReport", "request"]["pickup_token"] == ANNOUNCED["pickup_token"]
+    (version,) = EXAMPLES[PUBLIC, "getVersion", "200"]
+    assert servers.shows_module(version)
+    (pickup,) = EXAMPLES[PUBLIC, "fetchReport", "request"]
+    assert pickup["pickup_token"] == ANNOUNCED["pickup_token"]
+    *_, refusal = EXAMPLES[OF_DIRECTORY, "submit", "403"]
+    assert removal.removal_in(refusal) == refusal["removal"]
     report = handover.parse_copy(
         REPORT, report_id=ANNOUNCED["report_id"], from_server=ANNOUNCED["from_server"]
     )
@@ -158,7 +173,7 @@ def quoted(text: str) -> list[str]:
 def test_the_words_are_all_there_are() -> None:
     # A feature is what the paths of a public API begin with.
     features = {word for first, *_ in rows("| 功能 | 意思 |") for word in quoted(first)}
-    assert features == set(EXAMPLES[PUBLIC, "getVersion", "200"]["features"])
+    assert features == set(EXAMPLES[PUBLIC, "getVersion", "200"][0]["features"])
     paths = [path for contract in HTTP.values() for path in contract.get("paths", ())]
     begins = {path.split("/")[4] for path in paths if path.startswith(constants.HTTP_PUBLIC_V1)}
     assert features == begins - {"version"}
@@ -218,6 +233,8 @@ FETCH, RECHECK, LIMITS, REPORTS = (
         f"满 {RECHECK['unreachable_retry_for_ms'] // DAY} 天还取不到就不再取",
         f"取不到时隔 {RECHECK['pending_retry_ms'] // MINUTE} 分钟再取，"
         f"{RECHECK['pending_attempts']} 次都取不到就忘掉",
+        f"运营者写的话，最多 {removal.MESSAGE_MAX} 个字符",
+        f"距离上一次不到 {submitter.FRESH_MS // MINUTE} 分钟的除外",
         # Section 5: a page of results.
         f"一页有 {LIMITS['page_size']} 个",
         f"最多翻到第 {LIMITS['max_offset']} 个左右",

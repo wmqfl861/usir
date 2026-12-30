@@ -20,6 +20,7 @@ use usir_types::server_api::{
 };
 use usir_types::{CommunityRef, EventId, JoinMode, MediaUri, Result, RoomId, Timestamp, UserId};
 
+use super::standing::Removed;
 use super::{Answer, Wire, plain};
 
 /// The most characters of names and texts (C3).
@@ -62,7 +63,7 @@ pub(crate) fn is_event(id: &EventId) -> bool {
     is_id(id.as_str(), '$')
 }
 
-fn is_account(id: &UserId) -> bool {
+pub(super) fn is_account(id: &UserId) -> bool {
     let named = id.localpart().is_some_and(|localpart| !localpart.is_empty());
     named && id.as_str().len() <= MAX_ID && id.server_name().is_some_and(is_server_name)
 }
@@ -225,6 +226,8 @@ pub(crate) struct Listing {
     reason: Option<String>,
     since_ts: Option<i64>,
     answered_ts: Option<i64>,
+    removal: Option<Removed>,
+    directory: Option<String>,
 }
 
 impl Wire<ListingStatus> for Listing {
@@ -235,17 +238,21 @@ impl Wire<ListingStatus> for Listing {
             Some("invite_only") => ListingRefusal::InviteOnly,
             _ => ListingRefusal::Other,
         };
+        let state = match self.state.as_str() {
+            "not_listed" => ListingState::NotListed,
+            "no_answer" => ListingState::NoAnswer,
+            "taken" => ListingState::Taken,
+            "unreachable" => ListingState::Unreachable,
+            "refused" => ListingState::Refused(refusal),
+            _ => ListingState::Waiting,
+        };
+        let is_removed = state == ListingState::Refused(ListingRefusal::Removed);
         Ok(ListingStatus {
-            state: match self.state.as_str() {
-                "not_listed" => ListingState::NotListed,
-                "no_answer" => ListingState::NoAnswer,
-                "taken" => ListingState::Taken,
-                "unreachable" => ListingState::Unreachable,
-                "refused" => ListingState::Refused(refusal),
-                _ => ListingState::Waiting,
-            },
+            state,
             since: self.since_ts.map(Timestamp::said_by_server),
             answered: self.answered_ts.map(Timestamp::said_by_server),
+            removal: self.removal.filter(|_| is_removed).map(Into::into),
+            directory: self.directory.filter(|name| is_server_name(name)),
         })
     }
 }

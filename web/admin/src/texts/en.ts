@@ -290,6 +290,14 @@ export const TOLD_TEXT = {
     words: (words: string) => `To whoever wrote it: ${words}`,
     nothing: "Whoever wrote it is not told why it was deleted.",
   },
+  listing: {
+    reason: "Tell the owner which rule the community broke",
+    message: "To the owner, who reads it in the app (up to 1000 characters)",
+    hint: "Within a day the owner sees in the app that an operator of the directory took the community off, and these two. The operators of the community's server see them too, and nobody else does. Say which content it is about and how to reach you for an appeal. Do not say who reported it, or anything that gives them away.",
+    why: (rule: string) => `The owner is told why: ${rule}`,
+    words: (words: string) => `To the owner: ${words}`,
+    nothing: "The owner is not told why the community was taken off.",
+  },
 } as const;
 
 export const COMMUNITY_TEXT = {
@@ -364,6 +372,11 @@ export const LISTED_TEXT = {
   answered: (time: string) => `the directory last answered ${time}`,
   neverAnswered: "the directory has not answered yet",
   next: (time: string) => `it will be told again ${time}`,
+  /** What the operators of the directory told the owner of one that they took off. */
+  removedAt: (time: string) => `The operators of the directory took it off ${time}.`,
+  why: (rule: string) => `They told the owner why: ${rule}`,
+  words: (words: string) => `They wrote to the owner: ${words}`,
+  noWords: "They did not say why.",
 } as const;
 
 /** What the directory said last about a listed community: DirectoryListingState of
@@ -1078,6 +1091,11 @@ export const DIRECTORY_TEXT = {
   restore: "Restore",
   approve: "Approve",
   editNote: "Edit the note",
+  /** Of one that is off already. */
+  editRemoval: "Edit the reason and the note",
+  heard: (time: string) => `The community's server fetched this ${time}, so the owner can see it.`,
+  notHeard:
+    "The community's server has not fetched this yet, which it does within a day. A server of a version that is too old does not: the owner there only sees that the community was taken off.",
   removeCommunity: "Take this community off",
   reviewReason: (word: string) => `It has the keyword: ${word}`,
   lastError: (word: string) => `Reason: ${word}`,
@@ -1160,6 +1178,7 @@ export const DIRECTORY_ACTION_LABELS: Readonly<Record<string, string>> = {
   "listing.restore": "Restored a community",
   "listing.approve": "Approved a community",
   "listing.note": "Changed the note on a community",
+  "listing.tell": "Told an owner why the community was taken off",
   "report.resolve": "Resolved a report",
   "report.reopen": "Reopened a report",
   "report.note": "Changed the note on a report",

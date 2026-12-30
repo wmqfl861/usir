@@ -12630,6 +12630,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  ListingRemoval dco_decode_box_autoadd_listing_removal(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_listing_removal(raw);
+  }
+
+  @protected
   LoginIdentity dco_decode_box_autoadd_login_identity(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return dco_decode_login_identity(raw);
@@ -14371,6 +14377,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  ListingRemoval dco_decode_listing_removal(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 3)
+      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    return ListingRemoval(
+      removedAtMs: dco_decode_i_64(arr[0]),
+      reason: dco_decode_opt_box_autoadd_report_reason(arr[1]),
+      message: dco_decode_opt_String(arr[2]),
+    );
+  }
+
+  @protected
   ListingState dco_decode_listing_state(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     switch (raw[0]) {
@@ -14395,12 +14414,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ListingStatus dco_decode_listing_status(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 3)
-      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    if (arr.length != 5)
+      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
     return ListingStatus(
       state: dco_decode_listing_state(arr[0]),
       sinceMs: dco_decode_opt_box_autoadd_i_64(arr[1]),
       answeredAtMs: dco_decode_opt_box_autoadd_i_64(arr[2]),
+      removal: dco_decode_opt_box_autoadd_listing_removal(arr[3]),
+      directory: dco_decode_opt_String(arr[4]),
     );
   }
 
@@ -15259,6 +15280,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   JoinMode? dco_decode_opt_box_autoadd_join_mode(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw == null ? null : dco_decode_box_autoadd_join_mode(raw);
+  }
+
+  @protected
+  ListingRemoval? dco_decode_opt_box_autoadd_listing_removal(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_listing_removal(raw);
   }
 
   @protected
@@ -18063,6 +18090,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  ListingRemoval sse_decode_box_autoadd_listing_removal(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_listing_removal(deserializer));
+  }
+
+  @protected
   LoginIdentity sse_decode_box_autoadd_login_identity(
     SseDeserializer deserializer,
   ) {
@@ -20380,6 +20415,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  ListingRemoval sse_decode_listing_removal(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_removedAtMs = sse_decode_i_64(deserializer);
+    var var_reason = sse_decode_opt_box_autoadd_report_reason(deserializer);
+    var var_message = sse_decode_opt_String(deserializer);
+    return ListingRemoval(
+      removedAtMs: var_removedAtMs,
+      reason: var_reason,
+      message: var_message,
+    );
+  }
+
+  @protected
   ListingState sse_decode_listing_state(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
@@ -20409,10 +20457,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_state = sse_decode_listing_state(deserializer);
     var var_sinceMs = sse_decode_opt_box_autoadd_i_64(deserializer);
     var var_answeredAtMs = sse_decode_opt_box_autoadd_i_64(deserializer);
+    var var_removal = sse_decode_opt_box_autoadd_listing_removal(deserializer);
+    var var_directory = sse_decode_opt_String(deserializer);
     return ListingStatus(
       state: var_state,
       sinceMs: var_sinceMs,
       answeredAtMs: var_answeredAtMs,
+      removal: var_removal,
+      directory: var_directory,
     );
   }
 
@@ -21483,6 +21535,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
     if (sse_decode_bool(deserializer)) {
       return (sse_decode_box_autoadd_join_mode(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  ListingRemoval? sse_decode_opt_box_autoadd_listing_removal(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_listing_removal(deserializer));
     } else {
       return null;
     }
@@ -24875,6 +24940,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_box_autoadd_listing_removal(
+    ListingRemoval self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_listing_removal(self, serializer);
+  }
+
+  @protected
   void sse_encode_box_autoadd_login_identity(
     LoginIdentity self,
     SseSerializer serializer,
@@ -26932,6 +27006,17 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_listing_removal(
+    ListingRemoval self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_64(self.removedAtMs, serializer);
+    sse_encode_opt_box_autoadd_report_reason(self.reason, serializer);
+    sse_encode_opt_String(self.message, serializer);
+  }
+
+  @protected
   void sse_encode_listing_state(ListingState self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     switch (self) {
@@ -26957,6 +27042,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_listing_state(self.state, serializer);
     sse_encode_opt_box_autoadd_i_64(self.sinceMs, serializer);
     sse_encode_opt_box_autoadd_i_64(self.answeredAtMs, serializer);
+    sse_encode_opt_box_autoadd_listing_removal(self.removal, serializer);
+    sse_encode_opt_String(self.directory, serializer);
   }
 
   @protected
@@ -27914,6 +28001,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_bool(self != null, serializer);
     if (self != null) {
       sse_encode_box_autoadd_join_mode(self, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_opt_box_autoadd_listing_removal(
+    ListingRemoval? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_listing_removal(self, serializer);
     }
   }
 
@@ -30102,9 +30202,11 @@ class CommunityImpl extends RustOpaque implements Community {
   /// being closed ([`CommunityView::dissolves_at_ms`]) is out of the
   /// directory meanwhile, whatever its settings say.
   ///
-  /// Says what the community's server knows, without asking the directory.
-  /// Nothing is pushed: the app asks when it shows the listing, and again
-  /// some seconds after a change or when the owner wants to know.
+  /// Says what the community's server knows, without waiting for the
+  /// directory. When the directory's last answer is more than ten minutes
+  /// old, the server asks it again meanwhile. Nothing is pushed: the app
+  /// asks when it shows the listing, and again some seconds later, also
+  /// after a change.
   ///
   /// For the owner; anyone else gets `M_FORBIDDEN`. Fails with
   /// `USIR_DIRECTORY_UNAVAILABLE` (`Unavailable`) when the server has no

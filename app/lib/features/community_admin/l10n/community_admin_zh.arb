@@ -875,6 +875,10 @@
   "@adminListingOff": {
     "description": "On the row adminListing while the community is not in the directory."
   },
+  "adminListingRefused": "目录不收",
+  "@adminListingRefused": {
+    "description": "On the row adminListing while the public directory refuses the community that its owner has listed. The page says why."
+  },
   "adminListingText": "上架以后，任何人都能在“社群”页搜到它，看得到名称、简介、兴趣分类和标签。这些都不加密。",
   "@adminListingText": {
     "description": "On the page adminListing."
@@ -951,9 +955,23 @@
   "@adminAnswerRefused": {
     "description": "Title of the notice about a community that the public directory refused. The reason follows."
   },
-  "adminAnswerRemoved": "目录的运营者把它去掉了，在目录里搜不到它。要问原因，请找服务器的运营者。",
+  "adminAnswerRemoved": "目录的运营者把它去掉了，在目录里搜不到它。",
   "@adminAnswerRemoved": {
-    "description": "Below adminAnswerRefused."
+    "description": "Below adminAnswerRefused, where the official directory did it. The reason follows, and a button to how to appeal."
+  },
+  "adminAnswerRemovedBy": "目录的运营者把它去掉了，在目录里搜不到它。觉得不对，或者已经改好了，可以请 {directory} 的运营者再看一次。不知道怎样找到他们，就问服务器的运营者。",
+  "@adminAnswerRemovedBy": {
+    "description": "Below adminAnswerRefused, where the directory of somebody else did it. The reason follows if they gave one.",
+    "placeholders": {
+      "directory": {
+        "type": "String",
+        "example": "directory.example.org"
+      }
+    }
+  },
+  "adminAnswerRemovedAsk": "目录的运营者把它去掉了，在目录里搜不到它。要问原因，请找服务器的运营者。",
+  "@adminAnswerRemovedAsk": {
+    "description": "Below adminAnswerRefused, where the server does not say which directory did it or why."
   },
   "adminAnswerServer": "目录不收这台服务器上的社群，在目录里搜不到它。要问原因，请找服务器的运营者。",
   "@adminAnswerServer": {

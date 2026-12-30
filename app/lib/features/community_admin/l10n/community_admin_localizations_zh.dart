@@ -679,6 +679,9 @@ class CommunityAdminLocalizationsZh extends CommunityAdminLocalizations {
   String get adminListingOff => '没有上架';
 
   @override
+  String get adminListingRefused => '目录不收';
+
+  @override
   String get adminListingText => '上架以后，任何人都能在“社群”页搜到它，看得到名称、简介、兴趣分类和标签。这些都不加密。';
 
   @override
@@ -736,7 +739,15 @@ class CommunityAdminLocalizationsZh extends CommunityAdminLocalizations {
   String get adminAnswerRefused => '目录不收这个社群';
 
   @override
-  String get adminAnswerRemoved => '目录的运营者把它去掉了，在目录里搜不到它。要问原因，请找服务器的运营者。';
+  String get adminAnswerRemoved => '目录的运营者把它去掉了，在目录里搜不到它。';
+
+  @override
+  String adminAnswerRemovedBy(String directory) {
+    return '目录的运营者把它去掉了，在目录里搜不到它。觉得不对，或者已经改好了，可以请 $directory 的运营者再看一次。不知道怎样找到他们，就问服务器的运营者。';
+  }
+
+  @override
+  String get adminAnswerRemovedAsk => '目录的运营者把它去掉了，在目录里搜不到它。要问原因，请找服务器的运营者。';
 
   @override
   String get adminAnswerServer => '目录不收这台服务器上的社群，在目录里搜不到它。要问原因，请找服务器的运营者。';

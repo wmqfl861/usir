@@ -83,7 +83,7 @@ echo "{install_sha256}  install.sh" | sha256sum --check &&
 | `--backup-copy-url URL` | 备份做好以后再存一份到云存储，要和 `--backup-copy-key-id`、`--backup-copy-secret-file` 一起给，默认不存，见[存到云存储](#backup-copies) |
 | `--backup-copy-keep N` | 那里留最新的几个，默认和 `--backup-keep` 一样 |
 | `--update-check no` | 不查有没有新版本，默认 `yes` |
-| `--directory-url URL` | 社群目录的地址。给了才能在 App 里搜索社群、把社群上架，见[还没有的部分](#not-yet)。目录有没有收下上架的社群，在后台的“社群”页看 |
+| `--directory-url URL` | 社群目录的地址。给了才能在 App 里搜索社群、把社群上架，见[还没有的部分](#not-yet)。目录有没有收下上架的社群，不收的是为什么，在后台的“社群”页看 |
 | `--google-client-ids app` | 开放用 Google 账号注册，不用自己去 Google 登记。服务器要连得上 Google，中国大陆的多半连不上 |
 | `--apple-client-ids app` | 开放用 Apple 账号注册，也不用自己登记 |
 | `--ref REF` | 安装没有签名的某一版：分支、标签或提交，只给开发和测试用 |

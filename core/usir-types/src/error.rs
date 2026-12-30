@@ -472,12 +472,13 @@ mod tests {
     /// no text needs.
     #[test]
     fn the_parameters_of_the_registry_are_known() {
-        const ELSEWHERE: [&str; 6] = [
+        const ELSEWHERE: [&str; 7] = [
             "retry_in_ms",
             "method",
             "action",
             "event_type",
             "reason",
+            "removal",
             "appeal_until_ts",
         ];
         let place = serde_json::to_value(ErrorParams::default()).unwrap();

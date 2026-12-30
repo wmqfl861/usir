@@ -10,6 +10,7 @@ import 'package:usir_app/core_api/generated/api/app.dart';
 import 'package:usir_app/core_api/generated/api/community.dart';
 import 'package:usir_app/core_api/generated/api/reports.dart';
 import 'package:usir_app/core_api/mock/mock_community.dart';
+import 'package:usir_app/core_api/mock/mock_support.dart';
 import 'package:usir_app/design/design.dart';
 import 'package:usir_app/features/communities/members_page.dart';
 import 'package:usir_app/features/communities/profile_page.dart';
@@ -196,6 +197,46 @@ void main() {
     says('manage.joinMode', '仅限邀请');
     expect(key('manage.question'), findsNothing);
     expect(key('manage.listing'), findsNothing);
+  });
+
+  testWidgets('says that the directory refuses the community', (tester) async {
+    final communities = _communities(role: CommunityRole.owner);
+    final community = communities.inside;
+    const refused = ListingStatus(
+      state: ListingState.refused(reason: ListingRefusal.communityRemoved),
+    );
+    Future<void> shows(String value) async {
+      await pumpPage(tester, signedIn(communities), _page);
+      await tester.scrollUntilVisible(key('manage.listing'), 100);
+      await settle(tester);
+      final row = find.descendant(
+        of: key('manage.listing'),
+        matching: find.text(value),
+      );
+      expect(row, findsOneWidget);
+    }
+
+    // Nobody has listed it.
+    community.directoryAnswer = refused;
+    await shows('没有上架');
+    expect(community.listingAsked, 0);
+    await community.change(
+      change: const CommunityChange.list(
+        category: 'outdoors',
+        tags: ['爬山'],
+        lang: 'zh-Hans',
+      ),
+    );
+    await shows('目录不收');
+    // What the page says about it may have changed by then.
+    community.directoryAnswer = null;
+    await tapOn(tester, key('manage.listing'));
+    expect(find.text('目录收下了'), findsOneWidget);
+    await tapOn(tester, find.byType(BackButton));
+    expect(find.text('已上架'), findsOneWidget);
+    // Without the network it is as the owner has it.
+    community.listingStatusError = MockErrors.offline;
+    await shows('已上架');
   });
 
   testWidgets('switches what new members see and who uploads files', (

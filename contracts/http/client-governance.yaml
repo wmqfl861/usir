@@ -5,7 +5,7 @@
 openapi: 3.1.0
 info:
   title: U社 client API - reports, directory, suspension, closing and deletion
-  version: 0.11.0
+  version: 0.12.0
   license:
     name: AGPL-3.0-only
     identifier: AGPL-3.0-only
@@ -267,9 +267,11 @@ paths:
         server took it. Whether the directory takes the community is the directory's
         decision: it answers whenever this server tells it about a change, and every day
         (submit of directory.yaml). This operation says what it answered last, from what
-        this server keeps; the directory is not asked. A community that its owner takes
-        off the directory goes through the same states until the directory knows, and the
-        search may find it until then.
+        this server keeps. When that is more than ten minutes old, this server also tells
+        the directory about the community once more, so that a later answer is up to date:
+        the app that shows the listing asks again after some seconds. A community that its
+        owner takes off the directory goes through the same states until the directory
+        knows, and the search may find it until then.
 
         Only for the owner of a community created on this server; everybody else gets 403
         M_FORBIDDEN, whatever the room is. 503 when this server takes part in no
@@ -470,6 +472,17 @@ components:
         v: {$ref: 'common.yaml#/components/schemas/V'}
         state: {$ref: '#/components/schemas/DirectoryListingState'}
         reason: {$ref: '#/components/schemas/DirectoryRefusal'}
+        removal:
+          description: >
+            Only with the reason removed, and only once the directory has said it: what its
+            operators tell the owner.
+          $ref: 'directory.yaml#/components/schemas/Removal'
+        directory:
+          description: >
+            The host name of the directory. Its operators decide about the listing, so the
+            owner has to ask them. Absent from servers of an older version.
+          type: string
+          examples: [directory.usir.example]
         since_ts:
           description: >
             Since when: for waiting and no_answer the change that the directory has not

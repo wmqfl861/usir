@@ -12,6 +12,7 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
+use super::Removal;
 use crate::media::InCommunity;
 use crate::{CommunityRef, EventId, JoinMode, MediaUri, Timestamp, UserId};
 
@@ -124,7 +125,7 @@ pub struct CommunityCard {
 /// What the directory made of a community that is listed in it, or was. The
 /// community's server keeps what the directory answered: it tells it of every
 /// change, and of each listed community once a day.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ListingStatus {
     /// Where the listing stands.
     pub state: ListingState,
@@ -136,6 +137,13 @@ pub struct ListingStatus {
     /// When the directory last answered about the community; `None` before
     /// it did for the first time.
     pub answered: Option<Timestamp>,
+    /// What the directory's operators tell the owner, only with
+    /// [`ListingRefusal::Removed`]. `None` until the directory has said it to
+    /// the server, and when one of the two is too old for that.
+    pub removal: Option<Removal>,
+    /// The host name of the directory, whose operators decide about the
+    /// listing. `None` when the server is too old to say.
+    pub directory: Option<String>,
 }
 
 /// Where the listing of a community stands with the directory.

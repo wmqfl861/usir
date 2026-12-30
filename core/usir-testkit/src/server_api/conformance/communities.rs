@@ -335,12 +335,16 @@ pub async fn the_owner_learns_what_the_directory_made_of_a_listing<H: ServerHarn
     let category = server.directory_categories().await.unwrap().remove(0).key;
     let community = server.create_community(&book_club(), "request").await.unwrap();
     let space = &community.space_id;
+    let never = server.listing_status(space).await.unwrap();
+    assert!(never.directory.is_some(), "{never:?}");
     let never_listed = ListingStatus {
         state: ListingState::NotListed,
         since: None,
         answered: None,
+        removal: None,
+        directory: never.directory.clone(),
     };
-    assert_eq!(server.listing_status(space).await.unwrap(), never_listed);
+    assert_eq!(never, never_listed);
 
     let listing =
         |listed: bool| json!({ "v": 1, "listed": listed, "category": category, "tags": ["读书"], "lang": "zh" });
@@ -354,6 +358,7 @@ pub async fn the_owner_learns_what_the_directory_made_of_a_listing<H: ServerHarn
     change(&owner, &community, LISTING, listing(true)).await;
     let taken = comes_to(ListingState::Taken).await;
     assert!(taken.since.is_some() && taken.answered >= taken.since, "{taken:?}");
+    assert_eq!((taken.removal, taken.directory), (None, never.directory));
 
     // Nobody else learns it, nor whether there is such a community.
     let (_, _, stranger) = somebody(h).await;

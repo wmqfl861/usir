@@ -5,6 +5,7 @@
 use std::collections::BTreeSet;
 use std::str::FromStr;
 
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use serde_json::value::RawValue;
 use sha2::{Digest, Sha256};
@@ -25,6 +26,7 @@ const MIGRATIONS: &[(i32, &str)] = &[
     (3, include_str!("../migrations/0003_admin.sql")),
     (4, include_str!("../migrations/0004_limits.sql")),
     (5, include_str!("../migrations/0005_reasons.sql")),
+    (6, include_str!("../migrations/0006_told.sql")),
 ];
 
 /// Advisory lock key that serialises migrations between processes.
@@ -92,6 +94,10 @@ pub struct Entry {
     pub review_reason: Option<String>,
     pub last_error: Option<String>,
     pub admin_note: Option<String>,
+    /// Only of a removed community, and never empty.
+    pub told: Option<Told>,
+    /// When the community's server first heard of the removal what it says now.
+    pub heard_ts: Option<i64>,
     pub submitted_ts: i64,
     pub status_ts: i64,
     pub last_ok_ts: Option<i64>,
@@ -105,8 +111,8 @@ pub struct Entry {
 macro_rules! entry_columns {
     () => {
         "server_name, space_id, status, card, content_hash, approved_hash, review_reason, \
-         last_error, admin_note, submitted_ts, status_ts, last_ok_ts, next_fetch_ts, attempts, \
-         unreachable_since_ts"
+         last_error, admin_note, told, heard_ts, submitted_ts, status_ts, last_ok_ts, \
+         next_fetch_ts, attempts, unreachable_since_ts"
     };
 }
 
@@ -152,6 +158,9 @@ macro_rules! decision {
     };
 }
 
+/// The entry of the log for a decision that changes nothing but the note.
+const NOTE: &str = "listing.note";
+
 /// Condition of the updates that write the result of a pull: communities that
 /// an operator removed, or whose server was refused, while the pull ran are
 /// left alone.
@@ -164,6 +173,7 @@ macro_rules! fetch_guard {
 fn entry_from_row(row: &PgRow) -> Result<Entry, sqlx::Error> {
     let status: String = row.try_get("status")?;
     let card: Option<Json<Card>> = row.try_get("card")?;
+    let told: Option<Json<Told>> = row.try_get("told")?;
     Ok(Entry {
         server_name: row.try_get("server_name")?,
         space_id: row.try_get("space_id")?,
@@ -174,6 +184,8 @@ fn entry_from_row(row: &PgRow) -> Result<Entry, sqlx::Error> {
         review_reason: row.try_get("review_reason")?,
         last_error: row.try_get("last_error")?,
         admin_note: row.try_get("admin_note")?,
+        told: told.map(|t| t.0),
+        heard_ts: row.try_get("heard_ts")?,
         submitted_ts: row.try_get("submitted_ts")?,
         status_ts: row.try_get("status_ts")?,
         last_ok_ts: row.try_get("last_ok_ts")?,
@@ -181,6 +193,30 @@ fn entry_from_row(row: &PgRow) -> Result<Entry, sqlx::Error> {
         attempts: row.try_get("attempts")?,
         unreachable_since_ts: row.try_get("unreachable_since_ts")?,
     })
+}
+
+/// What an operator tells the owner of a community that they remove: which rule was
+/// broken, and a few words (`Told` in contracts/http/admin-governance.yaml).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Told {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+}
+
+impl Told {
+    /// The owner only sees that it happened.
+    pub fn is_empty(&self) -> bool {
+        self.reason.is_none() && self.message.is_none()
+    }
+}
+
+/// An operator's removal, for the community's own server alone.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Removal {
+    pub removed_ts: i64,
+    pub told: Told,
 }
 
 /// Result of a submission.
@@ -1022,7 +1058,9 @@ impl Store {
     /// Operator decision on one community: `listed = false` removes it and
     /// keeps it out; `listed = true` restores a removed community or approves
     /// a held one (for its current content). A note alone leaves the status
-    /// and its time as they are. The entry as it is afterwards, or None when there
+    /// and its time as they are, and so does what the owner of a removed community
+    /// is `told`, which replaces what they were told before. Once it is restored
+    /// nothing is told any more. The entry as it is afterwards, or None when there
     /// is none.
     pub async fn set_listed(
         &self,
@@ -1030,21 +1068,36 @@ impl Store {
         space_id: &str,
         listed: bool,
         note: Option<&str>,
+        told: Option<&Told>,
         by: Operator<'_>,
     ) -> Result<Option<Entry>, sqlx::Error> {
         let mut change = self.change(by).await?;
         let refused = refused_until_commit(&mut change.tx, server_name).await?;
-        let before: Option<String> = sqlx::query_scalar(
-            "SELECT status FROM entries WHERE server_name = $1 AND space_id = $2 FOR UPDATE",
-        )
+        let row = sqlx::query(concat!(
+            "SELECT ",
+            entry_columns!(),
+            " FROM entries WHERE server_name = $1 AND space_id = $2 FOR UPDATE"
+        ))
         .bind(server_name)
         .bind(space_id)
         .fetch_optional(&mut *change.tx)
         .await?;
-        let Some(before) = before else {
+        let Some(before) = row.as_ref().map(entry_from_row).transpose()? else {
             return Ok(None);
         };
-        let (action, update) = match (listed, before.parse()?) {
+        if let (false, Some(told)) = (listed, told) {
+            sqlx::query(
+                "UPDATE entries SET told = $3, heard_ts = NULL \
+                 WHERE server_name = $1 AND space_id = $2 AND told IS DISTINCT FROM $3",
+            )
+            .bind(server_name)
+            .bind(space_id)
+            .bind((!told.is_empty()).then_some(Json(told)))
+            .execute(&mut *change.tx)
+            .await?;
+        }
+        let (action, update) = match (listed, before.status) {
+            (false, Status::Removed) => (NOTE, decision!("status", "")),
             (false, _) => (
                 "listing.remove",
                 decision!(
@@ -1060,17 +1113,19 @@ impl Store {
                 ),
             ),
             // Pulled once its server is let in again.
-            (true, Status::Removed) if refused => {
-                ("listing.restore", decision!("'rejected_server'", ""))
-            }
+            (true, Status::Removed) if refused => (
+                "listing.restore",
+                decision!("'rejected_server'", "told = NULL, heard_ts = NULL,"),
+            ),
             (true, Status::Removed) => (
                 "listing.restore",
                 decision!(
                     "'pending'",
-                    "next_fetch_ts = $3, attempts = 0, unreachable_since_ts = NULL,"
+                    "told = NULL, heard_ts = NULL, next_fetch_ts = $3, attempts = 0, \
+                     unreachable_since_ts = NULL,"
                 ),
             ),
-            (true, _) => ("listing.note", decision!("status", "")),
+            (true, _) => (NOTE, decision!("status", "")),
         };
         let row = sqlx::query(update)
             .bind(server_name)
@@ -1095,11 +1150,43 @@ impl Store {
             .execute(&mut *change.tx)
             .await?;
         }
-        change
-            .record(action, &[&format!("{server_name} {space_id}")])
-            .await?;
+        let target = format!("{server_name} {space_id}");
+        if action != NOTE || entry.admin_note != before.admin_note {
+            change.record(action, &[&target]).await?;
+        }
+        if !listed && entry.told != before.told {
+            change.record("listing.tell", &[&target]).await?;
+        }
         change.commit().await?;
         Ok(Some(entry))
+    }
+
+    /// What the community's own server hears about its removal, and that it has heard it.
+    /// None when the community is not removed any more.
+    pub async fn hear_removal(
+        &self,
+        server_name: &str,
+        space_id: &str,
+        now: i64,
+    ) -> Result<Option<Removal>, sqlx::Error> {
+        let row = sqlx::query(
+            "UPDATE entries SET heard_ts = COALESCE(heard_ts, $3) \
+             WHERE server_name = $1 AND space_id = $2 AND status = 'removed' \
+             RETURNING status_ts, told",
+        )
+        .bind(server_name)
+        .bind(space_id)
+        .bind(now)
+        .fetch_optional(&self.pool)
+        .await?;
+        let Some(row) = row else {
+            return Ok(None);
+        };
+        let told: Option<Json<Told>> = row.try_get("told")?;
+        Ok(Some(Removal {
+            removed_ts: row.try_get("status_ts")?,
+            told: told.map(|told| told.0).unwrap_or_default(),
+        }))
     }
 
     /// Entries for the operator, newest status change first; with `find`, those whose name

@@ -498,7 +498,7 @@ async fn keyword_hits_go_to_review() {
     // An operator approves it: listed, and it stays listed on recheck.
     assert!(
         dir.store
-            .set_listed(HS1, &bad.id, true, None, by_operator())
+            .set_listed(HS1, &bad.id, true, None, None, by_operator())
             .await
             .expect("approve")
             .is_some()
@@ -549,7 +549,7 @@ async fn removed_communities_and_refused_servers() {
     assert_eq!(dir.submit(HS1, &a.id).await.0, 202);
     assert!(
         dir.store
-            .set_listed(HS1, &a.id, false, Some("举报核实"), by_operator())
+            .set_listed(HS1, &a.id, false, Some("举报核实"), None, by_operator())
             .await
             .expect("remove")
             .is_some()
@@ -563,7 +563,7 @@ async fn removed_communities_and_refused_servers() {
     // Restored by an operator: pulled again and listed.
     assert!(
         dir.store
-            .set_listed(HS1, &a.id, true, None, by_operator())
+            .set_listed(HS1, &a.id, true, None, None, by_operator())
             .await
             .expect("restore")
             .is_some()
