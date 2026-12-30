@@ -506,26 +506,36 @@ def test_a_job_that_can_change_the_repository_installs_only_what_is_locked() -> 
     assert installed == {"pip install -r tools/release/requirements-locked.txt"}
 
 
-def test_only_the_job_that_signs_sees_a_key() -> None:
-    """The keys of the app are secrets of an environment. What runs next to them can take them,
-    so that is GitHub's own actions and one step of ours, and no other job asks for a secret."""
+def test_only_the_jobs_that_sign_see_a_key() -> None:
+    """The keys of the app, and that of the testers' app, are secrets of environments. What runs
+    next to them can take them, so that is GitHub's own actions and one step of ours, and no
+    other job asks for a secret."""
     with_secrets = []
     for path in sorted(WORKFLOWS.glob("*.yml")):
         for name, job in yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"].items():
             asks = re.search(r"\$\{\{[^}]*\bsecrets\b", yaml.safe_dump(job, width=float("inf")))
             if asks or "environment" in job or "secrets" in job:
                 with_secrets.append((path.name, name))
-    assert with_secrets == [("app-release.yml", "sign")]
-    job = yaml.safe_load((WORKFLOWS / "app-release.yml").read_text(encoding="utf-8"))["jobs"]["sign"]
-    uses = [step.get("uses", step.get("name")) for step in job["steps"]]
-    assert [re.sub("@.*", "", used) for used in uses] == [
-        "actions/checkout",
-        "actions/download-artifact",
-        "sign",
-        "actions/upload-artifact",
-    ]
-    scripts = re.findall(r"\S+\.(?:sh|py)\b", job["steps"][2]["run"])
-    assert scripts == ["app/android/sign_release.sh"]
+    assert with_secrets == [("app-release.yml", "sign"), ("measuring-app.yml", "sign")]
+    seen = {}
+    for file, name in with_secrets:
+        jobs = yaml.safe_load((WORKFLOWS / file).read_text(encoding="utf-8"))["jobs"]
+        assert jobs["build"]["if"] == "inputs.trial || github.ref == 'refs/heads/main'"
+        steps = jobs[name]["steps"]
+        assert [re.sub("@.*", "", step.get("uses", step.get("name"))) for step in steps] == [
+            "actions/checkout",
+            "actions/download-artifact",
+            "sign",
+            "actions/upload-artifact",
+        ]
+        assert re.findall(r"\S+\.(?:sh|py)\b", steps[2]["run"]) == ["app/android/sign_release.sh"]
+        seen[jobs[name]["environment"]] = set(re.findall(r"\bsecrets\.(\w+)", str(steps[2]["env"])))
+    keys = {"ANDROID_APP_KEY", "ANDROID_UPLOAD_KEY"}
+    # Whoever gets hold of the testers' key cannot sign the app.
+    assert seen == {
+        "${{ !inputs.trial && 'app-release' || '' }}": keys | {f"{key}_PASSWORD" for key in keys},
+        "${{ !inputs.trial && 'app-testing' || '' }}": {"ANDROID_TEST_KEY", "ANDROID_TEST_KEY_PASSWORD"},
+    }
 
 
 def test_the_locked_packages_are_the_ones_that_the_tests_run_with() -> None:

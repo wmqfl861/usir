@@ -187,7 +187,7 @@ iOS 的模拟器平时是 Xcode 自带的那一版（2026 年 12 月是 iOS 26.5
 ## 下一步
 
 - 图标上的数字在各家的真机上看：华为、荣耀、vivo、小米、三星、OPPO。由测试者用测量 App 看，见验证报告 12。
-- 用固定的测试签名编测量 App 的安装包，发到测试者手里：在国内的安卓手机上量提醒的三条路，数据写进验证报告 12；量直连，数据给 WP5 写进验证报告 02。
+- 把测量 App 发到测试者手里（流水线 `measuring-app.yml` 试过了，步骤见[发布 App](../../app/release/README.md#给测试者的测量-app)，等测试的签名密钥和测试服务器）：在国内的安卓手机上量提醒的三条路，数据写进验证报告 12；量直连，数据给 WP5 写进验证报告 02。
 - 相机和录音在真机上试：iPhone 的模拟器没有相机，模拟器的麦克风里只有静音。
 - iOS 的测试版和发布进流水线，等苹果开发者账号；`contracts/constants.yaml` 里也还差苹果的 Team ID。
 - 提交商店要的几样（报告 15）：`Info.plist` 里的 `ITSAppUsesNonExemptEncryption`，等项目方定要不要在法国上架；安卓前台服务的视频，等测试服务器。
@@ -252,6 +252,6 @@ App 的页面要用的手机功能，接口是 `app/lib/shell/system_services.da
 - 苹果开发者账号的 Team ID 和签名用的证书、描述文件（iOS 的测试版和发布）。账号里还要登记 App 组 `group.org.usir.app`，发布之后不能再改名；App 的编号要打开推送（Push Notifications）和“通过 Apple 登录”（Sign in with Apple）；
 - 谷歌的网页客户端编号（`contracts/constants.yaml` 的 `google_web_client_id`），和同一个项目里登记的安卓客户端：写上包名和安装包签名证书的 SHA-1。App 里只写前一个，没有登记后一个，谷歌的登录窗口打不开；
 - Android 安装包的签名密钥，和上传到 Google Play 的密钥（[发布 App](../../app/release/README.md)的“第一次”）。给版本清单签名的发布密钥不放进 GitHub，只在项目方自己的电脑上；
-- 测试版安装包的签名密钥，和正式的分开（把测量 App 发给测试者之前）。没有它，每次编出来的签名都不一样，测试者装新的一版要先卸载旧的。
+- 测量 App 的签名密钥，和正式的分开，放进环境 `app-testing`（把测量 App 发给测试者之前，约十分钟，[怎样做](../../app/release/README.md#给测试者的测量-app)）。没有它，每次编出来的签名都不一样，测试者装新的一版要先卸载旧的。
 
 推送网关用的服务器密钥（苹果的推送密钥，和网关自己的 VAPID 密钥）只留在官方服务器上，见 [wp1.md](wp1.md)。

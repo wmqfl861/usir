@@ -81,8 +81,6 @@ permissions=(
   android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS
   # That goes on after a start of the phone, and so does the registration for pushes.
   android.permission.RECEIVE_BOOT_COMPLETED
-  # The app's own, with which androidx.core keeps others from talking to it.
-  "$app_id.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
 )
 if [ "$website" = no ]; then
   # From Google's component for the login, for Android 8 and older.
@@ -152,9 +150,17 @@ only_when_website() {
 
 for apk in "$@"; do
   name="$(basename "$apk")"
+  id="$("$apkanalyzer" manifest application-id "$apk")"
+  case "$id" in
+    # The measuring app is another app on the phone.
+    "$app_id" | "$app_id.measure") ;;
+    *) missing "$name" "the ID of the app but $id" ;;
+  esac
   # One for older versions of Android alone is printed as "name' maxSdkVersion='28".
   "$apkanalyzer" manifest permissions "$apk" | sed "s/' maxSdkVersion='/ up to /" | LC_ALL=C sort >"$work/permissions"
-  if ! printf '%s\n' "${permissions[@]}" | LC_ALL=C sort | diff - "$work/permissions" >"$work/differences"; then
+  # The last one is the app's own, with which androidx.core keeps others from talking to it.
+  if ! printf '%s\n' "${permissions[@]}" "$id.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION" | LC_ALL=C sort |
+    diff - "$work/permissions" >"$work/differences"; then
     echo "error: $name does not have the permissions that this script lists (<), or has more (>):" >&2
     grep '^[<>]' "$work/differences" >&2
     failed=1
