@@ -139,6 +139,7 @@ def test_what_happened_since_the_backup_comes_back_from_the_other_server() -> No
     assert behind(here) == [] and resolve(here.community.store.pending_spaces()) == []
     assert sorted(asked(here)) == sorted((HS2, room_id) for room_id in everywhere)
     assert resolve(here.community.recovery.before_pass(space_id)) == 0
+    assert here.api._hs.federation_sender.sent_again == []
     hears(there, here, *everywhere)
     assert same(here, there, *everywhere)
 
@@ -660,6 +661,172 @@ def test_if_nobody_else_is_known_here_it_waits_to_hear_from_somebody() -> None:
     here.settle()
     assert memberships(here, SAM, everywhere) == {"join"}
     assert behind(here) == []
+
+
+def test_a_channel_comes_back_that_only_a_server_has_which_was_not_known_yet() -> None:
+    """Nobody from elsewhere was in the community when the backup was made. If there were a new
+    room for the channel, the other server would delete the one with the messages."""
+    here = start_server(HS1)
+    space_id = here.create_community("owner")
+    here.settle()
+    bring_back = here.back_up()
+    created = one_more(here, space_id)
+    everywhere = [space_id, *channels(here, space_id).values()]
+    joins(here, SAM, everywhere)
+    there = start_server(HS2)
+    there.api.login("sam")
+    there.api.copy_rooms(here.api, everywhere)
+    here.api._hs.others.up[HS2] = there.api
+
+    here = bring_back()
+    here.api.sent(there.api.message(SAM, channels(there, space_id)["general"]))
+    here.settle()
+    assert channels(here, space_id)["late"] == created
+    assert memberships(here, SAM, everywhere) == memberships(here, OWNER, everywhere) == {"join"}
+    assert behind(here) == []
+
+
+def came_after_the_backup(known_as: str) -> tuple[Server, Server, list[str], Any]:
+    """sam, of a server with nobody else in the community, came in after the backup. At that time
+    the space named them all the same."""
+    here = start_server(HS1)
+    space_id = here.create_community("owner")
+    here.settle()
+    everywhere = [space_id, *channels(here, space_id).values()]
+    if known_as == "leave":
+        joins(here, SAM, everywhere)
+        here.api.remote(SAM, SAM, space_id, "leave")
+        here.settle()
+    else:
+        resolve(here.api.update_room_membership(OWNER, SAM, space_id, known_as))
+    bring_back = here.back_up()
+    joins(here, SAM, everywhere)
+    there = start_server(HS2)
+    there.api.login("sam")
+    there.api.copy_rooms(here.api, everywhere)
+    here.api._hs.others.up[HS2] = there.api
+    return here, there, everywhere, bring_back
+
+
+def sent_again(server: Server) -> dict[str, list[str]]:
+    """The rooms that something was sent of again, and to whom."""
+    stored = server.api.stored_events
+    sent = server.api._hs.federation_sender.sent_again
+    return {stored[event_id].room_id: servers for event_id, servers in sent}
+
+
+@pytest.mark.parametrize("known_as", ["invite", "leave"])
+def test_whom_the_space_only_names_may_have_come_in_since_the_backup(known_as: str) -> None:
+    """Nobody writes there: nothing that is written here gets to them, before it is known that
+    they came."""
+    here, there, everywhere, bring_back = came_after_the_backup(known_as)
+    here = bring_back()
+    assert memberships(here, SAM, everywhere) == {"join"}
+    assert sorted(asked(here)) == sorted((HS2, room_id) for room_id in everywhere)
+    assert behind(here) == [] and gaps(here) == []
+    # What came last is known there: they have sent it themselves.
+    assert sent_again(here) == {}
+    assert same(here, there, *everywhere)
+
+
+def test_what_was_written_before_it_was_known_that_somebody_came_is_sent_to_them() -> None:
+    here, there, everywhere, bring_back = came_after_the_backup("invite")
+    up = here.api._hs.others.up
+    up.clear()
+    here = bring_back(horizon_ms=2_000)
+    cat = member_join(here, everywhere[0], "cat")
+    here.settle(horizon_ms=2_000)
+    latest = {here.api.message(cat, room_id).event_id for room_id in everywhere[1:]}
+    latest.add(last(here, everywhere[0]).event_id)
+    assert sent_again(here) == {}
+    up[HS2] = there.api
+    here.api._hs.others.left_alone.clear()
+    here.api.advance(RETRY_MIN_MS)
+    sent = here.api._hs.federation_sender.sent_again
+    assert sorted(sent) == sorted((event_id, [HS2]) for event_id in latest)
+    # From now on Synapse sends them everything by itself.
+    here.settle()
+    assert memberships(here, SAM, everywhere) == memberships(here, cat, everywhere) == {"join"}
+    assert behind(here) == [] and len(sent) == len(everywhere)
+
+
+def test_that_somebody_cannot_be_sent_something_is_no_harm(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    here, there, everywhere, bring_back = came_after_the_backup("invite")
+    up = here.api._hs.others.up
+    up.clear()
+    here = bring_back(horizon_ms=2_000)
+    member_join(here, everywhere[0], "cat")
+    here.settle(horizon_ms=2_000)
+    up[HS2] = there.api
+    here.api._hs.others.left_alone.clear()
+    here.api._hs.federation_sender._send_pdu = None  # type: ignore[assignment]
+    here.api.advance(RETRY_MIN_MS)
+    here.settle()
+    assert memberships(here, SAM, everywhere) == {"join"} and behind(here) == []
+    assert "could not send what was written meanwhile: TypeError" in caplog.text
+
+
+def test_a_server_whose_answer_could_not_be_used_is_asked_again() -> None:
+    """Synapse may not have been able to check it just then."""
+    here, there, everywhere, bring_back = came_after_the_backup("invite")
+    up = here.api._hs.others.up
+    up.clear()
+    here = bring_back(horizon_ms=2_000)
+    up[HS2] = there.api
+    here.api._hs.others.left_alone.clear()
+    taking = here.api._hs.federation_events
+    taking.refused = {event.event_id for r in everywhere for event in there.api.room(r).timeline}
+    here.api.advance(RETRY_MIN_MS)
+    here.settle(horizon_ms=2_000)
+    assert behind(here) == [everywhere[0]] and here.community.recovery.behind(everywhere[0])
+    taking.refused = set()
+    here.api.advance(2 * RETRY_MIN_MS)
+    here.settle()
+    assert memberships(here, SAM, everywhere) == {"join"} and behind(here) == []
+
+
+def test_a_server_that_nobody_came_from_is_asked_once() -> None:
+    """Until it sends something. The one that is in there is asked until it answers."""
+    here, there, space_id, _ = two_servers()
+    resolve(here.api.update_room_membership(OWNER, TOM, space_id, "invite"))
+    here.settle()
+    hears(there, here, space_id)
+    third = start_server(HS3)
+    third.api.login("tom")
+    others = here.api._hs.others
+    others.up = {HS3: third.api}
+    here = here.back_up()(horizon_ms=2_000)
+    assert asked(here) == [(HS2, space_id), (HS3, space_id)]
+    for wait_ms in (RETRY_MIN_MS, 2 * RETRY_MIN_MS, 4 * RETRY_MIN_MS):
+        here.api._hs.others.asked.clear()
+        here.api._hs.others.left_alone.clear()
+        here.api.advance(wait_ms)
+        assert asked(here) == [(HS2, space_id)]
+    third.api.copy_rooms(there.api, [space_id])
+    here.api._hs.others.asked.clear()
+    coming = started(here.api.receive(third.api.join_copy(TOM, space_id)))
+    here.api.advance(RETRY_MIN_MS)
+    assert asked(here)[0] == (HS3, space_id) and coming.called
+    here.settle()
+    assert here.api.room(space_id).membership(TOM) == "join"
+
+
+def test_a_server_whose_people_have_left_since_is_not_asked_about_channels() -> None:
+    here, there, space_id, rooms = two_servers()
+    everywhere = [space_id, *rooms.values()]
+    joins(here, TOM, everywhere)
+    third = start_server(HS3)
+    third.api.copy_rooms(here.api, everywhere)
+    here.api._hs.others.up[HS3] = third.api
+    bring_back = here.back_up()
+    for room_id in everywhere:
+        here.api.remote(TOM, TOM, room_id, "leave")
+    hears(there, here, *everywhere)
+    here = bring_back()
+    assert sorted(about_channels(here, space_id)) == sorted((HS2, r) for r in rooms.values())
+    assert memberships(here, TOM, everywhere) == {"leave"} and behind(here) == []
 
 
 def test_that_a_community_was_dissolved_ends_the_asking() -> None:

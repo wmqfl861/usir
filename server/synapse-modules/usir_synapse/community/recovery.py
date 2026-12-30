@@ -15,15 +15,22 @@ channel has heard of since and the space has not (``unexplained``). The others a
 after a while, and soon after one of them sends something. If that is about the space, it waits
 until its server was asked: it follows events that are not here yet.
 
+Those are asked as well whom this server knows from the space without anybody of them in there:
+somebody may have come since the backup who had been invited then, had asked to be let in, or
+had left. Until one of them writes something, they are sent nothing of what is written here.
+When it turns out that a server is in a room, it is sent that (``tell``).
+
 Once the space is back, a channel that nobody could be asked about stays as it was at the time
 of the backup until somebody tells. One that was created since is not here at all, and is not
 created anew at once, because the others would delete theirs (``rejoin``).
 
 What is done here before that follows an old state of the space: ``merges`` sees to it that both
 count. What nobody else has stays lost: what happened in rooms with nobody from another server,
-and the communities that were created since the backup.
+and the communities that were created since the backup. And a server that nobody here knows from
+the space, and that no other server there tells about, is unknown until it sends something.
 
-tests/e2e/wp2/test_recovery.py runs it on two servers.
+tests/community/test_synapse_two_servers.py and tests/e2e/wp2/test_recovery.py run it on two
+servers.
 """
 
 from __future__ import annotations
@@ -36,6 +43,7 @@ from typing import Any
 
 from synapse.logging.context import PreserveLoggingContext, make_deferred_yieldable
 from synapse.module_api import NOT_SPAM
+from synapse.types.state import StateFilter
 from synapse.util.async_helpers import (
     Linearizer,
     ObservableDeferred,
@@ -44,6 +52,8 @@ from synapse.util.async_helpers import (
 )
 from twisted.internet import defer
 
+from usir_synapse.common.lost_rooms import tell
+from usir_synapse.community import plan
 from usir_synapse.community.catch_up import CatchUp, catching_up
 from usir_synapse.community.matrix import StateEvent
 from usir_synapse.community.remote import server_of
@@ -102,6 +112,8 @@ class _Lost:
     #: The server that sent something last. This one may not know any more that somebody of it
     #: came.
     heard_from: str = ""
+    #: Those that said that nobody of them is in the space.
+    outside: set[str] = field(default_factory=set)
 
 
 class Recovery:
@@ -305,7 +317,8 @@ class Recovery:
 
     async def _get_space_back(self, space_id: str, lost: _Lost) -> list[str]:
         """Get what is missing of a space. Returns the servers that answered."""
-        others = await self._there(space_id)
+        before = await self._there(space_id)
+        others = list(dict.fromkeys([*before, *await self._known_from(space_id, lost)]))
         if self._may_be_asked(lost.heard_from):
             others = list(dict.fromkeys([lost.heard_from, *others]))
         for first in range(0, min(len(others), MOST_ASKED), MAX_SERVERS):
@@ -316,10 +329,12 @@ class Recovery:
             space = await self._catch_up.room(
                 space_id, self._service, asked, SPACE_EVENTS, insist=insist
             )
+            lost.outside |= {*asked} - {*space.answered, *space.silent}
             # By now it is known here who came since the backup. Who is not in there has no say.
             there = await self._there(space_id)
             if answered := [server for server in space.answered if server in there]:
                 logger.info("got %d events of a community that were missing", space.events)
+                await tell(self._hs, space_id, {*there} - {*before})
                 return answered
         if others:
             logger.info("no other server could be asked about a community")
@@ -337,7 +352,7 @@ class Recovery:
         came: list[str] = []
 
         async def channel(room_id: str) -> None:
-            strangers = left[room_id]
+            strangers, before = left[room_id], await self._there(room_id)
             while asked := [s for s in servers[:MOST_ASKED] if s not in strangers]:
                 asked = asked[:SERVERS_PER_CHANNEL]
                 gained = await self._catch_up.room(
@@ -345,6 +360,7 @@ class Recovery:
                 )
                 if gained.answered:
                     came.append(room_id)
+                    await tell(self._hs, room_id, {*await self._there(room_id)} - {*before})
                     break
                 strangers |= {*asked} - {*gained.silent}
                 if gained.silent:  # the next time, after a while
@@ -357,11 +373,23 @@ class Recovery:
             logger.info("%d channels of a community are still to be asked about", len(left))
         return came
 
-    async def _there(self, space_id: str) -> list[str]:
-        """The other servers in a community, those first that have been there the longest."""
+    async def _there(self, room_id: str) -> list[str]:
+        """The other servers in a room, those first that have been there the longest."""
         state = self._hs.get_storage_controllers().state
-        there = await state.get_current_hosts_in_room_ordered(space_id)
-        return [server for server in there if self._may_be_asked(server)]
+        there = await state.get_current_hosts_in_room(room_id)
+        # Synapse goes on with its first answer to this, whoever has come or gone since.
+        in_order = dict.fromkeys(await state.get_current_hosts_in_room_ordered(room_id))
+        servers = [*(host for host in in_order if host in there), *sorted(there - in_order.keys())]
+        return [server for server in servers if self._may_be_asked(server)]
+
+    async def _known_from(self, space_id: str, lost: _Lost) -> list[str]:
+        """The other servers with somebody whom the space names, in there or not."""
+        state = self._hs.get_storage_controllers().state
+        named = await state.get_current_state_ids(
+            space_id, StateFilter.from_types([(plan.MEMBER, None)])
+        )
+        servers = {server_of(user_id) for _, user_id in named} - lost.outside
+        return sorted(server for server in servers if self._may_be_asked(server))
 
     def _may_be_asked(self, server: str) -> bool:
         return server not in ("", self._hs.hostname) and self._server_allowed(server)
