@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# An experiment, not to be merged: tests/e2e/wp1/older_version.sh from every version at once.
+name: try older
+
+on:
+  push:
+    branches: ["claude/wp0-try-older-*"]
+
+permissions:
+  contents: read
+
+jobs:
+  older:
+    name: from ${{ matrix.version }}
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        version: [8, 13, 16, 19]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - run: tools/ci/own-network.sh
+      - run: tools/dev/ci-docker-mirror.sh
+      - run: sudo nsenter --net=/run/netns/usir bash tests/e2e/wp1/older_version.sh ${{ matrix.version }}
