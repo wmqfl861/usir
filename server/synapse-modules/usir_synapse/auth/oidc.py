@@ -28,6 +28,9 @@ server fetch. A fetch takes at most ``FETCH_TIMEOUT_MS``; logins that need its k
 for it. When it fails, the last set serves until it is ``KEYS_MAX_STALE_MS`` old; after
 that, or before a first set could be fetched, logins with that provider get a 502
 (``KeysUnavailableError``).
+
+Every ``KEYS_CHECK_MS`` the server fetches them also when nobody logs in, so that its
+operator is told that it cannot (common/deliveries.py) before those are who want to.
 """
 
 from __future__ import annotations
@@ -39,11 +42,13 @@ import re
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
+from urllib.parse import urlsplit
 
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
+from usir_synapse.common.deliveries import CONNECT, MESSAGE, Outbox, SigningKeys
 from usir_synapse.common.service import HttpResponse, HttpSender
 from usir_synapse.common.shared import SharedCalls
 from usir_synapse.common.signing import b64url, b64url_decode
@@ -70,6 +75,7 @@ MIN_RSA_BITS = 2048
 KEYS_MAX_AGE_MS = 60 * 60 * 1000
 KEYS_MAX_STALE_MS = 24 * 60 * 60 * 1000
 REFETCH_SPACING_MS = 60 * 1000
+KEYS_CHECK_MS = 60 * 60 * 1000
 #: Someone is waiting to log in.
 FETCH_TIMEOUT_MS = 10 * 1000
 
@@ -352,6 +358,7 @@ class ProviderKeys:
         self._keys: dict[str, rsa.RSAPublicKey] | None = None
         self._fetched_ms = 0
         self._attempt_ms: int | None = None
+        self._tries = Outbox(clock_ms)
         self._fetches: SharedCalls[str, None] = SharedCalls()
 
     async def key(self, kid: str) -> rsa.RSAPublicKey | None:
@@ -365,6 +372,25 @@ class ProviderKeys:
         if self._keys is None or self._stale():
             raise KeysUnavailableError(self._name)
         return self._keys.get(kid)
+
+    async def renew(self) -> None:
+        """Fetch the set, unless that was only just done."""
+        now = self._clock_ms()
+        fetched_ms = self._fetched_ms if self._keys is not None else None
+        if fetched_ms is not None and now - fetched_ms < KEYS_CHECK_MS // 2:
+            return
+        if self._attempt_ms is not None and now - self._attempt_ms < REFETCH_SPACING_MS:
+            return
+        await self._fetches.run(self._uri, self._refresh)
+
+    @property
+    def state(self) -> SigningKeys:
+        """How fetching them goes."""
+        host, failure = urlsplit(self._uri).hostname or "", self._tries.now.failure
+        if self._keys is None or self._stale():
+            return SigningKeys(host, failure=failure)
+        until_ts = self._fetched_ms + KEYS_MAX_STALE_MS
+        return SigningKeys(host, self._fetched_ms, until_ts, failure)
 
     def _due(self, kid: str) -> bool:
         """Whether to fetch the set for a token that names ``kid``."""
@@ -382,18 +408,24 @@ class ProviderKeys:
         return self._clock_ms() - self._fetched_ms >= KEYS_MAX_STALE_MS
 
     async def _refresh(self) -> None:
-        now = self._clock_ms()
+        now, status = self._clock_ms(), None
         try:
             response = await self._fetch(self._uri)
+            status = f"HTTP {response.code}"
             if response.code != 200:
-                raise ValueError(f"HTTP {response.code}")
+                raise ValueError(status)
             keys = parse_jwks(response.body)
         except Exception as e:  # the network, the provider, its JSON: keep the last set
             logger.warning("could not fetch the %s signing keys: %s", self._name, e)
+            if status is None:
+                self._tries.failed(CONNECT, type(e).__name__)
+            else:
+                self._tries.failed(MESSAGE, status)
             return
         finally:
             # Not before the end: until then a fetch is due, and logins wait for this one.
             self._attempt_ms = self._clock_ms()
+        self._tries.taken()
         self._keys, self._fetched_ms = keys, now
         logger.info("fetched %d %s signing keys", len(keys), self._name)
 
@@ -420,6 +452,14 @@ class OidcVerifier:
         if self.sender is None:
             raise RuntimeError("no HTTP client")
         return await self.sender.send("GET", uri, {"Accept": "application/json"}, None)
+
+    def keys(self) -> dict[str, SigningKeys]:
+        """How fetching them goes, by provider."""
+        return {name: keys.state for name, keys in self._keys.items()}
+
+    async def renew_keys(self) -> None:
+        for keys in self._keys.values():
+            await keys.renew()
 
     async def check(self, name: str, token: str) -> IdToken:
         """A checked token of provider ``name``; ``TokenError`` or ``KeysUnavailableError``."""

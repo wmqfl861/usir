@@ -751,6 +751,30 @@ export const CODES_TEXT = {
     "平时没有这么多人登录的，多半是有人在刷短信，每一条都要你付钱：在“可调数值”页把 auth.pow_difficulty_phone 加 2，要一条短信就得先多算 4 倍的题，刷的人就慢下来。真的是来的人多，就把 auth.sms_daily_budget 改大。",
 } as const;
 
+/** Whether the server gets the keys with which it checks who logs in with Google or Apple
+ * (condition.tsx). What to do is also in the letter to the operator
+ * (usir_synapse/governance/texts/condition_email.zh.txt). */
+export const OIDC_TEXT = {
+  title: "Google 和 Apple 登录",
+  hint: "有人用这样的账号登录时，服务器要用那边公布的公钥核对，每小时取一次。连着三次取不到，会写在这一页的最上面，还会给安装时留的邮箱发一封邮件。服务器重启以后从头记起。",
+  line: (provider: string, how: string) => `${provider}：${how}`,
+  works: (time: string) => `最近一次是 ${time} 取到的公钥。`,
+  untried: "服务器启动以后还没有取过公钥，一小时以内会取一次。",
+  steps: {
+    connect: (host: string, detail: string) => `连不上 ${host}（${detail}）。`,
+    message: (host: string, detail: string) => `${host} 回答的不是公钥（${detail}）。`,
+  },
+  until: (provider: string, time: string) =>
+    `以前取到的最晚用到 ${time}，那以后，用 ${provider} 账号的人登录不了，也注册不了。`,
+  none: (provider: string) => `用 ${provider} 账号的人现在登录不了，也注册不了。`,
+  failing: "取不到 Google 或者 Apple 登录要用的公钥。",
+  failingWhy: "有人用这样的账号登录时，服务器要用那边公布的公钥核对。",
+  run: "先等一等：可能是那边一时出了故障，服务器每小时再取一次，取得到了，这个提示就没有了。一直取不到的，多半是服务器所在的网络连不上那边，或者防火墙挡住了。改好以后运行自检，它马上再连一次：",
+  command: "sudo /opt/usir/bin/selfcheck",
+  off: "那边一直连不上的，就关掉这种登录，免得有人在那里白试。已经用它注册的人，登录着的手机照常用；换手机、注销账号要等再开放了才行。Google 的是这样，Apple 的用 --apple-client-ids：",
+  offCommand: 'sudo usir-admin upgrade --google-client-ids ""',
+} as const;
+
 /** Who is logged in to the backend, and the end of every login (logins.tsx). */
 export const LOGINS_TEXT = {
   title: "登录着后台的",

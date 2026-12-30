@@ -16,6 +16,9 @@ ${about}、${more}
 [subject_sms_spent]
 短信验证码的条数用完了
 
+[subject_oidc_failing]
+取不到第三方登录要用的公钥
+
 [subject_certificate_late]
 证书没有续上
 
@@ -65,6 +68,32 @@ usir-admin config set auth.pow_difficulty_phone=7
 真的是来的人多，就把每天的条数改大：
 
 usir-admin config set auth.sms_daily_budget=400
+
+[oidc_failing]
+有人用 Google 或者 Apple 的账号登录时，${server_name} 要用那边公布的公钥核对。现在它取不到：
+
+${oidc_lines}
+
+[oidc_none]
+${provider}：从 ${since}（UTC）起，连着 ${tries} 次都没有取到。${why}用 ${provider} 账号的人现在登录不了，也注册不了。
+
+[oidc_until]
+${provider}：从 ${since}（UTC）起，连着 ${tries} 次都没有取到。${why}以前取到的最晚用到 ${until}（UTC），那以后，用 ${provider} 账号的人登录不了，也注册不了。
+
+[oidc_unreachable]
+连不上 ${host}（${detail}）。
+
+[oidc_no_keys]
+${host} 回答的不是公钥（${detail}）。
+
+[oidc_help]
+先等一等：可能是那边一时出了故障，服务器每小时再取一次，取得到了就不再提醒。一直取不到的，多半是服务器所在的网络连不上那边，或者防火墙挡住了。改好以后运行自检，它马上再连一次：
+
+sudo /opt/usir/bin/selfcheck
+
+那边一直连不上的，就关掉这种登录，免得有人在那里白试。已经用它注册的人，登录着的手机照常用；换手机、注销账号要等再开放了才行。Google 的是这样，Apple 的用 --apple-client-ids：
+
+sudo usir-admin upgrade --google-client-ids ""
 
 [certificate_late]
 下面的证书早就该续了，入口代理到现在还没有续上。到期以后，App 和别的服务器都连不上那个域名：

@@ -16,6 +16,9 @@ no codes go out by SMS
 [subject_sms_spent]
 the codes by SMS are used up
 
+[subject_oidc_failing]
+it cannot get the keys for logins with Google or Apple
+
 [subject_certificate_late]
 its certificate has not been renewed
 
@@ -65,6 +68,32 @@ usir-admin config set auth.pow_difficulty_phone=7
 If it really was that many people, allow more a day:
 
 usir-admin config set auth.sms_daily_budget=400
+
+[oidc_failing]
+When somebody logs in with a Google or an Apple account, ${server_name} checks it with keys that Google or Apple publishes. It cannot get them now:
+
+${oidc_lines}
+
+[oidc_none]
+${provider}: since ${since} (UTC), ${tries} tries in a row have failed. ${why} Nobody can log in or register with ${provider} now.
+
+[oidc_until]
+${provider}: since ${since} (UTC), ${tries} tries in a row have failed. ${why} The keys that it got before serve until ${until} (UTC) at the latest. After that, nobody can log in or register with ${provider}.
+
+[oidc_unreachable]
+${host} cannot be reached (${detail}).
+
+[oidc_no_keys]
+${host} answered with something else than keys (${detail}).
+
+[oidc_help]
+Wait a little first: they may have a fault there. The server tries again every hour, and once it gets the keys, you hear no more about it. If it never does, the network that the server is in probably does not reach them, or a firewall is in the way. When you have fixed that, run the self-check, which connects at once:
+
+sudo /opt/usir/bin/selfcheck
+
+If they stay out of reach, turn this kind of login off, so that nobody tries in vain. Those who have registered that way stay logged in on the phone they use, but cannot change phones or delete their account until it is on again. This is for Google; for Apple, use --apple-client-ids:
+
+sudo usir-admin upgrade --google-client-ids ""
 
 [certificate_late]
 The ingress proxy should have renewed the certificates of these names long ago, and has not. Once a certificate has expired, neither apps nor other servers can connect to its name:

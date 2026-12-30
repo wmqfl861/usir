@@ -20,7 +20,7 @@ import socket
 import ssl
 import threading
 from collections.abc import Iterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -34,7 +34,15 @@ from wp10_report_fakes import HERE, World
 from tests.restores import forget_the_machine
 from usir_synapse import UsirModule
 from usir_synapse.auth.service import DEFAULT_DIFFICULTY, difficulty_tunable
-from usir_synapse.common.deliveries import CONNECT, LOGIN, MESSAGE, Outbox, SmsDay
+from usir_synapse.common.deliveries import (
+    CONNECT,
+    LOGIN,
+    MESSAGE,
+    Failure,
+    Outbox,
+    SigningKeys,
+    SmsDay,
+)
 from usir_synapse.common.testing import FakeAdminApi, FakeModuleApi, resolve
 from usir_synapse.governance import Governance
 from usir_synapse.governance.condition import (
@@ -50,6 +58,7 @@ from usir_synapse.governance.condition import (
     FAILED_TRIES,
     GB,
     MAIL_FAILING,
+    OIDC_FAILING,
     RETRY_MS,
     SMS_FAILING,
     SMS_SPENT,
@@ -69,6 +78,8 @@ ROOT = Path(__file__).parents[4]
 HOUR = TICK_MS
 #: One of Let's Encrypt.
 LIFETIME = 90 * DAY_MS
+#: Where the providers publish their keys.
+HOSTS = {"google": "www.googleapis.com", "apple": "appleid.apple.com"}
 
 
 @dataclass
@@ -106,6 +117,8 @@ class Server:
         self.sms = deliveries.sms = Outbox(self.ctx.clock_ms)
         self.sms_day = SmsDay(used=0, budget=200)
         deliveries.sms_day = lambda: self.sms_day
+        self.oidc: dict[str, SigningKeys] = {}
+        deliveries.oidc = lambda: self.oidc
 
     async def see(self) -> Seen:
         for name, certificate in self.certificates.items():
@@ -138,6 +151,12 @@ class Server:
         for outbox in outboxes:
             for _ in range(times):
                 outbox.failed(MESSAGE, detail)
+
+    def no_keys(self, provider: str, step: str, detail: str, *, tries: int = FAILED_TRIES) -> None:
+        """The last ``tries`` hourly fetches failed, with none at hand."""
+        since_ts = self.now - (tries - 1) * HOUR
+        failure = Failure(step, detail, since_ts, self.now, tries)
+        self.oidc[provider] = SigningKeys(HOSTS[provider], failure=failure)
 
     def look(self) -> int:
         """One hourly look; how many letters it brought."""
@@ -222,10 +241,11 @@ def test_what_needs_the_operator_is_named_the_most_urgent_first() -> None:
     server.disk = Disk(4 * GB, 100 * GB)
     server.fail(server.mail, server.sms)
     server.sms_day = SmsDay(200, 200, spent_ts=server.now)
-    codes = [MAIL_FAILING, SMS_FAILING, SMS_SPENT]
-    assert server.shown()["needs"] == [DISK_FULL, *codes, CERTIFICATE_LATE, BACKUP_LATE]
+    server.no_keys("google", CONNECT, "TimeoutError")
+    logins = [MAIL_FAILING, SMS_FAILING, SMS_SPENT, OIDC_FAILING]
+    assert server.shown()["needs"] == [DISK_FULL, *logins, CERTIFICATE_LATE, BACKUP_LATE]
     server.disk = Disk(10 * GB, 100 * GB)  # not that urgent
-    assert server.shown()["needs"] == [*codes, DISK_LOW, CERTIFICATE_LATE, BACKUP_LATE]
+    assert server.shown()["needs"] == [*logins, DISK_LOW, CERTIFICATE_LATE, BACKUP_LATE]
 
 
 @pytest.mark.parametrize(
@@ -415,6 +435,42 @@ def test_a_day_whose_sms_are_used_up_needs_the_operator_until_it_is_over() -> No
     assert server.shown()["needs"] == []
 
 
+def test_keys_that_do_not_come_need_the_operator_after_three_tries_in_a_row() -> None:
+    server = Server()
+    assert "oidc" not in server.shown()  # nobody logs in with Google or Apple here
+    google = SigningKeys(HOSTS["google"], fetched_ts=server.now, serve_until_ts=server.now + DAY_MS)
+    server.oidc = {"google": google, "apple": SigningKeys(HOSTS["apple"])}
+    shown = server.shown()
+    assert shown["needs"] == []
+    assert shown["oidc"] == [
+        {
+            "provider": "google",
+            "host": HOSTS["google"],
+            "fetched_ts": server.now,
+            "serve_until_ts": server.now + DAY_MS,
+            "failing": False,
+        },
+        {"provider": "apple", "host": HOSTS["apple"], "failing": False},
+    ]
+    for tries, failing in ((FAILED_TRIES - 1, False), (FAILED_TRIES, True)):
+        server.no_keys("apple", MESSAGE, "HTTP 503", tries=tries)
+        shown = server.shown()
+        assert shown["needs"] == ([OIDC_FAILING] if failing else [])
+        assert shown["oidc"][1] == {
+            "provider": "apple",
+            "host": HOSTS["apple"],
+            "failure": {
+                "step": "message",
+                "detail": "HTTP 503",
+                "since_ts": server.now - (tries - 1) * HOUR,
+                "last_ts": server.now,
+                "count": tries,
+            },
+            "failing": failing,
+        }
+        assert shown["oidc"][0]["failing"] is False
+
+
 # ---- The letters ---------------------------------------------------------------------------
 
 
@@ -567,6 +623,68 @@ def test_codes_that_failed_anew_do_not_wait_for_the_week_to_be_over() -> None:
     for _ in range(6):
         server.sms.failed(MESSAGE, "HTTP 402")
         assert server.hours(24) == 0
+
+
+def test_a_letter_about_the_keys_says_until_when_people_can_still_log_in() -> None:
+    server = Server()
+    server.wait(100 * HOUR + 5 * 60 * 1000)
+    server.backup()
+    server.no_keys("google", CONNECT, "HttpTimeout")
+    server.no_keys("apple", MESSAGE, "HTTP 503", tries=4)
+    fetched_ts = server.now - 4 * HOUR
+    server.oidc["apple"] = replace(
+        server.oidc["apple"], fetched_ts=fetched_ts, serve_until_ts=fetched_ts + DAY_MS
+    )
+    assert server.look() == 1
+    subject, text = server.operator.letters[0]
+    assert subject == (
+        "U社 服务器要你处理：取不到第三方登录要用的公钥 / Your U社 server needs you: it cannot get"
+        " the keys for logins with Google or Apple"
+    )
+    chinese, english = text.split("\n\n\n")
+    assert chinese.startswith(
+        f"有人用 Google 或者 Apple 的账号登录时，{HERE} 要用那边公布的公钥核对。现在它取不到：\n\n"
+        "Google：从 2026-01-05 02:05（UTC）起，连着 3 次都没有取到。连不上 www.googleapis.com"
+        "（HttpTimeout）。用 Google 账号的人现在登录不了，也注册不了。\n\n"
+        "Apple：从 2026-01-05 01:05（UTC）起，连着 4 次都没有取到。appleid.apple.com 回答的不是公钥"
+        "（HTTP 503）。以前取到的最晚用到 2026-01-06 00:05（UTC），那以后，用 Apple 账号的人"
+        "登录不了，也注册不了。\n\n"
+    )
+    assert (
+        "\n\nGoogle: since 2026-01-05 02:05 (UTC), 3 tries in a row have failed."
+        " www.googleapis.com cannot be reached (HttpTimeout). Nobody can log in or register with"
+        " Google now.\n\nApple: since 2026-01-05 01:05 (UTC), 4 tries in a row have failed."
+        " appleid.apple.com answered with something else than keys (HTTP 503). The keys that it"
+        " got before serve until 2026-01-06 00:05 (UTC) at the latest. After that, nobody can log"
+        " in or register with Apple.\n\n"
+    ) in english
+    # Only about those that fail.
+    server.oidc["google"] = SigningKeys(HOSTS["google"], server.now, server.now + DAY_MS)
+    server.wait(7 * DAY_MS)
+    server.no_keys("apple", MESSAGE, "HTTP 503", tries=8 * 24)
+    assert server.look() == 1
+    assert "Google：从" not in server.operator.letters[1][1]
+
+
+def test_keys_that_went_missing_anew_do_not_wait_for_the_week_to_be_over() -> None:
+    server = Server()
+    # The network of the server lets it out for some hours only.
+    letters = 0
+    for hour in range(7 * 24):
+        server.wait(HOUR)
+        if hour % 24 == 0:
+            server.backup()
+            server.oidc["google"] = SigningKeys(HOSTS["google"], server.now, server.now + DAY_MS)
+        else:
+            server.no_keys("google", CONNECT, "TimeoutError", tries=hour % 24)
+        letters += server.look()
+    assert letters == 7  # each day anew, and no more than one in a day
+    # Apple as well now, which is news.
+    server.wait(DAY_MS)
+    server.no_keys("google", CONNECT, "TimeoutError", tries=48)
+    assert server.look() == 0
+    server.no_keys("apple", CONNECT, "TimeoutError")
+    assert server.look() == 1
 
 
 def test_no_letter_says_that_no_email_goes_out(caplog: pytest.LogCaptureFixture) -> None:
@@ -773,10 +891,11 @@ def test_the_console_has_the_same_commands(language: str) -> None:
     """Whoever reads the letter and whoever reads the overview are told the same."""
     texts = [part.template for part in _TEXTS[language].values()]
     given = re.findall(r"^(?:sudo|30 3) .*$", "\n".join(texts), re.M)
-    assert len(given) == 8
+    assert len(given) == 10
     shown = (ROOT / f"web/admin/src/texts/{language}.ts").read_text(encoding="utf-8")
     for command in given:
-        assert f'"{command}"' in shown, command
+        quote = "'" if '"' in command else '"'
+        assert f"{quote}{command}{quote}" in shown, command
 
 
 def test_sizes_are_written_as_in_the_console() -> None:
