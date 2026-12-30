@@ -23,7 +23,7 @@ use usir_types::crypto::{
 use usir_types::identity::{IdentityEvent, IdentityProvider as _, OwnDeclaration, ReauthPurpose, codes};
 use usir_types::matrix::codes as matrix_codes;
 use usir_types::server_api::{ReauthProof, ReauthScope, ReauthSigner};
-use usir_types::{ErrorKind, MasterKey, Result, ServerApi, UsirError};
+use usir_types::{DeviceId, ErrorKind, MasterKey, Result, ServerApi, UsirError};
 
 use super::replace::{ReplacementStage, Stages, superseded};
 use super::{DeviceIdentity, MODULE, Opener, SetUp, is_not_readable, master_key_bytes};
@@ -48,6 +48,10 @@ const ROUNDS: usize = 3;
 pub(super) struct Renewal {
     /// The key, in base64url.
     key: String,
+    /// The login that does it. A later one on this phone has nothing of what
+    /// that one held or made, until it takes it from the server.
+    #[serde(default)]
+    device: String,
     why: Why,
     /// The master key of the new identity. Written before the server hears of
     /// it, so that this device knows later that the identity is its own.
@@ -80,9 +84,10 @@ enum Why {
 }
 
 impl Renewal {
-    fn new(key: &PublicKey, why: Why) -> Self {
+    fn new(key: &PublicKey, device: &DeviceId, why: Why) -> Self {
         Self {
             key: b64::encode(key),
+            device: device.to_string(),
             why,
             master_key: None,
             has_key_backup: false,
@@ -92,10 +97,24 @@ impl Renewal {
         }
     }
 
-    /// For the key `key`, with which the user replaces the present one on this
-    /// device.
-    pub(super) fn of_a_new_key(key: &PublicKey) -> Self {
-        Self::new(key, Why::Replaced)
+    /// For the key `key`, with which the user replaces the present one on
+    /// `device`, which is this one.
+    pub(super) fn of_a_new_key(key: &PublicKey, device: &DeviceId) -> Self {
+        Self::new(key, device, Why::Replaced)
+    }
+
+    /// Whether `device` has done what is done.
+    fn is_of(&self, device: &DeviceId) -> bool {
+        self.device == device.as_str()
+    }
+
+    /// `device` does the rest. It has all that the last key backup had, or a
+    /// way there.
+    pub(super) fn goes_on_with(&mut self, device: &DeviceId) {
+        if !self.is_of(device) {
+            self.device = device.to_string();
+            self.has_key_backup = false;
+        }
     }
 
     /// The account has another key by now, which this device does not have.
@@ -185,7 +204,7 @@ impl DeviceIdentity {
         match self.kept_renewal(&key).await? {
             Some(renewal) if renewal.why == Why::Superseded => Err(superseded()),
             // The archive has lost it. Contacts have not seen anything new yet.
-            None if public.unfinished => Ok(Some(Renewal::of_a_new_key(&key))),
+            None if public.unfinished => Ok(Some(Renewal::of_a_new_key(&key, &self.this_device()?.device_id))),
             kept => Ok(kept),
         }
     }
@@ -206,7 +225,7 @@ impl DeviceIdentity {
             true => Why::Shared,
             false => Why::Rebuilt,
         };
-        Ok(Some(Renewal::new(&key, why)))
+        Ok(Some(Renewal::new(&key, &self.this_device()?.device_id, why)))
     }
 
     /// Whether this device still makes everything anew because the user has
@@ -249,12 +268,22 @@ impl DeviceIdentity {
             Some(master_key) if self.has_taken(master_key).await? => Some(master_key.clone()),
             _ => None,
         };
-        let is_made = taken.is_some() && renewal.has_key_backup;
+        let this = self.this_device()?.device_id;
+        let is_here = renewal.is_of(&this);
+        let is_made = is_here && taken.is_some() && renewal.has_key_backup;
         if !is_made && self.takes_over(recovery).await? {
-            // The answer to the last of it may have got lost.
-            let is_own = taken.is_some();
-            return self.go_on_as_another(renewal, is_own, opener).await;
+            return self.go_on_as_another(renewal, opener).await;
         }
+        // Another key backup is about to take the place of the last one.
+        if !is_here {
+            // Whoever has fetched what the transition secret leads to has put
+            // it there, and this login has none of it.
+            renewal.saw_transition = self.fetch_last_room_keys().await?;
+        } else if taken.is_none() && renewal.why != Why::Replaced {
+            // No transition secret leads there.
+            self.fetch_last_room_keys().await?;
+        }
+        renewal.goes_on_with(&this);
         let master_key = match taken {
             Some(master_key) => master_key,
             None => self.replace_cross_signing(renewal, server).await?,
@@ -322,15 +351,17 @@ impl DeviceIdentity {
     }
 
     /// What is left for this device after [`Self::takes_over`], besides what
-    /// every phone does that the user has logged in on. `is_own` says whether
-    /// this device has made that identity itself.
-    async fn go_on_as_another(&self, renewal: &Renewal, is_own: bool, opener: &Opener) -> Result<()> {
+    /// every phone does that the user has logged in on.
+    async fn go_on_as_another(&self, renewal: &Renewal, opener: &Opener) -> Result<()> {
         self.crypto.discard_outbound_room_keys().await?;
         if self.check_own(opener).await? != OwnDeclaration::Published {
             self.publish_unless_suspended(opener).await?;
         }
         self.crypto.resume_after_key_rotation().await?;
         self.finish_replacing().await?;
+        // It may be the one that this phone has made: the answer to the last of
+        // it got lost, or the user has logged in again since.
+        let is_own = renewal.master_key.is_some() && self.crypto.held_master_key().await? == renewal.master_key;
         let is_rebuilt = is_own && !renewal.is_out && renewal.why == Why::Rebuilt;
         let finished = |news: &mut News| {
             news.rebuilt |= is_rebuilt;
@@ -370,10 +401,6 @@ impl DeviceIdentity {
     /// key. When the server wants to know that the account is the user's, the
     /// present key signs.
     async fn replace_cross_signing(&self, renewal: &mut Renewal, server: &dyn ServerApi) -> Result<MasterKey> {
-        if renewal.why != Why::Replaced {
-            // No transition secret leads to the present key backup.
-            self.fetch_last_room_keys().await?;
-        }
         let master_key = self.crypto.start_cross_signing_reset().await?;
         renewal.master_key = Some(master_key.clone());
         renewal.has_key_backup = false;
@@ -426,9 +453,8 @@ impl DeviceIdentity {
     // -----------------------------------------------------------------------
     // What this device keeps of it
 
-    /// What this device keeps for the key `key`, maybe from an earlier login.
-    /// What that one has made counts only when this one holds it
-    /// ([`Self::has_taken`]).
+    /// What this phone keeps for the key `key`, maybe from an earlier login
+    /// ([`Renewal::device`]).
     pub(super) async fn kept_renewal(&self, key: &PublicKey) -> Result<Option<Renewal>> {
         let kept = self.archive.record(MODULE, RENEWAL_RECORD).await?;
         let kept = kept.and_then(|kept| serde_json::from_slice::<Renewal>(&kept).ok());

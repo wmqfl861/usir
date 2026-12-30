@@ -1004,6 +1004,159 @@ fn another_phone_goes_on_from_where_the_first_one_was_lost() {
     });
 }
 
+/// What the server loses while the user goes back to an earlier phone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Loses {
+    Nothing,
+    /// The private keys, before the user logs in there.
+    PrivateKeys,
+    /// The key of the key backup, once that login has it.
+    BackupKey,
+}
+
+/// The phone stops while it replaces the key, the user goes on with another
+/// one, and then logs in on the first one again. What that has noted was true
+/// of the login before. This one has none of the messages, and fetches them
+/// wherever it stops meanwhile; also when it has to make a new identity or a
+/// new key backup, as the server has lost what brings the present one back.
+#[test]
+fn a_later_login_fetches_the_messages() {
+    block_on(async {
+        for (stops_at, loses) in [
+            ("finish_key_rotation", Loses::Nothing),
+            ("finish_key_rotation", Loses::PrivateKeys),
+            ("key_rotation_chain", Loses::PrivateKeys),
+            ("finish_key_rotation", Loses::BackupKey),
+        ] {
+            let mut times = 0;
+            for answered in 0.. {
+                let what = format!("{stops_at}, {loses:?}, {answered} answered");
+                let harness = RealIdentityHarness::new();
+                let world = World::new(&harness);
+                let setup = &world.setup;
+                let mut replacing = world.about_to_replace(1960).await;
+                let first = &replacing.before.phone;
+                let lose = |secret| setup.server.set_account_data(&first.user_id(), secret, None).unwrap();
+                harness.network.break_at(stops_at, false);
+                let broken = first.identity.replace_key(&world.reached_by(first), QUIET).await;
+                assert_eq!(broken.unwrap_err().kind, ErrorKind::Network, "{what}");
+
+                let next = world.with_the_key(&replacing.new, 1961).await;
+                let set_up = next.identity.set_up_with(&world.reached_by(&next), QUIET).await;
+                assert_eq!(set_up, Ok(SetUp::Ready), "{what}");
+                let message = write_another(&next, &replacing.before.messages[0].0).await;
+                next.client.log_out().await.unwrap();
+                let version = backup(setup, first);
+                if loses == Loses::PrivateKeys {
+                    lose(MASTER_SECRET);
+                }
+
+                let again = logged_in_again(setup, first).await;
+                let server = world.reached_by(&again);
+                harness.network.break_after(answered, true);
+                let set_up = again.identity.set_up_with(&server, QUIET).await;
+                let is_through = harness.network.is_whole();
+                harness.network.mend();
+                match set_up {
+                    // It can do without some of the answers.
+                    Ok(set_up) => assert_eq!(set_up, SetUp::Ready, "{what}"),
+                    Err(error) => assert!(!is_through && error.kind == ErrorKind::Network, "{what}: {error:?}"),
+                }
+                if loses == Loses::BackupKey {
+                    if again.identity.replacement().await != Ok(Replacement::UnderWay) {
+                        break;
+                    }
+                    if again.client.held_master_key().await.unwrap().is_none() {
+                        continue;
+                    }
+                    lose(BACKUP_SECRET);
+                }
+                times += 1;
+                harness.network.requests();
+                let set_up = again.identity.set_up_with(&server, QUIET).await;
+                assert_eq!(set_up, Ok(SetUp::Ready), "{what}");
+                let asked = harness.network.requests();
+                let ends = asked.iter().filter(|request| **request == "finish_key_rotation");
+                assert!(ends.count() <= 1, "{what}: {asked:?}");
+                // The new identity can go with the key backup that is there.
+                if loses != Loses::PrivateKeys {
+                    let is_same = backup(setup, &again) == version;
+                    assert_eq!(is_same, loses == Loses::Nothing, "{what}");
+                }
+                replacing.before.messages.push(message);
+                for message in &replacing.before.messages {
+                    assert!(reads_message(&again, message).await, "{what}: {message:?}");
+                }
+                replacing.before.phone = again;
+                is_replaced(&world, &replacing, &what).await;
+                if is_through {
+                    break;
+                }
+            }
+            assert!(times > 0, "{stops_at}, {loses:?}");
+        }
+    });
+}
+
+/// The server has lost the key of the key backup as well. Nothing brings the
+/// messages back, and the user hears of that.
+#[test]
+fn a_later_login_says_what_it_cannot_fetch() {
+    let harness = RealIdentityHarness::new();
+    let world = World::new(&harness);
+    block_on(async {
+        let replacing = world.about_to_replace(1965).await;
+        let first = &replacing.before.phone;
+        harness.network.break_at("finish_key_rotation", false);
+        let broken = first.identity.replace_key(&world.reached_by(first), QUIET).await;
+        assert_eq!(broken.unwrap_err().kind, ErrorKind::Network);
+        let next = world.with_the_key(&replacing.new, 1966).await;
+        let set_up = next.identity.set_up_with(&world.reached_by(&next), QUIET).await;
+        assert_eq!(set_up, Ok(SetUp::Ready));
+        next.client.log_out().await.unwrap();
+        for secret in [MASTER_SECRET, BACKUP_SECRET] {
+            let lost = world.setup.server.set_account_data(&first.user_id(), secret, None);
+            lost.unwrap();
+        }
+
+        let first = logged_in_again(&world.setup, first).await;
+        let set_up = first.identity.set_up_with(&world.reached_by(&first), QUIET).await;
+        assert_eq!(set_up, Ok(SetUp::Ready));
+        assert!(!reads_message(&first, &replacing.before.messages[0]).await);
+        let says = concerns(&first).await;
+        assert_eq!(says, [Concern::EarlierMessagesLost, Concern::KeyReplaced]);
+    });
+}
+
+/// The first try stopped before the server could hear of the new key, and the
+/// user logs in again. When this login begins once more, it writes the way to
+/// the messages down as ever, and does not wait for them first.
+#[test]
+fn a_later_login_begins_as_fast_as_the_first_one() {
+    let harness = RealIdentityHarness::new();
+    let world = World::new(&harness);
+    block_on(async {
+        let mut replacing = world.about_to_replace(1970).await;
+        let phone = &replacing.before.phone;
+        harness.network.break_at("prepare_key_rotation", false);
+        let broken = phone.identity.replace_key(&world.reached_by(phone), QUIET).await;
+        assert_eq!(broken.unwrap_err().kind, ErrorKind::Network);
+
+        let phone = logged_in_again(&world.setup, phone).await;
+        let server = world.reached_by(&phone);
+        harness.network.break_at("restore_room_keys_from_backup", false);
+        let broken = phone.identity.set_up_with(&server, QUIET).await;
+        assert_eq!(broken.unwrap_err().kind, ErrorKind::Network);
+        harness.network.requests();
+        assert_eq!(phone.identity.replace_key(&server, QUIET).await, Ok(SetUp::Ready));
+        let asked = harness.network.requests();
+        let fetches = |request: &&str| request.starts_with("restore_room_keys");
+        assert!(!asked.iter().any(fetches), "{asked:?}");
+        replacing.before.phone = phone;
+        is_replaced(&world, &replacing, "begun again").await;
+    });
+}
+
 /// Both phones make everything anew at the same time, and take it away from
 /// each other, however far one of them is ahead. They come to an end with the
 /// same identity, and neither says that somebody has replaced it.
@@ -1478,8 +1631,40 @@ fn no_other_phone_hands_over_the_identity_from_before() {
     });
 }
 
+/// Two other phones make another identity one after the other. The user hears
+/// of it on the one whose identity it is, and only there.
+#[test]
+fn an_identity_is_said_where_it_was_made() {
+    let harness = RealIdentityHarness::new();
+    let world = World::new(&harness);
+    block_on(async {
+        let replacing = world.about_to_replace(1955).await;
+        let first = &replacing.before.phone;
+        harness.network.break_at("rotate_key", true);
+        let broken = first.identity.replace_key(&world.reached_by(first), QUIET).await;
+        assert_eq!(broken.unwrap_err().kind, ErrorKind::Network);
+        let [one, other] = [1956, 1957].map(|seed| world.with_the_key(&replacing.new, seed));
+        let one = one.await;
+        harness.network.break_at("store_cross_signing_keys", false);
+        let broken = one.identity.set_up_with(&world.reached_by(&one), QUIET).await;
+        assert_eq!(broken.unwrap_err().kind, ErrorKind::Network);
+        let made = one.master_key().await;
+
+        let other = other.await;
+        for phone in [&other, &one] {
+            let set_up = phone.identity.set_up_with(&world.reached_by(phone), QUIET).await;
+            assert_eq!(set_up, Ok(SetUp::Ready));
+        }
+        assert_ne!(one.master_key().await, made);
+        assert_eq!(one.master_key().await, other.master_key().await);
+        assert_eq!(concerns(&other).await, [Concern::IdentityRebuilt]);
+        assert_eq!(concerns(&one).await, []);
+    });
+}
+
 /// Another phone makes another identity, and an answer gets lost on the way.
-/// The user hears of the new identity all the same.
+/// The user hears of the new identity all the same, also when they have logged
+/// in there again meanwhile.
 #[test]
 fn an_identity_made_in_two_goes_is_said() {
     block_on(async {
@@ -1492,8 +1677,8 @@ fn an_identity_made_in_two_goes_is_said() {
             "set_secret",
             "finish_key_rotation",
         ] {
-            for heard in [false, true] {
-                let what = format!("{request}, heard: {heard}");
+            for (heard, is_later) in [(false, false), (true, false), (false, true), (true, true)] {
+                let what = format!("{request}, heard: {heard}, another login: {is_later}");
                 let harness = RealIdentityHarness::new();
                 let world = World::new(&harness);
                 let replacing = world.about_to_replace(1950).await;
@@ -1507,7 +1692,11 @@ fn an_identity_made_in_two_goes_is_said() {
                 harness.network.break_at(request, heard);
                 let broken = next.identity.set_up_with(&server, QUIET).await;
                 assert_eq!(broken.unwrap_err().kind, ErrorKind::Network, "{what}");
-                let set_up = next.identity.set_up_with(&server, QUIET).await;
+                let next = match is_later {
+                    true => logged_in_again(&world.setup, &next).await,
+                    false => next,
+                };
+                let set_up = next.identity.set_up_with(&world.reached_by(&next), QUIET).await;
                 assert_eq!(set_up, Ok(SetUp::Ready), "{what}");
                 assert_ne!(next.master_key().await, found, "{what}");
                 assert_eq!(concerns(&next).await, [Concern::IdentityRebuilt], "{what}");

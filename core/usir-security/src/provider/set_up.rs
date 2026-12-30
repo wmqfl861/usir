@@ -334,16 +334,16 @@ impl DeviceIdentity {
         self.keep_done(done).await
     }
 
-    /// Fetches the room keys of the key backup, unless this device has them: a
-    /// reset is about to put another in its place. Fails only when that may
-    /// work later.
-    pub(super) async fn fetch_last_room_keys(&self) -> Result<()> {
+    /// Fetches the room keys of the key backup, unless this device has them:
+    /// another one is about to take its place. Answers whether it has them now,
+    /// and fails only when that may work later.
+    pub(super) async fn fetch_last_room_keys(&self) -> Result<bool> {
         // The identity that this device held last, whichever the server shows.
         let last = self.crypto.last_held_master_key().await?;
         if let Some(last) = last.as_ref().and_then(master_key_bytes) {
             let owner = self.account().await?.owner_with(last);
             if self.done(&owner).await?.room_keys {
-                return Ok(());
+                return Ok(true);
             }
         }
         let fetched = self.crypto.restore_room_keys_from_backup().await;
@@ -355,9 +355,9 @@ impl DeviceIdentity {
             // to take the key, or that goes with an identity which is not the
             // account's any more.
             let seed = self.recovery_secret().await?;
-            return self.fetch_room_keys_with(&seed).await.map(drop);
+            return self.fetch_room_keys_with(&seed).await;
         }
-        unless_gone(fetched).map(drop)
+        unless_gone(fetched)
     }
 
     /// Starts a new key backup, whose key `recovery` opens, as it opens none of
