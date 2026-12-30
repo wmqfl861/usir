@@ -116,6 +116,8 @@
   "conversationStopDownload": "Stop the download",
   "conversationProgress": "{done} of {total}",
   "conversationPaused": "Paused. It goes on by itself once they open the app",
+  "conversationPausedBlocked": "Paused. It goes on by itself once you unblock them",
+  "conversationPausedIdentity": "Paused. It goes on by itself once their identity is confirmed",
   "conversationDownloadFailed": "The download failed",
   "conversationDownloadNoSpace": "The download failed: this phone has no space left",
   "conversationDownloadNotAsSent": "The download failed: the server gave a different file",

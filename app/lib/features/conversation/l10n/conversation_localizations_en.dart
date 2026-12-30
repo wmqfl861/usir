@@ -447,6 +447,14 @@ class ConversationLocalizationsEn extends ConversationLocalizations {
       'Paused. It goes on by itself once they open the app';
 
   @override
+  String get conversationPausedBlocked =>
+      'Paused. It goes on by itself once you unblock them';
+
+  @override
+  String get conversationPausedIdentity =>
+      'Paused. It goes on by itself once their identity is confirmed';
+
+  @override
   String get conversationDownloadFailed => 'The download failed';
 
   @override

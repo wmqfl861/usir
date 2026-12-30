@@ -498,6 +498,9 @@ class _OpenedState extends State<_Opened>
       widget.view.describe(context, error);
 
   @override
+  String whyPaused(BuildContext context) => pausedText(context, _state?.noSend);
+
+  @override
   Future<void> openMenu(MessageView asked) async {
     final choice = await chooseForMessage(
       context,

@@ -533,7 +533,7 @@ class _Download extends StatelessWidget {
       spacing: Gaps.m,
       children: [
         if (paused)
-          Text(texts.conversationPaused, style: style)
+          Text(host.whyPaused(context), style: style)
         else
           TransferValue(
             conversation: host.conversation,

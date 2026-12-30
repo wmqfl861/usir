@@ -413,6 +413,12 @@ class ConversationLocalizationsZh extends ConversationLocalizations {
   String get conversationPaused => '已暂停，对方打开 App 以后自动继续';
 
   @override
+  String get conversationPausedBlocked => '已暂停，取消拉黑以后自动继续';
+
+  @override
+  String get conversationPausedIdentity => '已暂停，确认对方的身份以后自动继续';
+
+  @override
   String get conversationDownloadFailed => '没有下载成功';
 
   @override

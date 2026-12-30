@@ -582,6 +582,14 @@
   "@conversationPaused": {
     "description": "Below the name of a file."
   },
+  "conversationPausedBlocked": "已暂停，取消拉黑以后自动继续",
+  "@conversationPausedBlocked": {
+    "description": "The same in a private chat with somebody whom the user has blocked."
+  },
+  "conversationPausedIdentity": "已暂停，确认对方的身份以后自动继续",
+  "@conversationPausedIdentity": {
+    "description": "The same in a private chat where the identity of the other person has changed or is not confirmed yet."
+  },
   "conversationDownloadFailed": "没有下载成功",
   "@conversationDownloadFailed": {
     "description": "Below the name of a file."

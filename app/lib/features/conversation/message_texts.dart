@@ -426,6 +426,18 @@ class WhyNoSending extends StatelessWidget {
   };
 }
 
+/// What a file of a private chat waits for that only the peer's phone has.
+/// While [noSend] is about the peer nothing comes from there, whether or not
+/// they open the app.
+String pausedText(BuildContext context, NoSendReason? noSend) {
+  final texts = ConversationLocalizations.of(context);
+  return switch (noSend) {
+    NoSendReason_PeerBlocked() => texts.conversationPausedBlocked,
+    NoSendReason_ChatAlert() => texts.conversationPausedIdentity,
+    _ => texts.conversationPaused,
+  };
+}
+
 /// Why the user cannot write in a conversation, but see [WhyNoSending]. What
 /// a private chat knows better, its page says itself.
 String noSendText(BuildContext context, NoSendReason reason) {
