@@ -457,21 +457,31 @@ def at_once(what: Any, times: int) -> None:
 def complaints() -> None:
     """What the servers wrote into their logs as warnings and errors, counted."""
     for name in ("hs1", "hs2", "directory", "hs1-ingress", "hs2-ingress", "hs1-db", "hs2-db"):
-        found: Counter[str] = Counter()
+        wrong: Counter[str] = Counter()
+        warned: Counter[str] = Counter()
         first: dict[str, str] = {}
+        at = ""
         with subprocess.Popen(["docker", "logs", f"usir-dev-{name}-1"], stdout=subprocess.PIPE,
                               stderr=subprocess.STDOUT, text=True, errors="replace") as log:
             for line in log.stdout or ():
-                if not re.search(r" - (WARNING|ERROR|CRITICAL) - |ERROR:|FATAL:|WARNING:|\"level\":\"(error|warn)|"
-                                 r"^[A-Za-z_.]+(Error|Exception|Timeout)\b", line):
+                if re.match(r"20\d\d-", line):
+                    at = line[:19]
+                if "finished log context" in line or "Called stop on logcontext" in line:
+                    continue
+                bad = re.search(r" - (ERROR|CRITICAL) - |ERROR:|FATAL:|\"level\":\"error|"
+                                r"^[A-Za-z_.]+(Error|Exception|Timeout)\b", line)
+                if not bad and not re.search(r" - WARNING - |WARNING:|\"level\":\"warn", line):
                     continue
                 key = re.sub(r"^\S+ \S+ - ", "", line)
-                key = re.sub(r"[$!@#][^ ,)'\"\]]+|\b[A-Z]+-[0-9A-Za-z-]+|0x[0-9a-f]+|\d+(\.\d+)?", "*", key)[:200].strip()
-                found[key] += 1
-                first.setdefault(key, line[:19])
-        print(f"\n== {name}: warnings and errors in its log")
-        for key, n in found.most_common(40):
-            print(f"  {n:6} (first {first[key]}) {key}")
+                key = re.sub(r"%[0-9A-F]{2}\S+|[$!@#][^ ,)'\"\]]+|0x[0-9a-f]+|"
+                             r"\b(?=[\w-]*[A-Z])(?=[\w-]*[a-z])[\w-]{16,}\b|"
+                             r"\b[A-Z]+-[0-9A-Za-z-]+|\d+(\.\d+)?", "*", key)[:220].strip()
+                (wrong if bad else warned)[key] += 1
+                first.setdefault(key, line[:19] if re.match(r"20\d\d-", line) else at)
+        for title, found, most in (("errors", wrong, 80), ("warnings", warned, 25)):
+            print(f"\n== {name}: {title} in its log, {len(found)} kinds")
+            for key, n in found.most_common(most):
+                print(f"  {n:6} (first {first[key]}) {key}")
 
 
 def main() -> None:
