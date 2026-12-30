@@ -2,6 +2,7 @@
 
 package org.usir.app
 
+import android.annotation.SuppressLint
 import android.app.Activity
 import androidx.credentials.CredentialManager
 import androidx.credentials.CredentialManagerCallback
@@ -23,6 +24,7 @@ internal class GoogleLogin(private val activity: Activity) {
      * [nonce] in it as it is. "closed" when the user closed it, and "none" when it does not work
      * here, whatever the reason: there is Google's page in the browser as well.
      */
+    @SuppressLint("CredentialManagerMisuse") // A phone without an account of Google is one reason of many.
     fun show(
         clientId: String,
         nonce: String,

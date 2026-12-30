@@ -2,6 +2,7 @@
 
 package org.usir.app
 
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Intent
@@ -66,6 +67,7 @@ internal class FileDialogs(private val activity: Activity) {
      * Copies the pictures that the user chooses to [to], where there is a place for as many as the
      * user may choose. Answers with what has become of them, or with null.
      */
+    @SuppressLint("InlinedApi")
     fun pickPictures(
         to: List<String>,
         result: MethodChannel.Result,
@@ -83,6 +85,7 @@ internal class FileDialogs(private val activity: Activity) {
      * Came with Android 13; before that there are [documents]. Neither needs a permission: the app
      * sees only what the user chooses.
      */
+    @SuppressLint("InlinedApi")
     private fun pictures() = Intent(MediaStore.ACTION_PICK_IMAGES).setType("image/*")
 
     private fun documents(type: String) =
@@ -292,7 +295,7 @@ internal class FileDialogs(private val activity: Activity) {
             Os.fsync(file.fileDescriptor)
         } catch (e: ErrnoException) {
             // Not a file but a pipe to the app that stores it.
-            if (e.errno != OsConstants.EINVAL && e.errno != OsConstants.EROFS) throw e.rethrowAsIOException()
+            if (e.errno != OsConstants.EINVAL && e.errno != OsConstants.EROFS) throw IOException(e.message, e)
         }
     }
 

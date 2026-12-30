@@ -2,6 +2,7 @@
 
 package org.usir.app.push
 
+import android.annotation.SuppressLint
 import android.app.AlarmManager
 import android.app.Notification
 import android.app.PendingIntent
@@ -158,6 +159,8 @@ class ConnectionService :
         Arrival.take(this, Signal(room, event))
     }
 
+    /** It is on the disk before the connection goes on: from there it asks when it starts anew. */
+    @SuppressLint("ApplySharedPref")
     override fun remember(mark: String) {
         kept(this).edit().putString(MARK, mark).commit()
     }
@@ -266,5 +269,11 @@ class ConnectionEndedReceiver : BroadcastReceiver() {
     override fun onReceive(
         context: Context,
         intent: Intent,
-    ) = ConnectionService.resume(context)
+    ) {
+        if (intent.action in ENDS) ConnectionService.resume(context)
+    }
+
+    private companion object {
+        val ENDS = setOf(Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED)
+    }
 }

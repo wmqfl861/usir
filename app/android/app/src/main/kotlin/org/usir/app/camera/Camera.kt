@@ -128,12 +128,14 @@ internal class Camera(
     }
 
     /** An app that is more important wants it. */
-    override fun onDisconnected(camera: CameraDevice) = onError(camera, 0)
+    override fun onDisconnected(camera: CameraDevice) = lost(camera)
 
     override fun onError(
         camera: CameraDevice,
         error: Int,
-    ) {
+    ) = lost(camera)
+
+    private fun lost(camera: CameraDevice) {
         device = camera
         fail("busy")
     }
