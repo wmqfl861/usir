@@ -551,6 +551,9 @@ class AccountLocalizationsZh extends AccountLocalizations {
   String get accountServerSilent => '连不上你的服务器，正在重试';
 
   @override
+  String get accountWrongDate => '连不上你的服务器，请看看手机的日期对不对';
+
+  @override
   String get accountConnecting => '正在连接服务器';
 
   @override

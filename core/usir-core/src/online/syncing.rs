@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use usir_media::Expected;
 use usir_types::clock::timeout;
+use usir_types::error::codes::CERTIFICATE_DATE;
 use usir_types::matrix::SyncItem;
 use usir_types::{DeviceId, ErrorKind, Result, Rng, Timestamp, UsirError};
 
@@ -158,6 +159,7 @@ impl Work {
                     let connected = std::mem::take(up_to_date);
                     *failures += 1;
                     self.show(match e.kind {
+                        _ if e.code == CERTIFICATE_DATE => Connection::WrongDate,
                         ErrorKind::Network | ErrorKind::Unavailable if !connected => Connection::ServerUnreachable,
                         _ => Connection::Connecting,
                     });

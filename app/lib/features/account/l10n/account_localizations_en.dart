@@ -602,6 +602,10 @@ class AccountLocalizationsEn extends AccountLocalizations {
   String get accountServerSilent => 'Your server does not answer. Trying again';
 
   @override
+  String get accountWrongDate =>
+      'Cannot reach your server. Is the date of this phone right?';
+
+  @override
   String get accountConnecting => 'Connecting to your server';
 
   @override

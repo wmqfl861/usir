@@ -227,7 +227,8 @@ class PhonePush {
     Connection.idle || Connection.connected => true,
     Connection.connecting ||
     Connection.noNetwork ||
-    Connection.serverUnreachable => false,
+    Connection.serverUnreachable ||
+    Connection.wrongDate => false,
   };
 
   /// One after the other: the user can take a while to answer. A bug in one

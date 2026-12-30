@@ -153,6 +153,8 @@ void main() {
     expect(find.text('正在连接服务器'), findsOneWidget);
     await become(tester, core, Connection.serverUnreachable);
     expect(find.text('连不上你的服务器，正在重试'), findsOneWidget);
+    await become(tester, core, Connection.wrongDate);
+    expect(find.text('连不上你的服务器，请看看手机的日期对不对'), findsOneWidget);
 
     // A page that opens now says it from the start.
     await tapOn(tester, key('me.privacy'));

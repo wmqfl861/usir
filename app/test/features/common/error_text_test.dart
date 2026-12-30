@@ -31,6 +31,7 @@ const _codes = [
   CoreErrorCodes.fileNotWritten,
   CoreErrorCodes.secretLocked,
   CoreErrorCodes.secretLost,
+  CoreErrorCodes.certificateDate,
   CoreErrorCodes.otherServerUnreachable,
 ];
 

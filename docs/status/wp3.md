@@ -5,6 +5,12 @@
 
 ## 做到哪一步
 
+登录已经结束的手机上，频道也能标成看过（PR #1584；私聊在 #1203 里做了）。退出登录、换到别的手机或者账号被停以后，留在手机上的消息还能看，以前看过了也一直显示未读。写进存档的是 `core/usir-core/src/channels/seen.rs`，和登录着的时候同一套规则：自己写的、还没有排好位置的那条，不当作看到了那里。测试：`core/usir-core/src/channels/tests/sending/writing.rs` 的 `what_waits_can_be_marked_as_seen_without_a_login`，从 App 调的 `core/usir-ffi/src/conversation/channel/tests/flows.rs` 的 `what_waits_can_be_marked_as_read_when_the_login_is_over`。
+
+手机的日期差得很远时，App 说是日期的事（PR #1584，WP0 提的）。没电太久的手机会回到几年前，也有人把日期设错；这时服务器的证书看起来过期了或者还没有生效，每个请求都失败，App 以前只说“连不上服务器，请检查网络”。现在登录页、出错的提示和页面顶上那一条都请用户看看日期。认得出的是证书的错误（`core/usir-types/src/tls.rs`），证书真的过期时也是同一种，所以话里两种都说到。日期改对以后自己接上，不用重开 App。测试：两种证书的真的连接 `core/usir-core/src/server/tests.rs` 和 `core/usir-matrix/tests/requests.rs` 的 `a_certificate_that_is_not_good_today_is_told_apart`，顶上那一条 `core/usir-core/src/online/tests.rs` 的 `a_wrong_date_shows_until_it_is_right`；安卓上由 `app/integration_test/https_test.dart` 每晚连一台证书过期的服务器。苹果的系统只给一句话和一个编号，照它的源码认，还没有在 iPhone 或模拟器上试过。
+
+开发计划里 WP3 的 11 条验收标准逐条对过（PR #1584），证据列在[后面的表](#已经达到的验收标准)里。补了两处：传 100 MB 的文件时量内存，`UsirApp` 和 `AuthApi` 里三个还没有测试的函数。一直是空壳的命令行客户端 `usir-cli` 去掉了，它要做的由整个 App 的测试做。
+
 安卓上退出再打开 App，前一个还有事在等网络也打得开（PR #1577，WP9 发现的）。系统收走了界面、进程还在时，App 会在同一个进程里再打开一次。以前等前一个自己放手，断网时有一张图片没有取到，就怎么再试都打不开；现在先把前一个关掉（`Core::open_anew`），登录、退出、注销做到一半的停在能收尾的地方。做法见 [ADR 0028](../adr/0028-sync-loop.md) 第 13 条。测试：`core/usir-ffi/src/session/tests/reopen.rs`，`core/usir-core/src/account/tests.rs` 的 `it_closes_for_everybody_who_has_it`、`it_closes_after_what_has_begun` 和 `it_does_not_wait_long_for_a_server_when_it_closes`。
 
 往回翻消息，晚到的不再漏掉（PR #1573）。两台服务器有一阵连不上，过后才补来的消息，服务器那一半由 WP1 做好了（#1442、#1471），这是手机这一半。做法和理由见 [ADR 0033](../adr/0033-messages-of-channels.md) 第 34 到 38 条。
@@ -282,11 +288,10 @@ matrix-sdk 升到 0.20.1（安全修复）。
 
 ## 下一步
 
-1. 登录已经结束的手机上，频道也能标成看过（私聊在 PR #1203 里做了）。
-2. “整理存档”：坏了以后把读得出的抄进新文件（ADR 0014 第 6 条）。
-3. `export_room_keys` 按房间分段读，用不着一次装下全部房间密钥。
-4. C2 的其余部分：身份变化的事件（WP4 要用；停下时不核对，写进新的私钥之前取消进行中的核对，见 ADR 0015），忽略名单。
-5. `DiagnosticsApi`（WP9 写第一版，WP3 审签名）。
+1. “整理存档”：坏了以后把读得出的抄进新文件（ADR 0014 第 6 条）。
+2. `export_room_keys` 按房间分段读，用不着一次装下全部房间密钥。
+3. C2 的其余部分：身份变化的事件（WP4 要用；停下时不核对，写进新的私钥之前取消进行中的核对，见 ADR 0015），忽略名单。
+4. `DiagnosticsApi`（WP9 写第一版，WP3 审签名）。
 
 2026-12-24 商定由 WP7 写、WP3 审的：二次验证、登录口令、注销账号、Google 和 Apple 登录，`SettingsApi` 的其余部分。
 
@@ -294,7 +299,21 @@ matrix-sdk 升到 0.20.1（安全修复）。
 
 ## 已经达到的验收标准
 
-- 第 5 条（密钥接收者的对抗测试）：社群的创建者收不到房间密钥，它有带密钥的设备时报告；私聊里的第三个账号从双方都收不到房间密钥，它的消息也不交给双方；没有规则的房间不发任何密钥；对方的主密钥和登记的不一致时不发，接受新密钥之后才发；历史密钥包同样只给社群的成员、永远不给创建者，私聊不交出历史。证据：`usir_testkit::matrix::conformance` 里第一批的 4 个测试和 `invites_hand_over_history_only_when_asked`、`history_invites_need_a_community_rule`，在 CI 的 `test`（假实现）和 `devserver`（本地 Synapse）两项里运行；`usir-matrix/src/key_rules.rs` 的单元测试，包括 `peers_get_room_keys_only_on_devices_of_the_registered_key`。WP5 的 #340 在私聊模块里也对着本地 Synapse 测了一遍：运营者关掉服务器的两人规则、把第三个账号拉进按模板建的私聊，它拿不到房间密钥，它的消息不交给双方，双方都收到警报（`core/usir-dm/tests/devserver.rs`）；改 `KeyRule` 的过滤或者 `ExtraMember` 警报时也要让它通过。
+| 开发计划里 WP3 的验收标准 | 证据 |
+| --- | --- |
+| 1. 注册登录，收发文字、图片、语音和文件，重启后都在 | 整个 App 的核心库对着两台真的开发服务器走：邮箱注册和再打开 `core/usir-core/tests/devserver/account.rs::a_mail_makes_an_account_that_stays`，文字 `core/usir-core/tests/devserver/channels.rs::a_channel_says_what_has_happened`，图片和文件 `core/usir-core/tests/devserver/files.rs::an_image_goes_from_phone_to_phone`、`core/usir-core/tests/devserver/files.rs::a_file_comes_from_another_server`；语音在每晚的三台手机随机走里（`tests/e2e/wp8/three_phones.sh`）。计划里写的是“命令行客户端”：这些测试直接用 App 的核心库，做的就是它要做的事，所以没有另外写一个，空壳的 `usir-cli` 去掉了 |
+| 2. 两种存档、两种 Matrix 客户端各过同一套测试 | 存档：`usir_testkit::archive::conformance`，SQLCipher 的另有随机的对照 `core/usir-store/tests/like_memory.rs`；Matrix：`usir_testkit::matrix::conformance`，真的那一边在 `core/usir-matrix/tests/devserver.rs` |
+| 3. 存档里没有明文，密钥只经过 `SecretStore` | `core/usir-store/tests/archive.rs::the_files_are_encrypted`、`core/usir-store/tests/files.rs::nothing_on_the_storage_says_what_is_there` |
+| 4. 不发已读回执和输入状态 | `tools/ci/app_requests.py`：核心库和整个 App 的测试跑完以后，看服务器记下的每一个请求，integration 流水线的最后一步 |
+| 5. 房间密钥只给该给的人 | 见表格下面 |
+| 6. 100 万条消息时的速度 | `docs/verification/08-local-archive.md`，标着待真机复核；手机上的由 WP9 的测量 App 量 |
+| 7. 断网、重连、杀进程，消息不丢也不重复 | `core/usir-core/src/channels/tests/sending.rs::wherever_the_app_ends_a_message_goes_once`，随机的 `core/usir-core/src/channels/tests/sending/random.rs::whatever_happens_each_message_goes_once`，真的服务器上 `core/usir-core/tests/devserver/channels.rs::what_was_written_goes_once_although_the_app_is_closed`；私聊的由 WP5 测 |
+| 8. 账号没有了，存档还打得开、导得出 | `core/usir-core/src/account/tests.rs::a_deleted_account_says_so`、`core/usir-core/src/online/tests/standing.rs::the_operator_stops_an_account`、`core/usir-core/src/online/tests/backups.rs::a_backup_has_what_the_phone_has` |
+| 9. 附件先预留、再声明、最后确认；100 MB 的文件多占不到 50 MB 内存 | `core/usir-testkit/src/server_api/conformance/media.rs::only_the_declared_file_gets_there`、`core/usir-testkit/src/server_api/conformance/media.rs::only_its_own_message_confirms_a_file`；内存 `core/usir-core/tests/devserver/large_files.rs::a_file_takes_little_memory`，流水线里是 32 MB，多出来的不许到一半；2026-12-30 在开发机上用 100 MB 跑过，传上去多 4 MB，取回来多 2 MB |
+| 10. 往回翻到保留期、到自己加入的时候就停 | `core/usir-core/src/channels/tests/gaps.rs::nothing_is_asked_for_that_the_server_has_deleted`、`core/usir-core/src/channels/tests/gaps.rs::nothing_is_asked_for_from_before_the_account_came` |
+| 11. C1 里自己的每个函数都有测试，绑定和 Mock 一致 | `app/test/host_core/`（真的核心库）、`app/test/mock_core/` 和 `core/usir-ffi/src/session/tests/`；绑定由流水线的 bindings 一项核对。会话里的 `loadNewer` 和 `transferProgress` 要有账号才用得上：里面的一层在 `core/usir-ffi/src/conversation/` 测，整个 App 对着真的服务器时也会用到（`app/test/three_phones/`、`app/integration_test/two_people_test.dart`） |
+
+第 5 条（密钥接收者的对抗测试）：社群的创建者收不到房间密钥，它有带密钥的设备时报告；私聊里的第三个账号从双方都收不到房间密钥，它的消息也不交给双方；没有规则的房间不发任何密钥；对方的主密钥和登记的不一致时不发，接受新密钥之后才发；历史密钥包同样只给社群的成员、永远不给创建者，私聊不交出历史。证据：`usir_testkit::matrix::conformance` 里第一批的 4 个测试和 `invites_hand_over_history_only_when_asked`、`history_invites_need_a_community_rule`，在 CI 的 `test`（假实现）和 `devserver`（本地 Synapse）两项里运行；`usir-matrix/src/key_rules.rs` 的单元测试，包括 `peers_get_room_keys_only_on_devices_of_the_registered_key`。WP5 的 #340 在私聊模块里也对着本地 Synapse 测了一遍：运营者关掉服务器的两人规则、把第三个账号拉进按模板建的私聊，它拿不到房间密钥，它的消息不交给双方，双方都收到警报（`core/usir-dm/tests/devserver.rs`）；改 `KeyRule` 的过滤或者 `ExtraMember` 警报时也要让它通过。
 
 ## 没有解决的问题
 

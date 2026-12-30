@@ -97,6 +97,8 @@ String serverErrorText(BuildContext context, UsirError error, String name) {
       name,
     ),
     LoginErrorCodes.serverMismatch => texts.accountErrorServerMismatch(name),
+    // There is a server, so the name is right.
+    CoreErrorCodes.certificateDate => errorText(context, error),
     // The official name is not typed, so it is right.
     _
         when error.kind == ErrorKind.network &&

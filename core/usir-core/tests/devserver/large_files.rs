@@ -11,20 +11,26 @@
 //! `--nocapture` the test says how long the file took, and how much memory the
 //! two apps had. What else can go wrong on the way is tested with fakes
 //! (`usir-dm/tests/engine/files.rs`).
+//!
+//! One that goes through a server takes little memory (WP3 acceptance item 9).
+//! That item asks for 100 MiB, the most that a server takes.
 
 use std::io::{Read as _, Write as _};
 use std::path::Path;
+use std::process::Command;
 
 use sha2::{Digest as _, Sha256};
+use usir_community::Role;
 use usir_core::files::export;
 use usir_core::online::Connection;
 use usir_dm::delivery::{Delivery, OutgoingState, OutgoingStatus, Path as Way, RECORD_MODULE};
-use usir_media::{NewFile, TakenIn};
+use usir_media::{NewFile, TakenIn, here};
 use usir_types::archive::FileRecord;
 use usir_types::{Archive as _, ConversationId, MessageId, NetworkState};
 
 use super::account::Phone;
 use super::apps::{STEP, eventually, run};
+use super::files::media_of;
 use super::online::App;
 use super::*;
 
@@ -71,15 +77,38 @@ fn since(start: Timestamp) -> Duration {
     SystemClock.now().checked_duration_since(start).unwrap_or_default()
 }
 
-/// The memory of this process, as Linux counts it: now, and at most since the
-/// last call.
-fn memory() -> String {
-    let status = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
-    let of = |name: &str| status.lines().find(|line| line.starts_with(name));
-    let [now, most] = ["VmRSS:", "VmHWM:"].map(|name| of(name).unwrap_or("unknown").replace('\t', " "));
-    // Starts to count anew.
-    let _ = std::fs::write("/proc/self/clear_refs", "5");
-    format!("{now}, {most}")
+/// The memory of this process, as Linux counts it. It is 0 on other systems.
+#[derive(Default)]
+struct Memory {
+    now: u64,
+    /// At most since it was last looked at.
+    most: u64,
+}
+
+impl Memory {
+    fn look() -> Self {
+        if !cfg!(target_os = "linux") {
+            return Self::default();
+        }
+        let status = std::fs::read_to_string("/proc/self/status").unwrap();
+        let bytes = |name: &str| {
+            let line = status.lines().find_map(|line| line.strip_prefix(name)).unwrap();
+            line.trim().strip_suffix(" kB").unwrap().parse::<u64>().unwrap() * 1024
+        };
+        let looked = Self {
+            now: bytes("VmRSS:"),
+            most: bytes("VmHWM:"),
+        };
+        // Starts to count anew.
+        std::fs::write("/proc/self/clear_refs", "5").unwrap();
+        looked
+    }
+}
+
+impl std::fmt::Display for Memory {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} MiB of memory, at most {}", self.now / MIB, self.most / MIB)
+    }
 }
 
 impl App {
@@ -162,11 +191,11 @@ fn a_large_file_breaks_off_three_times() {
         let (size, dir) = (size(), tempfile::tempdir().unwrap());
         let chosen = dir.path().join("chosen");
         let hash = write_noise(&chosen, size);
-        println!("before it: {}", memory());
+        println!("before it: {}", Memory::look());
         let start = SystemClock.now();
         let message = &alice.sends_file(chat, &chosen).await;
         std::fs::remove_file(&chosen).unwrap();
-        println!("taken in: {:?}, {}", since(start), memory());
+        println!("taken in: {:?}, {}", since(start), Memory::look());
         bob.asks_for(chat, message).await;
         let start = SystemClock.now();
 
@@ -193,14 +222,14 @@ fn a_large_file_breaks_off_three_times() {
         bob.gets_to(chat, message, has, size).await;
         let is_whole = async || bob.file_of(chat, message).await.unwrap().size == Some(size);
         eventually("it does not get whole", is_whole).await;
-        println!("over there: {:?}, {}", since(start), memory());
+        println!("over there: {:?}, {}", since(start), Memory::look());
 
         let archive = bob.account.state().archive.unwrap();
         let file = bob.file_of(chat, message).await.unwrap();
         let saved = dir.path().join("saved");
         export(&*archive, &file, saved.clone()).await.unwrap();
         assert!(hash_of(&saved) == hash, "it is another file");
-        println!("saved: {}", memory());
+        println!("saved: {}", Memory::look());
 
         // It went straight there: nothing of it was on a server.
         let archive = alice.account.state().archive.unwrap();
@@ -214,5 +243,77 @@ fn a_large_file_breaks_off_three_times() {
         eventually("nobody tells her that it is there", has_arrived).await;
         let server = &alice.account.state().login.unwrap().server;
         assert_eq!(server.media_usage(None).await.unwrap().account.used, 0);
+    });
+}
+
+/// A file is read and written piece by piece on its way to the server and
+/// back: neither phone ever has half of it in its memory. This is for a process
+/// of its own, or the other tests would count as well.
+#[test]
+fn a_file_takes_little_memory() {
+    const ALONE: &str = "USIR_DEV_ALONE";
+    if std::env::var_os(ALONE).is_none() {
+        let mut alone = Command::new(std::env::current_exe().unwrap());
+        alone.args(["--exact", "large_files::a_file_takes_little_memory", "--nocapture"]);
+        let done = alone.env(ALONE, "yes").output().unwrap();
+        let [said, failures] = [&done.stdout, &done.stderr].map(|text| String::from_utf8_lossy(text));
+        println!("{said}{failures}");
+        assert!(done.status.success());
+        return;
+    }
+    run(async {
+        let server = Arc::new(SynapseHarness::new().await);
+        let (alices, bobs) = (Phone::new(&server), Phone::new(&server));
+        let (alice, bob) = tokio::join!(
+            App::of_new_account(&alices, &server),
+            App::of_new_account(&bobs, &server)
+        );
+        let community = alice.create_community(JoinMode::Approval).await;
+        alice.has_community(&community, Role::Owner).await;
+        bob.apply(&community).await;
+        alice.approve(&community, &bob.user()).await;
+        bob.has_community(&community, Role::Member).await;
+        let room = &alice.general(&community).await;
+        let chat = &ConversationId::of_channel(room);
+        let his = bob.account.state().archive.unwrap();
+        let is_in = async || his.conversation(chat).await.unwrap().is_some();
+        eventually("Bob does not get into the channel", is_in).await;
+
+        let most = server.server().server_info().await.unwrap().limits.file_bytes;
+        let size = size().min(most.unwrap());
+        let dir = tempfile::tempdir().unwrap();
+        let chosen = dir.path().join("chosen");
+        let hash = write_noise(&chosen, size);
+        let name = "large.bin".to_owned();
+        let (before, start) = (Memory::look(), SystemClock.now());
+        let media = media_of(&alice).await;
+        let taken = media.take_in(&chosen, NewFile::Other { name }).await.unwrap();
+        let files = |id: &MessageId| [taken.belong_to(chat, id), taken.to_upload()].concat();
+        let own = &alice.submits_with(room, taken.content.clone(), files).await;
+        let sent = alice.has_sent(room, own).await;
+        let after = Memory::look();
+        println!(
+            "{} MiB up: {:?}, {after}, {} before",
+            size / MIB,
+            since(start),
+            before.now / MIB
+        );
+        assert!(after.most.saturating_sub(before.now) < size / 2);
+
+        let message = &MessageId::of_event(&sent);
+        let is_there = async || his.message(chat, message).await.unwrap().is_some();
+        eventually("the message does not come", is_there).await;
+        let (before, start) = (Memory::look(), SystemClock.now());
+        media_of(&bob).await.fetch(chat, message).await.unwrap();
+        let is_here = async || here::file(&*his, chat, message).await.unwrap().is_some();
+        eventually("the file does not come", is_here).await;
+        let after = Memory::look();
+        println!("and back: {:?}, {after}, {} before", since(start), before.now / MIB);
+        assert!(after.most.saturating_sub(before.now) < size / 2);
+
+        let file = here::file(&*his, chat, message).await.unwrap().unwrap();
+        let saved = dir.path().join("saved");
+        export(&*his, &file, saved.clone()).await.unwrap();
+        assert!(hash_of(&saved) == hash, "it is another file");
     });
 }

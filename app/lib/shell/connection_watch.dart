@@ -70,7 +70,8 @@ class _ConnectionWatchState extends State<ConnectionWatch> {
       Connection.idle || Connection.connected => false,
       Connection.connecting ||
       Connection.noNetwork ||
-      Connection.serverUnreachable => true,
+      Connection.serverUnreachable ||
+      Connection.wrongDate => true,
     };
     if (!isGap) return setState(_end);
     setState(() => _gap = connection);

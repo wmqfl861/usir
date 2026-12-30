@@ -9,7 +9,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
-usir-types.workspace = true
+usir-types = { workspace = true, features = ["tls"] }
 # The account's archive and device (account/, devices.rs).
 usir-matrix.workspace = true
 usir-store.workspace = true
@@ -42,7 +42,7 @@ tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
 zeroize.workspace = true
 
 [dev-dependencies]
-usir-testkit = { workspace = true, features = ["devlogin"] }
+usir-testkit = { workspace = true, features = ["devlogin", "tls"] }
 tokio = { workspace = true, features = ["io-util", "net", "test-util"] }
 # The pictures that phones send each other (tests/devserver/files.rs).
 png.workspace = true

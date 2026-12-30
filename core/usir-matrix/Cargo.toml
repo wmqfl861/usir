@@ -9,7 +9,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
-usir-types.workspace = true
+usir-types = { workspace = true, features = ["tls"] }
 # The only crate that may depend on matrix-sdk, ruma and vodozemac
 # (tools/ci/core_deps.py).
 matrix-sdk.workspace = true
@@ -36,7 +36,7 @@ tokio = { workspace = true, features = ["rt", "sync"] }
 [dev-dependencies]
 # Reads the encrypted files of messages: like the SDK (tests/files.rs).
 usir-media.workspace = true
-usir-testkit.workspace = true
+usir-testkit = { workspace = true, features = ["tls"] }
 base64.workspace = true
 bytes.workspace = true
 getrandom.workspace = true

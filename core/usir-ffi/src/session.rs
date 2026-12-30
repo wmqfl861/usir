@@ -113,6 +113,7 @@ impl From<online::Connection> for Connection {
             online::Connection::Connected => Self::Connected,
             online::Connection::NoNetwork => Self::NoNetwork,
             online::Connection::ServerUnreachable => Self::ServerUnreachable,
+            online::Connection::WrongDate => Self::WrongDate,
         }
     }
 }

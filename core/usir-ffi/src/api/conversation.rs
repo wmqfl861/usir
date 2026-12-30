@@ -1021,8 +1021,7 @@ impl Conversation {
     }
 
     /// The user has seen this message and everything before it. Nobody else
-    /// learns that. A private chat takes it in as well when the account can
-    /// only be read.
+    /// learns that. It counts as well when the account can only be read.
     pub async fn mark_read(&self, message_id: String) -> Result<(), UsirError> {
         self.backend.mark_read(message_id).await
     }

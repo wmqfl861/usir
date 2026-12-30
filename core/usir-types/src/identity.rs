@@ -12,7 +12,7 @@
 //!   it from its mnemonic, signing key logins and second verifications, and
 //!   publishing the identity declaration from a device that holds the
 //!   account's cross-signing keys. WP3 builds the key-identity part of
-//!   `AuthApi` and of the command-line client on it;
+//!   `AuthApi` on it;
 //! - the identity of a contact: [`IdentityProvider::check_contact`] checks an
 //!   account's identity declaration against the master key it actually uses
 //!   and against what this device remembers for its root ID, and

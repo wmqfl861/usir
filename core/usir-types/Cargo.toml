@@ -13,12 +13,18 @@ async-trait.workspace = true
 # The room IDs of room version 12 (`room_creation.rs`).
 base64.workspace = true
 futures.workspace = true
+rustls = { workspace = true, optional = true }
 serde.workspace = true
 # What an archive keeps must be equal when it is read again, floats too.
 serde_json = { workspace = true, features = ["float_roundtrip"] }
 sha2.workspace = true
 uuid.workspace = true
 zeroize.workspace = true
+
+[features]
+# What a failed request says about the server's certificate (tls.rs): for the
+# crates that ask servers.
+tls = ["dep:rustls"]
 
 [dev-dependencies]
 futures = { workspace = true, features = ["executor"] }

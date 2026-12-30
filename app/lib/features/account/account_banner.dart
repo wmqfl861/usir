@@ -102,6 +102,10 @@ class AccountBanner extends StatelessWidget {
         key: const Key('banner.connection'),
         text: texts.accountServerSilent,
       ),
+      Connection.wrongDate => StatusBanner(
+        key: const Key('banner.connection'),
+        text: texts.accountWrongDate,
+      ),
       Connection.connecting => StatusBanner(
         key: const Key('banner.connection'),
         tone: Tone.info,
