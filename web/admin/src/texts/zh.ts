@@ -273,6 +273,14 @@ export const TOLD_TEXT = {
     words: (words: string) => `写给发消息的人的话：${words}`,
     nothing: "没有告诉发消息的人为什么删除。",
   },
+  listing: {
+    reason: "告诉群主：违反了哪一条",
+    message: "写给群主的话（App 里看得到，最多 1000 字）",
+    hint: "群主在 App 里看得到社群被目录的运营者下架了，还有上面这两项，最晚一天以后。社群所在服务器的运营者也看得到，别人都看不到。写明因为什么内容，想申诉的话怎样找到你。不要写是谁举报的，也不要写让人猜得出是谁的话。",
+    why: (rule: string) => `告诉群主的理由：${rule}`,
+    words: (words: string) => `写给群主的话：${words}`,
+    nothing: "没有告诉群主为什么下架。",
+  },
 } as const;
 
 export const COMMUNITY_TEXT = {
@@ -340,6 +348,11 @@ export const LISTED_TEXT = {
   answered: (time: string) => `目录上次回答：${time}`,
   neverAnswered: "目录还没有回答过",
   next: (time: string) => `下次告诉目录：${time}`,
+  /** What the operators of the directory told the owner of one that they took off. */
+  removedAt: (time: string) => `目录的运营者 ${time} 下架的。`,
+  why: (rule: string) => `他们告诉群主的理由：${rule}`,
+  words: (words: string) => `他们写给群主的话：${words}`,
+  noWords: "他们没有说为什么。",
 } as const;
 
 /** What the directory said last about a listed community: DirectoryListingState of
@@ -944,6 +957,11 @@ export const DIRECTORY_TEXT = {
   restore: "恢复",
   approve: "通过审核",
   editNote: "改备注",
+  /** Of one that is off already. */
+  editRemoval: "改理由和备注",
+  heard: (time: string) => `社群的服务器 ${time} 取到了这些，群主看得到了。`,
+  notHeard:
+    "社群的服务器还没有来取，最晚一天。版本太旧的服务器不会来取，那里的群主只看得到社群被下架了。",
   removeCommunity: "下架这个社群",
   reviewReason: (word: string) => `命中关键词：${word}`,
   lastError: (word: string) => `原因：${word}`,
@@ -1017,6 +1035,7 @@ export const DIRECTORY_ACTION_LABELS: Readonly<Record<string, string>> = {
   "listing.restore": "恢复社群",
   "listing.approve": "通过社群的审核",
   "listing.note": "改社群的备注",
+  "listing.tell": "告诉群主为什么下架社群",
   "report.resolve": "处理完一条举报",
   "report.reopen": "重新打开一条举报",
   "report.note": "改举报的备注",

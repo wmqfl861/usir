@@ -435,13 +435,182 @@ async fn operators_remove_restore_and_approve_communities() {
         actions(&dir).await,
         vec![
             pair("listing.remove", &format!("{HS2} {}", listed.id)),
-            pair("listing.remove", &format!("{HS2} {}", listed.id)),
+            pair("listing.note", &format!("{HS2} {}", listed.id)),
             pair("listing.restore", &format!("{HS2} {}", listed.id)),
             pair("listing.note", &format!("{HS2} {}", listed.id)),
             pair("keywords.set", "1"),
             pair("listing.approve", &format!("{HS2} {}", listed.id)),
         ]
     );
+    dir.finish().await;
+}
+
+/// The words for the owner of a removed community go to the community's own server alone,
+/// with whatever it submits next. Everybody else hears that the community is removed.
+#[tokio::test]
+async fn the_owner_of_a_removed_community_is_told_why() {
+    let (_hs1, hs2, dir, _) = setup().await;
+    let community = space(HS2, 2);
+    let (secret, hash) = ask(1);
+    let shown = card(&community, "读书会", "每月读一本书", "books", &["读书"], 9);
+    hs2.list_asking(&community, shown, &hash);
+    assert_eq!(
+        dir.submit_asking(HS2, &community.id, &secret).await,
+        result("taken")
+    );
+    let path = format!("/admin/v1/listings/{HS2}/{}", community.id);
+    let decide = async |body: Value| {
+        let (status, entry) = dir.admin("PATCH", &path, Some(body)).await;
+        assert_eq!(status, 200, "{entry}");
+        entry
+    };
+    let hears = async |ask: Option<&str>| {
+        let (status, refused) = match ask {
+            Some(ask) => dir.submit_asking(HS2, &community.id, ask).await,
+            None => dir.submit(HS2, &community.id).await,
+        };
+        let reason = refused["reason"].as_str();
+        assert_eq!((status, reason), (403, Some("removed")));
+        refused.get("removal").cloned()
+    };
+
+    let told =
+        json!({"reason": "impersonation", "message": "冒用了别人的名字。\n改了名字再写信给我们。"});
+    let entry = decide(json!({"v": 1, "listed": false, "note": "查过了", "told": told})).await;
+    assert_eq!((&entry["told"], entry.get("heard_ts")), (&told, None));
+    let removed_ts = entry["status_ts"].clone();
+    // Anyone may submit a community, and the hash is in its public listing.
+    for stranger in [None, Some(ask(2).0.as_str()), Some(hash.as_str())] {
+        assert_eq!(hears(stranger).await, None);
+    }
+    dir.clock.advance(1000);
+    let heard_ts = json!(dir.clock.now_ms());
+    let mut removal = told.clone();
+    removal["removed_ts"] = removed_ts.clone();
+    assert_eq!(hears(Some(&secret)).await, Some(removal.clone()));
+    dir.clock.advance(1000);
+    assert_eq!(hears(Some(&secret)).await, Some(removal));
+
+    // The operator sees since when the owner can know. Neither a note nor the same words
+    // once more change that, other words do, and never the time of the removal.
+    for body in [
+        json!({"v": 1, "listed": false, "note": "又看了一遍"}),
+        json!({"v": 1, "listed": false, "note": "又看了一遍", "told": told}),
+    ] {
+        let entry = decide(body).await;
+        assert_eq!((&entry["told"], &entry["heard_ts"]), (&told, &heard_ts));
+    }
+    let entry = decide(json!({"v": 1, "listed": false, "told": {"message": "请改名"}})).await;
+    assert_eq!(entry["told"], json!({"message": "请改名"}));
+    assert_eq!(
+        (&entry["status_ts"], entry.get("heard_ts")),
+        (&removed_ts, None)
+    );
+    assert_eq!(
+        hears(Some(&secret)).await,
+        Some(json!({"removed_ts": removed_ts, "message": "请改名"}))
+    );
+    // Taken back: the owner still hears since when.
+    let entry = decide(json!({"v": 1, "listed": false, "told": {}})).await;
+    assert_eq!((entry.get("told"), entry.get("heard_ts")), (None, None));
+    assert_eq!(
+        hears(Some(&secret)).await,
+        Some(json!({"removed_ts": removed_ts}))
+    );
+
+    // Restored, and removed again: the old words are gone with the old removal.
+    decide(json!({"v": 1, "listed": false, "told": {"reason": "spam"}})).await;
+    let entry = decide(json!({"v": 1, "listed": true, "told": {"reason": "scam"}})).await;
+    assert_eq!(entry["status"], json!("pending"));
+    assert_eq!((entry.get("told"), entry.get("heard_ts")), (None, None));
+    let entry = decide(json!({"v": 1, "listed": false})).await;
+    assert_eq!(entry.get("told"), None);
+    assert_ne!(entry["status_ts"], removed_ts);
+    assert_eq!(
+        hears(Some(&secret)).await,
+        Some(json!({"removed_ts": entry["status_ts"]}))
+    );
+
+    for bad in [
+        json!("spam"),
+        json!({"reason": "Spam!"}),
+        json!({"reason": 1}),
+        json!({"message": ""}),
+        json!({"message": " \n"}),
+        json!({"message": "长".repeat(1001)}),
+        json!({"message": "冒用\0"}),
+        json!({"message": ["改名"]}),
+    ] {
+        let body = json!({"v": 1, "listed": false, "told": bad});
+        let (status, _) = dir.admin("PATCH", &path, Some(body.clone())).await;
+        assert_eq!(status, 400, "{body}");
+    }
+    for bad in [
+        json!(1),
+        json!(""),
+        json!(format!("{secret}=")),
+        json!("短"),
+    ] {
+        let body = json!({"v": 1, "server_name": HS2, "space_id": community.id, "ask": bad});
+        let (status, _) = dir.post("/v1/submit", body.clone()).await;
+        assert_eq!(status, 400, "{body}");
+    }
+    let target = format!("{HS2} {}", community.id);
+    assert_eq!(
+        actions(&dir).await,
+        [
+            "listing.remove",
+            "listing.tell",
+            "listing.note",
+            "listing.tell",
+            "listing.tell",
+            "listing.tell",
+            "listing.restore",
+            "listing.remove",
+        ]
+        .map(|action| pair(action, &target))
+    );
+    dir.finish().await;
+}
+
+/// The directory asks the community's server whether a submission is its own. One of an older
+/// version has nothing to show, and hears why as soon as it has: the community need not come
+/// back for that.
+#[tokio::test]
+async fn only_a_server_that_shows_that_it_asks_hears_why() {
+    let (_hs1, hs2, dir, listed) = setup().await;
+    let shown = card(&listed, "夜跑团", "", "sports", &["跑步"], 40);
+    let (secret, hash) = ask(1);
+    let path = format!("/admin/v1/listings/{HS2}/{}", listed.id);
+    let remove = json!({"v": 1, "listed": false, "told": {"reason": "spam"}});
+    assert_eq!(dir.admin("PATCH", &path, Some(remove)).await.0, 200);
+    let hears = async || {
+        let (_, refused) = dir.submit_asking(HS2, &listed.id, &secret).await;
+        assert_eq!(refused["reason"], json!("removed"));
+        refused.get("removal").is_some()
+    };
+
+    assert!(!hears().await, "an older version");
+    hs2.list_asking(&listed, shown.clone(), "no hash");
+    assert!(!hears().await);
+    hs2.list_asking(&listed, shown.clone(), &ask(2).1);
+    assert!(!hears().await, "another secret");
+    hs2.list_asking(&listed, shown, &hash);
+    hs2.set_down(true);
+    assert!(!hears().await, "nobody answers");
+    hs2.set_down(false);
+    let entry = dir.store.entry(HS2, &listed.id).await.expect("entry");
+    assert_eq!(entry.and_then(|entry| entry.heard_ts), None);
+
+    assert!(hears().await);
+    let entry = dir.store.entry(HS2, &listed.id).await.expect("entry");
+    let entry = entry.expect("still there");
+    assert_eq!(entry.heard_ts, Some(dir.clock.now_ms()));
+    // The pull was for the question alone.
+    assert_eq!(entry.status.as_str(), "removed");
+    assert_eq!(entry.next_fetch_ts, None);
+    hs2.unlist(&listed.id);
+    assert!(!hears().await, "its owner does not list it any more");
     dir.finish().await;
 }
 

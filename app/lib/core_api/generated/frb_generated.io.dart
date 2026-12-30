@@ -952,6 +952,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   LinkEntry dco_decode_box_autoadd_link_entry(dynamic raw);
 
   @protected
+  ListingRemoval dco_decode_box_autoadd_listing_removal(dynamic raw);
+
+  @protected
   LoginIdentity dco_decode_box_autoadd_login_identity(dynamic raw);
 
   @protected
@@ -1481,6 +1484,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ListingRefusal dco_decode_listing_refusal(dynamic raw);
 
   @protected
+  ListingRemoval dco_decode_listing_removal(dynamic raw);
+
+  @protected
   ListingState dco_decode_listing_state(dynamic raw);
 
   @protected
@@ -1713,6 +1719,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   JoinMode? dco_decode_opt_box_autoadd_join_mode(dynamic raw);
+
+  @protected
+  ListingRemoval? dco_decode_opt_box_autoadd_listing_removal(dynamic raw);
 
   @protected
   LoginIdentity? dco_decode_opt_box_autoadd_login_identity(dynamic raw);
@@ -2859,6 +2868,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   LinkEntry sse_decode_box_autoadd_link_entry(SseDeserializer deserializer);
 
   @protected
+  ListingRemoval sse_decode_box_autoadd_listing_removal(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   LoginIdentity sse_decode_box_autoadd_login_identity(
     SseDeserializer deserializer,
   );
@@ -3512,6 +3526,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ListingRefusal sse_decode_listing_refusal(SseDeserializer deserializer);
 
   @protected
+  ListingRemoval sse_decode_listing_removal(SseDeserializer deserializer);
+
+  @protected
   ListingState sse_decode_listing_state(SseDeserializer deserializer);
 
   @protected
@@ -3782,6 +3799,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   JoinMode? sse_decode_opt_box_autoadd_join_mode(SseDeserializer deserializer);
+
+  @protected
+  ListingRemoval? sse_decode_opt_box_autoadd_listing_removal(
+    SseDeserializer deserializer,
+  );
 
   @protected
   LoginIdentity? sse_decode_opt_box_autoadd_login_identity(
@@ -5175,6 +5197,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_listing_removal(
+    ListingRemoval self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_login_identity(
     LoginIdentity self,
     SseSerializer serializer,
@@ -6048,6 +6076,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_listing_removal(
+    ListingRemoval self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_listing_state(ListingState self, SseSerializer serializer);
 
   @protected
@@ -6388,6 +6422,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_box_autoadd_join_mode(
     JoinMode? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_listing_removal(
+    ListingRemoval? self,
     SseSerializer serializer,
   );
 

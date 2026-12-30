@@ -3,7 +3,7 @@
 openapi: 3.1.0
 info:
   title: U社 public API - version, listing and report hand-over
-  version: 0.6.2
+  version: 0.7.0
   license:
     name: AGPL-3.0-only
     identifier: AGPL-3.0-only
@@ -90,6 +90,14 @@ paths:
                       The m.room.create event of the space in federation format, exactly
                       as stored, with hashes and signatures (Synapse's get_pdu_json).
                     additionalProperties: true
+                  ask_sha256:
+                    description: >
+                      Unpadded base64url SHA-256 of the UTF-8 bytes of the ask with which
+                      this server submits the community, so that the directory knows its
+                      submissions from everybody else's (submit in directory.yaml). Servers
+                      of an older version have none.
+                    type: string
+                    pattern: '^[A-Za-z0-9_-]{43}$'
         '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
         '404': {$ref: 'common.yaml#/components/responses/NotFound'}
         '429': {$ref: 'common.yaml#/components/responses/TooManyRequests'}

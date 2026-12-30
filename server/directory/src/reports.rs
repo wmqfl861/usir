@@ -65,17 +65,12 @@ const MAX_ID_LEN: usize = 255;
 /// `ReportId` of public-governance.yaml: `r_` and 22 base64url characters.
 pub fn is_report_id(s: &str) -> bool {
     s.strip_prefix("r_")
-        .is_some_and(|rest| rest.len() == 22 && is_b64url(rest))
+        .is_some_and(|rest| rest.len() == 22 && ids::is_b64url(rest))
 }
 
 /// `PickupToken` of public-governance.yaml: 43 base64url characters.
 pub fn is_pickup_token(s: &str) -> bool {
-    s.len() == 43 && is_b64url(s)
-}
-
-fn is_b64url(s: &str) -> bool {
-    s.bytes()
-        .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    ids::is_b64url_32(s)
 }
 
 /// `ReportReason` and the failure words: a lowercase word of up to 32 characters.

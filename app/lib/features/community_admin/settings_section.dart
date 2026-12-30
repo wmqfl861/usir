@@ -13,7 +13,7 @@ import 'edit_profile_page.dart';
 import 'join_mode_page.dart';
 import 'join_question_page.dart';
 import 'l10n/community_admin_localizations.dart';
-import 'listing_page.dart';
+import 'listing_row.dart';
 import 'retention_page.dart';
 
 /// How [community] is set up, and the way to change it. Only its owner may:
@@ -114,14 +114,7 @@ class SettingsSection extends StatelessWidget {
           page: RetentionPage(communityId: id),
         ),
       if (_may(CommunityAction.editListing))
-        row(
-          'listing',
-          title: texts.adminListing,
-          value: settings?.listing?.listed ?? false
-              ? texts.adminListingOn
-              : texts.adminListingOff,
-          page: ListingPage(community: community),
-        ),
+        ListingRow(key: const Key('manage.listing'), community: community),
     ];
   }
 

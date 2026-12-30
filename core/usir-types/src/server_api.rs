@@ -69,7 +69,7 @@ pub use reports::{
     DirectMessage, Evidence, EvidenceResult, NewReport, OperatorKind, OwnReport, OwnReports, ReportDecision,
     ReportOperator, ReportOutcome, ReportReceipt, ReportTarget,
 };
-pub use standing::{Closing, Deletion, Suspension};
+pub use standing::{Closing, Deletion, Removal, Suspension};
 
 /// Client codes of [`Servers`], never sent by a server.
 pub mod codes {
@@ -433,8 +433,10 @@ pub trait ServerApi: Send + Sync {
     }
 
     /// What the directory made of the community of this server whose space is
-    /// `space_id`, as this server knows it: it does not ask the directory
-    /// for this.
+    /// `space_id`, as this server knows it: it does not wait for the
+    /// directory. When the last answer is more than ten minutes old, it asks
+    /// the directory again meanwhile, and gives what comes back to whoever
+    /// asks some seconds later.
     ///
     /// Fails with `M_FORBIDDEN` for everybody but the owner, whatever the
     /// room is, and with `USIR_DIRECTORY_UNAVAILABLE` when this server has

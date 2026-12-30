@@ -3,10 +3,12 @@
 //! What a server says about communities, its directory and other servers.
 
 use usir_types::media::{InCommunity, MediaClaim, MediaDeclaration, MediaUse};
+use usir_types::server_api::standing::MAX_OPERATOR_MESSAGE;
 use usir_types::server_api::{
-    CommunityPreview, DirectoryQuery, ListingRefusal, ListingState, ListingStatus, NewCommunity, Reachability, Usage,
+    CommunityPreview, DirectoryQuery, ListingRefusal, ListingState, ListingStatus, NewCommunity, Reachability, Removal,
+    Usage,
 };
-use usir_types::{CommunityRef, EventId, JoinMode, MediaUri, RoomId};
+use usir_types::{CommunityRef, EventId, JoinMode, MediaUri, ReportReason, RoomId};
 
 use super::*;
 
@@ -498,15 +500,23 @@ async fn a_listing_has_a_state_and_the_reason_of_a_refusal() {
         let (_server, api) = answering(answer).await;
         api.listing_status(&space).await.unwrap()
     };
-    let refused = json!({
+    let removed = json!({
         "v": 1, "state": "refused", "reason": "removed", "since_ts": DATE_MS - 30_000, "answered_ts": DATE_MS,
+        "removal": { "removed_ts": DATE_MS - 40_000, "reason": "scam", "message": "第一行\n第二行" },
+        "directory": "directory.example.org",
     });
     let expected = ListingStatus {
         state: ListingState::Refused(ListingRefusal::Removed),
         since: Some(Timestamp::from_millis(DATE_MS - 30_000)),
         answered: Some(Timestamp::from_millis(DATE_MS)),
+        removal: Some(Removal {
+            at: Timestamp::from_millis(DATE_MS - 40_000),
+            reason: Some(ReportReason::Scam),
+            message: Some("第一行\n第二行".to_owned()),
+        }),
+        directory: Some("directory.example.org".to_owned()),
     };
-    assert_eq!(status(refused).await, expected);
+    assert_eq!(status(removed).await, expected);
     let shown = status(json!({ "v": 1, "state": "taken", "since_ts": i64::MAX, "answered_ts": i64::MIN })).await;
     let limits = [Timestamp::LAST_DATE, Timestamp::UNIX_EPOCH].map(Some);
     assert_eq!([shown.since, shown.answered], limits);
@@ -542,8 +552,56 @@ async fn a_listing_has_a_state_and_the_reason_of_a_refusal() {
             state,
             since: None,
             answered: None,
+            removal: None,
+            directory: None,
         };
         assert_eq!(status(answer.clone()).await, expected, "{answer}");
+    }
+}
+
+#[tokio::test]
+async fn the_operators_of_the_directory_say_why_they_removed_a_community() {
+    let space = book_club().space_id;
+    let status = async |answer: Value| {
+        let (_server, api) = answering(answer).await;
+        api.listing_status(&space).await.unwrap()
+    };
+    let removed = |removal: Value| {
+        json!({
+            "v": 1, "state": "refused", "reason": "removed", "removal": removal, "directory": "a.example",
+        })
+    };
+    let told = async |removal: Value| status(removed(removal)).await.removal.unwrap();
+
+    let bare = Removal {
+        at: Timestamp::from_millis(DATE_MS),
+        reason: None,
+        message: None,
+    };
+    assert_eq!(told(json!({ "removed_ts": DATE_MS })).await, bare);
+    // A rule that this version does not know is a rule all the same.
+    let newer = json!({ "removed_ts": DATE_MS, "reason": "gambling", "message": " \n " });
+    let newer = told(newer).await;
+    assert_eq!((newer.reason, newer.message), (Some(ReportReason::Other), None));
+
+    // The page shows the words as they are, and the time as a date.
+    let odd = format!("\u{202e}a\r\nb\u{7}\t{}", "字".repeat(MAX_OPERATOR_MESSAGE));
+    let odd = told(json!({ "removed_ts": i64::MAX, "message": odd })).await;
+    let shown = format!("a\nb\t{}", "字".repeat(MAX_OPERATOR_MESSAGE - 4));
+    assert_eq!((odd.at, odd.message), (Timestamp::LAST_DATE, Some(shown)));
+
+    // It belongs to a removal, not to what the directory says of another.
+    let mut other = removed(json!({ "removed_ts": DATE_MS }));
+    other["reason"] = json!("server_rejected");
+    assert_eq!(status(other).await.removal, None);
+
+    let directory = async |name: &str| {
+        let listed = json!({ "v": 1, "state": "not_listed", "directory": name });
+        status(listed).await.directory
+    };
+    assert_eq!(directory("a.example").await.as_deref(), Some("a.example"));
+    for odd in ["", "a.example\u{202e}", "ask me at a.example"] {
+        assert_eq!(directory(odd).await, None, "{odd:?}");
     }
 }
 

@@ -69,6 +69,8 @@ CLAIMS = {
 # What the directory records for this run's changes, in order (server/directory/src/admin.rs).
 RECORDED = [
     "listing.remove",
+    "listing.tell",
+    "listing.tell",
     "listing.restore",
     "keywords.set",
     "listing.approve",
@@ -292,12 +294,17 @@ check(
     found,
 )
 path = f"/listings/{ONE}/{q(space)}"
-st, res = admin("PATCH", path, token, {"v": 1, "listed": False, "note": notes[0]})
+told = {"reason": "scam", "message": f"有人在里面卖账号 {tag}"}
+down = {"v": 1, "listed": False, "note": notes[0], "told": told}
+st, res = admin("PATCH", path, token, down)
 check(
-    "the operator takes it down, with a note",
-    st == 200 and res.get("status") == "removed" and res.get("note") == notes[0],
+    "the operator takes it down, with a note and with words to its owner",
+    st == 200
+    and (res.get("status"), res.get("note"), res.get("told")) == ("removed", notes[0], told)
+    and "heard_ts" not in res,
     (st, res.get("errcode")),
 )
+removed_ts = res.get("status_ts")
 check("searches no longer find it", findable(alice, space, False) is False, word)
 st, res = put_state(HS1, alice, space, "m.room.topic", {"topic": f"改了简介 {word}"})
 time.sleep(5)
@@ -307,23 +314,63 @@ check(
     st,
 )
 said = directory_said(HS1, alice, space, "refused")
+removal = {"removed_ts": removed_ts, **told}
 check(
-    "hs1 tells alice that the directory's operators took it down",
-    (said.get("state"), said.get("reason")) == ("refused", "removed"),
+    "hs1 tells alice that the directory's operators took it down, and what they wrote",
+    (said.get("state"), said.get("reason"), said.get("removal")) == ("refused", "removed", removal)
+    and said.get("directory") == "directory",
     said,
 )
 shown = not_taken(hs1_cookie).get(space, {})
 check(
     "and hs1's operators, without the note",
-    {k: shown.get(k) for k in ("name", "state", "reason")}
-    == {"name": "目录管理检查", "state": "refused", "reason": "removed"}
+    {k: shown.get(k) for k in ("name", "state", "reason", "removal")}
+    == {"name": "目录管理检查", "state": "refused", "reason": "removed", "removal": removal}
     and notes[0] not in json.dumps(shown, ensure_ascii=False),
     shown,
 )
+heard = entry(token, space).get("heard_ts", 0)
+check("the directory's backend says since when hs1 knows", heard >= (removed_ts or 0) > 0, heard)
+
+# Anybody may submit a community, and hears that it was taken down, not why.
+st, public = req(HS1, "GET", f"/_usir/public/v1/listing/{q(space)}")
+check(
+    "hs1 shows the hash of its secret for the community, and not the secret",
+    st == 200 and len(public.get("ask_sha256", "")) == 43 and "ask" not in public,
+    (st, sorted(public)),
+)
+submission = {"v": 1, "server_name": ONE, "space_id": space}
+guesses = ({}, {"ask": "A" * 43}, {"ask": public.get("ask_sha256", "")})
+answers = [req(DIRECTORY, "POST", "/v1/submit", {**submission, **guess}) for guess in guesses]
+check(
+    "whoever submits it without the secret hears only that",
+    all(
+        (st, res.get("reason"), "removal" in res) == (403, "removed", False) for st, res in answers
+    ),
+    answers,
+)
+
+# The operator writes something else: alice reads it once hs1 has submitted again.
+st, res = admin("PATCH", path, token, {"v": 1, "listed": False, "told": {"reason": "spam"}})
+check(
+    "the operator changes the words, and the note stays",
+    st == 200
+    and (res.get("note"), res.get("told")) == (notes[0], {"reason": "spam"})
+    and "heard_ts" not in res,
+    (st, res.get("errcode")),
+)
+st, res = put_state(HS1, alice, space, "m.room.topic", {"topic": f"再改简介 {word}"})
+removal = {"removed_ts": removed_ts, "reason": "spam"}
+for _ in range(60):
+    said = directory_said(HS1, alice, space, "refused")
+    if said.get("removal") == removal:
+        break
+    time.sleep(0.5)
+check("after alice's next change she reads the new ones", said.get("removal") == removal, said)
 st, res = admin("PATCH", path, token, {"v": 1, "listed": True})
 check(
-    "the operator restores it, and the note stays",
-    st == 200 and res.get("note") == notes[0],
+    "the operator restores it; the note stays, and the words to the owner are gone",
+    st == 200 and res.get("note") == notes[0] and not {"told", "heard_ts"} & set(res),
     (st, res.get("errcode")),
 )
 check(
@@ -334,8 +381,11 @@ check(
 st, res = put_state(HS1, alice, space, "m.room.topic", {"topic": f"又改了简介 {word}"})
 said = directory_said(HS1, alice, space, "taken")
 check(
-    "after alice's next change hs1 says that the directory has it",
-    st == 200 and said.get("state") == "taken" and space not in not_taken(hs1_cookie),
+    "after alice's next change hs1 says that the directory has it, and nothing of a removal",
+    st == 200
+    and said.get("state") == "taken"
+    and "removal" not in said
+    and space not in not_taken(hs1_cookie),
     (st, said),
 )
 

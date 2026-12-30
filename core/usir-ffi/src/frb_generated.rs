@@ -15227,6 +15227,20 @@ impl SseDecode for crate::api::community::ListingRefusal {
     }
 }
 
+impl SseDecode for crate::api::community::ListingRemoval {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_removedAtMs = <i64>::sse_decode(deserializer);
+        let mut var_reason = <Option<crate::api::reports::ReportReason>>::sse_decode(deserializer);
+        let mut var_message = <Option<String>>::sse_decode(deserializer);
+        return crate::api::community::ListingRemoval {
+            removed_at_ms: var_removedAtMs,
+            reason: var_reason,
+            message: var_message,
+        };
+    }
+}
+
 impl SseDecode for crate::api::community::ListingState {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -15264,10 +15278,14 @@ impl SseDecode for crate::api::community::ListingStatus {
         let mut var_state = <crate::api::community::ListingState>::sse_decode(deserializer);
         let mut var_sinceMs = <Option<i64>>::sse_decode(deserializer);
         let mut var_answeredAtMs = <Option<i64>>::sse_decode(deserializer);
+        let mut var_removal = <Option<crate::api::community::ListingRemoval>>::sse_decode(deserializer);
+        let mut var_directory = <Option<String>>::sse_decode(deserializer);
         return crate::api::community::ListingStatus {
             state: var_state,
             since_ms: var_sinceMs,
             answered_at_ms: var_answeredAtMs,
+            removal: var_removal,
+            directory: var_directory,
         };
     }
 }
@@ -16498,6 +16516,17 @@ impl SseDecode for Option<crate::api::community::JoinMode> {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         if (<bool>::sse_decode(deserializer)) {
             return Some(<crate::api::community::JoinMode>::sse_decode(deserializer));
+        } else {
+            return None;
+        }
+    }
+}
+
+impl SseDecode for Option<crate::api::community::ListingRemoval> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<crate::api::community::ListingRemoval>::sse_decode(deserializer));
         } else {
             return None;
         }
@@ -20692,6 +20721,25 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::community::ListingRefusal>
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::community::ListingRemoval {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.removed_at_ms.into_into_dart().into_dart(),
+            self.reason.into_into_dart().into_dart(),
+            self.message.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::community::ListingRemoval {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::community::ListingRemoval>
+    for crate::api::community::ListingRemoval
+{
+    fn into_into_dart(self) -> crate::api::community::ListingRemoval {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::community::ListingState {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         match self {
@@ -20722,6 +20770,8 @@ impl flutter_rust_bridge::IntoDart for crate::api::community::ListingStatus {
             self.state.into_into_dart().into_dart(),
             self.since_ms.into_into_dart().into_dart(),
             self.answered_at_ms.into_into_dart().into_dart(),
+            self.removal.into_into_dart().into_dart(),
+            self.directory.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -26059,6 +26109,15 @@ impl SseEncode for crate::api::community::ListingRefusal {
     }
 }
 
+impl SseEncode for crate::api::community::ListingRemoval {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i64>::sse_encode(self.removed_at_ms, serializer);
+        <Option<crate::api::reports::ReportReason>>::sse_encode(self.reason, serializer);
+        <Option<String>>::sse_encode(self.message, serializer);
+    }
+}
+
 impl SseEncode for crate::api::community::ListingState {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -26095,6 +26154,8 @@ impl SseEncode for crate::api::community::ListingStatus {
         <crate::api::community::ListingState>::sse_encode(self.state, serializer);
         <Option<i64>>::sse_encode(self.since_ms, serializer);
         <Option<i64>>::sse_encode(self.answered_at_ms, serializer);
+        <Option<crate::api::community::ListingRemoval>>::sse_encode(self.removal, serializer);
+        <Option<String>>::sse_encode(self.directory, serializer);
     }
 }
 
@@ -27193,6 +27254,16 @@ impl SseEncode for Option<crate::api::community::JoinMode> {
         <bool>::sse_encode(self.is_some(), serializer);
         if let Some(value) = self {
             <crate::api::community::JoinMode>::sse_encode(value, serializer);
+        }
+    }
+}
+
+impl SseEncode for Option<crate::api::community::ListingRemoval> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <crate::api::community::ListingRemoval>::sse_encode(value, serializer);
         }
     }
 }

@@ -2,6 +2,7 @@
 
 import 'dart:async';
 
+import 'package:clock/clock.dart';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -14,6 +15,7 @@ import '../../shell/core_scope.dart';
 import '../../shell/website.dart';
 import '../common/common.dart';
 import '../communities/community_value.dart';
+import '../reports/why_operator.dart';
 import 'l10n/community_admin_localizations.dart';
 
 /// What the directory makes of a community, for its owner, above [child].
@@ -21,7 +23,9 @@ import 'l10n/community_admin_localizations.dart';
 /// A community is listed as soon as its server says so, but the directory
 /// decides for itself, and later. The server gets to know, and nobody tells
 /// the app: this asks when it appears and after each change, and goes on for
-/// as long as something is still to come.
+/// as long as something is still to come. What the server got to know long
+/// ago, it asks the directory again now that the owner wants to know: that
+/// comes a few seconds later.
 class ListingAnswer extends StatefulWidget {
   const ListingAnswer({
     super.key,
@@ -50,6 +54,13 @@ class ListingAnswer extends StatefulWidget {
   /// The longest time between two questions.
   static const longestPause = Duration(minutes: 1);
 
+  /// The server asks the directory again about an answer that is older.
+  static const fresh = Duration(minutes: 10);
+
+  /// How often this asks for what comes of that. The directory may be out of
+  /// reach, and then the old answer is all there is.
+  static const renewals = 3;
+
   @override
   State<ListingAnswer> createState() => _ListingAnswerState();
 }
@@ -69,6 +80,12 @@ class _ListingAnswerState extends State<ListingAnswer>
   /// what is there now.
   int _change = 0;
   bool _hasAsked = false;
+
+  /// How often this has asked again because the answer was old.
+  int _renewals = 0;
+
+  /// Whether it says something else than at first.
+  bool _isNews = false;
 
   bool get _isListed => widget.listing?.listed ?? false;
 
@@ -126,12 +143,16 @@ class _ListingAnswerState extends State<ListingAnswer>
     }
     if (!mounted || change != _change) return;
     setState(() {
+      final before = _status;
+      _isNews |=
+          status != null && before != null && status.state != before.state;
       // What it said before stays until it says something else.
-      _status = status ?? _status;
+      _status = status ?? before;
       _error = error;
     });
     final isDecided = switch (status?.state) {
-      ListingState_Taken() || ListingState_Refused() => true,
+      ListingState_Taken() || ListingState_Refused() =>
+        !_isOld(status!) || _renewals++ >= ListingAnswer.renewals,
       // The server is about to notice that it is listed now.
       ListingState_NotListed() => !_isListed,
       ListingState_Waiting() ||
@@ -141,6 +162,17 @@ class _ListingAnswerState extends State<ListingAnswer>
     };
     if (!isDecided) _askLater();
   }
+
+  /// Whether the server is asking the directory again now, because what it
+  /// said is not [ListingAnswer.fresh].
+  static bool _isOld(ListingStatus status) => switch (status.answeredAtMs) {
+    null => false,
+    final answeredAtMs =>
+      clock.now().difference(
+            DateTime.fromMillisecondsSinceEpoch(answeredAtMs),
+          ) >
+          ListingAnswer.fresh,
+  };
 
   /// Whether the community does not get into the directory, however it is
   /// listed.
@@ -162,9 +194,32 @@ class _ListingAnswerState extends State<ListingAnswer>
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       spacing: Gaps.m,
-      children: [?_notice(context), if (!_isInVain) widget.child],
+      children: [
+        ?_notice(context),
+        ?_whyRemoved(),
+        if (!_isInVain) widget.child,
+      ],
     );
   }
+
+  /// What the operator of the directory told the server about why they
+  /// removed the community, if they have.
+  Widget? _whyRemoved() => switch (_status) {
+    ListingStatus(
+      removal: ListingRemoval(
+        :final removedAtMs,
+        :final reason,
+        :final message,
+      ),
+    )
+        when _isListed =>
+      OperatorTold(key: const Key('listing.why'), (
+        atMs: removedAtMs,
+        reason: reason,
+        message: message,
+      )),
+    _ => null,
+  };
 
   /// What there is to say about it, if anything.
   NoticeCard? _notice(BuildContext context) {
@@ -220,15 +275,18 @@ class _ListingAnswerState extends State<ListingAnswer>
         Tone.danger,
         texts.adminAnswerRefused,
         _since(context, status, switch (reason) {
-          ListingRefusal.communityRemoved => texts.adminAnswerRemoved,
+          ListingRefusal.communityRemoved => switch (status.directory) {
+            _officialDirectory => texts.adminAnswerRemoved,
+            null => texts.adminAnswerRemovedAsk,
+            final directory => texts.adminAnswerRemovedBy(directory),
+          },
           ListingRefusal.serverRefused => texts.adminAnswerServer,
           ListingRefusal.inviteOnly => texts.adminAnswerInvite,
           ListingRefusal.other => texts.adminAnswerOther,
         }),
         actions: [
-          // The official server and its directory have the same operator.
           if (reason == ListingRefusal.communityRemoved &&
-              widget.serverName == UsirConstants.officialServerName)
+              _isOfficialDirectory(status.directory))
             UsirButton(
               key: const Key('listing.appeal'),
               label: texts.adminAppealHow,
@@ -252,15 +310,26 @@ class _ListingAnswerState extends State<ListingAnswer>
     title: title,
     text: text,
     actions: actions,
-    announce: _change > 0,
+    announce: _change > 0 || _isNews,
   );
+
+  /// The directory of the official server, which other servers use as well.
+  static const _officialDirectory =
+      'directory.${UsirConstants.officialServerName}';
+
+  /// Whether the appeals page of the website is for what this directory
+  /// does. A server that is too old to name it has the official one if it is
+  /// the official server.
+  bool _isOfficialDirectory(String? directory) => directory == null
+      ? widget.serverName == UsirConstants.officialServerName
+      : directory == _officialDirectory;
 
   /// [text], and since when it is like that.
   static String _since(
     BuildContext context,
     ListingStatus status,
     String text,
-  ) => switch (status.sinceMs) {
+  ) => switch (status.removal?.removedAtMs ?? status.sinceMs) {
     null => text,
     final sinceMs =>
       '$text\n'

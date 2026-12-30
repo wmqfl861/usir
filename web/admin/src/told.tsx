@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Why an operator suspends an account, closes a community or deletes a message
-// (admin-governance.yaml): what its owner, or whoever wrote it, reads in the app about it,
-// which is a rule and a few words, and the note, which only the operators read. The form
-// for both, and how the pages and the governance log show the first.
+// Why an operator suspends an account, closes a community, takes one off the directory or
+// deletes a message (admin-governance.yaml, directory.yaml): what its owner, or whoever
+// wrote it, reads in the app about it, which is a rule and a few words, and the note, which
+// only the operators read. The form for both, and how the pages and the governance log show
+// the first.
 
 import type { ComponentChildren } from "preact";
 import { useState } from "preact/hooks";
@@ -11,8 +12,9 @@ import { REPORT_REASONS } from "./reports.ts";
 import { reasonLabel, TOLD_TEXT } from "./strings.ts";
 import { ConfirmForm, MAX_NOTE } from "./ui.tsx";
 
-/** What it is about: its owner is told, or whoever wrote the message. */
-export type About = "account" | "community" | "message";
+/** What it is about: its owner is told, or whoever wrote the message. A ``listing`` is a
+ * community in the directory. */
+export type About = "account" | "community" | "message" | "listing";
 
 /** What is written about it, as in the body of the request that does it. */
 export interface Written {

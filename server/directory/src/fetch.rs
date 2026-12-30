@@ -5,8 +5,11 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use reqwest::StatusCode;
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use url::Url;
 
 use crate::canonical;
@@ -14,6 +17,7 @@ use crate::card::Card;
 use crate::clock::{Clock, DAY_MS};
 use crate::discovery::{Discovery, Endpoint};
 use crate::event;
+use crate::ids;
 use crate::net::{BoxFuture, FetchError};
 
 /// Path prefix of the public API of U社 servers.
@@ -32,13 +36,30 @@ const NOT_USIR_TTL_MS: i64 = DAY_MS / 24;
 /// Above this many remembered servers, expired answers are dropped.
 const MAX_REMEMBERED: usize = 10_000;
 
+/// What a server says about a community that it lists.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Listing {
+    pub card: Card,
+    /// The hash of the secret with which the server shows that a submission is its own.
+    /// Absent from servers of an older version.
+    pub ask_sha256: Option<String>,
+}
+
+impl Listing {
+    /// Whether a submission with this secret comes from the server that lists it.
+    pub fn is_asked_with(&self, ask: &str) -> bool {
+        let hash = URL_SAFE_NO_PAD.encode(Sha256::digest(ask.as_bytes()));
+        self.ask_sha256.as_deref() == Some(hash.as_str())
+    }
+}
+
 /// Result of pulling one listing. Short-lived, one per pull, so the size of
 /// the card variant does not matter.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[allow(clippy::large_enum_variant)]
 pub enum ListingOutcome {
     /// The listing is valid and the create event checks out.
-    Listed(Card),
+    Listed(Listing),
     /// The server says the community is not listed (404 or 410).
     NotListed,
     /// The server answered with something that cannot be accepted; the
@@ -229,7 +250,8 @@ pub fn serves_listings(body: &[u8]) -> bool {
     })
 }
 
-/// Checks a listing response body: `{v, card, create_event}`.
+/// Checks a listing response body: `{v, card, create_event, ask_sha256}`. A hash that is
+/// none is left out: the community can be listed without it.
 pub fn check_listing(body: &Value, server_name: &str, space_id: &str) -> ListingOutcome {
     if !body
         .get("v")
@@ -247,10 +269,16 @@ pub fn check_listing(body: &Value, server_name: &str, space_id: &str) -> Listing
     let Some(card) = body.get("card") else {
         return ListingOutcome::Invalid("listing_invalid");
     };
-    match Card::from_listing(card, server_name, space_id) {
-        Ok(card) => ListingOutcome::Listed(card),
-        Err(e) => ListingOutcome::Invalid(e.reason()),
-    }
+    let card = match Card::from_listing(card, server_name, space_id) {
+        Ok(card) => card,
+        Err(e) => return ListingOutcome::Invalid(e.reason()),
+    };
+    let ask_sha256 = body
+        .get("ask_sha256")
+        .and_then(Value::as_str)
+        .filter(|hash| ids::is_b64url_32(hash))
+        .map(str::to_owned);
+    ListingOutcome::Listed(Listing { card, ask_sha256 })
 }
 
 #[cfg(test)]

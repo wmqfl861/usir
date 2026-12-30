@@ -3,7 +3,8 @@
 
 ``GET /_usir/public/v1/listing/{space_id}`` serves them to the directory, which checks
 the create event and pulls the card again every day
-(contracts/http/public-governance.yaml). Everything comes from the space's current
+(contracts/http/public-governance.yaml), and with them the hash by which it knows this
+server's submissions (``asks``). Everything else comes from the space's current
 state, which the community's reconciler keeps at the settings in effect (ADR 0002): a
 listing that did not take effect is not in the state. Only this server's communities
 are served; the room classifiers of ``common.rooms`` say which rooms those are.
@@ -32,6 +33,7 @@ from usir_synapse.common.errors import UsirError
 from usir_synapse.common.ratelimit import AddressRateLimiter, Limit
 from usir_synapse.common.rooms import RoomKind, RoomKinds
 from usir_synapse.common.router import Call
+from usir_synapse.directory.asks import Asks
 
 CREATE = "m.room.create"
 NAME = "m.room.name"
@@ -287,13 +289,15 @@ class Listings:
 class ListingEndpoint:
     """``GET /_usir/public/v1/listing/{space_id}``."""
 
-    def __init__(self, listings: Listings, limiter: AddressRateLimiter) -> None:
+    def __init__(self, listings: Listings, limiter: AddressRateLimiter, asks: Asks) -> None:
         self._listings = listings
         self._limiter = limiter
+        self._asks = asks
 
     async def __call__(self, call: Call) -> tuple[int, dict[str, Any]]:
         await self._limiter.check("directory.listing", call.client_address, LISTING_LIMIT)
-        answer = await self._listings.listing(call.params["space_id"])
+        space_id = call.params["space_id"]
+        answer = await self._listings.listing(space_id)
         if answer is None:
             raise UsirError(USIR_DIRECTORY_NOT_LISTED, "not listed")
-        return 200, answer
+        return 200, {**answer, "ask_sha256": await self._asks.hash_of(space_id)}

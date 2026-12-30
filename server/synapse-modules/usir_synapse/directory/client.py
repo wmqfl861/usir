@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """The directory's /v1 API as this server calls it (contracts/http/directory.yaml).
 
-Requests carry only what the contract names: the server name and the space ID for a
-submission, the fields of SearchQuery for a search. Never an account, never the
-address of a user, never a token.
+Requests carry only what the contract names: for a submission the server name, the space
+ID and the secret that shows whose it is (``asks``), the fields of SearchQuery for a
+search. Never an account, never the address of a user, never a token.
 """
 
 from __future__ import annotations
@@ -55,8 +55,8 @@ class DirectoryClient:
         self._sender = sender
         self._submit_sender = submit_sender
 
-    async def submit(self, server_name: str, space_id: str) -> Answer:
-        body = {"v": 1, "server_name": server_name, "space_id": space_id}
+    async def submit(self, server_name: str, space_id: str, ask: str) -> Answer:
+        body = {"v": 1, "server_name": server_name, "space_id": space_id, "ask": ask}
         return await self._call(self._submit_sender, "POST", SUBMIT_PATH, body)
 
     async def search(self, query: dict[str, Any]) -> Answer:

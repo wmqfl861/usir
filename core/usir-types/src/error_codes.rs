@@ -410,7 +410,7 @@ pub const ALL: &[ErrorCodeInfo] = &[
     ErrorCodeInfo {
         code: USIR_DIRECTORY_REJECTED,
         http: 403,
-        params: &["reason"],
+        params: &["reason", "removal"],
         retry: false,
         via_callback: false,
     },

@@ -37,8 +37,9 @@ use crate::api::communities::{CommunityListDiff, NewCommunity};
 use crate::api::community::{
     ApplicationListDiff, BannedAccount, BannedListDiff, ChangeEffect, ChannelAccess, ChannelKind, Community,
     CommunityAction, CommunityChange, CommunityClosing, CommunityHint, CommunityRole, CommunityState, CommunityView,
-    FileUploaders, GroupFileListDiff, InviteBatch, JoinApplication, JoinMode, ListingRefusal, ListingState,
-    ListingStatus, MemberAction, MemberEntry, MemberFileUsage, MemberListDiff, WaitingListDiff, WaitingMember,
+    FileUploaders, GroupFileListDiff, InviteBatch, JoinApplication, JoinMode, ListingRefusal, ListingRemoval,
+    ListingState, ListingStatus, MemberAction, MemberEntry, MemberFileUsage, MemberListDiff, WaitingListDiff,
+    WaitingMember,
 };
 use crate::api::conversation::{MessageContent, MessageView};
 use crate::api::reports::{ReceivedReport, ReceivedReportListDiff, ReportReason};
@@ -731,10 +732,13 @@ async fn the_owner_asks_what_the_directory_made_of_the_listing() {
         state: ListingState::NotListed,
         since_ms: None,
         answered_at_ms: None,
+        removal: None,
+        directory: hers.listing_status().await.unwrap().directory,
     };
+    assert!(never.directory.is_some());
     assert_eq!(hers.listing_status().await.unwrap(), never);
 
-    use usir_types::server_api::{ListingRefusal as Why, ListingState as There, ListingStatus as Status};
+    use usir_types::server_api::{ListingRefusal as Why, ListingState as There, ListingStatus as Status, Removal};
     let refused = |reason| ListingState::Refused { reason };
     for (state, shown) in [
         (There::Waiting, ListingState::Waiting),
@@ -753,6 +757,8 @@ async fn the_owner_asks_what_the_directory_made_of_the_listing() {
             state,
             since: Some(Timestamp::from_millis(1)),
             answered: Some(Timestamp::from_millis(2)),
+            removal: None,
+            directory: None,
         };
         world
             .server
@@ -761,9 +767,37 @@ async fn the_owner_asks_what_the_directory_made_of_the_listing() {
             state: shown,
             since_ms: Some(1),
             answered_at_ms: Some(2),
+            removal: None,
+            directory: None,
         };
         assert_eq!(hers.listing_status().await.unwrap(), expected);
     }
+
+    // Its operators say why they removed it.
+    let removed = Status {
+        state: There::Refused(Why::Removed),
+        since: Some(Timestamp::from_millis(4)),
+        answered: Some(Timestamp::from_millis(5)),
+        removal: Some(Removal {
+            at: Timestamp::from_millis(3),
+            reason: Some(usir_types::ReportReason::Scam),
+            message: Some("先把骗钱的公告删掉。".to_owned()),
+        }),
+        directory: Some("directory.example.org".to_owned()),
+    };
+    world
+        .server
+        .set_listing_status(&named(&id).unwrap().space_id, Some(removed));
+    let shown = hers.listing_status().await.unwrap();
+    assert_eq!(shown.directory.as_deref(), Some("directory.example.org"));
+    let removal = shown.removal.expect("what they wrote");
+    assert!(!format!("{removal:?}").contains("骗钱"));
+    let expected = ListingRemoval {
+        removed_at_ms: 3,
+        reason: Some(ReportReason::Scam),
+        message: Some("先把骗钱的公告删掉。".to_owned()),
+    };
+    assert_eq!(removal, expected);
     assert_eq!(his.listing_status().await.unwrap_err().code, M_FORBIDDEN);
     world.server.set_info(|info| info.directory = false);
     let none = hers.listing_status().await.unwrap_err();

@@ -19,6 +19,9 @@ use usir_types::{CommunityRef, JoinMode, ReportReason, RoomId};
 use super::*;
 use crate::matrix::KnownCommunity;
 
+/// The host name of the directory.
+const DIRECTORY: &str = "directory.usir.test";
+
 /// How many communities the directory gives in one page.
 const DIRECTORY_PAGE: usize = 20;
 
@@ -440,7 +443,7 @@ impl FakeServerApi {
                 return Err(answer(403, M_FORBIDDEN, json!({})));
             }
             if let Some(told) = state.communities.listings.get(space) {
-                return Ok(*told);
+                return Ok(told.clone());
             }
             let mut cards = self.server.matrix.listed_communities().into_iter();
             let card = cards.find(|card| card.community.space_id == *space);
@@ -454,6 +457,8 @@ impl FakeServerApi {
                 },
                 since,
                 answered: since.filter(|_| answers),
+                removal: None,
+                directory: Some(DIRECTORY.to_owned()),
             })
         })
     }

@@ -3,6 +3,8 @@
 
 - ``listing``: ``GET /_usir/public/v1/listing/{space_id}``, the card and the create
   event that the directory pulls.
+- ``asks`` and ``removal``: how this server shows the directory that a submission is its
+  own, and what it then hears about a community that the directory's operators removed.
 - ``submitter``: tells the directory when a community's listing data changes, and once
   a day for every listed community (``POST /v1/submit``).
 - ``answers``: what the directory said about a community, for its owner
@@ -42,6 +44,7 @@ from usir_synapse.common.http import TimedHttpSender
 from usir_synapse.common.router import Access, Group
 from usir_synapse.common.service import HttpSender
 from usir_synapse.directory.answers import Answers
+from usir_synapse.directory.asks import Asks
 from usir_synapse.directory.client import DirectoryClient
 from usir_synapse.directory.forwarder import Forwarder
 from usir_synapse.directory.listing import ListingEndpoint, Listings, ModuleSpaces, Spaces
@@ -114,9 +117,11 @@ class Directory:
         self.listings = Listings(
             ctx.api.server_name, spaces or ModuleSpaces(ctx.api), ctx.rooms, ctx.clock_ms
         )
+        self.asks: Asks | None = None
         self.client: DirectoryClient | None = None
         self.submitter: Submitter | None = None
         if settings.url is not None:
+            self.asks = Asks(ctx.api, settings.url)
             self.client = DirectoryClient(
                 settings.url,
                 sender
@@ -132,13 +137,14 @@ class Directory:
                 server_name=ctx.api.server_name,
                 listings=self.listings,
                 client=self.client,
+                asks=self.asks,
                 store=SubmissionStore(ctx.api),
                 tasks=ctx.tasks,
                 clock_ms=ctx.clock_ms,
             )
         self.answers = Answers(
             self.listings,
-            None if self.submitter is None else self.submitter.store,
+            self.submitter,
             None if settings.url is None else urlsplit(settings.url).hostname,
         )
         self.forwarder = Forwarder(
@@ -152,8 +158,8 @@ class Directory:
     def register(self) -> None:
         ctx = self.ctx
         router = ctx.router
-        if self.submitter is not None:
-            endpoint = ListingEndpoint(self.listings, ctx.limiter)
+        if self.submitter is not None and self.asks is not None:
+            endpoint = ListingEndpoint(self.listings, ctx.limiter, self.asks)
             router.add(
                 Group.PUBLIC, "GET", LISTING_ROUTE, endpoint, access=Access.NONE, owner=OWNER
             )

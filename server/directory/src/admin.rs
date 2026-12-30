@@ -36,8 +36,9 @@ use crate::config::AdminConfig;
 use crate::error::ApiError;
 use crate::error_codes;
 use crate::ids;
+use crate::reports::is_word;
 use crate::signing::{self, SignatureError};
-use crate::store::{Entry, Operator, ReportRow, Status, Waiting};
+use crate::store::{Entry, Operator, ReportRow, Status, Told, Waiting};
 use crate::text;
 
 /// `ctx` of directory assertions (contracts/formats/signing.md).
@@ -311,6 +312,12 @@ pub fn entry_json(entry: &Entry) -> Value {
             out.insert(key.into(), json!(value));
         }
     }
+    if let Some(told) = &entry.told {
+        out.insert("told".into(), json!(told));
+    }
+    if let Some(ts) = entry.heard_ts {
+        out.insert("heard_ts".into(), json!(ts));
+    }
     let approved = entry.approved_hash.is_some() && entry.approved_hash == entry.content_hash;
     out.insert("approved".into(), json!(approved));
     out.insert("submitted_ts".into(), json!(entry.submitted_ts));
@@ -507,6 +514,35 @@ fn note_of(body: &Map<String, Value>) -> Result<Option<&str>, ApiError> {
     }
 }
 
+/// What the owner is told, or None where the request does not say it.
+fn told_of(body: &Map<String, Value>) -> Result<Option<Told>, ApiError> {
+    let told = match body.get("told") {
+        None => return Ok(None),
+        Some(Value::Object(told)) => told,
+        Some(_) => return Err(ApiError::invalid_param("told must be an object")),
+    };
+    let reason = match told.get("reason") {
+        None => None,
+        Some(Value::String(reason)) if is_word(reason) => Some(reason.clone()),
+        Some(_) => return Err(ApiError::invalid_param("told.reason is not a reason")),
+    };
+    let message = match told.get("message") {
+        None => None,
+        Some(Value::String(message)) if is_operator_message(message) => Some(message.clone()),
+        Some(_) => {
+            return Err(ApiError::invalid_param(
+                "told.message is empty, too long or holds U+0000",
+            ));
+        }
+    };
+    Ok(Some(Told { reason, message }))
+}
+
+/// `OperatorMessage` of contracts/http/client-governance.yaml.
+fn is_operator_message(text: &str) -> bool {
+    !text.trim().is_empty() && text.chars().count() <= MAX_NOTE_CHARS && text::is_storable(text)
+}
+
 /// `PATCH /admin/v1/listings/{server_name}/{space_id}`
 pub async fn update_listing(
     State(state): State<AppState>,
@@ -528,10 +564,11 @@ pub async fn update_listing(
         None => return Err(ApiError::missing_param("listed is missing")),
     };
     let note = note_of(&body)?;
+    let told = told_of(&body)?;
     let by = operator(&state, &session);
     let entry = state
         .store
-        .set_listed(&server_name, &space_id, listed, note, by)
+        .set_listed(&server_name, &space_id, listed, note, told.as_ref(), by)
         .await?
         .ok_or_else(|| {
             ApiError::usir(

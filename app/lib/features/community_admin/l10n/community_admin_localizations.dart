@@ -1149,6 +1149,12 @@ abstract class CommunityAdminLocalizations {
   /// **'没有上架'**
   String get adminListingOff;
 
+  /// On the row adminListing while the public directory refuses the community that its owner has listed. The page says why.
+  ///
+  /// In zh, this message translates to:
+  /// **'目录不收'**
+  String get adminListingRefused;
+
   /// On the page adminListing.
   ///
   /// In zh, this message translates to:
@@ -1263,11 +1269,23 @@ abstract class CommunityAdminLocalizations {
   /// **'目录不收这个社群'**
   String get adminAnswerRefused;
 
-  /// Below adminAnswerRefused.
+  /// Below adminAnswerRefused, where the official directory did it. The reason follows, and a button to how to appeal.
+  ///
+  /// In zh, this message translates to:
+  /// **'目录的运营者把它去掉了，在目录里搜不到它。'**
+  String get adminAnswerRemoved;
+
+  /// Below adminAnswerRefused, where the directory of somebody else did it. The reason follows if they gave one.
+  ///
+  /// In zh, this message translates to:
+  /// **'目录的运营者把它去掉了，在目录里搜不到它。觉得不对，或者已经改好了，可以请 {directory} 的运营者再看一次。不知道怎样找到他们，就问服务器的运营者。'**
+  String adminAnswerRemovedBy(String directory);
+
+  /// Below adminAnswerRefused, where the server does not say which directory did it or why.
   ///
   /// In zh, this message translates to:
   /// **'目录的运营者把它去掉了，在目录里搜不到它。要问原因，请找服务器的运营者。'**
-  String get adminAnswerRemoved;
+  String get adminAnswerRemovedAsk;
 
   /// Below adminAnswerRefused.
   ///
