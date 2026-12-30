@@ -5,9 +5,11 @@ library;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:usir_app/core_api/demo/demo_account.dart';
+import 'package:usir_app/core_api/generated/api/error.dart';
 import 'package:usir_app/core_api/mock/mock_server.dart';
 import 'package:usir_app/features/account/server_page.dart';
 import 'package:usir_app/features/account/welcome_page.dart';
+import 'package:usir_app/features/common/common.dart';
 
 import '../../support/clipboard.dart';
 import '../../support/fake_system.dart';
@@ -105,6 +107,14 @@ void main() {
       server.error = MockLoginErrors.serverMismatch;
       await lookUp(tester, own);
       expect(find.textContaining('自报的名称不是这个'), findsOneWidget);
+      // The date of the phone is far off.
+      server.error = const UsirError(
+        kind: ErrorKind.network,
+        code: CoreErrorCodes.certificateDate,
+        message: 'for developers',
+      );
+      await lookUp(tester, own);
+      expect(find.textContaining('手机的日期和时间对不对'), findsOneWidget);
     });
 
     testWidgets('can be left for the official one', (tester) async {

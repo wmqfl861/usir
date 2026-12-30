@@ -35,6 +35,7 @@ use usir_types::{Clock, DeviceId, LifecycleState, NetworkState, UserId};
 use super::*;
 use crate::account::{Login, Phase, Reason};
 use crate::test_phone::{ALICE, Phone, World, code_for, delete_unheard, eventually, in_time, no_credential, stands};
+use modules::{SECOND, takes};
 
 /// The app on a phone while it is open.
 struct App {
@@ -237,6 +238,24 @@ async fn nothing_is_asked_in_the_background_or_without_a_network() {
     app.shows(Connection::NoNetwork).await;
     online();
     app.shows(Connection::Connected).await;
+}
+
+/// The phone has lost its date, and the user sets it right.
+#[tokio::test]
+async fn a_wrong_date_shows_until_it_is_right() {
+    let world = World::new();
+    let app = App::of_alice(&world).await;
+    app.shows(Connection::Connected).await;
+    for (is_reachable, is_wrong, expected) in [
+        (true, true, Connection::WrongDate),
+        (false, true, Connection::ServerUnreachable),
+        (true, true, Connection::WrongDate),
+        (true, false, Connection::Connected),
+    ] {
+        world.server.set_reachable(is_reachable);
+        world.server.set_wrong_date(is_wrong);
+        takes(&world, SECOND, app.shows(expected)).await;
+    }
 }
 
 #[tokio::test]

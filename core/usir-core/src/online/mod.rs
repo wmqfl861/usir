@@ -99,6 +99,10 @@ pub enum Connection {
     /// The phone has a network, and the server does not answer. This goes on
     /// trying.
     ServerUnreachable,
+    /// The same, because the certificate of the server is not good at the time
+    /// that this phone has
+    /// ([`CERTIFICATE_DATE`](usir_types::error::codes::CERTIFICATE_DATE)).
+    WrongDate,
 }
 
 /// See the module documentation. Dropping it ends it, in the background: a

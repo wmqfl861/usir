@@ -15,6 +15,7 @@
   "commonWaitHours": "{count, plural, one{1 hour} other{{count} hours}}",
   "commonWaitDays": "{count, plural, one{1 day} other{{count} days}}",
   "commonErrorNetwork": "Cannot reach the server. Check your connection and try again.",
+  "commonErrorCertificateDate": "Cannot reach the server. Check the date and time of this phone. If they are right, the server’s certificate has expired: try again later.",
   "commonErrorUnavailable": "The server cannot do this right now. Try again later.",
   "commonErrorUnavailableWait": "The server cannot do this right now. Try again in {wait}.",
   "commonErrorRateLimited": "Too many tries. Try again later.",

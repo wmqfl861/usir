@@ -774,6 +774,10 @@
   "@accountServerSilent": {
     "description": "Banner on every tab: the server does not answer, and the app keeps trying"
   },
+  "accountWrongDate": "连不上你的服务器，请看看手机的日期对不对",
+  "@accountWrongDate": {
+    "description": "Banner on every tab: the server's certificate is not good at the time that the phone has, most likely because the phone's date is wrong. The app keeps trying"
+  },
   "accountConnecting": "正在连接服务器",
   "@accountConnecting": {
     "description": "Banner on every tab: connecting takes longer than usual"

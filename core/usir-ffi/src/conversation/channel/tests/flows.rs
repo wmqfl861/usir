@@ -163,6 +163,29 @@ async fn what_somebody_writes_shows_on_the_other_phone() {
     assert_eq!(refused.code, NOT_FOUND);
 }
 
+/// What is on the phone can be read without a login too.
+#[tokio::test]
+async fn what_waits_can_be_marked_as_read_when_the_login_is_over() {
+    let two = Two::meet().await;
+    let mut state = Screen::of(two.his.state());
+    let hi = two.alice_sends(text("Hi")).await;
+    let there = two.alice_sends(text("Are you there?")).await;
+    state.shows(|state| state.unread == 2).await;
+    two.bob.phone.auth.log_out(true).await.unwrap();
+    let read_only = Some(NoSendReason::AccountReadOnly);
+    state.shows(|state| state.no_send == read_only).await;
+    for (seen, left) in [(&hi, 1), (&there, 0), (&hi, 0)] {
+        two.his.mark_read(seen.to_string()).await.unwrap();
+        state.shows(|state| state.unread == left).await;
+    }
+    let refused = two.his.mark_read("nothing".to_owned()).await.unwrap_err();
+    assert_eq!(refused.code, NOT_FOUND);
+
+    two.bob.phone.auth.log_out(false).await.unwrap();
+    let refused = two.his.mark_read(hi.to_string()).await.unwrap_err();
+    assert_eq!(refused.code, NO_SESSION);
+}
+
 /// From the moment on that the user has written it.
 #[tokio::test]
 async fn a_message_says_how_far_it_is() {

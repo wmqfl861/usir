@@ -11,6 +11,7 @@ use matrix_sdk::reqwest::header::CONTENT_TYPE;
 use matrix_sdk::reqwest::{Client, Error, Method, RequestBuilder, Response, Url, redirect, tls};
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
+use usir_types::tls::is_about_the_date;
 use usir_types::{Result, UsirError};
 
 /// How long an answer to [`Requests`] may take.
@@ -127,6 +128,9 @@ async fn read(step: &str, mut response: Response, most: usize) -> Result<Vec<u8>
 
 /// The error text can name the server, so it stays out.
 pub(crate) fn failed(step: &str, err: &Error) -> UsirError {
+    if is_about_the_date(err) {
+        return UsirError::certificate_date(format!("{step}: the server's certificate is not good at this time"));
+    }
     UsirError::network(format!(
         "{step}: request failed (timeout: {}, connect: {})",
         err.is_timeout(),

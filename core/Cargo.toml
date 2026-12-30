@@ -78,7 +78,8 @@ h2 = { version = "0.4.21", default-features = false }
 # there, and the JNI crate it is written with. Both are already in the lock
 # file through reqwest. A new version may call the Kotlin class
 # app/rust_builder/android/.../CertificateVerifier.kt in another way; a test of
-# usir-platform stops at one (docs/adr/0016).
+# usir-platform stops at one (docs/adr/0016). Look also whether an error of
+# Apple's systems still ends with its number (usir-types/src/tls.rs).
 jni = { version = "0.22.5", default-features = false }
 rustls-platform-verifier = { version = "0.7.1", default-features = false }
 # The keychain, for usir-platform on iOS. Already in the lock file through

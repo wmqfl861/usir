@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! The development login of the local development server
-//! (`tools/dev/env.sh up`, contract `contracts/http/dev.yaml`), for tests,
-//! the command-line client and validation spikes. Never in the app: only
-//! development servers (`*.usir.test`) load the module that serves it.
+//! (`tools/dev/env.sh up`, contract `contracts/http/dev.yaml`), for tests and
+//! validation spikes. Never in the app: only development servers
+//! (`*.usir.test`) load the module that serves it.
 //!
 //! Every test uses a new account with a random name, because the development
 //! server keeps its data between runs:

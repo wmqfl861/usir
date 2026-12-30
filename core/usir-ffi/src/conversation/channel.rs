@@ -213,9 +213,16 @@ impl Backend for Channel {
     }
 
     async fn mark_read(&self, message_id: String) -> Result<(), UsirError> {
-        let (room, message) = (self.place.room.clone(), MessageId::new(message_id));
-        let marks = |modules: Modules| async move { modules.channels.mark_read(&room, &message).await };
-        self.core.online.with(marks).await
+        let (room, message) = (&self.place.room, MessageId::new(message_id));
+        let marks = async |modules: Modules| modules.channels.mark_read(room, &message).await;
+        match self.core.online.with(marks).await {
+            // What is on the phone can be read without a login too.
+            Err(error) if error.code == codes::NO_SESSION => match self.core.online.present().await? {
+                Present::Kept(kept) => channels::mark_read(&*kept.archive, &kept.user_id, room, &message).await,
+                _ => Err(error),
+            },
+            marked => marked,
+        }
     }
 
     async fn post(&self, what: ToSend, reply_to: Option<String>) -> Result<String, UsirError> {
