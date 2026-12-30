@@ -1,0 +1,65 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# An experiment, not to be merged: the job random of the nightly run by itself.
+name: try nightrandom
+'on':
+  push:
+    branches:
+    - claude/wp0-try-nightrandom-*
+permissions:
+  contents: read
+jobs:
+  random:
+    name: random tests of the core library
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_OPT_LEVEL: '2'
+      CARGO_NET_RETRY: '10'
+      PROPTEST_CASES: '30000'
+      PROPTEST_MAX_SHRINK_ITERS: '4000'
+    steps:
+    - uses: actions/checkout@v6
+    - run: tools/ci/runner-info.sh
+    - name: system libraries
+      run: dpkg -s libssl-dev pkg-config >/dev/null 2>&1 || (sudo apt-get update && sudo apt-get install -y libssl-dev pkg-config)
+    - name: toolchain
+      working-directory: core
+      run: rustup toolchain install && rustc -vV
+    - uses: actions/cache/restore@v6
+      with:
+        path: '~/.cargo/registry/index
+
+          ~/.cargo/registry/cache
+
+          core/target
+
+          '
+        key: core-test-o1-${{ hashFiles('core/rust-toolchain.toml') }}-${{ github.run_id }}
+        restore-keys: core-test-o1-${{ hashFiles('core/rust-toolchain.toml') }}-
+    - id: build
+      name: build
+      working-directory: core
+      run: cargo test --locked -p usir-dm -p usir-community -p usir-store --no-run
+    - name: how messages are delivered (WP5)
+      working-directory: core
+      run: cargo test --locked -p usir-dm --test delivery
+    - name: private chats (WP5)
+      if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+      working-directory: core
+      run: 'cargo test --locked -p usir-dm --test engine random::
+
+        '
+    - name: communities (WP6)
+      if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+      working-directory: core
+      run: 'cargo test --locked -p usir-community --lib random::
+
+        '
+    - name: the archive (WP3)
+      if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+      working-directory: core
+      env:
+        PROPTEST_CASES: '5000'
+      run: cargo test --locked -p usir-store --test like_memory
