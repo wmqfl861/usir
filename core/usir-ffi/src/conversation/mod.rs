@@ -8,22 +8,20 @@
 //!
 //! [`Timeline`]: timeline::Timeline
 
-use std::sync::Arc;
-
 use async_trait::async_trait;
 use futures::stream::BoxStream;
 #[cfg(doc)]
 use usir_core::Online;
 use usir_types::archive::MessageRecord;
-use usir_types::{Archive, ConversationId, UsirError};
+use usir_types::{ConversationId, UsirError};
 
 use crate::api::conversation::{ConversationState, Draft, FileRoute, MessageDeletion, NewMessage, WindowStart};
-use crate::conversation::files::ToSend;
+use crate::conversation::files::{Origin, ToSend};
 use crate::conversation::window::Window;
 
 pub(crate) mod archived;
 mod channel;
-mod chat;
+pub(crate) mod chat;
 mod content;
 mod draft;
 pub(crate) mod files;
@@ -69,10 +67,10 @@ pub(crate) trait Backend: Send + Sync {
     /// The conversation in its archive.
     fn conversation(&self) -> &ConversationId;
 
-    /// The archive that it is in, if that is what a backup file holds, with the
-    /// files. Otherwise it is in that of the account.
-    fn backup(&self) -> Option<&Arc<dyn Archive>> {
-        None
+    /// Where the files of its messages come from, which are those of
+    /// [`Files`](files::Files).
+    fn origin(&self) -> Origin<'_> {
+        Origin::Server
     }
 
     // What is in a backup file stays as it is.

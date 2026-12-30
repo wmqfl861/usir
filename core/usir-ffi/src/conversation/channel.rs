@@ -34,7 +34,7 @@ use usir_types::{
 };
 
 use super::content::{content, quoted, text_to_send, unproven, unvouched};
-use super::files::{Chosen, ToSend, locate};
+use super::files::{Chosen, ToSend, Whereabouts, locate};
 use super::mentions::{self, Target};
 use super::on_screen::Page;
 use super::timeline::{Anew, Shown, Timeline, each_unread, none_if_gone};
@@ -687,7 +687,8 @@ impl Messages {
         let mut views: Vec<_> = records.iter().map(|record| self.view(record)).collect();
         let contents = views.iter_mut().map(|view| &mut view.content);
         let shown = records.iter().copied().zip(contents).collect();
-        locate(&*self.archive, self.media(), &self.place.id, shown).await?;
+        let whereabouts = |record: &MessageRecord| Whereabouts::of(self.media(), record);
+        locate(&*self.archive, &self.place.id, shown, whereabouts).await?;
         Ok(views)
     }
 

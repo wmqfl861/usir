@@ -142,16 +142,15 @@
 //!   past it. What waits stays, and goes from the engine that starts after
 //!   the suspension. What the peers write comes in meanwhile, and they get
 //!   receipts, settings and the word on what the user takes back.
-//!
 //! - The files of a message go over the channel as well, on one of their own,
 //!   so that no message waits for them. The message comes first and shows at
 //!   once; the phone that lacks its files asks for them, and goes on from
 //!   where it was when the channel broke off. Until all of them are here, and
 //!   just what the message says, the peer gets no receipt. Small ones come by
-//!   themselves, the others once the user asks ([`Engine::download`]).
-//!   Through relays go only those that the relays of both sides take. A
-//!   larger one goes through the server if it may, and otherwise waits for a
-//!   channel without relays.
+//!   themselves, the others once the user asks ([`Engine::download`]), and the
+//!   peer hears of those that wait for that. Through relays go only those that
+//!   the relays of both sides take. A larger one goes through the server if it
+//!   may, and otherwise waits for a channel without relays.
 //! - Through the server the files go before their message ([`Uploads`]), and
 //!   what the user writes after it does not wait for them. The server has
 //!   them encrypted for as long as the message, which alone says where they
@@ -161,11 +160,19 @@
 //!   the message before it was posted, or the user took it back. A file that
 //!   the server does not take waits for a channel, and keeps no other
 //!   message waiting.
+//! - A file that this phone wants comes over a channel when there is one that
+//!   takes it, and otherwise from the server, if the message says where it is
+//!   there ([`Downloads`]). When the one does not have it any more, the other
+//!   may: the server keeps it for some days, the peer's phone until the peer
+//!   clears it. What came only through the server waits for the user, but for
+//!   the small versions of images; what was on its way from the peer's phone
+//!   goes on from the server by itself.
 //!
 //! Still to come: the block list on the server (C2 has no call for it yet).
 
 mod calls;
 mod channels;
+mod fetching;
 mod files;
 mod found;
 mod gaps;
@@ -175,6 +182,7 @@ mod incoming;
 mod jobs;
 mod link;
 mod messages;
+mod moving;
 mod nudges;
 mod past;
 mod peers;
@@ -182,6 +190,7 @@ mod progress;
 mod recalls;
 mod rooms;
 mod rotation;
+mod route;
 mod state;
 mod stopper;
 mod taking;
@@ -208,7 +217,7 @@ use usir_types::matrix::SyncItem;
 use usir_types::signaling::IncomingSignal;
 use usir_types::transport::Connector;
 use usir_types::{
-    AppLifecycle, Archive, Clock, CommunityRef, Connectivity, ConversationId, IdentityProvider, MasterKey,
+    AppLifecycle, Archive, Clock, CommunityRef, Connectivity, ConversationId, Downloads, IdentityProvider, MasterKey,
     MatrixGateway, MessageId, NetworkState, PushRules, Result, Rng, RoomId, RoomKeyId, Signaling, Timestamp, Uploads,
     UserId, UsirError,
 };
@@ -221,6 +230,7 @@ use crate::delivery::{Delivery, MAX_CONTENT_LEN};
 use channels::{ChannelStep, Happened};
 use files::Files;
 use jobs::Done;
+use moving::Moving;
 use state::Core;
 use taking::News;
 
@@ -228,7 +238,9 @@ pub use crate::chat::{ChatAlert, ChatRequest, ChatState, OtherAccount};
 pub use files::FileState;
 pub use import::BackupImport;
 pub use link::LinkConfig;
+pub use moving::Transfer;
 pub use progress::{MessageProgress, Progress, WaitsFor};
+pub use route::FileRoute;
 pub(crate) use state::Entry;
 
 /// The setting "never through the server" of the direct chats that have no
@@ -261,6 +273,8 @@ pub struct Deps {
     pub archive: Arc<dyn Archive>,
     /// Takes the files of messages from there to the homeserver.
     pub uploads: Arc<dyn Uploads>,
+    /// Brings them from the homeserver.
+    pub downloads: Arc<dyn Downloads>,
     /// Time.
     pub clock: Arc<dyn Clock>,
     /// Random numbers.
@@ -405,6 +419,9 @@ enum Command {
     FollowFiles(ConversationId, mpsc::UnboundedSender<BTreeMap<MessageId, FileState>>),
     Download(ConversationId, MessageId, Reply<()>),
     CancelDownload(ConversationId, MessageId, Reply<()>),
+    /// A list shows the image of a message.
+    Look(ConversationId, MessageId, Reply<()>),
+    FileRoute(ConversationId, Reply<FileRoute>),
 }
 
 /// A chat that is on the screen ([`Engine::open`]), until this is dropped.
@@ -427,6 +444,7 @@ impl Drop for OpenChat {
 pub struct Engine {
     commands: mpsc::UnboundedSender<Command>,
     syncs: mpsc::UnboundedSender<oneshot::Sender<()>>,
+    moving: Moving,
 }
 
 impl Engine {
@@ -438,6 +456,7 @@ impl Engine {
         let (commands, received) = mpsc::unbounded();
         let (syncs, synced) = mpsc::unbounded();
         let (news, files) = mpsc::unbounded();
+        let moving = Moving::default();
         let runner = Runner {
             commands: received,
             settings: settings_changes(deps.archive.as_ref()).fuse(),
@@ -452,9 +471,14 @@ impl Engine {
             jobs: FuturesUnordered::new(),
             files,
             channels: FuturesUnordered::new(),
-            core: Core::new(deps, session, news),
+            core: Core::new(deps, session, news, moving.clone()),
         };
-        Ok((Self { commands, syncs }, runner))
+        let engine = Self {
+            commands,
+            syncs,
+            moving,
+        };
+        Ok((engine, runner))
     }
 
     /// A sync of this device is over. The app says so after each one
@@ -601,12 +625,12 @@ impl Engine {
         .await
     }
 
-    /// The files of the peer's messages in a chat that come to this phone, or
-    /// that did not come: now, and again after every change. This is about
-    /// the image, the voice message or the other file itself; the small
-    /// version of an image comes by itself. One that is not on this phone and
-    /// that this does not name comes once the user asks for it
-    /// ([`Engine::download`]). Ends when the chat is gone.
+    /// The files of messages in a chat that come to this phone, or that did
+    /// not come: now, and again after every change. This is about the image,
+    /// the voice message or the other file itself; for the small version of an
+    /// image see [`Engine::small`]. One that is not on this phone and that this
+    /// does not name comes once the user asks for it ([`Engine::download`]).
+    /// Ends when the chat is gone.
     pub fn files(&self, chat: &ConversationId) -> BoxStream<'static, BTreeMap<MessageId, FileState>> {
         let (sender, receiver) = mpsc::unbounded();
         // Without a runner the stream ends at once.
@@ -614,25 +638,68 @@ impl Engine {
         receiver.boxed()
     }
 
-    /// The user asks for the file of a message that the peer sent. It comes
-    /// from the peer's phone as soon as there is a channel, goes on from where
-    /// it was when it broke off, and [`Engine::files`] says how it goes. When
-    /// the archive has it from the server before that, it need not come any
-    /// more. Does nothing for one that is here.
+    /// The user asks for the file of a message. It comes from the peer's
+    /// phone when there is a channel, and otherwise from the server, if that
+    /// has it. When the one does not have it any more, the other may. From the
+    /// peer's phone it goes on from where it was when it broke off.
+    /// [`Engine::files`] says how it goes. Does nothing for one that is here.
     ///
-    /// Fails with `USIR_CLIENT_NOT_FOUND` for anything but a message of the
-    /// peer with a file.
+    /// The peer's phone gives only the files of the peer's own messages, and
+    /// only while the two are in the chat.
+    ///
+    /// Fails with `USIR_CLIENT_NOT_FOUND` for anything but a message with a
+    /// file.
     pub async fn download(&self, chat: &ConversationId, message: &MessageId) -> Result<()> {
         self.call(|reply| Command::Download(chat.clone(), message.clone(), reply))
             .await
     }
 
-    /// The user does not want the file of a message now. What came of it
-    /// stays, for when the user asks for it again. Does nothing for one that
-    /// is not to come.
+    /// The user does not want the file of a message now. What came of it from
+    /// the peer's phone stays, for when the user asks for it again. Does
+    /// nothing for one that is not to come.
     pub async fn cancel_download(&self, chat: &ConversationId, message: &MessageId) -> Result<()> {
         self.call(|reply| Command::CancelDownload(chat.clone(), message.clone(), reply))
             .await
+    }
+
+    /// Has the peer's phone give what a list shows for a message with an
+    /// image: the small version, or the image itself when that is no larger.
+    /// Those of a message that came straight from there are on their way
+    /// already. When the server has it, whoever shows the list gets it from
+    /// there.
+    ///
+    /// Waits until the archive has it, however long the peer's phone cannot be
+    /// reached, or until it does not come any more: the archive says which.
+    /// Dropping this changes nothing about that.
+    ///
+    /// Fails with `USIR_CLIENT_UNSUPPORTED` for anything but a message with an
+    /// image that a list can show, and with `USIR_CLIENT_NOT_FOUND` when
+    /// nobody has that any more.
+    pub async fn small(&self, chat: &ConversationId, message: &MessageId) -> Result<()> {
+        self.call(|reply| Command::Look(chat.clone(), message.clone(), reply))
+            .await
+    }
+
+    /// How much of the file of a message has gone over the channel to the
+    /// peer's phone, or come from there: now, and whenever that changes.
+    /// `None` while it is not on its way there. That is many times a second,
+    /// so whoever shows it only looks as often as that is of use, and leaves
+    /// out what came in between.
+    pub fn transfer(&self, chat: &ConversationId, message: &MessageId) -> BoxStream<'static, Option<Transfer>> {
+        self.moving.follow((chat.clone(), message.clone()))
+    }
+
+    /// Which way a file would go to the peer if the user sent it now, and how
+    /// large it can be there. This looks for the peer's phone, which can take
+    /// some seconds.
+    ///
+    /// [`Engine::send_files`] itself only refuses what goes nowhere. A file
+    /// larger than what is said here for the server waits for the peer's phone
+    /// instead.
+    ///
+    /// Fails with `USIR_CLIENT_NOT_FOUND`.
+    pub async fn file_route(&self, chat: &ConversationId) -> Result<FileRoute> {
+        self.call(|reply| Command::FileRoute(chat.clone(), reply)).await
     }
 
     /// The messages of this side that the peer's phone has not confirmed, in

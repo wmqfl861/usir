@@ -21,6 +21,7 @@ use usir_media::{Media, NewFile, Progress, State, TakenIn, here};
 use usir_types::archive::{Archive, FileRecord, MessageRecord, Mutation};
 use usir_types::{ConversationId, MessageId, UsirError};
 
+use super::chat;
 use super::content::{content, file_of};
 use crate::api::conversation::{AttachmentState, Mention, MessageContent, NewContent};
 use crate::api::task::TaskProgress;
@@ -31,6 +32,19 @@ use crate::pictures::{Small, small};
 const DOWNLOAD: &str = "download";
 const UPLOAD: &str = "upload";
 
+/// Where the files of a conversation come from that are not on this phone.
+#[derive(Clone, Copy)]
+pub(crate) enum Origin<'a> {
+    /// The server: those of a channel.
+    Server,
+    /// The peer's phone or the server: those of a private chat. The engine
+    /// finds out which.
+    Engine,
+    /// Nowhere: the conversation is in a backup file, which has this archive.
+    /// The others are in that of the account.
+    Backup(&'a Arc<dyn Archive>),
+}
+
 /// The files of a conversation. What each of these does says
 /// [`Conversation`].
 ///
@@ -38,19 +52,21 @@ const UPLOAD: &str = "upload";
 pub(crate) struct Files<'a> {
     pub(crate) core: &'a Core,
     pub(crate) conversation: &'a ConversationId,
-    /// The archive of a backup file, if the conversation is in one: what is not
-    /// there comes from nowhere. Otherwise it is in that of the account.
-    pub(crate) backup: Option<&'a Arc<dyn Archive>>,
+    pub(crate) origin: Origin<'a>,
 }
 
 impl Files<'_> {
     pub(crate) async fn thumbnail(&self, message: String) -> Result<Vec<u8>, UsirError> {
         let (conversation, message) = self.of(message);
-        if let Some(backup) = self.backup {
-            let small = here::small(&**backup, &conversation, &message).await?;
-            return small.ok_or_else(not_here);
-        }
-        small(self.core, Small::Image(conversation, message)).await
+        let picture = match self.origin {
+            Origin::Server => Small::Image(conversation, message),
+            Origin::Engine => Small::InChat(conversation, message),
+            Origin::Backup(archive) => {
+                let small = here::small(&**archive, &conversation, &message).await?;
+                return small.ok_or_else(not_here);
+            }
+        };
+        small(self.core, picture).await
     }
 
     pub(crate) async fn media(&self, message: String) -> Result<Vec<u8>, UsirError> {
@@ -87,43 +103,66 @@ impl Files<'_> {
             return Ok(file);
         }
         let record = archive.message(&conversation, &id).await?.ok_or_else(not_here)?;
-        let state = |modules: Modules| async move { Ok(modules.media.state(&record)) };
-        match self.core.online.with(state).await? {
-            Some(State::Failed(error)) => Err(error),
-            _ => Err(not_here()),
-        }
+        let is_direct = matches!(self.origin, Origin::Engine);
+        let error = |modules: Modules| async move {
+            Ok(match is_direct {
+                true => chat::files::error(&modules, &conversation, &id).await,
+                false => match modules.media.state(&record) {
+                    Some(State::Failed(error)) => Some(error),
+                    _ => None,
+                },
+            })
+        };
+        Err(self.core.online.with(error).await?.unwrap_or_else(not_here))
     }
 
     pub(crate) async fn download(&self, message: String) -> Result<(), UsirError> {
         let (conversation, message) = self.of(message);
-        if let Some(backup) = self.backup {
-            return kept(&**backup, &conversation, &message).await.map(drop);
-        }
-        let brings = |modules: Modules| async move { modules.media.fetch(&conversation, &message).await };
+        let is_direct = match self.origin {
+            Origin::Server => false,
+            Origin::Engine => true,
+            Origin::Backup(archive) => return kept(&**archive, &conversation, &message).await.map(drop),
+        };
+        let brings = |Modules { chats, media, .. }: Modules| async move {
+            match is_direct {
+                true => chats.download(&conversation, &message).await,
+                false => media.fetch(&conversation, &message).await,
+            }
+        };
         self.core.online.with(brings).await
     }
 
     pub(crate) async fn cancel(&self, message: String) -> Result<(), UsirError> {
-        if self.backup.is_some() {
-            return Ok(());
-        }
+        let is_direct = match self.origin {
+            Origin::Server => false,
+            Origin::Engine => true,
+            Origin::Backup(_) => return Ok(()),
+        };
         let (conversation, message) = self.of(message);
-        let stops = |modules: Modules| async move {
-            modules.media.cancel(&conversation, &message);
+        let stops = |Modules { chats, media, .. }: Modules| async move {
+            if is_direct {
+                return chats.cancel_download(&conversation, &message).await;
+            }
+            media.cancel(&conversation, &message);
             Ok(())
         };
         self.core.online.with(stops).await
     }
 
     pub(crate) fn progress(&self, message: String) -> BoxStream<'static, TaskProgress> {
-        if self.backup.is_some() {
-            return empty().boxed();
-        }
+        let is_direct = match self.origin {
+            Origin::Server => false,
+            Origin::Engine => true,
+            Origin::Backup(_) => return empty().boxed(),
+        };
         let (conversation, message) = self.of(message);
-        let account = self.core.account.states();
+        let (account, clock) = (self.core.account.states(), self.core.clock.clone());
         let progress = self.core.online.follow(move |present| match present {
-            Present::AtWork(Modules { media, .. }) => {
-                let progress = media.progress(&conversation, &message);
+            Present::AtWork(modules) => {
+                let progress = match is_direct {
+                    true => chat::files::progress(modules, clock.clone(), &conversation, &message),
+                    false => modules.media.progress(&conversation, &message),
+                };
                 // `None` ends it.
                 progress.map(Some).chain(once(ready(None))).boxed()
             }
@@ -147,8 +186,8 @@ impl Files<'_> {
     }
 
     async fn archive(&self) -> Result<Arc<dyn Archive>, UsirError> {
-        if let Some(backup) = self.backup {
-            return Ok(Arc::clone(backup));
+        if let Origin::Backup(archive) = self.origin {
+            return Ok(Arc::clone(archive));
         }
         let present = self.core.online.present().await?;
         Ok(present.archive().cloned().ok_or_else(not_here)?)
@@ -222,6 +261,7 @@ impl Chosen {
             Source::Copy(copy) => (media.take_in(&copy, what).await?, Some(copy)),
             Source::Message(file) => (media.take_again(&file, what).await?, None),
         };
+        let taken = Arc::new(taken);
         Ok(Attached { copy, taken })
     }
 }
@@ -229,7 +269,7 @@ impl Chosen {
 /// The same once it is in the archive, where it belongs to nobody yet.
 pub(super) struct Attached {
     copy: Option<PathBuf>,
-    taken: TakenIn,
+    taken: Arc<TakenIn>,
 }
 
 impl Attached {
@@ -241,6 +281,15 @@ impl Attached {
     /// Gives it to the new message `id`, in the same commit.
     pub(super) fn belongs_to(&self, conversation: &ConversationId, id: &MessageId) -> Vec<Mutation> {
         [self.taken.belong_to(conversation, id), self.taken.to_upload()].concat()
+    }
+
+    /// The same for a private chat, whose engine says when it goes to the
+    /// server, if it does.
+    pub(super) fn belongs_to_chat(
+        &self,
+    ) -> impl FnOnce(&ConversationId, &MessageId) -> Vec<Mutation> + Send + use<> + 'static {
+        let taken = self.taken.clone();
+        move |conversation, id| taken.belong_to(conversation, id)
     }
 
     /// Clears away what nobody needs any more when the message is `sent`: the
@@ -272,14 +321,44 @@ fn not_here() -> UsirError {
     UsirError::not_found("the attachment is not on this phone")
 }
 
+/// Where the file of a message is, as far as the archive does not say so.
+pub(super) enum Whereabouts {
+    /// It leaves this phone. So it is here as well, which goes without saying.
+    Leaves,
+    /// It is like this, unless it is here.
+    UnlessHere(AttachmentState),
+}
+
+impl Whereabouts {
+    /// How the file of a message in a channel is. `media` is there while
+    /// something works for the account.
+    pub(super) fn of(media: Option<&Media>, record: &MessageRecord) -> Self {
+        let state = media.and_then(|media| media.state(record));
+        Self::UnlessHere(match state {
+            Some(State::Leaving) => return Self::Leaves,
+            Some(State::Coming) => AttachmentState::Transferring,
+            // Its server has deleted the file along with the message.
+            _ if record.marks().deleted_by_operator => AttachmentState::Gone,
+            Some(State::Failed(error)) => AttachmentState::Failed { error },
+            Some(State::Gone) => AttachmentState::Gone,
+            None if has_place(&record.content) => AttachmentState::Remote,
+            None => AttachmentState::Gone,
+        })
+    }
+}
+
+/// Whether a message with this content says where on a server its file is.
+pub(super) fn has_place(content: &Value) -> bool {
+    said::file_of(content).is_some()
+}
+
 /// Says in what the app shows of messages of `conversation` where the file of
-/// each is that has one. `media` is there while something works for the
-/// account.
+/// each is that has one; `whereabouts` says what the archive does not know.
 pub(super) async fn locate(
     archive: &dyn Archive,
-    media: Option<&Media>,
     conversation: &ConversationId,
     shown: Vec<(&MessageRecord, &mut MessageContent)>,
+    whereabouts: impl Fn(&MessageRecord) -> Whereabouts,
 ) -> Result<(), UsirError> {
     let (mut messages, mut files) = (Vec::new(), Vec::new());
     for (record, content) in shown {
@@ -288,21 +367,13 @@ pub(super) async fn locate(
         };
         // Before the look into the archive, which has a file before that is
         // not coming any more.
-        let state = media.and_then(|media| media.state(record));
-        // One that leaves is here as well, which goes without saying.
-        let is_leaving = state == Some(State::Leaving);
-        file.state = match state {
-            Some(State::Coming | State::Leaving) => AttachmentState::Transferring,
-            // Its server has deleted the file along with the message.
-            _ if record.marks().deleted_by_operator => AttachmentState::Gone,
-            Some(State::Failed(error)) => AttachmentState::Failed { error },
-            Some(State::Gone) => AttachmentState::Gone,
-            None if said::file_of(&record.content).is_some() => AttachmentState::Remote,
-            None => AttachmentState::Gone,
-        };
-        if !is_leaving {
-            messages.push(record.id.clone());
-            files.push(file);
+        match whereabouts(record) {
+            Whereabouts::Leaves => file.state = AttachmentState::Transferring,
+            Whereabouts::UnlessHere(state) => {
+                file.state = state;
+                messages.push(record.id.clone());
+                files.push(file);
+            }
         }
     }
     if messages.is_empty() {

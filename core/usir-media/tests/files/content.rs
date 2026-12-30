@@ -7,6 +7,7 @@ use usir_media::content::{
     MAX_IMAGE_PIXELS, MAX_SHOWN_BYTES, SaidFile, file_of, files_of, is_image, is_voice, role_of, small_of,
 };
 use usir_types::archive::FileRole;
+use usir_types::content::{has_place, without_places};
 
 const FILE: &str = "mxc://hs2.usir.test/file";
 const SMALL: &str = "mxc://hs2.usir.test/small";
@@ -97,6 +98,30 @@ fn a_message_says_where_its_file_is() {
     ] {
         let content = with(image(), &[(pointer, value)]);
         assert_eq!(file_of(&content), None, "{content}");
+    }
+}
+
+/// Whether it is any use to look there is another question.
+#[test]
+fn a_message_says_whether_an_encrypted_file_is_anywhere() {
+    let hidden = |file: Value| with(image(), &[("/url", json!(null)), ("/file", file)]);
+    let there = hidden(encrypted(FILE));
+    assert!(has_place(&there));
+    assert!(has_place(&hidden(json!({ "url": "file" }))));
+
+    let small = with(
+        image(),
+        &[("/url", json!(null)), ("/info/thumbnail_file", encrypted(SMALL))],
+    );
+    let without = without_places(there.as_object().unwrap().clone());
+    for content in [
+        image(),
+        small,
+        without.into(),
+        hidden(json!({ "url": 1 })),
+        json!("text"),
+    ] {
+        assert!(!has_place(&content), "{content}");
     }
 }
 

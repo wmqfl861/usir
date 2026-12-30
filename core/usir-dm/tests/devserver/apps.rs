@@ -585,6 +585,7 @@ impl App {
             identity: identity.clone(),
             archive: archive.clone(),
             uploads: Arc::new(media.clone()),
+            downloads: Arc::new(media.clone()),
             clock,
             rng,
             connectivity,

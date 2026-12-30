@@ -311,6 +311,13 @@ class ConversationLocalizationsZh extends ConversationLocalizations {
   String get conversationWaitsForIdentity => '对方的身份还没有确认。确认以后自动发出。';
 
   @override
+  String get conversationWaitsForLargeFile =>
+      '对方现在连不上，文件又超过了服务器能收的大小。这一条留在手机上等，对方打开 App 以后自动发出。';
+
+  @override
+  String get conversationWaitsForDownload => '对方收到了这一条，还没有下载文件。对方点下载以后，文件才发过去。';
+
+  @override
   String get conversationWaitsFromBackup => '这条消息是从备份里来的，当时还没有发出。';
 
   @override
@@ -590,6 +597,9 @@ class ConversationLocalizationsZh extends ConversationLocalizations {
     });
     return '文件经服务器发送$_temp0。';
   }
+
+  @override
+  String get conversationRouteNoFiles => '现在只能经中继连上对方，而中继只转发消息，不转发文件。';
 
   @override
   String get conversationRouteWaits => '现在连不上对方的手机，文件等连上以后再发。';

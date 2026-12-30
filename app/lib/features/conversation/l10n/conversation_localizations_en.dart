@@ -340,6 +340,14 @@ class ConversationLocalizationsEn extends ConversationLocalizations {
       'Their identity is not confirmed yet. The message goes by itself once it is.';
 
   @override
+  String get conversationWaitsForLargeFile =>
+      'They cannot be reached now, and the file is larger than the server takes. The message waits on your phone and goes by itself once they open the app.';
+
+  @override
+  String get conversationWaitsForDownload =>
+      'They have the message, but not its file yet. That goes once they tap Download.';
+
+  @override
   String get conversationWaitsFromBackup =>
       'This message came with a backup, still unsent.';
 
@@ -646,6 +654,10 @@ class ConversationLocalizationsEn extends ConversationLocalizations {
     });
     return 'Files go through the server$_temp0.';
   }
+
+  @override
+  String get conversationRouteNoFiles =>
+      'Your phones reach each other only through a relay now, and that takes messages but no files.';
 
   @override
   String get conversationRouteWaits =>

@@ -17593,7 +17593,9 @@ impl SseDecode for crate::api::conversation::WaitReason {
             3 => crate::api::conversation::WaitReason::BothChoices,
             4 => crate::api::conversation::WaitReason::PeerChoiceUnknown,
             5 => crate::api::conversation::WaitReason::PeerIdentity,
-            6 => crate::api::conversation::WaitReason::FromBackup,
+            6 => crate::api::conversation::WaitReason::LargeFile,
+            7 => crate::api::conversation::WaitReason::PeerDownload,
+            8 => crate::api::conversation::WaitReason::FromBackup,
             _ => unreachable!("Invalid variant for WaitReason: {}", inner),
         };
     }
@@ -22591,7 +22593,9 @@ impl flutter_rust_bridge::IntoDart for crate::api::conversation::WaitReason {
             Self::BothChoices => 3.into_dart(),
             Self::PeerChoiceUnknown => 4.into_dart(),
             Self::PeerIdentity => 5.into_dart(),
-            Self::FromBackup => 6.into_dart(),
+            Self::LargeFile => 6.into_dart(),
+            Self::PeerDownload => 7.into_dart(),
+            Self::FromBackup => 8.into_dart(),
             _ => unreachable!(),
         }
     }
@@ -27920,7 +27924,9 @@ impl SseEncode for crate::api::conversation::WaitReason {
                 crate::api::conversation::WaitReason::BothChoices => 3,
                 crate::api::conversation::WaitReason::PeerChoiceUnknown => 4,
                 crate::api::conversation::WaitReason::PeerIdentity => 5,
-                crate::api::conversation::WaitReason::FromBackup => 6,
+                crate::api::conversation::WaitReason::LargeFile => 6,
+                crate::api::conversation::WaitReason::PeerDownload => 7,
+                crate::api::conversation::WaitReason::FromBackup => 8,
                 _ => {
                     unimplemented!("");
                 }

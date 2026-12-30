@@ -84,10 +84,11 @@ class _SendPicturesPageState extends State<SendPicturesPage> {
     super.dispose();
   }
 
-  /// Whether [picture] is larger than what goes the way it would go.
+  /// Whether [picture] is larger than what goes the way it would go. Where no
+  /// file goes at all, a smaller one would not help.
   bool _isTooLarge(ChosenPicture picture) {
-    final largest = _route?.maxBytes?.toInt();
-    return _original && largest != null && picture.bytes > largest;
+    final largest = _route?.maxBytes?.toInt() ?? 0;
+    return _original && largest > 0 && picture.bytes > largest;
   }
 
   void _leaveOut(ChosenPicture picture) {

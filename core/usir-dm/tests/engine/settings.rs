@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use serde_json::json;
 use usir_dm::delivery::OutgoingState;
-use usir_dm::engine::{HIDE_IP, NEVER_SERVER};
+use usir_dm::engine::{HIDE_IP, NEVER_SERVER, Progress};
 use usir_dm::events::{POLICY, Policy, REQUEST, Request};
 use usir_dm::view::ChatSettings;
 use usir_types::archive::Mutation;
@@ -133,6 +133,7 @@ fn while_the_defaults_cannot_be_read_nothing_goes_through_the_server_and_no_chat
     alice.disk.lose_settings(false);
     world.pass(Duration::from_secs(60));
     assert!(settings(&alice, &chat).never_server_on);
+    assert_eq!(world.progress(&alice, &chat), [Progress::AsksForServer]);
     assert!(!has_posted(&alice));
     world.sync(&bob);
     assert_eq!(settings(&bob, &chat).peer_never_server, Some(true));
@@ -144,6 +145,8 @@ fn while_the_defaults_cannot_be_read_nothing_goes_through_the_server_and_no_chat
     world.sync_all(&[&alice, &bob, &carol]);
     alice.disk.lose_settings(true);
     world.set_default(&alice, NEVER_SERVER, false);
+    // What the user would be asked may not be so any more.
+    assert_eq!(world.progress(&alice, &chat), [Progress::Leaving]);
     alice.disk.lose_settings(false);
     world.pass(Duration::from_secs(60));
     assert!(!settings(&alice, &chat).never_server_on);

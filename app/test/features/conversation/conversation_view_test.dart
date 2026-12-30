@@ -1158,6 +1158,8 @@ void main() {
       (WaitReason.peerChoiceUnknown, '还不知道对方是不是选了“绝不使用服务器”'),
       (WaitReason.network, '连不上服务器'),
       (WaitReason.peerIdentity, '对方的身份还没有确认'),
+      (WaitReason.largeFile, '超过了服务器能收的大小'),
+      (WaitReason.peerDownload, '还没有下载文件'),
     ]) {
       testWidgets('waits without a question: ${reason.name}', (tester) async {
         await show(tester, SendState.waiting(reason: reason));

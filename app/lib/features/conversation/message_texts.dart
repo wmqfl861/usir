@@ -31,9 +31,11 @@ String fileErrorText(
   String size(int? bytes) => bytes == null ? 'none' : byteSize(context, bytes);
   return switch (error.code) {
     SystemErrorCodes.fileUnreadable => texts.conversationFileUnreadable,
-    UsirErrorCodes.mediaTooLarge => texts.conversationFileTooLarge(
-      size(params?.maxBytes),
-    ),
+    UsirErrorCodes.mediaTooLarge || _tooLargeForChat
+        when params?.maxBytes == 0 =>
+      texts.conversationRouteNoFiles,
+    UsirErrorCodes.mediaTooLarge ||
+    _tooLargeForChat => texts.conversationFileTooLarge(size(params?.maxBytes)),
     _notAsSent => texts.conversationFileNotAsSent,
     fileEmpty => texts.conversationFileEmpty,
     UsirErrorCodes.mediaClaimExpired => texts.conversationFileExpired,
@@ -46,6 +48,10 @@ String fileErrorText(
     _ => otherwise(context, error),
   };
 }
+
+/// No way to the peer of the private chat that there is now takes a file this
+/// large (`core/usir-ffi/src/api/conversation.rs`).
+const _tooLargeForChat = 'USIR_CHAT_FILE_TOO_LARGE';
 
 /// The server gave another file than the message tells of (`usir_media`).
 const _notAsSent = 'USIR_FILE_NOT_AS_SENT';
@@ -132,8 +138,8 @@ bool hasNoPreview(Object error) => switch (error) {
   _ => true,
 };
 
-/// Which way a file goes that the user sends now, and how large it may be.
-/// The files of a channel all go through the server.
+/// Which way a file goes that the user sends now, and how large it may be; or
+/// why none can go. The files of a channel all go through the server.
 String routeText(
   BuildContext context,
   FileRoute route, {
@@ -145,6 +151,7 @@ String routeText(
     final bytes => byteSize(context, bytes.toInt()),
   };
   return switch (route.path) {
+    _ when route.maxBytes == BigInt.zero => texts.conversationRouteNoFiles,
     MessagePath.direct => texts.conversationRouteDirect(limit),
     MessagePath.relayed => texts.conversationRouteRelayed(limit),
     MessagePath.server => texts.conversationRouteServer(limit),
@@ -229,6 +236,8 @@ extension SendStateTexts on SendState {
         WaitReason.bothChoices => texts.conversationWaitsByBothChoices,
         WaitReason.peerChoiceUnknown => texts.conversationWaitsForPeerChoice,
         WaitReason.peerIdentity => texts.conversationWaitsForIdentity,
+        WaitReason.largeFile => texts.conversationWaitsForLargeFile,
+        WaitReason.peerDownload => texts.conversationWaitsForDownload,
         WaitReason.fromBackup => texts.conversationWaitsFromBackup,
       },
       SendState_AsksForServer() => texts.conversationAsksText,
