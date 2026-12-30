@@ -334,6 +334,10 @@ impl From<server_api::ServerInfo> for auth::ServerInfo {
             relay_available: info.relay_available,
             relay_max_file_bytes: bytes(info.relay_max_file_bytes),
             announcements: info.announcements.into_iter().map(Into::into).collect(),
+            contact: auth::OperatorContact {
+                email: info.contact.email,
+                page: info.contact.page,
+            },
         }
     }
 }
@@ -928,6 +932,7 @@ pub(crate) mod tests {
                 body: "Text".to_owned(),
                 language: None,
             }];
+            info.contact.page = Some("https://example.org/help".to_owned());
         });
         let phone = world.phone().await;
         let info = phone.auth.server_info(format!(" {SERVER}")).await.unwrap();
@@ -946,6 +951,11 @@ pub(crate) mod tests {
             (info.announcements[0].updated_at_ms, info.announcements[0].unread),
             (7, false)
         );
+        let contact = auth::OperatorContact {
+            email: None,
+            page: Some("https://example.org/help".to_owned()),
+        };
+        assert_eq!(info.contact, contact);
     }
 
     #[tokio::test]

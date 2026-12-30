@@ -3,9 +3,9 @@
 // on this server (open reports, suspended accounts), and in the directory where this backend
 // manages it (communities to review, open reports); what the server blocks, which listed
 // communities the directory has not got, which communities are being closed, what will soon be
-// kept for less time, how registering is set, who is logged in to this backend, whether codes
-// go out, what it can reach, how the disk, the backups and the certificates are, and the
-// server's version.
+// kept for less time, how registering is set, how users reach the operator, who is logged in to
+// this backend, whether codes go out, what it can reach, how the disk, the backups and the
+// certificates are, and the server's version.
 // Reports about harm to minors come first: where some are open, they have a line of their
 // own, which leads to them alone. The counts of this server are those of each list's first
 // page; each links to its page. A list that cannot be read says so and leaves the others.
@@ -24,6 +24,8 @@ import {
 import { type Config, INVITE_REQUIRED, METHODS } from "./config.ts";
 import { formatValue } from "./config-pages.tsx";
 import { ConnectionsSection, TryAgain } from "./connections.tsx";
+import { CONTACT_PATH, type Contact } from "./contact.ts";
+import { ContactSection } from "./contact-page.tsx";
 import type { DirectoryApi, DirectoryWaiting } from "./directory.ts";
 import type { ClosingCommunity, Listed, ServerCondition } from "./governance.ts";
 import { Logins } from "./logins.tsx";
@@ -151,6 +153,7 @@ export function OverviewPage({
   const [closing, setClosing] = useState<Read<Listed<ClosingCommunity>>>(null);
   const [condition, setCondition] = useState<Read<ServerCondition>>(null);
   const [config, setConfig] = useState<Read<Config>>(null);
+  const [contact, setContact] = useState<Read<Contact>>(null);
   const [sessions, setSessions] = useState<Read<OpenSessions>>(null);
   const [round, setRound] = useState(0);
   // The notice is not shown: a list that cannot be read says so where its count goes.
@@ -195,6 +198,7 @@ export function OverviewPage({
         get(CLOSING_PATH, setClosing);
         get(CONDITION_PATH, setCondition);
         get("/config", setConfig);
+        get(CONTACT_PATH, setContact);
         get(SESSIONS_PATH, setSessions);
       }),
     [api, round],
@@ -288,6 +292,7 @@ export function OverviewPage({
           </button>
         </p>
       </section>
+      <ContactSection read={contact} open={(label) => go("contact", label)} />
       <Logins api={api} read={sessions} onAllEnded={onAllEnded} onSessionEnded={onSessionEnded} />
       <CodesSection read={condition} />
       <KeysSection read={condition} />

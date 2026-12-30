@@ -1628,6 +1628,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   OlderFiles dco_decode_older_files(dynamic raw);
 
   @protected
+  OperatorContact dco_decode_operator_contact(dynamic raw);
+
+  @protected
   OperatorDecision dco_decode_operator_decision(dynamic raw);
 
   @protected
@@ -3684,6 +3687,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   OlderFiles sse_decode_older_files(SseDeserializer deserializer);
+
+  @protected
+  OperatorContact sse_decode_operator_contact(SseDeserializer deserializer);
 
   @protected
   OperatorDecision sse_decode_operator_decision(SseDeserializer deserializer);
@@ -6285,6 +6291,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_older_files(OlderFiles self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_operator_contact(
+    OperatorContact self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_operator_decision(

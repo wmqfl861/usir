@@ -15076,6 +15076,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  OperatorContact dco_decode_operator_contact(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 2)
+      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    return OperatorContact(
+      email: dco_decode_opt_String(arr[0]),
+      page: dco_decode_opt_String(arr[1]),
+    );
+  }
+
+  @protected
   OperatorDecision dco_decode_operator_decision(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
@@ -15826,8 +15838,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ServerInfo dco_decode_server_info(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 10)
-      throw Exception('unexpected arr length: expect 10 but see ${arr.length}');
+    if (arr.length != 11)
+      throw Exception('unexpected arr length: expect 11 but see ${arr.length}');
     return ServerInfo(
       serverName: dco_decode_String(arr[0]),
       version: dco_decode_String(arr[1]),
@@ -15839,6 +15851,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       relayAvailable: dco_decode_bool(arr[7]),
       relayMaxFileBytes: dco_decode_opt_box_autoadd_i_64(arr[8]),
       announcements: dco_decode_list_announcement(arr[9]),
+      contact: dco_decode_operator_contact(arr[10]),
     );
   }
 
@@ -21177,6 +21190,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  OperatorContact sse_decode_operator_contact(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_email = sse_decode_opt_String(deserializer);
+    var var_page = sse_decode_opt_String(deserializer);
+    return OperatorContact(email: var_email, page: var_page);
+  }
+
+  @protected
   OperatorDecision sse_decode_operator_decision(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_outcome = sse_decode_operator_outcome(deserializer);
@@ -22274,6 +22295,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_relayAvailable = sse_decode_bool(deserializer);
     var var_relayMaxFileBytes = sse_decode_opt_box_autoadd_i_64(deserializer);
     var var_announcements = sse_decode_list_announcement(deserializer);
+    var var_contact = sse_decode_operator_contact(deserializer);
     return ServerInfo(
       serverName: var_serverName,
       version: var_version,
@@ -22285,6 +22307,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       relayAvailable: var_relayAvailable,
       relayMaxFileBytes: var_relayMaxFileBytes,
       announcements: var_announcements,
+      contact: var_contact,
     );
   }
 
@@ -27641,6 +27664,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_operator_contact(
+    OperatorContact self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_opt_String(self.email, serializer);
+    sse_encode_opt_String(self.page, serializer);
+  }
+
+  @protected
   void sse_encode_operator_decision(
     OperatorDecision self,
     SseSerializer serializer,
@@ -28666,6 +28699,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_bool(self.relayAvailable, serializer);
     sse_encode_opt_box_autoadd_i_64(self.relayMaxFileBytes, serializer);
     sse_encode_list_announcement(self.announcements, serializer);
+    sse_encode_operator_contact(self.contact, serializer);
   }
 
   @protected

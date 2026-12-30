@@ -15,6 +15,7 @@ import 'package:usir_app/core_api/mock/mock_reports.dart';
 import 'package:usir_app/core_api/mock/mock_support.dart';
 import 'package:usir_app/core_api/mock/mock_usir_app.dart';
 import 'package:usir_app/design/design.dart';
+import 'package:usir_app/features/account/operator_contact.dart';
 import 'package:usir_app/features/common/common.dart';
 import 'package:usir_app/features/communities/community_page.dart';
 import 'package:usir_app/features/communities/preview_page.dart';
@@ -312,6 +313,20 @@ void main() {
       expect(systemOf(tester).opened, [
         'https://${UsirConstants.websiteDomain}/appeals',
       ]);
+    });
+
+    testWidgets('says how to reach the operator', (tester) async {
+      final core = Reporting().core;
+      core.phone.servers[_here]!.update(contact: hereContact);
+      // Whoever still waits for the decision may want to ask, too.
+      for (final outcome in [null, OperatorOutcome.nothingWrong]) {
+        await open(tester, _report(outcome: outcome), core: core);
+        await _scrollTo(tester, find.text('help@usir.test'));
+        expect(find.text('怎样找到 $_here 的运营者'), findsOneWidget);
+      }
+      await open(tester, _report(server: _official), core: core);
+      await _scrollTo(tester, _subject);
+      expect(find.byType(OperatorContactSection), findsNothing);
     });
 
     testWidgets('says that the others decide for themselves', (tester) async {

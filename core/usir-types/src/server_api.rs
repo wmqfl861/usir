@@ -728,6 +728,9 @@ pub struct ServerInfo {
     pub directory: bool,
     /// What its operator announces, the newest first.
     pub announcements: Vec<Announcement>,
+    /// How to reach its operator.
+    #[serde(default)]
+    pub contact: OperatorContact,
 }
 
 /// How long a server keeps messages, in days (`retention` in C3).
@@ -759,6 +762,16 @@ pub struct ServerLimits {
     /// The size of one file, in bytes.
     #[serde(default)]
     pub file_bytes: Option<u64>,
+}
+
+/// How to reach the operator of a server, as the operator wrote it
+/// (`contact` in C3). Nobody has checked whose these are.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OperatorContact {
+    /// An email address.
+    pub email: Option<String>,
+    /// A web page: an `https://` address without a user name.
+    pub page: Option<String>,
 }
 
 /// An announcement of a server's operator.
@@ -1156,6 +1169,20 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    /// The app keeps what its server says for when that does not answer.
+    #[test]
+    fn what_an_older_version_of_the_app_kept_of_a_server_is_still_read() {
+        let kept = json!({
+            "server_name": "example.org", "version": "1.2.3", "sign_up_methods": ["email"],
+            "login_methods": ["email"], "invite_code_required": false, "retention": {},
+            "limits": { "members": 5000 }, "relay_available": false, "relay_max_file_bytes": null,
+            "directory": false, "announcements": [],
+        });
+        let info: ServerInfo = serde_json::from_value(kept).unwrap();
+        assert_eq!((info.limits.members, info.limits.file_bytes), (Some(5000), None));
+        assert_eq!(info.contact, OperatorContact::default());
+    }
 
     #[test]
     fn codes_never_reuse_a_server_code() {

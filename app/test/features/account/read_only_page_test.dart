@@ -16,6 +16,7 @@ import 'package:usir_app/core_api/mock/mock_support.dart';
 import 'package:usir_app/core_api/mock/mock_usir_app.dart';
 import 'package:usir_app/design/design.dart';
 import 'package:usir_app/features/account/code_page.dart';
+import 'package:usir_app/features/account/operator_contact.dart';
 import 'package:usir_app/features/account/read_only_page.dart';
 import 'package:usir_app/features/account/service_page.dart';
 import 'package:usir_app/features/account/welcome_page.dart';
@@ -28,6 +29,7 @@ import 'package:usir_app/features/security/remove_account_page.dart';
 import 'package:usir_app/generated/usir_constants.g.dart';
 import 'package:usir_app/shell/home_tabs.dart';
 
+import '../../support/clipboard.dart';
 import '../../support/fake_system.dart';
 import '../../support/page_goldens.dart';
 import '../../support/taps.dart';
@@ -253,6 +255,31 @@ void main() {
       expect(find.byType(CodePage), findsOneWidget);
     });
 
+    testWidgets('but not where the server has stopped taking that', (
+      tester,
+    ) async {
+      for (final (server, reason, asks) in [
+        (own, SessionReason.loggedOut, true),
+        // Here the page has said it further up.
+        (own, SessionReason.accountStopped, true),
+        (official, SessionReason.loggedOut, false),
+      ]) {
+        final core = _regular(reason, userId: '@umockaccountaaaa:$server');
+        core.phone.servers[server]!.update(
+          loginMethods: [LoginMethod.google],
+          contact: ownContact,
+        );
+        await _open(tester, core);
+        await tapOn(tester, key('readOnly.logIn'));
+        expect(find.textContaining('不再接受用邮箱登录'), findsOneWidget);
+        expect(
+          find.text('help@example.org'),
+          asks ? findsOneWidget : findsNothing,
+          reason: '$server, ${reason.name}',
+        );
+      }
+    });
+
     testWidgets('once the phone knows how', (tester) async {
       final auth = _ForgetfulAuth();
       await _open(tester, _regular(SessionReason.loggedOut, auth: auth));
@@ -407,6 +434,7 @@ void main() {
 
     final words = key('readOnly.words');
     final appealing = key('readOnly.appealing');
+    final needs = find.textContaining('用不着你的 12 个词、密钥文件、恢复密钥');
     const month = Duration(days: 30);
 
     testWidgets('reads since when and why', (tester) async {
@@ -443,7 +471,6 @@ void main() {
       // They have said why in their own words.
       expect(find.text('理由'), findsNothing);
       // Before them the app says in its own what no operator needs.
-      final needs = find.textContaining('用不着你的 12 个词、密钥文件、恢复密钥');
       expect(find.descendant(of: note, matching: needs), findsNothing);
       expect(
         tester.getBottomLeft(needs).dy,
@@ -488,6 +515,75 @@ void main() {
       expect(card.text, contains('${timeOf(tester, month)} 以前都可以申诉'));
       expect(card.text, contains('不要自己注销账号'));
       expect(key('readOnly.appeal'), findsNothing);
+      // This one has not said how to reach them.
+      expect(find.textContaining('运营者没有留下联系方式'), findsOneWidget);
+    });
+
+    testWidgets('gets to know how to reach the operator', (tester) async {
+      for (final reason in [
+        SessionReason.accountSuspended,
+        SessionReason.accountStopped,
+        SessionReason.accountGone,
+      ]) {
+        final core = reason == SessionReason.accountSuspended
+            ? _suspended(userId: '@umockaccountaaaa:$own')
+            : _closed(reason, userId: '@umockaccountaaaa:$own');
+        core.phone.servers[own]!.update(contact: ownContact);
+        await open(tester, core);
+        final copied = watchClipboard(tester);
+        await tapOn(tester, find.text('help@example.org'));
+        await tapOn(tester, find.text('https://example.org/help'));
+        expect(copied, [
+          'help@example.org',
+          'https://example.org/help',
+        ], reason: reason.name);
+        expect(systemOf(tester).opened, isEmpty, reason: reason.name);
+      }
+      // That of the official server is on the website.
+      for (final core in [
+        _suspended(),
+        _closed(SessionReason.accountStopped),
+      ]) {
+        core.phone.servers[official]!.update(contact: ownContact);
+        await open(tester, core);
+        expect(find.byType(OwnOperatorContact), findsNothing);
+        expect(find.text('help@example.org'), findsNothing);
+      }
+    });
+
+    testWidgets('reads once what no operator needs', (tester) async {
+      tester.view
+        ..devicePixelRatio = 1
+        ..physicalSize = const Size(800, 2000);
+      addTearDown(tester.view.reset);
+      const userId = '@umockaccountaaaa:$own';
+      for (final core in [
+        _suspended(userId: userId),
+        _suspended(userId: userId, message: '请看使用规则。'),
+        _closed(SessionReason.accountStopped, userId: userId),
+      ]) {
+        core.phone.servers[own]!.update(contact: ownContact);
+        await open(tester, core);
+        expect(find.text('help@example.org'), findsOneWidget);
+        expect(needs, findsOneWidget);
+      }
+    });
+
+    testWidgets('asks for that itself once the login is over', (tester) async {
+      for (final reason in [
+        SessionReason.accountStopped,
+        SessionReason.accountGone,
+      ]) {
+        final core = _closed(reason, userId: '@umockaccountaaaa:$own');
+        final server = core.phone.servers[own]!
+          ..update(contact: ownContact)
+          ..error = MockErrors.offline;
+        await open(tester, core);
+        expect(find.text('help@example.org'), findsNothing);
+        server.error = null;
+        await tapOn(tester, key('contact.retry'));
+        expect(find.text('help@example.org'), findsOneWidget);
+      }
     });
 
     testWidgets('is back where it was once that is over', (tester) async {

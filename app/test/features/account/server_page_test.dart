@@ -9,6 +9,8 @@ import 'package:usir_app/core_api/mock/mock_server.dart';
 import 'package:usir_app/features/account/server_page.dart';
 import 'package:usir_app/features/account/welcome_page.dart';
 
+import '../../support/clipboard.dart';
+import '../../support/fake_system.dart';
 import '../../support/page_goldens.dart';
 import '../../support/taps.dart';
 import 'pages.dart';
@@ -56,6 +58,28 @@ void main() {
       await tapOn(tester, key('server.use'));
       expect(find.byType(WelcomePage), findsOneWidget);
       expect(find.text(own), findsOneWidget);
+    });
+
+    testWidgets('says how to reach its operator', (tester) async {
+      final server = MockServer(name: own, contact: MockServer.noContact);
+      await open(tester, [server]);
+      await lookUp(tester, own);
+      final title = find.text('怎样找到 $own 的运营者');
+      // Nothing about it, as the operator has said nothing.
+      expect(find.byType(OwnServerPage), findsOneWidget);
+      expect(title, findsNothing);
+      await goBack(tester);
+
+      server.update(contact: ownContact);
+      await lookUp(tester, own);
+      expect(title, findsOneWidget);
+      expect(find.textContaining('App 没有核实过'), findsOneWidget);
+      // A tap copies it, and opens nothing.
+      final copied = watchClipboard(tester);
+      await tapOn(tester, find.text('help@example.org'));
+      await tapOn(tester, find.text('https://example.org/help'));
+      expect(copied, ['help@example.org', 'https://example.org/help']);
+      expect(systemOf(tester).opened, isEmpty);
     });
 
     testWidgets('can be looked at and not chosen', (tester) async {

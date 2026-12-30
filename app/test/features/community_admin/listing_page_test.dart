@@ -18,6 +18,7 @@ import 'package:usir_app/core_api/mock/mock_directory.dart';
 import 'package:usir_app/core_api/mock/mock_support.dart';
 import 'package:usir_app/core_api/mock/mock_usir_app.dart';
 import 'package:usir_app/design/design.dart';
+import 'package:usir_app/features/account/operator_contact.dart';
 import 'package:usir_app/features/common/common.dart';
 import 'package:usir_app/features/community_admin/listing_answer.dart';
 import 'package:usir_app/features/community_admin/listing_page.dart';
@@ -137,10 +138,12 @@ const _words = '名字和头像用的是市登山协会的，加入的人都以�
 TestCommunities _takenOff({
   ReportReason? reason,
   String? message,
+  String server = elsewhere,
   String directory = 'directory.example.org',
   DirectoryListing listing = _listed,
 }) => _answered(
   _removed,
+  server: server,
   listing: listing,
   since: const Duration(days: 1),
   directory: directory,
@@ -560,6 +563,63 @@ void main() {
       ]) {
         await _open(tester, _answered(state, server: _official));
         expect(appeal, findsNothing, reason: '$state');
+      }
+    });
+
+    testWidgets('says how to reach the operator where that helps', (
+      tester,
+    ) async {
+      const ours = 'directory.$_official';
+      const theirs = 'directory.example.org';
+      for (final (state, directory, helps) in const [
+        (_removed, theirs, true),
+        (_removed, null, true),
+        // Whoever runs the official directory has a page about it.
+        (_removed, ours, false),
+        (
+          ListingState.refused(reason: ListingRefusal.serverRefused),
+          ours,
+          true,
+        ),
+        (ListingState.refused(reason: ListingRefusal.other), theirs, true),
+        (ListingState.refused(reason: ListingRefusal.inviteOnly), null, false),
+        (ListingState.unreachable(), theirs, true),
+        (ListingState.noAnswer(), theirs, false),
+        (ListingState.taken(), theirs, false),
+      ]) {
+        final reason = '$state of $directory';
+        await _open(
+          tester,
+          _answered(state, server: here, directory: directory),
+        );
+        expect(
+          find.text('怎样找到 $here 的运营者'),
+          helps ? findsOneWidget : findsNothing,
+          reason: reason,
+        );
+        await _open(
+          tester,
+          _answered(state, server: _official, directory: directory),
+        );
+        expect(
+          find.byType(OperatorContactSection),
+          findsNothing,
+          reason: '$reason for the official server',
+        );
+      }
+
+      // What no operator needs stands there once, wherever that is.
+      for (final words in [null, _words]) {
+        final communities = _takenOff(server: here, message: words);
+        final core = _core(communities);
+        core.phone.servers[here]!.update(contact: hereContact);
+        await pumpPage(tester, core, _page(communities));
+        expect(find.text('help@usir.test'), findsOneWidget);
+        expect(
+          find.textContaining('运营者用不着你的 12 个词'),
+          findsOneWidget,
+          reason: '$words',
+        );
       }
     });
 
