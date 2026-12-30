@@ -403,6 +403,8 @@ python3 scale.py remote --space <空间 ID> --stamp <上次的编号> --out remo
 # 接着上次的社群再加一个频道：--space <空间 ID> --stamp <上次的编号> --key new2
 python3 first_burst.py --rounds 10                    # 发现 11：重启后头一批移出有没有送到另一台服务器
 python3 scale.py many --communities 400 --members 6 --out many.jsonl   # 发现 27：很多小社群，hs1 启动几分钟以后再跑
+cd ../../../server/synapse-modules                    # 发现 28：七个人随机操作，自己起一台服务器，不用开发环境
+python3 tests/community/wp2_people.py --steps 300 --runs 20
 ```
 
 调整事件缓存：在 `server/deploy/dev/synapse/hs1.yaml` 和 `hs2.yaml` 里临时加顶层的 `event_cache_size: 100K`，再重启两台服务器。
