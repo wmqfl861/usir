@@ -2,6 +2,7 @@
 
 package org.usir.app.voice
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.media.MediaMetadataRetriever
 import android.media.MediaRecorder
@@ -108,6 +109,8 @@ internal class VoiceRecorder(
         stop()
     }
 
+    /** Without the room that the system could make first. */
+    @SuppressLint("UsableSpace")
     private fun isFull(): Boolean = (file.parentFile?.usableSpace ?: 0) < LEAST_ROOM
 
     /**

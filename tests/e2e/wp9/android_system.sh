@@ -218,14 +218,28 @@ put_picture() {
   until_true 60 timeout 60 "$adb" -s "$serial" push "$file" "$pictures/$2" </dev/null >/dev/null 2>&1 ||
     fail 'the picture is not on the phone'
   rm "$file"
-  until_true 60 lists_picture "$2" || fail 'the phone does not list the picture'
+  until_true 60 lists_picture "$2" || {
+    echo "the phone answered: $(scan_picture "$2")" >&2
+    fail 'the phone does not list the picture'
+  }
 }
 
-# lists_picture <name>: whether the phone knows of it. It has to be told, and
-# just after its start it can miss that.
+# scan_picture <name>: tells the phone to look at it. From Android 11 on there is
+# a call for that, which answers when it is done. The broadcast only puts a job
+# in line there, and a busy phone can leave that for minutes. Before Android 11
+# there is only the broadcast, which a phone can miss just after its start.
+scan_picture() {
+  if [ "$api" -ge 30 ]; then
+    shell "content call --uri content://media --method scan_file --arg $pictures/$1" 2>&1
+  else
+    shell "am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file://$pictures/$1" 2>&1
+    sleep 1
+  fi
+}
+
+# lists_picture <name>: whether the phone knows of it once it was told.
 lists_picture() {
-  shell "am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file://$pictures/$1" >/dev/null
-  sleep 1
+  scan_picture "$1" >/dev/null
   grep -qF "_display_name=$1" <<<"$(shell 'content query --uri content://media/external/images/media --projection _display_name')"
 }
 

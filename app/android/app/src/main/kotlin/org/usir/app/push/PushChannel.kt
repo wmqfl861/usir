@@ -3,6 +3,7 @@
 package org.usir.app.push
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.NotificationManager
 import android.content.ActivityNotFoundException
@@ -147,10 +148,10 @@ internal class PushChannel(private val activity: Activity, messenger: BinaryMess
 
     /** Before Android 13 notifications are allowed until the user turns them off in the settings. */
     private fun allow(result: MethodChannel.Result) {
-        val asks =
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                activity.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        if (!asks || allowing != null) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            activity.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED ||
+            allowing != null
+        ) {
             result.success(allowed())
             return
         }
@@ -163,6 +164,11 @@ internal class PushChannel(private val activity: Activity, messenger: BinaryMess
         (context.getSystemService(Context.POWER_SERVICE) as PowerManager)
             .isIgnoringBatteryOptimizations(context.packageName)
 
+    /**
+     * Google lets a messenger ask this that cannot use its pushes, and the app asks only when the
+     * user has turned on its own connection (docs/stores/forms.md).
+     */
+    @SuppressLint("BatteryLife")
     private fun askToWorkAsleep() {
         val app = Uri.parse("package:${context.packageName}")
         try {
@@ -201,8 +207,10 @@ internal class PushChannel(private val activity: Activity, messenger: BinaryMess
 
         private val main = Handler(Looper.getMainLooper())
 
-        /** That of the app's window, if it has one. */
-        @Volatile private var current: PushChannel? = null
+        /** That of the app's window as long as it has one. */
+        @SuppressLint("StaticFieldLeak")
+        @Volatile
+        private var current: PushChannel? = null
 
         /** Whether the user has the app in front of them, and Dart hears what is told. */
         val isInFront: Boolean get() = current?.let { it.inFront && it.events != null } ?: false

@@ -3,6 +3,7 @@
 package org.usir.app.camera
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.pm.PackageManager
 import io.flutter.plugin.common.BinaryMessenger
@@ -31,6 +32,8 @@ internal class CameraChannel(
     }
 
     /** With whether the user may be asked for the permission. */
+    // The pages are made for a phone that is held against another one.
+    @SuppressLint("UnsupportedChromeOsCameraSystemFeature")
     override fun onListen(
         arguments: Any?,
         events: EventChannel.EventSink,
