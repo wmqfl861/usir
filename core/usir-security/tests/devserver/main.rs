@@ -20,6 +20,8 @@
 //! - an account comes back from the server, with its recovery key, its
 //!   recovery password, its mnemonic or the old phone ([`from_server`]);
 //! - an account moves to another phone face to face ([`moving`]);
+//! - setting a recovery password or starting over breaks off, and the next
+//!   phone finds it out ([`changing_phones`]);
 //! - a key identity gets another key in the place of the one that somebody
 //!   else may have, and everything is made anew with it ([`replacing`]).
 //!
@@ -30,6 +32,7 @@
 //! servers keep their data. Key identities register over C3 directly until
 //! WP3's `ServerApi` has the calls.
 
+mod changing_phones;
 mod chat;
 mod from_server;
 mod moving;
@@ -46,7 +49,7 @@ use serde_json::{Value, json};
 use usir_matrix::{MatrixClient, MatrixConfig};
 use usir_security::provider::{DeviceIdentity, SetUp};
 use usir_store::{ArchiveConfig, SqlArchive};
-use usir_testkit::devlogin::{DEFAULT_FAKES, DevClock, DevServer, FAKES_ENV};
+use usir_testkit::devlogin::{DEFAULT_FAKES, DevClock, DevLogin, DevServer, FAKES_ENV};
 use usir_testkit::platform::{MemorySecretStore, SeededRng};
 use usir_types::crypto::{OwnCrossSigning, RecoveryOutcome, RecoverySecret};
 use usir_types::identity::{
@@ -294,11 +297,7 @@ impl World {
             .await
             .expect("development login; is the development environment up (tools/dev/env.sh up)?");
         let phone = self.phone(server).await;
-        let session = phone
-            .matrix
-            .login_with_token(&login.login_token, &login.device_id)
-            .await;
-        assert_eq!(session.expect("log in").user_id, login.user_id);
+        phone.log_in_to(&login).await;
         phone
     }
 
@@ -316,11 +315,7 @@ impl World {
             .expect("development login");
         assert_eq!(login.user_id, *user);
         let device = self.phone(server).await;
-        let session = device
-            .matrix
-            .login_with_token(&login.login_token, &login.device_id)
-            .await;
-        session.expect("log in");
+        device.log_in_to(&login).await;
         device
     }
 
@@ -445,6 +440,14 @@ impl Phone {
         let restored = phone.matrix.restore_session(session).await;
         restored.expect("restore the session");
         phone
+    }
+
+    async fn log_in_to(&self, account: &DevLogin) {
+        let session = self
+            .matrix
+            .login_with_token(&account.login_token, &account.device_id)
+            .await;
+        assert_eq!(session.expect("log in").user_id, account.user_id);
     }
 
     async fn log_in(&self, login: &Value) {

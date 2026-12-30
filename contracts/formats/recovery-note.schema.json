@@ -1,0 +1,34 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Account data org.usir.recovery",
+  "description": "What the default key of the account's Matrix secret storage recovers, in the global account data, not encrypted. A device writes it as the last step of setting a recovery key or recovery password, of finishing a reset of the cross-signing identity, and of first filling the secret storage of a key identity; and before, without key, while that is not finished. The next device tells by it that one of these broke off on the device before. The server can make it up or hold it back, so no key is kept secret by it. Fields that a reader does not know do not matter; anything that does not fit counts as no note. See identity.md.",
+  "x-usir": {
+    "owner": "wp4",
+    "status": "draft"
+  },
+  "type": "object",
+  "required": [
+    "master_key"
+  ],
+  "properties": {
+    "master_key": {
+      "description": "The cross-signing master key that the device held which wrote this, standard base64 without padding as in Matrix.",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]$"
+    },
+    "key": {
+      "description": "The ID of the default key (m.secret_storage.default_key) that opens everything there is to recover that identity with: its three private keys, the key of the key backup and the record key. The user has the recovery key or password that opens it, or for a key identity the seed. Without this field nothing that the user has recovers all of it.",
+      "type": "string",
+      "minLength": 1
+    }
+  },
+  "examples": [
+    {
+      "key": "Zm9ydHktdHdvIGJ5dGVzIG9mIG5v",
+      "master_key": "/wg3ohbk/D4qUffqaJXCzjkB8QSRSPJxBcq9AtVO6cc"
+    },
+    {
+      "master_key": "r7oBFukikvqPD4+tkYKEe3KyMQO45zoYUeWjMWYjPQM"
+    }
+  ]
+}

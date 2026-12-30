@@ -67,7 +67,7 @@ pub(super) async fn brings_back(
 /// `secret` brings back on a new phone, which this gives, the identity that
 /// contacts of `phone` know, the records of chats, a message that it writes
 /// now, and `earlier` ones.
-async fn brings_back_the_keys<'a>(
+pub(super) async fn brings_back_the_keys<'a>(
     setup: &Setup<'a, RealIdentityHarness>,
     phone: &Real<'_>,
     secret: &str,
@@ -470,7 +470,14 @@ fn it_remembers_what_the_server_said() {
         for (secret, is) in [(PASSWORD, Recovery::Password), (key.expose(), Recovery::Key)] {
             alice.identity.set_recovery(secret).await.unwrap();
             assert_eq!(known(&alice).await, has(is));
-            looks(&new, &["recovery_state", "default_recovery_key"]).await;
+            let asks = [
+                "recovery_state",
+                "recovery_note",
+                "default_recovery_key_id",
+                "own_cross_signing",
+                "default_recovery_key",
+            ];
+            looks(&new, &asks).await;
             assert_eq!(known(&new).await, has(is));
         }
 

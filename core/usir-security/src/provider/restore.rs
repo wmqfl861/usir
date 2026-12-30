@@ -117,10 +117,13 @@ impl DeviceIdentity {
             Err(error) if error.code == codes::NO_RECORD_KEY || is_not_readable(&error) => false,
             read => read.map(|()| true)?,
         };
-        match outcome {
-            RecoveryOutcome::Complete if has_record_key => Ok(outcome),
-            RecoveryOutcome::Complete | RecoveryOutcome::WithoutKeyBackup => self.replace_recovery(&secret).await,
+        let is_all = outcome == RecoveryOutcome::Complete && has_record_key;
+        // Setting this one may have stopped half-way, or another one since.
+        if !is_all || self.recoverable_identity().await? != self.crypto.held_master_key().await? {
+            return self.replace_recovery(&secret).await;
         }
+        self.keep_that_it_recovers(&secret).await?;
+        Ok(outcome)
     }
 
     /// What a text that is no recovery key fails with when it opens nothing.

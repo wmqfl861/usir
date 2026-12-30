@@ -127,6 +127,12 @@ impl DeviceIdentity {
             return Ok(SetUp::NotHeld);
         };
         let mut done = self.done(&owner).await?;
+        // The first time with this identity. Replacing the key makes another one
+        // too, and has steps of its own for that.
+        let is_rotated = own.as_deref().is_some_and(Own::is_rotated);
+        if !is_rotated && !done.room_keys && self.go_on_with_left_reset().await? {
+            done = self.done(&owner).await?;
+        }
         let mut set_up = Ok(SetUp::Ready);
         if let Some(own) = &own {
             set_up = match self.check_own(opener).await {
@@ -280,6 +286,9 @@ impl DeviceIdentity {
         }
         self.make_record_key(&recovery).await?;
         self.store_chain(own, &recovery).await?;
+        if done.stored.is_none() && !own.is_rotated() {
+            self.note_recovery(true).await?;
+        }
         done.stored = Some(now.as_millis());
         self.keep_done(done).await
     }

@@ -135,20 +135,24 @@ pub mod codes {
     /// declaration fails, is missing although its root ID is known, or ends
     /// with another key than the current key scanned (`Conflict`).
     pub const IN_PERSON_MISMATCH: &str = "USIR_SECURITY_IN_PERSON_MISMATCH";
-    /// The account has a record key, but this device has not received it
-    /// yet and cannot open the secret storage, or does not hold the private
-    /// keys of the account's identity, without which it cannot tell whether
-    /// a record key is the account's. It comes with the recovery key, the
-    /// recovery password or the identity backup, or from the old device
-    /// after verification. Wait for it
+    /// The account may have a record key that is still to come to this
+    /// device, which does not hold the private keys of the account's identity
+    /// yet and cannot tell without them whether a record key is the
+    /// account's. Both come with the recovery key, the recovery password or
+    /// the identity backup, or from the old device after verification. Or a
+    /// key identity's device cannot open its secret storage, or a newer
+    /// version of the app wrote the record key there. Wait for it
     /// ([`IdentityEvent::RecordKeyChanged`]); do not fall back
     /// (`NotFound`).
     ///
     /// [`IdentityEvent::RecordKeyChanged`]: super::IdentityEvent::RecordKeyChanged
     pub const RECORD_KEY_PENDING: &str = "USIR_SECURITY_RECORD_KEY_PENDING";
-    /// The account has no record key at all: none was set up
-    /// ([`IdentityProvider::set_up_record_key`]), or none since it reset its
-    /// cryptographic identity or rotated its key (`NotFound`).
+    /// There is no record key: none was set up
+    /// ([`IdentityProvider::set_up_record_key`]), or none since the account
+    /// reset its cryptographic identity or rotated its key; or the account's
+    /// identity came to this device of a regular account without it. Do not
+    /// wait: none is on its way. When the user brings one after all,
+    /// [`IdentityEvent::RecordKeyChanged`] says so (`NotFound`).
     ///
     /// [`IdentityProvider::set_up_record_key`]: super::IdentityProvider::set_up_record_key
     pub const NO_RECORD_KEY: &str = "USIR_SECURITY_NO_RECORD_KEY";
@@ -1293,9 +1297,10 @@ pub trait IdentityProvider: Send + Sync {
     /// private keys this device holds. `record` must be a JSON object whose
     /// `room_id` is `room`, within the limits of canonical JSON, else
     /// `InvalidInput`. Fails with `NotFound`:
-    /// [`codes::RECORD_KEY_PENDING`] while this device has none to use,
-    /// [`codes::NO_RECORD_KEY`] when the account has none, as after a
-    /// rotation until the new one is made.
+    /// [`codes::RECORD_KEY_PENDING`] while one is still to come to this
+    /// device, [`codes::NO_RECORD_KEY`] when none is, as after a rotation
+    /// until the new one is made. While the user brings the account's keys to
+    /// this device, or sets or resets them, it answers when that is over.
     async fn seal(&self, ctx: &str, room: &RoomId, record: &Value) -> Result<Value>;
 
     /// Opens what [`seal`](IdentityProvider::seal) made. Anything that is

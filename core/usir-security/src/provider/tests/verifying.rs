@@ -41,7 +41,7 @@ impl Device {
 }
 
 /// The page on which the user follows a verification.
-struct Page {
+pub(super) struct Page {
     verification: Arc<dyn DeviceVerification>,
     states: BoxStream<'static, VerificationState>,
     shown: Vec<VerificationState>,
@@ -67,7 +67,7 @@ impl Page {
         assert_eq!(self.shown.last(), Some(&self.verification.state()));
     }
 
-    fn is_done(&self) -> bool {
+    pub(super) fn is_done(&self) -> bool {
         self.shown.last() == Some(&VerificationState::Done)
     }
 
@@ -80,14 +80,14 @@ impl Page {
 }
 
 /// The two phones of an account, each on its page.
-struct Phones<'a> {
+pub(super) struct Phones<'a> {
     harness: &'a RealIdentityHarness,
     old: Device,
     new: Device,
 }
 
 impl<'a> Phones<'a> {
-    fn new(
+    pub(super) fn new(
         harness: &'a RealIdentityHarness,
         old: &Phone<'_, RealIdentityHarness>,
         new: &Phone<'_, RealIdentityHarness>,
@@ -127,7 +127,7 @@ impl<'a> Phones<'a> {
     }
 
     /// The new phone asks, the old one accepts, and both show the same.
-    async fn compare(&self) -> (Page, Page) {
+    pub(super) async fn compare(&self) -> (Page, Page) {
         self.sync().await;
         let new = self.new.identity.request_verification().await.unwrap();
         let mut new = Page::of(new).await;
@@ -146,7 +146,7 @@ impl<'a> Phones<'a> {
     }
 
     /// Both sync, and look at their pages, until nothing more happens.
-    async fn go_on(&self, new: &mut Page, old: &mut Page) {
+    pub(super) async fn go_on(&self, new: &mut Page, old: &mut Page) {
         for _ in 0..SYNCS {
             self.sync().await;
             for page in [&mut *new, &mut *old] {
@@ -156,7 +156,7 @@ impl<'a> Phones<'a> {
     }
 
     /// The user says on both that they are the same.
-    async fn confirm(&self, new: &mut Page, old: &mut Page) {
+    pub(super) async fn confirm(&self, new: &mut Page, old: &mut Page) {
         for page in [&mut *new, &mut *old] {
             page.verification.confirm(true).await.unwrap();
         }
@@ -165,7 +165,7 @@ impl<'a> Phones<'a> {
     }
 
     /// The new phone holds the private keys, whatever its page says.
-    async fn keys_are_there(&self) -> bool {
+    pub(super) async fn keys_are_there(&self) -> bool {
         self.new.client.held_master_key().await.unwrap().is_some()
     }
 }
@@ -344,7 +344,7 @@ fn a_record_key_that_does_not_come_is_waited_for_a_minute() {
             }
             new.look().await;
             assert!(new.is_done());
-            assert_eq!(cannot_seal(&phones.new.identity).await, waits());
+            assert_eq!(cannot_seal(&phones.new.identity).await, has_none());
         }
     });
 }
@@ -366,7 +366,7 @@ fn a_record_key_that_the_server_refuses_is_not_sent_again() {
         harness.clock.advance(TIME_TO_HAND_OVER);
         phones.go_on(&mut new, &mut old).await;
         assert!(new.is_done());
-        assert_eq!(cannot_seal(&phones.new.identity).await, waits());
+        assert_eq!(cannot_seal(&phones.new.identity).await, has_none());
     });
 }
 
