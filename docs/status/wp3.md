@@ -5,11 +5,11 @@
 
 ## 做到哪一步
 
-登录已经结束的手机上，频道也能标成看过（PR #PRDATE；私聊在 #1203 里做了）。退出登录、换到别的手机或者账号被停以后，留在手机上的消息还能看，以前看过了也一直显示未读。写进存档的是 `core/usir-core/src/channels/seen.rs`，和登录着的时候同一套规则：自己写的、还没有排好位置的那条，不当作看到了那里。测试：`core/usir-core/src/channels/tests/sending/writing.rs` 的 `what_waits_can_be_marked_as_seen_without_a_login`，从 App 调的 `core/usir-ffi/src/conversation/channel/tests/flows.rs` 的 `what_waits_can_be_marked_as_read_when_the_login_is_over`。
+登录已经结束的手机上，频道也能标成看过（PR #1584；私聊在 #1203 里做了）。退出登录、换到别的手机或者账号被停以后，留在手机上的消息还能看，以前看过了也一直显示未读。写进存档的是 `core/usir-core/src/channels/seen.rs`，和登录着的时候同一套规则：自己写的、还没有排好位置的那条，不当作看到了那里。测试：`core/usir-core/src/channels/tests/sending/writing.rs` 的 `what_waits_can_be_marked_as_seen_without_a_login`，从 App 调的 `core/usir-ffi/src/conversation/channel/tests/flows.rs` 的 `what_waits_can_be_marked_as_read_when_the_login_is_over`。
 
-手机的日期差得很远时，App 说是日期的事（PR #PRDATE，WP0 提的）。没电太久的手机会回到几年前，也有人把日期设错；这时服务器的证书看起来过期了或者还没有生效，每个请求都失败，App 以前只说“连不上服务器，请检查网络”。现在登录页、出错的提示和页面顶上那一条都请用户看看日期。认得出的是证书的错误（`core/usir-types/src/tls.rs`），证书真的过期时也是同一种，所以话里两种都说到。日期改对以后自己接上，不用重开 App。测试：两种证书的真的连接 `core/usir-core/src/server/tests.rs` 和 `core/usir-matrix/tests/requests.rs` 的 `a_certificate_that_is_not_good_today_is_told_apart`，顶上那一条 `core/usir-core/src/online/tests.rs` 的 `a_wrong_date_shows_until_it_is_right`；安卓上由 `app/integration_test/https_test.dart` 每晚连一台证书过期的服务器。苹果的系统只给一句话和一个编号，照它的源码认，还没有在 iPhone 或模拟器上试过。
+手机的日期差得很远时，App 说是日期的事（PR #1584，WP0 提的）。没电太久的手机会回到几年前，也有人把日期设错；这时服务器的证书看起来过期了或者还没有生效，每个请求都失败，App 以前只说“连不上服务器，请检查网络”。现在登录页、出错的提示和页面顶上那一条都请用户看看日期。认得出的是证书的错误（`core/usir-types/src/tls.rs`），证书真的过期时也是同一种，所以话里两种都说到。日期改对以后自己接上，不用重开 App。测试：两种证书的真的连接 `core/usir-core/src/server/tests.rs` 和 `core/usir-matrix/tests/requests.rs` 的 `a_certificate_that_is_not_good_today_is_told_apart`，顶上那一条 `core/usir-core/src/online/tests.rs` 的 `a_wrong_date_shows_until_it_is_right`；安卓上由 `app/integration_test/https_test.dart` 每晚连一台证书过期的服务器。苹果的系统只给一句话和一个编号，照它的源码认，还没有在 iPhone 或模拟器上试过。
 
-开发计划里 WP3 的 11 条验收标准逐条对过（PR #PRNUM），证据列在[后面的表](#已经达到的验收标准)里。补了两处：传 100 MB 的文件时量内存，`UsirApp` 和 `AuthApi` 里三个还没有测试的函数。一直是空壳的命令行客户端 `usir-cli` 去掉了，它要做的由整个 App 的测试做。
+开发计划里 WP3 的 11 条验收标准逐条对过（PR #1584），证据列在[后面的表](#已经达到的验收标准)里。补了两处：传 100 MB 的文件时量内存，`UsirApp` 和 `AuthApi` 里三个还没有测试的函数。一直是空壳的命令行客户端 `usir-cli` 去掉了，它要做的由整个 App 的测试做。
 
 安卓上退出再打开 App，前一个还有事在等网络也打得开（PR #1577，WP9 发现的）。系统收走了界面、进程还在时，App 会在同一个进程里再打开一次。以前等前一个自己放手，断网时有一张图片没有取到，就怎么再试都打不开；现在先把前一个关掉（`Core::open_anew`），登录、退出、注销做到一半的停在能收尾的地方。做法见 [ADR 0028](../adr/0028-sync-loop.md) 第 13 条。测试：`core/usir-ffi/src/session/tests/reopen.rs`，`core/usir-core/src/account/tests.rs` 的 `it_closes_for_everybody_who_has_it`、`it_closes_after_what_has_begun` 和 `it_does_not_wait_long_for_a_server_when_it_closes`。
 
