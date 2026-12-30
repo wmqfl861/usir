@@ -236,6 +236,20 @@ def test_traffic_counts_per_account_and_day(cli: FakeCli) -> None:
     assert cli.accepted == 0  # far from the cap: the command line is never asked
 
 
+def test_an_account_hears_how_much_it_was(cli: FakeCli) -> None:
+    server = Server(cli)
+    first = server.day
+    server.relayed(server.label(ALICE), 42)
+    server.api.clock.advance(DAY_MS)
+    server.relayed(server.label(ALICE), 7)
+    server.relayed(server.label(BOB), 99)
+    days = [{"day_ts": first * DAY_MS, "bytes": 42}, {"day_ts": server.day * DAY_MS, "bytes": 7}]
+    assert resolve(server.module.ctx.hooks.own_data(ALICE)) == {"relay_traffic": days}
+    assert resolve(server.module.ctx.hooks.own_data("@carol:hs1.usir.test")) == {
+        "relay_traffic": []
+    }
+
+
 def test_a_label_counts_on_the_day_the_traffic_comes(cli: FakeCli) -> None:
     server = Server(cli)
     label = server.label(ALICE)

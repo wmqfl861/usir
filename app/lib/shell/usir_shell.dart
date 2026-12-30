@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core_api/generated/api/app.dart';
@@ -192,15 +193,19 @@ class UsirFrame extends StatelessWidget {
     UpdatesLocalizations.delegate,
   ];
 
-  static final _light = usirTheme(Brightness.light);
-  static final _dark = usirTheme(Brightness.dark);
+  /// The themes, each made once. A phone needs one platform; the tests go
+  /// through several.
+  static final _themes = <(TargetPlatform, Brightness), ThemeData>{};
+
+  static ThemeData _theme(Brightness brightness) =>
+      _themes[(defaultTargetPlatform, brightness)] ??= usirTheme(brightness);
 
   @override
   Widget build(BuildContext context) => MaterialApp(
     navigatorKey: navigator,
     onGenerateTitle: (context) => CommonLocalizations.of(context).commonAppName,
-    theme: _light,
-    darkTheme: _dark,
+    theme: _theme(Brightness.light),
+    darkTheme: _theme(Brightness.dark),
     themeMode: themeMode,
     locale: locale,
     supportedLocales: supportedLocales,

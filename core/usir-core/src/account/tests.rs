@@ -1152,6 +1152,50 @@ async fn a_secret_that_cannot_be_read_yet_is_not_lost() {
     }
 }
 
+/// The archive and the stores of the device each write a little as they open,
+/// and the last space on a phone can be enough for the archive only.
+#[tokio::test]
+async fn stores_that_do_not_open_yet_are_not_lost() {
+    for step in ["open the stores", "have opened the stores"] {
+        let world = World::new();
+        let (phone, account) = alices_phone(&world).await;
+        phone.close(account).await;
+        let (written, places) = (phone.written(), phone.places());
+
+        let full = UsirError::new(ErrorKind::Conflict, archive_codes::STORAGE_FULL, "no space");
+        phone.set_hook(move |now| match now == step {
+            true => Then::FailWith(full.clone()),
+            false => Then::GoOn,
+        });
+        let refusal = phone.try_open().await.err().unwrap();
+        assert_eq!(refusal.code, archive_codes::STORAGE_FULL, "{step}");
+        assert_eq!((phone.written(), phone.places()), (written, places), "{step}");
+
+        // The user has made space.
+        phone.drop_hook();
+        let account = phone.open().await;
+        assert_eq!(stands(&account), (Phase::SignedIn, None), "{step}");
+        assert!(has_note(&account).await, "{step}");
+        phone.close(account).await;
+
+        // Another process lets go of them by itself.
+        let busy = UsirError::new(ErrorKind::Unavailable, archive_codes::BUSY, "locked");
+        let mut times = 0..2;
+        phone.set_hook(move |now| match now == step && times.next().is_some() {
+            true => Then::FailWith(busy.clone()),
+            false => Then::GoOn,
+        });
+        let (opened, ()) = join(phone.try_open(), async {
+            for _ in 0..2 {
+                eventually(|| world.clock.pending_sleeps() == 1).await;
+                world.clock.advance_to_next();
+            }
+        })
+        .await;
+        assert_eq!(stands(&opened.unwrap()), (Phase::SignedIn, None), "{step}");
+    }
+}
+
 /// As a phone says it that does not know whether that will pass.
 #[tokio::test]
 async fn a_secret_that_cannot_be_read_for_whatever_reason_deletes_nothing() {

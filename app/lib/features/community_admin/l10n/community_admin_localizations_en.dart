@@ -536,7 +536,7 @@ class CommunityAdminLocalizationsEn extends CommunityAdminLocalizations {
   String get adminSaved => 'Saved';
 
   @override
-  String get adminProfile => 'Picture, name and description';
+  String get adminProfile => 'Picture, name, description';
 
   @override
   String get adminProfileText =>
@@ -598,7 +598,7 @@ class CommunityAdminLocalizationsEn extends CommunityAdminLocalizations {
       'People see this question when they apply, and their answer comes with the application. Neither the question nor the answer is encrypted, so others in the community may see them, too. The answer is deleted once the application is answered or withdrawn.';
 
   @override
-  String get adminQuestionField => 'Question (leave it empty to ask nothing)';
+  String get adminQuestionField => 'Question (leave empty for none)';
 
   @override
   String get adminRetention => 'How long messages are kept';

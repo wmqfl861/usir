@@ -42,9 +42,14 @@ set-up and fire them when the event happens.
 - ``media_deleted(server_name, media_id)``: ``governance`` deleted a piece of this
   server's media through the admin API; WP2's media releases its claim on the file and
   gives the quota back.
+- ``own_data(user_id)``: somebody wants a copy of what this server keeps about their account
+  (``governance/own_data.py``). Each handler answers with what its sub-package has, as
+  ``OwnData`` of client-governance.yaml names it, and nothing that is there to keep somebody
+  out: no hashes, tokens or passwords.
 
 ``Hook`` handlers run one after another and the first error stops the call;
-``Notification`` handlers all run and their errors are logged, not raised.
+``Notification`` handlers all run and their errors are logged, not raised. ``Question``
+handlers each answer with a part of the whole, and the first error is raised.
 """
 
 from __future__ import annotations
@@ -55,7 +60,7 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
-Handler = Callable[..., Awaitable[None]]
+Handler = Callable[..., Awaitable[Any]]
 
 
 class _Point:
@@ -90,6 +95,20 @@ class Notification(_Point):
                 logger.exception("%s handler of %s failed", owner, self.name)
 
 
+class Question(_Point):
+    """Every handler has a part of the answer, under names of its own. The first error is raised
+    to the caller, who would take a part that is missing for one that does not exist."""
+
+    async def __call__(self, *args: Any) -> dict[str, Any]:
+        answer: dict[str, Any] = {}
+        for owner, handler in self._handlers:
+            part = await handler(*args)
+            if twice := sorted(answer.keys() & part.keys()):
+                raise RuntimeError(f"{owner} answers {self.name} with what is there: {twice}")
+            answer |= part
+        return answer
+
+
 class Hooks:
     def __init__(self) -> None:
         self.before_deactivate = Hook("before_deactivate")
@@ -104,3 +123,4 @@ class Hooks:
         self.account_suspended = Notification("account_suspended")
         self.account_deactivated = Notification("account_deactivated")
         self.media_deleted = Notification("media_deleted")
+        self.own_data = Question("own_data")

@@ -178,9 +178,9 @@
   "@movingRestoreLocked": {
     "description": "Below movingServer instead of movingRestoreIntro, when the user has a choice of what opens the messages: their old phone, or the recovery key or password"
   },
-  "movingRecoveryNone": "这个账号没有设过恢复密钥",
+  "movingRecoveryNone": "这个账号没有能用的恢复密钥",
   "@movingRecoveryNone": {
-    "description": "Notice: the account has neither a recovery key nor a recovery password"
+    "description": "Notice: no recovery key or password brings the keys of the account back. None was ever set up, or the last one was set up on a phone that did not finish it"
   },
   "movingRecoveryNoneText": "{hasPhone, select, true{只能在旧手机上确认，或者用备份文件。} other{只能用备份文件，或者重新设置加密。}}",
   "@movingRecoveryNoneText": {

@@ -85,8 +85,10 @@ class _HandedInReportsPageState extends State<HandedInReportsPage> {
       key: Key('handedIn.${report.reportId}'),
       leading: known.picture(report.subject),
       title: known.title(context, report.subject),
+      wholeTitle: true,
       time: listTime(context, DateTime.fromMillisecondsSinceEpoch(report.atMs)),
       line: TextSpan(text: report.reason.label(context)),
+      wholeLine: true,
       below: [
         Text(
           title,

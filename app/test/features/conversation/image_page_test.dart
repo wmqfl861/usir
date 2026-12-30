@@ -96,7 +96,8 @@ void main() {
     await _open(tester);
     expect(find.byType(MessageImagePage), findsOneWidget);
     expect(_whole, findsOneWidget);
-    expect(find.text('2026年7月1日 14:20'), findsOneWidget);
+    expect(find.text('2026年7月1日'), findsOneWidget);
+    expect(find.text('14:20'), findsOneWidget);
 
     await tester.tap(find.byTooltip('返回').last);
     await settle(tester);

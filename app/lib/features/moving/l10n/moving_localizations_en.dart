@@ -160,7 +160,7 @@ class MovingLocalizationsEn extends MovingLocalizations {
       'This gets back what the server still keeps: messages in communities, and private messages that went through it. They are encrypted, so choose a way to open them.';
 
   @override
-  String get movingRecoveryNone => 'This account has no recovery key';
+  String get movingRecoveryNone => 'There is no working recovery key';
 
   @override
   String movingRecoveryNoneText(String hasPhone) {

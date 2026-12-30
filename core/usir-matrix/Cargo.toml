@@ -27,6 +27,8 @@ hkdf.workspace = true
 sha2.workspace = true
 # What the requests go with (http.rs).
 h2.workspace = true
+# What SQLite says when a store does not open (error.rs).
+rusqlite.workspace = true
 # PBKDF2 of secret storage on a blocking thread (recovery.rs), and giving up
 # a sync (http.rs); matrix-sdk runs on Tokio anyway.
 tokio = { workspace = true, features = ["rt", "sync"] }

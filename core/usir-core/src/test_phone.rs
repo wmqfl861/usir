@@ -158,6 +158,7 @@ pub(crate) enum Then {
     /// Once the test says so.
     Wait(Arc<Notify>),
     Fail,
+    FailWith(UsirError),
     /// The power is cut: nothing comes after this.
     Stop,
 }
@@ -185,6 +186,7 @@ impl Edge {
                 Ok(())
             }
             Then::Fail => Err(UsirError::internal("it does not work")),
+            Then::FailWith(error) => Err(error),
             Then::Stop => std::future::pending().await,
         }
     }

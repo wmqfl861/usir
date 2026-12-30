@@ -175,6 +175,7 @@ OPEN = {
         GET /_usir/client/v1/account/standing
         GET /_usir/client/v1/media/list
         GET /_usir/client/v1/media/usage
+        GET /_usir/client/v1/account/data
         GET /_usir/client/v1/messages/{room_id}/{event_id}/deletion
         GET /_usir/client/v1/reports
         GET /_usir/client/v1/servers/{server_name}/reachability

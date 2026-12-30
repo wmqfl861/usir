@@ -79,6 +79,35 @@ void main() {
     expect(announced(tester), isEmpty);
   });
 
+  testWidgets('a field keeps the name that stands in it', (tester) async {
+    final typed = TextEditingController();
+    addTearDown(typed.dispose);
+    await pumpInApp(
+      tester,
+      HintedField(
+        hint: 'Search',
+        controller: typed,
+        hasIcon: true,
+        field: (hint) => TextField(
+          controller: typed,
+          decoration: InputDecoration(
+            hintText: hint,
+            prefixIcon: const Icon(Icons.search),
+          ),
+        ),
+      ),
+    );
+    for (final text in ['', ' ', 'hills', '']) {
+      typed.text = text;
+      await tester.pumpAndSettle();
+      expect(
+        tester.semantics.simulatedAccessibilityTraversal().single,
+        isSemantics(label: 'Search', value: text, isTextField: true),
+        reason: '"$text"',
+      );
+    }
+  });
+
   testWidgets('progress is said when it begins, and not each number', (
     tester,
   ) async {

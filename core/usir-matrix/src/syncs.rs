@@ -30,6 +30,7 @@ use serde_json::{Value, json};
 use usir_types::Result;
 use usir_types::matrix::{SyncItem, SyncPosition, ToDeviceEvent};
 
+use crate::error::stores_error;
 use crate::recovery::store_error;
 
 /// The name of the note.
@@ -109,10 +110,10 @@ impl Syncs {
     /// the beginning, as on a new device.
     pub(crate) async fn resume(crypto: &DynCryptoStore, state: &DynStateStore) -> Result<Self> {
         let note = crypto.get_custom_value(NAME).await;
-        let note = note.map_err(|e| store_error("read where the syncs were", e))?;
+        let note = note.map_err(|e| stores_error("read where the syncs were", &e))?;
         let (mut taken, waiting) = note.and_then(|note| read(&note)).unwrap_or_default();
         let token = state.get_kv_data(StateStoreDataKey::SyncToken).await;
-        let token = token.map_err(|e| store_error("read the sync token", e))?;
+        let token = token.map_err(|e| stores_error("read the sync token", &e))?;
         let token = token.and_then(StateStoreDataValue::into_sync_token);
         if token.is_none() {
             // The SDK has nothing of the syncs before either.
@@ -124,7 +125,7 @@ impl Syncs {
                 Some(token) => state.set_kv_data(key, StateStoreDataValue::SyncToken(token)).await,
                 None => state.remove_kv_data(key).await,
             };
-            put_back.map_err(|e| store_error("go back to where the syncs were", e))?;
+            put_back.map_err(|e| stores_error("go back to where the syncs were", &e))?;
         }
         let state = State {
             last: taken.clone(),
