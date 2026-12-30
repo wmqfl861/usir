@@ -119,6 +119,13 @@ jobs:
           python trial_release.py "$RUNNER_TEMP/releases/installed" --keys "$RUNNER_TEMP/keys.json" --release "$n"
           python trial_release.py "$RUNNER_TEMP/releases/newer" --keys "$RUNNER_TEMP/keys.json" --release "$((n + 1))"
           python trial_release.py "$RUNNER_TEMP/releases/stranger" --keys "$RUNNER_TEMP/other.json" --release "$((n + 2))"
+      # From here on the machine is set to Turkish: [a-z] has no "i" there, and the small
+      # letter of I is another one. Each script that runs on a server sets its own language
+      # first; the nightly installation runs in the usual one (e2e-nightly.yml, installed).
+      - name: a machine that is set to another language
+        run: |
+          sudo locale-gen tr_TR.UTF-8
+          echo LC_ALL=tr_TR.UTF-8 >> "$GITHUB_ENV"
       - name: install a server with the one-step script
         run: >-
           sudo nsenter --net=/run/netns/usir

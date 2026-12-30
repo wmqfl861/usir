@@ -22,6 +22,8 @@
 
 set -euo pipefail
 umask 077
+# Whatever language the machine is set to (install.sh says why).
+export LC_ALL=C.UTF-8
 
 # install.sh's mark of a restore not finished (its RESTORE_MARK).
 RESTORE_MARK=.restore-unfinished

@@ -27,6 +27,9 @@
 
 set -euo pipefail
 umask 022
+# Whatever language the machine is set to: in Turkish [a-z] has no "i" and the small letter
+# of I is another one, in Latvian [a-z] has no "y".
+export LC_ALL=C.UTF-8
 
 REPOSITORY=wmqfl861/usir
 DEFAULT_REF=main
@@ -798,9 +801,8 @@ client_ids() {
   [ "${#ids[@]}" -le 20 ] && [ -z "$(printf '%s\n' "${ids[@]}" | sort | uniq -d)" ]
 }
 
-# 2 to 18 characters, whatever the caller's locale is.
+# 2 to 18 characters.
 sms_signature() {
-  local LC_ALL=C.UTF-8
   plain "$1" && [[ ! $1 =~ [][【】[:space:]] ]] && [ "${#1}" -ge 2 ] && [ "${#1}" -le 18 ]
 }
 
