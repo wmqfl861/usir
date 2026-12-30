@@ -2,8 +2,8 @@
 
 //! A new encryption identity for the account, while everything else goes on.
 
-use futures::poll;
 use usir_security::provider::{Concern, Recovery, SetUp};
+use usir_types::clock::timeout;
 use usir_types::error::codes as error_codes;
 use usir_types::identity::{DeclarationStatus, codes};
 use usir_types::matrix::codes as matrix_codes;
@@ -13,6 +13,7 @@ use super::modules::{TENTH, in_time, takes};
 use super::security::Heard;
 use super::standing::suspended;
 use super::*;
+use crate::SystemClock;
 use crate::account::LoginIdentity;
 use crate::login::Logins;
 use crate::reauth::Reauth;
@@ -156,10 +157,8 @@ async fn a_key_identity_that_starts_over_keeps_its_messages() {
     new.account.enter(&server, &granted, &LoginIdentity::Key).await.unwrap();
     let logins = new.logins();
     let mut starting = Box::pin(new.online.reset_identity(&logins, None));
-    for _ in 0..10 {
-        assert!(poll!(&mut starting).is_pending());
-        all_rest().await;
-    }
+    let waits = timeout(&SystemClock, Duration::from_secs(1), &mut starting).await;
+    assert!(waits.is_err());
     new.host.set_lifecycle(LifecycleState::Foreground);
     assert!(starting.await.unwrap().is_none());
     assert_ne!(new.holds().await, held);

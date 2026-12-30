@@ -104,24 +104,23 @@ pub async fn room_keys_come_back_with_the_stored_backup_key(harness: &dyn Matrix
 }
 
 /// The stored key may be of a version before the current one, as after a new
-/// one was started whose key nobody stored. The last version that it belongs to
-/// counts, of those that the server still has and that are not too long ago.
+/// one was started whose key nobody stored: of one that the server still has,
+/// and that is not too long ago.
 pub async fn stored_backup_keys_open_earlier_versions(harness: &dyn MatrixHarness) {
     let alice = cross_signed_account(harness).await;
     let (key, room, sent) = with_a_backed_up_message(harness, &alice).await;
     let first = harness.key_backup(&alice, None).await.expect("the first version");
+    let gone = harness.add_key_backup(&alice).await;
     for _ in 1..EARLIER_KEY_BACKUPS {
         harness.add_key_backup(&alice).await;
     }
-    let gone = harness.add_key_backup(&alice).await;
     harness.delete_key_backup(&alice, &gone).await;
-    harness.add_key_backup(&alice).await;
+    let one_more = harness.add_key_backup(&alice).await;
 
     let second = bare_device(harness, &alice).await;
     assert_eq!(second.crypto.recover(&key).await, Ok(RecoveryOutcome::WithoutKeyBackup));
     restores_nothing_with(&second, &key, "with a key from too long ago").await;
-    let last = harness.key_backup(&alice, None).await.expect("the last version");
-    harness.delete_key_backup(&alice, &last.version).await;
+    harness.delete_key_backup(&alice, &one_more).await;
     assert_eq!(second.crypto.restore_room_keys_with(&key).await, Ok(1));
     fetches(&second, &room, &sent, "from the first device").await;
 
@@ -140,6 +139,42 @@ pub async fn stored_backup_keys_open_earlier_versions(harness: &dyn MatrixHarnes
     harness.delete_key_backup(&alice, &first.version).await;
     let fourth = bare_device(harness, &alice).await;
     assert_eq!(fourth.crypto.restore_room_keys_with(&key).await, Ok(1), "the last one");
+}
+
+/// The secret may open several keys of secret storage, as when another one took
+/// its place and it was taken again, and each may have the key of another
+/// version. The last one of these counts.
+pub async fn the_last_of_several_stored_backup_keys_counts(harness: &dyn MatrixHarness) {
+    let alice = cross_signed_account(harness).await;
+    let (key, room, _) = with_a_backed_up_message(harness, &alice).await;
+    let (mut descriptions, mut copies) = (Vec::new(), Map::new());
+    for count in 1..=3 {
+        backed_up(harness, &alice, count).await;
+        let stored = harness.account_data(&alice, BACKUP_SECRET).await.expect("the key");
+        copies.extend(stored["encrypted"].as_object().expect("a copy").clone());
+        let description = description_type(&default_key_id(harness, &alice).await);
+        let described = harness.account_data(&alice, &description).await.expect("a key");
+        // As if there were none that it opens.
+        harness.put_account_data(&alice, &description, json!({})).await;
+        descriptions.push((description, described));
+        if count < 3 {
+            let crypto = &alice.crypto;
+            crypto.create_default_recovery_key(&key).await.expect("another key");
+            crypto.reset_key_backup(&key).await.expect("another version");
+            crypto.discard_outbound_room_keys().await.expect("a new session");
+            send_text(&alice, &room, "only in the later ones").await;
+        }
+    }
+    assert_eq!(copies.len(), 3);
+    let copies = json!({ "encrypted": copies });
+    harness.put_account_data(&alice, BACKUP_SECRET, copies).await;
+    for (description, described) in descriptions {
+        harness.put_account_data(&alice, &description, described).await;
+    }
+    harness.add_key_backup(&alice).await;
+
+    let second = bare_device(harness, &alice).await;
+    assert_eq!(second.crypto.restore_room_keys_with(&key).await, Ok(3));
 }
 
 /// The key of a new version takes the place of the one that led to the room

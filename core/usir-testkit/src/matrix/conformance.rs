@@ -62,7 +62,7 @@ use async_trait::async_trait;
 use base64::Engine as _;
 use ed25519_dalek::{Signature, VerifyingKey};
 use futures::{FutureExt, StreamExt};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use usir_types::crypto::{
     KeyDerivation, ReauthCredential, RecoveryKey, RecoveryKeyCheck, RecoveryNote, RecoveryOutcome, RecoveryPassphrase,
     RecoverySecret, RecoveryState,
@@ -452,6 +452,7 @@ macro_rules! matrix_conformance_tests {
             restored_room_keys_count_as_unseen,
             room_keys_come_back_with_the_stored_backup_key,
             stored_backup_keys_open_earlier_versions,
+            the_last_of_several_stored_backup_keys_counts,
             new_key_backups_have_the_room_keys_first,
             stored_backup_keys_have_to_open,
             a_new_phone_gets_the_keys_from_the_old_one,

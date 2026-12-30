@@ -4,12 +4,14 @@
 
 use futures::poll;
 use usir_security::provider::{Recovery, SetUp};
+use usir_types::clock::timeout;
 use usir_types::matrix::{CreateRoom, EventEncryption, KeyRule, codes};
 use usir_types::{ErrorKind, EventId, RoomId, UsirError, error};
 
 use super::modules::{PASSWORD, SECOND, in_time, takes};
 use super::security::Heard;
 use super::*;
+use crate::SystemClock;
 use crate::account::LoginIdentity;
 use crate::test_phone::{KEY, keys_phone};
 
@@ -117,10 +119,8 @@ async fn a_key_backup_that_nobody_opens_costs_no_message() {
     new.host.set_lifecycle(LifecycleState::Background);
     world.log_in(&new.account, ALICE).await.unwrap();
     let mut restoring = Box::pin(new.online.restore_from_server(Some(PASSWORD)));
-    for _ in 0..10 {
-        assert!(poll!(&mut restoring).is_pending());
-        all_rest().await;
-    }
+    let waits = timeout(&SystemClock, SECOND, &mut restoring).await;
+    assert!(waits.is_err());
     assert_eq!(server.key_backup(&user, None).unwrap().version, theirs);
     new.host.set_lifecycle(LifecycleState::Foreground);
     let room_keys = restoring.await.unwrap();
