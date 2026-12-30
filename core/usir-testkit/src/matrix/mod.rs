@@ -3454,6 +3454,9 @@ impl FakeMatrixClient {
 #[async_trait]
 impl MatrixGateway for FakeMatrixClient {
     async fn login_with_token(&self, token: &str, device_id: &DeviceId) -> Result<Session> {
+        if self.server.lock().network.slow_to_log_in {
+            return std::future::pending().await;
+        }
         if self.lock().session.is_some() {
             return Err(UsirError::new(
                 ErrorKind::Conflict,

@@ -9,6 +9,7 @@ use std::time::Duration;
 use futures::future::join;
 use serde_json::{Value, json};
 use usir_testkit::matrix::FakeDevices;
+use usir_types::error::codes as error_codes;
 use usir_types::error_codes::USIR_AUTH_TAKEOVER_NOT_FOUND;
 use usir_types::secret_store::codes::LOCKED;
 use usir_types::{ErrorKind, SecretAccess, SecretBytes};
@@ -17,8 +18,8 @@ use super::*;
 use crate::SystemClock;
 use crate::login::codes;
 use crate::test_phone::{
-    ALICE, BOB, KEY, KEY_NAME, NOTE, Phone, Then, World, by_mail, devices_of, eventually, has_note, key_identity, list,
-    stands, take_note,
+    ALICE, BOB, KEY, KEY_NAME, NOTE, Phone, Then, World, by_mail, devices_of, eventually, has_note, in_time,
+    key_identity, list, no_credential, stands, take_note,
 };
 
 /// The server's word that the login of `account` is over.
@@ -248,6 +249,120 @@ async fn an_app_that_opens_waits_for_a_login() {
     let account = opened.unwrap();
     assert_eq!(stands(&account), (Phase::SignedIn, None));
     take_note(&account).await;
+}
+
+/// Somebody who still has it finds nothing any more, and changes nothing for the
+/// app that is open instead.
+#[tokio::test]
+async fn it_closes_for_everybody_who_has_it() {
+    let world = World::new();
+    let (phone, before) = alices_phone(&world).await;
+    let (has, written) = (before.state(), phone.written());
+    in_time(&world, before.close()).await;
+    let account = phone.open().await;
+    assert_eq!(stands(&account), (Phase::SignedIn, None));
+
+    let state = before.state();
+    assert_eq!((state.phase, state.account), (Phase::SignedIn, has.account));
+    assert!(state.login.is_none() && state.archive.is_none());
+    let device = has.login.as_ref().unwrap().device_id.clone();
+    let over = UsirError::from_answer(
+        "a test",
+        401,
+        json!({ "errcode": "M_UNKNOWN_TOKEN" }).as_object().unwrap(),
+    );
+    assert!(over.is_login_over());
+    before.refused(&device, &over).await;
+    before.set_new_phone(&device, None).await;
+    before.set_suspension(&device, Some(suspension(&world))).await;
+    let user = before.state().account.unwrap().user_id;
+    for refused in [
+        before.log_out(false).await,
+        before.delete(&no_credential(), false).await,
+        before.deleted_at_server(&user).await,
+        before.was_deleted(false).await.map(drop),
+        before.waiting_key().await.map(drop),
+        before.discard_key().await,
+        world.log_in(&before, ALICE).await,
+        has.archive.unwrap().commit(Vec::new()).await.map(drop),
+    ] {
+        assert_eq!(refused.unwrap_err().code, error_codes::CLOSED);
+    }
+    assert_eq!(phone.written(), written);
+    assert_eq!(stands(&account), (Phase::SignedIn, None));
+    assert!(has_note(&account).await);
+    take_note(&account).await;
+}
+
+/// A login that has begun gets in, and the next app has it.
+#[tokio::test]
+async fn it_closes_after_what_has_begun() {
+    let world = World::new();
+    let phone = Phone::new(&world);
+    let account = phone.open().await;
+    let go_on = Arc::new(Notify::new());
+    let until = Arc::clone(&go_on);
+    phone.set_hook(move |step| match step {
+        "have opened the stores" => Then::Wait(Arc::clone(&until)),
+        _ => Then::GoOn,
+    });
+    let logs_in = async {
+        let login = world.log_in(&account, ALICE).await;
+        login.unwrap();
+    };
+    let closes = async {
+        eventually(|| phone.places() == (0, 1, 0)).await;
+        let mut closes = Box::pin(account.close());
+        tokio::select! {
+            () = &mut closes => panic!("it does not wait for the login"),
+            () = eventually(|| world.clock.pending_sleeps() == 1) => {}
+        }
+        phone.drop_hook();
+        go_on.notify_one();
+        in_time(&world, closes).await;
+    };
+    join(logs_in, closes).await;
+    let account = phone.open().await;
+    assert_eq!(stands(&account), (Phase::SignedIn, None));
+}
+
+/// The next app would have to wait for that as well.
+#[tokio::test]
+async fn it_does_not_wait_long_for_a_server_when_it_closes() {
+    let world = World::new();
+    let phone = Phone::new(&world);
+    let account = phone.open().await;
+    world.server.set_slow_to_log_in(true);
+    let granted = world.grant(ALICE).await;
+    let (address, identity) = (world.address(), by_mail(ALICE));
+    let closes = async {
+        eventually(|| phone.places() == (1, 1, 1)).await;
+        let began = world.clock.now();
+        in_time(&world, account.close()).await;
+        world.clock.now().saturating_duration_since(began)
+    };
+    let (login, took) = join(account.enter(&address, &granted, &identity), closes).await;
+    assert_eq!(login.unwrap_err().kind, ErrorKind::Network);
+    assert_eq!(took, Duration::from_secs(5));
+    assert_eq!(phone.places(), (0, 0, 0));
+    let account = phone.open().await;
+    assert_eq!(stands(&account), (Phase::SignedOut, None));
+
+    // The server may have deleted the account by then.
+    world.server.set_slow_to_log_in(false);
+    world.log_in(&account, ALICE).await.unwrap();
+    take_note(&account).await;
+    world.server.set_slow_to_delete(true);
+    let closes = async {
+        eventually(|| !phone.written()["account"]["device"]["deletion"].is_null()).await;
+        in_time(&world, account.close()).await;
+    };
+    let (deleted, ()) = join(account.delete(&no_credential(), false), closes).await;
+    assert_eq!(deleted.unwrap_err().kind, ErrorKind::Network);
+    assert!(!phone.written()["account"]["device"]["deletion"].is_null());
+    let account = phone.open().await;
+    assert_eq!(stands(&account), (Phase::SignedIn, None));
+    assert!(has_note(&account).await);
 }
 
 #[tokio::test]

@@ -80,7 +80,7 @@ App 在哪一刻被停掉，同步带来的东西都不丢（PR #933）。做法
 - 旧手机自己发现有新手机在登录（C1 `SessionState.new_phone`），那边放弃、过期或者完成以后提示消失。
 - `usir_core::Host`（`core/usir-core/src/host.rs`）是 C2 `AppLifecycle` 和 `Connectivity` 的真实实现，由 App 报给核心库。
 - C2 多了 `interrupt_sync` 和 `SyncItem::OwnDevices`。真实的客户端（`core/usir-matrix/src/http.rs`）换了自己配的 HTTP 客户端：连接安静 15 秒就问服务器还在不在，10 秒没有回音就换一条；一次同步的回答还没有开始来时可以提前结束，开始来了就一定做完，不丢东西。
-- 同一份存档在一个进程里只能打开一次（`core/usir-store/src/claim.rs`），`account.json` 也只有一把锁：App 的界面被系统收走、在同一个进程里再打开时，后来的等前一个放手，最多 10 秒。
+- 同一份存档在一个进程里只能打开一次（`core/usir-store/src/claim.rs`），`account.json` 也只有一把锁：App 的界面被系统收走、在同一个进程里再打开时，先把前一个关掉，它还有事在等网络也一样（[ADR 0028](../adr/0028-sync-loop.md) 第 13 条）。
 - 测试：`core/usir-core/src/online/tests.rs`（假服务器，用手拨的钟）、`core/usir-core/tests/devserver/online.rs`（真的开发服务器，路断了自己接上）、`core/usir-testkit/src/matrix/conformance/syncs.rs`（两边都跑）。
 
 社群要用的服务器接口（PR #799，WP6 要用）：预览、建立、目录、文件用量、对方的服务器连不连得上。

@@ -122,7 +122,7 @@ impl UpdatesApi {
     /// `M_UNKNOWN`.
     pub async fn download(&self) -> Result<TaskHandle, UsirError> {
         let (task, reporter) = TaskHandle::start();
-        let updates = self.updates.clone();
+        let (updates, closing) = (self.updates.clone(), self.core.closing());
         let total = updates.newer().borrow().as_ref().map(|newer| newer.size);
         self.core.runtime.spawn(async move {
             let progress = |done| {
@@ -134,6 +134,7 @@ impl UpdatesApi {
             };
             let outcome = tokio::select! {
                 () = reporter.cancelled() => Err(cancelled_error()),
+                () = closing => Err(UsirError::closed("the app is closing")),
                 outcome = updates.download(progress) => outcome,
             };
             reporter.finish(outcome);

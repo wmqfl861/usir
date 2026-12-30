@@ -366,6 +366,7 @@ pub(crate) mod tests {
     pub(crate) mod chats;
     mod keys;
     mod reauth;
+    mod reopen;
     mod security;
     mod settings;
 
@@ -512,8 +513,8 @@ pub(crate) mod tests {
             };
             fs::create_dir_all(cache(dir.path())).unwrap();
             let nearby = Arc::new(self.nearby.connector());
-            let core = Core::assemble(config(), host(dir.path()), parts, nearby).await;
-            let core = Arc::new(core.unwrap());
+            let opens = Core::assemble(config(), host(dir.path()), parts, nearby);
+            let core = Core::open_anew(dir.path(), opens).await.unwrap();
             let heard: Arc<Mutex<Vec<_>>> = Arc::default();
             let listener = {
                 let heard = heard.clone();
@@ -554,6 +555,12 @@ pub(crate) mod tests {
 
         /// The same where the server may not let them in.
         async fn try_log_in(&self, world: &World, address: &str) -> Result<auth::LoginOutcome, UsirError> {
+            let code = self.gets_a_code(world, address).await;
+            self.auth.log_in_with_code(code, None).await
+        }
+
+        /// The code that the server sends to the owner of `address`.
+        async fn gets_a_code(&self, world: &World, address: &str) -> String {
             world.clock.advance(Duration::from_secs(60));
             let to = auth::CodeAddress::Email {
                 address: address.to_owned(),
@@ -563,7 +570,7 @@ pub(crate) mod tests {
             let code = world
                 .server
                 .last_code(&server_api::CodeAddress::Email(address.to_owned()));
-            self.auth.log_in_with_code(code.unwrap(), None).await
+            code.unwrap()
         }
     }
 

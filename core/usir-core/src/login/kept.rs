@@ -248,6 +248,10 @@ impl Logins {
     pub(super) async fn keep(&self) {
         let mut is_known = self.inner.kept.lock().await;
         *is_known = true;
+        // An answer that comes now is not for the app that is open instead.
+        if !self.account().is_open() {
+            return;
+        }
         let login = self.state().under_way.clone();
         let record = match &login {
             Some(login) => Record::of(login).await,

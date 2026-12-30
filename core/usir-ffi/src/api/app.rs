@@ -4,7 +4,7 @@
 //! every other interface object from it.
 
 use std::fmt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use flutter_rust_bridge::frb;
@@ -433,7 +433,8 @@ pub enum LinkTarget {
     },
 }
 
-/// The core library, opened once per app process.
+/// The core library. A process has one open on a data directory: the next one
+/// that it opens there takes the place of this one.
 #[frb(opaque)]
 pub struct UsirApp {
     pub(crate) core: Arc<Core>,
@@ -443,9 +444,14 @@ impl UsirApp {
     /// Opens the core library. Fails if the data directory does not exist,
     /// and on Android if the library was loaded without its Kotlin side.
     ///
+    /// When this process has opened it on the same data before, that one is
+    /// closed first, whoever still has it: the system can take the app's pages
+    /// and leave its process. What was still going on there fails with
+    /// `USIR_CLIENT_CLOSED`. That takes a moment, and some seconds in the
+    /// middle of a login.
+    ///
     /// Also fails with `USIR_ARCHIVE_BUSY` (`Unavailable`) while another
-    /// process holds the archive, or when the app before this one in the
-    /// same process has not let go of it for ten seconds, with
+    /// process holds the archive for ten seconds, with
     /// `USIR_ARCHIVE_STORAGE_FULL` (`Conflict`) when the phone has no space
     /// left, and with `USIR_SECRET_STORE_LOCKED` (`Unavailable`) as long as
     /// nobody has unlocked the phone since it was started. Nothing is wrong
@@ -458,8 +464,9 @@ impl UsirApp {
         if !Path::new(&host.data_dir).is_dir() {
             return Err(UsirError::invalid_input("the data directory does not exist"));
         }
+        let data_dir = PathBuf::from(&host.data_dir);
         Ok(Self {
-            core: Arc::new(Core::open(config, host).await?),
+            core: Core::open_anew(&data_dir, Core::open(config, host)).await?,
         })
     }
 

@@ -7,7 +7,7 @@ use std::convert::Infallible;
 use std::ops::Deref;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 
 use futures::channel::oneshot;
@@ -27,7 +27,8 @@ fn is_spent<T>(answer: &Result<T>) -> bool {
 /// or whatever else `C` is.
 pub(crate) struct Workers<C> {
     handle: Handle<C>,
-    threads: Vec<JoinHandle<()>>,
+    /// None once they have ended.
+    threads: Mutex<Vec<JoinHandle<()>>>,
 }
 
 /// Hands jobs to the threads of some [`Workers`]. It does not keep them there:
@@ -63,11 +64,11 @@ impl<C: 'static> Workers<C> {
     ) -> Result<Self> {
         let (jobs, queue) = channel();
         let queue = Arc::new(Mutex::new(queue));
-        let mut workers = Self {
+        let workers = Self {
             handle: Handle {
                 jobs: Arc::new(Mutex::new(Some(jobs))),
             },
-            threads: Vec::with_capacity(count),
+            threads: Mutex::default(),
         };
         let mut opened = Vec::with_capacity(count);
         for _ in 0..count {
@@ -85,13 +86,28 @@ impl<C: 'static> Workers<C> {
                     }
                 })
                 .map_err(|e| UsirError::internal(format!("archive: start a thread: {e}")))?;
-            workers.threads.push(thread);
+            workers.threads().push(thread);
             opened.push(answer);
         }
         for answer in opened {
             answer.await.unwrap_or_else(|_| Err(stopped()))?;
         }
         Ok(workers)
+    }
+}
+
+impl<C> Workers<C> {
+    /// Takes no more jobs, waits for those that were handed over and closes the
+    /// connections. Whoever calls it meanwhile waits as well. It blocks.
+    pub(crate) fn close(&self) {
+        *self.handle.jobs.lock().unwrap_or_else(PoisonError::into_inner) = None;
+        for thread in self.threads().drain(..) {
+            let _ = thread.join();
+        }
+    }
+
+    fn threads(&self) -> MutexGuard<'_, Vec<JoinHandle<()>>> {
+        self.threads.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -142,23 +158,18 @@ impl<C> Handle<C> {
 
     fn hand_over(&self, job: Job<C>) -> Result<()> {
         let jobs = self.jobs.lock().unwrap_or_else(PoisonError::into_inner);
-        let taken = jobs.as_ref().and_then(|jobs| jobs.send(job).ok());
-        taken.ok_or_else(stopped)
+        let jobs = jobs.as_ref().ok_or_else(|| UsirError::closed("archive"))?;
+        jobs.send(job).map_err(|_| stopped())
     }
 }
 
 /// One of the threads of [`Workers::occupy`] does nothing as long as this is
-/// here. Dropping the [`Workers`] waits for that.
+/// here. Closing the [`Workers`] waits for that.
 pub(crate) struct Occupied(#[expect(dead_code, reason = "it is there to be dropped")] Sender<Infallible>);
 
 impl<C> Drop for Workers<C> {
-    /// Waits for the jobs that were handed over, then closes the
-    /// connections.
     fn drop(&mut self) {
-        *self.handle.jobs.lock().unwrap_or_else(PoisonError::into_inner) = None;
-        for thread in self.threads.drain(..) {
-            let _ = thread.join();
-        }
+        self.close();
     }
 }
 

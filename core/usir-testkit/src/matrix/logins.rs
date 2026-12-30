@@ -37,6 +37,7 @@ pub(super) struct Network {
     down: bool,
     /// How many requests get their answer before one does not.
     lose_answer_after: Option<u32>,
+    pub(super) slow_to_log_in: bool,
 }
 
 impl Network {
@@ -188,6 +189,11 @@ impl FakeMatrix {
     /// See [`crate::server_api::FakeServer::set_reachable`].
     pub(crate) fn set_reachable(&self, reachable: bool) {
         self.lock().network.down = !reachable;
+    }
+
+    /// See [`crate::server_api::FakeServer::set_slow_to_log_in`].
+    pub(crate) fn set_slow_to_log_in(&self, slow: bool) {
+        self.lock().network.slow_to_log_in = slow;
     }
 
     /// See [`crate::server_api::FakeServer::lose_answer_after`].
