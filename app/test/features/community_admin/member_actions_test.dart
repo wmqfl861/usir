@@ -73,6 +73,7 @@ void main() {
       return signedIn(communities);
     },
     act: (tester) => tapOn(tester, key('member.unmute')),
+    ends: true,
     size: const Size(360, 900),
   );
   pageGolden(

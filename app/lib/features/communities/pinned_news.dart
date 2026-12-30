@@ -221,6 +221,18 @@ class _PinnedPageState extends State<PinnedPage> {
     final styles = Theme.of(context).textTheme;
     final muted = UsirColors.of(context).muted;
     final id = message.messageId;
+    final who = Text(
+      message.outgoing
+          ? ConversationLocalizations.of(context).conversationMe
+          : memberName(context, message.sender?.name),
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: styles.titleMedium,
+    );
+    final when = Text(
+      listTime(context, DateTime.fromMillisecondsSinceEpoch(message.sentAtMs)),
+      style: styles.bodySmall!.copyWith(color: muted),
+    );
     return Section(
       key: Key('pinned.$id'),
       children: [
@@ -230,28 +242,18 @@ class _PinnedPageState extends State<PinnedPage> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             spacing: Gaps.s,
             children: [
-              Row(
-                spacing: Gaps.s,
-                children: [
-                  Expanded(
-                    child: Text(
-                      message.outgoing
-                          ? ConversationLocalizations.of(context).conversationMe
-                          : memberName(context, message.sender?.name),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: styles.titleMedium,
-                    ),
-                  ),
-                  Text(
-                    listTime(
-                      context,
-                      DateTime.fromMillisecondsSinceEpoch(message.sentAtMs),
-                    ),
-                    style: styles.bodySmall!.copyWith(color: muted),
-                  ),
-                ],
-              ),
+              // As in a [ListRow]: a large date leaves no room for the name.
+              if (TextSizes.areLarge(context)) ...[
+                who,
+                when,
+              ] else
+                Row(
+                  spacing: Gaps.s,
+                  children: [
+                    Expanded(child: who),
+                    when,
+                  ],
+                ),
               switch (message.content) {
                 MessageContent_Text(:final text, :final mentions) =>
                   ShortenedText(
