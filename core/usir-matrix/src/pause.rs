@@ -29,6 +29,8 @@ use serde_json::{Value, json};
 use usir_types::matrix::codes;
 use usir_types::{ErrorKind, MasterKey, Result, UsirError};
 
+use crate::error::stores_error;
+
 /// The custom value of the crypto store that keeps the pause.
 const STORE_KEY: &str = "org.usir.key_rotation_pause";
 
@@ -87,7 +89,7 @@ impl RotationPause {
         let stored = store
             .get_custom_value(STORE_KEY)
             .await
-            .map_err(|e| UsirError::internal(format!("read the pause of a key rotation: {e}")))?;
+            .map_err(|e| stores_error("read the pause of a key rotation", &e))?;
         let paused = match stored {
             None => None,
             Some(bytes) => Some(

@@ -81,7 +81,7 @@ use usir_types::{
 };
 
 use crate::convert::{self, Senders};
-use crate::error::{http_error, join_error, never_connected, not_sent, sdk};
+use crate::error::{http_error, join_error, never_connected, not_sent, sdk, stores_error};
 use crate::held::HeldIdentities;
 use crate::history::{self, AfterPage, Gap, History};
 use crate::http::{self, Attempt, Waiting};
@@ -309,6 +309,14 @@ impl MatrixClient {
     /// [`usir_types::SecretStore`]. Makes no request; call
     /// [`MatrixGateway::login_with_token`] or
     /// [`MatrixGateway::restore_session`] next.
+    ///
+    /// Both this and restoring a session fail with [`STORAGE_FULL`] when the
+    /// phone has no space for what the stores write as they open, and with
+    /// [`BUSY`] when another process has kept them locked for too long. Nothing
+    /// is wrong with them then, and they open later.
+    ///
+    /// [`STORAGE_FULL`]: usir_types::archive::codes::STORAGE_FULL
+    /// [`BUSY`]: usir_types::archive::codes::BUSY
     pub async fn new(config: MatrixConfig, store_key: &[u8; 32]) -> Result<Self> {
         let history = Arc::new(History::new(config.clock.clone()));
         let stores = open_stores(&config.store_dir, store_key, &history).await?;
@@ -1413,7 +1421,7 @@ async fn open_stores(dir: &Path, key: &[u8; 32], history: &Arc<History>) -> Resu
         SqliteEventCacheStore::open_with_config(&config),
         SqliteMediaStore::open_with_config(&config),
     )
-    .map_err(|e| UsirError::internal(format!("open the matrix stores: {e}")))?;
+    .map_err(|e| stores_error("open the matrix stores", &e))?;
     store_version::note(dir);
     let state = state.into_state_store();
     let crypto = crypto.into_crypto_store();
@@ -1538,7 +1546,7 @@ impl MatrixGateway for MatrixClient {
         self.client
             .restore_session(session)
             .await
-            .map_err(|e| sdk("restore session", e))?;
+            .map_err(|e| stores_error("restore session", &e))?;
         self.rules.set_own_user(user_id);
         self.answer_room_key_requests().await;
         Ok(())
