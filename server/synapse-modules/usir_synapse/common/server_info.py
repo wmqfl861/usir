@@ -6,11 +6,12 @@ The answer is assembled from the parts the sub-packages contribute at set-up::
     ctx.server_info.provide("registration", auth.registration_info, owner="wp1")
     ctx.server_info.provide("limits", community.limits, owner="wp2")
 
-``registration``, ``relay``, ``directory`` and ``announcements`` have one provider each.
+``registration``, ``relay``, ``directory``, ``announcements`` and ``contact`` have one
+provider each.
 ``retention`` and ``limits`` are objects that several sub-packages fill, each with keys
 of its own; two providers returning the same key is a bug and fails the request.
 A part nobody provides keeps its default (no registration methods, no relay, no
-directory, no announcements, empty objects).
+directory, no announcements, no contact, empty objects).
 
 Providers run on every request, because their values come from tunables that change
 without a restart. They must be cheap, may be async, and must not depend on who asks:
@@ -33,6 +34,7 @@ SINGLE_SECTIONS: dict[str, Any] = {
     "relay": {"available": False},
     "directory": False,
     "announcements": [],
+    "contact": {},
 }
 MERGED_SECTIONS = ("retention", "limits")
 Provider = Callable[[], Any | Awaitable[Any]]

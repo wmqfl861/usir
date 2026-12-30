@@ -10,6 +10,7 @@ import 'package:usir_app/core_api/generated/api/auth.dart';
 import 'package:usir_app/core_api/mock/mock_security.dart';
 import 'package:usir_app/core_api/mock/mock_server.dart';
 import 'package:usir_app/design/design.dart';
+import 'package:usir_app/features/account/operator_contact.dart';
 import 'package:usir_app/features/me/own_server_page.dart';
 
 import '../../support/page_goldens.dart';
@@ -44,6 +45,22 @@ void main() {
     await showOn(tester, phone, const OwnServerPage());
     expect(find.text('3 天'), findsOneWidget);
     expect(find.text(_limits), findsNothing);
+  });
+
+  testWidgets('says how to reach the operator, if they have said it', (
+    tester,
+  ) async {
+    final server = MockServer(name: DemoPerson.me.server);
+    final phone = MockPhone(
+      session: demoPhone().session.value,
+      servers: [server],
+    );
+    await showOn(tester, phone, const OwnServerPage());
+    expect(find.byType(OperatorContactSection), findsNothing);
+    server.update(contact: const OperatorContact(email: 'help@example.org'));
+    await showOn(tester, phone, const OwnServerPage());
+    await tester.scrollUntilVisible(find.text('help@example.org'), 100);
+    expect(find.text('怎样找到 ${DemoPerson.me.server} 的运营者'), findsOneWidget);
   });
 
   testWidgets('says how large a file can be, through the server and through '

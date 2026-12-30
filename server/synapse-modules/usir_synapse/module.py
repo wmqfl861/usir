@@ -37,6 +37,7 @@ from typing import Any
 
 from synapse.module_api import ModuleApi
 
+from usir_synapse.common.beginnings import Beginnings
 from usir_synapse.common.context import ModuleContext, UsirConfig, build_context, parse_config
 from usir_synapse.common.lost_rooms import LostRooms
 from usir_synapse.common.migrations import migrate, package_migrations
@@ -66,6 +67,8 @@ class UsirModule:
             part = sub.setup(self.ctx, config.sections.get(name, {}))
             self._subpackages.append((name, sub, part))
         self.ctx.tunables.set_config_overrides(config.tunables)
+        self._beginnings = Beginnings(self.ctx)
+        self._beginnings.install()
         self._lost_rooms = LostRooms(self.ctx)
         self._lost_rooms.install()
         forget_visits(self.ctx)

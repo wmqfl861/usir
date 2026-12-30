@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # C3: /_usir/admin/v1 endpoints owned by WP10 (reports, accounts, communities, media,
-# blocked servers and communities, announcements, governance log, the server's condition,
-# directory assertion).
+# blocked servers and communities, announcements, contact, governance log, the server's
+# condition, directory assertion).
 openapi: 3.1.0
 info:
   title: U社 admin API - governance
-  version: 0.21.0
+  version: 0.22.0
   license:
     name: AGPL-3.0-only
     identifier: AGPL-3.0-only
@@ -1028,6 +1028,39 @@ paths:
         '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
         '404': {$ref: 'common.yaml#/components/responses/NotFound'}
       x-usir-errors: [USIR_ADMIN_SESSION_REQUIRED, USIR_ADMIN_SESSION_INVALID]
+  /_usir/admin/v1/contact:
+    get:
+      operationId: getContact
+      summary: How users reach the operator
+      description: >
+        What setContact has set: neither email nor page while the operator has said
+        nothing.
+      responses:
+        '200': {$ref: '#/components/responses/Contact'}
+        '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
+      x-usir-errors: [USIR_ADMIN_SESSION_REQUIRED, USIR_ADMIN_SESSION_INVALID]
+    put:
+      operationId: setContact
+      summary: Say how users reach the operator
+      description: >
+        Takes the place of what was there; a field left out is removed. At once, and for
+        everybody without login, in server_info.contact (client-auth.yaml, WP1), which the
+        app shows where it sends people to the operator of their server, and at GET
+        /.well-known/matrix/support, where the Matrix specification has it: contacts with
+        the email address and the role m.role.admin, support_page with the page, 404
+        M_NOT_FOUND with neither. The governance log records contact.set with the name of
+        this server as the target; the address goes to no log.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/Contact'}
+      responses:
+        '200': {$ref: '#/components/responses/Contact'}
+        '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
+        '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
+        '413': {$ref: 'common.yaml#/components/responses/TooLarge'}
+      x-usir-errors: [USIR_ADMIN_SESSION_REQUIRED, USIR_ADMIN_SESSION_INVALID]
   /_usir/admin/v1/actions:
     get:
       operationId: listActions
@@ -1999,6 +2032,7 @@ components:
             - announcement.publish
             - announcement.update
             - announcement.delete
+            - contact.set
             - directory.session
             - invite.create
             - invite.revoke
@@ -2011,10 +2045,10 @@ components:
           description: >
             What it was done to: a report ID, an account ID, the ID of a community's
             space, an mxc:// URI, an entry of the list of blocked servers, an
-            announcement ID, the session_id of directory_assertion, the first group of an
-            invite code, the key of a tunable, the ID of a backend session, the same for its
-            session.start and session.end, or for session.end_all how many sessions of
-            others it ended.
+            announcement ID, the name of this server for contact.set, the session_id of
+            directory_assertion, the first group of an invite code, the key of a tunable,
+            the ID of a backend session, the same for its session.start and session.end, or
+            for session.end_all how many sessions of others it ended.
         note:
           type: string
           description: >
@@ -2055,6 +2089,24 @@ components:
         lang:
           $ref: 'common.yaml#/components/schemas/Lang'
           description: The language it is written in, when the operator gives it.
+    Contact:
+      type: object
+      description: How users reach the operator, by email, on a web page, or both.
+      required: [v]
+      properties:
+        v: {$ref: 'common.yaml#/components/schemas/V'}
+        email:
+          type: string
+          description: One email address in ASCII, with a dot in its domain.
+          maxLength: 254
+          pattern: '^[^@\s]{1,64}@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$'
+        page:
+          type: string
+          description: >
+            One web page: a URL with https, a host with a dot in its name, only the
+            characters that RFC 3986 allows, and no user name.
+          maxLength: 500
+          pattern: '^https://[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+([:/?#]\S*)?$'
   requestBodies:
     Note:
       required: false
@@ -2100,6 +2152,11 @@ components:
       content:
         application/json:
           schema: {$ref: 'common.yaml#/components/schemas/Error'}
+    Contact:
+      description: The contact as it now is.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Contact'}
     Announcement:
       description: The announcement as it now is.
       content:

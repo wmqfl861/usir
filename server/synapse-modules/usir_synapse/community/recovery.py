@@ -18,7 +18,7 @@ until its server was asked: it follows events that are not here yet.
 Those are asked as well whom this server knows from the space without anybody of them in there:
 somebody may have come since the backup who had been invited then, had asked to be let in, or
 had left. Until one of them writes something, they are sent nothing of what is written here.
-When it turns out that a server is in a room, it is sent that (``tell``).
+When it turns out who is in a room, they get that (``tell_who_came``).
 
 Once the space is back, a channel that nobody could be asked about stays as it was at the time
 of the backup until somebody tells. One that was created since is not here at all, and is not
@@ -52,7 +52,7 @@ from synapse.util.async_helpers import (
 )
 from twisted.internet import defer
 
-from usir_synapse.common.lost_rooms import tell
+from usir_synapse.common.lost_rooms import tell_who_came
 from usir_synapse.community import plan
 from usir_synapse.community.catch_up import CatchUp, catching_up
 from usir_synapse.community.matrix import StateEvent
@@ -317,8 +317,8 @@ class Recovery:
 
     async def _get_space_back(self, space_id: str, lost: _Lost) -> list[str]:
         """Get what is missing of a space. Returns the servers that answered."""
-        before = await self._there(space_id)
-        others = list(dict.fromkeys([*before, *await self._known_from(space_id, lost)]))
+        there = await self._there(space_id)
+        others = list(dict.fromkeys([*there, *await self._known_from(space_id, lost)]))
         if self._may_be_asked(lost.heard_from):
             others = list(dict.fromkeys([lost.heard_from, *others]))
         for first in range(0, min(len(others), MOST_ASKED), MAX_SERVERS):
@@ -334,7 +334,7 @@ class Recovery:
             there = await self._there(space_id)
             if answered := [server for server in space.answered if server in there]:
                 logger.info("got %d events of a community that were missing", space.events)
-                await tell(self._hs, space_id, {*there} - {*before})
+                tell_who_came(self._hs, self._later, space_id)
                 return answered
         if others:
             logger.info("no other server could be asked about a community")
@@ -352,7 +352,7 @@ class Recovery:
         came: list[str] = []
 
         async def channel(room_id: str) -> None:
-            strangers, before = left[room_id], await self._there(room_id)
+            strangers = left[room_id]
             while asked := [s for s in servers[:MOST_ASKED] if s not in strangers]:
                 asked = asked[:SERVERS_PER_CHANNEL]
                 gained = await self._catch_up.room(
@@ -360,7 +360,7 @@ class Recovery:
                 )
                 if gained.answered:
                     came.append(room_id)
-                    await tell(self._hs, room_id, {*await self._there(room_id)} - {*before})
+                    tell_who_came(self._hs, self._later, room_id)
                     break
                 strangers |= {*asked} - {*gained.silent}
                 if gained.silent:  # the next time, after a while

@@ -59,10 +59,10 @@ use usir_types::media::{MediaClaim, MediaDeclaration};
 use usir_types::server_api::{
     Challenge, ChallengeAnswer, Closing, CodeAddress, CodeSent, CodeSession, CommunityMedia, CommunityPreview,
     Deletion, DirectoryCategory, DirectoryPage, DirectoryQuery, FoundServer, KeyChallenge, KeyLogin, ListingStatus,
-    LoginGuard, LoginMethod, LoginResult, LoginService, MediaUsage, NewCommunity, NewReport, OwnDataPage, OwnReports,
-    Reachability, ReauthProof, ReauthScope, ReauthSigner, ReauthStarted, Reauthenticated, RelayCredentials,
-    ReportOperator, ReportReceipt, ReportTarget, ServerAddress, ServerInfo, ServerLimits, ServerRetention,
-    ServiceLogin, ServiceNonce, Suspension, Takeover, codes,
+    LoginGuard, LoginMethod, LoginResult, LoginService, MediaUsage, NewCommunity, NewReport, OperatorContact,
+    OwnDataPage, OwnReports, Reachability, ReauthProof, ReauthScope, ReauthSigner, ReauthStarted, Reauthenticated,
+    RelayCredentials, ReportOperator, ReportReceipt, ReportTarget, ServerAddress, ServerInfo, ServerLimits,
+    ServerRetention, ServiceLogin, ServiceNonce, Suspension, Takeover, codes,
 };
 use usir_types::{
     CommunityRef, DeviceId, ErrorKind, EventId, Result, RoomId, ServerApi, Servers, Timestamp, UserId, UsirError,
@@ -378,6 +378,7 @@ impl FakeServer {
             relay_max_file_bytes: Some(200 << 20),
             directory: true,
             announcements: Vec::new(),
+            contact: OperatorContact::default(),
         };
         Self {
             matrix: matrix.clone(),

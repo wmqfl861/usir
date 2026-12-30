@@ -57,7 +57,8 @@ List<AccountDevice> demoDevices() => [
 ];
 
 /// The official server, with two announcements, and one that somebody else
-/// runs: it asks new accounts for an invite code, `demo`, and has no relay.
+/// runs: it asks new accounts for an invite code, `demo`, has no relay, and
+/// says how to reach its operator.
 List<MockServer> demoServers() => [
   MockServer(
     name: UsirConstants.officialServerName,
@@ -88,6 +89,10 @@ List<MockServer> demoServers() => [
       fileBytes: 20 * 1024 * 1024,
     ),
     relay: false,
+    contact: const OperatorContact(
+      email: 'help@community.example',
+      page: 'https://community.example/help',
+    ),
   ),
 ];
 

@@ -15,7 +15,8 @@ its ID begins with "$mention". Every one in the chat asks the user to come onlin
 
 The phone also registers here for push. Nothing is ever sent to the address that it gives.
 
-The app itself, once it is open, gets nothing else here, and hears when its login is over.
+The app itself, once it is open, gets nothing else here, and hears when its login is over. It
+waits for the picture of the community, which never comes.
 
 An emulator on this computer finds it at 10.0.2.2. The test brings the news and sees what the
 phone does:
@@ -23,6 +24,7 @@ phone does:
     POST /test/arrive?event=<id>  a message comes to the channel that brings a notice
     POST /test/end                the server ends the login
     GET  /test/asked              how many times the phone has asked for news
+    GET  /test/pictures           how many times the app has asked for a picture
     GET  /test/registered         the addresses for push that the phone has registered
     POST /test/forget             the server drops them
     POST /test/fail?times=<n>     so many times it fails when it is asked about them
@@ -46,8 +48,9 @@ VERSIONS = "/_matrix/client/versions"
 SYNC = "/_matrix/client/unstable/org.matrix.simplified_msc3575/sync"
 NOTICES = "/_matrix/client/v3/notifications"
 PUSHERS = "/_matrix/client/v3/pushers"
+PICTURES = "/_matrix/client/v1/media/"
 # What needs a login.
-OF_ACCOUNT = ("/_matrix/client/v3/", SYNC)
+OF_ACCOUNT = ("/_matrix/client/v3/", SYNC, PICTURES)
 EVENT = re.compile(r"/_matrix/client/v3/rooms/([^/]+)/event/([^/]+)")
 MEMBER = re.compile(r"/_matrix/client/v3/rooms/([^/]+)/state/m\.room\.member/([^/]+)")
 
@@ -73,6 +76,7 @@ class Homeserver(ThreadingHTTPServer):
         self.token = token
         self.started = time.monotonic()
         self.asked = 0
+        self.pictures = 0
         # The newest is at the end.
         self.arrived: list[tuple[str, int]] = []
         # By the app and the push key.
@@ -92,6 +96,8 @@ class Handler(BaseHTTPRequestHandler):
         address = urlsplit(self.path)
         if address.path == "/test/asked":
             self.answer(200, self.server.asked)
+        elif address.path == "/test/pictures":
+            self.answer(200, self.server.pictures)
         elif address.path == "/test/registered":
             pushers = self.server.pushers.values()
             self.answer(200, [pusher["data"]["endpoint"] for pusher in pushers])
@@ -101,6 +107,12 @@ class Handler(BaseHTTPRequestHandler):
             return
         elif address.path == PUSHERS:
             self.registrations()
+        elif address.path.startswith(PICTURES):
+            self.server.pictures += 1
+            self.server.log("asks for a picture")
+            select.select([self.connection], [], [])
+            self.server.log("does not wait for the picture any more")
+            self.close_connection = True
         elif address.path == NOTICES:
             limit = int(parse_qs(address.query)["limit"][0])
             self.server.log(f"looks at the newest {limit}")

@@ -350,7 +350,7 @@ People under 16 must not use U社, nor people under a higher age that the law se
 - **Showing that it is you:** we ask you to change your name in the app to some words that we give you. When we see them there, we know that the account is yours. If your account is suspended and you cannot change the name, tell us the time and the reason that the app gives for the suspension. Do not send identity papers.
 - **Complain:** you can complain to the authority for personal data where you live, such as the data protection authorities in the countries of the European Union. Please write to us first; most things can be solved quickly.
 
-If your account is on a self-hosted server, please ask the operator of that server.
+If your account is on a self-hosted server, please ask the operator of that server. If they left a contact, it is in “Me” under “About the server”.
 
 ## When this policy changes {#changes}
 

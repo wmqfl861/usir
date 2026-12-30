@@ -29,7 +29,7 @@ class CodePage extends StatefulWidget {
     required this.submit,
     this.describe,
     this.guardIntro,
-    this.guardForgotten,
+    this.onGuardForgotten,
   });
 
   /// With an email address or a phone number.
@@ -59,9 +59,9 @@ class CodePage extends StatefulWidget {
   /// Why the login passphrase is needed, too; by default for logging in.
   final String? guardIntro;
 
-  /// What helps whoever has forgotten the login passphrase, where the server
-  /// asks for it.
-  final String? guardForgotten;
+  /// Tells whoever has forgotten the login passphrase what helps, where the
+  /// server asks for it.
+  final VoidCallback? onGuardForgotten;
 
   @override
   State<CodePage> createState() => _CodePageState();
@@ -197,13 +197,12 @@ class _CodePageState extends State<CodePage> {
           busy: _busy,
           onPressed: _guard.text.isEmpty ? null : _go,
         ),
-        if (widget.guardForgotten case final text?)
+        if (widget.onGuardForgotten case final onForgotten?)
           UsirButton(
             key: const Key('code.guardForgotten'),
             label: texts.accountGuardForgot,
             rank: ButtonRank.plain,
-            onPressed: () =>
-                tell(context, title: texts.accountGuardForgot, text: text),
+            onPressed: onForgotten,
           ),
       ],
       children: [
