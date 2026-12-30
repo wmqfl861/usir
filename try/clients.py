@@ -507,6 +507,10 @@ def step_before(state: dict[str, Any], code: str, link: str) -> None:
     channels_of(bob, third, 3)
     put_ok(bob, third, f"{NS}.community.dissolved", "", {"v": 1, "dissolved_ts": int(time.time() * 1000)})
     state["third"] = third
+    # A fourth one that the operator closes: older versions dissolve it at once.
+    body = {"v": 1, "name": "被关闭的", "join_mode": "open"}
+    fourth = ok("POST", "/_usir/client/v1/communities", body, alice["access_token"])["space_id"]
+    state["fourth"] = [fourth, channels_of(alice, fourth, 3).get("general")]
 
     # What the operator has done.
     cookie = back_office(link)
@@ -515,6 +519,11 @@ def step_before(state: dict[str, Any], code: str, link: str) -> None:
     ok("PUT", f"{admin}/blocked_servers/{q('*.bad.example')}", {"v": 1}, cookie=cookie)
     ok("PUT", f"{admin}/accounts/{q(bad['user_id'])}/suspension", {"v": 1, "note": "旧版停用的"},
        cookie=cookie)
+    ok("POST", f"{admin}/communities/{q(state['fourth'][0])}/closure", {"v": 1, "note": "旧版关闭的"},
+       cookie=cookie)
+    state["frozen"] = content(alice, state["fourth"][0], f"{NS}.community.frozen")
+    state["dissolved"] = content(alice, state["fourth"][0], f"{NS}.community.dissolved")
+    say(f"  关闭社群：{'冻结' if state['frozen'] else '马上解散'}")
     said = ok("POST", f"{admin}/announcements", {"v": 1, "title": "公告", "body": "旧版发的公告"},
               cookie=cookie)
     state["announced"] = ok("GET", "/_usir/client/v1/server_info").get("announcements")
@@ -628,6 +637,17 @@ def step_after(state: dict[str, Any], code: str, link: str, again: str = "") -> 
         body = {"v": 1, "outcome": "action_taken", "note": "新版处理的"}
         status, answer = api("PUT", f"{admin}/reports/{state['report']}/resolution", body, cookie=cookie)
         expect(status == 200, f"举报处理得了（{status}）")
+    fourth, chat = state["fourth"]
+    frozen = content(alice, fourth, f"{NS}.community.frozen")
+    expect(frozen == state["frozen"], f"关闭的社群和以前一样冻结着（{frozen}）")
+    expect(content(alice, fourth, f"{NS}.community.dissolved") == state["dissolved"], "解散的样子没有变")
+    if state["frozen"]:
+        closing = json.dumps(ok("GET", f"{admin}/closing_communities", cookie=cookie))
+        expect(fourth in closing, "后台看得到它正在关闭")
+        expect(text(alice, chat, "冻结时发的")[0] == 403, "冻结时发不出")
+        status, answer = api("DELETE", f"{admin}/communities/{q(fourth)}/closure", cookie=cookie)
+        expect(status == 200, f"撤销得了关闭（{status}）")
+        wait("撤销关闭以后发得出", lambda: text(alice, chat, "又开放了")[0] == 200)
     log = set(log_ids(cookie))
     lost = [a for a in state["actions"] if a not in log]
     expect(not lost, f"治理日志一条没少（少了或者变了 {len(lost)} 条）{str(lost[:1])[:300]}")

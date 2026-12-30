@@ -55,8 +55,17 @@ counts() {
 
 # shape NAME: the tables, the files and the settings of the server, without its secrets.
 shape() {
-  local d=$work/shape-$1
+  local d=$work/shape-$1 left=x before=y
   mkdir -p "$d"
+  # Synapse makes some of its indexes in the background after its first start.
+  for _ in $(seq 1 24); do
+    before=$left
+    left=$(compose exec -T db psql -U synapse -d synapse -qAtc "SELECT count(*) FROM background_updates" </dev/null)
+    [ "$left" != 0 ] || break
+    sleep 10
+  done
+  echo "$left 件后台的整理没有做完：$(compose exec -T db psql -U synapse -d synapse -qAtc \
+    "SELECT string_agg(update_name, ' ') FROM background_updates" </dev/null | cut -c1-300)"
   compose exec -T db pg_dump -s -U synapse synapse | grep -vE '^(--|\\(un)?restrict|$)' >"$d/schema.sql"
   compose exec -T db psql -U synapse -d synapse -qAtc \
     "SELECT rolname, rolsuper, rolcreatedb, rolcanlogin, rolconfig FROM pg_roles WHERE rolname !~ '^pg_' ORDER BY 1" >"$d/roles"

@@ -14,9 +14,28 @@ jobs:
     name: from ${{ matrix.from }}
     strategy:
       fail-fast: false
-      max-parallel: 4
+      max-parallel: 6
       matrix:
-        from: ["1 d7e5d75f9", "8 2a9a38eaa"]
+        from:
+          - 1 d7e5d75f9
+          - 2 fe0a1bfcc
+          - 3 4dd208d44
+          - 4 4d52adb28
+          - 5 a6e94144e
+          - 6 aeb31ac4b
+          - 7 188f30798
+          - 8 2a9a38eaa
+          - 9 c1f06ac28
+          - 10 1e1198e21
+          - 11 50b0daafc
+          - 12 765dd637e
+          - 13 e7836d115
+          - 14 17b8795f8
+          - 15 8897ca811
+          - 16 36403c265
+          - 17 1bb763077
+          - 18 0a99558a2
+          - 19 28ac7a08b
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
