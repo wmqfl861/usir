@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# An experiment, not to be merged: hours of ordinary life on the two development servers.
+# try/soak.txt says how long: seconds of traffic, requests a second, seconds of rest.
+name: try soak
+
+on:
+  push:
+    branches: ["claude/wp0-try-soak-*"]
+
+permissions:
+  contents: read
+
+jobs:
+  soak:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@v6
+      - run: tools/dev/ci-docker-mirror.sh
+      - run: tools/dev/env.sh up
+      - run: python3 -u try/soak.py $(cat try/soak.txt)
+      - if: ${{ !cancelled() }}
+        run: df -h / && docker ps -a --format '{{.Names}} {{.Status}}' && free -m
