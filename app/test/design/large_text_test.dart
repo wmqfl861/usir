@@ -96,46 +96,64 @@ void main() {
     }
   });
 
-  group('the label of a field', () {
-    const label = 'Email address';
-    Widget page(TextEditingController controller) => Scaffold(
-      body: LabeledField(
-        label: label,
+  group('the name of a field stands in it where it fits, else above it:', () {
+    const name = 'Email address';
+    final inField = find.descendant(
+      of: find.byType(TextField),
+      matching: find.text(name),
+    );
+
+    void check(String kind, Widget Function(TextEditingController) field) =>
+        testWidgets(kind, (tester) async {
+          final semantics = tester.ensureSemantics();
+          final controller = TextEditingController();
+          addTearDown(controller.dispose);
+          final page = Scaffold(body: field(controller));
+          await _show(tester, page, factor: 1);
+          expect(inField, findsOneWidget);
+          expect(tester.getSemantics(find.byType(EditableText)).label, name);
+
+          await tester.enterText(find.byType(TextField), 'me@example.org');
+          await _show(tester, page);
+          expect(inField, findsNothing);
+          expect(
+            tester.getBottomLeft(find.text(name)).dy,
+            lessThanOrEqualTo(tester.getTopLeft(find.byType(TextField)).dy),
+          );
+          // The field keeps what is in it, and screen readers say its name
+          // there, once.
+          expect(find.text('me@example.org'), findsOneWidget);
+          expect(tester.getSemantics(find.byType(EditableText)).label, name);
+          expect(find.semantics.byLabel(name), findsOne);
+
+          await tester.enterText(find.byType(TextField), '');
+          await tester.pumpAndSettle();
+          expect(inField, findsNothing);
+          expect(tester.getSemantics(find.byType(EditableText)).label, name);
+          semantics.dispose();
+        });
+
+    check(
+      'its label',
+      (controller) => LabeledField(
+        label: name,
         field: (label) => TextField(
           controller: controller,
           decoration: InputDecoration(label: label),
         ),
       ),
     );
-    final inField = find.descendant(
-      of: find.byType(TextField),
-      matching: find.text(label),
+    check(
+      'its hint',
+      (controller) => HintedField(
+        hint: name,
+        controller: controller,
+        field: (hint) => TextField(
+          controller: controller,
+          decoration: InputDecoration(hintText: hint),
+        ),
+      ),
     );
-
-    testWidgets('stands in it where it fits, and above it otherwise', (
-      tester,
-    ) async {
-      final semantics = tester.ensureSemantics();
-      final controller = TextEditingController();
-      addTearDown(controller.dispose);
-      await _show(tester, page(controller), factor: 1);
-      expect(inField, findsOneWidget);
-      expect(tester.getSemantics(find.byType(EditableText)).label, label);
-
-      await tester.enterText(find.byType(TextField), 'me@example.org');
-      await _show(tester, page(controller));
-      expect(inField, findsNothing);
-      expect(
-        tester.getBottomLeft(find.text(label)).dy,
-        lessThanOrEqualTo(tester.getTopLeft(find.byType(TextField)).dy),
-      );
-      // The field keeps what is in it, and screen readers say its name
-      // there, once.
-      expect(find.text('me@example.org'), findsOneWidget);
-      expect(tester.getSemantics(find.byType(EditableText)).label, label);
-      expect(find.semantics.byLabel(label), findsOne);
-      semantics.dispose();
-    });
   });
 
   testWidgets('only the name of a list row stays next to the picture', (
@@ -174,6 +192,42 @@ void main() {
         tester.getTopLeft(text).dy,
         greaterThanOrEqualTo(tester.getBottomLeft(name).dy),
       );
+    }
+  });
+
+  testWidgets('a list row cuts long names, and not what the app says', (
+    tester,
+  ) async {
+    const title = 'No answer to the report from the community of last week';
+    const line =
+        'The operator of the server has not got around to it so far, '
+        'which can take a few days, and longer over the holidays in summer';
+    Widget row({required bool whole}) => Scaffold(
+      body: ListRow(
+        leading: const RowIcon(icon: Icons.info_outline),
+        title: title,
+        wholeTitle: whole,
+        time: 'Yesterday',
+        line: const TextSpan(text: line),
+        wholeLine: whole,
+      ),
+    );
+    for (final factor in [1.0, 2.0, 3.0]) {
+      for (final whole in [true, false]) {
+        await _show(
+          tester,
+          row(whole: whole),
+          factor: factor,
+          size: Size(smallPhone.width, 2000),
+        );
+        for (final text in [title, line]) {
+          expect(
+            _drawn(tester, text).didExceedMaxLines,
+            !whole,
+            reason: '$text, $factor',
+          );
+        }
+      }
     }
   });
 

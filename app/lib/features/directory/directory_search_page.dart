@@ -162,24 +162,29 @@ class _DirectorySearchPageState extends State<DirectorySearchPage> {
     final texts = DirectoryLocalizations.of(context);
     return Padding(
       padding: const EdgeInsets.fromLTRB(Gaps.l, Gaps.s, Gaps.l, Gaps.s),
-      child: TextField(
-        key: const Key('directory.field'),
+      child: HintedField(
+        hint: texts.directoryField,
         controller: _field,
-        autofocus: widget.typing,
-        textInputAction: TextInputAction.search,
-        onChanged: (_) => _onTyped(),
-        onSubmitted: (_) => _onSubmitted(),
-        decoration: InputDecoration(
-          hintText: texts.directoryField,
-          prefixIcon: const Icon(Icons.search),
-          suffixIcon: _field.text.isEmpty
-              ? null
-              : IconButton(
-                  key: const Key('directory.clear'),
-                  tooltip: texts.directoryClear,
-                  icon: const Icon(Icons.close),
-                  onPressed: _onClear,
-                ),
+        hasIcon: true,
+        field: (hint) => TextField(
+          key: const Key('directory.field'),
+          controller: _field,
+          autofocus: widget.typing,
+          textInputAction: TextInputAction.search,
+          onChanged: (_) => _onTyped(),
+          onSubmitted: (_) => _onSubmitted(),
+          decoration: InputDecoration(
+            hintText: hint,
+            prefixIcon: const Icon(Icons.search),
+            suffixIcon: _field.text.isEmpty
+                ? null
+                : IconButton(
+                    key: const Key('directory.clear'),
+                    tooltip: texts.directoryClear,
+                    icon: const Icon(Icons.close),
+                    onPressed: _onClear,
+                  ),
+          ),
         ),
       ),
     );

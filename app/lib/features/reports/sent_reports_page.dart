@@ -66,11 +66,13 @@ class SentReportsPage extends StatelessWidget {
         report.reported,
         message: report.message != null,
       ),
+      wholeTitle: true,
       time: listTime(
         context,
         DateTime.fromMillisecondsSinceEpoch(report.sentAtMs),
       ),
       line: TextSpan(text: report.reason.label(context)),
+      wholeLine: true,
       below: [
         Text(
           asks ? texts.reportsAsks : title,

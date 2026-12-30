@@ -134,26 +134,29 @@ class _CreateCommunityPageState extends State<CreateCommunityPage> {
         ),
       ],
       children: [
-        TextField(
-          key: const Key('create.name'),
-          controller: _name,
-          autofocus: true,
-          textInputAction: TextInputAction.next,
-          decoration: InputDecoration(
-            labelText: texts.communitiesName,
-            errorText: name,
+        LabeledField(
+          label: texts.communitiesName,
+          field: (label) => TextField(
+            key: const Key('create.name'),
+            controller: _name,
+            autofocus: true,
+            textInputAction: TextInputAction.next,
+            decoration: InputDecoration(label: label, errorText: name),
           ),
         ),
-        TextField(
-          key: const Key('create.description'),
-          controller: _description,
-          minLines: 3,
-          maxLines: 8,
-          textCapitalization: TextCapitalization.sentences,
-          decoration: InputDecoration(
-            labelText: texts.communitiesDescriptionField,
-            alignLabelWithHint: true,
-            errorText: description,
+        LabeledField(
+          label: texts.communitiesDescriptionField,
+          field: (label) => TextField(
+            key: const Key('create.description'),
+            controller: _description,
+            minLines: 3,
+            maxLines: 8,
+            textCapitalization: TextCapitalization.sentences,
+            decoration: InputDecoration(
+              label: label,
+              alignLabelWithHint: true,
+              errorText: description,
+            ),
           ),
         ),
       ],

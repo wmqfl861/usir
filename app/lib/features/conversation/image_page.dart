@@ -148,14 +148,15 @@ class _MessageImagePageState extends State<MessageImagePage> {
     _saving.run(() => addToPhotos(context, _conversation, _message)),
   );
 
+  DateTime get _sentAt =>
+      DateTime.fromMillisecondsSinceEpoch(_message.sentAtMs);
+
   @override
   Widget build(BuildContext context) => Theme(
     data: usirTheme(Brightness.dark),
     child: UsirPage.custom(
-      title: fullTime(
-        context,
-        DateTime.fromMillisecondsSinceEpoch(_message.sentAtMs),
-      ),
+      title: fullDate(context, _sentAt),
+      subtitle: Text(timeOfDay(context, _sentAt)),
       actions: [
         if (_message.content is MessageContent_Image && isKeptHere(_message))
           ListenableBuilder(

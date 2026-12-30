@@ -67,6 +67,49 @@ void main() {
     expect(await asked, isTrue);
   });
 
+  testWidgets('fits also while a keyboard comes and goes', (tester) async {
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearAllTestValues);
+    tester.view.devicePixelRatio = 1;
+    for (final (height, factor) in [
+      (320.0, 1.0),
+      (360.0, 1.0),
+      (360.0, 1.3),
+      (360.0, 2.0),
+      (412.0, 1.0),
+      (412.0, 2.0),
+      (412.0, 3.0),
+    ]) {
+      tester.view.physicalSize = Size(2 * height, height);
+      tester.platformDispatcher.textScaleFactorTestValue = factor;
+      await answer(
+        tester,
+        (context) => confirm(
+          context,
+          title: 'Send them a reminder?',
+          text: 'They see that you are waiting for them.',
+          confirmLabel: 'Send the reminder',
+        ),
+        () async {
+          final keyboard = [for (var h = 0.0; h <= 0.6 * height; h += 12) h];
+          for (final h in [...keyboard, ...keyboard.reversed]) {
+            tester.view.viewInsets = FakeViewPadding(bottom: h);
+            await tester.pump(const Duration(milliseconds: 16));
+            expect(
+              tester.takeException(),
+              isNull,
+              reason: '$height high, text $factor, keyboard $h',
+            );
+          }
+          // In the largest text the buttons are at the end of the text.
+          await tester.ensureVisible(find.text('取消'));
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('取消'));
+        },
+      );
+    }
+  });
+
   testWidgets('choose gives the choice, or null', (tester) async {
     Future<int?> ask(Future<void> Function() act) => answer(
       tester,
