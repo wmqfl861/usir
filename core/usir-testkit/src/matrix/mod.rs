@@ -143,6 +143,7 @@ pub use signals::{NUDGE_WINDOW, NUDGES};
 
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::mem;
 use std::ops::{Deref, DerefMut, Range};
 use std::pin::pin;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -159,8 +160,8 @@ use tokio::sync::Notify;
 use usir_types::canonical_json;
 use usir_types::crypto::{
     CrossSigningReset, KeyRotationChain, KeyRotationPrepared, MessageKey, OldKeyBackups, OwnCrossSigning,
-    PeerCrossSigning, PrivateKeys, ReauthCredential, RecoveryKey, RecoveryOutcome, RecoverySecret, RecoveryState,
-    RoomKeysImported,
+    PeerCrossSigning, PrivateKeys, ReauthCredential, RecoveryKey, RecoveryKeyCheck, RecoveryOutcome, RecoverySecret,
+    RecoveryState, RoomKeysImported,
 };
 use usir_types::error::codes;
 use usir_types::error_codes::USIR_AUTH_LOGIN_NOT_ALLOWED;
@@ -172,7 +173,7 @@ use usir_types::matrix::{
 };
 use usir_types::media::{MediaDownload, MediaStream, MediaUri};
 use usir_types::push::{PushRule, PushRuleKind, Pusher};
-use usir_types::room_creation::{PROVABLE_VERSION, created_room_id};
+use usir_types::room_creation::{PROVABLE_VERSION, created_room_id, creation_event};
 use usir_types::verification::{DeviceVerification, VerificationRequest};
 use usir_types::{
     Clock, CryptoGateway, DeviceId, DeviceKey, ErrorKind, EventId, MasterKey, MatrixGateway, MessageId, Pushers,
@@ -464,6 +465,17 @@ struct Device {
     /// store it does not go back when the device is opened again, unlike
     /// [`Stand::followed`].
     joined_rooms: BTreeSet<RoomId>,
+    /// The rooms that it created or joined itself and no sync has spoken of
+    /// yet.
+    entered: BTreeSet<RoomId>,
+    /// Those of `entered` that it had not heard of before: not even who
+    /// created them, which comes along with an invite or a knock.
+    unheard_of: BTreeSet<RoomId>,
+    /// The rooms that it has left itself since it came into them, of which it
+    /// says no more that they are gone ([`Server::gone_from`]): the real client
+    /// notes when the server has answered that. Here also one whose answer the
+    /// app did not get, as when it is closed by then.
+    left_here: BTreeSet<RoomId>,
     /// The rooms that its syncs showed its account out of, each with how much
     /// of the timeline the device has: up to the end of the membership. An
     /// invite or a knock takes the place of that. Also those that its server
@@ -570,6 +582,10 @@ struct StoredEvent {
     megolm: Option<Megolm>,
     /// The devices that deleted the message; what it said is gone then.
     deleted_by: BTreeSet<(UserId, DeviceId)>,
+    /// For an encrypted message that was deleted: what it said, and where its
+    /// room key comes from. A device that had got it before can open it all
+    /// the same.
+    was: Option<(Value, Megolm)>,
     /// For a message: the device that sent it, and under which ID.
     sent_as: Option<(DeviceId, MessageId)>,
 }
@@ -730,6 +746,31 @@ impl Room {
         before.find(|position| !self.is_hidden_from(user, *position))
     }
 
+    /// The state as it was when `user` left, who was in the room before: the
+    /// positions of its events. `None` for everybody else who is out of it.
+    fn state_when_left(&self, user: &UserId) -> Option<Vec<usize>> {
+        self.members.get(user).filter(|now| **now == Membership::Leave)?;
+        let is_own = |event: &StoredEvent| {
+            event.event_type == "m.room.member" && event.state_key.as_deref() == Some(user.as_str())
+        };
+        let mut was_in = false;
+        let mut end = None;
+        for (position, event) in self.timeline.iter().enumerate().filter(|(_, event)| is_own(event)) {
+            let is_in = event.content["membership"] == "join";
+            if was_in && !is_in {
+                end = Some(position);
+            }
+            was_in = is_in;
+        }
+        let mut state = BTreeMap::new();
+        for (position, event) in self.timeline[..=end?].iter().enumerate() {
+            let state_key = event.state_key.as_deref();
+            let state_key = state_key.filter(|_| !self.is_hidden_from(user, position));
+            state.extend(state_key.map(|state_key| ((event.event_type.as_str(), state_key), position)));
+        }
+        Some(state.into_values().collect())
+    }
+
     /// Whether `user` may see the event at `position`, as Synapse decides
     /// by the history visibility (`shared` without one): always for
     /// `world_readable`, when the user was in the room then, for `shared`
@@ -769,12 +810,28 @@ impl Room {
     /// the session from that index on.
     fn event_for(&self, room_id: &RoomId, position: usize, device: &(UserId, DeviceId)) -> RoomEvent {
         let stored = &self.timeline[position];
-        let (event_type, content, encryption) = match &stored.megolm {
-            None => (
-                stored.event_type.clone(),
-                stored.content.clone(),
-                EventEncryption::Plain,
-            ),
+        self.event_with(room_id, stored, (&stored.content, stored.megolm.as_ref()), device)
+    }
+
+    /// The event at `position` as `device` has it, which got it when it was not
+    /// deleted yet.
+    fn event_kept(&self, room_id: &RoomId, position: usize, device: &(UserId, DeviceId)) -> RoomEvent {
+        let stored = &self.timeline[position];
+        match &stored.was {
+            Some((said, megolm)) => self.event_with(room_id, stored, (said, Some(megolm)), device),
+            None => self.event_for(room_id, position, device),
+        }
+    }
+
+    fn event_with(
+        &self,
+        room_id: &RoomId,
+        stored: &StoredEvent,
+        (said, megolm): (&Value, Option<&Megolm>),
+        device: &(UserId, DeviceId),
+    ) -> RoomEvent {
+        let (event_type, content, encryption) = match megolm {
+            None => (stored.event_type.clone(), said.clone(), EventEncryption::Plain),
             Some(megolm) => {
                 let session = &self.sessions[megolm.session];
                 if session.holders.get(device).is_some_and(|first| *first <= megolm.index) {
@@ -785,7 +842,7 @@ impl Room {
                     let sender_master_key = session.sender_master_key.clone().filter(|_| from_sender);
                     (
                         stored.event_type.clone(),
-                        stored.content.clone(),
+                        said.clone(),
                         EventEncryption::Decrypted {
                             sender_device,
                             sender_master_key,
@@ -793,11 +850,12 @@ impl Room {
                         },
                     )
                 } else {
-                    (
-                        "m.room.encrypted".to_owned(),
-                        json!({ "algorithm": MEGOLM, "session_id": session.id() }),
-                        EventEncryption::UnableToDecrypt,
-                    )
+                    let mut content = json!({ "algorithm": MEGOLM, "session_id": session.id() });
+                    // Never encrypted, because the servers go by it.
+                    if let Some(relation) = said.get("m.relates_to") {
+                        content["m.relates_to"] = relation.clone();
+                    }
+                    ("m.room.encrypted".to_owned(), content, EventEncryption::UnableToDecrypt)
                 }
             }
         };
@@ -1545,8 +1603,13 @@ impl Server {
     ) -> Result<()> {
         let room = self.room_mut(room_id)?;
         let message = &mut room.timeline[room.positions[event]];
-        message.content = json!({});
-        message.megolm = None;
+        let said = mem::replace(&mut message.content, json!({}));
+        // Whoever deletes it again has nothing more to take.
+        message.was = message
+            .megolm
+            .take()
+            .map(|megolm| (said, megolm))
+            .or(message.was.take());
         let deletion = Outgoing {
             event_type: REDACTION,
             state_key: None,
@@ -1571,14 +1634,13 @@ impl Server {
     ) -> Result<EventId> {
         let has_room = |(user, _): &&(UserId, DeviceId)| self.not_lost(room_id, user).is_ok();
         let devices: Vec<&(UserId, DeviceId)> = devices.iter().filter(has_room).collect();
-        let event_id = EventId::new(format!("$fake{}", self.next()));
+        let made_up = EventId::new(format!("$fake{}", self.next()));
         let now = self.clock.now();
         let room = self.room_mut(room_id)?;
-        let origin_server_ts = if event.event_type == "m.room.create" {
-            room.created
-        } else {
-            now
-        };
+        let is_creation = event.event_type == "m.room.create";
+        let origin_server_ts = if is_creation { room.created } else { now };
+        let of_creation = creation_event(room_id).filter(|_| is_creation);
+        let event_id = of_creation.unwrap_or(made_up);
         let position = room.timeline.len();
         room.positions.insert(event_id.clone(), position);
         let replaces = event.state_key.and_then(|state_key| {
@@ -1595,6 +1657,7 @@ impl Server {
             replaces,
             megolm,
             deleted_by: BTreeSet::new(),
+            was: None,
             sent_as: event.sent_as,
         });
         if let Some(state_key) = event.state_key {
@@ -1651,6 +1714,11 @@ impl Server {
         let lost = self.lost_rooms.iter().filter(|(of, _)| of == user);
         let unmentioned = lost.map(|(_, room)| room).chain(self.deleted_rooms.keys());
         let unmentioned: BTreeSet<RoomId> = unmentioned.cloned().collect();
+        let is_out = |(_, room): &(&RoomId, &Room)| {
+            let own = room.members.get(user);
+            own.is_none_or(|own| matches!(own, Membership::Leave | Membership::Ban))
+        };
+        let out: BTreeSet<RoomId> = self.rooms.iter().filter(is_out).map(|(id, _)| id.clone()).collect();
         let Some(device) = self.device_mut(me) else {
             return (Vec::new(), Vec::new());
         };
@@ -1691,6 +1759,7 @@ impl Server {
             .extend(followed.intersection(&unmentioned).cloned());
         device.joined_rooms.retain(|room| unmentioned.contains(room));
         device.joined_rooms.extend(joined.iter().cloned());
+        device.left_here.retain(|room| !joined.contains(room));
 
         // The timeline events of each room by position. The rooms that are
         // new to the device: joined since the last sync, some left again, and
@@ -1806,6 +1875,12 @@ impl Server {
         items.extend(messages_again);
         items.append(&mut inbox);
         if let Some(device) = self.device_mut(me) {
+            // The first sync can leave out a room that the account left before
+            // it ([`Self::go_back`]), and no later one says a word of that.
+            let is_told = |room: &RoomId| left.iter().any(|(left, _)| left == room);
+            let is_silent = |room: &RoomId| unmentioned.contains(room) || out.contains(room) && !is_told(room);
+            device.entered.retain(is_silent);
+            device.unheard_of.retain(is_silent);
             device.left_rooms.extend(left);
             device.left_rooms.retain(|room, _| !joined.contains(room));
             for item in &items {
@@ -1950,12 +2025,17 @@ impl Server {
             || asks_for_rooms && self.gone_from(&me.0, device).next().is_some()
     }
 
-    /// The rooms that the server has deleted or lost and `device` of `user`
-    /// still has the account in, with those whose end is told once more
-    /// because nobody stored it.
+    /// The rooms that the server has deleted or lost, or does not speak of
+    /// any more, and `device` of `user` still has the account in, with those
+    /// whose end is told once more because nobody stored it.
     fn gone_from<'a>(&'a self, user: &'a UserId, device: &'a Device) -> impl Iterator<Item = &'a RoomId> {
-        let rooms = device.joined_rooms.union(&device.stand.followed);
-        rooms.filter(|room| self.deleted_rooms.contains_key(room) || self.not_lost(room, user).is_err())
+        let rooms = [&device.joined_rooms, &device.stand.followed, &device.entered];
+        let rooms: BTreeSet<&RoomId> = rooms.into_iter().flatten().collect();
+        rooms.into_iter().filter(|room| {
+            let is_out = || device.entered.contains(*room) && !self.has_membership(room, user, Membership::Join);
+            let is_gone = self.deleted_rooms.contains_key(*room) || self.not_lost(room, user).is_err() || is_out();
+            is_gone && !device.left_here.contains(*room)
+        })
     }
 
     /// Tells `me` of [these rooms](Self::gone_from). From now on it has them as
@@ -1976,6 +2056,7 @@ impl Server {
         if let Some(device) = self.device_mut(me) {
             device.stand.followed.remove(room);
             device.joined_rooms.remove(room);
+            device.entered.remove(room);
         }
     }
 
@@ -2114,11 +2195,27 @@ impl Server {
         })
     }
 
+    /// Whether no sync of `me` has spoken of `room`, which the device has come
+    /// into itself ([`Device::unheard_of`]).
+    fn is_unheard_of(&self, me: &(UserId, DeviceId), room: &RoomId) -> bool {
+        let device = self.accounts.get(&me.0).and_then(|account| account.devices.get(&me.1));
+        device.is_some_and(|device| device.unheard_of.contains(room))
+    }
+
     /// Whether `device` of `user` knows `room`; see [`Device::known_rooms`].
     fn knows_room(&self, room: &RoomId, user: &UserId, device: &DeviceId) -> bool {
         let devices = self.accounts.get(user).map(|account| &account.devices);
         let device = devices.and_then(|devices| devices.get(device));
         device.is_some_and(|device| device.known_rooms.contains(room))
+    }
+
+    /// Fails like the real client when `device` of `user` does not know
+    /// `room`.
+    fn require_known(&self, room: &RoomId, user: &UserId, device: &DeviceId) -> Result<()> {
+        match self.knows_room(room, user, device) {
+            true => Ok(()),
+            false => Err(not_found("the room is not known here")),
+        }
     }
 
     /// The own member event of `me`, who is not in `room` any more, once a
@@ -2236,6 +2333,18 @@ impl Server {
             .and_then(|a| a.devices.get_mut(&device.1))
         {
             device.known_rooms.insert(room.clone());
+        }
+    }
+
+    /// The account came into `room` on `device`, which has it as joined from
+    /// now on, as the real client does.
+    fn enter_room(&mut self, room: &RoomId, device: &(UserId, DeviceId)) {
+        let is_new = !self.knows_room(room, &device.0, &device.1) || self.is_waiting(device, room);
+        self.know_room(room, device);
+        if let Some(device) = self.device_mut(device) {
+            device.entered.insert(room.clone());
+            device.unheard_of.extend(is_new.then(|| room.clone()));
+            device.left_here.remove(room);
         }
     }
 
@@ -3555,7 +3664,7 @@ impl MatrixGateway for FakeMatrixClient {
         let mut server = self.server.lock();
         let (user, device) = self.in_good_standing(&server)?;
         let room_id = server.create_room(&user, Some(&device), request)?;
-        server.know_room(&room_id, &(user, device));
+        server.enter_room(&room_id, &(user, device));
         Ok(room_id)
     }
 
@@ -3626,7 +3735,7 @@ impl MatrixGateway for FakeMatrixClient {
                 server.take_key_bundle(room, &joiner)?;
                 server.set_membership(room, &me, &me, Membership::Join)?;
                 server.reload_members(room, &joiner);
-                server.know_room(room, &joiner);
+                server.enter_room(room, &joiner);
                 Ok(())
             }
             _ => Err(forbidden(format!("{me} is not invited to {room}"))),
@@ -3642,10 +3751,14 @@ impl MatrixGateway for FakeMatrixClient {
             server.have_as_left(room, &holder);
             return Ok(());
         }
-        let (me, _) = holder;
-        match server.membership(room, &me)? {
+        let me = &holder.0;
+        match server.membership(room, me)? {
             Some(Membership::Join | Membership::Invite | Membership::Knock) => {
-                server.set_membership(room, &me, &me, Membership::Leave)
+                server.set_membership(room, me, me, Membership::Leave)?;
+                if let Some(device) = server.device_mut(&holder) {
+                    device.left_here.insert(room.clone());
+                }
+                Ok(())
             }
             _ => Err(forbidden(format!("{me} is not in {room}"))),
         }
@@ -3680,7 +3793,7 @@ impl MatrixGateway for FakeMatrixClient {
         }
         server.set_membership(room, &me, &me, Membership::Join)?;
         server.reload_members(room, &joiner);
-        server.know_room(room, &joiner);
+        server.enter_room(room, &joiner);
         Ok(())
     }
 
@@ -3735,6 +3848,7 @@ impl MatrixGateway for FakeMatrixClient {
         let rule = self.lock().key_rules.get(room).cloned();
         let mut server = self.server.lock();
         let (me, device) = self.me(&server)?;
+        server.require_known(room, &me, &device)?;
         let position = server.visible_event(room, &me, event)?;
         if server.room(room)?.is_deleted(position) {
             return Err(UsirError::new(
@@ -3761,17 +3875,13 @@ impl MatrixGateway for FakeMatrixClient {
     async fn look_again(&self, event: &RoomEvent) -> Result<RoomEvent> {
         let mut server = self.server.lock();
         let me = self.me(&server)?;
-        if !server.knows_room(&event.room_id, &me.0, &me.1) {
-            return Err(not_found("the room is not known here"));
-        }
+        server.require_known(&event.room_id, &me.0, &me.1)?;
         let room = server.room(&event.room_id)?;
         let position = room.positions.get(&event.event_id).copied();
-        // Of a deleted message the fake has nothing left to open.
-        let position = position.filter(|&position| !room.is_deleted(position));
         let Some(position) = position.filter(|_| event.encryption != EventEncryption::Plain) else {
             return Ok(event.clone());
         };
-        let mut now = room.event_for(&event.room_id, position, &me);
+        let mut now = room.event_kept(&event.room_id, position, &me);
         server.name_sender(&me, &mut now);
         let EventEncryption::Decrypted { sender_master_key, .. } = &now.encryption else {
             return Ok(event.clone());
@@ -3874,10 +3984,16 @@ impl MatrixGateway for FakeMatrixClient {
     async fn room_state(&self, room: &RoomId) -> Result<Vec<RoomEvent>> {
         let server = self.server.lock();
         let me = self.me(&server)?;
-        server.require_joined(room, &me.0)?;
+        server.not_lost(room, &me.0)?;
         let known = server.room(room)?;
-        let positions = known.state.values().filter_map(|entry| known.shown_to(&me.0, entry));
-        let events = positions.map(|position| {
+        let is_in = server.has_membership(room, &me.0, Membership::Join);
+        let shown = |entry| known.shown_to(&me.0, entry);
+        let positions = match is_in {
+            true => Some(known.state.values().filter_map(shown).collect()),
+            false => known.state_when_left(&me.0),
+        };
+        let positions = positions.ok_or_else(|| forbidden(format!("{} is not in {room}", me.0)))?;
+        let events = positions.into_iter().map(|position| {
             let mut event = known.event_for(room, position, &me);
             only_id(&mut event.replaces);
             event
@@ -3923,9 +4039,7 @@ impl MatrixGateway for FakeMatrixClient {
         );
         let is_lost = server.not_lost(room, &me.0).is_err();
         if is_out && !is_lost {
-            if !server.knows_room(room, &me.0, &me.1) {
-                return Err(not_found("the room is not known here"));
-            }
+            server.require_known(room, &me.0, &me.1)?;
             // The real client goes on as if the account were there until a
             // sync says that it is not. No test may count on that.
             let Some(own) = server.heard_of_leaving(&me, room) else {
@@ -3988,7 +4102,8 @@ impl MatrixGateway for FakeMatrixClient {
         }
         // As the servers told it with an invite or a knock.
         let (user, device) = &me;
-        if !server.knows_room(room, user, device) || server.is_waiting(&me, room) {
+        let has_told = !server.is_waiting(&me, room) && !server.is_unheard_of(&me, room);
+        if !server.knows_room(room, user, device) || !has_told {
             return Ok(None);
         }
         // It keeps what it knew when the server deletes the room.
@@ -4117,37 +4232,7 @@ impl MatrixGateway for FakeMatrixClient {
     }
 
     async fn redact(&self, room: &RoomId, event: &EventId) -> Result<()> {
-        let mut server = self.server.lock();
-        let me = self.me(&server)?;
-        server.takes_messages()?;
-        server.require_joined(room, &me.0)?;
-        let standing = server.require_good_standing(&me.0);
-        let may_any = server.power_level(room, &me.0) >= server.required_level(room, "redact");
-        let message = match server.room(room)?.positions.get(event) {
-            Some(&position) => &mut server.room_mut(room)?.timeline[position],
-            // Like Synapse, which does not look it up then.
-            None if may_any => return server.answers_message(),
-            None => return Err(not_found("event not found")),
-        };
-        if message.state_key.is_some() {
-            return Err(UsirError::invalid_input("only messages can be deleted"));
-        }
-        if message.sender != me.0 {
-            standing?;
-            if !may_any {
-                return Err(forbidden(format!(
-                    "{} may not delete a message of {}",
-                    me.0, message.sender
-                )));
-            }
-        }
-        if !message.deleted_by.insert(me.clone()) {
-            // The server knows the repetition.
-            return server.answers_message();
-        }
-        let sent_as = (me.1.clone(), MessageId::new(format!("redact-{event}")));
-        server.take_down(room, event, &me.0, Some(sent_as))?;
-        server.answers_message()
+        self.delete(room, event).await
     }
 
     async fn nudge(&self, room: &RoomId) -> Result<()> {
@@ -4490,10 +4575,10 @@ impl CryptoGateway for FakeMatrixClient {
         Ok(server.recovery_state(&me, &device))
     }
 
-    async fn recovery_takes_passphrase(&self) -> Result<bool> {
+    async fn default_recovery_key(&self) -> Result<Option<RecoveryKeyCheck>> {
         let server = self.server.lock();
         let (me, _) = self.me(&server)?;
-        Ok(server.recovery_takes_passphrase(&me))
+        Ok(server.default_recovery_key(&me))
     }
 
     async fn default_recovery_key_id(&self) -> Result<Option<String>> {
@@ -4506,6 +4591,14 @@ impl CryptoGateway for FakeMatrixClient {
         let server = self.server.lock();
         let (me, _) = self.me(&server)?;
         server.opens_recovery_key(&me, secret)
+    }
+
+    async fn opens(&self, secret: &RecoverySecret, check: &RecoveryKeyCheck) -> Result<bool> {
+        self.server.lock().opens(secret, check)
+    }
+
+    async fn recovery_key_check(&self, secret: &RecoverySecret) -> Result<RecoveryKeyCheck> {
+        self.server.lock().check_for(secret)
     }
 
     async fn enable_recovery(&self, secret: &RecoverySecret) -> Result<RecoveryKey> {

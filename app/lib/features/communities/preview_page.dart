@@ -155,6 +155,7 @@ class _CommunityPreviewPageState extends State<CommunityPreviewPage> {
                 communityId: widget.communityId,
                 serverName: widget.serverName,
                 card: widget.card,
+                community: community,
                 readOnly: readOnly,
                 builder: (context, preview) =>
                     _wayIn(context, community, preview, readOnly: readOnly),
@@ -186,10 +187,10 @@ class _CommunityPreviewPageState extends State<CommunityPreviewPage> {
         texts.communitiesIsApplied,
         texts.communitiesOpenApplication,
       ),
-      CommunityState_Banned() => (texts.communitiesIsBanned, null),
       CommunityState_Dissolved() => (texts.communitiesErrorDissolved, null),
       CommunityState_Left() ||
       CommunityState_Removed() ||
+      CommunityState_Banned() ||
       CommunityState_Blocked() ||
       CommunityState_Rejected() ||
       CommunityState_JoinUndone() => (null, null),
@@ -279,6 +280,11 @@ class _CommunityPreviewPageState extends State<CommunityPreviewPage> {
           key: const Key('preview.blocked'),
           text: texts.communitiesBlockedBefore(preview.serverName),
         ),
+      if (community?.state is CommunityState_Banned)
+        NoticeCard(
+          key: const Key('preview.banned'),
+          text: texts.communitiesBannedBefore,
+        ),
       if (full && preview.joinMode != JoinMode.invite)
         NoticeCard(
           key: const Key('preview.full'),
@@ -309,7 +315,14 @@ class _CommunityPreviewPageState extends State<CommunityPreviewPage> {
         spacing: Gaps.m,
         children: [
           if (_enter.error case final error?)
-            ErrorNotice(error: error, text: communityErrorText(context, error)),
+            ErrorNotice(
+              error: error,
+              text: switch (community?.state) {
+                CommunityState_Banned() when error.code == 'M_FORBIDDEN' =>
+                  texts.communitiesErrorStillBanned,
+                _ => communityErrorText(context, error),
+              },
+            ),
           if (preview.joinMode == JoinMode.invite)
             NoticeCard(
               key: const Key('preview.inviteOnly'),
@@ -354,6 +367,7 @@ class _Preview extends StatefulWidget {
     required this.communityId,
     required this.serverName,
     required this.card,
+    required this.community,
     required this.readOnly,
     required this.builder,
   });
@@ -361,6 +375,9 @@ class _Preview extends StatefulWidget {
   final String communityId;
   final String serverName;
   final DirectoryCard? card;
+
+  /// What this phone knows of it from before.
+  final CommunityView? community;
   final bool readOnly;
   final List<Widget> Function(BuildContext context, CommunityPreview preview)
   builder;
@@ -405,7 +422,7 @@ class _PreviewState extends State<_Preview> {
     builder: (context, _) {
       final texts = CommunitiesLocalizations.of(context);
       final preview = _preview;
-      final card = widget.card;
+      final _Preview(:card, :community) = widget;
       final name = preview?.name ?? card?.name;
       final description = card?.description?.trim() ?? '';
       return Column(
@@ -460,12 +477,14 @@ class _PreviewState extends State<_Preview> {
             )
           else
             const SizedBox(height: 120, child: PageLoading()),
-          if (name != null)
+          if (community != null || name != null)
             ReportCommunityButton(
-              subject: ReportedCommunity(
-                communityId: widget.communityId,
-                name: name,
-              ),
+              subject: community != null
+                  ? ReportedCommunity.of(community)
+                  : ReportedCommunity(
+                      communityId: widget.communityId,
+                      name: name,
+                    ),
               readOnly: widget.readOnly,
             ),
         ],

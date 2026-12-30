@@ -42,14 +42,45 @@ class MessageImage extends StatefulWidget {
 }
 
 class _MessageImageState extends State<MessageImage> {
-  /// Counts the times that the user tried.
+  /// Counts the times that it was asked for.
   int _attempt = 0;
 
-  Thumbnail get _thumbnail => Thumbnail(
+  /// Whether it is gone.
+  bool _gone = false;
+
+  /// Whether all of it is here, and not only the small version.
+  bool _here = false;
+
+  Thumbnail get _thumbnail => Thumbnail.of(
+    widget.message,
     conversation: widget.host.conversation,
     conversationId: widget.host.conversationId,
-    messageId: widget.message.messageId,
   );
+
+  void _look() {
+    final file = widget.content.file;
+    final state = stateHere(widget.message, file, widget.host.source);
+    _gone = state is AttachmentState_Gone;
+    _here = state is AttachmentState_Local;
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _look();
+  }
+
+  @override
+  void didUpdateWidget(MessageImage old) {
+    super.didUpdateWidget(old);
+    final (wasGone, wasHere) = (_gone, _here);
+    _look();
+    // The same message can come again, with an image that is still there, and
+    // the user can log in again. One that was sent without a small version has
+    // one as soon as it is here.
+    final another = isVouchedFor(old.message) != isVouchedFor(widget.message);
+    if (wasGone && !_gone || _here && !wasHere || another) _attempt++;
+  }
 
   @override
   void dispose() {
@@ -80,7 +111,12 @@ class _MessageImageState extends State<MessageImage> {
     final host = widget.host;
     final colors = UsirColors.of(context);
     final texts = ConversationLocalizations.of(context);
-    final gone = file.state is AttachmentState_Gone;
+    final isComing = file.state is AttachmentState_Transferring;
+    Widget opens(Widget child) => _Tappable(
+      label: texts.conversationImageLabel,
+      onTap: () => host.openImage(widget.message),
+      child: child,
+    );
     return ConstrainedBox(
       constraints: BoxConstraints.loose(_place(width, height)),
       child: AspectRatio(
@@ -98,21 +134,21 @@ class _MessageImageState extends State<MessageImage> {
                   fit: BoxFit.cover,
                   excludeFromSemantics: true,
                   gaplessPlayback: true,
-                  frameBuilder: (context, child, frame, atOnce) => frame == null
-                      ? Icon(Icons.image_outlined, color: colors.outline)
-                      : _Tappable(
-                          label: texts.conversationImageLabel,
-                          onTap: () => host.openImage(widget.message),
-                          child: child,
+                  frameBuilder: (context, child, frame, atOnce) =>
+                      switch (frame) {
+                        _? => opens(child),
+                        // The wheel stands there.
+                        null when isComing => opens(const SizedBox.shrink()),
+                        null => Icon(
+                          Icons.image_outlined,
+                          color: colors.outline,
                         ),
+                      },
                   errorBuilder: (context, error, stack) => switch (error) {
-                    _ when gone => _NoImage(
-                      goneText(
-                        context,
-                        widget.content,
-                        inArchive: host.inArchive,
-                      ),
+                    _ when _gone => _NoImage(
+                      goneText(context, widget.content, host.source),
                     ),
+                    _ when isComing => opens(const SizedBox.shrink()),
                     _ when hasNoPreview(error) => _NoImage(
                       texts.conversationImageNoPreview,
                       key: const Key('message.imageOpen'),
@@ -125,7 +161,7 @@ class _MessageImageState extends State<MessageImage> {
                     ),
                   },
                 ),
-                if (file.state is AttachmentState_Transferring)
+                if (isComing)
                   IgnorePointer(
                     child: Center(
                       child: TransferValue(
@@ -282,7 +318,7 @@ class MessageVoice extends StatelessWidget {
     final texts = ConversationLocalizations.of(context);
     final colors = UsirColors.of(context);
     final theme = Theme.of(context).textTheme;
-    final state = stateHere(message, content.file);
+    final state = stateHere(message, content.file, host.source);
     final gone = state is AttachmentState_Gone;
     final comes =
         state is AttachmentState_Transferring ||
@@ -297,7 +333,7 @@ class MessageVoice extends StatelessWidget {
         true,
       ),
       AttachmentState_Gone() => (
-        goneText(context, content, inArchive: host.inArchive),
+        goneText(context, content, host.source),
         false,
       ),
       AttachmentState_Paused() => (texts.conversationPaused, false),
@@ -452,7 +488,8 @@ class MessageFile extends StatelessWidget {
     // The user stops one that leaves by recalling it, and the message says
     // why it did not go.
     final leaving = isLeaving(message);
-    final (Widget below, Widget? button) = switch (file.state) {
+    final state = stateOf(message, file, host.source);
+    final (Widget below, Widget? button) = switch (state) {
       AttachmentState_Remote() => (sizeText, _download(texts)),
       AttachmentState_Transferring() => (
         TransferValue(
@@ -477,17 +514,14 @@ class MessageFile extends StatelessWidget {
         _download(texts),
       ),
       AttachmentState_Gone() => (
-        Text(
-          goneText(context, message.content, inArchive: host.inArchive),
-          style: small,
-        ),
+        Text(goneText(context, message.content, host.source), style: small),
         null,
       ),
     };
     final (
       String? hint,
       void Function(MessageView message)? next,
-    ) = switch (file.state) {
+    ) = switch (state) {
       AttachmentState_Local() => (
         mayOpen(message) ? texts.conversationOpen : texts.conversationSave,
         host.openFile,

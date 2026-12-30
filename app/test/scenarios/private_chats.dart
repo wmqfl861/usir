@@ -109,6 +109,8 @@ Future<void> acceptRequest(
 Future<void> enterChat(WidgetTester tester) async {
   await _openChat(tester);
   await pumpUntilFound(tester, find.byType(TextField));
+  // Until the page has slid in, its messages do not take a long press.
+  await tester.pumpAndSettle();
 }
 
 /// Hides the address of this phone from the peer of the chat that is open, so

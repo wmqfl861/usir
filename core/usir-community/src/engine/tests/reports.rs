@@ -465,6 +465,78 @@ async fn nothing_goes_out_that_the_archive_does_not_have() {
     assert!(w.confirmed(&w.bob).await);
 }
 
+/// What the archive did not take gets there with the next call that gives
+/// updates: that the owner has the report, and that they have dealt with it.
+#[tokio::test]
+async fn what_the_archive_did_not_take_is_written_later() {
+    let w = World::new("open").await;
+    w.report().await;
+    w.opens(&w.owner).await;
+    let items = w.bob.client.sync_once(Duration::ZERO).await.unwrap();
+    let is_ack = |item: &&SyncItem| matches!(item, SyncItem::ToDevice(e) if e.event_type == REPORT_ACK);
+    let ack = items.iter().find(is_ack).unwrap();
+    w.bob.archive.fail_next_commit();
+    w.bob.engine.handle(ack).await.unwrap_err();
+    // The app does so with everything that could not be stored.
+    assert_eq!(new_reports(&w.bob.engine.handle(ack).await.unwrap()), 1);
+    let bob = w.bob.restart(&w.c).await;
+    bob.engine.begin().await.unwrap();
+    let sent = bob.engine.sent_reports(&w.c.space);
+    assert_eq!(sent[0].state, SentReportState::Arrived);
+
+    let id = w.inbox(&w.owner)[0].id.clone();
+    w.owner.archive.fail_next_commit();
+    let done = w.owner.engine.set_report_done(&w.c.space, &id, true);
+    done.await.unwrap_err();
+    assert_eq!(w.owner.engine.next_deadline(), Some(w.c.clock.now()));
+    assert_eq!(new_reports(&w.owner.engine.tick().await.unwrap()), 1);
+    let owner = w.owner.restart(&w.c).await;
+    owner.engine.begin().await.unwrap();
+    assert!(w.inbox(&owner)[0].done);
+
+    // Nothing is left to write about a community that the user deletes.
+    bob.engine.leave(&w.c.space).await.unwrap();
+    bob.archive.fail_next_commit();
+    let dismissed = bob.engine.dismiss_report(&w.c.space, &sent[0].report.report_id);
+    dismissed.await.unwrap_err();
+    assert_eq!(bob.engine.next_deadline(), Some(w.c.clock.now()));
+    let goes = bob.engine.forget_community(&w.c.space).await.unwrap();
+    goes.with(Vec::new()).await.unwrap();
+    assert_eq!(bob.engine.next_deadline(), None);
+}
+
+/// When the archive does not take what became of one report, the page still
+/// hears of the others: here one in another community goes out at last as
+/// the week of the first ends.
+#[tokio::test]
+async fn a_full_archive_hides_nothing_of_the_other_reports() {
+    let w = World::new("open").await;
+    let other = Community::on(w.c.server.clone(), w.c.clock.clone(), "open").await;
+    for member in [&w.eve, &w.bob] {
+        member.engine.join(other.here()).await.unwrap();
+        other.reconcile_join(&member.id);
+    }
+    w.settle().await;
+    let (engine, eve) = (&w.bob.engine, ReportTarget::Member(w.eve.id.clone()));
+    w.report().await;
+    w.c.clock.advance(DAY);
+    w.offline();
+    let second = engine.report(&other.space, &eve, ReportReason::Spam, None);
+    assert_eq!(
+        deliveries(&second.await.unwrap()),
+        [("owner", &ReportDelivery::Waiting)]
+    );
+    w.online();
+    w.c.clock.advance(DAY * 6);
+    w.bob.archive.fail_next_commit();
+    assert_eq!(engine.tick().await.unwrap_err().kind, ErrorKind::Internal);
+    assert_eq!(w.sent().state, SentReportState::Unanswered);
+    let news = engine.tick().await.unwrap();
+    for space in [&w.c.space, &other.space] {
+        assert!(news.contains(&Update::Reports(space.clone())), "{news:?}");
+    }
+}
+
 // -- again and again ----------------------------------------------------------
 
 /// While nobody confirms it, all of them get the report after an hour, after
@@ -1596,6 +1668,9 @@ async fn a_report_right_after_the_start_goes_to_the_admins_of_today() {
         [("owner", delivered), ("carl", delivered)]
     );
     assert_eq!(w.knobs.states_read(), asked);
+    // The page has not heard of that yet, nor the archive.
+    let news = bob.engine.tick().await.unwrap();
+    assert_eq!(news, [Update::Changed(w.c.space.clone())]);
     let sent = bob.engine.report(&w.c.space, &spam, ReportReason::Scam, None);
     sent.await.unwrap();
     assert_eq!(w.knobs.states_read(), [], "it knows by now");
@@ -1620,6 +1695,55 @@ async fn a_report_right_after_the_start_goes_to_the_admins_of_today() {
     bob.engine.tick().await.unwrap();
     // The other two are not due again.
     assert_eq!(w.went_to(), [user("carl"), user("owner")]);
+}
+
+/// A server that takes too long to say who runs the community is asked once
+/// more in a minute.
+#[tokio::test]
+async fn a_report_goes_out_when_a_slow_server_has_answered() {
+    let w = World::new("open").await;
+    let bob = w.bob.restart_flaky(&w.c, &w.knobs).await;
+    bob.engine.begin().await.unwrap();
+    assert_eq!(bob.engine.next_deadline(), None);
+    unanswered(&w.knobs, true);
+    let spam = w.spam();
+    let sent = bob.engine.report(&w.c.space, &spam, ReportReason::Scam, None);
+    let sent = with_time(&w.c.clock, sent).await.unwrap();
+    let waits = &ReportDelivery::Waiting;
+    assert_eq!(deliveries(&sent), [("owner", waits), ("ann", waits)]);
+    unanswered(&w.knobs, false);
+    let again = w.c.clock.now() + RETRY_AFTER;
+    assert_eq!(bob.engine.next_deadline(), Some(again));
+    w.c.clock.set(again);
+    assert_eq!(w.went_to(), []);
+    bob.engine.tick().await.unwrap();
+    assert_eq!(w.went_to(), [user("ann"), user("owner")]);
+}
+
+/// Bob, whose report is still to reach somebody, leaves and comes back, and
+/// a sync says so before the server gives the whole community: his phone
+/// asks once more who runs it by now.
+#[tokio::test]
+async fn a_report_goes_on_after_its_reporter_came_back() {
+    let w = World::new("open").await;
+    w.offline();
+    w.report().await;
+    w.bob.engine.leave(&w.c.space).await.unwrap();
+    w.bob.settle().await;
+    w.online();
+    unanswered(&w.knobs, true);
+    let joins = async { w.bob.engine.join(w.c.here()).await.unwrap() };
+    let syncs = async { w.bob.client.sync_once(Duration::ZERO).await.unwrap() };
+    let (_, items) = with_time(&w.c.clock, async { futures::join!(joins, syncs) }).await;
+    unanswered(&w.knobs, false);
+    for item in &items {
+        w.bob.engine.handle(item).await.unwrap();
+    }
+    let due = w.bob.engine.next_deadline().unwrap();
+    assert!(due <= w.c.clock.now() + RETRY_AFTER, "{due:?}");
+    w.c.clock.set(due);
+    w.bob.engine.tick().await.unwrap();
+    assert_eq!(w.went_to(), [user("ann"), user("owner")]);
 }
 
 /// The same when a sync has brought the community before the server said what
@@ -1678,6 +1802,25 @@ async fn a_report_from_a_community_that_is_gone_ends_after_a_week() {
     let sent = bob.engine.sent_reports(&w.c.space);
     assert_eq!(sent[0].state, SentReportState::Unanswered);
     assert_eq!(w.went_to(), []);
+}
+
+/// Nobody runs a community that is over: a report that nobody has confirmed
+/// by then goes out no more, and ends like any other.
+#[tokio::test]
+async fn a_report_goes_nowhere_once_the_community_is_dissolved() {
+    let w = World::new("open").await;
+    let ends = w.report().await.report.sent + 7 * DAY;
+    assert_eq!(w.went_to(), [user("ann"), user("owner")]);
+    let dissolved = json!({ "v": 1, "dissolved_ts": w.c.clock.now() });
+    let dissolved = StateEvent::new(events::DISSOLVED, dissolved);
+    w.c.service.send_state(&w.c.space, dissolved).await.unwrap();
+    while w.c.clock.now() < ends {
+        w.opens(&w.bob).await;
+        w.c.clock.advance(HOUR * 6);
+    }
+    w.opens(&w.bob).await;
+    assert_eq!(w.went_to(), []);
+    assert_eq!(w.sent().state, SentReportState::Unanswered);
 }
 
 /// A phone that starts without a network, and whose own store has failed too,

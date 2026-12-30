@@ -249,6 +249,9 @@ class CommunitiesLocalizationsZh extends CommunitiesLocalizations {
   }
 
   @override
+  String get communitiesBannedBefore => '你被这个社群拉黑过。现在有没有解除，要加入时才知道。';
+
+  @override
   String get communitiesKept => '以前收到的内容还在这台手机上。';
 
   @override
@@ -340,9 +343,6 @@ class CommunitiesLocalizationsZh extends CommunitiesLocalizations {
   String get communitiesIsApplied => '你已经申请了，正在等审核。';
 
   @override
-  String get communitiesIsBanned => '你被这个社群拉黑了，现在不能加入。';
-
-  @override
   String get communitiesOpen => '打开社群';
 
   @override
@@ -426,7 +426,7 @@ class CommunitiesLocalizationsZh extends CommunitiesLocalizations {
   String get communitiesUndoneUnknown => '服务器没有说明原因，过一会儿可以再试。';
 
   @override
-  String get communitiesBannedText => '解除拉黑以后才能再加入。';
+  String get communitiesBannedText => '解除拉黑以后才能再加入。现在有没有解除，要试一次才知道。';
 
   @override
   String get communitiesProfile => '社群资料';
@@ -704,6 +704,12 @@ class CommunitiesLocalizationsZh extends CommunitiesLocalizations {
   String get communitiesFilesOlderFailed => '没有取到更早的文件，点这里再试';
 
   @override
+  String get communitiesPhoneNoFiles => '这台手机上没有群文件';
+
+  @override
+  String get communitiesPhoneOlderFiles => '更早的文件不在这台手机上';
+
+  @override
   String get communitiesFilesHandedOver => '下面的文件在这台手机来到这里之前就有了，App 核实不了是谁上传的。';
 
   @override
@@ -771,6 +777,17 @@ class CommunitiesLocalizationsZh extends CommunitiesLocalizations {
 
   @override
   String get communitiesFilesDeleted => '已经删除';
+
+  @override
+  String communitiesFilesNotDeleted(String reason) {
+    return '没有删掉，大家还看得到。$reason';
+  }
+
+  @override
+  String get communitiesFilesDeleteAgain => '再删除一次';
+
+  @override
+  String get communitiesFilesGoneMeanwhile => '这个文件已经被删除了';
 
   @override
   String communitiesFilesSpace(String used, String limit) {
@@ -993,6 +1010,9 @@ class CommunitiesLocalizationsZh extends CommunitiesLocalizations {
 
   @override
   String get communitiesErrorForbidden => '现在不能这样做。社群的加入方式可能改了，也可能你被拉黑了。';
+
+  @override
+  String get communitiesErrorStillBanned => '还是不能加入。多半还没有解除拉黑，也可能社群的加入方式改了。';
 
   @override
   String get communitiesErrorNotAllowed => '现在不能这样做。你可能已经不在这个社群里，也可能权限变了。';

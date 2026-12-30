@@ -23,6 +23,7 @@ use usir_p2p::MatrixSignaling;
 use usir_p2p::webrtc::{OwnRelay, WebRtcConnector};
 use usir_security::provider::{DeviceIdentity, SetUp};
 use usir_store::SqlArchive;
+use usir_types::archive::Mutation;
 use usir_types::clock::timeout;
 use usir_types::matrix::{DeviceTarget, SyncItem};
 use usir_types::server_api::ServerInfo;
@@ -134,14 +135,19 @@ impl Modules {
     }
 
     /// Deletes a community that the account is out of from this phone, with
-    /// the messages of its channels: all of it at once or, when that fails,
-    /// nothing. It fails as
+    /// the messages of its channels and the pictures that the phone has got
+    /// there: all of it at once or, when that fails, nothing. It fails as
     /// [`Engine::forget_community`](usir_community::Engine::forget_community)
     /// does.
     pub async fn forget_community(&self, space: &RoomId) -> Result<()> {
         let engine = self.communities.engine().await;
         let community = engine.forget_community(space).await?;
-        let forget = |changes| community.with(changes);
+        let forget = |mut changes: Vec<Mutation>| {
+            // Nobody can tell which of the copies are of pictures from there.
+            // The others come again when they are shown.
+            changes.push(Mutation::TrimCopies { bytes: 0 });
+            community.with(changes)
+        };
         let updates = self.channels.forget(space, forget).await?;
         self.communities.show(updates).await;
         Ok(())
@@ -221,20 +227,36 @@ impl AtWork {
         let delivery = delivery(server_info.borrow().as_ref());
         let info = server_info.clone();
         let relay_file_limit = move || relay_file_limit(info.borrow().as_ref());
+        let info = server_info.clone();
+        let server_file_limit = move || info.borrow().as_ref()?.limits.file_bytes;
         let (account, device) = (work.account.clone(), login.device_id.clone());
         let on_suspended = move || account.is_in_doubt(&device);
+
+        let parts = usir_media::Parts {
+            matrix: matrix.clone(),
+            server: login.server.clone(),
+            archive: archive.clone(),
+            clock: clock.clone(),
+            rng: rng.clone(),
+            connectivity: host.clone(),
+        };
+        let media = Media::new(parts, course.expected.clone());
+
         let (chats, runner) = Engine::new(Deps {
             matrix: matrix.clone(),
             push_rules: login.device.push_rules.clone(),
             identity: identity.clone(),
             archive: archive.clone(),
+            uploads: Arc::new(media.clone()),
+            downloads: Arc::new(media.clone()),
             clock: clock.clone(),
             rng: rng.clone(),
             connectivity: host.clone(),
-            lifecycle: host.clone(),
+            lifecycle: host,
             signaling: signaling.clone(),
             connector: connector.clone(),
             relay_file_limit: Arc::new(relay_file_limit),
+            server_file_limit: Arc::new(server_file_limit),
             delivery,
             link: LinkConfig::default(),
             suspended,
@@ -255,16 +277,6 @@ impl AtWork {
         };
         let engine = usir_community::Engine::new(parts, user_id.clone());
         let communities = Communities::new(engine, work.host.clone(), clock.clone());
-
-        let parts = usir_media::Parts {
-            matrix: matrix.clone(),
-            server: login.server.clone(),
-            archive: archive.clone(),
-            clock: clock.clone(),
-            rng: rng.clone(),
-            connectivity: host,
-        };
-        let media = Media::new(parts, course.expected.clone());
 
         let channels = Parts {
             matrix,

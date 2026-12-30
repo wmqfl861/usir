@@ -228,10 +228,10 @@ abstract class BackupLocalizations {
   /// **'这个文件读不出来。它要是在网盘里，先下载到手机上再选。'**
   String get backupErrorUnreadable;
 
-  /// The new recovery password is the one that the account has now
+  /// The account has or had the new recovery password already, or the user has typed it on this phone to get the account back
   ///
   /// In zh, this message translates to:
-  /// **'这是现在用着的恢复密码，要换一个新的。'**
+  /// **'这个密码以前用过，或者恢复时试过，不能再用。换一个新的。'**
   String get backupErrorSecretReused;
 
   /// Title of the page with backup files and the ways to a new phone, and the row that opens it. There is a page “Account and backup” beside it, which is about the keys

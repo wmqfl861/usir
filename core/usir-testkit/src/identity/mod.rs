@@ -549,6 +549,10 @@ struct Device {
     /// Per root ID of an unbound key identity verified in person, the
     /// current key scanned, until a declaration is seen.
     scanned: HashMap<String, Scan>,
+    /// What the user scanned last of an account in person and did not fit,
+    /// until a scan fits, the user confirms what the account shows, or it
+    /// shows this.
+    mismatches: HashMap<UserId, ScannedIdentity>,
     /// Whether this device's seed opens the account's current secret
     /// storage.
     storage_opens: bool,
@@ -965,6 +969,17 @@ struct Checked {
     check: IdentityCheck,
 }
 
+/// The chain and the `ts` of a valid declaration.
+type Declared = (Vec<IdentityPublicKey>, i64);
+
+/// The declaration of `fetched`, when `check` says that it is valid.
+fn declared(check: &IdentityCheck, fetched: &Fetched) -> Option<Declared> {
+    match &fetched.declaration {
+        Some(FakeDeclaration::Signed { chain, ts, .. }) if valid_status(check) => Some((chain.clone(), *ts)),
+        _ => None,
+    }
+}
+
 impl Device {
     /// The declaration of `fetched` for `user`, against what is remembered
     /// now, and what seeing it changes.
@@ -1056,6 +1071,7 @@ impl Device {
     /// remembered now.
     fn finish(&self, user: &UserId, fetched: &Fetched, declaration: Option<DeclarationStatus>) -> IdentityCheck {
         let kind = account_kind(user);
+        let not_as_scanned = self.fits_scan(user, fetched, declaration.as_ref()) == Some(false);
         let key_identity = declaration.map(|declaration| {
             let memory = root_id_of(user).and_then(|root| self.roots.get(root));
             let accounts = match memory {
@@ -1083,7 +1099,8 @@ impl Device {
         let in_person = fetched
             .master_key
             .as_ref()
-            .is_some_and(|master_key| self.in_person.get(user) == Some(master_key));
+            .is_some_and(|master_key| self.in_person.get(user) == Some(master_key))
+            && !not_as_scanned;
         // Between a rotation and the reset of cross-signing, whoever holds
         // the old seed signs users with this device's keys too.
         let signatures_count = !self.own.as_ref().is_some_and(|own| own.old_cross_signing);
@@ -1097,7 +1114,23 @@ impl Device {
             verified_in_person: in_person,
             accepted: self.accepted.get(user).map(|(master_key, _)| master_key.clone()),
             accepted_in_person: self.accepted_from(user) == Some(Source::InPerson),
+            not_as_scanned,
             key_identity,
+        }
+    }
+
+    /// Whether the account shows what the user scanned and did not fit then.
+    /// `None` when there is nothing like that, or when the master key fits
+    /// and there is no valid declaration to tell the rest.
+    fn fits_scan(&self, user: &UserId, fetched: &Fetched, declaration: Option<&DeclarationStatus>) -> Option<bool> {
+        let scanned = self.mismatches.get(user)?;
+        if fetched.master_key.as_ref() != Some(&scanned.master_key) {
+            return Some(false);
+        }
+        match (&scanned.current_key, declaration) {
+            (None, _) => Some(true),
+            (Some(key), Some(DeclarationStatus::Valid { presented, .. })) => Some(presented.key == *key),
+            (Some(_), _) => None,
         }
     }
 
@@ -1156,10 +1189,19 @@ impl Device {
         self.seed_lost = false;
     }
 
-    /// The user accepts `master_key` for an account that is no key identity:
-    /// for one, what is remembered for its root ID says so.
-    fn accept(&mut self, user: &UserId, master_key: &MasterKey, from: Source) {
-        if root_id_of(user).is_some() {
+    /// The user accepts what the account shows: the chain and `ts` of a key
+    /// identity's valid declaration, with `master_key`, or that alone for any
+    /// other account.
+    fn accept(&mut self, user: &UserId, master_key: &MasterKey, declared: Option<&Declared>, from: Source) {
+        if let Some(root) = root_id_of(user) {
+            let Some((chain, ts)) = declared else { return };
+            let memory = self
+                .roots
+                .entry(root.to_owned())
+                .or_insert_with(|| RootMemory::new(KnownChain::Keys(chain.clone()), from));
+            memory.accept(chain, from);
+            memory.set_account(user, master_key, *ts, from);
+            self.scanned.remove(root);
             return;
         }
         let from = match self.accepted.get(user) {
@@ -1222,6 +1264,7 @@ impl FakeIdentity {
                 in_person: HashMap::new(),
                 accepted: HashMap::new(),
                 scanned: HashMap::new(),
+                mismatches: HashMap::new(),
                 storage_opens: true,
                 kept_record_key: None,
                 record_key_update_needed: false,
@@ -1868,7 +1911,19 @@ impl FakeIdentity {
             }
             status
         });
-        let check = device.finish(user, &fetched, declaration);
+        let mut check = device.finish(user, &fetched, declaration.clone());
+        let fits = device.fits_scan(user, &fetched, declaration.as_ref()) == Some(true);
+        if let Some(master_key) = &fetched.master_key
+            && fits
+            && check.verdict() == IdentityVerdict::NoObjection
+        {
+            // It shows what the user scanned now, and that is what they
+            // accepted: a server cannot make them forget it by showing it
+            // once.
+            device.accept(user, master_key, declared(&check, &fetched).as_ref(), Source::InPerson);
+            device.mismatches.remove(user);
+            check = device.finish(user, &fetched, declaration);
+        }
         device.record_check(user, fetched, check.clone());
         Ok(check)
     }
@@ -2266,20 +2321,12 @@ impl IdentityProvider for FakeIdentity {
                 "nothing binds the master key: only verifying in person lets it through",
             ));
         }
-        let declared = match &fetched.declaration {
-            Some(FakeDeclaration::Signed { chain, ts, .. }) if valid_status(&check) => Some((chain.clone(), *ts)),
-            _ => None,
-        };
-        if let (Some(root), Some((chain, ts))) = (root_id_of(user), &declared) {
-            let memory = device
-                .roots
-                .entry(root.to_owned())
-                .or_insert_with(|| RootMemory::new(KnownChain::Keys(chain.clone()), Source::Confirmed));
-            memory.accept(chain, Source::Confirmed);
-            memory.set_account(user, &master_key, *ts, Source::Confirmed);
-            device.scanned.remove(root);
+        let declared = declared(&check, &fetched);
+        device.accept(user, &master_key, declared.as_ref(), Source::Confirmed);
+        device.mismatches.remove(user);
+        if check.not_as_scanned {
+            device.in_person.remove(user);
         }
-        device.accept(user, &master_key, Source::Confirmed);
         let now = device.reread(user, &fetched);
         device.last_checks.insert(
             user.clone(),
@@ -2314,52 +2361,43 @@ impl IdentityProvider for FakeIdentity {
             _ => {}
         }
         let master_key = &scanned.master_key;
-        let check = self.check_account(user, true).await?;
-        let mismatch = |message: &str| UsirError::new(ErrorKind::Conflict, codes::IN_PERSON_MISMATCH, message);
-        if check.master_key.as_ref() != Some(master_key) {
-            return Err(mismatch("the account uses another master key"));
+        self.check_account(user, true).await?;
+        let mut device = self.remembering().await?;
+        let (fetched, check) = self.last_reread(&device, user)?;
+        let declared = declared(&check, &fetched);
+        let is_unbound = check.verdict() == IdentityVerdict::Unbound;
+        let mismatch = match (&scanned.current_key, &declared) {
+            _ if check.master_key.as_ref() != Some(master_key) => Some("the account uses another master key"),
+            // Only the chain that ends with the key on the contact's phone:
+            // whoever holds a retired key can sign another one.
+            (Some(key), Some((chain, _))) if chain.last() != Some(key) => {
+                Some("the declaration ends with another key than the one scanned")
+            }
+            (Some(_), None) if fetched.declaration.is_some() => Some("the declaration fails"),
+            (Some(_), None) if !is_unbound => Some("the declaration is missing although the root ID is known"),
+            _ => None,
+        };
+        if let Some(why) = mismatch {
+            device.mismatches.insert(user.clone(), scanned.clone());
+            let now = device.reread(user, &fetched);
+            device.record_check(user, fetched, now);
+            return Err(UsirError::new(ErrorKind::Conflict, codes::IN_PERSON_MISMATCH, why));
         }
-        let unbound = check.verdict() == IdentityVerdict::Unbound;
-        let mut device = self.lock();
-        let (fetched, _) = self.last_reread(&device, user)?;
-        let mut declared = None;
-        if let (Some(root), Some(current_key)) = (root, &scanned.current_key) {
-            match &fetched.declaration {
-                Some(FakeDeclaration::Signed { chain, ts, .. }) if valid_status(&check) => {
-                    // Only the chain that ends with the key on the contact's
-                    // phone: whoever holds a retired key can sign another one.
-                    if chain.last() != Some(current_key) {
-                        return Err(mismatch("the declaration ends with another key than the one scanned"));
-                    }
-                    let memory = device
-                        .roots
-                        .entry(root.to_owned())
-                        .or_insert_with(|| RootMemory::new(KnownChain::Keys(chain.clone()), Source::InPerson));
-                    memory.accept(chain, Source::InPerson);
-                    memory.pending = None;
-                    memory.disputed = false;
-                    memory.set_account(user, master_key, *ts, Source::InPerson);
-                    device.scanned.remove(root);
-                    declared = Some((chain.clone(), *ts));
-                }
-                // Nothing binds the master key and nothing is remembered:
-                // the master key is verified, and the current key is kept
-                // for the first declaration seen later.
-                None if unbound => {
-                    device.scanned.insert(
-                        root.to_owned(),
-                        Scan {
-                            key: current_key.clone(),
-                            master_key: master_key.clone(),
-                        },
-                    );
-                }
-                None => return Err(mismatch("the declaration is missing although the root ID is known")),
-                Some(_) => return Err(mismatch("the declaration fails")),
+        device.accept(user, master_key, declared.as_ref(), Source::InPerson);
+        if let (Some(root), Some(key)) = (root, &scanned.current_key) {
+            if let Some(memory) = device.roots.get_mut(root) {
+                memory.pending = None;
+                memory.disputed = false;
+            } else {
+                // Nothing binds the master key and nothing is remembered: the
+                // master key is verified, and the current key is kept for the
+                // first declaration seen later.
+                let (key, master_key) = (key.clone(), master_key.clone());
+                device.scanned.insert(root.to_owned(), Scan { key, master_key });
             }
         }
         device.in_person.insert(user.clone(), master_key.clone());
-        device.accept(user, master_key, Source::InPerson);
+        device.mismatches.remove(user);
         let now = device.reread(user, &fetched);
         device.last_checks.insert(
             user.clone(),
@@ -2730,9 +2768,9 @@ fn open_payload(key: &[u8; KEY_BYTES], user: &UserId, ctx: &str, room: &RoomId, 
 }
 
 /// Whether two checks of one account differ in substance: another kind,
-/// master key, declaration, verdict, remembered chain or known accounts. A
-/// second look at the same valid declaration (`New`, then `Same`) and the
-/// verified flag do not count.
+/// master key, declaration, verdict, remembered chain or known accounts, or
+/// that it does not fit what was scanned. A second look at the same valid
+/// declaration (`New`, then `Same`) and the verified flag do not count.
 fn differs(last: &IdentityCheck, now: &IdentityCheck) -> bool {
     fn substance(check: &IdentityCheck) -> impl PartialEq + '_ {
         let key_identity = check.key_identity.as_ref().map(|k| {
@@ -2745,7 +2783,14 @@ fn differs(last: &IdentityCheck, now: &IdentityCheck) -> bool {
             };
             (declaration, k.remembered.as_ref(), &k.accounts)
         });
-        (check.kind, check.master_key.as_ref(), check.verdict(), key_identity)
+        let scanned = check.not_as_scanned;
+        (
+            check.kind,
+            check.master_key.as_ref(),
+            check.verdict(),
+            scanned,
+            key_identity,
+        )
     }
     substance(last) != substance(now)
 }

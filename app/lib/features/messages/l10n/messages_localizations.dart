@@ -219,16 +219,16 @@ abstract class MessagesLocalizations {
   /// **'只有服务器能把别的账号加进来。它读不到你们的消息，它发的内容也不会显示。你们可以照常聊天。'**
   String get messagesExtraAccountText;
 
-  /// Short alert of a private chat: the peer's encryption identity changed.
+  /// Short alert of a private chat: the peer's encryption identity is not the one that this phone remembers. It changed, or the user scanned another one on the peer's phone.
   ///
   /// In zh, this message translates to:
-  /// **'对方的身份变了，确认之前不能发送'**
+  /// **'对方的身份对不上，确认之前不能发送'**
   String get messagesIdentityChanged;
 
   /// Explains messagesIdentityChanged on the page of the chat.
   ///
   /// In zh, this message translates to:
-  /// **'对方可能换了手机，或者重置了加密，也可能有人在冒充。最好先当面或者打电话问一问，不要在这个聊天里问。确认之前，什么都不会发给对方。'**
+  /// **'服务器给出的身份，和这台手机记着的不是同一个。对方可能换了手机，或者重置了加密，也可能有人在冒充。最好先当面或者打电话问一问，不要在这个聊天里问。确认之前，什么都不会发给对方。'**
   String get messagesIdentityChangedText;
 
   /// Short alert of a private chat: the peer is changing its identity key right now.
@@ -330,7 +330,7 @@ abstract class MessagesLocalizations {
   /// Kind of notice: the encryption identity of a contact changed.
   ///
   /// In zh, this message translates to:
-  /// **'对方的身份变了'**
+  /// **'对方的身份对不上'**
   String get messagesNoticeIdentity;
 
   /// Kind of notice: the operator of the user's server announced something.
@@ -585,10 +585,10 @@ abstract class MessagesLocalizations {
   /// **'找不到这个账号，或者对方还没有设好加密。请核对账号 ID，或者请对方打开一次 App。'**
   String get messagesErrorUnavailable;
 
-  /// Error: the user has to confirm the other person first. Their identity changed since the user last accepted it, or the chat with them came back from the server without what the phone knew. The page of that chat says which, and leads to where the user can confirm.
+  /// Error: the user has to confirm the other person first. Their identity is not the one that the user last accepted or scanned, or the chat with them came back from the server without what the phone knew. The page of that chat says which, and leads to where the user can confirm.
   ///
   /// In zh, this message translates to:
-  /// **'要先确认对方是本人：对方的身份变了，或者你们的私聊是从服务器恢复的。请打开和对方的私聊确认。什么都没有发出去。'**
+  /// **'要先确认对方是本人：对方的身份对不上，或者你们的私聊是从服务器恢复的。请打开和对方的私聊确认。什么都没有发出去。'**
   String get messagesErrorUnconfirmed;
 
   /// Error: the peer is changing its identity key right now. The placeholder is one of the commonWait texts.
@@ -1200,8 +1200,14 @@ abstract class MessagesLocalizations {
   /// Explains messagesContactScanned.
   ///
   /// In zh, this message translates to:
-  /// **'你当面扫到的身份，和服务器给出的不是同一个。核对通过之前，不要相信这个账号。'**
+  /// **'你当面扫到的身份，和服务器给出的不是同一个。可能有人在冒充对方。也可能对方刚换过手机或者密钥，或者你扫到的是一个旧的二维码。'**
   String get messagesContactScannedText;
+
+  /// Advice below messagesContactScannedText: scan again, or confirm after a phone call.
+  ///
+  /// In zh, this message translates to:
+  /// **'请对方让手机连上网，重新打开二维码，你再扫一次。见不到面就打电话问清楚，不要在聊天里问。确认之前，什么都不会发给对方。'**
+  String get messagesContactScannedAsk;
 
   /// Button that opens the page for scanning the QR code on the phone of a contact.
   ///
@@ -1338,7 +1344,7 @@ abstract class MessagesLocalizations {
   /// What to do about messagesVerifyMismatch.
   ///
   /// In zh, this message translates to:
-  /// **'请对方让手机连上网，关掉二维码再打开，你再扫一次。还是对不上，重要的事就当面说，不要发给这个账号。'**
+  /// **'请对方让手机连上网，关掉二维码再打开，你再扫一次。还是对不上，重要的事就当面说。手机会记住这次没有对上：你确认之前，什么都不会发给这个账号。'**
   String get messagesVerifyMismatchAsk;
 
   /// On the page of messagesVerifyTitle, below messagesContactUpdateNeededText.

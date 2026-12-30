@@ -134,7 +134,7 @@ class _ForwardToPageState extends State<ForwardToPage> {
   /// Where the file is. A text is always here.
   AttachmentState get _here => switch (_file) {
     null => const AttachmentState.local(),
-    final file => stateHere(_message, file),
+    final file => stateHere(_message, file, _host.source),
   };
 
   @override
@@ -366,7 +366,7 @@ class _ForwardToPageState extends State<ForwardToPage> {
     final here = _here;
     if (here is AttachmentState_Gone) {
       return NoticeCard(
-        text: goneText(context, _message.content, inArchive: _host.inArchive),
+        text: goneText(context, _message.content, _host.source),
       );
     }
     final failed = here is AttachmentState_Failed && !_fetch.running;
@@ -476,10 +476,10 @@ class _Content extends StatelessWidget {
         MessageContent_Image() => SizedBox(
           height: _picture,
           child: Image(
-            image: Thumbnail(
+            image: Thumbnail.of(
+              message,
               conversation: host.conversation,
               conversationId: host.conversationId,
-              messageId: message.messageId,
             ),
             fit: BoxFit.scaleDown,
             semanticLabel: texts.conversationImageLabel,

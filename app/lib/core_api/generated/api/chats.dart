@@ -179,8 +179,9 @@ enum ChatAlert {
   /// conversation.
   extraAccount,
 
-  /// The peer's identity changed. Nothing is sent until the user confirms
-  /// the new one.
+  /// The peer's identity changed, or it is not the one that the user
+  /// scanned on the peer's phone (`ContactIdentity::not_as_scanned`).
+  /// Nothing is sent until the user confirms it.
   identityChanged,
 
   /// The peer is changing its identity key, and what its server shows does

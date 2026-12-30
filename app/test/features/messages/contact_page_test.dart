@@ -80,6 +80,12 @@ void main() {
   );
 
   pageGolden(
+    'contact_scanned',
+    page: () => _page,
+    core: () => _core(identityOf(notScanned, scanned: true)),
+  );
+
+  pageGolden(
     'contact_confirm',
     page: () => _page,
     core: () => _core(identityOf(wasReset)),
@@ -171,6 +177,17 @@ void main() {
       ),
       for (final reason in WarningReason.values)
         (identityOf(_warning(reason)), {reason.name}),
+      (identityOf(notScanned, scanned: true), {'scanned'}),
+      // What else is wrong decides what the user can do.
+      (identityOf(wasReset, scanned: true), {'scanned', 'reset'}),
+      (
+        identityOf(const ContactIdentityState.notSetUp(), scanned: true),
+        {'scanned', 'notSetUp'},
+      ),
+      (
+        identityOf(_warning(WarningReason.notRight), scanned: true),
+        {'scanned', 'notRight'},
+      ),
       // It was verified before, which says nothing about this one.
       (
         identityOf(_warning(WarningReason.notRight), verified: true),
@@ -199,6 +216,7 @@ void main() {
       // Only our app has the code.
       (identityOf(fine, kind: AccountKind.other), false),
       (identityOf(wasReset), true),
+      (identityOf(notScanned, scanned: true), true),
       (identityOf(wasReset, kind: AccountKind.other), false),
       (identityOf(const ContactIdentityState.unconfirmed()), true),
       (identityOf(unproven), true),
@@ -238,6 +256,16 @@ void main() {
       );
       expect(find.text(unchecked), rechecked ? findsNothing : findsOneWidget);
       expect(find.text(meetAgain), verified ? findsOneWidget : findsNothing);
+    }
+    const scanAgain =
+        '请对方让手机连上网，重新打开二维码，你再扫一次。见不到面就打电话问清楚，不要在聊天里问。'
+        '确认之前，什么都不会发给对方。';
+    for (final state in [notScanned, wasReset]) {
+      await pumpPage(tester, _core(identityOf(state, scanned: true)), _page);
+      expect(
+        find.text(scanAgain),
+        state == notScanned ? findsOneWidget : findsNothing,
+      );
     }
   });
 

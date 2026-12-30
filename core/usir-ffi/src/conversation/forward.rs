@@ -37,7 +37,7 @@ pub(crate) async fn forward(
             let files = Files {
                 core,
                 conversation: from.conversation(),
-                backup: from.backup(),
+                origin: from.origin(),
             };
             ToSend::File(Chosen::sent_on(files.here(message_id.to_owned()).await?, what))
         }

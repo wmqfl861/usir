@@ -6,6 +6,7 @@
 
 use serde_json::{Map, Value, json};
 use usir_types::archive::MessageRecord;
+use usir_types::content::{without_open_places, without_places};
 use usir_types::matrix::{EventEncryption, RoomEvent};
 use usir_types::{DeviceId, EventId, MessageId, Result, RoomId, UsirError};
 
@@ -56,7 +57,53 @@ pub struct IncomingMsg {
 }
 
 impl IncomingMsg {
-    /// Reads a `Msg` frame from the channel to the peer's `device`.
+    /// Whether the archive has this as `kept`, but for where on a server its
+    /// files are, and for what only this phone notes about it.
+    pub(crate) fn says_the_same(&self, kept: &MessageRecord) -> bool {
+        let without_the_rest = |content: &Value| {
+            let content = without_places(content.as_object()?.clone());
+            let mut message = MessageRecord {
+                content: Value::Object(content),
+                ..kept.clone()
+            };
+            message.remove_marks();
+            Some(message.content)
+        };
+        without_the_rest(&self.archived()) == without_the_rest(&kept.content)
+    }
+
+    /// Its content as the archive has it.
+    pub(crate) fn archived(&self) -> Value {
+        let fields = dm_fields(&self.id, self.clock, self.reply_to.as_ref());
+        with_fields(self.content.clone(), fields)
+    }
+
+    /// `kept`, with its files where this copy says that a server has them;
+    /// `None` when this is none of it, or says nothing new.
+    pub(crate) fn with_its_places(&self, kept: &MessageRecord) -> Option<MessageRecord> {
+        if !self.says_the_same(kept) {
+            return None;
+        }
+        let mut without_marks = kept.clone();
+        without_marks.remove_marks();
+        let mut message = MessageRecord {
+            content: self.archived(),
+            ..kept.clone()
+        };
+        // Those that the sender made up.
+        message.remove_marks();
+        for (key, mark) in kept.content.as_object()? {
+            if without_marks.content.get(key).is_none() {
+                message.content[key] = mark.clone();
+            }
+        }
+        (message != *kept).then_some(message)
+    }
+
+    /// Reads a `Msg` frame from the channel to the peer's `device`. The files
+    /// of that come over the channel too. An address on a server in there
+    /// could only have this phone ask for something there, in a chat that may
+    /// be meant to keep off all servers.
     pub fn from_frame(msg: &Msg, device: &DeviceId) -> Result<Self> {
         let content: Value =
             serde_json::from_slice(&msg.body).map_err(|_| UsirError::invalid_input("Msg body is not JSON"))?;
@@ -69,7 +116,7 @@ impl IncomingMsg {
             msg.epoch,
             msg.seq,
             msg.clock,
-            content,
+            without_places(content),
             reply_to,
             None,
             Some(device.clone()),
@@ -79,7 +126,8 @@ impl IncomingMsg {
     /// Reads a [`MSG`] event from the timeline of the direct-chat room.
     ///
     /// Refuses one that did not come encrypted: the server may have written
-    /// it itself. For the caller to check: that the event is the peer's, and
+    /// it itself. Files that are not encrypted do not count either: the
+    /// server could read and change them. For the caller to check: that the event is the peer's, and
     /// that the registered identity of the peer vouches for
     /// [`device`](Self::device), because the server can also add a device to
     /// the peer's account and encrypt with that.
@@ -120,7 +168,7 @@ impl IncomingMsg {
             epoch,
             seq,
             clock,
-            content,
+            without_open_places(content),
             reply_to,
             Some(event.event_id.clone()),
             sender_device.clone(),
@@ -156,7 +204,8 @@ impl IncomingMsg {
 
 /// Whether `event`, as the server shows it now, is a copy of a message that
 /// the archive has: what the user sees, from the same account and under the
-/// same ID. How it came is not kept, so the numbers are not looked at.
+/// same ID. How it came is not kept, so the numbers are not looked at, and
+/// neither is where on the server its files are: each copy has its own.
 ///
 /// Before the phone gives the key of a message to anybody it makes sure with
 /// this that the key opens that message. The server could answer with
@@ -165,16 +214,7 @@ pub fn is_copy(event: &RoomEvent, message: &MessageRecord) -> bool {
     let Ok(msg) = IncomingMsg::from_room_event(event) else {
         return false;
     };
-    let fields = dm_fields(&msg.id, msg.clock, msg.reply_to.as_ref());
-    let mut copy = MessageRecord {
-        sender: event.sender.clone(),
-        content: with_fields(msg.content, fields),
-        ..message.clone()
-    };
-    copy.remove_marks();
-    let mut kept = message.clone();
-    kept.remove_marks();
-    copy == kept
+    event.sender == message.sender && msg.says_the_same(message)
 }
 
 /// The peer took one of its messages back: from a `Recall` frame or a
@@ -339,15 +379,17 @@ impl Numbered<'_> {
         with_fields(message.content.clone(), fields)
     }
 
-    /// The `Msg` frame with `message`.
+    /// The `Msg` frame with `message`. The peer's phone gets its files from
+    /// this one, and not from where the server may have them.
     pub fn msg_frame(self, message: &Message) -> Msg {
+        let content = without_places(message.content.clone());
         Msg {
             message_id: self.id.to_string(),
             seq: self.seq,
             epoch: self.epoch,
             clock: self.clock,
-            kind: kind_of(&message.content) as i32,
-            body: serde_json::to_vec(&message.content).expect("JSON serializes"),
+            kind: kind_of(&content) as i32,
+            body: serde_json::to_vec(&content).expect("JSON serializes"),
             reply_to: message.reply_to.as_ref().map(ToString::to_string).unwrap_or_default(),
         }
     }
@@ -452,9 +494,11 @@ pub fn ack_from_content(room_id: &RoomId, content: &Value) -> Result<Ack> {
 mod tests {
     use super::*;
 
-    use usir_types::{RoomKeyId, Timestamp, UserId};
+    use usir_types::{ConversationId, RoomKeyId, Timestamp, UserId};
 
     const ID: &str = "019b2a4e-7c1d-7a3b-9f2e-5d4c3b2a1f0e";
+    /// What a phone notes about a message, in its archive.
+    const OF_THE_PHONE: &str = "org.usir.local";
 
     /// A message of Alice as her phone encrypted it.
     fn room_event(content: Value) -> RoomEvent {
@@ -657,6 +701,85 @@ mod tests {
         let mut broken = content.clone();
         broken["max_seq"] = json!(42);
         assert!(ack_from_content(&room, &broken).is_err(), "a gap reaches the maximum");
+    }
+
+    /// A message of Alice with an image, of which `places` says where it is.
+    fn image(places: Value) -> IncomingMsg {
+        let mut content = json!({
+            "msgtype": "m.image",
+            "body": "sea.jpg",
+            "info": { "size": 9, "org.usir.sha256": "hash" },
+            "org.usir.dm": { "v": 1, "id": ID, "seq": 1, "epoch": 0, "clock": 5 },
+        });
+        for (key, value) in places.as_object().unwrap() {
+            content[key] = value.clone();
+        }
+        IncomingMsg::from_room_event(&room_event(content)).unwrap()
+    }
+
+    fn as_archived(msg: &IncomingMsg) -> MessageRecord {
+        MessageRecord {
+            conversation: ConversationId::new("dm/!dm:example.org"),
+            id: msg.id.clone(),
+            sender: UserId::new("@alice:example.org"),
+            timestamp: Timestamp::from_millis(5),
+            event_id: None,
+            content: msg.archived(),
+        }
+    }
+
+    #[test]
+    fn a_copy_tells_where_the_files_of_a_message_are() {
+        let (first, second) = (json!({ "url": "mxc://a/1" }), json!({ "url": "mxc://a/2" }));
+        let over_a_channel = as_archived(&image(json!({})));
+        let copy = image(json!({ "file": first }));
+        let kept = copy.with_its_places(&over_a_channel).unwrap();
+        assert_eq!(kept, as_archived(&copy));
+        assert_eq!(copy.with_its_places(&kept), None, "nothing new");
+        let later = image(json!({ "file": second }));
+        assert_eq!(later.with_its_places(&kept), Some(as_archived(&later)));
+        let another = image(json!({ "file": second, "body": "beach.jpg" }));
+        assert_eq!(another.with_its_places(&kept), None);
+    }
+
+    #[test]
+    fn only_encrypted_files_of_an_event_count() {
+        let secret = json!({ "url": "mxc://a/1" });
+        let mut info = json!({
+            "size": 9,
+            "org.usir.sha256": "hash",
+            "thumbnail_url": "mxc://a/2",
+            "thumbnail_file": secret,
+        });
+        let msg = image(json!({ "url": "mxc://a/3", "file": secret, "info": info }));
+        info.as_object_mut().unwrap().remove("thumbnail_url");
+        assert_eq!(msg.content["info"], info);
+        assert_eq!(msg.content["file"], secret);
+        assert!(!msg.content.contains_key("url"));
+
+        // Over a channel the files come from the phone, and from nowhere else.
+        let frame = Msg {
+            message_id: ID.to_owned(),
+            seq: 1,
+            epoch: 0,
+            clock: 5,
+            body: serde_json::to_vec(&msg.content).unwrap(),
+            ..Msg::default()
+        };
+        let msg = IncomingMsg::from_frame(&frame, &DeviceId::new("ALICEPHONE")).unwrap();
+        assert_eq!(msg.content["info"], json!({ "size": 9, "org.usir.sha256": "hash" }));
+        assert!(!msg.content.contains_key("file"));
+    }
+
+    #[test]
+    fn a_copy_leaves_the_marks_to_the_phone() {
+        let place = json!({ "url": "mxc://a/1" });
+        let mut kept = as_archived(&image(json!({})));
+        kept.content[OF_THE_PHONE] = json!({ "heard": true });
+        let made_up = json!({ "file": place, "org.usir.recalled": {}, "org.usir.unproven": true });
+        let mut now = kept.clone();
+        now.content["file"] = place;
+        assert_eq!(image(made_up).with_its_places(&kept), Some(now));
     }
 
     #[test]

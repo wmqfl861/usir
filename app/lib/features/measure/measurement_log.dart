@@ -44,18 +44,20 @@ class MeasurementLog {
 
   /// Adds [results] to the file of [label], after a line about [phone] if the
   /// file is new. [inMainland] says that both phones of a direct connection
-  /// were in mainland China: the report counts those by themselves too.
+  /// were in mainland China: the report counts those by themselves too. [icon]
+  /// is what the tester sees on the app's icon (`IconShows`).
   void add(
     String label,
     List<Measurement> results, {
     required PhoneModel phone,
     bool inMainland = false,
+    String? icon,
   }) {
     if (results.isEmpty) return;
     final file = _file(label);
     directory.createSync(recursive: true);
     final lines = [
-      if (!file.existsSync()) _phoneLine(label, results.first, phone),
+      if (!file.existsSync()) _phoneLine(label, results.first, phone, icon),
       for (final result in results)
         resultLine(label, result, inMainland: inMainland),
     ];
@@ -128,18 +130,24 @@ class MeasurementLog {
       label.replaceAll(RegExp(r'[/\\:*?"<>|\x00-\x1f]'), '_');
 
   /// The first line of a file. The report leaves out the step `phone`.
-  static String _phoneLine(String label, Measurement first, PhoneModel phone) =>
-      jsonEncode({
-        'label': label,
-        'round': 0,
-        'step': 'phone',
-        'ok': true,
-        'ms': null,
-        'ts': first.endedAtMs,
-        'model': phone.model,
-        'system': phone.system,
-        'kernel': phone.kernel,
-      });
+  static String _phoneLine(
+    String label,
+    Measurement first,
+    PhoneModel phone,
+    String? icon,
+  ) => jsonEncode({
+    'label': label,
+    'round': 0,
+    'step': 'phone',
+    'ok': true,
+    'ms': null,
+    'ts': first.endedAtMs,
+    'model': phone.model,
+    'system': phone.system,
+    'kernel': phone.kernel,
+    'key_in_hardware': ?phone.keyInHardware,
+    'icon_shows': ?icon,
+  });
 }
 
 /// The line for [result], with the fields of issue #133. [inMainland] as for

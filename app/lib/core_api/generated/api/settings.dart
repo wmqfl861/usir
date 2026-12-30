@@ -13,7 +13,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 import 'task.dart';
 
-// These functions are ignored because they are not marked as `pub`: `new`, `not_yet`
+// These functions are ignored because they are not marked as `pub`: `new`
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<SettingsApi>>
 abstract class SettingsApi implements RustOpaqueInterface {
@@ -24,10 +24,12 @@ abstract class SettingsApi implements RustOpaqueInterface {
   /// (`files`) of these conversations from this phone. The messages stay
   /// and say that the file was cleared. Files that the core library still
   /// has to do something with stay, such as a picture that is being sent.
-  /// The app asks first and says that only what the server still keeps can
-  /// be fetched again: what went from phone to phone is gone. The progress
-  /// counts files; `stage` is `files`. Cancelled, it stops between two
-  /// conversations, or between the pictures and the files of one.
+  /// The app asks first and says what can be fetched again: what the server
+  /// still keeps, and in a private chat that goes on also what the peer
+  /// sent from phone to phone, as long as the peer keeps it. What the user
+  /// sent that way is gone. The progress counts files; `stage` is `files`.
+  /// Cancelled, it stops between two conversations, or between the pictures
+  /// and the files of one.
   Future<TaskHandle> clearFiles({
     required List<String> conversationIds,
     required bool pictures,

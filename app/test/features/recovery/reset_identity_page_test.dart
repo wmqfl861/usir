@@ -165,11 +165,20 @@ void main() {
     await tapOn(tester, key('reset.ownPassword'));
     await _typePassword(tester, _present);
     await tapOn(tester, key('recovery.set'));
-    expect(find.text('这是现在用着的恢复密码，要换一个新的。'), findsOneWidget);
+    final why = find.text('这个密码以前用过，或者恢复时试过，不能再用。换一个新的。');
+    final fine = find.text('这个密码可以用');
+    expect(why, findsOneWidget);
+    expect(fine, findsNothing);
     expect(find.byType(CodeReauthPage), findsNothing);
     _expectAsBefore(phone);
 
+    // It is the same one with a space behind it.
+    await _typePassword(tester, '$_present ');
+    expect(fine, findsNothing);
+
     await _typePassword(tester, _password);
+    expect(why, findsNothing);
+    expect(fine, findsOneWidget);
     await tapOn(tester, key('recovery.set'));
     await _giveCode(tester);
     _expectNew(phone, RecoveryState.password);

@@ -49,6 +49,12 @@
 //! writes meanwhile does not wait for that. Only pictures and voice messages
 //! arrive in the order in which they were sent.
 //!
+//! In a private chat the message goes ahead when the two phones are
+//! connected, and the peer's phone has the file come after it. All of that
+//! has to be there before the message is [`SendState::Delivered`]. Without a
+//! connection the file goes to the server first, if it may go there and is
+//! not too large for it; otherwise both wait for the peer's phone.
+//!
 //! # Messages that the operator of a server deletes
 //!
 //! The operator of a community's server can delete a message of a channel that
@@ -69,6 +75,15 @@
 //! attachment is on the phone ([`AttachmentState`]); how far a transfer is
 //! comes in a stream of its own ([`Conversation::transfer_progress`]), so
 //! that the message does not change with every block.
+//!
+//! What a server has comes once the user asks for it
+//! ([`Conversation::download`]), but for the small images in lists
+//! ([`Conversation::thumbnail`]). In a private chat the files of a message
+//! that came from phone to phone come from the peer's phone: those of up to
+//! 20 MB by themselves, larger ones once the user asks for them, and what
+//! broke off goes on by itself when the two are connected again. The peer's
+//! phone also gives what the server or the user has deleted since, for as
+//! long as it has that itself.
 //!
 //! # Errors
 //!
@@ -94,8 +109,10 @@
 //! [`AttachmentState::Failed`]; there the server's codes pass through, such
 //! as `USIR_MEDIA_TOO_LARGE` and `USIR_MEDIA_QUOTA_EXCEEDED`. In the first
 //! `USIR_CLIENT_NOT_FOUND` means that the message has a file that is not on
-//! this phone: it came with a backup without files. Two of them are about
-//! channels only:
+//! this phone: it came with a backup without files. In a private chat
+//! `USIR_CHAT_FILE_TOO_LARGE` there says what it does for
+//! [`Conversation::send`]; the message goes by itself once there is another
+//! way. Two of them are about channels only:
 //!
 //! - `USIR_MEDIA_CLAIM_EXPIRED`: the file was on the server, but the message
 //!   could not go for days, and the server does not keep the one without the
@@ -739,8 +756,8 @@ pub enum SendState {
     /// goes without the server when the peer comes first.
     AsksForServer,
     /// It left this phone, all of its file too. In a channel it is on the
-    /// server, and this is the last state; in a private chat the peer's phone
-    /// has not confirmed it yet.
+    /// server, and nothing else comes unless the user takes it back; in a
+    /// private chat the peer's phone has not confirmed it yet.
     Sent,
     /// Private chats: the peer's phone has it. Whether the peer has read it
     /// nobody learns.
@@ -756,6 +773,14 @@ pub enum SendState {
     /// refused is tried again every hour. What waits while the account is
     /// suspended (`M_USER_SUSPENDED`) goes by itself after that, in either.
     Failed {
+        /// Why.
+        error: UsirError,
+    },
+    /// Channels: the user took it back, and the server refused to delete it.
+    /// So it stands again, on this phone as with everybody else, and nothing
+    /// more happens by itself. The user can try it again
+    /// ([`MessageAction::Recall`]) if that can help at all.
+    NotRecalled {
         /// Why.
         error: UsirError,
     },
@@ -783,6 +808,13 @@ pub enum WaitReason {
     /// ([`NoSendReason::ChatAlert`]), or it takes a moment by itself
     /// ([`ChatAlert::IdentityUpdating`]).
     PeerIdentity,
+    /// Private chats: for the peer's phone, because the file is larger than
+    /// the server takes.
+    LargeFile,
+    /// Private chats: for the peer to ask for the file. Their phone has the
+    /// message, but a file that large does not come by itself, or it has no
+    /// space for it.
+    PeerDownload,
     /// It came with a backup file, still unsent: for the user, who decides
     /// whether it goes ([`MessageAction::SendNow`]) or is taken back.
     FromBackup,
@@ -812,8 +844,9 @@ pub enum AttachmentState {
     /// Coming to this phone or leaving it
     /// ([`Conversation::transfer_progress`]).
     Transferring,
-    /// Private chats: broken off, or not begun, because the peer's phone
-    /// cannot be reached. It goes on from where it was by itself.
+    /// Private chats: only the peer's phone has it, and that cannot give it
+    /// now, as a rule because it cannot be reached. It comes by itself once
+    /// it can, and goes on from where it was.
     Paused,
     /// On this phone.
     Local,
@@ -823,8 +856,9 @@ pub enum AttachmentState {
         error: UsirError,
     },
     /// Neither on this phone nor anywhere it could come from: the server
-    /// deleted it, as it does with [`MessageView::deleted_by_operator`], it
-    /// went from phone to phone and the user removed it here, or the message is
+    /// deleted it, as it does with [`MessageView::deleted_by_operator`], and in
+    /// a private chat the peer's phone does not give it either; the user sent
+    /// it from phone to phone and has removed it here since; or the message is
     /// in an archive ([`NoSendReason::Archive`]) that does not have it.
     Gone,
 }
@@ -919,8 +953,10 @@ pub struct FileRoute {
     /// the peer's phone. `None` in a channel, whose files all go through the
     /// server.
     pub path: Option<MessagePath>,
-    /// The largest file that this way takes, in bytes; `None` for no limit,
-    /// and while the phone has not heard of one.
+    /// The largest file that can go now, in bytes; `None` for no limit, and
+    /// while the phone has not heard of one. What the relays do not take goes
+    /// through the server if it may, and the larger limit counts then. 0 when
+    /// there are only relays, and those take messages alone.
     pub max_bytes: Option<u64>,
 }
 
@@ -958,7 +994,7 @@ impl Conversation {
         Files {
             core: &self.core,
             conversation: self.backend.conversation(),
-            backup: self.backend.backup(),
+            origin: self.backend.origin(),
         }
     }
 
@@ -998,6 +1034,9 @@ impl Conversation {
     /// - with `USIR_CLIENT_INVALID_INPUT` for anything that is not as
     ///   [`NewContent`] says, such as an image of another kind;
     /// - with `USIR_FILE_EMPTY` for a file with nothing in it;
+    /// - in a private chat with `USIR_CHAT_FILE_TOO_LARGE` for a file that is
+    ///   larger than every way takes that there is now;
+    ///   `ErrorParams::max_bytes` is what [`FileRoute::max_bytes`] would be;
     /// - with one of the codes above while [`ConversationState::no_send`] has a
     ///   reason other than [`NoSendReason::ChatAlert`].
     pub async fn send(&self, message: NewMessage) -> Result<String, UsirError> {
@@ -1013,9 +1052,10 @@ impl Conversation {
     /// Takes a message of this account back. One that never left this phone
     /// goes away without a trace. Any other shows as
     /// [`MessageContent::Recalled`] from now on, and the other phones and the
-    /// servers are told as soon as they can be reached. The app says that this
-    /// binds only the official app: who has seen or kept the message still
-    /// has it.
+    /// servers are told as soon as they can be reached. The server of a
+    /// channel can refuse that ([`SendState::NotRecalled`]). The app says that
+    /// this binds only the official app: who has seen or kept the message
+    /// still has it.
     pub async fn recall(&self, message_id: String) -> Result<(), UsirError> {
         self.backend.recall(message_id).await
     }
@@ -1047,7 +1087,9 @@ impl Conversation {
     /// which can take a while. A picture does not tell where it was taken,
     /// whoever has sent it, and also when it came as a file; one that the core
     /// library cannot read goes as it is. Fails as [`Self::send`] does in the
-    /// target.
+    /// target, and with what keeps the attachment from coming: while that is
+    /// [`AttachmentState::Paused`] with `USIR_CLIENT_NETWORK`, and it still
+    /// comes by itself.
     pub async fn forward(&self, message_id: String, to: ForwardTarget) -> Result<(), UsirError> {
         conversation::forward(&self.core, &*self.backend, &message_id, to).await
     }
@@ -1083,6 +1125,12 @@ impl Conversation {
     /// [`AttachmentInfo::state`] says about the image itself. While nobody
     /// can be reached this waits; it fails when the image does not come even
     /// so.
+    ///
+    /// If an image came without one, this phone makes it as soon as the image
+    /// itself is here. One of 3 MB at most comes for that by itself. For a
+    /// larger one, and for one that does not say how large it is, this fails
+    /// with `USIR_CLIENT_UNSUPPORTED` until then, and for good when the phone
+    /// cannot unpack it.
     pub async fn thumbnail(&self, message_id: String) -> Result<Vec<u8>, UsirError> {
         self.files().thumbnail(message_id).await
     }
@@ -1139,8 +1187,11 @@ impl Conversation {
 
     /// How a file would travel if the user sent it now, and how large it may
     /// be; the app says so before it sends one. In a private chat this looks
-    /// for the peer's phone, which can take a few seconds. A file above the
-    /// limit is not sent: the message ends as [`SendState::Failed`].
+    /// for the peer's phone, which can take a few seconds. The app does not
+    /// send a file above the limit, and says why. One that it sends all the
+    /// same ends as [`SendState::Failed`] in a channel; in a private chat
+    /// [`Self::send`] fails, or the file waits for the peer's phone if that
+    /// may still be reached directly ([`WaitReason::LargeFile`]).
     pub async fn file_route(&self) -> Result<FileRoute, UsirError> {
         self.backend.file_route().await
     }

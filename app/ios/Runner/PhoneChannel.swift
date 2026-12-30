@@ -14,6 +14,9 @@ enum PhoneChannel {
         switch call.method {
         case "model":
           result(model())
+        case "keyInHardware":
+          // iOS does not say.
+          result(nil)
         case "sinceStart":
           result(sinceStart())
         case "keepScreenOn":

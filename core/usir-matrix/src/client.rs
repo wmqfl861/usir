@@ -61,8 +61,8 @@ use serde_json::{Value, json};
 use usir_types::canonical_json;
 use usir_types::crypto::{
     CrossSigningReset, KeyRotationChain, KeyRotationPrepared, MasterKey, MessageKey, OldKeyBackups, OwnCrossSigning,
-    PeerCrossSigning, PrivateKeys, ReauthCredential, RecoveryKey, RecoveryOutcome, RecoverySecret, RecoveryState,
-    RoomKeysImported,
+    PeerCrossSigning, PrivateKeys, ReauthCredential, RecoveryKey, RecoveryKeyCheck, RecoveryOutcome, RecoverySecret,
+    RecoveryState, RoomKeysImported,
 };
 use usir_types::error::codes;
 use usir_types::matrix::{
@@ -639,9 +639,11 @@ impl MatrixClient {
     }
 
     /// The rooms that the account is in here, but not in the server's list;
-    /// `None` when it gives no list.
+    /// `None` when it gives no list. Also those that this device has joined
+    /// and no sync has brought yet: if they are deleted first, none will.
     async fn unlisted_rooms(&self) -> Option<BTreeSet<OwnedRoomId>> {
-        let here = self.rooms_here();
+        let rooms = self.client.joined_rooms().into_iter();
+        let here: BTreeSet<OwnedRoomId> = rooms.map(|room| room.room_id().to_owned()).collect();
         let response = self.client.send(joined_rooms::v3::Request::new()).await.ok()?;
         let listed: BTreeSet<OwnedRoomId> = response.joined_rooms.into_iter().collect();
         Some(here.difference(&listed).cloned().collect())
@@ -2604,8 +2606,8 @@ impl CryptoGateway for MatrixClient {
         self.recovery()?.state().await
     }
 
-    async fn recovery_takes_passphrase(&self) -> Result<bool> {
-        self.recovery()?.takes_passphrase().await
+    async fn default_recovery_key(&self) -> Result<Option<RecoveryKeyCheck>> {
+        self.recovery()?.default_key_check().await
     }
 
     async fn default_recovery_key_id(&self) -> Result<Option<String>> {
@@ -2615,6 +2617,14 @@ impl CryptoGateway for MatrixClient {
 
     async fn opens_recovery_key(&self, secret: &RecoverySecret) -> Result<bool> {
         self.recovery()?.opens_a_key(secret).await
+    }
+
+    async fn opens(&self, secret: &RecoverySecret, check: &RecoveryKeyCheck) -> Result<bool> {
+        recovery::opens(secret, check).await
+    }
+
+    async fn recovery_key_check(&self, secret: &RecoverySecret) -> Result<RecoveryKeyCheck> {
+        recovery::check_for(secret).await
     }
 
     async fn enable_recovery(&self, secret: &RecoverySecret) -> Result<RecoveryKey> {

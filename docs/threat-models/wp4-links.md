@@ -88,4 +88,4 @@ Rust 的测试在 `core/usir-security`（`src/links.rs` 的单元测试和 `test
 
 ## 以后补进来的部分
 
-- 常规账号当面扫码对不上时，只在当时的页面上警告，离开以后不记得（见 [wp4-identity.md](wp4-identity.md) 的 R22）：由核心库记住，随后做。
+- 当面扫码对不上时，警告不只在当时的页面上：核心库记着扫到的是什么，直到再扫一次对上，或者用户确认（[wp4-identity.md](wp4-identity.md) 的 T45、R22）。

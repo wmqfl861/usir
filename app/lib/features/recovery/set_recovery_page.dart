@@ -122,6 +122,7 @@ class _RecoveryPasswordPageState extends State<RecoveryPasswordPage> {
         heading: texts.recoveryPasswordHeading,
         intro: texts.recoveryPasswordIntro,
         secret: password.value,
+        onReused: password.refuse,
         // What the app would make up is a recovery key.
         fields: (enabled) => NewPasswordFields(
           password: password,
@@ -141,6 +142,7 @@ class _SetRecoveryPage extends StatefulWidget {
     required this.heading,
     required this.intro,
     required this.secret,
+    this.onReused,
     required this.fields,
   });
 
@@ -153,6 +155,10 @@ class _SetRecoveryPage extends StatefulWidget {
   /// it; `null` before.
   final String? secret;
 
+  /// Called when the account has had this [secret] before and cannot have it
+  /// again.
+  final VoidCallback? onReused;
+
   /// What the user fills in, by whether they can change it now.
   final Widget Function(bool enabled) fields;
 
@@ -162,6 +168,13 @@ class _SetRecoveryPage extends StatefulWidget {
 
 class _SetRecoveryPageState extends State<_SetRecoveryPage> {
   final _set = UserAction();
+
+  @override
+  void didUpdateWidget(_SetRecoveryPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // What went wrong was about the one before.
+    if (widget.secret != oldWidget.secret) _set.clear();
+  }
 
   @override
   void dispose() {
@@ -177,7 +190,13 @@ class _SetRecoveryPageState extends State<_SetRecoveryPage> {
           ? reauth = await security.resetIdentity(secret: secret)
           : await security.setRecovery(secret: secret),
     );
-    if (!went || !mounted) return;
+    if (!mounted) return;
+    if (!went) {
+      if (_set.error?.code == BackupErrorCodes.secretReused) {
+        widget.onReused?.call();
+      }
+      return;
+    }
     if (reauth case final reauth?) {
       final texts = RecoveryLocalizations.of(context);
       final isDone = await verifyAgain(

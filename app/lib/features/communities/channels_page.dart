@@ -185,7 +185,7 @@ class _Warnings extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final texts = CommunitiesLocalizations.of(context);
-    return Column(
+    return StatusBanners(
       children: [
         if (community.dissolvesAtMs case final dissolvesAtMs?)
           ClosingBanner(

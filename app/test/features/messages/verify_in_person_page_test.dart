@@ -170,7 +170,7 @@ void main() {
         contact: _contact,
         name: 'Ada',
         onVerified: verified.add,
-        onMismatch: (_) => fail('it fits'),
+        onMismatch: () => fail('it fits'),
       ),
     );
     expect(find.text('核对 Ada'), findsOneWidget);
@@ -213,7 +213,7 @@ void main() {
         name: 'Ada',
         userId: ada,
         onVerified: verified.add,
-        onMismatch: (_) => fail('nothing is wrong with the code'),
+        onMismatch: () => fail('nothing is wrong with the code'),
       ),
     );
     await _scan(tester, _bens);
@@ -247,7 +247,7 @@ void main() {
   });
 
   testWidgets('warns when the servers show another identity', (tester) async {
-    final mismatches = <String>[];
+    var mismatches = 0;
     final verified = <String>[];
     final core = _core(impostors: {ada});
     await pumpPage(
@@ -256,12 +256,12 @@ void main() {
       VerifyInPersonPage(
         contact: _contact,
         onVerified: verified.add,
-        onMismatch: mismatches.add,
+        onMismatch: () => mismatches++,
       ),
     );
     await _scan(tester, _adas);
     expect(find.text('对不上，先不要相信这个账号'), findsOneWidget);
-    expect(mismatches, [_adas]);
+    expect(mismatches, 1);
     expect(verified, isEmpty);
     expect(core.securityApi.contacts[_contact]!.verifiedInPerson, isFalse);
 
@@ -382,25 +382,45 @@ void main() {
     testWidgets('and the page of the identity keeps warning afterwards', (
       tester,
     ) async {
-      final core = _core(impostors: {ada})
-        ..securityApi.mismatchedLinks.add(_adas);
-      await pumpPage(tester, core, const ContactPage(chatId: 'chat'));
+      const page = ContactPage(chatId: 'chat');
+      final core = _core(impostors: {ada});
+      await pumpPage(tester, core, page);
       expect(key('contact.fine'), findsOneWidget);
       await tapOn(tester, key('contact.verify'));
       await _scan(tester, _adas);
       await tapOn(tester, find.byType(CloseButton));
       expect(key('contact.scanned'), findsOneWidget);
       expect(key('contact.fine'), findsNothing);
+      // Nothing goes to them meanwhile.
+      expect(core.chatsApi.chats.single.alerts, [ChatAlert.identityChanged]);
 
-      // Until it fits.
-      core.securityApi
-        ..impostors.clear()
-        ..mismatchedLinks.clear();
+      // Whenever the user looks, until it fits.
+      await pumpPage(tester, core, page);
+      expect(key('contact.scanned'), findsOneWidget);
+      core.securityApi.impostors.clear();
       await tapOn(tester, key('contact.verify'));
       await _scan(tester, _adas);
       await tapOn(tester, key('verify.done'));
+      expect(core.chatsApi.chats.single.alerts, isEmpty);
+      await pumpPage(tester, core, page);
       expect(key('contact.scanned'), findsNothing);
       expect(key('contact.verified'), findsOneWidget);
+    });
+
+    testWidgets('and the user can go on although it did not fit', (
+      tester,
+    ) async {
+      final core = _core(impostors: {ada});
+      await pumpPage(tester, core, const ContactPage(chatId: 'chat'));
+      await tapOn(tester, key('contact.verify'));
+      await _scan(tester, _adas);
+      await tapOn(tester, find.byType(CloseButton));
+      await tapOn(tester, key('contact.confirm'));
+      await tapOn(tester, agree);
+      expect(belowPage, findsOneWidget);
+      expect(core.chatsApi.chats.single.alerts, isEmpty);
+      // It is not verified by that.
+      expect(core.securityApi.contacts[_contact]!.verifiedInPerson, isFalse);
     });
 
     testWidgets('from a link that does not fit', (tester) async {

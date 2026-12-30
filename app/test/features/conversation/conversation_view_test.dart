@@ -9,22 +9,27 @@ import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:usir_app/core_api/generated/api/app.dart';
 import 'package:usir_app/core_api/generated/api/chats.dart';
 import 'package:usir_app/core_api/generated/api/conversation.dart';
 import 'package:usir_app/core_api/generated/api/error.dart';
 import 'package:usir_app/core_api/mock/mock_conversation.dart';
-import 'package:usir_app/core_api/mock/mock_support.dart';
 import 'package:usir_app/core_api/mock/mock_security.dart';
+import 'package:usir_app/core_api/mock/mock_support.dart';
 import 'package:usir_app/core_api/mock/mock_usir_app.dart';
 import 'package:usir_app/core_api/mock/throwing_core.dart';
+import 'package:usir_app/core_api/session.dart';
 import 'package:usir_app/design/design.dart';
 import 'package:usir_app/features/conversation/anchored_list.dart';
 import 'package:usir_app/features/conversation/conversation_view.dart';
 import 'package:usir_app/features/conversation/image_page.dart';
 import 'package:usir_app/features/conversation/l10n/conversation_localizations.dart';
+import 'package:usir_app/features/conversation/message_files.dart';
 import 'package:usir_app/features/conversation/message_row.dart';
 import 'package:usir_app/shell/navigation.dart';
 
+import '../../support/clipboard.dart';
+import '../../support/pictures.dart' show plainPicture, seePicture;
 import 'conversations.dart';
 
 MockConversation _conversation(
@@ -56,6 +61,52 @@ class _LateConversation extends MockConversation {
     return super.openWindow(start: start);
   }
 }
+
+/// A conversation of which there is nothing on the phone. What it should
+/// begin with did not come because of [error].
+class _BareConversation extends MockConversation {
+  _BareConversation(this.error) : super('bare');
+
+  final UsirError error;
+
+  @override
+  Future<MessageWindow> openWindow({required WindowStart start}) async =>
+      _BareWindow(error);
+}
+
+class _BareWindow with MockOpaque implements MessageWindow {
+  _BareWindow(this.error);
+
+  final UsirError error;
+
+  @override
+  Stream<List<TimelineDiff>> items() =>
+      Stream.value(const [TimelineDiff.reset(items: [])]);
+
+  @override
+  Stream<WindowEdges> edges() => Stream.value(
+    WindowEdges(
+      older: WindowEdge.failed(error: error),
+      newer: const WindowEdge.end(),
+    ),
+  );
+
+  @override
+  WindowPlace place() => const WindowPlace();
+
+  @override
+  Future<void> loadOlder() async {}
+
+  @override
+  Future<void> loadNewer() async {}
+
+  @override
+  Future<void> fillGap({required String gapId}) async {}
+}
+
+/// Says that a message was taken back while the user was about to do something
+/// with it.
+const _wentMeanwhile = '这条消息已经被撤回或者删除了';
 
 /// The list of messages.
 final _list = find.byType(AnchoredList);
@@ -202,18 +253,28 @@ void main() {
     testWidgets('begins as always when that message is gone, and says so', (
       tester,
     ) async {
-      final conversation = _conversation(chatter(80), state: unread(30));
-      await pumpPage(
-        tester,
-        conversationPage(
-          conversation,
-          start: const WindowStart.message(messageId: 'gone'),
-        ),
-      );
-      expect(find.text('找不到这条消息了'), findsOneWidget);
-      expect(key('timeline.new').hitTestable(), findsOneWidget);
-      expect(bubble('51').hitTestable(), findsOneWidget);
-      expect(_standOut(tester), isEmpty);
+      for (final (phase, noSend, text) in [
+        (SessionPhase.signedIn, null, '找不到这条消息了'),
+        (SessionPhase.readOnly, null, '这条消息不在这台手机上'),
+        (SessionPhase.signedIn, const NoSendReason.archive(), '备份文件里没有这条消息'),
+      ]) {
+        final conversation = _conversation(
+          chatter(80),
+          state: unread(30, noSend: noSend),
+        );
+        await pumpPage(
+          tester,
+          conversationPage(
+            conversation,
+            start: const WindowStart.message(messageId: 'gone'),
+          ),
+          core: appIn(phase),
+        );
+        expect(find.text(text), findsOneWidget);
+        expect(key('timeline.new').hitTestable(), findsOneWidget);
+        expect(bubble('51').hitTestable(), findsOneWidget);
+        expect(_standOut(tester), isEmpty);
+      }
     });
 
     testWidgets('begins there after another try, too', (tester) async {
@@ -581,15 +642,18 @@ void main() {
       tester,
     ) async {
       final text = '长' * 5000;
-      await pumpPage(
-        tester,
-        conversationPage(_conversation([item(incoming('1', text))])),
-      );
+      final conversation = _conversation([item(incoming('1', text))]);
+      await pumpPage(tester, conversationPage(conversation));
       expect(find.textContaining('长' * 5000), findsNothing);
 
       await _tap(tester, key('message.wholeText'));
       expect(find.text('消息全文'), findsOneWidget);
       expect(find.textContaining('长' * 5000), findsOneWidget);
+
+      conversation.recallByOther('1');
+      await settle(tester);
+      expect(find.textContaining('长' * 100), findsNothing);
+      expect(find.text(_wentMeanwhile), findsOneWidget);
     });
 
     testWidgets('that mention the user are a tap away', (tester) async {
@@ -684,6 +748,20 @@ void main() {
       expect(tester.widget<IconButton>(key('input.send')).onPressed, isNull);
     });
 
+    testWidgets('answers a message as it is now', (tester) async {
+      final conversation = _conversation(chatter(3));
+      await pumpPage(tester, conversationPage(conversation));
+      await _choose(tester, '2', Icons.format_quote);
+      // Above the field, and in the list.
+      expect(find.text('message 2'), findsNWidgets(2));
+
+      conversation.recallByOther('2');
+      await settle(tester);
+      expect(find.text('message 2'), findsNothing);
+      expect(find.text('回复 Ada'), findsOneWidget);
+      expect(find.text('[已撤回]'), findsOneWidget);
+    });
+
     testWidgets('keeps a draft', (tester) async {
       final conversation = _conversation(chatter(3));
       await pumpPage(tester, conversationPage(conversation));
@@ -757,6 +835,24 @@ void main() {
       await _tap(tester, key('emojiGroup.food'));
       expect(key('emoji.😀'), findsNothing);
       expect(key('emoji.🍎'), findsOneWidget);
+    });
+
+    testWidgets('come while the keyboard slides away', (tester) async {
+      addTearDown(tester.view.reset);
+      tester.view.devicePixelRatio = 1;
+      Future<void> keyboard(double height) async {
+        tester.view.viewInsets = FakeViewPadding(bottom: height);
+        await tester.pump();
+      }
+
+      await keyboard(250);
+      await open(tester);
+      final place = tester.getRect(_field);
+      for (final height in [240.0, 200.0, 100.0, 0.0]) {
+        await keyboard(height);
+        expect(tester.getRect(_field), place);
+      }
+      expect(key('emoji.delete').hitTestable(), findsOneWidget);
     });
 
     testWidgets('go away with the back button and for the keyboard', (
@@ -922,6 +1018,22 @@ void main() {
       expect(find.text('还没有消息'), findsOneWidget);
     });
 
+    testWidgets('leaves alone what goes while the menu is open', (
+      tester,
+    ) async {
+      final copied = watchClipboard(tester);
+      final conversation = _conversation(chatter(3));
+      await pumpPage(tester, conversationPage(conversation));
+      await tester.longPress(bubble('2'));
+      await settle(tester);
+      conversation.recallByOther('2');
+      await settle(tester);
+
+      await _tap(tester, find.byIcon(Icons.copy));
+      expect(copied, isEmpty);
+      expect(find.text(_wentMeanwhile), findsOneWidget);
+    });
+
     testWidgets('deletes for everyone', (tester) async {
       final conversation = _conversation([
         item(
@@ -1046,6 +1158,8 @@ void main() {
       (WaitReason.peerChoiceUnknown, '还不知道对方是不是选了“绝不使用服务器”'),
       (WaitReason.network, '连不上服务器'),
       (WaitReason.peerIdentity, '对方的身份还没有确认'),
+      (WaitReason.largeFile, '超过了服务器能收的大小'),
+      (WaitReason.peerDownload, '还没有下载文件'),
     ]) {
       testWidgets('waits without a question: ${reason.name}', (tester) async {
         await show(tester, SendState.waiting(reason: reason));
@@ -1424,8 +1538,279 @@ void main() {
     });
   });
 
+  group('where nobody is logged in any more', () {
+    late MockUsirApp core;
+
+    setUp(() => core = appIn(SessionPhase.readOnly));
+
+    /// What everything that has to come from elsewhere waits for.
+    Future<void> comes() async {
+      if (!core.phone.session.value.isLoggedIn) throw MockErrors.noSession;
+    }
+
+    Future<void> show(WidgetTester tester, MockConversation conversation) =>
+        pumpPage(
+          tester,
+          conversationPage(conversation, channel: true),
+          core: core,
+        );
+
+    Future<void> logIn(WidgetTester tester) async {
+      core.phone.session.value = appIn().phone.session.value;
+      await settle(tester);
+    }
+
+    /// Nothing in the messages can be tapped.
+    void nothingToTap(WidgetTester tester) {
+      final places = find.descendant(of: _list, matching: find.byType(InkWell));
+      for (final place in tester.widgetList<InkWell>(places)) {
+        expect(place.onTap, isNull);
+      }
+    }
+
+    testWidgets('a file that is not here says so, until it can come', (
+      tester,
+    ) async {
+      MessageContent voice(AttachmentState state) => MessageContent.voice(
+        file: AttachmentInfo(state: state),
+        waveform: Uint8List(0),
+      );
+      MessageContent file(AttachmentState state) =>
+          MessageContent.file(file: AttachmentInfo(state: state));
+      for (final (content, way, missing, gone) in [
+        (file, 'message.download', '这台手机上没有这个文件', '文件已经不在了'),
+        (voice, 'message.voice', '这台手机上没有这条语音', '语音已经不在了'),
+      ]) {
+        core = appIn(SessionPhase.readOnly);
+        final conversation = _conversation([
+          item(incoming('1', '', content: content(const .remote()))),
+          item(
+            incoming('2', '', content: content(const .failed(error: offline))),
+          ),
+          item(incoming('3', '', content: content(const .gone()))),
+        ]);
+        await show(tester, conversation);
+        expect(find.text(missing), findsNWidgets(2));
+        // What is gone everywhere, still is.
+        expect(find.text(gone), findsOneWidget);
+        nothingToTap(tester);
+
+        await logIn(tester);
+        expect(find.text(missing), findsNothing);
+        expect(find.text(gone), findsOneWidget);
+        await _tap(
+          tester,
+          find.descendant(of: bubble('1'), matching: key(way)),
+        );
+        expect(
+          conversation.message('1')!.content,
+          content(const AttachmentState.transferring()),
+        );
+      }
+    });
+
+    testWidgets('an image that is not here says so, until it can come', (
+      tester,
+    ) async {
+      MessageContent image(AttachmentState state) => MessageContent.image(
+        file: AttachmentInfo(state: state),
+        width: 400,
+        height: 300,
+      );
+      final conversation = _conversation(
+        [
+          item(incoming('1', '', content: image(const .remote()))),
+          item(incoming('2', '', content: image(const .gone()))),
+        ],
+        id: 'elsewhere',
+        fetch: comes,
+      );
+      conversation.thumbnailBytes.addAll({'1': demoPicture, '2': demoPicture});
+      await show(tester, conversation);
+      expect(find.text('这台手机上没有这张图片'), findsOneWidget);
+      expect(find.text('图片已经不在了'), findsOneWidget);
+      nothingToTap(tester);
+
+      await logIn(tester);
+      await loadImages(tester);
+      expect(find.text('这台手机上没有这张图片'), findsNothing);
+      expect(key('message.image'), findsOneWidget);
+    });
+
+    testWidgets('messages that are not here say so, until they can come', (
+      tester,
+    ) async {
+      final all = chatter(150);
+      final conversation = _conversation(
+        [
+          ...all.take(143),
+          const TimelineItem.gap(id: 'gap', state: GapState.open()),
+          ...all.skip(147),
+        ],
+        gaps: {'gap': all.sublist(143, 147)},
+        fetch: comes,
+      );
+      await show(tester, conversation);
+      expect(find.text('这里有一段消息不在这台手机上'), findsOneWidget);
+      expect(key('gap.gap'), findsNothing);
+      await logIn(tester);
+      await _tap(tester, key('gap.gap'));
+      expect(bubble('144'), findsOneWidget);
+
+      core = appIn(SessionPhase.readOnly);
+      await show(tester, conversation);
+      await _scroll(tester, 10000);
+      await _scroll(tester, 10000);
+      expect(find.text('更早的消息不在这台手机上').hitTestable(), findsOneWidget);
+      expect(key('timeline.older'), findsNothing);
+      await logIn(tester);
+      await _tap(tester, key('timeline.older'));
+      await _scroll(tester, 10000);
+      expect(bubble('1'), findsOneWidget);
+    });
+
+    testWidgets('so does the page when there are none at all', (tester) async {
+      await show(tester, _BareConversation(MockErrors.noSession));
+      expect(find.text('这台手机上没有这里的消息'), findsOneWidget);
+      expect(key('page.retry'), findsNothing);
+      await logIn(tester);
+      expect(key('page.retry'), findsOneWidget);
+
+      // Something else is wrong.
+      core = appIn(SessionPhase.readOnly);
+      await show(tester, _BareConversation(MockErrors.archiveBusy));
+      expect(find.text('这台手机上没有这里的消息'), findsNothing);
+      expect(key('page.retry'), findsOneWidget);
+    });
+
+    testWidgets('a suspended account still gets everything', (tester) async {
+      core = appIn()..phone.suspend(MockPhone.suspension());
+      await show(
+        tester,
+        _conversation([
+          item(
+            incoming(
+              '1',
+              '',
+              content: const MessageContent.file(
+                file: AttachmentInfo(state: AttachmentState.remote()),
+              ),
+            ),
+          ),
+        ]),
+      );
+      expect(key('message.download'), findsOneWidget);
+    });
+  });
+
+  testWidgets('a backup file says what it does not have', (tester) async {
+    final all = chatter(20);
+    final conversation = _conversation(
+      [
+        ...all.take(15),
+        const TimelineItem.gap(id: 'gap', state: GapState.open()),
+        ...all.skip(17),
+      ],
+      state: closed(const NoSendReason.archive()),
+      fetch: () async => throw MockErrors.unsupported,
+    );
+    await pumpPage(tester, conversationPage(conversation));
+    expect(find.text('这里有一段消息，备份文件里没有'), findsOneWidget);
+    expect(key('gap.gap'), findsNothing);
+  });
+
+  testWidgets('an image that was gone is asked for when it comes again', (
+    tester,
+  ) async {
+    MessageContent image(AttachmentState state) => MessageContent.image(
+      file: AttachmentInfo(state: state),
+      width: 400,
+      height: 300,
+    );
+    var asked = 0;
+    final conversation = _conversation(
+      [
+        item(
+          incoming('image', '', content: image(const AttachmentState.gone())),
+        ),
+      ],
+      id: 'again',
+      fetch: () async => asked++,
+    );
+    void becomes(AttachmentState state) => conversation.changeMessage(
+      'image',
+      (message) => message.copy(content: image(state)),
+    );
+    await pumpPage(tester, conversationPage(conversation));
+    expect(find.text('图片已经不在了'), findsOneWidget);
+    expect(asked, 1);
+
+    conversation.thumbnailBytes['image'] = demoPicture;
+    becomes(const AttachmentState.remote());
+    await tester.pump();
+    await loadImages(tester);
+    expect(key('message.image'), findsOneWidget);
+    expect(asked, 2);
+
+    // Not when it only comes or goes.
+    becomes(const AttachmentState.transferring());
+    await tester.pump();
+    becomes(const AttachmentState.gone());
+    await settle(tester);
+    expect(key('message.image'), findsOneWidget);
+    expect(asked, 2);
+  });
+
+  testWidgets('an image that nobody vouched for goes with its message', (
+    tester,
+  ) async {
+    MessageView image([UnprovenReason? unproven]) => incoming(
+      'image',
+      '',
+      content: const MessageContent.image(
+        file: AttachmentInfo(state: AttachmentState.local()),
+        width: 400,
+        height: 300,
+      ),
+      unproven: unproven,
+    );
+    const before = Color(0xffb71c1c);
+    const after = Color(0xff1565c0);
+    final shown = find.descendant(
+      of: bubble('image'),
+      matching: find.byType(RawImage),
+    );
+    final comes = Completer<void>();
+    var asked = 0;
+    final conversation = _conversation(
+      [item(image(UnprovenReason.handedOver))],
+      id: 'unproven',
+      fetch: () async {
+        if (++asked > 1) await comes.future;
+      },
+    );
+    conversation.thumbnailBytes['image'] = await plainPicture(tester, before);
+    await pumpPage(tester, conversationPage(conversation));
+    await seePicture(tester, on: bubble('image'), color: before);
+
+    // The other phone sends it once more: it takes the place of that one.
+    conversation
+      ..thumbnailBytes['image'] = await plainPicture(tester, after)
+      ..changeMessage('image', (_) => image());
+    await settle(tester);
+    expect(shown, findsNothing);
+    comes.complete();
+    await seePicture(tester, on: bubble('image'), color: after);
+    expect(asked, 2);
+  });
+
   testWidgets('an image without a preview can be opened', (tester) async {
-    const refused = [MockErrors.unsupported, MockErrors.notFound, notAsSent];
+    const refused = [
+      MockErrors.unsupported,
+      MockErrors.notFound,
+      MockErrors.noSession,
+      notAsSent,
+    ];
     for (final (index, error) in refused.indexed) {
       final conversation = _conversation(
         [
@@ -1470,6 +1855,46 @@ void main() {
     });
     await tester.pump();
     expect(key('message.imageOpen'), findsOneWidget);
+  });
+
+  testWidgets('an image has a preview once all of it is here', (tester) async {
+    MessageContent image(AttachmentState state) => MessageContent.image(
+      file: AttachmentInfo(state: state),
+      width: 400,
+      height: 300,
+    );
+    var asked = 0;
+    final conversation = _conversation(
+      [
+        item(
+          incoming('image', '', content: image(const AttachmentState.remote())),
+        ),
+      ],
+      id: 'bare',
+      fetch: () async {
+        if (++asked == 1) throw MockErrors.unsupported;
+      },
+    )..thumbnailBytes['image'] = demoPicture;
+    void becomes(AttachmentState state) => conversation.changeMessage(
+      'image',
+      (message) => message.copy(content: image(state)),
+    );
+    await pumpPage(tester, conversationPage(conversation));
+    expect(key('message.imageOpen'), findsOneWidget);
+    expect(find.textContaining('没有预览'), findsOneWidget);
+    // While the wheel turns, nothing stands behind it.
+    becomes(const AttachmentState.transferring());
+    await settle(tester);
+    expect(find.byType(TransferWheel), findsOneWidget);
+    expect(find.textContaining('没有预览'), findsNothing);
+    expect(key('message.image'), findsOneWidget);
+    expect(asked, 1);
+
+    becomes(const AttachmentState.local());
+    await tester.pump();
+    await loadImages(tester);
+    expect(key('message.image'), findsOneWidget);
+    expect(asked, 2);
   });
 
   testWidgets('an image that the user is back at is asked for again', (

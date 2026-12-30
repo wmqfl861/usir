@@ -224,7 +224,45 @@ fn a_peer_without_a_phone_is_told_once_it_has_one() {
 
     let new = world.second_device(&bob.client());
     let bob = world.phone_on(new);
+    alice.identity.devices_changed(&bob.user);
+    world.run();
+    assert_eq!(told(&alice), all(&[&bob], 1));
+    world.pass(DAY);
+    assert_eq!(told(&alice), []);
+}
+
+/// Alice's phone does not hear of the new one: her server says nothing.
+#[test]
+fn a_new_phone_that_nobody_speaks_of_is_told_within_the_hour() {
+    let mut world = World::new();
+    let (alice, bob) = (key_phone(&mut world), world.phone("bob"));
+    world.chat(&alice, &bob);
+    world.log_out(&bob.client());
+    rotate(&mut world, &alice);
+    world.pass(DAY);
+    assert_eq!(told(&alice), []);
+    let new = world.second_device(&bob.client());
+    let bob = world.phone_on(new);
+    assert_eq!(told(&alice), []);
     world.pass(HOUR);
+    assert_eq!(told(&alice), all(&[&bob], 1));
+}
+
+/// The phone before has it, and one is enough.
+#[test]
+fn a_peer_that_gets_another_phone_meanwhile_is_told_once() {
+    let mut world = World::new();
+    let (alice, bob) = (key_phone(&mut world), world.phone("bob"));
+    world.chat(&alice, &bob);
+    let answer = alice.network.hold_answer(Call::SendToDevice);
+    rotate(&mut world, &alice);
+    world.second_device(&bob.client());
+    alice.network.take_calls();
+    alice.identity.devices_changed(&bob.user);
+    world.run();
+    assert!(alice.network.take_calls().contains(&Call::Devices));
+    answer.open();
+    world.pass(DAY);
     assert_eq!(told(&alice), all(&[&bob], 1));
 }
 
@@ -253,27 +291,29 @@ fn the_next_replacement_is_told_as_well() {
     world.pass(DAY);
     assert_eq!(told(&alice), []);
     finish_rotation(&mut world, &alice);
-    world.pass(HOUR);
     assert_eq!(told(&alice), all(&[&bob], 4));
+    world.pass(DAY);
+    assert_eq!(told(&alice), []);
 }
 
 #[test]
 fn a_peer_in_doubt_is_told_once_the_user_confirms_it() {
-    let mut world = World::new();
-    let (alice, bob) = (key_phone(&mut world), world.phone("bob"));
-    let chat = world.chat(&alice, &bob);
-    let new = world.server.replace_identity(&bob.user).unwrap();
-    let new = world.phone_on(Arc::new(new));
-    // Alice's phone has not seen that yet.
-    rotate(&mut world, &alice);
-    world.pass(MINUTE);
-    world.sync(&alice);
-    assert_eq!(alerts(&alice, &chat), [ChatAlert::IdentityChanged]);
-    world.pass(DAY);
-    assert_eq!(told(&alice), []);
-    world.confirm(&alice, &bob.user);
-    world.pass(HOUR);
-    assert_eq!(told(&alice), all(&[&new], 1));
+    for passes in [Duration::ZERO, MINUTE, DAY] {
+        let mut world = World::new();
+        let (alice, bob) = (key_phone(&mut world), world.phone("bob"));
+        let chat = world.chat(&alice, &bob);
+        let new = world.server.replace_identity(&bob.user).unwrap();
+        let new = world.phone_on(Arc::new(new));
+        // Alice's phone has not seen that yet.
+        rotate(&mut world, &alice);
+        world.pass(MINUTE);
+        world.sync(&alice);
+        assert_eq!(alerts(&alice, &chat), [ChatAlert::IdentityChanged]);
+        world.pass(passes);
+        assert_eq!(told(&alice), []);
+        world.confirm(&alice, &bob.user);
+        assert_eq!(told(&alice), all(&[&new], 1));
+    }
 }
 
 #[test]

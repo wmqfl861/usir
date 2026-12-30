@@ -87,11 +87,11 @@ class MessagesLocalizationsEn extends MessagesLocalizations {
 
   @override
   String get messagesIdentityChanged =>
-      'Their identity changed; confirm it before you send';
+      'Their identity does not match; confirm it before you send';
 
   @override
   String get messagesIdentityChangedText =>
-      'They may have a new phone or have reset their encryption, or somebody may be posing as them. It is best to ask them in person or by phone first, not in this chat. Until you confirm, nothing is sent to them.';
+      'The identity that the servers show is not the one that this phone remembers. They may have a new phone or have reset their encryption, or somebody may be posing as them. It is best to ask them in person or by phone first, not in this chat. Until you confirm, nothing is sent to them.';
 
   @override
   String get messagesIdentityUpdating =>
@@ -159,7 +159,7 @@ class MessagesLocalizationsEn extends MessagesLocalizations {
   String get messagesNoticeReportUnanswered => 'No answer to your report';
 
   @override
-  String get messagesNoticeIdentity => 'Identity changed';
+  String get messagesNoticeIdentity => 'Identity does not match';
 
   @override
   String get messagesNoticeAnnouncement => 'Server announcement';
@@ -312,7 +312,7 @@ class MessagesLocalizationsEn extends MessagesLocalizations {
 
   @override
   String get messagesErrorUnconfirmed =>
-      'Confirm first that it is them: their identity changed, or your chat with them was restored from the server. You can do that in the chat. Nothing was sent.';
+      'Confirm first that it is them: their identity does not match, or your chat with them was restored from the server. You can do that in the chat. Nothing was sent.';
 
   @override
   String messagesErrorIdentityUpdating(String wait) {
@@ -681,7 +681,11 @@ class MessagesLocalizationsEn extends MessagesLocalizations {
 
   @override
   String get messagesContactScannedText =>
-      'The identity that you scanned in person is not the one that the servers show. Do not trust this account until it passes.';
+      'The identity that you scanned in person is not the one that the servers show. Somebody may be posing as them. Or they have just changed phones or keys, or the code that you scanned was an old one.';
+
+  @override
+  String get messagesContactScannedAsk =>
+      'Ask them to go online and open their code again, and scan it once more. If you cannot meet, ask them by phone and not in a chat. Until you confirm, nothing is sent to them.';
 
   @override
   String get messagesVerify => 'Verify in person';
@@ -767,7 +771,7 @@ class MessagesLocalizationsEn extends MessagesLocalizations {
 
   @override
   String get messagesVerifyMismatchAsk =>
-      'Ask them to go online, close the code and open it again, and scan it once more. If it still does not match, tell them in person what matters and send nothing to this account.';
+      'Ask them to go online, close the code and open it again, and scan it once more. If it still does not match, tell them in person what matters. This phone remembers that it did not match: until you confirm, nothing is sent to this account.';
 
   @override
   String get messagesVerifyUpdateText =>

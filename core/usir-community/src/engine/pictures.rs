@@ -244,9 +244,13 @@ impl Engine {
             Ok(()) => self.set_stage(space, claim_id, Stage::Confirmed),
             // It comes too late: the server has deleted the file.
             Err(e) if e.is_file_gone() => {
-                if self.names_own(space, claim_id).await? {
-                    self.show_as(space, ProfileChange::Picture(None)).await?;
-                    self.lock().unsaved.insert(space.clone());
+                match kept.whose {
+                    Whose::Community => self.take_picture_down(space, &kept.uri).await?,
+                    Whose::Member if self.names_own(space, claim_id).await? => {
+                        self.show_as(space, ProfileChange::Picture(None)).await?;
+                        self.lock().unsaved.insert(space.clone());
+                    }
+                    Whose::Member => {}
                 }
                 self.forget_picture(space, claim_id);
             }

@@ -17,6 +17,7 @@ use std::cell::Cell;
 
 use futures::StreamExt as _;
 use futures::future::join;
+use usir_types::identity::codes;
 use usir_types::matrix::{EventEncryption, codes as matrix_codes};
 use usir_types::verification::{DeviceVerification, Emoji, VerificationState};
 use usir_types::{EventId, MasterKey};
@@ -97,13 +98,16 @@ fn a_key_identity_comes_back_with_its_mnemonic() {
 }
 
 /// The user has nothing at hand but the old phone, on which they are still
-/// logged in.
+/// logged in. That one knows the recovery key of before again, which is no
+/// longer on the server, and so does the new one from then on.
 #[test]
 fn a_regular_account_comes_back_with_its_old_phone() {
     usir_testkit::block_on(async {
         let world = World::new();
         let old = world.regular(&world.first).await;
-        protected(&old).await;
+        let recovery_key = protected(&old).await;
+        let changed = old.identity.set_recovery("correct horse battery staple").await;
+        changed.expect("a password in the place of the key");
         let mut chat = Chat::begin(&world, &old).await;
         let left = Left::of(&old, &chat).await;
 
@@ -111,6 +115,9 @@ fn a_regular_account_comes_back_with_its_old_phone() {
         let first_sync = left.first_sync(&new, &chat).await;
         assert_eq!(new.identity.set_up().await.expect("set up"), SetUp::NotHeld);
         verify(&new, &old).await;
+        let refused = new.identity.start_reset(Some(&recovery_key)).await;
+        let refused = refused.expect_err("a recovery key that the account has had");
+        assert_eq!(refused.code, codes::RECOVERY_SECRET_REUSED);
         let restored = new.identity.restore_keys(None).await.expect("the identity");
         assert_eq!(restored, RecoveryOutcome::Complete);
         // The old phone may have sent some by itself.

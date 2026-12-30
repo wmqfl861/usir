@@ -47,9 +47,9 @@ use ed25519_dalek::SigningKey;
 use serde_json::{Map, Value, json};
 use usir_types::canonical_json;
 use usir_types::crypto::{
-    CrossSigningKeys, KeyBackupKey, KeyRotationChain, KeyRotationPrepared, OldKeyBackups, PrivateKeys, RecoveryKey,
-    RecoveryOutcome, RecoveryPassphrase, RecoverySecret, RecoveryState, RoomKeysImported, SECRET_NAMES_EVENT_TYPE,
-    Tried, is_secret_name,
+    CrossSigningKeys, KeyBackupKey, KeyDerivation, KeyRotationChain, KeyRotationPrepared, OldKeyBackups, PrivateKeys,
+    RecoveryKey, RecoveryKeyCheck, RecoveryOutcome, RecoveryPassphrase, RecoverySecret, RecoveryState,
+    RoomKeysImported, SECRET_NAMES_EVENT_TYPE, Tried, is_secret_name,
 };
 use usir_types::error::codes as client_codes;
 use usir_types::key_rotation::{
@@ -594,6 +594,29 @@ fn open_with(id: &str, description: &Value, material: [u8; 32]) -> Result<Vault>
     })
 }
 
+/// By what a device knows the key of the checked `description` again. `None`
+/// when its check value has not the length of one, so that nothing opens it.
+fn check_of(description: &Value) -> Option<RecoveryKeyCheck> {
+    let (iv, mac) = (
+        unb64(description["iv"].as_str()?)?,
+        unb64(description["mac"].as_str()?)?,
+    );
+    if iv.len() != 16 || mac.len() != 32 {
+        return None;
+    }
+    let derivation = description.get("passphrase").and_then(|info| {
+        Some(KeyDerivation {
+            salt: info["salt"].as_str()?.to_owned(),
+            iterations: info["iterations"].as_u64()?,
+        })
+    });
+    Some(RecoveryKeyCheck {
+        iv: b64(&iv),
+        mac: b64(&mac),
+        passphrase: derivation,
+    })
+}
+
 // -- the account data -----------------------------------------------------------
 
 /// The room, the session and the first message index of a room key in the
@@ -783,9 +806,9 @@ impl Server {
         opened
     }
 
-    /// A new key made from `secret`, with its description stored; not yet
-    /// the default.
-    fn create_key(&mut self, user: &UserId, secret: &RecoverySecret) -> Result<Vault> {
+    /// A new key made from `secret` and its description, which the account
+    /// does not have yet.
+    fn make_key(&mut self, secret: &RecoverySecret) -> Result<(Vault, Value)> {
         let (material, passphrase) = match secret {
             RecoverySecret::Passphrase(passphrase) => {
                 let salt = self.random_text();
@@ -809,8 +832,40 @@ impl Server {
         if let RecoverySecret::Passphrase(passphrase) = secret {
             passphrase.remember(description.to_string(), Tried::Opens(vault.recovery_key()));
         }
+        Ok((vault, description))
+    }
+
+    /// A new key made from `secret`, with its description stored; not yet
+    /// the default.
+    fn create_key(&mut self, user: &UserId, secret: &RecoverySecret) -> Result<Vault> {
+        let (vault, description) = self.make_key(secret)?;
         self.put(user, &format!("{KEY_PREFIX}{}", vault.id), description);
         Ok(vault)
+    }
+
+    pub(super) fn opens(&self, secret: &RecoverySecret, check: &RecoveryKeyCheck) -> Result<bool> {
+        let mut description = json!({ "algorithm": ALGORITHM, "iv": check.iv, "mac": check.mac });
+        if let Some(KeyDerivation { salt, iterations }) = &check.passphrase {
+            description["passphrase"] = json!({ "algorithm": PBKDF2, "salt": salt, "iterations": iterations });
+        }
+        let opened = check_description(&description).and_then(|()| self.open_key("", &description, secret));
+        match opened {
+            Ok(_) => Ok(true),
+            Err(error) if try_next(&error) => Ok(false),
+            Err(error) => Err(error),
+        }
+    }
+
+    pub(super) fn check_for(&mut self, secret: &RecoverySecret) -> Result<RecoveryKeyCheck> {
+        let known = match secret {
+            RecoverySecret::Passphrase(passphrase) => passphrase.opened(),
+            RecoverySecret::Key(_) => None,
+        };
+        let description = match known {
+            Some(known) => serde_json::from_str(&known).expect("a description is JSON"),
+            None => self.make_key(secret)?.1,
+        };
+        check_of(&description).ok_or_else(|| rejected("check value"))
     }
 
     fn open_default(&self, user: &UserId, secret: &RecoverySecret) -> Result<Vault> {
@@ -1022,9 +1077,9 @@ impl Server {
         Some((key_id, description))
     }
 
-    pub(super) fn recovery_takes_passphrase(&self, user: &UserId) -> bool {
-        let key = self.usable_default_key(user);
-        key.is_some_and(|(_, description)| description.get("passphrase").is_some())
+    pub(super) fn default_recovery_key(&self, user: &UserId) -> Option<RecoveryKeyCheck> {
+        self.usable_default_key(user)
+            .and_then(|(_, description)| check_of(&description))
     }
 
     pub(super) fn recovery_state(&self, user: &UserId, device: &DeviceId) -> RecoveryState {

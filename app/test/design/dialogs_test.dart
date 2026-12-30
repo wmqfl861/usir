@@ -38,6 +38,35 @@ void main() {
     expect(await ask(() => tester.tapAt(const Offset(5, 5))), isFalse);
   });
 
+  testWidgets('says what it asks where only a few lines fit', (tester) async {
+    tester.view
+      ..devicePixelRatio = 1
+      ..physicalSize = const Size(568, 320);
+    tester.platformDispatcher.textScaleFactorTestValue = 3;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearAllTestValues);
+    const title = 'Send them a reminder?';
+    const text = 'They see that you are waiting for them.';
+    final asked = answer(
+      tester,
+      (context) => confirm(
+        context,
+        title: title,
+        text: text,
+        confirmLabel: 'Send the reminder',
+      ),
+      () async {
+        final screen = Offset.zero & tester.view.physicalSize;
+        expect(screen.contains(tester.getCenter(find.text(title))), isTrue);
+        final button = find.byKey(const Key('dialog.confirm'));
+        await tester.ensureVisible(button);
+        await tester.pumpAndSettle();
+        await tester.tap(button);
+      },
+    );
+    expect(await asked, isTrue);
+  });
+
   testWidgets('choose gives the choice, or null', (tester) async {
     Future<int?> ask(Future<void> Function() act) => answer(
       tester,

@@ -34,7 +34,7 @@ use usir_types::{
 };
 
 use super::content::{content, quoted, text_to_send, unproven, unvouched};
-use super::files::{Chosen, ToSend, locate};
+use super::files::{Chosen, ToSend, Whereabouts, locate};
 use super::mentions::{self, Target};
 use super::on_screen::Page;
 use super::timeline::{Anew, Shown, Timeline, each_unread, none_if_gone};
@@ -306,8 +306,8 @@ pub(crate) struct Messages {
     known: Arc<Known>,
     /// As of the last look.
     may: Arc<Mutex<May>>,
-    /// How far the own messages are that the server has not confirmed, as far
-    /// as the page has heard of it.
+    /// How far the own messages are that the server has not confirmed, or
+    /// would not delete, as far as the page has heard of it.
     outgoing: Arc<Mutex<HashMap<MessageId, OutgoingState>>>,
     quoted: Arc<Mutex<Elsewhere>>,
     phone: Phone,
@@ -659,18 +659,21 @@ impl Messages {
 
     /// How far a message of this account is.
     fn sending(&self, record: &MessageRecord) -> SendState {
-        if record.event_id.is_some() {
+        if record.recalled_by().is_some() {
             return SendState::Sent;
         }
+        let is_there = record.event_id.is_some();
         let Ok(channels) = self.channels() else {
             // The next login goes on with it.
-            return send_state(Some(OutgoingState::Waiting));
+            return send_state((!is_there).then_some(OutgoingState::Waiting));
         };
         // As the page has heard: only of what is new after that it hears
         // again. What it has not heard of has just come, or has gone.
         let heard = lock(&self.outgoing).get(&record.id).cloned();
         let state = heard.or_else(|| channels.state_of(&self.place.room, record));
-        let file = self.media().and_then(|media| media.state(&self.place.id, &record.id));
+        // Once the server has it, nothing from before that counts.
+        let state = state.filter(|state| !is_there || matches!(state, OutgoingState::NotRecalled(_)));
+        let file = self.media().and_then(|media| media.state(record));
         match (state, file) {
             // It waited after the last attempt, but its file is on its way
             // again, which can take a while.
@@ -684,7 +687,8 @@ impl Messages {
         let mut views: Vec<_> = records.iter().map(|record| self.view(record)).collect();
         let contents = views.iter_mut().map(|view| &mut view.content);
         let shown = records.iter().copied().zip(contents).collect();
-        locate(&*self.archive, self.media(), &self.place.id, shown).await?;
+        let whereabouts = |record: &MessageRecord| Whereabouts::of(self.media(), record);
+        locate(&*self.archive, &self.place.id, shown, whereabouts).await?;
         Ok(views)
     }
 
@@ -1077,6 +1081,7 @@ fn send_state(state: Option<OutgoingState>) -> SendState {
         Some(OutgoingState::Waiting) => waits(WaitReason::Network),
         Some(OutgoingState::FromBackup) => waits(WaitReason::FromBackup),
         Some(OutgoingState::Failed(error)) => SendState::Failed { error },
+        Some(OutgoingState::NotRecalled(error)) => SendState::NotRecalled { error },
     }
 }
 

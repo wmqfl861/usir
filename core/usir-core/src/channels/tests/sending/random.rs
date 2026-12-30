@@ -11,6 +11,10 @@ use usir_media::content::file_of;
 use usir_types::Rng;
 use usir_types::matrix::SyncPosition;
 
+use super::super::super::kept::{Waiting, read_all};
+use super::super::super::recalls::RECALL;
+use super::super::super::stamp::NUMBER;
+use super::super::keys::numbered;
 use super::files::bytes;
 use super::*;
 
@@ -96,8 +100,21 @@ struct Life {
     bob: Phone,
     /// How many messages there were: no two say the same.
     said: usize,
-    /// What alice has written on this phone, and not taken back.
+    /// What alice has written on this phone, but for what she has taken back
+    /// before it went anywhere.
     written: Vec<String>,
+    /// What she has taken back otherwise, on this phone.
+    taken_back: BTreeMap<MessageId, String>,
+    /// Whether both of them are admins.
+    are_admins: bool,
+    /// What bob has taken back, or deleted as an admin.
+    of_bob: BTreeMap<EventId, String>,
+    /// What alice wanted to delete of others. The server may have done that
+    /// without that her phone knows.
+    of_alice: BTreeMap<EventId, String>,
+    /// The notices that were there before the last login of alice. This phone
+    /// has the keys of these from the server, and nobody vouches for them.
+    old_notices: BTreeSet<EventId>,
     /// How large the files are that went along with that: such a message does
     /// not hold up others, and is overtaken by them.
     files: BTreeMap<String, usize>,
@@ -153,7 +170,9 @@ const FOR_EVER: usize = 100_000;
 
 impl Life {
     async fn new(seed: u64) -> Self {
-        let community = Community::new(seed.is_multiple_of(2)).await;
+        let (encrypted, are_admins) = (seed.is_multiple_of(2), (seed / 2).is_multiple_of(2));
+        let admins: &[&str] = if are_admins { &["alice", "bob"] } else { &[] };
+        let community = Community::with_admins(encrypted, admins).await;
         let (alice, bob) = (community.member("alice").await, community.member("bob").await);
         let tablet = community.phone("alice").await;
         tablet.sync().await;
@@ -170,12 +189,21 @@ impl Life {
             bob,
             said: 0,
             written: Vec::new(),
+            taken_back: BTreeMap::new(),
+            are_admins,
+            of_bob: BTreeMap::new(),
+            of_alice: BTreeMap::new(),
+            old_notices: BTreeSet::new(),
             files: BTreeMap::new(),
             late: BTreeSet::new(),
             failed: BTreeSet::new(),
             recovery,
             story: Story(seed, Vec::new()),
         }
+    }
+
+    fn is_encrypted(&self) -> bool {
+        matches!(self.community.rule, KeyRule::Community { .. })
     }
 
     fn becomes(&mut self, weather: Weather) {
@@ -205,7 +233,7 @@ impl Life {
             true => usize::try_from(self.dice.below(60)).unwrap(),
             false => FOR_EVER,
         };
-        let is_over = match self.dice.below(24) {
+        let is_over = match self.dice.below(29) {
             0..=4 => self.writes(steps).await,
             5..=9 => self.syncs(steps).await,
             10..=11 => {
@@ -217,7 +245,12 @@ impl Life {
             16 => self.reads(steps).await,
             17..=18 => self.scrolls_up(steps).await,
             19..=20 => self.sends_again(steps).await,
-            21 => self.takes_back(steps).await,
+            21..=23 => self.takes_back(steps).await,
+            24..=25 => {
+                self.bob_takes_back().await;
+                true
+            }
+            26 => self.deletes(steps).await,
             _ => self.waits(steps).await,
         };
         if !is_over || self.dice.once_in(10) {
@@ -299,9 +332,53 @@ impl Life {
             self.said += 1;
             let body = format!("b{}", self.said);
             self.story.tell(format!("{} says {body}", who.me));
-            who.says(&body).await;
+            // The tablet has another app.
+            let has_number = self.is_encrypted() && who.me == self.bob.me;
+            match has_number {
+                true => who.sends(numbered(&body, self.said as u64)).await,
+                false => who.says(&body).await,
+            };
         }
         self.becomes(weather);
+    }
+
+    async fn bob_takes_back(&mut self) {
+        let weather = self.weather;
+        self.becomes(Weather::Fine);
+        self.bob.sync().await;
+        let mut messages = self.bob.messages().await;
+        let may_delete = |message: &MessageRecord| self.are_admins || message.sender == self.bob.me;
+        messages.retain(|message| may_delete(message) && stands(message));
+        if let Some(message) = self.dice.pick(&messages) {
+            let body = says(message);
+            self.story.tell(format!("{} takes {body} back", self.bob.me));
+            self.bob.channels.delete(&self.bob.room, &message.id).await.unwrap();
+            assert_eq!(self.bob.sends_out().await, []);
+            assert_eq!(self.bob.archive.records("channel", "back/").await.unwrap(), []);
+            self.of_bob.insert(message.event_id.clone().unwrap(), body);
+        }
+        self.becomes(weather);
+    }
+
+    /// Alice deletes what somebody else has written.
+    async fn deletes(&mut self, steps: usize) -> bool {
+        let App { phone, sending, .. } = &mut self.app;
+        let mut messages = phone.messages().await;
+        messages.retain(|message| message.sender != phone.me && stands(message));
+        let Some(message) = self.dice.pick(&messages).filter(|_| self.are_admins) else {
+            return true;
+        };
+        let body = says(message);
+        self.story.tell(format!("deletes {body}, {steps} steps"));
+        self.of_alice.insert(message.event_id.clone().unwrap(), body.clone());
+        let deleting = phone.channels.delete(&phone.room, &message.id);
+        let done = meanwhile(sending, deleting, &self.dice, steps).await;
+        if let Some(Err(error)) = &done {
+            self.story.tell(format!("  {error}"));
+        }
+        let is_gone = !stands(&phone.message(&message.id).await);
+        assert!(is_gone || !matches!(done, Some(Ok(()))), "{body} is not deleted");
+        done.is_some()
     }
 
     async fn time_passes(&mut self) -> bool {
@@ -315,7 +392,7 @@ impl Life {
             let there = self.on_the_server().await;
             let phone = &self.app.phone;
             for message in phone.messages().await {
-                let body = says(&message);
+                let body = self.said_by(&message);
                 let has_file = self.files.contains_key(&body) && there.contains(&body);
                 if has_file && !has_told_of(phone, &message).await {
                     self.late.insert(body);
@@ -385,27 +462,52 @@ impl Life {
     async fn takes_back(&mut self, steps: usize) -> bool {
         let App { phone, sending, .. } = &mut self.app;
         let mut messages = phone.messages().await;
-        messages.retain(|message| message.sender == phone.me && message.marks().gap.is_none());
+        messages.retain(|message| message.sender == phone.me && stands(message));
         let Some(message) = self.dice.pick(&messages) else {
             return true;
         };
         let body = says(message);
         self.story.tell(format!("takes {body} back, {steps} steps"));
-        let back = async { phone.channels.recall(&phone.room, &message.id).await };
-        let taken_back = meanwhile(sending, back, &self.dice, steps).await;
-        let is_gone = match &taken_back {
-            Some(Err(error)) => {
-                assert_eq!(error.kind, ErrorKind::Unsupported);
-                false
+        let back = async { phone.channels.recall(&phone.room, &message.id).await.unwrap() };
+        let is_over = meanwhile(sending, back, &self.dice, steps).await.is_some();
+        let messages = phone.messages().await;
+        match messages.iter().find(|now| now.id == message.id) {
+            Some(now) if stands(now) => {
+                assert!(!is_over || self.has_refused_it(now), "{body} is not taken back");
             }
-            Some(Ok(())) => true,
-            None => !phone.messages().await.iter().any(|message| says(message) == body),
-        };
-        if is_gone {
-            self.written.retain(|written| *written != body);
-            self.files.remove(&body);
+            Some(_) => {
+                self.taken_back.insert(message.id.clone(), body);
+            }
+            // It went from the phone without a trace, and without having gone
+            // anywhere else.
+            None if !self.taken_back.contains_key(&message.id) => {
+                self.written.retain(|written| *written != body);
+                self.files.remove(&body);
+            }
+            None => {}
         }
-        taken_back.is_some()
+        is_over
+    }
+
+    /// Whether the server did not delete the own `message` that was taken
+    /// back, and so it stands again.
+    fn has_refused_it(&self, message: &MessageRecord) -> bool {
+        let phone = &self.app.phone;
+        let state = phone.channels.state_of(&phone.room, message);
+        matches!(state, Some(OutgoingState::NotRecalled(_)))
+    }
+
+    /// What `message` said, also when somebody has taken it back.
+    fn said_by(&self, message: &MessageRecord) -> String {
+        if message.recalled_by().is_none() {
+            return says(message);
+        }
+        let of_event = || {
+            let event = message.event_id.as_ref()?;
+            self.of_bob.get(event).or_else(|| self.of_alice.get(event))
+        };
+        let body = self.taken_back.get(&message.id).or_else(of_event);
+        body.expect("somebody has taken it back").clone()
     }
 
     /// Nothing but the messages that go out.
@@ -433,6 +535,8 @@ impl Life {
             }
             3 => {
                 self.story.tell("logs in once more");
+                let notices = self.community.notices(&self.bob).await;
+                self.old_notices = notices.into_iter().map(|notice| notice.event_id).collect();
                 (self.logs_in_again(phone).await, VecDeque::new())
             }
             _ => {
@@ -466,7 +570,11 @@ impl Life {
         let inner = &phone.channels.inner;
         let rests = async {
             inner.queue.read(&*inner.archive).await.unwrap();
-            drop(inner.writing.lock().await);
+            // Whoever waits for the lock already would get it after us, and
+            // keep it.
+            while inner.writing.try_lock().is_err() {
+                tokio::task::yield_now().await;
+            }
         };
         meanwhile(sending, rests, &self.dice, FOR_EVER).await;
     }
@@ -491,18 +599,27 @@ impl Life {
         let mut seen = BTreeSet::new();
         let mut on_their_way = BTreeSet::new();
         for message in messages.iter().filter(|message| message.marks().gap.is_none()) {
-            let body = says(message);
+            let body = self.said_by(message);
             assert!(seen.insert(body.clone()), "{body} is there twice");
-            if message.event_id.is_none() || message.marks().unplaced {
+            if message.event_id.is_none() || message.marks().unplaced || !stands(message) {
                 on_their_way.insert(body.clone());
             }
             if why_not(phone, message).is_some() {
                 self.failed.insert(body);
+            } else if stands(message) && self.taken_back.contains_key(&message.id) {
+                assert!(self.has_refused_it(message), "{body} was taken back");
+                // When its answers got lost, the server has deleted it.
+                on_their_way.insert(body);
             }
         }
+        let taken_back: BTreeSet<&String> = self.taken_back.values().collect();
         for body in &self.written {
-            assert!(seen.contains(body), "{body} is lost");
+            let never_went = taken_back.contains(body) && !there.contains(body);
+            assert!(seen.contains(body) || never_went, "{body} is lost");
         }
+        // The phone has not heard of these yet, or not from somebody whom it
+        // can believe that.
+        on_their_way.extend(self.of_bob.values().chain(self.of_alice.values()).cloned());
         let twice = there.iter().collect::<BTreeSet<_>>().len() < there.len();
         assert!(!twice, "the server has one twice: {there:?}");
 
@@ -514,7 +631,7 @@ impl Life {
                 has_gap = true;
                 continue;
             }
-            let body = says(message);
+            let body = self.said_by(message);
             if on_their_way.contains(&body) {
                 continue;
             }
@@ -531,51 +648,82 @@ impl Life {
     async fn ends_well(&mut self) {
         self.story.tell("everything is well again");
         self.becomes(Weather::Fine);
-        loop {
+        for round in 0.. {
+            assert!(round < 100, "it does not come to an end");
             for _ in 0..3 {
                 self.syncs(FOR_EVER).await;
                 self.waits(FOR_EVER).await;
                 self.community.clock.advance(PAUSE);
             }
             self.syncs(FOR_EVER).await;
+            let mut pages = 0;
             while self.app.phone.messages().await.iter().any(|m| m.marks().gap.is_some()) {
                 self.scrolls_up(FOR_EVER).await;
+                pages += 1;
+                assert!(pages < 1000, "the gaps do not end");
             }
             self.check().await;
             // Nothing is missing any more: what the server does not have is
             // not there.
             let there = self.on_the_server().await;
             let phone = &self.app.phone;
-            let mut messages = phone.messages().await;
-            messages.retain(|message| why_not(phone, message).is_some());
-            if messages.is_empty() {
-                break;
+            let messages = phone.messages().await;
+            let mut is_over = phone.archive.records("channel", "back/").await.unwrap().is_empty();
+            for message in messages.iter().filter(|message| stands(message)) {
+                let body = says(message);
+                if why_not(phone, message).is_some() {
+                    self.story.tell(format!("sends {body} once more"));
+                    assert!(!there.contains(&body), "nobody has seen that {body} went");
+                    phone.channels.send_again(&phone.room, &message.id).await.unwrap();
+                    is_over = false;
+                } else if self.has_refused_it(message) {
+                    self.story.tell(format!("takes {body} back once more"));
+                    phone.channels.recall(&phone.room, &message.id).await.unwrap();
+                } else if self.of_alice.values().any(|other| *other == body) && !there.contains(&body) {
+                    self.story.tell(format!("deletes {body} once more"));
+                    phone.channels.delete(&phone.room, &message.id).await.unwrap();
+                    is_over = false;
+                }
             }
-            for message in messages {
-                let body = says(&message);
-                self.story.tell(format!("sends {body} once more"));
-                assert!(!there.contains(&body), "nobody has seen that {body} went");
-                phone.channels.send_again(&phone.room, &message.id).await.unwrap();
+            if is_over {
+                break;
             }
         }
 
         let there = self.on_the_server().await;
         let phone = &self.app.phone;
-        assert_eq!(phone.archive.records("channel", "out/").await.unwrap(), []);
-        assert_eq!(all_of(phone).await, there);
-        for body in &self.written {
-            assert!(there.contains(body), "{body} did not go");
+        assert_eq!(phone.archive.records("channel", "was/").await.unwrap(), []);
+        // Of those that alice has taken back the phone never finds out about
+        // some whether they went, because it is another device by now.
+        let outs = read_all::<Out>(&*phone.archive, "out/").await.unwrap();
+        assert!(outs.iter().all(|out| out.taken_back.is_some()), "{outs:?}");
+        assert_eq!(self.shown_on(phone).await, there);
+        let taken_back: BTreeSet<&String> = self.taken_back.values().collect();
+        // What bob has deleted can have gone once more, when nobody had told
+        // the phone that it was there before.
+        let of_bob: BTreeSet<&String> = self.of_bob.values().collect();
+        for body in self.written.iter().filter(|body| !of_bob.contains(body)) {
+            assert_ne!(there.contains(body), taken_back.contains(body), "{body}");
         }
-        let is_unplaced = |message: &MessageRecord| message.marks().unplaced;
-        assert!(!phone.messages().await.iter().any(is_unplaced));
-        let waits = |body: &&String| !self.failed.contains(*body) && !self.files.contains_key(*body);
+        // Then the event of it does not come any more, either.
+        for message in phone.messages().await.iter().filter(|message| message.marks().unplaced) {
+            assert!(self.of_bob.contains_key(message.event_id.as_ref().unwrap()));
+        }
+        let waits = |body: &&String| {
+            let is_overtaken = self.failed.contains(*body) || self.files.contains_key(*body);
+            !is_overtaken && !of_bob.contains(body)
+        };
         let went = there.iter().filter(|body| body.starts_with('a')).filter(waits);
-        let in_order = self.written.iter().filter(waits);
+        let stand = self.written.iter().filter(|body| !taken_back.contains(body));
+        let in_order = stand.filter(waits);
         assert!(went.eq(in_order), "in another order: {there:?}");
 
         // Whoever else is there has them all as well, each once.
         self.bob.sync().await;
+        let mut pages = 0;
         while self.bob.messages().await.iter().any(|m| m.marks().gap.is_some()) {
+            pages += 1;
+            assert!(pages < 1000, "the gaps of bob do not end");
             let gap = self.bob.messages().await.into_iter().find(|m| m.marks().gap.is_some());
             self.bob
                 .channels
@@ -583,21 +731,70 @@ impl Life {
                 .await
                 .unwrap();
         }
-        assert_eq!(all_of(&self.bob).await, there);
-        self.files_are_there().await;
+        assert_eq!(self.shown_on(&self.bob).await, there);
+        self.files_are_there(&there).await;
     }
 
-    /// The server keeps the files that messages show, and no others.
-    async fn files_are_there(&self) {
+    /// The messages that stand on `phone`, but for those that the server does
+    /// not have any more. Somebody has taken these back, and the phone could
+    /// not hear that from them: the server never took the notice, or nobody
+    /// vouches for its key; or it is about an own message of which the phone
+    /// did not know yet that it had gone, or does not know with which key.
+    async fn shown_on(&self, phone: &Phone) -> Vec<String> {
+        let all = TimelineGap::whole_timeline();
+        let page = phone.matrix.fill_gap(&phone.room, &all, 1000).await.unwrap();
+        let there: BTreeSet<&EventId> = page.events.iter().map(|event| &event.event_id).collect();
+        let mut notices = page
+            .events
+            .iter()
+            .filter(|event| event.event_type == RECALL)
+            .collect::<Vec<_>>();
+        let waiting = read_all::<Waiting>(&*phone.archive, "waits/").await.unwrap();
+        notices.retain(|notice| {
+            let waits = |waiting: &Waiting| waiting.message.as_str() == notice.event_id.as_str();
+            let is_old = phone.me != self.bob.me && self.old_notices.contains(&notice.event_id);
+            !is_old && !waiting.iter().any(waits)
+        });
+        let told: BTreeSet<_> = notices
+            .iter()
+            .filter_map(|notice| notice.content["event_id"].as_str())
+            .collect();
+
+        let mut shown = Vec::new();
+        for message in phone.messages().await.iter().filter(|message| stands(message)) {
+            let event = message.event_id.as_ref().expect("nothing waits any more");
+            if there.contains(event) {
+                shown.push(says(message));
+                continue;
+            }
+            let marks = message.marks();
+            let has_no_stamp = marks.stamp.is_none() && message.content.get(NUMBER).is_some();
+            let is_told = !self.is_encrypted() || told.contains(event.as_str());
+            assert!(
+                !is_told || marks.unplaced || has_no_stamp,
+                "{} was taken back",
+                says(message)
+            );
+        }
+        shown
+    }
+
+    /// The server keeps the files that messages show, and no others. These are
+    /// `there`.
+    async fn files_are_there(&self, there: &[String]) {
         let phone = &self.app.phone;
-        phone.media.settle_all().await.unwrap();
+        // The first time the server can say that an event with a file is
+        // deleted by now, and only then hears that it can go.
+        for _ in 0..2 {
+            phone.media.settle_all().await.unwrap();
+        }
         assert_eq!(phone.archive.noted_files("media").await.unwrap(), []);
         assert_eq!(phone.archive.records("media", "").await.unwrap(), []);
         self.community.clock.advance(DAY * 2);
         let mut used = 0;
         for message in self.bob.messages().await {
             let body = says(&message);
-            let Some(size) = self.files.get(&body) else {
+            let Some(size) = self.files.get(&body).filter(|_| there.contains(&body)) else {
                 continue;
             };
             let uri = file_of(&message.content).unwrap().uri;
@@ -612,8 +809,10 @@ impl Life {
     }
 }
 
-async fn all_of(phone: &Phone) -> Vec<String> {
-    phone.messages().await.iter().map(says).collect()
+/// Whether `message` says something: it is no gap, and nobody has taken it
+/// back.
+fn stands(message: &MessageRecord) -> bool {
+    message.marks().gap.is_none() && message.recalled_by().is_none()
 }
 
 fn says(message: &MessageRecord) -> String {

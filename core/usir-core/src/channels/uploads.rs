@@ -11,7 +11,7 @@
 use serde_json::Value;
 use usir_types::archive::MessageRecord;
 use usir_types::media::{InCommunity, MediaUse};
-use usir_types::{CommunityRef, ConversationId, ErrorKind, MessageId, Result, RoomId, UsirError};
+use usir_types::{CommunityRef, ConversationId, ErrorKind, MessageId, Result, RoomId};
 
 use super::queue::Outlook;
 use super::work::Work;
@@ -31,32 +31,10 @@ impl Channel {
 }
 
 impl Inner {
-    /// Has the files of `message` in `room` on the server, for as long as they
-    /// are to go there. `look` and `pause` are as for
-    /// [`Self::keep_sending`](super::Channels::keep_sending).
-    pub(super) async fn upload<T, F>(
-        &self,
-        room: &RoomId,
-        message: &MessageId,
-        look: &impl Fn() -> T,
-        pause: &impl Fn(T, UsirError, u32) -> F,
-    ) where
-        F: Future<Output = ()>,
-    {
-        let mut failures = 0;
-        loop {
-            let seen = look();
-            let Err(e) = self.try_to_upload(room, message).await else {
-                return;
-            };
-            failures += 1;
-            pause(seen, e, failures).await;
-        }
-    }
-
-    /// Makes one attempt. Fails when there is to be another one later; when
-    /// there is not, the message does not go either.
-    async fn try_to_upload(&self, room: &RoomId, message: &MessageId) -> Result<()> {
+    /// Makes one attempt to have the files of `message` in `room` on the
+    /// server, if they are still to go there. Fails when there is to be another
+    /// one later; when there is not, the message does not go either.
+    pub(super) async fn upload(&self, room: &RoomId, message: &MessageId) -> Result<()> {
         let Err(error) = self.bring_files(room, message).await else {
             return Ok(());
         };

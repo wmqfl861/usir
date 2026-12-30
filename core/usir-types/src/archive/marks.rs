@@ -188,12 +188,12 @@ impl MessageRecord {
     ///
     /// The copy is better when this phone cannot read the message or does not
     /// know who wrote it, and the phone that wrote the backup could and did.
-    /// What was taken back here stays so, and what that phone could not know
-    /// yet is as this one says: the place of an own message, and that an
-    /// operator deleted it.
+    /// What that phone could not know yet is as this one says: that the
+    /// message was taken back, the place of an own one, and that an operator
+    /// deleted it.
     pub fn better_copy(&self, mut copy: MessageRecord) -> Option<MessageRecord> {
         let is_clear = |message: &Self| !message.is_unproven() && message.marks().unreadable.is_none();
-        if self.recalled_by().is_some() || is_clear(self) || !is_clear(&copy) {
+        if is_clear(self) || !is_clear(&copy) {
             return None;
         }
         copy.id = self.id.clone();
@@ -207,6 +207,9 @@ impl MessageRecord {
         marks.stamp = marks.stamp.or(here.stamp);
         marks.deleted_by_operator |= here.deleted_by_operator;
         let _ = copy.set_marks(&marks);
+        if let Some(by) = self.recalled_by() {
+            copy.recall(by);
+        }
         Some(copy)
     }
 }
@@ -302,14 +305,14 @@ mod tests {
         assert_eq!(message(json!({ "org.usir.local": "doubt" })).marks(), Marks::default());
     }
 
-    /// Whoever takes a message back leaves nothing of it, but what tells it
-    /// from its copies, and whose it is said to be.
+    /// Whoever takes a message back leaves nothing of it, but where it is,
+    /// what tells it from its copies, and whose it is said to be.
     #[test]
-    fn a_recalled_message_keeps_its_time_its_stamp_and_the_doubt() {
+    fn a_recalled_message_keeps_its_place_its_stamp_and_the_doubt() {
         let mut recalled = message(json!({ "body": "a secret" }));
         assert!(recalled.set_marks(&all()));
         recalled.recall(RecalledBy::Admin);
-        let kept = json!({ "sent_at": 3, "stamp": "s", "doubt": "handed_over" });
+        let kept = json!({ "sent_at": 3, "stamp": "s", "doubt": "handed_over", "unplaced": true });
         assert_eq!(
             recalled.content,
             json!({ "org.usir.recalled": "admin", "org.usir.local": kept })

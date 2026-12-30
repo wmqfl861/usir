@@ -86,7 +86,11 @@ async fn verified(setup: &Setup<'_, RealIdentityHarness>, phone: &Real<'_>, give
 }
 
 /// The user starts over on `phone`, or goes on where that stopped.
-async fn start_over(setup: &Setup<'_, RealIdentityHarness>, phone: &Real<'_>, given: Option<&str>) -> Result<()> {
+pub(super) async fn start_over(
+    setup: &Setup<'_, RealIdentityHarness>,
+    phone: &Real<'_>,
+    given: Option<&str>,
+) -> Result<()> {
     let ResetStarted::NeedsReauth(pending) = phone.identity.start_reset(given).await? else {
         return Ok(());
     };
@@ -219,7 +223,7 @@ async fn asks_again(setup: &Setup<'_, RealIdentityHarness>, phone: &Real<'_>, be
         assert_eq!(known.has, Recovery::Missing, "{what}");
         assert!(known.remind_from.expect(what) <= setup.harness.clock.now(), "{what}");
     }
-    for typed in opens_something(phone).await {
+    for typed in [PASSWORD, TYPED] {
         let refused = phone.identity.set_recovery(typed).await.expect_err(what);
         assert_eq!(code(refused), reused(), "{what}");
     }
@@ -227,16 +231,7 @@ async fn asks_again(setup: &Setup<'_, RealIdentityHarness>, phone: &Real<'_>, be
     has_started_over(setup, phone, before, what).await;
 }
 
-/// What the user had before as they may type it, while it still opens
-/// something. After that nobody can tell.
-async fn opens_something(phone: &Real<'_>) -> Vec<&'static str> {
-    match phone.client.opens_recovery_key(&passphrase(PASSWORD)).await.unwrap() {
-        true => vec![PASSWORD, TYPED],
-        false => Vec::new(),
-    }
-}
-
-fn reused() -> (ErrorKind, String) {
+pub(super) fn reused() -> (ErrorKind, String) {
     (ErrorKind::InvalidInput, codes::RECOVERY_SECRET_REUSED.to_owned())
 }
 
@@ -341,7 +336,7 @@ async fn goes_on(
             phone.identity.set_recovery(NEXT).await.expect(what);
         }
         (Then::FromTheStart, _) if !is_key => {
-            for typed in opens_something(phone).await {
+            for typed in [PASSWORD, TYPED] {
                 let refused = phone.identity.start_reset(Some(typed)).await.expect_err(what);
                 assert_eq!(code(refused), reused(), "{what}");
             }
@@ -470,10 +465,19 @@ fn what_opens_the_old_identity_is_refused() {
             let refused = phone.identity.start_reset(Some(typed)).await.unwrap_err();
             assert_eq!(code(refused), reused());
         }
-        // The one before that opens nothing any more.
-        start_over(&setup, phone, Some(PASSWORD)).await.unwrap();
-        brings_back(&setup, phone, PASSWORD, &[&before.messages[0]], "with the first one").await;
-        opens_nothing(phone, &key, "with the first one").await;
+        // The one before that opens nothing any more, unless the server puts
+        // back what it opened.
+        let refused = phone.identity.start_reset(Some(PASSWORD)).await.unwrap_err();
+        assert_eq!(code(refused), reused());
+        start_over(&setup, phone, Some(NEXT)).await.unwrap();
+        brings_back(&setup, phone, NEXT, &[&before.messages[0]], "with a new one").await;
+        // Nor does any of them ever recover the new identity.
+        for typed in [PASSWORD, TYPED, &key] {
+            opens_nothing(phone, typed, "with a new one").await;
+            let refused = phone.identity.set_recovery(typed).await.unwrap_err();
+            assert_eq!(code(refused), reused());
+        }
+        brings_back(&setup, phone, NEXT, &[&before.messages[0]], "after they were refused").await;
     });
 }
 
@@ -886,13 +890,20 @@ fn one_after_another() {
         brings_back(&setup, &carol, PASSWORD, &[], "the first").await;
 
         let message = write_message(&carol).await;
-        for (secret, before) in [(NEXT, PASSWORD), (OTHER_PASSWORD, NEXT), (PASSWORD, OTHER_PASSWORD)] {
+        let each = [PASSWORD, NEXT, OTHER_PASSWORD, "the last one that Carol takes"];
+        for (before, secret) in each.iter().enumerate().skip(1) {
             let shown = setup.server.shown_identity(&carol.user_id());
+            for secret in &each[..before] {
+                let refused = carol.identity.start_reset(Some(secret)).await.unwrap_err();
+                assert_eq!(code(refused), reused(), "{secret}");
+            }
             start_over(&setup, &carol, Some(secret)).await.unwrap();
             assert_ne!(setup.server.shown_identity(&carol.user_id()), shown);
             assert_eq!(carol.identity.set_up().await.unwrap(), SetUp::Ready);
             brings_back(&setup, &carol, secret, &[&message], secret).await;
-            opens_nothing(&carol, before, secret).await;
+            for before in &each[..before] {
+                opens_nothing(&carol, before, secret).await;
+            }
         }
     });
 }

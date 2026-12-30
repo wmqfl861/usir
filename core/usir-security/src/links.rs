@@ -847,6 +847,7 @@ mod tests {
             verified_in_person: false,
             accepted: None,
             accepted_in_person: false,
+            not_as_scanned: false,
             key_identity: is_key_identity.then_some(KeyIdentityCheck {
                 declaration,
                 remembered: None,

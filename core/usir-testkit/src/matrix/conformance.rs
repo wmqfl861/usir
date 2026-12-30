@@ -62,7 +62,8 @@ use ed25519_dalek::{Signature, VerifyingKey};
 use futures::{FutureExt, StreamExt};
 use serde_json::{Value, json};
 use usir_types::crypto::{
-    ReauthCredential, RecoveryKey, RecoveryOutcome, RecoveryPassphrase, RecoverySecret, RecoveryState,
+    KeyDerivation, ReauthCredential, RecoveryKey, RecoveryKeyCheck, RecoveryOutcome, RecoveryPassphrase,
+    RecoverySecret, RecoveryState,
 };
 use usir_types::error::codes::{
     INVALID_INPUT, M_BAD_STATE, M_FORBIDDEN, M_INVALID_PARAM, M_KEY_TOO_LARGE, M_NOT_FOUND, M_PROFILE_TOO_LARGE,
@@ -378,6 +379,7 @@ macro_rules! matrix_conformance_tests {
             deleted_messages_are_gone,
             who_may_delete_a_message,
             a_message_sent_again_is_the_same,
+            a_message_can_relate_to_the_creation_of_its_room,
             a_device_knows_its_messages_again,
             nothing_goes_to_a_room_that_was_left,
             messages_need_a_key_rule,
@@ -428,6 +430,7 @@ macro_rules! matrix_conformance_tests {
             recovery_restores_cross_signing_on_a_new_device,
             recovery_keys_open_secret_storage,
             secret_storage_needs_the_app_parameters,
+            a_recovery_secret_is_known_again,
             enabling_recovery_needs_the_private_keys,
             enabling_recovery_again_starts_over,
             changing_the_recovery_secret_moves_every_secret,
@@ -2286,7 +2289,8 @@ pub async fn knocks_are_seen_by_every_device_of_the_knocker(harness: &dyn Matrix
 
 /// The creator of a room is known from the stripped state of an invite or
 /// a knock before joining, stays known after a refused knock, and is not
-/// known for a room the account has nothing to do with.
+/// known for a room the account has nothing to do with, or was in only
+/// between two syncs.
 pub async fn room_creators_are_known_before_joining(harness: &dyn MatrixHarness) {
     let alice = harness.new_account().await;
     let bob = harness.new_account().await;
@@ -2341,6 +2345,15 @@ pub async fn room_creators_are_known_before_joining(harness: &dyn MatrixHarness)
     assert_eq!(dave.matrix.room_creator(&room).await.expect("creator"), None);
     let unknown = RoomId::new(format!("!nosuchroom:{}", server_of(&dave.user_id)));
     assert_eq!(dave.matrix.room_creator(&unknown).await.expect("creator"), None);
+
+    // Nothing comes along with a join: the account was in and out again before
+    // a sync said a word of the room.
+    let public = StateEvent::new("m.room.join_rules", json!({ "join_rule": "public" }));
+    let open = plain_room(&alice, vec![public]).await;
+    let via = [server_of(&alice.user_id)];
+    dave.matrix.join_via(&open, &via).await.expect("join");
+    dave.matrix.leave(&open).await.expect("leave");
+    assert_eq!(dave.matrix.room_creator(&open).await.expect("creator"), None);
 }
 
 /// Whoever is invited to a room or knocked on it can read what came along:
@@ -2586,7 +2599,8 @@ pub async fn new_devices_learn_of_removals_and_bans(harness: &dyn MatrixHarness)
 }
 
 /// The whole current state of a room comes in one call, with the sender
-/// and event ID of every state event.
+/// and event ID of every state event. Somebody who has left gets it as it was
+/// then.
 pub async fn room_state_lists_every_state_event(harness: &dyn MatrixHarness) {
     let alice = harness.new_account().await;
     let request = CreateRoom {
@@ -2622,6 +2636,21 @@ pub async fn room_state_lists_every_state_event(harness: &dyn MatrixHarness) {
         assert_eq!(event.encryption, EventEncryption::Plain);
         assert!(!event.event_id.as_str().is_empty());
     }
+
+    let bob = harness.new_account().await;
+    invite_and_join(harness, &alice, &bob, &room).await;
+    bob.matrix.leave(&room).await.expect("leave");
+    let name = StateEvent::new("m.room.name", json!({ "name": "later" }));
+    alice.matrix.send_state(&room, name).await.expect("rename");
+    let state = bob.matrix.room_state(&room).await.expect("the state from then");
+    let content = |event_type: &str, state_key: &str| {
+        let is_it =
+            |event: &&RoomEvent| event.event_type == event_type && event.state_key.as_deref() == Some(state_key);
+        state.iter().find(is_it).map(|event| event.content.clone())
+    };
+    assert_eq!(content("m.room.name", ""), Some(json!({ "name": "all of the state" })));
+    let own = content("m.room.member", bob.user_id.as_str()).expect("the own member event");
+    assert_eq!(own["membership"], "leave");
 }
 
 /// A device has the state events of a room itself, as its last sync left
@@ -3587,10 +3616,27 @@ async fn recovery_state(account: &TestAccount) -> RecoveryState {
     account.crypto.recovery_state().await.expect("the recovery state")
 }
 
+/// By what the default key of the account is known.
+async fn default_key(account: &TestAccount) -> Option<RecoveryKeyCheck> {
+    let key = account.crypto.default_recovery_key().await;
+    key.expect("what recovers the account")
+}
+
 /// Whether the account is recovered with a passphrase.
 async fn takes_passphrase(account: &TestAccount) -> bool {
-    let takes = account.crypto.recovery_takes_passphrase().await;
-    takes.expect("what recovers the account")
+    default_key(account).await.is_some_and(|key| key.passphrase.is_some())
+}
+
+/// Whether `secret` opens the key that `check` is of, on the device of
+/// `account`.
+async fn opens(account: &TestAccount, secret: &RecoverySecret, check: &RecoveryKeyCheck) -> bool {
+    account.crypto.opens(secret, check).await.expect("no request")
+}
+
+/// By what the device of `account` knows `secret` again.
+async fn check_for(account: &TestAccount, secret: &RecoverySecret) -> RecoveryKeyCheck {
+    let check = account.crypto.recovery_key_check(secret).await;
+    check.expect("no request")
 }
 
 /// C7 recovery with a passphrase: secret storage set up on one device gives
@@ -3734,6 +3780,89 @@ pub async fn recovery_keys_open_secret_storage(harness: &dyn MatrixHarness) {
     let own = second.crypto.own_cross_signing().await.expect("after recovery");
     assert!(own.has_private_keys);
     assert!(own.device_signed);
+}
+
+/// What is kept of a secret storage key tells what opened it from everything
+/// else, on every device and also when the account has another key by then. So
+/// does what a device makes up for a secret that opened nothing.
+pub async fn a_recovery_secret_is_known_again(harness: &dyn MatrixHarness) {
+    let alice = cross_signed_account(harness).await;
+    assert_eq!(default_key(&alice).await, None, "there is none");
+    let secret = passphrase("correct horse battery staple");
+    let key = alice.crypto.enable_recovery(&secret).await.expect("enable recovery");
+    let first = default_key(&alice).await.expect("the default key");
+    let iterations = first.passphrase.as_ref().map(|how| how.iterations);
+    assert_eq!(iterations, Some(500_000));
+    // It takes no other description than the one that the server has.
+    assert_eq!(check_for(&alice, &secret).await, first);
+    let description = description_type(&default_key_id(harness, &alice).await);
+    let description = harness
+        .account_data(&alice, &description)
+        .await
+        .expect("its description");
+    assert_eq!(
+        [&json!(first.iv), &json!(first.mac)],
+        ["iv", "mac"].map(|field| &description[field])
+    );
+    let new = new_recovery_key(&alice);
+    let changed = alice.crypto.change_recovery_secret(&secret, &new).await;
+    changed.expect("another recovery secret");
+    let second = default_key(&alice).await.expect("the default key");
+    assert_eq!(second.passphrase, None);
+
+    let phone = harness.new_device(&alice).await;
+    let [typed, wrong] = ["correct horse battery staple", "wrong horse battery staple"].map(passphrase);
+    for (secret, opened) in [
+        (&typed, [true, false]),
+        (&RecoverySecret::Key(key), [true, false]),
+        (&wrong, [false, false]),
+        (&new, [false, true]),
+        (&new_recovery_key(&alice), [false, false]),
+    ] {
+        for (check, opened) in [&first, &second].into_iter().zip(opened) {
+            assert_eq!(opens(&phone, secret, check).await, opened, "{secret:?} {check:?}");
+        }
+    }
+
+    // One that has opened nothing is known by a key of its own.
+    let own = check_for(&phone, &wrong).await;
+    assert!(own != first && own.passphrase.is_some());
+    assert!(opens(&alice, &passphrase("wrong horse battery staple"), &own).await);
+    assert!(!opens(&alice, &secret, &own).await);
+    let own = check_for(&phone, &new).await;
+    assert!(own.passphrase.is_none() && opens(&alice, &new, &own).await);
+    assert!(!opens(&alice, &wrong, &own).await);
+
+    // Nothing opens what the app would not open either.
+    for iterations in [0, 1_000_001, u64::MAX] {
+        let salt = "salt".to_owned();
+        let check = RecoveryKeyCheck {
+            passphrase: Some(KeyDerivation { salt, iterations }),
+            ..first.clone()
+        };
+        assert!(!opens(&phone, &typed, &check).await, "{iterations}");
+    }
+    for field in ["", "AAAA", "no base64!"] {
+        for (iv, mac) in [(field, first.mac.as_str()), (&first.iv, field)] {
+            let check = RecoveryKeyCheck {
+                iv: iv.to_owned(),
+                mac: mac.to_owned(),
+                passphrase: None,
+            };
+            assert!(!opens(&phone, &new, &check).await, "{check:?}");
+        }
+    }
+    let no_key = RecoverySecret::Key(RecoveryKey::new("not a recovery key".to_owned()));
+    let code = codes::RECOVERY_KEY_MALFORMED;
+    let refused = phone.crypto.recovery_key_check(&no_key).await;
+    assert_refused(
+        refused,
+        ErrorKind::InvalidInput,
+        code,
+        "what to know no recovery key by",
+    );
+    let refused = phone.crypto.opens(&no_key, &first).await;
+    assert_refused(refused, ErrorKind::InvalidInput, code, "text that is no recovery key");
 }
 
 /// A server cannot make a device derive a key with parameters the app does
@@ -4524,14 +4653,15 @@ pub async fn room_keys_come_back_from_the_key_backup(harness: &dyn MatrixHarness
 
 /// A message that a device cannot read opens once its key has come, here from
 /// the key backup: the device hears of the key, and the message it has is
-/// enough. Without the key, and when it has been read before, it stays as it
-/// is.
+/// enough, also when the server has deleted it meanwhile. Without the key, and
+/// when it has been read before, it stays as it is.
 pub async fn messages_open_once_their_key_has_come(harness: &dyn MatrixHarness) {
     let (alice, bob, room) = shared_encrypted_room(harness).await;
     let secret = new_recovery_key(&alice);
     alice.crypto.enable_recovery(&secret).await.expect("enable recovery");
     alice.crypto.reset_key_backup(&secret).await.expect("a key backup");
     let sent = send_text(&bob, &room, "from bob").await;
+    let regretted = send_text(&bob, &room, "said too much").await;
     let read = sees(harness, &alice, &sent).await;
     assert_eq!(alice.matrix.look_again(&read).await, Ok(read.clone()));
     backed_up(harness, &alice, 1).await;
@@ -4541,6 +4671,8 @@ pub async fn messages_open_once_their_key_has_come(harness: &dyn MatrixHarness) 
     let sealed = second.matrix.event(&room, &sent).await.expect("fetch the message");
     assert_eq!(sealed.encryption, EventEncryption::UnableToDecrypt);
     assert_eq!(second.matrix.look_again(&sealed).await, Ok(sealed.clone()));
+    let taken_back = second.matrix.event(&room, &regretted).await.expect("fetch the other");
+    bob.matrix.redact(&room, &regretted).await.expect("delete it");
 
     let restored = second.crypto.restore_room_keys_from_backup().await;
     restored.expect("restore the room keys");
@@ -4561,6 +4693,10 @@ pub async fn messages_open_once_their_key_has_come(harness: &dyn MatrixHarness) 
     assert_eq!(opened.encryption, from_a_backup);
     assert_eq!(second.matrix.event(&room, &sent).await, Ok(opened.clone()));
     assert_eq!(second.matrix.look_again(&opened).await, Ok(opened));
+    let opened = second.matrix.look_again(&taken_back).await.expect("look again");
+    assert_eq!(opened.content["body"], "said too much");
+    let gone = second.matrix.event(&room, &regretted).await;
+    assert_refused(gone, ErrorKind::NotFound, codes::MESSAGE_DELETED, "a deleted message");
 
     let elsewhere = RoomEvent {
         room_id: RoomId::new("!elsewhere:hs1.usir.test"),

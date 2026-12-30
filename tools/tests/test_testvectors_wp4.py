@@ -2,9 +2,9 @@
 """Independent checks of WP4's C7 test vectors (contracts/testvectors/identity/, links/,
 sealed/, backup/, migration/ and oidc-nonce/reauth.json).
 
-tools/testvectors/wp4/identity_ref.py, links_ref.py, sealed_ref.py, backup_ref.py and
+tools/testvectors/wp4/identity_ref.py, storage_ref.py, links_ref.py, sealed_ref.py, backup_ref.py and
 migration_ref.py produce these vectors with PyNaCl and the standard library. The tests here work them out
-another way: HKDF, Argon2id, Ed25519 and ChaCha20-Poly1305 from `cryptography` (OpenSSL)
+another way: HKDF, PBKDF2, Argon2id, Ed25519 and ChaCha20-Poly1305 from `cryptography` (OpenSSL)
 with HChaCha20 written out here, BIP-39 from the bit string, the known answers of the
 BIP-39 reference implementation, a strict JSON reader built on the hooks of the json
 module, a second verifier written from contracts/formats/identity.md, a second link reader
@@ -33,9 +33,12 @@ import pytest
 from cryptography.exceptions import InvalidSignature, InvalidTag
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
+from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from cryptography.hazmat.primitives.ciphers.aead import ChaCha20Poly1305
+from cryptography.hazmat.primitives.hmac import HMAC
 from cryptography.hazmat.primitives.kdf.argon2 import Argon2id
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -54,6 +57,7 @@ CHECKED_FILES = [
     "identity/key-reauth.json",
     "identity/rotation-proof.json",
     "identity/own-chain.json",
+    "identity/storage-keys.json",
     "links/links.json",
     "migration/digits.json",
     "migration/files.json",
@@ -948,6 +952,70 @@ def test_oidc_nonces_only_for_server_names_in_lower_case() -> None:
 
 
 # ---------------------------------------------------------------------------
+# identity/storage-keys.json, against the Matrix specification and the schema
+
+_BASE58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+
+
+def _secret_storage_key(case: dict[str, Any]) -> bytes | None:
+    """The key that the user's recovery key is, or their password is made into for case["key"]."""
+    if "password" in case:
+        derivation = case["key"].get("passphrase")
+        if derivation is None or derivation["iterations"] > 1_000_000:
+            return None
+        salt = derivation["salt"].encode()
+        kdf = PBKDF2HMAC(algorithm=hashes.SHA512(), length=32, salt=salt, iterations=derivation["iterations"])
+        return kdf.derive(case["password"].encode())
+    number = 0
+    for letter in case["recovery_key"].replace(" ", ""):
+        number = number * 58 + _BASE58.index(letter)
+    raw, parity = number.to_bytes(35, "big"), 0
+    for byte in raw:
+        parity ^= byte
+    assert raw[:2] == bytes([0x8B, 0x01]) and parity == 0, case["id"]
+    return raw[2:34]
+
+
+def test_what_opens_a_key_agrees_with_the_matrix_specification() -> None:
+    cases = _load("identity/storage-keys.json")["opens"]
+    for case in cases:
+        iv, mac = (base64.b64decode(case["key"][name] + "==") for name in ("iv", "mac"))
+        assert (len(iv), len(mac)) == (16, 32), case["id"]
+        opens = False
+        if (key := _secret_storage_key(case)) is not None:
+            keys = HKDF(algorithm=hashes.SHA256(), length=64, salt=bytes(32), info=b"").derive(key)
+            encryptor = Cipher(algorithms.AES(keys[:32]), modes.CTR(iv)).encryptor()
+            check = HMAC(keys[32:], hashes.SHA256())
+            check.update(encryptor.update(bytes(32)) + encryptor.finalize())
+            opens = check.finalize() == mac
+        assert opens == case["opens"], case["id"]
+    assert {case["opens"] for case in cases} == {True, False}
+
+
+def _read_storage_keys(known: Any) -> dict[str, Any]:
+    """How the schema reads them: the result and, when valid, the keys, as a case has them."""
+    schema = _load_schema("formats/storage-keys-secret.schema.json")
+    validator = _schema_validator("formats/storage-keys-secret.schema.json")
+    version = known.get("v") if isinstance(known, dict) else None
+    if type(version) is int and version > 1:
+        return {"result": "unsupported_version"}
+    if known is NOT_JSON or not validator.is_valid(known):
+        return {"result": "malformed"}
+    fields = schema["properties"]["keys"]["items"]["properties"].keys()
+    return {"result": "valid", "keys": [{name: key[name] for name in key.keys() & fields} for key in known["keys"]]}
+
+
+def test_storage_keys_secrets_agree_with_their_schema() -> None:
+    cases = _load("identity/storage-keys.json")["secret"]
+    for case in cases:
+        read = _read_storage_keys(_strict_json(case["text"]))
+        assert read == {name: case[name] for name in ("result", "keys") if name in case}, case["id"]
+    schema = _load_schema("formats/storage-keys-secret.schema.json")
+    assert schema["examples"] == [json.loads(cases[0]["text"])]
+    assert {case["result"] for case in cases} == {"valid", "malformed", "unsupported_version"}
+
+
+# ---------------------------------------------------------------------------
 # The JSON Schemas in contracts/formats/ say the same about the shape
 
 # The results about the shape of an object, which a schema can see.
@@ -1573,7 +1641,11 @@ def test_record_key_messages_agree_with_a_second_reader() -> None:
             got = _record_and_master_key(content)
         assert (case["result"], _keys_in(case)) == ("ignored" if got is None else "valid", got or {}), case["id"]
         results.add(case["result"])
-    assert results == {"valid", "ignored"}
+        # What the device remembers of recovery keys reads for itself.
+        has_more = got is not None and "storage_keys" in content
+        assert case.get("remembered") == (_read_storage_keys(content["storage_keys"]) if has_more else None), case["id"]
+        results.add(case.get("remembered", {}).get("result"))
+    assert results == {"valid", "ignored", "malformed", "unsupported_version", None}
 
 
 def test_record_keys_are_written_canonically() -> None:
@@ -1596,10 +1668,14 @@ def test_the_record_key_schemas_agree_with_the_readers() -> None:
     for case in data["messages"]:
         # The schemas of events let later versions through; this reader ignores them.
         expected = case["result"] == "valid" or case["id"] == "version-2"
+        # A reader takes the record key from more than what a device writes.
+        expected = expected and case.get("remembered", {"result": "valid"})["result"] == "valid"
         assert message.is_valid(case["content"]) == expected, case["id"]
     first = data["write"][0]
     assert _load_schema("formats/record-key-secret.schema.json")["examples"] == [json.loads(first["secret"])]
-    assert _load_schema("events/identity/org.usir.device.record_key.schema.json")["examples"] == [first["message"]]
+    [remembers] = [case["content"] for case in data["messages"] if case["id"] == "with-what-is-remembered"]
+    examples = _load_schema("events/identity/org.usir.device.record_key.schema.json")["examples"]
+    assert examples == [first["message"], remembers]
 
 
 # ---------------------------------------------------------------------------

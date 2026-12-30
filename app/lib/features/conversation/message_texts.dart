@@ -13,6 +13,7 @@ import '../../generated/usir_error_codes.g.dart';
 import '../../shell/core_values.dart';
 import '../../shell/system_services.dart';
 import '../common/common.dart';
+import 'attachments.dart';
 import 'l10n/conversation_localizations.dart';
 
 /// Puts an error into words.
@@ -30,9 +31,11 @@ String fileErrorText(
   String size(int? bytes) => bytes == null ? 'none' : byteSize(context, bytes);
   return switch (error.code) {
     SystemErrorCodes.fileUnreadable => texts.conversationFileUnreadable,
-    UsirErrorCodes.mediaTooLarge => texts.conversationFileTooLarge(
-      size(params?.maxBytes),
-    ),
+    UsirErrorCodes.mediaTooLarge || _tooLargeForChat
+        when params?.maxBytes == 0 =>
+      texts.conversationRouteNoFiles,
+    UsirErrorCodes.mediaTooLarge ||
+    _tooLargeForChat => texts.conversationFileTooLarge(size(params?.maxBytes)),
     _notAsSent => texts.conversationFileNotAsSent,
     fileEmpty => texts.conversationFileEmpty,
     UsirErrorCodes.mediaClaimExpired => texts.conversationFileExpired,
@@ -46,6 +49,10 @@ String fileErrorText(
   };
 }
 
+/// No way to the peer of the private chat that there is now takes a file this
+/// large (`core/usir-ffi/src/api/conversation.rs`).
+const _tooLargeForChat = 'USIR_CHAT_FILE_TOO_LARGE';
+
 /// The server gave another file than the message tells of (`usir_media`).
 const _notAsSent = 'USIR_FILE_NOT_AS_SENT';
 
@@ -53,22 +60,53 @@ const _notAsSent = 'USIR_FILE_NOT_AS_SENT';
 const fileEmpty = 'USIR_FILE_EMPTY';
 
 /// What to say in place of the file of a message that says [content] when it
-/// is gone, or when only the archive that the message is in does not have it.
+/// is gone, or when it is only not here and comes from no [source].
 String goneText(
   BuildContext context,
-  MessageContent content, {
-  required bool inArchive,
-}) {
+  MessageContent content,
+  ContentSource source,
+) {
   final texts = ConversationLocalizations.of(context);
-  return switch (content) {
-    MessageContent_Image() when inArchive => texts.conversationArchiveNoImage,
-    MessageContent_Image() => texts.conversationImageGone,
-    MessageContent_Voice() when inArchive => texts.conversationArchiveNoVoice,
-    MessageContent_Voice() => texts.conversationVoiceGone,
-    _ when inArchive => texts.conversationArchiveNoFile,
-    _ => texts.conversationFileGone,
+  return switch ((content, _lacking(content, source))) {
+    (MessageContent_Image(), final place) => switch (place) {
+      ContentSource.outside => texts.conversationImageGone,
+      ContentSource.thisPhone => texts.conversationPhoneNoImage,
+      ContentSource.archive => texts.conversationArchiveNoImage,
+    },
+    (MessageContent_Voice(), final place) => switch (place) {
+      ContentSource.outside => texts.conversationVoiceGone,
+      ContentSource.thisPhone => texts.conversationPhoneNoVoice,
+      ContentSource.archive => texts.conversationArchiveNoVoice,
+    },
+    (_, final place) => switch (place) {
+      ContentSource.outside => texts.conversationFileGone,
+      ContentSource.thisPhone => texts.conversationPhoneNoFile,
+      ContentSource.archive => texts.conversationArchiveNoFile,
+    },
   };
 }
+
+/// The same for an image of which the small version shows.
+String onlySmallText(
+  BuildContext context,
+  MessageContent content,
+  ContentSource source,
+) {
+  final texts = ConversationLocalizations.of(context);
+  return switch (_lacking(content, source)) {
+    ContentSource.outside => texts.conversationImageGone,
+    ContentSource.thisPhone => texts.conversationPhoneOnlySmall,
+    ContentSource.archive => texts.conversationArchiveOnlySmall,
+  };
+}
+
+/// Where the file of a message that says [content] is missing: everywhere
+/// ([ContentSource.outside]), or as far as anybody here knows only in [source].
+ContentSource _lacking(MessageContent content, ContentSource source) =>
+    source == ContentSource.thisPhone &&
+        attachmentOf(content)?.state is AttachmentState_Gone
+    ? ContentSource.outside
+    : source;
 
 /// What the core library does not find on this phone.
 const _notHere = 'USIR_CLIENT_NOT_FOUND';
@@ -91,6 +129,7 @@ bool hasNoPreview(Object error) => switch (error) {
   UsirError(:final kind) => switch (kind) {
     ErrorKind.unsupported ||
     ErrorKind.notFound ||
+    ErrorKind.unauthorized ||
     ErrorKind.forbidden ||
     ErrorKind.invalidInput => true,
     _ => false,
@@ -99,8 +138,8 @@ bool hasNoPreview(Object error) => switch (error) {
   _ => true,
 };
 
-/// Which way a file goes that the user sends now, and how large it may be.
-/// The files of a channel all go through the server.
+/// Which way a file goes that the user sends now, and how large it may be; or
+/// why none can go. The files of a channel all go through the server.
 String routeText(
   BuildContext context,
   FileRoute route, {
@@ -112,6 +151,7 @@ String routeText(
     final bytes => byteSize(context, bytes.toInt()),
   };
   return switch (route.path) {
+    _ when route.maxBytes == BigInt.zero => texts.conversationRouteNoFiles,
     MessagePath.direct => texts.conversationRouteDirect(limit),
     MessagePath.relayed => texts.conversationRouteRelayed(limit),
     MessagePath.server => texts.conversationRouteServer(limit),
@@ -157,6 +197,7 @@ extension SendStateTexts on SendState {
       SendState_Delivered() => texts.conversationDelivered,
       SendState_NotReceived() => texts.conversationNotReceived,
       SendState_Failed() => texts.conversationFailed,
+      SendState_NotRecalled() => texts.conversationNotRecalled,
     };
   }
 
@@ -168,19 +209,19 @@ extension SendStateTexts on SendState {
     SendState_Sent() => Icons.check,
     SendState_Delivered() => Icons.done_all,
     SendState_NotReceived() => Icons.undo,
-    SendState_Failed() => Icons.error_outline,
+    SendState_Failed() || SendState_NotRecalled() => Icons.error_outline,
   };
 
-  /// What stands out: it needs the user, or did not arrive.
+  /// What stands out: it needs the user, did not arrive, or is still there.
   Tone? get tone => switch (this) {
     SendState_AsksForServer() || SendState_NotReceived() => Tone.warning,
-    SendState_Failed() => Tone.danger,
+    SendState_Failed() || SendState_NotRecalled() => Tone.danger,
     _ => null,
   };
 
-  /// Why it has not arrived, and what comes next; `null` when there is
-  /// nothing to say. [describe] puts an error into words. A message that
-  /// [hasFile] may lack that on this phone.
+  /// Why it has not arrived or is still there, and what comes next; `null`
+  /// when there is nothing to say. [describe] puts an error into words. A
+  /// message that [hasFile] may lack that on this phone.
   String? explanation(
     BuildContext context,
     DescribeError describe, {
@@ -195,6 +236,8 @@ extension SendStateTexts on SendState {
         WaitReason.bothChoices => texts.conversationWaitsByBothChoices,
         WaitReason.peerChoiceUnknown => texts.conversationWaitsForPeerChoice,
         WaitReason.peerIdentity => texts.conversationWaitsForIdentity,
+        WaitReason.largeFile => texts.conversationWaitsForLargeFile,
+        WaitReason.peerDownload => texts.conversationWaitsForDownload,
         WaitReason.fromBackup => texts.conversationWaitsFromBackup,
       },
       SendState_AsksForServer() => texts.conversationAsksText,
@@ -202,6 +245,9 @@ extension SendStateTexts on SendState {
       SendState_Failed(error: UsirError(code: _notHere)) when hasFile =>
         texts.conversationFileNotHere,
       SendState_Failed(:final error) => describe(context, error),
+      SendState_NotRecalled(:final error) => texts.conversationNotRecalledText(
+        describe(context, error),
+      ),
       SendState_Sending() || SendState_Sent() || SendState_Delivered() => null,
     };
   }

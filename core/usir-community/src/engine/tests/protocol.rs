@@ -45,9 +45,11 @@ fn said(time: Duration) -> String {
 
 #[test]
 fn the_examples_are_what_this_crate_reads_and_writes() {
-    // The number is the core's (WP3), which writes what its contract says.
+    // The number and what takes a message back are the core's (WP3), which
+    // writes what their contracts say.
     const NUMBER: &str = "field.org.usir.number";
-    let names = [NUMBER, events::PROFILE, events::REPORT, events::REPORT_ACK];
+    const RECALL: &str = "org.usir.community.recall";
+    let names = [NUMBER, RECALL, events::PROFILE, events::REPORT, events::REPORT_ACK];
     assert_eq!(DOCUMENT.matches("```json\n").count(), names.len());
 
     let numbers = contract(include_str!(
@@ -55,6 +57,11 @@ fn the_examples_are_what_this_crate_reads_and_writes() {
     ));
     let number = &example(NUMBER)["org.usir.number"];
     assert!(numbers["examples"].as_array().unwrap().contains(number), "{number}");
+    let recalls = contract(include_str!(
+        "../../../../../contracts/events/community/org.usir.community.recall.schema.json"
+    ));
+    let recall = example(RECALL);
+    assert!(recalls["examples"].as_array().unwrap().contains(&recall), "{recall}");
 
     let profile = example(events::PROFILE);
     let name = events::parse_profile(&profile).displayname;

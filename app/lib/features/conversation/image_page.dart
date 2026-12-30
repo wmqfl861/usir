@@ -14,6 +14,7 @@ import 'conversation_host.dart';
 import 'l10n/conversation_localizations.dart';
 import 'message_files.dart';
 import 'message_menu.dart';
+import 'message_texts.dart';
 import 'outside.dart';
 import 'thumbnail.dart';
 import 'whole_image.dart';
@@ -53,6 +54,9 @@ class _MessageImagePageState extends State<MessageImagePage> {
   bool _opening = false;
   UsirError? _error;
 
+  /// Counts the messages that have had this place.
+  int _turn = 0;
+
   /// Whether the file is no image that the app can show. The user can still
   /// save it.
   bool get _broken => _error?.kind == ErrorKind.invalidInput;
@@ -78,22 +82,35 @@ class _MessageImagePageState extends State<MessageImagePage> {
   void _onChange() {
     final now = widget.messages.message(_message.messageId);
     if (now == null || now == _message) return;
-    setState(() => _message = now);
+    setState(() {
+      if (isVouchedFor(now) != isVouchedFor(_message)) _forget();
+      _message = now;
+    });
     _goOn();
+  }
+
+  /// The next message has an image of its own.
+  void _forget() {
+    _turn++;
+    _image?.evict();
+    _image = null;
+    _error = null;
+    _asked = _opening = false;
   }
 
   void _goOn() {
     if (_message.content case MessageContent_Image(:final file)) {
-      switch (stateHere(_message, file)) {
+      switch (stateHere(_message, file, widget.host.source)) {
         case AttachmentState_Remote() || AttachmentState_Failed():
           // Opening the page asks for it, once.
           if (!_asked) _fetch();
         case AttachmentState_Local():
           if (_image == null && !_opening) _open();
-        case AttachmentState_Transferring() ||
-            AttachmentState_Paused() ||
-            AttachmentState_Gone():
+        case AttachmentState_Transferring() || AttachmentState_Paused():
           break;
+        case AttachmentState_Gone():
+          // The same message can come again, with an image that is there.
+          _asked = false;
       }
     }
   }
@@ -108,6 +125,7 @@ class _MessageImagePageState extends State<MessageImagePage> {
   }
 
   Future<void> _open() async {
+    final turn = _turn;
     _opening = true;
     _error = null;
     ImageProvider? image;
@@ -118,7 +136,7 @@ class _MessageImagePageState extends State<MessageImagePage> {
     } on UsirError catch (error) {
       failure = error;
     }
-    if (!mounted) return;
+    if (!mounted || turn != _turn) return;
     setState(() {
       _opening = false;
       _image = image;
@@ -162,7 +180,7 @@ class _MessageImagePageState extends State<MessageImagePage> {
         builder: (context) => switch (_message.content) {
           MessageContent_Image(:final file) => _shown(
             context,
-            stateHere(_message, file),
+            stateHere(_message, file, widget.host.source),
           ),
           _ => PagePlaceholder(
             icon: Icons.hide_image_outlined,
@@ -206,10 +224,10 @@ class _MessageImagePageState extends State<MessageImagePage> {
 
   Widget _picture(BuildContext context) {
     final small = Image(
-      image: Thumbnail(
+      image: Thumbnail.of(
+        _message,
         conversation: _conversation,
         conversationId: widget.host.conversationId,
-        messageId: _message.messageId,
       ),
       fit: BoxFit.contain,
       excludeFromSemantics: true,
@@ -265,9 +283,7 @@ class _MessageImagePageState extends State<MessageImagePage> {
     }
     return switch (state) {
       AttachmentState_Gone() => NoticeCard(
-        text: widget.host.inArchive
-            ? texts.conversationArchiveOnlySmall
-            : texts.conversationImageGone,
+        text: onlySmallText(context, _message.content, widget.host.source),
       ),
       AttachmentState_Paused() => NoticeCard(text: texts.conversationPaused),
       _ => const SizedBox.shrink(),

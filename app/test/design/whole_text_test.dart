@@ -98,6 +98,33 @@ void main() {
     expect(_lines(tester), ['Log in now']);
   });
 
+  testWidgets('fits in the height when it has to', (tester) async {
+    Future<void> show(double height, {bool fitsHeight = true}) => _show(
+      tester,
+      Align(
+        alignment: Alignment.topLeft,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: height),
+          child: WholeText(
+            'Log in and go on here',
+            style: _style,
+            fitsHeight: fitsHeight,
+          ),
+        ),
+      ),
+    );
+    await show(400);
+    expect(_factor(tester), 3);
+    await show(140);
+    expect(_factor(tester), inExclusiveRange(1, 3));
+    expect(_text(tester).textSize.height, inInclusiveRange(100, 140));
+    await show(20);
+    expect(_factor(tester), 1);
+
+    await show(140, fitsHeight: false);
+    expect(_factor(tester), 3);
+  });
+
   testWidgets('is never smaller than on other phones', (tester) async {
     await _show(
       tester,

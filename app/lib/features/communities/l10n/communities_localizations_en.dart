@@ -285,6 +285,10 @@ class CommunitiesLocalizationsEn extends CommunitiesLocalizations {
   }
 
   @override
+  String get communitiesBannedBefore =>
+      'This community banned you. Whether that is still so shows only when you join.';
+
+  @override
   String get communitiesKept =>
       'What you received before is still on this phone.';
 
@@ -382,10 +386,6 @@ class CommunitiesLocalizationsEn extends CommunitiesLocalizations {
       'You have applied already and are waiting for an answer.';
 
   @override
-  String get communitiesIsBanned =>
-      'This community banned you, so you cannot join now.';
-
-  @override
   String get communitiesOpen => 'Open the community';
 
   @override
@@ -475,7 +475,7 @@ class CommunitiesLocalizationsEn extends CommunitiesLocalizations {
 
   @override
   String get communitiesBannedText =>
-      'You cannot join until they lift the ban.';
+      'You cannot join until they lift the ban. Only trying again shows whether they have.';
 
   @override
   String get communitiesProfile => 'About this community';
@@ -781,6 +781,12 @@ class CommunitiesLocalizationsEn extends CommunitiesLocalizations {
       'Older files did not arrive. Tap here to try again.';
 
   @override
+  String get communitiesPhoneNoFiles => 'No group files on this phone';
+
+  @override
+  String get communitiesPhoneOlderFiles => 'Older files are not on this phone';
+
+  @override
   String get communitiesFilesHandedOver =>
       'The files below were here before this phone was, so the app cannot check who uploaded them.';
 
@@ -856,6 +862,17 @@ class CommunitiesLocalizationsEn extends CommunitiesLocalizations {
 
   @override
   String get communitiesFilesDeleted => 'Deleted';
+
+  @override
+  String communitiesFilesNotDeleted(String reason) {
+    return 'Not deleted: everybody can still see it. $reason';
+  }
+
+  @override
+  String get communitiesFilesDeleteAgain => 'Try to delete it again';
+
+  @override
+  String get communitiesFilesGoneMeanwhile => 'The file has been deleted';
 
   @override
   String communitiesFilesSpace(String used, String limit) {
@@ -1101,6 +1118,10 @@ class CommunitiesLocalizationsEn extends CommunitiesLocalizations {
   @override
   String get communitiesErrorForbidden =>
       'You cannot do this now. The way people join may have changed, or the community banned you.';
+
+  @override
+  String get communitiesErrorStillBanned =>
+      'You still cannot join. Most likely they have not lifted the ban. The way people join may also have changed.';
 
   @override
   String get communitiesErrorNotAllowed =>

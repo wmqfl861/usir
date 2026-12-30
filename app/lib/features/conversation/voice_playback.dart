@@ -15,12 +15,16 @@ import 'attachments.dart';
 class VoicePlayback extends ChangeNotifier {
   VoicePlayback(
     this._conversation, {
+    required this.source,
     required this.find,
     required this.after,
     required this.onError,
   });
 
   final Conversation _conversation;
+
+  /// Where one comes from that is not on this phone yet.
+  final ContentSource Function() source;
 
   /// Looks for a message among those that are loaded.
   final MessageView? Function(String messageId) find;
@@ -50,6 +54,9 @@ class VoicePlayback extends ChangeNotifier {
 
   /// What the message said about its file before that was asked for.
   AttachmentState? _before;
+
+  /// Tells it from another one that takes its place.
+  bool _isVouchedFor = true;
   bool _opening = false;
 
   /// Counts what was played: only the last one counts.
@@ -109,14 +116,18 @@ class VoicePlayback extends ChangeNotifier {
       if (_player == null && !_opening) stop();
       return;
     }
-    // It was recalled.
-    if (message.content is! MessageContent_Voice) return stop();
+    // It was recalled, or this is another one.
+    if (message.content is! MessageContent_Voice ||
+        isVouchedFor(message) != _isVouchedFor) {
+      return stop();
+    }
     if (_player == null && !_opening) _goOn(message);
   }
 
   void _start(MessageView message) {
     _close();
     _messageId = message.messageId;
+    _isVouchedFor = isVouchedFor(message);
     final state = _stateOf(message);
     if (state is AttachmentState_Local) {
       unawaited(_open());
@@ -135,11 +146,10 @@ class VoicePlayback extends ChangeNotifier {
     _waiting = Timer(patience, stop);
   }
 
-  static AttachmentState? _stateOf(MessageView message) =>
-      switch (message.content) {
-        MessageContent_Voice(:final file) => stateHere(message, file),
-        _ => null,
-      };
+  AttachmentState? _stateOf(MessageView message) => switch (message.content) {
+    MessageContent_Voice(:final file) => stateHere(message, file, source()),
+    _ => null,
+  };
 
   /// The file of the message that the user waits for gets on.
   void _goOn(MessageView message) {

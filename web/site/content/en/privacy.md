@@ -29,7 +29,7 @@ Other people can run U社 servers too. The operator of the server that your acco
 | What | What for | How long |
 | --- | --- | --- |
 | An email address, a phone number, or a Google or Apple account, whichever you signed up with. A key identity needs none | To find your account when you sign in. The server keeps only a hash made with a key, not the thing itself | Until you delete your account |
-| Your account ID, your name and your picture. You can leave out the name and the picture | So that others find you and know you | The name and the picture until you remove them or delete your account. The account ID stays, so that nobody can sign up with it again |
+| Your account ID, your name and your picture. You can leave out the name and the picture | So that others find you and know you | The name and the picture until you change or remove them or delete your account, the file of the picture for one more day at most. The account ID stays, so that nobody can sign up with it again |
 | The phones that are signed in: an ID, whether it is an Android phone or an iPhone, when it was last used, and its push token | To sign in and to notify you, and so that you know it in “Logged-in devices” | Until it is signed out. The time of last use for one more day at most |
 | The communities you are in, and with whom you have private chats | To deliver messages | See [How long messages are kept](#retention) |
 | What you muted, and in which communities you go by another name and picture | To do as you set it, also on your next phone | Until you change it or delete your account |
@@ -68,7 +68,7 @@ A server has to know your IP address to send data back to you, so you cannot hid
 
 - On the way: the app and the servers use HTTPS, and so do the servers among themselves. What goes directly between two phones is encrypted too.
 - On your phone: your chats are in an encrypted file, and the phone's system keeps the key. They do not go into iCloud or Google backups.
-- Before you send a picture: the app takes out where, when and with which phone it was taken, also when you send the original. It cannot do that for videos, nor for photos that it cannot read, and says so before you send them.
+- Before you send a picture, or choose one to go by: the app takes out where, when and with which phone it was taken, also when you send the original. It cannot do that for videos, nor for photos that it cannot read, and says so before you send them.
 - On the server: of the email addresses and phone numbers that people signed up with, there are only hashes. What was reported and the backups of the server are stored encrypted. Operators sign in to the console with a link that works once, and every step they take there is recorded.
 
 ### Checks against robots {#robots}
@@ -93,11 +93,12 @@ Even with end-to-end encryption, the operators of the servers can still see:
 - the reasons that the owner and the admins give when they remove, turn down or ban somebody;
 - whether you are online;
 - when messages are sent and received, and from which IP address;
-- how large each picture, voice message and file is that goes through a server, who sent it where and when, and who fetched it when. The app does not tell the server what it is called or what kind of file it is.
+- whose picture you looked at, and that of which community. If it is not on your phone yet, the app gets it from your server when it is to show, and then keeps it there. If the picture is on another server, that one only sees which server asks for it. The app does not get the picture of a community that you are invited to before you accept;
+- how large each picture, voice message and file is that goes through a server, who sent it where and when, and who fetched it when. In a private chat that includes what the app began to send through the server before the two phones were connected directly. The app does not tell the server what it is called or what kind of file it is.
 
 There are no read receipts and no “typing” notices in the first version, so servers cannot see those either.
 
-The app's settings are only on your phone. Just these are kept unencrypted on the server of your account, the first three because it has to act on them, the last so that it comes with you to a new phone:
+The app's settings are only on your phone. Just these are kept unencrypted on the server of your account, the first two because it has to act on them, the last so that it comes with you to a new phone:
 
 - which chats and communities you muted, and whether you turned off the reminders of “Ask them to come online”;
 - which phone gets your notifications;
@@ -196,7 +197,7 @@ Before you send a report, the app says who gets it and what they can see.
 - When you first get in touch with somebody and have not verified them in person, their identity comes from the servers. Until then you have to trust the servers not to pose as them.
 - The same goes for people who apply to join a community. To approve somebody who signed up with an email address, a phone number, or a Google or Apple account is to trust their server and your own not to pose as them. What could happen otherwise is under [What operators of servers can do](#operators).
 - For the other members of a community, your own server says who they are, and the app does not check each of them. If your server gave false identities, it could read what you write in that community from then on.
-- When you meet, scan the QR code on their phone with the app, and you can be sure. Only the camera and their own phone count: a picture of the code that somebody sent you does not, and neither does comparing over the network.
+- When you meet, scan the QR code on their phone with the app, and you can be sure. Only the camera and their own phone count: a picture of the code that somebody sent you does not, and neither does comparing over the network. If what you scan is not what the servers say, somebody may be posing as them: the app keeps telling you, and goes on with private chats and invitations only after a scan that matches, or once you have made sure and confirm.
 - If somebody whom you verified or confirmed, or with whom you have a private chat, gets a new identity, the app tells you, and sends nothing to the new one until you confirm. For people whom you know only from a community, the app cannot tell whether they reset it themselves or somebody swapped it, and says nothing.
 - A key identity publishes a proof that it signed itself, and the apps of others check it. If the servers cannot show that proof, you can neither chat with them nor invite them to a community until you have scanned the QR code on their phone in person.
 
@@ -232,14 +233,16 @@ On the official server:
 
 Once you take back a message, or the owner, an admin or the operator of the community's server deletes one, neither phones nor servers show it to anybody. It can still be in these places:
 
-- on other people's phones, until they hear of it: a phone may be offline, or a server may not pass it on. What somebody has seen, captured from the screen or saved with a modified app cannot be called back. If a message is end-to-end encrypted, operators only delete what the server has, and phones that have the message already go on showing it;
+- on other people's phones, until they hear of it: a phone may be offline, or a server may not pass it on. Those who are no longer in that community do not hear of it. What somebody has seen, captured from the screen or saved with a modified app cannot be called back. If a message is end-to-end encrypted, operators only delete what the server has, and phones that have the message already go on showing it;
+- on your own phone, if you took it back in a channel, until the server has deleted it. It is in the encrypted archive, shown nowhere and in no backup file. If the server refuses, for example because you were just muted, the message comes back as it was, and the app says “Not recalled”;
 - in the database of the server for one more day, or until the message expires if that comes first. If it was end-to-end encrypted, only ciphertext is there; in a community that anybody can join, the operator could still read it during that day;
 - pictures, voice messages and files are usually deleted from the server at once, sometimes after a day, and in private chats no later than when the message expires. Copies on other U社 servers go when nobody has opened them for 3 days;
 - in backup files that were made before, no matter by whom. Restoring one brings the message back;
 - in reports that were sent before;
-- if your phone lost its connection while sending a private message, it may not know that the server has it, and then taking it back does not reach that copy. This is rare. The copy is ciphertext, goes when it expires, and the other person's app does not show it.
+- if your phone lost its connection while sending a private message, it may not know that the server has it, and then taking it back does not reach that copy. This is rare. The copy is ciphertext, goes when it expires, and the other person's app does not show it;
+- if your account is suspended while you take back a message of yours in an end-to-end encrypted channel, the server deletes it all the same, but other people's phones hear of it only once the account is restored.
 
-After you take back a private message that went through the servers, both servers still know that there was a message, who sent it and when, and who took it back. They do not know what it said.
+After you take back a private message that went through the servers, both servers still know that there was a message, who sent it and when, and who took it back. They do not know what it said. When a message of a channel is taken back or deleted, the servers of all members also still know that there was one, who sent it and when, and who took it back or deleted it.
 
 ### The answer in an application, and the reason for a removal {#answers}
 
@@ -263,13 +266,13 @@ When a community is dissolved, its channels are cleared from the server soon aft
 
 ### Deleting a private chat {#deleted-chats}
 
-Your phone, and the backup files that you make later, keep the account ID and the identity of the other person, but nothing of what was said. That way the app notices when they come back with another identity. People with whom you never chatted but whom you verified or confirmed are kept in the same way. Requests that you declined are not.
+Your phone, and the backup files that you make later, keep the account ID and the identity of the other person, but nothing of what was said. That way the app notices when they come back with another identity. People with whom you never chatted but whose QR code you scanned in person, or whom you confirmed, are kept in the same way. Requests that you declined are not.
 
 Who had the chat with whom, and from when until when, your server keeps for 90 more days after everybody on it has deleted the chat. Then it deletes all of that, a day later at most. It keeps this to check reports: nobody gets out of being reported by deleting the chat. Requests that were declined or taken back go in the same way. As long as somebody on the server has the chat, or a request has not been answered, all of this stays. When the other person is on another server, that server counts for itself.
 
 ### Deleting a community from your phone {#deleted-communities}
 
-Once you are out of a community, open its page and tap “Delete from this phone”. The messages, the members and the reports are then gone from this phone, and are in no backup file that you make later. What the phone keeps for its connection to the server still has the names of the channels, their members and their keys, encrypted and without any message; the same goes for private chats that you deleted. Nothing changes for the other members or on the servers. If you went by another name and picture in that community, your server still has those.
+Once you are out of a community, open its page and tap “Delete from this phone”. The messages, the members, the reports and the pictures that people and the community went by there are then gone from this phone, and are in no backup file that you make later. What the phone keeps for its connection to the server still has the names of the channels, their members and their keys, encrypted and without any message; the same goes for private chats that you deleted. Nothing changes for the other members or on the servers. If you went by another name and picture in that community, your server still has those.
 
 ### Deleting your account {#delete-account}
 

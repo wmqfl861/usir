@@ -186,6 +186,10 @@ class MockAccount {
   /// That recovery key or password, which the server does not know.
   String? recoverySecret;
 
+  /// All that it has had, as in [MockPhone.knownSecrets]. A phone learns them
+  /// with the present one.
+  final Map<String, int> knownSecrets = {};
+
   /// Which encryption identity it has: another number once it was reset.
   int encryptionIdentity;
 

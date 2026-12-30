@@ -3,6 +3,7 @@
 //! What the user can write, take back and send again.
 
 use usir_dm::delivery::MAX_CONTENT_LEN;
+use usir_types::archive::RecalledBy;
 use usir_types::archive::codes::NOT_STORABLE;
 
 use super::*;
@@ -49,14 +50,6 @@ impl Phone {
         let id = message.id.clone();
         self.archive.commit(vec![Mutation::PutMessage(message)]).await.unwrap();
         id
-    }
-
-    async fn takes_back(&self, id: &MessageId) -> Result<()> {
-        self.channels.recall(&self.room, id).await
-    }
-
-    async fn sends_again(&self, id: &MessageId) -> Result<()> {
-        self.channels.send_again(&self.room, id).await
     }
 
     /// How far the own messages in `room` are.
@@ -110,7 +103,7 @@ async fn a_message_that_never_left_goes_away_when_it_is_taken_back() {
     let two = alice.writes("two").await;
     assert_eq!(alice.sends_out().await.len(), 1);
     let three = alice.writes("three").await;
-    let four = alice.writes("four").await;
+    alice.writes("four").await;
     let left = [
         "one (M_FORBIDDEN)",
         "two (waiting)",
@@ -139,19 +132,10 @@ async fn a_message_that_never_left_goes_away_when_it_is_taken_back() {
     assert_eq!(alice.shows().await, ["four"]);
     assert_eq!(community.has(&bob).await, ["four"]);
 
-    // One that the server has or may have is something else.
-    community.server.lose_answers_to_messages(true);
-    let five = alice.writes("five").await;
-    assert_eq!(alice.sends_out().await.len(), 1);
-    for id in [&four, &five] {
-        let not_yet = alice.takes_back(id).await.unwrap_err();
-        assert_eq!(not_yet.kind, ErrorKind::Unsupported);
-    }
-    community.server.lose_answers_to_messages(false);
-    let of_bob = MessageId::of_event(&bob.says("six").await);
+    let of_bob = MessageId::of_event(&bob.says("five").await);
     alice.sync().await;
     assert_eq!(alice.takes_back(&of_bob).await.unwrap_err().kind, ErrorKind::NotFound);
-    assert_eq!(alice.shows().await, ["four", "five", "six"]);
+    assert_eq!(alice.shows().await, ["four", "five"]);
 }
 
 /// Whether the server has it, and whether the user still wants to say it,
@@ -182,6 +166,22 @@ async fn what_came_with_a_backup_waits_for_the_user() {
     assert_eq!(alice.shows().await, [of_a_backup[2], "four", "one"]);
     assert_eq!(alice.message(&one).await.id, one);
     assert_eq!(community.has(&bob).await, ["four", "one"]);
+}
+
+/// The earlier phone never heard whether the server has it.
+#[tokio::test]
+async fn what_was_taken_back_before_the_backup_does_not_go() {
+    let community = Community::new(true).await;
+    let (alice, bob) = (community.member("alice").await, community.member("bob").await);
+    let one = alice.restores("one").await;
+    let mut message = alice.message(&one).await;
+    message.recall(RecalledBy::Sender);
+    let changes = vec![Mutation::PutMessage(message)];
+    alice.archive.commit(changes).await.unwrap();
+    alice.sends_again(&one).await.unwrap();
+    assert_eq!(alice.sends_out().await, []);
+    assert_eq!(alice.shows().await, ["recalled by Sender"]);
+    assert!(community.has(&bob).await.is_empty());
 }
 
 #[tokio::test]

@@ -10,6 +10,7 @@ use usir_types::EventId;
 use usir_types::crypto::RecoveryOutcome;
 
 use super::setting_up::{DAY, DEFAULT_KEY, MASTER_SECRET, reads_message, registered, write_message};
+use super::storage_keys::used;
 use super::*;
 use crate::backup::codes::PASSWORD_WEAK;
 use crate::links::Link;
@@ -49,9 +50,9 @@ pub(super) fn typed(text: &str, phone: &Real<'_>) -> RecoverySecret {
     }
 }
 
-/// `secret` brings back on a new phone all that `phone` has: the identity
-/// that contacts know, the records of chats, a message that it writes now,
-/// and `earlier` ones.
+/// `secret` brings back on a new phone all that `phone` has: the keys of the
+/// account ([`brings_back_the_keys`]), and what the user must not take again
+/// after a reset.
 pub(super) async fn brings_back(
     setup: &Setup<'_, RealIdentityHarness>,
     phone: &Real<'_>,
@@ -59,6 +60,20 @@ pub(super) async fn brings_back(
     earlier: &[&Message],
     what: &str,
 ) {
+    let new = brings_back_the_keys(setup, phone, secret, earlier, what).await;
+    assert_eq!(used(&new.identity).await, used(&phone.identity).await, "{what}");
+}
+
+/// `secret` brings back on a new phone, which this gives, the identity that
+/// contacts of `phone` know, the records of chats, a message that it writes
+/// now, and `earlier` ones.
+async fn brings_back_the_keys<'a>(
+    setup: &Setup<'a, RealIdentityHarness>,
+    phone: &Real<'_>,
+    secret: &str,
+    earlier: &[&Message],
+    what: &str,
+) -> Real<'a> {
     let (room, record) = dm();
     let sealed = phone.identity.seal(CTX, &room, &record).await.expect(what);
     let message = write_message(phone).await;
@@ -75,6 +90,7 @@ pub(super) async fn brings_back(
         assert!(reads_message(&new, message).await, "{what}");
     }
     assert_eq!(new.identity.set_up().await.expect(what), SetUp::Ready, "{what}");
+    new
 }
 
 /// `secret` opens nothing of the account of `phone`.
@@ -146,7 +162,8 @@ fn what_was_set_last_brings_everything_back() {
 
 /// Making a key from a password is slow by design, and the user waits for
 /// it: it happens once to look whether the password opens an identity from
-/// before a reset, where there is one, and once for a new password.
+/// before a reset, where there is one, and once for a new password. It is not
+/// tried on the earlier ones of this identity.
 #[test]
 fn a_password_is_seldom_made_into_a_key() {
     let harness = RealIdentityHarness::new();
@@ -277,8 +294,9 @@ fn what_is_only_half_set_counts_as_missing() {
                     missing += 1;
                     continue;
                 }
+                // This phone alone remembers one that it could not set.
                 let works = if is_set { PASSWORD } else { OTHER_PASSWORD };
-                brings_back(&setup, &alice, works, &[&message], &what).await;
+                brings_back_the_keys(&setup, &alice, works, &[&message], &what).await;
             }
         }
         assert!(missing > 10, "{missing}");
@@ -297,7 +315,7 @@ fn what_is_only_half_set_counts_as_missing() {
             alice.identity.look_at_recovery().await.expect(&what);
             if known(&alice).await.expect(&what).has != Recovery::Missing {
                 let works = if is_done { PASSWORD } else { OTHER_PASSWORD };
-                brings_back(&setup, &alice, works, &[&message], &what).await;
+                brings_back_the_keys(&setup, &alice, works, &[&message], &what).await;
             }
             if is_done {
                 break;
@@ -452,7 +470,7 @@ fn it_remembers_what_the_server_said() {
         for (secret, is) in [(PASSWORD, Recovery::Password), (key.expose(), Recovery::Key)] {
             alice.identity.set_recovery(secret).await.unwrap();
             assert_eq!(known(&alice).await, has(is));
-            looks(&new, &["recovery_state", "recovery_takes_passphrase"]).await;
+            looks(&new, &["recovery_state", "default_recovery_key"]).await;
             assert_eq!(known(&new).await, has(is));
         }
 
@@ -468,7 +486,7 @@ fn it_remembers_what_the_server_said() {
         // It does not bring everything back any more.
         let user = alice.user_id();
         setup.server.set_account_data(&user, MASTER_SECRET, None).unwrap();
-        looks(&alice, &["recovery_state"]).await;
+        looks(&alice, &["recovery_state", "default_recovery_key"]).await;
         assert_eq!(known(&alice).await.unwrap().has, Recovery::Missing);
 
         let (phone, device) = (&alice.identity, &new.identity);

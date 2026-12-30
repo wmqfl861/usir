@@ -150,6 +150,7 @@ impl Outgoing {
             return;
         };
         message.had_elsewhere = true;
+        message.is_uploaded = false;
         if from == ImportSource::File && !is_on_server {
             self.slot = Slot::FromBackup;
         }
@@ -296,6 +297,7 @@ impl Delivery {
                 events,
                 had_elsewhere: true,
                 largest_file: largest_file(&message.content),
+                is_uploaded: false,
             }),
         });
     }

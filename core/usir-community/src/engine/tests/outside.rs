@@ -12,7 +12,7 @@ use super::*;
 
 impl Community {
     /// The owner invites `user` into the space.
-    async fn invites(&self, user: &UserId) {
+    pub(super) async fn invites(&self, user: &UserId) {
         self.owner.invite(&self.space, user).await.unwrap();
     }
 
@@ -76,6 +76,13 @@ impl Member {
     /// not list it.
     pub(super) fn state(&self, c: &Community) -> Option<CommunityState> {
         self.engine.view(&c.space).map(|view| view.state)
+    }
+
+    /// The app gets to `items`, which a sync has brought.
+    async fn gets_to(&self, items: &[SyncItem]) {
+        for item in items {
+            self.engine.handle(item).await.unwrap();
+        }
     }
 
     /// What the archive keeps of the community: which kinds of records.
@@ -648,6 +655,59 @@ async fn a_late_word_of_an_application_does_not_stay() {
     c.invites(&erin.id).await;
     erin.settle().await;
     assert_eq!(erin.state(&c), Some(CommunityState::Member));
+
+    // The app took it back itself: the community's server had turned it down.
+    let c = Community::new("approval").await;
+    let [(carol, _), _] = c.two_devices_of_a_remote_applicant().await;
+    c.turn_down(&carol.id, Some(&carol));
+    carol
+        .gets_to(&carol.client.sync_once(Duration::ZERO).await.unwrap())
+        .await;
+    carol.gets_to(&[c.knocked()]).await;
+    assert_eq!(carol.state(&c), Some(CommunityState::Rejected));
+}
+
+/// What the user took back or declined was still in the first sync of a new
+/// phone, which the app got to later, or once more because the disk was full.
+/// When it closes before it has stored that sync, the first one that it gets
+/// then has nothing of what the account left itself. Only somebody who was a
+/// member keeps the community once they have declined.
+#[tokio::test]
+async fn what_the_user_ended_during_the_first_sync_is_over() {
+    for (invited, closes) in [(false, false), (false, true), (true, false), (true, true)] {
+        let c = Community::new("approval").await;
+        let mut dave = if invited {
+            let before = c.insider("dave").await;
+            before.engine.leave(&c.space).await.unwrap();
+            before.new_phone(&c, before.backup().await).await
+        } else {
+            c.member("dave").await
+        };
+        match invited {
+            true => c.invites(&dave.id).await,
+            false => drop(dave.engine.apply(c.here(), None).await.unwrap()),
+        }
+        let items = dave.client.sync_once(Duration::ZERO).await.unwrap();
+        if invited {
+            dave.gets_to(&items).await;
+            assert_eq!(dave.state(&c), Some(CommunityState::Invited));
+        }
+        dave.engine.leave(&c.space).await.unwrap();
+        dave.gets_to(&items).await;
+        assert_eq!(dave.state(&c), Some(CommunityState::Left));
+
+        if closes {
+            dave = dave.restart(&c).await;
+            dave.engine.begin().await.unwrap();
+            dave.settle().await;
+            assert_eq!(dave.state(&c), Some(CommunityState::Left));
+        }
+        // What their tablet does later counts.
+        let tablet = c.member("dave").await;
+        tablet.engine.apply(c.here(), None).await.unwrap();
+        dave.settle().await;
+        assert_eq!(dave.state(&c), Some(CommunityState::Applied));
+    }
 }
 
 /// The server of an applicant from elsewhere never hears that the
@@ -858,10 +918,8 @@ async fn an_application_right_after_a_refusal_stays() {
         let c = Community::new("approval").await;
         let [(dave, _), _] = c.two_devices_of_a_remote_applicant().await;
         c.turn_down(&dave.id, Some(&dave));
-        let items = dave.client.sync_once(Duration::ZERO).await.unwrap();
-        for item in items {
-            dave.engine.handle(&item).await.unwrap();
-        }
+        dave.gets_to(&dave.client.sync_once(Duration::ZERO).await.unwrap())
+            .await;
         let dave = dave.restart(&c).await;
         dave.engine.begin().await.unwrap();
         assert_eq!(dave.state(&c), Some(CommunityState::Rejected));
@@ -874,6 +932,56 @@ async fn an_application_right_after_a_refusal_stays() {
         let view = dave.view(&c);
         assert_eq!(view.state, CommunityState::Applied);
         assert_eq!(view.since, on_this_device.then(|| c.clock.now()));
+    }
+}
+
+/// The admin turned the user down, and let them in after all. The system
+/// closed the app as it accepted the invitation. The user, whom it still
+/// showed as an applicant, took the application back and applied again. All
+/// this comes with one sync, in which their server does not say when they
+/// applied.
+#[tokio::test]
+async fn an_application_after_a_join_that_nobody_heard_of_stays() {
+    let c = Community::new("approval").await;
+    let [(dave, _), _] = c.two_devices_of_a_remote_applicant().await;
+    c.server.make_remote_applicant(&dave.id);
+    c.owner.kick(&c.space, &dave.id, Some("名额满了")).await.unwrap();
+    c.turn_down(&dave.id, None);
+    c.invites(&dave.id).await;
+    dave.client.join_via(&c.space, &[SERVER.to_owned()]).await.unwrap();
+    dave.engine.leave(&c.space).await.unwrap();
+    c.clock.advance(CLOCK_SKEW * 2);
+    dave.engine.apply(c.elsewhere(), None).await.unwrap();
+    dave.settle().await;
+    assert_eq!(dave.state(&c), Some(CommunityState::Applied));
+    let there = membership_in(&c.owner, &c.space, &dave.id).await;
+    assert_eq!(there, Some(Membership::Knock));
+}
+
+/// The user's tablet accepted the invitation before their phone heard of it.
+/// That counts, also where the user had taken an application back on the phone
+/// and applied again, and whoever is taken out right after that was a member.
+#[tokio::test]
+async fn an_invitation_accepted_on_the_tablet_counts_on_the_phone() {
+    for removed in [false, true] {
+        let c = Community::new("approval").await;
+        let (phone, tablet) = (c.member("erin").await, c.member("erin").await);
+        phone.engine.apply(c.here(), None).await.unwrap();
+        if !removed {
+            phone.engine.leave(&c.space).await.unwrap();
+            phone.engine.apply(c.here(), None).await.unwrap();
+        }
+        c.invites(&phone.id).await;
+        tablet.client.join(&c.space).await.unwrap();
+        if removed {
+            c.owner.kick(&c.space, &phone.id, Some("刷屏")).await.unwrap();
+        }
+        phone.settle().await;
+        let state = match removed {
+            true => CommunityState::Removed { by_operator: false },
+            false => CommunityState::Member,
+        };
+        assert_eq!(phone.state(&c), Some(state));
     }
 }
 

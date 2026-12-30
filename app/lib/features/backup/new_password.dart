@@ -56,6 +56,18 @@ class NewPassword extends ChangeNotifier {
   NewPasswordCheck get check =>
       _security.checkNewPassword(password: typed.text);
 
+  /// Whether the account cannot have what [typed] says now, however good it
+  /// is: the core library has refused it ([refuse]). Spaces around it make no
+  /// other password of it.
+  bool get isRefused => typed.text.trim() == _refused;
+  String? _refused;
+
+  /// Notes that the core library has refused the password of now.
+  void refuse() {
+    _refused = typed.text.trim();
+    notifyListeners();
+  }
+
   /// Whether [again] cannot become what it has to be any more.
   bool get differs => !_expected.startsWith(again.text.trim());
 
@@ -120,7 +132,7 @@ class NewPasswordFields extends StatelessWidget {
           key: const Key('newPassword.typed'),
           controller: password.typed,
           label: texts.backupNewPassword,
-          helper: check == NewPasswordCheck.fine
+          helper: check == NewPasswordCheck.fine && !password.isRefused
               ? texts.backupNewPasswordFine
               : texts.backupNewPasswordHint,
           error: check == NewPasswordCheck.tooSimple

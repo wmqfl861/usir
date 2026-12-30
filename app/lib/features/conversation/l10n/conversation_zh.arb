@@ -44,6 +44,14 @@
   "@conversationArchiveStart": {
     "description": "Above the first message of a conversation in a backup file."
   },
+  "conversationPhoneStart": "更早的消息不在这台手机上",
+  "@conversationPhoneStart": {
+    "description": "Above the first message of a channel on a phone that is not logged in any more: nothing comes to it."
+  },
+  "conversationPhoneEmpty": "这台手机上没有这里的消息",
+  "@conversationPhoneEmpty": {
+    "description": "In place of the messages of a channel on a phone that is not logged in any more, when it has none."
+  },
   "conversationOlderFailed": "没有取到更早的消息，点这里再试",
   "@conversationOlderFailed": {
     "description": "Above the oldest message that is loaded; a tap tries again."
@@ -59,6 +67,14 @@
   "conversationGapFailed": "这里有一段消息没有取到，点这里再试",
   "@conversationGapFailed": {
     "description": "A line where messages are missing after fetching them failed; a tap tries again."
+  },
+  "conversationPhoneGap": "这里有一段消息不在这台手机上",
+  "@conversationPhoneGap": {
+    "description": "A line where messages are missing on a phone that is not logged in any more: nothing comes to it."
+  },
+  "conversationArchiveGap": "这里有一段消息，备份文件里没有",
+  "@conversationArchiveGap": {
+    "description": "A line where messages are missing in a conversation of a backup file."
   },
   "conversationChatStarted": "私聊已经建立，可以互相发消息了",
   "@conversationChatStarted": {
@@ -378,6 +394,24 @@
   "@conversationFailed": {
     "description": "How far a message is."
   },
+  "conversationNotRecalled": "没有撤回",
+  "@conversationNotRecalled": {
+    "description": "How far a message is: the user wanted to recall it, and the server refused. Everybody can still see it."
+  },
+  "conversationNotRecalledText": "没有撤回，大家还看得到。{reason}",
+  "@conversationNotRecalledText": {
+    "description": "Below a message that the user wanted to recall. The reason is a whole sentence of its own.",
+    "placeholders": {
+      "reason": {
+        "type": "String",
+        "example": "现在不能这样做。你可能已经不在这个社群里，也可能权限变了。"
+      }
+    }
+  },
+  "conversationRecallAgain": "再撤回一次",
+  "@conversationRecallAgain": {
+    "description": "Button below a message that says conversationNotRecalledText. It does not ask again whether the user is sure."
+  },
   "conversationWaitsForNetwork": "连不上服务器，连上以后自动发出。",
   "@conversationWaitsForNetwork": {
     "description": "Below a message that waits."
@@ -401,6 +435,14 @@
   "conversationWaitsForIdentity": "对方的身份还没有确认。确认以后自动发出。",
   "@conversationWaitsForIdentity": {
     "description": "Below a message that waits."
+  },
+  "conversationWaitsForLargeFile": "对方现在连不上，文件又超过了服务器能收的大小。这一条留在手机上等，对方打开 App 以后自动发出。",
+  "@conversationWaitsForLargeFile": {
+    "description": "Below a message with a file that waits."
+  },
+  "conversationWaitsForDownload": "对方收到了这一条，还没有下载文件。对方点下载以后，文件才发过去。",
+  "@conversationWaitsForDownload": {
+    "description": "Below a message with a file that the other phone has yet to ask for."
   },
   "conversationWaitsFromBackup": "这条消息是从备份里来的，当时还没有发出。",
   "@conversationWaitsFromBackup": {
@@ -575,6 +617,22 @@
   "conversationArchiveOnlySmall": "备份文件里只有这张小图",
   "@conversationArchiveOnlySmall": {
     "description": "Below the small version of an image, on the page that is there to show all of it."
+  },
+  "conversationPhoneNoImage": "这台手机上没有这张图片",
+  "@conversationPhoneNoImage": {
+    "description": "In place of an image that did not come before the account moved on, or was logged out. Nothing comes to this phone any more."
+  },
+  "conversationPhoneNoVoice": "这台手机上没有这条语音",
+  "@conversationPhoneNoVoice": {
+    "description": "In place of a voice message, as conversationPhoneNoImage."
+  },
+  "conversationPhoneNoFile": "这台手机上没有这个文件",
+  "@conversationPhoneNoFile": {
+    "description": "In place of a file, as conversationPhoneNoImage."
+  },
+  "conversationPhoneOnlySmall": "这台手机上只有这张小图",
+  "@conversationPhoneOnlySmall": {
+    "description": "Below the small version of an image, on the page that is there to show all of it. Nothing comes to this phone any more."
   },
   "conversationFileTooLarge": "{limit, select, none{文件太大了。} other{文件太大了，最大只能 {limit}。}}",
   "@conversationFileTooLarge": {
@@ -761,6 +819,10 @@
         "example": "100 MB"
       }
     }
+  },
+  "conversationRouteNoFiles": "现在只能经中继连上对方，而中继只转发消息，不转发文件。",
+  "@conversationRouteNoFiles": {
+    "description": "Why no file can go in a private chat now, before the user chooses one and in place of an error."
   },
   "conversationRouteWaits": "现在连不上对方的手机，文件等连上以后再发。",
   "@conversationRouteWaits": {
@@ -1111,6 +1173,18 @@
   "conversationMessageGone": "找不到这条消息了",
   "@conversationMessageGone": {
     "description": "Shown for a moment after a tap on a quote."
+  },
+  "conversationGoneMeanwhile": "这条消息已经被撤回或者删除了",
+  "@conversationGoneMeanwhile": {
+    "description": "Shown for a moment when the user chooses something from the menu of a message that went while the menu was open, and on the page with all of a long one that went."
+  },
+  "conversationPhoneNoMessage": "这条消息不在这台手机上",
+  "@conversationPhoneNoMessage": {
+    "description": "Shown for a moment after a tap on a quote, on a phone that is not logged in any more: nothing comes to it."
+  },
+  "conversationArchiveNoMessage": "备份文件里没有这条消息",
+  "@conversationArchiveNoMessage": {
+    "description": "Shown for a moment after a tap on a quote in a conversation of a backup file."
   },
   "conversationAdminsOnly": "只有群主和管理员能在这个频道发言",
   "@conversationAdminsOnly": {

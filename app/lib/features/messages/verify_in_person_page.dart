@@ -50,9 +50,9 @@ class VerifyInPersonPage extends StatefulWidget {
   /// Gets the account that was verified, as soon as it is.
   final ValueChanged<String>? onVerified;
 
-  /// Gets the text of a code that names another identity than the servers
-  /// show, as soon as that is known.
-  final ValueChanged<String>? onMismatch;
+  /// The code names another identity than the servers show, which the phone
+  /// remembers. Called as soon as that is known.
+  final VoidCallback? onMismatch;
 
   @override
   State<VerifyInPersonPage> createState() => _VerifyInPersonPageState();
@@ -98,7 +98,7 @@ class _VerifyInPersonPageState extends State<VerifyInPersonPage> {
     if (found case LinkTarget_VerifiedInPerson(:final userId)) {
       widget.onVerified?.call(userId);
     } else if (failure?.code == ContactErrorCodes.inPersonMismatch) {
-      widget.onMismatch?.call(code);
+      widget.onMismatch?.call();
     }
   }
 

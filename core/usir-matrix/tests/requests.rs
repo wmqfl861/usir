@@ -929,6 +929,8 @@ fn rooms_missing_from_the_servers_list_are_gone() {
                 (200, sync)
             } else if request.contains("/keys/upload") {
                 (200, r#"{"one_time_key_counts":{"signed_curve25519":50}}"#)
+            } else if request.contains("/join") {
+                (200, r#"{"room_id":"!room:example.org"}"#)
             } else {
                 (404, NOT_FOUND)
             }
@@ -976,6 +978,13 @@ fn rooms_missing_from_the_servers_list_are_gone() {
         clock.advance(hour);
         assert_eq!(sync(200, NOTHING, NO_NEWS).await, (false, 4));
         assert_eq!(sync(200, NOTHING, NO_NEWS).await, (false, 5), "told once");
+
+        // The account comes in again on this device, and the room is deleted
+        // before a sync brings it.
+        client.join(&RoomId::new("!room:example.org")).await.expect("joined");
+        clock.advance(hour);
+        assert_eq!(sync(200, NOTHING, NO_NEWS).await, (false, 5));
+        assert_eq!(sync(200, NOTHING, NO_NEWS).await, (true, 6), "no sync will say so");
     });
 }
 

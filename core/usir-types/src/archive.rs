@@ -109,6 +109,7 @@ pub const RECORD_KINDS: &[RecordKind] = &[
     record("identity", "declaration", false),
     record("identity", "declared_ts", false),
     record("identity", "in_person/", true),
+    record("identity", "mismatch/", true),
     record("identity", "record_key/", false),
     record("identity", "recovery", false),
     record("identity", "renewal/", false),
@@ -117,6 +118,8 @@ pub const RECORD_KINDS: &[RecordKind] = &[
     record("identity", "scan/", true),
     record("identity", "set_up", false),
     record("identity", "standing", true),
+    record("identity", "storage_keys", true),
+    record("identity", "typed_keys", false),
     // The direct chats (WP5).
     record("dm", "block/", true),
     record("dm", "declined/", false),
@@ -138,13 +141,16 @@ pub const RECORD_KINDS: &[RecordKind] = &[
     record("community", "report/", true),
     record("community", "space/", true),
     // The messages of the channels (WP3): since when this phone is in them,
-    // how it numbers its own ones and which of those have not gone yet, and
-    // which ones wait for a key.
+    // how it numbers its own ones and which of those have not gone yet, which
+    // ones the user has taken back or deleted without everybody knowing yet,
+    // and which ones wait for a key.
+    record("channel", "back/", true),
     record("channel", "device", false),
     record("channel", "here/", false),
     record("channel", "number/", false),
     record("channel", "out/", false),
     record("channel", "waits/", true),
+    record("channel", "was/", false),
     // What the user has begun to write in a conversation, and what the
     // account's server still has to hear about files of messages (WP8).
     record("conversation", "draft/", false),
@@ -403,15 +409,21 @@ impl MessageRecord {
 
     /// Leaves nothing of what the message says but that `by` took it back.
     /// It keeps its place in the timeline, and of [`Self::marks`] when it was
-    /// sent, its stamp, and the doubt about who wrote it.
+    /// sent, its stamp, the doubt about who wrote it, and that only this phone
+    /// has put it there.
     pub fn recall(&mut self, by: RecalledBy) {
         let Marks {
-            sent_at, stamp, doubt, ..
+            sent_at,
+            stamp,
+            doubt,
+            unplaced,
+            ..
         } = self.marks();
         let kept = Marks {
             sent_at,
             stamp,
             doubt,
+            unplaced,
             ..Marks::default()
         };
         self.content = json!({ RECALLED: by.as_str() });

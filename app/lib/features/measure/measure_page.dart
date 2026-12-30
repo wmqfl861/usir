@@ -129,6 +129,13 @@ class _MeasurePageState extends State<MeasurePage> {
                 SectionRow(title: texts.measureModel, value: phone.model),
                 SectionRow(title: texts.measureSystem, value: phone.system),
                 SectionRow(title: texts.measureKernel, value: phone.kernel),
+                if (phone.keyInHardware case final inHardware?)
+                  SectionRow(
+                    title: texts.measureKey,
+                    value: inHardware
+                        ? texts.measureKeyInHardware
+                        : texts.measureKeyInSoftware,
+                  ),
               ],
             ),
           },

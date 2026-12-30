@@ -7,6 +7,7 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:usir_app/core_api/generated/api/app.dart';
 import 'package:usir_app/core_api/generated/api/conversation.dart';
 import 'package:usir_app/core_api/generated/api/task.dart';
 import 'package:usir_app/core_api/mock/mock_conversation.dart';
@@ -14,16 +15,20 @@ import 'package:usir_app/core_api/mock/mock_support.dart';
 import 'package:usir_app/design/design.dart';
 import 'package:usir_app/features/conversation/image_page.dart';
 
+import '../../support/pictures.dart' show plainPicture, seePicture;
 import 'conversations.dart';
+
+/// What a message says that has an image, which is as far as [state].
+MessageContent _image(AttachmentState state) => MessageContent.image(
+  file: AttachmentInfo(state: state),
+  width: 480,
+  height: 360,
+);
 
 /// A conversation with one image that is as far as [state]. The user sends
 /// it when it has an own state, [sending].
 MockConversation _conversation(AttachmentState state, {SendState? sending}) {
-  final content = MessageContent.image(
-    file: AttachmentInfo(state: state),
-    width: 480,
-    height: 360,
-  );
+  final content = _image(state);
   return MockConversation(
       'images',
       items: [
@@ -75,6 +80,7 @@ void main() {
 
   pageGolden(
     'image_failed',
+    core: appIn,
     page: () => conversationPage(
       failing = _conversation(const AttachmentState.remote()),
     ),
@@ -169,22 +175,89 @@ void main() {
     expect(_whole, findsOneWidget);
   });
 
+  testWidgets('one that was gone comes when its message comes again', (
+    tester,
+  ) async {
+    final conversation = _conversation(const AttachmentState.remote());
+    await pumpPage(tester, conversationPage(conversation));
+    await _open(tester);
+    void becomes(AttachmentState state) => conversation.changeMessage(
+      'image',
+      (message) => message.copy(content: _image(state)),
+    );
+    for (var times = 0; times < 2; times++) {
+      becomes(const AttachmentState.gone());
+      await settle(tester);
+      expect(find.text('图片已经不在了'), findsOneWidget);
+      becomes(const AttachmentState.remote());
+      await settle(tester);
+      expect(find.text('图片已经不在了'), findsNothing);
+      // It is on its way.
+      final comes = _image(const AttachmentState.transferring());
+      expect(conversation.message('image')!.content, comes);
+    }
+
+    conversation.finishTransfer('image');
+    await settle(tester);
+    await loadImages(tester);
+    expect(_whole, findsOneWidget);
+  });
+
+  testWidgets('one that nobody vouched for goes with its message', (
+    tester,
+  ) async {
+    const before = Color(0xffb71c1c);
+    const after = Color(0xff1565c0);
+    MessageView message(AttachmentState state, [UnprovenReason? unproven]) =>
+        incoming('image', '', content: _image(state), unproven: unproven);
+    final conversation = _conversation(const AttachmentState.local())
+      ..changeMessage(
+        'image',
+        (_) => message(const AttachmentState.local(), UnprovenReason.oldBackup),
+      )
+      ..mediaBytes['image'] = await plainPicture(tester, before);
+    await pumpPage(tester, conversationPage(conversation));
+    await _open(tester);
+    await seePicture(tester, on: _whole, color: before);
+
+    // The other phone sends it once more, and it is not here yet.
+    conversation
+      ..mediaBytes['image'] = await plainPicture(tester, after)
+      ..changeMessage('image', (_) => message(const AttachmentState.remote()));
+    await settle(tester);
+    expect(_whole, findsNothing);
+    final comes = _image(const AttachmentState.transferring());
+    expect(conversation.message('image')!.content, comes);
+    conversation.finishTransfer('image');
+    await settle(tester);
+    await loadImages(tester);
+    await seePicture(tester, on: _whole, color: after);
+  });
+
   testWidgets('says why there is only the small version', (tester) async {
-    const here = MockConversation.openState;
-    for (final (state, place, text) in [
-      (const AttachmentState.gone(), here, '图片已经不在了'),
-      (
-        const AttachmentState.gone(),
-        closed(const NoSendReason.archive()),
-        '备份文件里只有这张小图',
-      ),
-      (const AttachmentState.paused(), here, '已暂停，对方打开 App 以后自动继续'),
+    const open = MockConversation.openState;
+    final archive = closed(const NoSendReason.archive());
+    const here = SessionPhase.signedIn;
+    const elsewhere = SessionPhase.readOnly;
+    for (final (state, place, phase, text) in [
+      (const AttachmentState.gone(), open, here, '图片已经不在了'),
+      (const AttachmentState.gone(), open, elsewhere, '图片已经不在了'),
+      (const AttachmentState.remote(), open, elsewhere, '这台手机上只有这张小图'),
+      (const AttachmentState.gone(), archive, here, '备份文件里只有这张小图'),
+      (const AttachmentState.paused(), open, here, '已暂停，对方打开 App 以后自动继续'),
     ]) {
       final conversation = _conversation(state)..current = place;
-      await pumpPage(tester, conversationPage(conversation));
+      await pumpPage(
+        tester,
+        conversationPage(conversation),
+        core: appIn(phase),
+      );
       await _open(tester);
       expect(find.text(text), findsOneWidget);
       expect(_whole, findsNothing);
+      // Nor is it asked for, or offered to be.
+      expect(conversation.message('image')!.content, _image(state));
+      expect(key('image.retry'), findsNothing);
     }
   });
 

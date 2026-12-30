@@ -8,12 +8,13 @@ use std::sync::Arc;
 
 use serde_json::{Value, json};
 use usir_community::view::SinceJoinedReason;
-use usir_types::archive::{Doubt, Marks, MessageRecord, Mutation, RecalledBy, Unreadable, Window};
+use usir_types::archive::{Doubt, Marks, MessageRecord, Mutation, Unreadable, Window};
 use usir_types::matrix::{EventEncryption, RoomEvent, TimelineGap};
 use usir_types::{ConversationId, EventId, MessageId, Result, RoomId, RoomKeyId, Timestamp, UserId};
 
-use super::kept::{About, Here, Waiting};
-use super::queue::Out;
+use super::kept::{About, Held, Here, Waiting, changes};
+use super::queue::{Back, Out};
+use super::recalls::is_recall;
 use super::stamp::{Suspect, is_proven, stamp};
 use super::{Channel, Inner, counts_as_unread, messages, places};
 
@@ -39,6 +40,9 @@ pub(super) struct Work<'a> {
     unread: u32,
     /// The own messages that the server has not confirmed.
     pub(super) outs: Vec<Out>,
+    /// The messages that were taken back, for as long as there is something to
+    /// do about it.
+    pub(super) backs: Vec<Back>,
     /// Those of the user that are among the events which come now, by the
     /// event ([`Self::look_up`]).
     pub(super) echoes: HashMap<EventId, MessageRecord>,
@@ -46,17 +50,20 @@ pub(super) struct Work<'a> {
     pub(super) since: Timestamp,
     /// What goes into the archive besides the conversation.
     mutations: Vec<Mutation>,
-    /// The messages that are new, those that can be read by now, and those
-    /// that are taken back.
+    /// The messages that are new, those of the archive that say something else
+    /// by now, those that do not count as unread any more, and those that are
+    /// not to be there.
     pub(super) added: Vec<MessageRecord>,
     opened: Vec<MessageRecord>,
-    recalled: HashSet<MessageId>,
+    counted_out: HashSet<MessageId>,
+    dropped: HashSet<MessageId>,
     /// Who wrote the messages that came, also those that the archive has.
     pub(super) senders: BTreeSet<UserId>,
-    /// What the archive has of the conversation, and of the messages on their
-    /// way.
+    /// What the archive has of the conversation, of the messages on their way,
+    /// and of those that were taken back.
     before: (About, Timestamp, u32),
     outs_before: Vec<Out>,
+    backs_before: Vec<Back>,
 }
 
 /// Something that gets a place: an event, or the gap in front of others.
@@ -88,7 +95,7 @@ impl<'a> Work<'a> {
             Some(_) => inner.archive.unread(&id).await?,
             None => 0,
         };
-        let outs = inner.queue.of(&*inner.archive, room).await?;
+        let (outs, backs) = inner.queue.of(&*inner.archive, room).await?;
         Ok(Self {
             inner,
             room,
@@ -107,12 +114,15 @@ impl<'a> Work<'a> {
             unread,
             outs_before: outs.clone(),
             outs,
+            backs_before: backs.clone(),
+            backs,
             echoes: HashMap::new(),
             since: Timestamp::from_millis(i64::MIN),
             mutations: Vec::new(),
             added: Vec::new(),
             opened: Vec::new(),
-            recalled: HashSet::new(),
+            counted_out: HashSet::new(),
+            dropped: HashSet::new(),
             senders: BTreeSet::new(),
         })
     }
@@ -275,7 +285,7 @@ impl<'a> Work<'a> {
         self.senders.extend(messages.map(|event| event.sender.clone()));
         for ((event, known), place) in events.iter().zip(known).zip(places) {
             if let Some(own) = self.echoes.remove(&event.event_id) {
-                self.put_at(own, event, *place);
+                self.put_at(own, event, *place)?;
                 continue;
             }
             match known {
@@ -283,6 +293,10 @@ impl<'a> Work<'a> {
                 Some(message) if is_proven(&message) || message.recalled_by().is_some() => {}
                 instead if is_message(event) => self.add(event, *place, instead).await?,
                 _ if is_redaction(event) => self.redact(event, *place).await?,
+                _ if is_recall(event) => {
+                    let event = self.as_seen_now(event).await;
+                    self.hear_of_recall(&event, *place).await?;
+                }
                 _ => self.say(event, *place),
             }
         }
@@ -304,7 +318,7 @@ impl<'a> Work<'a> {
             return Ok(());
         }
         self.was_active_at(event.origin_server_ts);
-        self.wait(&record, waits_for)?;
+        self.wait(record.id.clone(), waits_for, None)?;
         if instead.is_none() {
             self.added.push(record.clone());
         }
@@ -332,17 +346,37 @@ impl<'a> Work<'a> {
         seen.unwrap_or_else(|| event.clone())
     }
 
-    /// Notes that `message` waits for news of its key.
-    pub(super) fn wait(&mut self, message: &MessageRecord, key: Option<RoomKeyId>) -> Result<()> {
+    /// Notes that `message` waits for news of its key, which is an event that
+    /// takes another one back if there is a `notice`.
+    pub(super) fn wait(&mut self, message: MessageId, key: Option<RoomKeyId>, notice: Option<Held>) -> Result<()> {
         if let Some(key) = key {
             let waiting = Waiting {
                 room: self.room.clone(),
                 key,
-                message: message.id.clone(),
+                message,
+                notice,
             };
             self.mutations.push(waiting.begins()?);
         }
         Ok(())
+    }
+
+    /// What is doubtful about whose `event` is, at `place`, and the key of
+    /// which some news would say more about it.
+    pub(super) fn doubt_about(&self, event: &RoomEvent, place: Timestamp) -> (Option<Doubt>, Option<RoomKeyId>) {
+        match &event.encryption {
+            EventEncryption::UnableToDecrypt => (None, event.content["session_id"].as_str().map(RoomKeyId::new)),
+            EventEncryption::Plain => (self.is_encrypted_at(place).then_some(Doubt::NotEncrypted), None),
+            EventEncryption::Decrypted {
+                sender_device,
+                sender_master_key,
+                room_key,
+            } => match (sender_device, sender_master_key) {
+                (Some(_), Some(_)) => (None, None),
+                (None, _) if place <= self.since => (Some(Doubt::HandedOver), None),
+                _ => (Some(Doubt::UnknownDevice), Some(room_key.clone())),
+            },
+        }
     }
 
     /// The message that is `event`, at `place`, and the key of which some news
@@ -357,38 +391,22 @@ impl<'a> Work<'a> {
             content: json!({}),
         };
         let sent_at = event.origin_server_ts;
+        let (doubt, mut waits_for) = self.doubt_about(event, place);
         let mut marks = Marks {
             sent_at: (sent_at != place).then_some(sent_at),
+            doubt,
             ..Marks::default()
         };
-        let mut waits_for = None;
         match &event.encryption {
             EventEncryption::UnableToDecrypt => {
-                waits_for = event.content["session_id"].as_str().map(RoomKeyId::new);
                 marks.unreadable = Some(match waits_for {
                     Some(_) => Unreadable::KeyMissing,
                     None => Unreadable::Damaged,
                 });
                 marks.sealed = waits_for.is_some().then(|| event.content.clone());
             }
-            EventEncryption::Plain => {
-                marks.doubt = self.is_encrypted_at(place).then_some(Doubt::NotEncrypted);
-            }
-            EventEncryption::Decrypted {
-                sender_device,
-                sender_master_key,
-                room_key,
-            } => {
-                marks.stamp = stamp(room_key, &event.content);
-                match (sender_device, sender_master_key) {
-                    (Some(_), Some(_)) => {}
-                    (None, _) if place <= self.since => marks.doubt = Some(Doubt::HandedOver),
-                    _ => {
-                        marks.doubt = Some(Doubt::UnknownDevice);
-                        waits_for = Some(room_key.clone());
-                    }
-                }
-            }
+            EventEncryption::Decrypted { room_key, .. } => marks.stamp = stamp(room_key, &event.content),
+            EventEncryption::Plain => {}
         }
         if marks.unreadable.is_none() {
             if event.content.is_object() && !event.content["msgtype"].is_string() {
@@ -417,64 +435,20 @@ impl<'a> Work<'a> {
         let Some(suspect) = Suspect::of(message) else {
             return Ok(false);
         };
-        let mut new = self.added.iter().chain(&self.opened);
-        Ok(new.any(|other| suspect.is_copy_of(other)) || suspect.is_copy_in(&*self.inner.archive).await?)
+        let is_new = self.changed().any(|other| suspect.is_copy_of(other));
+        Ok(is_new || suspect.is_copy_in(&*self.inner.archive).await?)
     }
 
-    /// Takes back what `event`, an `m.room.redaction` at `place`, deletes. Of
-    /// what is encrypted it deletes nothing that this phone can read: the
-    /// server alone could make up that somebody did. When its operator did,
-    /// the message says so from now on
-    /// ([`Marks::deleted_by_operator`]).
-    async fn redact(&mut self, event: &RoomEvent, place: Timestamp) -> Result<()> {
-        let Some(target) = event.content["redacts"].as_str().map(Into::into) else {
-            return Ok(());
-        };
-        let has = |message: &MessageRecord| message.event_id.as_ref() == Some(&target);
-        let new = self.added.iter().position(has);
-        let changed = self.opened.iter().rposition(has);
-        let found = match (new, changed) {
-            (Some(at), _) => Some(self.added[at].clone()),
-            (None, Some(at)) => Some(self.opened[at].clone()),
-            (None, None) => self.inner.archive.message_of_event(&self.id, &target).await?,
-        };
-        let Some(mut message) = found.filter(|message| message.recalled_by().is_none()) else {
-            return Ok(());
-        };
-        let operator = self.channel.as_ref().map(|channel| &channel.creator);
-        let by = match &event.sender {
-            by if *by == message.sender => RecalledBy::Sender,
-            by if Some(by) == operator => RecalledBy::Operator,
-            _ => RecalledBy::Admin,
-        };
-        let mut marks = message.marks();
-        let is_vouched_for = marks.unreadable.is_none() && marks.doubt != Some(Doubt::NotEncrypted);
-        let stays = self.is_encrypted_at(message.timestamp) && is_vouched_for;
-        if stays && (by != RecalledBy::Operator || marks.deleted_by_operator) {
-            return Ok(());
-        }
-        let is_unread = self.is_unread(&message);
-        if std::mem::take(&mut marks.unplaced) {
-            // Its own event does not come any more, and was before this one.
-            marks.sent_at = Some(message.sent_at());
-            message.timestamp = place;
-        }
-        marks.deleted_by_operator = stays;
-        // From a backup there can be one that has no room for them.
-        let _ = message.set_marks(&marks);
-        if !stays {
-            message.recall(by);
-        }
-        match new {
-            Some(at) => self.added[at] = message.clone(),
-            None if stays => {}
-            None => {
-                self.unread = self.unread.saturating_sub(u32::from(is_unread));
-                self.recalled.insert(message.id.clone());
-            }
-        }
-        self.replace(message);
-        Ok(())
+    /// The messages that are new or say something else by now: of each first
+    /// what it says now.
+    pub(super) fn changed(&self) -> impl Iterator<Item = &MessageRecord> {
+        self.opened.iter().rev().chain(&self.added)
+    }
+
+    /// Whether a message of the archive with this ID is not to be there any
+    /// more.
+    pub(super) fn is_dropped(&self, message: &MessageId) -> bool {
+        self.dropped.contains(message)
     }
 
     /// Whether `message` is one that the user has not seen.
@@ -483,16 +457,30 @@ impl<'a> Work<'a> {
         !is_seen && counts_as_unread(message, &self.inner.me)
     }
 
-    /// `message` of the archive says more by now.
+    /// `message` is like this from now on.
     pub(super) fn replace(&mut self, message: MessageRecord) {
+        if let Some(new) = self.added.iter_mut().find(|new| new.id == message.id) {
+            *new = message.clone();
+        }
         self.opened.push(message.clone());
         self.mutations.push(Mutation::PutMessage(message));
     }
 
     /// `message` of the archive goes, and does not count any more.
     pub(super) fn drop_message(&mut self, message: &MessageRecord) {
-        self.unread = self.unread.saturating_sub(u32::from(self.is_unread(message)));
+        self.count_out(message);
+        self.dropped.insert(message.id.clone());
         self.delete(&message.id);
+    }
+
+    /// `message`, as it was up to now, does not wait for the user any more. New
+    /// ones are counted only in the end.
+    pub(super) fn count_out(&mut self, message: &MessageRecord) {
+        let is_new = self.added.iter().any(|new| new.id == message.id);
+        if !is_new && self.is_unread(message) {
+            self.counted_out.insert(message.id.clone());
+            self.unread = self.unread.saturating_sub(1);
+        }
     }
 
     /// The user has seen everything up to `place`. Does nothing when they had
@@ -517,7 +505,7 @@ impl<'a> Work<'a> {
             return Ok(0);
         }
         let is_seen = |message: &&MessageRecord| {
-            let counted = self.is_unread(message) && !self.recalled.contains(&message.id);
+            let counted = self.is_unread(message) && !self.counted_out.contains(&message.id);
             counted && message.timestamp <= place
         };
         let mut left = self.unread;
@@ -554,15 +542,17 @@ impl<'a> Work<'a> {
         let new = self.added.iter().filter(|message| self.is_unread(message)).count();
         let unread = self.unread.saturating_add(u32::try_from(new).unwrap_or(u32::MAX));
 
-        let mut of_outs = self.changes_of_outs(&self.outs_before)?;
+        let mut to_do = changes(&self.outs_before, &self.outs)?;
+        to_do.append(&mut changes(&self.backs_before, &self.backs)?);
+        to_do.append(&mut self.without_what_was(&self.backs_before)?);
         let (about, last_activity, unread_before) = self.before;
-        let mut mutations = Vec::with_capacity(self.mutations.len() + of_outs.len() + 2);
+        let mut mutations = Vec::with_capacity(self.mutations.len() + to_do.len() + 2);
         if !self.is_known || (&about, last_activity) != (&self.about, self.last_activity) {
             let conversation = self.about.into_record(self.room, self.last_activity)?;
             mutations.push(Mutation::PutConversation(conversation));
         }
         mutations.append(&mut self.mutations);
-        mutations.append(&mut of_outs);
+        mutations.append(&mut to_do);
         if unread != unread_before {
             mutations.push(Mutation::SetUnread {
                 conversation: self.id,
@@ -574,13 +564,13 @@ impl<'a> Work<'a> {
         }
         // Whoever hears of a message in the archive can ask at once how far it
         // is.
-        let has_other_outs = self.outs != self.outs_before;
-        if has_other_outs {
-            self.inner.queue.put(self.room, self.outs);
+        let has_other = self.outs != self.outs_before || self.backs != self.backs_before;
+        if has_other {
+            self.inner.queue.put(self.room, self.outs, self.backs);
         }
         let written = self.inner.archive.commit(mutations).await;
-        if written.is_err() && has_other_outs {
-            self.inner.queue.put(self.room, self.outs_before);
+        if written.is_err() && has_other {
+            self.inner.queue.put(self.room, self.outs_before, self.backs_before);
         }
         written.map(|_| ())
     }
@@ -588,7 +578,8 @@ impl<'a> Work<'a> {
 
 /// Whether `event` is one that the archive keeps as a message.
 pub(super) fn is_message(event: &RoomEvent) -> bool {
-    event.state_key.is_none() && ["m.room.message", "m.room.encrypted"].contains(&event.event_type.as_str())
+    let is_one = ["m.room.message", "m.room.encrypted"].contains(&event.event_type.as_str());
+    is_one && event.state_key.is_none() && !is_recall(event)
 }
 
 /// Whether `event` deletes another one. The servers check who may do that, but

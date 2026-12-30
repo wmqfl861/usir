@@ -302,6 +302,8 @@ async fn it_goes_back_as_far_as_it_has_to() {
     let (_alice, id, room) = open_community(&world).await;
     let (server, bob) = (Reconciler::of(&world, &id).await, App::of(&world, "bob").await);
     let said = with_two_gaps(&world, &bob, &id, &room, &server).await;
+    // A device knows a room from its first sync on.
+    server.service.sync_once(Duration::ZERO).await.unwrap();
     server.service.redact(&room, &said[2]).await.unwrap();
     server.pins(&room, &[said[2].clone(), said[3].clone()]).await;
     let mut his = bob.pinned(&id);

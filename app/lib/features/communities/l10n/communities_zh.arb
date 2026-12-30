@@ -338,6 +338,10 @@
       }
     }
   },
+  "communitiesBannedBefore": "你被这个社群拉黑过。现在有没有解除，要加入时才知道。",
+  "@communitiesBannedBefore": {
+    "description": "On the page for joining, above the button. Nobody tells the phone when the ban is lifted."
+  },
   "communitiesKept": "以前收到的内容还在这台手机上。",
   "@communitiesKept": {
     "description": "On the page of a community that the user is no longer in."
@@ -459,10 +463,6 @@
   "@communitiesIsApplied": {
     "description": "On the page of a link to a community that the user applied to."
   },
-  "communitiesIsBanned": "你被这个社群拉黑了，现在不能加入。",
-  "@communitiesIsBanned": {
-    "description": "On the page of a link to a community that banned the user."
-  },
   "communitiesOpen": "打开社群",
   "@communitiesOpen": {
     "description": "Button on the page of a link to a community that the user is in."
@@ -571,9 +571,9 @@
   "@communitiesUndoneUnknown": {
     "description": "Why the joining was undone, when the app does not know."
   },
-  "communitiesBannedText": "解除拉黑以后才能再加入。",
+  "communitiesBannedText": "解除拉黑以后才能再加入。现在有没有解除，要试一次才知道。",
   "@communitiesBannedText": {
-    "description": "On the page of a community that banned the user."
+    "description": "On the page of a community that banned the user, above the button communitiesTryAgain. Nobody tells the phone when the ban is lifted."
   },
   "communitiesProfile": "社群资料",
   "@communitiesProfile": {
@@ -975,6 +975,14 @@
   "@communitiesFilesOlderFailed": {
     "description": "Below the group files, when older ones did not arrive; a tap tries again."
   },
+  "communitiesPhoneNoFiles": "这台手机上没有群文件",
+  "@communitiesPhoneNoFiles": {
+    "description": "In place of the group files on a phone that is not logged in any more, when it has none."
+  },
+  "communitiesPhoneOlderFiles": "更早的文件不在这台手机上",
+  "@communitiesPhoneOlderFiles": {
+    "description": "Below the group files on a phone that is not logged in any more: nothing comes to it."
+  },
   "communitiesFilesHandedOver": "下面的文件在这台手机来到这里之前就有了，App 核实不了是谁上传的。",
   "@communitiesFilesHandedOver": {
     "description": "A line between the group files. The first file below it was handed over by an admin or came with the key backup."
@@ -1076,6 +1084,24 @@
   "communitiesFilesDeleted": "已经删除",
   "@communitiesFilesDeleted": {
     "description": "Shown for a moment after a group file was deleted."
+  },
+  "communitiesFilesNotDeleted": "没有删掉，大家还看得到。{reason}",
+  "@communitiesFilesNotDeleted": {
+    "description": "Below a group file of the user that they wanted to delete: the server refused. The reason is a whole sentence of its own.",
+    "placeholders": {
+      "reason": {
+        "type": "String",
+        "example": "现在不能这样做。你可能已经不在这个社群里，也可能权限变了。"
+      }
+    }
+  },
+  "communitiesFilesDeleteAgain": "再删除一次",
+  "@communitiesFilesDeleteAgain": {
+    "description": "What the user can do with such a file. It does not ask again whether they are sure."
+  },
+  "communitiesFilesGoneMeanwhile": "这个文件已经被删除了",
+  "@communitiesFilesGoneMeanwhile": {
+    "description": "Shown for a moment when the user chooses something from the menu of a group file that was deleted while the menu was open."
   },
   "communitiesFilesSpace": "已用 {used}，共 {limit}",
   "@communitiesFilesSpace": {
@@ -1413,6 +1439,10 @@
   "communitiesErrorForbidden": "现在不能这样做。社群的加入方式可能改了，也可能你被拉黑了。",
   "@communitiesErrorForbidden": {
     "description": "Error when the user joins or applies to a community."
+  },
+  "communitiesErrorStillBanned": "还是不能加入。多半还没有解除拉黑，也可能社群的加入方式改了。",
+  "@communitiesErrorStillBanned": {
+    "description": "Error when somebody whom the community banned tries to join or applies again, in place of communitiesErrorForbidden."
   },
   "communitiesErrorNotAllowed": "现在不能这样做。你可能已经不在这个社群里，也可能权限变了。",
   "@communitiesErrorNotAllowed": {

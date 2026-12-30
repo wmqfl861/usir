@@ -115,7 +115,13 @@ internal class SystemChannel(private val activity: Activity, messenger: BinaryMe
         // another one, so there the app leaves the list as a whole.
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
             val system = activity.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
-            system.appTasks.forEach { it.setExcludeFromRecents(hiddenInRecentApps) }
+            for (task in system.appTasks) {
+                try {
+                    task.setExcludeFromRecents(hiddenInRecentApps)
+                } catch (_: IllegalArgumentException) {
+                    // It has just ended, like that of a link (LinkActivity).
+                }
+            }
         }
         // Before Android 13 there is one switch for both.
         val secure = screenHidden || (hiddenInRecentApps && !apart)

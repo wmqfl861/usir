@@ -36,7 +36,7 @@ App 的数据和密钥有了地方放（R11-17、R11-18），做法、理由和�
 - 直连：两台手机各有一个只给测试用的账号，一台等着，另一台连它 20 次，记下直连还是经中继、每一段多久。做法见[验证报告 02](../verification/02-p2p-success-rate.md)。用的是私聊的同一个连接器，所以核心库登录后的那套模块（`Modules`）多给出 `signaling` 和 `connector`。
 - 除了滚动，都由核心库的 `core/usir-measure` 测，用的是 App 自己连服务器、存消息和收推送的代码。结果只留在手机上，由测试者自己分享出来，每行一个 JSON，`tests/e2e/wp1/mainland_probe.py report` 汇总，里面没有消息内容、账号和 IP 地址。
 - Android 上它有自己的名字和应用编号（`org.usir.app.measure`），能和正式的 App 装在同一部手机上。手机编译流水线每晚编出它的安装包（附件 `measuring-app`），签名是临时的，装新的一版要先卸载旧的。iOS 上编号还和正式的 App 一样，等有了苹果的开发者账号再分开。
-- 测试：`app/integration_test/measure_test.dart` 在模拟器上打开它，量一份两千条消息的存档，再连一台不存在的服务器，核对两种测量都走得完。消息提醒：`core/usir-measure/tests/devserver.rs` 对着开发服务器从建账号走到结束，另一条把一小时缩成两秒，真的等消息来；原生代码记没记下时间，由 `tests/e2e/wp9/android_notice.sh` 核对。直连：`core/usir-measure/tests/direct.rs` 用假的，`devserver.rs` 里一条让两台“手机”在两台开发服务器之间连三次。
+- 测试：`app/integration_test/measure_test.dart` 在模拟器上打开它，量一份两千条消息的存档，再连一台不存在的服务器，核对两种测量都走得完。安卓的每次手机编译都跑；iPhone 的手动跑过一遍（2026-12-28，iOS 26.5），发给测试者以前再跑一遍。消息提醒：`core/usir-measure/tests/devserver.rs` 对着开发服务器从建账号走到结束，另一条把一小时缩成两秒，真的等消息来；原生代码记没记下时间，由 `tests/e2e/wp9/android_notice.sh` 核对。直连：`core/usir-measure/tests/direct.rs` 用假的，`devserver.rs` 里一条让两台“手机”在两台开发服务器之间连三次。
 
 通知能读到一条消息了，做法、理由和剩下的风险见 [ADR 0020](../adr/0020-reading-messages-for-notifications.md)。
 
@@ -156,6 +156,8 @@ iOS 的模拟器平时是 Xcode 自带的那一版（2026 年 12 月是 iOS 26.5
 - 安卓 10：没有指纹硬件的手机上，系统的指纹对话框[转不到输密码](https://developer.android.com/jetpack/androidx/releases/biometric)，根本不出来，`confirmOwner` 总是不成。安卓 11 起才用它，更早的打开系统的锁屏密码页面。
 - 安卓 11：App 启动时手机的代理设置正好在变，系统会从此[不让它看网络的变化](https://issuetracker.google.com/issues/175055271)，一问就抛出错误，App 自己的那条连接就一启动便闪退。现在当作有网，连不上时它自己会再试。
 - 安卓 9：相机比较旧的手机开着“勿扰”时，打开相机会抛出[没有写在接口文档里的错误](https://developer.android.com/jetpack/androidx/releases/camera)，一扫码就闪退。现在凡是打不开都告诉用户。
+- 安卓 16：App 每问一次相机，系统都把 App 的任务过一遍，碰上一个刚结束的就抛出错误（`Unable to find task ID`）。链接是经 `LinkActivity` 打开的，它自己有一个任务，把人带回 App 的那一刻正好结束，所以点链接回到扫码的页面，偶尔会说相机打不开（#1406）。现在马上再问一遍，最多问五遍。安卓 7 上把 App 移出最近任务时，也会碰上刚结束的任务，跳过它。
+- 系统管相机的那一部分崩溃以后，有一两秒一个相机也列不出来。以前这时打开扫码的页面会说这台手机没有能用的相机，现在三秒里再看几次，还是没有才这样说。
 - 有些厂家的手机上，系统的作业服务会抛出错误，见 ADR 0027；安全硬件忙，或者偶尔出错时，过一会儿再试，见 ADR 0018。
 - 录音时手机的声音服务正好崩溃，就当作录音结束。
 
@@ -182,7 +184,7 @@ iOS 的模拟器平时是 Xcode 自带的那一版（2026 年 12 月是 iOS 26.5
 
 ## 下一步
 
-- 图标上的数字在各家的真机上看：华为、荣耀、vivo、小米、三星、OPPO。
+- 图标上的数字在各家的真机上看：华为、荣耀、vivo、小米、三星、OPPO。由测试者用测量 App 看，见验证报告 12。
 - 用固定的测试签名编测量 App 的安装包，发到测试者手里：在国内的安卓手机上量提醒的三条路，数据写进验证报告 12；量直连，数据给 WP5 写进验证报告 02。
 - 相机和录音在真机上试：iPhone 的模拟器没有相机，模拟器的麦克风里只有静音。
 - iOS 的测试版和发布进流水线，等苹果开发者账号；`contracts/constants.yaml` 里也还差苹果的 Team ID。
@@ -223,8 +225,8 @@ App 的页面要用的手机功能，接口是 `app/lib/shell/system_services.da
 | --- | --- | --- |
 | App 在后台或被系统结束后仍能收到提醒；网关收到的内容里没有正文和未读数 | 安卓的三条路在模拟器上都收得到；从登记到网关的替身，`core/usir-notify/tests/devserver.rs` 核对送出去的内容 | 苹果的开发者账号；国内各牌子的安卓手机 |
 | iOS 通知扩展的内存低于上限；失败时退回通用提醒；App 和扩展同时读写不损坏 | 模拟器上最多 21.3 MB，上限约 24 MB；后两样有测试（ADR 0023） | 真的 iPhone 上量一次 |
-| 数据库密钥只在安全硬件里，不经过 Dart，不出现在日志和备份里 | 核心库直接交给手机系统存取，C1 里没有它；安卓的备份在模拟器上核对过 | 真手机上看密钥确实在硬件里；用电脑备份一次 iPhone |
-| 图标上的未读数和 App 里的一致 | 数得对，两个平台的模拟器上核对过（ADR 0037） | 华为、荣耀、vivo、小米、三星的手机 |
+| 数据库密钥只在安全硬件里，不经过 Dart，不出现在日志和备份里 | 核心库直接交给手机系统存取，C1 里没有它；安卓的备份在模拟器上核对过；测量 App 的第一页和交出来的结果里写着密钥是不是在安全硬件里（`key_in_hardware`） | 测试者各自的安卓手机上交出来的结果；用电脑备份一次 iPhone |
+| 图标上的未读数和 App 里的一致 | 数得对，两个平台的模拟器上核对过（ADR 0037）；测量 App 请测试者看一眼桌面，答案写进交出来的结果（`icon_shows`） | 华为、荣耀、vivo、小米、三星的手机上交出来的结果 |
 | 没有谷歌服务的安卓用 UnifiedPush，或者 App 自己保持连接，说明局限 | 在模拟器上试过，页面上写明了 | 测试服务器上的转发网关；国内的手机 |
 | 安卓和 iOS 的云备份都不包含 App 的数据 | 安卓：`tests/e2e/wp9/android_backup.sh`，云备份和换机都试 | 真的 iPhone |
 | 两种链接在 App 已安装时直接打开对应的页面 | `usir://` 在两个平台上，官网的链接在安卓上试过 | 正式的域名和苹果账号 |
@@ -235,7 +237,7 @@ App 的页面要用的手机功能，接口是 `app/lib/shell/system_services.da
 
 ## 没有解决的问题
 
-- 要在真机上才能核对的，等有了测试用的手机一起走查：Android 上那把密钥确实在安全硬件里；各厂商手机的换机工具不带走 App 的数据；用电脑备份一次 iPhone，备份里没有 App 的数据；iPhone 卸载再装，原来的密钥不在了；Android 7 的手机连得上用 Let's Encrypt 证书的服务器。
+- 要在真机上才能核对的，等有了测试用的手机一起走查：Android 上那把密钥确实在安全硬件里（看测量 App 的结果）；各厂商手机的换机工具不带走 App 的数据；用电脑备份一次 iPhone，备份里没有 App 的数据；iPhone 卸载再装，原来的密钥不在了；Android 7 的手机连得上用 Let's Encrypt 证书的服务器。
 - Android 的编译工具 AGP 10 [去掉了 `applicationVariants`](https://developer.android.com/build/releases/gradle-plugin-roadmap)，什么时候出来还没有定。cargokit 的 Gradle 插件用着它，升级之前要改用 `androidComponents`，再去掉 `app/android/gradle.properties` 里 `android.newDsl` 和 `android.builtInKotlin` 两行。
 
 ## 正在等什么

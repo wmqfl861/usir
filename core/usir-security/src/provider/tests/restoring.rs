@@ -113,12 +113,12 @@ fn it_changes_nothing_that_works() {
         let new = new_phone(&setup, &alice, 1606).await;
         harness.network.requests();
         assert_eq!(restore(&new, Some(TYPED)).await.unwrap(), Some(1));
-        let asked = ["recover", "secret", "restore_room_keys_from_backup"];
+        let asked = ["recover", "secret", "secret", "restore_room_keys_from_backup"];
         assert_eq!(harness.network.requests(), asked);
         assert!(reads_message(&new, &message).await);
         // It has them all by now, and the identity: nothing is to be typed.
         assert_eq!(restore(&new, None).await.unwrap(), Some(0));
-        assert_eq!(harness.network.requests(), asked[2..]);
+        assert_eq!(harness.network.requests(), asked[3..]);
     });
 }
 

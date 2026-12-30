@@ -62,6 +62,10 @@ paths:
     owner: wp3
     consumers: [wp6, wp9]
     note: 频道的消息是发送的手机的第几条，WP3 的 usir_core::channels 写，也由它认出服务器抄来的那份
+  - pattern: contracts/events/community/org.usir.community.recall.schema.json
+    owner: wp3
+    consumers: [wp6, wp8, wp9]
+    note: 频道里撤回和删除的通知，WP3 的 usir_core::channels 写，也只由它读；别的包知道它不是消息就行
   - pattern: contracts/events/dm/
     owner: wp5
     consumers: [wp1, wp3, wp8]

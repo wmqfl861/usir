@@ -76,13 +76,13 @@
 | T21 | 恢复的手机少了一样，过了很久才发现：身份回来了，备份或者记录密钥没有 | —、A | 几种做法各在真的 Synapse 上走完，旧手机验证也在里面：别人认得它是账号的设备，服务器上还有的消息读得出来，旧手机写的登记读得出来。账号本来就少一样的（没有密钥备份，或者口令下面没有它的密钥、没有记录密钥，或者记录密钥的密文坏了），用户输入的口令打得开的时候当场补上，以后凭同一个口令取得回全部；房间密钥取不回来的，恢复完了就说出来。断在哪里，再输一次就接得上 | `core/usir-security/tests/devserver/from_server.rs`；`core/usir-security/src/provider/tests/restoring.rs::what_the_account_lacks_is_made_anew`、`core/usir-security/src/provider/tests/restoring.rs::it_goes_on_wherever_the_connection_broke`；整个 App：`core/usir-core/src/online/tests/restoring.rs::what_the_user_typed_brings_everything_back`、`core/usir-core/src/online/tests/restoring.rs::an_account_without_a_key_backup_says_so`、`core/usir-core/src/online/tests/restoring.rs::what_did_not_come_is_fetched_later` |
 | T23 | 用户在新手机上恢复了，又反悔接着用旧手机，新手机却已经动过账号的东西：新建了密钥备份，旧手机没有它的密钥，从此新消息的密钥哪里也没有传，过了很久丢了手机才发现 | —、A | 接管之前，新手机只给自己的设备签名；密钥身份的别的什么也不写，常规账号的缺了才补（[identity.md](../../contracts/formats/identity.md)“接管之前”）。手机有账号的身份、却没有现在这份备份的密钥时，C2 答 `WithoutKeyBackup`，App 提醒用户再设一次恢复密钥；服务器自己把备份换掉、删掉的也一样看得出来 | `core/usir-security/src/provider/tests/restoring.rs::it_changes_nothing_that_works`、`core/usir-security/src/provider/tests/restoring.rs::a_key_identity_has_nothing_to_type`、`core/usir-security/src/provider/tests/restoring.rs::what_the_account_lacks_is_made_anew`；`core/usir-testkit/src/matrix/conformance.rs::key_backups_are_recovered` |
 
-记录密钥只发给谁、只收谁给的，见 wp4-identity.md 的 T31、T33；没有核对过的手机拿不到它，见 `core/usir-security/src/provider/tests/verifying.rs::a_phone_that_was_not_verified_gets_no_record_key`。
+记录密钥只发给谁、只收谁给的，见 wp4-identity.md 的 T31、T33。旧手机记着的，账号用过的恢复口令靠什么认出来，也在同一条消息里（wp4-identity.md 的 T44）；没有核对过的手机拿不到它，见 `core/usir-security/src/provider/tests/verifying.rs::a_phone_that_was_not_verified_gets_no_record_key`。
 
 ## 接受的剩余风险
 
 - R1 用户没有比就说“一样”，或者照电话里别人念的点，等于把账号交给对方：这时站在中间的服务器，或者拿着偷来的登录的人，拿得到全部私钥。没有别的东西替他把关，页面要让他真的看两边。
 - R2 没有加密的消息服务器都编得出来。它可以让一次核对做不成，拖到超时；可以编一个取消，让手机说“有人插手”，其实插手的只是这条消息；也可以替新手机说“收到了”，让旧手机早说一句“好了”，这时新手机还在等，最后停下，用户再来一次。哪一样都换不到密钥。
 - R3 恢复密码短或者常见，运营者还是猜得出来，密文他一直有。App 给一个“替我生成”，也可以用恢复密钥。
-- R4 没有旧手机、只凭恢复口令恢复的新手机，账号现在的身份是哪一套只能听服务器的。常规账号重置加密身份时要换新的恢复口令，摆回来的旧身份配着旧密文，新口令打不开；剩下的是重置时又用了更早换下去的口令的，和只重置过、没有更换密钥的密钥身份，见 wp4-identity.md 的 R17。用旧手机验证的没有这个问题：主公钥由旧手机担保。
+- R4 没有旧手机、只凭恢复口令恢复的新手机，账号现在的身份是哪一套只能听服务器的。常规账号重置加密身份时要换新的恢复口令，以前用过的手机不收（wp4-identity.md 的 T44），摆回来的旧身份配着旧密文，新口令打不开；剩下的是手机不知道以前用过什么、用户又给了以前的口令的，和只重置过、没有更换密钥的密钥身份，见 wp4-identity.md 的 R17。用旧手机验证的没有这个问题：主公钥由旧手机担保。
 - R5 换恢复密码救不回已经泄露的旧密码：服务器留着旧密文，拿到旧密码的人和它串通就打得开当时的私钥和备份的密钥。这时要重置加密身份，密钥身份要更换密钥。换密码的页面写明。
 - R6 用户在两边都说了一样、私钥还没有到就停下的，旧手机可能已经给新手机签了名。那是用户比对过的手机，不是别人的；不要它了就在设备列表里移除。

@@ -11,6 +11,7 @@ import '../../core_api/generated/api/conversation.dart';
 import '../../core_api/generated/api/error.dart';
 import '../../design/design.dart';
 import '../../shell/core_scope.dart';
+import '../../shell/core_values.dart';
 import '../../shell/navigation.dart';
 import '../../shell/system_services.dart';
 import '../../shell/user_action.dart';
@@ -18,6 +19,7 @@ import '../../shell/voice.dart';
 import '../common/common.dart';
 import 'action_problem.dart';
 import 'anchored_list.dart';
+import 'attachments.dart';
 import 'composer.dart';
 import 'conversation_host.dart';
 import 'image_page.dart';
@@ -153,19 +155,28 @@ class ConversationView extends StatelessWidget {
   final MessageChoosing? choosing;
 
   @override
-  Widget build(BuildContext context) => OpenedConversation(
-    open: open,
-    describe: describe,
-    builder: (context, conversation) =>
-        _Opened(conversation: conversation, view: this),
+  Widget build(BuildContext context) => LoggedInValue(
+    builder: (context, loggedIn) => OpenedConversation(
+      open: open,
+      describe: describe,
+      builder: (context, conversation) =>
+          _Opened(conversation: conversation, loggedIn: loggedIn, view: this),
+    ),
   );
 }
 
 /// The view of a conversation that is open.
 class _Opened extends StatefulWidget {
-  const _Opened({required this.conversation, required this.view});
+  const _Opened({
+    required this.conversation,
+    required this.loggedIn,
+    required this.view,
+  });
 
   final Conversation conversation;
+
+  /// Whether this phone is logged in to the account.
+  final bool loggedIn;
   final ConversationView view;
 
   @override
@@ -197,6 +208,7 @@ class _OpenedState extends State<_Opened>
   @override
   late final voices = VoicePlayback(
     conversation,
+    source: () => source,
     find: (messageId) => _window?.message(messageId),
     after: (messageId) => _window?.after(messageId),
     onError: (error) => _do(() => throw error),
@@ -246,7 +258,11 @@ class _OpenedState extends State<_Opened>
   String get conversationId => widget.view.id;
 
   @override
-  bool get inArchive => _state?.noSend is NoSendReason_Archive;
+  ContentSource get source => switch (_state?.noSend) {
+    NoSendReason_Archive() => ContentSource.archive,
+    _ when widget.loggedIn => ContentSource.outside,
+    _ => ContentSource.thisPhone,
+  };
 
   @override
   bool get showsSenders => widget.view.showsSenders;
@@ -381,10 +397,13 @@ class _OpenedState extends State<_Opened>
         return;
       }
       _window?.dispose();
-      _window = window?..addListener(voices.look);
+      _window = window
+        ?..addListener(voices.look)
+        ..addListener(_composer.look);
       _list = GlobalKey();
     });
     voices.look();
+    _composer.look();
     if (failure != null) {
       final gone =
           start is WindowStart_Message && failure.kind == ErrorKind.notFound;
@@ -397,12 +416,19 @@ class _OpenedState extends State<_Opened>
     if (mark) _mark(window?.place.messageId);
   }
 
-  void _tellNotThere(UsirError error) => toast(
-    context,
-    error.kind == ErrorKind.notFound
-        ? ConversationLocalizations.of(context).conversationMessageGone
-        : describe(context, error),
-  );
+  void _tellNotThere(UsirError error) {
+    final texts = ConversationLocalizations.of(context);
+    toast(
+      context,
+      error.kind != ErrorKind.notFound
+          ? describe(context, error)
+          : switch (source) {
+              ContentSource.outside => texts.conversationMessageGone,
+              ContentSource.thisPhone => texts.conversationPhoneNoMessage,
+              ContentSource.archive => texts.conversationArchiveNoMessage,
+            },
+    );
+  }
 
   void _mark(String? messageId) {
     _highlight?.cancel();
@@ -472,15 +498,21 @@ class _OpenedState extends State<_Opened>
       widget.view.describe(context, error);
 
   @override
-  Future<void> openMenu(MessageView message) async {
+  Future<void> openMenu(MessageView asked) async {
     final choice = await chooseForMessage(
       context,
-      message,
+      asked,
       forwards: onForward != null,
       reports: widget.view.onReport != null,
-      more: widget.view.commands?.call(context, message) ?? const [],
+      more: widget.view.commands?.call(context, asked) ?? const [],
     );
     if (!mounted || choice == null) return;
+    // As it is now: it may have gone while the menu was open.
+    final message = _window?.message(asked.messageId) ?? asked;
+    if (message.content is MessageContent_Recalled) {
+      final texts = ConversationLocalizations.of(context);
+      return toast(context, texts.conversationGoneMeanwhile);
+    }
     if (choice is MessageCommand) return _do(choice.run);
     switch (choice as MessageChoice) {
       case MessageChoice.copy:
@@ -505,8 +537,7 @@ class _OpenedState extends State<_Opened>
       case MessageChoice.allowServer:
         answer(message, allow: true);
       case MessageChoice.recall:
-        if (!await confirmRecall(context, message)) return;
-        _do(() => conversation.recall(messageId: message.messageId));
+        if (await confirmRecall(context, message)) _recall(message);
       case MessageChoice.delete:
         if (!await confirmDelete(context)) return;
         _do(() => conversation.delete(messageId: message.messageId));
@@ -537,6 +568,12 @@ class _OpenedState extends State<_Opened>
   @override
   void sendNow(MessageView message) =>
       _do(() => conversation.sendNow(messageId: message.messageId));
+
+  @override
+  void recallAgain(MessageView message) => _recall(message);
+
+  void _recall(MessageView message) =>
+      _do(() => conversation.recall(messageId: message.messageId));
 
   @override
   VoidCallback? get onNudge {
@@ -586,8 +623,10 @@ class _OpenedState extends State<_Opened>
   void fillGap(String gapId) => _window?.fillGap(gapId);
 
   @override
-  void openText(MessageView message) =>
-      openPage<void>(context, MessageTextPage(message: message));
+  void openText(MessageView message) => openPage<void>(
+    context,
+    MessageTextPage(message: message, messages: _window),
+  );
 
   @override
   void openImage(MessageView message) {
@@ -765,6 +804,11 @@ class _OpenedState extends State<_Opened>
   Widget _nothing(BuildContext context, LoadedWindow window) =>
       switch (window.older) {
         WindowEdge_More() || WindowEdge_Loading() => const PageLoading(),
+        WindowEdge_Failed(:final error) when source.explains(error) =>
+          PagePlaceholder(
+            icon: Icons.chat_bubble_outline,
+            title: ConversationLocalizations.of(context).conversationPhoneEmpty,
+          ),
         WindowEdge_Failed(:final error) => PageError(
           error: error,
           text: describe(context, error),
@@ -782,25 +826,28 @@ class _OpenedState extends State<_Opened>
               ),
       };
 
-  Widget _older(BuildContext context, LoadedWindow window) =>
-      switch (window.older) {
-        WindowEdge_More() || WindowEdge_Loading() => const _MoreComes(),
-        WindowEdge_Failed() => TimelineLine(
-          key: const Key('timeline.older'),
-          text: ConversationLocalizations.of(context).conversationOlderFailed,
-          icon: Icons.refresh,
-          onTap: window.loadOlder,
-        ),
-        WindowEdge_End(:final start) => Padding(
-          padding: const EdgeInsets.only(top: Gaps.m),
-          child: TimelineLine(
-            text: historyStartText(
-              context,
-              start ?? const HistoryStart.beginning(),
-            ),
-          ),
-        ),
-      };
+  Widget _older(BuildContext context, LoadedWindow window) {
+    final texts = ConversationLocalizations.of(context);
+    Widget first(String text) => Padding(
+      padding: const EdgeInsets.only(top: Gaps.m),
+      child: TimelineLine(text: text),
+    );
+    return switch (window.older) {
+      WindowEdge_More() || WindowEdge_Loading() => const _MoreComes(),
+      WindowEdge_Failed(:final error) when source.explains(error) => first(
+        texts.conversationPhoneStart,
+      ),
+      WindowEdge_Failed() => TimelineLine(
+        key: const Key('timeline.older'),
+        text: texts.conversationOlderFailed,
+        icon: Icons.refresh,
+        onTap: window.loadOlder,
+      ),
+      WindowEdge_End(:final start) => first(
+        historyStartText(context, start ?? const HistoryStart.beginning()),
+      ),
+    };
+  }
 
   Widget _newer(BuildContext context, LoadedWindow window) =>
       switch (window.newer) {

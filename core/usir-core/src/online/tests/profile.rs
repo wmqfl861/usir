@@ -447,6 +447,29 @@ async fn a_picture_that_waits_for_the_server_for_a_day_is_gone() {
     }
 }
 
+/// Another phone of the account has let go of the one from before, and this one
+/// has not heard of that: what it knows is from an old backup.
+#[tokio::test]
+async fn only_a_picture_that_the_server_still_has_comes_back() {
+    let world = World::new();
+    let app = App::of_alice(&world).await;
+    let (dir, shown) = (tempfile::tempdir().unwrap(), app.picture());
+    let first = app.uploads(&picture(&dir, 1)).await;
+    app.takes(&[&first]).await;
+    app.others_see_picture(Some(&first.uri)).await;
+    app.has_settled().await;
+    app.login().server.release_media(&first.claim_id).await.unwrap();
+
+    let late = &app.takes_picture_unheard(&world, &picture(&dir, 2)).await;
+    shown.is(at(Some(late))).await;
+    time_goes_by(&world, DAY).await;
+    world.server.set_reachable(true);
+    app.host.set_network(NetworkState::Cellular);
+    app.keeps_picture(None).await;
+    shown.is(None).await;
+    app.others_see_picture(None).await;
+}
+
 #[tokio::test]
 async fn a_new_picture_does_not_stay_when_the_server_refuses_it() {
     let world = World::new();

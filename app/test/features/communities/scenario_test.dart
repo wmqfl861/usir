@@ -93,15 +93,30 @@ class _QuickChannel extends MockConversation {
   /// Gives what the user has sent to the app of somebody else.
   void Function(MessageView message)? handOn;
 
+  /// Has it go from the app of somebody else once the user took it back.
+  void Function(String messageId, RecalledBy by)? takeBack;
+
   void _send(String messageId) {
     if (attachmentOf(message(messageId)!.content) != null) _isHere(messageId);
     setSending(messageId, const SendState.sent());
     handOn?.call(message(messageId)!);
   }
 
+  @override
+  Future<void> recall({required String messageId}) async {
+    await super.recall(messageId: messageId);
+    takeBack?.call(messageId, RecalledBy.sender);
+  }
+
+  @override
+  Future<void> delete({required String messageId}) async {
+    await super.delete(messageId: messageId);
+    takeBack?.call(messageId, RecalledBy.admin);
+  }
+
   /// What somebody else called [from] has [sent] gets here. Whoever it
-  /// mentions is the user.
-  void hear(MessageView sent, {required String from}) {
+  /// mentions is the user, who may delete it as a [moderator].
+  void hear(MessageView sent, {required String from, bool moderator = false}) {
     final MessageView(:messageId, :sentAtMs, :content, :quote) = sent;
     if (content is MessageContent_Image) thumbnailBytes[messageId] = picture!;
     receive(
@@ -130,6 +145,7 @@ class _QuickChannel extends MockConversation {
           _ => content,
         },
         quote: quote,
+        actions: [...talk.incomingActions, if (moderator) MessageAction.delete],
       ),
     );
   }
@@ -147,8 +163,9 @@ class _QuickChannel extends MockConversation {
 }
 
 /// Has [guest] join the community [made] of [owner], who sees them as [name].
-/// What one of the two sends in its first channel gets to the other at once;
-/// all pictures there show [picture]. Gives the channel in both apps.
+/// What one of the two sends or takes back in its first channel gets to the
+/// other at once; all pictures there show [picture]. Gives the channel in both
+/// apps.
 Future<(_QuickChannel, _QuickChannel)> _connect(
   MockUsirApp owner,
   MockUsirApp guest,
@@ -159,8 +176,12 @@ Future<(_QuickChannel, _QuickChannel)> _connect(
   final CommunityView(:communityId) = made;
   final owners = _QuickChannel('owners', picture: picture);
   final guests = _QuickChannel('guests', picture: picture);
-  owners.handOn = (sent) => guests.hear(sent, from: nameless);
-  guests.handOn = (sent) => owners.hear(sent, from: name);
+  owners
+    ..handOn = ((sent) => guests.hear(sent, from: nameless))
+    ..takeBack = ((id, by) => guests.recallByOther(id, by: by));
+  guests
+    ..handOn = ((sent) => owners.hear(sent, from: name, moderator: true))
+    ..takeBack = ((id, by) => owners.recallByOther(id, by: by));
   await guest.communitiesApi.joinCommunity(communityId: communityId);
   (await _community(guest, communityId)).channels['general'] = guests;
   (await _community(owner, communityId))
@@ -225,8 +246,9 @@ void main() {
     final guest = _guest(made, name: name, mode: JoinMode.open)
       ..pictures[made.avatar!] = picture;
     await guest.communitiesApi.joinCommunity(communityId: id);
+    final guestsFiles = _QuickChannel('room-files');
     final joined = await _community(guest, id)
-      ..channels['files'] = _QuickChannel('room-files');
+      ..channels['files'] = guestsFiles;
     joined.current = MockCommunity.copyView(
       joined.current,
       avatar: () => made.avatar,
@@ -239,11 +261,20 @@ void main() {
 
     (await _community(owner, id)).channels['files'] = _QuickChannel(
       'room-files',
-    )..receive(fileOf('from-ben', file));
+    )..receive(fileOf('from-ben', file, moderator: true));
     await _show(tester, owner, system: ownersPhone);
     await enterCommunity(tester, name: name, mode: JoinMode.open);
     await keepGroupFile(tester, name: file);
     expect(ownersPhone.keptTexts, [file]);
+    await _show(tester, owner, system: ownersPhone);
+    await enterCommunity(tester, name: name, mode: JoinMode.open);
+    await deleteGroupFile(tester, name: file);
+
+    final uploaded = mockItemId(guestsFiles.items.single);
+    guestsFiles.recallByOther(uploaded, by: RecalledBy.admin);
+    await _show(tester, guest, system: guestsPhone);
+    await enterCommunity(tester, name: name, mode: JoinMode.open);
+    await findNoGroupFile(tester);
   });
 
   testWidgets('people talk in a community and send a picture on to another', (
@@ -299,7 +330,7 @@ void main() {
     await enterCommunity(tester, name: name, mode: JoinMode.open);
     await findMessage(tester, greeting, from: nickname);
     await answerMessage(tester, to: greeting, text: reply);
-    final question = await mentionMember(
+    final plan = await mentionMember(
       tester,
       nickname: nickname,
       text: '周六去爬山吗？',
@@ -310,7 +341,7 @@ void main() {
     await findUnread(tester, name: name, count: 2);
     await enterCommunity(tester, name: name, mode: JoinMode.open);
     await findAnswer(tester, to: greeting, text: reply);
-    await findMention(tester, question, nickname: nickname);
+    await findMention(tester, plan, nickname: nickname);
 
     await _show(tester, owner, system: ownersPhone);
     await enterCommunity(tester, name: family, mode: JoinMode.invite);
@@ -327,10 +358,31 @@ void main() {
         to as ForwardTarget_Channel;
     expect((communityId, key), (hiking.communityId, 'general'));
 
-    ownersHiking.hear(guestsHome.message(messageId)!, from: nickname);
+    final MessageView(:content, :sentAtMs) = guestsHome.message(messageId)!;
+    final sentOn = talk.outgoing(
+      messageId,
+      '',
+      at: DateTime.fromMillisecondsSinceEpoch(sentAtMs),
+      content: content,
+    );
+    guestsHiking.receive(sentOn);
+    ownersHiking.hear(sentOn, from: nickname, moderator: true);
     await _show(tester, owner);
     await enterCommunity(tester, name: name, mode: JoinMode.open);
     await findPicture(tester, from: nickname, color: green);
+
+    // The owner deletes that, and takes the first one back.
+    await deletePicture(tester);
+    await _show(tester, owner);
+    await enterCommunity(tester, name: family, mode: JoinMode.invite);
+    await takePictureBack(tester);
+
+    await _show(tester, guest);
+    await enterCommunity(tester, name: name, mode: JoinMode.open);
+    await findTakenBack(tester, line: '管理员删除了你的一条消息');
+    await _show(tester, guest);
+    await enterCommunity(tester, name: family, mode: JoinMode.invite);
+    await findTakenBack(tester, line: '$nameless 撤回了一条消息');
   });
 
   testWidgets('somebody reads why their message was deleted', (tester) async {

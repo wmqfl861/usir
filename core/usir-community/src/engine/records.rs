@@ -186,7 +186,7 @@ impl Engine {
                 profile: f.profile.clone(),
                 pictures: f.pictures.clone(),
             };
-            let people = f.people.keys().cloned().collect();
+            let people = f.people_to_keep(&self.me);
             (to_record(&record)?, at_hand.bytes()?, people)
         };
         let records = vec![
@@ -195,7 +195,8 @@ impl Engine {
         ];
         let saved: Result<()> = async {
             self.archive.commit(records).await?;
-            // Those whose messages this device has may show otherwise now.
+            // Those whose messages this device has may show otherwise now, and
+            // a name of somebody banned may be missing since the last try.
             self.keep_people(space, &people).await
         }
         .await;

@@ -5,7 +5,8 @@
 //! the direct-chat room (kept for the retention period, unless the sender
 //! deletes a message) and to-device messages. Everything runs on one
 //! simulated clock, driven by [`Op`]s. A message may have a file, which its
-//! receiver fetches from its sender while a channel is up.
+//! receiver fetches from its sender while a channel is up, or which goes to
+//! the server before its message does.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
@@ -15,6 +16,7 @@ use usir_dm::delivery::{
     Action, Chat, DM_KEY, Delivery, DeliveryConfig, IncomingMsg, IncomingRecall, MSG, OutgoingState, OutgoingStatus,
     Path, Post, RECORD_MODULE, RecallPost, ServerUse, Step, Unconfirmed, ack_from_content,
 };
+use usir_dm::frame::Ack;
 use usir_dm::frame::{Body, Hello, Summary};
 use usir_testkit::archive::MemoryArchive;
 use usir_testkit::platform::SeededRng;
@@ -26,8 +28,13 @@ use usir_types::{Archive, ConversationId, DeviceId, EventId, MessageId, RoomId, 
 pub const T0: i64 = 1_797_465_600_000;
 /// The server's retention period for direct-chat messages.
 const RETENTION_MS: i64 = 3 * 24 * 60 * 60 * 1000;
-/// How large files a relayed channel takes.
+/// How large files a relayed channel takes, and the server.
 pub const RELAY_LIMIT: u64 = 1000;
+pub const SERVER_LIMIT: u64 = 2000;
+/// How long the server keeps a file before a message shows it, and how long
+/// the phone counts on that.
+const UNSHOWN_MS: i64 = 24 * 60 * 60 * 1000;
+const COUNTED_ON_MS: i64 = UNSHOWN_MS - 60 * 60 * 1000;
 
 /// One thing that happens.
 #[derive(Clone, Debug)]
@@ -39,6 +46,9 @@ pub enum Op {
     /// Phone `i` gets the file of the `n`th message that waits for one, if a
     /// channel is up. It does without when the peer does not have it any more.
     Fetch(usize, u8),
+    /// Phone `i` gives the server the file of the `n`th message that waits
+    /// for that.
+    Upload(usize, u8),
     /// A channel comes up on this path.
     Connect(Path),
     /// The channel breaks; what is in flight is lost.
@@ -130,6 +140,19 @@ impl Posted {
     }
 }
 
+/// Where on the server the file of a message is, if it says so.
+fn place(content: &Value) -> Option<u64> {
+    let address = content["file"]["url"].as_str()?;
+    address.strip_prefix("mxc://hs/")?.parse().ok()
+}
+
+/// `content` with its file there.
+fn at_place(content: &Value, place: u64) -> Value {
+    let mut content = content.clone();
+    content["file"] = json!({ "url": format!("mxc://hs/{place}") });
+    content
+}
+
 /// The message that a recall through the server names.
 fn recalled_by(content: &Value) -> MessageId {
     MessageId::new(content["message_id"].as_str().expect("a message ID"))
@@ -179,6 +202,8 @@ struct Server {
     /// To-device messages for each phone.
     to_device: [VecDeque<ToDevice>; 2],
     events: u64,
+    /// Since when it has each file, by the number in its address.
+    files: Vec<i64>,
 }
 
 impl Server {
@@ -194,11 +219,12 @@ struct Link {
     queues: [VecDeque<Body>; 2],
 }
 
-/// How large the files of a message on a channel of this kind may be.
+/// How large the files of a message on this path may be.
 fn file_limit(path: Path) -> u64 {
     match path {
+        Path::Direct => u64::MAX,
         Path::Relayed => RELAY_LIMIT,
-        _ => u64::MAX,
+        Path::Server => SERVER_LIMIT,
     }
 }
 
@@ -243,6 +269,11 @@ struct Phone {
     server_brought: bool,
     /// The messages whose files this phone has.
     files: BTreeSet<MessageId>,
+    /// Where on the server the files of its messages are that go with the
+    /// next copy.
+    uploaded: BTreeMap<MessageId, u64>,
+    /// The epoch and the highest number of its messages that the peer had.
+    peer_has: (u64, u64),
 }
 
 /// The data of an archive, to put into a new one.
@@ -334,6 +365,12 @@ pub struct Events {
     pub again_without_files: u64,
     /// Messages whose files were too large for a channel that was up.
     pub files_too_large: u64,
+    /// Files given to the server, and those that it had let go of when their
+    /// message was to follow.
+    pub uploads: u64,
+    pub uploads_lost: u64,
+    /// Posts of which a phone heard from a sync that they went through.
+    pub answers_from_syncs: u64,
 }
 
 impl Events {
@@ -366,6 +403,9 @@ impl Events {
         self.files_gone += other.files_gone;
         self.again_without_files += other.again_without_files;
         self.files_too_large += other.files_too_large;
+        self.uploads += other.uploads;
+        self.uploads_lost += other.uploads_lost;
+        self.answers_from_syncs += other.answers_from_syncs;
     }
 }
 
@@ -404,10 +444,6 @@ fn other(i: usize) -> usize {
     1 - i
 }
 
-fn has_files(message: &Unconfirmed) -> bool {
-    message.largest_file.is_some()
-}
-
 impl World {
     /// Two phones that both have the chat; `never` says who keeps their
     /// messages off the server, and `skew` shifts each phone's clock.
@@ -435,6 +471,8 @@ impl World {
             exceptions: BTreeMap::new(),
             server_brought: false,
             files: BTreeSet::new(),
+            uploaded: BTreeMap::new(),
+            peer_has: (0, 0),
         };
         let mut world = Self {
             now: 0,
@@ -491,14 +529,18 @@ impl World {
         self.phones[i].delivery.is_some()
     }
 
-    /// What phone `i` may use the server for.
-    fn server_use(&self, i: usize) -> ServerUse {
-        let by_settings = match (self.never[i], self.never[other(i)]) {
+    /// What phone `i` may use the server for by the settings.
+    fn by_settings(&self, i: usize) -> ServerUse {
+        match (self.never[i], self.never[other(i)]) {
             (_, true) => ServerUse::Receipts,
             (true, false) => ServerUse::Exceptions,
             (false, false) => ServerUse::Everything,
-        };
-        by_settings.min(self.phones[i].limit)
+        }
+    }
+
+    /// What it may use the server for at the moment.
+    fn server_use(&self, i: usize) -> ServerUse {
+        self.by_settings(i).min(self.phones[i].limit)
     }
 
     fn set_never(&mut self, i: usize, never: bool) {
@@ -529,6 +571,9 @@ impl World {
             Op::SendFile(i, size) => self.send(i, Some(size)),
             Op::Fetch(i, n) => {
                 self.fetch(i, n.into());
+            }
+            Op::Upload(i, n) => {
+                self.upload(i, n.into());
             }
             Op::Connect(path) => self.connect(path),
             Op::Disconnect => self.disconnect(),
@@ -593,6 +638,7 @@ impl World {
             }
         }
         self.note_too_large();
+        self.check_sent();
     }
 
     /// Applies `input` to phone `i`'s delivery, if it runs, checks the
@@ -744,6 +790,11 @@ impl World {
                         let id = MessageId::new(msg.message_id.clone());
                         self.note_number(i, msg.epoch, msg.seq, &id, true);
                         self.note_path(i, &id, path);
+                        let content = serde_json::from_slice(&msg.body).expect("JSON");
+                        if place(&content).is_some() {
+                            self.violations
+                                .push(format!("phone {i} told where on the server the file of {id} is"));
+                        }
                     }
                     Body::Recall(recall) => {
                         let id = MessageId::new(recall.message_id.clone());
@@ -804,17 +855,125 @@ impl World {
     /// Phone `i` begins to give the server the message and the recall that it
     /// has for it.
     fn begin_posts(&mut self, i: usize) {
-        for recall in [false, true] {
-            let Some(delivery) = &self.phones[i].delivery else {
-                return;
-            };
-            let posted = if recall {
-                delivery.recalling().map(Posted::Recall)
-            } else {
-                delivery.posting().map(Posted::Message)
-            };
-            if let Some(posted) = posted.filter(|posted| !delivery.has_begun(posted.attempt())) {
-                self.begin(i, posted);
+        while let Some(post) = self.idle_post(i) {
+            let has_file = self.traffic.files.contains_key(&post.id);
+            if !has_file || self.counts_on_file(i, &post.id).is_some() {
+                self.check_file(i, &post);
+                self.begin(i, Posted::Message(post));
+                break;
+            }
+            // The next one may go meanwhile.
+            self.traffic.events.uploads_lost += 1;
+            self.with(i, Input::Local, |d| d.not_uploaded(&post.id));
+        }
+        let delivery = self.phones[i].delivery.as_ref();
+        let recall = delivery.and_then(|d| d.recalling().filter(|post| !d.has_begun(post.attempt)));
+        if let Some(recall) = recall {
+            self.begin(i, Posted::Recall(recall));
+        }
+    }
+
+    /// The message that phone `i` is to give the server and has not begun
+    /// with.
+    fn idle_post(&self, i: usize) -> Option<Post> {
+        let delivery = self.phones[i].delivery.as_ref()?;
+        delivery.posting().filter(|post| !delivery.has_begun(post.attempt))
+    }
+
+    /// Where on the server the file of a message is, as far as phone `i`
+    /// counts on that.
+    fn counts_on_file(&self, i: usize, id: &MessageId) -> Option<u64> {
+        let place = *self.phones[i].uploaded.get(id)?;
+        let since = self.server.files[usize::try_from(place).expect("a small number")];
+        (since + COUNTED_ON_MS >= self.now).then_some(place)
+    }
+
+    /// The server has the file that goes with a post, and no copy that goes
+    /// with it already, as far as phone `i` knows.
+    fn check_file(&mut self, i: usize, post: &Post) {
+        let known = self.status(i, &post.id).map(|status| status.events).unwrap_or_default();
+        let mut copies = self.server.room[i].iter().map(|stored| &stored.event);
+        let has_it = copies.any(|event| event.content == post.content && known.contains(&event.event_id));
+        let place = place(&post.content);
+        if place != self.counts_on_file(i, &post.id) || (place.is_some() && has_it) {
+            self.violations
+                .push(format!("phone {i} posted {post:?} without a file for it ({place:?})"));
+        }
+    }
+
+    /// Phone `i` gives the server the file of the `n`th message that waits for
+    /// that. Says whether there was one.
+    fn upload(&mut self, i: usize, n: usize) -> bool {
+        // It may have begun before the server was closed to the messages.
+        let server = self.by_settings(i);
+        let delivery = self.phones[i].delivery.iter();
+        let waiting = delivery.flat_map(|d| d.to_upload(server)).cloned();
+        let waiting: Vec<MessageId> = waiting.filter(|id| self.can_upload(i, id)).collect();
+        let Some(id) = waiting.into_iter().nth(n) else {
+            return false;
+        };
+        self.check_upload(i, &id);
+        let place = self.counts_on_file(i, &id).unwrap_or_else(|| {
+            self.traffic.events.uploads += 1;
+            self.server.files.push(self.now);
+            self.server.files.len() as u64 - 1
+        });
+        self.phones[i].uploaded.insert(id.clone(), place);
+        let record = self.message(i, &id).expect("the archive has what waits");
+        let content = at_place(&record.content, place);
+        self.with(i, Input::Local, |d| d.uploaded(&id, &content));
+        true
+    }
+
+    /// Whether the server takes the file of a message of phone `i`, and the
+    /// phone has it.
+    fn can_upload(&self, i: usize, id: &MessageId) -> bool {
+        self.traffic.files.get(id).is_some_and(|size| *size <= SERVER_LIMIT) && self.phones[i].files.contains(id)
+    }
+
+    /// The server has no copy of a message, as far as phone `i` knows, that
+    /// may still come across.
+    fn check_upload(&mut self, i: usize, id: &MessageId) {
+        let phone = &self.phones[i];
+        let known = self.status(i, id).map(|status| status.events).unwrap_or_default();
+        let epoch = phone.delivery.as_ref().map(Delivery::epoch);
+        let still_does = |stored: &&Stored| {
+            let number = |name: &str| stored.event.content[DM_KEY][name].as_u64().expect("a number");
+            let is_skipped = phone.peer_has.0 == number("epoch") && phone.peer_has.1 > number("seq");
+            // The clocks do not agree.
+            let is_kept = stored.posted + RETENTION_MS > self.now + 120_000;
+            Some(number("epoch")) == epoch && is_kept && !is_skipped
+        };
+        let mut copies = self.server.room[i].iter().filter(|stored| stored.message == *id);
+        let copy = copies.find(|stored| known.contains(&stored.event.event_id) && still_does(stored));
+        if let Some(copy) = copy {
+            self.violations.push(format!(
+                "phone {i} uploads for {id} again, which is there: {:?}",
+                copy.event
+            ));
+        }
+    }
+
+    /// The peer has this of the messages of phone `i`.
+    fn note_ack(&mut self, i: usize, ack: Option<&Ack>) {
+        if let Some(ack) = ack {
+            let peer_has = &mut self.phones[i].peer_has;
+            *peer_has = (*peer_has).max((ack.epoch, ack.max_seq));
+        }
+    }
+
+    /// A message with a file has left the phone, with the file, once the
+    /// server took a copy.
+    fn check_sent(&mut self) {
+        for (i, unconfirmed) in self.unconfirmed().into_iter().enumerate() {
+            let sent = |message: &Unconfirmed| message.status.state == OutgoingState::Sent;
+            let went = |message: &Unconfirmed| message.largest_file.is_none() || !message.status.events.is_empty();
+            for message in unconfirmed
+                .into_iter()
+                .filter(|message| sent(message) && !went(message))
+            {
+                self.violations
+                    .push(format!("phone {i} says that the file has left: {message:?}"));
             }
         }
     }
@@ -857,7 +1016,7 @@ impl World {
     /// The message `id` of phone `i` leaves on `path`.
     fn note_path(&mut self, i: usize, id: &MessageId, path: Path) {
         let file = self.traffic.files.get(id).copied();
-        if file.is_some_and(|size| path == Path::Server || size > file_limit(path)) {
+        if file.is_some_and(|size| size > file_limit(path)) {
             self.violations
                 .push(format!("phone {i} sent {id} with a file of {file:?} bytes on {path:?}"));
         }
@@ -1044,9 +1203,13 @@ impl World {
                     self.with(to, Input::PeerShowsUp, |d| d.set_file_limit(file_limit(path)));
                 }
                 let summary = hello.summary.unwrap_or_default();
+                self.note_ack(to, summary.received.as_ref());
                 self.with(to, Input::PeerShowsUp, |d| d.on_summary(&summary, now));
             }
-            Body::Summary(summary) => self.with(to, Input::PeerShowsUp, |d| d.on_summary(&summary, now)),
+            Body::Summary(summary) => {
+                self.note_ack(to, summary.received.as_ref());
+                self.with(to, Input::PeerShowsUp, |d| d.on_summary(&summary, now));
+            }
             Body::Msg(msg) => {
                 let device = self.phones[from].device.clone();
                 let msg = IncomingMsg::from_frame(&msg, &device).expect("a valid Msg");
@@ -1065,7 +1228,10 @@ impl World {
                 let recall = IncomingRecall::from_frame(&recall, &device).expect("a valid Recall");
                 self.take_recall(to, Input::Channel, &recall, path);
             }
-            Body::Ack(ack) => self.with(to, Input::Channel, |d| d.on_ack(&ack, path, now)),
+            Body::Ack(ack) => {
+                self.note_ack(to, Some(&ack));
+                self.with(to, Input::Channel, |d| d.on_ack(&ack, path, now));
+            }
             other => panic!("unexpected frame {other:?}"),
         }
     }
@@ -1090,6 +1256,7 @@ impl World {
             match note {
                 Note::Ack(content) => {
                     let ack = ack_from_content(&self.room_id, &content).expect("a valid receipt");
+                    self.note_ack(i, Some(&ack));
                     self.with(i, Input::PeerShowsUp, |d| d.on_ack(&ack, Path::Server, now));
                 }
                 Note::Recall(content) => {
@@ -1112,7 +1279,20 @@ impl World {
             let msg = IncomingMsg::from_room_event(&stored.event).expect("a valid event");
             let now = self.time(i);
             self.phones[i].server_brought = true;
-            self.with(i, Input::PeerShowsUp, |d| d.on_msg(msg, Path::Server, now));
+            let mut known = self.message(i, &msg.id).filter(|known| known.recalled_by().is_none());
+            if let Some(place) = place(&stored.event.content) {
+                // It says where the file is, however the message came before.
+                self.traffic.files_there.insert(msg.id.clone());
+                known = known.map(|known| MessageRecord {
+                    content: at_place(&known.content, place),
+                    ..known
+                });
+            }
+            self.with(i, Input::PeerShowsUp, |d| {
+                let mut step = d.on_msg(msg, Path::Server, now);
+                step.mutations.extend(known.map(Mutation::PutMessage));
+                step
+            });
         }
         while self.alive(i)
             && let Some(event) = self.server.unseen[i].pop_front()
@@ -1121,26 +1301,39 @@ impl World {
                 continue; // deleted
             };
             let id = stored.message.clone();
-            self.note_copy(i, &id, &event, true);
+            let msg = IncomingMsg::from_room_event(&stored.event).expect("a valid event");
+            let at = stored.event.origin_server_ts;
+            self.note_copy(i, &id, &event, Some((&msg, at)));
             if !self.alive(i) {
                 self.server.missed.insert(event);
             }
         }
     }
 
-    /// Phone `i` learns of the copy `event` of its message `id`.
-    fn note_copy(&mut self, i: usize, id: &MessageId, event: &EventId, from_sync: bool) {
+    /// Phone `i` learns of the copy `event` of its message `id`: a sync
+    /// brought it, as `own`, or a post went through late.
+    fn note_copy(&mut self, i: usize, id: &MessageId, event: &EventId, own: Option<(&IncomingMsg, Timestamp)>) {
         let Some(message) = self.message(i, id) else {
             return; // from after the backup that it moved to
         };
         let status = self.status(i, id);
-        let mut new = false;
+        let now = self.time(i);
+        let (mut is_answer, mut is_new) = (false, false);
+        let is_lost = matches!(self.phones[i].crash, Some(Crash::BeforeCommit));
         self.with(i, Input::Local, |d| {
-            let step = d.on_copy(&message, status, event);
-            new = step != Step::default();
+            let mut step = own.map_or_else(Step::default, |(msg, at)| d.on_own_msg(msg, at.min(now)));
+            is_answer = step != Step::default();
+            let copy = d.on_copy(&message, status, event);
+            is_new = is_answer || copy != Step::default();
+            step.mutations.extend(copy.mutations);
+            step.actions.extend(copy.actions);
             step
         });
-        self.traffic.events.copies_from_syncs += u64::from(from_sync && new);
+        self.traffic.events.answers_from_syncs += u64::from(is_answer);
+        self.traffic.events.copies_from_syncs += u64::from(own.is_some() && is_new);
+        if is_answer && !is_lost {
+            self.phones[i].uploaded.remove(id);
+        }
     }
 
     /// The server drops what is older than its retention period.
@@ -1184,10 +1377,14 @@ impl World {
         match (outcome, event) {
             (PostOutcome::Stored, None) => self.with(i, Input::Local, |d| d.recall_sent(attempt, now)),
             (PostOutcome::Stored, Some((id, event))) => {
-                // The user took it back meanwhile, or a new epoch began.
+                // The user took it back meanwhile, a new epoch began, or a sync
+                // was faster.
                 if self.phones[i].delivery.as_ref().is_some_and(|d| !d.has_begun(attempt)) {
-                    self.note_copy(i, &id, &event, false);
+                    self.note_copy(i, &id, &event, None);
                 } else {
+                    if !matches!(self.phones[i].crash, Some(Crash::BeforeCommit)) {
+                        self.phones[i].uploaded.remove(&id);
+                    }
                     self.with(i, Input::Local, |d| d.server_sent(attempt, &event, now));
                 }
             }
@@ -1212,7 +1409,7 @@ impl World {
                 sender: self.phones[i].user.clone(),
                 event_type: MSG.to_owned(),
                 state_key: None,
-                origin_server_ts: Timestamp::from_millis(self.now),
+                origin_server_ts: Timestamp::from_millis(T0 + self.now),
                 content,
                 encryption: EventEncryption::Decrypted {
                     sender_device: Some(self.phones[i].device.clone()),
@@ -1307,6 +1504,7 @@ impl World {
         self.phones[i].lost_by_restore.extend(lost);
         self.phones[i].server_brought = snapshot.server_brought;
         self.phones[i].files = snapshot.files;
+        self.phones[i].uploaded.clear();
         if stale {
             self.phones[i].stale_restore_at = Some(self.now);
             // An older state does not know what was confirmed since, nor
@@ -1369,8 +1567,8 @@ impl World {
     /// Whatever the sides keep off the server, without a channel the recalls
     /// come across. Then a side that keeps its messages off it, while the
     /// peer does not, makes an exception for each, which has to be enough. In
-    /// the end both let everything through. Then only messages with files are
-    /// left, and a channel comes up for them.
+    /// the end both let everything through. Then only those are left whose
+    /// file the server cannot get, and a channel comes up for them.
     pub fn settle(&mut self, channel: bool) {
         if !channel {
             self.disconnect();
@@ -1405,7 +1603,7 @@ impl World {
                 self.except(i, &id, true);
             }
             self.confirm_all(false);
-            if let Some(message) = self.unconfirmed()[i].iter().find(|message| !has_files(message)) {
+            if let Some(message) = self.left_behind()[i].first() {
                 self.violations
                     .push(format!("phone {i}: the exception did not bring {message:?} across"));
             }
@@ -1414,24 +1612,36 @@ impl World {
             self.set_never(i, false);
         }
         self.confirm_all(false);
-        let unconfirmed = self.unconfirmed().into_iter().flatten();
-        let (with_files, others): (Vec<_>, Vec<_>) = unconfirmed.partition(has_files);
-        if !others.is_empty() {
+        let left = self.left_behind();
+        if !left.iter().all(Vec::is_empty) {
             self.violations
-                .push(format!("the server did not bring these across: {others:?}"));
+                .push(format!("the server did not bring these across: {left:?}"));
         }
-        if !with_files.is_empty() {
+        if !self.unconfirmed().iter().all(Vec::is_empty) {
             self.confirm_all(true);
         }
     }
 
-    /// See [`World::settle`]: until everything is confirmed, without a channel
-    /// all but the messages with files.
+    /// See [`World::settle`]: until everything is confirmed that can be.
     fn confirm_all(&mut self, channel: bool) {
         self.confirm(channel, |world| {
-            let mut unconfirmed = world.unconfirmed().into_iter().flatten();
-            unconfirmed.all(|message| !channel && has_files(&message)) && world.recalls().iter().all(BTreeSet::is_empty)
+            let unconfirmed = if channel {
+                world.unconfirmed()
+            } else {
+                world.left_behind()
+            };
+            unconfirmed.iter().all(Vec::is_empty) && world.recalls().iter().all(BTreeSet::is_empty)
         });
+    }
+
+    /// What each phone has not seen confirmed although the server is enough
+    /// for it.
+    fn left_behind(&self) -> [Vec<Unconfirmed>; 2] {
+        let mut unconfirmed = self.unconfirmed();
+        for (i, unconfirmed) in unconfirmed.iter_mut().enumerate() {
+            unconfirmed.retain(|message| message.largest_file.is_none() || self.can_upload(i, &message.id));
+        }
+        unconfirmed
     }
 
     /// The same until `done`, or for six retention periods.
@@ -1464,6 +1674,9 @@ impl World {
         for _ in 0..50 {
             let mut moved = false;
             for i in 0..2 {
+                while self.upload(i, 0) {
+                    moved = true;
+                }
                 self.begin_posts(i);
                 while !self.phones[i].posts.is_empty() {
                     self.complete_post(i, PostOutcome::Stored);
@@ -1603,9 +1816,13 @@ impl World {
         &self.phones[i].user
     }
 
-    /// Whether phone `i` has the file of a message, if it has one.
+    /// Whether phone `i` has the file of a message, if it has one, or knows
+    /// where on the server it is.
     pub fn has_file(&self, i: usize, id: &MessageId) -> bool {
-        !self.traffic.files.contains_key(id) || self.phones[i].files.contains(id)
+        let is_there = |message: MessageRecord| place(&message.content).is_some();
+        !self.traffic.files.contains_key(id)
+            || self.phones[i].files.contains(id)
+            || self.message(i, id).is_some_and(is_there)
     }
 
     /// The status record of one of phone `i`'s messages.

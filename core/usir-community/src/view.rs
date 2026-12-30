@@ -328,7 +328,7 @@ impl SpaceState {
                             reason: c.get("reason").and_then(Value::as_str).map(ToOwned::to_owned),
                             previous,
                             before_ban: was_out
-                                .filter(|_| m == Membership::Ban)
+                                .filter(|_| m == Membership::Ban && missed.is_none())
                                 .and_then(SpaceMember::out_before),
                             undone: events::parse_join_undone(c).filter(|_| m == Membership::Leave),
                             gone: false,
@@ -1918,9 +1918,22 @@ mod tests {
                 CommunityState::Rejected,
                 2,
             ),
+            // Let in after all, and out by the ban.
+            (
+                vec![
+                    (alice, "knock"),
+                    (admin, "leave"),
+                    (admin, "invite"),
+                    (service, "ban"),
+                    (admin, "leave"),
+                ],
+                CommunityState::Left,
+                4,
+            ),
         ];
         for (events, state, out) in cases {
-            // The device can have missed the ban of somebody who was out.
+            // The device can have missed the ban of somebody who was out, or
+            // that they were invited before it.
             let misses = if events.len() > 3 {
                 vec![None, Some(2)]
             } else {

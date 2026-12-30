@@ -356,14 +356,21 @@ async fn two_accounts_chat_with_each_other() {
     in_time(&world, || async { alice.says(&chat).await == ["one", "two", "three"] }).await;
 }
 
-/// Alice hides her address, so the files that she sends go through the relay of
-/// her server. That says how large they can be, or they can be as large as the
-/// plan has it. It may be there for messages alone.
+/// Alice hides her address, so what goes to Bob directly goes through the
+/// relay of her server. That says how large files can be there, or they can be
+/// as large as the plan has it. It may be there for messages alone. What it
+/// does not take can still go through the server, unless she does not want
+/// that.
 #[tokio::test]
-async fn a_file_fits_through_the_relay_of_the_server() {
-    for (says, limit) in [(None, 200 << 20), (Some(1000), 1000), (Some(0), 0)] {
+async fn a_file_fits_through_the_relay_or_the_server() {
+    const PLAN: i64 = 200 << 20;
+    const STORED: i64 = 5000;
+    for (says, relayed, larger) in [(None, PLAN, PLAN), (Some(1000), 1000, STORED), (Some(0), 0, STORED)] {
         let world = World::new();
-        world.server.set_info(|info| info.relay_max_file_bytes = says);
+        world.server.set_info(|info| {
+            info.relay_max_file_bytes = says;
+            info.limits.file_bytes = Some(STORED.unsigned_abs());
+        });
         let alice = App::set_up(&world, ALICE).await;
         let bob = App::set_up(&world, BOB).await;
         let chat = start_chat(&alice, &bob).await;
@@ -375,11 +382,14 @@ async fn a_file_fits_through_the_relay_of_the_server() {
             let content = content.as_object().unwrap().clone();
             chats.send_files(&chat, content, None, |_, _| Vec::new()).await
         };
-        let refused = send(limit + 1).await.unwrap_err();
-        assert_eq!(refused.code, FILE_TOO_LARGE);
-        assert_eq!(refused.params.unwrap().max_bytes, Some(limit));
-        // It would fit, if the message had it.
-        assert_eq!(send(limit).await.unwrap_err().code, error::codes::INVALID_INPUT);
+        for (never_server, limit) in [(Some(true), relayed), (None, larger)] {
+            chats.set_never_server(&chat, never_server).await.unwrap();
+            let refused = send(limit + 1).await.unwrap_err();
+            assert_eq!(refused.code, FILE_TOO_LARGE);
+            assert_eq!(refused.params.unwrap().max_bytes, Some(limit));
+            // It would fit, if the message had it.
+            assert_eq!(send(limit).await.unwrap_err().code, error::codes::INVALID_INPUT);
+        }
     }
 }
 

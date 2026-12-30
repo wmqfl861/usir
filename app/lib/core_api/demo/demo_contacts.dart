@@ -79,6 +79,7 @@ ContactIdentity _known(
   state: state,
   verifiedInPerson: verified,
   linkMismatch: false,
+  notAsScanned: false,
   shown: shown ? 'demo-${person.name}' : null,
   detail: detail,
 );

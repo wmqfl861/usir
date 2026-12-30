@@ -7,19 +7,21 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use futures::channel::mpsc;
+use usir_types::error_codes::USIR_MEDIA_TOO_LARGE;
 use usir_types::{ConversationId, MessageId, UsirError};
 
 #[cfg(doc)]
 use super::Engine;
 use super::calls::peer_blocked;
-use super::files::{FileState, too_large};
+use super::files::FileState;
 use super::messages::peer_never_server;
+use super::route::too_large;
 use super::state::Core;
 use super::tasks::{Task, Trouble};
 use crate::chat::{Chat, ChatState, Standing};
 #[cfg(doc)]
 use crate::delivery::Delivery;
-use crate::delivery::{OutgoingState, Path};
+use crate::delivery::{OutgoingState, Path, Unconfirmed};
 
 /// A message of this side that the peer's phone has not confirmed
 /// ([`Engine::progress`]).
@@ -54,8 +56,9 @@ pub enum Progress {
     NotReceived,
     /// It does not go as things are: the chat is not active, the user blocked
     /// the peer, the account is suspended, the relays do not take a file that
-    /// large, or the server refuses it. When it is the server,
-    /// [`Engine::send_now`] tries again.
+    /// large and it may not go through the server, or the server refuses the
+    /// message or its file. When it is the server, [`Engine::send_now`] tries
+    /// again.
     Failed(UsirError),
 }
 
@@ -75,6 +78,11 @@ pub enum WaitsFor {
     /// The peer's phone, which has not told whether the peer keeps messages
     /// off the server.
     PeerChoiceUnknown,
+    /// The peer's phone: the file is larger than the server takes.
+    LargeFile,
+    /// The peer, who has the message, to ask for its file: one that large does
+    /// not come by itself.
+    PeerToAsk,
     /// The identity of the peer to be certain. The user has to deal with an
     /// alert of the chat first, or it takes a moment.
     PeerIdentity,
@@ -146,18 +154,15 @@ impl Core {
         let (Some(chat), Some(line)) = (self.chats.get(id), self.lines.get(id)) else {
             return Vec::new();
         };
-        let limit = line.file_limit();
         let messages = line.unconfirmed().map(|message| MessageProgress {
             progress: match message.status.state {
-                OutgoingState::Pending => match limit.filter(|limit| message.largest_file > Some(*limit)) {
-                    Some(limit) => Progress::Failed(too_large(limit)),
-                    None => self.on_this_phone(chat, message.exception),
-                },
+                OutgoingState::Pending => self.on_this_phone(chat, &message),
                 OutgoingState::FromBackup => match self.nothing_goes(chat) {
                     Some(error) => Progress::Failed(error),
                     None => Progress::Waits(WaitsFor::FromBackup),
                 },
                 // Not all of its files have left this phone.
+                OutgoingState::Transferring if self.is_left(id, &message.id) => Progress::Waits(WaitsFor::PeerToAsk),
                 OutgoingState::Transferring => Progress::Leaving,
                 OutgoingState::Sent | OutgoingState::Delivered => Progress::Sent,
                 OutgoingState::NotReceived => Progress::NotReceived,
@@ -177,35 +182,68 @@ impl Core {
         active.and_then(|()| self.unless_suspended()).err()
     }
 
-    /// What keeps a message on this phone. `exception` is what the user said
-    /// to whether it may go through the server.
-    fn on_this_phone(&self, chat: &Chat, exception: Option<bool>) -> Progress {
-        let id = chat.id();
+    /// What keeps a message on this phone.
+    fn on_this_phone(&self, chat: &Chat, message: &Unconfirmed) -> Progress {
         if let Some(error) = self.nothing_goes(chat) {
             return Progress::Failed(error);
         }
+        let (id, size, exception) = (chat.id(), message.largest_file, message.exception);
+        let is_above = |limit: &u64| size > Some(*limit);
+        if let Some(limit) = self.file_limit(&id, exception).filter(is_above) {
+            return Progress::Failed(too_large(limit));
+        }
+        let obstacle = self.obstacle(chat, exception);
+        let upload = Task::Upload(id.clone(), message.id.clone());
+        let is_refused = || {
+            let trouble = self.tasks.trouble(&upload);
+            matches!(trouble, Some(Trouble::GivenUp(error)) if error.code == USIR_MEDIA_TOO_LARGE)
+        };
+        let may_take = chat.hides_ip().then(|| self.relay_limit_of(&id)).flatten();
+        // The user need not say whether it goes through a server that does not
+        // take it.
+        if matches!(
+            obstacle,
+            None | Some(Progress::AsksForServer | Progress::Waits(WaitsFor::MyChoice))
+        ) && !may_take.is_some_and(|limit| is_above(&limit))
+            && ((self.deps.server_file_limit)().is_some_and(|limit| is_above(&limit)) || is_refused())
+        {
+            return Progress::Waits(WaitsFor::LargeFile);
+        }
+        obstacle.unwrap_or_else(|| match message.needs_upload {
+            true => self.gets_on(&upload),
+            false => self.gets_on(&Task::Post(id)),
+        })
+    }
+
+    /// Why a message without a channel does not go through the server, where
+    /// `exception` is what the user said to that: `None` when it does, and
+    /// [`Progress::Leaving`] while that will only show in a moment.
+    pub fn obstacle(&self, chat: &Chat, exception: Option<bool>) -> Option<Progress> {
+        if let Some(error) = self.nothing_goes(chat) {
+            return Some(Progress::Failed(error));
+        }
         if chat.standing != Standing::Proceed {
-            return Progress::Waits(WaitsFor::PeerIdentity);
+            return Some(Progress::Waits(WaitsFor::PeerIdentity));
         }
         if !self.network.is_online() {
-            return Progress::Waits(WaitsFor::Network);
+            return Some(Progress::Waits(WaitsFor::Network));
         }
-        if self.settings_due || self.waits_for_channel(&id) {
-            return Progress::Leaving;
+        if self.settings_due || self.waits_for_channel(&chat.id()) {
+            return Some(Progress::Leaving);
         }
         let no_phone = match self.phones_of(chat) {
-            None => return self.gets_on(&Task::FindPhones(chat.peer.clone())),
+            None => return Some(self.gets_on(&Task::FindPhones(chat.peer.clone()))),
             // The next one tells it.
             Some(phones) => phones.devices.is_empty(),
         };
         let peer_never = peer_never_server(chat).filter(|_| !no_phone);
         match (chat.policy.never_server, peer_never, exception) {
-            (_, None, _) => Progress::Waits(WaitsFor::PeerChoiceUnknown),
-            (true, Some(true), _) => Progress::Waits(WaitsFor::BothChoices),
-            (false, Some(true), _) => Progress::Waits(WaitsFor::PeerChoice),
-            (true, Some(false), None) => Progress::AsksForServer,
-            (true, Some(false), Some(false)) => Progress::Waits(WaitsFor::MyChoice),
-            (true, Some(false), Some(true)) | (false, Some(false), _) => self.gets_on(&Task::Post(id)),
+            (_, None, _) => Some(Progress::Waits(WaitsFor::PeerChoiceUnknown)),
+            (true, Some(true), _) => Some(Progress::Waits(WaitsFor::BothChoices)),
+            (false, Some(true), _) => Some(Progress::Waits(WaitsFor::PeerChoice)),
+            (true, Some(false), None) => Some(Progress::AsksForServer),
+            (true, Some(false), Some(false)) => Some(Progress::Waits(WaitsFor::MyChoice)),
+            (true, Some(false), Some(true)) | (false, Some(false), _) => None,
         }
     }
 

@@ -18,6 +18,10 @@
 //! ([`MatrixGateway::send_message_as`]). Once the server has forgotten the ID,
 //! only the user can decide that it goes again ([`MAY_BE_SENT`]).
 //!
+//! When the user takes back such a message, a notice that says nothing goes
+//! out under its ID (`recalls.rs`). Then the message cannot get there any
+//! more, or the answer says as which event it did.
+//!
 //! [`MatrixGateway::send_message_as`]: usir_types::MatrixGateway::send_message_as
 
 use std::collections::HashSet;
@@ -38,8 +42,9 @@ use usir_types::{DeviceId, ErrorKind, MessageId, Result, RoomId, Timestamp, Usir
 
 use super::arrivals::just_before;
 use super::kept::{read, write};
-use super::queue::{Out, Outlook, Row, Rows, did_not_arrive};
-use super::stamp::{NUMBER, said, stamp};
+use super::queue::{Out, Outlook, Row, Rows, Tries, did_not_arrive};
+use super::recalls::{RECALL, empty_notice};
+use super::stamp::{NUMBER, digest, is_proven, said, stamp};
 use super::work::Work;
 use super::{Inner, Outgoing, OutgoingState, not_there, places};
 use crate::online::changes_only;
@@ -85,11 +90,13 @@ impl Number {
     }
 }
 
-/// A message that goes to the server now.
+/// A message that goes to the server now, or an empty notice in its place if
+/// the user has taken it back.
 struct Attempt {
     id: MessageId,
+    event_type: &'static str,
     content: Value,
-    /// The server may have it from an earlier one.
+    /// The server may have the message from an earlier one.
     may_be_there: bool,
 }
 
@@ -104,6 +111,8 @@ enum What {
     Messages,
     /// The files of this message go to the server.
     Files(MessageId),
+    /// Those that were taken back are deleted, and the others hear of it.
+    Recalls,
 }
 
 impl Inner {
@@ -143,27 +152,11 @@ impl Inner {
         work.finish().await
     }
 
-    fn unless_suspended(&self) -> Result<()> {
+    pub(super) fn unless_suspended(&self) -> Result<()> {
         match self.suspended {
             true => Err(UsirError::suspended()),
             false => Ok(()),
         }
-    }
-
-    /// See [`super::Channels::recall`].
-    pub(super) async fn recall(&self, room: &RoomId, message: &MessageId) -> Result<()> {
-        let _writing = self.writing.lock().await;
-        let mut work = Work::on(self, room, None).await?;
-        let message = work.own(message).await?;
-        let out = work.outs.iter().find(|out| out.message == message.id);
-        if !is_unsent(&message) || out.is_some_and(|out| out.tried.is_some()) {
-            return Err(UsirError::unsupported("recall a message that the server may have"));
-        }
-        work.outs.retain(|out| out.message != message.id);
-        let files = self.media.let_go(&work.id, &message.id).await?;
-        files.into_iter().for_each(|file| work.change(file));
-        work.drop_message(&message);
-        work.finish().await
     }
 
     /// See [`super::Channels::outgoing`].
@@ -186,10 +179,7 @@ impl Inner {
 
     /// See [`super::Channels::state_of`].
     pub(super) fn state_of(&self, room: &RoomId, message: &MessageRecord) -> Option<OutgoingState> {
-        match message.event_id {
-            Some(_) => None,
-            None => self.queue.state_of(room, &message.id, self.suspended),
-        }
+        self.queue.state_of(room, message, self.suspended)
     }
 
     /// See [`super::Channels::keep_sending`].
@@ -206,21 +196,15 @@ impl Inner {
             failures += 1;
             pause(seen, e, failures).await;
         }
-        if self.suspended {
-            // The server would refuse them.
-            return pending().await;
-        }
         let (mut rows, mut at_work) = (self.queue.rows(), HashSet::new());
-        let mut sending = FuturesUnordered::new();
+        let mut working = FuturesUnordered::new();
         loop {
-            let all = to_do(&rows.borrow_and_update());
+            let all = to_do(&rows.borrow_and_update(), self.suspended);
             for to_do in all {
                 if at_work.insert(to_do.clone()) {
-                    sending.push(async move {
-                        match &to_do {
-                            (room, What::Messages) => self.send_all(room, look, pause).await,
-                            (room, What::Files(message)) => self.upload(room, message, look, pause).await,
-                        }
+                    working.push(async move {
+                        let (room, what) = &to_do;
+                        self.work_off(room, what, look, pause).await;
                         to_do
                     });
                 }
@@ -228,22 +212,32 @@ impl Inner {
             tokio::select! {
                 biased;
                 Ok(()) = rows.changed() => {}
-                Some(done) = sending.next() => {
+                Some(done) = working.next() => {
                     at_work.remove(&done);
                 }
             }
         }
     }
 
-    /// Sends the messages of `room` that wait, one after the other.
-    async fn send_all<T, F>(&self, room: &RoomId, look: &impl Fn() -> T, pause: &impl Fn(T, UsirError, u32) -> F)
-    where
+    /// Does `what` there is to do in `room`, one thing after the other.
+    async fn work_off<T, F>(
+        &self,
+        room: &RoomId,
+        what: &What,
+        look: &impl Fn() -> T,
+        pause: &impl Fn(T, UsirError, u32) -> F,
+    ) where
         F: Future<Output = ()>,
     {
-        let mut failures = 0;
+        let (mut failures, mut tries) = (0, Tries::default());
         loop {
             let seen = look();
-            match self.send_next(room).await {
+            let is_done = match what {
+                What::Messages => self.send_next(room).await,
+                What::Files(message) => self.upload(room, message).await.map(|()| false),
+                What::Recalls => self.recall_next(room, &mut tries).await,
+            };
+            match is_done {
                 Ok(true) => failures = 0,
                 Ok(false) => return,
                 Err(e) => {
@@ -299,6 +293,7 @@ impl Inner {
             };
             let out = &work.outs[at];
             let says = match out.is_same_for(&self.device, self.clock.now()) {
+                true if out.taken_back.is_some() => Some(empty_notice(room)?),
                 true => self.with_files(&message, is_encrypted).await?,
                 false => None,
             };
@@ -357,7 +352,7 @@ impl Inner {
 
     /// Whether the account is not in `room`, as the syncs tell it. Then nobody
     /// says who gets the keys there once the app was opened again.
-    async fn is_out(&self, room: &RoomId) -> bool {
+    pub(super) async fn is_out(&self, room: &RoomId) -> bool {
         let own = self.matrix.state(room, "m.room.member", self.me.as_str()).await;
         match own {
             Ok(own) => {
@@ -370,18 +365,25 @@ impl Inner {
         }
     }
 
-    /// Asks the server to take it. When it refuses because it had lost that
-    /// the account is there, asks once more.
     async fn request(&self, room: &RoomId, attempt: &Attempt) -> Result<SentMessage> {
         let send = || {
-            let content = attempt.content.clone();
-            self.matrix.send_message_as(room, &attempt.id, MESSAGE, content)
+            let (event_type, content) = (attempt.event_type, attempt.content.clone());
+            self.matrix.send_message_as(room, &attempt.id, event_type, content)
         };
-        let sent = send().await;
-        let is_refused = sent.as_ref().is_err_and(|e| Outlook::of(e) == Outlook::Never);
+        self.ask(room, send).await
+    }
+
+    /// Asks the server for something in `room`. When it refuses because it had
+    /// lost that the account is there, asks once more.
+    pub(super) async fn ask<T, F>(&self, room: &RoomId, request: impl Fn() -> F) -> Result<T>
+    where
+        F: Future<Output = Result<T>>,
+    {
+        let answer = request().await;
+        let is_refused = answer.as_ref().is_err_and(|e| Outlook::of(e) == Outlook::Never);
         match is_refused && self.people.come_back(room).await? {
-            true => send().await,
-            false => sent,
+            true => request().await,
+            false => answer,
         }
     }
 
@@ -392,20 +394,25 @@ impl Inner {
         let mut work = Work::on(self, room, None).await?;
         // When it is not there, a sync has brought it meanwhile.
         if let Some(at) = work.outs.iter().position(|out| out.message == attempt.id) {
-            match sent {
+            let failed = match sent {
                 Ok(sent) => {
-                    work.outs.remove(at);
-                    work.confirm(&attempt.id, sent).await?;
+                    let can_be = work.confirm(at, attempt, sent).await?;
+                    (!can_be).then(|| UsirError::internal("the server has another message for this one"))
                 }
-                Err(e) => {
-                    if !attempt.may_be_there && did_not_arrive(&e) {
-                        work.outs[at].tried = None;
-                    }
-                    if !self.queue.has_failed(room, &attempt.id, &e) {
-                        work.finish().await?;
-                        return Err(e);
-                    }
-                    work.outs[at].failed = Some(e);
+                Err(e) => Some(e),
+            };
+            if let Some(e) = failed {
+                let out = &mut work.outs[at];
+                if !attempt.may_be_there && did_not_arrive(&e) {
+                    out.tried = None;
+                }
+                if out.tried.is_none() && out.taken_back.is_some() {
+                    work.lose(at).await?;
+                } else if self.queue.has_failed(room, &attempt.id, &e) {
+                    out.failed = Some(e);
+                } else {
+                    work.finish().await?;
+                    return Err(e);
                 }
             }
             work.finish().await?;
@@ -417,7 +424,7 @@ impl Inner {
 
 impl Work<'_> {
     /// The message of the user with this ID.
-    async fn own(&self, message: &MessageId) -> Result<MessageRecord> {
+    pub(super) async fn own(&self, message: &MessageId) -> Result<MessageRecord> {
         let message = self.inner.archive.message(&self.id, message).await?;
         let message = message.filter(|message| self.is_own(message));
         message.ok_or_else(|| UsirError::not_found("the user has no such message"))
@@ -476,6 +483,7 @@ impl Work<'_> {
             tried: None,
             failed: None,
             file: role_of(&message.content),
+            taken_back: None,
         };
         let failed = None;
         self.outs
@@ -495,6 +503,14 @@ impl Work<'_> {
         says: Value,
         is_encrypted: bool,
     ) -> Result<Attempt> {
+        if self.outs[at].taken_back.is_some() {
+            return Ok(Attempt {
+                id: message.id,
+                event_type: RECALL,
+                content: says,
+                may_be_there: true,
+            });
+        }
         let now = self.inner.clock.now();
         message.content = says;
         if is_encrypted && message.content.get(NUMBER).is_none() {
@@ -514,31 +530,49 @@ impl Work<'_> {
         }
         Ok(Attempt {
             id: message.id.clone(),
+            event_type: MESSAGE,
             content: said(&message),
             may_be_there,
         })
     }
 
-    /// The server has the message with this ID, as `sent`. Where that is among
-    /// the others only a sync tells.
-    async fn confirm(&mut self, id: &MessageId, sent: SentMessage) -> Result<()> {
-        let Some(mut message) = self.inner.archive.message(&self.id, id).await? else {
-            return Ok(());
+    /// The server has the message at `at` in the queue, as it has `sent` for
+    /// this `attempt`. Where that is among the others only a sync tells.
+    /// `false` when that is certainly another message.
+    async fn confirm(&mut self, at: usize, attempt: &Attempt, sent: SentMessage) -> Result<bool> {
+        let archive = &self.inner.archive;
+        let there = archive.message_of_event(&self.id, &sent.event_id).await?;
+        let taken_back = self.outs[at].taken_back.clone();
+        let says = taken_back.clone().unwrap_or_else(|| digest(&attempt.content));
+        if there.as_ref().is_some_and(|there| !self.can_be_own(there, &says)) {
+            return Ok(false);
+        }
+        let message = archive.message(&self.id, &attempt.id).await?;
+        self.outs.remove(at);
+        let Some(mut message) = message else {
+            return Ok(true);
         };
-        let there = self.inner.archive.message_of_event(&self.id, &sent.event_id).await?;
-        let marks = match &there {
+        // What the server has from an earlier attempt can have another key.
+        let key = sent.room_key.filter(|_| !attempt.may_be_there);
+        let by_its_key = key.and_then(|key| stamp(&key, &attempt.content));
+        // What an old backup says of it counts for nothing.
+        let marks = match there.as_ref().filter(|there| is_proven(there)) {
             // One has, and nobody could tell then that it was this one.
             Some(there) => {
                 message.timestamp = there.timestamp;
-                let Marks { sent_at, stamp, .. } = there.marks();
+                if let Some(by) = there.recalled_by() {
+                    message.recall(by);
+                }
+                let its = there.marks();
                 Marks {
-                    sent_at,
-                    stamp,
+                    sent_at: its.sent_at,
+                    stamp: its.stamp.or(by_its_key),
+                    deleted_by_operator: its.deleted_by_operator,
                     ..Marks::default()
                 }
             }
             None => Marks {
-                stamp: sent.room_key.and_then(|key| stamp(&key, &message.content)),
+                stamp: by_its_key,
                 unplaced: true,
                 ..message.marks()
             },
@@ -549,26 +583,46 @@ impl Work<'_> {
         message.event_id = Some(sent.event_id);
         let marked = message.set_marks(&marks);
         debug_assert!(marked, "what has a msgtype is an object");
-        self.replace(message);
-        Ok(())
+        self.replace(message.clone());
+        if let Some(says) = taken_back {
+            // The event can be the empty notice as well, and which key an
+            // earlier attempt had, only the event says.
+            let was = (attempt.event_type == MESSAGE).then_some(&attempt.content);
+            let has_number = was.is_some_and(|was| was.get(NUMBER).is_some());
+            let is_unsure = was.is_none() || has_number && marks.stamp.is_none();
+            self.want_back(&message, was, is_unsure.then_some(says))?;
+        }
+        Ok(true)
     }
 
-    /// What makes the messages on their way those of [`Self::outs`] in the
-    /// archive, where they were `before`.
-    pub(super) fn changes_of_outs(&self, before: &[Out]) -> Result<Vec<Mutation>> {
-        let is_there = |out: &&Out| self.outs.iter().any(|now| now.message == out.message);
-        let gone = before.iter().filter(|out| !is_there(out)).map(Out::remove);
-        let changed = self.outs.iter().filter(|out| !before.contains(out));
-        gone.chain(changed.map(Out::write)).collect()
+    /// Whether `there` can be the own message that `says` this, although
+    /// nobody knew it: only the server says that it is.
+    fn can_be_own(&self, there: &MessageRecord, says: &str) -> bool {
+        let is_readable = there.recalled_by().is_none() && there.marks().unreadable.is_none();
+        let says_the_same = || digest(&said(there)) == says;
+        !is_proven(there) || self.is_own(there) && (!is_readable || says_the_same())
+    }
+
+    /// The server does not have what is at `at` in the queue, which the user
+    /// has taken back.
+    async fn lose(&mut self, at: usize) -> Result<()> {
+        let out = self.outs.remove(at);
+        if let Some(message) = self.inner.archive.message(&self.id, &out.message).await? {
+            self.vanish(&message);
+        }
+        Ok(())
     }
 }
 
-/// What there is to do in all channels.
-fn to_do(rows: &Rows) -> Vec<(RoomId, What)> {
+/// What there is to do in all channels for an account that is `suspended` or
+/// not.
+fn to_do(rows: &Rows, suspended: bool) -> Vec<(RoomId, What)> {
     let of = |(room, row): (&RoomId, &Row)| {
         let messages = row.has_waiting().then_some(What::Messages);
         let files = row.to_upload().map(|message| What::Files(message.clone()));
-        let all = messages.into_iter().chain(files);
+        // The server would refuse them.
+        let going = messages.into_iter().chain(files).filter(|_| !suspended);
+        let all = going.chain(row.next_back(suspended).map(|_| What::Recalls));
         all.map(|what| (room.clone(), what)).collect::<Vec<_>>()
     };
     rows.iter().flat_map(of).collect()

@@ -14,7 +14,8 @@ use usir_testkit::block_on;
 use usir_testkit::clock::ManualClock;
 use usir_testkit::identity::FakeDeclaration;
 use usir_testkit::identity::conformance::{
-    CTX, IdentityHarness, OTHER_SERVER, Phone, SERVER, START, Setup, code, drain, passphrase, reason, regular, valid,
+    CTX, IdentityHarness, OTHER_SERVER, Phone, SERVER, START, Setup, code, does_not_fit, drain, passphrase, reason,
+    regular, valid,
 };
 use usir_testkit::matrix::{FakeMatrix, FakeMatrixClient};
 use usir_testkit::platform::SeededRng;
@@ -30,6 +31,7 @@ use crate::{key_reauth, own_chain, signing};
 
 mod checking;
 mod files;
+mod handing_over;
 mod migrating;
 mod moving;
 mod network;
@@ -38,8 +40,10 @@ mod recovering;
 mod replacing;
 mod resetting;
 mod restoring;
+mod scanning;
 mod setting_up;
 mod standing;
+mod storage_keys;
 mod verifying;
 mod whose_key;
 
@@ -1034,8 +1038,10 @@ fn what_cannot_be_read_does_not_count_as_nothing() {
             (&alice_id, root_record(root)),
             (&alice_id, scan_record(root)),
             (&alice_id, in_person_record(&alice_id)),
+            (&alice_id, mismatch_record(&alice_id)),
             (&alice_id, check_record(&alice_id)),
             (&carol_id, accepted_record(&carol_id)),
+            (&carol_id, mismatch_record(&carol_id)),
         ]
         .into_iter()
         .enumerate()

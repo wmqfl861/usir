@@ -2,12 +2,16 @@
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../core_api/generated/api/app.dart';
 import '../../core_api/generated/api/settings.dart';
 import '../../core_api/generated/api/task.dart';
+import '../../core_api/session.dart';
 import '../../design/design.dart';
 import '../../shell/core_scope.dart';
+import '../../shell/core_values.dart';
 import '../../shell/navigation.dart';
 import '../../shell/user_action.dart';
+import '../account/read_only_page.dart';
 import '../common/common.dart';
 import 'l10n/me_localizations.dart';
 import 'storage_page.dart';
@@ -51,13 +55,13 @@ class _ClearFilesPageState extends State<ClearFilesPage> {
     super.dispose();
   }
 
-  Future<void> _go() async {
+  Future<void> _go(SessionState? session) async {
     final texts = MeLocalizations.of(context);
     final settings = CoreScope.of(context).settings();
     final sure = await confirm(
       context,
       title: texts.meClearSure(byteSize(context, _bytes)),
-      text: texts.meClearSureText,
+      text: _whatIsLost(texts, session),
       confirmLabel: texts.meClearConfirm,
       danger: true,
     );
@@ -80,8 +84,22 @@ class _ClearFilesPageState extends State<ClearFilesPage> {
     if (mounted && _clear.error == null) closePageOf(context, isDone);
   }
 
+  /// What cannot be fetched again. A phone that is not logged in can fetch
+  /// nothing.
+  static String _whatIsLost(MeLocalizations texts, SessionState? session) =>
+      switch (session) {
+        SessionState(isLoggedIn: false, :final reason) =>
+          canLogInAgain(reason)
+              ? texts.meClearSureLoggedOut
+              : texts.meClearSureGone,
+        _ => texts.meClearSureText,
+      };
+
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      CoreValue(stream: (core) => core.sessionState(), builder: _page);
+
+  Widget _page(BuildContext context, SessionState? session) {
     final texts = MeLocalizations.of(context);
     return ListenableBuilder(
       listenable: _clear,
@@ -109,7 +127,7 @@ class _ClearFilesPageState extends State<ClearFilesPage> {
                 key: const Key('clear.go'),
                 label: texts.meClearGo(byteSize(context, _bytes)),
                 danger: true,
-                onPressed: _bytes == 0 ? null : _go,
+                onPressed: _bytes == 0 ? null : () => _go(session),
               ),
           ],
           children: [

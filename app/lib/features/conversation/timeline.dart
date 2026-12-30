@@ -221,9 +221,11 @@ bool _waitsForPeer(TimelineItem item) => switch (_messageOf(item)?.sending) {
     WaitReason.myChoice ||
     WaitReason.peerChoice ||
     WaitReason.bothChoices ||
-    WaitReason.peerChoiceUnknown => true,
+    WaitReason.peerChoiceUnknown ||
+    WaitReason.largeFile => true,
     WaitReason.network ||
     WaitReason.peerIdentity ||
+    WaitReason.peerDownload ||
     WaitReason.fromBackup => false,
   },
   _ => false,

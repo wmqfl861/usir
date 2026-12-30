@@ -51,6 +51,13 @@ class ConversationLocalizationsEn extends ConversationLocalizations {
   String get conversationArchiveStart => 'The backup file has nothing older';
 
   @override
+  String get conversationPhoneStart => 'Older messages are not on this phone';
+
+  @override
+  String get conversationPhoneEmpty =>
+      'None of these messages are on this phone';
+
+  @override
   String get conversationOlderFailed =>
       'Older messages did not load. Tap to try again';
 
@@ -64,6 +71,14 @@ class ConversationLocalizationsEn extends ConversationLocalizations {
   @override
   String get conversationGapFailed =>
       'Some messages are missing here. Tap to try again';
+
+  @override
+  String get conversationPhoneGap =>
+      'Some messages that belong here are not on this phone';
+
+  @override
+  String get conversationArchiveGap =>
+      'Some messages that belong here are not in the backup file';
 
   @override
   String get conversationChatStarted =>
@@ -290,6 +305,17 @@ class ConversationLocalizationsEn extends ConversationLocalizations {
   String get conversationFailed => 'Failed';
 
   @override
+  String get conversationNotRecalled => 'Not recalled';
+
+  @override
+  String conversationNotRecalledText(String reason) {
+    return 'Not recalled: everybody can still see it. $reason';
+  }
+
+  @override
+  String get conversationRecallAgain => 'Try to recall it again';
+
+  @override
   String get conversationWaitsForNetwork =>
       'The server cannot be reached. The message goes by itself once it can.';
 
@@ -312,6 +338,14 @@ class ConversationLocalizationsEn extends ConversationLocalizations {
   @override
   String get conversationWaitsForIdentity =>
       'Their identity is not confirmed yet. The message goes by itself once it is.';
+
+  @override
+  String get conversationWaitsForLargeFile =>
+      'They cannot be reached now, and the file is larger than the server takes. The message waits on your phone and goes by itself once they open the app.';
+
+  @override
+  String get conversationWaitsForDownload =>
+      'They have the message, but not its file yet. That goes once they tap Download.';
 
   @override
   String get conversationWaitsFromBackup =>
@@ -444,6 +478,20 @@ class ConversationLocalizationsEn extends ConversationLocalizations {
   @override
   String get conversationArchiveOnlySmall =>
       'The backup file has only this small version';
+
+  @override
+  String get conversationPhoneNoImage => 'This image is not on this phone';
+
+  @override
+  String get conversationPhoneNoVoice =>
+      'This voice message is not on this phone';
+
+  @override
+  String get conversationPhoneNoFile => 'This file is not on this phone';
+
+  @override
+  String get conversationPhoneOnlySmall =>
+      'This phone has only this small version';
 
   @override
   String conversationFileTooLarge(String limit) {
@@ -606,6 +654,10 @@ class ConversationLocalizationsEn extends ConversationLocalizations {
     });
     return 'Files go through the server$_temp0.';
   }
+
+  @override
+  String get conversationRouteNoFiles =>
+      'Your phones reach each other only through a relay now, and that takes messages but no files.';
 
   @override
   String get conversationRouteWaits =>
@@ -873,6 +925,17 @@ class ConversationLocalizationsEn extends ConversationLocalizations {
 
   @override
   String get conversationMessageGone => 'The message cannot be found';
+
+  @override
+  String get conversationGoneMeanwhile =>
+      'The message has been recalled or deleted';
+
+  @override
+  String get conversationPhoneNoMessage => 'The message is not on this phone';
+
+  @override
+  String get conversationArchiveNoMessage =>
+      'The message is not in the backup file';
 
   @override
   String get conversationAdminsOnly =>

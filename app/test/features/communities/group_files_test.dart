@@ -7,6 +7,7 @@ library;
 import 'package:clock/clock.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:usir_app/core_api/generated/api/app.dart';
 import 'package:usir_app/core_api/generated/api/community.dart';
 import 'package:usir_app/core_api/generated/api/conversation.dart';
 import 'package:usir_app/core_api/generated/api/error.dart';
@@ -118,6 +119,12 @@ void main() {
           state: const AttachmentState.failed(error: offline),
         ),
         ownFile(
+          'stays',
+          '身份证.jpg',
+          ago: const Duration(minutes: 20),
+          sending: const SendState.notRecalled(error: talk.unwell),
+        ),
+        ownFile(
           'failed',
           '保险单.pdf',
           ago: const Duration(minutes: 4),
@@ -135,7 +142,7 @@ void main() {
       return now.core;
     },
     page: () => page,
-    size: const Size(360, 1080),
+    size: const Size(360, 1200),
     act: (tester) async {
       await settle(tester);
       await shown.download(messageId: 'coming');
@@ -259,9 +266,13 @@ void main() {
     now.files.receive(talk.incoming('text', '大家好'));
     await settle(tester);
     expect(find.text('大家好'), findsNothing);
+    await tapOn(tester, find.text('北线路线图.pdf'));
     now.files.recallByOther('map');
     await settle(tester);
     expect(find.text('还没有群文件'), findsOneWidget);
+    // Its menu is still open.
+    await tapOn(tester, find.text('下载'));
+    expect(find.text('这个文件已经被删除了'), findsOneWidget);
   });
 
   testWidgets('downloads a file, says how far it is, and stops', (
@@ -564,6 +575,28 @@ void main() {
     // Nobody had it yet: nothing to ask.
     expect(find.text('下山路线.gpx'), findsNothing);
     expect(now.files.items, isEmpty);
+  });
+
+  testWidgets('says that a file is still there, and deletes it again', (
+    tester,
+  ) async {
+    const sending = SendState.notRecalled(error: talk.unwell);
+    final now = withFiles([ownFile('stays', '身份证.jpg', sending: sending)]);
+    await open(tester, now.core);
+    expect(find.textContaining('没有删掉，大家还看得到。服务器'), findsOneWidget);
+    // Once is enough to offer it.
+    expect(await menuOf(tester, 'stays'), isNot(contains('删除')));
+    // The user was sure before.
+    await tapOn(tester, button('deleteAgain'));
+    expect(row('stays'), findsNothing);
+
+    // Whoever cannot write there any more cannot delete anything there.
+    now.files.receive(
+      ownFile('muted', '身份证.jpg', sending: sending).copy(actions: const []),
+    );
+    await settle(tester);
+    expect(row('muted'), findsOneWidget);
+    expect(button('deleteAgain'), findsNothing);
   });
 
   testWidgets('says when an upload is not on this phone', (tester) async {
@@ -875,6 +908,48 @@ void main() {
     await settle(tester);
     expect(line('更早的文件'), findsNothing);
     expect(row('map'), findsOneWidget);
+  });
+
+  testWidgets('says what is not here where nobody is logged in any more', (
+    tester,
+  ) async {
+    void moveOn(MockUsirApp core) => core.phone.session.value =
+        const SessionState(phase: SessionPhase.readOnly, userId: me);
+    const elsewhere = OlderFiles.failed(error: MockErrors.noSession);
+    final now = withFiles([
+      fileOf('map', '北线路线图.pdf'),
+      fileOf(
+        'photo',
+        null,
+        content: imageOf('合影.jpg', state: const AttachmentState.remote()),
+      ),
+      fileOf('list', '装备清单.xlsx', state: const AttachmentState.local()),
+    ]);
+    now.communities.inside.olderFiles = elsewhere;
+    moveOn(now.core);
+    await open(tester, now.core);
+    expect(find.text('这台手机上没有这个文件'), findsOneWidget);
+    expect(find.text('这台手机上没有这张图片'), findsOneWidget);
+    expect(button('download'), findsNothing);
+    expect(button('open'), findsOneWidget);
+    final offers = await menuOf(tester, 'photo');
+    expect(offers, isNot(anyOf(contains('下载'), contains('看图片'))));
+    expect(find.text('更早的文件不在这台手机上'), findsOneWidget);
+    expect(key('files.older'), findsNothing);
+
+    final none = withFiles(const []);
+    none.communities.inside.olderFiles = elsewhere;
+    moveOn(none.core);
+    await open(tester, none.core);
+    expect(find.text('这台手机上没有群文件'), findsOneWidget);
+    expect(key('page.retry'), findsNothing);
+    // Something else is wrong.
+    none.communities.inside.olderFiles = const OlderFiles.failed(
+      error: MockErrors.archiveBusy,
+    );
+    await settle(tester);
+    expect(find.text('这台手机上没有群文件'), findsNothing);
+    expect(key('page.retry'), findsOneWidget);
   });
 
   testWidgets('says who can upload when the user cannot', (tester) async {

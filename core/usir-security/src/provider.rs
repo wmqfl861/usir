@@ -26,8 +26,9 @@
 //! What this device does on its own after the login is in
 //! `provider/set_up.rs`; what it found out about its own identity that the
 //! user has to hear in `provider/standing.rs`; the recovery key or password
-//! of a regular account in `provider/recovery.rs`; what a new phone gets back
-//! from the server in `provider/restore.rs`; how it starts over with a new
+//! of a regular account in `provider/recovery.rs`, and by what this device
+//! knows an earlier one again in `provider/storage_keys.rs`; what a new phone
+//! gets back from the server in `provider/restore.rs`; how it starts over with a new
 //! cross-signing identity in `provider/reset.rs`; what goes into a backup
 //! besides the archive, and what comes from one, in `provider/backup.rs`; how
 //! the account's two phones know each other face to face in
@@ -90,6 +91,7 @@ mod restore;
 mod rotation_notice;
 mod set_up;
 mod standing;
+mod storage_keys;
 mod verification;
 
 pub use backup::KeyInBackup;
@@ -137,13 +139,18 @@ pub struct DeviceIdentity {
     record_key: AsyncMutex<RecordKeyMemory>,
     /// One at a time: [`Self::set_up`].
     setting_up: AsyncMutex<()>,
-    /// One at a time: a change of what [`Self::standing`] goes by.
+    /// One at a time: a change of what [`Self::standing`] goes by, or of the
+    /// keys that this device remembers.
     noting: AsyncMutex<()>,
     /// One at a time: asking what recovers the account, and setting it. Taken
     /// after [`Self::setting_up`].
     recovering: AsyncMutex<()>,
     /// The new identity of a reset that is not finished.
     resetting: Mutex<Option<NewIdentity>>,
+    /// What the user typed last to restore the account, while that has not
+    /// worked. They often try the same once more: it still remembers then what
+    /// it was tried on, and is noted once.
+    typed_last: Mutex<Option<RecoverySecret>>,
     /// The current key, when it replaced another one and the profile showed
     /// its declaration at the last look since this app started.
     declared: Mutex<Option<PublicKey>>,
@@ -210,16 +217,18 @@ impl DeviceIdentity {
             noting: AsyncMutex::default(),
             recovering: AsyncMutex::default(),
             resetting: Mutex::default(),
+            typed_last: Mutex::default(),
             declared: Mutex::default(),
             subscribers: Mutex::default(),
         }
     }
 
-    /// Takes one item of the sync loop: a record key that another device of
-    /// the account hands over, the notice of a contact that it has replaced
-    /// its key, or that the devices of an account changed
+    /// Takes one item of the sync loop: the record key that another device of
+    /// the account hands over, with what that one remembers of recovery keys
+    /// and passwords, the notice of a contact that it has replaced its key, or
+    /// that the devices of an account changed
     /// ([`IdentityEvent::DevicesChanged`]). With any item this device also
-    /// looks whether a record key that came too early can be used by now: call
+    /// looks whether what was handed over too early can be used by now: call
     /// this with every one.
     ///
     /// Fails when the device's storage cannot be read or written; the item
@@ -317,6 +326,7 @@ impl DeviceIdentity {
             contact.accepted = self.stored(&accepted_record(user)).await?;
         }
         contact.in_person = self.stored(&in_person_record(user)).await?;
+        contact.mismatch = self.stored(&mismatch_record(user)).await?;
         contact.last = self.stored(&check_record(user)).await?;
         contact.signer = self.signer().await?;
         Ok(contact)
@@ -347,6 +357,8 @@ impl DeviceIdentity {
             &before.in_person,
             &after.in_person,
         );
+        let mismatch = mismatch_record(user);
+        put_changed(&mut mutations, mismatch, &before.mismatch, &after.mismatch);
         put_changed(&mut mutations, check_record(user), &before.last, &after.last);
         if !mutations.is_empty() {
             self.archive.commit(mutations).await?;
@@ -943,14 +955,10 @@ impl IdentityProvider for DeviceIdentity {
             }
             _ => {}
         }
-        // The check counts, also when the scan does not fit it.
-        self.check_account(user, true, |contact, _| {
-            contact.verify_in_person(scanned).map_or_else(
-                |mismatch| (Err(mismatch), None),
-                |(check, confirmed)| (Ok(check), Some(confirmed)),
-            )
-        })
-        .await?
+        // The check counts, and so does what was scanned, also when they do
+        // not fit.
+        self.check_account(user, true, |contact, _| contact.verify_in_person(scanned))
+            .await?
     }
 
     async fn remember_peer_record(&self, user: &UserId, record: &RecordedIdentity) -> Result<RecordOutcome> {
@@ -1043,6 +1051,10 @@ fn in_person_record(user: &UserId) -> String {
 
 fn accepted_record(user: &UserId) -> String {
     format!("accepted/{user}")
+}
+
+fn mismatch_record(user: &UserId) -> String {
+    format!("mismatch/{user}")
 }
 
 fn check_record(user: &UserId) -> String {

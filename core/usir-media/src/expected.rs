@@ -8,11 +8,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use futures::future::{AbortHandle, AbortRegistration};
+use serde_json::Value;
 use tokio::sync::watch;
 use usir_types::archive::ArchiveChange;
 use usir_types::{ConversationId, ErrorKind, MessageId, Timestamp, UsirError};
 
 use crate::codes::NOT_AS_SENT;
+use crate::content::{RemoteFile, file_of, small_of};
 
 /// How often a file is asked for until it counts as failed.
 const TRIES: u32 = 5;
@@ -53,6 +55,15 @@ impl Which {
             conversation: conversation.clone(),
             message: message.clone(),
             is_small,
+        }
+    }
+
+    /// What its message, which says `content`, tells of it.
+    pub(crate) fn said_in(&self, content: &Value) -> Option<RemoteFile> {
+        if self.is_small {
+            small_of(content)
+        } else {
+            file_of(content)
         }
     }
 }
@@ -246,14 +257,22 @@ pub(crate) struct Files {
     leaving: BTreeMap<Which, Arc<watch::Sender<Progress>>>,
     /// What stops the uploads that are going on, by the message.
     uploads: BTreeMap<(ConversationId, MessageId), AbortHandle>,
-    /// Neither [`State::Coming`] nor [`State::Leaving`].
-    missing: BTreeMap<Which, State>,
+    missing: BTreeMap<Which, Missing>,
     /// How many have been asked for so far.
     asked: u64,
     /// How often the state of one has changed so far.
     changes: u64,
     /// Which of these changes the last one of each was.
     changed: BTreeMap<Which, u64>,
+}
+
+/// A file that did not come.
+struct Missing {
+    /// What its message told of it. The same message can come again and tell
+    /// of another place: whether it is there nobody knows yet.
+    said: Option<RemoteFile>,
+    /// Neither [`State::Coming`] nor [`State::Leaving`].
+    state: State,
 }
 
 struct Coming {
@@ -325,15 +344,16 @@ impl Files {
         self.coming.keys().filter(is_concerned).cloned().collect()
     }
 
-    /// How `which` is, unless nobody has asked for it, or it is where it is
-    /// to be.
-    pub(crate) fn state(&self, which: &Which) -> Option<State> {
+    /// How `which` is, whose message says `content`, unless nobody has asked
+    /// for it where it is now, or it is where it is to be.
+    pub(crate) fn state(&self, which: &Which, content: &Value) -> Option<State> {
         if self.is_coming(which) {
             Some(State::Coming)
         } else if self.leaving.contains_key(which) {
             Some(State::Leaving)
         } else {
-            self.missing.get(which).cloned()
+            let missing = self.missing.get(which)?;
+            (missing.said == which.said_in(content)).then(|| missing.state.clone())
         }
     }
 
@@ -457,15 +477,23 @@ impl Files {
         later.min().map(|from| from.saturating_duration_since(now))
     }
 
-    /// Notes what became of the file with this number.
-    pub(crate) fn settle(&mut self, which: &Which, number: u64, outcome: Outcome, now: Timestamp) -> bool {
+    /// Notes what became of the file with this number, whose message said
+    /// `content`.
+    pub(crate) fn settle(
+        &mut self,
+        which: &Which,
+        number: u64,
+        content: &Value,
+        outcome: Outcome,
+        now: Timestamp,
+    ) -> bool {
         // Somebody may have given it up meanwhile, and asked for it again.
         let Some(coming) = self.coming.get_mut(which).filter(|coming| coming.number == number) else {
             return false;
         };
         coming.failures += 1;
         coming.at_work = None;
-        let missing = match outcome {
+        let state = match outcome {
             Outcome::Failed(error) => {
                 if let Some(wait) = wait_after(coming.failures, &error) {
                     coming.from = Some(now.saturating_add(wait));
@@ -477,8 +505,9 @@ impl Files {
             Outcome::Done => None,
         };
         self.coming.remove(which);
-        if let Some(missing) = missing {
-            self.missing.insert(which.clone(), missing);
+        if let Some(state) = state {
+            let said = which.said_in(content);
+            self.missing.insert(which.clone(), Missing { said, state });
         }
         self.note(which);
         true
@@ -500,18 +529,18 @@ mod tests {
     #[test]
     fn who_asks_again_does_not_get_the_old_answer() {
         let which = Which::of(&ConversationId::new("chat"), &MessageId::new("message"), false);
-        let now = Timestamp::from_millis(0);
+        let (now, says) = (Timestamp::from_millis(0), Value::Null);
         let mut files = Files::default();
         files.ask(which.clone(), Lane::Other, Asks::User);
         let old = files.next(Lane::Other, now).unwrap();
         assert!(files.give_up(&which) && !files.give_up(&which));
-        assert!(!files.settle(&which, old.number(), Outcome::Gone, now));
+        assert!(!files.settle(&which, old.number(), &says, Outcome::Gone, now));
         files.ask(which.clone(), Lane::Other, Asks::User);
         let new = files.next(Lane::Other, now).unwrap();
-        assert!(!files.settle(&which, old.number(), Outcome::Gone, now));
-        assert_eq!(files.state(&which), Some(State::Coming));
-        assert!(files.settle(&which, new.number(), Outcome::Gone, now));
-        assert_eq!(files.state(&which), Some(State::Gone));
+        assert!(!files.settle(&which, old.number(), &says, Outcome::Gone, now));
+        assert_eq!(files.state(&which, &says), Some(State::Coming));
+        assert!(files.settle(&which, new.number(), &says, Outcome::Gone, now));
+        assert_eq!(files.state(&which, &says), Some(State::Gone));
     }
 
     #[test]

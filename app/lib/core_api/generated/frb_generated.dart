@@ -13303,16 +13303,17 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ContactIdentity dco_decode_contact_identity(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 7)
-      throw Exception('unexpected arr length: expect 7 but see ${arr.length}');
+    if (arr.length != 8)
+      throw Exception('unexpected arr length: expect 8 but see ${arr.length}');
     return ContactIdentity(
       userId: dco_decode_opt_String(arr[0]),
       kind: dco_decode_account_kind(arr[1]),
       state: dco_decode_contact_identity_state(arr[2]),
       verifiedInPerson: dco_decode_bool(arr[3]),
       linkMismatch: dco_decode_bool(arr[4]),
-      shown: dco_decode_opt_String(arr[5]),
-      detail: dco_decode_opt_String(arr[6]),
+      notAsScanned: dco_decode_bool(arr[5]),
+      shown: dco_decode_opt_String(arr[6]),
+      detail: dco_decode_opt_String(arr[7]),
     );
   }
 
@@ -13733,6 +13734,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         return IdentityChange_KeyReplaced();
       case 2:
         return IdentityChange_OtherAccount(rechecked: dco_decode_bool(raw[1]));
+      case 3:
+        return IdentityChange_NotAsScanned();
       default:
         throw Exception("unreachable");
     }
@@ -15498,6 +15501,10 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         return SendState_NotReceived();
       case 6:
         return SendState_Failed(
+          error: dco_decode_box_autoadd_usir_error(raw[1]),
+        );
+      case 7:
+        return SendState_NotRecalled(
           error: dco_decode_box_autoadd_usir_error(raw[1]),
         );
       default:
@@ -18736,6 +18743,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_state = sse_decode_contact_identity_state(deserializer);
     var var_verifiedInPerson = sse_decode_bool(deserializer);
     var var_linkMismatch = sse_decode_bool(deserializer);
+    var var_notAsScanned = sse_decode_bool(deserializer);
     var var_shown = sse_decode_opt_String(deserializer);
     var var_detail = sse_decode_opt_String(deserializer);
     return ContactIdentity(
@@ -18744,6 +18752,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       state: var_state,
       verifiedInPerson: var_verifiedInPerson,
       linkMismatch: var_linkMismatch,
+      notAsScanned: var_notAsScanned,
       shown: var_shown,
       detail: var_detail,
     );
@@ -19196,6 +19205,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       case 2:
         var var_rechecked = sse_decode_bool(deserializer);
         return IdentityChange_OtherAccount(rechecked: var_rechecked);
+      case 3:
+        return IdentityChange_NotAsScanned();
       default:
         throw UnimplementedError('');
     }
@@ -21709,6 +21720,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       case 6:
         var var_error = sse_decode_box_autoadd_usir_error(deserializer);
         return SendState_Failed(error: var_error);
+      case 7:
+        var var_error = sse_decode_box_autoadd_usir_error(deserializer);
+        return SendState_NotRecalled(error: var_error);
       default:
         throw UnimplementedError('');
     }
@@ -25294,6 +25308,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_contact_identity_state(self.state, serializer);
     sse_encode_bool(self.verifiedInPerson, serializer);
     sse_encode_bool(self.linkMismatch, serializer);
+    sse_encode_bool(self.notAsScanned, serializer);
     sse_encode_opt_String(self.shown, serializer);
     sse_encode_opt_String(self.detail, serializer);
   }
@@ -25664,6 +25679,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       case IdentityChange_OtherAccount(rechecked: final rechecked):
         sse_encode_i_32(2, serializer);
         sse_encode_bool(rechecked, serializer);
+      case IdentityChange_NotAsScanned():
+        sse_encode_i_32(3, serializer);
     }
   }
 
@@ -27893,6 +27910,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       case SendState_Failed(error: final error):
         sse_encode_i_32(6, serializer);
         sse_encode_box_autoadd_usir_error(error, serializer);
+      case SendState_NotRecalled(error: final error):
+        sse_encode_i_32(7, serializer);
+        sse_encode_box_autoadd_usir_error(error, serializer);
     }
   }
 
@@ -29228,9 +29248,12 @@ class CommunitiesApiImpl extends RustOpaque implements CommunitiesApi {
 
   /// Deletes a community that the account is out of from this phone: the
   /// messages of its channels and everything else that the phone has of
-  /// it, and its place in the list. There is no way back, so the app asks
-  /// first. It works without a network; the servers and the other members
-  /// keep what they have, and hear nothing of it. If the account joins the
+  /// it, and its place in the list. The copies of all pictures of
+  /// [`UsirApp::picture`](crate::api::app::UsirApp::picture) go as well,
+  /// because nobody can tell which are from there; the app gets the others
+  /// anew when it shows them. There is no way back, so the app asks first.
+  /// It works without a network; the servers and the other members keep
+  /// what they have, and hear nothing of it. If the account joins the
   /// community again one day, that begins anew here.
   ///
   /// Fails with `M_FORBIDDEN` while the account is a member, is invited or
@@ -29827,8 +29850,11 @@ class ConversationImpl extends RustOpaque implements Conversation {
 
   /// How a file would travel if the user sent it now, and how large it may
   /// be; the app says so before it sends one. In a private chat this looks
-  /// for the peer's phone, which can take a few seconds. A file above the
-  /// limit is not sent: the message ends as [`SendState::Failed`].
+  /// for the peer's phone, which can take a few seconds. The app does not
+  /// send a file above the limit, and says why. One that it sends all the
+  /// same ends as [`SendState::Failed`] in a channel; in a private chat
+  /// [`Self::send`] fails, or the file waits for the peer's phone if that
+  /// may still be reached directly ([`WaitReason::LargeFile`]).
   Future<FileRoute> fileRoute() => RustLib.instance.api
       .crateApiConversationConversationFileRoute(that: this);
 
@@ -29838,7 +29864,9 @@ class ConversationImpl extends RustOpaque implements Conversation {
   /// which can take a while. A picture does not tell where it was taken,
   /// whoever has sent it, and also when it came as a file; one that the core
   /// library cannot read goes as it is. Fails as [`Self::send`] does in the
-  /// target.
+  /// target, and with what keeps the attachment from coming: while that is
+  /// [`AttachmentState::Paused`] with `USIR_CLIENT_NETWORK`, and it still
+  /// comes by itself.
   Future<void> forward({
     required String messageId,
     required ForwardTarget to,
@@ -29879,9 +29907,10 @@ class ConversationImpl extends RustOpaque implements Conversation {
   /// Takes a message of this account back. One that never left this phone
   /// goes away without a trace. Any other shows as
   /// [`MessageContent::Recalled`] from now on, and the other phones and the
-  /// servers are told as soon as they can be reached. The app says that this
-  /// binds only the official app: who has seen or kept the message still
-  /// has it.
+  /// servers are told as soon as they can be reached. The server of a
+  /// channel can refuse that ([`SendState::NotRecalled`]). The app says that
+  /// this binds only the official app: who has seen or kept the message
+  /// still has it.
   Future<void> recall({required String messageId}) => RustLib.instance.api
       .crateApiConversationConversationRecall(that: this, messageId: messageId);
 
@@ -29897,6 +29926,9 @@ class ConversationImpl extends RustOpaque implements Conversation {
   /// - with `USIR_CLIENT_INVALID_INPUT` for anything that is not as
   ///   [`NewContent`] says, such as an image of another kind;
   /// - with `USIR_FILE_EMPTY` for a file with nothing in it;
+  /// - in a private chat with `USIR_CHAT_FILE_TOO_LARGE` for a file that is
+  ///   larger than every way takes that there is now;
+  ///   `ErrorParams::max_bytes` is what [`FileRoute::max_bytes`] would be;
   /// - with one of the codes above while [`ConversationState::no_send`] has a
   ///   reason other than [`NoSendReason::ChatAlert`].
   Future<String> send({required NewMessage message}) => RustLib.instance.api
@@ -29936,6 +29968,12 @@ class ConversationImpl extends RustOpaque implements Conversation {
   /// [`AttachmentInfo::state`] says about the image itself. While nobody
   /// can be reached this waits; it fails when the image does not come even
   /// so.
+  ///
+  /// If an image came without one, this phone makes it as soon as the image
+  /// itself is here. One of 3 MB at most comes for that by itself. For a
+  /// larger one, and for one that does not say how large it is, this fails
+  /// with `USIR_CLIENT_UNSUPPORTED` until then, and for good when the phone
+  /// cannot unpack it.
   Future<Uint8List> thumbnail({required String messageId}) =>
       RustLib.instance.api.crateApiConversationConversationThumbnail(
         that: this,
@@ -31042,18 +31080,20 @@ class SecurityApiImpl extends RustOpaque implements SecurityApi {
   /// ([`Self::prepare_key_replacement`]).
   ///
   /// A regular account gets a new recovery key or password with it,
-  /// `secret` as in [`Self::set_recovery`]: the old one would bring the old
-  /// identity back. For a key identity, whose key opens the new one too,
-  /// it is `None`.
+  /// `secret` as in [`Self::set_recovery`]: one that it has had already
+  /// could bring the old identity back. For a key identity, whose key opens
+  /// the new one too, it is `None`.
   ///
   /// Gives the second verification that the user has to pass first
   /// ([`Reauth`]), after which the core library does the rest; `None` when
   /// it is done already, as with a key identity. Fails with
-  /// `USIR_SECURITY_RECOVERY_SECRET_REUSED` when `secret` is the one the
-  /// account has now, with `USIR_SECURITY_PASSWORD_WEAK`, with
-  /// `USIR_CLIENT_INVALID_INPUT` for a regular account without `secret` and
-  /// for a key identity with one, and with `USIR_CLIENT_UNSUPPORTED` for a
-  /// key identity whose key somebody else has ([`SecurityAlert::KeyLeaked`])
+  /// `USIR_SECURITY_RECOVERY_SECRET_REUSED` when the account has had
+  /// `secret` already, or the user has typed it on this phone and it did not
+  /// bring the keys back (`BackupApi::restore_from_server`), with
+  /// `USIR_SECURITY_PASSWORD_WEAK`, with `USIR_CLIENT_INVALID_INPUT` for a
+  /// regular account without `secret` and for a key identity with one, and
+  /// with `USIR_CLIENT_UNSUPPORTED` for a key identity whose key somebody
+  /// else has ([`SecurityAlert::KeyLeaked`])
   /// or was replaced before. For a key identity whose account is suspended
   /// (`SessionReason::AccountSuspended`) it fails with `M_USER_SUSPENDED`:
   /// the server would not let it tell its contacts that the new identity is
@@ -31093,6 +31133,8 @@ class SecurityApiImpl extends RustOpaque implements SecurityApi {
   ///
   /// Fails with `USIR_SECURITY_PASSWORD_WEAK` for a password that
   /// [`Self::check_new_password`] does not find fine, with
+  /// `USIR_SECURITY_RECOVERY_SECRET_REUSED` for one that may open what the
+  /// account had before the last [`Self::reset_identity`], with
   /// `USIR_SECURITY_CROSS_SIGNING_NOT_HELD` on a phone that does not hold
   /// the encryption identity, and with `USIR_CLIENT_UNSUPPORTED` for a key
   /// identity, which has its own backup.
@@ -31141,10 +31183,12 @@ class SettingsApiImpl extends RustOpaque implements SettingsApi {
   /// (`files`) of these conversations from this phone. The messages stay
   /// and say that the file was cleared. Files that the core library still
   /// has to do something with stay, such as a picture that is being sent.
-  /// The app asks first and says that only what the server still keeps can
-  /// be fetched again: what went from phone to phone is gone. The progress
-  /// counts files; `stage` is `files`. Cancelled, it stops between two
-  /// conversations, or between the pictures and the files of one.
+  /// The app asks first and says what can be fetched again: what the server
+  /// still keeps, and in a private chat that goes on also what the peer
+  /// sent from phone to phone, as long as the peer keeps it. What the user
+  /// sent that way is gone. The progress counts files; `stage` is `files`.
+  /// Cancelled, it stops between two conversations, or between the pictures
+  /// and the files of one.
   Future<TaskHandle> clearFiles({
     required List<String> conversationIds,
     required bool pictures,

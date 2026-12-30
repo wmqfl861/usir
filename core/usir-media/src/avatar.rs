@@ -25,7 +25,7 @@ use crate::bare::{Bare, unreadable};
 use crate::claims::{Claim, release};
 use crate::expected::Lane;
 use crate::image::unpacked;
-use crate::intake::{blocking, open, unreadable as cannot_be_read};
+use crate::intake::{open, unreadable as cannot_be_read};
 use crate::media::{Media, Parts};
 use crate::picture::Most;
 use crate::pixels::Packed;
@@ -78,10 +78,8 @@ impl Media {
     /// [`ServerApi::declare_media`]: usir_types::ServerApi::declare_media
     pub async fn upload_avatar(&self, path: &Path, used_for: &MediaUse) -> Result<Avatar> {
         let path = path.to_owned();
-        let Packed { bytes, picture } = {
-            let _alone = self.places.picture().await;
-            blocking(move || pack(open(&path)?).map_err(cannot_be_read)).await?
-        };
+        let pack = move || pack(open(&path)?).map_err(cannot_be_read);
+        let Packed { bytes, picture } = self.places.unpack(pack).await?;
         let Parts {
             matrix,
             server,

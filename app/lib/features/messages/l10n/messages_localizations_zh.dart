@@ -79,11 +79,11 @@ class MessagesLocalizationsZh extends MessagesLocalizations {
       '只有服务器能把别的账号加进来。它读不到你们的消息，它发的内容也不会显示。你们可以照常聊天。';
 
   @override
-  String get messagesIdentityChanged => '对方的身份变了，确认之前不能发送';
+  String get messagesIdentityChanged => '对方的身份对不上，确认之前不能发送';
 
   @override
   String get messagesIdentityChangedText =>
-      '对方可能换了手机，或者重置了加密，也可能有人在冒充。最好先当面或者打电话问一问，不要在这个聊天里问。确认之前，什么都不会发给对方。';
+      '服务器给出的身份，和这台手机记着的不是同一个。对方可能换了手机，或者重置了加密，也可能有人在冒充。最好先当面或者打电话问一问，不要在这个聊天里问。确认之前，什么都不会发给对方。';
 
   @override
   String get messagesIdentityUpdating => '对方正在更换密钥，消息会晚一点发出';
@@ -140,7 +140,7 @@ class MessagesLocalizationsZh extends MessagesLocalizations {
   String get messagesNoticeReportUnanswered => '举报没有回音';
 
   @override
-  String get messagesNoticeIdentity => '对方的身份变了';
+  String get messagesNoticeIdentity => '对方的身份对不上';
 
   @override
   String get messagesNoticeAnnouncement => '服务器公告';
@@ -279,7 +279,7 @@ class MessagesLocalizationsZh extends MessagesLocalizations {
 
   @override
   String get messagesErrorUnconfirmed =>
-      '要先确认对方是本人：对方的身份变了，或者你们的私聊是从服务器恢复的。请打开和对方的私聊确认。什么都没有发出去。';
+      '要先确认对方是本人：对方的身份对不上，或者你们的私聊是从服务器恢复的。请打开和对方的私聊确认。什么都没有发出去。';
 
   @override
   String messagesErrorIdentityUpdating(String wait) {
@@ -622,7 +622,11 @@ class MessagesLocalizationsZh extends MessagesLocalizations {
 
   @override
   String get messagesContactScannedText =>
-      '你当面扫到的身份，和服务器给出的不是同一个。核对通过之前，不要相信这个账号。';
+      '你当面扫到的身份，和服务器给出的不是同一个。可能有人在冒充对方。也可能对方刚换过手机或者密钥，或者你扫到的是一个旧的二维码。';
+
+  @override
+  String get messagesContactScannedAsk =>
+      '请对方让手机连上网，重新打开二维码，你再扫一次。见不到面就打电话问清楚，不要在聊天里问。确认之前，什么都不会发给对方。';
 
   @override
   String get messagesVerify => '当面扫码核对';
@@ -703,7 +707,7 @@ class MessagesLocalizationsZh extends MessagesLocalizations {
 
   @override
   String get messagesVerifyMismatchAsk =>
-      '请对方让手机连上网，关掉二维码再打开，你再扫一次。还是对不上，重要的事就当面说，不要发给这个账号。';
+      '请对方让手机连上网，关掉二维码再打开，你再扫一次。还是对不上，重要的事就当面说。手机会记住这次没有对上：你确认之前，什么都不会发给这个账号。';
 
   @override
   String get messagesVerifyUpdateText => '所以这次谁也没有核对。更新以后，请再扫一次。';

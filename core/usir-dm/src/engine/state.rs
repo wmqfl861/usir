@@ -23,14 +23,17 @@ use usir_types::{
 };
 
 use super::channels::{Connection, Happened};
-use super::files::{FileState, Turn, Want};
+use super::fetching::Look;
+use super::files::{FileState, Key, Turn, Want};
 use super::found::{FoundRoom, RecordKey, ThisDevice};
 use super::incoming::{Declined, Invite, Waiting};
 use super::jobs::{Done, Finding, Outcome, Remote, may_have_arrived};
 use super::messages::{Later, Phones, Settings, Stranger};
+use super::moving::Moving;
 use super::peers::Known;
 use super::progress::{Follower, MessageProgress};
 use super::rooms::Leaving;
+use super::route::Asks;
 use super::taking::News;
 use super::tasks::{Failed, Run, Task, Tasks};
 use super::{Block, Deps, Job, Registered, Reply};
@@ -135,6 +138,8 @@ pub(super) enum Kept {
     Known(UserId),
     Later(ConversationId, EventId),
     Want(ConversationId, MessageId),
+    /// This event shows the files of the message that the server has.
+    Shown(ConversationId, MessageId, EventId),
     /// The peer has the files of this message, which were noted until then.
     Given(ConversationId, MessageId),
     Found(RoomId),
@@ -236,8 +241,19 @@ pub(super) struct Core {
     pub followers: Vec<Follower<Vec<MessageProgress>>>,
     /// And who the files that are to come.
     pub file_followers: Vec<Follower<BTreeMap<MessageId, FileState>>>,
-    /// The messages of the peers of which something is not here.
-    pub wants: BTreeMap<(ConversationId, MessageId), Want>,
+    /// The messages of which something is not here that is to come.
+    pub wants: BTreeMap<Key, Want>,
+    /// The messages whose files are coming from the server, and which attempt
+    /// each is.
+    pub fetches: BTreeMap<Key, u64>,
+    /// How many attempts to have a file come from there there were.
+    pub fetched: u64,
+    /// Who waits for the image that a list shows for a message.
+    pub looks: Vec<Look>,
+    /// Who asks how a file would go to the peer of a chat.
+    pub asks: Vec<Asks>,
+    /// How much of the files has gone over the channels.
+    pub moving: Moving,
     /// Where what gets the files says what became of them.
     pub news: mpsc::UnboundedSender<News>,
     /// Which channel writes the files of a chat.
@@ -268,7 +284,7 @@ pub(super) struct Core {
 }
 
 impl Core {
-    pub fn new(deps: Deps, session: Session, news: mpsc::UnboundedSender<News>) -> Self {
+    pub fn new(deps: Deps, session: Session, news: mpsc::UnboundedSender<News>, moving: Moving) -> Self {
         Self {
             connections: BTreeMap::new(),
             attempts: 0,
@@ -308,6 +324,11 @@ impl Core {
             followers: Vec::new(),
             file_followers: Vec::new(),
             wants: BTreeMap::new(),
+            fetches: BTreeMap::new(),
+            fetched: 0,
+            looks: Vec::new(),
+            asks: Vec::new(),
+            moving,
             news,
             turns: BTreeMap::new(),
             found: BTreeMap::new(),
@@ -448,7 +469,8 @@ impl Core {
                     let name = format!("{id}/{message}");
                     mutations.push(record(&name, self.wants.get(&key).filter(|want| want.is_open())));
                 }
-                Kept::Given(id, message) => mutations.extend(self.unnote(id, message).await?),
+                Kept::Shown(id, message, event) => mutations.extend(self.note_shown(id, message, event).await?),
+                Kept::Given(id, message) => mutations.extend(self.note_given(id, message).await?),
                 Kept::Found(room) => mutations.push(record(room, self.found.get(room))),
                 Kept::Device => {
                     let this = ThisDevice {
@@ -503,6 +525,8 @@ impl Core {
             Err(error) => self.stop_accepting(error),
         }
         self.show_progress();
+        self.show_looks();
+        self.show_routes();
         for answer in std::mem::take(&mut self.answers) {
             // Nobody waits any more when the caller gave up.
             match answer {
@@ -544,6 +568,7 @@ impl Core {
             identity: self.deps.identity.clone(),
             signaling: self.deps.signaling.clone(),
             push_rules: self.deps.push_rules.clone(),
+            uploads: self.deps.uploads.clone(),
         }
     }
 
@@ -564,17 +589,44 @@ impl Core {
         while self.is_saved()
             && let Some(mut run) = self.tasks.start_next(self.now())
         {
-            let Some(step) = self.step(&run.task) else {
-                // What it was for is gone.
-                self.tasks.cancel(&run.task);
-                continue;
-            };
-            match self.post_begins(&mut run).await {
-                Ok(()) => jobs.push(step.map(move |outcome| Done::Task(run, outcome)).boxed()),
+            match self.take_up(&mut run).await {
+                Ok(Some(step)) => jobs.push(step.map(move |outcome| Done::Task(run, outcome)).boxed()),
+                Ok(None) => {}
                 Err(error) => drop(self.tasks.failed(&run, &error, self.now())),
             }
         }
         jobs
+    }
+
+    /// Gives what `run` does; `None` when there is nothing to do for it now.
+    async fn take_up(&mut self, run: &mut Run) -> Result<Option<BoxFuture<'static, Outcome<Finding>>>> {
+        if !self.goes_with_files(run).await? {
+            return Ok(None);
+        }
+        let Some(step) = self.step(&run.task) else {
+            // What it was for is gone.
+            self.tasks.cancel(&run.task);
+            return Ok(None);
+        };
+        self.post_begins(run).await?;
+        Ok(Some(self.tasks.follow(run, step)))
+    }
+
+    /// Whether the server has the files of the message that goes there with
+    /// `run`, if it is for one. When it has not, `run` is over: they go there
+    /// again, and the message after that.
+    async fn goes_with_files(&mut self, run: &Run) -> Result<bool> {
+        let Task::Post(id) = &run.task else {
+            return Ok(true);
+        };
+        if self.has_its_files_there(id).await? {
+            return Ok(true);
+        }
+        self.tasks.cancel(&run.task);
+        self.schedule_due(id);
+        // What cannot be saved now is tried again soon.
+        drop(self.save().await);
+        Ok(false)
     }
 
     /// Notes in the archive that the server may have a message from now on:
@@ -691,6 +743,7 @@ impl Core {
                 let registered = self.registered(peer)?.master_key;
                 remote.find_phones(peer.clone(), registered).boxed()
             }
+            Task::Upload(id, message) => remote.upload(id.clone(), message.clone()).boxed(),
             Task::Post(id) => {
                 let line = self.lines.get(id)?;
                 let post = line.posting()?;
@@ -777,7 +830,7 @@ impl Core {
         let check = match &done {
             Done::Opened(_, outcome) => &outcome.check,
             Done::Task(_, outcome) | Done::Chosen(_, _, outcome, _) => &outcome.check,
-            Done::Nudged(..) => &None,
+            Done::Nudged(..) | Done::Downloaded(..) => &None,
         };
         if let Some(check) = check {
             self.checked(&check.user_id).await;
@@ -785,6 +838,7 @@ impl Core {
         match done {
             Done::Opened(start, outcome) => self.opened(start, outcome).await,
             Done::Nudged(nudge, result) => self.nudged(nudge, result),
+            Done::Downloaded(which, number, result) => self.on_downloaded(which, number, result).await,
             Done::Chosen(id, peer, outcome, reply) => self.chosen(id, peer, outcome, reply).await,
             Done::Task(run, Outcome { check, result }) => match result {
                 Ok(Finding::Page(page)) => self.on_page(&run, page).await,
@@ -833,10 +887,13 @@ impl Core {
             }
             (Task::Leave(room), Finding::Recalled | Finding::Redacted(_)) => self.go_on_leaving(room),
             (Task::FindPhones(peer), Finding::Phones(phones)) => self.found_phones(peer, phones).await,
+            (Task::Upload(id, message), Finding::Uploaded(content)) => {
+                self.deliver(id, |line, _| line.uploaded(message, &content));
+            }
             (Task::Post(id), Finding::Posted { message, event }) => {
                 let begun = |attempt: &u64| self.lines.get(id).is_some_and(|line| line.has_begun(*attempt));
                 match run.attempt.filter(begun) {
-                    Some(attempt) => self.deliver(id, |line, now| line.server_sent(attempt, &event, now)),
+                    Some(attempt) => self.on_posted(id, attempt, message, event),
                     // The user took it back meanwhile, for example.
                     None => self.on_copy(id, &message, &event).await,
                 }
@@ -1011,6 +1068,7 @@ fn stays_owed(task: &Task) -> bool {
     let others = matches!(
         task,
         Task::Leave(_)
+            | Task::Upload(..)
             | Task::Redact(_)
             | Task::WriteRecord(_)
             | Task::ReadRecord(_)

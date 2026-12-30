@@ -93,9 +93,9 @@
   "@backupErrorUnreadable": {
     "description": "The phone could not read the file that the user chose."
   },
-  "backupErrorSecretReused": "这是现在用着的恢复密码，要换一个新的。",
+  "backupErrorSecretReused": "这个密码以前用过，或者恢复时试过，不能再用。换一个新的。",
   "@backupErrorSecretReused": {
-    "description": "The new recovery password is the one that the account has now"
+    "description": "The account has or had the new recovery password already, or the user has typed it on this phone to get the account back"
   },
   "backupTitle": "聊天记录和换手机",
   "@backupTitle": {

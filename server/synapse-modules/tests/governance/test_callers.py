@@ -95,8 +95,9 @@ def test_no_address_is_kept(counted: Counted) -> None:
     counted.take("203.0.113.7")
     counted.spend("2001:db8:1:2::1", 1)
     kept = repr([*counted.store._entries, counted.callers.of("203.0.113.7")])
-    assert "203.0.113" not in kept and "2001" not in kept
-    assert b"203.0.113".hex() not in kept and "cb007107" not in kept
+    # What is kept is random hex digits, so only what cannot be among them by chance.
+    assert "203.0.113" not in kept and "2001:" not in kept
+    assert b"203.0.113".hex() not in kept and "cb007107" not in kept and "20010db8" not in kept
     # Nor can anyone who knows the address find it again: the key is another each time.
     assert Counted().callers.of("203.0.113.7") != counted.callers.of("203.0.113.7")
     assert isinstance(counted.callers.of("a test client"), Caller)

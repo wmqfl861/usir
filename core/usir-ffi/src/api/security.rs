@@ -83,9 +83,10 @@
 //!   new key has been checked yet ([`NewKey::backed_up`]).
 //! - `USIR_SECURITY_PASSWORD_WEAK` (`InvalidInput`): the password is not
 //!   [`NewPasswordCheck::Fine`].
-//! - `USIR_SECURITY_RECOVERY_SECRET_REUSED` (`InvalidInput`): resetting the
-//!   encryption identity needs a recovery key or password that is not the
-//!   one the account has now.
+//! - `USIR_SECURITY_RECOVERY_SECRET_REUSED` (`InvalidInput`): the recovery
+//!   key or password may open an encryption identity that the account had
+//!   before. The user has used it already, or has typed it on this phone when
+//!   it was to bring the keys back. The app asks for another one.
 //! - `USIR_SECURITY_CROSS_SIGNING_NOT_HELD` (`Conflict`): this phone does
 //!   not hold the account's encryption identity
 //!   ([`EncryptionState::NotHeld`]).
@@ -98,7 +99,8 @@
 //!   contact's phone and what the servers show do not fit together. The app
 //!   warns: a server, or somebody else, may be posing as the contact. It
 //!   also says to try once more with the contact's phone online: where only
-//!   the contact's proof was lost, its app publishes it again then.
+//!   the contact's proof was lost, its app publishes it again then. The phone
+//!   remembers what was scanned ([`ContactIdentity::not_as_scanned`]).
 //! - `USIR_MATRIX_KEY_ROTATION_UNDER_WAY` (`Unavailable`): not while the key
 //!   is being replaced ([`KeyReplacement::UnderWay`]).
 //!
@@ -495,6 +497,14 @@ pub struct ContactIdentity {
     /// settles it. Always `false` from [`SecurityApi::confirm_contact`],
     /// which gets no link.
     pub link_mismatch: bool,
+    /// The user scanned the code on the contact's phone, and it is of another
+    /// identity than the one that the servers show. The app warns, whatever
+    /// `state` is: a server, or somebody else, may be posing as the contact,
+    /// or it was an old code. This goes along with a backup, and stays until
+    /// a scan fits, the user confirms the contact all the same, or the
+    /// servers show what the user scanned. Never together with
+    /// `verified_in_person`.
+    pub not_as_scanned: bool,
     /// What the user was shown, opaque, for
     /// [`SecurityApi::confirm_contact`]; `None` when there is nothing to
     /// confirm.
@@ -516,10 +526,11 @@ pub enum ContactIdentityState {
     /// encrypted to it. There is nothing to confirm; it does so when the
     /// contact logs in.
     NotSetUp,
-    /// Another identity than the one this phone knows. The app says what
-    /// changed and advises to ask the contact in person or by phone, not in
-    /// this chat, where the answer comes from whoever has the new identity.
-    /// It calls [`SecurityApi::confirm_contact`] when the user goes ahead.
+    /// Another identity than the one this phone knows, or than the user
+    /// scanned. The app says what changed and advises to ask the contact in
+    /// person or by phone, not in this chat, where the answer comes from
+    /// whoever has the new identity. It calls
+    /// [`SecurityApi::confirm_contact`] when the user goes ahead.
     Changed {
         /// What changed.
         change: IdentityChange,
@@ -599,6 +610,10 @@ pub enum IdentityChange {
         /// key there, which would not show here.
         rechecked: bool,
     },
+    /// Nothing: this phone knows the identity, or sees it for the first time.
+    /// But it is not the one that the user scanned
+    /// ([`ContactIdentity::not_as_scanned`]), which says it all.
+    NotAsScanned,
 }
 
 /// The new key of a key identity while the user makes a backup of it: for a
@@ -833,6 +848,8 @@ impl SecurityApi {
     ///
     /// Fails with `USIR_SECURITY_PASSWORD_WEAK` for a password that
     /// [`Self::check_new_password`] does not find fine, with
+    /// `USIR_SECURITY_RECOVERY_SECRET_REUSED` for one that may open what the
+    /// account had before the last [`Self::reset_identity`], with
     /// `USIR_SECURITY_CROSS_SIGNING_NOT_HELD` on a phone that does not hold
     /// the encryption identity, and with `USIR_CLIENT_UNSUPPORTED` for a key
     /// identity, which has its own backup.
@@ -853,18 +870,20 @@ impl SecurityApi {
     /// ([`Self::prepare_key_replacement`]).
     ///
     /// A regular account gets a new recovery key or password with it,
-    /// `secret` as in [`Self::set_recovery`]: the old one would bring the old
-    /// identity back. For a key identity, whose key opens the new one too,
-    /// it is `None`.
+    /// `secret` as in [`Self::set_recovery`]: one that it has had already
+    /// could bring the old identity back. For a key identity, whose key opens
+    /// the new one too, it is `None`.
     ///
     /// Gives the second verification that the user has to pass first
     /// ([`Reauth`]), after which the core library does the rest; `None` when
     /// it is done already, as with a key identity. Fails with
-    /// `USIR_SECURITY_RECOVERY_SECRET_REUSED` when `secret` is the one the
-    /// account has now, with `USIR_SECURITY_PASSWORD_WEAK`, with
-    /// `USIR_CLIENT_INVALID_INPUT` for a regular account without `secret` and
-    /// for a key identity with one, and with `USIR_CLIENT_UNSUPPORTED` for a
-    /// key identity whose key somebody else has ([`SecurityAlert::KeyLeaked`])
+    /// `USIR_SECURITY_RECOVERY_SECRET_REUSED` when the account has had
+    /// `secret` already, or the user has typed it on this phone and it did not
+    /// bring the keys back (`BackupApi::restore_from_server`), with
+    /// `USIR_SECURITY_PASSWORD_WEAK`, with `USIR_CLIENT_INVALID_INPUT` for a
+    /// regular account without `secret` and for a key identity with one, and
+    /// with `USIR_CLIENT_UNSUPPORTED` for a key identity whose key somebody
+    /// else has ([`SecurityAlert::KeyLeaked`])
     /// or was replaced before. For a key identity whose account is suspended
     /// (`SessionReason::AccountSuspended`) it fails with `M_USER_SUSPENDED`:
     /// the server would not let it tell its contacts that the new identity is

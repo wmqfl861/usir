@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core_api/generated/api/conversation.dart';
 import '../../core_api/generated/api/error.dart';
+import 'attachments.dart';
 import 'voice_playback.dart';
 
 /// Messages that a page shows and that change meanwhile.
@@ -30,10 +31,8 @@ abstract interface class FileHost {
   /// Names it among all conversations.
   String get conversationId;
 
-  /// Whether it is in an archive ([NoSendReason.archive]). What the archive
-  /// does not have may still be elsewhere, such as on the phone that it comes
-  /// from.
-  bool get inArchive;
+  /// Where that comes from which is not here yet.
+  ContentSource get source;
 
   /// What to tell the user about an error.
   String describe(BuildContext context, UsirError error);
@@ -118,6 +117,10 @@ abstract interface class ConversationHost implements FileHost {
 
   /// Sends a message that waits for the user, or failed.
   void sendNow(MessageView message);
+
+  /// Takes a message of the user back once more that the server has not
+  /// deleted. They were sure before.
+  void recallAgain(MessageView message);
 
   /// Asks the peer of a private chat to open the app, for the messages that
   /// wait for that; `null` where the user cannot.

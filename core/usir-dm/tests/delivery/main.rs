@@ -38,8 +38,12 @@
 //! - a message goes away without a trace exactly when this phone knows that
 //!   it never left, and a number never stands for two things that left;
 //! - a message with a file is confirmed only once its receiver has that, or
-//!   nobody does any more; it never goes on a channel that does not take so
-//!   large ones, nor through the server, and holds nothing else up;
+//!   knows where on the server it is, or nobody has it any more. It never goes
+//!   on a path that does not take so large ones, holds nothing else up, and
+//!   says `Sent` only once the server has the file with a copy;
+//! - such a message goes to the server only after its file, each copy with
+//!   its own; and the file does not go there again while a copy may still
+//!   come across. Its frames do not say where on the server a file is;
 //! - what the server dropped goes again only once the peer shows up;
 //! - once both phones are online with a channel, everything is confirmed
 //!   without waiting for the server's retention period.
@@ -53,7 +57,7 @@ use proptest::strategy::Union;
 use usir_dm::delivery::{Path, ServerUse};
 use usir_types::MessageId;
 use usir_types::archive::RecalledBy;
-use world::{Op, PostOutcome, RELAY_LIMIT, World};
+use world::{Op, PostOutcome, RELAY_LIMIT, SERVER_LIMIT, World};
 
 /// Nobody keeps their messages off the server.
 const NOBODY: [bool; 2] = [false, false];
@@ -79,8 +83,9 @@ fn op(restores: bool, epochs: bool) -> impl Strategy<Value = Op> {
     ];
     let mut ops: Vec<(u32, BoxedStrategy<Op>)> = vec![
         (10, phone().prop_map(Op::Send).boxed()),
-        (2, send_file().boxed()),
+        (3, send_file().boxed()),
         (6, fetch().boxed()),
+        (4, upload().boxed()),
         (
             3,
             prop_oneof![Just(Path::Direct), Just(Path::Relayed)]
@@ -144,10 +149,20 @@ fn recall() -> impl Strategy<Value = Op> {
     (phone(), 0..4u8, any::<bool>()).prop_map(|(i, n, on_server)| Op::Recall(i, n, on_server))
 }
 
-/// A message with a file, some of them too large for a relayed channel.
+/// A message with a file, some of them too large for a relayed channel, and
+/// for the server as well.
 fn send_file() -> impl Strategy<Value = Op> {
-    let size = prop_oneof![2 => 0..=RELAY_LIMIT, 1 => Just(RELAY_LIMIT + 1)];
+    let size = prop_oneof![
+        4 => 0..=RELAY_LIMIT,
+        2 => RELAY_LIMIT + 1..=SERVER_LIMIT,
+        1 => Just(SERVER_LIMIT + 1),
+    ];
     (phone(), size).prop_map(|(i, size)| Op::SendFile(i, size))
+}
+
+/// The server gets one of the files that wait for that, mostly the first.
+fn upload() -> impl Strategy<Value = Op> {
+    (phone(), 0..3u8).prop_map(|(i, n)| Op::Upload(i, n))
 }
 
 /// One of the files that a phone waits for arrives, mostly the first.
@@ -192,8 +207,9 @@ fn hold_op() -> impl Strategy<Value = Op> {
     ];
     let ops: Vec<(u32, BoxedStrategy<Op>)> = vec![
         (7, phone().prop_map(Op::Send).boxed()),
-        (1, send_file().boxed()),
+        (2, send_file().boxed()),
         (3, fetch().boxed()),
+        (3, upload().boxed()),
         (
             6,
             prop_oneof![Just(Path::Direct), Just(Path::Relayed)]
@@ -278,17 +294,18 @@ fn check_world(never: [bool; 2], channel: bool, skew: [i64; 2], seed: u64, ops: 
             if !ids[y].contains(id) {
                 continue;
             }
+            // The peer may only know that it was taken back, which this phone
+            // forgot when it moved to an older backup.
+            let taken_back = timelines[y].iter().any(|m| m.id == *id && m.recalled_by().is_some());
+            let is_without = world.traffic.files_gone.contains(id) || world.stale_restore_at(y).is_some();
             prop_assert!(
-                world.has_file(y, id) || world.traffic.files_gone.contains(id) || world.stale_restore_at(y).is_some(),
+                taken_back || is_without || world.has_file(y, id),
                 "phone {} does not have the file of {}",
                 y,
                 id
             );
             let arrived = world.arrival_paths(y, id);
             let used = world.traffic.paths.get(id).cloned().unwrap_or_default();
-            // The peer may only know that it was taken back, which this phone
-            // forgot when it moved to an older backup.
-            let taken_back = timelines[y].iter().any(|m| m.id == *id && m.recalled_by().is_some());
             prop_assert!(taken_back || !arrived.is_empty(), "message {} has no path record", id);
             prop_assert!(
                 arrived.is_subset(&used),

@@ -10,7 +10,9 @@
 //!   room (acceptance item 5), and what waited goes as soon as the peer opens
 //!   its app (item 9). A message that the user makes an exception for is the
 //!   only new event of the room on both. A file goes the same ways, and goes
-//!   on where it was when the other app is closed meanwhile (item 12).
+//!   on where it was when the other app is closed meanwhile (item 12). While
+//!   the apps are closed, it is on the servers before its message, and for as
+//!   long as that.
 //! - What one side takes back is gone from both servers, and the other phone
 //!   shows that it was taken back, also when it never went through a server
 //!   and the phone was away then (item 15).
@@ -45,6 +47,7 @@ use usir_dm::engine::{
 };
 use usir_dm::events::PEER_RECORD;
 use usir_dm::view::{self, ChatView};
+use usir_media::{Expected, Media, Parts};
 use usir_p2p::MatrixSignaling;
 use usir_p2p::webrtc::{OwnRelay, WebRtcConnector};
 use usir_security::provider::DeviceIdentity;
@@ -134,15 +137,60 @@ async fn talk_past_both_servers(path: Path) {
     assert_eq!(alice.delivered(&chat, &file).await, BTreeSet::from([path]));
     let whole = bob.file_of(&chat, &file).await.expect("the file");
     assert_eq!(whole.id, begun, "it began anew");
-    let whole = bob.archive.open_file(&whole.id).await.expect("the file");
-    let whole = whole.read_at(0, usize::MAX).await.expect("what is in it");
-    assert!(whole == bytes, "something else came");
+    assert!(bob.has_whole(&chat, &file).await == bytes, "something else came");
 
     for app in [&alice, &bob] {
         assert_eq!(app.texts(&chat).await, [NOTE, "1", "2", "3", "4", "5"]);
     }
     assert_eq!(alice.events(&chat).await, before);
     bob.has_events(&chat, &before).await;
+}
+
+#[test]
+fn a_file_is_on_both_servers_for_as_long_as_its_message() {
+    run(async {
+        let world = World::new();
+        let alice = App::new(&world, &world.first).await;
+        let bob = App::new(&world, &world.second).await;
+        let chat = start_chat(&alice, &bob, false).await;
+        assert_eq!(alice.space_taken().await, 0);
+
+        let bytes: Vec<u8> = (0..1u32 << 18).flat_map(u32::to_be_bytes).collect();
+        let file = alice.send_file(&chat, "a file", &bytes).await;
+        // What Alice writes next need not wait for it.
+        let text = alice.send(&chat, "Look!").await;
+        for id in [&file, &text] {
+            assert_eq!(alice.delivered(&chat, id).await, BTreeSet::from([Path::Server]));
+        }
+        assert_eq!(alice.space_taken().await, bytes.len() as u64);
+
+        // Bob sees that there is a file, and gets it when he wants it.
+        assert!(bob.file_of(&chat, &file).await.is_none());
+        bob.media.fetch(&chat, &file).await.expect("Bob's phone gets the file");
+        assert!(bob.has_whole(&chat, &file).await == bytes, "something else came");
+
+        // Alice's phone knows its message when a sync brings it, and it has
+        // told the server that this one shows the file.
+        let [copy] = &alice.outgoing(&chat, &file).await.events[..] else {
+            panic!("one post");
+        };
+        let copy = alice.phone.matrix.event(&room_of(&chat), copy).await.expect("the copy");
+        let own = alice.archive.message(&chat, &file).await.expect("the archive");
+        let says = |content: &Value| {
+            let mut content = content.as_object().expect("an object").clone();
+            content.remove(DM_KEY);
+            content
+        };
+        assert_eq!(says(&copy.content), says(&own.expect("the message").content));
+        alice.has_no_more_to_do_with_files().await;
+
+        alice.takes_back(&chat, &file).await;
+        alice.every_recall_arrived(&chat).await;
+        bob.shows(&chat, &[NOTE, RECALLED, "Look!"]).await;
+        assert!(bob.file_of(&chat, &file).await.is_none());
+        alice.deleted(&chat, copy.event_id.as_str()).await;
+        alice.has_its_space_back().await;
+    });
 }
 
 #[test]
@@ -460,9 +508,11 @@ struct App {
     archive: Arc<MemoryArchive>,
     lifecycle: Arc<ManualLifecycle>,
     engine: Engine,
+    /// Takes the files of messages to the server, and brings them from there.
+    media: Media,
     /// Taken for each sync.
     online: Arc<tokio::sync::Mutex<()>>,
-    background: [JoinHandle<()>; 2],
+    background: [JoinHandle<()>; 3],
 }
 
 impl Drop for App {
@@ -506,6 +556,17 @@ impl App {
         };
         let servers = HttpServers::new(clock.clone()).expect("a client for the servers");
         let own_server = servers.open(&own_server, Some(&phone.token()));
+        let media = Media::new(
+            Parts {
+                matrix: matrix.clone(),
+                server: own_server.clone(),
+                archive: archive.clone(),
+                clock: clock.clone(),
+                rng: rng.clone(),
+                connectivity: connectivity.clone(),
+            },
+            Expected::default(),
+        );
         let relay = OwnRelay::new(own_server, &*connectivity, clock.clone(), rng.clone());
         let connector = WebRtcConnector::new(
             DeviceTarget {
@@ -523,6 +584,8 @@ impl App {
             matrix,
             identity: identity.clone(),
             archive: archive.clone(),
+            uploads: Arc::new(media.clone()),
+            downloads: Arc::new(media.clone()),
             clock,
             rng,
             connectivity,
@@ -530,6 +593,7 @@ impl App {
             signaling,
             connector: Arc::new(connector),
             relay_file_limit: Arc::new(|| Some(200 << 20)),
+            server_file_limit: Arc::new(|| Some(100 << 20)),
             delivery: DeliveryConfig::default(),
             link: LinkConfig::default(),
             suspended: false,
@@ -550,14 +614,16 @@ impl App {
             }
         });
         let runs = tokio::spawn(async move { runner.run().await.expect("the engine runs") });
+        let carries = tokio::spawn(media.clone().run());
         Self {
             phone,
             recovery,
             archive,
             lifecycle,
             engine,
+            media,
             online,
-            background: [syncs, runs],
+            background: [syncs, runs, carries],
         }
     }
 
@@ -737,6 +803,58 @@ impl App {
             }
             assert!(DevClock.now() < deadline, "{} waited {STEP:?}", self.phone.id);
             DevClock.sleep(Duration::from_millis(5)).await;
+        }
+    }
+
+    /// Waits until the whole file of a message is there.
+    async fn has_whole(&self, chat: &ConversationId, id: &MessageId) -> Vec<u8> {
+        let deadline = DevClock.now().saturating_add(STEP);
+        let file = loop {
+            match self.file_of(chat, id).await {
+                Some(file) if file.size.is_some() => break file.id,
+                file => assert!(DevClock.now() < deadline, "{} has {file:?}", self.phone.id),
+            }
+            DevClock.sleep(Duration::from_millis(50)).await;
+        };
+        let file = self.archive.open_file(&file).await.expect("the file");
+        file.read_at(0, usize::MAX).await.expect("what is in it")
+    }
+
+    /// How much space the files of this account take on its server.
+    async fn space_taken(&self) -> u64 {
+        let path = "/_usir/client/v1/media/usage";
+        let usage = self.phone.server.get_json(path, &self.phone.token()).await;
+        let usage = usage.expect("the space that files take");
+        usage["account"]["used_bytes"].as_u64().expect("bytes")
+    }
+
+    /// Waits until this side's server has no file of the account any more. It
+    /// deletes one shortly after the last event that shows it.
+    async fn has_its_space_back(&self) {
+        let deadline = DevClock.now().saturating_add(STEP);
+        while self.space_taken().await > 0 {
+            assert!(
+                DevClock.now() < deadline,
+                "the server of {} still has a file",
+                self.phone.id
+            );
+            DevClock.sleep(Duration::from_millis(200)).await;
+        }
+    }
+
+    /// Waits until the server knows of every file that this phone took there
+    /// what is to become of it, and the peer has all that it is to have.
+    async fn has_no_more_to_do_with_files(&self) {
+        let deadline = DevClock.now().saturating_add(STEP);
+        for module in [RECORD_MODULE, "media"] {
+            loop {
+                let noted = self.archive.noted_files(module).await.expect("the archive");
+                if noted.is_empty() {
+                    break;
+                }
+                assert!(DevClock.now() < deadline, "{} has {noted:?}", self.phone.id);
+                DevClock.sleep(Duration::from_millis(50)).await;
+            }
         }
     }
 

@@ -11,19 +11,24 @@
 //! for a phone without a login. The keys of what was written before somebody
 //! came in, a phone gives only to those whom its user has let in. And once
 //! everything works again every phone shows what is so on the server, before
-//! a restart and after it, and asks for nothing more.
+//! a restart and after it, and asks for nothing more, and the servers have
+//! the files of the pictures that show and of no others.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::pin::pin;
 
 use proptest::prelude::*;
+use usir_types::ReportReason;
+use usir_types::media::InCommunity;
 
 use self::phone::{Communities, Page, Phone, Trouble};
 use self::reconciler::{Reconciler, There};
 use super::*;
 use crate::engine::manage::Change;
 use crate::engine::origin::read_space;
-use crate::events::FileUploaders;
+use crate::engine::reports::{REPORT_SEEN_TO_FOR, Reports};
+use crate::engine::reports::{ReceivedReport, ReportDelivery, ReportTarget, SentReport, SentReportState};
+use crate::events::{FileUploaders, Report};
 
 mod phone;
 mod reconciler;
@@ -145,6 +150,8 @@ type Nth = usize;
 enum What {
     Name(u8),
     Description(Option<u8>),
+    /// Another one, or none.
+    Picture(bool),
     JoinMode(JoinMode),
     Retention(u32),
     HistoryVisible(bool),
@@ -202,6 +209,14 @@ enum Op {
     Change(Who, Which, What, bool),
     /// They go by another name there.
     Nickname(Who, Which, Option<u8>),
+    /// They show another picture of their own there, or none.
+    Picture(Who, Which, bool),
+    /// They report one of the others to the owner and the admins.
+    Report(Who, Which, Who),
+    /// They take one of their reports off the list.
+    Dismiss(Who, Which, Nth),
+    /// They have dealt with a report that came in, or not after all.
+    SeeTo(Who, Which, Nth),
     /// They delete a community that they are out of from their phone.
     Forget(Who, Which),
     /// They look at a community, and the app asks for its server.
@@ -287,6 +302,7 @@ fn what() -> impl Strategy<Value = What> {
     prop_oneof![
         2 => (0_u8..3).prop_map(What::Name),
         1 => prop::option::of(0_u8..3).prop_map(What::Description),
+        3 => prop::bool::weighted(0.7).prop_map(What::Picture),
         3 => mode.prop_map(What::JoinMode),
         1 => days.prop_map(What::Retention),
         2 => any::<bool>().prop_map(What::HistoryVisible),
@@ -344,6 +360,10 @@ fn alone() -> impl Strategy<Value = Op> {
         9 => (admin(), which(), what(), prop::bool::weighted(0.8))
             .prop_map(|(who, c, what, is_attended)| Op::Change(who, c, what, is_attended)),
         3 => (who(), which(), prop::option::of(0_u8..3)).prop_map(|(who, c, name)| Op::Nickname(who, c, name)),
+        3 => (who(), which(), prop::bool::weighted(0.7)).prop_map(|(who, c, has)| Op::Picture(who, c, has)),
+        5 => (who(), which(), who()).prop_map(|(who, c, whom)| Op::Report(who, c, whom)),
+        1 => (who(), which(), nth()).prop_map(|(who, c, which)| Op::Dismiss(who, c, which)),
+        1 => (admin(), which(), nth()).prop_map(|(who, c, which)| Op::SeeTo(who, c, which)),
         2 => (who(), which()).prop_map(|(who, c)| Op::Forget(who, c)),
         1 => (who(), which()).prop_map(|(who, c)| Op::Look(who, c)),
         2 => (which(), does()).prop_map(|(c, does)| Op::Operator(c, does)),
@@ -368,6 +388,8 @@ struct Run {
     world: World,
     phones: Vec<Phone>,
     spaces: [RoomId; 2],
+    /// Every report that somebody has sent, by its ID, and who.
+    reports: RefCell<BTreeMap<String, (UserId, Report)>>,
 }
 
 impl Run {
@@ -398,7 +420,12 @@ impl Run {
                 spaces.push(community.space_id);
             }
             let spaces = spaces.try_into().unwrap();
-            let run = Self { world, phones, spaces };
+            let run = Self {
+                world,
+                phones,
+                spaces,
+                reports: RefCell::default(),
+            };
             run.settle().await;
             run
         })
@@ -417,6 +444,13 @@ impl Run {
             server_name: server.to_owned(),
             space_id: self.spaces[which].clone(),
         }
+    }
+
+    /// Whether the reports in a community reach `who`, and theirs somebody.
+    /// Everybody has to know it by the same server for that.
+    fn can_report(&self, who: &UserId, which: Which) -> bool {
+        let who = PEOPLE.iter().position(|name| user(name) == *who).unwrap();
+        self.community(who, which) == self.community(OWNER, which)
     }
 
     /// Everybody gets to everything that there is to do by now.
@@ -565,7 +599,7 @@ impl Run {
             }
             Op::Change(who, which, what, is_attended) => {
                 let who = self.whoever(who, which);
-                let Some(change) = self.change(who, which, &what) else {
+                let Some(change) = self.change(who, which, &what).await else {
                     return;
                 };
                 let phone = &self.phones[who];
@@ -591,6 +625,53 @@ impl Run {
                 let name = name.map(|name| format!("书友 {name}"));
                 let change = phone.engine.set_nickname(&self.spaces[which], name.as_deref());
                 phone.show(&phone.does(change).await.unwrap_or_default());
+            }
+            Op::Picture(who, which, has_one) => {
+                let phone = &self.phones[who];
+                let picture = match has_one {
+                    true => {
+                        phone
+                            .uploads(&self.community(who, which), InCommunity::MemberPicture)
+                            .await
+                    }
+                    false => None,
+                };
+                if has_one && picture.is_none() {
+                    return;
+                }
+                let change = phone.engine.set_avatar(&self.spaces[which], picture.as_ref());
+                phone.show(&phone.does(change).await.unwrap_or_default());
+            }
+            Op::Report(who, which, whom) => {
+                let (phone, space) = (&self.phones[who], &self.spaces[which]);
+                if !self.can_report(&phone.id, which) {
+                    return;
+                }
+                let target = ReportTarget::Member(user(PEOPLE[whom]));
+                phone
+                    .does(phone.engine.report(space, &target, ReportReason::Spam, None))
+                    .await;
+                phone.show(&[Update::Reports(space.clone())]);
+            }
+            Op::Dismiss(who, which, nth) => {
+                let (phone, space) = (&self.phones[who], &self.spaces[which]);
+                let sent = phone.engine.sent_reports(space);
+                if let Some(sent) = sent.iter().cycle().nth(nth) {
+                    phone
+                        .does(phone.engine.dismiss_report(space, &sent.report.report_id))
+                        .await;
+                    phone.show(&[Update::Reports(space.clone())]);
+                }
+            }
+            Op::SeeTo(who, which, nth) => {
+                let (phone, space) = (&self.phones[self.whoever(who, which)], &self.spaces[which]);
+                let received = phone.engine.received_reports(space);
+                if let Some(report) = received.iter().cycle().nth(nth) {
+                    phone
+                        .does(phone.engine.set_report_done(space, &report.id, !report.done))
+                        .await;
+                    phone.show(&[Update::Reports(space.clone())]);
+                }
             }
             Op::Forget(who, which) => {
                 let (phone, space) = (&self.phones[who], &self.spaces[which]);
@@ -661,8 +742,9 @@ impl Run {
         }
     }
 
-    /// The change that `what` stands for; `None` if there is no such channel.
-    fn change(&self, who: Who, which: Which, what: &What) -> Option<Change> {
+    /// The change that `what` stands for; `None` if there is no such channel,
+    /// or the picture does not get to the server.
+    async fn change(&self, who: Who, which: Which, what: &What) -> Option<Change> {
         let whom = |whom: Who| user(PEOPLE[whom]);
         let channel = |nth: Nth| {
             let view = self.phones[who].engine.view(&self.spaces[which])?;
@@ -673,6 +755,12 @@ impl Run {
         Some(match *what {
             What::Name(n) => Change::Name(name("读书会", n)),
             What::Description(n) => Change::Description(n.map(|n| name("一起读书", n))),
+            What::Picture(false) => Change::Avatar(None),
+            What::Picture(true) => {
+                let community = self.community(who, which);
+                let upload = self.phones[who].uploads(&community, InCommunity::Picture);
+                Change::Avatar(Some(upload.await?))
+            }
             What::JoinMode(mode) => Change::JoinMode(mode),
             What::Retention(days) => Change::Retention { days },
             What::HistoryVisible(is_visible) => Change::HistoryVisible(is_visible),
@@ -751,12 +839,14 @@ impl Run {
     /// What the apps show is what their engines have, unless something is
     /// due.
     fn check(&self) {
+        self.check_what_came_in();
         for phone in &self.phones {
             let now = self.world.clock.now();
             if phone.engine.next_deadline().is_some_and(|at| at <= now) {
                 continue;
             }
             let followed: Vec<RoomId> = phone.engine.lock().followed.keys().cloned().collect();
+            self.check_the_kept_reports(phone);
             let pages = phone.pages.borrow();
             let shown: Vec<RoomId> = pages.keys().cloned().collect();
             assert_eq!(shown, followed, "the communities that {} shows", phone.id);
@@ -771,9 +861,69 @@ impl Run {
         }
     }
 
-    /// How many requests each engine has made so far.
-    fn requests(&self) -> Vec<u64> {
-        self.phones.iter().map(|phone| phone.link.requests()).collect()
+    /// The archive has the reports as the engine does.
+    fn check_the_kept_reports(&self, phone: &Phone) {
+        let kept = Reports::read(&*phone.archive).now_or_never();
+        let kept = kept.expect("the disk answers at once").unwrap();
+        let inner = phone.engine.lock();
+        for f in inner.followed.values() {
+            let [there, here] =
+                [&kept, &inner.reports].map(|all| (all.sent_in(f, &phone.id), all.received_in(f, &phone.id)));
+            assert_eq!(there, here, "the reports in the archive of {}", phone.id);
+        }
+    }
+
+    /// What the owner and the admins get is what somebody has reported. Who
+    /// is reported gets nothing.
+    fn check_what_came_in(&self) {
+        let mut sent = self.reports.borrow_mut();
+        let spaces = || {
+            self.phones
+                .iter()
+                .flat_map(|phone| self.spaces.iter().map(move |space| (phone, space)))
+        };
+        for (phone, space) in spaces() {
+            for report in phone.engine.sent_reports(space) {
+                let report = report.report;
+                sent.insert(report.report_id.clone(), (phone.id.clone(), report));
+            }
+        }
+        for (phone, space) in spaces() {
+            for got in phone.engine.received_reports(space) {
+                assert_eq!(
+                    sent.get(&got.report.report_id),
+                    Some(&(got.reporter.clone(), got.report.clone()))
+                );
+                assert_eq!(
+                    (&got.reported, got.unconfirmed),
+                    (&got.report.user_id, false),
+                    "{got:?}"
+                );
+                let concerned = [Some(&got.reporter), got.reported.as_ref()];
+                assert!(!concerned.contains(&Some(&phone.id)), "{} has {got:?}", phone.id);
+            }
+        }
+    }
+
+    /// Whether a report by the user of `phone` gets to somebody, as things
+    /// stand.
+    fn can_arrive(&self, phone: &Phone, which: Which, report: &Report) -> bool {
+        let (space, view) = (&self.spaces[which], phone.engine.view(&self.spaces[which]));
+        if view.is_none_or(|view| view.state != CommunityState::Member) {
+            // Their phone does not hear any more who runs the community.
+            return false;
+        }
+        let who_runs_it = self
+            .world
+            .communities
+            .with(space, |community| match community.is_over() {
+                true => BTreeSet::new(),
+                false => community.who_runs_it(),
+            });
+        let gets_it = |user: &UserId| *user != phone.id && Some(user) != report.user_id.as_ref();
+        who_runs_it
+            .iter()
+            .any(|user| gets_it(user) && self.can_report(user, which))
     }
 
     /// Everything works again, and whatever was left is done.
@@ -782,21 +932,68 @@ impl Run {
             phone.link.repair();
         }
         let clock = self.world.clock.clone();
+        let everything_works = clock.now();
         run(&clock, async {
-            self.settle().await;
-            for days in [1, 1, 5, 30] {
-                let before = self.requests();
+            let wait = async |days: u64| {
                 let until = clock.now().saturating_add(Duration::from_secs(days * 24 * 60 * 60));
                 self.wait(until).await;
                 self.settle().await;
                 // A device that has just synced compares its rooms with the
                 // server's list with the next one.
                 self.settle().await;
-                if days > 1 {
-                    assert_eq!(self.requests(), before, "the engines come to no rest");
-                }
+            };
+            self.settle().await;
+            wait(1).await;
+            self.check_the_reports(everything_works);
+            wait(1).await;
+            for days in [5, 30] {
+                // For a week a phone tries to get a report to somebody.
+                let may_try = |phone: &Phone| {
+                    let tries = |which| {
+                        let sent = phone.engine.sent_reports(&self.spaces[which]);
+                        let mut waiting = sent.iter().filter(|sent| sent.state == SentReportState::Pending);
+                        waiting.any(|sent| !self.can_arrive(phone, which, &sent.report))
+                    };
+                    days == 5 && [OPEN_ONE, CLOSED_ONE].into_iter().any(tries)
+                };
+                let resting: Vec<&Phone> = self.phones.iter().filter(|phone| !may_try(phone)).collect();
+                let requests = || -> Vec<u64> { resting.iter().map(|phone| phone.link.requests()).collect() };
+                let before = requests();
+                wait(days).await;
+                assert_eq!(requests(), before, "the engines come to no rest");
             }
         });
+    }
+
+    /// The reports of a week have arrived. Everything has worked `since`
+    /// then, for a day.
+    fn check_the_reports(&self, since: Timestamp) {
+        let day = Duration::from_secs(24 * 60 * 60);
+        let phone_of = |id: &UserId| self.phones.iter().find(|phone| phone.id == *id).unwrap();
+        let both = |phone| [(phone, OPEN_ONE), (phone, CLOSED_ONE)];
+        for (phone, which) in self.phones.iter().flat_map(both) {
+            let space = &self.spaces[which];
+            for sent in phone.engine.sent_reports(space) {
+                let report = &sent.report;
+                let is_over = report.sent.saturating_add(REPORT_SEEN_TO_FOR) < since.saturating_add(day);
+                if is_over || !self.can_arrive(phone, which, report) {
+                    continue;
+                }
+                assert_eq!(sent.state, SentReportState::Arrived, "{} sent {sent:?}", phone.id);
+                for (user, delivery) in &sent.recipients {
+                    let runs = |community: &Reconciler| community.has_run_it_since(user, report.sent);
+                    let has_run_it = self.can_report(user, which) && self.world.communities.with(space, runs);
+                    let theirs = phone_of(user);
+                    if !has_run_it || theirs.is_new || phone.is_new {
+                        continue;
+                    }
+                    assert_eq!(*delivery, ReportDelivery::Arrived, "{user} of {sent:?}");
+                    let got = theirs.engine.received_reports(space);
+                    let has_it = got.iter().any(|got| got.report == *report);
+                    assert!(has_it, "{user} has not got {report:?}");
+                }
+            }
+        }
     }
 
     /// Every phone shows what is so.
@@ -815,6 +1012,51 @@ impl Run {
         }
         run(&clock, self.settle());
         self.compare_with_the_server();
+        run(&clock, self.check_the_pictures());
+    }
+
+    /// The server has the pictures that show in the communities, and none
+    /// that shows no more.
+    async fn check_the_pictures(&self) {
+        for (which, space) in self.spaces.iter().enumerate() {
+            if self.world.communities.with(space, Reconciler::is_over) {
+                // Their server deletes them all.
+                continue;
+            }
+            let (owners, state) = self
+                .world
+                .communities
+                .with(space, |community| (community.owners(), community.state(space)));
+            let phone_of = |id: &UserId| self.phones.iter().find(|phone| phone.id == *id).unwrap();
+            let owner = phone_of(owners.last().unwrap());
+            let files = owner.kept_pictures(&self.community(OWNER, which)).await;
+            let shown = state.values().filter_map(|event| {
+                let (used_for, field) = match event.event_type.as_str() {
+                    "m.room.avatar" => (InCommunity::Picture, "url"),
+                    "m.room.member" => (InCommunity::MemberPicture, "avatar_url"),
+                    _ => return None,
+                };
+                Some((event.content[field].as_str()?, used_for))
+            });
+            let mut shown: BTreeMap<&str, InCommunity> = shown.collect();
+            let mut kept: BTreeMap<&str, InCommunity> = BTreeMap::new();
+            for file in files.iter().filter(|file| file.event_id.is_some()) {
+                let of = &state[&("m.room.member".to_owned(), file.user_id.to_string())];
+                let is_out = membership(&of.content) != Some(Membership::Join);
+                if is_out && phone_of(&file.user_id).has_had(space, &file.claim_id).await {
+                    // It is there when they come back.
+                    continue;
+                }
+                kept.insert(file.uri.as_str(), file.used_for.clone());
+            }
+            if owners.iter().any(|owner| phone_of(owner).is_new) {
+                // Nobody but the phone before it knew of the picture of the
+                // community that it was about to see to.
+                shown.retain(|_, used_for| *used_for != InCommunity::Picture);
+                kept.retain(|_, used_for| *used_for != InCommunity::Picture);
+            }
+            assert_eq!(kept, shown, "the pictures of {space}");
+        }
     }
 
     /// Compares what every phone shows with what is so on the server, and
@@ -878,7 +1120,7 @@ impl Run {
         }
         let state: Vec<RoomEvent> = community.state(space).into_values().collect();
         let read = read_space(space, &state);
-        let nickname = own.name();
+        let (nickname, own_avatar) = (own.name(), own.picture());
         let shown = phone.engine.view(space).expect("a member's phone shows the community");
         let shown_as = |room: &RoomId| {
             let mut channels = shown.channels.iter();
@@ -890,6 +1132,7 @@ impl Run {
             let there = reconciler::people(&community.timeline(room)).remove(me)?;
             if there.membership == Membership::Join {
                 assert_eq!(there.name(), nickname, "how {me} goes by in {room}");
+                assert_eq!(there.picture(), own_avatar, "how {me} looks in {room}");
             }
             if !is_in(Some(there.membership)) {
                 let left_since = there.event.sender == *me && there.event.origin_server_ts >= own.entered;
@@ -939,11 +1182,17 @@ impl Run {
         let server = &shown.community.server_name;
         let view = view::compute(&shown.community, &read, me, &channels.collect(), &context);
         let page = Page {
-            view: CommunityView { nickname, ..view },
+            view: CommunityView {
+                nickname,
+                own_avatar,
+                ..view
+            },
             members: view::members(&read, me, server, now, |_| String::new()),
             applications: view::applications(&read, me),
             waiting: view::waiting(&read, me, |_| None),
             banned,
+            sent: Vec::new(),
+            received: Vec::new(),
         };
         Truth::Member(Box::new(plain(page)))
     }
@@ -1029,6 +1278,10 @@ fn ways_of(own: &There, me: &UserId) -> Vec<Way> {
                 };
                 let mut ways = ways_of(out, me);
                 ways.push((CommunityState::Left, None));
+                if ban.takes_back_an_approval() {
+                    // Their phone need not have heard of that before the ban.
+                    ways.push((CommunityState::Rejected, reason_of(&ban.event)));
+                }
                 ways
             }
             (Some(Membership::Knock), _) => vec![(CommunityState::Rejected, reason)],
@@ -1062,6 +1315,9 @@ fn of_the_archive(mut view: CommunityView) -> CommunityView {
 /// `page` without what differs from phone to phone, and from one start of
 /// the app to the next.
 fn plain(mut page: Page) -> Page {
+    // What becomes of these is a matter between the phones.
+    page.sent.clear();
+    page.received.clear();
     if page.view.state != CommunityState::Member {
         // The archive has only some of those who were members with them.
         page.members.clear();

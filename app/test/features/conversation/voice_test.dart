@@ -145,6 +145,7 @@ void main() {
 
   pageGolden(
     'voice_messages',
+    core: appIn,
     size: const Size(360, 900),
     page: () => conversationPage(
       SendingConversation(
@@ -868,6 +869,28 @@ void main() {
       );
       await settle(tester);
       expect(systemOf(tester).player, isNull);
+    });
+
+    testWidgets('stops when another one takes its place', (tester) async {
+      final conversation = await _listen(tester, [
+        incoming(
+          'a',
+          '',
+          content: _voice(),
+          unproven: UnprovenReason.oldBackup,
+        ),
+      ]);
+      await tapOn(tester, _heard('a'));
+      expect(systemOf(tester).player, isNotNull);
+      // Nobody vouched for what the user hears.
+      conversation.changeMessage(
+        'a',
+        (_) => incoming('a', '', content: _voice()),
+      );
+      await settle(tester);
+      expect(systemOf(tester).player, isNull);
+      await tapOn(tester, _heard('a'));
+      expect(systemOf(tester).player, isNotNull);
     });
 
     testWidgets('goes on while the user reads somewhere else', (tester) async {

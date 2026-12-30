@@ -8,6 +8,7 @@ import '../../core_api/generated/api/community.dart';
 import '../../core_api/generated/api/conversation.dart';
 import '../../core_api/generated/api/error.dart';
 import '../../design/design.dart';
+import '../../shell/core_values.dart';
 import '../../shell/navigation.dart';
 import '../../shell/system_services.dart';
 import '../../shell/user_action.dart';
@@ -74,16 +75,19 @@ class GroupFilesView extends StatelessWidget {
   final Widget? none;
 
   @override
-  Widget build(BuildContext context) => OpenedCommunity(
-    communityId: community.communityId,
-    builder: (context, opened) => OpenedConversation(
-      open: (_) => opened.openChannel(key: channel.key),
-      describe: memberErrorText,
-      builder: (context, conversation) => _GroupFiles(
-        key: ObjectKey(conversation),
-        opened: opened,
-        conversation: conversation,
-        view: this,
+  Widget build(BuildContext context) => LoggedInValue(
+    builder: (context, loggedIn) => OpenedCommunity(
+      communityId: community.communityId,
+      builder: (context, opened) => OpenedConversation(
+        open: (_) => opened.openChannel(key: channel.key),
+        describe: memberErrorText,
+        builder: (context, conversation) => _GroupFiles(
+          key: ObjectKey(conversation),
+          opened: opened,
+          conversation: conversation,
+          loggedIn: loggedIn,
+          view: this,
+        ),
       ),
     ),
   );
@@ -94,11 +98,15 @@ class _GroupFiles extends StatefulWidget {
     super.key,
     required this.opened,
     required this.conversation,
+    required this.loggedIn,
     required this.view,
   });
 
   final Community opened;
   final Conversation conversation;
+
+  /// Whether this phone is logged in to the account.
+  final bool loggedIn;
   final GroupFilesView view;
 
   @override
@@ -140,7 +148,8 @@ class _GroupFilesState extends State<_GroupFiles>
   String get conversationId => widget.view.channel.roomId ?? '';
 
   @override
-  bool get inArchive => false;
+  ContentSource get source =>
+      widget.loggedIn ? ContentSource.outside : ContentSource.thisPhone;
 
   CommunityView get _community => widget.view.community;
 
@@ -327,6 +336,9 @@ class _GroupFilesState extends State<_GroupFiles>
       case FileCommand.stopUpload || FileCommand.forgetUpload:
         // Nobody has it yet: there is nothing to ask.
         _do(file, () => conversation.recall(messageId: id));
+      case FileCommand.deleteAgain:
+        // The user was sure before.
+        _do(file, () => conversation.recall(messageId: id));
       case FileCommand.why:
         openWhyDeleted(
           context,
@@ -412,7 +424,13 @@ class _GroupFilesState extends State<_GroupFiles>
           ),
       ],
     );
-    if (chosen != null && mounted) await _onCommand(file, chosen);
+    if (chosen == null || !mounted) return;
+    // As it is now: it may have gone while the menu was open.
+    if (_list.message(file.messageId) case final now?) {
+      await _onCommand(now, chosen);
+    } else {
+      toast(context, texts.communitiesFilesGoneMeanwhile);
+    }
   }
 
   // What it looks like.
@@ -482,7 +500,11 @@ class _GroupFilesState extends State<_GroupFiles>
     final file = files[index];
     bool handedOver(MessageView file) =>
         file.unproven == UnprovenReason.handedOver;
-    final commands = fileCommands(file, people: _member && _whole);
+    final commands = fileCommands(
+      file,
+      source: source,
+      people: _member && _whole,
+    );
     final row = FileRow(
       key: ValueKey(file.messageId),
       file: file,
@@ -516,6 +538,11 @@ class _GroupFilesState extends State<_GroupFiles>
     }
     return switch (_list.older) {
       OlderFiles_Loading() => const PageLoading(),
+      OlderFiles_Failed(:final error) when source.explains(error) =>
+        PagePlaceholder(
+          icon: Icons.folder_open_outlined,
+          title: texts.communitiesPhoneNoFiles,
+        ),
       OlderFiles_Failed(:final error) => PageError(
         error: error,
         text: describe(context, error),
@@ -539,6 +566,8 @@ class _GroupFilesState extends State<_GroupFiles>
         text: texts.communitiesFilesOlder,
         busy: true,
       ),
+      OlderFiles_Failed(:final error) when source.explains(error) =>
+        TimelineLine(text: texts.communitiesPhoneOlderFiles),
       OlderFiles_Failed() => TimelineLine(
         key: const Key('files.older'),
         text: texts.communitiesFilesOlderFailed,

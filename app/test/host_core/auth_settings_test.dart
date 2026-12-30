@@ -5,8 +5,7 @@
 // without a server: logging in to one has its tests in core/usir-ffi/ and
 // core/usir-core/. A function with a stream never fails: an error it
 // returned would reach no listener and surface as an error nobody can catch.
-// The functions that are not implemented yet say so. Key identities are in
-// security_test.dart.
+// Key identities are in security_test.dart.
 @Tags(['host-core'])
 library;
 

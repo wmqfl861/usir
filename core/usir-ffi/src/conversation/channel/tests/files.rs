@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use tempfile::TempDir;
 use usir_core::backup_files::BackupFile;
 use usir_media::codes::NOT_AS_SENT;
+use usir_media::picture::Picture;
 use usir_testkit::matrix::FakeMatrix;
 use usir_types::archive::Marks;
 use usir_types::error::codes::CLOSED;
@@ -18,9 +19,11 @@ use super::*;
 use crate::api::conversation::{AttachmentState, Conversation, ForwardTarget};
 use crate::api::task::TaskProgress;
 use crate::backup::tests::PASSWORD;
-use crate::conversation::files::Files;
+use crate::conversation::files::{Files, Origin};
 use crate::conversation::forward;
 use crate::conversation::tests::png;
+
+const MOVING: &[u8] = include_bytes!("../../../../../usir-media/tests/files/pictures/camera-moves.gif");
 
 /// Somebody with a channel open, and somewhere for the files that they save.
 struct Reader {
@@ -51,7 +54,7 @@ impl Reader {
         Files {
             core: &self.alice.phone.core,
             conversation: self.channel.conversation(),
-            backup: None,
+            origin: Origin::Server,
         }
     }
 
@@ -151,7 +154,7 @@ async fn a_file_comes_before_it_goes_on() {
         let cancel = Files {
             core: &core,
             conversation: reader.channel.conversation(),
-            backup: None,
+            origin: Origin::Server,
         };
         cancel.cancel(id(1)).await.unwrap();
     };
@@ -192,6 +195,25 @@ async fn the_file_of_what_the_operator_deleted_is_gone() {
     reader.alice.has(&reader.channel, deleted, 0).await;
     reader.finds(1, AttachmentState::Gone).await;
     reader.finds(2, AttachmentState::Local).await;
+}
+
+/// The server has not kept a file, and then the same message comes again with
+/// one that it has.
+#[tokio::test]
+async fn a_file_that_was_gone_can_be_elsewhere() {
+    let mut reader = Reader::new().await;
+    reader.hears(1, "m.file", "mxc://other.test/first", json!({})).await;
+    reader.files().download(id(1)).await.unwrap();
+    reader.finds(1, AttachmentState::Gone).await;
+    let files = reader.files();
+    let comes = reader.world.meanwhile(Duration::from_millis(50), files.here(id(1)));
+    assert_eq!(code(comes.await), NOT_FOUND);
+
+    let mut message = reader.channel.message(&id(1)).await.unwrap();
+    message.content["url"] = json!(reader.upload("second", b"what is in it"));
+    reader.alice.has(&reader.channel, vec![message], 0).await;
+    reader.finds(1, AttachmentState::Remote).await;
+    reader.gets(1).await;
 }
 
 #[tokio::test]
@@ -256,6 +278,26 @@ async fn an_image_comes_when_the_user_opens_it() {
     ] {
         assert_eq!(gone, NOT_FOUND);
     }
+}
+
+/// Whoever sent it did not make it smaller for the list.
+#[tokio::test]
+async fn an_image_without_a_small_version_gets_one() {
+    let mut reader = Reader::new().await;
+    let uri = reader.upload("moving", MOVING);
+    // It does not say how large it is.
+    reader.hears(1, "m.image", &uri, json!({})).await;
+    assert_eq!(code(reader.files().thumbnail(id(1)).await), UNSUPPORTED);
+    reader.finds(1, AttachmentState::Remote).await;
+    reader.gets(1).await;
+    let small = reader.files().thumbnail(id(1)).await.unwrap();
+    assert!(Picture::of(&small).unwrap().is_small());
+    assert!(reader.files().media(id(1)).await.unwrap() == MOVING);
+
+    // Another one that is not large comes by itself.
+    reader.hears(2, "m.image", &uri, json!({ "size": MOVING.len() })).await;
+    assert_eq!(reader.files().thumbnail(id(2)).await.unwrap(), small);
+    reader.finds(2, AttachmentState::Local).await;
 }
 
 /// Nobody can do anything about an image that needs a network: it comes by

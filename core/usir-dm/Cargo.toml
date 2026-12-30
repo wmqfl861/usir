@@ -16,6 +16,7 @@ prost.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
+tokio = { workspace = true, features = ["sync"] }
 
 [dev-dependencies]
 base64.workspace = true
@@ -24,13 +25,15 @@ usir-testkit = { workspace = true, features = ["devlogin"] }
 # the server for its relay through usir-core.
 usir-core.workspace = true
 usir-p2p.workspace = true
+# What takes the files of messages to the server.
+usir-media.workspace = true
 proptest.workspace = true
 # tests/devserver: the first adversarial test on the real client, and the
 # engine on it with WP4's provider, against the development environment.
 usir-matrix.workspace = true
 usir-security.workspace = true
 tempfile.workspace = true
-tokio = { workspace = true, features = ["rt", "sync"] }
+tokio = { workspace = true, features = ["rt"] }
 
 # Needs the development environment, like usir-matrix's own: run with
 # `--features usir-matrix/devserver --test devserver`.

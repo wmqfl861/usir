@@ -81,6 +81,17 @@ impl Two {
         let new = request(by_id(self.alice.user.as_str()), "Hello");
         self.bob.phone.chats().start_chat(new).await.unwrap()
     }
+
+    /// The two have a private chat, whose ID this gives.
+    async fn talk_in_private(&self) -> String {
+        let id = self.bob_asks_for_a_chat().await;
+        self.alice.phone.list().shows(|list| !list.is_empty()).await;
+        let accepted = self.alice.phone.chats().accept_request(id.clone(), false).await;
+        accepted.unwrap();
+        let mut list = self.bob.phone.list();
+        list.shows(|list| list[0].state == ChatState::Active).await;
+        id
+    }
 }
 
 impl App {
@@ -320,6 +331,50 @@ async fn a_message_waits_for_the_end_of_a_suspension() {
         .await;
 }
 
+/// Alice takes back what she has written, and as the owner deletes what Bob
+/// has.
+#[tokio::test]
+async fn what_is_taken_back_is_gone_on_both_phones() {
+    use crate::api::conversation::RecalledBy;
+    use MessageAction::{Forward, Quote, Recall};
+    let two = Two::meet().await;
+    let mut to_her = Pane::of(&two.hers, WindowStart::Latest).await;
+    let mut to_him = Pane::of(&two.his, WindowStart::Latest).await;
+    let one = two.hers.send(write("one")).await.unwrap();
+    // The phone knows what the others call it.
+    let has_a_name = |view: &MessageView| view.actions.contains(&Quote);
+    to_her.shows(&one, has_a_name).await;
+    to_him.items.shows(|items| in_words(items) == ["one"]).await;
+
+    // The server does not do it, so it stands again.
+    let error = UsirError::new(ErrorKind::Forbidden, codes::M_FORBIDDEN, "not now");
+    two.world.matrix.refuse_messages(Some(error.clone()));
+    two.hers.recall(one.clone()).await.unwrap();
+    let refused = is(SendState::NotRecalled { error });
+    let shown = two.meanwhile(to_her.shows(&one, refused)).await;
+    assert_eq!(
+        (shown.content, shown.actions),
+        (says("one"), vec![Quote, Forward, Recall])
+    );
+    two.world.matrix.refuse_messages(None);
+
+    let gone = |by| move |view: &MessageView| view.content == MessageContent::Recalled { by };
+    two.hers.recall(one.clone()).await.unwrap();
+    let shown = to_her.shows(&one, gone(RecalledBy::Sender)).await;
+    assert_eq!((shown.sending, shown.actions), (Some(SendState::Sent), vec![]));
+    let event = two.hers.message(&one).await.unwrap().event_id.unwrap().to_string();
+    two.meanwhile(to_him.shows(&event, gone(RecalledBy::Sender))).await;
+
+    let his = two.his.send(write("two")).await.unwrap();
+    to_him.shows(&his, has_a_name).await;
+    let event = two.his.message(&his).await.unwrap().event_id.unwrap().to_string();
+    let shown = to_her.shows(&event, |_| true).await;
+    assert_eq!(shown.content, says("two"));
+    two.hers.delete(event.clone()).await.unwrap();
+    to_her.shows(&event, gone(RecalledBy::Admin)).await;
+    two.meanwhile(to_him.shows(&his, gone(RecalledBy::Admin))).await;
+}
+
 /// The operator of the server deletes a message that somebody reported. The
 /// phones that have it keep it when it is encrypted, and say so. Whoever wrote
 /// it can ask why.
@@ -552,13 +607,7 @@ async fn a_message_opens_once_its_key_is_there() {
 #[tokio::test]
 async fn a_message_goes_on_to_other_conversations() {
     let two = Two::meet().await;
-    let id = two.bob_asks_for_a_chat().await;
-    two.alice.phone.list().shows(|list| !list.is_empty()).await;
-    let accepted = two.alice.phone.chats().accept_request(id.clone(), false).await;
-    accepted.unwrap();
-    let mut list = two.bob.phone.list();
-    list.shows(|list| list[0].state == ChatState::Active).await;
-
+    let id = two.talk_in_private().await;
     let mut to_him = Pane::of(&two.his, WindowStart::Latest).await;
     let event = two.alice_sends(text("Hi")).await;
     to_him.shows(event.as_str(), |_| true).await;

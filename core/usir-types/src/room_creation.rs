@@ -31,7 +31,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::canonical_json;
-use crate::{RoomId, Timestamp, UserId};
+use crate::{EventId, RoomId, Timestamp, UserId};
 
 /// The room version whose IDs [`RoomCreation`] knows how to compute, as
 /// `room_version` names it in the content of the creation event. An earlier
@@ -110,6 +110,13 @@ pub fn is_hash(room: &RoomId) -> bool {
     !room.as_str().contains(':')
 }
 
+/// The ID of the event that created `room`, which is the same hash; `None`
+/// when the ID of the room is none ([`is_hash`]).
+pub fn creation_event(room: &RoomId) -> Option<EventId> {
+    let hash = room.as_str().strip_prefix('!').filter(|_| is_hash(room))?;
+    Some(EventId::new(format!("${hash}")))
+}
+
 fn hash(event: &Value) -> Option<[u8; 32]> {
     let canonical = canonical_json::Value::from_json(event)?.to_canonical().ok()?;
     Some(Sha256::digest(canonical).into())
@@ -179,6 +186,8 @@ mod tests {
             assert_eq!(creation.creator.as_str(), event["sender"]);
             assert_eq!(creation.content, event["content"]);
             assert!(is_hash(&room));
+            let event_id = creation_event(&room).unwrap();
+            assert_eq!(event_id.as_str().strip_prefix('$'), id.strip_prefix('!'));
 
             // What else a server shows with the event does not matter.
             let mut shown = event.clone();
@@ -227,7 +236,9 @@ mod tests {
         ] {
             assert_eq!(id(content.clone()), None, "{content}");
         }
-        assert!(!is_hash(&RoomId::new("!room:hs1.usir.test")));
+        let earlier = RoomId::new("!room:hs1.usir.test");
+        assert!(!is_hash(&earlier));
+        assert_eq!(creation_event(&earlier), None);
     }
 
     #[test]

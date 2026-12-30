@@ -29,8 +29,8 @@ use futures::stream::BoxStream;
 use futures::{FutureExt, StreamExt};
 use serde_json::{Value, json};
 use usir_types::crypto::{
-    CrossSigningReset, KeyRotationPrepared, OwnCrossSigning, PeerCrossSigning, RecoveryKey, RecoveryPassphrase,
-    RecoverySecret, RecoveryState,
+    CrossSigningReset, KeyRotationPrepared, OwnCrossSigning, PeerCrossSigning, RecoveryKey, RecoveryKeyCheck,
+    RecoveryPassphrase, RecoverySecret, RecoveryState,
 };
 use usir_types::error::codes as client_codes;
 use usir_types::identity::{
@@ -210,6 +210,11 @@ macro_rules! identity_conformance_tests {
             another_master_key_than_the_accepted_one_asks,
             a_master_key_used_again_is_not_verified_in_person,
             what_was_verified_in_person_is_said_after_it_changed,
+            a_scan_that_does_not_fit_asks_until_the_user_decides,
+            what_was_scanned_is_accepted_once_the_account_shows_it,
+            a_scan_that_did_not_fit_makes_up_for_nothing_else,
+            a_scan_ends_a_replacement_that_was_only_seen,
+            an_unbound_key_identity_is_not_verified_when_a_later_scan_does_not_fit,
             peer_records_are_compared_in_full,
             a_restored_phone_recognises_an_old_declaration_from_the_record,
             the_root_id_on_another_account_is_only_recognised,
@@ -611,12 +616,20 @@ impl CryptoGateway for Seen {
         self.home.recovery_state().await
     }
 
-    async fn recovery_takes_passphrase(&self) -> Result<bool> {
-        self.home.recovery_takes_passphrase().await
+    async fn default_recovery_key(&self) -> Result<Option<RecoveryKeyCheck>> {
+        self.home.default_recovery_key().await
     }
 
     async fn default_recovery_key_id(&self) -> Result<Option<String>> {
         self.home.default_recovery_key_id().await
+    }
+
+    async fn opens(&self, secret: &RecoverySecret, check: &RecoveryKeyCheck) -> Result<bool> {
+        self.home.opens(secret, check).await
+    }
+
+    async fn recovery_key_check(&self, secret: &RecoverySecret) -> Result<RecoveryKeyCheck> {
+        self.home.recovery_key_check(secret).await
     }
 
     async fn enable_recovery(&self, secret: &RecoverySecret) -> Result<RecoveryKey> {
@@ -2524,6 +2537,287 @@ pub async fn what_was_verified_in_person_is_said_after_it_changed<H: IdentityHar
     }
 }
 
+/// The master key called `name`, in the code of an account that is no key
+/// identity.
+fn code_with<H: IdentityHarness>(setup: &Setup<'_, H>, name: &str) -> ScannedIdentity {
+    ScannedIdentity {
+        master_key: setup.master_key(name),
+        current_key: None,
+    }
+}
+
+/// Scans a code of `user` in person that is not what the account shows. The
+/// last check as it reads now.
+pub async fn does_not_fit<H: IdentityHarness>(
+    phone: &Phone<'_, H>,
+    user: &UserId,
+    scanned: &ScannedIdentity,
+) -> IdentityCheck {
+    let mismatch = phone.identity.verify_in_person(user, scanned).await.unwrap_err();
+    assert_eq!(code(mismatch), (ErrorKind::Conflict, codes::IN_PERSON_MISMATCH.into()));
+    phone.identity.last_check(user).await.unwrap().unwrap()
+}
+
+/// When a code scanned in person does not fit, some server shows an identity
+/// that is not the contact's, or the code was an old one. Whoever the account
+/// was to the user before, everything asks from then on, and says so once,
+/// until the user goes on with what the account shows or a scan fits.
+pub async fn a_scan_that_does_not_fit_asks_until_the_user_decides<H: IdentityHarness>(harness: &H) {
+    let setup = Setup::new(harness);
+    let (bob, server) = setup.misled_account("bob", 330).await;
+    let [shown, scanned] = ["shown", "scanned"].map(|name| code_with(&setup, name));
+    // Only seen, confirmed, and verified in person.
+    for (localpart, accepted) in [
+        (regular("carol"), None),
+        ("carol".to_owned(), Some(false)),
+        (regular("dave"), Some(true)),
+    ] {
+        let user = UserId::new(format!("@{localpart}:{SERVER}"));
+        server.show(&user, Some("shown"));
+        let seen = bob.check(&user).await;
+        match accepted {
+            None => assert_eq!(seen.accepted, None),
+            Some(false) => drop(bob.confirm(&seen).await),
+            Some(true) => drop(bob.identity.verify_in_person(&user, &shown).await.unwrap()),
+        }
+        let mut events = bob.identity.subscribe();
+
+        let asks = does_not_fit(&bob, &user, &scanned).await;
+        assert!(asks.not_as_scanned);
+        assert_eq!(asks.master_key.as_ref(), Some(&shown.master_key));
+        assert_eq!(asks.accepted, accepted.map(|_| shown.master_key.clone()));
+        assert_eq!(asks.accepted_in_person, accepted == Some(true));
+        assert!(!asks.verified && !asks.verified_in_person);
+        assert_eq!(asks.verdict(), IdentityVerdict::Changed);
+        for registered in [
+            Registration::None,
+            Registration::Key(&shown.master_key),
+            Registration::Key(&scanned.master_key),
+            Registration::Lost,
+        ] {
+            assert_eq!(asks.action(registered), ContactAction::Ask, "{registered:?}");
+        }
+        assert_eq!(drain(&mut events), [IdentityEvent::ContactChanged(asks.clone())]);
+
+        // However often anybody looks, and scans once more.
+        assert_eq!(bob.check(&user).await, asks);
+        assert_eq!(does_not_fit(&bob, &user, &scanned).await, asks);
+        assert_eq!(drain(&mut events), []);
+        // Whatever else the servers show.
+        server.show(&user, Some("another"));
+        let another = bob.check(&user).await;
+        assert!(another.not_as_scanned);
+        assert_eq!(another.action(Registration::None), ContactAction::Ask);
+        server.show(&user, None);
+        let without = bob.check(&user).await;
+        assert!(without.not_as_scanned);
+        assert_eq!(without.action(Registration::None), ContactAction::Refuse);
+        server.show(&user, Some("shown"));
+        let again = bob.check(&user).await;
+        assert!(again.not_as_scanned);
+        assert_eq!(again.verdict(), IdentityVerdict::Changed);
+        drain(&mut events);
+
+        // The user goes on with that. It is not verified in person any more,
+        // also when it was before.
+        let confirmed = bob.confirm(&again).await;
+        assert!(!confirmed.not_as_scanned && !confirmed.verified && !confirmed.verified_in_person);
+        assert_eq!(confirmed.verdict(), IdentityVerdict::NoObjection);
+        assert_eq!(bob.check(&user).await, confirmed);
+        let said = confirmation(&user, &shown.master_key, None, None, false);
+        assert_eq!(drain(&mut events), [said]);
+
+        // Or a scan fits.
+        assert!(does_not_fit(&bob, &user, &scanned).await.not_as_scanned);
+        let verified = bob.identity.verify_in_person(&user, &shown).await.unwrap();
+        assert!(!verified.not_as_scanned && verified.verified_in_person);
+        assert_eq!(verified.action(Registration::None), ContactAction::Proceed);
+        assert_eq!(bob.check(&user).await, verified);
+
+        // Not the next one, with nothing else in between. To go on in spite
+        // of it is not to have verified the contact, also when it was before.
+        let asks = does_not_fit(&bob, &user, &scanned).await;
+        assert!(!bob.confirm(&asks).await.verified_in_person);
+        assert!(!bob.check(&user).await.verified_in_person);
+    }
+}
+
+/// The servers come to show what the user scanned: they were late, or have
+/// given up. That is what the user accepted then, and another one asks again,
+/// so nobody makes the user forget the scan by showing it once. But the user
+/// was told that it did not fit, so nobody calls it verified in person.
+pub async fn what_was_scanned_is_accepted_once_the_account_shows_it<H: IdentityHarness>(harness: &H) {
+    let setup = Setup::new(harness);
+    let (bob, server) = setup.misled_account("bob", 331).await;
+    let carol = UserId::new(format!("@{}:{SERVER}", regular("carol")));
+    let scanned = code_with(&setup, "scanned");
+    server.show(&carol, Some("shown"));
+    let mut events = bob.identity.subscribe();
+    let asks = does_not_fit(&bob, &carol, &scanned).await;
+
+    server.show(&carol, Some("scanned"));
+    let fits = bob.check(&carol).await;
+    assert!(!fits.not_as_scanned && !fits.verified && !fits.verified_in_person);
+    assert_eq!(fits.accepted.as_ref(), Some(&scanned.master_key));
+    assert!(fits.accepted_in_person);
+    assert_eq!(fits.verdict(), IdentityVerdict::NoObjection);
+    assert_eq!(fits.action(Registration::None), ContactAction::Proceed);
+    assert_eq!(bob.check(&carol).await, fits);
+
+    server.show(&carol, Some("shown"));
+    let back = bob.check(&carol).await;
+    assert!(!back.not_as_scanned && back.accepted_in_person);
+    assert_eq!(back.accepted.as_ref(), Some(&scanned.master_key));
+    assert_eq!(back.verdict(), IdentityVerdict::Changed);
+    assert_eq!(
+        drain(&mut events),
+        [asks, fits, back].map(IdentityEvent::ContactChanged)
+    );
+
+    // A key identity that the user never saw, and one that they confirmed:
+    // the servers put in another master key.
+    for (seed, confirmed) in [(332, false), (333, true)] {
+        let alice = setup.key_account(seed).await;
+        let alice_id = alice.user_id();
+        let scanned = alice.scan().await;
+        let genuine = setup.harness.declaration(&alice_id);
+        if confirmed {
+            bob.confirm(&bob.check(&alice_id).await).await;
+        } else {
+            setup.harness.set_declaration(&alice_id, None);
+        }
+        server.show(&alice_id, Some("shown"));
+        let asks = does_not_fit(&bob, &alice_id, &scanned).await;
+        assert!(asks.not_as_scanned);
+        assert_eq!(asks.action(Registration::None), ContactAction::Refuse);
+
+        server.show_the_real_one(&alice_id);
+        setup.harness.set_declaration(&alice_id, genuine);
+        let fits = bob.check(&alice_id).await;
+        assert!(!fits.not_as_scanned && !fits.verified_in_person && fits.accepted_in_person);
+        assert_eq!(fits.verdict(), IdentityVerdict::NoObjection);
+        assert_eq!(remembered(&fits), Some(end(0, &alice.chain().await[0])));
+        // That is not how it was remembered: what comes later asks.
+        setup.harness.clock().advance(MINUTE);
+        let alice = setup.reset_on_new_device(&alice, seed + 10).await;
+        let reset = bob.check(&alice_id).await;
+        assert_eq!(valid(&reset), (ChainComparison::Same, MasterKeyBinding::Changed));
+        assert!(!reset.not_as_scanned && reset.accepted_in_person);
+        let verified = bob.identity.verify_in_person(&alice_id, &alice.scan().await).await;
+        assert!(verified.unwrap().verified_in_person);
+    }
+}
+
+/// The code can be from a phone that the contact does not use any more, and
+/// whoever has that phone can bring its identity back with the server. So
+/// what was accepted is not given up for a scan that did not fit, and the
+/// scan is not forgotten either.
+pub async fn a_scan_that_did_not_fit_makes_up_for_nothing_else<H: IdentityHarness>(harness: &H) {
+    let setup = Setup::new(harness);
+    let (bob, server) = setup.misled_account("bob", 336).await;
+    let carol = UserId::new(format!("@{}:{SERVER}", regular("carol")));
+    server.show(&carol, Some("present"));
+    bob.confirm(&bob.check(&carol).await).await;
+    does_not_fit(&bob, &carol, &code_with(&setup, "former")).await;
+    for _ in 0..2 {
+        server.show(&carol, Some("former"));
+        let former = bob.check(&carol).await;
+        assert!(!former.not_as_scanned);
+        assert_eq!(former.accepted, Some(setup.master_key("present")));
+        assert_eq!(former.verdict(), IdentityVerdict::Changed);
+        server.show(&carol, Some("present"));
+        let present = bob.check(&carol).await;
+        assert!(present.not_as_scanned);
+        assert_eq!(present.verdict(), IdentityVerdict::Changed);
+    }
+
+    // A key identity that has replaced its key.
+    let alice = setup.key_account(337).await;
+    let alice_id = alice.user_id();
+    let chain = alice.chain().await;
+    let former = declared(&alice_id, &chain, &setup.master_key("former"), START);
+    let from_the_old_phone = ScannedIdentity {
+        master_key: setup.master_key("former"),
+        current_key: Some(chain[0].clone()),
+    };
+    setup.harness.clock().advance(MINUTE);
+    setup.rotate(&alice).await;
+    let genuine = setup.harness.declaration(&alice_id);
+    bob.confirm(&bob.check(&alice_id).await).await;
+    let asks = does_not_fit(&bob, &alice_id, &from_the_old_phone).await;
+    assert!(asks.not_as_scanned);
+    assert_eq!(valid(&asks), (ChainComparison::Same, MasterKeyBinding::Accepted));
+    assert_eq!(asks.verdict(), IdentityVerdict::Changed);
+    for _ in 0..2 {
+        server.show(&alice_id, Some("former"));
+        setup.harness.set_declaration(&alice_id, former.clone());
+        let former = bob.check(&alice_id).await;
+        assert!(!former.not_as_scanned);
+        assert_eq!(valid(&former).0, ChainComparison::Shorter);
+        assert_eq!(former.verdict(), IdentityVerdict::Warning);
+        server.show_the_real_one(&alice_id);
+        setup.harness.set_declaration(&alice_id, genuine.clone());
+        assert_eq!(bob.check(&alice_id).await, asks);
+    }
+    assert_eq!(bob.confirm(&asks).await.verdict(), IdentityVerdict::NoObjection);
+
+    // The master key alone does not make it fit: another key is the current
+    // one on the phone.
+    let real = alice.scan().await;
+    let other_key = ScannedIdentity {
+        current_key: Some(chain[0].clone()),
+        ..real.clone()
+    };
+    assert!(does_not_fit(&bob, &alice_id, &other_key).await.not_as_scanned);
+    // Without a declaration there is nothing to say about that, and the
+    // warning is about the declaration.
+    setup.harness.set_declaration(&alice_id, None);
+    for scanned in [&other_key, &real] {
+        let withheld = does_not_fit(&bob, &alice_id, scanned).await;
+        assert!(!withheld.not_as_scanned);
+        assert_eq!(withheld.verdict(), IdentityVerdict::Warning);
+    }
+    // With it there is.
+    setup.harness.set_declaration(&alice_id, genuine);
+    let declared = bob.check(&alice_id).await;
+    assert!(!declared.not_as_scanned && declared.accepted_in_person);
+    assert_eq!(declared.verdict(), IdentityVerdict::NoObjection);
+}
+
+/// Only a verification in person lets the user go on with an unbound key
+/// identity, and of two the later one counts.
+pub async fn an_unbound_key_identity_is_not_verified_when_a_later_scan_does_not_fit<H: IdentityHarness>(harness: &H) {
+    let setup = Setup::new(harness);
+    let alice = setup.key_account(338).await;
+    let alice_id = alice.user_id();
+    setup.harness.set_declaration(&alice_id, None);
+    let bob = setup.regular_account("bob", 339).await;
+    let scanned = alice.scan().await;
+    let other = ScannedIdentity {
+        master_key: setup.master_key("other"),
+        current_key: Some(setup.stranger_key(340).await),
+    };
+    for _ in 0..2 {
+        let verified = bob.identity.verify_in_person(&alice_id, &scanned).await.unwrap();
+        assert_eq!(verified.verdict(), IdentityVerdict::Unbound);
+        assert_eq!(verified.action(Registration::None), ContactAction::Proceed);
+
+        let mut events = bob.identity.subscribe();
+        let refused = does_not_fit(&bob, &alice_id, &other).await;
+        assert!(refused.not_as_scanned && !refused.verified_in_person);
+        assert_eq!(refused.verdict(), IdentityVerdict::Unbound);
+        assert_eq!(refused.action(Registration::None), ContactAction::Refuse);
+        assert_eq!(drain(&mut events), [IdentityEvent::ContactChanged(refused.clone())]);
+        assert_eq!(bob.check(&alice_id).await, refused);
+        let shown = refused.shown().unwrap();
+        let unconfirmable = bob.identity.confirm_contact(&alice_id, &shown).await.unwrap_err();
+        assert_eq!(
+            code(unconfirmable),
+            (ErrorKind::Conflict, codes::NOT_CONFIRMABLE.into())
+        );
+    }
+}
+
 /// A peer record gives way to what the user confirmed, and a first sight
 /// gives way to it.
 pub async fn peer_records_are_compared_in_full<H: IdentityHarness>(harness: &H) {
@@ -3203,6 +3497,37 @@ pub async fn verifying_in_person_is_the_way_past_a_wrong_memory<H: IdentityHarne
     assert_eq!(bob.check(&alice_id).await.verdict(), IdentityVerdict::Warning);
 }
 
+/// Whoever holds all keys of a key identity shows a replacement, once. From
+/// then on its own declaration is shorter than what was seen, which is a
+/// warning, until the user scans where the chain ends on the contact's phone.
+pub async fn a_scan_ends_a_replacement_that_was_only_seen<H: IdentityHarness>(harness: &H) {
+    let setup = Setup::new(harness);
+    let alice = setup.key_account(340).await;
+    let alice_id = alice.user_id();
+    let bob = setup.regular_account("bob", 341).await;
+    let before = bob.check(&alice_id).await;
+    let genuine = setup.harness.declaration(&alice_id);
+    let longer = [alice.chain().await[0].clone(), setup.stranger_key(342).await];
+    let replaced = declared(&alice_id, &longer, &alice.master_key().await, START + 1);
+
+    setup.harness.set_declaration(&alice_id, replaced.clone());
+    assert_eq!(valid(&bob.check(&alice_id).await).0, ChainComparison::Extended);
+    setup.harness.set_declaration(&alice_id, genuine);
+    let shorter = bob.check(&alice_id).await;
+    assert_eq!(valid(&shorter).0, ChainComparison::Shorter);
+    assert_eq!(shorter.verdict(), IdentityVerdict::Warning);
+    assert_eq!(remembered(&shorter), remembered(&before));
+
+    let scanned = alice.scan().await;
+    let verified = bob.identity.verify_in_person(&alice_id, &scanned).await.unwrap();
+    assert_eq!(valid(&verified), (ChainComparison::Same, MasterKeyBinding::Accepted));
+    assert_eq!(verified.action(Registration::None), ContactAction::Proceed);
+    assert_eq!(bob.check(&alice_id).await, verified);
+    // Shown again it is as new as it was at first.
+    setup.harness.set_declaration(&alice_id, replaced);
+    assert_eq!(valid(&bob.check(&alice_id).await).0, ChainComparison::Extended);
+}
+
 /// A longer chain is never declared with the master key from before it.
 pub async fn a_rotation_is_declared_only_after_cross_signing_is_reset<H: IdentityHarness>(harness: &H) {
     let setup = Setup::new(harness);
@@ -3656,6 +3981,7 @@ pub async fn confirmations_are_events<H: IdentityHarness>(harness: &H) {
     };
     let wrong = bob.identity.verify_in_person(&carol_id, &wrong).await.unwrap_err();
     assert_eq!(code(wrong), (ErrorKind::Conflict, codes::IN_PERSON_MISMATCH.into()));
+    let mismatch = bob.identity.last_check(&carol_id).await.unwrap().unwrap();
     let verified = bob
         .identity
         .verify_in_person(&carol_id, &carol.scan().await)
@@ -3674,6 +4000,7 @@ pub async fn confirmations_are_events<H: IdentityHarness>(harness: &H) {
                 false
             ),
             confirmation(&carol_id, &carol_key, None, None, false),
+            IdentityEvent::ContactChanged(mismatch),
             confirmation(&carol_id, &carol_key, None, None, true),
         ]
     );

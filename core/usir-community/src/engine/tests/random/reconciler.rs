@@ -265,6 +265,10 @@ impl There {
     pub(super) fn name(&self) -> Option<String> {
         self.event.content["displayname"].as_str().map(str::to_owned)
     }
+
+    pub(super) fn picture(&self) -> Option<String> {
+        self.event.content["avatar_url"].as_str().map(str::to_owned)
+    }
 }
 
 /// Everybody who has a membership in the room with this timeline.
@@ -404,6 +408,43 @@ impl Reconciler {
 
     pub(super) fn owner(&self) -> UserId {
         self.desired().settings().owner
+    }
+
+    /// Everybody whom somebody made the owner, the present one last.
+    pub(super) fn owners(&self) -> Vec<UserId> {
+        let timeline = self.timeline(&self.space).into_iter();
+        let settings = timeline.filter(|event| event.event_type == events::SETTINGS);
+        let owners = settings.filter_map(|event| Some(events::parse_settings(&event.content)?.owner));
+        owners.chain([self.owner()]).collect()
+    }
+
+    /// The owner and the admins who are in.
+    pub(super) fn who_runs_it(&self) -> BTreeSet<UserId> {
+        let (desired, members) = (self.desired(), people(&self.timeline(&self.space)));
+        let listed = desired.admins().into_iter().chain([desired.settings().owner]);
+        let is_in = |user: &UserId| members.get(user).is_some_and(|m| m.membership == Membership::Join);
+        listed.filter(is_in).collect()
+    }
+
+    /// Whether `user` has run it all the time since `at`, whatever else the
+    /// events in the space said for a moment.
+    pub(super) fn has_run_it_since(&self, user: &UserId, at: Timestamp) -> bool {
+        let timeline = self.timeline(&self.space);
+        let there = people(&timeline).remove(user);
+        let is_in = there.is_some_and(|there| there.membership == Membership::Join && there.entered < at);
+        let (mut owner, mut admins) = (None, BTreeSet::new());
+        let mut runs_it = true;
+        for event in &timeline {
+            if event.origin_server_ts >= at {
+                runs_it &= owner.as_ref() == Some(user) || admins.contains(user);
+            }
+            match event.event_type.as_str() {
+                events::SETTINGS => owner = events::parse_settings(&event.content).map(|settings| settings.owner),
+                events::ROLES => admins = events::parse_roles(&event.content).unwrap_or_default(),
+                _ => {}
+            }
+        }
+        is_in && runs_it && (owner.as_ref() == Some(user) || admins.contains(user))
     }
 
     pub(super) fn was_created_encrypted(&self, room: &RoomId) -> bool {
@@ -968,6 +1009,14 @@ impl Reconciler {
 impl There {
     pub(super) fn is_applicant(&self) -> bool {
         self.membership == Membership::Knock
+    }
+
+    /// Whether this is the ban of somebody who had applied and was let in
+    /// already: the invitation goes first.
+    pub(super) fn takes_back_an_approval(&self) -> bool {
+        let before = std::iter::successors(self.before.as_deref(), |it| it.before.as_deref());
+        let before: Vec<Membership> = before.take(3).map(|it| it.membership).collect();
+        before == [Membership::Leave, Membership::Invite, Membership::Knock]
     }
 }
 

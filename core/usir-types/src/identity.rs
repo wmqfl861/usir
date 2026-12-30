@@ -553,8 +553,10 @@ pub enum IdentityVerdict {
     /// encryption identity), or shows a known root ID on another account. Or
     /// a regular or other account uses another master key than the one the
     /// user confirmed or verified in person ([`IdentityCheck::accepted`]):
-    /// it reset its encryption identity, or the server put in its own. Until
-    /// the user confirms, treat it like a changed identity.
+    /// it reset its encryption identity, or the server put in its own. Or
+    /// nothing else objects, but it is not what the user scanned last on the
+    /// contact's own phone ([`IdentityCheck::not_as_scanned`]). Until the
+    /// user confirms, treat it like a changed identity.
     Changed,
     /// Warn the user and do not treat the key identity as the account's: the
     /// declaration fails, its chain is shorter or forked, its chain is
@@ -650,7 +652,8 @@ pub struct IdentityCheck {
     pub verified: bool,
     /// The user verified this master key in person on this device, by
     /// scanning the contact's user QR code. Lost when the account's master
-    /// key changes. Only this lets an `Unbound` key identity through; the
+    /// key changes, and never with [`Self::not_as_scanned`]: a later scan
+    /// says otherwise. Only this lets an `Unbound` key identity through; the
     /// SDK's user verification does not.
     pub verified_in_person: bool,
     /// For an account that is no key identity, the master key that the user
@@ -671,6 +674,22 @@ pub struct IdentityCheck {
     /// ([`IdentityVerdict::Changed`]) the app asks the user to meet the
     /// contact again rather than only to confirm.
     pub accepted_in_person: bool,
+    /// The user scanned the contact's user QR code in person, what it carries
+    /// did not fit ([`codes::IN_PERSON_MISMATCH`]), and it still does not:
+    /// the account uses another master key than the one scanned or, for a key
+    /// identity, has a valid declaration that ends with another key. Either
+    /// the servers show an identity that is not the contact's, or the code
+    /// was not the present one: from a phone the contact does not use any
+    /// more, for example.
+    ///
+    /// This device keeps what was scanned until a later scan fits, or the
+    /// user confirms what the account shows
+    /// ([`IdentityProvider::confirm_contact`]): so it does not matter whether
+    /// the user remembers it. When the account comes to show just what was
+    /// scanned, and nothing else objects, that is what the user accepted, in
+    /// person ([`Self::accepted_in_person`]). It does not count as verified
+    /// in person: the scan had failed.
+    pub not_as_scanned: bool,
     /// Only for a key identity (`AccountKind::Key`); `None` for every other
     /// account.
     pub key_identity: Option<KeyIdentityCheck>,
@@ -678,8 +697,16 @@ pub struct IdentityCheck {
 
 impl IdentityCheck {
     /// The verdict, from the key-identity part, or for any other account
-    /// from the master key that the user accepted.
+    /// from the master key that the user accepted. Where that has nothing to
+    /// object, a scan that did not fit has ([`Self::not_as_scanned`]).
     pub fn verdict(&self) -> IdentityVerdict {
+        match self.verdict_without_scan() {
+            IdentityVerdict::NoObjection if self.not_as_scanned => IdentityVerdict::Changed,
+            verdict => verdict,
+        }
+    }
+
+    fn verdict_without_scan(&self) -> IdentityVerdict {
         let Some(check) = &self.key_identity else {
             let replaced = self.accepted.is_some() && self.accepted != self.master_key;
             return if replaced {
@@ -837,10 +864,13 @@ pub struct RotationNotice {
 pub enum IdentityEvent {
     /// Checking a contact again gave another result than the check before:
     /// it rotated its key, uses another master key, or its declaration
-    /// failed or disappeared; or a peer record replaced what was remembered.
+    /// failed or disappeared; or a peer record replaced what was remembered;
+    /// or the user scanned something else on the contact's own phone.
     /// Comes from [`IdentityProvider::check_contact`],
-    /// [`IdentityProvider::remember_peer_record`] and the checks the
-    /// implementation makes on its own, for example after a rotation notice.
+    /// [`IdentityProvider::remember_peer_record`],
+    /// [`IdentityProvider::verify_in_person`] when it fails with
+    /// [`codes::IN_PERSON_MISMATCH`], and the checks the implementation makes
+    /// on its own, for example after a rotation notice.
     ContactChanged(IdentityCheck),
     /// The user confirmed a contact's identity
     /// ([`IdentityProvider::confirm_contact`]) or verified it in person
@@ -1136,7 +1166,10 @@ pub trait IdentityProvider: Send + Sync {
     /// [`IdentityCheck::shown`] of the check the user saw): its master key
     /// becomes the one accepted for the account ([`IdentityCheck::accepted`])
     /// and, for a key identity, its chain the one accepted for the root ID,
-    /// and the account one the root ID is known from. Sends
+    /// and the account one the root ID is known from. A scan that did not fit
+    /// is settled with it ([`IdentityCheck::not_as_scanned`]); where it spoke
+    /// against a master key verified in person before, that one does not count
+    /// as verified in person any more. Sends
     /// [`IdentityEvent::ContactConfirmed`] and returns the last check as it
     /// reads now.
     ///
@@ -1176,7 +1209,9 @@ pub trait IdentityProvider: Send + Sync {
     /// key or, for a key identity, its declaration fails, is missing
     /// although its root ID is known (the contact's app publishes it again
     /// on its own, [`OwnDeclaration::Outdated`]), or ends with another key
-    /// than the current key scanned.
+    /// than the current key scanned. What was scanned is kept then, and
+    /// [`IdentityEvent::ContactChanged`] goes out when it speaks against what
+    /// the account shows ([`IdentityCheck::not_as_scanned`]).
     async fn verify_in_person(&self, user: &UserId, scanned: &ScannedIdentity) -> Result<IdentityCheck>;
 
     /// Adds what a peer record kept, read after a restore from the server
@@ -1309,6 +1344,7 @@ mod tests {
             verified_in_person: false,
             accepted: None,
             accepted_in_person: false,
+            not_as_scanned: false,
             key_identity: Some(KeyIdentityCheck {
                 declaration,
                 remembered,
@@ -1442,12 +1478,25 @@ mod tests {
             (DeclarationStatus::Missing, known.clone(), this(), V::Warning),
             (DeclarationStatus::Missing, known, others(false), V::Warning),
         ];
-        for (declaration, remembered, accounts, expected) in cases {
-            // Not verified; verified with the SDK only; verified in person.
-            for (verified, in_person) in [(false, false), (true, false), (true, true)] {
+        for (declaration, remembered, accounts, of_the_rest) in cases {
+            // Not verified; verified with the SDK only; verified in person;
+            // a scan that did not fit, without and with the SDK's.
+            for (verified, in_person, not_as_scanned) in [
+                (false, false, false),
+                (true, false, false),
+                (true, true, false),
+                (false, false, true),
+                (true, false, true),
+            ] {
                 let mut check = key_identity(declaration.clone(), remembered.clone(), accounts.clone());
                 check.verified = verified;
                 check.verified_in_person = in_person;
+                check.not_as_scanned = not_as_scanned;
+                // Such a scan objects where nothing else does.
+                let expected = match of_the_rest {
+                    V::NoObjection if not_as_scanned => V::Changed,
+                    of_the_rest => of_the_rest,
+                };
                 assert_eq!(check.verdict(), expected, "{check:?}");
                 // Verified in person, an unbound key identity is like one
                 // with no objection; the SDK's verification is not enough,
@@ -1493,6 +1542,7 @@ mod tests {
                 verified_in_person: false,
                 accepted: None,
                 accepted_in_person: false,
+                not_as_scanned: false,
                 key_identity: None,
             };
             assert_eq!(check.verdict(), IdentityVerdict::NoObjection);
@@ -1543,6 +1593,25 @@ mod tests {
                     assert_eq!(accepting.action(registered), action, "{accepted} {registered:?}");
                 }
             }
+            // One that was scanned and did not fit asks as well, whatever the
+            // user accepted, a direct chat registered or the SDK verified.
+            for accepted in [None, Some(MasterKey::new("master")), Some(MasterKey::new("other"))] {
+                let scanned = IdentityCheck {
+                    accepted,
+                    not_as_scanned: true,
+                    ..verified.clone()
+                };
+                assert_eq!(scanned.verdict(), IdentityVerdict::Changed);
+                let (master, other) = (MasterKey::new("master"), MasterKey::new("other"));
+                for registered in [
+                    Registration::None,
+                    Registration::Key(&master),
+                    Registration::Key(&other),
+                    Registration::Lost,
+                ] {
+                    assert_eq!(scanned.action(registered), ContactAction::Ask, "{registered:?}");
+                }
+            }
         }
         // Without a master key nothing could be registered: no direct chat,
         // whatever the rest says.
@@ -1554,6 +1623,7 @@ mod tests {
             verified_in_person: false,
             accepted: None,
             accepted_in_person: false,
+            not_as_scanned: false,
             key_identity: None,
         };
         assert_eq!(without.shown(), None);
@@ -1562,10 +1632,17 @@ mod tests {
             accepted: Some(master.clone()),
             ..without.clone()
         };
-        assert_eq!(gone.verdict(), IdentityVerdict::Changed);
+        let hidden = IdentityCheck {
+            not_as_scanned: true,
+            ..without.clone()
+        };
+        for lost in [&gone, &hidden] {
+            assert_eq!(lost.verdict(), IdentityVerdict::Changed);
+        }
         for registered in [Registration::None, Registration::Key(&master), Registration::Lost] {
-            assert_eq!(without.action(registered), ContactAction::Refuse);
-            assert_eq!(gone.action(registered), ContactAction::Refuse);
+            for check in [&without, &gone, &hidden] {
+                assert_eq!(check.action(registered), ContactAction::Refuse);
+            }
         }
         let unbound_without = IdentityCheck {
             master_key: None,

@@ -78,7 +78,7 @@ class InviteProblem {
     return switch (error.code) {
       InviteErrorCodes.identityChanged => InviteProblem._(
         tone: Tone.warning,
-        title: contacts.messagesContactReset,
+        title: texts.adminIdentityChanged,
         text: texts.adminIdentityChangedText,
         canConfirm: true,
         canVerify: true,

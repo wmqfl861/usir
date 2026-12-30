@@ -60,12 +60,16 @@ impl App {
 
     /// The channel of `community` in which everybody writes.
     pub(super) async fn general(&self, community: &CommunityRef) -> RoomId {
+        self.channel(community, "general").await
+    }
+
+    pub(super) async fn channel(&self, community: &CommunityRef, key: &str) -> RoomId {
         let space = &community.space_id;
         let find = self.online.with(|modules| async move {
             let view = modules.communities.engine().await.view(space);
             let channels = view.into_iter().flat_map(|view| view.channels);
             let room = channels
-                .filter(|channel| channel.key == "general")
+                .filter(|channel| channel.key == key)
                 .find_map(|channel| channel.room);
             Ok(room)
         });
@@ -176,6 +180,14 @@ impl App {
             let now = self.stands(room).await;
             assert!(waited.is_ok(), "{caller}: {expected:?} is {now:?}");
         }
+    }
+
+    /// The user takes back the message, or deletes it as an admin.
+    pub(super) async fn deletes(&self, room: &RoomId, message: &MessageId) {
+        let deleted = self
+            .online
+            .with(|modules| async move { modules.channels.delete(room, message).await });
+        deleted.await.unwrap();
     }
 
     /// Has everything from before the first message fetched, and gives why
@@ -301,8 +313,8 @@ fn an_open_channel_is_all_there_on_a_new_phone() {
         for number in &numbers {
             last = Some(alice.submits(room, text(number)).await);
         }
-        let last = alice.has_sent(room, &last.unwrap()).await;
-        arrives(&second, &token, room, &last).await;
+        let last = last.unwrap();
+        arrives(&second, &token, room, &alice.has_sent(room, &last).await).await;
         let bob = App::open(&bobs).await;
         let mut all: Vec<&str> = numbers.iter().map(String::as_str).collect();
         all.insert(0, "before");
@@ -311,7 +323,7 @@ fn an_open_channel_is_all_there_on_a_new_phone() {
         bob.fills_the_last_gap(room).await;
         bob.comes_to(room, &all, 54).await;
 
-        alice.matrix().redact(room, &last).await.unwrap();
+        alice.deletes(room, &last).await;
         all[end] = "recalled by Sender";
         bob.comes_to(room, &all, 53).await;
         alice.comes_to(room, &all, 0).await;
@@ -369,6 +381,65 @@ fn an_encrypted_channel_says_whose_its_messages_are() {
         let copy = bob.matrix().event(room, &copy).await.unwrap();
         assert_eq!(copy.content["body"], "after");
         assert!(is_copy(&*bob.archive(), &copy).await.unwrap());
+    });
+}
+
+/// Whoever takes a message back says so in an encrypted one as well. Nobody
+/// gets to see that one, and no phone rings for it.
+#[test]
+fn what_was_taken_back_goes_from_all_phones() {
+    block_on(async {
+        let first = Arc::new(SynapseHarness::new().await);
+        let second = Arc::new(SynapseHarness::with(DevServer::second_from_env()).await);
+        let (alices, bobs) = (Phone::new(&first), Phone::new(&second));
+        let (mut alice, bob) = tokio::join!(
+            App::of_new_account(&alices, &first),
+            App::of_new_account(&bobs, &second)
+        );
+        let community = alice.create_community(JoinMode::Approval).await;
+        alice.has_community(&community, Role::Owner).await;
+        let room = &alice.general(&community).await;
+        bob.apply(&community).await;
+        alice.approve(&community, &bob.user()).await;
+        bob.has_community(&community, Role::Member).await;
+        bob.comes_to(room, &["…"], 0).await;
+        let pushkey = bob.takes_pushes().await;
+
+        let one = alice.submits(room, text("one")).await;
+        let mut sent = vec![alice.has_sent(room, &one).await];
+        bob.comes_to(room, &["…", "one"], 1).await;
+        let two = bob.writes(room, text("two")).await;
+        alice.comes_to(room, &["one", "two"], 1).await;
+
+        // The app is closed at once.
+        alice.deletes(room, &one).await;
+        drop(alice);
+        alice = App::open(&alices).await;
+        bob.comes_to(room, &["…", "recalled by Sender", "two"], 0).await;
+        // She is the owner of the community.
+        alice.deletes(room, &MessageId::of_event(&two)).await;
+        sent.push(alice.writes(room, text("three")).await);
+        let all = ["…", "recalled by Sender", "recalled by Admin", "three"];
+        bob.comes_to(room, &all, 1).await;
+        alice.comes_to(room, &all[1..], 0).await;
+
+        // The server tells the phone about the messages in their order.
+        let pushed = async || {
+            let signals = second.dev.pushes(&pushkey).await.unwrap();
+            let events = signals.iter().filter_map(|signal| signal["event_id"].as_str());
+            events.map(EventId::new).collect::<Vec<_>>()
+        };
+        eventually("the last one does not come", async || {
+            pushed().await.last() == sent.last()
+        })
+        .await;
+        assert_eq!(pushed().await, sent);
+
+        // What a phone cannot read may be such a message, too.
+        let login = second.dev.login_as(bob.user().localpart().unwrap()).await.unwrap();
+        let new = Phone::new(&second);
+        let new = App::of(&new, login).await;
+        new.comes_to(room, &["…", "KeyMissing"], 0).await;
     });
 }
 

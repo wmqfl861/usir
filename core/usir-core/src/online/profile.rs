@@ -365,8 +365,13 @@ impl ProfileKeeper {
             files.remove(claim);
             // Unless the user has given it yet another one since.
             if look.avatar.as_deref() == shown {
-                let before = files.values().find(|file| file.confirmed);
-                look.avatar = before.map(|file| file.uri.as_str().to_owned());
+                let before = files.values_mut().find(|file| file.confirmed);
+                look.avatar = before.map(|file| {
+                    // The server is asked once more: this phone may know of it
+                    // from an old backup.
+                    file.confirmed = false;
+                    file.uri.as_str().to_owned()
+                });
                 look.pictured_by = Some(self.login.device_id.clone());
             }
         })

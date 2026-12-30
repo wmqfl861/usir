@@ -1,0 +1,81 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "org.usir.community.recall",
+  "description": "Whoever wrote a message of a community channel has taken it back, or the owner or an admin has deleted it. The standard redaction event goes first and deletes the message from the servers. A phone that gets the redaction deletes what a server could have written itself: messages that are not encrypted, and those that it cannot read. What came encrypted and can be read it keeps, because nobody but the server says who sent a redaction, and goes by this event instead, which is encrypted like the messages of the channel. This event takes a message back when it is of the account that this event says, when that is the sender of this event or this one may delete the messages of others by the power levels of the channel (redact), and when it is at least as certain who sent this event as it is who wrote the message. In a channel that is not encrypted the redaction does it alone; there this event goes out, not encrypted, only when the server did not have the message any more and had nothing to redact. A reader shows nothing for this event, does not count it as unread, and does nothing when it does not have the message.",
+  "x-usir": {
+    "owner": "wp3",
+    "kind": "room",
+    "room": "channel",
+    "encrypted": true,
+    "status": "draft"
+  },
+  "type": "object",
+  "required": [
+    "v",
+    "m.relates_to"
+  ],
+  "properties": {
+    "v": {
+      "$ref": "../defs.schema.json#/$defs/v"
+    },
+    "event_id": {
+      "$ref": "../defs.schema.json#/$defs/event_id",
+      "description": "The event of the message taken back, as the server of whoever sends this event says. It decides only for a message that the reader cannot read or that did not come encrypted, and, when there is no stamp here, for one that has no number (org.usir.number). Absent, like the stamp, when this event takes nothing back: a phone whose user takes a message back while it does not know whether the server has it sends such an event under the transaction ID of the message. Of the two the server takes only the one that came first, so that the message cannot come any more, and its answer leads the phone to the event that it did take."
+    },
+    "stamp": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{11}$",
+      "description": "Which message of its sender's phone the message is, whatever event a server makes of it: the first 8 bytes, in base64url without padding, of the SHA-256 of the epoch and the seq of its org.usir.number (8 bytes each, big endian) and the ID of the room key that it was encrypted with (its text), one after the other. A message of which the reader knows the stamp as well is taken back only by the same stamp, whatever the event ID says, for which only the server vouches. Absent for a message without a number, such as one from another app, and for one that the sender of this event cannot read."
+    },
+    "sender": {
+      "$ref": "../defs.schema.json#/$defs/user_id",
+      "description": "Who wrote the message, when the owner or an admin deletes one of somebody else. Without it this event takes back only a message of the account that sends it: which event the message is, that account has from its server, and what the server says is not to delete a message of others."
+    },
+    "m.relates_to": {
+      "type": "object",
+      "required": [
+        "rel_type",
+        "event_id"
+      ],
+      "properties": {
+        "rel_type": {
+          "const": "m.replace"
+        },
+        "event_id": {
+          "$ref": "../defs.schema.json#/$defs/event_id",
+          "description": "The event that created the channel, its m.room.create. In a channel, whose room version is 12, that is the ID of the room with $ in place of the !."
+        }
+      },
+      "additionalProperties": false,
+      "description": "The same for every recall in a channel. Matrix leaves this field outside of the ciphertext, and by their default push rules servers notify nobody of what replaces another event (.m.rule.suppress_edits). Without it every phone would hear of each recall as of a new message, and iOS shows something for every push. It does not say which message is taken back; that is in the ciphertext. A relation has to name an event, or matrix-sdk does not read it, and one that the server has, or it refuses it: every server in the channel has its creation. This changes nothing about that event, because only an event of the same type and sender can."
+    }
+  },
+  "examples": [
+    {
+      "v": 1,
+      "event_id": "$Rqnc-F-dvnEYJTyHq_iKxU2bZ1CI92-kuZq3a5lr5Zg",
+      "stamp": "eVydikxfoSc",
+      "m.relates_to": {
+        "rel_type": "m.replace",
+        "event_id": "$WseWns9kMFq1CoeDP0BylFn_9eF0BArZor7qWoFGUuM"
+      }
+    },
+    {
+      "v": 1,
+      "event_id": "$Rqnc-F-dvnEYJTyHq_iKxU2bZ1CI92-kuZq3a5lr5Zg",
+      "stamp": "eVydikxfoSc",
+      "sender": "@bob:hs2.usir.test",
+      "m.relates_to": {
+        "rel_type": "m.replace",
+        "event_id": "$WseWns9kMFq1CoeDP0BylFn_9eF0BArZor7qWoFGUuM"
+      }
+    },
+    {
+      "v": 1,
+      "m.relates_to": {
+        "rel_type": "m.replace",
+        "event_id": "$WseWns9kMFq1CoeDP0BylFn_9eF0BArZor7qWoFGUuM"
+      }
+    }
+  ]
+}

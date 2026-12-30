@@ -76,7 +76,7 @@ import re, sys
 notices, versions, number = {}, [], ""
 for line in sys.stdin:
     if "NotificationRecord(" in line:
-        notice = re.search(r"pkg=org\.usir\.app .*\bid=([13] tag=\S+)", line)
+        notice = re.search(rf"pkg={re.escape(sys.argv[2])} .*\bid=([13] tag=\S+)", line)
         versions = notices.setdefault(notice[1], []) if notice else []
     elif found := re.fullmatch(r"\s*number=(\d+)\s*", line):
         number = found[1]
@@ -88,7 +88,7 @@ for line in sys.stdin:
 for versions in notices.values():
     for version in versions[1:] if sys.argv[1] == "public" else versions[:1]:
         print("|".join(version.get(name, "") for name in ["title", "subText", "text", "number"]))
-' "$1" | LC_ALL=C sort
+' "$1" "$package" | LC_ALL=C sort
 }
 # number <number>: how `notices` has it. Android 9 and older do not tell.
 number() { [ "$api" -lt 29 ] || echo "$1"; }
@@ -103,7 +103,7 @@ leave() {
 # With every permission that a user could give it: to show notifications.
 timeout 120 "$adb" -s "$serial" install -r -t -g "$root/app/build/app/outputs/flutter-apk/app-debug.apk" \
   </dev/null >/dev/null || fail 'the app is not installed'
-shell "am start -W -n $package/.MainActivity" >/dev/null
+shell "am start -W -n $activity" >/dev/null
 leave
 until_true 20 has_ended || fail 'the app does not end'
 
@@ -144,7 +144,7 @@ connection_fails() {
   fail "$1"
 }
 # stand_in <extras>: PushStandIn.kt says what it does with which.
-stand_in() { shell "am broadcast -n $package/.PushStandIn $1" >/dev/null; }
+stand_in() { shell "am broadcast -n $package/org.usir.app.PushStandIn $1" >/dev/null; }
 # log_in <whether the notifications may say who wrote what> [<a login that the homeserver has ended>]
 log_in() { stand_in "--es server http://10.0.2.2:$port --es token ${2:-a-token} --ez shows_all $1"; }
 
@@ -182,7 +182,7 @@ finds_phone_at second
 gets_registered 30 second 'at a new address'
 
 # Only the distributor knows the token.
-shell "am broadcast -a org.unifiedpush.android.connector.NEW_ENDPOINT -n $package/.push.UnifiedPushReceiver \
+shell "am broadcast -a org.unifiedpush.android.connector.NEW_ENDPOINT -n $package/org.usir.app.push.UnifiedPushReceiver \
   --es token no-token --es endpoint https://ntfy.sh/strangers" >/dev/null
 to_homeserver -X POST "http://127.0.0.1:$port/test/forget" >/dev/null
 [ "$(registered)" = '[]' ] || fail 'the homeserver has not forgotten the phone'

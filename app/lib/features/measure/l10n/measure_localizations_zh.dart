@@ -69,6 +69,15 @@ class MeasureLocalizationsZh extends MeasureLocalizations {
   String get measureKernel => '内核';
 
   @override
+  String get measureKey => '密钥放在';
+
+  @override
+  String get measureKeyInHardware => '安全硬件里';
+
+  @override
+  String get measureKeyInSoftware => '系统的软件里';
+
+  @override
   String get measureServer => '服务器地址';
 
   @override
@@ -435,6 +444,37 @@ class MeasureLocalizationsZh extends MeasureLocalizations {
 
   @override
   String get measureNoticesDiscardText => '到现在的结果会删掉，不能恢复。';
+
+  @override
+  String get measureIcon => '图标上的数字';
+
+  @override
+  String get measureIconAbout => '收到通知时，桌面的图标上有没有数字。去看一眼，不到一分钟';
+
+  @override
+  String measureIconHow(int count) {
+    return '点下面的按钮，App 出一条通知，请桌面在图标上写 $count。然后回到桌面看一眼 App 的图标，再回来选看到的是什么。';
+  }
+
+  @override
+  String get measureIconShow => '出一条通知';
+
+  @override
+  String get measureIconSeen => '图标上有什么';
+
+  @override
+  String measureIconNumber(int count) {
+    return '数字 $count';
+  }
+
+  @override
+  String get measureIconOther => '别的数字';
+
+  @override
+  String get measureIconDot => '只有一个圆点';
+
+  @override
+  String get measureIconNothing => '什么也没有';
 
   @override
   String measureMinutes(String min) {

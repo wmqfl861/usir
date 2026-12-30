@@ -384,7 +384,7 @@ class ReportsLocalizationsZh extends ReportsLocalizations {
 
   @override
   String get reportsIdentityChanged =>
-      '对方的加密身份变了。可能是换了手机，或者重新设置了加密，也可能有人在冒充。先想办法问清楚，你确认以后才会交给对方。';
+      '对方的加密身份和这台手机记着的不一样。可能是换了手机，或者重新设置了加密，也可能有人在冒充。先想办法问清楚，你确认以后才会交给对方。';
 
   @override
   String get reportsIdentityLost =>

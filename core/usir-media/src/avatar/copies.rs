@@ -22,7 +22,6 @@ use crate::bare::Bare;
 use crate::expected::wait_after;
 use crate::here;
 use crate::image::unpacked;
-use crate::intake::blocking;
 use crate::media::{FIRST_BYTES, Media, NO_MORE_BYTES, Parts};
 use crate::picture::Picture;
 
@@ -166,10 +165,7 @@ impl Media {
         if is_too_large {
             return Err(none_there());
         }
-        let copy = {
-            let _alone = self.places.picture().await;
-            blocking(move || copy_of(file).ok_or_else(none_there)).await?
-        };
+        let copy = self.places.unpack(move || copy_of(file).ok_or_else(none_there)).await?;
         self.keep_avatar(uri, &copy).await;
         Ok(copy)
     }
@@ -183,10 +179,7 @@ impl Media {
 
     async fn put_avatar(&self, uri: &MediaUri, copy: &[u8]) -> Result<()> {
         let archive = &self.parts.archive;
-        let mut writer = archive.create_file(Some(copy.len() as u64)).await?;
-        writer.write(copy).await?;
-        writer.finish().await?;
-        let id = writer.id().clone();
+        let id = self.write(copy).await?;
         let owner = FileOwner::Copy {
             name: here::name_of_avatar(uri),
         };

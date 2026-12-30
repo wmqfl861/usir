@@ -442,6 +442,63 @@ void main() {
     expect(find.byType(TextField), findsOneWidget);
   });
 
+  testWidgets('has room for all that is wrong on the smallest phone', (
+    tester,
+  ) async {
+    tester.view
+      ..devicePixelRatio = 1
+      ..physicalSize = smallPhone
+      ..padding = const FakeViewPadding(top: 47, bottom: 34);
+    tester.platformDispatcher.textScaleFactorTestValue = largeText;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearAllTestValues);
+    final now = communities(
+      hints: const [
+        CommunityHint.serverUnreachable(),
+        CommunityHint.serviceDevice(),
+      ],
+    );
+    close(now.inside, dissolvesAtMs: dissolution);
+    await pumpPage(tester, signedIn(now), page);
+
+    // The next one shows that there is more, and the others come by scrolling.
+    final below = tester.getTopLeft(find.byType(ChannelTabs)).dy;
+    double top(String name) => tester.getTopLeft(key('channels.$name')).dy;
+    expect(top('serverDown'), lessThan(below - Gaps.l));
+    await tester.drag(key('channels.closing'), const Offset(0, -400));
+    await settle(tester);
+    expect(top('serviceDevice'), lessThan(below - Gaps.l));
+    await tester.tap(key('channels.serviceDevice'));
+    await settle(tester);
+    expect(find.textContaining('App 不给它密钥'), findsOneWidget);
+  });
+
+  testWidgets('keeps the open channel in sight when the phone turns', (
+    tester,
+  ) async {
+    tester.view
+      ..devicePixelRatio = 1
+      ..physicalSize = const Size(780, 360);
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearAllTestValues);
+    await pumpPage(tester, signedIn(communities()), page);
+    await tapOn(tester, key('channel.files'));
+    void inSight() => expect(
+      tester
+          .getRect(find.byType(ChannelTabs))
+          .intersect(tester.getRect(key('channel.files'))),
+      tester.getRect(key('channel.files')),
+    );
+    inSight();
+    tester.view.physicalSize = smallPhone;
+    await settle(tester);
+    inSight();
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    await settle(tester);
+    inSight();
+    expect(messageIn('files'), findsOneWidget);
+  });
+
   testWidgets('warns of accounts that are only in a channel', (tester) async {
     final accounts = [for (var i = 1; i <= 12; i++) '@stranger$i:hs.test'];
     final now = communities(
@@ -553,6 +610,42 @@ void main() {
     await pumpPage(tester, signedIn(now), page);
     expect(find.textContaining('别人可能会看到两条'), findsOneWidget);
     expect(find.textContaining('可能已经不在这个社群里'), findsNWidgets(2));
+  });
+
+  testWidgets('says that a message of the user is still there', (tester) async {
+    final now = communities();
+    const error = UsirError(
+      kind: ErrorKind.forbidden,
+      code: 'M_FORBIDDEN',
+      message: 'mock error for tests',
+    );
+    now.inside.channels['general']!.receive(
+      talk.outgoing(
+        'stays',
+        'stays',
+        sending: const SendState.notRecalled(error: error),
+      ),
+    );
+    await pumpPage(tester, signedIn(now), page);
+    expect(find.textContaining('没有撤回，大家还看得到。现在不能这样做'), findsOneWidget);
+    // The user can try it once more, and was sure before.
+    await tapOn(tester, key('message.recallAgain'));
+    expect(talk.bubble('stays'), findsNothing);
+    expect(find.text('你撤回了一条消息'), findsOneWidget);
+
+    // Whoever cannot write there any more cannot take anything back there.
+    now.inside.channels['general']!.receive(
+      talk
+          .outgoing(
+            'muted',
+            'muted',
+            sending: const SendState.notRecalled(error: error),
+          )
+          .copy(actions: const []),
+    );
+    await settle(tester);
+    expect(talk.bubble('muted'), findsOneWidget);
+    expect(key('message.recallAgain'), findsNothing);
   });
 
   testWidgets('leads from a message to a report about it', (tester) async {
