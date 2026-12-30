@@ -112,14 +112,13 @@ counts >"$work/counts-before"
 note "upgrade to $new"
 s=0
 if [ -x "$home/bin/upgrade" ]; then
-  for try in 1 2 3; do
-    s=0
-    admin upgrade --ref "$new" >"$work/new.log" 2>&1 || s=$?
-    grep -q '取不到版本' "$work/new.log" || break
-    echo "try $try: GitHub did not answer"
-    sleep 60
-  done
-else
+  admin upgrade --ref "$new" >"$work/new.log" 2>&1 || s=$?
+fi
+# GitHub says 403 to an address that asked it often enough within the hour, and the addresses of
+# its own machines do. Then the same script, from the checkout. So do versions without the command.
+if [ ! -s "$work/new.log" ] || grep -q '取不到版本' "$work/new.log"; then
+  s=0
+  echo "the source comes from the checkout"
   install "$new" --home "$home" >"$work/new.log" 2>&1 || s=$?
 fi
 if [ "$s" != 0 ]; then
