@@ -589,6 +589,9 @@ paths:
   - pattern: app/integration_test/two_people_test.dart
     owner: wp8
     note: 两个人在两台服务器上的社群里碰头，再私聊；由 tests/e2e/wp8/app.sh 跑
+  - pattern: app/test/three_phones/
+    owner: wp8
+    note: 没有页面的手机，核心库在自己的进程里；由 tests/e2e/wp8/three_phones.sh 编译和使用
   - pattern: app/test/scenarios/communities.dart
     owner: wp8
     note: 社群的场景，对着 Mock 核心和真实的核心库都跑

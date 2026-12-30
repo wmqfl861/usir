@@ -9,17 +9,28 @@
   task whose execution matters (a purge, say) also needs a periodic catch-up.
 
 Tasks run outside any request, in their own Synapse log context.
+
+A name may end in the ID of a room or an event, which Synapse is not told: it keeps seven
+numbers for its metrics under every description that it has ever seen, until it restarts.
 """
 
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Awaitable, Callable
 from typing import Any, Protocol
 
 logger = logging.getLogger(__name__)
 
 Task = Callable[[], Awaitable[None]]
+
+#: From the ID of a room, an event or a user on.
+_ID = re.compile(r"_[!$@].*", re.DOTALL)
+
+
+def _description(name: str) -> str:
+    return "usir_" + _ID.sub("", name)
 
 
 class _DelayedCall(Protocol):
@@ -58,7 +69,7 @@ class Tasks:
         if interval_ms < 1000:
             raise ValueError("periodic tasks run at most once a second")
         self._periodic[name] = task
-        self._api.looping_background_call(self._run, interval_ms, name, desc=f"usir_{name}")
+        self._api.looping_background_call(self._run, interval_ms, name, desc=_description(name))
 
     async def run_now(self, name: str) -> bool:
         """Run a periodic task at once (tests, admin actions). False if it is already running."""
@@ -90,7 +101,9 @@ class Tasks:
             except Exception:
                 logger.exception("delayed task %s failed", name)
 
-        self._delayed[name] = self._api.delayed_background_call(delay_ms, run, desc=f"usir_{name}")
+        self._delayed[name] = self._api.delayed_background_call(
+            delay_ms, run, desc=_description(name)
+        )
 
     def cancel(self, name: str) -> bool:
         pending = self._delayed.pop(name, None)
