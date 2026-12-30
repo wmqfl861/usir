@@ -13,10 +13,11 @@ import '../messages/blocked_page.dart';
 import '../messages/chat_texts.dart';
 import '../messages/l10n/messages_localizations.dart';
 import 'l10n/me_localizations.dart';
+import 'own_data_page.dart';
 import 'setting_rows.dart';
 
 /// How the messages of private chats travel unless a chat has a choice of
-/// its own, and who can reach the user.
+/// its own, who can reach the user, and what the server has about them.
 class PrivacyPage extends StatelessWidget {
   const PrivacyPage({super.key});
 
@@ -118,6 +119,19 @@ class PrivacyPage extends StatelessWidget {
             ),
           ],
         ),
+        // The server answers nobody without a login.
+        if (loggedIn)
+          Section(
+            title: texts.meYourData,
+            children: [
+              SectionRow(
+                key: const Key('privacy.ownData'),
+                title: texts.meOwnData,
+                subtitle: texts.meOwnDataRowText,
+                onTap: () => openPage<void>(context, const OwnDataPage()),
+              ),
+            ],
+          ),
       ],
     );
   }

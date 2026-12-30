@@ -164,6 +164,87 @@
   "@meFromCommunitiesText": {
     "description": "Below that switch"
   },
+  "meYourData": "你的资料",
+  "@meYourData": {
+    "description": "Title of the part of the privacy page about what the server has about the user"
+  },
+  "meOwnData": "服务器上关于你的资料",
+  "@meOwnData": {
+    "description": "Row on the privacy page, and title of the page where the user saves what the server has about them as a file"
+  },
+  "meOwnDataRowText": "自己存一份，不用找运营者要",
+  "@meOwnDataRowText": {
+    "description": "Below that row"
+  },
+  "meOwnDataIntro": "把服务器上关于这个账号的资料存成一个文件。",
+  "@meOwnDataIntro": {
+    "description": "Below the title of that page"
+  },
+  "meOwnDataIn": "文件里有什么",
+  "@meOwnDataIn": {
+    "description": "Title of a list"
+  },
+  "meOwnDataAccount": "你这个账号",
+  "@meOwnDataAccount": {
+    "description": "First thing in the list"
+  },
+  "meOwnDataAccountText": "昵称和头像，怎样登录，登录着的手机，服务器上的设置",
+  "@meOwnDataAccountText": {
+    "description": "Below that"
+  },
+  "meOwnDataPeople": "你的私聊和社群",
+  "@meOwnDataPeople": {
+    "description": "Second thing in the list"
+  },
+  "meOwnDataPeopleText": "和谁私聊，在哪些社群里，举报过什么、结果怎样",
+  "@meOwnDataPeopleText": {
+    "description": "Below that"
+  },
+  "meOwnDataSent": "你发过的",
+  "@meOwnDataSent": {
+    "description": "Third thing in the list"
+  },
+  "meOwnDataSentText": "传过哪些文件，在不加密的社群里发过什么消息",
+  "@meOwnDataSentText": {
+    "description": "Below that"
+  },
+  "meOwnDataNot": "服务器读不懂的不在里面",
+  "@meOwnDataNot": {
+    "description": "Last in the list: what the file does not have"
+  },
+  "meOwnDataNotText": "私聊和加密社群里的消息在你的手机上，用“导出备份文件”可以存一份。",
+  "@meOwnDataNotText": {
+    "description": "Below that. In quotes is backupExport of the backup pages"
+  },
+  "meOwnDataOpen": "这个文件不加密",
+  "@meOwnDataOpen": {
+    "description": "Title of a warning"
+  },
+  "meOwnDataOpenText": "谁打开都看得到你和谁私聊、在哪些社群里。存到只有你打得开的地方。",
+  "@meOwnDataOpenText": {
+    "description": "Below that"
+  },
+  "meOwnDataGo": "存成文件",
+  "@meOwnDataGo": {
+    "description": "Button"
+  },
+  "meOwnDataName": "U社资料 {date}.json",
+  "@meOwnDataName": {
+    "description": "Name of the file. date is a day such as 2026-12-31",
+    "placeholders": {
+      "date": {
+        "type": "String"
+      }
+    }
+  },
+  "meOwnDataSaved": "存好了。放到电脑上，用文本编辑器打开，看得最清楚。每一项是什么，“我的”里的“帮助和联系”写着。",
+  "@meOwnDataSaved": {
+    "description": "The user has saved the file"
+  },
+  "meOwnDataOld": "这台服务器的版本旧，还不能自己存。请写信给它的运营者，要一份。",
+  "@meOwnDataOld": {
+    "description": "The server cannot give a copy"
+  },
   "meNotificationContent": "通知里显示什么",
   "@meNotificationContent": {
     "description": "Title of the choice of what notifications show"

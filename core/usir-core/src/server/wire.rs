@@ -5,6 +5,7 @@
 //! ignored: a newer server may have more.
 
 pub(super) mod communities;
+pub(super) mod own_data;
 pub(super) mod reports;
 pub(super) mod standing;
 

@@ -133,6 +133,66 @@ class MeLocalizationsZh extends MeLocalizations {
       '关掉以后，从社群成员列表发来的私聊请求会自动拒绝，不打扰你。扫了你的二维码或者有你链接的人，照常可以发来请求。';
 
   @override
+  String get meYourData => '你的资料';
+
+  @override
+  String get meOwnData => '服务器上关于你的资料';
+
+  @override
+  String get meOwnDataRowText => '自己存一份，不用找运营者要';
+
+  @override
+  String get meOwnDataIntro => '把服务器上关于这个账号的资料存成一个文件。';
+
+  @override
+  String get meOwnDataIn => '文件里有什么';
+
+  @override
+  String get meOwnDataAccount => '你这个账号';
+
+  @override
+  String get meOwnDataAccountText => '昵称和头像，怎样登录，登录着的手机，服务器上的设置';
+
+  @override
+  String get meOwnDataPeople => '你的私聊和社群';
+
+  @override
+  String get meOwnDataPeopleText => '和谁私聊，在哪些社群里，举报过什么、结果怎样';
+
+  @override
+  String get meOwnDataSent => '你发过的';
+
+  @override
+  String get meOwnDataSentText => '传过哪些文件，在不加密的社群里发过什么消息';
+
+  @override
+  String get meOwnDataNot => '服务器读不懂的不在里面';
+
+  @override
+  String get meOwnDataNotText => '私聊和加密社群里的消息在你的手机上，用“导出备份文件”可以存一份。';
+
+  @override
+  String get meOwnDataOpen => '这个文件不加密';
+
+  @override
+  String get meOwnDataOpenText => '谁打开都看得到你和谁私聊、在哪些社群里。存到只有你打得开的地方。';
+
+  @override
+  String get meOwnDataGo => '存成文件';
+
+  @override
+  String meOwnDataName(String date) {
+    return 'U社资料 $date.json';
+  }
+
+  @override
+  String get meOwnDataSaved =>
+      '存好了。放到电脑上，用文本编辑器打开，看得最清楚。每一项是什么，“我的”里的“帮助和联系”写着。';
+
+  @override
+  String get meOwnDataOld => '这台服务器的版本旧，还不能自己存。请写信给它的运营者，要一份。';
+
+  @override
   String get meNotificationContent => '通知里显示什么';
 
   @override

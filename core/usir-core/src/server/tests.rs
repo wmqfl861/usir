@@ -4,6 +4,7 @@
 //! What a real one does is in `tests/devserver.rs`.
 
 mod communities;
+mod own_data;
 mod reports;
 mod standing;
 

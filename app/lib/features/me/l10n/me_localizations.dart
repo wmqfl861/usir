@@ -324,6 +324,120 @@ abstract class MeLocalizations {
   /// **'关掉以后，从社群成员列表发来的私聊请求会自动拒绝，不打扰你。扫了你的二维码或者有你链接的人，照常可以发来请求。'**
   String get meFromCommunitiesText;
 
+  /// Title of the part of the privacy page about what the server has about the user
+  ///
+  /// In zh, this message translates to:
+  /// **'你的资料'**
+  String get meYourData;
+
+  /// Row on the privacy page, and title of the page where the user saves what the server has about them as a file
+  ///
+  /// In zh, this message translates to:
+  /// **'服务器上关于你的资料'**
+  String get meOwnData;
+
+  /// Below that row
+  ///
+  /// In zh, this message translates to:
+  /// **'自己存一份，不用找运营者要'**
+  String get meOwnDataRowText;
+
+  /// Below the title of that page
+  ///
+  /// In zh, this message translates to:
+  /// **'把服务器上关于这个账号的资料存成一个文件。'**
+  String get meOwnDataIntro;
+
+  /// Title of a list
+  ///
+  /// In zh, this message translates to:
+  /// **'文件里有什么'**
+  String get meOwnDataIn;
+
+  /// First thing in the list
+  ///
+  /// In zh, this message translates to:
+  /// **'你这个账号'**
+  String get meOwnDataAccount;
+
+  /// Below that
+  ///
+  /// In zh, this message translates to:
+  /// **'昵称和头像，怎样登录，登录着的手机，服务器上的设置'**
+  String get meOwnDataAccountText;
+
+  /// Second thing in the list
+  ///
+  /// In zh, this message translates to:
+  /// **'你的私聊和社群'**
+  String get meOwnDataPeople;
+
+  /// Below that
+  ///
+  /// In zh, this message translates to:
+  /// **'和谁私聊，在哪些社群里，举报过什么、结果怎样'**
+  String get meOwnDataPeopleText;
+
+  /// Third thing in the list
+  ///
+  /// In zh, this message translates to:
+  /// **'你发过的'**
+  String get meOwnDataSent;
+
+  /// Below that
+  ///
+  /// In zh, this message translates to:
+  /// **'传过哪些文件，在不加密的社群里发过什么消息'**
+  String get meOwnDataSentText;
+
+  /// Last in the list: what the file does not have
+  ///
+  /// In zh, this message translates to:
+  /// **'服务器读不懂的不在里面'**
+  String get meOwnDataNot;
+
+  /// Below that. In quotes is backupExport of the backup pages
+  ///
+  /// In zh, this message translates to:
+  /// **'私聊和加密社群里的消息在你的手机上，用“导出备份文件”可以存一份。'**
+  String get meOwnDataNotText;
+
+  /// Title of a warning
+  ///
+  /// In zh, this message translates to:
+  /// **'这个文件不加密'**
+  String get meOwnDataOpen;
+
+  /// Below that
+  ///
+  /// In zh, this message translates to:
+  /// **'谁打开都看得到你和谁私聊、在哪些社群里。存到只有你打得开的地方。'**
+  String get meOwnDataOpenText;
+
+  /// Button
+  ///
+  /// In zh, this message translates to:
+  /// **'存成文件'**
+  String get meOwnDataGo;
+
+  /// Name of the file. date is a day such as 2026-12-31
+  ///
+  /// In zh, this message translates to:
+  /// **'U社资料 {date}.json'**
+  String meOwnDataName(String date);
+
+  /// The user has saved the file
+  ///
+  /// In zh, this message translates to:
+  /// **'存好了。放到电脑上，用文本编辑器打开，看得最清楚。每一项是什么，“我的”里的“帮助和联系”写着。'**
+  String get meOwnDataSaved;
+
+  /// The server cannot give a copy
+  ///
+  /// In zh, this message translates to:
+  /// **'这台服务器的版本旧，还不能自己存。请写信给它的运营者，要一份。'**
+  String get meOwnDataOld;
+
   /// Title of the choice of what notifications show
   ///
   /// In zh, this message translates to:

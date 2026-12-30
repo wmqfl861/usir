@@ -496,6 +496,17 @@ class MockAuthApi with MockOpaque implements AuthApi {
     return null;
   }
 
+  /// Whether the server is too old to say what it has about an account.
+  bool givesNoOwnData = false;
+
+  @override
+  Future<bool> exportOwnData({required String path}) async {
+    phone
+      ..requireSession()
+      ..throwServerError();
+    return !givesNoOwnData;
+  }
+
   /// The second verifications the app was asked for so far, the latest
   /// last.
   final List<MockReauth> reauths = [];

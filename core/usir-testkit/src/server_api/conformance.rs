@@ -12,6 +12,7 @@
 
 mod communities;
 mod media;
+mod own_data;
 mod reports;
 
 use std::fmt::Debug;
@@ -19,7 +20,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use usir_types::crypto::{CrossSigningReset, ReauthCredential};
 use usir_types::error::codes::{M_FORBIDDEN, M_INVALID_PARAM, M_UNKNOWN_TOKEN, NO_SESSION};
 use usir_types::error_codes::*;
@@ -33,6 +34,7 @@ use usir_types::{CommunityRef, DeviceId, ErrorKind, Result, ServerApi, UserId};
 
 pub use self::communities::*;
 pub use self::media::*;
+pub use self::own_data::*;
 pub use self::reports::*;
 
 const TEN_MINUTES: Duration = Duration::from_secs(600);
@@ -158,6 +160,7 @@ macro_rules! server_conformance_tests {
             a_message_of_a_chat_opens_with_its_own_key,
             whoever_reported_sees_their_own,
             reports_need_a_login,
+            an_account_gets_what_the_server_keeps_about_it,
         );
     };
     (@cases $harness:expr; $($case:ident),* $(,)?) => {

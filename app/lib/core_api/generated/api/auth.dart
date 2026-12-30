@@ -96,6 +96,22 @@ abstract class AuthApi implements RustOpaqueInterface {
   /// account that is logged in.
   Future<void> discardKeyIdentity();
 
+  /// Writes what the server keeps about the account to the new file `path`,
+  /// for the user to have: no operator has to do anything for it, or hears
+  /// of it. One JSON object with the sections of `OwnData`
+  /// (`contracts/http/client-governance.yaml`), which may be more than this
+  /// version knows of. The app says first what is in it, and that the file
+  /// is not encrypted. Also for a suspended account.
+  ///
+  /// Takes a second or two, and minutes for an account with tens of
+  /// thousands of messages that the server can read.
+  ///
+  /// `false`: the server is too old for this, and there is no file. The app
+  /// then says that the user can ask the operator. After an error there is
+  /// none either. Fails with `M_LIMIT_EXCEEDED` (`RateLimited`) after
+  /// several within an hour.
+  Future<bool> exportOwnData({required String path});
+
   /// Logs in again to the key identity of this phone with the key that is
   /// still here, so that nobody has to look for their 12 words, or loses
   /// the account because this key is all they have of it. Only

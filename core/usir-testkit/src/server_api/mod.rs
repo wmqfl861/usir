@@ -14,7 +14,8 @@
 //! `client-governance.yaml`), in the order in which the server modules look
 //! at things; the conformance suite ([`conformance`]) compares the two. Left
 //! out: how often an address or an account may ask for something, except for
-//! one code a minute and twenty reports a day; that a login passphrase must
+//! one code a minute and twenty reports a day; what else than its rooms and
+//! messages the server keeps about an account; that a login passphrase must
 //! not be a common one; the wait after several wrong ones; and that new key
 //! identities may own and join fewer communities.
 //!
@@ -34,6 +35,7 @@
 mod communities;
 pub mod conformance;
 mod media;
+mod own_data;
 mod reports;
 
 #[cfg(test)]
@@ -57,10 +59,10 @@ use usir_types::media::{MediaClaim, MediaDeclaration};
 use usir_types::server_api::{
     Challenge, ChallengeAnswer, Closing, CodeAddress, CodeSent, CodeSession, CommunityMedia, CommunityPreview,
     Deletion, DirectoryCategory, DirectoryPage, DirectoryQuery, FoundServer, KeyChallenge, KeyLogin, ListingStatus,
-    LoginGuard, LoginMethod, LoginResult, LoginService, MediaUsage, NewCommunity, NewReport, OwnReports, Reachability,
-    ReauthProof, ReauthScope, ReauthSigner, ReauthStarted, Reauthenticated, RelayCredentials, ReportOperator,
-    ReportReceipt, ReportTarget, ServerAddress, ServerInfo, ServerLimits, ServerRetention, ServiceLogin, ServiceNonce,
-    Suspension, Takeover, codes,
+    LoginGuard, LoginMethod, LoginResult, LoginService, MediaUsage, NewCommunity, NewReport, OwnDataPage, OwnReports,
+    Reachability, ReauthProof, ReauthScope, ReauthSigner, ReauthStarted, Reauthenticated, RelayCredentials,
+    ReportOperator, ReportReceipt, ReportTarget, ServerAddress, ServerInfo, ServerLimits, ServerRetention,
+    ServiceLogin, ServiceNonce, Suspension, Takeover, codes,
 };
 use usir_types::{
     CommunityRef, DeviceId, ErrorKind, EventId, Result, RoomId, ServerApi, Servers, Timestamp, UserId, UsirError,
@@ -1525,5 +1527,9 @@ impl ServerApi for FakeServerApi {
 
     async fn deletion(&self, room_id: &RoomId, event_id: &EventId) -> Result<Option<Deletion>> {
         self.why_deleted(room_id, event_id)
+    }
+
+    async fn own_data(&self, cursor: Option<&str>) -> Result<Option<OwnDataPage>> {
+        self.copy(cursor).map(Some)
     }
 }

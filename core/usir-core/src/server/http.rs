@@ -37,6 +37,10 @@ const IDLE_TIMEOUT: Duration = Duration::from_secs(20);
 /// descriptions of up to 1000 characters.
 pub(super) const MAX_ANSWER_BYTES: usize = 256 * 1024;
 
+/// The same for a page of what a server keeps about an account: up to 1 MiB
+/// of its messages, or every room and every setting that it has.
+pub(super) const MAX_OWN_DATA_BYTES: usize = 16 * 1024 * 1024;
+
 /// Makes requests; one for the whole app.
 #[derive(Clone)]
 pub(super) struct Http {

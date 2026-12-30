@@ -737,6 +737,24 @@ impl AuthApi {
         Ok(reauth.map(Reauth::new))
     }
 
+    /// Writes what the server keeps about the account to the new file `path`,
+    /// for the user to have: no operator has to do anything for it, or hears
+    /// of it. One JSON object with the sections of `OwnData`
+    /// (`contracts/http/client-governance.yaml`), which may be more than this
+    /// version knows of. The app says first what is in it, and that the file
+    /// is not encrypted. Also for a suspended account.
+    ///
+    /// Takes a second or two, and minutes for an account with tens of
+    /// thousands of messages that the server can read.
+    ///
+    /// `false`: the server is too old for this, and there is no file. The app
+    /// then says that the user can ask the operator. After an error there is
+    /// none either. Fails with `M_LIMIT_EXCEEDED` (`RateLimited`) after
+    /// several within an hour.
+    pub async fn export_own_data(&self, path: String) -> Result<bool, UsirError> {
+        self.core.online.write_own_data(path.into()).await
+    }
+
     /// The account's login passphrase, as the server has it now.
     pub async fn login_guard(&self) -> Result<LoginGuard, UsirError> {
         Ok(self.core.logins.login_guard().await?.into())

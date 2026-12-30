@@ -152,6 +152,74 @@ class MeLocalizationsEn extends MeLocalizations {
       'When this is off, requests from member lists are declined without disturbing you. Whoever scanned your QR code or has your link can still send you one.';
 
   @override
+  String get meYourData => 'Your data';
+
+  @override
+  String get meOwnData => 'What the server has about you';
+
+  @override
+  String get meOwnDataRowText =>
+      'Save a copy yourself, without asking the operator';
+
+  @override
+  String get meOwnDataIntro =>
+      'This saves what your server has about this account as a file.';
+
+  @override
+  String get meOwnDataIn => 'What is in the file';
+
+  @override
+  String get meOwnDataAccount => 'Your account';
+
+  @override
+  String get meOwnDataAccountText =>
+      'Name and picture, how you log in, the phones that are logged in, and the settings on the server';
+
+  @override
+  String get meOwnDataPeople => 'Your chats and communities';
+
+  @override
+  String get meOwnDataPeopleText =>
+      'Who you chat with, which communities you are in, what you reported and what came of it';
+
+  @override
+  String get meOwnDataSent => 'What you sent';
+
+  @override
+  String get meOwnDataSentText =>
+      'Which files you sent, and your messages in communities that are not encrypted';
+
+  @override
+  String get meOwnDataNot => 'What the server cannot read is not in it';
+
+  @override
+  String get meOwnDataNotText =>
+      'The messages of private chats and encrypted communities are on your phone. “Export a backup file” saves them.';
+
+  @override
+  String get meOwnDataOpen => 'This file is not encrypted';
+
+  @override
+  String get meOwnDataOpenText =>
+      'Whoever opens it sees who you chat with and which communities you are in. Put it where only you can open it.';
+
+  @override
+  String get meOwnDataGo => 'Save as a file';
+
+  @override
+  String meOwnDataName(String date) {
+    return 'U社 data $date.json';
+  }
+
+  @override
+  String get meOwnDataSaved =>
+      'Saved. It is easiest to read on a computer, in a text editor. “Help and contact” under “Me” says what each part is.';
+
+  @override
+  String get meOwnDataOld =>
+      'This server runs an older version that cannot do this yet. Please write to its operator and ask for a copy.';
+
+  @override
   String get meNotificationContent => 'What notifications show';
 
   @override

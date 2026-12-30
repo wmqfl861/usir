@@ -56,9 +56,9 @@ use usir_types::media::{MediaClaim, MediaDeclaration};
 use usir_types::server_api::{
     Challenge, ChallengeAnswer, Closing, CodeAddress, CodeSent, CodeSession, CommunityMedia, CommunityPreview,
     Deletion, DirectoryCategory, DirectoryPage, DirectoryQuery, KeyChallenge, KeyLogin, ListingStatus, LoginGuard,
-    LoginMethod, LoginResult, LoginService, MediaUsage, NewCommunity, NewReport, OwnReports, Reachability, ReauthProof,
-    ReauthScope, ReauthSigner, ReauthStarted, Reauthenticated, RelayCredentials, ReportOperator, ReportReceipt,
-    ReportTarget, ServerAddress, ServerInfo, ServiceLogin, ServiceNonce, Suspension, Takeover,
+    LoginMethod, LoginResult, LoginService, MediaUsage, NewCommunity, NewReport, OwnDataPage, OwnReports, Reachability,
+    ReauthProof, ReauthScope, ReauthSigner, ReauthStarted, Reauthenticated, RelayCredentials, ReportOperator,
+    ReportReceipt, ReportTarget, ServerAddress, ServerInfo, ServiceLogin, ServiceNonce, Suspension, Takeover,
 };
 use usir_types::{Clock, CommunityRef, EventId, JoinMode, Result, Rng, RoomId, ServerApi, Servers, Timestamp, UserId};
 
@@ -142,6 +142,7 @@ patient! {
     async fn suspension(&self) -> Option<Suspension>;
     async fn closing(&self, space_id: &RoomId) -> Option<Closing>;
     async fn deletion(&self, room_id: &RoomId, event_id: &EventId) -> Option<Deletion>;
+    async fn own_data(&self, cursor: Option<&str>) -> Option<OwnDataPage>;
 }
 
 struct SynapseHarness {

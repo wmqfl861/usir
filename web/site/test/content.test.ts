@@ -8,8 +8,9 @@
 // it and the page about appeals give the module's own numbers. The guide calls the pages,
 // buttons and results of the console by the names that they have in its language, and has
 // the sections that the console links to. The privacy policy and the page about child
-// safety have what the two stores look for, the page with help says how to reach us, and
-// what the pages say about how long something takes or stays is what the servers do.
+// safety have what the two stores look for, the page with help says how to reach us and
+// what is in the copy of one's own data, and what the pages say about how long something
+// takes or stays is what the servers do.
 
 import { readdirSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
@@ -305,6 +306,21 @@ describe("the page with help", () => {
       expect(first).toContain(`href="mailto:${MAIL}"`);
       expect(headings.at(-1)?.id).toBe("contact");
       expect(body.text.split('<h2 id="contact">')[1]).toContain(`href="mailto:${MAIL}"`);
+    }
+  });
+
+  it("says what each part of the copy of one's own data is", () => {
+    const contract = read("contracts/http/client-governance.yaml");
+    const [, copy = ""] = /\n {4}OwnData:\n(.*?)\n {4}\w+:\n/s.exec(contract) ?? [];
+    const parts = [...copy.matchAll(/^ {8}(\w+):/gm)].map((m) => m[1]);
+    expect(parts).toContain("messages");
+    for (const language of LANGUAGES) {
+      const { text } = TEXTS[language].help.body;
+      const [, table = ""] = /<h2 id="your-data">.*?<tbody>(.*?)<\/tbody>/s.exec(text) ?? [];
+      const names = [...table.matchAll(/<tr>\s*<td>(.*?)<\/td>/gs)].flatMap((row) =>
+        [...(row[1] ?? "").matchAll(CODE)].map((m) => m[1]),
+      );
+      expect(names.sort()).toEqual([...parts].sort());
     }
   });
 
