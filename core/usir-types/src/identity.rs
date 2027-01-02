@@ -1290,6 +1290,16 @@ pub trait IdentityProvider: Send + Sync {
     /// same `recovery` then. Otherwise fails like that method.
     async fn receive_record_key(&self, recovery: &RecoverySecret) -> Result<()>;
 
+    /// The number of the record key that this device keeps for the account's
+    /// current identity: the `kid` of what [`seal`](IdentityProvider::seal)
+    /// makes with it. `None` while it keeps none.
+    ///
+    /// Asks no server, which may have another one by now, and does not wait
+    /// for whoever asks it. Whoever has sealed records compares it, when the
+    /// app starts, with the one that they are sealed with: the app may have
+    /// ended before they heard of [`IdentityEvent::RecordKeyChanged`].
+    async fn record_key_id(&self) -> Result<Option<String>>;
+
     /// Seals `record` in the `usir-sealed-v1` format (`sealed-record.md`) for
     /// the account data of `room`, with the purpose `ctx` (for example
     /// `usir:dm-peer:v1`). The result is the content to store.
