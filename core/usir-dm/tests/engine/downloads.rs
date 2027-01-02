@@ -427,6 +427,42 @@ fn what_is_gone_can_be_had_once_the_server_brings_the_message() {
     assert_eq!(here(&mut world, &bob, &chat, &message), document.files);
 }
 
+/// What came from the server while Bob blocked Alice counts once he unblocks
+/// her. Otherwise a message whose file waits for him on a channel would never
+/// count as received.
+#[test]
+fn a_copy_from_while_the_peer_was_blocked_confirms_the_message() {
+    let (mut world, alice, bob, chat) = talking();
+    world.block(&bob, &alice.user).unwrap();
+    let message = send(&mut world, &alice, &chat, &Attached::document(20 * MIB + 1)).unwrap();
+    world.sync_all(&[&alice, &bob]);
+    let sent = through_server(OutgoingState::Sent);
+    assert_eq!(world.outgoing(&alice, &chat, &message), sent);
+    assert!(world.archived(&bob, &chat).is_empty());
+
+    // The channel is faster than the server.
+    let gate = bob.network.hold(Call::FillGap);
+    world.unblock(&bob, &alice.user).unwrap();
+    let _shown = meet(&mut world, &alice, &bob, &chat);
+    world.pass(SECOND);
+    assert_eq!(world.archived(&bob, &chat).len(), 1);
+    assert!(here(&mut world, &bob, &chat, &message).is_empty());
+    assert_eq!(state(&mut world, &bob, &chat, &message), None, "it waits for the user");
+    for phone in [&alice, &bob] {
+        world.show_app(phone, false);
+    }
+    world.pass(MINUTE);
+    world.sync_all(&[&alice, &bob]);
+    let both_ways = |state| status_of(state, [Path::Direct, Path::Server].into());
+    assert_eq!(world.outgoing(&alice, &chat, &message), both_ways(OutgoingState::Sent));
+    gate.open();
+    world.sync_all(&[&bob, &alice]);
+    assert_eq!(
+        world.outgoing(&alice, &chat, &message),
+        both_ways(OutgoingState::Delivered)
+    );
+}
+
 /// The copy from the server says as little about where the files are as the
 /// one that came over the channel.
 #[test]
@@ -681,6 +717,28 @@ fn what_the_other_phone_has_yet_to_get_stays_while_the_rest_comes_back() {
         roles(&mut world, &alice, &chat, &message),
         [FileRole::Picture, FileRole::Small]
     );
+}
+
+#[test]
+fn what_came_back_stays_until_the_other_phone_has_it() {
+    let document = Attached::document(300 * KIB);
+    let (mut world, alice, bob, chat) = talking();
+    let message = send(&mut world, &alice, &chat, &document).unwrap();
+    let backup = alice.disk.copy();
+    let alice = world.replace_phone(alice, backup, &[&bob]);
+    download(&mut world, &alice, &chat, &message).unwrap();
+    assert_eq!(noted(&mut world, &alice), [1, 0]);
+    clear(&mut world, &alice, &chat);
+    assert_eq!(here(&mut world, &alice, &chat, &message), document.files);
+    // Only her phone has it by the time that Bob is back.
+    lose_on_server(&mut world, &alice, &chat, &message);
+    bob.network.expire_messages(true);
+    let _shown = meet(&mut world, &alice, &bob, &chat);
+    world.pass(SECOND);
+    assert_eq!(here(&mut world, &bob, &chat, &message), document.files);
+    assert_eq!(noted(&mut world, &alice), [0, 0]);
+    clear(&mut world, &alice, &chat);
+    assert!(complete(&mut world, &alice, &chat, &message).is_empty());
 }
 
 // --- What broke off -------------------------------------------------------------------------

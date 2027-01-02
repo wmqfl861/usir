@@ -757,17 +757,14 @@ fn what_was_written_before_a_chat_shows_comes_from_the_server() {
             world.block(&alice, &bob.user).unwrap();
         }
         world.give_record_key(&alice);
-        // The user does not want to hear what a blocked account wrote, also
-        // not later.
+        // The user does not want to hear what a blocked account wrote.
         if is_blocked {
-            world.unblock(&alice, &bob.user).unwrap();
             world.restart(&mut alice);
+            world.sync(&alice);
+            assert_eq!(world.messages(&alice, &chat), []);
+            world.unblock(&alice, &bob.user).unwrap();
         }
-        let expected: Vec<_> = texts
-            .iter()
-            .filter(|_| !is_blocked)
-            .map(|text| ("bob", &text[..]))
-            .collect();
+        let expected: Vec<_> = texts.iter().map(|text| ("bob", &text[..])).collect();
         assert_eq!(world.messages(&alice, &chat), said(&expected));
     }
 }
