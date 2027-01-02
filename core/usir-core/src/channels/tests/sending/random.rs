@@ -834,9 +834,10 @@ impl Life {
         for body in self.written.iter().filter(|body| !of_bob.contains(body)) {
             assert_ne!(there.contains(body), taken_back.contains(body), "{body}");
         }
-        // Then the event of it does not come any more, either.
+        // The event of a deleted one does not come any more, either.
         for message in phone.messages().await.iter().filter(|message| message.marks().unplaced) {
-            assert!(self.of_bob.contains_key(message.event_id.as_ref().unwrap()));
+            let by_bob = self.of_bob.contains_key(message.event_id.as_ref().unwrap());
+            assert!(by_bob || self.taken_back.contains_key(&message.id), "{message:?}");
         }
         let waits = |body: &&String| {
             let is_overtaken = self.failed.contains(*body) || self.files.contains_key(*body);

@@ -416,14 +416,16 @@ async fn a_message_can_be_deleted_before_its_sender_hears_of_it() {
     let now = ["recalled by Operator", "really?", "recalled by Operator", "really?"];
     assert_eq!(alice.shows().await, now);
     for id in [&one, &two] {
-        assert!(!alice.message(id).await.marks().unplaced);
+        assert!(alice.message(id).await.marks().unplaced);
         // There is nothing to send any more.
         alice.sends_again(id).await.unwrap();
     }
     assert_eq!(alice.sends_out().await, []);
+    // They stay there, although they went just now.
+    bob.says("well").await;
     alice.sync().await;
-    assert_eq!(alice.shows().await, now);
-    assert_eq!(community.has(&bob).await, ["really?"; 2]);
+    assert_eq!(alice.shows().await, [&now[..], &["well"]].concat());
+    assert_eq!(community.has(&bob).await, ["really?", "really?", "well"]);
 }
 
 /// The phone keeps an encrypted one, where it was before it was deleted.
@@ -437,13 +439,15 @@ async fn an_encrypted_message_can_be_deleted_before_its_sender_hears_of_it() {
     let event = before.event_id.clone().unwrap();
     community.clock.advance(SECOND);
     community.service.redact(&community.room, &event).await.unwrap();
-    bob.says("really?").await;
-    for _ in 0..2 {
+    // What comes then is behind it, although it went only just now.
+    let all = ["one, deleted", "really?", "well"];
+    for (n, next) in [(1, all[1]), (2, all[2]), (3, "")] {
         alice.sync().await;
-        assert_eq!(alice.shows().await, ["one, deleted", "really?"]);
+        assert_eq!(alice.shows().await, all[..n]);
+        bob.says(next).await;
     }
     let now = alice.message(&one).await;
-    assert!(!now.marks().unplaced);
+    assert!(now.marks().unplaced);
     assert_eq!(now.sent_at(), before.sent_at());
 }
 
