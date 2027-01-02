@@ -719,6 +719,8 @@ fn nothing_from_before_a_rotation_is_used_on_a_random_walk() {
                     block_on(async {
                         let harness = FakeIdentityHarness::new();
                         let mut walk = Walk::new(&harness, seed * 1_000_003).await;
+                        // What fails shows all of this: `WALK_FROM` of the walk comes first.
+                        walk.trace.push(format!("seed {seed}"));
                         for _ in 0..steps {
                             walk.step().await;
                         }

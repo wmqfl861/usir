@@ -295,6 +295,17 @@ void main() {
           ),
           item(
             incoming(
+              '8b',
+              '',
+              ago: _minute * 15,
+              sender: ben,
+              content: const MessageContent.unreadable(
+                reason: UnreadableReason.notThereYet,
+              ),
+            ),
+          ),
+          item(
+            incoming(
               '9',
               '',
               ago: _minute * 10,

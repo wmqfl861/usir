@@ -197,6 +197,10 @@ class ConversationLocalizationsEn extends ConversationLocalizations {
       'The key of this message has not arrived yet. The message opens by itself when it does';
 
   @override
+  String get conversationNotThereYet =>
+      'This message was sent before you joined or just after, or before you logged in on this phone, so it cannot be read here. If it stays like this, you can ask for it to be sent again';
+
+  @override
   String get conversationDamaged =>
       'This message is damaged and cannot be read';
 

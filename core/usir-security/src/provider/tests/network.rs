@@ -118,6 +118,19 @@ struct Inner {
     private_keys: HashMap<Vec<u8>, SecretBytes>,
 }
 
+impl Inner {
+    /// Fails when the phone has no space for what `request` brings.
+    fn has_space_for(&mut self, request: &str) -> Result<()> {
+        match self.full_at.take_if(|full_at| *full_at == request) {
+            None => Ok(()),
+            Some(_) => {
+                let (kind, code) = (ErrorKind::Conflict, archive_codes::STORAGE_FULL);
+                Err(UsirError::new(kind, code, "no space for the answer"))
+            }
+        }
+    }
+}
+
 /// Counts one more against `failure`, which comes after a number of others.
 /// When it is this one, answers whether it is done all the same.
 fn fails_now(failure: &mut Option<(usize, bool)>) -> Option<bool> {
@@ -293,10 +306,7 @@ impl Network {
         let broken = {
             let mut inner = self.lock();
             inner.requests.push(name);
-            if inner.full_at.take_if(|request| *request == name).is_some() {
-                let (kind, code) = (ErrorKind::Conflict, archive_codes::STORAGE_FULL);
-                return Err(UsirError::new(kind, code, "no space for the answer"));
-            }
+            inner.has_space_for(name)?;
             let broken = fails_now(&mut inner.breaks);
             let broken_here = inner.breaks_at.take_if(|(request, _)| *request == name);
             let broken = broken.or(broken_here.map(|(_, heard)| heard));
@@ -868,6 +878,7 @@ impl CryptoGateway for Keys {
 
     async fn import_room_keys(&self, room_keys: Vec<Json>) -> Result<RoomKeysImported> {
         self.network.arrives("import_room_keys").await;
+        self.network.lock().has_space_for("import_room_keys")?;
         self.device.import_room_keys(room_keys).await
     }
 

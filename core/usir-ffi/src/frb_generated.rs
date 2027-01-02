@@ -18007,7 +18007,8 @@ impl SseDecode for crate::api::conversation::UnreadableReason {
         let mut inner = <i32>::sse_decode(deserializer);
         return match inner {
             0 => crate::api::conversation::UnreadableReason::KeyMissing,
-            1 => crate::api::conversation::UnreadableReason::Damaged,
+            1 => crate::api::conversation::UnreadableReason::NotThereYet,
+            2 => crate::api::conversation::UnreadableReason::Damaged,
             _ => unreachable!("Invalid variant for UnreadableReason: {}", inner),
         };
     }
@@ -23205,7 +23206,8 @@ impl flutter_rust_bridge::IntoDart for crate::api::conversation::UnreadableReaso
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         match self {
             Self::KeyMissing => 0.into_dart(),
-            Self::Damaged => 1.into_dart(),
+            Self::NotThereYet => 1.into_dart(),
+            Self::Damaged => 2.into_dart(),
             _ => unreachable!(),
         }
     }
@@ -28762,7 +28764,8 @@ impl SseEncode for crate::api::conversation::UnreadableReason {
         <i32>::sse_encode(
             match self {
                 crate::api::conversation::UnreadableReason::KeyMissing => 0,
-                crate::api::conversation::UnreadableReason::Damaged => 1,
+                crate::api::conversation::UnreadableReason::NotThereYet => 1,
+                crate::api::conversation::UnreadableReason::Damaged => 2,
                 _ => {
                     unimplemented!("");
                 }

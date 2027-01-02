@@ -517,6 +517,7 @@ class FakeStore:
         #: The events that were taken out of memory, to be read again, in order.
         self.forgotten: list[str] = []
         self.paginate_room_events_by_topological_ordering: Any = None
+        self._purge_history_txn: Any = None
 
     def _invalidate_local_get_event_cache(self, event_id: str) -> None:
         self.forgotten.append(event_id)

@@ -74,7 +74,7 @@ impl App {
     }
 
     /// The app of a new key identity on `server`, once it has set itself up.
-    async fn of_new_key(phone: &Phone, server: &Arc<SynapseHarness>) -> Self {
+    pub(super) async fn of_new_key(phone: &Phone, server: &Arc<SynapseHarness>) -> Self {
         let app = Self::open(phone).await;
         let backup = phone.dir.path().join("key.usir");
         new_key(&app.account, &server.address.name, backup).await;

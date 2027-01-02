@@ -310,6 +310,31 @@ fn another_identity_of_the_account_is_said() {
     });
 }
 
+/// A device notes whose private keys it is about to take before it has them,
+/// and somebody may look just then. Nobody has replaced anything: the identity
+/// is the account's. So it is when the server shows it again after another
+/// one, for which the device has dropped them.
+#[test]
+fn an_identity_without_its_private_keys_is_not_another_one() {
+    let harness = RealIdentityHarness::new();
+    let setup = Setup::new(&harness);
+    block_on(async {
+        let alice = setup.key_account(1455).await;
+        let bob = setup.regular_account("bob", 1456).await;
+        for phone in [&alice, &bob] {
+            let user = phone.user_id();
+            let own = setup.server.shown_identity(&user).unwrap();
+            setup.server_master_key(&user).await;
+            let replaced = standing(&[Concern::IdentityReplaced], false);
+            assert_eq!(phone.identity.standing().await.unwrap(), replaced);
+            setup.server.show_identity(&user, &own).unwrap();
+            assert_eq!(phone.client.held_master_key().await.unwrap(), None);
+            assert_eq!(phone.client.last_held_master_key().await.unwrap(), Some(own));
+            assert_eq!(phone.identity.standing().await.unwrap(), standing(&[], false));
+        }
+    });
+}
+
 /// The key of another account, which waits on the phone to be used, says
 /// nothing about the one that is logged in.
 #[test]

@@ -731,6 +731,10 @@ class CommunitiesLocalizationsZh extends CommunitiesLocalizations {
   String get communitiesFilesKeyMissing => '这个文件的密钥还没有到，到了会自动显示';
 
   @override
+  String get communitiesFilesNotThereYet =>
+      '发这个文件时，你还没有进来或者刚进来，或者还没有在这台手机上登录，所以打不开。一直这样的话，可以请对方再发一次';
+
+  @override
   String get communitiesFilesDamaged => '这里有一个文件，它的信息损坏了，读不出来';
 
   @override

@@ -1171,7 +1171,7 @@ async fn nobody_is_named_when_nobody_vouches_for_it() {
         ..expected
     };
     assert_eq!(pane.shows("$3", |_| true).await, expected);
-    for (id, reason) in [("$4", UnreadableReason::KeyMissing), ("$5", UnreadableReason::Damaged)] {
+    for (id, reason) in [("$4", UnreadableReason::NotThereYet), ("$5", UnreadableReason::Damaged)] {
         let view = pane.shows(id, |_| true).await;
         assert_eq!(view.content, MessageContent::Unreadable { reason });
         assert_eq!(

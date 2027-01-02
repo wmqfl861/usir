@@ -71,11 +71,18 @@ LINES: dict[str, Callable[[Line, random.Random], None]] = {
 #: How long a phone may take to hear that somebody is in an encrypted community, or is not any
 #: more, or that a message was taken back, and a server whom somebody blocks, in seconds.
 HEARS_IN = 10
+#: How long a phone may take after it was opened until it shows what a message quotes that it
+#: does not have itself, in seconds.
+QUOTES_COME_IN = 30
 #: The items that are no messages with something in them.
 EMPTY = ("note", "recalled")
 #: What a phone shows of a message for which it has no key, or one that only came with those that
 #: somebody was given on coming in, for a message from after that.
-SEALED = {("unreadable", "keyMissing"), ("unvouched", "unknownDevice")}
+SEALED = {
+    ("unreadable", "keyMissing"),
+    ("unreadable", "notThereYet"),
+    ("unvouched", "unknownDevice"),
+}
 
 
 @dataclass
@@ -1239,7 +1246,9 @@ class Walk:
         rest = []
         for item in items:
             says = _says(item)
-            if late[says] and here[says] > others[says]:
+            # What the server did not delete stands again, and is to be taken back once more.
+            stands_again = item.get("sending", "").startswith("notRecalled")
+            if late[says] and here[says] > others[says] and not stands_again:
                 late[says] -= 1
                 here[says] -= 1
             else:
@@ -1546,13 +1555,14 @@ class Walk:
         for phone in self.world.phones.values():
             phone.kill()
             phone.start()
-        after = self._views()
-        for key, items in before.items():
-            pairs = itertools.zip_longest(map(_plain, items), map(_plain, after[key]))
-            for left, right in pairs:
-                if left != right:
-                    self.problems.append(f"{key} after opening the app again: {right} for {left}")
-                    break
+        self.problems += _changed(before, self._views(), lambda it: {**_plain(it), "quote": None})
+        # A phone that does not have the message that another one quotes asks the server again.
+        end = time.monotonic() + QUOTES_COME_IN
+        while quotes := _changed(before, self._views(), lambda it: (it["id"], it.get("quote", ""))):
+            if time.monotonic() > end:
+                self.problems += quotes
+                break
+            time.sleep(1)
         for (name, who), text in self._drafts.items():
             draft = self._phone(who).call("draft", place=self.world.places[name].calls[who])
             if (draft or "") != text:
@@ -1594,6 +1604,16 @@ def _line(item: Item, unsure: set[str]) -> str:
 def _plain(item: Item) -> Item:
     """What has to be the same on all pages of a phone."""
     return {key: value for key, value in item.items() if key != "actions"}
+
+
+def _changed(before: Views, after: Views, part: Callable[[Item], Any]) -> list[str]:
+    """What `part` gives for another once the app was opened again, the first one of each page."""
+    found = []
+    for key, items in before.items():
+        pairs = itertools.zip_longest(map(part, items), map(part, after[key]))
+        if other := next((pair for pair in pairs if pair[0] != pair[1]), None):
+            found.append(f"{key} after opening the app again: {other[1]} for {other[0]}")
+    return found
 
 
 def _sha256(path: Path) -> str:

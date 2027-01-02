@@ -15,6 +15,12 @@ async fn last_held(account: &TestAccount) -> Option<MasterKey> {
     last.expect("the master key held last")
 }
 
+/// The identity of `account` as its own device last saw it.
+async fn last_seen(account: &TestAccount) -> Option<MasterKey> {
+    let seen = account.crypto.peer_cross_signing(&account.user_id).await;
+    seen.expect("the identity of the account itself").master_key
+}
+
 /// What the server has of the identity of an account: the public keys, and
 /// the private ones in secret storage.
 struct Shown {
@@ -111,6 +117,7 @@ pub async fn replaced_identities_do_not_come_back(harness: &dyn MatrixHarness) {
         let own = crypto.own_cross_signing().await.expect("own cross-signing");
         assert_eq!(own.master_key, first, "what the server shows");
         assert!(!own.has_private_keys);
+        assert_eq!(last_seen(&phone).await, first);
         assert_eq!(held_master_key(&phone).await, None);
         assert_eq!(last_held(&phone).await, second);
     }
@@ -118,6 +125,11 @@ pub async fn replaced_identities_do_not_come_back(harness: &dyn MatrixHarness) {
     assert_eq!(after.secret_storage, earlier.secret_storage, "nothing was written");
 
     current.again(harness, &phone).await;
+    // The phone has dropped its keys, and yet the identity is its own.
+    let own = phone.crypto.own_cross_signing().await.expect("own cross-signing");
+    assert!(!own.has_private_keys);
+    assert_eq!(last_seen(&phone).await, second);
+    assert_eq!(last_held(&phone).await, second);
     let outcome = phone.crypto.recover(&recovery).await.expect("recover");
     assert_eq!(outcome, RecoveryOutcome::WithoutKeyBackup);
     let own = phone.crypto.own_cross_signing().await.expect("own cross-signing");
