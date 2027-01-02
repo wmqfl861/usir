@@ -83,6 +83,9 @@ pub struct Told {
     pub networks: u32,
     /// How many alarms have gone off.
     pub alarms: u32,
+    /// How many times the user has left the app. From then on they hear of
+    /// messages only from here.
+    pub leaves: u32,
 }
 
 /// Asks `server` over and over for `device`, and shows notices of what has
@@ -137,7 +140,7 @@ impl Connection<'_> {
     async fn stay(mut self) -> Result<()> {
         // Both in a row.
         let (mut failures, mut idle) = (0u32, 0u32);
-        let mut networks = 0;
+        let (mut networks, mut leaves) = (0, 0);
         // Whether the server has said that there is something, and has not been
         // asked yet what it is.
         let mut has_news = false;
@@ -155,6 +158,11 @@ impl Connection<'_> {
             }
             if told.networks != networks {
                 (networks, failures) = (told.networks, 0);
+            }
+            // The server also answers to what the user does in the app, such as
+            // writing. That says nothing about how busy it is without them.
+            if told.leaves != leaves {
+                (leaves, idle) = (told.leaves, 0);
             }
 
             let asked = self.clock.uptime();

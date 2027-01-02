@@ -20,6 +20,18 @@
                 <action android:name="org.unifiedpush.android.distributor.REGISTER"/>
             </intent-filter>
         </receiver>
+        <activity
+            android:name=".DistributorStandIn$Page"
+            android:exported="false"
+            android:theme="@android:style/Theme.NoDisplay">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <data
+                    android:scheme="unifiedpush"
+                    android:host="link"/>
+            </intent-filter>
+        </activity>
         <!-- For tests/e2e/wp9/android_system.sh. -->
         <provider
             android:name=".StrictStandIn"

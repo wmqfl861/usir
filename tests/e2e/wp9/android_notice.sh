@@ -11,9 +11,11 @@
 #      (PushStandIn.kt, in debug builds). It starts the app's process anew,
 #      without its window and without Flutter: the core library reads the push
 #      and then the message, and a notification comes up, which opens the app.
-#   2. The phone tells a homeserver on this computer (homeserver.py) where
-#      pushes find it, and that they find it elsewhere, while the app is
-#      closed. Once a day it sees to it that the homeserver still knows.
+#   2. The app registers with another app for pushes, a distributor of
+#      UnifiedPush, and lets it have the screen for a moment before. While the
+#      app is closed, the phone tells a homeserver on this computer
+#      (homeserver.py) where pushes find it, and that they find it elsewhere.
+#      Once a day it sees to it that the homeserver still knows.
 #   3. The app keeps a connection of its own to that homeserver, also after one
 #      that was over before it had begun. Messages come while the phone is
 #      awake and while it sleeps, while it saves its battery or mobile data,
@@ -71,6 +73,8 @@ has_outcome() { [ -n "$(outcome)" ]; }
 is_running() { [ -n "$(shell "pidof $package")" ]; }
 # Ends the app like a system that is short of memory.
 has_ended() { shell "am kill --user 0 $package" && ! is_running; }
+# stand_in <extras>: PushStandIn.kt says what it does with which.
+stand_in() { shell "am broadcast -n $package/org.usir.app.PushStandIn $1" >/dev/null; }
 
 (cd "$root/app" && flutter build apk --debug --target-platform "$platform")
 # With every permission that a user could give it: to show notifications.
@@ -105,6 +109,15 @@ until_true 30 in_front "$package/" || fail 'the notification does not open the a
 until_true 20 has_no_notice || fail 'the notification is still there'
 echo 'the notification opened the app'
 
+echo '== the app registers with a distributor of UnifiedPush'
+# From Android 12 on the distributor can begin to stay connected in the background only if it has
+# just had the screen.
+registers() { shell 'logcat -d -v raw -s usir-distributor:I' | grep '^the app registers'; }
+stand_in '--es address https://ntfy.sh/front'
+until_true 30 registers || fail 'the app does not register'
+[[ "$(registers)" = *' true' ]] || fail 'the distributor has not had the screen'
+stand_in '--ez withdraw true'
+
 its_network() { grep -m 1 'Active default network' <<<"$(shell 'dumpsys connectivity')"; }
 has_network() { [[ "$(its_network)" =~ [0-9] ]]; }
 to_homeserver() { curl -sSf --noproxy '*' --max-time 10 "$@"; }
@@ -119,8 +132,6 @@ connection_fails() {
   } >&2 || true
   fail "$1"
 }
-# stand_in <extras>: PushStandIn.kt says what it does with which.
-stand_in() { shell "am broadcast -n $package/org.usir.app.PushStandIn $1" >/dev/null; }
 # log_in <whether the notifications may say who wrote what> [<a login that the homeserver has ended>]
 log_in() { stand_in "--es server http://10.0.2.2:$port --es token ${2:-a-token} --ez shows_all $1"; }
 

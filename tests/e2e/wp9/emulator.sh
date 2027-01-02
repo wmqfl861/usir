@@ -119,21 +119,24 @@ tap_below() {
   tap "$1"
 }
 
-# tap_corner: taps the button at the right end of the title bar. It has a hint for who holds it
-# down, and no text that the system tells us.
+# tap_corner: taps the button at the right end of the title bar. All that it says is a hint for
+# who holds it down, which newer Androids keep to themselves.
 tap_corner() {
   local place
   read -ra place <<<"$(screen | python3 -c '
 import re, sys
 from xml.etree import ElementTree
 found = re.search(r"<\?xml.*</hierarchy>", sys.stdin.read(), re.S)
-buttons = []
-for node in ElementTree.fromstring(found[0]).iter("node") if found else []:
-    if node.get("clickable") == "true" and not (node.get("text") or node.get("content-desc")):
-        left, top, right, bottom = map(int, re.findall(r"\d+", node.get("bounds")))
-        buttons.append((top, -right, (left + right) // 2, (top + bottom) // 2))
+nodes = ElementTree.fromstring(found[0]).iter("node") if found else []
+buttons = [
+    tuple(map(int, re.findall(r"\d+", node.get("bounds"))))
+    for node in nodes
+    if node.get("clickable") == "true"
+]
 if buttons:
-    print(*min(buttons)[2:])
+    bar = min(top for _, top, _, _ in buttons) + 40
+    left, top, right, bottom = max((it for it in buttons if it[1] < bar), key=lambda it: it[2])
+    print((left + right) // 2, (top + bottom) // 2)
 ')"
   [ "${#place[@]}" = 2 ] || fail 'no button in the corner'
   touch "${place[@]}"
@@ -354,15 +357,15 @@ for versions in notices.values():
 number() { [ "$api" -lt 29 ] || echo "$1"; }
 # say <private|public> <line>...: whether they say just this.
 say() { [ "$(notices "$1")" = "$(printf '%s\n' "${@:2}" | LC_ALL=C sort)" ]; }
-# tap_notice <regular expression>: taps the notification that says this. The line at its top
-# shows more of some of them, and a second tap opens them.
+# tap_notice <regular expression>: taps the notification with this text below its title. On
+# Android 16 nothing happens when the title itself is tapped. Of some the first tap only shows
+# more, and the second one opens them.
 tap_notice() {
   shell 'cmd statusbar expand-notifications'
   for _ in $(seq 3); do
     tap "$1"
     ! until_true 5 not_in_front NotificationShade || return 0
-    echo "the list of notifications is still there after a tap on $1:" >&2
-    screen_text | head -n 12 >&2
   done
+  screen_text | head -n 12 >&2
   fail "the notification does not open: $1"
 }

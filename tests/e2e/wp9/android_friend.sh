@@ -181,7 +181,8 @@ wake_up
 shell "kill -9 \$(pidof $package)"
 hears 'tell the chat still there' "${told[@]}" "Robin||New message|$(number 3)"
 
-tap_notice Robin
+# That of the chat is the newest, and the first in the list.
+tap_notice 'New message'
 until_true 60 shows_line 'still there' || not_told 'the app does not open with the message'
 until_true 20 say private "${told[@]}" || not_told 'the notification is still there'
 echo 'the notification has opened the chat'
@@ -197,7 +198,7 @@ hears 'tell the channel and this' "$channel|Robin: and this|$(number 3)" "${told
   "Robin||can you read this|$(number 1)"
 
 echo '== a chat that the user has muted'
-tap_notice Robin
+tap_notice 'can you read this'
 until_true 60 shows_line 'can you read this' || not_told 'the app does not open with the message'
 tap_corner
 tap_below Mute
