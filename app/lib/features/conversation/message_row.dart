@@ -464,6 +464,7 @@ class _Bubble extends StatelessWidget {
         icon: Icons.lock_outline,
         text: switch (reason) {
           UnreadableReason.keyMissing => texts.conversationKeyMissing,
+          UnreadableReason.notThereYet => texts.conversationNotThereYet,
           UnreadableReason.damaged => texts.conversationDamaged,
         },
       ),

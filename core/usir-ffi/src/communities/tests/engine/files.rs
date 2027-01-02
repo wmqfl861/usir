@@ -388,7 +388,7 @@ async fn a_message_without_its_key_may_be_a_file() {
         two.alice.sends(&two.room, content).await;
     }
     page.lists(&["unreadable"; 2]).await;
-    let reason = UnreadableReason::KeyMissing;
+    let reason = UnreadableReason::NotThereYet;
     assert_eq!(page.list.now()[0].content, MessageContent::Unreadable { reason });
     server.deliver_room_keys(&two.room, &bob).unwrap();
     page.lists(&["章程.pdf"]).await;
