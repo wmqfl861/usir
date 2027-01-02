@@ -683,6 +683,28 @@ fn what_the_other_phone_has_yet_to_get_stays_while_the_rest_comes_back() {
     );
 }
 
+#[test]
+fn what_came_back_stays_until_the_other_phone_has_it() {
+    let document = Attached::document(300 * KIB);
+    let (mut world, alice, bob, chat) = talking();
+    let message = send(&mut world, &alice, &chat, &document).unwrap();
+    let backup = alice.disk.copy();
+    let alice = world.replace_phone(alice, backup, &[&bob]);
+    download(&mut world, &alice, &chat, &message).unwrap();
+    assert_eq!(noted(&mut world, &alice), [1, 0]);
+    clear(&mut world, &alice, &chat);
+    assert_eq!(here(&mut world, &alice, &chat, &message), document.files);
+    // Only her phone has it by the time that Bob is back.
+    lose_on_server(&mut world, &alice, &chat, &message);
+    bob.network.expire_messages(true);
+    let _shown = meet(&mut world, &alice, &bob, &chat);
+    world.pass(SECOND);
+    assert_eq!(here(&mut world, &bob, &chat, &message), document.files);
+    assert_eq!(noted(&mut world, &alice), [0, 0]);
+    clear(&mut world, &alice, &chat);
+    assert!(complete(&mut world, &alice, &chat, &message).is_empty());
+}
+
 // --- What broke off -------------------------------------------------------------------------
 
 /// Bob has a part of Alice's file when the phones do not find each other any
