@@ -1,0 +1,39 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# A trial of WP0, not to be merged: an installed server whose disk runs full.
+name: try full disk
+on:
+  push:
+    branches: ["claude/wp0-try-full-disk-*"]
+permissions:
+  contents: read
+jobs:
+  full-disk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v6
+      # Docker, its images and the server lie on one small disk, as on a small rented machine.
+      - name: a small disk for Docker and the server
+        run: |
+          sudo systemctl stop docker.socket docker containerd
+          sudo truncate -s 14G /small.img
+          sudo mkfs.ext4 -q /small.img
+          sudo mkdir -p /small
+          sudo mount -o loop /small.img /small
+          sudo mkdir -p /small/docker /small/containerd /small/srv
+          sudo mount --bind /small/docker /var/lib/docker
+          sudo mount --bind /small/containerd /var/lib/containerd
+          df -h / /small
+      - name: a network of its own for the server
+        run: tools/ci/own-network.sh
+      - name: pull Docker Hub images anonymously through mirror.gcr.io
+        run: tools/dev/ci-docker-mirror.sh
+      - name: install a server with the one-step script
+        run: >-
+          sudo nsenter --net=/run/netns/usir bash server/deploy/install.sh
+          --domain usir-install.test --tls internal --home /small/srv/usir-install
+          --invites 1
+      - name: the disk runs full
+        run: |
+          df -h /small
+          sudo nsenter --net=/run/netns/usir bash try/full-disk.sh /small/srv/usir-install /small
