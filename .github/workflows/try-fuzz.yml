@@ -55,6 +55,6 @@ jobs:
           for log in *.log; do
             t=${log%.log}
             echo "== $t: $(ls "crashes/$t" | wc -l) files; $(tail -1 "$log" | cut -c1-160)"
-            grep -aE "panicked at|SUMMARY: |ERROR: libFuzzer" -A1 "$log" | grep -avE "^--|deadly signal" | cut -c1-260 | sort | uniq -c | sort -rn | head -12
+            grep -aE "panicked at|SUMMARY: |ERROR: libFuzzer" -A1 "$log" | grep -avE "^--|deadly signal" | cut -c1-260 | sort | uniq -c | sort -rn | head -12 || echo none
             for f in $(ls -S -r "crashes/$t" | head -6); do echo "$f $(base64 -w0 "crashes/$t/$f" | cut -c1-1500)"; done
           done
