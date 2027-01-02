@@ -490,3 +490,60 @@ async fn a_first_sync_can_begin_in_a_gap() {
     let shown = [&["0", "1", "2", "3", "late", "later"], &last[..]].concat();
     assert_eq!(alice.stands().await, stand(&shown, 16, Some(Start::Beginning)));
 }
+
+/// The app ended before it had noted how far it was, and the user had fetched
+/// by then what a server had missed.
+#[tokio::test]
+async fn what_a_server_had_missed_is_not_missing_again() {
+    let community = Community::new(false).await;
+    let (alice, bob) = (community.member("alice").await, community.member("bob").await);
+    bob.says("0").await;
+    alice.sync().await;
+    community.cuts_off(&bob);
+    for body in ["1", "2"] {
+        bob.says(body).await;
+    }
+    community.reconnects();
+    let items = alice.matrix.sync_once(Duration::ZERO).await.unwrap();
+    alice.hear(&items).await;
+    assert_eq!(alice.stands().await.0, ["…", "0", "…", "2"]);
+
+    alice.fills(&alice.gap_after("0").await).await;
+    let there = alice.stands().await;
+    assert_eq!(there.0, ["…", "0", "1", "2"]);
+    alice.hear(&items).await;
+    assert_eq!(alice.stands().await, there);
+}
+
+/// What a sync left out is missing up to one that came late. The page that
+/// brings it has that one too, and what the server has after it.
+#[tokio::test]
+async fn what_came_late_does_not_part_a_page() {
+    for size in [1, 2, 3, 4, 1000] {
+        let community = Community::new(false).await;
+        let (alice, bob) = (community.member("alice").await, community.member("bob").await);
+        let carol = community.member("carol").await;
+        carol.says("0").await;
+        community.cuts_off(&bob);
+        let alice = community.log_in_again(alice).await;
+        alice.sync().await;
+        assert_eq!(alice.stands().await, stand(&["…"], 0, None));
+        bob.says("1").await;
+        // The clock of that server is fast.
+        let now = community.clock.now();
+        community.clock.set(now + 60 * SECOND);
+        bob.says("late").await;
+        community.clock.set(now + SECOND);
+        alice.writes("mine").await;
+        assert_eq!(alice.sends_out().await, []);
+        carol.says("2").await;
+        community.reconnects();
+        alice.sync().await;
+        assert_eq!(alice.stands().await.0, ["…", "late", "mine"]);
+
+        while let Some(gap) = alice.gaps_here().await.pop() {
+            alice.fills_page(&gap, size).await;
+        }
+        assert_eq!(alice.stands().await.0, ["0", "1", "mine", "2", "late"], "{size}");
+    }
+}
